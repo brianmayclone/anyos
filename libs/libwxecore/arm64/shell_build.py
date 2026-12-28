@@ -33,7 +33,7 @@ def build(work, src, cc, run, thunks, dll):
     ansi = ('PathRemoveFileSpecA PathCombineA PathAddBackslashA PathRemoveBackslashA '
             'PathStripPathA PathFileExistsA PathIsDirectoryA PathIsRelativeA PathIsRootA '
             'PathRenameExtensionA PathAddExtensionA PathMatchSpecA')
-    wide = 'PathAddBackslashW PathIsPrefixW PathAddExtensionW PathRenameExtensionW'
+    wide = 'StrTrimW PathAddBackslashW PathIsPrefixW PathAddExtensionW PathRenameExtensionW'
     filesystem = 'PathFileExistsW PathIsDirectoryW'
     helpers('paths_ansi', ansi)
     helpers('clr_runtime', wide)

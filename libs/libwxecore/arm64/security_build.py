@@ -7,6 +7,7 @@ services = dict(WxeService=0x2c2, WxeNamedPrincipal=0x310, WxeCurrentPrincipal=0
                 WxeLocalUserName=0x2ab, WxeRestrict=0x31d, WxeProcessDetail=0x2dd)
 
 TOKEN = ('SetEntriesInAclA SetEntriesInAclW GetNamedSecurityInfoW InitializeSecurityDescriptor SetSecurityDescriptorDacl '
+         'GetSecurityDescriptorSacl SetSecurityDescriptorSacl '
          'GetUserProfileDirectoryW LookupAccountSidA LookupAccountSidW '
          'CreateRestrictedToken IsTokenRestricted CreateProcessAsUserW '
          'OpenProcessToken GetTokenInformation CheckTokenMembership IsValidSid GetLengthSid '

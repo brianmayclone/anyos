@@ -13,12 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
-    "sharedpage", "console", "child", "spawn", "port", "continue", "duplicate",
-    "listing", "openopts", "pipe", "streams", "pool", "base", "files", "fileinfo",
+    "sharedpage", "console", "child", "spawn", "port", "process", "continue", "duplicate",
+    "listing", "openopts", "pipe", "pipecall", "streams", "pool", "base", "files", "fileinfo",
     "registry", "random", "net", "watch", "term", "events", "heap", "fiber",
     "crtthread", "cxx", "fiberseh", "fiberescape", "activate", "variant",
     "keyboard", "gitapi", "ole", "combase", "shell", "paths", "version", "window", "sharedpage",
 ))
+
+
+ZERO_EXIT = {f"wxe-{name}.exe" for name in (
+    "events", "continue", "duplicate", "listing", "openopts", "pipecall",
+)}
 
 
 def stage(work, image, fixtures, mkimage):
@@ -65,8 +70,9 @@ def desktop(guest):
     time.sleep(1)
     for program in PROGRAMS:
         guest.enter("wxe " + program)
-        expected = {"wxe-fiberescape.exe": 0xe0123456, "wxe-events.exe": 0, "wxe-continue.exe": 0,
-                    "wxe-duplicate.exe": 0, "wxe-listing.exe": 0, "wxe-openopts.exe": 0}.get(program, 42)
+        expected = 0 if program in ZERO_EXIT else 42
+        if program == "wxe-fiberescape.exe":
+            expected = 0xe0123456
         out = guest.finish_windows(expected, timeout=60)
         time.sleep(.6)
         if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:

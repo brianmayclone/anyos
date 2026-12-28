@@ -1,5 +1,5 @@
 DLL	missing_before	missing_after	resolved	link_scripts
-advapi32.dll	269	198	71	50
+advapi32.dll	269	196	73	50
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
 api-ms-win-core-com-l1-1-0.dll	26	12	14	0
@@ -119,7 +119,7 @@ sensapi.dll	3	3	0	0
 setupapi.dll	26	26	0	3
 shcore.dll	8	8	0	0
 shell32.dll	78	70	8	7
-shlwapi.dll	115	88	27	10
+shlwapi.dll	115	87	28	10
 slc.dll	31	31	0	0
 sppc.dll	31	31	0	0
 t2embed.dll	6	6	0	0

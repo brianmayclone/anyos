@@ -224,6 +224,14 @@ IMPORTS = {
         "ntdll.dll": {"NtCreateFile", "NtOpenFile"},
         "kernel32.dll": {"CloseHandle", "RemoveDirectoryW", "DeleteFileW", "GetFileAttributesW", "ExitProcess"},
     },
+    "wxe-pipecall.exe": {
+        "kernel32.dll": set("""
+            ExitProcess GetLastError CloseHandle CreateNamedPipeW CreateFileW ConnectNamedPipe
+            DisconnectNamedPipe CreateEventW ReadFile WriteFile FlushFileBuffers CreateThread
+            WaitForSingleObject CallNamedPipeW CallNamedPipeA GetNamedPipeClientComputerNameW""".split()),
+        "shlwapi.dll": {"StrTrimW"},
+        "advapi32.dll": {"InitializeSecurityDescriptor", "SetSecurityDescriptorSacl", "GetSecurityDescriptorSacl"},
+    },
     "wxe-duplicate.exe": {"kernel32.dll": set("""
         DuplicateHandle CreatePipe ReadFile CreateEventW SetEvent CloseHandle GetFileType
         GetLastError SetLastError ExitProcess""".split())},

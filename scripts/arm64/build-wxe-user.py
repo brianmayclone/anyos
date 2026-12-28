@@ -310,6 +310,7 @@ def build_probes(work, images):
         ('listing', 'handle_listing', ['kernel32']),
         ('openopts', 'nt_open_options', ['kernel32', 'ntdll']),
         ('duplicate', 'duplicate_close', ['kernel32']),
+        ('pipecall', 'pipe_call', ['kernel32', 'shlwapi', 'advapi32']),
     ]:
         obj = work / (name + '-probe.obj')
         run(*cc, tests.parent / ('windows_' + source + '.c'), '-o', obj)
