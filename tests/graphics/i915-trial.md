@@ -158,6 +158,44 @@ schlug damit auch ohne Vormerkung fehl. Die beiden erfolgreichen
 Kontrollläufe bei 100 % lassen sich nicht auf alle Skalierungen
 übertragen. Ein Einfluss der Skalierung ist damit nicht nachgewiesen.
 
+### Vergleich mit dem Release-Kernel bei 100 % (#2563)
+
+Am 29.12.2026 starteten vier Gäste nacheinander auf der Basis
+`22acbee0c433` mit jeweils eigener Überlagerung, vier vCPUs, 4096 MiB,
+SATA, VGA und den PCI-Modellen 8086:9B41 und 8086:02F0. Nur der Kernel
+wechselte zwischen dem unveränderten Release 0.6.7867 und 0.6.8196
+aus `1259bb8ddf`. Geräte-Manager 0.6.8197 und driverctl 0.6.8196
+blieben gleich. Das ist kein Test eines vollständigen älteren Systems.
+
+Bei 1024 × 768 lief der deutsche Geräte-Manager erst hell, dann dunkel.
+Nach dem Gerätewechsel und der Aktualisierung der Grafikansicht folgten
+der Filter `ax201`, drei Aktualisierungen mit jeweils zwölf Sekunden Pause
+und die Rückkehr über `intel uhd` mit erneuter Aktualisierung. Es gab
+keine Vormerkung. Die anschließende Leseprobe `driverctl i915-status`
+ergab auf 0.6.7867 jeweils −22, weil dort die Einmalwahl fehlt.
+Auf 0.6.8196 meldete sie jeweils `available` für 01:00.0.
+
+Die Queue erlaubte sieben Plätze. Die Belegung schließt den eigenen
+Lauf ein und beruht auf je 13 Stichproben der Dateisperren. QEMU und
+alle vier vCPU-Threads liefen bei der Prioritätsprüfung mit nice 0.
+Die Werte je vCPU sind die Differenzen des zweiten Zählers in
+`/proc/PID/task/TID/schedstat` zwischen erster und letzter Probe in ms.
+Die Zuordnung erfolgte über QMP und die LAPIC-IDs im Gast.
+
+| Start (MEZ) | Kernel | Plätze belegt | vCPU 0 | vCPU 1 | vCPU 2 | vCPU 3 | SPIN TIMEOUT |
+|---|---|---|---:|---:|---:|---:|---:|
+| 00:04:25 | 0.6.7867 | 6–7 | 1729,99 | 807,69 | 698,40 | 622,07 | 0 |
+| 00:07:18 | 0.6.8196 | 6–7 | 679,30 | 279,14 | 332,75 | 232,41 | 0 |
+| 00:10:11 | 0.6.7867 | 7 | 27,37 | 5,44 | 5,55 | 5,10 | 0 |
+| 00:13:04 | 0.6.8196 | 6–7 | 437,53 | 251,03 | 280,53 | 106,60 | 0 |
+
+Alle vier Gastprüfungen bestanden. Die Host-Wartezeiten summieren sich
+über den jeweiligen Lauf. Ohne Timeout fehlt ein Zeitpunkt zum Abgleich
+mit dem Thread des Sperreninhabers. Die Ursache bleibt offen.
+Der frühere Versuch mit drei geplanten Plätzen ist ausgeschlossen.
+Seine Prüfung las den Rückfallwert der Queue. Ob sich die wirksame
+Grenze im Lauf änderte, ist unbekannt.
+
 ## Geräte-Manager 0.6.8101
 
 In derselben Modellkonfiguration bei 1024 × 768 und 100 % zeigte der
