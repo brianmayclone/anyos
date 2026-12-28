@@ -94,3 +94,8 @@ not establish that an application can complete sign-in
 | Drive | Empty email or phone field and a prompt to continue to Drive | No files opened |
 | Docs | Generic Google sign-in form with an empty email or phone field | No editor opened |
 | Google Accounts | Empty email or phone field and a Next button | No credentials submitted |
+
+A second fresh guest with the same versions showed Google's cookie
+notice after submitting a search for `rust`. No results were visible.
+Scrolling the Maps and YouTube notices revealed the buttons to reject
+all, accept all or see more options. No option was selected.
