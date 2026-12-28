@@ -754,6 +754,22 @@ kernel and WXE search error handling from #2562. It leaves the
 find-first wrappers and PE32 unchanged. The test does not establish
 that a game used an invalid handle.
 
+A separate offline guest on the same kernel and WXE 0.6.8224
+ran three builds of the same Win64 probe on 29 December 2026.
+The optional second argument selects the CRT import library.
+
+```sh
+bash tests/compat/build-pe-ucrt-search-handles.sh api.exe api
+bash tests/compat/build-pe-ucrt-search-handles.sh ucrtbase.exe ucrtbase
+bash tests/compat/build-pe-ucrt-search-handles.sh msvcrt.exe msvcrt
+```
+
+The default `api` build imports the search functions through the
+filesystem API set and `_errno` through the runtime API set. The other
+two builds import both directly from `ucrtbase.dll` or `msvcrt.dll`.
+The PE import tables confirmed those routes. All three processes
+returned 0 with the same end-of-search and invalid-handle checks.
+
 ### WXE regression checks for the thread-local error change
 
 On 28 December 2026 the same 0.6.8213 image ran 28 PE32 and PE32+
