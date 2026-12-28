@@ -3,6 +3,8 @@
 # Run from the repository root after scripts/setup_toolchain.sh --install --tests.
 set -euo pipefail
 . scripts/toolchain_env.sh
+# Tests only compile some of the programs. On GitHub another job does this.
+[[ -n ${GITHUB_ACTIONS:-} ]] || bash scripts/ci-compile.sh
 version=$(python3 scripts/version.py)
 mkdir -p build/ci-tests
 failed=()
