@@ -41,6 +41,7 @@ pub(crate) fn connect_start_for_stream(
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
     let user = crate::task::scheduler::current_thread_uid();
+    let process = (stream_key != 0).then(crate::task::scheduler::process_leader_tid);
 
     // Find a free slot and insert TCB
     let slot_id = {
@@ -59,6 +60,12 @@ pub(crate) fn connect_start_for_stream(
                 tcb.state = TcpState::SynSent;
                 tcb.opener = Some(user);
                 tcb.stream.key = stream_key;
+                // Loopback can complete the handshake before the caller
+                // configures its stream. Publish the Linux peer with the key.
+                if let Some(process) = process {
+                    tcb.stream.process = process;
+                    tcb.stream.user = user;
+                }
                 tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
