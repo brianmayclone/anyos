@@ -139,6 +139,10 @@ IMPORTS = {
         "wxe-attach.dll": {"wxe_state", "wxe_value"},
     },
     "wxe-refused.exe": {"kernel32.dll": {"ExitProcess"}, "wxe-refuse.dll": {"wxe_state"}},
+    "wxe-unaligned.exe": {
+        "kernel32.dll": {"ExitProcess", "IsProcessorFeaturePresent"},
+        "ntdll.dll": {"__C_specific_handler"},
+    },
     "wxe-traps.exe": {
         "kernel32.dll": {"ExitProcess"},
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},

@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 35 DLLs (including five fixtures) and 62 freestanding PE32+ tests.
+The first command builds 35 DLLs (including five fixtures) and 63 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -72,6 +72,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
+| wxe-unaligned.exe | Optional STLR/LDAPR round trips at offsets 14 and 62. Exit 77 skips CPUs without RCpc. Exit 78 indicates alignment faults under this CPU and OS combination. Require 42 when unaligned RCpc is supported. |
 | wxe-ntdll.exe | Native termination |
 | wxe-threads.exe | Thread return, TEB and handle lifetime |
 | wxe-context.exe | Registers of computing, waiting and unstarted threads |

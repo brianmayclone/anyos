@@ -372,14 +372,14 @@ typedef U32 U;
     for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'), ('sharedpage', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
                       ('stdio', 'ucrtbase'), ('libraries', 'wxe-attach'), ('refused', 'wxe-refuse'),
-                      ('traps', 'ntdll'), ('calls', 'ntdll'), ('context', 'ntdll'),
+                      ('unaligned', 'ntdll'), ('traps', 'ntdll'), ('calls', 'ntdll'), ('context', 'ntdll'),
                       ('gdi', 'gdi32'), ('window', 'user32')]:
         obj = work / (test + '-test.obj')
-        flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'sharedpage', 'libraries', 'refused', 'traps') else []
+        flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'sharedpage', 'libraries', 'refused', 'unaligned', 'traps') else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
-            *([work / 'kernel32.lib'] if test in ('seh', 'sharedpage', 'console', 'stdio', 'libraries', 'refused', 'traps', 'context', 'gdi', 'window') else []),
+            *([work / 'kernel32.lib'] if test in ('seh', 'sharedpage', 'console', 'stdio', 'libraries', 'refused', 'unaligned', 'traps', 'context', 'gdi', 'window') else []),
             *([work / 'gdi32.lib', work / 'comctl32.lib', work / 'ntdll.lib'] if test == 'window' else []))
         images[exe.stem] = exe
 
