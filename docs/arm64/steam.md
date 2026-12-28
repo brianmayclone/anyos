@@ -394,9 +394,9 @@ The adapter for WXE makes these calls, in this order:
 4. `MapViewOfFileEx(section, FILE_MAP_WRITE, 0, 0, size, place + 128 MiB)`
    to write it. The distance is part of the generated code.
 5. `CloseHandle(section)`. The views keep the memory.
-   `VirtualAlloc(MEM_COMMIT)` in this view adds 1 MiB at a time, before
-   code is written there. The other view shows the same pages.
-6. `VirtualProtect(last page of the view to write, 4096, PAGE_NOACCESS)`.
+6. `VirtualAlloc(MEM_COMMIT)` in the view to write, 1 MiB at a time and
+   before code is written there. The other view shows the same pages. The
+   last page is never added and stops a write past the end.
 7. After each change `FlushInstructionCache` for the address of the code.
 8. `UnmapViewOfFile` for both views, once no thread runs in there.
 
