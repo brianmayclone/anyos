@@ -6135,25 +6135,81 @@
     "firmware": "Realtek redistributable binary license"
   },
   {
+    "id": "net.rtw89-8852be",
+    "name": "Realtek RTL8852BE PCIe source",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:B852",
+      "10EC:B85B"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852BE"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 bundle checked offline (#1898). No system registration or radio operation verified.",
+    "source": "third_party/rtw89/rtw8852be.c",
+    "evidence": [
+      "docs/realtek-wlan.md",
+      "tests/drivers/realtek/sources.py",
+      "tests/drivers/realtek/firmware.py"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
+    "id": "net.rtw89-8852ce",
+    "name": "Realtek RTL8852CE PCIe source",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:C852"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852CE"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 bundle checked offline (#1898). No system registration or radio operation verified.",
+    "source": "third_party/rtw89/rtw8852ce.c",
+    "evidence": [
+      "docs/realtek-wlan.md",
+      "tests/drivers/realtek/sources.py",
+      "tests/drivers/realtek/firmware.py"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
     "id": "free.rtw89",
-    "name": "Realtek RTL8851B, RTL8852A, RTL8852B, RTL8852C, RTL8922A",
+    "name": "Realtek RTL8851B, RTL8852A",
     "category": "network",
     "bus": "pci",
     "devices": [
       "10EC:8852",
       "10EC:A85A",
       "10EC:B520",
-      "10EC:B851",
-      "10EC:B852",
-      "10EC:B85B",
-      "10EC:C852"
+      "10EC:B851"
     ],
     "classes": [],
     "models": [],
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "Further chips of the family whose RTL8922A part already runs in anyOS. The other chips are not part of anyOS yet.",
+    "scope": "Additional rtw89 devices outside the included PCI sources.",
     "source": "",
     "evidence": [],
     "basis": "anyos",
