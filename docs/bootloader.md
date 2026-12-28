@@ -249,10 +249,11 @@ the same framebuffer. On virtual or unidentified adapters it requests
 1024 × 768 if available.
 
 For Intel, AMD and NVIDIA, the [mode selector](../bootloader/uefi/src/mode.rs)
-prefers the screen’s first progressive detailed timing when the active
-EDID has a valid base block and marks that timing as preferred. Without
-a usable timing, an active mode wider than 1920 or taller than 1200 can
-serve as the preference. The loader only requests modes the firmware
+checks only the first descriptor in the validated EDID base block.
+It prefers that timing if the block marks it as preferred, the pixel
+clock is nonzero and the timing is progressive. It skips all later
+descriptors. Without a usable timing, an active mode wider than 1920
+or taller than 1200 can serve as the preference. The loader only requests modes the firmware
 offers. Candidates must fit within 1024–4096 pixels horizontally and
 720–2400 vertically. Alternatives are the largest eligible mode up to
 1920 × 1200 and the compatibility mode 1024 × 768, in descending pixel
