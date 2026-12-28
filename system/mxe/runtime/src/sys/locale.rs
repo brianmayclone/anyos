@@ -172,6 +172,12 @@ localized! {
     atof_l = atof(s: *const c_char) -> f64;
 }
 
+#[cfg(target_arch = "aarch64")]
+localized! {
+    strtod_l = strtod(s: *const c_char, end: *mut *mut c_char) -> f64;
+    strtof_l = strtof(s: *const c_char, end: *mut *mut c_char) -> f32;
+}
+
 pub unsafe extern "C" fn mb_cur_max(locale: Locale) -> c_int {
     extern "C" {
         fn __ctype_get_mb_cur_max() -> usize;
