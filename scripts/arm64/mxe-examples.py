@@ -36,7 +36,8 @@ def build(root, out, work, extra, metal):
         examples = [("foundation-arm64", ["Foundation"]), ("appkit-arm64", ["AppKit", "Foundation"])]
         if metal:
             examples += [("pipelines", ["Metal", "Foundation"]),
-                         ("metal", ["Metal", "CoreVideo", "Foundation", "CoreFoundation"])]
+                         ("metal", ["Metal", "CoreVideo", "Foundation", "CoreFoundation"]),
+                         ("metal-layer-arm64", ["Metal", "QuartzCore", "IOSurface", "AppKit", "Foundation"])]
             bitcode = work / "shaders.bc"
             libraries.run("llvm-as", repo / "tests/mxe/metal/shaders.ll", "-o", bitcode)
             libraries.run(sys.executable, "-B", repo / "tests/mxe/metal/library.py", bitcode, out / "demo.metallib")
