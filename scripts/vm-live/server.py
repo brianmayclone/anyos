@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE.parents[1] / "tests" / "compat"))
 from vm_preview import runtime
 import answers
 import chat
+import codex_talk
 import releases
 import lab
 import remote
@@ -292,6 +293,9 @@ class Handler(BaseHTTPRequestHandler):
             session, question = found
             if dismiss:
                 self.server.lock.dismiss(question["id"])
+            elif session.team == "codex":
+                answers.to_codex(codex_talk.thread(session.path),
+                                 answers.reply(data.get("answer"), str(data.get("text", "")), question["text"]))
             else:
                 name = answers.terminals(self.server.terminals).get(session.path.stem)
                 if not name:
@@ -361,10 +365,11 @@ def main():
             if args.lab:
                 server.lab = lab.Lab(args.lab)
         if args.chat:
-            server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
+            home = codex_talk.HOME if codex_talk.HOME.is_dir() else None
+            server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private, home)
             server.chat.start()
             server.resting = resting.Resting(server.chat)
-            server.usage = usage.Usage()
+            server.usage = usage.Usage(usage.ask_codex if home else None)
         ROOT.mkdir(mode=0o700, exist_ok=True)
         # Multiple listeners may serve the same preview producers.
         with (ROOT / "listeners.lock").open("a") as lock:

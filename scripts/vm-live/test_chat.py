@@ -40,6 +40,39 @@ class Limits(unittest.TestCase):
         self.assertEqual(usage.datetime.fromtimestamp(limits[1]["resets"]).isoformat(), "2027-01-03T03:00:00")
         self.assertGreater(limits[0]["resets"], usage.time.time())
         self.assertIsNone(limits[2]["resets"])
+        found = usage.codex_limits(dict(rateLimits=dict(primary=dict(usedPercent=4, windowDurationMins=10080, resetsAt=9), secondary=None)))
+        self.assertEqual(found, [dict(kind="week", scope="", used=4.0, resets=9)])
+
+    def test_codex_sessions(self):
+        out = io.BytesIO()
+        Image.new("RGB", (8, 6)).save(out, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+        thread = "01a2bc57-3e29-7121-ba8a-bcfdeaf1b1c3"
+        with tempfile.TemporaryDirectory() as folder:
+            home = chat.Path(folder)
+            day = home / "sessions/2026/12/28"
+            day.mkdir(parents=True)
+            (home / "session_index.jsonl").write_text(json.dumps(dict(id=thread, thread_name="Codex Tests")) + "\n")
+            path = day / f"rollout-2026-12-28T12-00-00-{thread}.jsonl"
+            say = lambda kind, **values: json.dumps(dict(timestamp="2026-12-28T11:00:00.000Z", type=kind, payload=values), separators=(",", ":")) + "\n"
+            words = lambda text: say("event_msg", type="item_completed", item=dict(type="UserMessage", content=[dict(type="text", text=text)]))
+            path.write_text(
+                say("response_item", type="message", role="assistant", content=[dict(type="output_text", text="Fertig.\n\nDarf ich?")])
+                + say("response_item", type="custom_tool_call_output", call_id="c", output=[dict(type="input_image", image_url=url)])
+                + say("event_msg", type="task_complete", turn_id="t", last_agent_message="Fertig.\n\nDarf ich?")
+                + words("[anyOS team] Message from somebody"))
+            talk = chat.Chat(lambda: [], (), home)
+            talk.update()
+            page = talk.page()
+            self.assertEqual([(a["name"], a["team"]) for a in page["agents"]], [("Codex Tests", "codex")])
+            self.assertEqual(page["messages"][0]["text"], "Fertig.\n\nDarf ich?")
+            self.assertEqual(talk.picture(page["messages"][1]["picture"]), (out.getvalue(), "image/png"))
+            self.assertEqual(talk.questions()[0]["text"], "Darf ich?")  # post does not answer it
+            with path.open("a") as file:
+                file.write(words("Ja."))
+            talk.update()
+            self.assertEqual(talk.questions(), [])
+
 
 
 class Reading(unittest.TestCase):

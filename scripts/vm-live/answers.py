@@ -164,3 +164,15 @@ def deliver(name, text, run=tmux, pause=time.sleep):
         pause(0.04)
     pause(0.4)
     run("send-keys", "-t", place, "Enter")
+
+
+def to_codex(thread, text):
+    """Through the post of the team, whose service wakes the session"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "team"))
+    import team
+    post = team.Team()
+    name = next((name for name, member in post.codex().items() if member["thread"] == thread), None)
+    if not name:
+        raise Refused("This session does not belong to the team. Please answer in the ChatGPT app.")
+    post.send("the page", name, text, owner=True)

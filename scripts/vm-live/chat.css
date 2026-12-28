@@ -15,9 +15,12 @@ body[data-view=chat] #chat{display:flex;flex-direction:column;flex:1;min-height:
 #agents .said,#agents time{display:none}
 #agents button[aria-pressed=true]{background:#343743;border-color:#5d6285;color:#fff}
 .face{--in:hsl(calc(var(--hue) + 20) 62% 72%);flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:650;color:#101116;background:linear-gradient(145deg,hsl(var(--hue) 75% 82%),hsl(calc(var(--hue) + 28) 58% 66%))}
-.face svg{width:58%;height:58%;stroke-width:1.9}
-#agents .face{width:24px;height:24px;font-size:10px;position:relative}
-.face.on::after{content:"";position:absolute;right:-4px;bottom:-3px;width:10px;height:10px;border-radius:50%;background:var(--live);border:2px solid var(--base)}
+.face>svg{width:58%;height:58%;stroke-width:1.9}
+.face{position:relative}
+.face .mark{position:absolute;right:-5px;bottom:-4px;width:18px;height:18px;border-radius:50%;background:#1b1d25;border:2px solid var(--base);box-sizing:border-box;display:grid;place-items:center}
+.face .mark svg{display:block;width:10px;height:10px}
+#agents .face{width:26px;height:26px;font-size:10px;margin-right:3px}
+.face.on::after{content:"";position:absolute;right:-3px;top:-3px;width:10px;height:10px;border-radius:50%;background:var(--live);border:2px solid var(--base)}
 #log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid var(--line);overflow-anchor:none}
 #lines{max-width:900px;margin:auto;padding:16px clamp(12px,3vw,24px) calc(24px + env(safe-area-inset-bottom))}
 .day{text-align:center;color:var(--muted);font-size:12px;margin:22px 0 14px}
@@ -25,6 +28,7 @@ body[data-view=chat] #chat{display:flex;flex-direction:column;flex:1;min-height:
 .talk .face{grid-row:1/99}
 .who{display:flex;gap:9px;align-items:baseline;margin-bottom:5px}
 .who b{font-size:14px;font-weight:620}
+.who .team{font-size:12px;color:var(--muted)}
 .who time,.say time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .say{background:var(--panel);border:1px solid var(--line);border-radius:5px 15px 15px 15px;padding:11px 15px;margin-bottom:7px;width:fit-content;max-width:100%;overflow-wrap:anywhere;position:relative}
 .say>*{margin:0 0 9px}
@@ -67,15 +71,21 @@ body[data-view=chat] #chat{display:flex;flex-direction:column;flex:1;min-height:
 #awake:not([hidden])~#status{margin-left:10px}
 body[data-view=chat] #awake:not([hidden])+#usage{margin-left:0}
 #usage{display:none}
-body[data-view=chat] #usage:not([hidden]){display:grid;place-items:center;flex:none;width:38px;height:38px;margin-left:auto;border-radius:50%}
-#usage>*{grid-area:1/1}
+body[data-view=chat] #usage:not([hidden]){display:flex;gap:6px;flex:none;margin-left:auto;padding:1px;border-radius:20px}
+#usage span:not([hidden]){display:grid;place-items:center;width:36px;height:36px}
+#usage span>*{grid-area:1/1}
 body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 #usage:hover{background:var(--panel)}
 #usage b{font-size:12.5px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 #usage svg{width:36px;height:36px;transform:rotate(-90deg);fill:none;stroke:#343743;stroke-width:3.2}
-#usage .used{stroke:var(--accent);stroke-linecap:round;stroke-dasharray:0 100;transition:stroke-dasharray .4s}
+#usage .used{stroke:#e08663;stroke-linecap:round;stroke-dasharray:0 100;transition:stroke-dasharray .4s}
 #limits{inset:62px max(16px,4vw) auto auto;width:min(330px,calc(100vw - 32px));margin:0;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:#f5f6fb;box-shadow:0 14px 40px #000a}
-#limits h2{font-size:16px;margin:0 0 14px}
+#usage [data-team=codex] .used,.bar i[data-team=codex]{stroke:#4cc3a0;background:#4cc3a0}
+.bar i[data-team=claude]{background:#e08663}
+#limits h2{display:flex;align-items:center;gap:9px;font-size:16px;margin:0 0 12px}
+#limits h2 svg{display:block;width:19px;height:19px}
+#limits .asof{display:block;margin:-6px 0 20px}
+#limits .asof:last-child{margin-bottom:0}
 #limits section{margin-bottom:16px}
 #limits p{display:flex;justify-content:space-between;margin:0 0 7px;font-size:14px}
 #limits p b{font-weight:550}
@@ -93,7 +103,7 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
  #agents button:hover{background:var(--panel)}
  #agents button[aria-pressed=true]{background:#2a2d39}
  #agents .face{width:38px;height:38px;font-size:13px}
- .face.on::after{right:-2px;bottom:-2px;width:12px;height:12px}
+ .face.on::after{right:-2px;top:-2px;width:12px;height:12px}
  #agents .label{flex:1;min-width:0;display:grid}
  #agents .title{font-weight:600;color:#f5f6fb}
  #agents .title,#agents .said{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

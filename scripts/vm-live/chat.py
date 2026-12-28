@@ -1,4 +1,4 @@
-"""What the Claude Code sessions of this project say and which pictures they look at.
+"""What the Claude Code sessions of this project and the Codex sessions say and which pictures they look at.
 
 Reads the transcripts that Claude Code writes and never changes them. Commands,
 their output and what the user types are left out.
@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import threading
 import time
+
+import codex_talk
 
 FIRST = 64 << 20  # bytes at the end of a transcript to begin with
 KEEP = 6000  # messages in memory
@@ -40,8 +42,10 @@ def private_words(files):
 
 
 class Session:
-    def __init__(self, path, name):
-        self.path, self.name = path, name
+    def __init__(self, path, name, team="claude"):
+        self.path, self.name, self.team = path, name, team
+        # Sessions of one place have the same card among the machines.
+        self.place = path.parent.name if team == "claude" else codex_talk.thread(path)
         self.id = hashlib.sha256(path.name.encode()).hexdigest()[:10]
         self.offset = max(0, path.stat().st_size - FIRST)
         self.cut = self.offset > 0  # the first line is not complete
@@ -49,6 +53,10 @@ class Session:
         self.said = ""  # beginning of the latest text
         self.titles = {}
         self.question = None  # the last one that the user has not answered
+
+    def heard(self, text, when):
+        self.last = when
+        self.said = re.sub(r"[*`#|>]+|\s+", " ", text[:300]).strip()[:120]
 
 
 def question_in(text):
@@ -66,9 +74,9 @@ def typed(entry):
 
 
 class Chat:
-    def __init__(self, folders, credentials=()):
-        """`folders`: function that returns the transcript folders."""
-        self.folders = folders
+    def __init__(self, folders, credentials=(), codex=None):
+        """`folders`: function that returns the transcript folders. `codex`: its folder."""
+        self.folders, self.codex = folders, codex
         self.words = private_words(credentials)
         self.run = hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]
         self.lock = threading.Lock()
@@ -98,6 +106,14 @@ class Chat:
                 for path in folder.glob("*.jsonl"):
                     if path not in self.sessions and not path.is_symlink() and time.time() - path.stat().st_mtime < RECENT:
                         self.sessions[path] = Session(path, folder.name)
+            if self.codex:
+                names = codex_talk.names(self.codex)
+                for path in codex_talk.transcripts(self.codex):
+                    if path not in self.sessions and not path.is_symlink() and time.time() - path.stat().st_mtime < RECENT:
+                        self.sessions[path] = Session(path, "Codex", "codex")
+                for path, session in self.sessions.items():
+                    if session.team == "codex":
+                        session.name = names.get(codex_talk.thread(path), session.name)
         new = []
         for path, session in list(self.sessions.items()):
             try:
@@ -133,6 +149,13 @@ class Chat:
                 if not line.endswith(b"\n"):
                     session.offset = at  # not written to its end yet
                     return found
+                if session.team == "codex":
+                    if codex_talk.wanted(line):
+                        try:
+                            found += codex_talk.entry(self, session, at, json.loads(line), time_of, question_in)
+                        except (ValueError, KeyError, TypeError, AttributeError):
+                            pass
+                    continue
                 head = line[:4000]
                 # Most lines are large and hold nothing for the chat.
                 if b'"role":"assistant"' in head and b'"type":"api-request' not in head[:200] or \
@@ -162,9 +185,8 @@ class Chat:
             if kind == "assistant" and block["type"] == "text":
                 text = block["text"].strip()
                 if text not in EMPTY:
-                    session.last = when
                     text = self.clean(text)
-                    session.said = re.sub(r"[*`#|>]+|\s+", " ", text[:300]).strip()[:120]
+                    session.heard(text, when)
                     if entry["message"].get("stop_reason") == "end_turn" and (asked := question_in(text)):
                         key = hashlib.sha256(f"{session.id}/{entry['uuid']}".encode()).hexdigest()[:20]
                         session.question = dict(id=key, agent=session.id, time=when, text=asked)
@@ -178,14 +200,20 @@ class Chat:
                     if part.get("type") != "image" or part["source"].get("type") != "base64":
                         continue
                     key = hashlib.sha256(f"{entry['uuid']}/{block['tool_use_id']}/{number}".encode()).hexdigest()[:20]
-                    size = size_of(part["source"]["data"])
-                    if not size:
-                        continue
-                    with self.lock:
-                        self.pictures[key] = (session.path, at, block["tool_use_id"], number)
-                    session.last = when
-                    title = self.clean(session.titles.get(block["tool_use_id"], ""))
-                    yield dict(base, picture=key, width=size[0], height=size[1], title=title)
+                    shown = self.shows(key, session, at, block["tool_use_id"], number, part["source"]["data"], when,
+                                       self.clean(session.titles.get(block["tool_use_id"], "")))
+                    if shown:
+                        yield shown
+
+    def shows(self, key, session, at, tool, number, data, when, title):
+        """The message for a picture, or None if it is not one"""
+        size = size_of(data)
+        if not size:
+            return None
+        with self.lock:
+            self.pictures[key] = (session.path, at, tool, number, session.team)
+        session.last = when
+        return dict(agent=session.id, time=when, picture=key, width=size[0], height=size[1], title=title)
 
     def clean(self, text):
         for word in self.words:
@@ -210,9 +238,10 @@ class Chat:
                     changed = session.path.stat().st_mtime
                 except OSError:
                     continue
-                agents.append(dict(id=session.id, name=self.clean(session.name), last=session.last, said=session.said,
+                agents.append(dict(id=session.id, name=self.clean(session.name), team=session.team, last=session.last, said=session.said,
                                    working=now - changed < WORKING))
-        agents.sort(key=lambda a: a["name"].lower())
+        # Those who lead the others come first.
+        agents.sort(key=lambda a: (not re.search(r"\b(?:master|manager)$", a["name"], re.I), a["name"].lower()))
         return dict(run=self.run, ready=self.ready, latest=latest, more=more, agents=agents, messages=part)
 
     def looked_at(self):
@@ -239,17 +268,20 @@ class Chat:
                 return self.small[key], "image/jpeg"
         if not place:
             return None
-        path, at, tool, number = place
+        path, at, tool, number, team = place
         try:
             with path.open("rb") as file:
                 file.seek(at)
                 entry = json.loads(file.readline())
-            block = next(b for b in entry["message"]["content"] if b.get("tool_use_id") == tool)
-            source = block["content"][number]["source"]
-            data = base64.b64decode(source["data"])
+            if team == "codex":
+                data, kind = codex_talk.picture(entry, number)
+            else:
+                block = next(b for b in entry["message"]["content"] if b.get("tool_use_id") == tool)
+                source = block["content"][number]["source"]
+                data, kind = source["data"], source.get("media_type")
+            data = base64.b64decode(data)
         except (OSError, ValueError, KeyError, IndexError, StopIteration):
             return None
-        kind = source.get("media_type")
         if kind not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
             return None
         if small:

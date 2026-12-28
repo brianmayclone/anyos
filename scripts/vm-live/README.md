@@ -102,7 +102,9 @@ listener for the local network has no sign-in. Give it the address of the
 other one with `--chat-link`, then its second tab leads there.
 
 The ring at the top shows how much of the weekly Claude limit is used, tap it
-for the rest. `usage.py` asks `claude -p /usage` every five minutes while
+for the rest. `codex_talk.py` does the same for the Codex sessions below `~/.codex`.
+The small mark at a picture tells whether Claude or Codex works there. The page has
+a ring for each of them. `usage.py` asks the local Codex service, and it asks `claude -p /usage` every five minutes while
 somebody looks at the chat. That costs nothing and starts no conversation.
 
 On phones and tablets the sun button keeps the screen on. It is off until
