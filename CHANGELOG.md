@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The [Win64 Open dialog test](tests/compat/windows_apps.md) now checks the Text filter, selection of two files and stream access to the original single selection (#1219, #1243).
+
 - In testing builds with Synaptics PS/2 support enabled, a palm no longer triggers a tap or moves the pointer as the hand lifts (#2034).
 
 - In Surf, choose **File → Print…** or press **Ctrl+P** to print a web page or save selected pages as a PDF. Print styles and page breaks apply to the output while the browser keeps its screen layout.
