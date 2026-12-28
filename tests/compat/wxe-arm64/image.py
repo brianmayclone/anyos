@@ -59,12 +59,13 @@ def stage(work, image, fixtures, mkimage):
                    stdout=subprocess.DEVNULL)
 
 
-def sign_in(guest):
+def sign_in(guest, again=False):
     """Leaves a terminal open."""
     guest.wait_login_ready()
     time.sleep(1.5)
-    # Stock account picker, standard user. No installer elevation.
-    for key in ("down", "down", "right"):
+    # Stock account picker, standard user. No installer elevation. After the
+    # first time the account is chosen already.
+    for key in () if again else ("down", "down", "right"):
         guest.key(key)
     time.sleep(.8)
     guest.key("ret")
@@ -95,16 +96,17 @@ def desktop(guest):
         print(f"PASS Terminal {program} exit {expected}", flush=True)
 
 
-def check(work, kernel, run=desktop, cpu="cortex-a72", memory="1G", *, wav=False):
+def check(work, kernel, run=desktop, cpu="cortex-a72", memory="1G", *, wav=False, keep=False):
     args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", cpu,
             "-m", memory, "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
             "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device",
-            "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=on",
+            "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=" + ("off" if keep else "on"),
             "-device", "virtio-blk-device,drive=d0", "-display", "none", "-nic", "none",
             "-monitor", "unix:mon,server=on,wait=off", "-serial", "file:serial", "-no-reboot"]
     if wav:
         args += ["-audiodev", "wav,id=pcm,path=output.wav,out.frequency=48000",
                  "-device", "intel-hda", "-device", "hda-output,audiodev=pcm"]
+    (work / "mon").unlink(missing_ok=True)
     with subprocess.Popen(args, cwd=work) as proc, socket.socket(socket.AF_UNIX) as monitor:
         try:
             monitor.settimeout(10)
