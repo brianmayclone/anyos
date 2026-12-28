@@ -105,6 +105,8 @@ uintptr_t wxe_child_owner(uintptr_t thread, u32 access) {
 }
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
+    // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    if (src == UINTPTR_MAX && !dst && (flags & 1)) return CloseHandle(object);
     if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
         return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
     if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)

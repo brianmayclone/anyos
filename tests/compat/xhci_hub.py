@@ -177,6 +177,7 @@ def main():
     parser.add_argument("--at-boot", action="store_true", help="attach initial tree before boot")
     group.add_argument("--direct", action="store_true", help="control run without a hub")
     parser.add_argument("--ethernet", action="store_true", help="also check usb-net binding and removal")
+    parser.add_argument("--root", action="store_true", help="the image has no standard user, as after a build")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
     args = parser.parse_args()
@@ -197,7 +198,7 @@ def main():
         inject_esp_kernel(base / DISK, disk, flat)
     with tempfile.TemporaryDirectory() as work:
         path = str(Path(work) / "qmp")
-        with boot(args, disk, fresh=True, standard_user=True, qmp=path, cpus=2) as guest, \
+        with boot(args, disk, fresh=True, standard_user=not args.root, qmp=path, cpus=2) as guest, \
                 socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(10)
             sock.connect(path)

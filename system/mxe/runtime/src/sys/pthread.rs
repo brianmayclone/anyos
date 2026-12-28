@@ -239,6 +239,13 @@ pub unsafe extern "C" fn pthread_create(out: *mut *mut Thread, attr: *const u64,
 
 /// Threads that wait for their `thread_resume`.
 static HELD: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+/// The locks that a fork holds, see `fork`.
+pub fn try_hold(held: &mut Vec<super::fork::Held>) -> Option<()> {
+    held.push(super::fork::try_hold(&HELD)?);
+    held.push(super::fork::try_hold(&KEYS)?);
+    held.push(super::fork::try_hold(&FIXED)?);
+    Some(())
+}
 
 pub unsafe extern "C" fn pthread_create_suspended_np(out: *mut *mut Thread, attr: *const u64, start: Start, argument: *mut c_void) -> c_int {
     let r = create(out, attr, start, argument, true);

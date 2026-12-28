@@ -96,6 +96,10 @@ impl std::ops::DerefMut for Guard {
     }
 }
 
+pub fn try_hold() -> Option<crate::sys::fork::Held> {
+    crate::sys::fork::try_hold(&DYLD)
+}
+
 pub fn lock() -> Guard {
     let mut guard = DYLD.lock().unwrap();
     guard.get_or_insert_with(Dyld::default);
@@ -217,6 +221,7 @@ impl Dyld {
         if self.images.is_empty() {
             #[cfg(target_arch = "x86_64")]
             choose(&slices, path)?;
+            crate::sys::fork::init();
             crate::place::release();
         }
         #[cfg(target_arch = "x86_64")]

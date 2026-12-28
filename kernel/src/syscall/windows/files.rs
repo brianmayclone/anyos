@@ -1331,9 +1331,12 @@ pub(super) fn create_directory(ptr: u64) -> Result<u64, u32> {
 }
 
 fn mkdir_mode(ptr: u64, requested: Option<u16>) -> Result<u64, u32> {
+    make_directory(&read_wxe_string(ptr, true).ok_or(87u32)?, requested)
+}
+
+pub(super) fn make_directory(name: &str, requested: Option<u16>) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
-    let name = read_wxe_string(ptr, true).ok_or(87u32)?;
-    let path = valid_path(&name)?;
+    let path = valid_path(name)?;
     // Programs create a path level by level and rely on 183 for the levels that
     // exist, also below a folder in which they may not create anything.
     let refused = || if path != WXE_DRIVE_C_ROOT && vfs::stat(&path).is_ok() { 183u32 } else { 5 };

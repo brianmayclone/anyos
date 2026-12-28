@@ -1277,10 +1277,10 @@ No license text that allows redistribution was found in the driver package. Must
 <a id="driver-input-intel-lpss"></a>
 ### Intel Serial IO I2C touchpads
 
-Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice is checked on the host only. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only. Bus timing follows the input clock of each generation. The Skylake to Lunar Lake numbers beyond the notebooks tested before are checked against a model and one emulated controller, not on a device.
+Apollo Lake and Gemini Lake: numbers and timing only checked on the host, no such notebook tested; the touchpad is asked at intervals, and one whose firmware reads the pins while it starts is not found. Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice follows the registers that the firmware placed and is checked on the host only, with the layout of a real notebook. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only. Bus timing follows the input clock of each generation. The Skylake to Lunar Lake numbers beyond the notebooks tested before are checked against a model and one emulated controller, not on a device.
 
 - **Models** `LPSS`, `DesignWare`, `I2C HID`, `Comet Lake LP`, `PNP0C50`
-- **Device IDs** `8086:9D60`, `8086:9D61`, `8086:9D62`, `8086:9D63`, `8086:9D64`, `8086:9D65`, `8086:A160`, `8086:A161`, `8086:9DC5`, `8086:9DC6`, `8086:9DE8`, `8086:9DE9`, `8086:9DEA`, `8086:9DEB`, `8086:A368`, `8086:A369`, `8086:A36A`, `8086:A36B`, `8086:02C5`, `8086:02C6`, `8086:02E8`, `8086:02E9`, `8086:02EA`, `8086:02EB`, `8086:06E8`, `8086:06E9`, `8086:06EA`, `8086:06EB`, `8086:A3E0`, `8086:A3E1`, `8086:A3E2`, `8086:A3E3`, `8086:34C5`, `8086:34C6`, `8086:34E8`, `8086:34E9`, `8086:34EA`, `8086:34EB`, `8086:4DC5`, `8086:4DC6`, `8086:4DE8`, `8086:4DE9`, `8086:4DEA`, `8086:4DEB`, `8086:A0C5`, `8086:A0C6`, `8086:A0D8`, `8086:A0D9`, `8086:A0E8`, `8086:A0E9`, `8086:A0EA`, `8086:A0EB`, `8086:43AD`, `8086:43AE`, `8086:43D8`, `8086:43E8`, `8086:43E9`, `8086:43EA`, `8086:43EB`, `8086:51C5`, `8086:51C6`, `8086:51D8`, `8086:51D9`, `8086:51E8`, `8086:51E9`, `8086:51EA`, `8086:51EB`, `8086:54C5`, `8086:54C6`, `8086:54E8`, `8086:54E9`, `8086:54EA`, `8086:54EB`, `8086:7A4C`, `8086:7A4D`, `8086:7A4E`, `8086:7A4F`, `8086:7A7C`, `8086:7A7D`, `8086:7ACC`, `8086:7ACD`, `8086:7ACE`, `8086:7ACF`, `8086:7AFC`, `8086:7AFD`, `8086:7E50`, `8086:7E51`, `8086:7E78`, `8086:7E79`, `8086:7E7A`, `8086:7E7B`, `8086:7750`, `8086:7751`, `8086:7778`, `8086:7779`, `8086:777A`, `8086:777B`, `8086:A850`, `8086:A851`, `8086:A878`, `8086:A879`, `8086:A87A`, `8086:A87B`
+- **Device IDs** `8086:5AAC`, `8086:5AAE`, `8086:5AB0`, `8086:5AB2`, `8086:5AB4`, `8086:5AB6`, `8086:5AB8`, `8086:5ABA`, `8086:31AC`, `8086:31AE`, `8086:31B0`, `8086:31B2`, `8086:31B4`, `8086:31B6`, `8086:31B8`, `8086:31BA`, `8086:9D60`, `8086:9D61`, `8086:9D62`, `8086:9D63`, `8086:9D64`, `8086:9D65`, `8086:A160`, `8086:A161`, `8086:9DC5`, `8086:9DC6`, `8086:9DE8`, `8086:9DE9`, `8086:9DEA`, `8086:9DEB`, `8086:A368`, `8086:A369`, `8086:A36A`, `8086:A36B`, `8086:02C5`, `8086:02C6`, `8086:02E8`, `8086:02E9`, `8086:02EA`, `8086:02EB`, `8086:06E8`, `8086:06E9`, `8086:06EA`, `8086:06EB`, `8086:A3E0`, `8086:A3E1`, `8086:A3E2`, `8086:A3E3`, `8086:34C5`, `8086:34C6`, `8086:34E8`, `8086:34E9`, `8086:34EA`, `8086:34EB`, `8086:4DC5`, `8086:4DC6`, `8086:4DE8`, `8086:4DE9`, `8086:4DEA`, `8086:4DEB`, `8086:A0C5`, `8086:A0C6`, `8086:A0D8`, `8086:A0D9`, `8086:A0E8`, `8086:A0E9`, `8086:A0EA`, `8086:A0EB`, `8086:43AD`, `8086:43AE`, `8086:43D8`, `8086:43E8`, `8086:43E9`, `8086:43EA`, `8086:43EB`, `8086:51C5`, `8086:51C6`, `8086:51D8`, `8086:51D9`, `8086:51E8`, `8086:51E9`, `8086:51EA`, `8086:51EB`, `8086:54C5`, `8086:54C6`, `8086:54E8`, `8086:54E9`, `8086:54EA`, `8086:54EB`, `8086:7A4C`, `8086:7A4D`, `8086:7A4E`, `8086:7A4F`, `8086:7A7C`, `8086:7A7D`, `8086:7ACC`, `8086:7ACD`, `8086:7ACE`, `8086:7ACF`, `8086:7AFC`, `8086:7AFD`, `8086:7E50`, `8086:7E51`, `8086:7E78`, `8086:7E79`, `8086:7E7A`, `8086:7E7B`, `8086:7750`, `8086:7751`, `8086:7778`, `8086:7779`, `8086:777A`, `8086:777B`, `8086:A850`, `8086:A851`, `8086:A878`, `8086:A879`, `8086:A87A`, `8086:A87B`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/i2c_hid/designware.rs](../kernel/src/drivers/input/i2c_hid/designware.rs)
 - **Evidence** [tests/drivers/i2c_hid.rs](../tests/drivers/i2c_hid.rs), [tests/drivers/lpss.rs](../tests/drivers/lpss.rs), [tests/drivers/i2c_sleep.rs](../tests/drivers/i2c_sleep.rs)
@@ -1298,7 +1298,7 @@ ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functio
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware.
+Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.
 
 - **Models** `i8042`
 - **License** MIT
@@ -1774,10 +1774,10 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-i219"></a>
 ### Intel PCH Ethernet
 
-Every I217, I218 and I219 from 8 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.
+Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.
 
-- **Models** `I217`, `I218`, `I219`
-- **Device IDs** `8086:153A`, `8086:153B`, `8086:155A`, `8086:1559`, `8086:15A0`, `8086:15A1`, `8086:15A2`, `8086:15A3`, `8086:156F`, `8086:1570`, `8086:15B7`, `8086:15B8`, `8086:15B9`, `8086:15D7`, `8086:15D8`, `8086:15E3`, `8086:15D6`, `8086:0D53`, `8086:0D55`, `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`, `8086:15FB`, `8086:15FC`, `8086:15F9`, `8086:15FA`, `8086:15F4`, `8086:15F5`, `8086:1A1E`, `8086:1A1F`, `8086:1A1C`, `8086:1A1D`, `8086:550C`, `8086:550D`, `8086:0DC7`, `8086:0DC8`, `8086:0DC5`, `8086:0DC6`, `8086:550A`, `8086:550B`, `8086:550E`, `8086:550F`, `8086:5510`, `8086:5511`, `8086:57A0`, `8086:57A1`, `8086:57B3`, `8086:57B4`, `8086:57B5`, `8086:57B6`, `8086:57B7`, `8086:57B8`, `8086:57B9`, `8086:57BA`
+- **Models** `82579`, `I217`, `I218`, `I219`
+- **Device IDs** `8086:1502`, `8086:1503`, `8086:153A`, `8086:153B`, `8086:155A`, `8086:1559`, `8086:15A0`, `8086:15A1`, `8086:15A2`, `8086:15A3`, `8086:156F`, `8086:1570`, `8086:15B7`, `8086:15B8`, `8086:15B9`, `8086:15D7`, `8086:15D8`, `8086:15E3`, `8086:15D6`, `8086:0D53`, `8086:0D55`, `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`, `8086:15FB`, `8086:15FC`, `8086:15F9`, `8086:15FA`, `8086:15F4`, `8086:15F5`, `8086:1A1E`, `8086:1A1F`, `8086:1A1C`, `8086:1A1D`, `8086:550C`, `8086:550D`, `8086:0DC7`, `8086:0DC8`, `8086:0DC5`, `8086:0DC6`, `8086:550A`, `8086:550B`, `8086:550E`, `8086:550F`, `8086:5510`, `8086:5511`, `8086:57A0`, `8086:57A1`, `8086:57B3`, `8086:57B4`, `8086:57B5`, `8086:57B6`, `8086:57B7`, `8086:57B8`, `8086:57B9`, `8086:57BA`
 - **License** MIT
 - **Source** [drivers/network/i219/mod.rs](../drivers/network/i219/mod.rs)
 - **Evidence** [tests/drivers/i219.rs](../tests/drivers/i219.rs)
@@ -2575,12 +2575,12 @@ Passive firmware enumeration only. No fan control.
 <a id="driver-power-buttons"></a>
 ### Lid, power button and sleep button
 
-Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM.
+Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM. Registers that the embedded controller needs while it is connected are within reach, checked in a VM.
 
 - **Models** `PNP0C0C`, `PNP0C0D`, `PNP0C0E`
 - **License** MIT
 - **Source** [drivers/platform/acpi_events.h](../drivers/platform/acpi_events.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/notebook.asl](../tests/power/notebook.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/partial.asl](../tests/power/partial.asl)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/notebook.asl](../tests/power/notebook.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/partial.asl](../tests/power/partial.asl), [tests/power/connect.asl](../tests/power/connect.asl)
 
 <a id="driver-power-backlight"></a>
 ### Panel brightness
@@ -3193,14 +3193,14 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. ARM64 QEMU virt with coherent direct DMA, GICv3 ITS MSI-X and INTx. HID and bulk-only storage on root ports.
+USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. ARM64 QEMU virt with coherent direct DMA, GICv3 ITS MSI-X and INTx. HID and bulk-only storage on root ports.
 
 - **Models** `QEMU xHCI`
 - **Device IDs** `1B36:000D`
 - **Class codes** `0C:03:30`
 - **License** MIT
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
-- **Evidence** [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/compat/arm64-usb.py](../tests/compat/arm64-usb.py)
+- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/compat/arm64-usb.py](../tests/compat/arm64-usb.py)
 
 ## Virtualization
 

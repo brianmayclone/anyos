@@ -463,5 +463,6 @@ pub fn timer_irq_handler(_irq: u8) {
         crate::task::scheduler::desktop_watch::tick();
     }
     super::power::quiet::tick();
+    crate::syscall::windows::processor::refresh_shared_data();
     crate::task::scheduler::schedule_tick();
 }

@@ -101,6 +101,13 @@ impl RootPort {
         (bound, false)
     }
 
+    /// Once all attempts are used up
+    pub fn try_again(&mut self) {
+        if matches!(self, Self::Pending(40..)) {
+            *self = Self::Pending(0);
+        }
+    }
+
     pub fn attempts(self) -> u8 {
         if let Self::Pending(attempts) = self { attempts } else { 0 }
     }
@@ -120,7 +127,14 @@ fn debounce_retry_and_replacement() {
     assert_eq!(p.scan(false, true, false, false), (false, false));
     assert_eq!(p.scan(false, false, true, false), (false, false));
     assert_eq!(p.scan(true, true, false, true), (false, true));
+    p = RootPort::Pending(39);
+    p.try_again();
+    assert_eq!(p.attempts(), 39);
+    p = RootPort::Pending(40);
+    p.try_again();
+    assert_eq!(p.scan(false, true, false, false), (false, true));
     p = RootPort::Bound;
+    p.try_again();
     assert_eq!(p.scan(false, true, false, true), (false, false));
     assert_eq!(p.scan(false, true, true, true), (true, false));
     assert_eq!(p.scan(false, true, false, true), (false, true));

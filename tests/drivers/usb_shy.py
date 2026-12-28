@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """USB 2 devices that are slow or particular when a host first speaks to them.
 
-    usb_shy.py --disk anyos-uefi.img --log shy.log slow|windows
+    usb_shy.py --disk anyos-uefi.img --log shy.log slow|windows|short|whole
 
 slow      gives no answer to the first two questions after every reset of the port
 windows   answers only hosts that asked for 64 bytes of the device descriptor
           before they reset the port and gave it an address
+short     gives no answer to a question for only 8 bytes, which Windows never asks
+whole     a full speed device that sends its whole description to any question
 
 The device passes the test when anyOS chooses its configuration. QEMU itself
 takes the address, so the pause after it cannot be measured here.
@@ -24,6 +26,12 @@ IO_ERROR = 3
 DEVICE = bytes.fromhex("12 01 0002 00 00 00 40 0912 0100 0100 000000 01")
 CONFIGURATION = bytes([9, 2, 32, 0, 1, 1, 0, 128, 50, 9, 4, 0, 0, 2, 255, 255, 0, 0,
                        7, 5, 129, 2, 0, 2, 0, 7, 5, 2, 2, 0, 2, 0])
+
+
+def device_configuration(kind):
+    if kind != "whole":
+        return CONFIGURATION
+    return CONFIGURATION.replace(bytes([0, 2, 0, 7]), bytes([64, 0, 0, 7])).removesuffix(bytes([0, 2, 0])) + bytes([64, 0, 0])
 
 
 class Device:
@@ -50,7 +58,13 @@ class Device:
                 return DEVICE
             self.refused += 1
             return None
-        return {0x100: DEVICE, 0x200: CONFIGURATION}.get(value, b"")[:size]
+        if self.kind == "short" and size <= 8:
+            self.refused += 1
+            return None
+        if self.kind == "whole" and value == 0x100:
+            self.refused += size < 18
+            return DEVICE
+        return {0x100: DEVICE, 0x200: device_configuration(self.kind)}.get(value, b"")[:size]
 
 
 def serve(sock, device, until):
@@ -60,8 +74,9 @@ def serve(sock, device, until):
 
     def endpoints():
         send(IFACES, struct.pack("<I32s32s32s32s", 1, b"\0", b"\xff", b"\xff", b"\0"))
+        bulk = 64 if device.kind == "whole" else 512
         types, packets = bytearray([255] * 32), [0] * 32
-        for at, kind, size in ((0, 0, 64), (16, 0, 64), (2, 2, 512), (17, 2, 512)):
+        for at, kind, size in ((0, 0, 64), (16, 0, 64), (2, 2, bulk), (17, 2, bulk)):
             types[at], packets[at] = kind, size
         send(EPS, types + bytes(64) + struct.pack("<32H", *packets))
 
@@ -81,7 +96,7 @@ def serve(sock, device, until):
         if kind == HELLO:
             wide = True
             endpoints()
-            send(CONNECT, bytes([2]) + DEVICE[4:7] + DEVICE[8:14])
+            send(CONNECT, bytes([1 if device.kind == "whole" else 2]) + DEVICE[4:7] + DEVICE[8:14])
         elif kind == RESET:
             device.reset()
         elif kind == SET_CONFIG:
@@ -99,7 +114,7 @@ def serve(sock, device, until):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("kind", choices=("slow", "windows"))
+    parser.add_argument("kind", choices=("slow", "windows", "short", "whole"))
     parser.add_argument("--disk", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--firmware", default="/usr/share/qemu/OVMF.fd")

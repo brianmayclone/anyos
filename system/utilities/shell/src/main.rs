@@ -687,6 +687,8 @@ struct ForegroundProcess {
     stdin_pipe: u32,
     command: String,
     extra_pipes: Vec<u32>,
+    /// The other programs of a pipeline.
+    others: Vec<u32>,
     /// Input from a file instead of the keyboard.
     input: Option<anyos_std::shell::InputFeed>,
     /// Output that goes to a file.
@@ -694,6 +696,13 @@ struct ForegroundProcess {
 }
 
 impl ForegroundProcess {
+    fn kill(&self) {
+        process::kill(self.tid);
+        for &tid in &self.others {
+            process::kill(tid);
+        }
+    }
+
     fn close_pipes(&self) {
         if self.stdout_pipe != 0 {
             ipc::pipe_close(self.stdout_pipe);
@@ -750,7 +759,15 @@ fn redraw_prompt_line(buf: &mut TerminalBuffer, shell: &libshellcommon::interpre
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
+/// Errors of commands in `$(command)`, shown once the line has started
+static mut SUBSTITUTION_ERRORS: Vec<u8> = Vec::new();
+
+fn substitution_errors() -> &'static mut Vec<u8> {
+    unsafe { &mut *core::ptr::addr_of_mut!(SUBSTITUTION_ERRORS) }
+}
+
 fn main() {
+    anyos_std::shell::on_substitution_errors(|errors| substitution_errors().extend_from_slice(errors));
     // Load environment from /System/env and collect aliases
     let alias_defs = libshellcommon::load_dotenv();
 
@@ -894,6 +911,7 @@ fn main() {
                         let mut out = BufOutput { buf: &mut buf };
                         shell.resume_pending_chain(&mut out, &mut app_builtins)
                     };
+                    buf.feed(&core::mem::take(substitution_errors()));
                     let mut chain_needs_fg = false;
                     for action in chain_actions {
                         match action {
@@ -931,6 +949,7 @@ fn main() {
                                         stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                         command: String::from(command.as_str()),
                                         extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                        others: Vec::new(),
                                         input,
                                         output,
                                     });
@@ -958,6 +977,7 @@ fn main() {
                                         stdin_pipe: 0,
                                         command: String::from(line.as_str()),
                                         extra_pipes: result.extra_pipes,
+                                        others: result.others,
                                         input: Some(result.input),
                                         output: None,
                                     });
@@ -988,7 +1008,7 @@ fn main() {
             match event[0] {
                 EVENT_WINDOW_CLOSE => {
                     if let Some(ref fg) = fg_proc {
-                        process::kill(fg.tid);
+                        fg.kill();
                         fg.close_pipes();
                     }
                     window::destroy(win_id);
@@ -1005,7 +1025,7 @@ fn main() {
                         2 => {
                             // Close
                             if let Some(ref fg) = fg_proc {
-                                process::kill(fg.tid);
+                                fg.kill();
                                 fg.close_pipes();
                             }
                             window::destroy(win_id);
@@ -1162,7 +1182,7 @@ fn main() {
                                             ipc::pipe_write(fg.stdin_pipe, &[ctrl_code]);
                                             // Ctrl+C: also kill the process
                                             if ctrl_code == 3 {
-                                                process::kill(fg.tid);
+                                                fg.kill();
                                             }
                                             // Ctrl+Z: send SIGTSTP
                                             if ctrl_code == 26 {
@@ -1227,6 +1247,7 @@ fn main() {
                                     let mut out = BufOutput { buf: &mut buf };
                                     shell.execute(&mut out, &mut app_builtins)
                                 };
+                                buf.feed(&core::mem::take(substitution_errors()));
 
                                 // Handle clear_screen flag from builtins
                                 if app_builtins.clear_flag {
@@ -1301,6 +1322,7 @@ fn main() {
                                                         stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                                         command: String::from(command.as_str()),
                                                         extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                                        others: Vec::new(),
                                                         input,
                                                         output,
                                                     });
@@ -1334,6 +1356,7 @@ fn main() {
                                                     stdin_pipe: 0,
                                                     command: String::from(line.as_str()),
                                                     extra_pipes: result.extra_pipes,
+                                                    others: result.others,
                                                     input: Some(result.input),
                                                     output: None,
                                                 });

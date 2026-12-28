@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // ID3D11Device: creation, capabilities and lifetime.
+#include "card.h"
 #include "device.h"
 #include "adapter.h"
 #include "context.h"
@@ -116,17 +117,27 @@ Hr d3d_create(void *adapter, unsigned driver, uintptr_t module,
         return 0x80070057;
     if (adapter) {
         if (((Object *)adapter)->methods != dx_adapter_methods) return UNSUPPORTED;
-        if (((DxBackend *)adapter)->venus) return UNSUPPORTED;
         driver = ((DxBackend *)adapter)->gpu ? 1 : 5;
     } else if (driver != 1 && driver != 5) return UNSUPPORTED;
     if (flags & 2) return 0x887a002d; // SDK component missing
     CreateDevice *real = builtin || !real_wanted(levels, count) ? NULL : real_provider();
     if (real) {
+        int card = WxeVulkanCard();
+        if (card) card_find();
         // Its IDXGIDevice returns this adapter, and through it this factory.
-        Hr hr = real(adapter ? adapter : &dx_backends[0].adapter, 0, 0, flags, levels, count, sdk,
+        Hr hr = real(adapter ? adapter : card_adapter(), 0, 0, flags, levels, count, sdk,
                      device, selected, context);
+        // A card without everything that Direct3D 11 needs. Later devices of
+        // this program then stay on the processor as well.
+        if (hr >> 31 && card) {
+            card_use(0);
+            hr = real(adapter ? adapter : card_adapter(), 0, 0, flags, levels, count, sdk,
+                      device, selected, context);
+            if (hr >> 31) card_use(1);
+        }
         if (!(hr >> 31)) return hr;
     }
+    if (adapter && ((DxBackend *)adapter)->venus) return UNSUPPORTED;
     if (flags & ~0xa9u) return UNSUPPORTED;
     int compatible = !levels;
     for (unsigned i = 0; i < count; ++i)

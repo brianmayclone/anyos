@@ -27,7 +27,7 @@ fn access_locked(root: u64, page: u64, offset: usize, data: &mut [u8], write: bo
     if entry & (PAGE_PRESENT | PAGE_USER) != PAGE_PRESENT | PAGE_USER {
         return (Access::Absent, 0);
     }
-    let shared = crate::syscall::windows::arm64::shared_data::is_frame;
+    let shared = crate::syscall::windows::shared_data::is_frame;
     if entry & PAGE_HUGE != 0 || entry & PTE_BORROWED != 0 && (write || !shared(entry & ADDR_MASK)) {
         return (Access::Denied, 0);
     }

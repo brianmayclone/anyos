@@ -56,6 +56,9 @@ fn main() -> u32 {
         return 1;
     }
     config::apply_system_config();
+    anyos_std::shell::on_substitution_errors(|errors| {
+        anyos_std::sys::con_write(&anyos_std::String::from_utf8_lossy(errors));
+    });
 
     // When launched with `--shell` (e.g. by `su`), skip the banner and login
     // prompt and drop straight into the shell using the already-set identity.

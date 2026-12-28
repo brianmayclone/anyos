@@ -344,6 +344,9 @@ fn find_raw_installer(esp: Option<u64>) -> drivers::storage::blockdev::BlockDevi
             // usb_poll is spawned only after mounting root. A newly connected
             // xHCI port needs separate discovery and debounce passes.
             delay_ms(200);
+            if attempt % 100 == 0 {
+                drivers::usb::xhci::try_again();
+            }
             drivers::usb::poll_all_controllers();
             drivers::usb::hub::poll_all(true);
         }

@@ -2379,7 +2379,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return crate::syscall::handlers::sys_gpu_venus(0, 0) as u64;
     }
     if nr == VENUS_CAPS {
-        return crate::syscall::vulkan::call([regs.r10, regs.rdx, 0, 0, 7, 0]);
+        // The highest bit of the size asks only for a card, never for the service.
+        let size = regs.rdx as u32;
+        let only = if size >> 31 != 0 { crate::syscall::vulkan::ONLY_A_CARD } else { 0 };
+        return crate::syscall::vulkan::call([regs.r10, (size & !(1 << 31)) as u64, only, 0, 7, 0]);
     }
     if nr == VIRGL_OPEN {
         return virgl_host::open(pd).unwrap_or(0);

@@ -43,6 +43,7 @@ impl ShellOutput for Output {
 fn relay(
     tid: u32,
     pipe: u32,
+    errors: u32,
     stdin: u32,
     mut input: Option<shell::InputFeed>,
     mut output: Option<shell::FileOutput>,
@@ -67,6 +68,9 @@ fn relay(
         if let Some(output) = &mut output {
             output.save(exit.is_some());
         }
+        if errors != 0 {
+            relay_errors(errors);
+        }
         let count = if left == 0 { 0 } else { ipc::pipe_read(pipe, &mut buf) };
         if exit.is_some() {
             left = left.saturating_sub(count as usize);
@@ -75,6 +79,9 @@ fn relay(
             if let Some(code) = exit {
                 let saved = output.take().map_or(Ok(()), shell::FileOutput::finish);
                 ipc::pipe_close(pipe);
+                if errors != 0 {
+                    ipc::pipe_close(errors);
+                }
                 return match saved {
                     Ok(()) => code,
                     Err(message) => {
@@ -87,6 +94,21 @@ fn relay(
             continue;
         }
         fs::write(1, &buf[..count as usize]);
+    }
+}
+
+/// Passes on what is there now, so that others who still write do not hold up
+/// the shell.
+fn relay_errors(pipe: u32) {
+    let mut buf = [0u8; 4096];
+    let mut left = shell::PIPE_ROOM;
+    while left != 0 {
+        let count = ipc::pipe_read(pipe, &mut buf);
+        if count == 0 || count == u32::MAX {
+            return;
+        }
+        fs::write(2, &buf[..count as usize]);
+        left = left.saturating_sub(count as usize);
     }
 }
 
@@ -141,7 +163,7 @@ fn foreground(
         127
     } else {
         terminal::fit(stdin);
-        relay(tid, pipe, keys, input, output)
+        relay(tid, pipe, 0, keys, input, output)
     };
     if stdin != 0 {
         ipc::pipe_close(stdin);
@@ -198,11 +220,11 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 ..
             } => foreground(&path, &args, redirect, input_data),
             ShellAction::RunPipeline { line, input_data } => {
-                let Some(p) = shell::run_pipeline(&line, &state.cwd, &mut state.pipe_counter, input_data)
+                let Some(p) = shell::run_pipeline_apart(&line, &state.cwd, &mut state.pipe_counter, input_data)
                 else {
                     return 1;
                 };
-                let code = relay(p.last_tid, p.display_pipe, 0, Some(p.input), None);
+                let code = relay(p.last_tid, p.display_pipe, p.errors_pipe, 0, Some(p.input), None);
                 for pipe in p.extra_pipes {
                     ipc::pipe_close(pipe);
                 }

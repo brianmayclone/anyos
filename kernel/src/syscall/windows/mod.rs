@@ -50,6 +50,10 @@ mod debugger;
 #[path = "debugger_arm64.rs"]
 mod debugger;
 mod priority;
+#[cfg_attr(target_arch = "x86_64", path = "processor_x86.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "processor_arm64.rs")]
+pub(crate) mod processor;
+pub(crate) mod shared_data;
 mod power;
 mod library;
 mod restrict;
@@ -424,6 +428,8 @@ pub fn register_process(init: WxeProcessInit) {
         accelerators: [None; 8],
         modules,
     });
+    #[cfg(target_arch = "x86_64")]
+    processor::set_programs(table.len());
     drop(table);
     drop(previous);
 }
@@ -536,7 +542,10 @@ fn detach_process(pd: u64) -> Remains {
     }
     let process = {
         let mut table = WXE_PROCESSES.lock();
-        table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i))
+        let ended = table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i));
+        #[cfg(target_arch = "x86_64")]
+        processor::set_programs(table.len());
+        ended
     };
     // After the removal nobody can address the windows of this process.
     ui::peers::finish_process(pd);
@@ -953,8 +962,13 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             // Validate parentage before consulting UI state. Never hold the
             // process table lock across a scheduler call.
             let release = nr == 0x02a0 && a3 != 0;
-            return match crate::task::scheduler::poll_windows_child(a1 as u32, release) {
-                Some(Some(code)) if release || write_user_u32(a2, code) => 1,
+            let state = crate::task::scheduler::poll_windows_child(a1 as u32, release)
+                .or_else(|| faults::child_code(a1 as u32).map(Some));
+            return match state {
+                Some(Some(code)) if release || write_user_u32(a2, code) => {
+                    faults::forget_child(a1 as u32);
+                    1
+                }
                 Some(None) if nr == 0x02db => {
                     let idle = WXE_PROCESSES.lock().iter().any(|p| {
                         p.identity.is_some_and(|(pid, _)| pid == a1 as u32) && p.ui.input_idle
@@ -1188,7 +1202,14 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             0
         }),
         0x0290 if named_pipe::lookup(a1).is_some() => return 3,
-        0x0290 => return files::file_type(a1).unwrap_or(0),
+        0x0290 => {
+            // FILE_TYPE_UNKNOWN stands for both, the error tells them apart.
+            let kind = files::file_type(a1);
+            if !matches!(kind, Some(1..)) {
+                write_user_u32(last_error_address(), if kind.is_some() { 0 } else { 6 });
+            }
+            return kind.unwrap_or(0);
+        }
         0x02d4 => return files::volume_information(regs, a1, a2, a3 as u32, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
@@ -1536,9 +1557,9 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
 }
 
 fn filetime_now() -> u64 {
-    crate::time::wall_clock_unix_ms()
-        .saturating_add(UNIX_TO_WINDOWS_EPOCH_SECS * 1000)
-        .saturating_mul(WINDOWS_TICK_HZ / 1000)
+    // As exact as the time in shared_data.rs, or it would seem to go back.
+    crate::time::wall_clock_unix_ns() / (1_000_000_000 / WINDOWS_TICK_HZ)
+        + UNIX_TO_WINDOWS_EPOCH_SECS * WINDOWS_TICK_HZ
 }
 
 // PE32+ SystemBasicInformation. Expose the guest frame inventory, not
@@ -1850,7 +1871,7 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         .map(|(start, end, initial, prot, mapped)| {
             (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
         });
-    let region = region.or_else(|| sections::query_fixed(pd, page).or_else(|| shared_region(page)));
+    let region = region.or_else(|| shared_data::region(page).or_else(|| sections::query_fixed(pd, page)));
     // The PE loader maps the user stack eagerly, outside the private
     // reservation allocator. Use kernel-owned limits, never the writable
     // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
@@ -1962,6 +1983,10 @@ fn nt_protect_virtual_memory(
     if restrict::code_blocked(new_protect as u32) {
         return STATUS_DYNAMIC_CODE_BLOCKED;
     }
+    if shared_data::region(addr).is_some() {
+        write_user_u32(last_error_address(), 5); // the PE32+ stub only returns FALSE
+        return STATUS_ACCESS_DENIED;
+    }
     // PE images have private frames.
     if let Some((_, limit)) = current_process_pd().and_then(|pd| image_region(pd, addr)) {
         let start = addr & !(PAGE_SIZE - 1);
@@ -2020,7 +2045,7 @@ fn nt_protect_virtual_memory(
             if !write_user_u32(old_protect_ptr, old) {
                 return STATUS_ACCESS_VIOLATION;
             }
-        } else if narrow || shared_region(start).is_some() {
+        } else if narrow {
             // Neither an image nor private memory, such as a thread stack.
             return STATUS_ACCESS_DENIED;
         } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
@@ -2599,7 +2624,7 @@ fn nt_create_file(
         write_io_status(io_status, STATUS_INVALID_PARAMETER, 0);
         return STATUS_INVALID_PARAMETER;
     }
-    let status = nt_open_path(&path, desired_access, creation, share as u32, file_handle_ptr, io_status);
+    let status = nt_open_path(&path, desired_access, creation, share as u32, options, file_handle_ptr, io_status);
     if temporary && status == STATUS_SUCCESS {
         if let Some(handle) = read_user_u64(file_handle_ptr) {
             sharing::delete_on_close(handle);
@@ -2622,8 +2647,49 @@ fn nt_open_file(
             return status;
         }
     };
-    let Some(share) = stack_arg(regs, 5) else { return STATUS_ACCESS_VIOLATION };
-    nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, file_handle_ptr, io_status)
+    let (Some(share), Some(options)) = (stack_arg(regs, 5), stack_arg(regs, 6)) else { return STATUS_ACCESS_VIOLATION };
+    nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, options, file_handle_ptr, io_status)
+}
+
+/// Whether the name is what FILE_DIRECTORY_FILE or FILE_NON_DIRECTORY_FILE
+/// asks for. A missing directory is made here. Returns how to open the name
+/// afterwards, and whether it is new.
+fn nt_open_kind(path: &str, creation: u64, options: u64) -> Result<(u64, bool), u32> {
+    const DIRECTORY: u64 = 0x1;
+    const NO_DIRECTORY: u64 = 0x40;
+    let (wanted, unwanted) = (options & DIRECTORY != 0, options & NO_DIRECTORY != 0);
+    if !wanted && !unwanted || is_null_device(path) || is_console_input_name(path) || is_console_output_name(path) {
+        return Ok((creation, false));
+    }
+    if wanted && (unwanted || matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING)) {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    // Missing names and refused paths get their status from the open itself.
+    let Some(native) = dos_path_to_native(path) else { return Ok((creation, false)) };
+    // A restricted program does not learn what a closed path is.
+    if matches!(crate::fs::vfs::confined::read(&native), Err(crate::fs::vfs::FsError::PermissionDenied)) {
+        return Err(STATUS_ACCESS_DENIED);
+    }
+    match crate::fs::vfs::stat(&native) {
+        Ok(_) if creation == CREATE_NEW => Err(STATUS_OBJECT_NAME_COLLISION),
+        Ok(found) => match found.file_type == crate::fs::file::FileType::Directory {
+            true if unwanted => Err(0xC000_00BA),  // STATUS_FILE_IS_A_DIRECTORY
+            false if wanted => Err(0xC000_0103),   // STATUS_NOT_A_DIRECTORY
+            _ => Ok((creation, false)),
+        },
+        Err(crate::fs::vfs::FsError::NotFound) if wanted && creation != OPEN_EXISTING => {
+            match files::make_directory(path, None) {
+                Ok(_) => Ok((OPEN_EXISTING, true)),
+                Err(183) if creation == OPEN_ALWAYS => Ok((OPEN_EXISTING, false)),
+                Err(183) => Err(STATUS_OBJECT_NAME_COLLISION),
+                Err(3) => Err(STATUS_OBJECT_PATH_NOT_FOUND),
+                Err(112) => Err(0xC000_007F), // STATUS_DISK_FULL
+                Err(123) => Err(STATUS_OBJECT_NAME_INVALID),
+                Err(_) => Err(STATUS_ACCESS_DENIED),
+            }
+        }
+        Err(_) => Ok((creation, false)),
+    }
 }
 
 fn nt_open_path(
@@ -2631,6 +2697,7 @@ fn nt_open_path(
     desired_access: u64,
     creation: u64,
     share: u32,
+    options: u64,
     file_handle_ptr: u64,
     io_status: u64,
 ) -> u32 {
@@ -2639,7 +2706,11 @@ fn nt_open_path(
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
     }
-    let (status, info) = match open_wxe_file_handle(path, desired_access, creation, share, false) {
+    let opened = nt_open_kind(path, creation, options).and_then(|(creation, new)| {
+        open_wxe_file_handle(path, desired_access, creation, share, false)
+            .map(|(handle, info)| (handle, if new { FILE_CREATED } else { info }))
+    });
+    let (status, info) = match opened {
         Ok((handle, info)) if write_user_u64(file_handle_ptr, handle) => (STATUS_SUCCESS, info),
         Ok((handle, _)) => {
             nt_close(handle);
@@ -3769,7 +3840,7 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     read_user_u64(regs.rsp.checked_add(offset)?)
 }
 #[cfg(target_arch = "aarch64")]
-use arm64::{argument as stack_arg, shared_data::region as shared_region, PROCESSOR};
+use arm64::{argument as stack_arg, PROCESSOR};
 #[cfg(target_arch = "x86_64")]
 /// PROCESSOR_ARCHITECTURE_AMD64 and PROCESSOR_AMD_X8664
 const PROCESSOR: (u8, u32) = (9, 8664);
@@ -3828,10 +3899,4 @@ fn align_up(value: u64, align: u64) -> u64 {
         .checked_add(align - 1)
         .map(|v| v & !(align - 1))
         .unwrap_or(u64::MAX)
-}
-
-/// The page of shared_data.rs exists only on ARM64 so far.
-#[cfg(target_arch = "x86_64")]
-fn shared_region(_: u64) -> Option<(u64, u64, u32, u32, u32)> {
-    None
 }

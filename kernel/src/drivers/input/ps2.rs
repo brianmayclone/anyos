@@ -391,6 +391,35 @@ pub(crate) fn probe(
     Some(Devices::new(keyboard, mouse))
 }
 
+/// A keyboard whose controller has no mouse port according to the firmware.
+/// Embedded controllers of notebooks need not expect commands for a port that
+/// they lack, nor the commands that switch the ports. So this uses only the
+/// configuration byte and the usual start of a keyboard.
+/// The caller must mask IRQ1. After None it may try the other ways.
+pub(crate) fn probe_keyboard_port(
+    io: &mut impl Io,
+    mut stage: impl FnMut(&'static &'static str),
+) -> Option<Devices> {
+    let mut controller = Controller { io };
+    stage(&"PS/2 keyboard port only");
+    controller.drain()?;
+    let config = controller.read_stable_config()? | TRANSLATE;
+    controller.write_config((config | CLOCK_KEYBOARD_DISABLED) & !IRQ_KEYBOARD)?;
+    controller.drain()?;
+    controller.write_config((config | IRQ_KEYBOARD) & !CLOCK_KEYBOARD_DISABLED)?;
+    // Keyboards name themselves with two bytes. Some say nothing.
+    if controller.command_ack(false, 0xf2)? {
+        for _ in 0..2 {
+            controller.receive(false, |_| true);
+        }
+    }
+    controller.command_ack(false, 0xf5)?;
+    controller.optional_keyboard_setting(0xed, 0)?;
+    controller.optional_keyboard_setting(0xf3, 0)?;
+    controller.device_command(false, 0xf4)?;
+    Some(Devices::new(true, None))
+}
+
 /// Reset a firmware-enumerated AT keyboard. A successful BAT restores the
 /// standard keyboard defaults, including scan-code set 2. Controller
 /// translation lets the existing decoder consume set 1.
@@ -519,6 +548,13 @@ impl<T: Io> Controller<'_, T> {
 /// firmware. The explicit boot opt-out still prohibits any port access.
 pub(crate) fn should_probe(disabled: bool, absent: bool, uefi: bool, aml: bool, requested: bool) -> bool {
     !disabled && (!absent || uefi || aml || requested)
+}
+
+/// `described`: the tables name a keyboard port alone. Whoever asks for the
+/// handover by the firmware at the start gets that way instead, in case the
+/// tables keep silent about a mouse port.
+pub(crate) fn keyboard_port_first(described: bool, requested: bool) -> bool {
+    described && !requested
 }
 
 /// Observe both edges of translated Space before touching the controller.

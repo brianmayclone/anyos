@@ -15,7 +15,7 @@ const ATTEMPTS: u32 = 3;
 pub(in crate::drivers::usb) const EMPTY: &str = "xHCI: device disconnected";
 
 pub(in crate::drivers::usb) fn renew(addr: u8) -> ResultHC<UsbDevice> {
-    let (path, port, op, bdf) = {
+    let (path, port, op, bdf, packet) = {
         let mut guard = XHCI_CTRL.lock();
         let ctrl = guard.owner_mut(addr).ok_or(EMPTY)?;
         let idx = ctrl.slot(addr)?;
@@ -24,7 +24,7 @@ pub(in crate::drivers::usb) fn renew(addr: u8) -> ResultHC<UsbDevice> {
         if slot.hub_ports != 0 {
             return Err("xHCI: hubs cannot be reset alone");
         }
-        let found = (slot.path, slot.port, ctrl.op_base, ctrl.bdf);
+        let found = (slot.path, slot.port, ctrl.op_base, ctrl.bdf, slot.packet);
         ctrl.disable(idx);
         if ctrl.halted {
             return Err("xHCI: halted");
@@ -44,10 +44,10 @@ pub(in crate::drivers::usb) fn renew(addr: u8) -> ResultHC<UsbDevice> {
                 continue;
             }
         };
-        delay_ms(10);
+        delay_ms(RECOVERY_MS);
         let mut guard = XHCI_CTRL.lock();
         let ctrl = guard.hosts.iter_mut().find(|c| c.bdf == bdf).ok_or("xHCI: controller gone")?;
-        match ctrl.attach(path, speed, addr) {
+        match ctrl.attach(path, speed, addr, Some(packet)) {
             Ok(device) => return Ok(device),
             Err(error) => last = error,
         }

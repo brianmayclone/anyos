@@ -8902,5 +8902,20 @@
   "This package is for Fedora, openSUSE and similar systems. Look for the program as a .deb package or as an AppImage.": "Questo pacchetto è per Fedora, openSUSE e sistemi simili. Cerca il programma come pacchetto .deb o come AppImage.",
   "This program is for computers with another kind of processor. Look for a version for x86-64, which is also called amd64.": "Questo programma è per computer con un altro tipo di processore. Cerca una versione per x86-64, detta anche amd64.",
   "Take notes in an outline, link pages and keep a journal.": "Prendi appunti in una struttura, collega pagine e tieni un diario.",
-  "Write notes in Markdown and keep them as plain files.": "Scrivi note in Markdown e conservale come semplici file."
+  "Write notes in Markdown and keep them as plain files.": "Scrivi note in Markdown e conservale come semplici file.",
+  "Keyboard and touchpad": "Tastiera e touchpad",
+  "No input received yet": "Nessun input ricevuto finora",
+  "Press a key or move the pointer.": "Premi un tasto o muovi il puntatore.",
+  "If nothing happens, take a photo of this page. Then connect a USB keyboard or mouse to continue.": "Se non succede nulla, fotografa questa pagina, poi collega una tastiera o un mouse USB.",
+  "Built-in keyboard works": "La tastiera integrata funziona",
+  "Built-in keyboard found, but no key has arrived": "Tastiera integrata rilevata, ma nessun tasto ricevuto",
+  "Built-in keyboard not found": "Tastiera integrata non trovata",
+  "Touchpad works": "Il touchpad funziona",
+  "Touchpad ready, but no movement has arrived": "Touchpad pronto, ma nessun movimento ricevuto",
+  "Touchpad found, but it does not answer": "Touchpad rilevato, ma non risponde",
+  "Touchpad not found": "Touchpad non trovato",
+  "USB keyboard and mouse connected": "Tastiera e mouse USB collegati",
+  "USB keyboard connected": "Tastiera USB collegata",
+  "USB mouse connected": "Mouse USB collegato",
+  "No USB keyboard or mouse connected": "Nessuna tastiera o mouse USB collegato"
 }

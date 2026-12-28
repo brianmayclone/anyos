@@ -51,6 +51,9 @@ struct Model {
     fault: Option<u32>,
     ignore: Option<u32>,
     reclaim: bool,
+    /// The PHY does not answer until its power was switched.
+    silent: bool,
+    toggles: u32,
     commands: Vec<u32>,
 }
 impl Model {
@@ -68,6 +71,8 @@ impl Model {
             fault: None,
             ignore: None,
             reclaim: false,
+            silent: false,
+            toggles: 0,
             commands: Vec::new(),
         };
         m.write(0x5400, 0x44332202);
@@ -94,12 +99,20 @@ impl Bus for Model {
         if self.ignore == Some(reg) {
             return;
         }
+        if reg == CTRL && value & 1 << 16 != 0 {
+            assert_eq!(value & 1 << 17, 0);
+            self.toggles += 1;
+            self.silent = false;
+        }
         let slot = &mut self.words[(reg / 4) as usize];
         *slot = value;
         if reg != MDIC {
             return;
         }
         self.commands.push(value);
+        if self.silent {
+            return;
+        }
         if let Some(f) = self.fault {
             *slot = f;
             return;
@@ -509,7 +522,7 @@ fn stays_off_while_firmware_holds_the_phy_after_waking() {
 #[test]
 fn every_generation_is_known_once() {
     use Family::*;
-    for (family, count) in [(Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
+    for (family, count) in [(Cougar, 2), (Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
         let ids = (0..=u16::MAX).filter(|&id| crate::family(id) == Some(family));
         assert_eq!(ids.count(), count, "{family:?}");
     }
@@ -580,4 +593,81 @@ fn core_ultra_sleeps_less_deeply() {
     let nic = setup(m).unwrap();
     assert_eq!(nic.bus.read(0x5bc0), 0x0080_0001);
     assert_eq!(nic.bus.upper[&(770, 21)], 0x1f01);
+}
+
+fn cougar() -> Model {
+    let mut m = Model::new();
+    m.family = Family::Cougar;
+    m.phy[3] = 0x0092;
+    m
+}
+#[test]
+fn chips_of_2011_and_2012_get_their_own_settings() {
+    for id in [0x1502, 0x1503] {
+        assert_eq!(family(id), Some(Family::Cougar));
+        assert_eq!(name(id), Some("Intel 82579 Gigabit Ethernet"));
+        let config = config(id);
+        assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
+    }
+    let nic = setup(cougar()).unwrap();
+    // Slow access comes before all other registers of the PHY.
+    assert_eq!(nic.bus.upper[&(769, 16)], 0x400);
+    let first_write = nic.bus.commands.iter().position(|c| c & 1 << 26 != 0).unwrap();
+    assert_eq!(nic.bus.commands[first_write] as u16, 769 << 5);
+    // Two thresholds that keep a noisy link up
+    let values: Vec<_> = nic.bus.commands.iter().filter(|&&c| matches!(c >> 16, 0x450 | 0x451)).map(|&c| c as u16).collect();
+    assert_eq!(values, [0x084f, 0x34, 0x2411, 5]);
+    assert_eq!(nic.bus.phy[0], 0x1200);
+    assert_eq!(nic.bus.read(TX + 0x40), 0x0d80_0000);
+}
+#[test]
+fn the_phy_must_belong_to_the_generation() {
+    let mut old = cougar();
+    old.phy[3] = 0xa6;
+    assert!(setup(old).is_err());
+    let mut new = Model::new();
+    new.phy[3] = 0x92;
+    assert!(setup(new).is_err());
+}
+#[test]
+fn chips_of_2011_and_2012_follow_the_link() {
+    // Status, gap, latency, sleep of the link allowed, preambles, beacon
+    for (status, gap, latency, sleep, preamble, beacon) in [
+        (0x02, 0xff, 0, 0x4000, 0x1000, 3),
+        (0x03, 0x08, 1, 0x4000, 0, 3),
+        (0x42, 0x08, 1, 0, 0x1000, 0),
+        (0x43, 0x08, 1, 0, 0, 0),
+        (0x83, 0x08, 1, 0, 0, 0),
+    ] {
+        let mut m = cougar();
+        m.upper.insert((770, 17), 0x4001);
+        m.upper.insert((770, 16), 0x7204);
+        let mut nic = setup(m).unwrap();
+        nic.start().unwrap();
+        nic.bus.write(STATUS, status);
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.read(TIPG) & 0x3ff, gap);
+        assert_eq!((nic.bus.phy[16], nic.bus.phy[17]), (0x3412, latency));
+        assert_eq!(nic.bus.upper[&(770, 17)], sleep | 1);
+        assert_eq!(nic.bus.upper[&(770, 16)], 0x204 | preamble);
+        assert_eq!(nic.bus.read(0x24) & 7, beacon);
+        // Registers of later generations stay untouched.
+        assert!(!nic.bus.upper.contains_key(&(772, 28)));
+        assert!(!nic.bus.upper.contains_key(&(776, 20)));
+        assert_eq!(nic.bus.read(EXTCNF) & 32, 0);
+    }
+}
+#[test]
+fn a_silent_phy_of_2011_is_switched_off_and_on() {
+    for (firmware, works) in [(1 << 6, true), (0, false)] {
+        let mut m = cougar();
+        m.write(0x5b54, firmware);
+        m.silent = true;
+        assert_eq!(setup(m).is_ok(), works);
+    }
+    // One that answers keeps its power.
+    let mut m = cougar();
+    m.write(0x5b54, 1 << 6);
+    let nic = setup(m).unwrap();
+    assert_eq!(nic.bus.toggles, 0);
 }

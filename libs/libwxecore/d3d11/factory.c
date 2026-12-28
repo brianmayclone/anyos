@@ -2,6 +2,7 @@
 // IDXGIFactory2 to IDXGIFactory5. No stereo display, no shared resources and no occlusion
 // notifications. An application then has to present without them.
 #include "factory.h"
+#include "card.h"
 #include "device.h"
 #include "swap_create.h"
 #include "../graphics_stats.h"
@@ -123,6 +124,7 @@ __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     list->base = (Object){list_methods,1};
     Hr hr = factory_query(&list->base,id,out);
     if (!hr) {
+        card_find();
         for (unsigned i = 0; i < VENUS_SLOTS; ++i) {
             const AdapterDesc *venus = dx_venus_adapter(i);
             if (venus) list->adapters[list->count++].venus = venus;

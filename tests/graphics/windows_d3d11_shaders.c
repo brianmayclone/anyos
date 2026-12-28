@@ -92,7 +92,8 @@ int main(int count, char **words) {
     NEED(ID3D11Device_CreateTexture2D(device, &big, NULL, &last));
     big.Usage = D3D11_USAGE_STAGING, big.BindFlags = 0, big.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
     NEED(ID3D11Device_CreateTexture2D(device, &big, NULL, &check));
-    for (UINT i = 1; i <= 1200; i++) {
+    const UINT turns = count > 2 ? atoi(words[2]) : 1200; // 0 for measuring only the drawing
+    for (UINT i = 1; i <= turns; i++) {
         ID3D11Texture2D *texture;
         NEED(ID3D11Device_CreateTexture2D(device, &big, NULL, &texture));
         NEED(ID3D11DeviceContext_Map(c, (void *)texture, 0, D3D11_MAP_WRITE, 0, &seen));

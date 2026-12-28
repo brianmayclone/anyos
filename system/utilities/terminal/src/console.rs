@@ -26,6 +26,7 @@ impl Request {
             pipe_id: self.output,
             stdin_pipe: self.input,
             extra_pipes: Vec::new(),
+            others: Vec::new(),
             input: None,
             output: None,
             command: String::new(),

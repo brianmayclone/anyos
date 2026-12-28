@@ -351,6 +351,8 @@ in user32 reads the same cached capset as native GPU query 6. Pass a writable
 request is invalid or the device has no usable protocol description. The
 first words describe the wire format and Vulkan XML version. These values
 do not establish device availability, Vulkan API support or an installed ICD.
+Without a card the graphics service answers. With the highest bit of `bytes` set, only a
+card does, and the service is not started.
 
 `unsigned WxeVenusOpen(void)` requests a protocol context through GPU syscall
 523. It returns one only if the device accepts creation for the caller or

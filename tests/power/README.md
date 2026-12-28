@@ -172,6 +172,14 @@ together with [notebook.asl](notebook.asl) and pass each with `-acpitable`.
 The serial log must report `events on` with `controller=1` and `PS/2
 keyboard set up again after ACPI`. Typing in Terminal must still work.
 
+## Controllers that need registers
+
+[connect.asl](connect.asl) has a `_REG` method that reads a register no table
+touches while it loads. The method runs once, when the controller is connected.
+Compile it alone and pass it with `-acpitable`. The machine needs its HPET
+(`-M q35,hpet=on`). The serial log must report `events on: lid=open`. With
+`lid=closed` the register was out of reach.
+
 ## Switching off
 
 Before the other CPUs stop, the power worker lets the firmware prepare (`_PTS`)

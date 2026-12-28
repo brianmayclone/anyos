@@ -290,16 +290,34 @@ fn chosen_address_lies_below_everything_in_use() {
     // Graphics, bridges and controllers of a notebook with 48 GiB
     let used = [0x60_0000_0000u64, 0x40_0000_0000, 0x60_1a00_0000, 0x5200_0000, 0xc000_0000, 0x5000_0000];
     let found = window::candidates(used.iter().copied(), 0x4c80_0001, 0xc_b380_0001);
-    assert_eq!(found, [Some(0x3f_fff0_0000), Some(0x4ff0_0000)]);
+    assert_eq!(found[1..], [Some(0x3f_fff0_0000), Some(0x4ff0_0000)]);
+}
+
+#[test]
+fn next_to_the_other_registers_comes_first() {
+    // A graphics card fills the start of both ranges that the firmware
+    // allows, 0x50000000-0xbfffffff and 0x4000000000-0x7fffffffff. The last
+    // page of each bridge window counts as in use, too.
+    let used = [0x42_0210_0000u64, 0x42_0212_0000, 0x5148_0000, 0x42_0213_4000, 0x42_0213_c000,
+        0x42_0213_a000, 0x42_0213_0000, 0xfe01_0000, 0x5000_0000, 0x510f_f000, 0x40_0000_0000,
+        0x42_01ff_f000, 0xc000_0000];
+    let found = window::candidates(used.iter().copied(), 0x5000_0001, 0x4_b000_0001);
+    assert_eq!(found, [Some(0x42_0220_0000), Some(0x3f_fff0_0000), None]);
+    // The size of the last one is unknown, but not above its alignment.
+    let found = window::candidates([0x40_0000_0000u64, 0x60_1000_0000].into_iter(), 0x5000_0000, 0x4_b000_0000);
+    assert_eq!(found[0], Some(0x60_2000_0000));
+    // Nothing fits above a register range that may reach the end.
+    let found = window::candidates([0x40_0000_0000u64].into_iter(), 0x5000_0000, 0x4_b000_0000);
+    assert_eq!(found[0], None);
 }
 
 #[test]
 fn no_address_without_room() {
     // Registers start right at the end of memory, and nothing lies above
     let used = [0x4c80_0000u64];
-    assert_eq!(window::candidates(used.iter().copied(), 0x4c80_0000, 0x40_0010_0000 + (1 << 30))[1], None);
+    assert_eq!(window::candidates(used.iter().copied(), 0x4c80_0000, 0x40_0010_0000 + (1 << 30))[2], None);
     let found = window::candidates(used.iter().copied(), 0x4c80_0000, 0);
-    assert_eq!(found, [Some(0x40_3ff0_0000), None]);
+    assert_eq!(found, [None, Some(0x40_3ff0_0000), None]);
     // Unreadable host bridge
-    assert_eq!(window::candidates([].into_iter(), 0, 0)[1], None);
+    assert_eq!(window::candidates([].into_iter(), 0, 0)[2], None);
 }

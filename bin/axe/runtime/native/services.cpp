@@ -123,7 +123,7 @@ void lookup(void **out, const char16_t *name) {
 V int service_add(void *, const char16_t **name, void **binder, bool, int) __asm__("_ZN7android18ServiceManagerShim10addServiceERKNS_8String16ERKNS_2spINS_7IBinderEEEbi");
 int service_add(void *, const char16_t **name, void **binder, bool, int) { publish(*name, *binder); return 0; }
 #define LOOKUP(n, sym) V strong n(void *, const char16_t **name) __asm__(sym "ServiceERKNS_8String16E"); \
-  strong n(void *, const char16_t **name) { strong found; lookup(&found.object, *name); return found; }
+  strong n(void *, const char16_t **name) { void *found; lookup(&found, *name); return strong(found); }
 LOOKUP(service_get, "_ZNK7android18ServiceManagerShim10get")
 LOOKUP(service_check, "_ZNK7android18ServiceManagerShim12check")
 LOOKUP(service_wait, "_ZN7android18ServiceManagerShim14waitFor")

@@ -16,6 +16,24 @@ mod ps2_led;
 #[cfg(target_arch = "x86_64")]
 pub mod vmmouse;
 
+/// Whether any device has sent a key or a movement. Setup needs to know if the
+/// person in front of it can do anything at all.
+static USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+fn note_use() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if !USED.load(Relaxed) {
+        USED.store(true, Relaxed);
+    }
+}
+#[cfg(target_arch = "x86_64")]
+fn used(start_over: bool) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    if start_over {
+        USED.store(false, Relaxed);
+    }
+    USED.load(Relaxed)
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod legacy {
     use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -76,6 +94,11 @@ pub(crate) mod legacy {
             | u32::from(seen & (0x0f | SETUP_MAKE))
             | (u32::from(super::keyboard::irq_seen()) << 4)
             | (u32::from(PORTS.load(Ordering::Acquire)) << 5)
+            | (u32::from(super::i2c_hid::found()) << 19)
+            | (u32::from(super::i2c_hid::is_available()) << 20)
+            | (u32::from(super::i2c_hid::moved()) << 21)
+            | (crate::drivers::usb::hid::connected() << 22)
+            | (u32::from(super::used(seen & SETUP_STARTED == 0)) << 24)
     }
 
     static PORTS: AtomicU8 = AtomicU8::new(0);

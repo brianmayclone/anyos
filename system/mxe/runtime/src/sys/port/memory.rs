@@ -121,6 +121,7 @@ unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize
 extern "C" {
     fn mxe_metal_leave(at: usize, size: u64);
     fn mxe_metal_left();
+    fn mxe_metal_forks() -> bool;
     fn mxe_metal_apart(at: usize, size: u64);
     fn mxe_metal_holds(at: usize, size: u64) -> bool;
 }
@@ -140,6 +141,13 @@ pub fn metal_holds(at: usize, size: usize) -> bool {
 /// Memory without a file that the program asked for and may write: length by
 /// address. The list in /proc is far too slow for each picture of a film.
 static AREAS: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
+
+pub fn try_hold(held: &mut Vec<crate::sys::fork::Held>) -> Option<()> {
+    held.push(crate::sys::fork::try_hold(&SHARED)?);
+    held.push(crate::sys::fork::try_hold(&ELSEWHERE)?);
+    held.push(crate::sys::fork::try_hold(&AREAS)?);
+    Some(())
+}
 pub fn area_begins(at: usize, size: usize) {
     area_ends(at, size);
     AREAS.lock().unwrap_or_else(|e| e.into_inner()).insert(at, size.next_multiple_of(4096));
@@ -171,6 +179,11 @@ impl Drop for Leaving {
     fn drop(&mut self) {
         unsafe { mxe_metal_left() };
     }
+}
+impl crate::sys::fork::Lock for Leaving {}
+/// Metal has no memory of the program without a use, and takes no more.
+pub fn try_hold_metal() -> Option<crate::sys::fork::Held> {
+    unsafe { mxe_metal_forks() }.then(|| Box::new(Leaving(())) as _)
 }
 /// The program gives this memory back, or puts other memory in its place. Call
 /// it before that happens, and drop the result afterwards.

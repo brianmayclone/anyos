@@ -3,6 +3,7 @@
 
 mod describe;
 mod helpers;
+mod input_check;
 mod tools;
 mod progress;
 mod script;
@@ -534,6 +535,7 @@ fn install_menu(id: u32) {
             .end_menu()
             .menu(t("Tools"))
             .item(5, t("System overview"), 0)
+            .item(7, t("Keyboard and touchpad"), 0)
             .item(4, t("Device Manager"), 0)
             .item(6, t("Drives and partitions"), 0)
             .separator()
@@ -545,6 +547,7 @@ fn install_menu(id: u32) {
         1 => app().show_log(),
         2 => quit(),
         3..=6 => tools::show(e.item_id),
+        7 => input_check::open(),
         _ => {}
     });
 }
@@ -588,6 +591,9 @@ fn main() {
     a.next.on_click(|_| app().advance());
     a.show_log.on_click(|_| app().show_log());
     a.win.on_key_down(|key| {
+        if input_check::testing() {
+            return;
+        }
         let a = app();
         match key.keycode {
             ui::KEY_ESCAPE => a.back(),
@@ -613,6 +619,7 @@ fn main() {
     a.show(Page::Welcome);
     // Start the PS/2 observation window after firmware and startup input.
     let _ = anyos_std::sys::sysinfo(21, &mut []);
+    input_check::install(&a.win);
     anyos_std::println!("installer: ui ready");
     ui::run();
 }

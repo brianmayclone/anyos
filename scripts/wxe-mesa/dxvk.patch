@@ -1,6 +1,6 @@
 --- a/src/vulkan/vulkan_loader.cpp
 +++ b/src/vulkan/vulkan_loader.cpp
-@@ -10,11 +10,12 @@
+@@ -10,11 +10,14 @@
  namespace dxvk::vk {
  
    static std::pair<HMODULE, PFN_vkGetInstanceProcAddr> loadVulkanLibrary() {
@@ -9,19 +9,24 @@
  #ifdef _WIN32
 -      "winevulkan.dll",
 -      "vulkan-1.dll",
-+    static const std::array<const char*, 1> dllNames = {{
++    // The first one offers no functions without a graphics card.
++    static const std::array<const char*, 2> dllNames = {{
++      "wxe-vulkan-card.dll",
 +      "wxe-vulkan.dll",
  #else
 +    static const std::array<const char*, 2> dllNames = {{
        "libvulkan.so",
        "libvulkan.so.1",
  #endif
-@@ -26,7 +27,11 @@
+@@ -26,7 +29,14 @@
        if (!library)
          continue;
  
 +#ifdef _WIN32
 +      auto proc = GetProcAddress(library, "vk_icdGetInstanceProcAddr");
++
++      if (proc && !reinterpret_cast<PFN_vkGetInstanceProcAddr>(proc)(nullptr, "vkCreateInstance"))
++        proc = nullptr;
 +#else
        auto proc = GetProcAddress(library, "vkGetInstanceProcAddr");
 +#endif
@@ -52,3 +57,22 @@
  
      m_desc = *pDesc;
      CreateBackBuffers();
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -38,7 +38,15 @@
+       DXGI_ADAPTER_DESC desc;
+       pAdapter->GetDesc(&desc);
+ 
+-      dxvkInstance = new DxvkInstance(0);
++      // anyOS: a card that cannot be used is an error for the caller, who then
++      // tries the processor.
++      try {
++        dxvkInstance = new DxvkInstance(0);
++      } catch (const DxvkError& e) {
++        Logger::err(e.message());
++        return E_FAIL;
++      }
++
+       dxvkAdapter  = dxvkInstance->findAdapterByLuid(&desc.AdapterLuid);
+ 
+       if (dxvkAdapter == nullptr)

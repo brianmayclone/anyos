@@ -338,11 +338,11 @@ impl ShellState {
 
         let mut parts = line.splitn(2, ' ');
         let cmd = parts.next().unwrap_or("");
-        let raw_args = parts.next().unwrap_or("");
 
-        // POSIX expansions
-        let tokens = shell::expand_args(raw_args, &self.cwd);
-        let expanded_args_buf = tokens.join(" ");
+        // POSIX expansions. Once for the whole line, as `$(command)` runs here.
+        let (cmd_line, background) = shell::split_background(&line);
+        let words = shell::expand_line(cmd_line, &self.cwd);
+        let expanded_args_buf = words.get(1..).unwrap_or_default().join(" ");
         let args = expanded_args_buf.as_str();
 
         // Capture builtin output for redirect
@@ -356,7 +356,7 @@ impl ShellState {
         // Output-only builtins used as the first stage of a pipeline are run
         // by the pipeline runner (echo hi | grep h), not as a plain builtin.
         if (cmd == "echo" || cmd == "pwd") && shell::has_pipe(&line) {
-            return self.execute_external(cmd, &line, redirect, input_data, out);
+            return self.execute_external(words, cmd_line, background, redirect, input_data);
         }
 
         // Try app-specific builtins first
@@ -457,7 +457,7 @@ impl ShellState {
             }
             _ => {
                 // External command — no capture needed, pass redirect to caller
-                return self.execute_external(cmd, &line, redirect, input_data, out);
+                return self.execute_external(words, cmd_line, background, redirect, input_data);
             }
         }
 
@@ -477,35 +477,26 @@ impl ShellState {
     /// Execute an external command (not a builtin).
     fn execute_external(
         &mut self,
-        _cmd: &str,
-        line: &str,
+        mut bg_tokens: Vec<String>,
+        cmd_line: &str,
+        background: bool,
         redirect: Option<shell::Redirect>,
         input_data: Option<Vec<u8>>,
-        _out: &mut dyn ShellOutput,
     ) -> Vec<ShellAction> {
         // Pipeline
-        if shell::has_pipe(line) {
+        if shell::has_pipe(cmd_line) {
             return actions_one(ShellAction::RunPipeline {
-                line: String::from(line),
+                line: String::from(cmd_line),
                 input_data,
             });
         }
 
-        // Background suffix
-        let (cmd_line, background) = if line.ends_with(" &") || line.ends_with("\t&") {
-            (&line[..line.len() - 2], true)
-        } else if line.ends_with('&') && line.len() > 1 {
-            (&line[..line.len() - 1], true)
-        } else {
-            (line, false)
-        };
-
-        let (command, mut bg_tokens) = shell::expand_command(cmd_line, &self.cwd);
-        let mut bg_cmd = command.as_str();
-        if bg_cmd.is_empty() {
+        if bg_tokens.is_empty() {
             // Only a variable without a value
             return actions_one(ShellAction::Done);
         }
+        let command = bg_tokens.remove(0);
+        let mut bg_cmd = command.as_str();
         if crate::is_shell_script_name(bg_cmd) {
             bg_tokens.insert(0, String::from(bg_cmd));
             bg_cmd = "sh";

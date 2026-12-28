@@ -15,11 +15,14 @@ fn packet(
     // Leave room for register state, dispatcher and the language handler.
     // An overflow leaves the reserve below the guard page. A fault on the
     // rest of it does not become another exception on the same stack.
+    // Go runs on stacks of its own. There only vectored handlers count, and the
+    // dispatcher finds out that no frame of the chain is on this stack.
+    let own = !(low..=high).contains(&sp);
     if high > u32::MAX as u64
         || low < 65536
-        || sp < low.checked_add(8192)?
+        || (!own && sp < low.checked_add(8192)?)
         || sp & 3 != 0
-        || (head != u64::from(u32::MAX)
+        || (!own && head != u64::from(u32::MAX)
             && (head < sp || head & 3 != 0 || head.checked_add(8)? > high))
     {
         return None;
@@ -90,6 +93,13 @@ mod tests {
         assert!(make(0x16000, 0xffffffff).is_some());
         assert!(make(0x10040, 0x17000).is_none());
         assert!(make(0x16001, 0x17000).is_none());
+    }
+    #[test]
+    fn stack_of_the_program() {
+        for head in [0x17000, 0xffffffff] {
+            assert!(packet(0x90000, STACK, head, 0x401000, 0xc0000005, [1, 0], 0x202).is_some());
+        }
+        assert!(packet(0x90002, STACK, 0x17000, 0x401000, 0xc0000005, [1, 0], 0x202).is_none());
     }
     #[test]
     fn call_through_null_pointer() {

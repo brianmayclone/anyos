@@ -957,7 +957,7 @@ fn create_spawn_stdio(
             stdout_pipe,
             stdin_pipe,
             pty_id,
-            files: [None; 2],
+            ..crate::task::loader::SpawnStdio::NONE
         },
         created_pty,
     )
@@ -996,19 +996,23 @@ pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_p
 /// arg2=output pipe, arg4=stdin pipe. With u32::MAX and 0, everything that is
 /// not in a file is what the caller has itself.
 /// arg5=descriptor for 1, plus 1 | the same for 2 << 16 | 1 << 32 for pipes
-/// as they are, otherwise the program has a terminal over both
+/// as they are, otherwise the program has a terminal over both. With pipes as
+/// they are, << 33 is one more that a terminal reads, for errors without a
+/// file: they must not get into the input of the next program. Then both files
+/// can be missing.
 pub fn sys_spawn_files(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, files: u64) -> u32 {
     let pipes = [stdout_pipe, stdin_pipe];
     let file = |shift: u32| (files >> shift & 0xFFFF).checked_sub(1).map(|fd| fd as u32);
     let (output, errors) = (file(0), file(16));
-    let streams = files >> 32 != 0;
+    let streams = files >> 32 & 1 != 0;
+    let shown = (files >> 33) as u32;
     let inherits = pipes == [INHERIT_STDIO, 0] && !streams;
     if !inherits && (pipes.iter().any(|&p| p == 0 || p == u32::MAX) || stdout_pipe == stdin_pipe)
-        || files >> 33 != 0 || output.is_none() && errors.is_none()
+        || shown != 0 && (!streams || shown == stdin_pipe) || output.is_none() && errors.is_none() && shown == 0
     {
         return u32::MAX;
     }
-    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { output, errors, streams })
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Files { output, errors, streams, shown })
 }
 
 enum Stdio {
@@ -1019,7 +1023,7 @@ enum Stdio {
     /// The pipes as they are.
     Streams,
     /// One of both, with files of the caller for 1 and 2.
-    Files { output: Option<u32>, errors: Option<u32>, streams: bool },
+    Files { output: Option<u32>, errors: Option<u32>, streams: bool, shown: u32 },
 }
 
 /// Start a protocol peer with byte streams. A PTY would echo requests
@@ -1190,11 +1194,15 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         (stdio, false)
     } else if let Stdio::Redirected { fd, pipe } = kind {
         let pty_id = crate::ipc::pty::create_redirected(stdin_pipe, stdout_pipe, fd);
-        (crate::task::loader::SpawnStdio { stdout_pipe: pipe, stdin_pipe, pty_id, files: [None; 2] }, true)
+        (crate::task::loader::SpawnStdio { stdout_pipe: pipe, stdin_pipe, pty_id, ..crate::task::loader::SpawnStdio::NONE }, true)
     } else if matches!(kind, Stdio::Terminal | Stdio::Files { streams: false, .. }) {
         create_spawn_stdio(stdout_pipe, stdin_pipe, false)
     } else {
-        (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id: 0, files: [None; 2] }, false)
+        let errors_pty = match kind {
+            Stdio::Files { shown, .. } => crate::ipc::pty::create_errors(shown),
+            _ => 0,
+        };
+        (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, errors_pty, ..crate::task::loader::SpawnStdio::NONE }, false)
     };
 
     if let Some(held) = &held {
@@ -1265,6 +1273,7 @@ pub fn sys_axe_spawn(path_ptr: u64, args_ptr: u64, input: u32, output: u32) -> u
         stdout_pipe: if output == 0 { own.stdout_pipe } else { output },
         pty_id: if input == 0 && output == 0 { own.pty_id } else { 0 },
         files: if output == 0 { own.files } else { [None; 2] },
+        errors_pty: if output == 0 { own.errors_pty } else { 0 },
     };
     crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None, None).unwrap_or(u32::MAX)
 }

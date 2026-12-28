@@ -13,6 +13,8 @@ u32 SetFilePointer(uintptr_t, int, int *, u32);
 int CloseHandle(uintptr_t);
 u32 GetLastError(void);
 int GetVolumeInformationW(const u16 *, u16 *, u32, u32 *, u32 *, u32 *, u16 *, u32);
+u32 GetFileType(uintptr_t);
+u32 GetFinalPathNameByHandleW(uintptr_t, u16 *, u32, u32);
 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 int IsBadReadPtr(const void *, size_t);
@@ -65,6 +67,18 @@ EXPORT int GetVolumeInformationA(const char *root, char *name, u32 room, u32 *se
     if (name && !WideCharToMultiByte(0, 0, label, -1, name, (int)room, NULL, NULL)) return fail(234);
     if (system && !WideCharToMultiByte(0, 0, kind, -1, system, (int)system_room, NULL, NULL)) return fail(234);
     return 1;
+}
+// The volume that holds an open file or folder
+EXPORT int GetVolumeInformationByHandleW(uintptr_t file, u16 *name, u32 room, u32 *serial, u32 *longest, u32 *flags,
+                                         u16 *system, u32 system_room) {
+    u16 path[1024], root[] = L"?:\\";
+    const u32 type = GetFileType(file);
+    if (type != 1) return type || !GetLastError() ? fail(1) : 0; // ERROR_INVALID_FUNCTION for pipes and consoles
+    const u32 n = GetFinalPathNameByHandleW(file, path, 1024, 0);
+    if (!n) return 0;
+    if (n >= 1024 || n < 6 || path[5] != ':') return fail(1);
+    root[0] = path[4]; // \\?\C:\...
+    return GetVolumeInformationW(root, name, room, serial, longest, flags, system, system_room);
 }
 EXPORT u32 WinExec(const char *line, u32 show) {
     struct { u32 size; void *text[3]; u32 numbers[7], flags; u16 show, more; void *rest[4]; } start = {0};

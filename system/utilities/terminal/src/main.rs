@@ -19,6 +19,7 @@ use libshellcommon;
 use libterminal::*;
 
 mod closing;
+mod substitution;
 mod console;
 
 anyos_std::entry!(main);
@@ -442,6 +443,8 @@ struct ForegroundProcess {
     /// Intermediate pipe IDs from a pipeline (cmd1 | cmd2 | cmd3).
     /// Closed when the pipeline exits.
     extra_pipes: Vec<u32>,
+    /// The other programs of a pipeline.
+    others: Vec<u32>,
     /// Input from a file or a here-document instead of the keyboard.
     input: Option<InputFeed>,
     /// Output that goes to a file instead of the terminal.
@@ -2386,6 +2389,8 @@ struct BackgroundJob {
     stdin_pipe: u32,
     /// Extra pipes from pipeline
     extra_pipes: Vec<u32>,
+    /// The other programs of a pipeline.
+    others: Vec<u32>,
     output: Option<FileOutput>,
 }
 
@@ -2578,6 +2583,7 @@ impl Shell {
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
+        substitution::show_errors(buf);
         if let Err(path) = anyos_std::shell::open_redirect(&mut redirect) {
             buf.current_fg = COLOR_FG;
             buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
@@ -2592,6 +2598,7 @@ impl Shell {
 
         if let Some((key, val)) = anyos_std::shell::assignment(line.trim()) {
             anyos_std::env::set(&key, &val);
+            substitution::show_errors(buf);
             if let Some(captured) = buf.capture.take() {
                 if let Some(ref mut redir) = redirect {
                     write_redirect(redir, &captured);
@@ -2614,15 +2621,14 @@ impl Shell {
 
         let mut parts = line.splitn(2, ' ');
         let cmd = parts.next().unwrap_or("");
-        let raw_args = parts.next().unwrap_or("");
         // Commands of the shell itself end at once, also with "&" behind them.
-        let raw_args = match raw_args.strip_suffix('&') {
-            Some(rest) if !rest.ends_with('\\') => rest.trim_end(),
-            _ => raw_args,
-        };
+        let (cmd_line, background) = anyos_std::shell::split_background(&line);
 
-        // POSIX-style expansions: tilde (~) and glob (*, ?, [...])
-        let tokens = expand_args(raw_args, &self.cwd);
+        // POSIX-style expansions: tilde (~) and glob (*, ?, [...]). Once for
+        // the whole line, as `$(command)` runs here.
+        let mut tokens = anyos_std::shell::expand_line(cmd_line, &self.cwd);
+        let command = if tokens.is_empty() { String::new() } else { tokens.remove(0) };
+        substitution::show_errors(buf);
         let expanded_args_buf = tokens.join(" ");
         let args = expanded_args_buf.as_str();
 
@@ -2724,6 +2730,7 @@ impl Shell {
                     let pipe_id = job.pipe_id;
                     let stdin_pipe = job.stdin_pipe;
                     let extra_pipes = job.extra_pipes.clone();
+                    let others = job.others.clone();
                     let output = job.output.take();
 
                     buf.current_fg = COLOR_FG;
@@ -2756,6 +2763,7 @@ impl Shell {
                             pipe_id,
                             stdin_pipe,
                             extra_pipes,
+                            others,
                             input: None,
                             output,
                             command: cmd,
@@ -2820,17 +2828,7 @@ impl Shell {
                     return (true, None, None);
                 }
 
-                // Check for background suffix: "cmd &"
-                let (cmd_line, background) = if line.ends_with(" &") || line.ends_with("\t&") {
-                    (&line[..line.len() - 2], true)
-                } else if line.ends_with('&') && line.len() > 1 {
-                    (&line[..line.len() - 1], true)
-                } else {
-                    (line.as_str(), false)
-                };
-
-                // Re-parse cmd and args from the (possibly trimmed) line
-                let (command, mut bg_tokens) = anyos_std::shell::expand_command(cmd_line, &self.cwd);
+                let mut bg_tokens = tokens;
                 let mut bg_cmd = command.as_str();
                 if bg_cmd.is_empty() {
                     // Only a variable without a value
@@ -2929,6 +2927,7 @@ impl Shell {
                             pipe_id,
                             stdin_pipe,
                             extra_pipes: Vec::new(),
+                            others: Vec::new(),
                             output,
                         });
                         buf.current_fg = COLOR_DIM;
@@ -2984,6 +2983,7 @@ impl Shell {
                                 pipe_id,
                                 stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                 extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                others: Vec::new(),
                                 input,
                                 output,
                                 command: String::from(cmd_line),
@@ -3208,7 +3208,9 @@ impl Shell {
         input: Option<Vec<u8>>,
         buf: &mut TerminalBuffer,
     ) -> Option<ForegroundProcess> {
-        match anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter, input) {
+        let started = anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter, input);
+        substitution::show_errors(buf);
+        match started {
             Ok(r) => Some(ForegroundProcess {
                 filter_progress: false,
                 tid: r.last_tid,
@@ -3216,6 +3218,7 @@ impl Shell {
                 output: None,
                 stdin_pipe: 0,
                 extra_pipes: r.extra_pipes,
+                others: r.others,
                 input: Some(r.input),
                 command: String::from(line),
             }),
@@ -3702,7 +3705,9 @@ impl libshellcommon::ScriptExecutor for TerminalScriptExecutor<'_> {
     }
 
     fn expand_words(&mut self, words: &str) -> Vec<String> {
-        expand_args(words, &self.shell.cwd)
+        let words = expand_args(words, &self.shell.cwd);
+        substitution::show_errors(self.buf);
+        words
     }
 
     fn error(&mut self, message: &str) {
@@ -4991,6 +4996,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         let pipe_id = fp.pipe_id;
         let stdin_pipe = fp.stdin_pipe;
         let extra_pipes = fp.extra_pipes.clone();
+        let others = fp.others.clone();
         let cmd = fp.command.clone();
         let output = fp.output.take();
         sess.fg_proc = None;
@@ -5008,6 +5014,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
             pipe_id,
             stdin_pipe,
             extra_pipes,
+            others,
             output,
         });
         sess.buf.current_fg = COLOR_DIM;
@@ -5130,6 +5137,9 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                 ipc::pipe_close(fp.stdin_pipe);
             }
             process::kill(fp.tid);
+            for &tid in &fp.others {
+                process::kill(tid);
+            }
             if fp.pipe_id != 0 {
                 ipc::pipe_close(fp.pipe_id);
             }
@@ -5166,6 +5176,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                 pipe_id: fp.pipe_id,
                 stdin_pipe: fp.stdin_pipe,
                 extra_pipes: fp.extra_pipes,
+                others: fp.others,
                 output: fp.output,
             });
             let msg = format!("[{}]  Stopped\n", job_id);
@@ -5232,6 +5243,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                                 pipe_id,
                                 stdin_pipe: 0,
                                 extra_pipes: [stdin_pipe].into(),
+                                others: Vec::new(),
                                 input: Some(input),
                                 output: None,
                                 command: String::from(cmd),
@@ -6692,6 +6704,7 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
+    substitution::init();
 
     // Create a well-known keyboard pipe that pager programs (more, less) can
     // open by name to receive user keypresses even when their stdin is a pipe.

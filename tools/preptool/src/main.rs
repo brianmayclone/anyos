@@ -74,7 +74,8 @@ fn main() {
             }
         }
         // The whole job without a window: file or `stick:` with the name of a
-        // drive that is offered, then parts of chip names
+        // drive that is offered, then parts of chip names. A tag among them
+        // chooses another version than the newest Stable one
         Some("make") => {
             let (all, _) = release::list(&cache()).unwrap();
             let chips = libprep::chips::CHIPS.iter().filter(|c| a[2..].iter().any(|k| c.key.contains(k.as_str()))).collect();
@@ -82,7 +83,10 @@ fn main() {
                 Some(id) => job::Target::Stick(stick::list().into_iter().find(|d| d.id == id).expect("drive")),
                 None => job::Target::File(a[1].clone().into()),
             };
-            let plan = job::Plan { cache: cache(), release: all[release::newest(&all)].clone(), chips, target };
+            let wanted = a[2..].iter().find_map(|t| all.iter().find(|r| r.tag == *t));
+            let release = wanted.unwrap_or(&all[release::newest(&all)]).clone();
+            println!("{} testing={}", release.tag, release.preview);
+            let plan = job::Plan { cache: cache(), release, chips, target };
             // What was chosen, to compare systems
             let chosen = || {
                 for c in &plan.chips {
