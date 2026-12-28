@@ -251,10 +251,16 @@ In a separate run, the pilot accepted the passenger on New Boston and
 selected Arcturus on the map. After closing the navigation tutorial,
 holding J for 1.5 seconds engaged the jump autopilot. The shuttle
 arrived in Arcturus with 136,994 credits. Holding L for 1.2 seconds
-started the landing on New Greenland. James offered 10,000 credits in
-the arrival dialogue. After the dialogue the balance was 146,994 credits.
-The game exited with status 0. This flight had no restart between
-acceptance and delivery. We did not check the balance after reloading.
+started the landing on New Greenland. James paid 10,000 credits. The
+balance showed 146,994 credits during the arrival dialogue and after
+it closed. The game exited with status 0.
+
+After shutdown, a read-only check of the 94,799-byte pilot save found
+Arcturus, New Greenland and 146,994 credits. There was no restart
+between acceptance and delivery. We did not check the balance by
+loading this save in the game.
+
+#### UUID conversion probe
 
 The [UUID conversion in Endless Sky 0.11.4](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/EsUuid.cpp#L75-L77)
 passes the text to [its UTF-8 helper](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/text/Utf8.cpp#L51-L63).
