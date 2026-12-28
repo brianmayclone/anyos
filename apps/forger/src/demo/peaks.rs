@@ -35,7 +35,7 @@ pub fn act(s: &mut GameState, second: u32) {
     }
     let part = second / LASTS % 6;
     let hour = [12.0, 17.2, 6.8, 23.5, 12.0, 12.0][part as usize];
-    crate::render::set_day(86400, hour);
+    crate::clock::set_day(86400, hour);
     let w = &mut s.sim.weather;
     let front = [0.0, 0.0, 0.0, 0.0, 0.32, 1.0][part as usize];
     w.set(w.season, if front > 0.0 { Kind::Storm } else { Kind::Clear }, 0.0, 0.0);

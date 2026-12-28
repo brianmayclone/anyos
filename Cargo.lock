@@ -380,6 +380,7 @@ dependencies = [
  "libcompositor_client",
  "libfont_client",
  "librender_client",
+ "libtraypanel",
 ]
 
 [[package]]
@@ -460,6 +461,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libaxe",
+ "libdesktop",
  "libhttp_client",
  "libkeyring",
  "libopen",
@@ -598,6 +600,7 @@ dependencies = [
  "libfont_client",
  "libkeyring",
  "librender_client",
+ "libtraypanel",
 ]
 
 [[package]]
@@ -832,6 +835,7 @@ dependencies = [
  "libami",
  "libconf",
  "libconf_schema",
+ "libdesktop",
  "libfont_client",
  "libgpu",
  "libimage_client",
@@ -1196,9 +1200,9 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libdevices",
  "libgpu",
  "libinf",
- "libtls",
 ]
 
 [[package]]
@@ -1867,6 +1871,7 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "librender_client",
+ "libtraypanel",
 ]
 
 [[package]]
@@ -1885,7 +1890,6 @@ dependencies = [
  "libanyui_client",
  "libgpu",
  "libini_client",
- "libinstall",
  "libsvg_client",
  "libtls",
  "libvolume",
@@ -2095,6 +2099,22 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+]
+
+[[package]]
+name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
+name = "libdevices"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libinf",
+ "libtls",
 ]
 
 [[package]]
@@ -2485,6 +2505,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libtraypanel"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libcompositor_client",
+ "libfont_client",
+ "librender_client",
+]
+
+[[package]]
 name = "libuv"
 version = "0.1.0"
 dependencies = [
@@ -2678,6 +2708,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libdesktop",
  "libgl_client",
  "libgpu",
  "libkeyring",
@@ -2833,8 +2864,10 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libdesktop",
  "libdmg",
  "libhttp_client",
+ "libkeyring",
  "libmxecore",
  "libopen",
  "libprint",
@@ -2866,6 +2899,7 @@ dependencies = [
  "libfont_client",
  "libkeyring",
  "librender_client",
+ "libtraypanel",
 ]
 
 [[package]]
@@ -3561,6 +3595,7 @@ dependencies = [
  "libanyui_client",
  "libaxe",
  "libconf_schema",
+ "libdevices",
  "libdisplay_client",
  "libimage_client",
  "libkeyring",
@@ -3739,6 +3774,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libaxe",
+ "libdesktop",
  "libhttp_client",
  "libimage_client",
  "liblxecore",
@@ -3866,6 +3902,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libcab",
+ "libdevices",
  "libhttp_client",
  "libinf",
  "libtls",
@@ -4404,6 +4441,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libcompositor_client",
+ "libdesktop",
  "libfont_client",
  "libsvg_client",
  "libvirpipe",

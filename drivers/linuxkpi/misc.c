@@ -496,6 +496,23 @@ void module_register_init(const void *arg)
 
 SET_DECLARE(sysinit_set, struct sysinit);
 
+/* Tests hand a card back before their machine is switched off. */
+static void give_back(void)
+{
+	bus_remove();
+	printf("linuxkpi: devices released\n");
+}
+/* After the last program: no node was open for five seconds. A test that does
+ * not use the card gives it back after a minute, one that never ends after five. */
+static void give_back_later(void *unused)
+{
+	for (int second = 0, quiet = 0; second < 300 && quiet < 5; second++) {
+		ak_sleep_us(1000000);
+		quiet = programs_done(second >= 60) ? quiet + 1 : 0;
+	}
+	give_back();
+}
+
 int anyos_module_init(void)
 {
 	tsc_freq = ak_cpu_hz();
@@ -524,13 +541,13 @@ int anyos_module_init(void)
 	}
 	bus_probe();
 	printf("linuxkpi: started\n");
-	/* Tests hand a card back before their machine is switched off. */
 	size_t bytes;
 	char *wait = ak_file("/System/etc/linuxkpi-unload", &bytes);
-	if (wait != NULL && bytes != 0) {
+	if (wait != NULL && bytes != 0 && wait[0] == 'p') {
+		thread_start(thread_new("give back"), give_back_later, NULL);
+	} else if (wait != NULL && bytes != 0) {
 		ak_sleep_us((wait[0] - '0') * 1000000);
-		bus_remove();
-		printf("linuxkpi: devices released\n");
+		give_back();
 	}
 	ak_free(wait);
 	return 0;

@@ -5,12 +5,15 @@
 #include <linux/pci.h>
 #include <linux/kernel.h>
 #include <drm/intel/pciids.h>
+#include <machine/specialreg.h>
+#include <machine/md_var.h>
 
 #undef MB
 #define MB (1ull << 20)
 #define CONTROL 0x50
 #define BASE 0x5c	/* 32 bits, up to Gen10 */
 #define BASE_64 0xc0	/* from Gen11 on */
+#define MODEL 0x58	/* tests/drivers/intel_gpu.py has its memory where it says */
 
 vm_paddr_t intel_graphics_stolen_base;
 vm_paddr_t intel_graphics_stolen_size;
@@ -44,6 +47,16 @@ static u64 stolen_bytes(int layout, u16 control)
 	}
 }
 
+/* A virtual machine gets a real card, but not this memory. QEMU shows the
+ * address of the host or none, and other memory of the guest may be there. */
+static bool out_of_reach(struct pci_dev *pdev)
+{
+	u32 model;
+
+	pci_read_config_dword(pdev, MODEL, &model);
+	return (cpu_feature2 & CPUID2_HV) != 0 && model != 0x4f594e41;
+}
+
 static void find_stolen(void *arg)
 {
 	struct pci_dev *pdev = pci_get_domain_bus_and_slot(0, 0, PCI_DEVFN(2, 0));
@@ -58,9 +71,15 @@ static void find_stolen(void *arg)
 		if (chips[i].layout == GEN11)
 			pci_read_config_dword(pdev, BASE_64 + 4, &high);
 		pci_read_config_dword(pdev, chips[i].layout == GEN11 ? BASE_64 : BASE, &low);
+		low &= 0xfff00000;
+		if ((low | high) == 0 || stolen_bytes(chips[i].layout, control) == 0)
+			break;
+		if (out_of_reach(pdev)) {
+			printk("i915: the memory of the firmware's picture stays unused in a virtual machine\n");
+			break;
+		}
 		intel_graphics_stolen_size = stolen_bytes(chips[i].layout, control);
-		if (intel_graphics_stolen_size != 0)
-			intel_graphics_stolen_base = (u64)high << 32 | (low & 0xfff00000);
+		intel_graphics_stolen_base = (u64)high << 32 | low;
 		break;
 	}
 	pci_dev_put(pdev);

@@ -321,7 +321,7 @@ Special path handling currently includes:
 
 ## ELF Loading
 
-The Linux loader path is implemented in `kernel/src/task/loader.rs`.
+The Linux loader is `kernel/src/task/loader/linux.rs`.
 
 Supported inputs:
 

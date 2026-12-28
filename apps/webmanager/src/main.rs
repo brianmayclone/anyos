@@ -298,6 +298,14 @@ fn reload_httpd() {
     }
 }
 
+/// What was just saved or deleted holds at once, not only after "Reload".
+fn use_changes() {
+    if is_httpd_running() {
+        reload_httpd();
+    }
+    update_status();
+}
+
 // ─── UI Updates ─────────────────────────────────────────────────────
 
 fn refresh_tree() {
@@ -311,7 +319,7 @@ fn refresh_tree() {
         let label = if site.enabled {
             format!("{} (:{}) ", site.name, site.port)
         } else {
-            format!("{} (disabled)", site.name)
+            format!("{} ({})", site.name, i18n::t("disabled"))
         };
         let node = s.tree.add_child(s.sites_root, &label);
         if !site.enabled {
@@ -801,7 +809,7 @@ fn main() {
                         }
                         refresh_tree();
                         load_site_into_form();
-                        update_status();
+                        use_changes();
                     }
                 }
             }
@@ -814,7 +822,7 @@ fn main() {
                         save_site(&s.sites[idx]);
                         s.enabled_check.set_state(1);
                         refresh_tree();
-                        update_status();
+                        use_changes();
                     }
                 }
             }
@@ -827,7 +835,7 @@ fn main() {
                         save_site(&s.sites[idx]);
                         s.enabled_check.set_state(0);
                         refresh_tree();
-                        update_status();
+                        use_changes();
                     }
                 }
             }
@@ -880,7 +888,7 @@ fn main() {
                 }
                 refresh_tree();
                 load_site_into_form();
-                update_status();
+                use_changes();
             }
         }
     });
@@ -893,14 +901,14 @@ fn main() {
             if idx < s.sites.len() {
                 save_site(&s.sites[idx]);
                 refresh_tree();
-                update_status();
+                use_changes();
             }
         }
     });
 
     // ── Start httpd ──
     btn_start.on_click(|_| {
-        app().status_label.set_text("  httpd: starting...");
+        app().status_label.set_text(i18n::t("httpd: starting..."));
         start_httpd();
         process::sleep(500);
         // The first start of all adds the default site.
@@ -914,7 +922,7 @@ fn main() {
 
     // ── Stop httpd ──
     btn_stop.on_click(|_| {
-        app().status_label.set_text("  httpd: stopping...");
+        app().status_label.set_text(i18n::t("httpd: stopping..."));
         stop_httpd();
         process::sleep(500);
         update_status();
@@ -928,7 +936,7 @@ fn main() {
         for site in &s.sites {
             save_site(site);
         }
-        s.status_label.set_text("  httpd: reloading...");
+        s.status_label.set_text(i18n::t("httpd: reloading..."));
         reload_httpd();
         process::sleep(300);
         update_status();

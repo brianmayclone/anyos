@@ -7,8 +7,7 @@ use crate::compositor::Rect;
 use crate::ipc_protocol as proto;
 use proto::title_actions::{ActionPage, CMD_SET_TITLE_ACTIONS, EVT_TITLE_ACTION};
 
-#[path = "../../../shared/src/window_previews.rs"]
-mod window_previews;
+use libdesktop::window_previews;
 use super::window::*;
 use super::{AppIpcTarget, Desktop};
 

@@ -1,0 +1,222 @@
+[
+  {
+    "id": "p15s-ax201-0.4.4567",
+    "device": "Intel Wi-Fi 6 AX201",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:02F0",
+    "driver": "win.intel-ax201",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-24",
+    "version": "0.4.4567",
+    "commit": "bb7995b3abb7171181ddaaea3a6a011d253d63b6",
+    "results": {
+      "start": "works",
+      "network": "works"
+    },
+    "notes": "Checked by hand on the notebook. With Intel's unmodified Windows driver the notebook connects to a protected network. Not tried: long use under load, sleep.",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ]
+  },
+  {
+    "id": "rtl8922ae-builtin-0.4.3417",
+    "device": "Realtek RTL8922AE",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "10EC:8922",
+    "driver": "net.rtl8922ae",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2026-12-22",
+    "version": "0.4.3417",
+    "commit": "3e47dac226c9467fd80ccce941b0a47b5ca16ad3",
+    "results": {
+      "start": "works",
+      "network": "partly"
+    },
+    "notes": "With the driver of anyOS the card joins a WPA2 network on 5 GHz and carries traffic at the old, slow rates. On 2.4 GHz most packets were lost with a weak signal.",
+    "evidence": [
+      "tests/drivers/wlan/vfio.c"
+    ]
+  },
+  {
+    "id": "rtl8922ae-windows-0.4.3494",
+    "device": "Realtek RTL8922AE",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "10EC:8922",
+    "driver": "wlan.windows-wificx",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2026-12-22",
+    "version": "0.4.3494",
+    "commit": "ddb30a1da5fff4a0f3727a45627b02a60fdda5ca",
+    "results": {
+      "start": "works",
+      "network": "works"
+    },
+    "notes": "With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 network on 5 GHz and downloads repeatedly. Not tried: WPA3, 6 GHz, sleep.",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ]
+  },
+  {
+    "id": "rtl8922a-bluetooth-0.4.3616",
+    "device": "Realtek RTL8922A Bluetooth",
+    "kind": "other",
+    "bus": "usb",
+    "hwid": "13D3:3617",
+    "driver": "win.bt-realtek",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2026-12-22",
+    "version": "0.4.3616",
+    "commit": "cb84b9136226a56dced9dd0c4ded4a57d8956e08",
+    "results": {
+      "start": "works"
+    },
+    "notes": "Realtek's unmodified Windows driver loads the firmware, and the adapter searches for devices. Not tried: pairing, sound.",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ]
+  },
+  {
+    "id": "loq-touchpad-0.5.6919",
+    "device": "Touchpad",
+    "kind": "input",
+    "bus": "",
+    "hwid": "",
+    "driver": "input.i2c_hid",
+    "computer": "Lenovo LOQ 16IRH8",
+    "owner": "volunteer",
+    "way": "report",
+    "date": "2026-12-27",
+    "version": "0.5.6919",
+    "commit": "cd4c086b6dc7304e21a56789fe9774c15f505daa",
+    "results": {
+      "input": "fails"
+    },
+    "notes": "The touchpad does not move the pointer. It is connected through I2C. Later versions contain a correction that has not been tried on this notebook.",
+    "evidence": []
+  },
+  {
+    "id": "p15s-boot-usb-0.4.3186",
+    "device": "Lenovo ThinkPad P15s Gen 1",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-21",
+    "version": "0.4.3186",
+    "commit": "ef0c1b130fae6f4b99a7a8fa59cd3c5e3e01ccae",
+    "results": {
+      "boot-usb": "works"
+    },
+    "notes": "Checked by hand on the notebook. The installer starts from a USB stick and can be used.",
+    "evidence": []
+  },
+  {
+    "id": "p15s-keyboard-0.4.3186",
+    "device": "Built-in keyboard",
+    "kind": "input",
+    "bus": "ps2",
+    "hwid": "",
+    "driver": "input.ps2",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-21",
+    "version": "0.4.3186",
+    "commit": "ef0c1b130fae6f4b99a7a8fa59cd3c5e3e01ccae",
+    "results": {
+      "input": "works"
+    },
+    "notes": "Checked by hand on the notebook, with Enter and Escape in the installer. Touchpad and TrackPoint moved the pointer as well. How those two are connected was not determined.",
+    "evidence": []
+  },
+  {
+    "id": "loq-keyboard-0.5.6919",
+    "device": "Built-in keyboard",
+    "kind": "input",
+    "bus": "ps2",
+    "hwid": "",
+    "driver": "input.ps2",
+    "computer": "Lenovo LOQ 16IRH8",
+    "owner": "volunteer",
+    "way": "report",
+    "date": "2026-12-27",
+    "version": "0.5.6919",
+    "commit": "cd4c086b6dc7304e21a56789fe9774c15f505daa",
+    "results": {
+      "input": "fails"
+    },
+    "notes": "The keyboard does not type. Later versions contain a correction that has not been tried on this notebook.",
+    "evidence": []
+  },
+  {
+    "id": "dell-7520-boot-usb-0.5.6640",
+    "device": "Dell Precision 7520",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Dell Precision 7520",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-27",
+    "version": "0.5.6640",
+    "commit": "864cb3e8d4e85f3914c4367934d5e54b260a4c6e",
+    "results": {
+      "boot-usb": "fails"
+    },
+    "notes": "Checked by hand on the notebook. The installer starts, but does not find the USB stick again that it started from.",
+    "evidence": []
+  },
+  {
+    "id": "dell-7520-boot-usb-0.5.6893",
+    "device": "Dell Precision 7520",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Dell Precision 7520",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-27",
+    "version": "0.5.6893",
+    "commit": "9b4e4d20879272160712fd52fd52891796cd02a4",
+    "results": {
+      "boot-usb": "fails"
+    },
+    "notes": "Checked by hand on the notebook. The installer still does not find its USB stick. A device at a USB port does not answer correctly.",
+    "evidence": []
+  },
+  {
+    "id": "dell-7520-boot-usb-0.5.6919",
+    "device": "Dell Precision 7520",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Dell Precision 7520",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.6919",
+    "commit": "cd4c086b6dc7304e21a56789fe9774c15f505daa",
+    "results": {
+      "boot-usb": "fails"
+    },
+    "notes": "Checked by hand on the notebook. The installer still does not find its USB stick, with a USB 2 and a USB 3 stick at every port. Version 0.5.7385 talks to USB devices in a new way and has not been tried on this notebook.",
+    "evidence": []
+  }
+]

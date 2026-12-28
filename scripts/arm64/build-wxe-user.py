@@ -304,18 +304,20 @@ def build_probes(work, images):
             *(work / (lib + '.lib') for lib in libs),
             *([shell_build.resource(work, run)] if name == 'version' else []))
         images[exe.stem] = exe
-    # Shared Windows tests use start and exit with zero.
+    # Shared Windows tests exit with zero.
     for name, source, libs in [
         ('continue', 'continue_handler', ['kernel32']),
         ('listing', 'handle_listing', ['kernel32']),
         ('openopts', 'nt_open_options', ['kernel32', 'ntdll']),
         ('duplicate', 'duplicate_close', ['kernel32']),
         ('pipecall', 'pipe_call', ['kernel32', 'shlwapi', 'advapi32']),
+        ('keymap', 'key_map', ['user32', 'kernel32']),
     ]:
         obj = work / (name + '-probe.obj')
         run(*cc, tests.parent / ('windows_' + source + '.c'), '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
-        run(*link, '/entry:start', '/out:' + str(exe), obj, *(work / (lib + '.lib') for lib in libs))
+        entry = 'mainCRTStartup' if name == 'keymap' else 'start'
+        run(*link, '/entry:' + entry, '/out:' + str(exe), obj, *(work / (lib + '.lib') for lib in libs))
         images[exe.stem] = exe
     images.update(event_probe.build(work, repo / 'tests/compat', cc, link, run))
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:

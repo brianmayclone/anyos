@@ -1686,10 +1686,10 @@ list(APPEND SYSTEM_BINS ${SYSROOT_DIR}/System/compositor/compositor)
 
 # Dock (uses kernel target, built separately)
 set(DOCK_SRC_DIR ${CMAKE_SOURCE_DIR}/system/compositor/dock)
-# The compositor and the Dock exchange data in formats from shared/.
+# The compositor and the Dock exchange data in formats from libdesktop.
 file(GLOB_RECURSE DOCK_RS CONFIGURE_DEPENDS
   "${DOCK_SRC_DIR}/src/*.rs"
-  "${CMAKE_SOURCE_DIR}/system/compositor/shared/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libdesktop/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libconf_schema/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/librender/src/*.rs"

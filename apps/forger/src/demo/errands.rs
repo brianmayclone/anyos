@@ -190,7 +190,7 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
     let open = |n: u8| c.story.open().find(|t| t.number == n).map(|t| crate::campaign::with_facts(s, |f| (0..t.needs.len()).map(|i| c.story.progress(t, i, f)).collect::<alloc::vec::Vec<_>>()));
     anyos_std::println!("forger: errands yard {:?} school {:?}", open(91), open(96));
     let sum = |n: Need| c.story.counted(n);
-    anyos_std::println!("forger: errands {}s hour {} done {:?} herd {} pages {} temples {} sailed {} under {} seat {}", second, crate::render::hour(anyos_std::sys::uptime_ms()) as i32, side, e.herd, sum(Need::Pages(12)), sum(Need::Temples(3)), sum(Need::Sail(3000)), e.under, s.player.seat.is_some());
+    anyos_std::println!("forger: errands {}s hour {} done {:?} herd {} pages {} temples {} sailed {} under {} seat {}", second, crate::clock::hour(anyos_std::sys::uptime_ms()) as i32, side, e.herd, sum(Need::Pages(12)), sum(Need::Temples(3)), sum(Need::Sail(3000)), e.under, s.player.seat.is_some());
 }
 
 fn floor3(s: &GameState) -> Cell {

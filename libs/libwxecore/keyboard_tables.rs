@@ -17,35 +17,35 @@ mod fr;
 mod pl;
 #[path = "../../kernel/src/drivers/input/layout/us.rs"]
 mod us;
+#[path = "../../kernel/src/drivers/input/layout/windows_keys.rs"]
+mod windows_keys;
+
+/// Scan codes without a prefix
+const SCANS: usize = 0x59;
 
 pub fn generate() {
     println!("cargo:rerun-if-changed=keyboard_tables.rs");
     println!("cargo:rerun-if-changed=../../kernel/src/drivers/input/layout");
-    // VK_OEM keys vary by layout even for the same physical key.
-    let scans = [
-        0x0c, 0x0d, 0x1a, 0x1b, 0x27, 0x28, 0x29, 0x2b, 0x32, 0x33, 0x34, 0x35, 0x56,
-    ];
-    let us = [
-        0xbd, 0xbb, 0xdb, 0xdd, 0xba, 0xde, 0xc0, 0xdc, 0, 0xbc, 0xbe, 0xbf, 0xe2,
-    ];
-    let de = [
-        0xdb, 0xdd, 0xba, 0xbb, 0xc0, 0xde, 0xdc, 0xbf, 0, 0xbc, 0xbe, 0xbd, 0xe2,
-    ];
-    let ch = [
-        0xdb, 0xdd, 0xba, 0xc0, 0xde, 0xdc, 0xbf, 0xdf, 0, 0xbc, 0xbe, 0xbd, 0xe2,
-    ];
-    let fr = [
-        0xdb, 0xbb, 0xdd, 0xba, 0, 0xc0, 0xde, 0xdc, 0xbc, 0xbe, 0xbf, 0xdf, 0xe2,
-    ];
     let mut table =
         String::from("static const struct { unsigned short lang, ch, vk; } wxe_keys[] = {\n");
-    for (lang, layout, oem) in [
-        (0x0409, &us::LAYOUT_US, us),
-        (0x0407, &de::LAYOUT_DE, de),
-        (0x0807, &ch::LAYOUT_CH, ch),
-        (0x040c, &fr::LAYOUT_FR, fr),
-        (0x0415, &pl::LAYOUT_PL, us),
-    ] {
+    let mut keys = format!(
+        "typedef struct {{ unsigned short language, character[{SCANS}]; unsigned char key[{SCANS}]; }} LayoutKeys;\nstatic const LayoutKeys layout_keys[] = {{\n"
+    );
+    // In the order of LayoutId
+    for (number, (lang, layout)) in [
+        (0x0409, &us::LAYOUT_US),
+        (0x0407, &de::LAYOUT_DE),
+        (0x0807, &ch::LAYOUT_CH),
+        (0x040c, &fr::LAYOUT_FR),
+        (0x0415, &pl::LAYOUT_PL),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key_at = |scan: usize| windows_keys::character_key(number, scan as u32, layout.normal[scan]);
+        let list = |value: &dyn Fn(usize) -> u32| (0..SCANS).map(|scan| format!("{},", value(scan))).collect::<String>();
+        let (characters, codes) = (list(&|scan| if key_at(scan) == 0 { 0 } else { layout.normal[scan] as u32 }), list(&key_at));
+        keys.push_str(&format!("{{{lang}, {{{characters}}}, {{{codes}}}}},\n"));
         for (shift, layer) in [
             (0, &layout.normal),
             (1, &layout.shift),
@@ -56,16 +56,7 @@ pub fn generate() {
                 if ch == '\0' || ch as u32 > 65535 {
                     continue;
                 }
-                let base = layout.normal[scan];
-                let key = if base.is_ascii_alphabetic() {
-                    base.to_ascii_uppercase() as u32
-                } else if (2..=11).contains(&scan) {
-                    b"1234567890"[scan - 2] as u32
-                } else if let Some(i) = scans.iter().position(|&n| n == scan) {
-                    oem[i]
-                } else {
-                    continue;
-                };
+                let key = key_at(scan);
                 if key != 0 {
                     table.push_str(&format!(
                         "{{{lang},{},{}}},\n",
@@ -79,4 +70,5 @@ pub fn generate() {
     table.push_str("};\n");
     let dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(dir.join("keyboard_tables.h"), table).unwrap();
+    std::fs::write(dir.join("layout_keys.h"), keys + "};\n").unwrap();
 }

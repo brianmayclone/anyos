@@ -26,6 +26,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "libgpu_abi"
 version = "0.1.0"
 
@@ -50,4 +57,5 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libconf_schema",
+ "libdesktop",
 ]

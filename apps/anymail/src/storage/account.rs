@@ -404,8 +404,8 @@ impl MailConfig {
         for account in local {
             for (i, (kind, secret)) in credentials(account).into_iter().enumerate() {
                 if secret.is_empty() && !account.unavailable[i] {
-                    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-                        let _ = keyring.delete(&secret_name(&account.id, kind));
+                    if libkeyring::Keyring::connect().and_then(|mut k| k.delete(&secret_name(&account.id, kind))).is_err() {
+                        crate::tell(anyos_std::i18n::t("A saved password could not be removed. Save the account again."));
                     }
                 }
             }
@@ -885,13 +885,11 @@ fn resolve_secret(index: usize, account_id: &str, kind: &str, stored: &str) -> S
     String::from(stored)
 }
 
-/// Delete every keyring secret that belongs to `account_id`.
-pub fn delete_secrets(account_id: &str) {
-    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-        for kind in ["incoming", "smtp", "oauth"] {
-            let _ = keyring.delete(&secret_name(account_id, kind));
-        }
-    }
+/// Delete every keyring secret that belongs to `account_id`. False if one may
+/// still be there.
+pub fn delete_secrets(account_id: &str) -> bool {
+    let Ok(mut keyring) = libkeyring::Keyring::connect() else { return false };
+    ["incoming", "smtp", "oauth"].iter().fold(true, |all, kind| keyring.delete(&secret_name(account_id, kind)).is_ok() && all)
 }
 
 /// Per-account interval in seconds; 0 = use the global interval. The old

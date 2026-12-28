@@ -217,6 +217,9 @@ xvfb-run -a ./xi2-test
 
 ## Documents
 
+- [Architecture](architecture.md)
+  shows the parts of LXE, the way of a program and of a call, and the rules for
+  changes.
 - [Kernel Extensions](kernel-extensions.md)
   describes the kernel-side ABI personality, Linux syscall dispatch, ELF
   loader, memory layout, Linux base path translation and current compatibility
@@ -258,22 +261,12 @@ needs them and when the anyOS behavior can be made explicit.
 
 ## Main Components
 
-| Area | Files |
-| --- | --- |
-| CLI entry point | `bin/lxe/src/main.rs` |
-| Core library | `libs/liblxecore/src` |
-| CLI config / confd manifest | `libs/liblxecore/src/config.rs` |
-| CLI model types | `libs/liblxecore/src/model.rs` |
-| Linux syscall dispatch | `kernel/src/syscall/linux/` |
-| lxe spawn syscall | `kernel/src/syscall/handlers/process.rs` |
-| ELF32 and ELF64 headers / Linux initial stack | `kernel/src/task/loader/elf.rs`, `kernel/src/task/loader/linux.rs` |
-| ABI personality | `kernel/src/task/abi.rs`, scheduler thread state |
-| VMA / mmap allocation | `kernel/src/memory/vma.rs`, `kernel/src/memory/user_vmap.rs` |
+The [architecture page](architecture.md#parts) lists all parts and where they are.
 
 ## Design Rules
 
-- A process is either native anyOS or `LinuxX86_64`; the Linux path is selected
-  by kernel thread ABI personality.
+- The kernel marks each Linux process as `LinuxX86_64` or `LinuxI386` and chooses
+  its system calls by this mark.
 - Linux compatibility uses Linux errno semantics: syscall errors are returned
   as negative errno values in `RAX`.
 - Linux paths are never allowed to escape the active lxe Linux base.

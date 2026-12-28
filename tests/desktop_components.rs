@@ -27,7 +27,7 @@ mod starting;
 mod resample;
 #[path = "../libs/libpeinfo/src/lib.rs"]
 mod pe;
-#[path = "../system/compositor/shared/src/program_start.rs"]
+#[path = "../libs/libdesktop/src/program_start.rs"]
 mod program_start;
 #[path = "../system/compositor/dock/src/tracking.rs"]
 mod tracking;
@@ -41,7 +41,7 @@ mod label;
 mod caption;
 #[path = "../system/compositor/dock/src/launcher_layout.rs"]
 mod launcher_layout;
-#[path = "../system/compositor/shared/src/window_previews.rs"]
+#[path = "../libs/libdesktop/src/window_previews.rs"]
 mod window_previews;
 /// One shared region per number, mapped below 4 GiB like in the guest.
 pub mod ipc {

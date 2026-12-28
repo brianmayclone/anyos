@@ -41,7 +41,8 @@ def main():
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
     disk = out / "driver.qcow2"
-    tool = build_probe(out, base / "buildsystem/anyelf", Path(__file__).with_name("manager.rs"), "drivercheck")
+    tool = build_probe(out, base / "buildsystem/anyelf", Path(__file__).with_name("manager.rs"), "drivercheck",
+                       ["libdevices"])
     subprocess.run(["bash", ROOT / "examples/drivers/pci_identity/build.sh", out / "sample"], check=True)
     sample = out / "sample/Identity.ddv"
     pkg = out / "pkg"

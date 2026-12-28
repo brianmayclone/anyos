@@ -1,3 +1,6 @@
+//! The programs for the basic picture, which also run on the processor.
+//! `gpu_shaders` has those that need a graphics card.
+
 pub const VS_BLOCK: &str = "attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
@@ -475,6 +478,76 @@ pub const FS_REFLECT: &str = water!(concat!(
     }
 "
 ));
+
+/// Water that looks up what it mirrors in a picture, see mirror.rs. Waves push
+/// the place about, up and down more than aside.
+pub const FS_MIRRORED: &str = water!(concat!(
+    sky_radiance!(),
+    "
+    openSky *= 1.0 - cover * edge * 0.8;
+    vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
+    vec3 along = normalize(vec3(eyeRay.x, 0.0, eyeRay.z));
+    at += vec2(dot(n, vec3(uAcross.x, 0.0, uAcross.z)) * 0.16, dot(n, along) * 0.42) * clamp(1.4 - vDist * 0.012, 0.25, 1.0);
+    vec4 land = texture2D(uMirror, clamp(at, 0.002, 0.998));
+    // Basins at another height would show the wrong picture.
+    land.a *= clamp(2.0 - abs(vSurface.y - uAcross.y) * 2.0, 0.0, 1.0);
+    sky = mix(sky, land.rgb / max(land.a, 0.01), land.a);
+    openSky *= 1.0 - land.a;
+"
+));
+
+/// The land upside down for the water, lit as simply as it is seen there.
+pub const VS_MIRROR: &str = "attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute float aLight;
+attribute vec3 aNormal;
+uniform mat4 uMVP;
+uniform mat4 uLightMVP;
+varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying float vLight;
+varying vec3 vShadow;
+void main() {
+    gl_Position = uMVP * vec4(aPosition, 1.0);
+    vTexCoord = aTexCoord;
+    vWorld = aPosition;
+    vNormal = aNormal;
+    vLight = aLight - max(floor(aLight * 0.125), 0.0) * 8.0;
+    vec4 shadow = uLightMVP * vec4(aPosition, 1.0);
+    vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
+}
+";
+
+pub const FS_MIRROR: &str = "uniform sampler2D uBlocks;
+uniform sampler2D uShadowMap;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uState;
+varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying float vLight;
+varying vec3 vShadow;
+void main() {
+    vec3 n = normalize(vNormal);
+    vec3 side = abs(n);
+    vec2 cell = vec2(abs(vTexCoord.x), vTexCoord.y) * vec2(16.0, 8.0);
+    vec2 laid = side.y > 0.6 ? vWorld.xz : side.x > side.z ? vec2(vWorld.z, -vWorld.y) : vec2(vWorld.x, -vWorld.y);
+    vec2 inner = vTexCoord.x < 0.0 ? fract(cell) : fract(laid);
+    vec3 albedo = texture2D(uBlocks, (floor(cell) + inner * 0.96 + 0.02) * vec2(0.0625, 0.125)).rgb;
+    float white = clamp(uState.y * 2.0, 0.0, 1.0) * clamp(n.y * 4.0 - 2.0, 0.0, 1.0) * clamp(vLight * 6.0 - 3.6, 0.0, 1.0);
+    albedo = mix(albedo, vec3(0.82, 0.86, 0.92), white);
+    float facing = max(dot(n, uSunDir), 0.0);
+    if (uState.z > 0.5 && vShadow.x > 0.0 && vShadow.x < 1.0 && vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
+        facing *= vShadow.z - 0.002 <= texture2D(uShadowMap, vShadow.xy).r ? 1.0 : 0.0;
+    }
+    vec3 light = vec3(0.54, 0.62, 0.73) * uState.x * clamp(vLight, 0.2, 1.1) + uSunColor * facing * 0.54;
+    float fade = clamp((112.0 - length(vWorld.xz - uEye.xz)) * 0.05, 0.0, 1.0);
+    gl_FragColor = vec4(albedo * light * fade, fade);
+}
+";
 
 // Rain and snow, see fall.rs.
 pub const VS_FALL: &str = "attribute vec3 aPosition;

@@ -1,3 +1,7 @@
+//! All blocks and things by number, and what is true for each of them: name,
+//! material, whether it is solid, gives light or can be carried. Rules only. The
+//! tool that paints the textures uses this file as well.
+
 /// The number of a block or a thing. Numbers below 256 were all there was
 /// until every one of them had a meaning; saves keep them as they are.
 pub type Id = u16;

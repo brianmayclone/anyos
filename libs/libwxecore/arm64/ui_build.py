@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Native GUI DLLs. Service IDs come from the compositor's shared ABI."""
+import key_tables
 import re
 from gdi_build import build_gdi
 
@@ -69,7 +70,7 @@ def build_ui(work, src, cc, run, thunks, dll):
     def aliases(unit, names):
         thunks(work, unit, names.split(), local='UI_')
         return ' '.join(f'{name}=UI_{name}' for name in names.split())
-    dll('user32', 'class window messages ui-forward paint keyboard',
+    dll('user32', 'class window messages ui-forward paint keyboard key_map',
         ' '.join([CLASSES, keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     dll('comctl32', 'controls subclass', aliases('subclass', SUBCLASS),
@@ -77,22 +78,20 @@ def build_ui(work, src, cc, run, thunks, dll):
 
 
 def keyboard(work, src, cc, run, version):
-    # Run the same table generator as the Intel build on the host.
-    generator = work / 'layouts.rs'
-    generator.write_text(f'#[path = r"{src}/keyboard_tables.rs"] mod tables;\n'
-                         'fn main() { tables::generate(); }\n')
-    run('rustc', '--edition=2021', generator, '-o', work / 'layouts')
-    run('env', f'OUT_DIR={work}', work / 'layouts')
+    key_tables.generate(work, src, run)
     names = ('GetKeyboardLayout GetKeyboardLayoutList GetKeyboardLayoutNameW GetKeyboardLayoutNameA '
-             'MapVirtualKeyW MapVirtualKeyA GetKeyNameTextA GetKeyNameTextW '
              'ToUnicode ToUnicodeEx VkKeyScanW VkKeyScanExW')
+    key_map = ('MapVirtualKeyW MapVirtualKeyA MapVirtualKeyExW MapVirtualKeyExA '
+               'GetKeyNameTextA GetKeyNameTextW')
     # Drop GetKeyState, which depends on the message queue and async input.
     run(*cc, '-I', work, '-emit-llvm', src / 'arm64/keyboard.c', '-o', work / 'keys.bc')
     run('opt-' + version, '-passes=internalize,globaldce',
         '-internalize-public-api-list=' + ','.join(names.split()),
         work / 'keys.bc', '-o', work / 'keyboard.bc')
     run(*cc, work / 'keyboard.bc', '-o', work / 'keyboard.obj')
-    return names
+    run(*cc, '-I', work, '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=',
+        '-DWXE_dllimport=__attribute__((dllimport))', src / 'win32/key_map.c', '-o', work / 'key_map.obj')
+    return names + ' ' + key_map
 
 
 def build_layouts(work, src, cc, run, dll):

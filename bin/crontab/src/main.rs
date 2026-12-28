@@ -99,11 +99,29 @@ fn list_crontab() {
     }
 }
 
+/// Deleting a folder of the settings leaves its contents, so each entry goes.
+fn clear_jobs(client: &mut ConfClient, target: ConfTarget) {
+    let items = client.list_target(target, USER_JOBS_ROOT).unwrap_or_default();
+    for item in items.iter().rev() {
+        let _ = client.del_target(target, &item.path);
+    }
+}
+
+/// crond looks for changes only every few minutes.
+fn reload() {
+    let pipe = anyos_std::ipc::pipe_open("crond");
+    if pipe != 0 && pipe != u32::MAX {
+        // Closing it would take it away from crond.
+        anyos_std::ipc::pipe_write(pipe, b"reload");
+    }
+}
+
 fn remove_crontab() {
     let target = user_target();
     match ConfClient::connect("crontab") {
         Ok(mut client) => {
-            let _ = client.del_target(target, USER_JOBS_ROOT);
+            clear_jobs(&mut client, target);
+            reload();
             anyos_std::println!("crontab: removed");
         }
         Err(_) => anyos_std::println!("crontab: confd is not available"),
@@ -175,7 +193,7 @@ fn install_crontab_text(content: &str) -> Result<u32, ()> {
     let target = user_target();
     let mut client = ConfClient::connect("crontab").map_err(|_| ())?;
     ensure_user_root(&mut client, target);
-    let _ = client.del_target(target, USER_JOBS_ROOT);
+    clear_jobs(&mut client, target);
     ensure_user_root(&mut client, target);
 
     let mut valid_lines = 0u32;
@@ -185,6 +203,7 @@ fn install_crontab_text(content: &str) -> Result<u32, ()> {
             valid_lines += 1;
         }
     }
+    reload();
     Ok(valid_lines)
 }
 
@@ -207,8 +226,8 @@ fn edit_crontab() {
     let content = format_user_crontab().unwrap_or_default();
     let _ = anyos_std::fs::write_bytes(&tmp_path, content.as_bytes());
 
-    let tid = anyos_std::process::spawn("/System/bin/vi", &tmp_path);
-    if tid == u32::MAX {
+    let tid = anyos_std::process::spawn_here("/System/bin/vi", &format!("vi {tmp_path}"));
+    if tid == 0 || tid == u32::MAX {
         anyos_std::println!("crontab: failed to launch vi");
         return;
     }

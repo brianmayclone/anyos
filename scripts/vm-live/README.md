@@ -159,6 +159,19 @@ If the anyOS on the other computer can load drivers, the card of the visit has
 "Allow drivers". It names the devices and what can happen, also needs the PIN,
 and can be taken back. Without it the desk refuses every driver.
 
+## Hardware Lab
+
+The fourth tab shows the rented test computers (`docs/hardware-lab.md`): what
+they cost this month and at most, when they end, and every run with its results
+and pictures. "End now" ends a computer and needs the PIN. Nothing can be
+ordered here.
+
+    --lab scripts/lab
+
+The page asks `lab.py state` in that folder, so a fault of the lab does not stop
+the page. `guide.md` in the state folder of the lab is shown as "What you have to do". Closing it hides
+this text on all devices (`guide.seen`); another text shows up again. Warnings cannot be closed.
+
 ## Private HTTPS with Tailscale Serve
 
 Run a second listener under the same OS user as the preview producers.

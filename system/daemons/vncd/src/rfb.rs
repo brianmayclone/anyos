@@ -75,57 +75,56 @@ fn from_be32(b: &[u8]) -> u32 {
 
 // ── TCP helpers ───────────────────────────────────────────────────────────────
 
-/// Send all bytes in `data`, sleeping briefly when the send buffer is full.
-/// Returns `false` if the socket was closed (EOF).
+/// How long the viewer may take no data, or leave a message unfinished.
+const PATIENCE_MS: u32 = 30_000;
+
+/// Whether it makes sense to try again after a call has failed that began at
+/// `begun`. The kernel waits itself for the other side: a call that fails at
+/// once has a connection that cannot be used any more.
+fn may_retry(sock: u32, begun: u32, progress: u32) -> bool {
+    const ESTABLISHED: u32 = 2;
+    let now = sys::uptime_ms();
+    now.wrapping_sub(begun) >= 100
+        && now.wrapping_sub(progress) < PATIENCE_MS
+        && net::tcp_status(sock) == ESTABLISHED
+}
+
+/// Send all bytes in `data`. Returns `false` if the connection is lost or the
+/// viewer takes nothing for too long.
 fn send_all(sock: u32, data: &[u8]) -> bool {
     let mut sent = 0usize;
-    let mut retries = 0u32;
+    let mut progress = sys::uptime_ms();
     while sent < data.len() {
-        let n = net::tcp_send(sock, &data[sent..]);
-        if n == 0 {
-            return false;
-        }
-        if n == u32::MAX {
-            // Send buffer full — sleep 1 ms to let TCP stack process ACKs.
-            retries += 1;
-            if retries > 10000 {
-                return false;
+        let begun = sys::uptime_ms();
+        match net::tcp_send(sock, &data[sent..]) {
+            0 => return false,
+            u32::MAX if may_retry(sock, begun, progress) => {}
+            u32::MAX => return false,
+            n => {
+                sent += n as usize;
+                progress = sys::uptime_ms();
             }
-            process::sleep(1);
-            continue;
         }
-        retries = 0;
-        sent += n as usize;
     }
     true
 }
 
-/// Receive exactly `buf.len()` bytes, sleeping briefly when no data is available.
-/// Returns `false` on EOF (connection closed) or timeout (30 seconds).
+/// Receive exactly `buf.len()` bytes. Returns `false` if the connection is
+/// lost or nothing comes for too long.
 fn recv_exact(sock: u32, buf: &mut [u8]) -> bool {
     let mut received = 0usize;
-    let mut timeout_count = 0u32;
-    const RECV_TIMEOUT_MS: u32 = 30000; // 30 second timeout (matches VNC client TCP timeout)
-    const RECV_SLEEP_MS: u32 = 1;
-    const MAX_RETRIES: u32 = RECV_TIMEOUT_MS / RECV_SLEEP_MS;
-
+    let mut progress = sys::uptime_ms();
     while received < buf.len() {
-        let n = net::tcp_recv(sock, &mut buf[received..]);
-        if n == 0 {
-            // Connection closed by remote
-            return false;
-        }
-        if n == u32::MAX {
-            // No data yet — sleep 1 ms to let TCP stack receive segments.
-            timeout_count += 1;
-            if timeout_count > MAX_RETRIES {
-                return false;
+        let begun = sys::uptime_ms();
+        match net::tcp_recv(sock, &mut buf[received..]) {
+            0 => return false, // closed by the viewer
+            u32::MAX if may_retry(sock, begun, progress) => {}
+            u32::MAX => return false,
+            n => {
+                received += n as usize;
+                progress = sys::uptime_ms();
             }
-            process::sleep(RECV_SLEEP_MS);
-            continue;
         }
-        timeout_count = 0; // reset on successful receive
-        received += n as usize;
     }
     true
 }

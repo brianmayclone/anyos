@@ -324,8 +324,9 @@ static void plugged(struct work_struct *work)
 static bool give_to_desktop(struct picture *p, struct drm_client_buffer *buffer)
 {
 	struct drm_client_dev *client = &p->client;
-	static const char *const kinds[] = { "i915", "amdgpu" };
-	static const char *const names[] = { "Intel graphics driver (i915)", "AMD graphics driver (amdgpu)" };
+	static const char *const kinds[] = { "i915", "amdgpu", "nouveau" };
+	static const char *const names[] = { "Intel graphics driver (i915)", "AMD graphics driver (amdgpu)",
+	    "NVIDIA graphics driver (nouveau)" };
 	const char *name = "graphics driver module";
 	for (int i = 0; i < ARRAY_SIZE(kinds); i++)
 		if (strcmp(client->dev->driver->name, kinds[i]) == 0)

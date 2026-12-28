@@ -2,13 +2,7 @@
 #![no_std]
 #![no_main]
 use anyos_std::{println, process, sys};
-#[path = "../../apps/devicemanager/src/drivers.rs"]
-mod drivers;
-#[path = "../../apps/devicemanager/src/model.rs"]
-mod model;
-fn t(en: &'static str, _: &'static str) -> &'static str {
-    en
-}
+use libdevices::{drivers, model};
 anyos_std::entry!(main);
 
 fn main() {

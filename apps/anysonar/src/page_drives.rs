@@ -1587,7 +1587,7 @@ fn list_remote(job: &mut Job) -> Result<(Vec<String>, core::net::IpAddr), String
         if job.password.is_empty() {
             match libkeyring::Keyring::connect().and_then(|mut k| k.load(key)) {
                 Ok(password) => job.password = password,
-                Err(libkeyring::Error::NotFound) => {},
+                Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => {},
                 Err(_) => return Err("Keyring not available; enter the password".into()),
             }
         }

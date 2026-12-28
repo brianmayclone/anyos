@@ -1,3 +1,6 @@
+//! What somebody carries, what there is to make and what it takes. Rules only;
+//! `ui` draws the bag.
+
 use crate::block;
 use crate::research::Topic;
 

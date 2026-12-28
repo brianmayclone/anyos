@@ -98,6 +98,7 @@ impl AiForm {
             model,
             max_tokens: text(&self.tokens).parse().ok().filter(|n| *n > 0).unwrap_or(defaults.max_tokens),
             custom_endpoint: text(&self.endpoint),
+            key_unreadable: crate::app().ai_client.config().key_unreadable,
             ..defaults
         }
     }

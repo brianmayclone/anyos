@@ -5,6 +5,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
+use libdevices::{drivers, model, windows};
 use libtls::crypto;
 mod release;
 mod roots;
@@ -14,22 +15,8 @@ anyos_std::entry!(main);
 
 mod driver_index;
 mod driver_update;
-#[allow(dead_code)]
-#[path = "../../../apps/devicemanager/src/drivers.rs"]
-mod drivers;
-#[allow(dead_code)]
-#[path = "../../../apps/devicemanager/src/model.rs"]
-mod model;
-#[allow(dead_code)]
-#[path = "../../../apps/devicemanager/src/windows.rs"]
-mod windows;
 mod windows_catalog;
 mod windows_update;
-
-/// Messages of the shared modules. Only their success matters here.
-fn t(en: &'static str, _: &'static str) -> &'static str {
-    en
-}
 mod journal;
 mod manifest;
 mod replacement;

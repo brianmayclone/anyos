@@ -300,8 +300,19 @@ const photo = {
     $('#before').disabled = at <= 0;
     $('#after').disabled = at < 0 || at >= all.length-1;
   },
+  // A picture that belongs to no message
+  plain(src, title, text) {
+    this.now = null;
+    this.img.className = '';
+    this.img.src = src;
+    this.img.alt = title;
+    $('#photo h2').textContent = title;
+    $('#photo .meta').textContent = text;
+    $('#before').disabled = $('#after').disabled = true;
+    this.box.showModal();
+  },
   all() { return chat.shown.filter(m => m.picture); },
-  step(n) { const all = this.all(), next = all[all.indexOf(this.now)+n]; if (next) this.show(next); }
+  step(n) { if (!this.now) return; const all = this.all(), next = all[all.indexOf(this.now)+n]; if (next) this.show(next); }
 };
 photo.img.onclick = () => photo.img.classList.toggle('full');
 $('#before').onclick = () => photo.step(-1);
@@ -314,8 +325,8 @@ photo.box.onkeydown = e => {
   if (e.key === 'ArrowRight') photo.step(1);
 };
 
-document.addEventListener('visibilitychange',() => { if (!document.hidden) { pollChat(); pollRemote(); } });
-const views = {machines:['','Virtual machines'], chat:['#agents','Agents'], remote:['#remote','Remote assistance']};
+document.addEventListener('visibilitychange',() => { if (!document.hidden) { pollChat(); pollRemote(); pollLab(); } });
+const views = {machines:['','Virtual machines'], chat:['#agents','Agents'], remote:['#remote','Remote assistance'], lab:['#lab','Hardware Lab']};
 const viewHere = () => Object.keys(views).find(name => views[name][0] === location.hash) || 'machines';
 function openView(name) {
   view = name;
@@ -325,6 +336,7 @@ function openView(name) {
   clearTimeout(chat.timer);
   if (name === 'chat') { if (chat.edge) { pollChat(); if (chat.stick) toEnd(); } else restartChat(); }
   else if (name === 'remote') pollRemote();
+  else if (name === 'lab') pollLab();
   else poll();
 }
 for (const tab of document.querySelectorAll('.tabs button')) tab.onclick = () => {

@@ -1,6 +1,7 @@
 'use strict';
 // What an agent works on, as a picture. The first pattern that fits its name wins.
 const agentIcons = [
+  [/lab$/i, '<path d="M9.500 3v6.500L4 18.300A1.800 1.800 0 0 0 5.500 21h13a1.800 1.800 0 0 0 1.500-2.700L14.500 9.500V3M8 3h8M7 15.500h10"/>'],  // flask
   [/master/i, '<circle cx="12" cy="12" r="3.200"/><circle cx="12" cy="3.900" r="1.700"/><circle cx="19" cy="16" r="1.700"/><circle cx="5" cy="16" r="1.700"/><path d="M12 5.600v3.200M9.200 13.600l-2.700 1.500M14.800 13.600l2.700 1.500"/>'],  // the middle that connects the others
   [/arm64/i, '<rect x="5" y="5" width="14" height="14" rx="2.500"/><path d="M9 2.500V5M15 2.500V5M9 19v2.500M15 19v2.500M2.500 9H5M2.500 15H5M19 9h2.500M19 15h2.500"/><path d="M9 15.500 12 8.500l3 7M10 13.300h4"/>'],  // chip with an A
   [/web$|website/i, '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.6 4.2 5.6 4.2 9S15 18.400 12 21c-3-2.600-4.200-5.600-4.200-9S9 5.600 12 3Z"/>'],  // globe
@@ -8,7 +9,7 @@ const agentIcons = [
   [/forger/i, '<path d="M12 2.800 20 7.200v9.600l-8 4.400-8-4.400V7.200Z"/><path d="m4.300 7.400 7.700 4.300 7.700-4.300M12 11.700v9.200"/>'],  // block
   [/games|empires/i, '<path d="M7.500 7h9a5 5 0 0 1 4.900 4.200l.7 4.300a2.600 2.600 0 0 1-4.700 1.900L15.800 15H8.200l-1.600 2.400a2.600 2.600 0 0 1-4.700-1.900l.7-4.300A5 5 0 0 1 7.500 7Z"/><path d="M8 9.500v3M6.500 11h3M15.500 10.200h.01M17.500 12.200h.01"/>'],  // gamepad
   [/driver/i, '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.700" y="9.700" width="4.600" height="4.600" rx=".8"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>'],  // chip
-  [/gpu|graphic/i, '<path d="M2.500 4v16"/><rect x="2.500" y="6.500" width="19" height="10" rx="1.800"/><circle cx="8.700" cy="11.500" r="2.500"/><circle cx="15.800" cy="11.500" r="2.500"/><path d="M6 16.500V19h7v-2.500"/>'],  // graphics card
+  [/gpu|graphic|nvidia/i, '<path d="M2.500 4v16"/><rect x="2.500" y="6.500" width="19" height="10" rx="1.800"/><circle cx="8.700" cy="11.500" r="2.500"/><circle cx="15.800" cy="11.500" r="2.500"/><path d="M6 16.500V19h7v-2.500"/>'],  // graphics card
   [/icon/i, '<path d="M12 3a9 9 0 1 0 0 18c1.700 0 2.200-1.200 1.600-2.400-.8-1.600.2-3.100 1.900-3.100H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.500 12h.01M9.500 7.800h.01M14.500 7.800h.01"/>'],  // palette
   [/surf|browser/i, '<path d="M2.500 17.500c4.500 0 5-12 11.500-12 4 0 6.500 3 6.500 6-1-1.600-2.700-2.200-4.200-1.600-2.800 1.100-1.300 5.600 5.200 6.100"/><path d="M2.500 20.500h19"/>'],  // wave
   [/office/i, '<path d="M6 2.800h8l5 5v13.400H6Z"/><path d="M14 2.800v5h5M9 12.500h7M9 16.500h7"/>'],  // document

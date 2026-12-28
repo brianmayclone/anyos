@@ -488,7 +488,7 @@ fn sky(a: &mut Sound, s: &GameState, now: u32, dt: f32) {
         a.mixer.play(sounds::THUNDER, Place { volume: volume.max(0.3) * (1.0 - a.inside * 0.4), side, speed });
         let _ = when;
     }
-    let dark = crate::render::dark(crate::render::hour(now));
+    let dark = crate::rest::dark(crate::clock::hour(now));
     let calm = !s.settings.weather || w.fall < 0.15;
     let mild = !s.settings.weather || w.cold() < 0.3;
     if calm && mild && a.inside < 0.7 && a.random.unit() < dt / if dark { 1.6 } else { 4.5 } {

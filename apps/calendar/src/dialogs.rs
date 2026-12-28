@@ -622,7 +622,10 @@ impl AccountDlg {
             if let Some(d) = a.account.take() {
                 d.win.destroy();
                 if let Some(id) = d.edit {
-                    a.data.remove_calendar(id);
+                    if !a.data.remove_calendar(id) {
+                        a.set_status("The saved password could not be removed, so nothing was changed. Try again.");
+                        return;
+                    }
                     a.after_edit(&[]);
                     a.refresh_sidebar();
                 }

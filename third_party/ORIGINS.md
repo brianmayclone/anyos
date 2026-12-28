@@ -31,6 +31,7 @@ sources at a fixed commit and compiles parts of them into one module:
 |--------|--------|------------|
 | [FreeBSD drm-kmod](https://github.com/freebsd/drm-kmod), the graphics code of Linux 6.14 | `a6dd136bda189c218af82fb446a7f3f7b1ae32ab` | `amdgpu`, `i915`, DRM core, TTM (mostly MIT) |
 | [FreeBSD](https://github.com/freebsd/freebsd-src) | `d87a78f451fbcda85ba97cbf7622ac4568da8055` | linuxkpi, task queues, string functions (mostly BSD) |
+| [Linux 6.14](https://github.com/torvalds/linux), only for `--driver nouveau` | `38fec10eb60d687e30c8c6b5420d86e8149f7557` | `drivers/gpu/drm/nouveau` (MIT) |
 
 Ten files that are only available under the GPL, or whose licence is
 open, are deleted after the download. `drivers/gpu/linux` and `drivers/gpu/amd/linux` replace what is
@@ -48,6 +49,13 @@ also the one with the matching addresses, so this looks like an oversight. Linux
 file without a notice under the licence of the whole, GPL-2.0. The project owner decided on
 24 December 2026 to include the driver for now, with this point open. `-DANYOS_AMDGPU=OFF` builds
 an image without the driver and its firmware.
+
+For `nouveau`, `drivers/gpu/nvidia/linux` holds what FreeBSD's layer lacks. Its headers
+have the names of those in Linux, but were written for anyOS and contain nothing of them.
+54 headers of nouveau itself name no licence, while the files that use them are under the MIT
+licence. This is open, so the module is not part of any image. Its firmware is only fetched
+for tests, by [`tests/lab/nvidia_firmware.py`](../tests/lab/nvidia_firmware.py): unchanged from
+linux-firmware 20250917, with `LICENCE.nvidia` beside it.
 
 The image build adds AMD's firmware unchanged from linux-firmware 20250917. The
 [manifest](../drivers/gpu/amd/linux/firmware.sha256) holds the checksum of each file.

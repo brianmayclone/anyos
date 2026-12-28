@@ -11,7 +11,7 @@ use crate::life::errand::Errand;
 use crate::life::{ground, path, Species};
 use crate::math::*;
 use crate::physics::Cell;
-use crate::render;
+use crate::clock;
 use crate::sim::middle;
 use crate::story::tasks::Need;
 use crate::world::World;
@@ -79,7 +79,7 @@ pub fn places(c: &Campaign, lines: &Lines) -> Vec<[i32; 2]> {
 
 pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
-    let dark = render::dark(render::hour(anyos_std::sys::uptime_ms()));
+    let dark = crate::rest::dark(clock::hour(anyos_std::sys::uptime_ms()));
     let sim = &mut *s.sim;
     let (world, life) = (&sim.world, &mut sim.life);
     let Some(c) = &mut s.campaign else { return };

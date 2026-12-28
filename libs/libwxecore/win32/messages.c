@@ -933,7 +933,13 @@ int WIN(EnumWindows, 8) EnumWindows(EnumChildProc callback, intptr_t data) {
 int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback, intptr_t data) {
     return enumerate_windows(0, tid ? tid : me(), callback, data);
 }
-#include "keynames32.h"
+// Keys follow the native keyboard, not each queued message. Mouse buttons do.
+short __stdcall GetAsyncKeyState(int);
+short WIN(GetKeyState, 4) GetKeyState(int vk) {
+    int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
+    if (down < 0) down = GetAsyncKeyState(vk) < 0;
+    return down ? -128 : 0; // Windows sets all upper bits, Qt looks at 0x80.
+}
 #include "window_state32.h"
 #include "window_enable32.h"
 int __stdcall GetClientRect(u32, void *);

@@ -28,3 +28,6 @@ jobs:
       - name: Driver list
         if: ${{ !cancelled() }}
         run: python3 tests/compat/driver_catalog.py --check
+      - name: Tests on real hardware
+        if: ${{ !cancelled() }}
+        run: python3 tests/compat/hardware_tests.py --check

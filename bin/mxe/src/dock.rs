@@ -4,10 +4,7 @@ use anyos_std::{format, fs, process, String, Vec};
 use libanyui_client as ui;
 use libdmg::plist::{self, Value};
 
-#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
-mod dock_icon;
-#[path = "../../../system/compositor/shared/src/program_start.rs"]
-mod program_start;
+use libdesktop::{dock_icon, program_start};
 
 const MAX_INFO: usize = 4 << 20;
 const MAX_ICNS: usize = 8 << 20;

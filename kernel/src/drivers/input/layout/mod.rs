@@ -15,6 +15,7 @@ mod de;
 mod fr;
 mod pl;
 mod us;
+mod windows_keys;
 
 use crate::sync::spinlock::Spinlock;
 
@@ -105,6 +106,15 @@ fn layout_from_id(id: LayoutId) -> &'static KeyboardLayout {
         LayoutId::DeCh => &ch::LAYOUT_CH,
         LayoutId::FrFr => &fr::LAYOUT_FR,
         LayoutId::PlPl => &pl::LAYOUT_PL,
+    }
+}
+
+/// The virtual key of Windows for a key with a character, or 0
+pub fn windows_key(scancode: u32) -> u32 {
+    let id = get_layout();
+    match layout_from_id(id).normal.get(scancode as usize) {
+        Some(&plain) => windows_keys::character_key(id as usize, scancode, plain),
+        None => 0,
     }
 }
 

@@ -303,7 +303,7 @@ def brightness(values, joined):
 
 class Graphics:
     """The PCI function"""
-    def __init__(self, ident, trace, panel, firmware=None, fault=None, reserved=False, lit=None):
+    def __init__(self, ident, trace, panel, firmware=None, fault=None, reserved=False, lit=None, seen=None):
         self.reserved, self.lit = mmap.mmap(-1, RESERVED_BYTES) if reserved or lit else None, lit
         self.firmware, self.fault, self.stolen = firmware, fault, None
         self.trace, self.panel, self.resets = trace, panel, 0
@@ -335,7 +335,11 @@ class Graphics:
         if self.reserved:
             struct.pack_into("<H", c, 0x50, 3 << 6 | RESERVED_BYTES // (32 * MIB) << 8)
             struct.pack_into("<I", c, 0x5C, RESERVED | 1)
+            c[0x58:0x5C] = b"ANYO"  # this memory is really there, see stolen.c
             self.ram.append((RESERVED, RESERVED_BYTES, self.reserved))
+        if seen:  # what a virtual machine reads from a real card, see stolen.c
+            struct.pack_into("<H", c, 0x50, 3 << 6 | 2 << 8)
+            struct.pack_into("<I", c, 0x5C, 0x8B800001 if seen == "host" else 0)
         self.config = c
         self.power_on()
 
@@ -594,6 +598,8 @@ def main():
     p.add_argument("--notebook", action="store_true", help="with --firmware: memory types, blitter policy, scaler"
                    " and self refresh as a ThinkPad P15s starts")
     p.add_argument("--reserved", action="store_true", help="64 MiB set aside by the firmware, as on real machines")
+    p.add_argument("--seen", choices=("host", "none"), help="this memory is out of reach, as in a virtual machine with"
+                   " a real card: its address is the one of the host, or 0")
     p.add_argument("--save", help="write the registers to this file at the end")
     p.add_argument("--lit", help="the screen is on from the start, with the registers of such a file")
     p.add_argument("--fault", choices=("hang", "lose", "gone", "deaf", "slow"),
@@ -608,7 +614,7 @@ def main():
     listener.listen(1)
     print("ready", flush=True)
     device = Graphics(args.id, args.trace, args.panel, args.firmware, args.fault, args.reserved,
-                      args.lit and {int(at): v for at, v in json.loads(open(args.lit).read()).items()})
+                      args.lit and {int(at): v for at, v in json.loads(open(args.lit).read()).items()}, args.seen)
     if args.notebook:
         device.as_found = {0x40E0: 0x03030303, 0x40E4: 0x03030303, 0xCC00: 0x30, 0x68180: 0x90800000,
                            0x6F800: 0x00100001, 0x6F900: 0x00002811}

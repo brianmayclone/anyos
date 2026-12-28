@@ -83,6 +83,7 @@ body:has(dialog[open]){overflow:hidden}
  <symbol id="display" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4M8 21h8"/></symbol>
  <symbol id="talk" viewBox="0 0 24 24"><path d="M5 4h14a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 19 17h-7l-5 4v-4H5a2.5 2.5 0 0 1-2.5-2.5v-8A2.5 2.5 0 0 1 5 4Z"/><path d="M7.5 9h9M7.5 12.5h5.5"/></symbol>
  <symbol id="assist" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.500" y="13" width="4.500" height="7" rx="1.800"/><rect x="17" y="13" width="4.500" height="7" rx="1.800"/><path d="M19.500 20c0 1.200-1.500 1.800-4 1.800H13"/></symbol>
+ <symbol id="flask" viewBox="0 0 24 24"><path d="M9.500 3v6.500L4 18.300A1.800 1.800 0 0 0 5.500 21h13a1.800 1.800 0 0 0 1.500-2.700L14.500 9.500V3M8 3h8M7 15.500h10"/></symbol>
  <symbol id="ship" viewBox="0 0 24 24"><path d="M12 15.500V3.500M7.500 8 12 3.500 16.500 8"/><path d="M4 14.500V18a2.500 2.500 0 0 0 2.500 2.500h11A2.500 2.500 0 0 0 20 18v-3.500"/></symbol>
  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
 </svg>
@@ -93,6 +94,7 @@ body:has(dialog[open]){overflow:hidden}
   <button type="button" role="tab" data-view="machines" aria-selected="true" aria-label="Machines"><svg aria-hidden="true"><use href="#display"/></svg><span class="label">Machines</span></button>
   <button type="button" role="tab" data-view="chat" aria-selected="false" aria-label="Agents"><svg aria-hidden="true"><use href="#talk"/></svg><span class="label">Agents</span><span id="asked" hidden></span></button>
   <button type="button" role="tab" data-view="remote" aria-selected="false" aria-label="Remote assistance" title="Remote assistance"><svg aria-hidden="true"><use href="#assist"/></svg><span class="label">Remote</span></button>
+  <button type="button" role="tab" data-view="lab" aria-selected="false" aria-label="Hardware Lab" title="Hardware Lab"><svg aria-hidden="true"><use href="#flask"/></svg><span class="label">Lab</span></button>
  </div>
  <button id="awake" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M18.700 5.300 17 7M7 17l-1.700 1.700"/></svg></button>
  <button id="usage" type="button" popovertarget="limits" hidden><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.500"/><circle class="used" cx="18" cy="18" r="15.500" pathLength="100"/></svg><b></b></button>
@@ -131,6 +133,22 @@ body:has(dialog[open]){overflow:hidden}
   </div>
   <div id="visits"></div>
  </div>
+</section>
+<section id="lab" class="wrap" aria-label="Hardware Lab">
+ <div class="intro row"><h1>Hardware Lab</h1><p>Test computers with real graphics cards</p></div>
+ <p id="labnote" class="gap" hidden></p>
+ <details id="labaccess" class="panel" hidden>
+  <summary><b>Access to Hetzner</b></summary>
+  <form autocomplete="off">
+   <p class="quiet">The web service user from robot.hetzner.com, not your own sign-in. The data stay on your computer at home.</p>
+   <label>Web service user<input name="user" required maxlength="100" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="#ws+"></label>
+   <label>Its password<input name="password" type="password" required maxlength="200" autocomplete="new-password"></label>
+   <label>At most per month, in euros with VAT<input name="month" inputmode="decimal" value="25" required maxlength="6"></label>
+   <button class="go">Save and check</button>
+  </form>
+  <p class="why" role="status"></p>
+ </details>
+ <div id="labbox"></div>
 </section>
 <dialog id="release" aria-labelledby="releasename">
  <div class="sheet">
@@ -556,6 +574,7 @@ poll();
 <script src="asks.js"></script>
 <script src="release.js"></script>
 <script src="remote.js"></script>
+<script src="lab.js"></script>
 <script src="chat.js"></script>
 <script src="awake.js"></script>
 </body>

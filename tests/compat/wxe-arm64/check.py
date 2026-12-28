@@ -38,7 +38,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
         number, name = line.split()
         SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
-KERNEL.update({"WxeLocalHostName", "memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal", "WxeRestrict"})
+KERNEL.update({"WxeLocalHostName", "memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal", "WxeRestrict", "WxeKeyboardLayout"})
 CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
     CreateProcessW WaitForSingleObject GetExitCodeProcess SearchPathW
     DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
@@ -426,6 +426,13 @@ IMPORTS = {
             ReadFile WriteFile""".split()),
     },
     "shfolder.dll": {"shell32.dll": {"SHGetFolderPathA", "SHGetFolderPathW"}},
+    "wxe-keymap.exe": {
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DispatchMessageW GetKeyNameTextW GetKeyboardLayout
+            GetMessageW MapVirtualKeyA MapVirtualKeyExA MapVirtualKeyExW MapVirtualKeyW
+            RegisterClassW VkKeyScanExW""".split()),
+        "kernel32.dll": {"ExitProcess", "GetCommandLineW", "GetLastError", "SetLastError", "Sleep"},
+    },
     "wxe-keyboard.exe": {
         "kernel32.dll": {"LoadLibraryW", "GetProcAddress", "ExitProcess"},
         "user32.dll": {"ToUnicodeEx"},
@@ -518,7 +525,7 @@ IMPORTS = {
 
 LAYOUTS = ("kbdus.dll", "kbdgr.dll", "kbdsg.dll", "kbdfr.dll", "kbdpl1.dll")
 for layout in LAYOUTS:
-    IMPORTS[layout] = {"user32.dll": {"MapVirtualKeyW", "ToUnicodeEx"}, "kernel32.dll": {"Sleep"}}
+    IMPORTS[layout] = {"user32.dll": {"MapVirtualKeyExW", "ToUnicodeEx"}, "kernel32.dll": {"Sleep"}}
 
 
 def check_imports(folder):

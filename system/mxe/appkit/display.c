@@ -110,6 +110,35 @@ __attribute__((visibility("default"))) const uint32_t *MXEListen(bool on) {
   }
   pthread_mutex_unlock(&own); return r;
 }
+// A password for the keyring or from it; bin/mxe/src/secrets.rs describes the
+// memory. Returns the state there, 0 without a desktop. The caller frees `out`.
+__attribute__((visibility("default"))) int MXESecret(int what, uint32_t *number, const void *data, size_t n, void **out, size_t *length) {
+  enum { HEAD = 16, ROOM = 16384, FAILED = 2, BEGUN = 4, GIVEN_UP = 5 };
+  *out = NULL; *length = 0;
+  if (!display.online) return 0;
+  if (n > ROOM) return FAILED;
+  int f = _mxe_shared_memory(HEAD + ROOM);
+  if (f < 0) return FAILED;
+  uint32_t *p = mmap(NULL, HEAD + ROOM, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0), state = 0;
+  if (p == MAP_FAILED) { close(f); return FAILED; }
+  if (n) memcpy(p + 4, data, n);
+  int32_t v[3] = {what, (int32_t)*number, (int32_t)n};
+  message(MESSAGE_SECRET, 0, v, sizeof v, f); close(f);
+  for (int i = 0; display.online; i++) {
+    state = __atomic_load_n(p, __ATOMIC_ACQUIRE);
+    if (state && state != BEGUN) break;
+    // Once the desktop has begun, only its answer tells what became of it.
+    if (!state && i > 50000 && __atomic_compare_exchange_n(p, &state, GIVEN_UP, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { state = GIVEN_UP; break; }
+    usleep(200);
+  }
+  if (state == 1) {
+    size_t m = p[2] <= ROOM ? p[2] : 0; *number = p[1];
+    if ((*out = malloc(m + 1))) { memcpy(*out, p + 4, m); *length = m; }
+  }
+  // Without an answer the other side may still read it.
+  const bool answered = state && state < BEGUN; if (answered || state == GIVEN_UP) memset_s(p + 4, ROOM, 0, ROOM);
+  munmap(p, HEAD + ROOM); return answered ? state : FAILED;
+}
 void surface_free(Surface *s) { if (s->pixels) munmap(s->pixels, s->size); memset(s, 0, sizeof *s); }
 bool surface_resize(Surface *s, uint32_t window, int width, int height) {
   if (s->pixels && s->width == width && s->height == height) return true; if (width < 1 || height < 1 || width > 8192 || height > 8192) return false; size_t n = (size_t)width * (size_t)height * 4; int f = display.online ? _mxe_shared_memory(n) : -1; if (display.online && f < 0) return false;

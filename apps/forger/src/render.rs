@@ -1,8 +1,13 @@
+//! The picture: chunks, water, sky, shadows and everything that moves, through
+//! OpenGL ES 2.0 with a graphics card or the processor. Reads the world and never
+//! changes it. The time of day comes from `clock`.
+
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::clock::day_phase;
 use crate::materials::{Pictures, Reader};
 use crate::weather::Weather;
 use crate::world::World;
@@ -19,38 +24,6 @@ fn mat4_identity() -> Mat4 {
     ]
 }
 
-// ---------------------------------------------------------------------------
-// Day/Night cycle constants
-// ---------------------------------------------------------------------------
-
-/// Full day cycle duration in milliseconds (10 minutes).
-const DAY_CYCLE_MS: u32 = 10 * 60 * 1000;
-/// Length of a day, shorter in demonstrations.
-static DAY_LENGTH_MS: AtomicU32 = AtomicU32::new(DAY_CYCLE_MS);
-/// Phase of the day at `uptime` zero, as a part of 65536.
-static DAY_START: AtomicU32 = AtomicU32::new(65536 / 8);
-
-/// Let a day take `seconds` and begin now, at `hour`.
-pub fn set_day(seconds: u32, hour: f32) {
-    let length = seconds.clamp(10, 86400) * 1000;
-    DAY_LENGTH_MS.store(length, Ordering::Relaxed);
-    let passed = (anyos_std::sys::uptime_ms() % length) as f32 / length as f32;
-    let start = (hour / 24.0 + 1.75 - passed) * 65536.0;
-    DAY_START.store(start as u32 % 65536, Ordering::Relaxed);
-}
-/// Change the length of a day and stay at the present hour.
-pub fn set_day_length(seconds: u32) {
-    if DAY_LENGTH_MS.load(Ordering::Relaxed) != seconds * 1000 {
-        let now = day_phase(anyos_std::sys::uptime_ms());
-        set_day(seconds, now * 24.0 + 6.0);
-    }
-}
-/// Hour of the day in the world, 0 to 24.
-pub fn hour(now_ms: u32) -> f32 {
-    (day_phase(now_ms) * 24.0 + 6.0) % 24.0
-}
-/// Night walkers are about.
-pub use crate::rest::dark;
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
 
@@ -79,6 +52,8 @@ mod tint;
 mod gpu_shaders;
 #[path = "render/smoke.rs"]
 pub mod smoke;
+#[path = "render/lighthouse.rs"]
+pub mod lighthouse;
 #[path = "render/trains.rs"]
 mod trains;
 #[path = "render/overall.rs"]
@@ -105,6 +80,10 @@ mod beasts;
 mod dents;
 #[path = "render/foliage.rs"]
 mod foliage;
+#[path = "render/mirror.rs"]
+mod mirror;
+#[path = "render/plane.rs"]
+mod plane;
 #[path = "render/froth.rs"]
 mod froth;
 #[path = "render/wildlife.rs"]
@@ -148,7 +127,6 @@ mod post;
 use crate::surface;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
 use shaders::*;
 
 /// Values only the terrain shader for graphics cards has.
@@ -200,6 +178,8 @@ pub struct Renderer {
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
+    /// Draws what water mirrors, and the water that shows it.
+    mirror: Option<(mirror::Mirror, Water)>,
     /// Whether crowns have single leaves.
     pub leaves: bool,
     /// None whatever is set, to measure what they cost.
@@ -393,7 +373,7 @@ struct Water {
 
 impl Water {
     fn new(fragment: &str, linear: bool, traces: bool) -> Self {
-        let linear = linear.then(|| fragment.replace(gpu_shaders::WATER_HAZE, gpu_shaders::WATER_AIR).replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR));
+        let linear = linear.then(|| Self::linear(fragment));
         let fragment = linear.as_deref().unwrap_or(fragment);
         if let Some(traced) = traces.then(|| traced::water(fragment)).flatten() {
             let program = compile_program(VS_WATER, &traced);
@@ -402,6 +382,11 @@ impl Water {
             }
         }
         Self::of(compile_program(VS_WATER, fragment))
+    }
+
+    /// The shader for the linear light of the high quality picture.
+    fn linear(fragment: &str) -> String {
+        fragment.replace(gpu_shaders::WATER_HAZE, gpu_shaders::WATER_AIR).replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR)
     }
 
     /// The uniforms glass and water have in common.
@@ -721,6 +706,7 @@ impl Renderer {
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
             foliage: Default::default(),
+            mirror: rich.then(|| (mirror::Mirror::new(), Water::of(compile_program(&mirror::vertex(), &Water::linear(&mirror::fragment()))))),
             leaves: true,
             bare: false,
             block_program,
@@ -994,6 +980,7 @@ impl Renderer {
         // window if the graphics card makes it larger at the end.
         let window = [width, height];
         let [width, height] = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
+        let mirrored = self.mirror_land(&sun, [cam_x, cam_y, cam_z], [width, height], &light_mvp, shadows_ready);
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
             post.begin(width, height);
@@ -1253,12 +1240,15 @@ impl Renderer {
         // only its own destination pixel.
         // From below there is no land to mirror.
         let mirrors = self.raytrace_enabled && !self.under;
-        let water = &self.water[mirrors as usize];
+        let shown = self.mirror.as_ref().zip(mirrored);
+        let water = shown.map_or(&self.water[mirrors as usize], |((_, water), _)| water);
         gl::use_program(water.program);
         water
             .sky
             .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
-        if mirrors {
+        if let Some(((mirror, water), level)) = shown {
+            mirror.show(water.program, level, right);
+        } else if mirrors {
             self.surface.bind(water, cam_x, cam_z, self.atlas_tex);
             gl::uniform1f(water.ray_shadows, if shadows_ready { 1.0 } else { 0.0 });
         }
@@ -1635,6 +1625,47 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
     }
 
+    /// Draw the land upside down for the nearest water in view and tell how
+    /// high that stands. Water at another height mirrors only the sky.
+    fn mirror_land(&mut self, sun: &SunState, eye: [f32; 3], size: [u32; 2], light_mvp: &Mat4, shadows: bool) -> Option<f32> {
+        if !self.raytrace_enabled || self.under || self.traced.on {
+            return None;
+        }
+        let mvp = mat4_mul(&perspective(self.fov, size[0] as f32 / size[1] as f32, post::NEAR, post::FAR), &look_matrix(eye[0], eye[1], eye[2], self.yaw, self.pitch));
+        let level = self.rise + self.chunk_vbos.iter()
+            .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp)?)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?.1;
+        let steep = gl::sin(self.pitch) + gl::cos(self.pitch) * gl::tan(self.fov * gl::PI / 360.0);
+        let below = mirror::below(&mvp, level, steep).filter(|_| eye[1] > level + 0.1)?;
+        let (mut mirror, water) = self.mirror.take()?;
+        mirror.begin(&mirror::Scene {
+            mvp: &below,
+            light_mvp,
+            eye,
+            sun: sun.dir,
+            color: sun.color.map(|c| c * sun.visible_opacity),
+            bright: sun.brightness * (0.5 + 0.5 * sun.direct),
+            snow: self.weather.snow,
+            shadow: shadows.then(gl::shadow_get_texture),
+            atlas: self.atlas_tex,
+        }, size);
+        let stride = (FLOATS_PER_VERTEX * 4) as i32;
+        for (key, chunk) in &self.chunk_vbos {
+            if self.visible_chunk_delta(key.0, key.1, eye[0], eye[2]).is_some_and(|d| d.2 < mirror::REACH * mirror::REACH) {
+                let (first, count) = chunk.ranges.draw(&below, Kind::Terrain, false);
+                if count > 0 {
+                    mirror.draw(chunk.vbo, first as i32, count as i32, stride);
+                }
+            }
+        }
+        if !self.movers.vertices.is_empty() {
+            mirror.draw(self.movers_vbo, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32, stride);
+        }
+        mirror.end();
+        self.mirror = Some((mirror, water));
+        Some(level)
+    }
+
     fn glass_in_view(&self, eye: [f32; 3], mvp: &Mat4) -> bool {
         let mut beyond = false;
         if let Some(far) = self.far.as_ref().filter(|_| self.wide) {
@@ -1844,14 +1875,6 @@ fn overcast(sun: &mut SunState, weather: &Weather) {
     // Below it all air is as dark as the clouds, also what water mirrors.
     sun.sky_horizon = lerp3(sun.sky_horizon, sun.front_color, gloom);
     sun.brightness = (sun.brightness * (1.0 - 0.3 * shut) * (1.0 - 0.30 * gloom) + weather.flash * 0.3).min(1.0);
-}
-
-fn day_phase(now_ms: u32) -> f32 {
-    // Start near midmorning so new sessions have enough sunlight.
-    let length = DAY_LENGTH_MS.load(Ordering::Relaxed);
-    let start = DAY_START.load(Ordering::Relaxed) as f32 / 65536.0;
-    let phase = (now_ms % length) as f32 / length as f32 + start;
-    if phase >= 1.0 { phase - 1.0 } else { phase }
 }
 
 pub fn compute_sun_debug(now_ms: u32) -> SunDebugInfo {

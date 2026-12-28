@@ -74,11 +74,15 @@ impl Data {
         ok
     }
 
-    pub fn remove_calendar(&mut self, id: u32) {
+    /// False if its password could not be removed. Then the calendar stays.
+    pub fn remove_calendar(&mut self, id: u32) -> bool {
+        if !crate::secrets::delete(id) {
+            return false;
+        }
         self.calendars.retain(|c| c.id != id);
-        crate::secrets::delete(id);
         self.events.retain(|e| e.cal != id);
         self.changed = true;
+        true
     }
 
     /// Occurrences of visible, non-deleted events within `[from_day, to_day)`, sorted by start.
@@ -169,9 +173,13 @@ impl Data {
                 for c in arr {
                     let id = c["id"].as_i64().unwrap_or(0) as u32;
                     let legacy: String = c["pass"].as_str().unwrap_or("").into();
-                    let mut pass = crate::secrets::load(id).unwrap_or_default();
-                    let mut legacy_plain = false;
-                    if pass.is_empty() && !legacy.is_empty() {
+                    let known = crate::secrets::load(id);
+                    let mut legacy_plain = known.is_err() && !legacy.is_empty();
+                    let missing = matches!(known, Ok(None));
+                    let mut pass = known.ok().flatten().unwrap_or_default();
+                    if legacy_plain {
+                        pass = legacy;
+                    } else if missing && !legacy.is_empty() {
                         // Migrate a plaintext password from an older version.
                         pass = legacy;
                         if crate::secrets::store(id, &pass) {

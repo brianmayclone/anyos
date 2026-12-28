@@ -6,8 +6,7 @@ anyos_std::entry!(main);
 #[path = "../../shared/src/marks.rs"]
 #[allow(dead_code)]
 mod marks;
-#[path = "../../shared/src/tray.rs"]
-mod tray;
+use libtraypanel as tray;
 use tray::Popup;
 
 use anyos_std::{format, ipc, net, process, sys, ui::window, String, Vec};
@@ -16,6 +15,7 @@ use libcompositor_client::{
     EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
 
+mod locked;
 mod panel;
 mod status;
 mod wireless;
@@ -340,10 +340,12 @@ fn main() {
     let mut last = sys::uptime_ms();
     let mut old_icon = None;
     menu.wifi.scan(last);
+    let mut notice = locked::Notice::new(last);
     let language = anyos_std::i18n::Changes::subscribe();
     loop {
         language.apply();
         let now = sys::uptime_ms();
+        notice.poll(now);
         let mut dirty = false;
         let mut close = false;
         let mut show = ipc::evt_chan_poll(trigger, listener, &mut [0; 5]);

@@ -1,19 +1,17 @@
 #![no_std]
 #![no_main]
 
-mod drivers;
 mod icons;
 mod inventory;
-mod model;
 mod online;
 mod install;
-mod windows;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
 use core::cell::RefCell;
 use inventory::Device;
 use libanyui_client as ui;
+use libdevices::{drivers, model, windows};
 use model::{Binding, Class};
 use ui::Widget;
 

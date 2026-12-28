@@ -158,35 +158,30 @@ DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, voi
 DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
 DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
-#ifdef _WIN64
 typedef struct {
     u32 size, attributes, flags, qos;
     const void *security;
     uintptr_t template_file;
 } ExtendedFile;
-_Static_assert(sizeof(ExtendedFile) == 32, "CREATEFILE2_EXTENDED_PARAMETERS");
+_Static_assert(sizeof(ExtendedFile) == 16 + 2 * sizeof(void *), "CREATEFILE2_EXTENDED_PARAMETERS");
+// The same call as CreateFileW: its one number of attributes and flags is
+// only split into three here, whose bits do not overlap.
 uintptr_t WIN(CreateFile2, 20)
 CreateFile2(const u16 *name, u32 access, u32 share, u32 disposition, const ExtendedFile *params) {
+    const u32 attributes = 0xffff, flags = 0xfff00000, qos = 0x1f0000;
     if (!name || disposition < 1 || disposition > 5 || (share & ~7u) ||
-        (params && params->size != sizeof(*params))) {
+        (params && (params->size != sizeof(*params) || (params->attributes & ~attributes) ||
+                    (params->flags & ~flags) || (params->qos & ~qos)))) {
         SetLastError(87);
         return UINTPTR_MAX;
     }
-    u32 flags = 0;
-    if (params) {
-        // OVERLAPPED is handled natively. RANDOM_ACCESS and SEQUENTIAL_SCAN
-        // are hints. BACKUP_SEMANTICS grants no extra privileges in WXE.
-        const u32 supported = 0x40000000 | 0x10000000 | 0x08000000 | 0x02000000;
-        if ((params->attributes & ~0x80u) || (params->flags & ~supported) ||
-            params->security || params->qos || params->template_file) {
-            SetLastError(50);
-            return UINTPTR_MAX;
-        }
-        flags = params->attributes | params->flags;
-    }
-    return CreateFileW(name, access, share, NULL, disposition, flags, 0);
+    if (!params)
+        return CreateFileW(name, access, share, NULL, disposition, 0, 0);
+    return CreateFileW(name, access, share, params->security, disposition,
+                       params->attributes | params->flags | params->qos, params->template_file);
 }
 
+#ifdef _WIN64
 int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) {
     return MoveFileExW(from, to, 2); // MOVEFILE_COPY_ALLOWED, no replacement
 }
@@ -462,11 +457,16 @@ static u32 copy_bytes(uintptr_t in, uintptr_t out, unsigned char *data, CopyOpti
         if (!remaining)
             break;
         u32 n = remaining > BLOCK ? BLOCK : (u32)remaining, got;
-        if (!ReadFile(in, data, n, &got, NULL) || !got || got > n)
+        if (!ReadFile(in, data, n, &got, NULL))
+            return copy_error();
+        if (!got || got > n)
             return 30;
         for (u32 i = 0; i < got;) {
             u32 written;
-            if (!WriteFile(out, data + i, got - i, &written, NULL) || !written || written > got - i)
+            // Setup programs tell a full disk (112) from a broken one.
+            if (!WriteFile(out, data + i, got - i, &written, NULL))
+                return copy_error();
+            if (!written || written > got - i)
                 return 29; // ERROR_WRITE_FAULT
             i += written;
         }
@@ -524,7 +524,7 @@ static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffe
         FileTicks written;
         if (!error && GetFileTime(in, NULL, NULL, &written)) SetFileTime(out, NULL, NULL, &written);
         if (!CloseHandle(out) && !error)
-            error = 29;
+            error = copy_error();
     }
     CloseHandle(in);
     if (!error && !MoveFileExW(buf->temporary, to, exclusive ? 0 : 1)) {

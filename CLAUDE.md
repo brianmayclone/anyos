@@ -128,6 +128,8 @@ Affected files:
 - `docs/services.md` -- System services documentation
 - `docs/packages.md` -- Signed packages (.anypkg): format, making, installing
 - `docs/remote-driver-assistance.md` -- Remote Driver Assistance: visits, security, relay, desk
+- `docs/hardware-lab.md` -- Tests on rented or own computers with real graphics cards (`scripts/lab`): run, limit of cost, end
+- `docs/hardware-tests.md` -- What anyOS did on real devices, also failures (generated from `hardware-tests.json`)
 - `docs/ami.md` -- Package manager / system info daemon documentation
 - `docs/libc-api.md` -- C library reference (32-bit)
 - `docs/libcxx-api.md` -- 64-bit C (libc64) and C++20 (libcxx) standard library reference

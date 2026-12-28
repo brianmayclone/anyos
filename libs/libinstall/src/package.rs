@@ -2,9 +2,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::{format, fs};
 
-use crate::model::PackageInstallResult;
 use crate::transaction::{has_pending_upgrade, UpgradeTransaction};
 use crate::util::{ensure_dir, ensure_parent_dirs, join_root};
+
+/// The files that a package brought
+pub struct PackageInstallResult {
+    pub files: Vec<String>,
+}
 
 const UNPACKED: &str = "/.anyos-package";
 

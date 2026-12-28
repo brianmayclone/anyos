@@ -11,6 +11,8 @@ pub(super) const RESULT: u32 = 0x02bb;
 const PENDING: u32 = 0x103;
 const END_OF_FILE: u32 = 0xc000_0011;
 const IO_DEVICE_ERROR: u32 = 0xc000_0185;
+const DISK_FULL: u32 = 0xc000_007f;
+const WRITE_PROTECTED: u32 = 0xc000_00a2;
 
 fn fail(error: u32) -> u64 {
     write_user_u32(last_error_address(), error);
@@ -28,6 +30,8 @@ fn status_error(status: u32) -> u32 {
         PENDING => 996,
         0x80000005 => 234,
         0xc0000120 => 995,
+        DISK_FULL => 112,
+        WRITE_PROTECTED => 19,
         0xc000014b => 109,
         // FACILITY_NTWIN32: the Win32 error itself
         n if n >> 16 == 0xc007 => n & 0xffff,
@@ -35,11 +39,29 @@ fn status_error(status: u32) -> u32 {
     }
 }
 
+/// The status for the answer of a failed native read or write, `otherwise`
+/// where that answer names no reason a program could act on.
+fn failure(answer: u32, otherwise: u32) -> u32 {
+    match answer as i32 {
+        -5 => IO_DEVICE_ERROR,       // EIO
+        -13 => STATUS_ACCESS_DENIED, // EACCES
+        -28 => DISK_FULL,            // ENOSPC
+        -30 => WRITE_PROTECTED,      // EROFS
+        _ => otherwise,
+    }
+}
+
+/// The position follows from the size, so asking for it waits for earlier
+/// writes and reports what became of them.
+fn seek_failure(error: crate::fs::vfs::FsError) -> u32 {
+    failure(helpers::fs_err(error), STATUS_INVALID_PARAMETER)
+}
+
 // Windows exposes a DWORD byte count, whereas native read/write return
 // errors in the same word and cap each user copy. Split only disk requests,
 // under the caller's single position guard and completion record. Test for
 // native errors per chunk so a large successful total is never a sentinel.
-fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool) -> Result<u32, ()> {
+fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool, otherwise: u32) -> Result<u32, u32> {
     let mut total = 0;
     // Ctrl+C ends a read from the console without data.
     if let Some(id) = crt::console_input_id(fd).filter(|_| !write && len != 0) {
@@ -56,7 +78,7 @@ fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool) -> Result<u32, ()
             handlers::sys_read(fd, at, chunk)
         };
         if is_syscall_error(n) || n > chunk {
-            return if total == 0 { Err(()) } else { Ok(total) };
+            return if total == 0 { Err(failure(n, otherwise)) } else { Ok(total) };
         }
         total += n;
         if n < chunk {
@@ -140,8 +162,9 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
                 }
             }
         }
-        let Ok(n) = transfer_bytes(fd, buffer, len, write) else {
-            return fail(6);
+        let n = match transfer_bytes(fd, buffer, len, write, STATUS_INVALID_HANDLE) {
+            Ok(n) => n,
+            Err(status) => return fail(status_error(status)),
         };
         return if count == 0 || write_user_u32(count, n) {
             1
@@ -178,8 +201,9 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         return fail(6);
     }
     use crate::fs::vfs::lseek;
-    let Ok(old) = lseek(id, 0, 1) else {
-        return fail(50);
+    let old = match lseek(id, 0, 1) {
+        Ok(old) => old,
+        Err(error) => return fail(status_error(seek_failure(error))),
     };
     if let Some(ref signal) = event {
         super::waits::signal(&signal, false);
@@ -194,11 +218,11 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     };
     let (mut status, n) = if seek.as_ref().is_ok_and(|pos| sharing::ranges::denied(&state, *pos, len, write)) {
         (0xc000_0054, 0)
-    } else if seek.is_err() {
-        (STATUS_INVALID_PARAMETER, 0)
+    } else if let Err(error) = seek {
+        (seek_failure(error), 0)
     } else {
-        match transfer_bytes(fd, buffer, len, write) {
-            Err(()) => (IO_DEVICE_ERROR, 0),
+        match transfer_bytes(fd, buffer, len, write, IO_DEVICE_ERROR) {
+            Err(status) => (status, 0),
             Ok(0) if !write && len != 0 && state.overlapped => (END_OF_FILE, 0),
             Ok(n) => (STATUS_SUCCESS, n),
         }
@@ -264,7 +288,7 @@ pub(super) fn native(regs: &SyscallRegs, handle: u64, event: u64, write: bool) -
     }
     let result = match files::regular_file(fd) {
         Some(id) => native_file(fd, id, state.as_ref(), offset, buffer, len, write),
-        None => transfer_bytes(fd, buffer, len, write).map_err(|()| STATUS_INVALID_HANDLE),
+        None => transfer_bytes(fd, buffer, len, write, STATUS_INVALID_HANDLE),
     };
     let (status, n) = match result {
         Ok(n) => (STATUS_SUCCESS, n),
@@ -285,7 +309,7 @@ fn native_file(
     use crate::fs::vfs::{get_fd_flags, lseek};
     // Every transfer of this open file moves its cursor under one guard.
     let _guard = state.map(|s| s.position.lock());
-    let seek = |distance, whence| lseek(id, distance, whence).map_err(|_| STATUS_INVALID_PARAMETER);
+    let seek = |distance, whence| lseek(id, distance, whence).map_err(seek_failure);
     let old = seek(0, 1)?;
     let start = match offset {
         _ if write && get_fd_flags(id).is_ok_and(|f| f.append) => seek(0, 2)?,
@@ -297,8 +321,8 @@ fn native_file(
     let result = if state.is_some_and(|s| s.has_ranges() && sharing::ranges::denied(s, start, len, write)) {
         Err(0xc000_0054) // STATUS_FILE_LOCK_CONFLICT
     } else {
-        match transfer_bytes(fd, buffer, len, write) {
-            Err(()) => Err(STATUS_INVALID_HANDLE),
+        match transfer_bytes(fd, buffer, len, write, STATUS_INVALID_HANDLE) {
+            Err(status) => Err(status),
             Ok(0) if !write && len != 0 => Err(END_OF_FILE),
             Ok(n) => Ok(n),
         }
@@ -328,8 +352,8 @@ fn stream(fd: u32, buffer: u64, len: u32, count: u64, ov: u64, write: bool) -> u
     if let Some(ref signal) = event {
         super::waits::signal(&signal, false);
     }
-    let (status, n) = match transfer_bytes(fd, buffer, len, write) {
-        Err(()) => (IO_DEVICE_ERROR, 0),
+    let (status, n) = match transfer_bytes(fd, buffer, len, write, IO_DEVICE_ERROR) {
+        Err(status) => (status, 0),
         Ok(0) if !write && len != 0 => match entry.kind {
             crate::fs::fd_table::FdKind::PipeRead { .. } => (0xc000_014b, 0), // STATUS_PIPE_BROKEN
             crate::fs::fd_table::FdKind::File { .. } => (END_OF_FILE, 0),

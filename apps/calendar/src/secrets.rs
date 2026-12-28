@@ -1,6 +1,6 @@
 //! Passwords and OAuth refresh tokens live in the system keyring (keyringd),
 //! never in `calendar.json`.
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 
 fn name(cal_id: u32) -> String {
     format!("calendar/{}/secret", cal_id)
@@ -17,14 +17,16 @@ pub fn store(cal_id: u32, secret: &str) -> bool {
         && k.load(&name(cal_id)).ok().as_deref() == Some(secret.as_bytes())
 }
 
-pub fn load(cal_id: u32) -> Option<String> {
-    let mut k = libkeyring::Keyring::connect().ok()?;
-    let v: Vec<u8> = k.load(&name(cal_id)).ok()?;
-    String::from_utf8(v).ok()
+/// `None` if there is no secret. An error means that nobody knows.
+pub fn load(cal_id: u32) -> Result<Option<String>, libkeyring::Error> {
+    match libkeyring::Keyring::connect()?.load(&name(cal_id)) {
+        Ok(secret) => Ok(String::from_utf8(secret).ok()),
+        Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
-pub fn delete(cal_id: u32) {
-    if let Ok(mut k) = libkeyring::Keyring::connect() {
-        let _ = k.delete(&name(cal_id));
-    }
+/// False if it may still be there.
+pub fn delete(cal_id: u32) -> bool {
+    libkeyring::Keyring::connect().and_then(|mut k| k.delete(&name(cal_id))).is_ok()
 }

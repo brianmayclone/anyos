@@ -1,0 +1,18 @@
+[package]
+name = "libtraypanel"
+version = "0.1.0"
+edition = "2021"
+description = "Icons and panels of the status area in the menu bar"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libcompositor_client = { path = "../libcompositor_client" }
+libfont_client = { path = "../libfont_client" }
+librender_client = { path = "../librender_client" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

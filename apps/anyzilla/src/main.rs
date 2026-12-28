@@ -197,8 +197,7 @@ fn resolve_site_secrets(sites: &mut [SiteProfile]) {
     for site in sites.iter_mut() {
         let name = site_secret_name(site);
         if site.pass == KEYRING_MARKER {
-            site.pass = keyring.load(&name).ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+            resolve(&mut keyring, &name, &mut site.pass);
         } else if !site.pass.is_empty()
             && keyring.store(&name, site.pass.as_bytes()).is_ok()
             && keyring.load(&name).ok().as_deref() == Some(site.pass.as_bytes())
@@ -209,10 +208,23 @@ fn resolve_site_secrets(sites: &mut [SiteProfile]) {
     if migrated { save_sites(sites); }
 }
 
-fn delete_site_secret(site: &SiteProfile) {
-    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-        let _ = keyring.delete(&site_secret_name(site));
+/// Puts the password in the place of its marker. The marker stays while the
+/// keyring cannot tell the password, so that saving does not lose it.
+fn resolve(keyring: &mut libkeyring::Keyring, name: &str, pass: &mut String) {
+    match keyring.load(name) {
+        Ok(bytes) => *pass = String::from_utf8(bytes).unwrap_or_default(),
+        Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => pass.clear(),
+        Err(_) => {}
     }
+}
+
+/// False if it is still there. The user hears of that.
+fn delete_site_secret(site: &SiteProfile) -> bool {
+    let removed = libkeyring::Keyring::connect().and_then(|mut keyring| keyring.delete(&site_secret_name(site))).is_ok();
+    if !removed {
+        anyui::show_notification("AnyZilla", anyos_std::i18n::t("The saved password could not be removed, so nothing was changed. Try again."), None, 6000);
+    }
+    removed
 }
 
 fn site_secret_ready(site: &SiteProfile) -> bool {
@@ -292,7 +304,7 @@ fn save_prefs(p: &Prefs) {
         root.set("last_host", Value::from(p.last_host.as_str()));
         root.set("last_port", (p.last_port as i64).into());
         root.set("last_user", Value::from(p.last_user.as_str()));
-        let stored = if p.last_pass.is_empty() { "" } else if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+        let stored = if p.last_pass.is_empty() { "" } else if p.last_pass == KEYRING_MARKER { KEYRING_MARKER } else if let Ok(mut keyring) = libkeyring::Keyring::connect() {
             if keyring.store("quick-connect/password", p.last_pass.as_bytes()).is_ok()
                 && keyring.load("quick-connect/password").ok().as_deref() == Some(p.last_pass.as_bytes())
             { KEYRING_MARKER } else { "" }
@@ -311,8 +323,7 @@ fn resolve_quick_secret(prefs: &mut Prefs) {
     if prefs.last_pass.is_empty() { return; }
     let Ok(mut keyring) = libkeyring::Keyring::connect() else { return };
     if prefs.last_pass == KEYRING_MARKER {
-        prefs.last_pass = keyring.load("quick-connect/password").ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+        resolve(&mut keyring, "quick-connect/password", &mut prefs.last_pass);
     } else if keyring.store("quick-connect/password", prefs.last_pass.as_bytes()).is_ok()
         && keyring.load("quick-connect/password").ok().as_deref() == Some(prefs.last_pass.as_bytes())
     {
@@ -1625,6 +1636,10 @@ fn do_connect(host: &str, port: u16, user: &str, pass: &str) {
         anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t("Enter a host."), None);
         return;
     }
+    if pass == KEYRING_MARKER {
+        anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t("Keyring not available; enter the password"), None);
+        return;
+    }
     let user = if user.is_empty() { "anonymous" } else { user };
     let pass = if pass.is_empty() { "anonymous@" } else { pass };
 
@@ -1833,8 +1848,10 @@ fn show_site_manager() {
         if row >= sites.len() {
             return;
         }
-        let removed = sites.remove(row);
-        delete_site_secret(&removed);
+        if !delete_site_secret(&sites[row]) {
+            return;
+        }
+        sites.remove(row);
         save_sites(sites);
         populate_site_grid(&grid_c4, sites);
         // Update app state
@@ -1996,8 +2013,8 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
         let sites = unsafe { SM_SITES.as_mut().unwrap() };
         if let Some(idx) = edit_index {
             if idx < sites.len() {
-                if site_secret_name(&sites[idx]) != site_secret_name(&profile) {
-                    delete_site_secret(&sites[idx]);
+                if site_secret_name(&sites[idx]) != site_secret_name(&profile) && !delete_site_secret(&sites[idx]) {
+                    return;
                 }
                 sites[idx] = profile;
             }

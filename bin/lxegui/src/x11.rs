@@ -11,8 +11,7 @@ const ROOT: u32 = 1;
 const VISUAL: u32 = 3;
 static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 
-#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
-mod dock_icon;
+use libdesktop::dock_icon;
 mod background;
 mod buttons;
 mod clipboard;
@@ -2201,7 +2200,7 @@ impl Display {
             }
             keyring::OPCODE => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
-                send(fd, &keyring::answer(seq, b, &self.program, &mut SystemKeyring))?;
+                send(fd, &keyring::answer(seq, b, &self.program, &mut libkeyring::System))?;
             }
             protocol::XINERAMA => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
@@ -2832,27 +2831,6 @@ fn refuse_connection(fd: u32) {
     put16(&mut reply, 6, 6);
     reply[8..].copy_from_slice(message);
     let _ = send(fd, &reply);
-}
-
-/// Connected per request: few programs use the keyring, and rarely.
-struct SystemKeyring;
-
-impl keyring::Records for SystemKeyring {
-    fn load(&mut self, name: &str) -> core::result::Result<Option<Vec<u8>>, keyring::Failed> {
-        match libkeyring::Keyring::connect().and_then(|mut k| k.load(name)) {
-            Ok(data) => Ok(Some(data)),
-            Err(libkeyring::Error::NotFound) => Ok(None),
-            Err(_) => Err(keyring::Failed),
-        }
-    }
-
-    fn store(&mut self, name: &str, data: &[u8]) -> core::result::Result<(), keyring::Failed> {
-        libkeyring::Keyring::connect().and_then(|mut k| k.store(name, data)).map_err(|_| keyring::Failed)
-    }
-
-    fn delete(&mut self, name: &str) -> core::result::Result<(), keyring::Failed> {
-        libkeyring::Keyring::connect().and_then(|mut k| k.delete(name)).map_err(|_| keyring::Failed)
-    }
 }
 
 fn sockets(clients: &[Connection]) -> Vec<u32> {

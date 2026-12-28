@@ -12,7 +12,6 @@ libini_client = { path = "../../libs/libini_client" }
 libgpu = { path = "../../libs/libgpu" }
 libsvg_client = { path = "../../libs/libsvg_client" }
 libtls = { path = "../../libs/libtls" }
-libinstall = { path = "../../libs/libinstall" }
 libvolume = { path = "../../libs/libvolume" }
 
 [profile.dev]

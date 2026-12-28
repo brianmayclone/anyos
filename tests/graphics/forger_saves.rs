@@ -35,6 +35,8 @@ mod net;
 mod noise;
 #[path = "../../apps/forger/src/rest.rs"]
 mod rest;
+#[path = "../../apps/forger/src/clock.rs"]
+mod clock;
 #[path = "../../apps/forger/src/plants.rs"]
 mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
@@ -113,23 +115,6 @@ mod files {
 }
 mod player {
     pub const EYE_HEIGHT: f32 = 1.62;
-}
-mod render {
-    pub fn hour(_: u32) -> f32 {
-        9.0
-    }
-    pub fn dark(_: f32) -> bool {
-        false
-    }
-    pub mod smoke {
-        pub struct Disc {
-            pub pos: [f32; 3],
-            pub wide: f32,
-            pub high: f32,
-            pub light: f32,
-            pub dense: f32,
-        }
-    }
 }
 
 use life::Species;

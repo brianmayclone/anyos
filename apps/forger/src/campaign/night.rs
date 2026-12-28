@@ -10,7 +10,7 @@ use crate::life::errand::Errand;
 use crate::life::{ground, village::LEVIN, Species};
 use crate::math::*;
 use crate::physics::Cell;
-use crate::render;
+use crate::clock;
 use crate::story::tasks::{Need, DARK, WATCH};
 use crate::story::Who;
 use crate::world::World;
@@ -170,7 +170,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
         }
         Some(_) => {}
         None if wanted => {
-            let dark = render::dark(render::hour(anyos_std::sys::uptime_ms()));
+            let dark = crate::rest::dark(clock::hour(anyos_std::sys::uptime_ms()));
             let Some(c) = &mut s.campaign else { return };
             (c.night.told, c.night.out) = (false, 0.0);
             c.night.wait = if dark { c.night.wait - dt } else { WAITS };

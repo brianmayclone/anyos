@@ -1,3 +1,7 @@
+//! Start of the game: options, window, keys and mouse, and the timer that calls
+//! `game`. The same file is the entry for the server and for the versions outside
+//! of anyOS.
+
 #![no_std]
 #![no_main]
 #![allow(unused, dead_code, static_mut_refs)]
@@ -17,6 +21,7 @@ mod campaign;
 mod quiet;
 mod chase;
 mod circuit;
+mod clock;
 mod credits;
 mod fire;
 mod frost;
@@ -789,7 +794,7 @@ fn main() {
         });
         let (hour, day) = (clock, number("--day="));
         if hour.is_some() || day.is_some() {
-            render::set_day(day.unwrap_or(s.settings.day_seconds()), hour.unwrap_or(9.0));
+            crate::clock::set_day(day.unwrap_or(s.settings.day_seconds()), hour.unwrap_or(9.0));
         }
         menu::refresh_menu_state(s);
         // --host opens the showcase to others, --join=ADDRESS visits a game.

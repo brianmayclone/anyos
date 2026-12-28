@@ -1,22 +1,28 @@
-// Passwords of a program. They are kept in memory until the program ends:
-// anyOS has no store yet that would protect them on the disk, and a file
-// that everybody can read would be worse than asking again.
+// Passwords of a program. Those of installed programs with windows are kept in
+// the anyOS keyring, see kept.h, all others until the program ends.
 #import <Foundation/Foundation.h>
+#import "kept.h"
 #include <stdlib.h>
 #include <string.h>
 #define KEY(k, v) const CFStringRef k = CFSTR(v);
 KEY(kSecClass, "class") KEY(kSecClassGenericPassword, "genp") KEY(kSecClassInternetPassword, "inet") KEY(kSecClassKey, "keys") KEY(kSecClassCertificate, "cert") KEY(kSecClassIdentity, "idnt") KEY(kSecAttrAccount, "acct") KEY(kSecAttrService, "svce") KEY(kSecAttrServer, "srvr") KEY(kSecAttrLabel, "labl") KEY(kSecAttrComment, "icmt") KEY(kSecAttrDescription, "desc") KEY(kSecAttrGeneric, "gena") KEY(kSecAttrAccessGroup, "agrp") KEY(kSecAttrAccessible, "pdmn") KEY(kSecAttrSynchronizable, "sync") KEY(kSecAttrCreationDate, "cdat") KEY(kSecAttrModificationDate, "mdat") KEY(kSecAttrPort, "port") KEY(kSecAttrProtocol, "ptcl") KEY(kSecAttrPath, "path")
 KEY(kSecAttrAccessibleWhenUnlocked, "ak") KEY(kSecAttrAccessibleAfterFirstUnlock, "ck") KEY(kSecAttrAccessibleWhenUnlockedThisDeviceOnly, "aku") KEY(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "cku") KEY(kSecValueData, "v_Data") KEY(kSecValueRef, "v_Ref") KEY(kSecReturnData, "r_Data") KEY(kSecReturnAttributes, "r_Attributes") KEY(kSecReturnRef, "r_Ref") KEY(kSecReturnPersistentRef, "r_PersistentRef") KEY(kSecMatchLimit, "m_Limit") KEY(kSecMatchLimitOne, "m_LimitOne") KEY(kSecMatchLimitAll, "m_LimitAll") KEY(kSecMatchCaseInsensitive, "m_CaseInsensitive") KEY(kSecUseDataProtectionKeychain, "nleg")
-enum { MISSING = -25300, THERE = -25299, WRONG = -50 };
+enum { MISSING = -25300, THERE = -25299, NOT_AVAILABLE = -25291, WRONG = -50 };
 static NSMutableArray *items(void) { static NSMutableArray *a; static dispatch_once_t once; dispatch_once(&once, ^{ a = [[NSMutableArray alloc] init]; }); return a; }
+// Call it inside of `@synchronized(items())`.
+static BOOL all_here;
+static void recall(void) { all_here = kept_load(items()); }
+// Nothing was found. A program takes "missing" for the permission to make a new
+// one, so it only hears that if no password is left out.
+static OSStatus missing(void) { return all_here ? MISSING : NOT_AVAILABLE; }
 static BOOL wish(NSString *k) { return [k hasPrefix:@"r_"] || [k hasPrefix:@"m_"] || [k isEqual:@"nleg"] || [k isEqual:@"v_Data"]; }
-static NSArray *found(NSDictionary *q) { NSMutableArray *a = [NSMutableArray array]; for (NSDictionary *d in items()) { BOOL same = YES; for (NSString *k in q) if (!wish(k) && ![[d objectForKey:k] isEqual:[q objectForKey:k]]) { same = NO; break; } if (same) [a addObject:d]; } return a; }
+static NSArray *found(NSDictionary *q) { recall(); NSMutableArray *a = [NSMutableArray array]; for (NSDictionary *d in items()) { BOOL same = YES; for (NSString *k in q) if (!wish(k) && ![[d objectForKey:k] isEqual:[q objectForKey:k]]) { same = NO; break; } if (same) [a addObject:d]; } return a; }
 static NSDictionary *place(NSDictionary *d) { NSMutableDictionary *p = [NSMutableDictionary dictionary]; for (NSString *k in [NSArray arrayWithObjects:@"class", @"acct", @"svce", @"srvr", @"port", @"path", nil]) if ([d objectForKey:k]) [p setObject:[d objectForKey:k] forKey:k]; return p; }
-static id answer(NSDictionary *d, NSDictionary *q) { BOOL data = [[q objectForKey:@"r_Data"] boolValue], all = [[q objectForKey:@"r_Attributes"] boolValue]; if (all) { NSMutableDictionary *m = [NSMutableDictionary dictionaryWithDictionary:d]; if (!data) [m removeObjectForKey:@"v_Data"]; return m; } return data ? [d objectForKey:@"v_Data"] : nil; }
-OSStatus SecItemAdd(CFDictionaryRef q, CFTypeRef *out) { NSDictionary *d = (id)q; if (![d objectForKey:@"class"]) return WRONG; @synchronized(items()) { if ([found(place(d)) count]) return THERE; NSMutableDictionary *m = [NSMutableDictionary dictionary]; for (NSString *k in d) if (!wish(k) || [k isEqual:@"v_Data"]) [m setObject:[d objectForKey:k] forKey:k]; [items() addObject:m]; if (out) *out = [answer(m, d) retain]; } return 0; }
-OSStatus SecItemCopyMatching(CFDictionaryRef q, CFTypeRef *out) { NSDictionary *d = (id)q; if (out) *out = NULL; @synchronized(items()) { NSArray *a = found(d); if (![a count]) return MISSING; if (!out) return 0; id limit = [d objectForKey:@"m_Limit"]; if ([limit isEqual:@"m_LimitAll"] || ([limit isKindOfClass:[NSNumber class]] && [limit integerValue] > 1)) { NSMutableArray *all = [NSMutableArray array]; for (NSDictionary *i in a) { id v = answer(i, d); if (v) [all addObject:v]; } *out = [all retain]; } else *out = [answer([a objectAtIndex:0], d) retain]; } return 0; }
-OSStatus SecItemUpdate(CFDictionaryRef q, CFDictionaryRef n) { @synchronized(items()) { NSArray *a = found((id)q); for (NSMutableDictionary *d in a) [d addEntriesFromDictionary:(id)n]; return [a count] ? 0 : MISSING; } }
-OSStatus SecItemDelete(CFDictionaryRef q) { @synchronized(items()) { NSArray *a = found((id)q); for (id d in a) [items() removeObjectIdenticalTo:d]; return [a count] ? 0 : MISSING; } }
+static id answer(NSDictionary *d, NSDictionary *q) { BOOL data = [[q objectForKey:@"r_Data"] boolValue], all = [[q objectForKey:@"r_Attributes"] boolValue]; if (all) { NSMutableDictionary *m = [NSMutableDictionary dictionaryWithDictionary:d]; if (!data) [m removeObjectForKey:@"v_Data"]; [m removeObjectForKey:kept_number]; return m; } return data ? [d objectForKey:@"v_Data"] : nil; }
+OSStatus SecItemAdd(CFDictionaryRef q, CFTypeRef *out) { NSDictionary *d = (id)q; if (![d objectForKey:@"class"]) return WRONG; @synchronized(items()) { if ([found(place(d)) count]) return THERE; if (!all_here) return NOT_AVAILABLE; NSMutableDictionary *m = [NSMutableDictionary dictionary]; for (NSString *k in d) if (!wish(k) || [k isEqual:@"v_Data"]) [m setObject:[d objectForKey:k] forKey:k]; if (!kept_store(m)) return NOT_AVAILABLE; [items() addObject:m]; if (out) *out = [answer(m, d) retain]; } return 0; }
+OSStatus SecItemCopyMatching(CFDictionaryRef q, CFTypeRef *out) { NSDictionary *d = (id)q; if (out) *out = NULL; @synchronized(items()) { NSArray *a = found(d); if (![a count]) return missing(); if (!out) return 0; id limit = [d objectForKey:@"m_Limit"]; if ([limit isEqual:@"m_LimitAll"] || ([limit isKindOfClass:[NSNumber class]] && [limit integerValue] > 1)) { if (!all_here) return NOT_AVAILABLE; NSMutableArray *all = [NSMutableArray array]; for (NSDictionary *i in a) { id v = answer(i, d); if (v) [all addObject:v]; } *out = [all retain]; } else *out = [answer([a objectAtIndex:0], d) retain]; } return 0; }
+OSStatus SecItemUpdate(CFDictionaryRef q, CFDictionaryRef n) { @synchronized(items()) { NSArray *a = found((id)q); for (NSMutableDictionary *d in a) { NSMutableDictionary *m = [[d mutableCopy] autorelease]; [m addEntriesFromDictionary:(id)n]; if (!kept_store(m)) return NOT_AVAILABLE; [d setDictionary:m]; } return [a count] ? 0 : missing(); } }
+OSStatus SecItemDelete(CFDictionaryRef q) { @synchronized(items()) { NSArray *a = found((id)q); for (id d in a) { if (!kept_delete(d)) return NOT_AVAILABLE; [items() removeObjectIdenticalTo:d]; } return [a count] ? 0 : missing(); } }
 
 // ---- The interface before SecItem
 
@@ -51,6 +57,7 @@ static OSStatus keep(NSMutableDictionary *d, uint32_t n, const void *secret, CFT
     [d setObject:[NSData dataWithBytes:secret length:n] forKey:@"v_Data"];
     @synchronized(items()) {
         if ([found(place(d)) count]) return THERE;
+        if (!all_here || !kept_store(d)) return NOT_AVAILABLE;
         [items() addObject:d];
         if (item) *item = [d retain];
     }
@@ -60,7 +67,7 @@ static OSStatus look(NSDictionary *q, uint32_t *n, void **secret, CFTypeRef *ite
     if (item) *item = NULL;
     @synchronized(items()) {
         NSDictionary *d = [found(q) firstObject];
-        if (!d) return MISSING;
+        if (!d) return missing();
         NSData *data = [d objectForKey:@"v_Data"];
         if (n) *n = (uint32_t)[data length];
         if (secret) {
@@ -88,13 +95,19 @@ OSStatus SecKeychainFindGenericPassword(CFTypeRef k, uint32_t services, const ch
 }
 OSStatus SecKeychainItemModifyContent(CFTypeRef item, const void *attributes, uint32_t n, const void *secret) {
     if (!item) return WRONG;
-    @synchronized(items()) { if (secret) [(NSMutableDictionary *)item setObject:[NSData dataWithBytes:secret length:n] forKey:@"v_Data"]; }
+    @synchronized(items()) {
+        NSMutableDictionary *d = (NSMutableDictionary *)item;
+        id before = [[[d objectForKey:@"v_Data"] retain] autorelease];
+        if (secret) [d setObject:[NSData dataWithBytes:secret length:n] forKey:@"v_Data"];
+        // An item that was deleted meanwhile stays so.
+        if (secret && [items() indexOfObjectIdenticalTo:d] != NSNotFound && !kept_store(d)) { [d setValue:before forKey:@"v_Data"]; return NOT_AVAILABLE; }
+    }
     return 0;
 }
 OSStatus SecKeychainItemModifyAttributesAndData(CFTypeRef item, const void *attributes, uint32_t n, const void *secret) { return SecKeychainItemModifyContent(item, attributes, n, secret); }
 OSStatus SecKeychainItemDelete(CFTypeRef item) {
     if (!item) return WRONG;
-    @synchronized(items()) { [items() removeObjectIdenticalTo:(id)item]; }
+    @synchronized(items()) { if ([items() indexOfObjectIdenticalTo:(id)item] != NSNotFound && !kept_delete((id)item)) return NOT_AVAILABLE; [items() removeObjectIdenticalTo:(id)item]; }
     return 0;
 }
 

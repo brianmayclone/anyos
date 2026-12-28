@@ -5,8 +5,7 @@
 
 mod draw_text;
 mod focus;
-#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
-mod dock_icon;
+use libdesktop::dock_icon;
 mod clipboard;
 mod combo;
 mod controls;

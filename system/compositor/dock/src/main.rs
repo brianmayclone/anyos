@@ -15,12 +15,7 @@ anyos_std::entry!(main);
 mod artwork;
 mod caption;
 mod config;
-#[path = "../../shared/src/dock_icon.rs"]
-mod dock_icon;
-#[path = "../../shared/src/window_previews.rs"]
-mod window_previews;
-#[path = "../../shared/src/program_start.rs"]
-mod program_start;
+use libdesktop::{dock_icon, program_start, window_previews};
 mod events;
 mod fan;
 mod fan_layout;

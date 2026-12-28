@@ -4,9 +4,7 @@ This guide covers the native anyOS syscall interface. Syscalls are the interface
 
 ## Calling Conventions
 
-anyOS supports two syscall entry paths:
-
-### 64-bit SYSCALL (Rust programs via `anyos_std`)
+Native programs are 64-bit and use `SYSCALL`:
 
 | Register | Purpose |
 |----------|---------|
@@ -17,20 +15,7 @@ anyOS supports two syscall entry paths:
 | RSI | Argument 4 |
 | RDI | Argument 5 |
 
-Clobbers: RCX (user RIP), R11 (user RFLAGS). ~10x faster than INT 0x80.
-
-### 32-bit INT 0x80 (C programs via libc)
-
-| Register | Purpose |
-|----------|---------|
-| EAX | Syscall number (in) / return value (out) |
-| EBX | Argument 1 |
-| ECX | Argument 2 |
-| EDX | Argument 3 |
-| ESI | Argument 4 |
-| EDI | Argument 5 |
-
-Used by 32-bit compatibility mode (libc, TCC-compiled programs).
+Clobbers: RCX (user RIP), R11 (user RFLAGS). `INT 0x80` serves 32-bit Linux programs only.
 
 ### Return Values
 
@@ -93,6 +78,9 @@ resources.
 | 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | child TID or 0xFFFFFFFF | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
+| 715 | `axe_spawn` | path_ptr, args_ptr, input_pipe, output_pipe | tid or 0xFFFFFFFF | Start a program of the Android runtime of the system |
+| 716 | `axe_activity` | package_ptr, offset, len, input_pipe, output_pipe | tid or 0xFFFFFFFF | Start a built-in Android package by its name |
+| 717 | `axe_window` | input_pipe, frame_pipe, package_id, notices | tid or 0xFFFFFFFF | Start a registered Android package with a window |
 | 731 | `wxe_adopt` | counts_out (3 × u32) | 0 or error | Give files that older Windows installations closed for others to `windows-setup`: `Windows`, `Program Files`, `Program Files (x86)` and `ProgramData` on drive C:. Files with several names, symbolic links and the settings of users stay. Stores the number of changed files, of files with several names and of folders that could not be read. Root only. With 0 instead of the address anyone can ask how far the start of the system is with the libraries of Windows programs, this and the automatic services (0 not begun, 1 busy, 2 finished or its thread has ended), 3 says that the calling thread begins with it and 1 that it is finished (both root only), 2 asks whether Windows code takes the caller for an administrator (1 for root and `windows-setup`). |
 | 734 | `wxe_registry` | call_ptr | Number, or bit 31 with an error of Windows | Reads and changes the registry of Windows programs for native parts of WXE. The structure and operations are in `kernel/src/syscall/windows/hives/mod.rs`, see [Registry](wxe/registry.md). |
 | 727 | `mxe_spawn` | args_ptr, args_len, env_ptr, env_len | tid or 0xFFFFFFFF | Start a macOS program in `/System/mxe/bin/mxe-host` with the working directory and terminal or pipes of the caller. Both blocks hold NUL-terminated strings: program path and arguments (up to 64 KiB), NAME=VALUE entries (up to 32 KiB). Requires CAP_PROCESS |
@@ -112,8 +100,11 @@ resources.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 14 | `mmap` | size | vaddr or 0xFFFFFFFF | Allocate anonymous pages (returns address from `0x20000000`) |
+| 14 | `mmap` | size | vaddr or 0xFFFFFFFF | Allocate anonymous pages (returns address from `0x70000000`) |
 | 15 | `munmap` | addr, size | 0 or error | Free mapped pages; addr must be page-aligned |
+| 631 | `mmap64` | size | vaddr or 0xFFFFFFFFFFFFFFFF | Allocate anonymous pages above 4 GiB, for large buffers of 64-bit programs |
+| 632 | `munmap64` | addr, size | 0 or error | Free pages of `mmap64` and `mmap_pageable` |
+| 635 | `mmap_pageable` | size | vaddr or 0xFFFFFFFFFFFFFFFF | Reserve private memory above 4 GiB that gets pages on first use and can be swapped out. Not for buffers of devices. x86-64 only |
 | 636 | `protect_code` | addr, size, execute | 0 or error | Switch pages from `mmap` between writable (0) and executable (1), never both. x86-64 only |
 
 ## File I/O
@@ -177,6 +168,7 @@ status layout as the adapter descriptor.
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 23 | `readdir` | path_ptr, buf_ptr, buf_size | entry_count | List directory entries. Each entry: 64 bytes (type, name_len, flags, size, name) |
+| 89 | `readdir_long` | path_ptr, buf_ptr, buf_size | entry_count | Like `readdir` with long names. Each entry: 264 bytes [type:u8, flags:u8, name_len:u16, size:u32, name:256] |
 | 24 | `stat` | path_ptr, buf_ptr | 0 or error | Get file status (follows symlinks). Output: 24 bytes [type, size, flags, uid, gid, mode] |
 | 25 | `getcwd` | buf_ptr, buf_size | length | Get current working directory path |
 | 26 | `chdir` | path_ptr | 0 or error | Change working directory |
@@ -212,6 +204,8 @@ status layout as the adapter descriptor.
 | 41 | `net_ping` | ip_ptr, seq, timeout_ticks | rtt_ticks or 0xFFFFFFFF | ICMP echo request; returns round-trip time in PIT ticks |
 | 42 | `net_dhcp` | buf_ptr | 0 or error | DHCP discovery and auto-configuration |
 | 43 | `net_dns` | hostname_ptr, result_ptr | 0 or error | DNS name resolution; writes 4-byte IPv4 address to result_ptr |
+| 159 | `net_ping6` | ip6_ptr, seq, timeout_ticks | rtt_ticks or 0xFFFFFFFF | ICMPv6 echo request. ip6_ptr points to 16 bytes |
+| 160 | `net_dns6` | hostname_ptr, result_ptr | 0 or error | Resolve an AAAA record; writes a 16-byte IPv6 address |
 | 44 | `net_arp` | buf_ptr, buf_size | entry_count | Get ARP table. Each entry: 12 bytes [ip:4, mac:6, pad:2] |
 | 50 | `net_poll` | — | 0 | Process pending network packets (triggers RX ring processing and TCP dispatch) |
 
@@ -230,6 +224,8 @@ status layout as the adapter descriptor.
 | 133 | `tcp_accept` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept connection. Writes to result_ptr: [socket_id:u32, ip:u8[4], port:u16, pad:u16] |
 | 134 | `tcp_list` | buf_ptr, buf_size | entry_count | List all active TCP connections. Each entry: 16 bytes [local_ip:4, local_port:u16, remote_ip:4, remote_port:u16, state:u8, owner_tid:u8, recv_buf_len:u16] |
 | 136 | `tcp_accept_nowait` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Non-blocking accept. Returns immediately: connection if pending, or 0xFFFFFFFF if none ready. Same result format as `tcp_accept` |
+| 163 | `tcp_connect_v6` | params_ptr | socket_id or 0xFFFFFFFF | Connect over IPv6. Params: 24 bytes [ip6:16, port:u16, pad:u16, timeout:u32] |
+| 165 | `tcp_accept_v6` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept an IPv6 connection. Result: 24 bytes [socket_id:u32, ip6:16, port:u16, pad:u16] |
 
 ## Networking — UDP
 
@@ -241,6 +237,8 @@ status layout as the adapter descriptor.
 | 153 | `udp_recvfrom` | port, buf_ptr, buf_len | total_bytes | Receive datagram. Header: [src_ip:4, src_port:u16, payload_len:u16] + payload |
 | 154 | `udp_set_opt` | port, opt, val | 0 or error | Set socket option. opt: 1=SO_BROADCAST, 2=SO_RCVTIMEO (ms, 0=non-blocking) |
 | 155 | `udp_list` | buf_ptr, max_entries | entry_count | List all bound UDP ports. Each entry: 8 bytes [port:u16, owner_tid:u16, recv_queue_len:u16, pad:u16] |
+| 162 | `udp_sendto_v6` | params_ptr | bytes_sent or error | Send a datagram over IPv6. Params: 28 bytes [dst_ip6:16, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32] |
+| 164 | `udp_recvfrom_v6` | port, buf_ptr, buf_len | total_bytes | Receive a datagram over IPv6. Header: [src_ip6:16, src_port:u16, payload_len:u16] + payload |
 | 156 | `net_stats` | buf_ptr, buf_size | 0 or error | Get network protocol statistics. Output: 104 bytes [rx/tx packets, bytes, errors (each u64), TCP counters] |
 
 ## Networking — WiFi
@@ -628,14 +626,18 @@ Runtime per-user, per-app permission management. Apps declare capabilities in th
 | 3 | `DISPLAY` | Yes | Control display settings |
 | 4 | `DEVICE` | Yes | Access hardware devices |
 | 5 | `PROCESS` | Yes | Start and stop processes |
-| 6 | `SYSTEM` | Yes | Manage system settings |
-| 7 | `DLL` | No | Load shared libraries (auto-granted) |
-| 8 | `THREAD` | No | Create threads (auto-granted) |
-| 9 | `SHM` | No | Shared memory (auto-granted) |
-| 10 | `EVENT` | No | Event bus (auto-granted) |
-| 11 | `PIPE` | No | Named pipes (auto-granted) |
-| 12 | `COMPOSITOR` | Yes | Direct compositor access |
+| 6 | `PIPE` | No | Named pipes (auto-granted) |
+| 7 | `SHM` | No | Shared memory (auto-granted) |
+| 8 | `EVENT` | No | Event bus (auto-granted) |
+| 9 | `COMPOSITOR` | Yes | Direct compositor access |
+| 10 | `SYSTEM` | Yes | Manage system settings |
+| 11 | `DLL` | No | Load shared libraries (auto-granted) |
+| 12 | `THREAD` | No | Create threads (auto-granted) |
 | 13 | `MANAGE_PERMS` | — | Manage permission files (kernel allowlist only) |
+| 14 | `DEBUG` | — | Debug other programs |
+| 15 | `HYPERVISOR` | Yes | Create and run virtual machines |
+| 16 | `PRINT` | Yes | Print |
+| 17 | `CAMERA` | — | Ask for the camera. The desktop asks the user each time |
 
 ### Permission Flow
 
@@ -812,6 +814,7 @@ Text-mode console syscalls for headless / nogui mode. These bypass the composito
 | 293 | `con_get_size` | — | cols<<16 \| rows | Get console dimensions. High 16 bits = columns, low 16 bits = rows |
 | 294 | `con_set_mode` | flags | previous_flags | Set console mode flags. Bit 0 (0x01): hide cursor. Bit 1 (0x02): disable auto-scroll. Returns previous flags |
 | 295 | `con_resize` | cols<<16 \| rows | new_packed_size or 0 | Resize the text console. Recomputes cell width/height and repaints. Returns new packed size (same format as `con_get_size`), or 0 on error |
+| 296 | `pty_set_winsize` | input_pipe_id, (cols<<16)\|rows | 0 or error | Set the size of the terminal that belongs to the input pipe |
 | 297 | `pty_takes_interrupt` | input_pipe_id | 1 or 0 | 1 while a Linux program, a Windows console program or one with `pty_keys` runs in the PTY with this input pipe. A terminal then writes Ctrl+C (0x03) into the pipe. Otherwise it ends the program itself |
 | 298 | `pty_keys` | on (1 or 0) | (cols<<16)\|rows, 0 without a PTY | The caller's own terminal passes on single keys without echo, for example for a password. Ends with the calling thread. `anyos_std::users::read_password` uses it |
 | 737 | `pty_hang_up` | input_pipe_id, tell | programs that still run, 0xFFFFFFFF for the terminal of another process | The window of a terminal closes. With `tell` 1 the Windows programs in it get CTRL_CLOSE_EVENT, or end if they have no handler. With 0 it only counts them. The terminal waits up to 5 seconds and then ends them itself. Linux and native programs are not counted. Only the process that shows the terminal may call it. Requires CAP_PIPE |
@@ -904,8 +907,23 @@ Hardware-assisted virtualization syscalls for creating and managing virtual mach
 |---|------|------|--------|-------------|
 | 621 | `vcpu_translate` | vm_id, vcpu_id, req_ptr | 0 | Translate guest virtual address to guest physical address. req_ptr points to {gva:u64, out_gpa:u64, out_valid:u32}. Always returns 0; caller checks out_valid (1=mapped, 0=not mapped) |
 
+### Virtual machines of AVM
 
-### Scoped IPv6 diagnostics
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 622 | `avm_lan` | operation, port, ptr, len | depends on the operation | Network between virtual machines. 0 opens a port (`port` = number of the network), 1 closes it, 2 sends a frame, 3 receives one of up to 1518 bytes |
+| 623 | `avm_gamepad` | operation, token, ptr, len | depends on the operation | Gamepads for a virtual machine. 0 lists free ones, 1 takes one, 2 reads a report, 3 gives it back |
+| 630 | `avm_ioctl` | handle, request, arg, flags | depends on the request | Interface in the style of KVM. `libs/libavm` uses it |
+
+## Calls for system services
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 709 | `authorize` | operation, action, ptr | state | Ask an administrator for one fixed action. Use `anyos_std::authorization` |
+| 712 | `lxe_unix` | operation, fd, ptr, len | value or negative Linux error | Local sockets between native programs and Linux programs. Use `LxeStream` in `anyos_std::net` |
+| 714 | `account_rpc` | operation, key, ptr, len | length or 0xFFFFFFFF | Messages between fixed programs of the system for the accounts. Closed to all others |
+
+## Scoped IPv6 diagnostics
 
 `SYS_NET_CONFIG` operations 29–33 add explicit runtime interface selection for
 IPv6 ping, TCP, UDP and traceroute. Operation 12 retains its 28-byte NDP record

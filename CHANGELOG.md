@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
+- **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
 - **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.
@@ -13,10 +14,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **32-bit and 64-bit Windows programs see the same system settings in the registry**, as on Windows. What 32-bit programs stored there earlier is taken over once. If you go back to an older version of anyOS, its 32-bit programs see their settings from before the update, but not what changed since.
 - **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
+- **Planned tasks (`crontab`) get all of their arguments and start at the next minute.** Before, the first argument was lost, and new tasks waited up to five minutes. `crontab -e` opens the list of tasks instead of an empty file. `crontab -r` and a new list really remove the earlier tasks.
+- **File manager `ac`:** editing opens the chosen file instead of an empty one.
+- **Terminal:** Ctrl+click on a web address opens it in Surf again.
+- **Some Linux programs that come as one single file can start other programs again.** This affects programs that were built with the C library musl, for example many written in Rust. Before, starting failed with "Function not implemented".
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
 - **Long downloads in Windows programs no longer stop after 30 seconds.** The limit now counts only while no data arrives.
+- **Windows programs that delete files through the modern C++ library work.** Before, the deletion failed with "The request is not supported".
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.
 - **Mac programs that start helper processes no longer stop now and then.** If the program did other work at the same moment, the helper could wait forever, and the program with it.
+- **Saved passwords no longer get lost after a disk error.** A password that could not be read for a moment counted as missing, and some programs then replaced or removed it. AnyZilla, Calendar and anyOS Studio keep it now, and one damaged Wi-Fi password no longer hides the others.
 - **Krita for Windows starts**, and you can paint, save and open pictures.
 - **The installer shows what is wrong if a notebook's keyboard or touchpad does not respond.** The page appears by itself after 20 seconds without any input and disappears as soon as something arrives. With a USB mouse you can open it under `Tools`, `Keyboard and touchpad`. A photo of it helps to find the cause.
 - **The start of touchpad and keyboard follows the firmware of notebooks more closely.** This can help on notebooks where the keyboard or touchpad did not work. The touchpad controller could get an address that the computer does not forward, and the keyboard controller got commands for a mouse port that it does not have. Checked with models and in a virtual machine, not yet confirmed on the Lenovo LOQ or any other notebook.
@@ -27,7 +34,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs written in Go start** instead of ending with an error at once. In 64 bit they can also work with files and folders and start other programs. Network connections do not work yet.
 - **Pipelines in the Terminal show the errors of every program.** In `a | b`, errors of `a` went into the input of `b` and could get lost. `2>&1` and `>&2` work there too, and Ctrl+C ends all programs of the pipeline, not only the last one.
 - **`$(command)` runs only once.** As an argument of a program it ran twice. Its errors are now shown and are no longer part of the value.
+- **Windows programs know the keys of your keyboard.** Programs that ask for keys by their place mixed up Y and Z with German and Swiss keyboards, and signs with Swiss and French ones.
 - **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
+- **Changes in the Web Manager take effect when they are saved.** Until now a disabled or deleted site stayed reachable until you chose "Reload".
+- **The VNC server ends lost connections at once** instead of trying to use them for a long time.
+- **Forger:** lakes and rivers mirror the real trees, houses and shores around them, also those on the far side, instead of rough blocks. This needs a graphics card with 3D; with ray tracing the water stays as it was.
+- **Safer keyring:** if a saved password cannot be removed, the program says so. A message after signing in tells you if the keyring cannot read its key; anyOS never makes a new key while saved passwords exist.
+- **Installed Mac programs keep their passwords in the anyOS keyring.** Before, they were forgotten when the program ended. Each program only finds its own, and each user as well.
 
 ## 0.5.7339 (2026-12-28)
 

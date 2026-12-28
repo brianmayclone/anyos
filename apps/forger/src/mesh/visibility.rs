@@ -72,6 +72,11 @@ impl Ranges {
         (first.first, own.last().unwrap_or(first).end - first.first)
     }
 
+    /// How high the water in view stands.
+    pub fn water_level(&self, m: &[f32; 16]) -> Option<f32> {
+        self.0.iter().filter(|b| b.kind == Kind::Water && in_view(m, b.min, b.max)).map(|b| b.max[1]).reduce(f32::max)
+    }
+
     /// Return the smallest single range covering all visible batches.
     /// Grass trails the opaque terrain and water is always drawn separately.
     pub fn draw(&self, m: &[f32; 16], pass: Kind, grass: bool) -> (u32, u32) {

@@ -9,8 +9,7 @@ anyos_std::entry!(main);
 
 mod crash;
 mod launch;
-#[path = "../../shared/src/program_start.rs"]
-mod program_start;
+use libdesktop::program_start;
 
 /// IPC channel name — Dock/Finder send launch requests here.
 const CHANNEL_NAME: &str = "sessionhost";

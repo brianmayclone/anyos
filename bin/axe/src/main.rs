@@ -1,8 +1,6 @@
 #![no_std]
 #![no_main]
 anyos_std::entry!(main);
-#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
-mod dock_icon;
 mod abi;
 mod ahead;
 mod apps;
@@ -22,6 +20,7 @@ mod signature;
 mod store;
 mod wake;
 mod worker;
+use libdesktop::dock_icon;
 use anyos_std::{println, process};
 use core::sync::atomic::Ordering;
 

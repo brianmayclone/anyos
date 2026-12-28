@@ -7136,16 +7136,16 @@ fn main() {
                     let mut opened = false;
                     if pos.col < line.len() && line[pos.col].link_id != 0 {
                         if let Some(url) = sess.buf.get_hyperlink(line[pos.col].link_id) {
-                            let args = format!("surf {}", url);
-                            process::spawn("/Applications/surf", &args);
+                            let args = format!("Surf {}", url);
+                            process::launch_app_async("/Applications/Surf.app", &args);
                             opened = true;
                         }
                     }
                     if !opened {
                         if let Some((start, end)) = find_url_at(line, pos.col) {
                             let url: String = line[start..end].iter().map(|c| c.ch).collect();
-                            let args = format!("surf {}", url);
-                            process::spawn("/Applications/surf", &args);
+                            let args = format!("Surf {}", url);
+                            process::launch_app_async("/Applications/Surf.app", &args);
                         }
                     }
                 }

@@ -1,3 +1,6 @@
+//! One step and one picture of the running game: input, session, world around
+//! the player, sound, and what the renderer and the pages get to see.
+
 use crate::block;
 use crate::inventory::Inventory;
 use crate::mesh;
@@ -496,7 +499,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         }
     }
     s.beacons.look(&s.sim.world, now);
-    s.renderer.smoke.beams = s.beacons.beams(eye, crate::render::hour(now), now);
+    s.renderer.smoke.beams = crate::render::lighthouse::beams(&s.beacons, eye, crate::clock::hour(now), now);
     let (px, py, pz) = s.player.position();
     let eye = [px, py + crate::player::EYE_HEIGHT, pz];
     let shining = s.sim.reactors.units.iter().map(|(c, u)| {

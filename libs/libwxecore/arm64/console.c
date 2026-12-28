@@ -10,10 +10,11 @@ static int fail(u32 error) {
     return 0;
 }
 
-// Reuse the same keyboard scan table as user32 for INPUT_RECORDs.
-// Only MapVirtualKeyW is reachable from console_input.c.
-extern int queue_button(int);
-#include "keynames32.h"
+// win32/key_map.c gives INPUT_RECORDs the scan codes of user32. It asks for
+// the layout of the session; nothing else of this file remains in kernel32.
+#define IMPORT DISPATCH_IMPORT
+#define EXPORT
+#include "../keyboard.h"
 
 __attribute__((dllimport)) int WxeGetConsoleScreenBufferInfo(uintptr_t, void *);
 __attribute__((dllimport)) u32 WxeReadConsoleW(uintptr_t, u16 *, u32, u32 *);

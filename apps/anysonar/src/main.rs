@@ -872,7 +872,7 @@ impl App {
             }
             Act::HealthRouter => {
                 let gw=util::net_cfg().gw;
-                if gw==[0;4] || anyos_std::process::launch_app("/Applications/Surf.app",&format!("http://{}/",util::ip_str(&gw)))==u32::MAX { self.toast("The router page could not be opened"); }
+                if gw==[0;4] || anyos_std::process::launch_app("/Applications/Surf.app",&format!("Surf http://{}/",util::ip_str(&gw)))==u32::MAX { self.toast("The router page could not be opened"); }
             }
             Act::HealthWatch => { self.health_watch=!self.health_watch; self.watch_at=util::now_ms(); }
             Act::HealthAuto => self.health_auto=!self.health_auto,

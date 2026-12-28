@@ -1,6 +1,7 @@
 // Host stand-in for the anyOS keyring: records are files in $SECRETS_DIR.
 #include "../../bin/lxe/linux/secrets/store.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -22,7 +23,8 @@ int store_list(uint32_t **ids) {
 }
 void *store_read(uint32_t id, size_t *len) {
     FILE *f = fopen(name(id), "rb");
-    if (!f) return NULL;
+    *len = 0;
+    if (!f) return errno == ENOENT ? calloc(1, 1) : NULL;
     char *data = malloc(SECRETS_MAX_RECORD);
     *len = fread(data, 1, SECRETS_MAX_RECORD, f);
     fclose(f);

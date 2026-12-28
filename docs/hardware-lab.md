@@ -1,0 +1,194 @@
+# Hardware Lab
+
+Most graphics drivers of anyOS were only checked against models. The lab tries
+them on real cards: in a computer that is rented for some days, or in an own
+one. `scripts/lab/lab.py` brings an image there, starts it, collects the serial
+log and a picture, and ends everything again.
+
+**State, December 28, 2026:** the whole way works with guests on the
+development computer, including the way through SSH with a stand-in for the
+rented computer. The web service of Hetzner was only checked against a model of
+its documented answers. No computer has been rented and no card was handed to a
+guest yet.
+
+## How a test runs
+
+The rented computer runs Linux. anyOS runs there in QEMU/KVM and gets the card
+through VFIO. This way the serial log always arrives, and a guest that stopped
+does not take the computer with it. Services that only rent containers, or
+virtual machines with their own images, are of no use: the driver needs the
+card itself.
+
+```sh
+python3 scripts/lab/lab.py run job.json --output build/lab            # here, without a card
+python3 scripts/lab/lab.py run job.json --on skylake --output build/lab
+```
+
+`job.json` names the image, the devices and the tests. Paths start at its folder:
+
+```json
+{"image": "anyos.img", "devices": ["0000:00:02.0"], "files": ["vfct.bin"],
+ "tests": [{"name": "start", "expect": "a line of the serial log", "fail": "another one",
+            "timeout": 120, "qemu": ["-acpitable", "file=@files/vfct.bin"]}]}
+```
+
+Every test gets a folder with `serial.log`, `screen.png` and `qemu.log`.
+`result.json` holds the results. The picture is the one of the virtual screen.
+What a card shows on its own connector can only be seen with the remote console
+of the provider.
+
+- All devices of an IOMMU group have to be named, otherwise the test does not start.
+- With a card the power button of the guest is pressed for up to 90 seconds.
+  Without a desktop anyOS reacts to it from the second minute on. A guest is only
+  ended hard after that, which can leave a card unusable until the next start.
+- After a guest had a card, Linux restarts before the next test.
+- While a guest has a device, a timer of the rented Linux restarts it if anything
+  hangs. `host.log` next to `serial.log` has the messages of that Linux.
+- `lab.py setup NAME` installs Linux and QEMU from Hetzner's rescue system. It
+  erases the first disk. Not tried on a rented computer yet.
+- `lab.py restart NAME` is a hardware reset at the provider, it works while the
+  computer hangs. `lab.py rescue NAME` does it into the rescue system, for a Linux
+  that does not start any more. Not tried on a rented computer yet.
+- Cards of the development computer are never handed over.
+
+## Graphics drivers
+
+`tests/lab/graphics.py` makes three jobs for a graphics module. Each one is a
+start of its own without a desktop, so a part that hangs does not hold up the
+others. Nothing in them sets clocks, voltages or fans, and nothing writes firmware.
+
+```sh
+scripts/build_drm_module.py --driver i915
+python3 tests/lab/linux_root.py build/lab-root        # Mesa from Debian 12, only for these tests
+python3 tests/lab/graphics.py --root build/lab-root --device 0000:00:02.0 --output build/lab-i915
+python3 scripts/lab/lab.py run build/lab-i915/start/job.json --on NAME --output build/lab/start
+```
+
+| Order | Job | What it answers | Passed means |
+|---|---|---|---|
+| 1 | `start` | Does the driver start the card, and does the copy engine (2D) work? | 4 MiB filled and copied, every word compared |
+| 2 | `buffers` | Can a program map memory, copy it and wait for the card? | `CLIENT PASS`, all contents compared |
+| 3 | `programs` | Does 3D work? | Mesa names the card, and every pixel of a drawn picture is right |
+
+Every job also says which connectors have a monitor. With one, `picture:` tells
+how many pictures were shown in a second. Without a monitor the display part is
+only started, not tested.
+
+The word PASS or FAIL comes only after `linuxkpi: devices released`. The driver
+gives the card back five seconds after the last program closed it. A program is
+ended after 90 seconds, a card that nobody uses is given back after a minute,
+and a guest ends after seven minutes. If `start` fails, the other jobs are not
+worth their time.
+
+What is needed next when a job fails:
+
+| Last line in `serial.log` | Next |
+|---|---|
+| nothing of `drmn` or `i915` | `lspci -nnk` and `dmesg` of the host: was the card really handed over? |
+| `driver stopped` or a timeout in the start | the whole `serial.log`, and the same start with Linux in the guest |
+| `copy engine: result` with an error or wrong words | `dmesg` of the host for refused memory accesses (DMAR) |
+| `CLIENT WRONG` | the line after it names the step |
+| `GLES picture: … wrong` | the same Mesa in a Linux guest, to tell the driver from the card |
+
+For an NVIDIA card (`--driver nouveau`) the firmware has to be named as well. It
+is fetched for the test and only loaded into memory:
+
+```sh
+scripts/build_drm_module.py --driver nouveau --output build/nouveau
+files=$(python3 tests/lab/nvidia_firmware.py --chip ad104 build/firmware | sed 's/^/--file /')
+python3 tests/lab/graphics.py --driver nouveau --module build/nouveau/nouveau.mod $files \
+    --root build/lab-root --device 0000:01:00.0 --output build/lab-nouveau
+```
+
+`--chip gp104` is the GTX 1080, which stays at the clocks it starts with. The Mesa
+of Debian 12 is probably too old for the 3D test of an RTX 40, so only `start` and
+`buffers` count there. A card that hangs may survive a reset of the computer,
+then only switching off its power helps. No NVIDIA card has run this test yet:
+rehearsed is only a computer without the card, where both jobs fail and end.
+
+**A guest is not the computer itself.** QEMU gives the guest the card, but not
+the memory that the firmware set aside for it: older versions show the address
+of the host, version 10 shows none. The driver therefore leaves this memory alone
+in a virtual machine (`drivers/gpu/intel/linux/stolen.c`).
+
+- Holds for a notebook with the same generation too: start of the card, engines,
+  memory of programs, 3D, interrupts, giving the card back.
+- Does not: taking over the picture of the firmware, the built-in display and its
+  brightness, the tables of the firmware (OpRegion, VBT), sleep, two graphics
+  chips. Only a start on the notebook itself shows these.
+
+Rehearse with the model of an HD Graphics 530 first (`--model SOCKET`, or
+`--without` for a computer without the card). The model skips 3D commands, so
+`programs` has to end with a wrong picture there.
+
+## Money
+
+Usually a person orders the computer and then tells the lab about it:
+
+```sh
+python3 scripts/lab/lab.py adopt skylake --number 321 --days 3 --hour 0.1357
+python3 scripts/lab/lab.py status
+python3 scripts/lab/lab.py end skylake
+```
+
+The page of the agents (`scripts/vm-live`) shows the same in its tab "Lab", with
+all runs and their pictures. The owner can end a computer there, but not order
+one. `lab.py state` gives out what it shows. Runs are kept in
+`~/.local/state/anyos-lab/runs`, a `title` in `job.json` names them.
+`~/.local/state/anyos-lab/guide.md` appears there as "What you have to do".
+
+- A computer is ended exactly D days after it was ready, by `end` or the timer. The
+  provider only knows whole days, so the day that is fixed there is a net for the
+  case that this computer is off, and the limit counts up to that midnight.
+- `python3 scripts/lab/access.py` asks the person who pays for the access data and
+  the limit, with `--link` on a page that works once in the own Tailscale network. It makes the SSH key and starts a timer of the user.
+- `adopt` tries to fix the last day at the provider. Hetzner's web service knows a
+  day, but its help says that dedicated computers can only be cancelled at once.
+  Not tried yet. If the day is not taken, `adopt` warns, and the timer ends the
+  computer with `lab.py due`. That needs the development computer to run.
+  Otherwise the person has to cancel at <https://robot.hetzner.com>. The price of
+  a month is the most that Hetzner charges for each month.
+- `lab.py order` lets Hetzner check an order without sending it. With `--buy` it
+  orders, one computer at a time, only with the processor that was named, without
+  a price for the setup and within the limit. Only after the person who pays has
+  said yes to this very computer. Hetzner needs "Ordering" allowed in the settings
+  of the web service. The check and a real order worked on 2026-12-28.
+- The timer uses a copy of the tool in `~/.local/share/anyos-lab`, so it works
+  while this folder is changed or gone. After a change of the tool run
+  `access.py --timer`. If the timer fails, stands still or this computer was off
+  for a day while one was rented, `status` and the tab "Lab" warn.
+- A computer over the limit is in the book, but no test runs on it.
+- `~/.config/anyos-lab/limit.json`, such as `{"month": 25, "vat": 19}`, is the
+  limit of a month. The latest possible end counts, not the planned one. Without
+  this file the limit is zero.
+- `run … --end` ends the computer after the tests, also if they fail.
+- The access data of the web service are in `~/.config/anyos-lab/hetzner.json`
+  as `{"user": "…", "password": "…"}`, readable only by the user. They can order
+  computers as well, so they never leave the development computer.
+
+The tool computes the cost itself. The bill of the provider counts.
+
+## Rules on rented computers
+
+- Only images whose commit is on `origin/main`. `manifest.json` next to the image
+  has to name it. No keys and no private data.
+- Never write firmware, VBIOS, clocks, voltages or fan limits.
+- Results go to `driver-compatibility.json` with the words "rented hardware".
+
+## Checks
+
+```sh
+python3 tests/lab/rented.py                                      # model of the web service
+python3 tests/lab/local.py --build build --output build/lab-local   # guests on this computer
+python3 tests/lab/local.py --build build --output build/lab-off --off
+python3 tests/lab/local.py --build build --output build/lab-far --far
+```
+
+## Results
+
+Every run on a real device goes into [hardware-tests.json](hardware-tests.json),
+also a failure. Then `python3 tests/compat/hardware_tests.py --write` makes
+[the page](hardware-tests.md), and `tested` in
+[driver-compatibility.json](driver-compatibility.json) becomes `hardware`. The
+website reads both files. The order of the graphics cards is Intel, AMD, NVIDIA,
+each with 2D and 3D.

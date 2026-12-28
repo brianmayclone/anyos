@@ -1,3 +1,6 @@
+//! Smooth random numbers in two and three dimensions, the same on every
+//! machine. Lands are made from them, so results must never change.
+
 #![allow(clippy::many_single_chars)]
 
 // Standard permutation table (Ken Perlin's original)

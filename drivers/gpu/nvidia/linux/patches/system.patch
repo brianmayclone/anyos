@@ -1,0 +1,114 @@
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
+index 5664c4c..b209709 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -657,6 +657,7 @@ nouveau_drm_device_init(struct nouveau_drm *drm)
+ 		goto fail_bios;
+ 
+ 	nouveau_accel_init(drm);
++	nouveau_test_copies(drm);
+ 
+ 	ret = nouveau_display_create(dev);
+ 	if (ret)
+@@ -841,8 +842,6 @@ static void quirk_broken_nv_runpm(struct pci_dev *pdev)
+ 
+ 	switch (bridge->device) {
+ 	case 0x1901:
+-		drm->old_pm_cap = pdev->pm_cap;
+-		pdev->pm_cap = 0;
+ 		NV_INFO(drm, "Disabling PCI power management to avoid bug\n");
+ 		break;
+ 	}
+@@ -926,9 +925,6 @@ nouveau_drm_remove(struct pci_dev *pdev)
+ {
+ 	struct nouveau_drm *drm = pci_get_drvdata(pdev);
+ 
+-	/* revert our workaround */
+-	if (drm->old_pm_cap)
+-		pdev->pm_cap = drm->old_pm_cap;
+ 	nouveau_drm_device_remove(drm);
+ 	pci_disable_device(pdev);
+ }
+@@ -1187,7 +1183,7 @@ nouveau_drm_open(struct drm_device *dev, struct drm_file *fpriv)
+ 
+ 	rcu_read_lock();
+ 	snprintf(name, sizeof(name), "%s[%d]",
+-		 current->comm, pid_nr(rcu_dereference(fpriv->pid)));
++		 current->comm, (int)current->pid);
+ 	rcu_read_unlock();
+ 
+ 	if (!(cli = kzalloc(sizeof(*cli), GFP_KERNEL))) {
+@@ -1495,10 +1491,8 @@ nouveau_drm_exit(void)
+ 	nouveau_module_debugfs_fini();
+ }
+ 
+-module_init(nouveau_drm_init);
+-module_exit(nouveau_drm_exit);
++LKPI_DRIVER_MODULE(nouveau, nouveau_drm_init, nouveau_drm_exit);
+ 
+-MODULE_DEVICE_TABLE(pci, nouveau_drm_pci_table);
+ MODULE_AUTHOR(DRIVER_AUTHOR);
+ MODULE_DESCRIPTION(DRIVER_DESC);
+ MODULE_LICENSE("GPL and additional rights");
+diff --git a/drivers/gpu/drm/nouveau/nouveau_sched.c b/drivers/gpu/drm/nouveau/nouveau_sched.c
+index 4412f27..86cac06 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_sched.c
++++ b/drivers/gpu/drm/nouveau/nouveau_sched.c
+@@ -408,8 +408,7 @@ nouveau_sched_init(struct nouveau_sched *sched, struct nouveau_drm *drm,
+ 	int ret;
+ 
+ 	if (!wq) {
+-		wq = alloc_workqueue("nouveau_sched_wq_%d", 0, WQ_MAX_ACTIVE,
+-				     current->pid);
++		wq = alloc_workqueue("nouveau_sched_wq", 0, WQ_MAX_ACTIVE);
+ 		if (!wq)
+ 			return -ENOMEM;
+ 
+diff --git a/drivers/gpu/drm/nouveau/nouveau_ttm.c b/drivers/gpu/drm/nouveau/nouveau_ttm.c
+index e244927..484198e 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_ttm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_ttm.c
+@@ -300,7 +300,7 @@ nouveau_ttm_init(struct nouveau_drm *drm)
+ 	}
+ 
+ 	ret = ttm_device_init(&drm->ttm.bdev, &nouveau_bo_driver, drm->dev->dev,
+-				  dev->anon_inode->i_mapping,
++				  NULL,
+ 				  dev->vma_offset_manager,
+ 				  drm_need_swiotlb(drm->client.mmu.dmabits),
+ 				  drm->client.mmu.dmabits <= 32);
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/nv50.c b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/nv50.c
+index a6efbd9..dd721f2 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/nv50.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/nv50.c
+@@ -118,7 +118,7 @@ static const struct nvkm_enum vm_engine[] = {
+ 	{}
+ };
+ 
+-static const struct nvkm_enum vm_fault[] = {
++static const struct nvkm_enum nv50_vm_fault[] = {
+ 	{ 0x00000000, "PT_NOT_PRESENT" },
+ 	{ 0x00000001, "PT_TOO_SHORT" },
+ 	{ 0x00000002, "PAGE_NOT_PRESENT" },
+@@ -171,7 +171,7 @@ nv50_fb_intr(struct nvkm_fb *base)
+ 	inst = ((trap[2] << 16) | trap[1]) << 12;
+ 
+ 	en = nvkm_enum_find(vm_engine, st0);
+-	re = nvkm_enum_find(vm_fault , st1);
++	re = nvkm_enum_find(nv50_vm_fault , st1);
+ 	cl = nvkm_enum_find(vm_client, st2);
+ 	if      (cl && cl->data) sc = nvkm_enum_find(cl->data, st3);
+ 	else if (en && en->data) sc = nvkm_enum_find(en->data, st3);
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/pci/pcie.c b/drivers/gpu/drm/nouveau/nvkm/subdev/pci/pcie.c
+index dd18d9d..1a50b34 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/pci/pcie.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/pci/pcie.c
+@@ -133,7 +133,7 @@ nvkm_pcie_set_link(struct nvkm_pci *pci, enum nvkm_pcie_speed speed, u8 width)
+ 	}
+ 
+ 	cur_speed = pci->func->pcie.cur_speed(pci);
+-	max_speed = min(nvkm_pcie_speed(pci->pdev->bus->max_bus_speed),
++	max_speed = min(nvkm_pcie_speed(pcie_get_speed_cap(pci->pdev)),
+ 			pci->func->pcie.max_speed(pci));
+ 
+ 	nvkm_trace(subdev, "current speed: %s\n", nvkm_pcie_speeds[cur_speed]);

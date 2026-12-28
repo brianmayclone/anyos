@@ -59,7 +59,7 @@ publication guide](externe-treiber.md#online-suche-und-einzelpakete).
 
 ## Class coverage on x86-64
 
-This audit maps the [class tree](../apps/devicemanager/src/model.rs) to
+This audit maps the [class tree](../libs/libdevices/src/model.rs) to
 [PCI probes](../kernel/src/drivers/pci_drivers.rs), [USB interfaces](../drivers/usb/mod.rs)
 and platform sources. Each row describes the implementation available for that family.
 A single successful VM probe cannot establish coverage across physical models.
@@ -95,7 +95,7 @@ containing the inventory kernel. The ABI test uses a disposable overlay.
 out=$(mktemp -d)
 rustc +stable --edition 2021 --test tests/drivers/platform.rs -o "$out/platform"
 "$out/platform" >"$out/platform.log" 2>&1
-rustc +stable --edition 2021 --test apps/devicemanager/src/model.rs -o "$out/model"
+rustc +stable --edition 2021 --test libs/libdevices/src/model.rs -o "$out/model"
 "$out/model" >"$out/model.log" 2>&1
 PYTHONPATH=build/common-base/python python3 tests/drivers/inventory.py --output "$out/guest" >"$out/inventory.log" 2>&1
 ```

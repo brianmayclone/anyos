@@ -150,8 +150,8 @@ verifies that the original token remains unchanged.
 
 The keyboard test loads all five DLLs by name. It compares character
 rows and modifier levels with explicit layout handles and expected Unicode
-values. It leaves the active layout unchanged. Physical scan codes still
-use the shared MapVirtualKeyW table, which assumes a US keyboard.
+values. It leaves the active layout unchanged. MapVirtualKeyW and
+GetKeyNameTextW follow the active layout, MapVirtualKeyExW the given one.
 
 The Git API test checks local service manager handles, missing services,
 invalid status queries and a SID-based ACL in memory. It checks errno on

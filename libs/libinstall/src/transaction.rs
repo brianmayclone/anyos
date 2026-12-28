@@ -129,15 +129,6 @@ impl UpgradeTransaction {
         self.finish_staged_file(dst)
     }
 
-    pub fn replace_file_with_bytes(&mut self, dst: &str, data: &[u8]) -> Result<(), String> {
-        self.prepare_target(dst)?;
-        let staged = self.stage_path(dst);
-        ensure_parent_dirs(&staged);
-        fs::write_bytes(&staged, data).map_err(|_| format!("failed to write {}", staged))?;
-        append_line(&self.staged_log, &staged)?;
-        self.finish_staged_file(dst)
-    }
-
     pub fn commit(&mut self) -> Result<(), String> {
         let pending = core::mem::take(&mut self.pending_boot_files);
         for (staged, target) in pending {

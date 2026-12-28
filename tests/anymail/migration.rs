@@ -6,6 +6,7 @@ extern crate self as libkeyring;
 use anyos_std::println;
 use core::sync::atomic::{AtomicBool, Ordering};
 static OFF: AtomicBool = AtomicBool::new(true);
+pub use real_keyring::Error;
 pub struct Keyring;
 impl Keyring {
     pub fn connect() -> Result<real_keyring::Keyring, real_keyring::Error> {
@@ -46,6 +47,9 @@ mod storage {
 }
 use storage::{account::MailConfig, schema::schema};
 anyos_std::entry!(main);
+fn tell(text: &str) {
+    println!("MAIL_TELL {}", text);
+}
 fn main() {
     let s = schema();
     assert!(s.register().is_ok());

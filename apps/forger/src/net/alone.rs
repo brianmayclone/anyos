@@ -85,7 +85,7 @@ pub fn run(options: &str) -> bool {
         if rules.internet { "open to the internet" } else { "local network only" },
         if rules.secret.is_some() { "with a password" } else { "without a password" });
     anyos_std::println!("forger: invitation: {}", invite(&alloc::format!("ADDRESS:{}", rules.port), &door.key()));
-    render::set_day(rules.day, 8.0);
+    crate::clock::set_day(rules.day, 8.0);
     let Some(inbox) = Inbox::open() else {
         anyos_std::println!("forger: no thread for the orders");
         return false;
@@ -100,7 +100,7 @@ pub fn run(options: &str) -> bool {
         let now = anyos_std::sys::uptime_ms();
         pause = pause.max(now.wrapping_sub(last));
         last = now;
-        let hour = render::hour(now);
+        let hour = crate::clock::hour(now);
         for _ in 0..clock.steps(now) {
             let mut effects = door.step(&mut server, &mut sim, hour);
             let people: alloc::vec::Vec<_> = server.people().collect();
@@ -111,7 +111,7 @@ pub fn run(options: &str) -> bool {
             }
             let around: alloc::vec::Vec<_> = people.iter().map(|p| (floor(p.pos[0]), floor(p.pos[2]), 4)).collect();
             sim.world.stream_around(&around, 2, |_, _| {});
-            effects.extend(sim.step(&people, render::dark(hour), STEP));
+            effects.extend(sim.step(&people, crate::rest::dark(hour), STEP));
             server.step(&mut sim, &effects, None, hour, STEP);
             // The story goes on with whoever is there.
             let mut cues = shared::serve(&mut sim, &mut campaign, &beacons, None, &mut server);
@@ -124,12 +124,12 @@ pub fn run(options: &str) -> bool {
             }
             for cue in cues {
                 if let Cue::Hour(hour) = cue {
-                    render::set_day(rules.day, hour);
+                    crate::clock::set_day(rules.day, hour);
                 }
             }
         }
         if core::mem::take(&mut server.morning) {
-            render::set_day(rules.day, crate::rest::MORNING);
+            crate::clock::set_day(rules.day, crate::rest::MORNING);
         }
         for (who, what) in server.news.drain(..) {
             match what {

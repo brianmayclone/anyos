@@ -4,7 +4,7 @@
 //! may add one. Settings lists and removes them. The same holds for authorities that the user
 //! adds, for example that of a company.
 
-use crate::{hex, load, record_path, store, unhex};
+use crate::{hex, load, record_path, store, unhex, Failed};
 use alloc::{format, string::String, vec::Vec};
 
 /// Numbers that the kernel gives these programs.
@@ -57,7 +57,7 @@ fn answer<'a>(
     if verb.starts_with("ROOT") {
         return authorities(verb, fields, uid, master);
     }
-    let mut entries = read(uid, master);
+    let Ok(mut entries) = read(uid, master) else { return Some(Failed::Unreadable.answer().into()) };
     if verb == "TRUSTLIST" {
         return Some(entries.iter().fold(String::from("OK"), |out, e| {
             format!("{out}\t{} {} {}", e.host, e.sha256, e.until)
@@ -96,7 +96,7 @@ fn authorities<'a>(
 ) -> Option<String> {
     let aad = format!("{uid}\0{FOLDER}\0{AUTHORITIES}");
     let path = record_path(uid, FOLDER, AUTHORITIES);
-    let text = load(&path, master, aad.as_bytes()).and_then(|text| String::from_utf8(text).ok()).unwrap_or_default();
+    let Ok(text) = text(&path, master, &aad) else { return Some(Failed::Unreadable.answer().into()) };
     let mut list: Vec<String> = text.lines().map(String::from).collect();
     if verb == "ROOTS" {
         return Some(list.iter().fold(String::from("OK"), |out, der| format!("{out}\t{der}")));
@@ -119,6 +119,15 @@ fn authorities<'a>(
     Some(if stored { "OK" } else { "ERR\tio" }.into())
 }
 
+/// A list, empty if there is none yet. Also if it is damaged: then nobody is
+/// trusted, and the next change keeps the damaged one under another name.
+fn text(path: &str, master: &[u8; 32], aad: &str) -> Result<String, Failed> {
+    match load(path, master, aad.as_bytes()) {
+        Err(Failed::Missing | Failed::Damaged) => Ok(String::new()),
+        found => found.map(|text| String::from_utf8(text).unwrap_or_default()),
+    }
+}
+
 fn host(text: &str) -> Option<String> {
     let name = text.trim_end_matches('.').to_ascii_lowercase();
     let good = |b: u8| b.is_ascii_alphanumeric() || b".-_:".contains(&b);
@@ -130,11 +139,10 @@ fn aad(uid: u16) -> String {
 }
 
 /// The exceptions that still count. Without a clock only the lasting ones do.
-fn read(uid: u16, master: &[u8; 32]) -> Vec<Entry> {
-    let Some(text) = load(&record_path(uid, FOLDER, NAME), master, aad(uid).as_bytes()) else { return Vec::new() };
+fn read(uid: u16, master: &[u8; 32]) -> Result<Vec<Entry>, Failed> {
+    let text = text(&record_path(uid, FOLDER, NAME), master, &aad(uid))?;
     let now = anyos_std::timezone::now_utc();
-    core::str::from_utf8(&text)
-        .unwrap_or("")
+    Ok(text
         .lines()
         .filter_map(|line| {
             let mut parts = line.split(' ');
@@ -145,7 +153,7 @@ fn read(uid: u16, master: &[u8; 32]) -> Vec<Entry> {
             };
             (entry.until == 0 || now != 0 && now < entry.until).then_some(entry)
         })
-        .collect()
+        .collect())
 }
 
 fn write(uid: u16, master: &[u8; 32], entries: &[Entry]) -> String {

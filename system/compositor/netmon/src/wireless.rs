@@ -192,8 +192,9 @@ impl Wireless {
     }
 
     pub fn forget(&mut self, ap: &BssInfo) {
-        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-            let _ = keyring.delete(&profile_name(ap));
+        if libkeyring::Keyring::connect().and_then(|mut k| k.delete(&profile_name(ap))).is_err() {
+            self.message = "The saved password could not be removed, so nothing was changed. Try again.";
+            return;
         }
         self.known.retain(|p| !same(&p.ap, ap));
         if self.current(ap) {
@@ -342,14 +343,16 @@ impl Wireless {
                     Ok(bytes) if ap.security.accepts(&bytes) => {
                         self.known.push(Profile { ap: ap.clone(), key: Secret::from_bytes(bytes) });
                     }
-                    Ok(_) | Err(libkeyring::Error::NotFound) if self.current(ap) => {}
-                    Ok(_) | Err(libkeyring::Error::NotFound) => {
+                    Ok(_) | Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) if self.current(ap) => {}
+                    Ok(_) | Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => {
                         if self.strange.len() >= 256 {
                             self.strange.remove(0);
                         }
                         self.strange.push(ap.clone());
                     }
-                    // Ask again after the next scan.
+                    // Ask again after the next scan. One that cannot be read
+                    // must not hide the others.
+                    Err(libkeyring::Error::Failed) => {}
                     Err(_) => break,
                 }
             }

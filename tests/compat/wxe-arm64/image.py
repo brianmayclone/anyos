@@ -17,12 +17,12 @@ PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
     "listing", "openopts", "pipe", "pipecall", "streams", "pool", "base", "files", "fileinfo",
     "registry", "random", "net", "watch", "term", "events", "heap", "fiber",
     "crtthread", "cxx", "fiberseh", "fiberescape", "activate", "variant",
-    "keyboard", "gitapi", "ole", "combase", "shell", "paths", "version", "window", "sharedpage",
+    "keyboard", "keymap", "gitapi", "ole", "combase", "shell", "paths", "version", "window", "sharedpage",
 ))
 
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (
-    "events", "continue", "duplicate", "listing", "openopts", "pipecall",
+    "events", "continue", "duplicate", "listing", "openopts", "pipecall", "keymap",
 )}
 
 

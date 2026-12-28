@@ -82,7 +82,7 @@ Look in [apps](../apps/) for desktop applications, [bin](../bin/) for
 command-line tools and [libs](../libs/) for shared libraries.
 
 - [Syscall Reference](syscalls.md) · [Standard Library API](stdlib-api.md) · [confd](confd.md)
-- [Kernel Configuration](kernel-config.md) · [LXE](lxe/README.md) · [WXE](wxe/README.md)
+- [Kernel Configuration](kernel-config.md) · [LXE](lxe/README.md) ([architecture](lxe/architecture.md)) · [WXE](wxe/README.md)
 - [libimage API](libimage-api.md) · [libfont API](libfont-api.md) · [librender API](librender-api.md)
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libpdf API](libpdf-api.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)

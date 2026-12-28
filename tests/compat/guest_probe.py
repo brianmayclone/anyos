@@ -6,7 +6,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build_probe(output, anyelf, source, name):
+def build_probe(output, anyelf, source, name, libraries=()):
+    more = "".join(f'{lib}={{path="{ROOT / "libs" / lib}"}}\n' for lib in libraries)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         work = Path(tmp)
         (work / "Cargo.toml").write_text(f'''[workspace]
@@ -16,7 +17,7 @@ version="0.1.0"
 edition="2021"
 [dependencies]
 anyos_std={{path="{ROOT/'libs/stdlib'}"}}
-[[bin]]
+{more}[[bin]]
 name="{name}"
 path="{source.resolve()}"
 ''')

@@ -1,3 +1,6 @@
+//! The player of this machine: walking, running, swimming and looking around,
+//! and which block the eyes rest on.
+
 use crate::block;
 use crate::gait::{self, Gait};
 use crate::relief::{self, Tread};
