@@ -254,6 +254,16 @@ program. Stage the matching mxe-host and Metal framework together.
 * Dispatch four threadgroups through a normal indirect buffer at a nonzero
   offset. Verify all 64 results and a guard word, first with a manually
   encoded address table and then with descriptor and reflected encoders.
+* Produce ordinary indirect argument records in a compute encoder, then
+  consume them from subsequent compute and render encoders without CPU
+  readback. For a 3×2×2 indirect dispatch, verify all 48 invocations see
+  6×4×2 threads. Check a direct 5×3×1 grid with partial groups and an
+  indirect dispatch with zero groups along one axis against untouched
+  guard words. A direct grid reports its requested dimensions, while an
+  indirect grid uses Vulkan's group count and specialized group size.
+* Render two instances, an indexed draw with a negative base vertex and
+  an empty draw from three records in the same GPU-written buffer. Check
+  all 256 pixels, including the strip reserved for the zero-instance draw.
 * Replay compute ICBs with explicit and inherited bindings. Exercise both
   thread and threadgroup dispatch, range selection and command reset.
 * Verify all 256 pixels of a render target containing a direct draw, an

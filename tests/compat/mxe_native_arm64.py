@@ -167,6 +167,7 @@ def exercise(guest, args):
         out = guest.command("mxe run /System/mxe/tests/metal-features-arm64", 150)
         for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch",
                      b"PASS argument encoders", b"PASS compute ICB", b"PASS render ICB",
+                     b"PASS GPU-generated indirect draws", b"PASS GPU-generated indirect dispatch",
                      b"PASS texture and sampler tables", b"PASS mixed and nested arguments",
                      b"PASS three-level arguments", b"PASS texture arrays", b"PASS nested sampler",
                      b"PASS threadgroup memory and atomics"):

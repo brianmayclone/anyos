@@ -43,6 +43,9 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
 - (void)setMaxVertexBufferBindCount:(NSUInteger)n;
 - (void)setMaxFragmentBufferBindCount:(NSUInteger)n;
+- (void)drawPrimitives:(NSUInteger)p indirectBuffer:(id)b indirectBufferOffset:(NSUInteger)o;
+- (void)drawIndexedPrimitives:(NSUInteger)p indexType:(NSUInteger)t indexBuffer:(id)i
+           indexBufferOffset:(NSUInteger)o indirectBuffer:(id)b indirectBufferOffset:(NSUInteger)q;
 - (id)indirectRenderCommandAtIndex:(NSUInteger)i;
 - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n
          instanceCount:(NSUInteger)c baseInstance:(NSUInteger)b;
@@ -100,6 +103,26 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 static NSString *const source = @R"(
 #include <metal_stdlib>
 using namespace metal;
+// An earlier GPU dispatch fills all records in this command buffer. The
+// indirect commands must see the GPU writes, not the initial zero bytes.
+kernel void buildCommands(device uint *a [[buffer(0)]]) {
+    a[4] = 3; a[5] = 2; a[6] = 2;
+    a[8] = 4; a[9] = 2; a[10] = 5; a[11] = 1;
+    a[16] = 6; a[17] = 1; a[18] = 2; a[19] = uint(-2); a[20] = 3;
+    a[24] = 4; a[25] = 0; a[26] = 5; a[27] = 4;
+    a[28] = 1; a[29] = 0; a[30] = 1;
+}
+kernel void inspectGrid(device uint *out [[buffer(0)]], uint3 p [[thread_position_in_grid]],
+                        uint3 size [[threads_per_grid]], uint3 groups [[threadgroups_per_grid]]) {
+    uint i = (p.z * 4 + p.y) * 6 + p.x;
+    out[6*i] = size.x; out[6*i+1] = size.y; out[6*i+2] = size.z;
+    out[6*i+3] = groups.x; out[6*i+4] = groups.y; out[6*i+5] = groups.z;
+}
+vertex float4 indirectColumn(uint i [[vertex_id]], uint instance [[instance_id]]) {
+    uint corner = i - 5;
+    return float4(float(instance - 1 + (corner & 1)) * 0.5f - 1.0f,
+                  corner & 2 ? 1 : -1, 0, 1);
+}
 vertex float4 column(uint i [[vertex_id]], constant uint &x [[buffer(0)]]) {
     return float4(float(x + (i & 1)) * 0.5f - 1.0f, i & 2 ? 1 : -1, 0, 1);
 }
@@ -194,6 +217,91 @@ kernel void lookup(constant Table &table [[buffer(0)]], device uint *result [[bu
 )";
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "Metal feature probe failed at line %d: %s\n", __LINE__, #test); return 1; } } while (0)
+static int checkGenerated(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    NSError *error = nil;
+    id<Metal> build = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"buildCommands"] error:&error];
+    id<Metal> check = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"inspectGrid"] error:&error];
+    id<Metal> config = [NSClassFromString(@"MTLRenderPipelineDescriptor") new];
+    [config setVertexFunction:[library newFunctionWithName:@"indirectColumn"]];
+    [config setFragmentFunction:[library newFunctionWithName:@"paint"]];
+    [[config colorAttachments][0] setPixelFormat:70];
+    id<Metal> render = [device newRenderPipelineStateWithDescriptor:config error:&error];
+    CHECK(build && check && render);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:32 height:8 mipmapped:NO];
+    d.usage = 5;
+    id<Metal> texture = [device newTextureWithDescriptor:d];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    id<Metal> attachment = pass.colorAttachments[0];
+    [attachment setTexture:texture];
+    [attachment setLoadAction:2];
+    [attachment setStoreAction:1];
+
+    // Four padding indices test both the byte offset and firstIndex.
+    // A base vertex of -2 maps indices 7..10 to the same corners as 5..8.
+    const uint16_t order[] = {7,7,7,7,7,8,9,9,8,10};
+    const uint32_t colors[] = {0,1,2};
+    id<Metal> indices = [device newBufferWithLength:sizeof order options:0];
+    id<Metal> channels = [device newBufferWithLength:sizeof colors options:0];
+    id<Metal> records = [device newBufferWithLength:128 options:0];
+    // Three 256-byte-aligned regions, each with room for 48 six-word
+    // measurements and 32 guard words.
+    enum { Stride = 320, Bytes = 3*Stride*4 };
+    id<Metal> output = [device newBufferWithLength:Bytes options:0];
+    CHECK(texture && [indices contents] && [channels contents] && [records contents] && [output contents]);
+    memcpy([indices contents], order, sizeof order);
+    memcpy([channels contents], colors, sizeof colors);
+    memset([records contents], 0, 128);
+    memset([output contents], 0xff, Bytes);
+    id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:build];
+    [enc setBuffer:records offset:0 atIndex:0];
+    [enc dispatchThreads:(GroupSize){1,1,1} threadsPerThreadgroup:(GroupSize){1,1,1}];
+    [enc endEncoding];
+
+    enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:check];
+    [enc setBuffer:output offset:0 atIndex:0];
+    [enc dispatchThreadgroupsWithIndirectBuffer:records indirectBufferOffset:16
+                        threadsPerThreadgroup:(GroupSize){2,2,1}];
+    [enc setBuffer:output offset:Stride*4 atIndex:0];
+    [enc dispatchThreads:(GroupSize){5,3,1} threadsPerThreadgroup:(GroupSize){2,2,1}];
+    [enc setBuffer:output offset:Stride*8 atIndex:0];
+    [enc dispatchThreadgroupsWithIndirectBuffer:records indirectBufferOffset:112
+                        threadsPerThreadgroup:(GroupSize){2,2,1}];
+    [enc endEncoding];
+
+    enc = [commands renderCommandEncoderWithDescriptor:pass];
+    [enc setRenderPipelineState:render];
+    [enc setFragmentBuffer:channels offset:0 atIndex:0];
+    [enc drawPrimitives:4 indirectBuffer:records indirectBufferOffset:32];
+    [enc setFragmentBuffer:channels offset:4 atIndex:0];
+    [enc drawIndexedPrimitives:3 indexType:0 indexBuffer:indices indexBufferOffset:4
+                indirectBuffer:records indirectBufferOffset:64];
+    [enc setFragmentBuffer:channels offset:8 atIndex:0];
+    [enc drawPrimitives:4 indirectBuffer:records indirectBufferOffset:96];
+    [enc endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    CHECK([commands status] == 4);
+    uint32_t pixels[8][32];
+    [texture getBytes:pixels bytesPerRow:128 fromRegion:(Box){0,0,0,{32,8,1}} mipmapLevel:0];
+    const uint32_t expected[] = {0x0000ff, 0x0000ff, 0x00ff00, 0};
+    for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 32; ++x)
+        CHECK((pixels[y][x] & 0xffffff) == expected[x/8]);
+    puts("PASS GPU-generated indirect draws, indexed, instanced and zero instances, 256 pixels");
+    const uint32_t full[] = {6,4,2,3,2,2}, partial[] = {5,3,1,3,2,1};
+    uint32_t *values = [output contents];
+    for (unsigned i = 0; i < Stride; ++i) {
+        unsigned lane = i/6;
+        BOOL active = lane < 18 && lane%6 < 5;
+        CHECK(values[i] == (lane < 48 ? full[i%6] : UINT32_MAX));
+        CHECK(values[Stride+i] == (active ? partial[i%6] : UINT32_MAX));
+        CHECK(values[2*Stride+i] == UINT32_MAX);
+    }
+    puts("PASS GPU-generated indirect dispatch, 3x2x2 groups, 6x4x2 threads, partial and zero grids");
+    return 0;
+}
+
 static int checkRender(id<Metal> device, id<Metal> library, id<Metal> queue) {
     id<Metal> config = [NSClassFromString(@"MTLRenderPipelineDescriptor") new];
     [config setVertexFunction:[library newFunctionWithName:@"column"]];
@@ -731,6 +839,7 @@ int main(void) {
         CHECK(out[Count] == UINT32_MAX);
         puts("PASS compute ICB groups+threads, range, reset and inheritance");
         CHECK(!checkRender(device, library, queue));
+        CHECK(!checkGenerated(device, library, queue));
         CHECK(!checkResources(device, library, queue));
         CHECK(!checkNested(device, library, queue));
         CHECK(!checkPalette(device, library, queue));
