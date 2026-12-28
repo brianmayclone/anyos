@@ -3,10 +3,16 @@
 
 @implementation NSDocument {
     NSInteger _changes;
+    NSMutableArray *_controllers;
 }
 
 - (id)init {
-    if ((self = [super init])) self.hasUndoManager = YES;
+    if ((self = [super init])) {
+        self.hasUndoManager = YES;
+        _controllers = [[NSMutableArray alloc] init];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_windowClosing:)
+            name:NSWindowWillCloseNotification object:nil];
+    }
     return self;
 }
 - (id)initWithType:(NSString *)type error:(NSError **)error {
@@ -28,6 +34,8 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_undoManager removeAllActionsWithTarget:self];
     [_undoManager release];
+    for (NSWindowController *controller in _controllers) controller.document = nil;
+    [_controllers release];
     [_fileURL release];
     [_fileType release];
     [super dealloc];
@@ -80,7 +88,56 @@
         case NSChangeAutosaved: break;
     }
 }
+- (NSArray *)windowControllers { return [[_controllers copy] autorelease]; }
+- (void)makeWindowControllers { }
+- (void)addWindowController:(NSWindowController *)controller {
+    if ([_controllers indexOfObjectIdenticalTo:controller] != NSNotFound) return;
+    [_controllers addObject:controller];
+    controller.document = self;
+}
+- (void)removeWindowController:(NSWindowController *)controller {
+    if (controller.document == self) controller.document = nil;
+    [_controllers removeObjectIdenticalTo:controller];
+}
+- (void)showWindows {
+    for (NSWindowController *controller in [self windowControllers]) [controller showWindow:self];
+}
+- (void)_windowClosing:(NSNotification *)note {
+    NSWindowController *controller = [[note object] windowController];
+    if (controller.document != self) return;
+    [self removeWindowController:controller];
+    if (![_controllers count]) [self close];
+}
+- (BOOL)canCloseDocument {
+    if (![self isDocumentEdited]) return YES;
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    alert.messageText = [NSString stringWithFormat:@"Save changes to “%@” before closing?", [self displayName]];
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Don’t Save"];
+    NSModalResponse response = [alert runModal];
+    if (response == NSAlertThirdButtonReturn) return YES;
+    if (response != NSAlertFirstButtonReturn) return NO;
+    NSURL *url = [self fileURL];
+    if (!url) {
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        if ([panel runModal] != NSModalResponseOK) return NO;
+        url = panel.URL;
+    }
+    NSError *error = nil;
+    if (!url || ![self writeToURL:url ofType:[self fileType] error:&error]) {
+        if (error) [[NSAlert alertWithError:error] runModal];
+        return NO;
+    }
+    self.fileURL = url;
+    [self updateChangeCount:NSChangeCleared];
+    return YES;
+}
 - (void)close {
+    for (NSWindowController *controller in [self windowControllers]) {
+        [self removeWindowController:controller];
+        [controller close];
+    }
     [_undoManager removeAllActionsWithTarget:self];
     [[NSDocumentController sharedDocumentController] removeDocument:self];
 }
