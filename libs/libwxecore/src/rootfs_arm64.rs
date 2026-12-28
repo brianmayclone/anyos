@@ -20,6 +20,7 @@ native_runtime!(
     "gdi32.dll",
     "user32.dll",
     "comctl32.dll",
+    "ws2_32.dll",
     "advapi32.dll",
     "bcrypt.dll",
 );

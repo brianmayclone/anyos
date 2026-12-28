@@ -210,6 +210,21 @@ IMPORTS = {
         "advapi32.dll": {"SystemFunction036"},
         "kernel32.dll": {"ExitProcess"},
     },
+    "ws2_32.dll": {
+        "kernel32.dll": set("""
+            CloseHandle CreateEventW CreateThread FlsAlloc FlsFree FlsGetValue FlsSetValue
+            GetLastError GetModuleHandleW GetProcAddress GetProcessHeap HeapAlloc HeapFree
+            MultiByteToWideChar QueryPerformanceCounter ResetEvent SetEvent SetLastError Sleep
+            WaitForMultipleObjectsEx""".split()),
+        "ntdll.dll": set("""
+            WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
+    },
+    "wxe-net.exe": {
+        "ws2_32.dll": set("""
+            WSACleanup WSAGetLastError WSAStartup accept bind closesocket connect getsockname
+            inet_addr listen recv recvfrom select send sendto socket""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
