@@ -47,7 +47,7 @@ Affected files:
 ### Libraries
 - `libs/stdlib/` -- anyos_std: Core no_std standard library (Vec, String, HashMap, fs, process, args)
 - `libs/dynlink/` -- Dynamic library loading (dl_open, dl_sym)
-- `libs/libanyui/` -- Server-side GUI framework (44 controls, 178 exports, runs in compositor process)
+- `libs/libanyui/` -- Server-side GUI framework (runs in compositor process)
 - `libs/libanyui_client/` -- Client-side GUI wrapper (user apps link against this)
 - `libs/libcompositor/` / `libs/libcompositor_client/` -- Low-level compositor protocol
 - `libs/libfont/` / `libs/libfont_client/` -- Font rendering (TTF parsing, glyph rasterization; fonts served via fontd SHM)
@@ -83,7 +83,7 @@ Affected files:
 - `libs/libcxx/` / `libs/libcxxabi/` -- C++20 standard library
 - `libs/uisys/` / `libs/uisys_client/` -- Legacy UI system (deprecated, use libanyui_client)
 
-### CLI Programs (`bin/`) -- 105 programs
+### CLI Programs (`bin/`)
 - Standard Unix-like tools: ls, cat, cp, mv, rm, mkdir, grep, find, head, tail, sort, tar, gzip, zip, unzip, etc.
 - Network tools: ping, ssh, scp, wget, ftp, ftpd, curl, dhcp, dns, ifconfig, arp, netstat, vncd, httpd, openvpn
 - System: ps, top, htop, mount (`-t fat|exfat|iso9660|smb`), umount, sysinfo, dmesg, neofetch, kill, killall
@@ -93,7 +93,7 @@ Affected files:
 - Dev tools: cc (TCC), nasm, make, jscript, anyrc (Rust compiler), acargo (Rust build system)
 - VM: vmd (CoreVM daemon), vmctl (AI-friendly CoreVM CLI controller)
 
-### GUI Applications (`apps/`) -- 28 apps
+### GUI Applications (`apps/`)
 - `calendar/` -- Calendar (Day/Week/Month/Agenda, drag-to-create/move/resize, CalDAV + ICS sync; see `docs/calendar.md`)
 - `anycode/` -- Code editor (VSCode-like, reference anyui app)
 - `anymail/` -- Email client (IMAP/SMTP, address book, autocomplete)
@@ -125,8 +125,8 @@ Affected files:
 - `installprep/` -- Install-Preparation: adds drivers to the anyOS installer (offered as a package, not in the image)
 
 ## Documentation
-- `docs/anyui-api.md` -- anyui widget library reference (44 controls, 178 exports, events, layout, dialogs, icons)
-- `docs/syscalls.md` -- Kernel syscall reference (183 syscalls)
+- `docs/anyui-api.md` -- anyui widget library reference (controls, events, layout, dialogs, icons)
+- `docs/syscalls.md` -- Kernel syscall reference
 - `docs/stdlib-api.md` -- anyos_std library reference
 - `docs/architecture.md` -- System architecture overview
 - `docs/services.md` -- System services documentation
