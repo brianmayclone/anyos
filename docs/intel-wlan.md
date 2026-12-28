@@ -27,10 +27,23 @@ Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
 
 ## Try the built-in driver once
 
-In Device Manager, select the wireless adapter and choose the Wi-Fi button.
-Confirm the test and restart. The previous driver stays installed. Before
-restarting, the back arrow cancels a pending test. Restart again to return
-to the previous driver, even if the test stopped during startup.
+### ThinkPad P15s with AX201 (#1898)
+
+1. Run `wifi status` in Terminal for a baseline. In Device Manager,
+   select the Intel AX201 adapter. If the Wi-Fi test button is missing,
+   stop here and report the anyOS version and adapter model.
+2. Choose **Try the built-in driver once**, confirm **Try once** and approve
+   the change. Wi-Fi may be unavailable during this test. Before rebooting,
+   you can cancel with the back arrow and **Keep driver**. Otherwise restart,
+   check for **Test for this boot** and run `wifi status` again.
+3. Restart once more to return to the previous driver. Check whether Wi-Fi
+   works as before and repeat `wifi status`.
+
+For each stage, report the anyOS version and only the lines beginning with
+`Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
+present. Leave out SSID and BSSID. A completed first scan does not establish
+a connection. If the test boot stops, report the last visible error without
+personal details and whether the next normal boot restored Wi-Fi.
 
 The kernel checks the PCI location, revision, device and subsystem again.
 Before starting a test it clears the request on disk and verifies the write.
