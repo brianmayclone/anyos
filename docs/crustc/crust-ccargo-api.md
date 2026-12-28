@@ -301,6 +301,22 @@ tool in the guest with `ccargo` 0.2.0 (invoked as `acargo`) and its built-in
 The test covers signed 32-bit formatting. Other integer widths, a full
 0.6.7867 guest and physical hardware were outside this run.
 
+### Primitive method checks on anyOS
+
+On 28 December 2026 an x86-64 VM running anyOS 0.6.7900 used a test
+build of `ccargo` 0.2.0 with `anyrc` 0.1.0 and the
+[#2498](https://github.com/brianmayclone/anyos/issues/2498) changes.
+The compiler ran through `acargo`. A program passed `u8::is_ascii_hexdigit`
+to a generic function and correctly accepted `F` and rejected `g`.
+A second build called `n.nonexistent()` on a `u8` and discarded the result.
+The compiler reported the method name and receiver type and exited with code 1.
+
+The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
+check unknown methods on signed integers, characters, booleans and a borrowed
+integer. The diagnostic covers receivers with a known integer, character or
+boolean type. Floating-point methods and a full system library build remain
+outside this check. No physical hardware was tested.
+
 ### Version Requirements (Cargo-compatible)
 
 | Syntax | Meaning |

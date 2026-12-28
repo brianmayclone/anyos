@@ -35,6 +35,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.
 
 - **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
+- **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It also recognises the remaining slice in patterns such as `[first, rest @ ..]`.
 
 ## 0.6.7867 (2026-12-28)
 
