@@ -1,5 +1,6 @@
 //! Pages of the Microsoft Update Catalog. Only text is taken from them: names,
 //! numbers and the address and digest of an archive.
+extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 
 pub const SEARCH: &str = "https://www.catalog.update.microsoft.com/Search.aspx?q=";

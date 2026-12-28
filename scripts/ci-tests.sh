@@ -10,7 +10,7 @@ mkdir -p build/ci-tests
 failed=()
 # Tests inside the sources. Those in tests/ are found by themselves.
 for file in \
-    apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
+    libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
     kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs \
     libs/libdevices/src/{model,names}.rs kernel/src/drivers/pci_served.rs libs/libzip_client/src/names.rs libs/libpixel/src/lib.rs; do
