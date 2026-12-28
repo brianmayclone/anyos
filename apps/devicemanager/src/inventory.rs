@@ -520,6 +520,7 @@ fn platform(devices: &mut Vec<Device>) {
             3 => "SMBus",
             4 => "Intel PCH",
             5 => "Intel Processor Thermal (PCI)",
+            6 => "NVMe",
             _ => continue,
         };
         let name = format!("{} {}", source, sensor.src_id);

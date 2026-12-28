@@ -730,11 +730,11 @@ pub use crate::keys::*;
 // Thermal sensors
 // =========================================================================
 
-/// Raw entry returned by [`thermal_read_raw`].
+/// Raw entry returned by [`thermal_read`].
 ///
 /// Layout matches the kernel ABI (8 bytes per entry):
-/// - `src_type`: 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor
-/// - `src_id`:   core index or SMBus address
+/// - `src_type`: 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor, 6=Nvme
+/// - `src_id`:   core index, SMBus address or NVMe disk number
 /// - `temp_x10`: temperature in 0.1 °C units (signed)
 #[derive(Debug, Clone, Copy)]
 pub struct ThermalEntry {
