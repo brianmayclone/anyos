@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Lets the guest tests in WSL use QEMU for Windows, and with it the real
+processor of an ARM64 computer. WSL itself has no virtualization there.
+
+Put this folder first in PATH and name the program of Windows:
+    PATH=$PWD/scripts/arm64/whpx:$PATH ANYOS_QEMU=/mnt/d/qemu/qemu-system-aarch64.exe \\
+        python3 -B tests/compat/wxe-arm64/image.py
+
+It takes the options the tests use, asks for the real processor, translates
+paths and serves the monitor at the same socket. ANYOS_QEMU_DISPLAY=gtk shows
+a window. ANYOS_QEMU_TMP is a folder on a drive of Windows for copies of disks,
+since QEMU cannot open one inside WSL. Needs the Windows feature "Windows Hypervisor Platform".
+"""
+import os
+from pathlib import Path
+import re
+import signal
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+def windows(path):
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip().replace("\\", "/")
+
+
+def disk(value, folder, back):
+    """The value of -drive with a path of Windows. Notes in `back` what to copy
+    to its place when the guest has ended."""
+    path = Path(re.search(r"(?<=file=)[^,]+", value)[0]).resolve()
+    if not path.is_relative_to("/mnt"):
+        copy = Path(folder) / f"disk{len(back)}.img"
+        # Most of a disk is empty, and the tests do not wait long.
+        subprocess.run(["cp", "--sparse=always", path, copy], check=True)
+        back.append((copy, None if "snapshot=on" in value else path))
+        path = copy
+    return re.sub(r"(?<=file=)[^,]+", lambda _: windows(path), value)
+
+
+def translate(args, folder, back):
+    """The options for Windows and the path of the monitor's socket, if any."""
+    out, monitor, args = ["-accel", "whpx"], None, iter(args)
+    for option in args:
+        out.append(option)
+        if option not in ("-cpu", "-kernel", "-drive", "-serial", "-monitor", "-display"):
+            continue
+        value = next(args)
+        if option == "-cpu":
+            value = "host"
+        elif option == "-kernel":
+            value = windows(value)
+        elif option == "-drive":
+            value = disk(value, folder, back)
+        elif option == "-serial" and value.startswith("file:"):
+            Path(value[5:]).touch()
+            value = "file:" + windows(value[5:])
+        elif option == "-monitor" and value.startswith("unix:"):
+            monitor, value = value[5:].split(",")[0], "stdio"
+        elif option == "-display":
+            value = os.environ.get("ANYOS_QEMU_DISPLAY", value)
+        out.append(value)
+    return out, monitor
+
+
+def serve(path, qemu):
+    """Passes the socket of the monitor on to QEMU and back."""
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(path)
+        server.listen(1)
+        client, _ = server.accept()
+
+    def answers():
+        while data := os.read(qemu.stdout.fileno(), 4096):
+            try:
+                client.sendall(data)
+            except OSError:
+                return
+    threading.Thread(target=answers, daemon=True).start()
+    rest = b""
+    while data := client.recv(4096):
+        *lines, rest = (rest + data).split(b"\n")
+        for line in lines:
+            line = re.sub(rb'^(screendump )"?([^"\s]+)"?', lambda m: m[1] + b'"' + windows(m[2].decode()).encode() + b'"', line)
+            qemu.stdin.write(line + b"\n")
+            qemu.stdin.flush()
+
+
+def run(folder, back):
+    args, monitor = translate(sys.argv[1:], folder, back)
+    pipe = subprocess.PIPE if monitor else subprocess.DEVNULL
+    qemu = subprocess.Popen([os.environ["ANYOS_QEMU"], *args], stdin=pipe, stdout=pipe if monitor else None)
+    if monitor:
+        threading.Thread(target=serve, args=(monitor, qemu), daemon=True).start()
+    try:
+        code = qemu.wait()
+        print(f"QEMU ended by itself with {code:#x}", file=sys.stderr, flush=True)
+        return code
+    except Stopped:
+        # Ending the proxy in WSL would leave the program in Windows running.
+        try:
+            qemu.stdin.write(b"\nquit\n")
+            qemu.stdin.flush()
+            qemu.wait(3)
+        except (AttributeError, OSError, ValueError, subprocess.TimeoutExpired):
+            qemu.kill()
+        return 0
+
+
+class Stopped(Exception):
+    pass
+
+
+def stop(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Stopped
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop)
+    back = []
+    with tempfile.TemporaryDirectory(dir=os.environ.get("ANYOS_QEMU_TMP"), ignore_cleanup_errors=True) as folder:
+        try:
+            code = run(folder, back)
+        except Stopped:
+            code = 0
+        for copy, path in back:
+            if path and path.parent.exists():
+                shutil.copyfile(copy, path)
+    sys.stdout.flush()
+    os._exit(code)  # A thread may still wait for the monitor.
+
+
+if __name__ == "__main__":
+    main()
