@@ -41,7 +41,7 @@
 277 TlsGetValue
 278 TlsSetValue
 279 PluginStarted
-27b +ResumeThread
+27b ResumeThread
 280 QueueCondition
 281 WaitCondition
 282 WakeCondition
@@ -148,3 +148,9 @@
 304 +GetProcessTimes
 311 ObjectInfo
 319 StackGuard
+29f SpawnChild
+273 NativeDuplicate
+2a3 Pipe
+2a4 Descriptor
+2a6 Peek
+30d NamedPipe

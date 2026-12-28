@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "child.h"
 // Services with an extra selector after the public Win32 arguments.
 #include <stdint.h>
 #define IMPORT __declspec(dllimport)
@@ -72,8 +73,8 @@ EXPORT void *LocalFree(void *p) {
 IMPORT unsigned WxeObjectInfo(uintptr_t, unsigned);
 IMPORT unsigned WxeProcessQuery(uintptr_t, unsigned, void *);
 IMPORT uintptr_t WxeRawSize(const void *);
-EXPORT unsigned GetThreadId(uintptr_t h) { return WxeObjectInfo(h, 0); }
-EXPORT unsigned GetProcessIdOfThread(uintptr_t h) { return WxeObjectInfo(h, 1); }
+EXPORT unsigned GetThreadId(uintptr_t h) { return FIRST(h) ? WxeProcessQuery(OWNER(h), 0, 0) : WxeObjectInfo(h, 0); }
+EXPORT unsigned GetProcessIdOfThread(uintptr_t h) { return FIRST(h) ? WxeProcessQuery(OWNER(h), 0, 0) : WxeObjectInfo(h, 1); }
 EXPORT unsigned GetProcessId(uintptr_t h) { return WxeProcessQuery(h, 0, 0); }
 EXPORT int GetExitCodeProcess(uintptr_t h, unsigned *out) {
     if (!out) { SetLastError(87); return 0; }
@@ -98,4 +99,10 @@ EXPORT void GetCurrentThreadStackLimits(uintptr_t *low, uintptr_t *high) {
     __asm__ volatile("mov %0, x18" : "=r"(teb));
     *low = teb[0x1478 / 8];
     *high = teb[1];
+}
+int wxe_token_flags(uintptr_t h, int change, unsigned value) {
+    if ((h >> 24) != 0x5a00) return -1;
+    typedef int (*Flags)(uintptr_t, int, unsigned);
+    Flags query = (Flags)advapi("WxeTokenFlags");
+    return query ? query(h, change, value) : -1;
 }

@@ -13,6 +13,7 @@ src = repo / 'libs/libwxecore'
 arm = src / 'arm64'
 sys.path.insert(0, str(arm))
 import security_build
+import spawn_build
 import extra_files_build
 import net_build
 import ole_build
@@ -141,6 +142,7 @@ def build(work, out, runtime_only=False):
     kernel(work, src, cc, run)
     security_build.build_registry(work, src, cc, run)
     extra_files_build.build(work, src, cc, run)
+    spawn_build.build(work, src, cc, run)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
     for name, body, unit in [('WxeProcessStart', 'wxe_process_start', 'process-start'),
                              ('WxeThreadStart', 'wxe_thread_start', 'thread-start')]:
@@ -165,7 +167,7 @@ def build(work, out, runtime_only=False):
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 security extra_files kernel_ext common process sync threads forward thread-start',
+    dll('kernel32', 'kernel32 security spawn extra_files kernel_ext common process sync threads forward thread-start',
         ' '.join(KERNEL + forward), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
@@ -197,6 +199,7 @@ def build_probes(work, images):
     contract_probe(work, run)
     probes = {'base': ['contract', 'kernelbase']}
     probes['files'] = ['kernel32']
+    probes['child'] = probes['spawn'] = ['kernel32']
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
     probes['net'] = ['ws2_32', 'kernel32']
