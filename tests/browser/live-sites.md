@@ -61,7 +61,8 @@ changes. These were signed-out checks in QEMU.
 
 | Check | Result and limits |
 | --- | --- |
-| #2523 window checks | Passed again on two local ports, including opening the child and navigating the parent in one click, reloading the parent and receiving the child's reply. The earlier loopback result applies to the 0.5 guest. |
+| #2523 window checks | Passed again on two local ports, including opening the child and navigating the parent in one click, reloading the parent and receiving the child's reply. |
+| #2523 local application callbacks | A synthetic guest app launched Surf in two fresh snapshots. One HTTP 302 redirected to `127.0.0.1`, the other to `localhost`. Both reached the same IPv4 loopback listener on port 18942. The receiver checked the exact request target `/return?sample=a%2Bb&n=2`. The fragment stayed in the browser. No provider sign-in or custom URI scheme was exercised. |
 | #2524 SVG rendering | The main page, a same-origin frame and a frame on a second port each showed four blue circles and hid three. After a class change each showed one blue circle in the second row. Pixel samples matched in all three documents. |
 | #2524 public test widget | The black dots disappeared and the wordmark was legible. The ready and success callbacks fired. The image after 24 seconds still showed a green ring, with no clear success label. This test used the public test key and does not establish that a real challenge works. |
 
