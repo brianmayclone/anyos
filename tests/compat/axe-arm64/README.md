@@ -213,6 +213,42 @@ per-level patterns. Compare both complete buffers, including padding and
 guards, the full source texture and all three destination mip levels.
 Only 12 of the 36 readback voxels should change.
 
+For both float formats, expose levels 1–2 of a 12×8×8 volume through a
+6×4×4 view. A nested 3×2×2 view exposes only parent level 2. Check
+relative dimensions and reject ranges outside the view. Swap red and
+blue at relative level 0 of each view in turn, then regenerate mipmaps
+through the outer view. Compare every visible level through all three
+handles against the CPU pattern after each step. The final blit must
+replace only level 2 with the filtered block centers from level 1.
+Parent levels 0 and 3 must remain byte-identical throughout.
+
+For a 16×16 RGBA32Float array and a cube, initialize all six slices
+and all five mips with distinct layer, level and coordinate values.
+Expose slices 1–4 and mips 1–3 as a 2D array, then slices 2–3 and mips
+2–3 through its child. A final 2D view exposes slice 3 at mip 3. Reject
+invalid ranges before narrowing indices, including a slice of 2³² and
+a cube with seven requested faces.
+
+Copy a 2×2 patch at (1,1) from relative slice 1, mip 1 in the outer array
+to relative slice 1, mip 1 in the child. Generate mips first on the outer
+array only, then for the cube case on all six faces of a separate view
+of mips 1–3. After each step, compare all 30 parent subresources and
+the single-slice readback to a CPU model. Sample the center of every
+visible layer and mip through both arrays and the six axis directions
+through the cube. Compare the entire shader buffer including unused
+slots.
+
+A separate orientation test gives the shader 18 raw directions with
+distinct major axes and asymmetric minor components, repeated at
+relative LODs 0 and 1 (parent mips 1 and 2, 8×8 and 4×4). The CPU selects
+the face by dominant axis and projects onto signed right and down axes.
+The RGBA32Float texels encode face, mip and two asymmetric functions of
+x and y. Check 36 nearest and 36 bilinear results exactly, plus output
+guards and the original direction buffer. All coordinates and weights
+are binary fractions. No nearest tie or filter footprint touches a face
+boundary. Cube arrays, depth comparison and edge filtering remain
+outside these tests.
+
 The placement test aliases a shared buffer with a 4×4×4 or 5×4×3 texture
 at the same nonzero offset. The CPU writes the buffer. A compute shader
 swaps channels in place and another samples the result. For each float

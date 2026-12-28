@@ -579,7 +579,9 @@ private:
     // air.sample_texture_2d(texture, sampler, position, [layer], has offset, offset, explicit level, bias or level, least level, access)
     // air.read_texture_2d(texture, position, [layer], level, access), the same with _ms and a sample in place of the level, air.write_texture_2d(texture, position, [layer], color, level, access)
     const Picture *p = find(i.getArgOperand(0)); if (!p) return; Type *t = i.getType(); auto a = [&](unsigned n) { return id(i.getArgOperand(n)); }; Id f32 = real(32), part = p->kind == 'f' ? f32 : u32, four = vector(part, 4);
-    if (p->depth || p->shape.contains("cube") || (p->many && !what.starts_with("read_texture") && !what.starts_with("get_"))) { fail("the function " + i.getCalledFunction()->getName()); return; }
+    bool cube = p->shape.contains("cube");
+    bool cubeSample = what == "sample_texture_cube" && !p->array && !p->storage && p->kind == 'f' && i.arg_size() == 7;
+    if (p->depth || (cube && !cubeSample) || (p->many && !what.starts_with("read_texture") && !what.starts_with("get_"))) { fail("the function " + i.getCalledFunction()->getName()); return; }
     unsigned d = p->dimensions; Id image = s.value(sv::Load, p->type, {p->variable});
     auto result = [&](Id color) {
       auto *x = dyn_cast<StructType>(t); Type *v = x ? x->getElementType(0) : t; Type *e = v->getScalarType(); Id c = color;
@@ -589,9 +591,15 @@ private:
     auto whole = [&](unsigned at) { Value *v = i.getArgOperand(at); Id c = id(v), w = vector(u32, d); if (type(v->getType()) != w) c = s.value(sv::UConvert, w, {c}); if (!p->array) return c; Id l = id(i.getArgOperand(at + 1)); if (type(i.getArgOperand(at + 1)->getType()) != u32) l = s.value(sv::UConvert, u32, {l}); return s.value(sv::CompositeConstruct, vector(u32, d + 1), {c, l}); };
     if (what.starts_with("sample_texture")) {
       Id c = real_vector(a(2), i.getArgOperand(2)->getType()); unsigned n = 3; if (p->array) { Id l = s.value(sv::ConvertUToF, f32, {a(n++)}); c = s.value(sv::CompositeConstruct, vector(f32, d + 1), {c, l}); }
-      if (i.arg_size() < n + 6) { fail("the function " + i.getCalledFunction()->getName()); return; }
-      Id both = s.value(sv::SampledImage, s.type(sv::TypeSampledImage, {p->type}), {image, s.value(sv::Load, s.type(sv::TypeSampler), {sampler(i.getArgOperand(1))})}); auto *shift = dyn_cast<Constant>(i.getArgOperand(n + 1)), *level = dyn_cast<ConstantInt>(i.getArgOperand(n + 2)) ? cast<Constant>(i.getArgOperand(n + 2)) : nullptr; if (!shift || !level) { fail("an offset that is not constant"); return; }
-      bool given = !level->isNullValue(), moved = !shift->isNullValue(); Value *by = i.getArgOperand(n + 3); uint32_t mask = moved ? 8 : 0; Words more;
+      // A cube direction has no texel offset arguments. Its explicit LOD flag follows float3.
+      unsigned flag = cube ? n : n + 2;
+      if (i.arg_size() < flag + 4) { fail("the function " + i.getCalledFunction()->getName()); return; }
+      auto *shift = cube ? nullptr : dyn_cast<Constant>(i.getArgOperand(n + 1));
+      auto *level = dyn_cast<ConstantInt>(i.getArgOperand(flag));
+      if ((!cube && !shift) || !level) { fail("an offset or level flag that is not constant"); return; }
+      Id both = s.value(sv::SampledImage, s.type(sv::TypeSampledImage, {p->type}), {image, s.value(sv::Load, s.type(sv::TypeSampler), {sampler(i.getArgOperand(1))})});
+      bool given = !level->isNullValue(), moved = shift && !shift->isNullValue();
+      Value *by = i.getArgOperand(flag + 1); uint32_t mask = moved ? 8 : 0; Words more;
       if (given || stage != Fragment) { mask |= 2; more.push_back(given ? id(by) : decimal(0, f32)); } else if (auto *b = dyn_cast<Constant>(by); !b || !b->isNullValue()) { mask |= 1; more.push_back(id(by)); }
       if (moved) more.push_back(constant(shift)); Words w{both, c}; if (mask) { w.push_back(mask); w.insert(w.end(), more.begin(), more.end()); }
       return result(s.value(mask & 2 ? sv::ImageSampleExplicitLod : sv::ImageSampleImplicitLod, four, w));
