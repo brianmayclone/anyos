@@ -30,7 +30,7 @@ mod turbines;
 pub mod science;
 
 use crate::archery::{self, Archery};
-use crate::angling::{fish, Angling, News};
+use crate::angling::{fish, Angling, News, Quarry};
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
 use crate::world::cover::Cover;
@@ -87,6 +87,8 @@ pub struct Sim {
     dose: f32,
     /// Who wears a suit against it.
     pub shielded: Vec<u32>,
+    /// Who wears chitin against claws and fangs.
+    pub armoured: Vec<u32>,
     /// What helpers have to say with the next step.
     words: Vec<Effect>,
     /// Seconds until heat hurts again.
@@ -225,7 +227,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON | block::GANTRY_HEAD..=block::SUBSTATION_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -513,7 +515,22 @@ impl Sim {
         self.burn(people, dt, &mut out);
         self.shoot(people, dt, &mut out);
         self.react(people, dt, &mut out);
-        for (person, news, _) in self.angling.step(&self.world, people, dt) {
+        self.angling.quarry.clear();
+        if !self.angling.lines.is_empty() {
+            self.angling.quarry.extend(self.life.quarries().map(|c| Quarry { id: c.id, pos: c.pos, half: c.size().0, tall: c.size().1, stage: c.nature.stage }));
+        }
+        let told = self.angling.step(&self.world, people, dt);
+        for (id, way) in core::mem::take(&mut self.angling.pulls) {
+            self.life.pull(id, way);
+        }
+        let mut deeds = Vec::new();
+        for (id, person, landed) in core::mem::take(&mut self.angling.beaten) {
+            if landed { self.life.landed(id, person, &mut deeds) } else { self.life.tore(id, &mut deeds) }
+        }
+        for deed in deeds {
+            self.carry_out(deed, &mut out);
+        }
+        for (person, news, _) in told {
             if let News::Caught(_, weight) = news {
                 out.push(Effect::Give { person, id: block::FISH, count: fish::portions(weight) as u16 });
             }
@@ -728,7 +745,9 @@ impl Sim {
             match sign {
                 archery::Sign::Hit { creature, damage, from, pos } => {
                     self.bodies.heard.push((block::WOOL, pos, 8));
-                    out.extend(self.hit(creature, damage, from));
+                    // No spider survives an arrow, however large it is.
+                    let spider = self.life.creatures.iter().any(|c| c.id == creature && c.species == Species::Spider);
+                    out.extend(self.hit(creature, if spider { 1000.0 } else { damage }, from));
                 }
                 archery::Sign::Lands { cell, pos, burns } => {
                     self.bodies.heard.push((block::WOOD_PLANKS, pos, 6));
@@ -926,7 +945,10 @@ impl Sim {
                     self.touch(at);
                 }
             }
-            Deed::Strike { person, damage, from } => out.push(Effect::Strike { person, damage, from }),
+            Deed::Strike { person, damage, from } => {
+                let damage = damage * if self.armoured.contains(&person) { crate::survival::DENTS } else { 1.0 };
+                out.push(Effect::Strike { person, damage, from });
+            }
             Deed::Give { person, id, count } => out.push(Effect::Give { person, id, count }),
             Deed::Break(at) => self.dig(at, add(middle(at), [0.8, 0.0, 0.3])),
             Deed::Place(at, id) => {
@@ -941,6 +963,21 @@ impl Sim {
             Deed::Ask { helper, person, id, count } => out.push(Effect::Ask { helper, person, id, count }),
             Deed::Say(person, word) => out.push(Effect::Word { person, word }),
             Deed::Drop(id, pos) => self.bodies.drop_item(id, pos),
+            Deed::Shed(at, size) => {
+                let skin = block::SHED + size.min(2) as block::Id;
+                self.bodies.heard.push((block::LEAVES, middle(at), 14));
+                if self.put(at, skin, middle(at)) {
+                    self.life.sheds.push((at, 0.0));
+                } else {
+                    self.bodies.drop_item(skin, middle(at));
+                }
+            }
+            Deed::Crumble([x, y, z]) => {
+                if block::shed(self.world.get_block(x, y, z)).is_some() {
+                    self.bodies.chips(block::SAND, middle([x, y, z]), 14, 1.4);
+                    self.world.set_block(x, y, z, block::AIR);
+                }
+            }
             Deed::Gone { pos, .. } => self.bodies.chips(block::COBBLESTONE, pos, 18, 2.6),
         }
     }
@@ -949,6 +986,16 @@ impl Sim {
     pub fn hit(&mut self, id: u32, damage: f32, from: V3) -> Vec<Effect> {
         let (mut deeds, mut out) = (Vec::new(), Vec::new());
         self.life.hit(id, damage, from, &mut deeds);
+        for deed in deeds {
+            self.carry_out(deed, &mut out);
+        }
+        out
+    }
+
+    /// Somebody strikes a creature with the hand.
+    pub fn slap(&mut self, id: u32, damage: f32, from: V3) -> Vec<Effect> {
+        let (mut deeds, mut out) = (Vec::new(), Vec::new());
+        self.life.slap(id, damage, from, &mut deeds);
         for deed in deeds {
             self.carry_out(deed, &mut out);
         }

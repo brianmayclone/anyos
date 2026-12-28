@@ -112,6 +112,8 @@ pub fn run(options: &str) -> bool {
             }
             let around: alloc::vec::Vec<_> = people.iter().map(|p| (floor(p.pos[0]), floor(p.pos[2]), 4)).collect();
             sim.world.stream_around(&around, 2, |_, _| {});
+            sim.shielded = server.shielded().collect();
+            sim.armoured = server.armoured().collect();
             effects.extend(sim.step(&people, crate::rest::dark(hour), STEP));
             server.step(&mut sim, &effects, None, hour, STEP);
             // The story goes on with whoever is there.

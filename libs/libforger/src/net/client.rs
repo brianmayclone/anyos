@@ -165,7 +165,11 @@ impl Client {
                     let mut c = known.unwrap_or_else(|| Creature::shown(b.id, b.species, b.pos));
                     c.ahead = if length(b.ahead) > 0.1 { normalize(b.ahead) } else { [0.0, 0.0, -1.0] };
                     c.stride = b.stride;
-                    c.health = b.health as f32 / 255.0 * c.species.health();
+                    // How far it has turned over is up to the picture.
+                    let turned = c.nature.turned;
+                    c.nature = crate::life::spider::Nature::from_u16(b.nature).unwrap_or_default();
+                    c.nature.turned = turned;
+                    c.health = b.health as f32 / 255.0 * c.whole();
                     c.hurt = if b.hurt { 0.0 } else { 9.0 };
                     c.master = b.master;
                     c.farm = b.farm;

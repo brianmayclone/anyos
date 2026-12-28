@@ -34,7 +34,7 @@ pub const EATS: f32 = 1.6;
 
 /// What wolves go for, and what runs from them.
 pub fn is_prey(species: Species) -> bool {
-    species.is_animal() && species != Species::Wolf && species != Species::Boar
+    species.is_animal() && !matches!(species, Species::Wolf | Species::Boar | Species::Spider)
 }
 
 fn hungry(c: &Creature) -> bool {

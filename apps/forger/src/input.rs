@@ -342,7 +342,7 @@ pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
             s.diary = Some(0);
         }
         Some('h' | 'H') if session::engine(s).is_some() => session::call(s, physics::train::Call::Whistle),
-        Some('v' | 'V') if s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit => s.outside = !s.outside,
+        Some('v' | 'V') if s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit || s.vitals.armour => s.outside = !s.outside,
         Some('x' | 'X') if session::engine(s).is_some() => session::call(s, physics::train::Call::Uncouple),
         Some('m' | 'M') => s.sheet = if s.sheet.is_some() { None } else { Some(ui::chart::Sheet::open(s)) },
         Some('h' | 'H') => match session::helper(s) {

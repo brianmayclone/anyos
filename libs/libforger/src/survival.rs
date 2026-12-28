@@ -29,14 +29,18 @@ pub enum Outfit {
     Diving,
     /// Against radiation.
     Suit,
+    /// Against claws and fangs.
+    Chitin,
 }
 
+/// Part of a bite or a blow that gets through chitin.
+pub const DENTS: f32 = 0.5;
 /// Part of the radiation that gets through a suit.
 pub const LEAKS: f32 = 0.04;
 
 impl Outfit {
     pub fn from_u8(n: u8) -> Option<Self> {
-        [Self::None, Self::Diving, Self::Suit].get(n as usize).copied()
+        [Self::None, Self::Diving, Self::Suit, Self::Chitin].get(n as usize).copied()
     }
 
     /// What has to be in the bag for it.
@@ -45,11 +49,12 @@ impl Outfit {
             Self::None => None,
             Self::Diving => Some(crate::block::GEAR),
             Self::Suit => Some(crate::block::SUIT),
+            Self::Chitin => Some(crate::block::ARMOUR),
         }
     }
 
     pub fn of(item: crate::block::Id) -> Option<Self> {
-        [Self::Diving, Self::Suit].into_iter().find(|o| o.item() == Some(item))
+        [Self::Diving, Self::Suit, Self::Chitin].into_iter().find(|o| o.item() == Some(item))
     }
 }
 
@@ -60,6 +65,8 @@ pub struct Vitals {
     pub breath: Breath,
     /// Wears a protective suit.
     pub suit: bool,
+    /// Wears armour of chitin.
+    pub armour: bool,
     pub rescues: u32,
     pub recovering: f32,
     fall_start: Option<f32>,
@@ -72,6 +79,7 @@ impl Vitals {
             health: 100.0,
             breath: Breath::default(),
             suit: false,
+            armour: false,
             rescues: 0,
             recovering: 0.0,
             fall_start: None,
@@ -114,6 +122,7 @@ impl Vitals {
         match () {
             _ if self.breath.worn => Outfit::Diving,
             _ if self.suit => Outfit::Suit,
+            _ if self.armour => Outfit::Chitin,
             _ => Outfit::None,
         }
     }
@@ -121,6 +130,7 @@ impl Vitals {
     pub fn wear(&mut self, outfit: Outfit) {
         self.breath.worn = outfit == Outfit::Diving;
         self.suit = outfit == Outfit::Suit;
+        self.armour = outfit == Outfit::Chitin;
     }
 
     /// A night in a bed.
@@ -149,6 +159,7 @@ pub fn food(id: crate::block::Id) -> Option<f32> {
         crate::block::ROAST => Some(60.0),
         // To wash wounds with.
         crate::block::SOAP => Some(25.0),
+        crate::block::BANDAGE => Some(80.0),
         _ => None,
     }
 }

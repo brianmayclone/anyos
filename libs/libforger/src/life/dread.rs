@@ -124,6 +124,15 @@ pub(super) fn flee(c: &mut Creature, world: &World, people: &[Person], dt: f32) 
     Some(retreat(c, world, from, 1.2, dt))
 }
 
+/// The light a creature turns away from without harm: a torch in a hand that
+/// is closer than `held`, or a lamp.
+pub(super) fn glare(c: &mut Creature, world: &World, people: &[Person], held: f32, dt: f32) -> Option<V3> {
+    let at = here(c.pos);
+    c.mind.dread.look(world, at, dt);
+    let torch = people.iter().filter(|p| p.hand == block::TORCH && length(sub(p.pos, c.pos)) < held).map(|p| p.pos).next();
+    torch.or(c.mind.dread.light(at).map(crate::physics::centre))
+}
+
 fn retreat(c: &mut Creature, world: &World, from: V3, pace: f32, dt: f32) -> Wish {
     let away = normalize([c.pos[0] - from[0], 0.0, c.pos[2] - from[2] + 0.001]);
     let to = add(c.pos, scale(away, 8.0));

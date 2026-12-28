@@ -13,13 +13,14 @@ use crate::lab::{Deed, Stuff, Vessel, REACTIONS, ROOM};
 use crate::paint::{mix, Painter, ACCENT};
 
 /// What fits into the flask.
-const ADDS: [block::Id; 16] = [
+const ADDS: [block::Id; 20] = [
     block::IRON_ORE, block::GOLD_ORE, block::COBBLESTONE, block::SAND, block::MEAT, block::ASH, block::SALT, block::SULFUR,
     block::LIME, block::ACID, block::LYE, block::IRON, block::GOLD, block::CLAY, block::GLASS, block::STONE,
+    block::SHED, block::SHED_LARGE, block::SHED_HUGE, block::CHITIN,
 ];
 const SOFT: u32 = 0xFFA8B0B8;
 const GRID: (i32, i32) = (414, 78);
-const CELL: (i32, i32) = (68, 56);
+const CELL: (i32, i32) = (68, 48);
 const FLASK: (i32, i32) = (24, 78);
 const BUTTONS_Y: i32 = 322;
 const NOTES_Y: i32 = 366;
@@ -67,11 +68,11 @@ pub fn draw(c: &libanyui_client::Canvas, w: u32, h: u32, v: &Vessel, inventory: 
         let (x, y) = (ox + GRID.0 + i as i32 % 4 * CELL.0, oy + GRID.1 + i as i32 / 4 * CELL.1);
         let n = inventory.count(id);
         p.fill(x, y, CELL.0 - 4, CELL.1 - 3, 7, if n > 0 { 0x24FFFFFF } else { 0x0CFFFFFF });
-        p.image(x + 5, y + 2, icons::SIZE, icons.get(id), n == 0);
+        p.image(x + 5, y - 1, icons::SIZE, icons.get(id), n == 0);
         let count = format!("{}", n);
-        c.draw_text(x + CELL.0 - 9 - crate::paint::width(&count, 11), y + 20, if n > 0 { 0xFFFFFFFF } else { 0xFF7C868E }, 1, 11, &count);
+        c.draw_text(x + CELL.0 - 9 - crate::paint::width(&count, 11), y + 14, if n > 0 { 0xFFFFFFFF } else { 0xFF7C868E }, 1, 11, &count);
         let (size, name) = fitted(t(block::name(id)), CELL.0 - 10);
-        c.draw_text(x + 4, y + 38, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, size, &name);
+        c.draw_text(x + 4, y + 31, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, size, &name);
     }
     for (x, wide, words, deed) in buttons() {
         let on = deed == Deed::Burner(v.burner);

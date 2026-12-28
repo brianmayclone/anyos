@@ -54,6 +54,8 @@ pub struct Mind {
     pub home: Option<super::village::Home>,
     /// What somebody of the story has come for.
     pub errand: Option<super::errand::Errand>,
+    /// Angry spiders, which a helper fights.
+    pub(super) threats: Vec<u32>,
     /// A door or gate a helper has to shut again.
     pub(super) opened: Option<Cell>,
     /// What a night walker shies away from.
@@ -113,6 +115,8 @@ pub fn think(
             let wish = hunt(c, world, people, others, lore.nights, random, deeds, fights, dt);
             super::dread::hold(c, world, wish)
         }
+        // They have rules of their own.
+        Species::Spider => Wish::default(),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, lore, litter, random, deeds, fights, dt),
     }
@@ -341,7 +345,7 @@ fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, lore
     let watch = if c.order == Order::Guard { 14.0 } else { 6.0 };
     let foe = others
         .iter()
-        .filter(|(_, species, _)| *species == Species::Husk)
+        .filter(|(id, species, _)| *species == Species::Husk || c.mind.threats.contains(id))
         .map(|&(id, _, pos)| (id, pos, length(sub(pos, c.pos))))
         .filter(|(_, _, far)| *far < watch)
         .min_by(|a, b| a.2.total_cmp(&b.2));

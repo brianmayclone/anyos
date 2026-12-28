@@ -335,6 +335,11 @@ impl Server {
         self.guests.iter().filter(|g| g.gear == crate::survival::Outfit::Suit).map(|g| g.id)
     }
 
+    /// Guests in armour of chitin.
+    pub fn armoured(&self) -> impl Iterator<Item = u32> + '_ {
+        self.guests.iter().filter(|g| g.gear == crate::survival::Outfit::Chitin && g.inventory.count(block::ARMOUR) > 0).map(|g| g.id)
+    }
+
     /// Everybody who plays as a guest.
     /// Whether somebody lies in bed, and how the night goes.
     pub fn night(&self, who: u32) -> (bool, Night) {
@@ -472,11 +477,11 @@ impl Server {
             ToServer::Hit(id) => {
                 let from = guest.pos;
                 let target = sim.life.creatures.iter().find(|c| c.id == id);
-                // Nobody beats the helper of somebody.
-                let fair = target.is_some_and(|c| !matches!(c.species, Species::Helper | Species::Villager) && length(sub(c.pos, from)) < REACH);
+                // Nobody beats the helper or the spider of somebody.
+                let fair = target.is_some_and(|c| !matches!(c.species, Species::Helper | Species::Villager) && !c.is_tame() && length(sub(c.pos, from)) < REACH);
                 if fair && guest.strike <= 0.0 {
                     guest.strike = 0.3;
-                    effects.extend(sim.hit(id, 9.0, from));
+                    effects.extend(sim.slap(id, 9.0, from));
                 }
             }
             ToServer::Order { helper, order } => {
@@ -765,6 +770,7 @@ impl Server {
         guest.pos = pos;
         guest.shown = pos;
         guest.name = Some(name.clone());
+        sim.life.meet(guest.id, &name);
         let id = guest.id;
         let mut out = ToGuest::Welcome {
             id,
@@ -810,7 +816,8 @@ impl Server {
         for (id, pos, count) in sim.bodies.bursts.drain(..) {
             self.tell(&ToGuest::Burst { id, pos, count: count.min(40) as u8 }, 0);
         }
-        // Helpers leave with their masters.
+        // Helpers leave with their masters, spiders wait for them.
+        sim.life.part(|id| self.guests.iter().any(|g| g.id == id));
         sim.life.lore.helpers.retain(|&master, _| master == HOST || self.guests.iter().any(|g| g.id == master));
         sim.charts.retain(|&who, _| who == HOST || self.guests.iter().any(|g| g.id == who));
         sim.life.creatures.retain(|c| c.species != Species::Helper || c.master == HOST || self.guests.iter().any(|g| g.id == c.master));
@@ -951,11 +958,12 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
         ahead: c.ahead,
         stride: c.stride,
         // Zero is dead.
-        health: if c.health > 0.0 { (c.health / c.species.health() * 255.0).clamp(1.0, 255.0) as u8 } else { 0 },
+        health: if c.health > 0.0 { (c.health / c.whole() * 255.0).clamp(1.0, 255.0) as u8 } else { 0 },
         hurt: c.hurt < 0.25,
         master: c.master,
         order: c.order,
         farm: c.farm,
+        nature: c.nature.to_u16(),
     });
     out.extend(ToGuest::Beasts(beasts.collect()).encode());
     let fishes = sim.angling.shoal.fish.iter().filter(|f| near(f.pos, 46.0));

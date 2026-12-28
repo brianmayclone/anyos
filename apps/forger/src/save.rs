@@ -17,7 +17,8 @@ use crate::lab::{Stuff, Vessel};
 use crate::weather::Kind;
 use crate::life::village::Address;
 use crate::life::farm::{Farm, Tie};
-use crate::life::{Order, Species};
+use crate::life::spider::{Nature, MOST};
+use crate::life::{Creature, Order, Species};
 use crate::math::V3;
 use crate::physics::rail::Spot;
 use crate::physics::train::{Car, Train};
@@ -140,6 +141,11 @@ pub struct Animal {
     pub pos: V3,
     pub health: f32,
     pub farm: Farm,
+    /// Only for spiders: what they are like, whose they are, and whether they
+    /// wait.
+    pub nature: Nature,
+    pub owner: u32,
+    pub stays: bool,
 }
 
 fn animal(v: &Value) -> Option<Animal> {
@@ -154,7 +160,13 @@ fn animal(v: &Value) -> Option<Animal> {
     let old = Genes { female: (part("x") + part("z")) as u32 % 3 != 0, ..Genes::default() };
     let genes = |k: &str| v[k].as_u64().and_then(|n| Genes::from_u8(n.min(255) as u8));
     let farm = Farm { genes: genes("genes").unwrap_or(old), sire: genes("sire").unwrap_or_default(), carries: part("carries"), kept: true, young: part("young"), full: part("full"), wares: part("wares"), tie: post.or(led).unwrap_or_default(), ..Farm::default() };
-    Some(Animal { species, pos: place(v), health: part("health").clamp(1.0, species.health()), farm })
+    // Only tame spiders are kept.
+    let count = |k: &str, most: u8| v[k].as_u64().unwrap_or(0).min(most as u64) as u8;
+    let nature = if species == Species::Spider { Nature { tame: true, stage: count("stage", MOST), plates: count("plates", 2), meals: count("meals", 9), nights: count("nights", 9), ..Nature::default() } } else { Nature::default() };
+    let mut like = Creature::shown(0, species, [0.0; 3]);
+    like.nature = nature;
+    let owner = v["owner"].as_u64().map_or(0, |n| n.min(u32::MAX as u64) as u32);
+    Some(Animal { species, pos: place(v), health: part("health").clamp(1.0, like.whole()), farm, nature, owner, stays: v["stays"].as_bool().unwrap_or(false) })
 }
 
 fn shoot(v: &Value) -> Option<Shoot> {
@@ -210,6 +222,13 @@ fn set_animal(a: &Animal) -> Value {
     item.set("sire", (a.farm.sire.to_u8() as u32).into());
     for (k, n) in [("health", a.health), ("young", a.farm.young), ("full", a.farm.full), ("wares", a.farm.wares), ("carries", a.farm.carries)] {
         item.set(k, (n.max(0.0) as f64).into());
+    }
+    if a.species == Species::Spider {
+        for (k, n) in [("stage", a.nature.stage), ("plates", a.nature.plates), ("meals", a.nature.meals), ("nights", a.nature.nights)] {
+            item.set(k, (n as u32).into());
+        }
+        item.set("owner", (a.owner as i64).into());
+        item.set("stays", a.stays.into());
     }
     match a.farm.tie {
         Tie::Post(c) => {
@@ -482,6 +501,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         worn: root["player"]["gear"].as_bool().unwrap_or(false),
     };
     vitals.suit = root["player"]["suit"].as_bool().unwrap_or(false);
+    vitals.armour = root["player"]["armour"].as_bool().unwrap_or(false);
     vitals.rescues = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
     let player = PlayerSnapshot {
         new_spawn: root["player"]["new_spawn"].as_bool().unwrap_or(false),
@@ -630,6 +650,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     player.set("bottle", (snapshot.player.vitals.breath.bottle as f64).into());
     player.set("gear", snapshot.player.vitals.breath.worn.into());
     player.set("suit", snapshot.player.vitals.suit.into());
+    player.set("armour", snapshot.player.vitals.armour.into());
     player.set("rescues", snapshot.player.vitals.rescues.into());
     root.set("player", player);
     if let Some(w) = snapshot.weather {

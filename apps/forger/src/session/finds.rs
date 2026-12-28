@@ -21,6 +21,11 @@ pub(super) fn angled(s: &mut GameState, news: Bite) {
         Bite::Hooked => (sounds::SPLASH, Some(String::from(t("Hold the right mouse button to reel in. Let go when the line gets tight.")))),
         Bite::Snapped => (sounds::SNAP, Some(String::from(t("The line has snapped.")))),
         Bite::Escaped => (sounds::PLOP, Some(String::from(t("The fish got away.")))),
+        Bite::Grips => (sounds::SPIDER, Some(String::from(t("A spider hangs on the line! Reel it in, but let go when the line gets tight.")))),
+        Bite::Tamed => (sounds::PICK_UP, Some(String::from(t("The spider is your friend now. Right-click: wait or come along. It likes meat.")))),
+        Bite::Silk => (sounds::PICK_UP, Some(String::from(t("You have pulled silk off it. The spider has become smaller.")))),
+        Bite::Enraged => (sounds::SNAP, Some(String::from(t("The line has snapped, and the spider is furious!")))),
+        Bite::Off => (sounds::ROPE, Some(String::from(t("The spider got away.")))),
         Bite::Caught(kind, weight) => {
             let grams = (weight * 10.0 + 0.5) as u32;
             (sounds::SPLASH, Some(tf("Caught: {}, {} kg", &[&t(kind.name()), &alloc::format!("{}.{}", grams / 10, grams % 10)])))
@@ -39,8 +44,8 @@ pub(super) fn rattle(s: &mut GameState) {
     let me = own(s);
     let Some(line) = s.sim.angling.line(me) else { return };
     let wait = match line.state {
-        LineState::Fight if line.reels => 0.13,
-        LineState::Fight => 0.07,
+        LineState::Fight | LineState::Beast if line.reels => 0.13,
+        LineState::Fight | LineState::Beast => 0.07,
         LineState::Waiting if line.reels => 0.13,
         _ => return,
     };

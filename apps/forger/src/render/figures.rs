@@ -56,7 +56,11 @@ impl Movers {
             let (nod, sides) = (-p.pitch * 0.7, if length(sub(p.pos, self.eye)) < 14.0 { 14 } else { 7 });
             let on = Stand { pos: p.pos, turn: Turn::facing(crate::net::server::turned(p.yaw)), size: 1.0, hurt: false, sides };
             let (on, nod) = if swims { (lying(on), nod + LEAN * 0.8) } else { (on, nod) };
-            if p.gear == Outfit::Suit { self.suit(&on, nod) } else { self.diving_gear(&on, nod) }
+            match p.gear {
+                Outfit::Suit => self.suit(&on, nod),
+                Outfit::Chitin => self.armour(&on, nod),
+                _ => self.diving_gear(&on, nod),
+            }
         }
     }
 

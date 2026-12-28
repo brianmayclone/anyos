@@ -73,6 +73,13 @@ pub enum Care {
     /// It is too young, or needs food and time.
     TooYoung,
     NotReady,
+    /// For a tame spider: meat, chitin, and whether it comes along. The last
+    /// is one that belongs to somebody else.
+    Meat(block::Id),
+    Plates,
+    Come,
+    Wait,
+    Stranger,
 }
 
 impl Creature {
@@ -80,8 +87,12 @@ impl Creature {
         self.species.is_animal()
     }
 
-    /// 0.5 for a newborn, 1 for a grown animal.
+    /// 0.5 for a newborn, 1 for a grown animal, more for a spider that has
+    /// shed its skin.
     pub fn growth(&self) -> f32 {
+        if self.species == Species::Spider {
+            return self.bulk();
+        }
         1.0 - 0.5 * (self.farm.young / YOUNG).clamp(0.0, 1.0)
     }
 
@@ -108,6 +119,9 @@ impl Creature {
     }
 
     pub fn care(&self, hand: block::Id) -> Option<Care> {
+        if self.species == Species::Spider {
+            return self.comfort(hand);
+        }
         if !self.is_animal() || self.species == Species::Wolf || self.is_down() {
             return None;
         }
@@ -191,6 +205,14 @@ impl Life {
     pub fn care(&mut self, id: u32, who: u32, hand: block::Id) -> Option<(Care, Option<block::Id>, Option<(block::Id, u16)>)> {
         let c = self.creatures.iter_mut().find(|c| c.id == id)?;
         let care = c.care(hand)?;
+        if c.species == Species::Spider {
+            // One without an owner takes whoever is kind to it.
+            if c.master == 0 {
+                c.master = who;
+            }
+            let own = c.master == who;
+            return Some(if own { (care, c.cared(care), None) } else { (Care::Stranger, None, None) });
+        }
         let (mut spent, mut given) = (None, None);
         match care {
             Care::Feed => {
@@ -213,7 +235,7 @@ impl Life {
                 c.farm.wares = wares(c.species).map_or(0.0, |w| w.2);
                 given = Some((id, n));
             }
-            Care::NotHungry | Care::TooYoung | Care::NotReady => {}
+            _ => {}
         }
         Some((care, spent, given))
     }

@@ -83,6 +83,8 @@ mod plane;
 mod froth;
 #[path = "render/wildlife.rs"]
 mod wildlife;
+#[path = "render/spider.rs"]
+mod spider;
 #[path = "render/spray.rs"]
 pub mod spray;
 #[path = "render/fireworks.rs"]

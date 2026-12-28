@@ -76,7 +76,7 @@ impl Creature {
     }
 
     fn may_pair(&self) -> bool {
-        self.is_animal() && self.species != Species::Wolf && !self.is_down() && self.farm.young <= 0.0 && self.farm.carries <= 0.0
+        self.is_animal() && !matches!(self.species, Species::Wolf | Species::Spider) && !self.is_down() && self.farm.young <= 0.0 && self.farm.carries <= 0.0
     }
 }
 
@@ -89,7 +89,7 @@ impl Life {
 
     /// In spring the animals outside look for each other by themselves.
     fn stir(&mut self) {
-        let wild = self.creatures.iter().filter(|c| c.is_animal() && !c.farm.kept).count();
+        let wild = self.creatures.iter().filter(|c| c.is_animal() && c.species != Species::Spider && !c.farm.kept).count();
         if !self.spring || wild >= WILD {
             return;
         }

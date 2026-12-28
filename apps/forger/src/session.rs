@@ -169,6 +169,8 @@ pub fn step(s: &mut GameState) {
     let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && !crate::theatre::reads(s) }];
     s.sim.shielded.clear();
     s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
+    s.sim.armoured.clear();
+    s.sim.armoured.extend(s.vitals.armour.then_some(HOST));
     match &mut session {
         Session::Guest { visit, client } => {
             client.hold(s.inventory.selected_block().unwrap_or(block::AIR));
@@ -181,6 +183,7 @@ pub fn step(s: &mut GameState) {
             effects = door.step(server, &mut s.sim, hour);
             people.extend(server.people());
             s.sim.shielded.extend(server.shielded());
+            s.sim.armoured.extend(server.armoured());
         }
         Session::Alone => {}
     }

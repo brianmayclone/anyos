@@ -39,11 +39,15 @@ pub enum Stuff {
     RedGlass,
     GreenGlass,
     AmberGlass,
+    /// The skin of a spider, and what is in it.
+    Skin,
+    Chitin,
+    Gel,
 }
 use Stuff::*;
 
 impl Stuff {
-    pub const ALL: [Stuff; 22] = [Water, Ore, Stone, Sand, Ash, Fat, GoldOre, Sulfur, Acid, Lye, Lime, Salt, Iron, Gold, Fertilizer, Soap, Glass, Clay, Cement, RedGlass, GreenGlass, AmberGlass];
+    pub const ALL: [Stuff; 25] = [Water, Ore, Stone, Sand, Ash, Fat, GoldOre, Sulfur, Acid, Lye, Lime, Salt, Iron, Gold, Fertilizer, Soap, Glass, Clay, Cement, RedGlass, GreenGlass, AmberGlass, Skin, Chitin, Gel];
 
     pub fn from_u8(n: u8) -> Option<Stuff> {
         Self::ALL.get(n as usize).copied()
@@ -59,7 +63,8 @@ impl Stuff {
             block::GOLD_ORE => GoldOre,
             block::CLAY => Clay,
             block::GLASS => Glass,
-            _ => return Self::ALL.into_iter().find(|s| matches!(*s, Ash | Sulfur | Acid | Lye | Lime | Salt | Iron | Gold | Fertilizer | Soap | Cement | RedGlass | GreenGlass | AmberGlass) && s.item() == Some(id)),
+            id if block::shed(id).is_some() => Skin,
+            _ => return Self::ALL.into_iter().find(|s| matches!(*s, Ash | Sulfur | Acid | Lye | Lime | Salt | Iron | Gold | Fertilizer | Soap | Cement | RedGlass | GreenGlass | AmberGlass | Chitin | Gel) && s.item() == Some(id)),
         })
     }
 
@@ -87,6 +92,9 @@ impl Stuff {
             RedGlass => block::RED_GLASS,
             GreenGlass => block::GREEN_GLASS,
             AmberGlass => block::AMBER_GLASS,
+            Skin => block::SHED,
+            Chitin => block::CHITIN,
+            Gel => block::GEL,
         })
     }
 
@@ -96,6 +104,11 @@ impl Stuff {
             Fat => "Fat",
             _ => block::name(self.item().unwrap_or(0)),
         }
+    }
+
+    /// How much of it a material brings. A large skin has more in it.
+    fn portion(id: block::Id) -> f32 {
+        1.0 + block::shed(id).unwrap_or(0) as f32
     }
 
     fn is_wet(self) -> bool {
@@ -120,7 +133,7 @@ const fn when(from: f32, needs: &'static [(Stuff, f32)], gives: &'static [(Stuff
     Reaction { needs, gives, from, rate, warms, gas }
 }
 
-pub static REACTIONS: [Reaction; 16] = [
+pub static REACTIONS: [Reaction; 18] = [
     // Neutral, and hot.
     when(0.0, &[(Acid, 1.0), (Lye, 1.0)], &[(Salt, 1.0), (Water, 1.0)], [0.9, 230.0, 0.1]),
     when(0.0, &[(Ash, 1.0), (Acid, 1.0)], &[(Fertilizer, 2.0)], [0.5, 25.0, 0.8]),
@@ -128,6 +141,9 @@ pub static REACTIONS: [Reaction; 16] = [
     when(40.0, &[(Ash, 1.0), (Water, 1.0)], &[(Lye, 1.0)], [0.2, 4.0, 0.1]),
     when(65.0, &[(Sulfur, 1.0), (Water, 1.0)], &[(Acid, 1.0)], [0.15, 22.0, 0.4]),
     when(50.0, &[(Fat, 1.0), (Lye, 1.0)], &[(Soap, 2.0)], [0.15, 3.0, 0.1]),
+    // Lye takes everything from a skin but its chitin, sour that swells up.
+    when(40.0, &[(Skin, 1.0), (Lye, 1.0)], &[(Chitin, 1.0), (Water, 1.0)], [0.15, 3.0, 0.3]),
+    when(35.0, &[(Chitin, 1.0), (Acid, 1.0)], &[(Gel, 2.0)], [0.15, 3.0, 0.2]),
     // Acid leaves nothing of common metal, but gold does not care.
     when(30.0, &[(GoldOre, 1.0), (Acid, 1.0)], &[(Gold, 1.0)], [0.15, 10.0, 0.9]),
     when(15.0, &[(Iron, 1.0), (Acid, 1.0)], &[], [0.2, 18.0, 1.0]),
@@ -218,11 +234,15 @@ impl Vessel {
 
     /// False if there is no room.
     pub fn add(&mut self, s: Stuff) -> bool {
-        if self.full() + 1.0 > ROOM + 0.01 {
+        self.fill(s, 1.0)
+    }
+
+    fn fill(&mut self, s: Stuff, much: f32) -> bool {
+        if self.full() + much > ROOM + 0.01 {
             return false;
         }
         let inertia = self.inertia();
-        self.change(s, 1.0);
+        self.change(s, much);
         // Cold things cool it.
         self.heat = COOL + (self.heat - COOL) * inertia / self.inertia();
         true
@@ -317,7 +337,7 @@ impl Labs {
         match deed {
             Deed::Burner(n) => v.burner = n.min(2),
             Deed::Water => return v.add(Water).then(Vec::new),
-            Deed::Add(id) => return v.add(Stuff::of(id)?).then(Vec::new),
+            Deed::Add(id) => return v.fill(Stuff::of(id)?, Stuff::portion(id)).then(Vec::new),
             Deed::Take => return Some(v.take()),
             Deed::Pour => (v.stuff, v.heat) = (BTreeMap::new(), v.heat.min(100.0)),
         }

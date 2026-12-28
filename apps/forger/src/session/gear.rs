@@ -20,7 +20,10 @@ pub fn care(s: &mut GameState) -> bool {
     let Some(c) = s.sim.life.creatures.iter().find(|c| c.id == id) else { return false };
     let (species, pos, farm) = (c.species, c.pos, c.farm);
     // Guests do not know whether it is hungry, the host tells.
-    let Some(care) = c.care(hand) else { return false };
+    let Some(mut care) = c.care(hand) else { return false };
+    if species == Species::Spider && !matches!(c.master, 0) && c.master != own(s) {
+        care = Care::Stranger;
+    }
     if let Session::Guest { client, .. } = &mut s.session {
         client.send(ToServer::Care { animal: id, with: hand });
     } else if let Some((_, spent, given)) = s.sim.life.care(id, HOST, hand) {
@@ -43,6 +46,11 @@ pub fn care(s: &mut GameState) -> bool {
         Care::Rope | Care::Untie => (sounds::ROPE, None),
         Care::Take(block::WOOL, _) => (sounds::SHEARS, None),
         Care::Take(..) => (sounds::MILKING, None),
+        Care::Meat(_) => (sounds::MUNCH, Some("It likes that. With enough meat it grows after some nights.")),
+        Care::Plates => (sounds::MUNCH, Some("It eats the chitin. Its next skin will be harder.")),
+        Care::Come => (sounds::voice(species), Some("It comes along.")),
+        Care::Wait => (sounds::voice(species), Some("It waits here.")),
+        Care::Stranger => (sounds::voice(species), Some("This one belongs to somebody else.")),
         Care::NotHungry => (sounds::voice(species), Some("It has eaten enough for now.")),
         Care::TooYoung => (sounds::voice(species), Some("It is still young. Give it time to grow.")),
         Care::NotReady if !farm.genes.female && matches!(species, Species::Hen | Species::Shaggy) => (sounds::voice(species), Some("A male. It gives neither milk nor eggs.")),
@@ -75,6 +83,8 @@ pub fn wear(s: &mut GameState) -> bool {
     say(s, "", t(match (outfit, on) {
         (Outfit::Suit, true) => "Protective suit on. Radiation hardly gets through.",
         (Outfit::Suit, false) => "Protective suit off.",
+        (Outfit::Chitin, true) => "Chitin armour on. Bites and blows do half the harm.",
+        (Outfit::Chitin, false) => "Chitin armour off.",
         (_, true) => "Diving gear on. The bottle lasts four minutes.",
         _ => "Diving gear off.",
     }));
@@ -241,7 +251,7 @@ pub fn reel(s: &mut GameState, on: bool) -> bool {
 /// Hit the creature in view.
 pub fn hit(s: &mut GameState) -> bool {
     let Some(id) = in_view(s) else { return false };
-    let friend = s.sim.life.creatures.iter().any(|c| c.id == id && matches!(c.species, Species::Helper | Species::Villager));
+    let friend = s.sim.life.creatures.iter().any(|c| c.id == id && (c.is_tame() || matches!(c.species, Species::Helper | Species::Villager)));
     let now = anyos_std::sys::uptime_ms();
     if friend || now.wrapping_sub(s.hit_at) < 300 {
         return true;
@@ -251,7 +261,7 @@ pub fn hit(s: &mut GameState) -> bool {
     match &mut s.session {
         Session::Guest { client, .. } => client.send(ToServer::Hit(id)),
         _ => {
-            s.sim.hit(id, 9.0, by);
+            s.sim.slap(id, 9.0, by);
         }
     }
     true

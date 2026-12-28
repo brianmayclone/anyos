@@ -395,6 +395,15 @@ An endless land with villages, weather and seasons, drawn through libgl
   prices follow what is scarce, people tell what the next village needs, friends
   get better offers and broken houses are not forgotten at once
 - Wild animals and night walkers
+- Spiders: tarantulas come out of the ground at night, on grass and sand away from
+  light and houses, but not in winter; in dark caves at any hour. Shy ones raise their
+  legs as a warning, some get angry on their own. A blow makes a spider larger and
+  angry, up to three times. An arrow kills any of them at once, also a tame one.
+  They moult: the empty skin can be taken, set up as a trophy or laid out as bait.
+  A small one pulled ashore with the fishing rod becomes tame, follows, fights for its
+  owner, eats meat and wears plates; from a large one the line pulls silk, and a line
+  that tears makes it furious. In the flask, skin and lye give chitin, chitin and acid
+  a gel for wounds. They make bandages, armour and plates for the own spider.
 - Rivers that flow: they turn water wheels for power, and carry swimmers and
   things along; conveyor belts, also into goods wagons, and lifts that stop at
   every floor beside their shaft

@@ -69,6 +69,7 @@ impl Movers {
             Species::Deer => self.deer(c, &mut on, &a),
             Species::Boar => self.boar(c, &mut on, &a),
             Species::Wolf => self.wolf(c, &mut on, &a),
+            Species::Spider => self.spider(c, &on, &a),
             _ => self.hare(c, &mut on, &a),
         }
     }

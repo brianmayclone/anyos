@@ -1,7 +1,7 @@
 //! What a world keeps of its simulation, the same for a game with a window
 //! and for a server alone.
 
-use crate::life::Species;
+use crate::life::{Order, Species};
 use crate::sim::{plant, ring, steam, Sim};
 
 use super::{Animal, WeatherSnapshot, WorldSnapshot};
@@ -23,8 +23,8 @@ impl WorldSnapshot {
         self.boilers = sim.boilers.units.iter().map(|(at, u)| (*at, u.fire)).collect();
         self.rings = sim.rings.units.iter().map(|(at, u)| (*at, (u.ring, u.wish))).collect();
         self.shoots = sim.plants.trees.shoots.clone();
-        let kept = sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down() && c.species != Species::Helper);
-        self.animals = kept.map(|c| Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect();
+        let kept = sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_wild_spider() && !c.is_down() && c.species != Species::Helper);
+        self.animals = kept.map(|c| Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm, nature: c.nature, owner: sim.life.owner(c), stays: c.order == Order::Stay }).collect();
     }
 
     /// Put it back into a new simulation of the same world.
@@ -37,6 +37,10 @@ impl WorldSnapshot {
         for old in take(&mut self.animals) {
             let c = sim.life.add(old.species, old.pos);
             (c.health, c.farm) = (old.health, old.farm);
+            if old.species == Species::Spider {
+                (c.nature, c.master) = (old.nature, old.owner);
+                c.order = if old.stays { Order::Stay } else { Order::Follow };
+            }
         }
         sim.life.village.done = take(&mut self.favours);
         sim.life.village.markets = take(&mut self.markets);

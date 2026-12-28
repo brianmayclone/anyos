@@ -37,6 +37,7 @@ pub fn fuel(id: block::Id) -> Option<Fuel> {
         WHEAT => of(0.75, 4.0, AIR),
         SAPLING | PINE_SAPLING => of(0.40, 5.0, AIR),
         WOOL => of(0.45, 9.0, AIR),
+        SHED..=SHED_HUGE => of(0.70, 5.0, AIR),
         // Only the blades burn, the earth stays.
         GRASS => of(0.45, 6.0, DIRT),
         WOOD_PLANKS | WORKBENCH | DOOR | BED | TABLE | CHAIR | SHELF | LADDER | FENCE | PADDOCK | STAKE => of(0.28, 22.0, AIR),

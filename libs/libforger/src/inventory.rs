@@ -5,7 +5,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub static MATERIALS: [block::Id; 122] = [
+pub static MATERIALS: [block::Id; 129] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -80,6 +80,13 @@ pub static MATERIALS: [block::Id; 122] = [
     block::ROAST,
     block::HIDE,
     block::FEATHER,
+    block::SHED,
+    block::SHED_LARGE,
+    block::SHED_HUGE,
+    block::CHITIN,
+    block::GEL,
+    block::BANDAGE,
+    block::ARMOUR,
     block::LAB,
     block::ASH,
     block::SALT,
@@ -163,7 +170,7 @@ const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block:
     Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
 }
 
-pub static RECIPES: [Recipe; 86] = [
+pub static RECIPES: [Recipe; 88] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -251,11 +258,14 @@ pub static RECIPES: [Recipe; 86] = [
     after(Topic::Plasma, &[(block::IRON, 14), (block::GLASS, 2), (block::DIAMOND_ORE, 1)], block::VESSEL, 1),
     after(Topic::Fusion, &[(block::IRON, 60), (block::CABLE, 200), (block::GOLD, 24), (block::DIAMOND_ORE, 8)], block::HEART, 1),
     after(Topic::Fusion, &[(block::PANEL, 1), (block::GOLD, 6), (block::GATE_AND, 4)], block::CONSOLE, 1),
+    // Of what spiders leave behind.
+    by_hand(&[(block::GEL, 1), (block::ROPE, 1)], block::BANDAGE, 2),
+    at_bench(&[(block::CHITIN, 5), (block::HIDE, 2), (block::ROPE, 2)], block::ARMOUR, 1),
 ];
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::BOILER | block::POLE | block::LAB | block::GEAR | block::SUIT | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::TAP | block::GANTRY..=block::SALOON);
+    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::BOILER | block::POLE | block::LAB | block::GEAR | block::SUIT | block::ARMOUR | block::WATER_WHEEL | block::BELT | block::LIFT | block::SAIL | block::DESK..=block::TAP | block::GANTRY..=block::SALOON);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 

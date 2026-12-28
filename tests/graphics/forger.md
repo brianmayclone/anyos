@@ -442,6 +442,20 @@ arc of an arrow by how far the bow was drawn, that it burns after a flame, stick
 is found again, and that it stays in an animal that falls. `forger_net.rs` checks that
 a guest shoots only with bow and arrow and sees the arrow where the host has it.
 
+## Spiders
+
+`--showcase --spiders` lines up a tame, a warning, two angry spiders of different size,
+one that moults and one with plates, next to two empty skins, and turns them every three
+seconds. `--spiders=night --hour=23` leaves them alone at night, with the fishing rod in
+the hand of the player. With `--reload` the tame one has to be the same after loading.
+`--lure=small` throws the line at a small spider and tames it, `--lure=large` pulls silk
+off a large one.
+
+`forger_spider.rs` checks without a window: where and when they come, also by day in caves
+but not in the light, the warning, growth by blows, the arrow, moulting, the rod with small
+and large ones and a torn line, what a tame one does, bait, and armour. `forger_lab.rs`
+covers chitin and gel, `forger_net.rs` what a guest sees of a spider.
+
 ## Laboratory
 
 `--showcase --lab` shows three flasks in a wooden room, opens the page of the middle

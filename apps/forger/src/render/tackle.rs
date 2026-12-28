@@ -49,7 +49,7 @@ pub struct Tackle {
 /// How far a rod gives way, and to where.
 fn load(l: &Line) -> f32 {
     match l.state {
-        State::Fight => 0.35 + l.strain * 0.55,
+        State::Fight | State::Beast => 0.35 + l.strain * 0.55,
         State::Bite(_) => 0.16,
         State::Waiting if l.reels => 0.1,
         _ => 0.02,
@@ -152,8 +152,8 @@ impl Tackle {
 /// The line hangs by its weight. With a fish on it, it is straight.
 fn hang(world: &World, knots: &mut [(V3, V3); KNOTS], from: V3, l: &Line) {
     let slack = match l.state {
-        State::Fight if l.reels || l.runs => 0.98,
-        State::Fight => 1.03,
+        State::Fight | State::Beast if l.reels || l.runs => 0.98,
+        State::Fight | State::Beast => 1.03,
         State::Bite(_) => 1.01,
         State::Waiting if l.reels => 1.004,
         _ => 1.012,
@@ -177,7 +177,7 @@ fn hang(world: &World, knots: &mut [(V3, V3); KNOTS], from: V3, l: &Line) {
             }
         }
     }
-    if l.state == State::Fight {
+    if matches!(l.state, State::Fight | State::Beast) {
         return;
     }
     // It floats on the water.
@@ -273,7 +273,7 @@ impl Movers {
                 let thin = (length(sub(a, self.eye)) * 0.0011).clamp(0.0018, 0.02);
                 crate::mesh::beam(&mut self.vertices, a, b, thin, thin * 2.0, WOOL);
             }
-            let Some(l) = angling.line(*id).filter(|l| l.state != State::Fight) else { continue };
+            let Some(l) = angling.line(*id).filter(|l| !matches!(l.state, State::Fight | State::Beast)) else { continue };
             // It leans to where the line pulls.
             let lean = scale(normalize(add(sub(knots[KNOTS - 3].0, l.float), [0.0, 0.6, 0.0])), 1.0);
             let on = self.at(l.float, 8);

@@ -437,7 +437,7 @@ pub fn draw_company(s: &crate::state::GameState) {
 /// How tight the own line is while a fish hangs on it.
 fn draw_line(s: &crate::state::GameState) {
     let Some(line) = s.sim.angling.line(crate::session::own(s)) else { return };
-    if line.state != crate::angling::State::Fight {
+    if !matches!(line.state, crate::angling::State::Fight | crate::angling::State::Beast) {
         return;
     }
     let (x, y) = (s.canvas_w as i32 / 2 - BAR_W / 2, 40);

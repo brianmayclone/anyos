@@ -20,6 +20,8 @@ const BITE: f32 = 1.3;
 const REEL: f32 = 2.3;
 /// A fish this near is out of the water.
 const LANDING: f32 = 2.8;
+/// Seconds a spider holds out at least.
+const WRESTLES: f32 = 4.0;
 /// Height of still water in its block, as it is drawn.
 const SURFACE: f32 = 1.0;
 
@@ -31,6 +33,19 @@ pub enum State {
     Waiting,
     Bite(f32),
     Fight,
+    /// The hook sits in a spider.
+    Beast,
+}
+
+/// Something on land that a hook can catch.
+#[derive(Clone, Copy, Debug)]
+pub struct Quarry {
+    pub id: u32,
+    pub pos: V3,
+    pub half: f32,
+    pub tall: f32,
+    /// How much it has grown.
+    pub stage: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +60,8 @@ pub struct Line {
     pub strain: f32,
     /// The fish that comes or hangs on it.
     pub fish: Option<u32>,
+    /// The spider that hangs on it.
+    beast: Option<u32>,
     since: f32,
     /// Seconds until the fish changes its mind, and whether it runs now.
     turn: f32,
@@ -62,17 +79,18 @@ impl State {
             Self::Waiting => 2,
             Self::Bite(_) => 3,
             Self::Fight => 4,
+            Self::Beast => 5,
         }
     }
     pub fn from_u8(n: u8) -> Option<Self> {
-        [Self::Flying, Self::Ashore, Self::Waiting, Self::Bite(1.0), Self::Fight].get(n as usize).copied()
+        [Self::Flying, Self::Ashore, Self::Waiting, Self::Bite(1.0), Self::Fight, Self::Beast].get(n as usize).copied()
     }
 }
 
 impl Line {
     /// One as a guest sees it.
     pub fn shown(person: u32, float: V3, state: State, strain: f32) -> Self {
-        Self { person, float, vel: [0.0; 3], state, reels: false, strain, fish: None, since: 0.0, turn: 0.0, runs: false, tired: 0.0, slack: 0.0 }
+        Self { person, float, vel: [0.0; 3], state, reels: false, strain, fish: None, beast: None, since: 0.0, turn: 0.0, runs: false, tired: 0.0, slack: 0.0 }
     }
 }
 
@@ -85,11 +103,24 @@ pub enum News {
     Snapped,
     Escaped,
     Caught(Kind, f32),
+    /// A spider hangs on the hook, is a friend from now on, has lost silk,
+    /// has torn the line, or got off.
+    Grips,
+    Tamed,
+    Silk,
+    Enraged,
+    Off,
 }
 
 pub struct Angling {
     pub lines: Vec<Line>,
     pub shoal: Shoal,
+    /// What walks about on land near the lines. The host fills it in.
+    pub quarry: Vec<Quarry>,
+    /// Where lines pull something, and who is through with it: the spider,
+    /// the person, and whether it was drawn all the way.
+    pub pulls: Vec<(u32, V3)>,
+    pub beaten: Vec<(u32, u32, bool)>,
     random: Random,
 }
 
@@ -119,7 +150,7 @@ pub fn surface(world: &World, p: V3) -> Option<f32> {
 
 impl Angling {
     pub fn new(seed: u32) -> Self {
-        Self { lines: Vec::new(), shoal: Shoal::new(seed), random: Random(seed ^ 0xA461) }
+        Self { lines: Vec::new(), shoal: Shoal::new(seed), quarry: Vec::new(), pulls: Vec::new(), beaten: Vec::new(), random: Random(seed ^ 0xA461) }
     }
 
     pub fn line(&self, person: u32) -> Option<&Line> {
@@ -184,7 +215,13 @@ impl Angling {
         if length(away) > LINE + 6.0 {
             return false;
         }
+        if let Some(q) = matches!(l.state, State::Flying | State::Ashore).then(|| self.caught(l)).flatten() {
+            (l.state, l.beast, l.since, l.strain, l.tired, l.slack) = (State::Beast, Some(q.id), 0.0, 0.3, 0.0, 0.0);
+            (l.runs, l.turn, l.reels) = (true, 1.2, false);
+            news.push((l.person, News::Grips, l.float));
+        }
         match l.state {
+            State::Beast => return self.wrestle(l, p, news, dt),
             State::Flying => {
                 l.vel = add(scale(l.vel, 1.0 - 0.25 * dt), [0.0, -13.0 * dt, 0.0]);
                 if length(sub(l.float, tip)) > LINE - 4.0 {
@@ -261,25 +298,48 @@ impl Angling {
         true
     }
 
+    /// The spider the float touches. On the ground it lies in its way.
+    fn caught(&self, l: &Line) -> Option<Quarry> {
+        let wide = if l.state == State::Ashore { 1.0 } else { 0.55 };
+        let busy = |id| self.lines.iter().any(|o| o.beast == Some(id));
+        self.quarry.iter().copied().find(|q| {
+            let gap = sub(l.float, q.pos);
+            let near = sqrt(gap[0] * gap[0] + gap[2] * gap[2]) < q.half + wide;
+            near && (-0.5..q.tall + 0.5).contains(&gap[1]) && !busy(q.id)
+        })
+    }
+
+    /// The same as with a fish, but on land and with eight legs.
+    fn wrestle(&mut self, l: &mut Line, p: &Person, news: &mut Vec<(u32, News, V3)>, dt: f32) -> bool {
+        let Some(q) = self.quarry.iter().copied().find(|q| Some(q.id) == l.beast) else { return false };
+        let goal = wear(&mut self.random, l, 0.8 + q.stage as f32 * 0.25, dt);
+        let away = sub(q.pos, p.pos);
+        let far = sqrt(away[0] * away[0] + away[2] * away[2]);
+        let level = normalize([away[0], 0.0, away[2] + 0.0001]);
+        let side = if l.runs { sin_cos(l.since * 2.3).0 * 1.5 * (1.0 - l.tired) } else { 0.0 };
+        self.pulls.push((q.id, add(scale(level, goal), [-level[2] * side, 0.0, level[0] * side])));
+        l.float = add(q.pos, [0.0, q.tall * 0.8, 0.0]);
+        let end = if l.strain >= 1.0 || far > LINE {
+            News::Enraged
+        } else if l.slack > 5.0 {
+            News::Off
+        } else if far < LANDING && l.since > WRESTLES {
+            if q.stage > 0 { News::Silk } else { News::Tamed }
+        } else {
+            return true;
+        };
+        if end != News::Off {
+            self.beaten.push((q.id, l.person, end != News::Enraged));
+        }
+        news.push((l.person, end, q.pos));
+        false
+    }
+
     fn fight(&mut self, world: &World, l: &mut Line, p: &Person, far: f32, news: &mut Vec<(u32, News, V3)>, dt: f32) -> bool {
         let Some(f) = l.fish.and_then(|id| self.shoal.get(id)) else { return false };
         let strong = (0.55 + f.weight * 0.16).min(1.7);
-        l.turn -= dt;
-        if l.turn <= 0.0 {
-            l.runs = !l.runs;
-            let n = self.random.unit();
-            l.turn = if l.runs { (0.7 + n * 1.5) * (1.1 - l.tired) } else { 0.9 + n * 1.3 + l.tired };
-        }
         let level = normalize([f.pos[0] - p.pos[0], 0.0, f.pos[2] - p.pos[2] + 0.0001]);
-        let (goal, pull, work) = match (l.runs, l.reels) {
-            (true, true) => (0.5, 0.52 * strong * (1.0 - l.tired * 0.5), 0.10),
-            (true, false) => (2.7 * (1.0 - l.tired * 0.6), -0.22, 0.07),
-            (false, true) => (-REEL * (1.15 - strong * 0.25), 0.05, 0.05),
-            (false, false) => (0.25, -0.6, -0.03),
-        };
-        l.strain = (l.strain + pull * dt).max(if l.reels { 0.15 } else { 0.04 });
-        l.tired = (l.tired + work / strong * dt).clamp(0.0, 0.95);
-        l.slack = if l.reels || l.runs { 0.0 } else { l.slack + dt };
+        let goal = wear(&mut self.random, l, strong, dt);
         // It breaks out to the sides and up while it runs.
         let side = if l.runs { sin_cos(l.since * 2.3).0 * 1.5 * (1.0 - l.tired) } else { 0.0 };
         let top = surface(world, f.pos).unwrap_or(f.pos[1]);
@@ -307,6 +367,27 @@ impl Angling {
         }
         false
     }
+}
+
+/// One moment of the struggle: whether it runs, and what that does to the
+/// line. Hands back how fast it gets away from the angler.
+fn wear(random: &mut Random, l: &mut Line, strong: f32, dt: f32) -> f32 {
+    l.turn -= dt;
+    if l.turn <= 0.0 {
+        l.runs = !l.runs;
+        let n = random.unit();
+        l.turn = if l.runs { (0.7 + n * 1.5) * (1.1 - l.tired) } else { 0.9 + n * 1.3 + l.tired };
+    }
+    let (goal, pull, work) = match (l.runs, l.reels) {
+        (true, true) => (0.5, 0.52 * strong * (1.0 - l.tired * 0.5), 0.10),
+        (true, false) => (2.7 * (1.0 - l.tired * 0.6), -0.22, 0.07),
+        (false, true) => (-REEL * (1.15 - strong * 0.25), 0.05, 0.05),
+        (false, false) => (0.25, -0.6, -0.03),
+    };
+    l.strain = (l.strain + pull * dt).max(if l.reels { 0.15 } else { 0.04 });
+    l.tired = (l.tired + work / strong * dt).clamp(0.0, 0.95);
+    l.slack = if l.reels || l.runs { 0.0 } else { l.slack + dt };
+    goal
 }
 
 /// The bait hangs below the float, but not on the ground.

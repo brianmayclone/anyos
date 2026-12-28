@@ -174,6 +174,7 @@ fn simulate(s: &mut crate::state::GameState) {
     // Whoever gives the gear away does not wear it any more.
     s.vitals.breath.worn &= s.inventory.count(block::GEAR) > 0;
     s.vitals.suit &= s.inventory.count(block::SUIT) > 0;
+    s.vitals.armour &= s.inventory.count(block::ARMOUR) > 0;
     s.player.fins = s.vitals.breath.worn;
     s.player.carried = s.sim.carries([x, y, z]);
     let floor = s.sim.machines.lifts.floor([x, y, z]);
@@ -317,7 +318,7 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
     true
 }
 
-/// A place behind the own vehicle or the swimmer, before any wall.
+/// A place behind the own vehicle, the swimmer or somebody in a suit or armour, before any wall.
 fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
     use crate::math::{scale, sin_cos};
     let (x, y, z) = s.player.eye_position();
@@ -338,7 +339,7 @@ fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
     // Below water it stays there, else it would show the land with the sight of a diver.
     let [cx, cy, cz] = [x, y, z].map(player::floor);
     let air = (cy..cy + 40).find(|&up| world.get_block(cx, up, cz) == block::AIR);
-    let roof = air.filter(|_| s.player.seat.is_none()).map_or(f32::MAX, |up| up as f32 - 0.4);
+    let roof = air.filter(|&up| up > cy && s.player.seat.is_none()).map_or(f32::MAX, |up| up as f32 - 0.4);
     let at = s.chase.follow(|x, y, z| world.is_solid(x, y, z), [x, y, z], back, most, roof, now);
     // Between walls the camera would end up in the vehicle.
     if s.chase.cramped() && s.player.seat.is_some() { [ox, oy, oz] } else { at }
@@ -549,7 +550,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.phases.mark(10);
 
     let (ex, ey, ez) = s.player.eye_position();
-    s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit;
+    s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit || s.vitals.armour;
     let ([hx, hy, hz], yaw, pitch) = crate::session::sight(s);
     let ray_hit = player::raycast(&s.sim.world, hx, hy, hz, yaw, pitch);
     let ice = player::ice_ahead(&s.sim.world, [hx, hy, hz], yaw, pitch, ray_hit.as_ref());

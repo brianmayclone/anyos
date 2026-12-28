@@ -23,6 +23,8 @@ pub use devices::{beam, rope};
 mod gantry;
 #[path = "mesh/furniture.rs"]
 pub mod furniture;
+#[path = "mesh/shed.rs"]
+mod shed;
 #[path = "mesh/boiler.rs"]
 mod boiler;
 #[path = "mesh/reactor.rs"]

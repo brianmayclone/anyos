@@ -331,7 +331,7 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
         }
         if steps != before && c.grounded {
             let id = at_block(s, add(c.pos, [0.0, -0.2, 0.0]));
-            let weight = if matches!(c.species, Species::Hopper | Species::Hen) { 0.1 } else { 0.3 };
+            let weight = if matches!(c.species, Species::Hopper | Species::Hen | Species::Spider) { 0.1 } else { 0.3 };
             a.at(ground(s, id, c.pos), c.pos, weight, 5.0);
         }
         // Every one speaks now and then.
@@ -339,6 +339,11 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
             Species::Husk => 6.0,
             Species::Helper => 40.0,
             Species::Villager => 18.0,
+            // It hisses when it means it, and is quiet else.
+            Species::Spider if c.is_down() => continue,
+            Species::Spider if c.nature.rears => 0.9,
+            Species::Spider if c.nature.angry => 5.0,
+            Species::Spider => 60.0,
             _ => 22.0,
         };
         if a.random.unit() < dt / pause {

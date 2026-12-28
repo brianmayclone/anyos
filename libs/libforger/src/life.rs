@@ -43,7 +43,10 @@ pub mod trail;
 pub mod wolf;
 #[path = "life/wild.rs"]
 pub mod wild;
+#[path = "life/spider.rs"]
+pub mod spider;
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::relief::{self, Tread};
@@ -83,14 +86,16 @@ pub enum Species {
     Boar = 8,
     /// Hunts in a pack, keeps away from people and fire.
     Wolf = 9,
+    /// Comes at night and lives in caves. Grows when it is struck.
+    Spider = 10,
 }
 
 impl Species {
     pub fn from_u8(v: u8) -> Option<Self> {
-        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar, Self::Wolf].get(v as usize).copied()
+        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar, Self::Wolf, Self::Spider].get(v as usize).copied()
     }
     pub fn is_animal(self) -> bool {
-        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar | Self::Wolf)
+        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar | Self::Wolf | Self::Spider)
     }
     /// Half of the width, and the height.
     pub fn size(self) -> (f32, f32) {
@@ -105,6 +110,7 @@ impl Species {
             Self::Deer => (0.36, 1.5),
             Self::Boar => (0.38, 0.95),
             Self::Wolf => (0.32, 0.95),
+            Self::Spider => (0.42, 0.45),
         }
     }
     pub fn health(self) -> f32 {
@@ -119,6 +125,7 @@ impl Species {
             Self::Deer => 26.0,
             Self::Boar => 42.0,
             Self::Wolf => 32.0,
+            Self::Spider => 40.0,
         }
     }
     pub fn speed(self) -> f32 {
@@ -133,6 +140,7 @@ impl Species {
             Self::Deer => 3.5,
             Self::Boar => 2.9,
             Self::Wolf => 3.4,
+            Self::Spider => 3.0,
         }
     }
 }
@@ -183,6 +191,8 @@ pub struct Creature {
     walked: f32,
     pub mind: mind::Mind,
     pub wary: wild::Wary,
+    /// What only spiders have.
+    pub nature: spider::Nature,
     /// Seconds since an animal fell.
     pub down: f32,
 }
@@ -218,6 +228,10 @@ pub enum Deed {
     Drop(block::Id, V3),
     Give { person: u32, id: block::Id, count: u16 },
     Gone { species: Species, pos: V3 },
+    /// The empty skin of a spider lies there, by its size.
+    Shed(Cell, u8),
+    /// Such a skin falls to dust.
+    Crumble(Cell),
 }
 
 pub struct Life {
@@ -242,6 +256,10 @@ pub struct Life {
     steps: wild::Steps,
     /// Who is left alone for a while.
     mercy: mercy::Mercy,
+    /// Skins that were shed out there, and for how long they lie.
+    pub sheds: Vec<(Cell, f32)>,
+    /// Marks of the guests who are here, see `spider::mark`.
+    pub marks: BTreeMap<u32, u32>,
     next: u32,
     until_spawn: f32,
 }
@@ -253,7 +271,7 @@ const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), cars: Vec::new(), spring: false, winter: false, howled: false, night: false, trail: Vec::new(), steps: Default::default(), mercy: Default::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), cars: Vec::new(), spring: false, winter: false, howled: false, night: false, trail: Vec::new(), steps: Default::default(), mercy: Default::default(), sheds: Vec::new(), marks: BTreeMap::new(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -270,15 +288,23 @@ impl Life {
         let people = &self.mercy.step(people, dt)[..];
         self.steps.listen(people, dt);
         // A night is over.
-        self.lore.nights = self.lore.nights.saturating_add((core::mem::replace(&mut self.night, dark) && !dark) as u16);
+        let dawns = core::mem::replace(&mut self.night, dark) && !dark;
+        self.lore.nights = self.lore.nights.saturating_add(dawns as u16);
+        if dawns {
+            self.creatures.iter_mut().filter(|c| c.is_tame()).for_each(|c| c.nature.nights = c.nature.nights.saturating_add(1));
+        }
+        self.wither(world, &mut deeds, dt);
         self.until_spawn -= dt;
         if self.until_spawn <= 0.0 {
             self.until_spawn = family::BEAT;
             self.spawn(world, people, dark);
+            self.breed(world, people, dark);
             self.tend_villages(world, people, 1.5);
             self.families();
         }
         let others: Vec<(u32, Species, V3)> = self.creatures.iter().map(|c| (c.id, c.species, c.pos)).collect();
+        let kin: Vec<spider::Kin> = self.creatures.iter().filter(|c| c.species == Species::Spider && !c.is_down()).map(|c| spider::Kin { id: c.id, pos: c.pos, angry: c.nature.angry, tame: c.nature.tame }).collect();
+        let around = spider::Around { world, people, others: &others, kin: &kin, sheds: &self.sheds, dark };
         // Everybody but husks leaves room for players.
         let mut crowd: Vec<Neighbour> = self.creatures.iter().map(|c| Neighbour { id: c.id, species: c.species, pos: c.pos, vel: c.vel }).collect();
         let creatures = crowd.len();
@@ -304,14 +330,22 @@ impl Life {
                 c.mind.barred = hull::cells(&self.cars, c.pos);
             }
             c.farm.alert = c.wary.alarm > 0.35 || c.wary.flees > 0.0 || c.wary.rage > 0.0;
+            if c.species == Species::Helper {
+                c.mind.threats = kin.iter().filter(|k| k.angry && !k.tame).map(|k| k.id).collect();
+            }
             let wary = (wild::is_game(c.species) && !c.farm.kept).then(|| wild::beware(c, world, people, &self.steps, self.air, &mut deeds, dt)).flatten();
             let wish = match wary {
                 Some(wish) => {
                     c.mind.tick(dt);
                     wish
                 }
+                None if c.species == Species::Spider => {
+                    c.mind.tick(dt);
+                    spider::prowl(c, &around, &mut self.random, &mut deeds, &mut fights, dt)
+                }
                 None => mind::think(c, world, people, &others, &mut self.village, &mut self.lore, &self.litter, dark, &mut self.random, &mut deeds, &mut fights, dt),
             };
+            c.defy(&kin, &mut fights);
             latch::tend(c, world, people, &others, &mut deeds);
             c.walk(world, wish, if c.species == Species::Husk { &crowd[..creatures] } else { &crowd }, dt);
             c.give_way(world, &self.cars, dt);
@@ -327,13 +361,13 @@ impl Life {
                 return false;
             }
             let near = people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR);
-            let stays = |burnt: bool| c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper || errand::stays(c));
+            let stays = |burnt: bool| c.pos[1] > -8.0 && !burnt && (near || c.farm.kept && !c.is_wild_spider() || c.species == Species::Helper || errand::stays(c));
             // Day and light turn the night walkers back to dust.
             let burnt = c.species == Species::Husk && (!dark && c.mind.age > 8.0 || c.health <= 0.0);
             if burnt {
                 deeds.push(Deed::Gone { species: c.species, pos: c.pos });
             }
-            let stays = stays(burnt);
+            let stays = stays(burnt) && !Self::is_dug_in(c, people);
             if !stays && c.mind.met {
                 self.lore.tactics.learn(c.mind.tactic, c.mind.hits);
             }
@@ -349,7 +383,7 @@ impl Life {
         if c.is_down() {
             return;
         }
-        c.health -= damage;
+        c.health -= damage * if c.nature.plates == 2 { 0.6 } else { 1.0 };
         c.hurt = 0.0;
         let push = normalize(sub(c.pos, from));
         c.vel = [push[0] * 5.0, 4.0, push[2] * 5.0];
@@ -427,7 +461,7 @@ impl Life {
         if dark && !self.howled && wolf::cold(world, cell(add(who.pos, [0.0, 0.1, 0.0])), self.winter) && self.random.next() % 60 == 0 {
             self.howl(world, who);
         }
-        let animals = self.creatures.iter().filter(|c| c.is_animal() && !c.farm.kept).count();
+        let animals = self.creatures.iter().filter(|c| c.is_animal() && c.species != Species::Spider && !c.farm.kept).count();
         let walkers = self.creatures.iter().filter(|c| c.species == Species::Husk).count();
         let species = if dark && walkers < dread::crowd(self.lore.nights) && people.iter().any(|p| p.mortal) {
             Species::Husk
@@ -509,6 +543,7 @@ impl Creature {
             walked: 0.0,
             mind: mind::Mind::default(),
             wary: wild::Wary::default(),
+            nature: Default::default(),
             down: 0.0,
         }
     }
@@ -529,14 +564,17 @@ impl Creature {
     /// Where it stands and how it is turned, on its side after a fall.
     pub fn frame(&self) -> (V3, Turn) {
         let turn = Turn::facing(self.ahead);
-        let t = (self.down / 0.55).min(1.0);
+        let t = (self.down / 0.55).min(1.0).max(self.nature.turned);
         if t <= 0.0 {
             return (self.pos, turn);
         }
-        let (s, c) = sin_cos(t * t * core::f32::consts::FRAC_PI_2);
+        // A spider ends up on its back.
+        let over = if self.species == Species::Spider { core::f32::consts::PI } else { core::f32::consts::FRAC_PI_2 };
+        let (s, c) = sin_cos(t * t * over);
         let [x, y, z] = turn.0;
         let turn = Turn([add(scale(x, c), scale(y, -s)), add(scale(x, s), scale(y, c)), z]);
-        (add(self.pos, [0.0, self.size().0 * 0.55 * s, 0.0]), turn)
+        let lift = if self.species == Species::Spider { self.size().1 * (0.5 - 0.5 * c + 0.4 * s) } else { self.size().0 * 0.55 * s };
+        (add(self.pos, [0.0, lift, 0.0]), turn)
     }
 
     fn remains(&self, deeds: &mut Vec<Deed>) {
@@ -553,6 +591,8 @@ impl Creature {
 
     /// Lower the head after a while, on the host and for guests alike.
     pub fn pose(&mut self, dt: f32) {
+        let turned = (self.nature.molt > 0.0) as u8 as f32;
+        self.nature.turned += (turned - self.nature.turned).clamp(-dt * 2.0, dt * 1.2);
         if self.is_down() {
             self.down += dt;
             self.nod = 0.0;
@@ -568,7 +608,7 @@ impl Creature {
     fn fits(&self, world: &World, pos: V3) -> bool {
         let (half, height) = self.size();
         // Broad animals squeeze through a gate.
-        let half = half.min(0.36);
+        let half = half.min(if self.nature.broad { 0.7 } else { 0.36 });
         let low = cell([pos[0] - half, pos[1] + 0.001, pos[2] - half]);
         let high = cell([pos[0] + half, pos[1] + height, pos[2] + half]);
         // A fence is higher than its cell for them.
@@ -606,6 +646,10 @@ impl Creature {
     fn walk(&mut self, world: &World, wish: Wish, crowd: &[Neighbour], dt: f32) {
         self.hurt += dt;
         self.mind.age += dt;
+        // A large spider takes its room where there is any, and squeezes
+        // through where there is none.
+        self.nature.broad = self.species == Species::Spider && !self.mind.is_stuck();
+        self.nature.broad = self.nature.broad && self.fits(world, self.pos);
         let [x, y, z] = cell(add(self.pos, [0.0, 0.3, 0.0]));
         let wet = world.water_top(x, y, z).is_some_and(|top| self.pos[1] + 0.3 < top);
         let speed = self.species.speed() * if wet { 0.6 } else { 1.0 };

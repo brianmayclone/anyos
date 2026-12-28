@@ -66,6 +66,12 @@ pub fn set(s: &mut GameState, opts: &str) {
     if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--hunt" | "--tracks")) {
         s.demo = Some(demo::hunt::hunt(s, arg == "--tracks"));
     }
+    if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--spiders" | "--spiders=night")) {
+        s.demo = Some(demo::spiders::spiders(s, arg.ends_with("night")));
+    }
+    if let Some(large) = value(opts, "--lure=") {
+        s.demo = Some(demo::spiders::rod(s, large == "large"));
+    }
     if has(opts, "--garden") {
         s.demo = Some(demo::garden::garden(s));
     }

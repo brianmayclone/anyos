@@ -154,6 +154,7 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32)
         }
         PADDOCK => paddock(&mut p),
         STAKE => stake(&mut p),
+        SHED..=SHED_HUGE => super::shed::skin(p.out, [cell[0] as f32 + 0.5, cell[1] as f32, cell[2] as f32 + 0.5], 1.0 + block::shed(id).unwrap_or(0) as f32 * 0.35),
         JOURNAL => journal(&mut p),
         HAY => hay(&mut p, block::portions(id).unwrap_or(4)),
         _ => mast(&mut p, world, id),
@@ -545,6 +546,20 @@ fn folded_suit(out: &mut Vec<f32>) {
     beam(out, [0.5, 0.51, 0.7], [0.5, 0.51, 0.82], 0.11, 0.11, textures::METAL);
 }
 
+/// Chitin plates on straps, with the cap beside them.
+fn breastplate(out: &mut Vec<f32>) {
+    for i in 0..4 {
+        let (y, wide) = (0.04 + i as f32 * 0.17, 0.24 + i as f32 * 0.025);
+        beam(out, [0.42 - wide, y, 0.4], [0.42 + wide, y, 0.4], 0.17 - i as f32 * 0.008, 0.15, COACH);
+    }
+    for x in [0.14, 0.7] {
+        beam(out, [x - 0.1, 0.7, 0.4], [x + 0.1, 0.7, 0.4], 0.16, 0.12, COACH);
+    }
+    beam(out, [0.2, 0.01, 0.575], [0.64, 0.01, 0.575], 0.01, 0.05, textures::STRAW);
+    beam(out, [0.62, 0.0, 0.78], [0.96, 0.0, 0.78], 0.17, 0.12, COACH);
+    beam(out, [0.68, 0.12, 0.78], [0.9, 0.12, 0.78], 0.11, 0.08, COACH);
+}
+
 /// A bottle with straps and a mask in front of it.
 fn diving_gear(out: &mut Vec<f32>) {
     let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
@@ -582,6 +597,14 @@ fn ware(out: &mut Vec<f32>, id: block::Id) {
             for (x, y, z) in [(0.06, 0.0, 0.2), (0.06, 0.0, 0.54), (0.06, 0.2, 0.37)] {
                 p.shape([x, y, z], [x + 0.88, y + 0.1, z + 0.3], tile, -0.6, 0.95);
                 p.shape([x + 0.05, y + 0.1, z + 0.04], [x + 0.83, y + 0.19, z + 0.26], tile, -0.6, 0.95);
+            }
+        }
+        GEL => {
+            // A jar with a lid.
+            for (half, low, high, tile) in [(0.28, 0.0, 0.42, textures::SHIRT + 1), (0.24, 0.42, 0.48, textures::WOOL), (0.29, 0.48, 0.6, WOOD_PLANKS)] {
+                let thin = half * 0.7;
+                p.part([0.5 - half, low, 0.5 - thin], [0.5 + half, high, 0.5 + thin], tile);
+                p.part([0.5 - thin, low, 0.5 - half], [0.5 + thin, high, 0.5 + half], tile);
             }
         }
         CEMENT => {
@@ -894,10 +917,28 @@ pub fn shown(id: block::Id) -> Vec<f32> {
         FISH | GRILLED => fish(&mut out, id),
         GEAR => diving_gear(&mut out),
         SUIT => folded_suit(&mut out),
+        ARMOUR => breastplate(&mut out),
+        CHITIN => {
+            // Three plates over each other.
+            for i in 0..3 {
+                let (y, z) = (0.08 + i as f32 * 0.14, 0.24 + i as f32 * 0.2);
+                beam(&mut out, [0.16, y, z], [0.84, y, z], 0.17, 0.06, COACH);
+                beam(&mut out, [0.26, y + 0.06, z], [0.74, y + 0.06, z], 0.11, 0.04, COACH);
+            }
+        }
+        BANDAGE => {
+            // A roll, with its end hanging out.
+            for (half, tall) in [(0.3f32, 0.17f32), (0.25, 0.25), (0.17, 0.3)] {
+                beam(&mut out, [0.5 - half, 0.32 - tall, 0.5], [0.5 + half, 0.32 - tall, 0.5], 0.2, tall * 2.0, textures::WOOL);
+            }
+            beam(&mut out, [0.74, 0.03, 0.5], [0.98, 0.0, 0.5], 0.2, 0.03, textures::WOOL);
+            beam(&mut out, [0.44, 0.31, 0.705], [0.56, 0.31, 0.705], 0.006, 0.04, textures::RED);
+            beam(&mut out, [0.48, 0.27, 0.705], [0.52, 0.27, 0.705], 0.006, 0.12, textures::RED);
+        }
         WHEAT => super::crops::sheaf(&mut out),
         SAPLING | PINE_SAPLING => super::crops::plant(&mut out, [0, 0, 0], id),
         BREAD => super::crops::loaf(&mut out),
-        ASH..=SOAP | CEMENT => ware(&mut out, id),
+        ASH..=SOAP | CEMENT | GEL => ware(&mut out, id),
         FENCE => {
             let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
             fence(&mut p, [true, false, false, false]);

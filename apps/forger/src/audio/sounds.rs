@@ -197,6 +197,13 @@ const WOLF: &[Layer] = &[
     t(Triangle, 415.0, 260.0, 0.9, 0.4).after(1.6).swell(0.1).within(150.0, 1300.0),
 ];
 
+/// A dry hiss, like a brush over wood, and a click of fangs.
+pub const SPIDER: &[Layer] = &[
+    n(1700.0, 6800.0, 0.5, 0.55).swell(0.07),
+    n(2400.0, 8200.0, 0.28, 0.4).after(0.42).swell(0.04),
+    t(Square, 1900.0, 700.0, 0.02, 0.16).after(0.74).within(500.0, 4000.0),
+];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
@@ -217,6 +224,7 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Deer => DEER,
         Species::Boar => BOAR,
         Species::Wolf => WOLF,
+        Species::Spider => SPIDER,
     }
 }
 

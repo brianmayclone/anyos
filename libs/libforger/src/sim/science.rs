@@ -83,10 +83,11 @@ impl Science {
         self.research.add(deed, whole);
     }
 
-    /// Somebody has taken this out of a flask. Only what reacted counts.
+    /// Somebody has taken this out of a flask. Only what reacted counts, and
+    /// what comes from spiders is no way around the minerals.
     pub fn took(&mut self, goods: &[(block::Id, u16)]) {
         for (id, _) in goods {
-            let made = Stuff::of(*id).filter(|s| REACTIONS.iter().any(|r| r.gives.iter().any(|g| g.0 == *s)));
+            let made = Stuff::of(*id).filter(|s| !matches!(s, Stuff::Chitin | Stuff::Gel) && REACTIONS.iter().any(|r| r.gives.iter().any(|g| g.0 == *s)));
             self.made |= made.map_or(0, |s| 1 << s as u32);
         }
         self.research.reach(Deed::Substances, self.made.count_ones());

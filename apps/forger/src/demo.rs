@@ -89,6 +89,7 @@ pub mod glasshouse;
 pub mod second;
 #[path = "demo/wolves.rs"]
 pub mod wolves;
+pub mod spiders;
 #[path = "demo/debts.rs"]
 pub mod debts;
 #[path = "demo/mine.rs"]
@@ -206,6 +207,10 @@ enum Scene {
     Crypt([i32; 3]),
     Works(works::Yard),
     Portraits([i32; 3]),
+    /// Every size and mood of spiders.
+    Spiders([i32; 3]),
+    /// One of them on the line of a rod.
+    Lure,
     /// The people of the campaign in a row.
     Cast([i32; 3]),
     /// The bed of the host.
@@ -357,7 +362,8 @@ impl Demo {
         let all = s.sim.rails.trains.iter().flat_map(|t| &t.cars).map(|c| alloc::format!("{}:{:?}:{}:{:?} ", c.kind, c.front.cell, c.coal, c.load));
         let farm = s.sim.life.creatures.iter().filter(|c| c.farm.kept).map(|c| {
             let f = &c.farm;
-            alloc::format!("{:?}:{}:{}:{}:{:?} ", c.species, (f.young * 0.1) as i32, (f.full * 0.1) as i32, (f.wares * 0.1) as i32, f.tie)
+            let n = &c.nature;
+            alloc::format!("{:?}:{}:{}:{}:{:?}:{}{}{}{}:{} ", c.species, (f.young * 0.1) as i32, (f.full * 0.1) as i32, (f.wares * 0.1) as i32, f.tie, n.tame as u8, n.stage, n.plates, n.meals, c.master)
         });
         all.chain(farm).collect()
     }
@@ -531,6 +537,8 @@ impl Demo {
             }
             Scene::Peaks => return,
             Scene::Portraits(at) => return portraits::act(s, at, now.wrapping_sub(self.begin)),
+            Scene::Spiders(at) => return spiders::act(s, at, now.wrapping_sub(self.begin)),
+            Scene::Lure => return spiders::lure(s),
             Scene::Cast(at) => return portraits::stand(s, at, now.wrapping_sub(self.begin)),
             Scene::Apprentice(at) if second != self.stage => {
                 return self.missed(second).for_each(|second| apprentice::act(s, at, second));

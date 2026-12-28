@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 38;
+pub const VERSION: u16 = 39;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -137,6 +137,8 @@ pub struct Beast {
     pub master: u32,
     pub order: Order,
     pub farm: Farm,
+    /// What spiders are like, see `Nature::to_u16`.
+    pub nature: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -549,7 +551,7 @@ impl ToGuest {
                 o.u16(list.len() as u16);
                 for b in list {
                     o.u32(b.id).u8(b.species as u8).v3(b.pos).f32(b.ahead[0]).f32(b.ahead[2]).f32(b.stride);
-                    o.u8(b.health).u8(b.hurt as u8).u32(b.master).u8(b.order as u8);
+                    o.u8(b.health).u8(b.hurt as u8).u32(b.master).u8(b.order as u8).u16(b.nature);
                     let (kind, f) = (match b.farm.tie { Tie::Free => 0, Tie::Hand(_) => 1, Tie::Post(_) => 2 }, &b.farm);
                     o.u8(f.kept as u8 | (f.wares <= 0.0) as u8 * 2 | f.lying as u8 * 4 | f.alert as u8 * 32 | (f.carries > 0.0) as u8 * 64 | kind << 3);
                     o.u8(f.genes.to_u8());
@@ -752,6 +754,11 @@ impl ToGuest {
                     Bite::Snapped => (3, 0, 0.0),
                     Bite::Escaped => (4, 0, 0.0),
                     Bite::Caught(kind, weight) => (5, kind as u8, weight),
+                    Bite::Grips => (6, 0, 0.0),
+                    Bite::Tamed => (7, 0, 0.0),
+                    Bite::Silk => (8, 0, 0.0),
+                    Bite::Enraged => (9, 0, 0.0),
+                    Bite::Off => (10, 0, 0.0),
                 };
                 Out::new(24).u8(n).u8(kind).f32(weight).done()
             }
@@ -810,7 +817,7 @@ impl ToGuest {
             6 => Self::People(r.list(25, |r| {
                 Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: Outfit::from_u8(r.u8()?)?, bed: if r.u8()? == 1 { Some(r.cell()?) } else { None } })
             })?),
-            7 => Self::Beasts(r.list(39, |r| {
+            7 => Self::Beasts(r.list(41, |r| {
                 Some(Beast {
                     id: r.u32()?,
                     species: Species::from_u8(r.u8()?)?,
@@ -821,6 +828,7 @@ impl ToGuest {
                     hurt: r.flag()?,
                     master: r.u32()?,
                     order: Order::from_u8(r.u8()?)?,
+                    nature: r.u16().filter(|n| crate::life::spider::Nature::from_u16(*n).is_some())?,
                     farm: r.farm()?,
                 })
             })?),
@@ -881,7 +889,7 @@ impl ToGuest {
             23 => Self::Lines(r.list(18, |r| Some((r.u32()?, r.place()?, State::from_u8(r.u8()?)?, r.u8()?))).filter(|l| l.len() <= 32)?),
             24 => {
                 let (n, kind, weight) = (r.u8()?, fish::Kind::from_u8(r.u8()?)?, r.f32()?.clamp(0.0, 50.0));
-                let all = [Bite::Splash, Bite::Bites, Bite::Hooked, Bite::Snapped, Bite::Escaped, Bite::Caught(kind, weight)];
+                let all = [Bite::Splash, Bite::Bites, Bite::Hooked, Bite::Snapped, Bite::Escaped, Bite::Caught(kind, weight), Bite::Grips, Bite::Tamed, Bite::Silk, Bite::Enraged, Bite::Off];
                 Self::Angled(*all.get(n as usize)?)
             }
             27 => Self::Labs {
