@@ -38,6 +38,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "trace_icmp_matches_protocol_and_quoted_target", run: test_trace_icmp_transport },
         TestCase { name: "trace_udp_probe_answers_match", run: test_trace_udp },
         TestCase { name: "udp_broadcast_is_heard_locally", run: test_local_broadcast },
+        TestCase { name: "udp_ports_belong_to_a_user", run: test_udp_owner },
         TestCase { name: "trace_tcp_probe_answers_match", run: test_trace_tcp },
         TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
         TestCase { name: "tcp_segments_fit_peer_and_path", run: test_tcp_segment_size },
@@ -282,6 +283,36 @@ fn test_local_broadcast(ctx: &mut TestContext) {
     ctx.expect_true(udp::recv(TO).is_none(), "and hears it once");
     udp::unbind(FROM);
     udp::unbind(TO);
+}
+
+fn test_udp_owner(ctx: &mut TestContext) {
+    use crate::net::udp::{self, kunit_hooks::give};
+    use crate::syscall::handlers::net::{sys_udp_set_opt, sys_udp_unbind};
+    const PORT: u16 = 47_813;
+    const FROM: u16 = 47_814;
+    let here = Ipv4Addr([127, 0, 0, 1]);
+    let me = crate::task::scheduler::current_thread_uid();
+    let tid = crate::task::scheduler::current_tid();
+    if !udp::bind(PORT) {
+        udp::init(); // the tests run before the network starts
+        udp::bind(PORT);
+    }
+    ctx.expect_true(udp::open_to_current(PORT), "one's own port");
+    give(PORT, tid + 1, me);
+    ctx.expect_true(udp::settings_for_current(PORT) == Some((me, 0)), "a port of another thread of the same user");
+    ctx.expect_true(sys_udp_set_opt(PORT as u32, udp::SO_BROADCAST, 1) == 0, "with its options");
+
+    give(PORT, tid + 1, me + 1);
+    udp::send(here, FROM, PORT, b"private");
+    ctx.expect_true(!udp::open_to_current(PORT), "no sending from the port of another user");
+    ctx.expect_true(sys_udp_set_opt(PORT as u32, udp::SO_BROADCAST, 0) == u32::MAX, "nor changing it");
+    ctx.expect_true(sys_udp_unbind(PORT as u32) == u32::MAX, "nor taking it away");
+    ctx.expect_true(udp::recv_as(PORT, Some(me)).is_none(), "nor reading, also if it changed hands while waiting");
+    ctx.expect_true(udp::recv_as(PORT, Some(me + 1)).is_some_and(|d| d.data == b"private"), "it is still there for its user");
+
+    give(PORT, tid + 1, me);
+    ctx.expect_true(sys_udp_unbind(PORT as u32) == 0, "the same user gives it back");
+    ctx.expect_true(udp::open_to_current(PORT), "a number that nobody has bound");
 }
 
 fn test_trace_tcp(ctx: &mut TestContext) {

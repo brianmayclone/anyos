@@ -34,18 +34,21 @@ pub(super) struct PortConfig {
     broadcast: bool,
     timeout_ms: u32,
     owner_tid: u32,
+    /// Only this user can use the port by its number.
+    user: u16,
     /// Set if the program is only for its own user.
     audience: Option<Audience>,
 }
 
 impl PortConfig {
-    fn new(tid: u32, audience: Option<Audience>) -> Self {
+    fn new(tid: u32, (user, audience): (u16, Option<Audience>)) -> Self {
         PortConfig {
             queue: VecDeque::new(),
             arrivals: 0,
             broadcast: false,
             timeout_ms: 0,
             owner_tid: tid,
+            user,
             audience,
         }
     }
@@ -78,7 +81,7 @@ pub fn bind_ephemeral() -> Option<u16> {
     const FIRST: u32 = 49152;
     const SPAN: u32 = 60999 - FIRST + 1;
     let stack = namespace::current();
-    let audience = Audience::of_current();
+    let binder = udp_audience::binder();
     let mut ports = stack.udp.lock();
     let map = ports.as_mut()?;
     let start = stack.next_udp.load(Ordering::Relaxed);
@@ -86,7 +89,7 @@ pub fn bind_ephemeral() -> Option<u16> {
         let offset = (start + step) % SPAN;
         let port = (FIRST + offset) as u16;
         if let Entry::Vacant(slot) = map.entry(port) {
-            slot.insert(PortConfig::new(0, audience));
+            slot.insert(PortConfig::new(0, binder));
             stack.next_udp.store(offset + 1, Ordering::Relaxed);
             return Some(port);
         }
@@ -97,30 +100,40 @@ pub fn bind_ephemeral() -> Option<u16> {
 /// Bind to a UDP port with an explicit owner TID. Used by internal callers.
 pub fn bind_with_tid(port: u16, tid: u32) -> bool {
     let stack = &*namespace::current();
-    let audience = Audience::of_current();
+    let binder = udp_audience::binder();
     let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if map.contains_key(&port) {
             return false; // already bound
         }
-        map.insert(port, PortConfig::new(tid, audience));
+        map.insert(port, PortConfig::new(tid, binder));
         true
     } else {
         false
     }
 }
 
-/// Whether the running program may use a port by its number. Descriptors do
-/// not need this.
+/// Whether the running program may send from a port by its number. Nobody can
+/// speak for the port of another user. Descriptors do not need this.
 pub fn open_to_current(port: u16) -> bool {
-    if !udp_audience::used() {
-        return true;
-    }
-    let user = crate::task::scheduler::current_thread_uid();
+    settings_for_current(port).is_some()
+}
+
+/// The user of a port and its timeout for receiving, None if it belongs to
+/// somebody else. Threads and programs of one user can share a port.
+pub fn settings_for_current(port: u16) -> Option<(u16, u32)> {
+    let tid = crate::task::scheduler::current_tid();
     let stack = &*namespace::current();
-    let ports = stack.udp.lock();
-    let audience = ports.as_ref().and_then(|map| map.get(&port)).and_then(|cfg| cfg.audience.as_ref());
-    audience.is_none_or(|a| a.belongs_to(user))
+    let find = || {
+        let ports = stack.udp.lock();
+        ports.as_ref().and_then(|map| map.get(&port)).map(|cfg| (cfg.owner_tid, cfg.user, cfg.timeout_ms))
+    };
+    match find() {
+        // Whoever has bound it needs no look at the accounts.
+        Some((owner, user, timeout)) if owner == tid => Some((user, timeout)),
+        Some((_, user, timeout)) => (user == crate::task::scheduler::current_thread_uid()).then_some((user, timeout)),
+        None => Some((crate::task::scheduler::current_thread_uid(), 0)),
+    }
 }
 
 /// Remember whom the port of the running program has asked, None for a group.
@@ -185,18 +198,6 @@ pub fn set_opt(port: u16, opt: u32, val: u32) -> bool {
     } else {
         false
     }
-}
-
-/// Get the receive timeout for a bound port (ms). Returns 0 if not bound or non-blocking.
-pub fn get_timeout_ms(port: u16) -> u32 {
-    let stack = &*namespace::current();
-    let ports = stack.udp.lock();
-    if let Some(map) = ports.as_ref() {
-        if let Some(cfg) = map.get(&port) {
-            return cfg.timeout_ms;
-        }
-    }
-    0
 }
 
 /// Check if broadcast is enabled on a port.
@@ -273,10 +274,16 @@ pub(super) fn send_raw(
 
 /// Receive a UDP datagram on a bound port (non-blocking)
 pub fn recv(port: u16) -> Option<UdpDatagram> {
+    recv_as(port, None)
+}
+
+/// The same, with a user only while the port belongs to them. It can change
+/// hands while a program waits.
+pub fn recv_as(port: u16, user: Option<u16>) -> Option<UdpDatagram> {
     let stack = &*namespace::current();
     let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
-        if let Some(cfg) = map.get_mut(&port) {
+        if let Some(cfg) = map.get_mut(&port).filter(|cfg| user.is_none_or(|user| user == cfg.user)) {
             return cfg.queue.pop_front();
         }
     }
@@ -316,13 +323,13 @@ pub fn recv_available(port: u16) -> u32 {
     0
 }
 
-/// Receive a UDP datagram with timeout (blocking with polling)
-pub fn recv_timeout(port: u16, timeout_ticks: u32) -> Option<UdpDatagram> {
+/// Receive a UDP datagram with timeout (blocking with polling), see `recv_as`.
+pub fn recv_timeout(port: u16, user: Option<u16>, timeout_ticks: u32) -> Option<UdpDatagram> {
     let start = crate::arch::hal::timer_current_ticks();
     loop {
         super::poll();
 
-        if let Some(dgram) = recv(port) {
+        if let Some(dgram) = recv_as(port, user) {
             return Some(dgram);
         }
 
@@ -494,4 +501,16 @@ pub fn list_bindings() -> Vec<UdpBindInfo> {
         }
     }
     result
+}
+
+#[cfg(feature = "kunit")]
+pub mod kunit_hooks {
+    use super::*;
+
+    /// As if a thread of another user had bound the port.
+    pub fn give(port: u16, tid: u32, user: u16) {
+        if let Some(cfg) = namespace::current().udp.lock().as_mut().and_then(|map| map.get_mut(&port)) {
+            (cfg.owner_tid, cfg.user) = (tid, user);
+        }
+    }
 }

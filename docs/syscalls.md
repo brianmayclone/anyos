@@ -233,8 +233,8 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 150 | `udp_bind` | port | 0 or error | Bind to UDP port, create receive queue. Ports below 1024 need root; port 68 (kernel DHCP client) is refused for everyone |
-| 151 | `udp_unbind` | port | 0 | Release UDP port binding |
+| 150 | `udp_bind` | port | 0 or error | Bind to UDP port, create receive queue. Ports below 1024 need root; port 68 (kernel DHCP client) is refused for everyone. Until it is released, only programs of the same user can receive from it, send from it, change its options or release it |
+| 151 | `udp_unbind` | port | 0 or error | Release UDP port binding |
 | 152 | `udp_sendto` | params_ptr | bytes_sent or error | Send datagram. Params: 20 bytes [dst_ip:4, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32, flags:u32]; flags bit 0 = force broadcast, bit 31 (`UDP_SEND_PTR64`) = 24-byte block with the upper 32 bits of data_ptr at offset 20 |
 | 153 | `udp_recvfrom` | port, buf_ptr, buf_len | total_bytes | Receive datagram. Header: [src_ip:4, src_port:u16, payload_len:u16] + payload |
 | 154 | `udp_set_opt` | port, opt, val | 0 or error | Set socket option. opt: 1=SO_BROADCAST, 2=SO_RCVTIMEO (ms, 0=non-blocking) |

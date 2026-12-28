@@ -208,7 +208,7 @@ fn exchange(server: Ipv4Addr, query: &[u8], txid: u16) -> Result<Vec<u8>, &'stat
         let start = crate::arch::hal::timer_current_ticks();
         loop {
             let left = wait.saturating_sub(crate::arch::hal::timer_current_ticks().wrapping_sub(start));
-            let Some(dgram) = super::udp::recv_timeout(src_port, left) else { break };
+            let Some(dgram) = super::udp::recv_timeout(src_port, None, left) else { break };
             match classify(&dgram.data, txid) {
                 Reply::Final => {
                     result = Ok(dgram.data);

@@ -13,6 +13,12 @@ pub fn used() -> bool {
     USED.load(Ordering::Acquire)
 }
 
+/// The user of the running program, and the audience if there is a limit.
+pub fn binder() -> (u16, Option<Audience>) {
+    let user = crate::task::scheduler::current_thread_uid();
+    (user, crate::task::scheduler::listens_only_locally().then(|| Audience::new(user)))
+}
+
 /// UDP has no connections. Besides the programs of the same user on this
 /// computer, only those can send something that the program has asked before,
 /// such as a name server.
@@ -26,11 +32,6 @@ impl Audience {
     pub fn new(user: u16) -> Self {
         USED.store(true, Ordering::Release);
         Audience { user, asked: VecDeque::new() }
-    }
-
-    /// For the running program, None if everyone may reach it.
-    pub fn of_current() -> Option<Self> {
-        crate::task::scheduler::listens_only_locally().then(|| Self::new(crate::task::scheduler::current_thread_uid()))
     }
 
     pub fn belongs_to(&self, user: u16) -> bool {

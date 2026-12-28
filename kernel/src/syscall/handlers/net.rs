@@ -1046,6 +1046,9 @@ pub fn sys_udp_sendto(params_ptr: u64) -> u32 {
         None => return u32::MAX,
     };
 
+    if !crate::net::udp::open_to_current(src_port) {
+        return u32::MAX;
+    }
     let ok = if flags & 1 != 0 {
         // Force broadcast flag — skip SO_BROADCAST check
         crate::net::udp::send_unchecked(dst_ip, src_port, dst_port, &data)
@@ -1071,18 +1074,17 @@ pub fn sys_udp_recvfrom(port: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     }
 
     let port16 = port as u16;
-    if !crate::net::udp::open_to_current(port16) {
+    let Some((user, timeout_ms)) = crate::net::udp::settings_for_current(port16) else {
         return u32::MAX;
-    }
-    let timeout_ms = crate::net::udp::get_timeout_ms(port16);
+    };
 
     let dgram = if timeout_ms == 0 {
         // Non-blocking: poll once then try
         crate::net::poll();
-        crate::net::udp::recv(port16)
+        crate::net::udp::recv_as(port16, Some(user))
     } else {
         let timeout_ticks = timeout_ms * crate::arch::hal::timer_frequency_hz() as u32 / 1000;
-        crate::net::udp::recv_timeout(port16, if timeout_ticks == 0 { 1 } else { timeout_ticks })
+        crate::net::udp::recv_timeout(port16, Some(user), if timeout_ticks == 0 { 1 } else { timeout_ticks })
     };
 
     match dgram {
@@ -1152,6 +1154,9 @@ pub fn sys_udp_sendto_v6(params_ptr: u64) -> u32 {
         Some(v) => v,
         None => return u32::MAX,
     };
+    if !crate::net::udp::open_to_current(src_port) {
+        return u32::MAX;
+    }
     if crate::net::udp::send_v6(crate::net::types::Ipv6Addr(dst), src_port, dst_port, &data) {
         crate::task::scheduler::record_net_tx(data_len as u64);
         data_len
@@ -1176,16 +1181,15 @@ fn udp_recvfrom_v6_impl(port: u32, buf_ptr: u64, buf_len: u32, scoped: bool, wan
     }
 
     let port16 = port as u16;
-    if !crate::net::udp::open_to_current(port16) {
+    let Some((user, timeout_ms)) = crate::net::udp::settings_for_current(port16) else {
         return u32::MAX;
-    }
-    let timeout_ms = crate::net::udp::get_timeout_ms(port16);
+    };
     let dgram = if timeout_ms == 0 {
         crate::net::poll();
-        crate::net::udp::recv(port16)
+        crate::net::udp::recv_as(port16, Some(user))
     } else {
         let timeout_ticks = timeout_ms * crate::arch::hal::timer_frequency_hz() as u32 / 1000;
-        crate::net::udp::recv_timeout(port16, if timeout_ticks == 0 { 1 } else { timeout_ticks })
+        crate::net::udp::recv_timeout(port16, Some(user), if timeout_ticks == 0 { 1 } else { timeout_ticks })
     };
 
     match dgram {
@@ -1224,7 +1228,7 @@ fn udp_recvfrom_v6_impl(port: u32, buf_ptr: u64, buf_len: u32, scoped: bool, wan
 /// arg1=port, arg2=opt (1=SO_BROADCAST, 2=SO_RCVTIMEO), arg3=val.
 /// Returns 0 on success, u32::MAX on error.
 pub fn sys_udp_set_opt(port: u32, opt: u32, val: u32) -> u32 {
-    if port == 0 || port > 65535 {
+    if port == 0 || port > 65535 || !crate::net::udp::open_to_current(port as u16) {
         return u32::MAX;
     }
     if crate::net::udp::set_opt(port as u16, opt, val) {
