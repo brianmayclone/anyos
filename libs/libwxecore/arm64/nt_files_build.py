@@ -43,6 +43,8 @@ def build(work, src, cc, run):
         setter,
         files[files.index('DISPATCH_IMPORT int GetFileInformationByHandle'):],
         query,
+        # Keep the PE32+ status codes for unsupported EAs and native pipes.
+        section((win / 'nt_information.c').read_text(), '// Files here have no extended attributes.', '#endif'),
         '#include "child.h"',
         'typedef u16 Unit; typedef struct { u16 length, capacity; const u16 *buffer; } NtKeyString;',
         '#define copy __builtin_memcpy',

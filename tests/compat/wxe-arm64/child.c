@@ -29,6 +29,7 @@ void mainCRTStartup(void) {
     while (*arg && *arg != ' ') ++arg;
     if (!*arg) ExitProcess(42); // Standalone invocation.
     while (*arg == ' ') ++arg;
+    if (same(arg, L"child 42")) ExitProcess(37); // _spawnvp from wxe-gitapi.
     if (same(arg, L"streams")) {
         struct { U32 size, pad[14], flags, rest[4]; void *handles[3]; } info;
         GetStartupInfoW(&info);
