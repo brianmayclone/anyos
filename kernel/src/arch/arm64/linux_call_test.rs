@@ -63,8 +63,9 @@ const READ_ONLY_POINTER: u64 = 0x9abc;
 static WORKER: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn leader() {
-    let new = scheduler::create_thread_in_current_process(CODE, DATA, 0, "kunit/linux", 100);
+    let new = scheduler::prepare_thread_in_current_process(CODE, DATA, 0, "kunit/linux", 100, false);
     scheduler::set_thread_user_gs_base(new, READ_ONLY_POINTER);
+    scheduler::publish_worker(new);
     WORKER.store(new, Ordering::Release);
     loop {
         scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(10));
