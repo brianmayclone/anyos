@@ -474,7 +474,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Created a file, the list shows it. |
 | [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ? | Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
-| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. anyOS 0.5.7397 VM (#2218). Installed the APK and opened an Open Camera MP4 from Downloads. The picture moved and the capture contained its 1 kHz tone. The player declined an audio-only M4A. Seeking required dragging the slider in an earlier test. |
+| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. anyOS 0.5.7397 VM (#2218). Installed the APK and opened an Open Camera MP4 from Downloads. The picture moved and the capture contained its 1 kHz tone. The player declined an audio-only M4A. Seeking required dragging the slider in an earlier test. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the HTTPS download failed before installation. Playback could not be retested. |
 | [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
 | [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, the list shows it. |
@@ -543,7 +543,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
 | [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ✓ | Took a first pair of tiles away. |
 | [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Removed pairs of tiles in the first level. |
-| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.5.7397 VM (#2218). Saved a 13.7 s stereo AAC-LC file at 44.1 kHz and started playback. The recording was silent until the simulated microphone was allowed, then contained its 1 kHz tone. A previous test without a microphone recorded silence. |
+| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.5.7397 VM (#2218). Saved a 13.7 s stereo AAC-LC file at 44.1 kHz and started playback. The recording was silent until the simulated microphone was allowed, then contained its 1 kHz tone. A previous test without a microphone recorded silence. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the App Store installed the app. It opened again after a cold start and reached the M4A settings. |
 | [Audio Spectrum Analyzer 3.2](axe/apps.md) | Android · AXE | ? | ✓ | Showed a test tone of 1 kHz at 999.9 Hz. |
 | [Tuner (Bill Farmer) 1.58](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
 | [Tuner (Michael Moessner) 10.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. |
