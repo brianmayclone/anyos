@@ -5,6 +5,7 @@ use crate::{
     t,
 };
 use alloc::{format, string::String, vec, vec::Vec};
+use libdevices::names;
 use anyos_std::{display, sys};
 
 pub struct Device {
@@ -54,26 +55,13 @@ impl Device {
     }
 }
 
-fn pci_name([class, sub, interface]: [u8; 3]) -> &'static str {
-    match (class, sub, interface) {
-        (1, 0, _) => "SCSI",
-        (1, 1, _) => "IDE",
-        (1, 6, 1) => "SATA AHCI",
-        (1, 6, _) => "SATA",
-        (1, 8, 2) => "NVMe",
-        (2, 0, _) => "Ethernet",
-        (3, 0, _) => "VGA",
-        (4, 3, _) => "HD Audio",
-        (6, 0, _) => t("Host bridge", "Hostbrücke"),
-        (6, 1, _) => t("ISA bridge", "ISA-Brücke"),
-        (6, 4, _) => t("PCI bridge", "PCI-Brücke"),
-        (12, 3, 0) => "USB UHCI",
-        (12, 3, 0x10) => "USB OHCI",
-        (12, 3, 0x20) => "USB EHCI",
-        (12, 3, 0x30) => "USB xHCI",
-        (12, 3, 0x40) => t("USB4 host interface", "USB4-Hostschnittstelle"),
-        (12, 5, _) => "SMBus",
-        _ => "PCI",
+/// What the device is and who made it, for one that nothing else names
+fn pci_name(p: &sys::PciDeviceInfo) -> String {
+    let (english, german) = names::role(p.class);
+    let role = t(english, german);
+    match names::maker(p.vendor) {
+        Some(maker) => format!("{maker} {role}"),
+        None => format!("{role} · {:04X}:{:04X}", p.vendor, p.product),
     }
 }
 
@@ -143,15 +131,14 @@ fn hardware(devices: &mut Vec<Device>) {
     let pci = sys::pci_devices().unwrap_or_default();
     for p in &pci {
         let address = format!("{:02x}:{:02x}.{}", p.bus, p.device, p.function);
-        let role = pci_name(p.class);
         let windows = sys::windows_driver_status([p.bus, p.device, p.function]);
         let packaged = windows.as_ref().map(|w| &w[0]).filter(|n| !n.is_empty());
         let name = if let Some(name) = packaged {
             name.clone()
         } else if let Some(product) = platform_details::product(p) {
             String::from(product)
-        } else if p.driver.is_empty() {
-            format!("{role} · {:04X}:{:04X}", p.vendor, p.product)
+        } else if matches!(p.driver.as_str(), "" | "Driver module") {
+            pci_name(p)
         } else {
             p.driver.clone()
         };

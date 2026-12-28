@@ -485,8 +485,11 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
     let mut out = alloc::vec![0; devices.len() * stride];
     for (dev, row) in devices.iter().zip(out.chunks_exact_mut(stride)) {
         row[..3].copy_from_slice(&[dev.bus, dev.device, dev.function]);
-        // Bridges are managed by PCI enumeration and skipped by the binder.
-        row[3] = if dev.class_code == 6 { 0 } else { 2 };
+        // Bridges are managed by PCI enumeration and skipped by the binder. Memory
+        // of the chipset, interrupt controllers, timers and the IOMMU need no
+        // driver of their own either: the kernel finds them another way.
+        let served = matches!((dev.class_code, dev.subclass), (5 | 6, _) | (8, 0..=4 | 6));
+        row[3] = if served { 0 } else { 2 };
         row[4..6].copy_from_slice(&dev.vendor_id.to_le_bytes());
         row[6..8].copy_from_slice(&dev.device_id.to_le_bytes());
         row[8..12].copy_from_slice(&[dev.class_code, dev.subclass, dev.prog_if, dev.revision_id]);
