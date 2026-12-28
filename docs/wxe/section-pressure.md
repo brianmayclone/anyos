@@ -64,6 +64,42 @@ across the three pairs. During the second pair the kernel heap grew from
 40,960 to 45,056 KiB. The timing and size of the larger changes varied
 between runs. No exact cause has been established.
 
+## Longer run on the same image
+
+Two initial controls, six pressure and control pairs and four more
+controls ran in a fresh VM. All six pressure processes exited with 139,
+all twelve controls with 0. AMID stayed up. The first attempt to collect
+this longer series stopped after four pairs when kernel output split a
+serial marker. The table uses only the complete repeat.
+
+All memory values are in KiB. Heap columns show total and used space
+after the control. The last column shows `LARGE_PAGES` after mapping,
+at launcher exit and three seconds later. Each pressure run had the same
+counter readings as its paired control. The counter started at zero
+before every launch. All swap slots were free at every measurement.
+
+| Step | Free after pressure | Free after control | Heap total | Heap used | Charged pages |
+|---|---:|---:|---:|---:|---:|
+| Initial 1 | — | 3,647,888 | 40,960 | 31,388 | 393,216 / 0 / 0 |
+| Initial 2 | — | 3,647,716 | 40,960 | 31,391 | 393,216 / 0 / 0 |
+| Pair 1 | 3,651,140 | 3,647,536 | 40,960 | 31,372 | 393,216 / 0 / 0 |
+| Pair 2 | 3,651,116 | 3,635,716 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Pair 3 | 3,645,948 | 3,635,176 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Pair 4 | 3,645,924 | 3,645,904 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Pair 5 | 3,645,900 | 3,635,128 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Pair 6 | 3,645,876 | 3,635,104 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Extra 1 | — | 3,634,580 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Extra 2 | — | 3,634,568 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Extra 3 | — | 3,634,560 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+| Extra 4 | — | 3,634,560 | 45,056 | 31,372 | 393,216 / 0 / 0 |
+
+The heap grew by 4,096 KiB in pair 2. Its size and used space at each
+subsequent control stayed constant. Physical memory free after control
+4 rose by 10,728 KiB, then fell by 10,776 KiB at control 5. The final
+four changes were −524, −12, −8 and 0 KiB. The last reading was 13,156 KiB
+below the second initial control. The higher and lower readings recurred
+despite the section charge returning to zero each time.
+
 ## Separate checks
 
 - A native swap test read back the pattern after paging and restored all
