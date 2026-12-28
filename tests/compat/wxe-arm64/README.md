@@ -32,6 +32,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
 | wxe-watch.exe | Directory additions, removal and cancellation via IOCP |
 | wxe-term.exe | Console handles, modes, titles, code page and screen state |
+| wxe-events.exe | Ctrl+C and Ctrl+Break: order of the handlers, process groups, a handler set in DllMain, and one that hangs. Ends with 0 |
 | wxe-heap.exe | Process and private heaps, enumeration, limits, locking and destruction |
 | wxe-fiber.exe | Repeated stack switches, stack bounds and fiber-local callbacks |
 | wxe-fiberseh.exe | Catch a software exception inside a fiber via the vcruntime140 SEH handler |

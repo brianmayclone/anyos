@@ -11,7 +11,7 @@ SetConsoleTitleA SetConsoleTitleW GetConsoleTitleA GetConsoleTitleW
 GetNumberOfConsoleInputEvents FlushConsoleInputBuffer
 PeekConsoleInputA PeekConsoleInputW ReadConsoleInputA ReadConsoleInputW
 ReadConsoleA ReadConsoleW GetConsoleProcessList GetCurrentConsoleFontEx
-AllocConsole FreeConsole
+AllocConsole FreeConsole SetConsoleCtrlHandler GenerateConsoleCtrlEvent
 """.split()
 
 
@@ -22,6 +22,6 @@ def build(work, src, cc, run):
         f'#pragma comment(linker, "/export:{name}")\n' for name in EXPORTS))
     shared(work, src, cc, run, 'console', [
         'arm64/console', 'win32/console', 'win32/console_line',
-        'win32/console_input', 'win32/console_window',
+        'win32/console_input', 'win32/console_window', 'win32/console_events',
     ], EXPORTS)
     return work / 'console.obj'

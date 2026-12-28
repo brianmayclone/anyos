@@ -36,7 +36,8 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     if (limits) { SetLastError(50); return 0; }
     u32 priority = flags & PRIORITY_CLASSES;
     u32 mode = wide | 64 | show | (flags & 4 ? 128 : 0) | (cwd ? 2 : 0) |
-               (env ? 4 : 0) | (attrs && attrs->handles ? 16 : 0);
+               (env ? 4 : 0) | (attrs && attrs->handles ? 16 : 0) |
+               (flags & 0x200 ? 0x40000 : 0); // CREATE_NEW_PROCESS_GROUP
     mode |= priority == IDLE_CLASS ? 1u << 16 : priority == BELOW_CLASS ? 2u << 16 :
             priority == NORMAL_CLASS ? 3u << 16 : priority ? 8 : 0;
     uintptr_t options[6] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)env,

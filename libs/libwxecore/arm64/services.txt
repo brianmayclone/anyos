@@ -163,3 +163,4 @@
 328 ConsoleProcesses
 327 RawNext
 31c RemoteMemory
+32f ConsoleEvents

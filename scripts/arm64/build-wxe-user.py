@@ -12,6 +12,7 @@ repo = Path(__file__).resolve().parents[2]
 src = repo / 'libs/libwxecore'
 arm = src / 'arm64'
 sys.path.insert(0, str(arm))
+import event_probe
 import security_build
 import spawn_build
 import iocp_build
@@ -291,6 +292,7 @@ def build_probes(work, images):
             *(work / (lib + '.lib') for lib in libs),
             *([shell_build.resource(work, run)] if name == 'version' else []))
         images[exe.stem] = exe
+    images.update(event_probe.build(work, repo / 'tests/compat', cc, link, run))
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
         obj = work / ('wxe-' + name + '.obj')
         run(*cc, '-fms-extensions', '-fexceptions', *defines, tests / 'library.c', '-o', obj)
