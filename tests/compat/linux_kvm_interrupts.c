@@ -110,7 +110,9 @@ int main(void) {
 
     struct sigaction action = {.sa_handler = kick};
     CHECK(sigaction(SIGALRM, &action, NULL) == 0);
-    struct itimerval every = {{0, 10000}, {0, 10000}};
+    /* Longer than a signal takes with its lines in the serial log. On a busy
+     * host that is 11 ms, and the program would only handle signals. */
+    struct itimerval every = {{0, 20000}, {0, 20000}};
     CHECK(setitimer(ITIMER_REAL, &every, NULL) == 0);
 
     unsigned sent = 0, late = 0, kicks = 0;
