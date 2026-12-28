@@ -47,6 +47,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Diff compares large files that have little in common.** The memory and time it needs now have a limit. Before, two files with some thousand different lines could need more memory than the computer has.
 - **Escape no longer closes a Finder window.** It only ends renaming.
 - **The overview of windows and their keys (Ctrl+Escape) fits on small and strongly enlarged screens.** Its title now appears in the language of the user.
+- **Selecting several rows of a table with Shift starts at the right row.** After a program had cleared or changed the selection, the range still began at a row clicked before.
 
 ## 0.5.7570 (2026-12-28)
 

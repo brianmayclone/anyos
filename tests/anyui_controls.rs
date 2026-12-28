@@ -82,6 +82,12 @@ mod long_text_tests;
 mod icon_button {
     pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
 }
+#[path = "../libs/libanyui/src/sort_key.rs"]
+mod sort_key;
+#[path = "../libs/libanyui/src/controls/data_grid.rs"]
+mod data_grid;
+#[path = "anyui/table_selection.rs"]
+mod table_selection_tests;
 #[path = "../libs/libanyui/src/controls/tabbar.rs"]
 mod tabbar;
 #[path = "anyui/tabs.rs"]
@@ -170,6 +176,7 @@ macro_rules! log {
 }
 mod draw {
     use crate::{color::Color, rect::Rect, renderer::Renderer, surface::RenderSurface, theme};
+    pub const DEFAULT_FONT_ID: u16 = 0;
     pub struct Surface(pub *mut u32, pub u32, pub u32);
     pub struct Bounds {
         pub x: i32,
