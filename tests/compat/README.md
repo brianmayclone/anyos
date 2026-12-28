@@ -89,6 +89,10 @@ USB-C-Stromversorgung und Display-Ausgabe benötigen separate Hardwaretests.
 
 ## DPI
 
+Der [Startvergleich zur Skalierung](startup_scale.md) zeigt, wie sich die
+Reihenfolge von Konfigurationsdienst und Monitorlayout auf die Anmeldung
+und den Desktop auswirkt.
+
 Für einen Gast mit 2560×1440 bei 150 % (144 DPI) baut der folgende Aufruf
 eine XCB-Anwendung und zwei PE32+-Programme. Die Argumente nach dem
 Ausgabeordner sind Breite, Höhe und effektive DPI. Ohne diese Angaben gilt
