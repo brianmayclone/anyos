@@ -45,6 +45,16 @@ Select a device to see its **Search ID**. Look it up in the
 [driver list](../driver-compatibility.md). More:
 [Device Manager](../device-manager.md) · [Windows drivers in anyOS](../windows-drivers.md).
 
+## A device does not work
+
+[Report it](Report-a-problem.md) with its Search ID. A developer can then give you a ticket
+number for the app **Remote Driver Assistance**. After you agree with your password, the
+computer signs out and sends its list of devices and its system messages, encrypted, over
+the internet. You can stop it at any time with **End**.
+
+In the stable versions the developer can only read this information and cannot try any
+drivers. Without a ticket the app does nothing.
+
 ## Printers
 
 Open **Settings → Devices → Printers** as administrator. See

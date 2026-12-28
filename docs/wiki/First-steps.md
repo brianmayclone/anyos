@@ -17,6 +17,18 @@ this later in **Settings → Apps**.
 
 ![Question about the rights of a program](../../assets/screenshots/anyos-permission.png)
 
+## Microphone, sound and screen
+
+anyOS asks when a program wants to record from the microphone, record what the computer
+plays, use the camera or record the screen. The question names the program. Choose
+**Allow once** or **Deny**. To end a recording, open the sound menu in the menu bar and
+choose **Stop recording**.
+
+## Videos
+
+**Video Player** plays videos with sound. Change the volume with the slider or with the
+up and down arrow keys.
+
 ## Useful keys
 
 | Keys | What happens |
