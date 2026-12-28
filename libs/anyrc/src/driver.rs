@@ -210,6 +210,9 @@ pub fn compile(
     let mut checker = TypeChecker::new(&interner, &resolve_result);
     let typeck_result = checker.check_crate(&hir);
     if !typeck_result.errors.is_empty() {
+        // A missing tuple slot can already cause a field lookup error.
+        crate::loader::private_layout::check_uses(&typeck_result, &interner, &[])
+            .map_err(|message| vec![link_diagnostic(message)])?;
         return Err(typeck_result.errors);
     }
 
@@ -229,6 +232,8 @@ pub fn compile(
     );
     let mut mir_bodies = crate::core_methods::remove_unused(mir_bodies, &interner);
 
+    crate::loader::private_layout::check_uses(&typeck_result, &interner, &mir_bodies)
+        .map_err(|message| vec![link_diagnostic(message)])?;
     let call_target_errors = validate_mir_call_targets(&mir_bodies, &interner);
     if !call_target_errors.is_empty() {
         return Err(call_target_errors);

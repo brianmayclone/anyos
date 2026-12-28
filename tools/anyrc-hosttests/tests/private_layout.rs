@@ -9,6 +9,7 @@ fn private_field_storage_survives_import() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("storage.rlib");
     let source = "pub struct Storage { bytes: [u8; 40] }
+        pub fn discard(s: Storage) {}
         impl Storage { pub fn new() -> Storage { Storage { bytes: [7u8; 40] } } }";
     let opts = CompileOptions {
         crate_name: Some("storage".into()),
@@ -54,6 +55,7 @@ fn private_field_storage_survives_import() {
     old.truncate(offset);
     assert!(unpack_rlib(&old).is_some());
     std::fs::write(&path, old).unwrap();
+    compile("pub fn unrelated() -> u8 { 1 }", "caller.rs", &caller).unwrap();
     let errors = compile(probe, "caller.rs", &caller).unwrap_err();
     assert!(errors
         .iter()

@@ -6,6 +6,9 @@ use crate::codegen::layout::Layouts;
 use crate::hir::{HirItem, HirItemKind};
 use crate::intern::Interner;
 use crate::prelude::*;
+use crate::typeck::{TyKind, TypeckResult};
+
+const MISSING: &str = "<missing layout>";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrivateLayout {
@@ -32,7 +35,8 @@ fn visit(
 ) {
     for item in items {
         match &item.kind {
-            HirItemKind::Mod(m) if m.vis == Visibility::Public => {
+            // Public reexports may refer to a type in a private module.
+            HirItemKind::Mod(m) => {
                 if let Some(children) = &m.items {
                     visit(
                         children,
@@ -43,12 +47,21 @@ fn visit(
                     );
                 }
             }
-            HirItemKind::Struct(s)
-                if s.vis == Visibility::Public && s.generics.params.is_empty() && !s.is_union =>
-            {
+            HirItemKind::Struct(s) if s.vis == Visibility::Public && !s.is_union => {
                 let Some(types) = layouts.structs.get(&s.def_id) else {
                     continue;
                 };
+                // Never infer a fixed slot from a type or length parameter.
+                if s.generics
+                    .params
+                    .iter()
+                    .any(|p| matches!(p, crate::hir::HirGenericParam::Const(..)))
+                    || s.fields.iter().zip(types).any(|(f, t)| {
+                        f.vis != Visibility::Public && !crate::trait_lookup::is_concrete(t)
+                    })
+                {
+                    continue;
+                }
                 let mut slots = Vec::new();
                 for (i, (field, ty)) in s.fields.iter().zip(types).enumerate() {
                     if field.vis != Visibility::Public {
@@ -137,15 +150,14 @@ pub(crate) fn apply(
             Item::Struct(s) => {
                 let path = format!("{}{}", prefix, names.resolve(s.name));
                 let Some(record) = records.iter().find(|r| r.path == path) else {
-                    if s.fields.iter().any(|f| {
+                    if let Some(marker) = s.fields.iter_mut().find(|f| {
                         f.vis == Visibility::Private
                             && (names.resolve(f.name) == "__private"
                                 || names.resolve(f.name).parse::<usize>().is_ok()
                                     && matches!(f.ty, Ty::Tuple(ref ts, _) if ts.is_empty()))
                     }) {
-                        return Err(format!(
-                            "missing private layout for {path}, rebuild dependency"
-                        ));
+                        // An older library can still supply unrelated items.
+                        marker.name = names.intern(MISSING);
                     }
                     continue;
                 };
@@ -192,6 +204,64 @@ pub(crate) fn apply(
                     }
                 }
             }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Check actual uses, including field access through a reference. Merely
+/// importing an old interface does not require the storage of all its types.
+pub(crate) fn check_uses(
+    types: &TypeckResult,
+    names: &Interner,
+    bodies: &[crate::mir::MirBody],
+) -> Result<(), String> {
+    let Some(marker) = names.lookup(MISSING) else {
+        return Ok(());
+    };
+    // Type checking also binds the parameters of imported declarations.
+    // Only compiled bodies contribute argument and return storage.
+    let mut pending: Vec<_> = bodies
+        .iter()
+        .flat_map(|b| b.locals.iter().map(|l| &l.ty))
+        .chain(types.expr_types.values())
+        .chain(types.static_defs.values().map(|(_, ty, _, _)| ty))
+        .collect();
+    let mut seen = anyos_std::collections::HashSet::new();
+    while let Some(ty) = pending.pop() {
+        match ty {
+            TyKind::Adt(id, args) => {
+                pending.extend(args);
+                if !seen.insert(*id) {
+                    continue;
+                }
+                if let Some(fields) = types.struct_defs.get(id) {
+                    for (field, ty) in fields {
+                        if *field == marker {
+                            let name = types
+                                .type_def_to_name
+                                .get(id)
+                                .map(|s| names.resolve(*s))
+                                .unwrap_or("external type");
+                            return Err(format!(
+                                "missing private layout for {name}, rebuild dependency"
+                            ));
+                        }
+                        pending.push(ty);
+                    }
+                }
+                if let Some(variants) = types.enum_variants.get(id) {
+                    for (_, fields) in variants {
+                        pending.extend(fields);
+                    }
+                }
+            }
+            TyKind::Ref(inner, _)
+            | TyKind::RawPtr(inner, _)
+            | TyKind::Array(inner, _)
+            | TyKind::Slice(inner) => pending.push(inner),
+            TyKind::Tuple(parts) => pending.extend(parts),
             _ => {}
         }
     }
