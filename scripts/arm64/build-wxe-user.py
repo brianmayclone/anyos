@@ -23,6 +23,7 @@ import console_build
 import extra_files_build
 import net_build
 import ole_build
+import automation_build
 import shell_build
 from ui_build import build_ui, ui_services
 from kernel_build import KERNEL, kernel, contracts, contract_probe
@@ -194,7 +195,7 @@ def build(work, out, runtime_only=False):
     runtime = memory + ' _CxxThrowException __CxxFrameHandler3 __CxxFrameHandler4 '
     dll('vcruntime140', 'vcrt cxxbridge cxxrt cxxrt_ops',
         runtime + (arm / 'cxxrt_exports.txt').read_text(), ['ntdll', 'kernel32', 'ucrtbase'])
-    dll('oleaut32', 'decimal64')
+    automation_build.build(work, src, cc, run, dll)
     build_ui(work, src, cc, run, thunks, dll)
     registry = [name for name in functions if name.startswith('Reg') and not name.startswith('Register')]
     security_build.build(work, src, cc, run, thunks, dll, registry)
@@ -222,6 +223,13 @@ def build_probes(work, images):
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
     probes['net'] = ['ws2_32', 'kernel32']
+    obj = work / 'factory.obj'
+    run(*cc, tests / 'factory.c', '-o', obj)
+    factory = work / 'wxe-factory.dll'
+    run(*link, '/dll', '/noentry', '/base:0x1c0000000', '/out:' + str(factory), obj)
+    images[factory.stem] = factory
+    probes['activate'] = ['ole32', 'advapi32', 'kernel32']
+    probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
     probes['shell'] = ['shell32', 'ole32', 'kernel32']

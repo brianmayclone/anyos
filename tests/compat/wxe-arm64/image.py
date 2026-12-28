@@ -15,15 +15,15 @@ from run import Guest
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
     "console", "child", "spawn", "port", "pipe", "pool", "base", "files",
     "registry", "random", "net", "watch", "term", "heap", "fiber",
-    "ole", "combase", "shell", "paths", "version", "window",
+    "activate", "variant", "ole", "combase", "shell", "paths", "version", "window",
 ))
 
 
 def stage(work, image, fixtures, mkimage):
-    # Stage only the programs. DLLs have to come from the normal image.
+    # Stage the programs and their private COM server. Runtime DLLs come from the image.
     folder = work / "add/System/var/wxe/drive_c/test"
     folder.mkdir(parents=True)
-    for program in PROGRAMS:
+    for program in (*PROGRAMS, "wxe-factory.dll"):
         shutil.copyfile(fixtures / program, folder / program)
     # Real PE32 and PE32+ files, used only to check architecture rejection.
     for cpu, machine in (("i686", "x86"), ("x86_64", "x64")):

@@ -78,7 +78,10 @@ IMPORTS = {
             __std_type_info_compare __std_type_info_hash _purecall _set_purecall_handler""".split()),
         "kernel32.dll": {"ExitProcess"}, "ucrtbase.dll": {"_initterm", "atexit", "exit", "free"},
     },
-    "oleaut32.dll": {},
+    "oleaut32.dll": {
+        "kernel32.dll": set("CompareStringW GetDateFormatW GetLocalTime GetLocaleInfoW GetTimeFormatW".split()),
+        "ucrtbase.dll": set("__stdio_common_vsprintf _errno free malloc memcmp memcpy memset".split()),
+    },
     "kernel32.dll": {"ntdll.dll": KERNEL},
     "kernelbase.dll": {"kernel32.dll": set()},
     "msvcrt.dll": CRT,
@@ -249,7 +252,7 @@ IMPORTS = {
     },
     "combase.dll": {
         "ole32.dll": set("""
-            CLSIDFromString CoCreateGuid CoDecrementMTAUsage CoGetApartmentType
+            CLSIDFromString CoCreateGuid CoCreateInstance CoCreateInstanceEx CoGetClassObject CoDecrementMTAUsage CoGetApartmentType
             CoIncrementMTAUsage CoInitialize CoInitializeEx CoRegisterMessageFilter
             CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CoUninitialize GetErrorInfo
             IIDFromString OleInitialize OleUninitialize SetErrorInfo StringFromCLSID
@@ -315,12 +318,26 @@ IMPORTS = {
     "ole32.dll": {
         "kernel32.dll": set("""
             CreateStreamOnHGlobal FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId
-            GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc""".split()),
+            GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc
+            RegOpenKeyExW RegCloseKey RegGetValueW LoadLibraryW FreeLibrary GetProcAddress""".split()),
         "ntdll.dll": {"WxeCreateGuid"},
     },
     "shlwapi.dll": {
         "kernel32.dll": set("""
             GetFileAttributesW MultiByteToWideChar SHCreateMemStream WideCharToMultiByte""".split()),
+    },
+    "wxe-variant.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "oleaut32.dll": set("""SafeArrayCreateVector SafeArrayGetElement SafeArrayLock SafeArrayPutElement
+            SafeArrayUnlock SysAllocString SysAllocStringByteLen SysAllocStringLen SysFreeString
+            SysReAllocStringLen SysStringByteLen SysStringLen VariantChangeType VariantChangeTypeEx
+            VariantClear VariantCopy VariantCopyInd VariantInit""".split()),
+    },
+    "wxe-factory.dll": {},
+    "wxe-activate.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "advapi32.dll": {"RegCreateKeyExW", "RegSetValueExW", "RegCloseKey", "RegDeleteKeyW", "RegDeleteValueW"},
+        "ole32.dll": {"CoInitializeEx", "CoUninitialize", "CoCreateInstance"},
     },
     "wxe-ole.exe": {
         "ole32.dll": set("""
