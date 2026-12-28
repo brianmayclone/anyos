@@ -109,3 +109,12 @@ On the clean 0.6.7900 guest (`22acbee0c433`), the native peer built with
 `47d941d4f2` passed `pfiles`, `gshort` and `gfiles`. A 56-byte read buffer
 was refused, a full buffer returned both lines (111 bytes), and the list
 survived an attempted 65537-byte write. This checks only the native client.
+
+On the same clean image, all 31 invocations in the follow-up reference run
+matched their expected statuses. The native peer passed `pmax`, `pfiles`
+and `gshort`. The PE32+ parent started both PE32 and PE32+ children. In
+each width the unrestricted text read succeeded, the restricted read
+returned 20, and a restricted text write left the native file list intact.
+The restricted file writer also left the control text intact. File reads
+returned 20 even without restrictions, so this run cannot establish
+enforcement for file lists. It used the original guest kernel and WXE.
