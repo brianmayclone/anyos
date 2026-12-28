@@ -188,6 +188,17 @@ voxels with an analytic CPU reference. A second compute encoder verifies
 27 trilinear samples and nine explicit mip samples at clamped coordinates
 that distinguish the selected mip level from the base image.
 
+The odd-size case generates a 5×3×7 → 2×1×3 → 1×1×1 chain in an automatic
+heap for both float formats. The CPU maps each destination center into
+the previous level, weights eight clamped neighbors in double precision
+and rounds each generated level to the texture format. The nonlinear
+input distinguishes linear filtering from averaging the entire footprint.
+Check all 112 voxels and nine normalized positions at LOD 0, 0.5, 1, 1.5
+and 2. Compare the base exactly. The absolute blit tolerance for generated
+levels is 2⁻¹⁰ for half and 2⁻¹⁹ for float, with an additional 2⁻¹⁹ for
+sampling. Check row and plane padding, guards around readback and the
+shader result buffer, and the original coordinate buffer.
+
 The placement test aliases a shared buffer with a 4×4×4 or 5×4×3 texture
 at the same nonzero offset. The CPU writes the buffer. A compute shader
 swaps channels in place and another samples the result. For each float
@@ -203,7 +214,17 @@ memory directly. Vulkan must report a zero subresource offset and a
 depth pitch equal to `bufferBytesPerRow × height`. The current Lavapipe
 layout pads a height of three, so 4×3×2 is rejected on this backend.
 Rejected allocations leave no reservation. Mip generation above uses
-the automatic heap. Non-power-of-two mip generation remains untested.
+the automatic heap.
+
+The reuse check places two successive 5×4×3 textures at the same offset,
+with a guard allocation on either side. Each lifetime writes and reads
+its own 60-voxel pattern synchronously before calling `makeAliasable`.
+In MXE a placement heap continues to count the region until the last view
+is released. The test checks `usedSize` at each step, the available span
+after release and every byte in both guards. For comparison, an automatic
+heap releases capacity immediately on `makeAliasable`. Its replacement
+must remain counted when the first wrapper goes away. Neither case reads
+through an old view or assumes the previous texture's contents survive.
 
 The render check writes RGBA16Float and RGBA32Float in one pass. It checks
 both targets at 1× and resolves both at 4×. The red values from sample IDs

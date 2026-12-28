@@ -131,8 +131,13 @@ span and release it on destruction or `makeAliasable`.
 
 Placement textures use the linear buffer texture path for single-sample
 2D RGBA8/BGRA8 (including sRGB), RGBA16Float and RGBA32Float without
-mipmaps or arrays. Other placement formats and sparse heaps are unsupported.
-Automatic textures still allocate separately and count against heap capacity.
+mipmaps or arrays. Shared 3D RGBA16Float and RGBA32Float placement
+textures on Lavapipe require one mip level and a depth pitch equal to
+the row pitch times the height. See the [placement checks](../../tests/compat/axe-arm64/README.md)
+for layout limits. Placement views can overlap by offset. MXE counts
+them until release, even after `makeAliasable`. Automatic textures
+allocate separately and return their capacity on release or `makeAliasable`.
+Sparse heaps are unsupported.
 Heap size is bounded by the device's maximum buffer length.
 
 An indirect command buffer (ICB) records compute dispatches or direct and
