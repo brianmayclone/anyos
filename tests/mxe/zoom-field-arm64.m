@@ -4,10 +4,14 @@
 
 @interface AmountTarget : NSObject
 @property NSInteger calls;
+@property (strong) NSMutableArray *changes;
 @property (strong) NSNumber *amount;
 @property (weak) NSTextField *field;
 @end
 @implementation AmountTarget
+- (void)controlTextDidChange:(NSNotification *)note {
+    [self.changes addObject:self.field.stringValue];
+}
 // Model-level undo covers committed values, not the field editor's partial input.
 - (void)applyAmount:(NSNumber *)next {
     NSNumber *before = self.amount;
@@ -65,6 +69,8 @@ static int amount(BOOL interactive) {
     field.target = target;
     field.action = @selector(accept:);
     target.field = field;
+    target.changes = [NSMutableArray array];
+    field.delegate = target;
     target.amount = @12;
     field.objectValue = target.amount;
     if (![field.stringValue isEqual:@"12.00"]) return 190;
@@ -82,9 +88,17 @@ static int amount(BOOL interactive) {
     [window display];
     if (interactive) {
         if (!awaitAmount(target, 42, "amount ready")) return 191;
+        NSUInteger n = target.changes.count;
+        if (n < 4 || ![[target.changes subarrayWithRange:NSMakeRange(n - 4, 4)]
+                isEqual:@[@"423", @"42", @"4", @"42"]]) return 197;
     } else {
         submit(field, @"bad");
         if (target.calls) return 191;
+        if (field.undoManager == window.undoManager || !field.undoManager.canUndo) return 198;
+        [field.undoManager undo];
+        if (![field.objectValue isEqual:@12]) return 199;
+        [field.undoManager redo];
+        if (![field.objectValue isEqual:@"bad"]) return 200;
         submit(field, @"42");
     }
     if (target.calls != 1 || ![field.objectValue isEqual:@42] || ![field.stringValue isEqual:@"42.00"]) return 192;

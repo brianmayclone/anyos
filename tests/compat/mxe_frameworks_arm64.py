@@ -274,7 +274,7 @@ def amount_input(guest):
     time.sleep(.2)
     guest.send("mouse_button 0")
     time.sleep(.3)
-    for key in ("ctrl-a", "x", "ret", "ctrl-a", "4", "2", "ret"):
+    for key in ("ctrl-a", "x", "ret", "ctrl-a", "4", "2", "3", "ctrl-y", "ctrl-y", "ctrl-shift-y", "ret"):
         guest.key(key)
         time.sleep(.25)
     guest.wait(b"amount undo", 15)

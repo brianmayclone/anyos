@@ -84,10 +84,10 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _state = e->v[1] != 0; [self sendAction:_action to:_target]; } }
 @end
 
-@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
+@interface NSTextField () { @public NSUndoManager *_fieldUndo; NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
 @implementation NSTextField
-- (void)dealloc { [_hint release]; [_colour release]; [_back release]; [super dealloc]; }
+- (void)dealloc { [_fieldUndo release]; [_hint release]; [_colour release]; [_back release]; [super dealloc]; }
 + (id)labelWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; f->_fixed = f->_unselectable = f->_bare = f->_clear = YES; [f setStringValue:s]; [f sizeToFit]; return f; } + (id)labelWithAttributedString:(NSAttributedString *)s { NSTextField *f = [self labelWithString:[s string]]; [f setAttributedStringValue:s]; [f sizeToFit]; return f; } + (id)wrappingLabelWithString:(NSString *)s { NSTextField *f = [self labelWithString:s]; f->_wraps = YES; f->_unselectable = NO; return f; } + (id)textFieldWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; [f setStringValue:s]; [f sizeToFit]; return f; }
 - (NSString *)placeholderString { return _hint; } - (void)setPlaceholderString:(NSString *)s { [_hint autorelease]; _hint = [s copy]; control_text(self, TEXT_PLACEHOLDER, s); } - (NSColor *)textColor { return _colour ? _colour : [NSColor controlTextColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; [self _tone]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; }
 - (BOOL)isEditable { return !_fixed; } - (void)setEditable:(BOOL)y { [self _change:^{ _fixed = !y; }]; } - (BOOL)isSelectable { return !_unselectable; } - (void)setSelectable:(BOOL)y { _unselectable = !y; } - (BOOL)isBordered { return !_bare; } - (void)setBordered:(BOOL)y { [self _change:^{ _bare = !y; }]; } - (BOOL)isBezeled { return !_bare; } - (void)setBezeled:(BOOL)y { [self setBordered:y]; } - (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; } VALUE(id, delegate, setDelegate, _delegate) VALUE(BOOL, allowsEditingTextAttributes, setAllowsEditingTextAttributes, _styled)
@@ -112,9 +112,46 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (NSSize)intrinsicContentSize { NSSize s = [[self stringValue] sizeWithAttributes:[NSDictionary dictionaryWithObject:[self font] forKey:NSFontAttributeName]]; if (_wraps && _most > 0 && s.width + 4 > _most && [self _part] == KIND_LABEL) return NSMakeSize(_most, [self _heightFor:_most]); return [self _part] == KIND_LABEL ? NSMakeSize(ceil(s.width) + 4, ceil(s.height)) : NSMakeSize(-1, [self _tall]); }
 - (void)selectText:(id)s { [_window makeFirstResponder:self]; control_set(self, SET_SELECTION, (int64_t)MIN([[self stringValue] length], 65535) << 16); }
 - (void)_note:(NSString *)n call:(SEL)s { NSNotification *o = [NSNotification notificationWithName:n object:self]; if ([_delegate respondsToSelector:s]) [_delegate performSelector:s withObject:o]; [[NSNotificationCenter defaultCenter] postNotification:o]; }
+// Keep incomplete edits (including invalid formatter input) separate from
+// committed model actions. The desktop reports one change per edit.
+- (NSUndoManager *)undoManager { return _fieldUndo ?: [super undoManager]; }
+- (void)_restoreFieldValue:(id)value {
+  [_fieldUndo registerUndoWithTarget:self selector:@selector(_restoreFieldValue:) object:_value];
+  [self setObjectValue:value];
+  control_text(self, TEXT_TEXT, [self stringValue]);
+  [self _note:NSControlTextDidChangeNotification call:@selector(controlTextDidChange:)];
+  if (_continuous) [self sendAction:_action to:_target];
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  if (!_fieldUndo || [_window firstResponder] != self) return [super performKeyEquivalent:event];
+  NSEventModifierFlags flags = [event modifierFlags];
+  if ((flags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl)) != NSEventModifierFlagCommand ||
+      ![[[event charactersIgnoringModifiers] lowercaseString] isEqual:@"z"]) return [super performKeyEquivalent:event];
+  if (flags & NSEventModifierFlagShift) [_fieldUndo redo]; else [_fieldUndo undo];
+  return YES;
+}
 - (void)_used:(const Event *)e text:(NSString *)t {
   switch (e->v[0]) { case ACTION_FOCUS: if (_window && [_window firstResponder] != self) _window->_first = self; break;
-    case ACTION_CHANGE: { BOOL first = !_editing; _editing = YES; if (first) [self _note:NSControlTextDidBeginEditingNotification call:@selector(controlTextDidBeginEditing:)]; if (![t isEqual:[self stringValue]]) { [self setObjectValue:t]; [self _note:NSControlTextDidChangeNotification call:@selector(controlTextDidChange:)]; if (_continuous) [self sendAction:_action to:_target]; } break; }
+    case ACTION_CHANGE: {
+      if (!_editing) {
+        _editing = YES;
+        if (![self isKindOfClass:[NSSecureTextField class]]) {
+          _fieldUndo = [NSUndoManager new];
+          [_fieldUndo setGroupsByEvent:NO];
+          [_fieldUndo setLevelsOfUndo:100];
+        }
+        [self _note:NSControlTextDidBeginEditingNotification call:@selector(controlTextDidBeginEditing:)];
+      }
+      if (![t isEqual:[self stringValue]]) {
+        [_fieldUndo beginUndoGrouping];
+        [_fieldUndo registerUndoWithTarget:self selector:@selector(_restoreFieldValue:) object:_value];
+        [_fieldUndo endUndoGrouping];
+        [self setObjectValue:t];
+        [self _note:NSControlTextDidChangeNotification call:@selector(controlTextDidChange:)];
+        if (_continuous) [self sendAction:_action to:_target];
+      }
+      break;
+    }
     case ACTION_SUBMIT: case ACTION_BLUR:
       if (_editing) {
         id parsed = nil;
@@ -123,6 +160,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
         // string to a target expecting the formatter's object type.
         if (formatted && ![_formatter getObjectValue:&parsed forString:_value errorDescription:NULL]) return;
         _editing = NO;
+        [_fieldUndo autorelease]; _fieldUndo = nil;
         if (formatted) [self setObjectValue:parsed];
         [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)];
         [self _store];
