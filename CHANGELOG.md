@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- ARM64 macOS apps can now recognize the bundled shell and command-line tools as executable in new and synchronized system images.
+
 - In Surf, right and middle clicks no longer activate page buttons. Pressing another mouse button during a left click cancels the gesture (#2570).
 
 - Scrolling over a canvas with a wheel handler no longer sends an extra mouse press. Buffered mouse events keep their own coordinates, button state and wheel direction (#2568).
