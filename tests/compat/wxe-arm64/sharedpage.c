@@ -29,8 +29,6 @@ _Static_assert(sizeof(Startup) == 104 && sizeof(Child) == 24, "Win64 ABI");
 API int CreateProcessW(const U16 *, U16 *, H, H, int, U32, H, const U16 *, Startup *, Child *);
 API int ReadProcessMemory(H, const void *, void *, U64, U64 *);
 API U32 GetLastError(void);
-API H GetStdHandle(U32);
-API int WriteFile(H, const void *, U32, U32 *, void *);
 API int TerminateProcess(H, U32);
 API U32 WaitForSingleObject(H, U32);
 API int CloseHandle(H);
@@ -121,44 +119,24 @@ static void clocks(void) {
     if (now + 500000 < before || now > after + 10000) ExitProcess(61);
 }
 
-static void hex(char *text, U32 value) {
-    for (U32 i = 0; i < 8; ++i)
-        text[i] = "0123456789abcdef"[(value >> (28 - 4 * i)) & 15];
-}
-
 static void remote(void) {
     // The loader maps the page before the primary thread runs. Keep the
     // child suspended until we finish reading its page.
     static Startup si = {.size = sizeof(si)};
     static U16 line[] = L"wxe-child.exe";
-    static U8 page[4096];
+    U8 features[64];
     Child child;
     if (!CreateProcessW(L"C:\\test\\wxe-child.exe", line, 0, 0, 0, 4,
                         0, L"C:\\test", &si, &child)) ExitProcess(65);
     U64 bytes = 0;
-    int ok = ReadProcessMemory(child.process, (const void *)SHARED, page, sizeof page, &bytes);
-    U32 error = ok ? 0 : GetLastError();
+    int ok = ReadProcessMemory(child.process, (const void *)(SHARED + FEATURES),
+                               features, sizeof features, &bytes);
     if (!TerminateProcess(child.process, 0) || WaitForSingleObject(child.process, 10000) ||
         !CloseHandle(child.thread) || !CloseHandle(child.process)) ExitProcess(66);
 
-    // Diagnostic only. Neither availability nor rejection of the remote
-    // read determines whether this process's page passes its own checks.
-    int matches = ok && bytes == sizeof page;
-    for (U32 i = 0; matches && i < 64; ++i)
-        matches = page[FEATURES+i] == SHARED[FEATURES+i];
-    static char msg[] = "sharedpage ReadProcessMemory ok=? bytes=0x???????? error=0x???????? features_match=?\n";
-    char *slot = msg;
-    while (*slot != '?') ++slot;
-    *slot++ = ok ? '1' : '0';
-    while (*slot != '?') ++slot;
-    hex(slot, (U32)bytes);
-    slot += 8;
-    while (*slot != '?') ++slot;
-    hex(slot, error);
-    msg[sizeof(msg)-3] = matches ? '1' : '0';
-    U32 written;
-    if (!WriteFile(GetStdHandle((U32)-11), msg, sizeof(msg)-1, &written, 0) ||
-        written != sizeof(msg)-1) ExitProcess(67);
+    if (!ok || bytes != sizeof features) ExitProcess(67);
+    for (U32 i = 0; i < sizeof features; ++i)
+        if (features[i] != SHARED[FEATURES + i]) ExitProcess(68);
 }
 
 void mainCRTStartup(void) {

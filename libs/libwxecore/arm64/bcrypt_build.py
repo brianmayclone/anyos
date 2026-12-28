@@ -8,8 +8,7 @@ BCryptGenerateSymmetricKey BCryptDecrypt BCryptDestroyKey
 """.split()
 
 
-def build(work, src, cc, run, dll, select, source):
-    root = src.parent.parent / 'third_party/bearssl'
+def portable(source):
     # No ECDSA provider is linked on ARM64. Do not issue curve handles.
     source = source.replace('#include "bcrypt_ecdsa.h"', '''
 enum { ECDSA_CURVES = 0 };
@@ -17,6 +16,12 @@ extern const u16 *const wxe_ecdsa_names[];
 extern u32 wxe_ecdsa_bits(u32);
 ''').replace('wxe_ecdsa_key_curve(h)', '-1').replace('if (wxe_ecdsa_destroy(h)) return 0;', '')
     source = source.split('#include "capi.h"')[0].replace('#include "ncrypt.h"', '')
+    return source
+
+
+def build(work, src, cc, run, dll, select, source):
+    root = src.parent.parent / 'third_party/bearssl'
+    source = portable(source)
     select('security-bcrypt', ' '.join(EXPORTS), source)
     units = ['security-bcrypt']
     for name in ('hash/md5', 'hash/sha1', 'hash/sha2small', 'hash/sha2big',

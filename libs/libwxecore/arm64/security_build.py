@@ -91,17 +91,22 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
     select('sid-text', 'ConvertSidToStringSidA ConvertSidToStringSidW', adapt('sddl.c'))
     select('security-token', TOKEN + ' close_token wxe_token_flags', token)
     select('security-random', RANDOM, adapt('random.c'))
+    (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
+    # Legacy random providers use the same kernel-backed SystemFunction036
+    # as CNG. Keep the provider table and its handles inside advapi32.
+    capi = 'CryptAcquireContextA CryptAcquireContextW CryptReleaseContext CryptGenRandom'
+    provider = adapt('capi.h').split('// RSA. BearSSL')[0]
+    select('providers', capi, bcrypt_build.portable(adapt('bcrypt.c')) + '\n' + provider)
     # All three public libraries share the handle table in kernel32.
     thunks(work, 'reg_aliases', registry, local='Adv_')
     aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
     thunks(work, 'user_name', ['GetUserNameW'], local='Adv_')
     aliases += ' GetUserNameW=Adv_GetUserNameW ConvertSidToStringSidA ConvertSidToStringSidW'
-    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token security-random events',
-        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events, ['kernel32', 'ntdll', 'secur32'])
+    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token security-random events providers',
+        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events + ' ' + capi, ['kernel32', 'ntdll', 'secur32'])
     # The token handle table belongs to advapi32.
     thunks(work, 'profile', ['GetUserProfileDirectoryW'], local='Profile_')
     dll('userenv', 'profile', 'GetUserProfileDirectoryW=Profile_GetUserProfileDirectoryW', ['advapi32'])
-    (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
     bcrypt_build.build(work, src, cc, run, dll, select, adapt("bcrypt.c"))
     thunks(work, 'prng', ['ProcessPrng'], local='Prng_')
     dll('bcryptprimitives', 'prng', 'ProcessPrng=Prng_ProcessPrng', ['advapi32'])

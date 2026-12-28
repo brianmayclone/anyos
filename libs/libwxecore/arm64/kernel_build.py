@@ -68,7 +68,7 @@ def kernel(work, src, cc, run):
     for file in ('nls', 'stream'):
         text = (src / 'win32' / (file + '.c')).read_text()
         (work / (file + '.c')).write_text(text.replace('#ifdef _M_X64', '#ifdef _WIN64'))
-    shared(work, src, cc, run, 'version_check', [str(work / 'nls')], ['RtlVerifyVersionInfo'])
+    shared(work, src, cc, run, 'version_check', [str(work / 'nls')], ['RtlVerifyVersionInfo', 'VerSetConditionMask'])
     memory = (src / 'win32/memory_status.c').read_text()
     # Stack bounds use X18 in kernel_ext.c. CPUID has no ARM64 equivalent.
     (work / 'memory.c').write_text(memory[:memory.index('// StackBase')] +

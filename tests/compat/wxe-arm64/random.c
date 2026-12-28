@@ -44,6 +44,9 @@ static int test_cng64(void) {
     return 0;
 }
 
+IMPORT int CryptAcquireContextW(Handle *, const W *, const W *, U32, U32);
+IMPORT int CryptGenRandom(Handle, U32, void *);
+IMPORT int CryptReleaseContext(Handle, U32);
 IMPORT unsigned char SystemFunction036(void *, U32);
 IMPORT __declspec(noreturn) void ExitProcess(U32);
 
@@ -66,6 +69,10 @@ void mainCRTStartup(void) {
     if (BCryptGenRandom(1, first, 32, 2) != 0xc000000d ||
         BCryptGenRandom(0, first, 32, 0) != 0xc0000008 ||
         SystemFunction036(0, 1)) ExitProcess(66);
+    Handle provider;
+    if (!CryptAcquireContextW(&provider, NULL, NULL, 1, 0xf0000000) ||
+        !CryptGenRandom(provider, 528, second) || second[528] != 0xa5 ||
+        !CryptReleaseContext(provider, 0) || CryptGenRandom(provider, 1, second)) ExitProcess(67);
     int status = test_bcrypt();
     if (!status) status = test_cng64();
     ExitProcess(status ? status : 42);
