@@ -7,7 +7,7 @@
 # SPDX-License-Identifier: MIT
 
 # Build anyOS
-# Usage: ./build.sh [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--no-cross]
+# Usage: ./build.sh [--clean] [--reset] [--uefi] [--iso | --iso-only] [--all] [--debug] [--no-cross]
 #                   [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]
 #                   [--ip ADDR[/PREFIX] [--gw ADDR] [--dns ADDR]]
 
@@ -22,6 +22,7 @@ CLEAN=0
 RESET=0
 BUILD_UEFI=0
 BUILD_ISO=0
+ISO_ONLY=0
 BUILD_ALL=0
 DEBUG_VERBOSE=0
 DEBUG_SURF=0
@@ -82,6 +83,10 @@ while [ $i -lt ${#argv[@]} ]; do
             ;;
         --iso)
             BUILD_ISO=1
+            ;;
+        --iso-only)
+            BUILD_ISO=1
+            ISO_ONLY=1
             ;;
         --all)
             BUILD_ALL=1
@@ -161,7 +166,7 @@ while [ $i -lt ${#argv[@]} ]; do
             CMAKE_PASSTHROUGH+=("$arg")
             ;;
         *)
-            echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--debug-surf] [--no-cross]"
+            echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso | --iso-only] [--all] [--debug] [--debug-surf] [--no-cross]"
             echo "       [--basic | --allow-missing] [--from-source] [--jobs N]"
             echo "       [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]"
             echo "       [--ip ADDR[/PREFIX] [--gw ADDR] [--dns ADDR]]"
@@ -176,6 +181,7 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --from-source Compile all graphics parts here instead of downloading finished ones"
             echo "  --jobs N      Limit parallel compile jobs (use less on small machines)"
             echo "  --iso         Build bootable ISO 9660 image (El Torito, CD-ROM)"
+            echo "  --iso-only    Build only the ISO image and leave the disk image as it is"
             echo "  --all         Build BIOS, UEFI, and ISO images"
             echo "  --debug       Enable verbose kernel debug prints"
             echo "  --debug-surf  Enable Surf browser debug logging (HTML/CSS/JS pipeline)"
@@ -306,18 +312,27 @@ if [ "$ANYOS_ARCH" = "arm64" ]; then
 else
     # ── x86_64 build ────────────────────────────────────────────────────
 
-    # Build default x86_64 image (UEFI).
-    echo "Building anyOS (UEFI)..."
-    ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" image
+    [ "$BUILD_ALL" -eq 0 ] || { BUILD_ISO=1; ISO_ONLY=0; }
+    TARGETS=(image)
+    ISO_LATER=0
+    if [ "$ISO_ONLY" -eq 1 ]; then
+        TARGETS=(iso)
+    elif [ "$BUILD_ISO" -eq 1 ]; then
+        # Together they need less time, but both images are in memory at once.
+        if [ ${#NINJA_JOBS[@]} -eq 0 ]; then TARGETS=(image iso); else ISO_LATER=1; fi
+    fi
+
+    echo "Building anyOS (${TARGETS[*]})..."
+    ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" "${TARGETS[@]}"
     BUILD_RC=$?
 
     if [ $BUILD_RC -ne 0 ]; then
-        echo "UEFI build failed!"
+        echo "Build failed!"
         echo "If a compiler was killed or no error is shown, memory may have run out: try --jobs 2."
         exit $BUILD_RC
     fi
 
-    echo "UEFI build successful."
+    [ "$ISO_ONLY" -eq 1 ] || echo "UEFI build successful."
 
     # Build legacy BIOS image only as part of --all.
     if [ "$BUILD_ALL" -eq 1 ]; then
@@ -333,8 +348,8 @@ else
         echo "Legacy BIOS build successful."
     fi
 
-    # Build ISO image if requested
-    if [ "$BUILD_ISO" -eq 1 ] || [ "$BUILD_ALL" -eq 1 ]; then
+    # With --jobs, the ISO image follows on its own to save memory.
+    if [ "$ISO_LATER" -eq 1 ]; then
         echo "Building anyOS (ISO 9660, El Torito)..."
         ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" iso
         ISO_RC=$?
@@ -343,9 +358,8 @@ else
             echo "ISO build failed!"
             exit $ISO_RC
         fi
-
-        echo "ISO build successful: ${BUILD_DIR}/anyos.iso"
     fi
+    [ "$BUILD_ISO" -eq 0 ] || echo "ISO build successful: ${BUILD_DIR}/anyos.iso"
 fi
 
 # This part only warns when its sources cannot be downloaded.

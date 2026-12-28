@@ -9,6 +9,9 @@ if(ANYOS_AXE_RUNTIME)
   find_program(AXE_DEBUGFS debugfs HINTS /usr/sbin /sbin REQUIRED)
   find_program(AXE_CURL curl REQUIRED)
   get_filename_component(AXE_DEBUGFS_DIR "${AXE_DEBUGFS}" DIRECTORY)
+  # The shell adds PATH when it runs. With its value in the command, every
+  # terminal with another PATH would build all of this again.
+  set(AXE_RUN sh -c "PATH=\"$0:$PATH\" PYTHONDONTWRITEBYTECODE=1 exec \"$@\"" "${AXE_DEBUGFS_DIR}")
   set(AXE_BUILD_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/build_axe.py")
   set(AXE_FILES "${AXE_DEST}/SHA256SUMS")
   foreach(AXE_ENTRY IN LISTS AXE_MANIFEST)
@@ -22,8 +25,7 @@ if(ANYOS_AXE_RUNTIME)
        "${CMAKE_SOURCE_DIR}/libs/libsyscall/src/*.rs")
   add_custom_command(
     OUTPUT ${AXE_FILES}
-    COMMAND ${CMAKE_COMMAND} -E env
-            "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
+    COMMAND ${AXE_RUN}
             "${Python3_EXECUTABLE}" "${AXE_BUILD_SCRIPT}" "${AXE_DEST}"
     DEPENDS "${AXE_SOURCE}/media.c" "${AXE_SOURCE}/egl.c" "${CMAKE_SOURCE_DIR}/libs/libgl/Cargo.toml"
             "${CMAKE_SOURCE_DIR}/libs/libgl/Cargo.lock" ${AXE_RENDERER}
@@ -52,8 +54,7 @@ if(ANYOS_AXE_RUNTIME)
   add_custom_command(
     OUTPUT "${AXE_TREE_STAMP}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/var/lxe/rootfs/opt"
-    COMMAND ${CMAKE_COMMAND} -E env
-            "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
+    COMMAND ${AXE_RUN}
             "${Python3_EXECUTABLE}" "${AXE_TREE_SCRIPT}" "${AXE_TREE}" --jobs ${ANYOS_HEAVY_JOBS}
     COMMAND ${CMAKE_COMMAND} -E touch "${AXE_TREE_STAMP}"
     DEPENDS "${AXE_TREE_SCRIPT}" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${AXE_BUILD_SCRIPT}" ${AXE_TREE_SOURCES}
