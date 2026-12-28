@@ -19,6 +19,7 @@ const READY: u32 = 6;
 const STATUS: u32 = 7;
 const POLL: u32 = 8;
 const REPLY: u32 = 9;
+const FAILED: u32 = 10;
 const DENIED: u32 = 5;
 const INVALID: u32 = 87;
 const PENDING: u32 = 997;
@@ -29,6 +30,7 @@ const NOT_ACTIVE: u32 = 1062;
 const NO_CONTROLLER: u32 = 1063;
 const ABORTED: u32 = 1067;
 const MAX_ARGS: usize = 8192;
+const MAX_FAILURES: usize = 32;
 const STOPPED: u32 = 1;
 const START_PENDING: u32 = 2;
 const STOP_PENDING: u32 = 3;
@@ -81,7 +83,19 @@ impl Service {
 }
 static SERVICES: Spinlock<Vec<Service>> = Spinlock::new(Vec::new());
 
+/// A service that ran and ended by itself with an error.
+struct Failure {
+    name: String,
+    /// Its process ended without the status SERVICE_STOPPED.
+    crashed: bool,
+    code: u32,
+}
+/// What services.exe has not fetched yet. Without it nobody restarts anything,
+/// and only the latest failures stay.
+static FAILURES: Spinlock<Vec<Failure>> = Spinlock::new(Vec::new());
+
 pub(super) fn cleanup(pd: u64) {
+    let mut failed = None;
     let mut list = SERVICES.lock();
     for s in list.iter_mut() {
         if s.starter == pd {
@@ -92,7 +106,12 @@ pub(super) fn cleanup(pd: u64) {
         }
         if s.process == pd {
             s.process = 0;
-            if s.status[1] != STOPPED {
+            let crashed = s.status[1] != STOPPED;
+            let code = if crashed { ABORTED } else { s.status[3] };
+            if s.ready && code != 0 {
+                failed = Some(Failure { name: s.name.clone(), crashed, code });
+            }
+            if crashed {
                 s.status = [16, STOPPED, 0, ABORTED, 0, 0, 0];
             }
             if matches!(s.control, Request::Queued(_) | Request::InHandler) {
@@ -101,6 +120,31 @@ pub(super) fn cleanup(pd: u64) {
         }
     }
     list.retain(|s| !s.finished());
+    drop(list);
+    if let Some(failure) = failed {
+        let mut list = FAILURES.lock();
+        if list.len() >= MAX_FAILURES {
+            list.remove(0);
+        }
+        list.push(failure);
+    }
+}
+
+/// Gives the next failure to services.exe: crashed, error, name.
+fn failure(output: u64) -> Result<(), u32> {
+    let next = {
+        let mut list = FAILURES.lock();
+        if list.is_empty() {
+            return Err(PENDING);
+        }
+        list.remove(0)
+    };
+    let mut bytes = Vec::with_capacity(8 + 257 * 2);
+    bytes.extend(u32::from(next.crashed).to_le_bytes());
+    bytes.extend(next.code.to_le_bytes());
+    bytes.extend(next.name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    let written = copy_to_user_bytes(output, &bytes, 8 + 257 * 2);
+    if written { Ok(()) } else { Err(INVALID) }
 }
 
 fn name_at(ptr: u64) -> Result<String, u32> {
@@ -319,6 +363,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         START => return start(pd, a, b, c),
         CONTROL => return control(pd, a, b as u32, c),
         CONNECT => return connect(pd, a),
+        FAILED => return failure(a),
         _ => {}
     }
     let tid = scheduler::current_tid();
