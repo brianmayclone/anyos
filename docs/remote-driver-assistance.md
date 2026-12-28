@@ -8,7 +8,7 @@ virtual machine and a relay for tests (`tests/assist/relay.py`). `tests/assist/o
 checks that nothing changes without a network and without a ticket. Choosing a
 wireless network and the list of finished devices do not exist yet. App and
 session are only in an image with the build switch `ANYOS_DRIVER_ASSISTANCE`.
-The versions up to 0.5.7338 only read, and the app says so there.
+The versions up to 0.5.7339 only read, and the app says so there.
 
 Loading drivers has a build switch of its own, `ANYOS_VISIT_DRIVERS`, which is
 off by default. Without it the kernel has neither the key nor the calls. The
