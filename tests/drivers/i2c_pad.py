@@ -40,6 +40,7 @@ class Pad:
     ADDRESS, DESCRIPTOR = 0x2C, int(os.environ.get("PADREG", "0x20"), 16)
     REPORT = bytes.fromhex(Path(__file__).with_name("precision.hex").read_text())
     ROOM = 64
+    IDS = (0x06CB, 0xCE00)
 
     def __init__(self):
         self.queue = []
@@ -59,7 +60,7 @@ class Pad:
         register = int.from_bytes(data[:2], "little")
         if register == self.DESCRIPTOR:
             return struct.pack("<13HI", 30, 0x100, len(self.REPORT), 0x21, 0x24, self.ROOM,
-                               0, 0, 0x22, 0x23, 0x06CB, 0xCE00, 1, 0)
+                               0, 0, 0x22, 0x23, *self.IDS, 1, 0)
         if register == 0x21:
             return self.REPORT
         if register == 0x22 and len(data) >= 4:
@@ -71,12 +72,14 @@ class Pad:
                 log("pad reset")
                 self.queue, self.precision = [b"\0\0"], False
             elif code == 3:  # set a report: register, length, number, value
-                body = data[-1:]
-                self.precision = body == b"\3"
+                self.set_report(data)
                 log("pad report", data.hex(" "), "precision" if self.precision else "")
             elif code == 2:
                 return struct.pack("<HBB", 4, low & 15, 3 if self.precision else 0)
         return b""
+
+    def set_report(self, data):
+        self.precision = data == bytes.fromhex("22 00 3f 03 11 23 00 04 00 11 03")
 
     def read(self, size):
         if self.slow:
@@ -90,10 +93,13 @@ class Pad:
         if not self.precision:
             log("pad has no precision mode, nothing sent")
             return
+        body = self.contact(confident)
+        self.queue.append(struct.pack("<H", len(body) + 2) + body)
+
+    def contact(self, confident):
         bits = (1 | int(confident) << 1 if self.down else 0) | 1 << 2
         one = struct.pack("<BHH", bits, self.x & 0xFFF, self.y & 0xFFF)
-        body = bytes([4]) + one + bytes(5) + bytes([int(self.down) | int(self.button) << 4])
-        self.queue.append(struct.pack("<H", len(body) + 2) + body)
+        return bytes([4]) + one + bytes(5) + bytes([int(self.down) | int(self.button) << 4])
 
     def order(self, words):
         name, *rest = words
@@ -125,6 +131,24 @@ class Pad:
         elif name == "lift":
             self.down = False
             self.finger()
+
+
+class ElanPad(Pad):
+    """Existing 04F3:313A HID fixture with synthetic single-contact input."""
+    IDS = (0x04F3, 0x313A)
+    REPORT = bytes.fromhex(Path(__file__).with_name("elan_touchpad.hex").read_text())
+
+    def set_report(self, data):
+        if data == bytes.fromhex("22 00 33 03 23 00 05 00 03 03 00"):
+            self.precision = True
+        elif data != bytes.fromhex("22 00 35 03 23 00 05 00 05 03 00"):
+            raise ValueError(f"unexpected ELAN feature report {data.hex()}")
+
+    def contact(self, confident):
+        # Confidence precedes tip. The contact ID occupies the high nibble.
+        flags = int(self.down and confident) | int(self.down) << 1 | int(self.button) << 2 | 0x10
+        x, y = self.x * 3799 // 4095, self.y * 1771 // 4095
+        return struct.pack("<BBHH2xB3x", 4, flags, x, y, int(self.down))
 
 
 class Controller:
@@ -357,7 +381,9 @@ def main():
     controls.add_argument("--control", type=int, default=18391)
     controls.add_argument("--control-socket", help="private Unix socket for model commands")
     p.add_argument("--plain", action="store_true", help="registers for a controller in ACPI")
+    p.add_argument("--elan", action="store_true", help="use the 04F3:313A HID descriptor")
     args = p.parse_args()
+    pad_type = ElanPad if args.elan else Pad
     listeners = {}
     for line in (False, True):
         path = args.socket + ".line" * line
@@ -373,7 +399,7 @@ def main():
         control.listen(1)
     else:
         control = socket.create_server(("127.0.0.1", args.control))
-    controller, functions, clients = Controller(Pad()), {}, []
+    controller, functions, clients = Controller(pad_type()), {}, []
     while True:
         for f in functions.values():
             f.update()
@@ -386,7 +412,7 @@ def main():
                 again[ready].masked = False
             elif ready in listeners:
                 if not functions:
-                    controller = Controller(Pad())
+                    controller = Controller(pad_type())
                 functions[ready.accept()[0]] = Function(args.id, controller, listeners[ready], args.plain)
                 log("line" if listeners[ready] else "controller", "attached")
             elif ready is control:

@@ -68,7 +68,7 @@ def run(args, work, stack):
         out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
         model = subprocess.Popen(
             [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
-             '--socket', path, '--control-socket', control],
+             '--socket', path, '--control-socket', control] + (['--elan'] if args.elan and i == 1 else []),
             stdout=out,
         )
         stack.callback(stop, model)
@@ -124,6 +124,15 @@ def run(args, work, stack):
                       f'missing PCI function {fn} ({ident})')
         found = log.read_bytes().count(b'I2C-HID touchpad initialized')
         check(found == 2, f'{found} of 2 touchpads work')
+        if args.elan:
+            trace = log.with_name(f'{log.stem}-pad1.log').read_text()
+            start = trace.index('pad reset')
+            mode = trace.index('pad report 22 00 33 03 23 00 05 00 03 03 00 precision', start)
+            check('pad on' in trace[:start] and 'pad on' not in trace[start:mode],
+                  'incorrect ELAN power sequence')
+            check('pad report 22 00 35 03 23 00 05 00 05 03 00 precision' in trace[mode:],
+                  'missing ELAN finger and button switches')
+            print('PASS ELAN power sequence, mode and switches', flush=True)
         print('PASS both touchpads next to a silent device', flush=True)
         back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
         order(controls[0], *back)
@@ -144,6 +153,7 @@ def run(args, work, stack):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the polled bus')
     parser.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--aml', type=Path, required=True)
