@@ -38,3 +38,21 @@ and runs the following commands in Terminal.
 
 The last three commands require the full tree and should each return zero.
 The existing `tests/compat/mxe_arm64.py` exercises translation on x86-64.
+
+## Optional Node checks
+
+Use a local Darwin ARM64 Node executable and a full MXE build. The scripts do
+not fetch Node. Each invocation checks file operations, a worker calculation,
+a child Mach-O process returning 42 and an HTTP exchange on 127.0.0.1.
+
+```sh
+bash scripts/arm64/check-mxe-node.sh .work/mxe-full/System/mxe "$NODE"
+python3 -B tests/compat/mxe_node_arm64.py --node "$NODE" --log build/arm64/node.serial
+```
+
+The Linux test runs each case under bubblewrap with a private network
+namespace. The guest test copies the disk before adding Node and the test
+script. It boots a QEMU snapshot without a network adapter and checks
+`--version` before running the probes. Use `--host PATH` to replace the MXE
+host only in that temporary guest. The Linux script takes this override as
+its optional third argument.

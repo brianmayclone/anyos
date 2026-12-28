@@ -56,7 +56,7 @@ if __name__ == "__main__":
     parser.add_argument("--check-libsystem", type=Path, metavar="HOST",
                         help="also build and run the native libSystem tests with mxe-host on Linux")
     args = parser.parse_args()
-    extra = ("formatted-arm64", "stack-arm64", "zones", "faults", "more") if args.check_libsystem else ()
+    extra = ("formatted-arm64", "stack-arm64", "ioctl-arm64", "zones", "faults", "more") if args.check_libsystem else ()
     with tempfile.TemporaryDirectory() as work:
         build(args.root.resolve(), args.emit.resolve(), Path(work), extra)
     failed = []

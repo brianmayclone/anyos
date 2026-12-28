@@ -61,7 +61,7 @@ pub fn alias(name: &str) -> &str {
 // An AAPCS64 va_list with both register areas exhausted reads that same
 // stack. The host receives its 32-byte va_list by reference.
 pub fn formatted(name: &str) -> Option<usize> {
-    use crate::sys::{fs, locale, misc, stream};
+    use crate::sys::{fs, locale, misc, stream, tty};
 
     // In v-functions the Darwin list is already a pointer in the next
     // argument register. Otherwise the first anonymous argument is at sp.
@@ -91,7 +91,7 @@ pub fn formatted(name: &str) -> Option<usize> {
             if listed { entry!($arg) } else { entry!("sp") }
         }};
     }
-    // These functions take one optional integer on the Darwin stack.
+    // These functions take one optional integer or pointer on the Darwin stack.
     // The host wrappers take it in a register and ignore it when unused.
     macro_rules! integer {
         ($reg:literal, $target:path) => {{
@@ -107,6 +107,7 @@ pub fn formatted(name: &str) -> Option<usize> {
     }
     Some(match name {
         "fcntl" => integer!("x2", fs::fcntl),
+        "ioctl" => integer!("x2", tty::ioctl),
         "open" => integer!("w2", fs::open),
         "openat" => integer!("w3", fs::openat),
         "printf" | "vprintf" => bridge!("x1", "vprintf"),
