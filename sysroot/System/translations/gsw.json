@@ -4472,6 +4472,7 @@
   "Enable network access for AVM in Settings.": "Erlaub dr Netzwärkzuegriff für AVM i de Iistellige.",
   "Enter a name for your machine.": "Gib dr virtuelle Maschine e Name.",
   "Experimental boot": "Experimentelle Start",
+  "File type": "Dateityp",
   "File name": "Dateiname",
   "Guests can write to disk images.": "Dr Gascht het Schriibzuegriff.",
   "Hardware test": "Hardwaretest",

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Win64 IFileOpenDialog for one file or folder, and IFileSaveDialog. The native picker owns the modal
+// Win64 IFileOpenDialog for files or a folder, and IFileSaveDialog. The native picker owns the modal
 // input loop and validates the selected path against the guest filesystem.
 #pragma once
 #include "win32/dialog_controls.h"
+#include "win32/item_array.h"
 typedef struct {
     uint32_t size;
     uintptr_t owner, instance;
@@ -47,20 +48,27 @@ typedef struct {
     uint32_t cookie;
     uint16_t name[ITEM_LIMIT], extension[32], title[256], folder[ITEM_LIMIT];
     uint16_t *filters;
-    ShellItem *result;
+    ShellItem *result; // a single choice
+    ShellItem **results; // several, `chosen` of them
+    uint32_t chosen;
     DialogControls custom; // IFileDialogCustomize
 } OpenDialog;
 static const void *const open_factory_vt[5], *const open_dialog_vt[29], *const save_dialog_vt[32];
-static const void *const open_array_vt[10];
 
 static uint32_t open_add(OpenDialog *d) {
     return __atomic_add_fetch(&d->refs, 1, __ATOMIC_RELAXED);
+}
+static void forget_choice(OpenDialog *d) {
+    if (d->result) desktop_release(d->result);
+    for (uint32_t i = 0; i < d->chosen; ++i) desktop_release(d->results[i]);
+    free(d->results);
+    d->result = NULL, d->results = NULL, d->chosen = 0;
 }
 static uint32_t open_release(OpenDialog *d) {
     uint32_t refs = __atomic_sub_fetch(&d->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
         if (d->sink) d->sink->vt->release(d->sink);
-        if (d->result) desktop_release(d->result);
+        forget_choice(d);
         wxe_dialog_controls_free(&d->custom);
         free(d->filters);
         free(d);
@@ -78,8 +86,6 @@ static uint32_t open_query(OpenDialog *d, const Guid *iid, void **out) {
                                0xbe,0x02,0x9d,0x96,0x95,0x32,0xd9,0x60}};
     static const Guid save = {{0x23,0xcd,0xbc,0x84,0xde,0x5f,0xdb,0x4c,
                                0xae,0xa4,0xaf,0x64,0xb8,0x3d,0x78,0xab}};
-    static const Guid array = {{0x6d,0xa7,0x3e,0xb6,0x85,0x1f,0x6f,0x45,
-                                0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b}};
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!iid) return INVALID_ARG;
@@ -91,7 +97,6 @@ static uint32_t open_query(OpenDialog *d, const Guid *iid, void **out) {
         return 0;
     }
     int supported = d->vt == open_factory_vt ? equal_id(iid, &factory) :
-        d->vt == open_array_vt ? equal_id(iid, &array) :
         equal_id(iid, &modal) || equal_id(iid, &dialog) || equal_id(iid, d->save ? &save : &open);
     if (!supported && !equal_id(iid, &unknown)) return 0x80004002u;
     *out = d;
@@ -161,8 +166,7 @@ static uint32_t open_options(OpenDialog *d, uint32_t *out) {
 static uint32_t open_set_options(OpenDialog *d, uint32_t flags) {
     // NOCHANGEDIR, FORCEFILESYSTEM, PATHMUSTEXIST, FILEMUSTEXIST,
     // DONTADDTORECENT, DEFAULTNOMINIMODE, and PICKFOLDERS and ALLOWMULTISELECT
-    // to open. The dialog of anyOS gives one file, also where more are allowed.
-    // No virtual items.
+    // to open. No virtual items.
     if (flags & ~(d->save ? 0x2200084au : 0x22001a68u)) return NOT_IMPL;
     d->options = flags;
     return 0;
@@ -185,17 +189,61 @@ static uint32_t dialog_unadvise(OpenDialog *d, uint32_t cookie) {
     sink->vt->release(sink);
     return 0;
 }
-static uint32_t dialog_pick(OpenDialog *d, uintptr_t owner) {
-    if (d->result) {
-        desktop_release(d->result);
-        d->result = NULL;
+static uint32_t item_of(const uint16_t *path, ShellItem **out) {
+    return SHCreateItemFromParsingName(path, NULL, &shell_item_id, (void **)out);
+}
+// The folder, then the names in it, each terminated, with an empty one last.
+static uint32_t take_several(OpenDialog *d, const uint16_t *text) {
+    uint16_t path[ITEM_LIMIT];
+    unsigned length = 0, count = 0;
+    while (text[length]) ++length;
+    if (!length || length + 1 >= ITEM_LIMIT) return 0x800700ceu;
+    __builtin_memcpy(path, text, length * sizeof *path);
+    unsigned folder = length;
+    if (path[length - 1] != '\\' && path[length - 1] != '/') path[folder++] = path[0] == '/' ? '/' : '\\';
+    text += length + 1; // to the first name
+    for (const uint16_t *s = text; *s; ++count) while (*s++) {}
+    if (!(d->results = malloc(count * sizeof *d->results))) return 0x8007000eu;
+    while (*text) {
+        unsigned n = 0;
+        while (text[n] && folder + n < ITEM_LIMIT) ++n;
+        if (folder + n == ITEM_LIMIT) return 0x800700ceu;
+        __builtin_memcpy(path + folder, text, (n + 1) * sizeof *path);
+        uint32_t hr = item_of(path, &d->results[d->chosen]);
+        if (hr) return hr;
+        ++d->chosen;
+        text += n + 1;
     }
+    return 0;
+}
+static uint32_t pick_several(OpenDialog *d, uintptr_t owner) {
+    enum { ROOM = 65536 }; // characters for all names
+    uint16_t *text = malloc(ROOM * sizeof *text);
+    if (!text) return 0x8007000eu;
+    text[0] = 0;
+    OpenName64 name = {.size = sizeof name, .owner = owner, .filters = d->filters, .index = d->index, .file = text,
+                       .capacity = ROOM, .title = (uintptr_t)d->title, .initial_dir = (uintptr_t)d->folder,
+                       .flags = 0x80200, .default_extension = (uintptr_t)d->extension}; // OFN_EXPLORER, ALLOWMULTISELECT
+    uint32_t hr = GetOpenFileNameW(&name) ? 0 : CommDlgExtendedError() ? 0x80004005u : 0x800704c7u;
+    if (!hr) {
+        d->index = name.index;
+        unsigned n = 0;
+        while (text[n]) ++n;
+        hr = text[n + 1] ? take_several(d, text) : item_of(text, &d->result);
+        if (hr) forget_choice(d);
+    }
+    free(text);
+    return hr;
+}
+static uint32_t dialog_pick(OpenDialog *d, uintptr_t owner) {
+    forget_choice(d);
     uint16_t path[ITEM_LIMIT] = {0};
     if (d->options & 0x20) { // FOS_PICKFOLDERS
         __builtin_memcpy(path, d->folder, sizeof path);
         if (!wxe_choose_folder(owner, d->title, path)) return CommDlgExtendedError() ? 0x80004005u : 0x800704c7u;
-        return SHCreateItemFromParsingName(path, NULL, &shell_item_id, (void **)&d->result);
+        return item_of(path, &d->result);
     }
+    if (d->options & 0x200) return pick_several(d, owner);
     if (d->save) __builtin_memcpy(path, d->name, sizeof path);
     OpenName64 name = {.size = sizeof name, .owner = owner, .filters = d->filters,
                        .index = d->index, .file = path, .capacity = ITEM_LIMIT,
@@ -208,7 +256,7 @@ static uint32_t dialog_pick(OpenDialog *d, uintptr_t owner) {
         uint32_t hr = parse_item_path(path, &list, 0, NULL, 1);
         return hr ? hr : item_take(list, &shell_item_id, (void **)&d->result);
     }
-    return SHCreateItemFromParsingName(path, NULL, &shell_item_id, (void **)&d->result);
+    return item_of(path, &d->result);
 }
 static uint32_t open_show(OpenDialog *d, uintptr_t owner) {
     if (d->showing) return 0x8000ffffu;
@@ -222,10 +270,7 @@ static uint32_t open_show(OpenDialog *d, uintptr_t owner) {
         sink->vt->add(sink);
         hr = sink->vt->file_ok(sink, d);
         sink->vt->release(sink);
-        if (hr) {
-            desktop_release(d->result);
-            d->result = NULL;
-        }
+        if (hr) forget_choice(d);
     } while (hr == 1); // S_FALSE vetoes this selection. Ask again.
     d->showing = 0;
     open_release(d);
@@ -266,7 +311,8 @@ static uint32_t open_set_folder(OpenDialog *d, ShellItem *item) {
 static uint32_t open_folder(OpenDialog *d, void **out) {
     if (!out) return BAD_PTR;
     *out = NULL;
-    return d->result ? item_parent(d->result, out) : 0x8000ffffu;
+    ShellItem *first = d->chosen ? d->results[0] : d->result;
+    return first ? item_parent(first, out) : 0x8000ffffu;
 }
 static uint32_t open_unsupported(OpenDialog *d, ...) {
     (void)d;
@@ -278,40 +324,15 @@ static uint32_t open_no_array(OpenDialog *d, void **out) {
     *out = NULL;
     return NOT_IMPL;
 }
-// A successful single selection is also available through GetResults.
-// Retain the selected item independently of subsequent Show calls.
+// The choice as a list, which stays as it is during later Show calls.
 static uint32_t open_results(OpenDialog *d, void **out) {
+    static const Guid array = {{0x6d,0xa7,0x3e,0xb6,0x85,0x1f,0x6f,0x45,
+                                0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b}};
     if (!out) return BAD_PTR;
     *out = NULL;
-    if (!d->result) return 0x8000ffffu;
-    OpenDialog *snapshot = malloc(sizeof *snapshot);
-    if (!snapshot) return 0x8007000eu;
-    desktop_add(d->result);
-    *snapshot = (OpenDialog){.vt = open_array_vt, .refs = 1, .result = d->result};
-    *out = snapshot;
-    return 0;
+    if (d->chosen) return wxe_item_array((void *const *)d->results, d->chosen, &array, out);
+    return d->result ? wxe_item_array((void *const *)&d->result, 1, &array, out) : 0x8000ffffu;
 }
-static uint32_t array_attrs(OpenDialog *d, uint32_t flags, uint32_t mask, uint32_t *out) {
-    if (!out) return BAD_PTR;
-    *out = 0;
-    if (!(flags & 3) || flags & ~0x4003u) return INVALID_ARG;
-    return item_flags(d->result, mask, out);
-}
-static uint32_t array_count(OpenDialog *d, uint32_t *out) {
-    (void)d;
-    if (!out) return BAD_PTR;
-    *out = 1;
-    return 0;
-}
-static uint32_t array_item(OpenDialog *d, uint32_t index, ShellItem **out) {
-    if (!out) return BAD_PTR;
-    *out = NULL;
-    return index ? INVALID_ARG : open_result(d, out);
-}
-static const void *const open_array_vt[10] = {
-    open_query, open_add, open_release, open_unsupported, open_unsupported,
-    open_unsupported, array_attrs, array_count, array_item, open_no_array
-};
 static const void *const open_factory_vt[5] = {
     open_query, open_add, open_release, open_create, open_lock
 };

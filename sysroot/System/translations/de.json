@@ -1376,6 +1376,7 @@
   "Enable network access for AVM in Settings.": "Erlaube den Netzwerkzugriff für AVM in den Einstellungen.",
   "Enter a name for your machine.": "Benenne die virtuelle Maschine.",
   "Experimental boot": "Experimenteller Start",
+  "File type": "Dateityp",
   "File name": "Dateiname",
   "Guests can write to disk images.": "Gast hat Schreibzugriff.",
   "Hardware test": "Hardwaretest",

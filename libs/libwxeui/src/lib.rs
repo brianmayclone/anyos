@@ -48,14 +48,20 @@ pub const EDIT_LOAD_FAILED: u32 = 0x0135;
 pub const OPEN_FILE_W: u32 = 0x0136;
 pub const SAVE_FILE_W: u32 = 0x0137;
 /// The text of OPEN_FILE_W and SAVE_FILE_W: the fields of an anyUI file panel,
-/// which are flags, folder, file name, title, label of the button, extensions.
-/// The answer has one path or, with DIALOG_MANY, several.
+/// which are flags, folder, file name, title, label of the button, extensions,
+/// drive C, file types (label, DIALOG_LABEL, extensions with commas, each type
+/// ending with DIALOG_NEXT) and the number of the first type.
+/// The answer has one path or, with DIALOG_MANY, several, then DIALOG_FIELD and
+/// the number of the chosen type or 0.
 pub const DIALOG_FIELD: char = '\x1f';
 pub const DIALOG_NEXT: char = '\x1e';
+pub const DIALOG_LABEL: char = '\x1d';
 pub const DIALOG_FILES: u32 = 1;
 pub const DIALOG_FOLDERS: u32 = 2;
 pub const DIALOG_MANY: u32 = 4;
 pub const DIALOG_HIDDEN: u32 = 16;
+/// A name without an extension gets that of the chosen type.
+pub const DIALOG_COMPLETE: u32 = 64;
 /// OPENFILENAME.lStructSize of a private request for a folder.
 pub const FOLDER_REQUEST: u32 = 0x4657_5845;
 pub const DIALOG_ERROR: u32 = 0x0138;
