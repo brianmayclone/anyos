@@ -100,10 +100,12 @@ EXPORT int GetExitCodeThread(HANDLE handle, DWORD *code) {
 }
 
 int close_token(void *);
+int close_job(SIZE_T);
 int close_port(void *);
 void cancel_watches(SIZE_T);
 void end_pipe_requests(SIZE_T);
 EXPORT int CloseHandle(HANDLE handle) {
+    if (((SIZE_T)handle >> 24) == 0x5c00) return close_job((SIZE_T)handle);
     if (IS_WXE_TIMER(handle)) return close_timer((uintptr_t)handle);
     if (((SIZE_T)handle >> 24) == 0x5a00) return close_token(handle);
     if (((SIZE_T)handle >> 24) == 0x5300) return close_port(handle);

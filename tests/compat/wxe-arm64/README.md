@@ -146,20 +146,20 @@ also includes additional imports, so some missing counts have increased.
 | --- | ---: | ---: |
 | kernel32 | 769 | 342 |
 | kernelbase | 328 | 117 |
-| ntdll | 140 | 131 |
+| ntdll | 140 | 130 |
 | user32 | 539 | 532 |
 | msvcrt | 388 | 317 |
 | ucrtbase | 260 | 321 |
 | vcruntime140 | 15 | 12 |
 | api-ms-win-* | 764 | 336 |
-| advapi32 | 269 | 211 |
+| advapi32 | 269 | 208 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 87 |
 | shell32 | 78 | 70 |
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4429 |
+| All manifest entries including unchanged DLLs | 5657 | 4425 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -254,3 +254,9 @@ Both tests switch writable pages to read-execute before calling them.
 FlushInstructionCache validates the local range and uses the processor's
 cache line sizes. A null address is a no-op. For other processes the
 function validates the handle and relies on kernel synchronization at write time.
+
+The file probe also checks stack capture across three separate calls.
+It resolves each return address through RtlLookupFunctionEntry and checks
+the skip count, output limit and address sum. The ETW checks exercise the
+shared process-local provider registry, including malformed traits and a
+handle retained after deregistration.

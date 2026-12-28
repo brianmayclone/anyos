@@ -235,7 +235,8 @@ def build_probes(work, images):
     tests = repo / 'tests/compat/wxe-arm64'
     contract_probe(work, run)
     probes = {'base': ['contract', 'kernelbase']}
-    probes['files'] = probes['fileinfo'] = ['ntdll', 'kernel32']
+    probes['files'] = ['ntdll', 'kernel32', 'advapi32']
+    probes['fileinfo'] = ['ntdll', 'kernel32']
     probes['child'] = probes['spawn'] = ['kernel32']
     probes["port"] = ["kernel32"]
     probes["watch"] = ["kernel32"]

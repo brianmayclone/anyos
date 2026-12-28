@@ -21,6 +21,10 @@ _Static_assert(sizeof(Security) == 24 && sizeof(Startup) == 104 &&
                sizeof(Child) == 24, "Win64 process ABI");
 
 #define IMPORT __declspec(dllimport)
+IMPORT H CreateJobObjectW(void *, const W *);
+IMPORT int AssignProcessToJobObject(H, H);
+IMPORT int SetInformationJobObject(H, U32, const void *, U32);
+IMPORT int QueryInformationJobObject(H, U32, void *, U32, U32 *);
 IMPORT int CreatePipe(H *, H *, Security *, U32);
 IMPORT int SetHandleInformation(H, U32, U32);
 IMPORT int CreateProcessW(const W *, W *, Security *, Security *, int, U32, void *,
@@ -112,9 +116,18 @@ static void ansi(void) {
     finish(&c, 38, 72);
     if (!CreateProcessA("C:\\test\\wxe-child.exe", command, 0, 0, 0, SUSPENDED,
                         environment, "C:\\test", &si, &c)) ExitProcess(80);
+    H job = CreateJobObjectW(NULL, NULL);
+    U32 limits[36] = {0}, size = 0;
+    limits[4] = 0x3c00; // libuv silent breakaway, no crash UI, kill on close.
+    if (!job || !SetInformationJobObject(job, 9, limits, sizeof limits)) ExitProcess(112);
+    limits[4] = 0;
+    if (!QueryInformationJobObject(job, 9, limits, sizeof limits, &size) ||
+        size != sizeof limits || limits[4] != 0x3c00) ExitProcess(113);
+    if (!AssignProcessToJobObject(job, c.process)) ExitProcess(114);
     H thread = OpenThread(2, 0, c.tid);
     if (!thread || ResumeThread(thread) != 1 || !CloseHandle(thread)) ExitProcess(81);
     finish(&c, 38, 82);
+    if (!CloseHandle(job) || CloseHandle(job) || GetLastError() != 6) ExitProcess(115);
 
     // Keep the second child suspended so it cannot exit before termination.
     static char stop[] = "wxe-child.exe stop";
