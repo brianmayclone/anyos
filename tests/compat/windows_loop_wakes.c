@@ -67,12 +67,14 @@ static U __stdcall sender(void *unused) {
     for (;;) {
         WaitForSingleObject(go, UINT32_MAX);
         Sleep(30); // The loop is asleep by now.
+        // The receiver may start the next measurement before this call returns.
+        const U action = kind;
         sent = now();
-        if (kind == TIMER) CHECK(SetTimer(window, 7, 20, 0));
-        if (kind == PAINT) CHECK(InvalidateRect(window, 0, 0));
-        if (kind == CHILD) CHECK(InvalidateRect(child, 0, 0));
-        if (kind == POST) CHECK(PostMessageW(window, USER, 0, 0));
-        if (kind == EVENT) CHECK(SetEvent(event));
+        if (action == TIMER) CHECK(SetTimer(window, 7, 20, 0));
+        else if (action == PAINT) CHECK(InvalidateRect(window, 0, 0));
+        else if (action == CHILD) CHECK(InvalidateRect(child, 0, 0));
+        else if (action == POST) CHECK(PostMessageW(window, USER, 0, 0));
+        else if (action == EVENT) CHECK(SetEvent(event));
     }
 }
 static U decimal(char *out, U v) {

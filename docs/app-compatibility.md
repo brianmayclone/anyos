@@ -275,6 +275,8 @@ run on physical hardware.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md)
 
+The [WXE message loop probes](wxe/waiting.md#tests) passed five runs each in 32 and 64 bits on an anyOS 0.6.7943 VM. These checks are separate from the app counts.
+
 The Office marks refer to the **German x64 offline deployment** with the original installer. [Click-to-Run](wxe/office.md) installs the programs and reports that everything is ready. All Office results come from a system without a signed-in account, so activation is untested. Without a license the programs lock editing by hand. Teams uses a separate MSIX package.
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
