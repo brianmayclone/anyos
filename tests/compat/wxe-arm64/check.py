@@ -341,9 +341,9 @@ IMPORTS = {
             memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
     },
     "wxe-streams.exe": {
-        "ntdll.dll": {"RtlGetCurrentPeb"},
+        "ntdll.dll": {"RtlGetCurrentPeb", "WxeSpawnChild"},
         "kernel32.dll": set("""
-            CloseHandle CreateFileW CreateNamedPipeW CreateProcessW ExitProcess GetCommandLineW GetCurrentProcessId
+            CloseHandle CreateFileW CreateNamedPipeW CreatePipe CreateProcessW ExitProcess GetCommandLineW GetCurrentProcessId
             GetExitCodeProcess GetHandleInformation GetLastError ReadFile WaitForSingleObject WriteFile""".split()),
     },
     "wxe-fileinfo.exe": {
