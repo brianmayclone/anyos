@@ -11,18 +11,7 @@ use crate::sync::{mutex::Mutex, spinlock::Spinlock};
 use trial::Adapter;
 
 fn save(bytes: &[u8]) -> bool {
-    use crate::fs::{file::FileFlags, vfs};
-    if !kept::write(FOLDER, FILE, bytes) {
-        return false;
-    }
-    // Readback can hit the block cache. Require the error-reporting file
-    // barrier, including the exFAT directory and the hardware write cache.
-    let _internal = vfs::enter::Internal::begin();
-    let Ok(fd) = vfs::open(FILE, FileFlags::READ_WRITE) else {
-        return false;
-    };
-    let synced = vfs::fsync(fd).is_ok();
-    vfs::close(fd).is_ok() && synced
+    kept::save(FOLDER, FILE, bytes)
 }
 
 const FOLDER: &str = "/System/Drivers/dev";

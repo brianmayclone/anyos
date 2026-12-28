@@ -63,3 +63,19 @@ pub fn write(folder: &str, path: &str, data: &[u8]) -> bool {
     vfs::sync_all();
     read(folder, path).is_some_and(|found| found == data)
 }
+
+/// Persist a one-boot selection before touching the device.
+pub fn save(folder: &str, path: &str, bytes: &[u8]) -> bool {
+    use crate::fs::{file::FileFlags, vfs};
+    if !write(folder, path, bytes) {
+        return false;
+    }
+    // Readback can hit the block cache. Require the error-reporting file
+    // barrier, including the exFAT directory and the hardware write cache.
+    let _internal = vfs::enter::Internal::begin();
+    let Ok(fd) = vfs::open(path, FileFlags::READ_WRITE) else {
+        return false;
+    };
+    let synced = vfs::fsync(fd).is_ok();
+    vfs::close(fd).is_ok() && synced
+}
