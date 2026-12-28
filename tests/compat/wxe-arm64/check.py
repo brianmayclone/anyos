@@ -143,6 +143,13 @@ IMPORTS = {
         "kernel32.dll": {"ExitProcess"},
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
     },
+    "wxe-dialog.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
+        "user32.dll": set("""
+            CreateDialogParamW CreateDialogParamA DialogBoxParamW DialogBoxParamA EndDialog
+            IsDialogMessageW IsDialogMessageA GetDlgItemTextW GetDlgItemTextA SetDlgItemTextW
+            SetDlgItemTextA DestroyWindow""".split()),
+    },
     "wxe-gdiplus.exe": {
         "kernel32.dll": {"ExitProcess"},
         "gdiplus.dll": set("""
@@ -176,14 +183,15 @@ IMPORTS = {
     },
     "user32.dll": {
         "gdi32.dll": set("""
-            DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
+            CreateFontIndirectW DeleteObject DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
             GetWindowDC InvertRect ReleaseDC wxe_gdi_destroy wxe_gdi_hooks""".split()),
         "kernel32.dll": set("""
-            AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
+            VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
             GetCurrentThreadId GetProcessHeap GetTickCount HeapAlloc HeapFree
             GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
         "ntdll.dll": set("""
+            WxeFindResource WxeRawSize WxeGetKeyState WxeGetNextDlgTabItem WxeEnableWindow WxeWindowRelation
             WxePeers WxeRelatedWindow WxeIsWindowEnabled WxeGetForegroundWindow WxeGetTopWindow
             WxeKeyboardLayout WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
             WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem

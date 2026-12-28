@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 34 DLLs (including five fixtures) and 61 freestanding PE32+ tests.
+The first command builds 34 DLLs (including five fixtures) and 62 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -64,6 +64,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-keyboard.exe | KbdLayerDescriptor and ToUnicodeEx for US, German, Swiss German, French and Polish layouts |
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
+| wxe-dialog.exe | Modal and modeless dialogs, resource IDs, ANSI and Unicode text, Enter and Escape |
 | wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text and shutdown |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
 | wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
@@ -112,7 +113,9 @@ thread epoch conservative so the guard always takes the acquire path.
 
 
 The ARM64 GUI probes target Unicode windows and same-process messaging.
-ANSI message aliases pass scalar values without translating strings.
+Native controls receive ANSI or Unicode text through the corresponding
+SendMessage path. The queue does not translate arbitrary string messages
+for custom window procedures.
 Window filters match the specified HWND directly. Common controls cover
 initialization and subclassing. The shared GDI text path uses the UI host
 for masks and lacks the DirectWrite outline fallback above 256 px/em.
@@ -132,12 +135,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 43 ARM64 programs on a temporary disk copy. It also
+The test stages 44 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 44 exit codes and the console marker. It runs
+The test checks all 45 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
@@ -149,6 +152,14 @@ The console event test runs the shared restricted-token cases. A child
 started by CreateProcessAsUserW with a LUA token must be denied access
 to an unrestricted console group and can signal its own restricted child.
 The runtime accepts only primary tokens for the current process identity.
+
+The dialog test loads a DIALOGEX resource and checks WM_INITDIALOG
+parameters and EndDialog results with nonzero upper bits, text truncation,
+cross-encoding reads and keyboard routing. The shared dialog manager
+uses the ARM64 window table and message loop. It has no message filter
+hook chain. Application bitmap and icon controls in templates return
+ERROR_NOT_SUPPORTED before the dialog is created.
+
 The GDI+ probe compares every pixel of a filled rectangle and a line,
 including the untouched row padding. Text rendering must put ink near
 the origin and leave the right side unchanged. The DLL shares GDI32
@@ -229,7 +240,7 @@ also includes additional imports, so some missing counts have increased.
 | ntdll | 140 | 128 |
 | gdi32 | 156 | 146 |
 | gdiplus | 574 | 41 |
-| user32 | 539 | 505 |
+| user32 | 539 | 481 |
 | msvcrt | 388 | 228 |
 | ucrtbase | 260 | 190 |
 | vcruntime140 | 15 | 12 |
@@ -242,7 +253,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 3395 |
+| All manifest entries including unchanged DLLs | 5657 | 3371 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

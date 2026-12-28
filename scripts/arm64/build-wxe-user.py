@@ -293,6 +293,8 @@ def build_probes(work, images):
     probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
+    run('llvm-rc', '/no-preprocess', '/fo', work / 'dialog.res', tests / 'dialog.rc')
+    probes['dialog'] = ['user32', 'kernel32']
     probes['gdiplus'] = ['gdiplus', 'kernel32']
     probes['keyboard'] = ['user32', 'kernel32']
     probes['shell'] = ['shfolder', 'shell32', 'ole32', 'kernel32']
@@ -341,6 +343,7 @@ typedef U32 U;
         exe = work / ('wxe-' + name + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
             *(work / (lib + '.lib') for lib in libs),
+            *([work / 'dialog.res'] if name == 'dialog' else []),
             *([shell_build.resource(work, run)] if name == 'version' else []))
         images[exe.stem] = exe
     # Shared Windows tests exit with zero.

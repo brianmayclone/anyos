@@ -35,7 +35,7 @@ DISPATCH_IMPORT int WxeTranslateMessage(const WinMessage *);
 DISPATCH_IMPORT void WxePostQuit(int);
 extern u32 wxe_owner(uintptr_t);
 extern int wxe_size_reported(uintptr_t, u32, u32);
-extern uintptr_t wxe_dispatch(uintptr_t, u32, uintptr_t, uintptr_t);
+extern uintptr_t wxe_dispatch(uintptr_t, u32, uintptr_t, uintptr_t, int);
 
 static uintptr_t lock;
 static void enter(void) { AcquireSRWLockExclusive(&lock); }
@@ -55,6 +55,7 @@ static int ensure_queue(void) { return wxe_queue_init(); }
 #include "../win32/news.h"
 #undef _M_X64
 #include "../win32/user_timers.h"
+u32 wxe_loop_pause(void) { return loop_pause(); }
 typedef uint16_t u16;
 #include "../win32/clipboard64.h"
 
@@ -62,7 +63,7 @@ typedef struct Send Send;
 struct Send {
     Send *next, *parent;
     u32 from, to;
-    int running, answered;
+    int running, answered, ansi;
     uintptr_t result;
     WinMessage data;
 };
@@ -206,7 +207,7 @@ static int dispatch_sent(void) {
     s->parent = t->active;
     t->active = s;
     leave();
-    uintptr_t result = wxe_dispatch(s->data.h, s->data.msg, s->data.w, s->data.l);
+    uintptr_t result = wxe_dispatch(s->data.h, s->data.msg, s->data.w, s->data.l, s->ansi);
     enter();
     t->active = s->parent;
     s->running = 0;
@@ -234,7 +235,7 @@ EXPORT int ReplyMessage(uintptr_t value) {
     return ok;
 }
 
-EXPORT uintptr_t SendMessageTimeoutW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l,
+static uintptr_t send_timeout(int ansi, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l,
                                      u32 flags, u32 ms, uintptr_t *out) {
     if (!ensure_queue()) return 0;
     u32 from = me(), start = GetTickCount();
@@ -243,13 +244,13 @@ EXPORT uintptr_t SendMessageTimeoutW(uintptr_t h, u32 msg, uintptr_t w, uintptr_
     if (!to || !find(to)) { leave(); return fail(1400); }
     if (from == to) {
         leave();
-        uintptr_t value = wxe_dispatch(h, msg, w, l);
+        uintptr_t value = wxe_dispatch(h, msg, w, l, ansi);
         if (out) *out = value;
         return 1;
     }
     Send *s = queue_alloc(sizeof(*s));
     if (!s) { leave(); return fail(8); }
-    *s = (Send){.from = from, .to = to, .data = {.h = h, .msg = msg, .w = w, .l = l}};
+    *s = (Send){.from = from, .to = to, .ansi = ansi, .data = {.h = h, .msg = msg, .w = w, .l = l}};
     Send **tail = &sends;
     while (*tail) tail = &(*tail)->next;
     *tail = s;
@@ -272,6 +273,10 @@ EXPORT uintptr_t SendMessageTimeoutW(uintptr_t h, u32 msg, uintptr_t w, uintptr_
         if (!(flags & 1) && dispatch_sent()) continue; // SMTO_BLOCK
         news_answer(seen, start, ms);
     }
+}
+EXPORT uintptr_t SendMessageTimeoutW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l,
+                                     u32 flags, u32 ms, uintptr_t *out) {
+    return send_timeout(0, h, msg, w, l, flags, ms, out);
 }
 EXPORT uintptr_t SendMessageW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     uintptr_t value = 0;
@@ -388,7 +393,7 @@ EXPORT uintptr_t DispatchMessageW(const WinMessage *m) {
         return 0;
     }
     if (!m->h || m->msg == WM_QUIT) return 0;
-    return wxe_dispatch(m->h, m->msg, m->w, m->l);
+    return wxe_dispatch(m->h, m->msg, m->w, m->l, 0);
 }
 
 EXPORT u32 GetMessageTime(void) {
@@ -439,10 +444,12 @@ EXPORT int PostThreadMessageA(u32 tid, u32 msg, uintptr_t w, uintptr_t l) {
     return PostThreadMessageW(tid, msg, w, l);
 }
 EXPORT uintptr_t SendMessageA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
-    return SendMessageW(h, msg, w, l);
+    uintptr_t value = 0;
+    send_timeout(1, h, msg, w, l, 0, UINT32_MAX, &value);
+    return value;
 }
 EXPORT uintptr_t SendMessageTimeoutA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l,
                                      u32 flags, u32 ms, uintptr_t *out) {
-    return SendMessageTimeoutW(h, msg, w, l, flags, ms, out);
+    return send_timeout(1, h, msg, w, l, flags, ms, out);
 }
 EXPORT uintptr_t DispatchMessageA(const WinMessage *m) { return DispatchMessageW(m); }
