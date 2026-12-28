@@ -63,36 +63,77 @@ pub fn alias(name: &str) -> &str {
 // An AAPCS64 va_list with both register areas exhausted reads that same
 // stack. The host receives its 32-byte va_list by reference.
 pub fn formatted(name: &str) -> Option<usize> {
+    use crate::sys::{fs, locale, misc, stream};
+
+    // In v-functions the Darwin list is already a pointer in the next
+    // argument register. Otherwise the first anonymous argument is at sp.
+    let listed = name.trim_start_matches("__").starts_with('v');
     macro_rules! bridge {
-        ($target:literal, $arg:literal, $source:literal) => {{
+        ($arg:literal, $target:literal $(, $path:path)?) => {{
+            macro_rules! entry {
+                ($source:literal) => {{
+                    #[unsafe(naked)]
+                    unsafe extern "C" fn forward() {
+                        core::arch::naked_asm!(
+                            concat!("mov x9, ", $source),
+                            "stp x29, x30, [sp, #-48]!",
+                            "mov x29, sp",
+                            "stp x9, xzr, [sp, #16]",
+                            "stp xzr, xzr, [sp, #32]",
+                            concat!("add ", $arg, ", sp, #16"),
+                            concat!("bl ", $target),
+                            "ldp x29, x30, [sp], #48",
+                            "ret",
+                            $(f = sym $path,)?
+                        );
+                    }
+                    forward as *const () as usize
+                }};
+            }
+            if listed { entry!($arg) } else { entry!("sp") }
+        }};
+    }
+    // These functions take one optional integer on the Darwin stack.
+    // The host wrappers take it in a register and ignore it when unused.
+    macro_rules! integer {
+        ($reg:literal, $target:path) => {{
             #[unsafe(naked)]
             unsafe extern "C" fn forward() {
                 core::arch::naked_asm!(
-                    concat!("mov x9, ", $source),
-                    "stp x29, x30, [sp, #-48]!",
-                    "mov x29, sp",
-                    "stp x9, xzr, [sp, #16]",
-                    "stp xzr, xzr, [sp, #32]",
-                    concat!("add ", $arg, ", sp, #16"),
-                    concat!("bl ", $target),
-                    "ldp x29, x30, [sp], #48",
-                    "ret",
+                    concat!("ldr ", $reg, ", [sp]"),
+                    "b {f}", f = sym $target,
                 );
             }
             forward as *const () as usize
         }};
     }
     Some(match name {
-        "fprintf" => bridge!("vfprintf", "x2", "sp"),
-        "vfprintf" => bridge!("vfprintf", "x2", "x2"),
-        "printf" => bridge!("vprintf", "x1", "sp"),
-        "vprintf" => bridge!("vprintf", "x1", "x1"),
-        "sprintf" => bridge!("vsprintf", "x2", "sp"),
-        "vsprintf" => bridge!("vsprintf", "x2", "x2"),
-        "sscanf" => bridge!("vsscanf", "x2", "sp"),
-        "vsscanf" => bridge!("vsscanf", "x2", "x2"),
-        "snprintf" => bridge!("vsnprintf", "x3", "sp"),
-        "vsnprintf" => bridge!("vsnprintf", "x3", "x3"),
+        "fcntl" => integer!("x2", fs::fcntl),
+        "open" => integer!("w2", fs::open),
+        "openat" => integer!("w3", fs::openat),
+        "printf" | "vprintf" => bridge!("x1", "vprintf"),
+        "sprintf" | "vsprintf" => bridge!("x2", "vsprintf"),
+        "snprintf" | "vsnprintf" => bridge!("x3", "vsnprintf"),
+        "dprintf" | "vdprintf" => bridge!("x2", "vdprintf"),
+        "scanf" | "vscanf" => bridge!("x1", "vscanf"),
+        "sscanf" | "vsscanf" => bridge!("x2", "vsscanf"),
+        "wprintf" | "vwprintf" => bridge!("x1", "vwprintf"),
+        "swprintf" | "vswprintf" => bridge!("x3", "vswprintf"),
+        "swscanf" | "vswscanf" => bridge!("x2", "vswscanf"),
+        // Keep MXE's allocator, Darwin FILE wrappers, locale and size checks.
+        "asprintf" | "vasprintf" => bridge!("x2", "{f}", locale::vasprintf),
+        "fprintf" | "vfprintf" => bridge!("x2", "{f}", stream::vfprintf),
+        "fscanf" | "vfscanf" => bridge!("x2", "{f}", stream::vfscanf),
+        "fwprintf" | "vfwprintf" => bridge!("x2", "{f}", stream::vfwprintf),
+        "fwscanf" | "vfwscanf" => bridge!("x2", "{f}", stream::vfwscanf),
+        "printf_l" | "vprintf_l" => bridge!("x2", "{f}", locale::vprintf_l),
+        "fprintf_l" | "vfprintf_l" => bridge!("x3", "{f}", locale::vfprintf_l),
+        "sprintf_l" | "vsprintf_l" => bridge!("x3", "{f}", locale::vsprintf_l),
+        "snprintf_l" | "vsnprintf_l" => bridge!("x4", "{f}", locale::vsnprintf_l),
+        "asprintf_l" | "vasprintf_l" => bridge!("x3", "{f}", locale::vasprintf_l),
+        "sscanf_l" | "vsscanf_l" => bridge!("x3", "{f}", locale::vsscanf_l),
+        "__snprintf_chk" | "__vsnprintf_chk" => bridge!("x5", "{f}", misc::vsnprintf_chk),
+        "__sprintf_chk" | "__vsprintf_chk" => bridge!("x4", "{f}", misc::vsprintf_chk),
         _ => return None,
     })
 }

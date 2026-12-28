@@ -9,6 +9,7 @@ the desktop connection provided by anyOS.
 import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -19,7 +20,7 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-def build(root, out, work):
+def build(root, out, work, extra):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
     flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
@@ -27,10 +28,11 @@ def build(root, out, work):
     frameworks = root / "System/Library/Frameworks"
     out.mkdir(parents=True, exist_ok=True)
     with builder.pool:
-        pages = builder.objects("examples", [repo / "tests/mxe/pages-arm64.c"], builder.system)
-        libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
-                      "11.0", "11.0", "-syslibroot", root, *pages, builder.libsystem(pages),
-                      "-o", out / "pages-arm64")
+        for name in ("pages-arm64", *extra):
+            objects = builder.objects("examples", [repo / "tests/mxe" / f"{name}.c"], builder.system)
+            libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
+                          "11.0", "11.0", "-syslibroot", root, *objects, builder.libsystem(objects),
+                          "-o", out / name)
         for name, uses in [("foundation-arm64", ["Foundation"]),
                            ("appkit-arm64", ["AppKit", "Foundation"])]:
             source = repo / "tests/mxe" / f"{name}.m"
@@ -51,6 +53,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--emit", required=True, type=Path)
+    parser.add_argument("--check-libsystem", type=Path, metavar="HOST",
+                        help="also build and run the native libSystem tests with mxe-host on Linux")
     args = parser.parse_args()
+    extra = ("formatted-arm64", "zones", "faults", "more") if args.check_libsystem else ()
     with tempfile.TemporaryDirectory() as work:
-        build(args.root.resolve(), args.emit.resolve(), Path(work))
+        build(args.root.resolve(), args.emit.resolve(), Path(work), extra)
+    failed = []
+    for name in extra:
+        try:
+            subprocess.run([args.check_libsystem.resolve(), args.emit.resolve() / name],
+                           env=dict(os.environ, MXE_ROOT=str(args.root.resolve())), timeout=30, check=True)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            print(error, file=sys.stderr)
+            failed.append(name)
+    if failed:
+        sys.exit("Failed: " + ", ".join(failed))
