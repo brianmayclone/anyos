@@ -164,6 +164,15 @@ IMPORTS = {
         "ntdll.dll": {"WxeDialogError", "WxeOpenFileNameW", "WxeSaveFileNameW", "memcpy"},
         "ucrtbase.dll": {"free", "malloc"},
     },
+    "wxe-clipwrite.exe": {
+        "kernel32.dll": set("ExitProcess GlobalAlloc GlobalLock GlobalSize GlobalUnlock".split()),
+        "user32.dll": set("""CloseClipboard EmptyClipboard GetClipboardData GetDesktopWindow
+            IsClipboardFormatAvailable OpenClipboard SetClipboardData""".split()),
+    },
+    "wxe-clipread.exe": {
+        "kernel32.dll": set("ExitProcess GlobalLock GlobalSize GlobalUnlock".split()),
+        "user32.dll": set("CloseClipboard GetClipboardData IsClipboardFormatAvailable OpenClipboard".split()),
+    },
     "wxe-pickers.exe": {
         "kernel32.dll": {"ExitProcess"},
         "comdlg32.dll": {"GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError"},

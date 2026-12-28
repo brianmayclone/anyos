@@ -125,8 +125,12 @@ if __name__ == "__main__":
     parser.add_argument("--image", type=Path, default=build / "anyos.img")
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--log", type=Path, help="keeps the serial log here")
-    parser.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--clipboard", action="store_true", help="check all three formats across two processes")
+    cases.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
     options = parser.parse_args()
+    if options.clipboard:
+        PROGRAMS = ("wxe-clipwrite.exe", "wxe-clipread.exe")
     if options.file_dialogs:
         PROGRAMS = ("wxe-pickers.exe",)
     with tempfile.TemporaryDirectory(prefix="wxe-arm64-") as tmp:

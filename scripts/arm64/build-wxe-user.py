@@ -295,6 +295,8 @@ def build_probes(work, images):
     probes['combase'] = ['combase', 'kernel32']
     run('llvm-rc', '/no-preprocess', '/fo', work / 'dialog.res', tests / 'dialog.rc')
     probes['dialog'] = ['comdlg32', 'user32', 'gdi32', 'kernel32']
+    probes['clipwrite'] = ['user32', 'kernel32']
+    probes['clipread'] = ['user32', 'kernel32']
     probes['pickers'] = ['comdlg32', 'kernel32']
     probes['gdiplus'] = ['gdiplus', 'gdi32', 'ole32', 'kernel32']
     probes['keyboard'] = ['user32', 'kernel32']
@@ -340,6 +342,10 @@ typedef U32 U;
         obj = work / (name + '-probe.obj')
         flags = ['-fms-extensions', '-fexceptions'] if name == 'files' else []
         source = work / 'cmd.c' if name == 'cmd' else tests / (name + '.c')
+        if name in ('clipwrite', 'clipread'):
+            source = tests / 'clipboard.c'
+            if name == 'clipwrite':
+                flags.append('-DWRITER')
         run(*cc, "-I", work, *flags, source, '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,

@@ -72,6 +72,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
+| wxe-clipwrite.exe, wxe-clipread.exe | Optional cross-process clipboard probe. The reader currently exits with 101 (text only). |
 | wxe-pickers.exe | Select an existing file and supply a new name in the desktop file dialogs |
 | wxe-unaligned.exe | Optional STLR/LDAPR round trips at offsets 14 and 62. Exit 77 skips CPUs without RCpc. Exit 78 indicates alignment faults under this CPU and OS combination. Require 42 when unaligned RCpc is supported. |
 | wxe-ntdll.exe | Native termination |
@@ -339,6 +340,16 @@ placement sequence from windows_child_paint.c. It checks editable
 WM_WINDOWPOSCHANGING data, suppression of WM_MOVE and WM_SIZE by the
 window procedure, and the resulting client and screen rectangles.
 SetWindowPos and MoveWindow currently require the owning thread.
+
+Run `python3 -B tests/compat/wxe-arm64/image.py --clipboard` on a
+disposable guest to test transfer after the owner exits. The writer sets
+CF_UNICODETEXT, CF_DIB and CF_HDROP, reopens the clipboard and verifies all
+three blocks before exiting. The reader runs as a second PE and checks
+availability, sizes and bytes. Both must exit with 42 for a full pass.
+For missing formats the exit code is 100 plus the verified bits (1 for
+text, 2 for the DIB, 4 for the file list). On the text-only WxeClipboardText
+transport the reader exits with 101. USER32 currently holds the two binary
+blocks in process memory. This probe is separate from the desktop suite.
 
 The window test replaces the guest clipboard with a short UTF-16 string.
 It checks both Unicode and ANSI availability and reads the native text
