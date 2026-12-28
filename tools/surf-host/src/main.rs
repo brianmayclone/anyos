@@ -4577,11 +4577,11 @@ fn load_resources(
     }
 }
 
-fn frame_svg_markup(dom: &Dom, id: usize, color: Option<u32>) -> Option<String> {
+fn frame_svg_markup(dom: &Dom, id: usize, _color: Option<u32>) -> Option<String> {
     let NodeType::Element { attrs, .. } = &dom.get(id).node_type else { return None };
     let inner = libwebview::inline_svg::inner_markup(dom, id)?;
     let attrs = attrs.iter().map(|a| (a.name.clone(),a.value.clone())).collect::<Vec<_>>();
-    let markup = apply_svg_inherited_color(reconstruct_inline_svg(&attrs, &inner), color);
+    let markup = reconstruct_inline_svg(&attrs, &inner);
     if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
         eprintln!("[frame] inline SVG id={id} bytes={}", markup.len());
     }

@@ -41,3 +41,26 @@ results. A successful HTTP status alone cannot establish usability.
 Repeat each failing action in a fresh session and compare it with a local
 fixture where possible. Retain the four site results separately because
 the network, page variant and prior consent state can all vary.
+
+## Sign-in windows and embedded graphics
+
+The first checks on 2026-12-28 used a fresh x86-64 QEMU snapshot of anyOS
+0.5.7397 (`8843abd6e97d`, LXE image), a 1024 × 768 display and the default
+English Surf interface. No accounts or credentials were used.
+
+| Surf build | Check | Result and limits |
+| --- | --- | --- |
+| 0.5.5414 (bundle) | [Google Accounts](https://accounts.google.com/) [#2523](https://github.com/brianmayclone/anyos/issues/2523) | Reached the empty address field. A local page received null from a clicked request for a new window. The actual provider decision and desktop sign-in are untested. |
+| 0.5.5414 (bundle) with the window changes in #2523 | Local pages on two ports | One click opened one tab. Surf blocked automatic opening on page load and a second request in the same click. Switching tabs preserved replies, sender identity and the closed flag. A wrong target port received nothing. Opening and navigating the parent together loaded both pages. After a reload, the new parent listener received the child's message. |
+| Same build | Local application callback, #2523 | A guest test program launched Surf. A 302 redirect returned to its IPv4 loopback listener with the exact encoded query and no fragment. Registered application schemes remain untested. |
+| 0.5.5414 (bundle) | [Turnstile test widget](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) [#2524](https://github.com/brianmayclone/anyos/issues/2524) | The public test widget called its ready and success callbacks but displayed black dots. In a separate local test, four blue circles in the main page appeared as one blue and six black circles in both same-origin and cross-origin frames. A live challenge was not tested. |
+
+On the same day, a fresh anyOS 0.6.7900 guest (`22acbee0c433`, LXE image,
+4 GiB, 1024 × 768, English interface) ran Surf 0.6.7874 with the #2524
+changes. These were signed-out checks in QEMU.
+
+| Check | Result and limits |
+| --- | --- |
+| #2523 window checks | Passed again on two local ports, including opening the child and navigating the parent in one click, reloading the parent and receiving the child's reply. The earlier loopback result applies to the 0.5 guest. |
+| #2524 SVG rendering | The main page, a same-origin frame and a frame on a second port each showed four blue circles and hid three. After a class change each showed one blue circle in the second row. Pixel samples matched in all three documents. |
+| #2524 public test widget | The black dots disappeared and the wordmark was legible. The ready and success callbacks fired. The image after 24 seconds still showed a green ring, with no clear success label. This test used the public test key and does not establish that a real challenge works. |
