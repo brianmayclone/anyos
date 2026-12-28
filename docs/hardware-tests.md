@@ -56,11 +56,12 @@ The touchpad does not move the pointer. It is connected through I2C. Later versi
 
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Intel Wi-Fi 6 AX201](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
-| [Realtek RTL8922AE](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
+| [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
+| [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
+| [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
 
 <a id="p15s-ax201-0.4.4567"></a>
-### Intel Wi-Fi 6 AX201 in Lenovo ThinkPad P15s Gen 1
+### Intel Wi-Fi 6 AX201, with a Windows driver in Lenovo ThinkPad P15s Gen 1
 
 Checked by hand on the notebook. With Intel's unmodified Windows driver the notebook connects to a protected network. Not tried: long use under load, sleep.
 
@@ -71,21 +72,8 @@ Checked by hand on the notebook. With Intel's unmodified Windows driver the note
 - **Driver** [win.intel-ax201](driver-compatibility.md#driver-win-intel-ax201)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
 
-<a id="rtl8922ae-windows-0.4.3494"></a>
+<a id="rtl8922ae-builtin-0.4.3417"></a>
 ### Realtek RTL8922AE in Desktop PC
-
-With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 network on 5 GHz and downloads repeatedly. Not tried: WPA3, 6 GHz, sleep.
-
-- **Device ID** `10EC:8922` (PCI)
-- **Owner** Computer of the project
-- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
-- **Build** 0.4.3494, `ddb30a1da5`, tested on 2026-12-22
-- **Driver** [wlan.windows-wificx](driver-compatibility.md#driver-wlan-windows-wificx)
-- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
-
-<details><summary>Older tests: 1</summary>
-
-**2026-12-22: Driver starts ✓, Network ◐**
 
 With the driver of anyOS the card joins a WPA2 network on 5 GHz and carries traffic at the old, slow rates. On 2.4 GHz most packets were lost with a weak signal.
 
@@ -96,16 +84,26 @@ With the driver of anyOS the card joins a WPA2 network on 5 GHz and carries traf
 - **Driver** [net.rtl8922ae](driver-compatibility.md#driver-net-rtl8922ae)
 - **Test** [tests/drivers/wlan/vfio.c](../tests/drivers/wlan/vfio.c)
 
-</details>
+<a id="rtl8922ae-windows-0.4.3494"></a>
+### Realtek RTL8922AE, with a Windows driver in Desktop PC
+
+With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 network on 5 GHz and downloads repeatedly. Not tried: WPA3, 6 GHz, sleep.
+
+- **Device ID** `10EC:8922` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.4.3494, `ddb30a1da5`, tested on 2026-12-22
+- **Driver** [wlan.windows-wificx](driver-compatibility.md#driver-wlan-windows-wificx)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
 
 ## Other
 
 | Device | Computer | Driver starts | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- |
-| [Realtek RTL8922A Bluetooth](#rtl8922a-bluetooth-0.4.3616) | Desktop PC | ✓ | Handed to a VM | 2026-12-22 | 0.4.3616 |
+| [Realtek RTL8922A Bluetooth, with a Windows driver](#rtl8922a-bluetooth-0.4.3616) | Desktop PC | ✓ | Handed to a VM | 2026-12-22 | 0.4.3616 |
 
 <a id="rtl8922a-bluetooth-0.4.3616"></a>
-### Realtek RTL8922A Bluetooth in Desktop PC
+### Realtek RTL8922A Bluetooth, with a Windows driver in Desktop PC
 
 Realtek's unmodified Windows driver loads the firmware, and the adapter searches for devices. Not tried: pairing, sound.
 
