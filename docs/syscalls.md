@@ -117,7 +117,7 @@ AXE now starts its launcher through [`lxe_spawn`](architecture.md#from-the-doubl
 | 3 | `read` | fd, buf_ptr, len | bytes_read | Read from file descriptor (0=stdin, 3+=files) |
 | 4 | `open` | path_ptr, flags, — | fd or error | Combine flags for write (1), append (2), create (4), truncate (8), close on exec (16), synchronous writes (32) and a nonblocking exclusive advisory lock (64). The lock requires an existing file and cannot be combined with create or truncate. |
 | 5 | `close` | fd | 0 or error | Close file descriptor |
-| 105 | `lseek` | fd, offset (i32), whence | new_position | Seek in file. Whence: 0=SET, 1=CUR, 2=END |
+| 105 | `lseek` | fd, offset (i32), whence | new_position or error | Seek from the start (0), current position (1) or end (2). Positions above `u32::MAX` return `u32::MAX`. Use `lseek64` for the full position. |
 | 106 | `fstat` | fd, buf_ptr | 0 or error | Writes type, size, position and modification time as four little-endian `u32` values (16 bytes total). Size and position saturate at `u32::MAX`. |
 | 107 | `ftruncate` | fd, length | 0 or error | Truncate open file to given length |
 | 108 | `isatty` | fd | 1 or 0 | Returns 1 for a terminal and 0 for a file or pipe, including redirected standard streams. With no descriptor table entry, descriptors 0 through 2 default to 1. |
@@ -169,32 +169,38 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 23 | `readdir` | path_ptr, buf_ptr, buf_size | entry_count | List directory entries. Each entry: 64 bytes (type, name_len, flags, size, name) |
-| 89 | `readdir_long` | path_ptr, buf_ptr, buf_size | entry_count | Like `readdir` with long names. Each entry: 264 bytes [type:u8, flags:u8, name_len:u16, size:u32, name:256] |
-| 24 | `stat` | path_ptr, buf_ptr | 0 or error | Get file status (follows symlinks). Output: 24 bytes [type, size, flags, uid, gid, mode] |
-| 25 | `getcwd` | buf_ptr, buf_size | length | Get current working directory path |
-| 26 | `chdir` | path_ptr | 0 or error | Change working directory |
+| 23 | `readdir` | path_ptr, buf_ptr, buf_size | entry_count or error | Each 64-byte entry contains type (u8), name length (u8), flags (u8), one padding byte, size (u32) and a 56-byte field holding up to 55 name bytes plus NUL. |
+| 89 | `readdir_long` | path_ptr, buf_ptr, buf_size | entry_count or error | Each 264-byte entry contains type (u8), flags (u8), name length (u16), size (u32) and up to 256 name bytes. A full name field has no trailing NUL. |
+| 24 | `stat` | path_ptr, buf_ptr | 0 or error | Follow symlinks. Supply 28 bytes for type, size, flags, uid, gid, mode and modification time, each a little-endian `u32`. A null buffer skips the output. |
+| 25 | `getcwd` | buf_ptr, buf_size | length or error | Get the current thread’s working directory. Allow space for the trailing NUL, which the length excludes. The kernel uses at most 4096 bytes including the NUL. |
+| 26 | `chdir` | path_ptr | 0 or error | Set the current thread’s working directory. |
 | 90 | `mkdir` | path_ptr | 0 or error | Create directory |
 | 91 | `unlink` | path_ptr | 0 or error | Delete file |
 | 92 | `truncate` | path_ptr | 0 or error | Truncate file to zero bytes |
 | 96 | `symlink` | target_ptr, link_path_ptr | 0 or error | Create symbolic link |
-| 97 | `readlink` | path_ptr, buf_ptr, buf_size | bytes_read | Read symlink target path |
-| 98 | `lstat` | path_ptr, buf_ptr | 0 or error | Like stat but does NOT follow final symlink |
+| 97 | `readlink` | path_ptr, buf_ptr, buf_size | bytes_read or error | Copy up to `buf_size` bytes of the symlink target. The kernel adds a NUL only if space remains. The count excludes it. |
+| 98 | `lstat` | path_ptr, buf_ptr | 0 or error | Use the same 28-byte layout as `stat`. Leave the final symlink unresolved. Bit 0 of flags identifies a symlink. |
 | 99 | `rename` | old_path_ptr, new_path_ptr | 0 or error | Rename/move file or directory |
-| 109 | `statfs` | path_ptr, path_len, buf_ptr | 0 or error | Get filesystem statistics. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
+| 109 | `statfs` | path_ptr, unused, buf_ptr | 0 or error | Pass a NUL-terminated path. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
 | 224 | `chmod` | path_ptr, mode (u16) | 0 or error | Change file permission mode (owner or root only) |
 | 225 | `chown` | path_ptr, uid, gid | 0 or error | Change file owner/group (root only) |
 | 732 | `window_news` | op, seen, ms | number or 0 | For the window host of a Windows program. `op`: 0 = number of news of this thread, 1 = sleep until that is no longer `seen` or `ms` have passed (100 at most), 2 = wake the thread that owns the window of this host, 3 = 1 if all windows that the program created earlier are on the desktop, 4 = the desktop has the window of this host. A caller that hosts no window wakes nobody |
 | 730 | `file_size` | path_ptr or fd, how, size_out | 0 or error | Store the size of a file as u64. `how`: 0 = path, 1 = path without following a symbolic link at its end, 2 = fd. `stat`, `lstat`, `fstat` and `readdir` say 0xFFFFFFFF for larger files |
 | 729 | `set_file_time` | path_ptr, seconds (u32) | 0 or error | Set when a file was last changed and read, in seconds since 1970 UTC. 0 means now. Owner or root only. A symbolic link at the end of the path is not followed |
 
+`readdir` and `readdir_long` return the number of complete entries written. A null
+buffer or a buffer too small for one entry requests the total count instead.
+Denied read permission returns zero. Name lengths count bytes. Multi-byte
+fields are little-endian. Type 0 means a regular file, 1 a directory and 2
+a device. Bit 0 of flags identifies a symlink.
+
 ## Mount System
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 93 | `mount` | mount_path_ptr, device_path_ptr, fs_type | 0 or error | Mount filesystem. fs_type: 0=FAT/exFAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=removed, never use it again, 8=SquashFS, 9=iSCSI, 10=NVMe/TCP. Types 9/10 take target URIs and require network and filesystem capabilities; see [network block mounts](network-block-storage.md). Device string is numeric device_id for FAT/exFAT/CoreFS, device path for ISO9660, or `//ip/share` for SMB. |
+| 93 | `mount` | mount_path_ptr, device_path_ptr, fs_type | 0 or error | Mount filesystem. fs_type: 0=FAT/exFAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=removed, never use it again, 8=SquashFS, 9=iSCSI, 10=NVMe/TCP. Types 9/10 take target URIs and require network and filesystem capabilities; see [network block mounts](network-block-storage.md). FAT/exFAT accepts a numeric device ID or device path. ISO9660 accepts an absolute path to an image file. Use `//ip/share` for SMB. |
 | 94 | `umount` | mount_path_ptr | 0 or error | Unmount filesystem |
-| 95 | `list_mounts` | buf_ptr, buf_len | bytes_written | List mounted filesystems ("mount_path\tfs_type\n" format) |
+| 95 | `list_mounts` | buf_ptr, buf_len | bytes_written or error | Each row is `mount_path\tfs_type\tdev_id\n` with a decimal device ID. The count excludes the final NUL. A short buffer can end mid-row. |
 | 721 | `smb_dfs` | input, len, output, capacity | bytes or error | Request [DFS referrals](smb.md) from an IPv4 server. Input is four address bytes followed by a UTF-8 path starting with one backslash. Output is a raw MS-DFSC response up to 65536 bytes. Requires network. |
 | 723 | `smb_mount_private` | request, len, [output, capacity] | 0 mounted, referral length or error | Mount a signed SMB share for the calling UID. Input is a little-endian u64 nonce, four IPv4 bytes, then NUL-separated UTF-8 host, share, login and password without a final NUL. For a folder, append NUL and the UTF-8 suffix beginning with / and supply an output buffer of 8 to 65536 bytes. A signed referral returns data without mounting or connecting to the target. Input limit 4096 bytes. Requires network and filesystem. The reserved suffix `@shares` instead queries IPC$/SRVSVC without mounting and returns newline-separated UTF-8 share names plus a final NUL in the output buffer (32 to 65536 bytes). Guest login may be empty. Wipe the buffer after the call. |
 
