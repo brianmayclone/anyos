@@ -15,6 +15,8 @@ mod ldr;
 mod managed;
 mod resources;
 mod tls;
+#[cfg(target_arch = "aarch64")]
+mod translated;
 mod pe32;
 pub(crate) use pe32::{load_plugin32, plugin_dependency32};
 
@@ -95,6 +97,9 @@ const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZ
 struct PeImageInfo {
     console: bool,
     i386: bool,
+    /// A program for x64, which needs the translator.
+    #[cfg(target_arch = "aarch64")]
+    amd64: bool,
     is_dll: bool,
     large_address: bool,
     entry_rva: u32,
@@ -208,6 +213,10 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
+    }
+    #[cfg(target_arch = "aarch64")]
+    if info.amd64 && !translated::can_run(&info) {
+        return Err(super::FOREIGN_PROGRAM);
     }
 
     // An IL-only program has no native 64-bit code of its own. As in Windows
@@ -505,7 +514,11 @@ fn load_pe_image_into_pd(
     imports.private = assembly::imports(&imports.app_dir, data, &info);
     // Windows maps ntdll even when only GetModuleHandle / GetProcAddress
     // are used to access it. Never take the process runtime from the app.
-    if crate::fs::vfs::get_permissions(&wxe_system32_path("ntdll.dll")).is_ok() {
+    #[cfg(target_arch = "aarch64")]
+    let native = !info.amd64;
+    #[cfg(target_arch = "x86_64")]
+    let native = true;
+    if native && crate::fs::vfs::get_permissions(&wxe_system32_path("ntdll.dll")).is_ok() {
         ensure_wxe_module_loaded(&mut imports, pd_phys, "ntdll.dll")?;
     }
     if info.import_rva != 0 && info.import_size != 0 {
@@ -583,7 +596,13 @@ fn load_pe_image_into_pd(
         .max(PROGRAM_LOAD_ADDR);
 
     #[cfg(target_arch = "aarch64")]
-    let (entry, stack_top) = first_thread(pd_phys, aslr_stack_top, entry, &mut imports)?;
+    let (entry, stack_top) = if info.amd64 {
+        let (entry, stack, pages) = translated::first_thread(pd_phys, entry)?;
+        imports.user_pages += pages;
+        (entry, stack)
+    } else {
+        first_thread(pd_phys, aslr_stack_top, entry, &mut imports)?
+    };
     // Windows x64 callees expect a 32-byte home area. Entering via iretq is
     // jump-like, so place RSP in a call-compatible state (`RSP % 16 == 8`).
     #[cfg(target_arch = "x86_64")]
@@ -2060,11 +2079,16 @@ fn inspect_pe_headers(
     if section_count as usize > MAX_PE_SECTIONS {
         return Err("wxe: too many PE sections");
     }
+    // Only as a program. Libraries for x64 have no place in an ARM64 process.
     #[cfg(target_arch = "aarch64")]
-    if matches!(machine, 0x14c | 0x8664) {
+    let amd64 = machine == 0x8664 && allow_low_exe;
+    #[cfg(target_arch = "aarch64")]
+    if matches!(machine, 0x14c | 0x8664) && !amd64 {
         return Err(super::FOREIGN_PROGRAM);
     }
-    if (!i386 && machine != IMAGE_FILE_MACHINE_NATIVE)
+    #[cfg(target_arch = "x86_64")]
+    let amd64 = false;
+    if (!i386 && !amd64 && machine != IMAGE_FILE_MACHINE_NATIVE)
         || read_u16(data, opt)? != (if i386 { 0x10b } else { IMAGE_NT_OPTIONAL_HDR64_MAGIC })
     {
         return Err("wxe: PE machine and optional header mismatch");
@@ -2156,6 +2180,8 @@ fn inspect_pe_headers(
         }
     }
     Ok(PeImageInfo {
+        #[cfg(target_arch = "aarch64")]
+        amd64,
         console: subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI,
         i386,
         is_dll: read_u16(data, coff + 18)? & 0x2000 != 0,

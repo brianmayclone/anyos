@@ -4,6 +4,8 @@ use super::*;
 
 const SETUP: &str = "WXE could not prepare drive C: and the Windows ARM64 libraries.";
 const TRANSLATOR: &str = "This x86/x64 Windows program needs a translator on ARM64. Please use its Windows ARM64 version.";
+/// Runs programs for x64. Not every system has it.
+const X64_START: &str = "/System/Library/WXE/translator/x64start.exe";
 
 fn prepare(config: &WxeConfig) -> Result<(), &'static str> {
     if config.is_stock() && process::wxe_prepared() == 1 {
@@ -27,17 +29,19 @@ pub(super) fn execute(
 ) -> Result<u32, &'static str> {
     // Diagnose foreign images before doing any first-run maintenance.
     let pe = inspect_file(path)?;
-    if matches!(pe.machine, 0x014c | 0x8664) {
+    // The kernel decides which x64 programs can run, see docs/arm64/translated-loader.md.
+    let translated = pe.machine == 0x8664 && fs::stat(X64_START, &mut [0u32; 7]) == 0;
+    if matches!(pe.machine, 0x014c | 0x8664) && !translated {
         return Err(TRANSLATOR);
     }
-    if !pe.launchable_tier0() {
+    if !translated && !pe.launchable_tier0() {
         return Err("WXE requires a Windows ARM64 PE32+ console or GUI executable.");
     }
     prepare(config)?;
     crate::environment::publish(&config.drive_c);
     let tid = process::wxe_spawn(path, arguments);
     if tid == 0 || tid == u32::MAX {
-        return Err("WXE could not start this ARM64 program. Check its imports and DLLs.");
+        return Err(if translated { TRANSLATOR } else { "WXE could not start this ARM64 program. Check its imports and DLLs." });
     }
     let code = process::waitpid(tid);
     if status || fs::isatty(1) == 1 {
