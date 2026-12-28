@@ -55,6 +55,15 @@ int main(void) {
     CHECK(GetQueuedCompletionStatus(port, &n, &key, &which, 5000));
     CHECK(n == PAGES * PAGE && key == 77 && which == &ov);
     CHECK(!GetQueuedCompletionStatus(port, &n, &key, &which, 50) && GetLastError() == WAIT_TIMEOUT);
+    // An ordinary transfer arrives there too, unless its event is marked.
+    ov = (OVERLAPPED){.Offset = PAGE};
+    CHECK(ReadFile(file, pages, PAGE, NULL, &ov) || GetLastError() == ERROR_IO_PENDING);
+    CHECK(GetQueuedCompletionStatus(port, &n, &key, &which, 5000) && n == PAGE && key == 77 && which == &ov);
+    CHECK(ResetEvent(event));
+    ov = (OVERLAPPED){.Offset = PAGE, .hEvent = (HANDLE)((ULONG_PTR)event | 1)};
+    CHECK(ReadFileScatter(file, list, PAGE, NULL, &ov) || GetLastError() == ERROR_IO_PENDING);
+    CHECK(WaitForSingleObject(event, 5000) == WAIT_OBJECT_0);
+    CHECK(!GetQueuedCompletionStatus(port, &n, &key, &which, 50) && GetLastError() == WAIT_TIMEOUT);
     CHECK(CloseHandle(port) && CloseHandle(file));
 
     WCHAR self[MAX_PATH];

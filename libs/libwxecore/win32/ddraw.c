@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// PE32 DirectDraw 7. A single software adapter shares its surface budget
-// across objects. No exclusive display switching or hardware acceleration.
+// PE32 DirectDraw. A single software adapter shares its surface budget
+// across objects. Versions 1, 2 and 4 describe the display and its memory,
+// only version 7 has surfaces. No exclusive display switching or hardware acceleration.
 #include "runtime.h"
 
 void *malloc(size_t);
@@ -29,6 +30,7 @@ enum {
 };
 static u32 allocated;
 static void *const draw_vt[30], *const surface_vt[49];
+static void *const draw1_vt[23], *const draw2_vt[24], *const draw4_vt[28];
 typedef struct {
     void *const *vt;
     u32 refs;
@@ -45,6 +47,14 @@ typedef struct {
 } Surface;
 static const u32 draw_iid[] = {0x15e65ec0, 0x11d23b9c, 0x60002fb9, 0x5bea9797};
 static const u32 surface_iid[] = {0x06675a80, 0x11d23b9b, 0x60002fb9, 0x5bea9797};
+static const u32 draw1_iid[] = {0x6c14db80, 0x11cea733, 0x200021a5, 0x60e50baf};
+static const u32 draw2_iid[] = {0xb3a6f3e0, 0x11cf2b43, 0xaa00dea2, 0x5633b900};
+static const u32 draw4_iid[] = {0x9c59509a, 0x11d139bd, 0xc0004a8c, 0xc530d94f};
+static const struct {
+    const u32 *iid;
+    void *const *vt;
+} versions[] = {{draw_iid, draw_vt}, {draw1_iid, draw1_vt}, {draw2_iid, draw2_vt}, {draw4_iid, draw4_vt}};
+enum { VERSIONS = sizeof versions / sizeof *versions };
 static const u32 unknown_iid[] = {0, 0, 0xc0, 0x46000000};
 static const char adapter[] = "WXE software rasterizer";
 static const u32 xrgb[] = {32, 0x40, 0, 32, 0xff0000, 0xff00, 0xff, 0};
@@ -66,12 +76,32 @@ static u32 CALL query(Object *o, const u32 *iid, Object **out) {
     if (!out || !iid)
         return 0x80004003;
     *out = NULL;
-    const u32 *expected = o->vt == draw_vt ? draw_iid : surface_iid;
-    if (__builtin_memcmp(iid, expected, 16) && __builtin_memcmp(iid, unknown_iid, 16))
+    if (!__builtin_memcmp(iid, unknown_iid, 16) ||
+        (o->vt == surface_vt && !__builtin_memcmp(iid, surface_iid, 16))) {
+        *out = o;
+        retain(o);
+        return 0;
+    }
+    if (o->vt == surface_vt)
         return NO_INTERFACE;
-    *out = o;
-    retain(o);
-    return 0;
+    for (u32 i = 0; i < VERSIONS; ++i) {
+        if (__builtin_memcmp(iid, versions[i].iid, 16))
+            continue;
+        if (o->vt == versions[i].vt) {
+            *out = o;
+            retain(o);
+            return 0;
+        }
+        // Another version of the interface is an object of its own. Both
+        // describe the same adapter.
+        Draw *d = malloc(sizeof *d);
+        if (!d)
+            return 0x8007000e;
+        *d = (Draw){{versions[i].vt, 1}, ((Draw *)o)->normal};
+        *out = &d->base;
+        return 0;
+    }
+    return NO_INTERFACE;
 }
 typedef int(CALL *EnumAdapter)(const u32 *, char *, char *, void *, u32);
 u32 WIN(DirectDrawEnumerateExA, 12)
@@ -83,15 +113,21 @@ u32 WIN(DirectDrawEnumerateExA, 12)
     callback(NULL, description, name, context, 1);
     return 0;
 }
-u32 WIN(DirectDrawCreateEx, 16)
-    DirectDrawCreateEx(const u32 *guid, Draw **out, const u32 *iid, void *outer) {
+typedef int(CALL *EnumOld)(const u32 *, char *, char *, void *);
+u32 WIN(DirectDrawEnumerateA, 8) DirectDrawEnumerateA(EnumOld callback, void *context) {
+    if (!callback)
+        return BAD;
+    char description[sizeof adapter], name[] = "display";
+    __builtin_memcpy(description, adapter, sizeof adapter);
+    callback(NULL, description, name, context);
+    return 0;
+}
+static u32 create(const u32 *guid, Draw **out, void *const *vt, void *outer) {
     if (!out)
         return BAD;
     *out = NULL;
     if (outer)
         return 0x80040110;
-    if (!iid || __builtin_memcmp(iid, draw_iid, 16))
-        return BAD;
     if (U(guid) == 1)
         return DDERR(563); // DDCREATE_HARDWAREONLY
     if (guid && U(guid) != 2)
@@ -99,9 +135,20 @@ u32 WIN(DirectDrawCreateEx, 16)
     Draw *d = malloc(sizeof *d);
     if (!d)
         return 0x8007000e;
-    *d = (Draw){{draw_vt, 1}, 0};
+    *d = (Draw){{vt, 1}, 0};
     *out = d;
     return 0;
+}
+u32 WIN(DirectDrawCreateEx, 16)
+    DirectDrawCreateEx(const u32 *guid, Draw **out, const u32 *iid, void *outer) {
+    if (out)
+        *out = NULL;
+    if (!iid || __builtin_memcmp(iid, draw_iid, 16))
+        return BAD;
+    return create(guid, out, draw_vt, outer);
+}
+u32 WIN(DirectDrawCreate, 12) DirectDrawCreate(const u32 *guid, Draw **out, void *outer) {
+    return create(guid, out, draw1_vt, outer);
 }
 static u32 CALL cooperative(Draw *d, u32 window, u32 flags) {
     if (flags != 8)
@@ -113,11 +160,11 @@ static u32 CALL cooperative(Draw *d, u32 window, u32 flags) {
 }
 static u32 CALL test_level(Draw *d) { return d->normal ? 0 : DDERR(212); }
 static u32 CALL identifier(Draw *d, char *id, u32 flags) {
-    (void)d;
     if (!id || flags > 1)
         return BAD;
-    // DDDEVICEIDENTIFIER2 ends at byte 1068, followed by ABI padding.
-    __builtin_memset(id, 0, 1068);
+    // DDDEVICEIDENTIFIER2 ends at byte 1068, followed by ABI padding. The
+    // structure of version 4 has no certification level at the end.
+    __builtin_memset(id, 0, d->base.vt == draw4_vt ? 1064 : 1068);
     __builtin_memcpy(id, "ddraw.dll", 10);
     __builtin_memcpy(id + 512, adapter, sizeof adapter);
     return 0;
@@ -132,21 +179,29 @@ static void describe(u32 *out, u32 w, u32 h, u32 caps) {
     __builtin_memcpy(out + 18, xrgb, sizeof xrgb);
     out[26] = caps;
 }
+// Bytes of DDSURFACEDESC and, from version 4 on, DDSURFACEDESC2. The older one
+// is the beginning of the newer one.
+static u32 description_size(const Draw *d) {
+    return d->base.vt == draw1_vt || d->base.vt == draw2_vt ? 108 : 124;
+}
 static u32 CALL display(Draw *d, u32 *out) {
-    (void)d;
-    if (!out || *out != 124)
+    const u32 bytes = description_size(d);
+    if (!out || *out != bytes)
         return BAD;
     int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
     if (w <= 0 || h <= 0)
         return UNSUPPORTED;
-    describe(out, w, h, 0);
+    u32 full[31];
+    describe(full, w, h, 0);
+    full[0] = bytes;
+    __builtin_memcpy(out, full, bytes);
     return 0;
 }
 typedef int(CALL *EnumMode)(u32 *, void *);
 static u32 CALL modes(Draw *d, u32 flags, const u32 *filter, void *context, EnumMode cb) {
-    if (!cb || flags & ~3u || (filter && (filter[0] != 124 || filter[1] & ~0x41006u)))
+    if (!cb || flags & ~3u || (filter && (filter[0] != description_size(d) || filter[1] & ~0x41006u)))
         return BAD;
-    u32 mode[31] = {124};
+    u32 mode[31] = {description_size(d)};
     u32 hr = display(d, mode);
     if (hr)
         return hr;
@@ -199,26 +254,38 @@ static u32 CALL memory(Draw *d, const u32 *caps, u32 *total, u32 *available) {
         *available = left;
     return 0;
 }
+// DDSCAPS of version 2 is one word.
+static u32 CALL memory2(Draw *d, const u32 *caps, u32 *total, u32 *available) {
+    const u32 all[4] = {caps ? *caps : 0};
+    return memory(d, caps ? all : NULL, total, available);
+}
+// DDCAPS grew at its end with DirectX 5 and 6.
+enum { CAPS3 = 316, CAPS5 = 364 };
+static int caps_size(u32 bytes) { return bytes == CAPS3 || bytes == CAPS5 || bytes == 380; }
 static u32 CALL capabilities(Draw *d, u32 *hardware, u32 *software) {
     (void)d;
-    if ((!hardware && !software) || (hardware && *hardware != 380) ||
-        (software && *software != 380))
+    if ((!hardware && !software) || (hardware && !caps_size(*hardware)) ||
+        (software && !caps_size(*software)))
         return BAD;
     u32 size, left;
     u32 hr = budget(&size, &left);
     if (hr)
         return hr;
     if (hardware) {
-        __builtin_memset(hardware, 0, 380);
-        hardware[0] = 380;
+        const u32 bytes = *hardware;
+        __builtin_memset(hardware, 0, bytes);
+        hardware[0] = bytes;
         hardware[1] = 0x02000000; // DDCAPS_NOHARDWARE
     }
     if (software) {
-        __builtin_memset(software, 0, 380);
-        software[0] = 380;
+        const u32 bytes = *software;
+        __builtin_memset(software, 0, bytes);
+        software[0] = bytes;
         software[15] = size;
         software[16] = left;
-        software[33] = software[91] = OFFSCREEN | SYSTEM | VIDEO | LOCAL;
+        software[33] = OFFSCREEN | SYSTEM | VIDEO | LOCAL;
+        if (bytes == 380)
+            software[91] = software[33];
     }
     return 0;
 }
@@ -333,6 +400,21 @@ static void *const draw_vt[30]={
     /*  0 */ query, retain, release, no1, no4, no5, create_surface, no3, modes, no5,
     /* 10 */ no1, capabilities, display, no3, no2, no2, no2, no2, no2, no1,
     /* 20 */ cooperative, no6, no3, memory, no3, no1, test_level, identifier, no4, no3
+};
+static void *const draw1_vt[23]={
+    /*  0 */ query, retain, release, no1, no4, no5, no4, no3, modes, no5,
+    /* 10 */ no1, capabilities, display, no3, no2, no2, no2, no2, no2, no1,
+    /* 20 */ cooperative, no4, no3
+};
+static void *const draw2_vt[24]={
+    /*  0 */ query, retain, release, no1, no4, no5, no4, no3, modes, no5,
+    /* 10 */ no1, capabilities, display, no3, no2, no2, no2, no2, no2, no1,
+    /* 20 */ cooperative, no6, no3, memory2
+};
+static void *const draw4_vt[28]={
+    /*  0 */ query, retain, release, no1, no4, no5, no4, no3, modes, no5,
+    /* 10 */ no1, capabilities, display, no3, no2, no2, no2, no2, no2, no1,
+    /* 20 */ cooperative, no6, no3, memory, no3, no1, test_level, identifier
 };
 static void *const surface_vt[49]={
     /*  0 */ query, retain, release, no2, no2, no6, no4, no6, no3, no3,

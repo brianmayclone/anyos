@@ -5,6 +5,7 @@
 #include "dispatcher.h"
 
 #ifdef _M_IX86
+u32 __stdcall GetFileType(uintptr_t);
 void *malloc(size_t);
 void free(void *);
 #define packet_alloc malloc
@@ -83,8 +84,8 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
     (void)concurrency; // This implementation does not throttle worker threads.
     if (file != UINTPTR_MAX) {
 #ifdef _M_IX86
-        // Only named pipes complete at a port here.
-        if (!WxeNamedPipe(15, file, 0, NULL)) return fail(50);
+        // Named pipes and files complete at a port here.
+        if (!WxeNamedPipe(15, file, 0, NULL) && GetFileType(file) != 1) return fail(50);
         DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
         if (!h) return 0;
         uint64_t binding[2] = {h, key};
