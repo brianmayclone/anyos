@@ -10,6 +10,21 @@ use crate::drivers::{
 use crate::sync::{mutex::Mutex, spinlock::Spinlock};
 use trial::Adapter;
 
+fn save(bytes: &[u8]) -> bool {
+    use crate::fs::{file::FileFlags, vfs};
+    if !kept::write(FOLDER, FILE, bytes) {
+        return false;
+    }
+    // Readback can hit the block cache. Require the error-reporting file
+    // barrier, including the exFAT directory and the hardware write cache.
+    let _internal = vfs::enter::Internal::begin();
+    let Ok(fd) = vfs::open(FILE, FileFlags::READ_WRITE) else {
+        return false;
+    };
+    let synced = vfs::fsync(fd).is_ok();
+    vfs::close(fd).is_ok() && synced
+}
+
 const FOLDER: &str = "/System/Drivers/dev";
 const FILE: &str = "/System/Drivers/dev/wifi-once";
 static CHANGE: Mutex<()> = Mutex::new(());
@@ -49,7 +64,7 @@ pub(crate) fn begin(params: &str) {
         .any(|arg| matches!(arg, "setup" | "nogui" | "nodrivers"));
     let chosen = trial::take(
         &bytes,
-        || kept::write(FOLDER, FILE, &[]),
+        || save(&[]),
         allowed,
         pci::devices().iter().filter_map(candidate),
     );
@@ -57,7 +72,12 @@ pub(crate) fn begin(params: &str) {
 }
 
 pub(crate) fn selected(p: &PciDevice) -> bool {
-    identity(p).is_some_and(|card| *ACTIVE.lock() == Some(card))
+    permitted(p, false)
+}
+
+/// The explicit trial takes precedence over any automatic or boot-menu choice.
+pub(crate) fn permitted(p: &PciDevice, otherwise: bool) -> bool {
+    trial::permitted(*ACTIVE.lock(), identity(p), otherwise)
 }
 
 /// 0: unsupported, 1: available, 2: requested, 3: selected this boot.
@@ -83,7 +103,11 @@ pub(crate) fn change(at: [u8; 3], enable: Option<bool>) -> i32 {
         if !pending.is_empty() && pending != record {
             return -16;
         }
-        if !kept::write(FOLDER, FILE, if enable { &record } else { &[] }) {
+        if !save(if enable { &record } else { &[] }) {
+            // A failed barrier can still leave the request in the cache.
+            if enable {
+                let _ = save(&[]);
+            }
             return -5;
         }
     }

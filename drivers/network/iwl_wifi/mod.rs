@@ -344,7 +344,7 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         let family = radio.family;
         let filename = family.file().0;
         let client = trial || client;
-        let scan = radio.candidate.station() && (trial || requested);
+        let scan = radio.candidate.station() && super::selection::permitted(device, requested);
         if scan {
             phase(radio.location, 1);
         }

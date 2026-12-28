@@ -65,3 +65,29 @@ fn safe_start_or_missing_device_also_spends_request() {
         assert!(spent);
     }
 }
+
+#[test]
+fn explicit_trial_wins_in_both_pci_orders() {
+    let second = Adapter {
+        at: [3, 0, 0],
+        ..CARD
+    };
+    let auto = Adapter {
+        at: [1, 0, 0],
+        ids: [0x10ec, 0x8922, 0x10ec, 0x8922],
+        ..CARD
+    };
+    for cards in [[auto, CARD, second], [second, CARD, auto]] {
+        let chosen = take(&second.record(), || true, true, cards.into_iter());
+        for menu in [false, true] {
+            let eligible = cards
+                .into_iter()
+                .filter(|&p| trial::permitted(chosen, Some(p), p == auto || menu))
+                .collect::<Vec<_>>();
+            assert_eq!(eligible, [second]);
+        }
+    }
+    assert!(trial::permitted(None, Some(auto), true));
+    assert!(!trial::permitted(None, Some(CARD), false));
+    assert!(!trial::permitted(Some(CARD), None, true));
+}

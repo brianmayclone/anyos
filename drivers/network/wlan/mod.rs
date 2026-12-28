@@ -470,7 +470,7 @@ pub(crate) fn can_try(p: &pci::PciDevice) -> bool {
 
 // The RTL8922AE has passed association and data transfer on a physical card.
 fn allowed(p: &pci::PciDevice) -> bool {
-    (p.vendor_id, p.device_id) == (0x10ec, 0x8922) || super::selection::selected(p)
+    super::selection::permitted(p, (p.vendor_id, p.device_id) == (0x10ec, 0x8922))
 }
 
 /// Run once after the root filesystem is mounted.

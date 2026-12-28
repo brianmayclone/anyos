@@ -32,3 +32,11 @@ pub fn take(
     }
     devices.find(|card| card.record() == request)
 }
+
+/// There is a single station slot across all built-in radio drivers.
+pub fn permitted(chosen: Option<Adapter>, card: Option<Adapter>, otherwise: bool) -> bool {
+    match chosen {
+        Some(_) => chosen == card,
+        None => otherwise,
+    }
+}
