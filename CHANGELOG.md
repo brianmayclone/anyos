@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Device Manager can now list notebook fans whose firmware supplies the standard ACPI fan ID as a compatible ID. Cooling remains under firmware control (#1135, #1030).
+
 - **I²C touchpads** can now start on more than one controller. A device that fails to answer no longer prevents another touchpad from starting (#22, #1858).
 
 - Windows programs can close their own console and open another without the old terminal ending the program (#2543).

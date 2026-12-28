@@ -13,7 +13,7 @@ static uint32_t call(uint64_t nr, uint64_t a, uint64_t b, uint64_t c) {
 }
 #define emit(s) call(SYS_WRITE, 1, (uintptr_t)(s), sizeof(s) - 1)
 
-void _start(void) {
+void check_inventory(void) {
     uint8_t rows[200 * 256], legacy[80 * 128];
     uint32_t fan[16], method;
 #define info(id, len) call(SYS_SYSINFO, id, (uintptr_t)rows, len)
@@ -84,10 +84,8 @@ void _start(void) {
     }
     if (usb_matching && usb_seen == 3)
         emit("PASS USB EXTENDED\n");
-    if (call(SYS_SYSINFO, 16, (uintptr_t)fan, sizeof(fan)) == 1 && fan[0] == 4660)
+    if (call(SYS_SYSINFO, 16, (uintptr_t)fan, sizeof(fan)) == 2 && fan[0] == 4660 && fan[1] == 0)
         emit("PASS FAN\n");
     if (call(SYS_SYSINFO, 15, (uintptr_t)&method, 4) == 4 && method == 7)
         emit("PASS TPM\n");
-    call(SYS_EXIT, 0, 0, 0);
-    __builtin_unreachable();
 }

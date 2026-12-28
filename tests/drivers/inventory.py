@@ -2,6 +2,7 @@
 """Exercise the inventory ABI with two identical PCI devices and synthetic ACPI."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -13,18 +14,26 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "compat"))
 from common_base import ROOT, overlay
 from linux_gui import boot
+from guest_probe import build_probe
 
 
 def run(args, work):
     base = args.base.resolve(strict=True)
     print("Baseline", json.loads((base / "manifest.json").read_text())["commit"])
     obj = work / "probe.o"
-    probe = work / "probe"
     subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
                     "-mno-red-zone", "-I", REPO / "include", "-c", HERE / "inventory.c",
                     "-o", obj], check=True)
-    subprocess.run(["ld.lld", "-T", REPO / "libs/stdlib/link.ld", "--oformat=binary",
-                    obj, "-o", probe], check=True)
+    subprocess.run(["llvm-ar", "rcs", work / "libinventory.a", obj], check=True)
+    flags = os.environ.get("RUSTFLAGS")
+    try:
+        os.environ["RUSTFLAGS"] = f"{flags or ''} -Lnative={work}"
+        probe = build_probe(work, base / "buildsystem/anyelf", HERE / "inventory.rs", "devprobe")
+    finally:
+        if flags is None:
+            del os.environ["RUSTFLAGS"]
+        else:
+            os.environ["RUSTFLAGS"] = flags
     disk = work / "test.qcow2"
     overlay(base, disk, [(probe, "/System/bin/devprobe")])
     if args.kernel:
@@ -36,9 +45,15 @@ def run(args, work):
         subprocess.run(["qemu-io", "-f", "qcow2", "-c",
                         "write -q -s " + shlex.quote(str(args.esp)) + " 1048576 33554432",
                         disk], check=True)
-    # PNP0C0B fan with a static _FST of 4660 RPM. No TPM commands are issued.
-    body = b'FAN0\x08_HID\x0dPNP0C0B\0\x08_FST\x12\x07\x03\x00\x00\x0b\x34\x12'
-    (work / "fan").write_bytes(b'\x5b\x82' + bytes([1 + len(body)]) + body)
+    # Standard ID and vendor ID with PNP0C0B in its compatible list.
+    # No fan control or TPM commands are issued.
+    fans = [
+        b'FAN0\x08_HID\x0dPNP0C0B\0\x08_FST\x12\x07\x03\x00\x00\x0b\x34\x12',
+        b'FAN1\x08_HID\x0dVEND0002\0\x08_CID\x12\x07\x01\x0c\x41\xd0\x0c\x0b'
+        b'\x08_FST\x12\x05\x03\x00\x00\x00',
+    ]
+    (work / "fan").write_bytes(b''.join(
+        b'\x5b\x82' + bytes([1 + len(body)]) + body for body in fans))
     (work / "tpm").write_bytes(bytes(12) + bytes([7]) + bytes(15))
     extra = ["-device", "pci-testdev,addr=10", "-device", "pci-testdev,addr=11",
              "-device", "qemu-xhci", "-device", "usb-kbd",

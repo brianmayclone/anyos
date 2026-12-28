@@ -3,6 +3,10 @@
 //! change cooling policy or write to the embedded controller.
 use super::{list, lookup, number, Value};
 
+pub(super) fn id(value: &[u8]) -> bool {
+    matches!(value, b"\x0dPNP0C0B\0" | b"\x0c\x41\xd0\x0c\x0b")
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Fan {
     status: Value,

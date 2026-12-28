@@ -4585,11 +4585,16 @@
       "PNP0C0B"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "host",
     "stable": null,
-    "scope": "Passive firmware enumeration only. No fan control.",
+    "scope": "Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. No fan control or physical speed verification (#1135, #1030).",
     "source": "drivers/platform/acpi_fan.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/platform.rs",
+      "tests/drivers/inventory.py",
+      "tests/drivers/inventory.c",
+      "tests/drivers/inventory.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
