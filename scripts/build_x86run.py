@@ -2,8 +2,8 @@
 """Build libx86run, the translator for x86 programs on ARM64, from pinned sources.
 
 build_x86run.py OUTPUT
-OUTPUT receives libx86run.a for Linux programs, the headers and the licenses.
-Its loader for other hosts is in libs/libx86run/loader.
+OUTPUT receives libx86run.a for Linux programs, x64start.exe, which the kernel
+starts for Windows programs for x64, the headers and the licenses.
 """
 import argparse
 import fcntl
@@ -75,6 +75,18 @@ def notice(source):
     return text[text.index("/*"):text.index("*/") + 2] + "\n"
 
 
+def windows(clang, work, out):
+    """The program that runs x64 programs. It has no imports and no DLL."""
+    objects = []
+    for part in ("loader/block.S", "loader/loader.c", "loader/windows.c", "loader/pieces.c", "windows/start.c", "windows/memory.c"):
+        objects.append(work / (part.replace("/", "-") + ".obj"))
+        run(clang, "--target=aarch64-pc-windows-msvc", "-O2", "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin",
+            "-fno-stack-protector", "-I", LIB / "include", "-I", out, "-c", LIB / part, "-o", objects[-1])
+    # Above the addresses that programs for x64 ask for.
+    run(os.getenv("LLD_LINK", "lld-link"), "/nologo", "/machine:arm64", "/nodefaultlib", "/subsystem:console", "/entry:x64Start",
+        "/base:0x7ffd00000000", "/dynamicbase", "/timestamp:0", f"/out:{out / 'x64start.exe'}", *objects)
+
+
 def library(cache, jobs, work, out):
     source, build = work / "source", work / "build"
     for spec, place, parts in SOURCES:
@@ -91,6 +103,7 @@ def library(cache, jobs, work, out):
         loader.append(work / f"{part}.o")
         run(clang, "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror", "-I", LIB / "include", "-I", out, "-c", LIB / "loader" / part, "-o", loader[-1])
     run("ar", "rcs", out / "libx86run.a", *loader)
+    windows(clang, work, out)
     for header in (LIB / "include").glob("*.h"):
         shutil.copyfile(header, out / header.name)
     (out / "licenses").mkdir()
