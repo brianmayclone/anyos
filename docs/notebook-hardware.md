@@ -444,7 +444,6 @@ rustc +stable --edition 2021 --test tests/drivers/intel_pmt.rs -o /tmp/intel-pmt
 /tmp/intel-pmt
 rustc +stable --edition 2021 --test drivers/platform/intel_dts.rs -o /tmp/intel-dts
 /tmp/intel-dts
-rustc +stable --edition 2021 --test --cfg 'target_os="none"' \
-  -Aexplicit_builtin_cfgs_in_flags tests/drivers/intel_platform.rs -o /tmp/intel-platform
+rustc +stable --edition 2021 --test tests/drivers/intel_platform.rs -o /tmp/intel-platform
 /tmp/intel-platform
 ```

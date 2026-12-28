@@ -9,6 +9,10 @@ static PERIODIC: AtomicU32 = AtomicU32::new(0);
 macro_rules! serial_verbose_println {
     ($($t:tt)*) => {{ let _ = format!($($t)*); }};
 }
+#[macro_export]
+macro_rules! serial_println {
+    ($($t:tt)*) => {{ let _ = format!($($t)*); }};
+}
 #[path = "../../kernel/src/arch/x86/pit.rs"]
 pub mod pit;
 mod arch {
@@ -19,10 +23,16 @@ mod arch {
                 0
             }
             pub unsafe fn outb(_: u16, _: u8) {}
+            pub unsafe fn inl(_: u16) -> u32 {
+                0
+            }
         }
         pub mod cpuid {
             pub fn hypervisor_tsc_hz() -> Option<u64> {
                 Some(2_000_000_000)
+            }
+            pub fn cpuid(_: u32, _: u32) -> (u32, u32, u32, u32) {
+                (0, 0, 0, 0)
             }
         }
     }
