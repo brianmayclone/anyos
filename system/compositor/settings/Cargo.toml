@@ -14,6 +14,7 @@ libconf_schema = { path = "../../../libs/libconf_schema" }
 libdevices = { path = "../../../libs/libdevices", features = ["icons"] }
 libopen = { path = "../../../libs/libopen" }
 libkeyring = { path = "../../../libs/libkeyring" }
+libwifipanel = { path = "../../../libs/libwifipanel" }
 libtls = { path = "../../../libs/libtls" }
 libdisplay_client = { path = "../../../libs/libdisplay_client" }
 libpixel = { path = "../../../libs/libpixel" }

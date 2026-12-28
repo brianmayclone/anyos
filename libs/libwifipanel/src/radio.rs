@@ -1,4 +1,4 @@
-//! Offline UI fixture for netmon only, never linked into the distribution.
+//! Offline UI fixture for Wi-Fi panels, never linked into the distribution.
 //! No calls to radio drivers or real network configuration. All inputs are
 //! public test data. Exercise delayed success, failure and auto-join.
 use anyos_std::{

@@ -92,13 +92,10 @@ include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/parser
 include system/compositor/compositor/shader.rs -> libs/libgl/src/types.rs
 include system/compositor/login/build.rs -> system/daemons/rdpd/build.rs
 include system/compositor/login/src/directory.rs -> libs/stdlib/src/directory_profile.rs
-include system/compositor/netmon/src/main.rs -> tests/wifi/panel_radio.rs
 include system/compositor/settings/build.rs -> system/daemons/rdpd/build.rs
 include system/compositor/settings/src/directory.rs -> libs/stdlib/src/directory_profile.rs
 include system/compositor/settings/src/domain.rs -> system/compositor/login/src/ldap_tls.rs
 include system/compositor/settings/src/domain.rs -> system/compositor/login/src/ldap_wire.rs
-include system/compositor/settings/src/introduction.rs -> system/compositor/netmon/src/wireless.rs
-include system/compositor/settings/src/introduction.rs -> tests/wifi/panel_radio.rs
 include system/compositor/settings/src/locator.rs -> apps/rdpclient/src/credssp/kerberos/srv.rs
 include system/compositor/settings/src/main.rs -> system/daemons/rdpd/src/config.rs
 include system/daemons/confd/src/ipc.rs -> libs/libconf/src/text.rs

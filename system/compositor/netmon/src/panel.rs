@@ -1,8 +1,8 @@
 //! Compact tray surfaces. Layout and hit-testing use the same row geometry.
 use crate::tray::Surface;
 use crate::{
-    ip, mac, net, radio,
-    wireless::{name, View},
+    ip, mac, net,
+    wireless::{self, name, View},
     Action, Menu, Popup, ROWS, ROW_H, Y_LIST,
 };
 use anyos_std::{
@@ -519,7 +519,7 @@ impl Panel<'_> {
             &fitted(&self.s, label(ap), 211, 1, 14),
         );
         self.hint(76, 82, protection(ap));
-        let capable = radio::wifi_supports(ap.security) && !name(ap).is_empty();
+        let capable = wireless::wifi_supports(ap.security) && !name(ap).is_empty();
         let mut valid = capable;
         let mut button = "Join";
         if let View::Prompt { key, remember, .. } = &w.view {

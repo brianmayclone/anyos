@@ -7,17 +7,8 @@ use anyos_std::{i18n::t, net::WifiState, process, sys};
 use libanyui_client as ui;
 use ui::{Transition, Widget};
 
-/// The radio also has a test double, see `tests/wifi`.
-#[cfg(not(netmon_test_radio))]
-use anyos_std::net as radio;
-#[cfg(netmon_test_radio)]
-#[path = "../../../../tests/wifi/panel_radio.rs"]
-mod radio;
-/// Joining and saved passwords are the same as in the network menu.
-#[allow(dead_code)]
-#[path = "../../netmon/src/wireless.rs"]
-mod wireless;
-use wireless::{View as Step, Wireless};
+use libwifipanel::{self as wireless, View as Step, Wireless};
+
 /// The list scrolls by itself.
 const ROWS: usize = usize::MAX;
 
@@ -52,7 +43,7 @@ struct Intro {
     next: ui::Button,
     current: Page,
     seen: Vec<Page>,
-    wifi: Wireless,
+    wifi: Wireless<ROWS>,
     /// Controls of the Wi-Fi page
     list: Option<ui::Card>,
     note: Option<ui::Label>,
@@ -155,7 +146,7 @@ fn go_on() {
     }
     i.wifi.cancel();
     let drivers = process::getuid() == 0 && new_devices::needed();
-    match following(i.current, &i.seen, radio::wifi_available(), drivers) {
+    match following(i.current, &i.seen, wireless::wifi_available(), drivers) {
         Some(page) => {
             i.current = page;
             i.seen.push(page);
@@ -333,7 +324,7 @@ fn networks() {
         row.set_dock(ui::DOCK_TOP);
         row.set_size(W - 48, 44);
         list.add(&row);
-        let usable = radio::wifi_supports(ap.security);
+        let usable = wireless::wifi_supports(ap.security);
         if let Some(image) = layout::symbol("wifi", 22) {
             image.set_position(18, 11);
             row.add(&image);

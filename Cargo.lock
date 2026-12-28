@@ -2656,6 +2656,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libwifipanel"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libkeyring",
+]
+
+[[package]]
 name = "libwindrivers"
 version = "0.1.0"
 dependencies = [
@@ -2981,6 +2989,7 @@ dependencies = [
  "libpixel",
  "librender_client",
  "libtraypanel",
+ "libwifipanel",
 ]
 
 [[package]]
@@ -3684,6 +3693,7 @@ dependencies = [
  "libopen",
  "libpixel",
  "libtls",
+ "libwifipanel",
 ]
 
 [[package]]

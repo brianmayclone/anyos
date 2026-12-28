@@ -1,7 +1,14 @@
 //! Credentials are persisted only in the system keyring after a successful
 //! association. They never enter the config registry, shell history or IPC
 //! arguments.
-use super::radio;
+#![no_std]
+
+#[cfg(not(netmon_test_radio))]
+use anyos_std::net as radio;
+#[cfg(netmon_test_radio)]
+mod radio;
+pub use radio::{wifi_available, wifi_supports};
+
 use anyos_std::{
     net::{BssInfo, WifiRefusal, WifiSecurity, WifiState, WifiStatus},
     String, Vec,
@@ -93,7 +100,7 @@ pub enum View {
     Details(BssInfo),
 }
 
-pub struct Wireless {
+pub struct Wireless<const ROWS: usize> {
     pub enabled: bool,
     pub detected: bool,
     pub available: bool,
@@ -112,7 +119,7 @@ pub struct Wireless {
     last_attempt: Option<u32>,
 }
 
-impl Wireless {
+impl<const ROWS: usize> Wireless<ROWS> {
     pub fn new() -> Self {
         let available = radio::wifi_available();
         let mut wifi = Self {
@@ -374,7 +381,7 @@ impl Wireless {
         }
         self.offset = self
             .offset
-            .min(self.networks.len().saturating_sub(super::ROWS));
+            .min(self.networks.len().saturating_sub(ROWS));
     }
 
     pub fn poll(&mut self, now: u32, open: bool) -> bool {
