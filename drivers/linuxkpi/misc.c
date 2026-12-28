@@ -502,13 +502,13 @@ static void give_back(void)
 	bus_remove();
 	printf("linuxkpi: devices released\n");
 }
-/* After the last program: no node was open for five seconds. A test that
- * never uses the card or never ends gives it back after five minutes. */
+/* After the last program: no node was open for five seconds. A test that does
+ * not use the card gives it back after a minute, one that never ends after five. */
 static void give_back_later(void *unused)
 {
 	for (int second = 0, quiet = 0; second < 300 && quiet < 5; second++) {
 		ak_sleep_us(1000000);
-		quiet = programs_done() ? quiet + 1 : 0;
+		quiet = programs_done(second >= 60) ? quiet + 1 : 0;
 	}
 	give_back();
 }

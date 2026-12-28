@@ -51,6 +51,60 @@ of the provider.
   that does not start any more. Not tried on a rented computer yet.
 - Cards of the development computer are never handed over.
 
+## Graphics drivers
+
+`tests/lab/graphics.py` makes three jobs for a graphics module. Each one is a
+start of its own without a desktop, so a part that hangs does not hold up the
+others. Nothing in them sets clocks, voltages or fans, and nothing writes firmware.
+
+```sh
+scripts/build_drm_module.py --driver i915
+python3 tests/lab/linux_root.py build/lab-root        # Mesa from Debian 12, only for these tests
+python3 tests/lab/graphics.py --root build/lab-root --device 0000:00:02.0 --output build/lab-i915
+python3 scripts/lab/lab.py run build/lab-i915/start/job.json --on NAME --output build/lab/start
+```
+
+| Order | Job | What it answers | Passed means |
+|---|---|---|---|
+| 1 | `start` | Does the driver start the card, and does the copy engine (2D) work? | 4 MiB filled and copied, every word compared |
+| 2 | `buffers` | Can a program map memory, copy it and wait for the card? | `CLIENT PASS`, all contents compared |
+| 3 | `programs` | Does 3D work? | Mesa names the card, and every pixel of a drawn picture is right |
+
+Every job also says which connectors have a monitor. With one, `picture:` tells
+how many pictures were shown in a second. Without a monitor the display part is
+only started, not tested.
+
+The word PASS or FAIL comes only after `linuxkpi: devices released`. The driver
+gives the card back five seconds after the last program closed it. A program is
+ended after 90 seconds, a card that nobody uses is given back after a minute,
+and a guest ends after seven minutes. If `start` fails, the other jobs are not
+worth their time.
+
+What is needed next when a job fails:
+
+| Last line in `serial.log` | Next |
+|---|---|
+| nothing of `drmn` or `i915` | `lspci -nnk` and `dmesg` of the host: was the card really handed over? |
+| `driver stopped` or a timeout in the start | the whole `serial.log`, and the same start with Linux in the guest |
+| `copy engine: result` with an error or wrong words | `dmesg` of the host for refused memory accesses (DMAR) |
+| `CLIENT WRONG` | the line after it names the step |
+| `GLES picture: … wrong` | the same Mesa in a Linux guest, to tell the driver from the card |
+
+**A guest is not the computer itself.** QEMU gives the guest the card, but not
+the memory that the firmware set aside for it: older versions show the address
+of the host, version 10 shows none. The driver therefore leaves this memory alone
+in a virtual machine (`drivers/gpu/intel/linux/stolen.c`).
+
+- Holds for a notebook with the same generation too: start of the card, engines,
+  memory of programs, 3D, interrupts, giving the card back.
+- Does not: taking over the picture of the firmware, the built-in display and its
+  brightness, the tables of the firmware (OpRegion, VBT), sleep, two graphics
+  chips. Only a start on the notebook itself shows these.
+
+Rehearse with the model of an HD Graphics 530 first (`--model SOCKET`, or
+`--without` for a computer without the card). The model skips 3D commands, so
+`programs` has to end with a wrong picture there.
+
 ## Money
 
 Usually a person orders the computer and then tells the lab about it:

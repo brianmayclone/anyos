@@ -55,7 +55,7 @@ static const struct ak_file_ops program_ops;
 
 /* Files of the drivers' nodes that programs have open */
 static volatile int nodes_open, nodes_used;
-bool programs_done(void) { return nodes_used != 0 && nodes_open == 0; }
+bool programs_done(bool unused_too) { return (unused_too || nodes_used != 0) && nodes_open == 0; }
 
 static struct file *new_file(void)
 {
