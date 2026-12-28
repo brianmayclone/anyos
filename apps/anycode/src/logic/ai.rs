@@ -231,10 +231,12 @@ impl AiConfig {
         if self.api_key.is_empty() && self.key_unreadable {
             // Nobody asked to remove it.
         } else if self.api_key.is_empty() {
-            if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-                let _ = keyring.delete(API_KEY_SECRET);
+            let removed = libkeyring::Keyring::connect().and_then(|mut keyring| keyring.delete(API_KEY_SECRET));
+            if removed.is_ok() {
+                let _ = ai_schema().write_string("config/api_key", "");
+            } else {
+                libanyui_client::show_notification("anyOS Studio", anyos_std::i18n::t("The saved key could not be removed. Try again."), None, 6000);
             }
-            let _ = ai_schema().write_string("config/api_key", "");
         } else if let Ok(mut keyring) = libkeyring::Keyring::connect() {
             if keyring.store(API_KEY_SECRET, self.api_key.as_bytes()).is_ok()
                 && keyring.load(API_KEY_SECRET).ok().as_deref() == Some(self.api_key.as_bytes())
@@ -286,7 +288,7 @@ fn load_from_confd() -> Option<AiConfig> {
     let mut key_unreadable = false;
     let api_key = if stored_key == KEYRING_MARKER {
         let found = libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load(API_KEY_SECRET));
-        key_unreadable = found.as_ref().is_err_and(|error| *error != libkeyring::Error::NotFound);
+        key_unreadable = found.as_ref().is_err_and(|error| !matches!(error, libkeyring::Error::NotFound | libkeyring::Error::Damaged));
         found.ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
     } else if !stored_key.is_empty() {
         if let Ok(mut keyring) = libkeyring::Keyring::connect() {

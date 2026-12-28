@@ -111,7 +111,7 @@ fn certificate(pin: [u8; 32]) {
             return;
         }
         Ok(_) => true,
-        Err(libkeyring::Error::NotFound) => false,
+        Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => false,
         Err(_) => {
             shared(|m| m.error = Some(anyos_std::i18n::t("Keyring not available.")));
             STOP.store(true, Ordering::Release);

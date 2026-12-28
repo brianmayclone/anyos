@@ -1,5 +1,5 @@
 """The keyring tells a damaged record from a missing one and never makes a
-second master key: python3 tests/keyring/damaged.py --service keyringd --output DIR
+second master key, and it writes safely: python3 tests/keyring/damaged.py --service keyringd --output DIR
 
 The records come from the service of the base image, so old ones are tested too."""
 import argparse
@@ -46,6 +46,7 @@ path = "{Path(__file__).resolve().with_suffix('.rs')}"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service", type=Path, required=True, help="keyringd to test")
+    parser.add_argument("--menu", type=Path, help="netmon to test, which tells the user")
     parser.add_argument("--base", type=Path, default=ROOT / "build/common-base/current")
     parser.add_argument("--anyelf", type=Path, help="if the base has none")
     parser.add_argument("--output", type=Path, required=True)
@@ -57,7 +58,10 @@ def main():
     base = args.base.resolve(strict=True)
     probe = build(args.output, args.anyelf or base / "buildsystem/anyelf")
     disk = args.output / "vm.qcow2"
-    overlay(base, disk, [(probe, "/System/bin/keyprobe"), (args.service.resolve(), "/System/bin/keyringd-new")])
+    files = [(probe, "/System/bin/keyprobe"), (args.service.resolve(), "/System/bin/keyringd-new")]
+    if args.menu:
+        files.append((args.menu.resolve(), "/System/netmon-new"))
+    overlay(base, disk, files)
     with boot(args, disk, fresh=True, online=False) as guest:
         def root(command, marker=None):
             print("sudo", command, flush=True)
@@ -78,19 +82,20 @@ def main():
         root("cp /System/bin/keyringd-new /System/bin/keyringd")
         root("svc start keyringd")
         time.sleep(2)
-        for step in ("old", "damaged"):
+        for step in ("old", "damaged", "names", "readers", "servers"):
             probe(step)
         root("svc stop keyringd")
         probe("nokey")
         root("svc start keyringd")
         guest.wait(b"master key cannot be read", 60)
-        print("PASS refuses to start", flush=True)
+        print("PASS says that it cannot read its key", flush=True)
         probe("stillnokey")
-        probe("key")
-        root("svc start keyringd")
-        time.sleep(2)
-        root("keyprobe kept", b"KEYRING kept")
-        print("PASS kept", flush=True)
+        if args.menu:
+            guest.enter("/System/netmon-new &")
+            time.sleep(19)
+            guest.screenshot("notice")
+        for step in ("missing", "key"):
+            probe(step)
 
 
 if __name__ == "__main__":

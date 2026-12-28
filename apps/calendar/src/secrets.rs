@@ -21,13 +21,12 @@ pub fn store(cal_id: u32, secret: &str) -> bool {
 pub fn load(cal_id: u32) -> Result<Option<String>, libkeyring::Error> {
     match libkeyring::Keyring::connect()?.load(&name(cal_id)) {
         Ok(secret) => Ok(String::from_utf8(secret).ok()),
-        Err(libkeyring::Error::NotFound) => Ok(None),
+        Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => Ok(None),
         Err(error) => Err(error),
     }
 }
 
-pub fn delete(cal_id: u32) {
-    if let Ok(mut k) = libkeyring::Keyring::connect() {
-        let _ = k.delete(&name(cal_id));
-    }
+/// False if it may still be there.
+pub fn delete(cal_id: u32) -> bool {
+    libkeyring::Keyring::connect().and_then(|mut k| k.delete(&name(cal_id))).is_ok()
 }

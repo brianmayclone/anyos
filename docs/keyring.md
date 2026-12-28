@@ -33,15 +33,27 @@ let secret = keyring.load("accounts/work/imap")?;
 keyring.delete("accounts/work/imap")?;
 ```
 
-`Error::NotFound` means that there is no such record. `Error::Failed` means that
-there is one that cannot be read, because the disk gave an error or the record
-is damaged. A program must not take that for a missing one: it would write a new
-record over the old one. Show that the password could not be read, and only store
-again what the user typed. `delete` succeeds only if the record is gone.
+A program has to tell three errors apart:
 
-`keyringd` makes a master key only where none was. If the file is there but
-cannot be read, the service ends, because no record could ever be read with
-another key. `tests/keyring/damaged.py` checks all this in a guest.
+| Error | Meaning | What to do |
+| --- | --- | --- |
+| `NotFound` | There is no such record. | Ask the user, make a new one. |
+| `Failed` | The disk refused to read or write, perhaps only now. | Never take it for a missing one. Say that the password could not be read. |
+| `Damaged` | The file is there, but its content is not what was written. | As if it were missing. The service keeps the damaged file when a new record takes its place. |
+
+`delete` succeeds only if the record and damaged ones of the same name are gone.
+Show an error to the user, who wants to be sure of that.
+
+`keyringd` writes every file under another name, reads it back and then renames
+it, so that a loss of power leaves the old one or the new one. The lists of
+trusted certificates count as empty if they are damaged: then nobody is trusted
+until the user agrees again.
+
+`keyringd` makes a master key only as long as there are no records. If it cannot
+read the key, it answers every request with `Failed`, tries again every five
+seconds and never makes another key, because no record could be read with that.
+`state()` tells this. The network menu asks for it after signing in and shows a
+message. `tests/keyring/damaged.py` checks all this in a guest.
 
 System settings applications may provision a root service secret with
 `store_for(service, name, value)`. `keyringd` accepts this operation only when
@@ -53,8 +65,11 @@ The service is started by `svc` from `/System/etc/svc/keyringd`.
 ## Lists
 
 `names(prefix)` tells an application the names of its own records that begin
-like this. Programs of other systems need it: their records are numbered, in a
-folder for each program (`libs/libkeyring/src/records.rs`).
+like this, up to 128 KiB together. Programs of other systems need it: their records are numbered, in a
+folder for each program (`libs/libkeyring/src/records.rs`). Up to version
+0.5.7339 a record `index` told which numbers count. It decides once more, and
+then only holds the number 0xFFFFFFFF. An older version finds no records with
+that and cannot store any, so it does not write over newer ones.
 
 ## Linux programs
 

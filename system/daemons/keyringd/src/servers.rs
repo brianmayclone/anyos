@@ -119,11 +119,12 @@ fn authorities<'a>(
     Some(if stored { "OK" } else { "ERR\tio" }.into())
 }
 
-/// A list, empty if there is none yet.
+/// A list, empty if there is none yet. Also if it is damaged: then nobody is
+/// trusted, and the next change keeps the damaged one under another name.
 fn text(path: &str, master: &[u8; 32], aad: &str) -> Result<String, Failed> {
     match load(path, master, aad.as_bytes()) {
-        Err(Failed::Missing) => Ok(String::new()),
-        found => String::from_utf8(found?).map_err(|_| Failed::Unreadable),
+        Err(Failed::Missing | Failed::Damaged) => Ok(String::new()),
+        found => found.map(|text| String::from_utf8(text).unwrap_or_default()),
     }
 }
 

@@ -170,12 +170,13 @@ fn add_entry(e: Entry) {
     save_index();
 }
 
-pub(crate) fn remove(id: &str) {
+/// False if the private key could not be removed. Then the entry stays.
+pub(crate) fn remove(id: &str) -> bool {
     let s = store();
     if let Some(e) = s.entries.iter().find(|e| e.id == id) {
         if e.kind.is_identity() {
-            if let Ok(mut k) = libkeyring::Keyring::connect() {
-                let _ = k.delete(&secret_name(id));
+            if libkeyring::Keyring::connect().and_then(|mut k| k.delete(&secret_name(id))).is_err() {
+                return false;
             }
         } else {
             let _ = anyos_std::fs::unlink(&file(id));
@@ -185,6 +186,7 @@ pub(crate) fn remove(id: &str) {
     s.entries.retain(|e| e.id != id);
     s.cache.clear();
     save_index();
+    true
 }
 
 fn keyring_store(id: &str, data: &[u8]) -> Result<(), String> {

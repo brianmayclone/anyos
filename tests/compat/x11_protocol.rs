@@ -3203,7 +3203,7 @@ impl records::Records for Records {
     fn names(&mut self, prefix: &str) -> Result<Vec<String>, records::Failed> {
         if self.1 { Err(records::Failed) } else { Ok(self.0.keys().filter_map(|k| k.strip_prefix(prefix)).map(String::from).collect()) }
     }
-    fn number(&mut self) -> u32 { self.0.len() as u32 + 1 }
+    fn number(&mut self) -> u32 { self.0.keys().filter(|k| !k.ends_with("/index")).count() as u32 + 1 }
     fn load(&mut self, name: &str) -> Result<Option<Vec<u8>>, records::Failed> {
         if self.1 { Err(records::Failed) } else { Ok(self.0.get(name).cloned()) }
     }

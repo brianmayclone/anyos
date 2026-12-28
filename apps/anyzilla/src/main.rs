@@ -213,15 +213,18 @@ fn resolve_site_secrets(sites: &mut [SiteProfile]) {
 fn resolve(keyring: &mut libkeyring::Keyring, name: &str, pass: &mut String) {
     match keyring.load(name) {
         Ok(bytes) => *pass = String::from_utf8(bytes).unwrap_or_default(),
-        Err(libkeyring::Error::NotFound) => pass.clear(),
+        Err(libkeyring::Error::NotFound | libkeyring::Error::Damaged) => pass.clear(),
         Err(_) => {}
     }
 }
 
-fn delete_site_secret(site: &SiteProfile) {
-    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-        let _ = keyring.delete(&site_secret_name(site));
+/// False if it is still there. The user hears of that.
+fn delete_site_secret(site: &SiteProfile) -> bool {
+    let removed = libkeyring::Keyring::connect().and_then(|mut keyring| keyring.delete(&site_secret_name(site))).is_ok();
+    if !removed {
+        anyui::show_notification("AnyZilla", anyos_std::i18n::t("The saved password could not be removed, so nothing was changed. Try again."), None, 6000);
     }
+    removed
 }
 
 fn site_secret_ready(site: &SiteProfile) -> bool {
@@ -1845,8 +1848,10 @@ fn show_site_manager() {
         if row >= sites.len() {
             return;
         }
-        let removed = sites.remove(row);
-        delete_site_secret(&removed);
+        if !delete_site_secret(&sites[row]) {
+            return;
+        }
+        sites.remove(row);
         save_sites(sites);
         populate_site_grid(&grid_c4, sites);
         // Update app state
@@ -2008,8 +2013,8 @@ fn show_site_edit_dialog(edit_index: Option<usize>, parent_grid: anyui::DataGrid
         let sites = unsafe { SM_SITES.as_mut().unwrap() };
         if let Some(idx) = edit_index {
             if idx < sites.len() {
-                if site_secret_name(&sites[idx]) != site_secret_name(&profile) {
-                    delete_site_secret(&sites[idx]);
+                if site_secret_name(&sites[idx]) != site_secret_name(&profile) && !delete_site_secret(&sites[idx]) {
+                    return;
                 }
                 sites[idx] = profile;
             }

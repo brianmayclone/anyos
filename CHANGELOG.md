@@ -37,6 +37,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Changes in the Web Manager take effect when they are saved.** Until now a disabled or deleted site stayed reachable until you chose "Reload".
 - **The VNC server ends lost connections at once** instead of trying to use them for a long time.
 - **Forger:** lakes and rivers mirror the real trees, houses and shores around them, also those on the far side, instead of rough blocks. This needs a graphics card with 3D; with ray tracing the water stays as it was.
+- **Safer keyring:** if a saved password cannot be removed, the program says so. A message after signing in tells you if the keyring cannot read its key; anyOS never makes a new key while saved passwords exist.
 - **Installed Mac programs keep their passwords in the anyOS keyring.** Before, they were forgotten when the program ended. Each program only finds its own, and each user as well.
 
 ## 0.5.7339 (2026-12-28)

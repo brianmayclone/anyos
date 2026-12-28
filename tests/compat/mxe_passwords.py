@@ -2,6 +2,7 @@
 """Passwords of a Mac program are in the anyOS keyring: they are there after a
 restart, and no other program or account finds them."""
 import os
+import plistlib
 from pathlib import Path
 import re
 
@@ -9,7 +10,6 @@ os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/passwords")
 from common_base import ROOT, overlay
 from linux_gui import parser
 from lxe_shared_install import Machine
-from mac_package import package
 
 FILES = "/Users/Shared/mxe"
 FIRST, SECOND = (f"/Applications/{name}.app/Contents/MacOS/{name}" for name in ("First", "Second"))
@@ -29,8 +29,12 @@ def main():
     args.root.mkdir(parents=True)
     extra = [(args.program.resolve(strict=True), f"{FILES}/copy")]
     for name in ("First", "Second"):
-        package(args.root / f"{name}.pkg", name, args.program.read_bytes(), [])
-        extra.append((args.root / f"{name}.pkg", f"{FILES}/{name}.pkg"))
+        info = args.root / f"{name}.plist"
+        info.write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": f"org.example.{name}", "CFBundleName": name, "CFBundleExecutable": name,
+            "CFBundleShortVersionString": "1.0", "CFBundlePackageType": "APPL"}))
+        extra += [(info, f"{FILES}/{name}.app/Contents/Info.plist"),
+                  (args.program.resolve(strict=True), f"{FILES}/{name}.app/Contents/MacOS/{name}")]
     wrong = args.root / "wrong"
     wrong.write_text("no library")
     extra += [(wrong, f"{FILES}/wrong/{name}") for name in ("libSystem.B.dylib", "libobjc.A.dylib", "AppKit.framework/AppKit", "AppKit.framework/Versions/C/AppKit")]
@@ -57,7 +61,7 @@ def main():
 
     def install(work):
         for name in ("First", "Second"):
-            work.guest.command(f"mxe install {FILES}/{name}.pkg", timeout=180)
+            work.guest.command(f"mxe install {FILES}/{name}.app", timeout=180)
         work.guest.command("/System/bin/sync")
 
     def keep(work):
@@ -88,11 +92,32 @@ def main():
     def other_account(work):
         expect(work, "another account does not find it", f"mxe run {FIRST}", None)
 
+    def damage(work):
+        out = work.guest.command("find /System/keyring/1000/mxe -type f", timeout=60)
+        records = sorted(set(re.findall(rb"/System/keyring/1000/mxe/[0-9a-f]+", out)))
+        # The other one marks the folder, see docs/keyring.md. Both get damaged.
+        marks = [path for path in records if path.endswith(b"/index".hex().encode())]
+        good = (len(records), len(marks)) == (2, 1)
+        print("PASS" if good else "FAIL", "one password and the mark in the keyring", len(records), len(marks), flush=True)
+        if not good:
+            failures.append("one record")
+        for path in records:
+            work.guest.command(f"/System/bin/cp {FILES}/wrong/libSystem.B.dylib {path.decode()}")
+        work.guest.command("/System/bin/sync")
+
+    def around(work):
+        expect(work, "a damaged one counts as missing", f"mxe run {FIRST}", None)
+        expect(work, "another can be stored beside it", f"mxe run {FIRST} keep three you", "three")
+        expect(work, "and is found the next time", f"mxe run {FIRST} look you", "three")
+        expect(work, "so can the damaged one again", f"mxe run {FIRST} keep four", "four")
+        expect(work, "and both are there", f"mxe run {FIRST}", "four")
+        expect(work, "with their own passwords", f"mxe run {FIRST} look you", "three")
+
     def forget(work):
         expect(work, "it can be removed", f"mxe run {FIRST} forget", None)
         expect(work, "and stays away", f"mxe run {FIRST}", None)
 
-    for uid, step in [(0, install), (1000, keep), (1000, again), (0, other_account), (1000, forget)]:
+    for uid, step in [(0, install), (1000, keep), (1000, again), (0, other_account), (0, damage), (1000, around), (1000, forget)]:
         print("==", step.__name__, flush=True)
         machine.use(uid, step)
     if failures:

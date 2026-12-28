@@ -111,6 +111,11 @@ pub(crate) fn now_string() -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}", year, month, day, hour, min)
 }
 
+/// For the modules that anymail-mcp uses as well, which has no windows.
+pub(crate) fn tell(text: &str) {
+    anyui::show_notification("anyMail", text, None, 6000);
+}
+
 fn set_status(text: &str) {
     app().status_label.set_text(anyos_std::i18n::t(text));
 }
@@ -2253,7 +2258,15 @@ fn remove_account(idx: usize) {
         set_status(anyos_std::i18n::t("Could not save accounts. Check the keyring and try again."));
         return;
     }
-    delete_secrets(&removed.id);
+    if !delete_secrets(&removed.id) {
+        // Saving it again brings back what is gone already.
+        a.config.accounts.insert(idx, removed);
+        a.current_account = previous;
+        a.config.active_account = previous;
+        let _ = a.config.try_save();
+        set_status("The saved password could not be removed, so nothing was changed. Try again.");
+        return;
+    }
     a.current_folder = String::from("INBOX");
 
     populate_folder_tree();

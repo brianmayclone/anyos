@@ -1,5 +1,5 @@
 // Tells which password an application with a window finds, and keeps or forgets
-// one: `passwords [keep TEXT | forget]`. For tests/compat/mxe_passwords.py.
+// one: `passwords [keep TEXT [ACCOUNT] | look ACCOUNT | forget]`. For tests/compat/mxe_passwords.py.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 extern const CFStringRef kSecClass, kSecClassGenericPassword, kSecAttrService, kSecAttrAccount, kSecValueData, kSecReturnData, kSecReturnAttributes;
@@ -10,7 +10,9 @@ OSStatus SecItemDelete(CFDictionaryRef);
 #define SEEN "/Users/Shared/passwords.txt"
 
 static NSMutableDictionary *place(void) {
-    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword, (__bridge id)kSecAttrService: @"mail", (__bridge id)kSecAttrAccount: @"me"} mutableCopy];
+    NSArray<NSString *> *a = NSProcessInfo.processInfo.arguments;
+    NSString *who = a.count > 3 ? a[3] : a.count > 2 && [a[1] isEqual:@"look"] ? a[2] : @"me";
+    return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword, (__bridge id)kSecAttrService: @"mail", (__bridge id)kSecAttrAccount: who} mutableCopy];
 }
 static void look(void) {
     NSMutableDictionary *q = place(); q[(__bridge id)kSecReturnData] = @YES; q[(__bridge id)kSecReturnAttributes] = @YES;

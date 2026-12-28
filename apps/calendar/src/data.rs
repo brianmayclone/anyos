@@ -74,11 +74,15 @@ impl Data {
         ok
     }
 
-    pub fn remove_calendar(&mut self, id: u32) {
+    /// False if its password could not be removed. Then the calendar stays.
+    pub fn remove_calendar(&mut self, id: u32) -> bool {
+        if !crate::secrets::delete(id) {
+            return false;
+        }
         self.calendars.retain(|c| c.id != id);
-        crate::secrets::delete(id);
         self.events.retain(|e| e.cal != id);
         self.changed = true;
+        true
     }
 
     /// Occurrences of visible, non-deleted events within `[from_day, to_day)`, sorted by start.

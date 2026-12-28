@@ -36,6 +36,14 @@ def client(step):
         except GLib.Error as error:
             assert "keyring" in error.message, error.message
         assert find(anna) == "geheim 2"
+    elif step == "unreadable":
+        # Neither missing nor replaced: a second record would hide the first.
+        for ask in (lambda: find(anna), lambda: Secret.password_store_sync(schema, anna, None, "Mail", "second", None)):
+            try:
+                ask()
+                raise AssertionError("an unreadable record counts as missing")
+            except GLib.Error as error:
+                assert "does not answer" in error.message, error.message
     else:
         service = Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None)
         login, = service.get_collections()
@@ -70,8 +78,20 @@ def main():
         env = {**os.environ, "XDG_DATA_DIRS": f"{work}/share", "XDG_DATA_HOME": f"{work}/home",
                "SECRETS_DIR": str(work / "store"), "ASAN_OPTIONS": f"log_path={work}/asan"}
         # Two buses in turn: the second one finds what the first one stored.
-        for step in ("write", "read"):
+        def run(step):
             subprocess.run(["dbus-run-session", "--", sys.executable, __file__, step], env=env, check=True, timeout=60)
+
+        run("write")
+        records = sorted((work / "store").iterdir())
+        for record in records:
+            record.chmod(0)
+        run("unreadable")
+        assert sorted((work / "store").iterdir()) == records
+        for record in records:
+            record.chmod(0o600)
+        # A damaged one does not hide the others.
+        (work / "store/99").write_bytes(b"cut")
+        run("read")
         reports = [p.read_text() for p in work.glob("asan*")]
         if any("ERROR" in r for r in reports):
             sys.exit("\n".join(reports))

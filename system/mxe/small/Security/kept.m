@@ -22,15 +22,15 @@ static int ask(int what, uint32_t *number, NSData *in, NSData **out) {
     return state;
 }
 
-// The item of a record. nil if it cannot be read; `gone` if another instance of
-// the program has removed it.
+// The item of a record. nil if it cannot be read. `gone` if it never will be:
+// another instance of the program has removed it, or it is damaged.
 static NSMutableDictionary *read_record(uint32_t number, BOOL *gone) {
     uint32_t n = number;
     NSData *data = nil;
     if (ask(LOAD, &n, nil, &data) != DONE) return nil;
     if (!n) { *gone = YES; return nil; }
     NSMutableDictionary *d = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:NULL];
-    if (![d isKindOfClass:[NSMutableDictionary class]] || ![d objectForKey:@"class"]) return nil;
+    if (![d isKindOfClass:[NSMutableDictionary class]] || ![d objectForKey:@"class"]) { *gone = YES; return nil; }
     [d setObject:[NSNumber numberWithUnsignedInt:number] forKey:kept_number];
     return d;
 }

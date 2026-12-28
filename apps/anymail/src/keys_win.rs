@@ -171,7 +171,9 @@ pub(crate) fn open() {
             let row = grid.selected_row() as usize;
             let id = ids.borrow().get(row).cloned();
             if let Some(id) = id {
-                secure::remove(&id);
+                if !secure::remove(&id) {
+                    anyui::show_notification("anyMail", t("The private key could not be removed from the keyring. Try again."), None, 6000);
+                }
                 refresh();
             }
         });

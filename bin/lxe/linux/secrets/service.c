@@ -39,7 +39,8 @@ static int used;
 
 // ── Records ──────────────────────────────────────────────────────────
 
-struct buffer { unsigned char data[SECRETS_MAX_RECORD]; size_t len; int bad; };
+// `lost`: there was no memory for a part, so the record itself may be fine.
+struct buffer { unsigned char data[SECRETS_MAX_RECORD]; size_t len; int bad, lost; };
 
 static void put(struct buffer *b, const void *data, size_t len) {
     if (b->bad || len > sizeof b->data - b->len) { b->bad = 1; return; }
@@ -64,7 +65,7 @@ static char *get_field(struct buffer *b, size_t *at, size_t *len) {
     get(b, at, &size, sizeof size);
     if (b->bad || size > b->len - *at) { b->bad = 1; return NULL; }
     char *text = malloc((size_t)size + 1);
-    if (!text) { b->bad = 1; return NULL; }
+    if (!text) { b->bad = b->lost = 1; return NULL; }
     get(b, at, text, size);
     text[size] = 0;
     if (len) *len = size;
@@ -81,18 +82,25 @@ static void clear(struct item *it) {
     free(it);
 }
 
-static struct item *load(uint32_t id) {
+/// NULL if there is no such record or it is damaged, `failed` if nobody knows.
+static struct item *load(uint32_t id, int *failed) {
     static struct buffer b;
     size_t len = 0, at = 0;
     void *data = store_read(id, &len);
-    if (!data) return NULL;
+    if (!data) {
+        *failed = 1;
+        return NULL;
+    }
     b.len = 0;
-    b.bad = 0;
+    b.bad = b.lost = 0;
     put(&b, data, len);
     explicit_bzero(data, len);
     free(data);
     struct item *it = calloc(1, sizeof *it);
-    if (!it) return NULL;
+    if (!it) {
+        *failed = 1;
+        return NULL;
+    }
     uint32_t version, count;
     it->id = id;
     get(&b, &at, &version, 4);
@@ -109,7 +117,11 @@ static struct item *load(uint32_t id) {
         it->count = i + 1;
     }
     explicit_bzero(b.data, b.len);
-    if (b.bad) { clear(it); return NULL; }
+    if (b.bad) {
+        *failed |= b.lost;
+        clear(it);
+        return NULL;
+    }
     return it;
 }
 
@@ -145,19 +157,20 @@ static int refresh(void) {
     if (count < 0) return -1;
     struct item **next = calloc(count + 1, sizeof *next);
     if (!next) { free(ids); return -1; }
-    int kept = 0;
+    int kept = 0, failed = 0;
     for (int i = 0; i < count; ++i) {
         struct item *it = NULL;
         for (int k = 0; k < used && !it; ++k)
             if (items[k] && items[k]->id == ids[i]) { it = items[k]; items[k] = NULL; }
-        if (it || (it = load(ids[i]))) next[kept++] = it;
+        if (it || (it = load(ids[i], &failed))) next[kept++] = it;
     }
     for (int k = 0; k < used; ++k) clear(items[k]);
     free(items);
     free(ids);
     items = next;
     used = kept;
-    return 0;
+    // A program would make a new record for one that it does not find.
+    return failed ? -1 : 0;
 }
 
 static struct item *find(const char *path) {

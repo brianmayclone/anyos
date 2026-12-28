@@ -1,7 +1,10 @@
 #!/bin/sh
 # Debian's secret-tool against the anyOS keyring. Run with lxe gui --user:
-# "write", then in a new start "read", and "other" from another program path.
+# "write", then in a new start "read" (linux_secrets_guest.py), or "write", "third",
+# "update", "back" and "updated" (linux_secrets_update.py), and "other" from another program path.
 set -e
+# "set -e" does not end the script for a command with "!".
+none() { if secret-tool lookup account "$1"; then exit 1; fi; }
 case "$1" in
 write)
     printf geheim | secret-tool store --label=Mail account anna server one
@@ -12,9 +15,27 @@ read)
     test "$(secret-tool lookup account ben)" = anders
     test "$(secret-tool search --all server one 2>/dev/null | grep -c '^secret = ')" = 2
     secret-tool clear account ben
-    ! secret-tool lookup account ben ;;
+    none ben ;;
+third)
+    printf fort | secret-tool store --label=Cleo account cleo server one ;;
+update)
+    # Cleo was removed, but the version before left the record behind.
+    none cleo
+    test "$(secret-tool lookup account anna)" = geheim
+    test "$(secret-tool lookup account ben)" = anders
+    test "$(secret-tool search --all server one 2>/dev/null | grep -c '^secret = ')" = 2
+    printf neu | secret-tool store --label=Mail account anna server one
+    secret-tool clear account ben ;;
+back)
+    # The version before finds nothing now, but it does not hang or replace any.
+    none anna
+    if printf falsch | timeout 60 secret-tool store --label=Dora account dora server one; then exit 1; fi ;;
+updated)
+    test "$(secret-tool lookup account anna)" = neu
+    none ben
+    test "$(secret-tool search --all server one 2>/dev/null | grep -c '^secret = ')" = 1 ;;
 other)
-    ! secret-tool lookup account anna ;;
+    none anna ;;
 esac
 echo "desktop $XDG_CURRENT_DESKTOP"
 echo "LXE_SECRETS_OK $1"

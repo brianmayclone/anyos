@@ -32,6 +32,11 @@ mod trust;
 
 anyos_std::entry!(main);
 
+/// The user sees no windows of this program, so the log has to do.
+fn tell(text: &str) {
+    applog::warn("", text);
+}
+
 fn main() {
     tools::serve();
 }

@@ -45,11 +45,13 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--base", type=Path, default=ROOT / "build/common-base/current")
+    parser.add_argument("--anyelf", type=Path, help="if the base has none")
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
-    base = (ROOT / "build/common-base/current").resolve(strict=True)
-    probe = build(args.output, base / "buildsystem/anyelf")
+    base = args.base.resolve(strict=True)
+    probe = build(args.output, args.anyelf or base / "buildsystem/anyelf")
     disk = args.output / "vm.qcow2"
     overlay(base, disk, [(probe, "/System/bin/mailprobe")])
     with boot(args, disk, fresh=True, online=False) as guest:
