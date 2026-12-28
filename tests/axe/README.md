@@ -270,6 +270,21 @@ capabilities were back in the entry. The 11.77 s stereo AAC-LC file at
 44.1 kHz started with three seconds of silence. Both channels contained
 the simulated 1 kHz tone in the next eight full seconds.
 
+### Opening an APK from the older Store layout (#2556)
+
+On a separate 0.6.7945 overlay with Store and AXE from `43dc21cc12`,
+we moved Audio Recorder 2.6.0's bundle and registration aside for UID
+1000. We moved its current APK to `~/.axe-store/<hash>.apk`, using the
+SHA-256 of the package ID as the lowercase hexadecimal filename stem.
+Opening the app in the Store published one Finder entry before the app
+permission request. After approval, the app opened and asked separately
+for line input. The restored launcher matched the system copy.
+
+The 11.87 s stereo AAC-LC recording at 44.1 kHz contained three seconds
+of silence followed by eight full seconds of simulated tone on both
+channels (1,000–1,002 Hz). This exercise covered the older file layout
+only. We did not upgrade a historical installation or import account data.
+
 ### Repairing an older launcher (#2556)
 
 Use another overlay of the same Audio Recorder installation and the
