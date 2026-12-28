@@ -245,9 +245,19 @@ IMPORTS = {
     "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
         ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
         PostQueuedCompletionStatus ReadFile WriteFile""".split())},
-    "wxe-child.exe": {"kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
-        GetStdHandle WriteFile ExitProcess""".split())},
-    "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe SetHandleInformation CreateProcessW CreateProcessA
+    "wxe-cmd.exe": {"kernel32.dll": set("""
+        CloseHandle CopyFileW CreateDirectoryW CreateFileW CreateProcessW DeleteFileW ExitProcess
+        FindClose FindFirstFileW FindNextFileW FreeEnvironmentStringsW GetCommandLineW
+        GetCurrentDirectoryW GetEnvironmentStringsW GetEnvironmentVariableW GetExitCodeProcess
+        GetFileAttributesW GetFileSizeEx GetFullPathNameW GetLastError GetLocalTime GetProcessHeap
+        GetStdHandle GetTickCount HeapAlloc HeapFree MoveFileExW MultiByteToWideChar ReadFile
+        RemoveDirectoryW SetCurrentDirectoryW SetEnvironmentVariableW SetFilePointer
+        WaitForSingleObject WideCharToMultiByte WriteFile""".split())},
+    "wxe-child.exe": {"ntdll.dll": {"NtQueryInformationFile"},
+                      "ucrtbase.dll": {"_get_osfhandle", "_write"},
+                      "kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
+        GetStdHandle SetStdHandle GetStartupInfoW GetFileType ReadFile WriteFile ExitProcess""".split())},
+    "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe CreateNamedPipeW CreateFileW WriteFile SetHandleInformation CreateProcessW CreateProcessA
         CreateJobObjectW AssignProcessToJobObject SetInformationJobObject QueryInformationJobObject
         WaitForSingleObject GetExitCodeProcess OpenThread ResumeThread TerminateProcess
         GetLastError DuplicateHandle GetThreadPriority SetThreadPriority GetThreadContext SetThreadContext

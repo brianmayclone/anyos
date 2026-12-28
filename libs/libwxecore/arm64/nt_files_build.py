@@ -23,6 +23,17 @@ def build(work, src, cc, run):
     # with a port when no association was installed.
     setter = section(files, 'static u32 set_information(', 'DISPATCH_IMPORT int GetFileInformationByHandle')
     setter = setter.replace(section(setter, '    case 30: {', '    default:'), '')
+    # A pipe has a granted access mask even though it has no disk position.
+    # Reuse the shared FileAccessInformation encoder and native object query.
+    query = (win / 'nt_file_query.h').read_text()
+    case = 'case FILE_INTERNAL: case FILE_EA: case FILE_ACCESS:'
+    if query.count(case) != 1:
+        raise ValueError('Unexpected FileAccessInformation dispatch')
+    query = query.replace(case, '''case FILE_ACCESS:
+        if (GetFileType(file) == 3 && OBJECT_INFO(file, 4) == 7)
+            return number_part(file, class, out, length, used);
+        // Fall through for disk files.
+    case FILE_INTERNAL: case FILE_EA:''')
     unit = work / 'nt_files.c'
     unit.write_text('\n'.join((
         directory,
@@ -31,7 +42,7 @@ def build(work, src, cc, run):
         section(files, 'static u32 file_status(', 'static u32 query_attributes('),
         setter,
         files[files.index('DISPATCH_IMPORT int GetFileInformationByHandle'):],
-        (win / 'nt_file_query.h').read_text(),
+        query,
         '#include "child.h"',
         'typedef u16 Unit; typedef struct { u16 length, capacity; const u16 *buffer; } NtKeyString;',
         '#define copy __builtin_memcpy',

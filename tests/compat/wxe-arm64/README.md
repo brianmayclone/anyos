@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 25 DLLs (including four fixtures) and 46 freestanding PE32+ tests.
+The first command builds 25 DLLs (including four fixtures) and 49 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -25,8 +25,8 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 
 | Image | Checks |
 | --- | --- |
-| wxe-child.exe | Child command line, current directory, environment, stdout |
-| wxe-spawn.exe | x86 and x64 rejection, inherited pipe, thread handles, context, priority, suspension, termination |
+| wxe-child.exe | Child command line, current directory, environment, standard handles, Win32 and CRT pipe I/O |
+| wxe-spawn.exe | x86 and x64 rejection, anonymous and named pipe inheritance, thread handles, context, priority, suspension, job membership and limits, termination |
 | wxe-port.exe | Completion packets, timeout, FIFO order and overlapped disk I/O |
 | wxe-pool.exe | Work callback, mixed event and timer waits, access checks and timeout |
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
@@ -112,12 +112,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 28 ARM64 programs on a temporary disk copy. It also
+The test stages 30 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 29 exit codes and the console marker. It runs
+The test checks all 31 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
@@ -145,8 +145,8 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 342 |
-| kernelbase | 328 | 117 |
+| kernel32 | 769 | 335 |
+| kernelbase | 328 | 116 |
 | ntdll | 140 | 130 |
 | user32 | 539 | 532 |
 | msvcrt | 388 | 317 |
@@ -160,16 +160,16 @@ also includes additional imports, so some missing counts have increased.
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4425 |
+| All manifest entries including unchanged DLLs | 5657 | 4417 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
-and 16 after for ws2_32. ARM64 exports 66 matching names plus InetPtonW.
+and 15 after for ws2_32. ARM64 exports 67 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
-mentioning the DLL or its import library, once per script. Across 494
-scripts the priority order by references was kernel32 (324), advapi32
-(45), ole32 (24), shlwapi (9), ws2_32 (7), shell32 (6), bcrypt (3),
+mentioning the DLL or its import library, once per script. Across 497
+scripts the priority order by references was kernel32 (327), advapi32
+(47), ole32 (24), shlwapi (9), ws2_32 (7), shell32 (6), bcrypt (3),
 version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.
 
@@ -261,3 +261,28 @@ It resolves each return address through RtlLookupFunctionEntry and checks
 the skip count, output limit and address sum. The ETW checks exercise the
 shared process-local provider registry, including malformed traits and a
 handle retained after deregistration.
+
+For the extended Node.js cases, run any subset of the following command
+with the same sample directory and build options as above.
+
+```sh
+python3 -B tests/compat/wxe-arm64/real.py /path/to/samples \
+    node-fs node-crypto node-timer node-worker node-child node-exec node-execfile node-inherit node-http
+```
+
+The runner stages nodecheck.js only on the disposable guest disk. The
+file test checks realpathSync and realpathSync.native, reads, reverses
+and writes binary data. The host checks the bytes after shutdown.
+The crypto test checks SHA-256 of abc and two random draws.
+The timer measures elapsed time. The worker sends a computed answer back
+to its parent. The HTTP client and server share a process and use only
+127.0.0.1. Every case requires a guest success marker and exit code zero
+from the parent.
+
+The two spawn cases check the close event and exit code 42. With pipes
+the child reads stdin to EOF and writes distinct replies to stdout and
+stderr. With inherited streams the runner checks the console output.
+The execFile case launches the same script directly. The exec case runs
+echo in a test-only ARM64 build of win32/cmd.c staged as C:\test\cmd.exe.
+This shell reports a missing START target directly because ARM64 lacks
+the ShellExecuteW fallback. It is absent from the normal system image.

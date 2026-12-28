@@ -1,5 +1,5 @@
 DLL	missing_before	missing_after	resolved	link_scripts
-advapi32.dll	269	208	61	45
+advapi32.dll	269	208	61	47
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
 api-ms-win-core-com-l1-1-0.dll	26	12	14	0
@@ -91,7 +91,7 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	15	0	3
-kernel32.dll	769	335	434	324
+kernel32.dll	769	335	434	327
 kernelbase.dll	328	116	212	0
 ktmw32.dll	3	3	0	1
 mfplat.dll	0	3	-3	0
@@ -126,7 +126,7 @@ t2embed.dll	6	6	0	0
 ucrtbase.dll	260	321	-61	11
 uiautomationcore.dll	13	13	0	0
 urlmon.dll	16	16	0	3
-user32.dll	539	532	7	71
+user32.dll	539	532	7	72
 userenv.dll	11	10	1	0
 usp10.dll	21	21	0	0
 uxtheme.dll	66	66	0	0

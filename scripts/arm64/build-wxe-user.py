@@ -237,7 +237,8 @@ def build_probes(work, images):
     probes = {'base': ['contract', 'kernelbase']}
     probes['files'] = ['ntdll', 'kernel32', 'advapi32']
     probes['fileinfo'] = probes['streams'] = ['ntdll', 'kernel32']
-    probes['child'] = probes['spawn'] = ['kernel32']
+    probes['child'] = ['kernel32', 'ucrtbase', 'ntdll']
+    probes['spawn'] = ['kernel32']
     probes["port"] = ["kernel32"]
     probes["watch"] = ["kernel32"]
     probes["term"] = ["kernel32"]
@@ -271,10 +272,20 @@ def build_probes(work, images):
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
             work / 'kernel32.lib', work / 'vcruntime140.lib')
         images[exe.stem] = exe
+    # Test-only command interpreter for child_process.exec. Keep the shared
+    # parser and commands. ARM64 has no ShellExecuteW fallback for START
+    # on non-executables, so report the existing "not found" error there.
+    cmd = (src / 'win32/cmd.c').read_text()
+    fallback = '        if ((uintptr_t)ShellExecuteW(0, L"open", word, skip(p), *folder ? folder : 0, 1) <= 32)\n'
+    if cmd.count(fallback) != 1:
+        raise ValueError('Unexpected START fallback in cmd.c')
+    (work / 'cmd.c').write_text(cmd.replace(fallback, ''))
+    probes['cmd'] = ['kernel32']
     for name, libs in probes.items():
         obj = work / (name + '-probe.obj')
         flags = ['-fms-extensions', '-fexceptions'] if name == 'files' else []
-        run(*cc, *flags, tests / (name + '.c'), '-o', obj)
+        source = work / 'cmd.c' if name == 'cmd' else tests / (name + '.c')
+        run(*cc, *flags, source, '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
             *(work / (lib + '.lib') for lib in libs),

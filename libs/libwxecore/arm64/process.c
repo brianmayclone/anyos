@@ -21,16 +21,43 @@ void SetLastError(U32);
 void ExitThread(U32);
 int FreeLibrary(void *);
 
-static void *standard[3] = {(void *)-10, (void *)-11, (void *)-12};
+// RTL_USER_PROCESS_PARAMETERS holds real inherited object handles. A
+// zero slot keeps the descriptor mapped by the loader at the same index.
+static void **startup_streams(void) {
+    U8 *params = *(U8 **)(RtlGetCurrentPeb() + 0x20);
+    return (void **)(params + 0x20);
+}
+static void *initial_stream(void **streams, U32 i) {
+    return streams[i] ? streams[i] : (void *)((U64)-10 - i);
+}
+
+static void *standard[3];
+static U32 initialized;
+static void init_standard(void) {
+    if (__atomic_load_n(&initialized, __ATOMIC_ACQUIRE) == 2) return;
+    U32 expected = 0;
+    if (__atomic_compare_exchange_n(&initialized, &expected, 1, 0,
+                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        void **streams = startup_streams();
+        for (U32 i = 0; i < 3; ++i) standard[i] = initial_stream(streams, i);
+        __atomic_store_n(&initialized, 2, __ATOMIC_RELEASE);
+    } else {
+        while (__atomic_load_n(&initialized, __ATOMIC_ACQUIRE) != 2) __asm__("yield");
+    }
+}
 EXPORT int SetStdHandle(U32 id, void *handle) {
     U32 index = (U32)-10 - id;
     if (index >= 3) { SetLastError(6); return 0; }
+    init_standard();
     __atomic_store_n(&standard[index], handle, __ATOMIC_RELEASE);
     return 1;
 }
 EXPORT void *GetStdHandle(U32 id) {
     U32 index = (U32)-10 - id;
-    if (index < 3) return __atomic_load_n(&standard[index], __ATOMIC_ACQUIRE);
+    if (index < 3) {
+        init_standard();
+        return __atomic_load_n(&standard[index], __ATOMIC_ACQUIRE);
+    }
     SetLastError(6);
     return (void *)-1;
 }
@@ -54,8 +81,17 @@ typedef U32 u32;
 EXPORT char *GetEnvironmentStrings(void) { return copy_environment(1); }
 EXPORT char *GetEnvironmentStringsA(void) { return GetEnvironmentStrings(); }
 
-// WXE currently supplies only show-window flags, no string fields.
-void GetStartupInfoW(void *);
+// Keep the kernel-provided window flags and add the original startup streams.
+IMPORT void WxeGetStartupInfoW(void *);
+EXPORT void GetStartupInfoW(void *out) {
+    WxeGetStartupInfoW(out);
+    if (!out) return;
+    void **streams = startup_streams();
+    if (!streams[0] && !streams[1] && !streams[2]) return;
+    *(U32 *)((U8 *)out + 60) |= 0x100; // STARTF_USESTDHANDLES
+    void **handles = (void **)((U8 *)out + 80);
+    for (U32 i = 0; i < 3; ++i) handles[i] = initial_stream(streams, i);
+}
 EXPORT void GetStartupInfoA(void *out) { GetStartupInfoW(out); }
 EXPORT int IsDebuggerPresent(void) { return RtlGetCurrentPeb()[2] != 0; }
 EXPORT U32 GetACP(void) { return 1252; }
