@@ -32,6 +32,56 @@ static UINT32 advance(IDWriteFontFace *face, UINT32 letter, UINT16 *em) {
     *em = font.designUnitsPerEm;
     return glyph.advanceWidth;
 }
+#ifdef _WIN64
+#include <usp10.h>
+// The name in LOGFONT is a logical family. GDI must return the file and
+// glyph numbers of the physical face selected for that family.
+static void selected_face(LOGFONTW *lf, IDWriteFontFace *expected, UINT16 em) {
+    lf->lfHeight = -20;
+    HDC dc = CreateCompatibleDC(NULL);
+    HFONT font = CreateFontIndirectW(lf);
+    HGDIOBJ old = SelectObject(dc, font);
+    CHECK(dc && font && old);
+    unsigned char head[3] = {0, 0, 0xaa};
+    CHECK(GetFontData(dc, 0x64616568, 18, head, 2) == 2 && head[2] == 0xaa);
+    CHECK((head[0] << 8 | head[1]) == em);
+    CHECK(GetFontData(dc, 0x64616568, 55, head, 1) == GDI_ERROR);
+    CHECK(GetFontData(dc, 0x64616568, 54, head, 1) == 0);
+    CHECK(GetFontData(dc, 0, 0, NULL, 0) > 54 && GetFontData(dc, 0, 0, NULL, 0) != GDI_ERROR);
+    IDWriteFontFace *actual;
+    CHECK(!IDWriteGdiInterop_CreateFontFaceFromHdc(gdi, dc, &actual) && actual == expected);
+    IDWriteFontFace_Release(actual);
+    WCHAR family[32];
+    CHECK(GetTextFaceW(dc, 32, family) > 1);
+    CHECK(!lstrcmpW(family, lf->lfPitchAndFamily & FIXED_PITCH ? L"JetBrains Mono NL" : L"Inter"));
+    union { OUTLINETEXTMETRICW m; BYTE bytes[512]; } outline;
+    DWORD length = GetOutlineTextMetricsW(dc, 0, NULL);
+    CHECK(length <= sizeof outline && length >= sizeof outline.m);
+    CHECK(GetOutlineTextMetricsW(dc, length, &outline.m) == length && outline.m.otmEMSquare == em);
+    CHECK((ULONG_PTR)outline.m.otmpFamilyName < length);
+    CHECK(!lstrcmpW((WCHAR *)(outline.bytes + (ULONG_PTR)outline.m.otmpFamilyName), family));
+    const UINT32 cps[] = {'i', 'W', 0xe4, 0xdf};
+    UINT16 ids[4], by_gdi[4], by_script[4];
+    CHECK(!IDWriteFontFace_GetGlyphIndices(expected, cps, 4, ids));
+    CHECK(GetGlyphIndicesW(dc, L"iWäß", 4, by_gdi, 1) == 4);
+    SCRIPT_CACHE cache = NULL;
+    CHECK(ScriptGetCMap(dc, &cache, L"iWäß", 4, 0, by_script) == S_OK);
+    CHECK(SelectObject(dc, old) == font);
+    CHECK(ScriptGetCMap(NULL, &cache, L"iWäß", 4, 0, by_script) == S_OK);
+    for (unsigned i = 0; i < 4; ++i) CHECK(ids[i] && ids[i] == by_gdi[i] && ids[i] == by_script[i]);
+    SCRIPT_ANALYSIS analysis = {0};
+    SCRIPT_VISATTR attributes[4];
+    WORD clusters[4];
+    int count, widths[4];
+    GOFFSET offsets[4];
+    CHECK(ScriptShape(NULL, &cache, L"iWäß", 4, 4, &analysis, by_script, clusters, attributes, &count) == S_OK);
+    CHECK(count == 4 && ScriptPlace(NULL, &cache, by_script, count, attributes, &analysis, widths, offsets, NULL) == S_OK);
+    for (unsigned i = 0; i < 4; ++i) CHECK(ids[i] == by_script[i]);
+    if (lf->lfPitchAndFamily & FIXED_PITCH) CHECK(widths[0] == 12 && widths[1] == 12);
+    else CHECK(widths[0] < widths[1]);
+    CHECK(ScriptFreeCache(&cache) == S_OK && DeleteObject(font) && DeleteDC(dc));
+}
+#endif
 static void family_number(UINT32 i) {
     IDWriteFontFamily *family, *parent;
     IDWriteLocalizedStrings *names;
@@ -63,6 +113,9 @@ static void family_number(UINT32 i) {
     const UINT32 wide = advance(face, 'W', &em), narrow = advance(face, 'i', &em);
     if (gdi_font.lfPitchAndFamily & FIXED_PITCH) CHECK(wide == narrow && wide * 1000 == em * 600u); // as GDI draws it
     else CHECK(wide > narrow);
+#ifdef _WIN64
+    selected_face(&gdi_font, face, em);
+#endif
     DWRITE_FONT_METRICS of_font, of_face;
     IDWriteFont_GetMetrics(font, &of_font);
     IDWriteFontFace_GetMetrics(face, &of_face);

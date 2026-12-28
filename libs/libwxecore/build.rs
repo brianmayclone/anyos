@@ -201,6 +201,8 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_ellipsis.h");
     println!("cargo:rerun-if-changed=win32/currency_format.h");
     println!("cargo:rerun-if-changed=win32/common_dialog.h");
+    println!("cargo:rerun-if-changed=gdi_selected.h");
+    println!("cargo:rerun-if-changed=gdi_mono_metrics.h");
     println!("cargo:rerun-if-changed=gdi_ext_text.h");
     println!("cargo:rerun-if-changed=gdi_record.h");
     println!("cargo:rerun-if-changed=gdi_dib_brush.h");

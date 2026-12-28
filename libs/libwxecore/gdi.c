@@ -2056,6 +2056,7 @@ int wxe_font_height(Handle id) {
   if (!id) return 13;
   return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
 }
+static int fixed_object(const Object *);
 #ifndef WXE_HOST_TEST
 IMPORT Handle CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
 IMPORT int GetFileSizeEx(Handle, uint64_t *);
@@ -2064,23 +2065,30 @@ IMPORT int ReadFile(Handle, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(Handle);
 
 #include "font_file.h"
+unsigned wxe_fixed_data(uint32_t, uint32_t, void *, unsigned);
 EXPORT unsigned GetFontData(Handle dc, uint32_t tag, uint32_t offset,
                             void *out, unsigned count) {
-  return context(dc) ? wxe_font_data(tag, offset, out, count) : UINT32_MAX;
+  Context *d = context(dc);
+  if (!d) return UINT32_MAX;
+  if (fixed_object(d->selected[FONT])) return wxe_fixed_data(tag, offset, out, count);
+  return wxe_font_data(tag, offset, out, count);
 }
 #endif
 
-// GetObject reports a logical font request. GetTextFace reports the
-// physical family selected by the single-font WXE text renderer.
+// GetObject keeps the logical request. GetTextFace names the physical family.
+static const char mono_family[] = "JetBrains Mono NL";
 static int text_face(Handle id, int count, void *out, int wide) {
-  static const char family[] = "Inter";
-  if (!context(id)) {
+  Context *d = context(id);
+  if (!d) {
     SetLastError(6);
     return 0;
   }
-  if (!out) return sizeof family;
+  int fixed = fixed_object(d->selected[FONT]);
+  const char *family = fixed ? mono_family : "Inter";
+  int length = fixed ? sizeof mono_family : sizeof "Inter";
+  if (!out) return length;
   if (count < 1) return 0;
-  int n = min_i(count, sizeof family);
+  int n = min_i(count, length);
   for (int i = 0; i < n; ++i) {
     char c = i == n - 1 ? 0 : family[i];
     if (wide) ((uint16_t *)out)[i] = c;
@@ -2118,6 +2126,10 @@ EXPORT int GetTextCharset(Handle id) {
 static int fixed_object(const Object *o) {
   enum { OEM_FIXED = 10, ANSI_FIXED = 11, SYSTEM_FIXED = 16 };
   return o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] || fixed_font(o->face, o->pitch);
+}
+int wxe_fixed_size(Handle dc) {
+  const Context *d = context(dc);
+  return d && fixed_object(d->selected[FONT]) ? fixed_metrics(d->selected[FONT]->requested_height).size : 0;
 }
 int wxe_fixed_width(Handle dc) {
   const Context *d = context(dc);
@@ -2168,12 +2180,14 @@ typedef struct { unsigned size; TextMetricsA metrics; OutlineBody body; Handle n
 _Static_assert(sizeof(OutlineW) == 232 && sizeof(OutlineA) == 232, "Win64 OUTLINETEXTMETRIC");
 _Static_assert(offsetof(OutlineW, names) == 200 && offsetof(OutlineA, names) == 200, "font name offsets");
 
+#include "gdi_mono_metrics.h"
 static int font_units(int units, int em) {
   return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
 }
 static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) {
-  static const char *const names[] = {"Inter", "Inter", "Regular", "Inter"};
-  union { OutlineW w; OutlineA a; uint8_t data[320]; } result = {0};
+  static const char *const regular[] = {"Inter", "Inter", "Regular", "Inter"};
+  static const char *const mono[] = {mono_family, mono_family, "Regular", "JetBrains Mono NL Regular"};
+  union { OutlineW w; OutlineA a; uint8_t data[384]; } result = {0};
   TextMetrics tm;
   if (!GetTextMetricsW(id, &tm)) return 0;
   Object *font = context(id)->selected[FONT];
@@ -2193,6 +2207,10 @@ static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) 
       .super_offset = {0, font_units(717, em)},
       .strike_size = font_units(140, em), .strike_pos = font_units(671, em),
       .underline_size = font_units(140, em), .underline_pos = font_units(-348, em)};
+  const char *const *names = fixed_object(font) ? mono : regular;
+#ifndef WXE_HOST_TEST
+  if (names == mono && !mono_outline(&body, tm.height - tm.internal)) return 0;
+#endif
   if (wide) {
     result.w.metrics = tm;
     result.w.body = body;

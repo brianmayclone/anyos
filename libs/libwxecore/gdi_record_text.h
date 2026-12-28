@@ -2,7 +2,7 @@
 // Text of a context that records a metafile, and how the recorder reaches it.
 #pragma once
 EXPORT int GetTextExtentPoint32W(Handle, const void *, int, Point *);
-unsigned wxe_glyph_text(unsigned, uint16_t *);
+unsigned wxe_glyph_text(Handle, unsigned, uint16_t *);
 
 Handle wxe_dc_record(Handle reference, Recorder *m) {
   Handle id = CreateCompatibleDC(reference);
@@ -26,7 +26,7 @@ static int record_text(Context *d, int x, int y, unsigned flags, const Rect *rec
   if (flags & 16 && n && !spacing) { // Glyphs are measured as the characters they stand for.
     unsigned i = 0;
     text = n <= 256 ? local : malloc((size_t)n * 2);
-    for (uint16_t units[2]; text && i < n && wxe_glyph_text(s[i], units) == 1; ++i) text[i] = units[0];
+    for (uint16_t units[2]; text && i < n && wxe_glyph_text(d->id, s[i], units) == 1; ++i) text[i] = units[0];
     steps = text && i == n ? malloc((size_t)n * 4) : NULL;
     if (steps) shown = text;
     for (unsigned k = 0, before = 0; steps && k < n; ++k) {

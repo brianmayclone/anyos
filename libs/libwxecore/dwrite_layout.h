@@ -492,20 +492,32 @@ _Static_assert(sizeof(DwGlyphRun) == (sizeof(void *) == 8 ? 48 : 32), "DWRITE_GL
 
 // The mask service accepts UTF-16. Only map IDs which round-trip through
 // the installed face's cmap. Shaped alternates have no such mapping.
-unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
+static unsigned inter_codepoint(unsigned id) {
     if (!id) return 0;
     for (unsigned i = 0; i < sizeof dw_map / sizeof *dw_map; ++i) {
         const DwGlyphRange *r = dw_map + i;
         if (id < r->glyph || id - r->glyph > r->last - r->first) continue;
         unsigned cp = r->first + id - r->glyph;
-        if (cp < 32 || dw_glyph_index(cp) != id) continue;
-        if (cp <= 0xffff) { out[0] = cp; return 1; }
-        cp -= 0x10000;
-        out[0] = 0xd800 + (cp >> 10);
-        out[1] = 0xdc00 + (cp & 1023);
-        return 2;
+        if (cp >= 32 && dw_glyph_index(cp) == id) return cp;
     }
     return 0;
+}
+unsigned wxe_glyph_text(Handle dc, unsigned id, uint16_t *out) {
+    unsigned cp;
+#ifndef DW_NO_GDI
+    DwSfnt *f = dc ? dw_sfnt(gdi_file_face(dc)) : NULL;
+    cp = f ? fixed_codepoint(f, id) : inter_codepoint(id);
+    if (f && sf_glyph_index(f, cp) != id) return 0;
+#else
+    (void)dc;
+    cp = inter_codepoint(id);
+#endif
+    if (!cp) return 0;
+    if (cp <= 0xffff) { out[0] = cp; return 1; }
+    cp -= 0x10000;
+    out[0] = 0xd800 + (cp >> 10);
+    out[1] = 0xdc00 + (cp & 1023);
+    return 2;
 }
 
 #ifndef DW_NO_TARGET
@@ -516,11 +528,13 @@ _Static_assert(sizeof(GdiGlyphMetrics) == 20, "GLYPHMETRICS ABI");
 // A glyph index can be valid even when it has no Unicode mapping. This
 // includes index zero, the installed font's .notdef glyph. Use the same
 // TrueType outlines and nonzero winding as DirectWrite for those indices.
-static int glyph_outline_mask(unsigned id, unsigned size, unsigned side, Point origin, uint8_t *mask) {
+static int glyph_outline_mask(DwSfnt *file, unsigned id, unsigned size, unsigned side, Point origin, uint8_t *mask) {
     Path path = {0};
     PathSink sink = {.base.methods = path_sink_methods, .path = &path};
-    dw_emit_glyph(&sink.base, id, size / 2048.f, origin);
-    int ok = !path_close(&sink) && edge_coverage(path.edges, sizeof *path.edges, path.count, side, 0, side, side, mask, 0);
+    Hr hr = 0;
+    if (file) hr = sf_emit_glyph(file, &sink.base, id, (float)size / file->em, origin);
+    else dw_emit_glyph(&sink.base, id, size / 2048.f, origin);
+    int ok = !hr && !path_close(&sink) && edge_coverage(path.edges, sizeof *path.edges, path.count, side, 0, side, side, mask, 0);
     if (path.edges) HeapFree(GetProcessHeap(), 0, path.edges);
     return ok;
 }
@@ -534,20 +548,24 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     if (!font || !metrics || !matrix || matrix[0] != 65536 || matrix[1] ||
         matrix[2] || matrix[3] != 65536 || ch > 0xffff ||
         (format > 1 && (format < 4 || format > 6))) return UINT32_MAX;
-    unsigned id = flags & 0x80 ? ch : dw_glyph_index(ch);
-    if (id >= dw_glyph_count(NULL)) return UINT32_MAX;
+    Object *face = gdi_file_face(dc);
+    DwSfnt *file = dw_sfnt(face);
+    unsigned id = flags & 0x80 ? ch : dw_index(face, ch);
+    if (id >= dw_glyph_count(face)) return UINT32_MAX;
     uint16_t text[2];
-    unsigned n = wxe_glyph_text(id, text);
-    unsigned size = wxe_font_height(font);
+    unsigned n = file ? 0 : wxe_glyph_text(0, id, text);
+    unsigned size = file ? wxe_fixed_size(dc) : wxe_font_height(font);
     if (!size) return UINT32_MAX;
-    const DwGlyph *glyph = dw_glyphs + id;
+    DwGlyph glyph = dw_glyph(face, id);
     // The advance follows the selected cell even when no mask is requested.
     int cell = wxe_fixed_width(dc);
-    int advance = cell ? cell : glyph_pixels(glyph->width, size);
+    int advance = cell ? cell : glyph_pixels(glyph.width, size);
     if (size > LARGE_TEXT && !format) { // GGO_METRICS needs no picture
-        *metrics = (GdiGlyphMetrics){.width = glyph_pixels(glyph->xmax - glyph->xmin, size),
-            .height = glyph_pixels(glyph->ymax - glyph->ymin, size), .x = glyph_pixels(glyph->left, size),
-            .y = glyph_pixels(glyph->ymax, size), .dx = advance};
+        int design = file ? file->em : 2048;
+        *metrics = (GdiGlyphMetrics){.width = glyph_scaled(glyph.xmax - glyph.xmin, size, design),
+            .height = glyph_scaled(glyph.ymax - glyph.ymin, size, design),
+            .x = glyph_scaled(glyph.left, size, design),
+            .y = glyph_scaled(glyph.ymax, size, design), .dx = advance};
         return 0;
     }
     if (size > LARGE_GLYPH) return UINT32_MAX;
@@ -570,7 +588,7 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     if (native) {
         origin.x = ((int)side - (int)r.measured) / 2;
         origin.y = r.extent * 4 / 5;
-    } else if (!glyph_outline_mask(id, size, side, origin, mask)) goto done;
+    } else if (!glyph_outline_mask(file, id, size, side, origin, mask)) goto done;
     unsigned x0 = side, y0 = side, x1 = 0, y1 = 0;
     for (unsigned y = 0; y < side; ++y)
         for (unsigned x = 0; x < side; ++x) {
@@ -665,7 +683,7 @@ static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b
     for (unsigned i = 0; i < run->count && !t->error; ++i) {
         unsigned id = run->ids[i];
         if (id >= dw_glyph_count(run->face)) { fail(t, BAD_ARG); break; }
-        l->length = wxe_glyph_text(id, l->names + 2);
+        l->length = wxe_glyph_text(0, id, l->names + 2);
         if (!l->length) { fail(t, dw_unsupported()); break; }
         float advance = run->advances ? run->advances[i] : dw_glyphs[id].width * l->size / 2048;
         Point p = origin;

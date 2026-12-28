@@ -54,21 +54,24 @@ static DwGlyph dw_glyph(Object *o, unsigned id) {
     DwSfnt *f = dw_sfnt(o);
     return f ? sf_metrics(f, id) : dw_glyphs[id];
 }
-static int glyph_pixels(int units, int em) {
+static int glyph_scaled(int units, int em, int design) {
     int64_t n = (int64_t)units * em;
-    return (int)((n + (n < 0 ? -1024 : 1024)) / 2048);
+    return (int)((n + (n < 0 ? -design : design) / 2) / design);
 }
+static int glyph_pixels(int units, int em) { return glyph_scaled(units, em, 2048); }
 #ifndef DW_NO_GDI
 // GDI and DirectWrite expose the same installed face. Keep its cmap and
 // design metrics in this translation unit instead of duplicating the tables.
 int wxe_font_height(Handle);
 int wxe_fixed_width(Handle); // 0 for other fonts
+#include "gdi_selected.h"
 __declspec(dllexport) unsigned GetGlyphIndicesW(Handle dc, const uint16_t *text,
                                                 int count, uint16_t *out, unsigned flags) {
     if (!GetCurrentObject(dc, 6) || !text || !out || count < 0 || (flags & ~1u))
         return UINT32_MAX;
+    Object *face = gdi_file_face(dc);
     for (int i = 0; i < count; ++i) {
-        uint16_t id = dw_glyph_index(text[i]);
+        uint16_t id = dw_index(face, text[i]);
         out[i] = !id && flags ? 0xffff : id;
     }
     return count;
@@ -101,11 +104,12 @@ static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_
     if (!font || !out || !count) return 0;
     int em = wxe_font_height(font);
     if (em <= 0) return 0;
-    unsigned limit = dw_glyph_count(NULL);
+    Object *face = gdi_file_face(dc);
+    unsigned limit = dw_glyph_count(face);
     const int cell = wxe_fixed_width(dc);
     if (!characters && !ids && (first >= limit || count > limit - first)) return 0;
     for (unsigned i = 0; i < count; ++i) {
-        unsigned id = characters ? dw_glyph_index(first + i) : ids ? ids[i] : first + i;
+        unsigned id = characters ? dw_index(face, first + i) : ids ? ids[i] : first + i;
         if (id >= limit) return 0;
         // Character and glyph runs share the selected font's cell advance.
         if (cell) {
@@ -260,6 +264,10 @@ static Hr dw_face_from_dc(Object *o, Handle dc, void **out) {
     *out = NULL;
     if (!GetCurrentObject(dc, 6)) return BAD_ARG;
     (void)o;
+#ifndef DW_NO_GDI
+    Object *face = gdi_file_face(dc);
+    if (face) return dw_return_object(face, out);
+#endif
     return dw_return_object(&dw_face, out);
 }
 static Hr dw_font_from_face(Object *o, Object *face, void **out) {
