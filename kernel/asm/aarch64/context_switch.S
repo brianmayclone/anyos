@@ -135,6 +135,9 @@ context_switch:
      * have left both. The release store also shows the saved registers. */
     add     x9, x0, #352
     mov     x10, #1
+    /* A program that refreshes its code may be moved between two steps. What
+     * it has begun here must be complete before it goes on elsewhere. */
+    dsb     ish
     stlr    x10, [x9]
 
     /* Load the target PC from the saved context.
