@@ -30,9 +30,13 @@ pub(crate) fn shortcut(event: &ui::KeyEvent) -> u32 {
     }
 }
 
+pub(crate) fn print_shortcut(event: &ui::KeyEvent) -> bool {
+    event.ctrl() && !event.alt() && !event.shift() && shortcut(event) == b'P' as u32
+}
+
 fn is_reserved(event: &ui::KeyEvent) -> bool {
     let shortcut = char::from_u32(shortcut(event)).unwrap_or_default();
-    history_shortcut(event)
+    history_shortcut(event) || print_shortcut(event)
         || event.ctrl()
             && (matches!(shortcut, 'B' | 'D' | 'L' | 'R' | 'T' | 'W')
                 || event.shift() && matches!(shortcut, 'I' | 'J'))

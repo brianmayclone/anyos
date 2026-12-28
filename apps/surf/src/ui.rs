@@ -197,11 +197,15 @@ fn update_navigation() {
         tab.can_go_back(),
         tab.can_go_forward(),
         !tab.url_text.is_empty(),
+        crate::printing::available(tab),
     ];
     if st.nav_states != Some(enabled) {
         st.btn_back.set_enabled(enabled[0]);
         st.btn_forward.set_enabled(enabled[1]);
         st.btn_reload.set_enabled(enabled[2]);
+        if let Some(menu) = &st.menu_bar {
+            menu.update_item(crate::printing::MENU_PRINT, if enabled[3] { 0 } else { ui::MENU_FLAG_DISABLED });
+        }
         st.nav_states = Some(enabled);
     }
 }

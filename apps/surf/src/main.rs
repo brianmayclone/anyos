@@ -91,6 +91,7 @@ mod results;
 mod svg_sprites;
 mod settings;
 mod script_order;
+mod printing;
 mod script_run;
 mod stylesheet_loads;
 mod tab;
@@ -224,7 +225,8 @@ struct AppState {
     nav_group: ui_lib::View,
     actions: ui_lib::View,
     btn_bookmarks: ui_lib::IconButton,
-    nav_states: Option<[bool; 3]>,
+    nav_states: Option<[bool; 4]>,
+    menu_bar: Option<ui_lib::MenuBar>,
     btn_back: ui_lib::IconButton,
     btn_forward: ui_lib::IconButton,
     btn_reload: ui_lib::IconButton,
@@ -1124,6 +1126,7 @@ fn main() {
             btn_downloads,
             downloads_bar,
             nav_states: None,
+            menu_bar: None,
             btn_back,
             btn_forward,
             btn_reload,
@@ -1184,6 +1187,10 @@ fn main() {
         .item(1, i18n::t("New Tab"), 0)
         .item(2, i18n::t("Close Tab"), 0)
         .separator()
+        .item_with_icon(printing::MENU_PRINT,
+            &alloc::format!("{}\t{}+P", i18n::t("Print…"), i18n::t("Ctrl")),
+            ui_lib::MENU_FLAG_DISABLED, "printer")
+        .separator()
         .item(3, i18n::t("Quit"), 0)
         .end_menu()
         .menu(i18n::t("Bookmarks"))
@@ -1210,6 +1217,7 @@ fn main() {
                 ui::close_tab(st.active_tab);
             }
             3 => downloads::quit(),
+            printing::MENU_PRINT => printing::current(),
             10 => bookmarks::add_current_page(),
             11 => bookmarks::open_bookmark_manager(),
             22 => media::fullscreen::toggle(),
@@ -1223,6 +1231,7 @@ fn main() {
 
     // ── Button callbacks ─────────────────────────────────────────────────────
     let st = state();
+    st.menu_bar = Some(menu);
     st.btn_back.on_click(|_| {
         tab::go_back();
     });
@@ -1353,6 +1362,8 @@ fn main() {
             let st = state();
             st.url_field.focus();
             st.url_field.select_all();
+        } else if keyboard::print_shortcut(&e) {
+            printing::current();
         } else if ctrl && key == b'R' as u32 {
             tab::reload();
         } else if ctrl && shift && key == b'J' as u32 {

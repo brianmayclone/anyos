@@ -1895,8 +1895,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpdfwrite"
+version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
 name = "libpixel"
 version = "0.1.0"
+
+[[package]]
+name = "libprint"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libfont_client",
+ "libpdfwrite",
+]
 
 [[package]]
 name = "libpublicsuffix"
@@ -1967,6 +1984,7 @@ dependencies = [
  "libjs",
  "libmailcrypt",
  "libpixel",
+ "libprint",
  "libpublicsuffix",
  "libstd",
  "libtls",

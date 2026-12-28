@@ -118,3 +118,33 @@ Light and dark desktops gave the same results. The host regression also
 checked that the parent stopped scheduling work after the effects ended.
 This comparison used only local pages. Whether the public widget's ring
 had the same cause remains open.
+
+## Local printing (#2282)
+
+Use [print.html](print.html) in a fresh overlay. Leave the checkbox selected
+to request another print from each of the first two event handlers. Cancel
+with Escape, then open the dialog again. Each attempt should append one
+matching pair of before and after lines. No nested dialog should appear.
+Save to a local PDF only. Compare the visible heading and the screen-only
+line before and after. The event log itself grows on purpose.
+
+On anyOS 0.6.7900 (UEFI guest `22acbee0c433`, 1024 × 768, English),
+Surf 0.6.7994 was tested in successive builds with the updated libanyui.
+
+- The page button opened the dialog. After cancellation the next attempt
+  wrote two A4 portrait pages (22,134 bytes). Page one showed “Local print A”
+  and “Paper only”. Page two began at “Second page” and ended with “End of
+  printed document”. Both pages used font outlines.
+- With the menu and shortcut added, File → Print… followed by Escape and
+  Ctrl+P with range 2 and landscape produced one A4 landscape page (16,619
+  bytes). It contained only the second section, with 22 outline objects and
+  no bitmap. Both files were read back from the guest and rendered.
+- With menu availability tied to the document, a delayed local HTTP response
+  left Print disabled until the page arrived. An EventSource message sent
+  while the dialog was open appeared once after the first afterprint.
+  Ctrl+P and Escape then produced a second event pair.
+
+Host tests check that print layout preserves screen bounds and scroll offset.
+The print view uses already loaded styles. Complex painting, shaped text or
+unavailable outlines can require rasterizing a selected page. These checks
+cover local PDF output and cancellation only. No physical printer was used.

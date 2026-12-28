@@ -284,6 +284,8 @@ pub(crate) struct PageLoadState {
     pub(crate) cancelled: Arc<AtomicBool>,
     /// Generation counter for the current navigation.
     pub(crate) generation: u32,
+    /// A menu command received while the worker holds this document.
+    pub(crate) print_requested: bool,
     /// Replace the current history entry only after a successful navigation.
     pub(crate) replace_history: bool,
     /// An entry of the history is opened again: back, forward or reload.
@@ -335,6 +337,7 @@ impl PageLoadState {
     fn new() -> Self {
         Self {
             generation: 0,
+            print_requested: false,
             cancelled: Arc::new(AtomicBool::new(false)),
             replace_history: false,
             revisit: false,
@@ -349,6 +352,7 @@ impl PageLoadState {
         self.cancelled.store(true, Ordering::Relaxed);
         self.cancelled = Arc::new(AtomicBool::new(false));
         self.generation = generation;
+        self.print_requested = false;
         self.replace_history = replace_history;
         self.revisit = false;
         self.phase = PageLoadPhase::FetchingDocument;

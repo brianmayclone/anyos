@@ -1213,15 +1213,18 @@ pub fn apply_declaration(
                 _ => return,
             };
             let avoid = matches!(word.as_str(), "avoid" | "avoid-column");
+            let page = matches!(word.as_str(), "page" | "always" | "all");
             let forced = matches!(word.as_str(), "column" | "always" | "all");
             match decl.property {
                 Property::BreakBefore => {
                     set_rare!(style, columns, avoid_before, avoid);
                     set_rare!(style, columns, break_before, forced);
+                    set_rare!(style, columns, page_before, page);
                 }
                 Property::BreakAfter => {
                     set_rare!(style, columns, avoid_after, avoid);
                     set_rare!(style, columns, break_after, forced);
+                    set_rare!(style, columns, page_after, page);
                 }
                 _ => set_rare!(style, columns, keep_together, avoid),
             }

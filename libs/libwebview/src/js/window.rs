@@ -510,7 +510,7 @@ pub fn make_window(
     // Dialogs.
     obj.set("open".into(), native_fn("open", open::window_open));
     obj.set(String::from("close"), native_fn("close", win_noop));
-    obj.set(String::from("print"), native_fn("print", win_noop));
+    obj.set(String::from("print"), native_fn("print", super::printing::request));
     obj.set(
         String::from("confirm"),
         native_fn("confirm", |_, _| JsValue::Bool(false)),

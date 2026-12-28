@@ -77,6 +77,8 @@ mod nodes;
 mod offscreen;
 mod page_extent;
 mod page_layout;
+mod print_layout;
+pub use print_layout::PrintLayout;
 pub mod sandbox;
 mod scroll_anchor;
 mod scrolling;
@@ -219,6 +221,8 @@ pub extern "C" fn font_set_subpixel(_enabled: u32) {}
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_glyph_outline(_font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32 {
+    // The test font has no outline for tilde, even though it has an advance.
+    if letter == b'~' as u32 { return 0; }
     let all = [1000i16, 500, 0, 0, 1, 500, 0, 1, 500, 700, 1, 0, 700, 3];
     let count = if letter == 32 { 2 } else { all.len() };
     if room as usize >= count {
@@ -1210,14 +1214,18 @@ impl WebView {
     // Keep storage in completion order for last_stylesheet_imports and
     // last_stylesheet_font_faces. Only the cascade needs document order.
     fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
+        self.sheets_for(css::Medium::Screen, vw, vh)
+    }
+
+    fn sheets_for(&self, medium: css::Medium, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
         let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
         sheets.push(self.default_sheet);
         sheets.extend(self.external_sheets.iter().map(|sheet| &**sheet).filter(|sheet| {
             let link = sheet.source_order.first();
-            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches(vw, vh))
+            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches_for(medium, vw, vh))
         }));
         for (media, sheet) in &self.inline_sheets {
-            if media.matches(vw, vh) {
+            if media.matches_for(medium, vw, vh) {
                 sheets.push(sheet);
             }
         }
@@ -1884,6 +1892,7 @@ impl WebView {
 
     /// Set HTML content and render it.
     pub fn set_html(&mut self, html_text: &str) {
+        self.discard_print();
         debug_surf!("[webview] set_html: {} bytes input", html_text.len());
         #[cfg(feature = "debug_surf")]
         {
@@ -1959,6 +1968,7 @@ impl WebView {
     /// (e.g. load external resources first, then run JS).
     /// After calling this, use [`script_entries`], [`execute_js`], etc.
     pub fn set_html_no_js(&mut self, html_text: &str) {
+        self.discard_print();
         debug_surf!("[webview] set_html_no_js: {} bytes input", html_text.len());
 
         // Parse HTML → DOM.
@@ -1991,6 +2001,7 @@ impl WebView {
     /// complete, avoiding a large unstyled render followed by a second full
     /// render moments later.
     pub fn set_html_dom_only(&mut self, html_text: &str) {
+        self.discard_print();
         debug_surf!(
             "[webview] set_html_dom_only: {} bytes input",
             html_text.len()
@@ -2159,6 +2170,11 @@ impl WebView {
     /// execution. Rendering can continue from cached layout/tiles while this is
     /// detached, but DOM-backed operations should wait until the state returns.
     pub fn take_js_execution_state(&mut self) -> Option<JsExecutionState> {
+        // The print dialog may finish synchronously or in a nested UI loop.
+        // Leave the realm attached. Worker callers retain their pending batch.
+        if self.printing() {
+            return None;
+        }
         self.offer_layout();
         self.publish_fonts();
         if self.layout_root.is_some() {
@@ -3043,6 +3059,7 @@ impl WebView {
     /// Clear all content (remove all controls, reset DOM).
     /// Used on full page navigation to destroy everything.
     pub fn clear(&mut self) {
+        self.discard_print();
         self.renderer.clear_all();
         self.waiting_frames.clear();
         self.waiting_embedded.clear();

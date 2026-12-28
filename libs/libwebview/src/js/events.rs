@@ -113,6 +113,7 @@ impl JsRuntime {
             canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
+            printing: self.printing.clone(),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             has_documents: self.has_documents,
@@ -238,10 +239,14 @@ impl JsRuntime {
 }
 
 pub(super) fn dispatch_resize(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    window_notice(vm, "resize")
+}
+
+pub(super) fn window_notice(vm: &mut Vm, name: &str) -> JsValue {
     let win = vm.get_global("window");
-    let event = build_event_object(vm, "resize", &EventData::None, win.clone(), false, false);
-    let callbacks = element::synthetic_event_callbacks(vm, usize::MAX, "resize", None);
-    let handler = vm.get_property_invoking_getter(&win, "onresize");
+    let event = build_event_object(vm, name, &EventData::None, win.clone(), false, false);
+    let callbacks = element::synthetic_event_callbacks(vm, usize::MAX, name, None);
+    let handler = vm.get_property_invoking_getter(&win, &alloc::format!("on{name}"));
     if !callbacks.iter().any(|cb| cb.callback.strict_eq(&handler)) {
         call_event_listener(vm, &handler, &event, &win);
     }

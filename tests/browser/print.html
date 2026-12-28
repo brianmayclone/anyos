@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local print check</title>
+<style>
+@media screen { body {padding-top:55px} #request{position:absolute;left:8px;top:8px;width:180px;height:40px} .paper { display:none } }
+@media print {
+  .screen, button, label, pre { display:none }
+  #second { break-before:page; page-break-before:always }
+}
+</style>
+<h1 id="page"></h1>
+<p class="screen">Screen only</p>
+<p class="paper">Paper only</p>
+<button id="request">Print this page</button>
+<label><input id="again" type="checkbox" checked>Request again during both events</label>
+<pre id="events">Ready</pre>
+<h2 id="second">Second page</h2>
+<p class="paper">End of printed document</p>
+<script>
+const nameTag = location.hash === '#B' ? 'B' : 'A';
+document.title = 'Local print ' + nameTag;
+document.getElementById('page').textContent = document.title;
+const events = document.getElementById('events');
+let before = 0, after = 0;
+function ask() {
+  if (typeof window.print === 'function') window.print();
+  else events.textContent += '\nwindow.print unavailable';
+}
+function record(kind, count) {
+  events.textContent += '\n' + nameTag + ' ' + kind + ' ' + count;
+  if (count === 1 && document.getElementById('again').checked) ask();
+}
+window.addEventListener('beforeprint', () => record('before', ++before));
+window.addEventListener('afterprint', () => record('after', ++after));
+document.getElementById('request').addEventListener('click', ask);
+</script>

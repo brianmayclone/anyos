@@ -25,6 +25,8 @@ mod forms;
 mod gpu;
 #[cfg(target_os = "none")]
 pub use gpu::prepare_gpu_paint;
+#[cfg(feature = "printing")]
+pub(crate) mod print;
 mod raster;
 pub(crate) mod raster_utils;
 mod signature;

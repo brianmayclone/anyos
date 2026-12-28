@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Surf, choose **File → Print…** or press **Ctrl+P** to print a web page or save selected pages as a PDF. Print styles and page breaks apply to the output while the browser keeps its screen layout.
+
 - Apps using libprint can now tell when the print dialog and local file handling finish, including when you cancel or close the owner window.
 
 - After you free disk space and try opening an Android app again, anyOS shows setup progress while it waits to retry instead of repeating the old space warning (#2554).

@@ -62,6 +62,8 @@ mod lists;
 mod page_scroll;
 mod transformed;
 mod ready;
+mod printing;
+pub use printing::PrintJob;
 mod keyframes;
 mod running;
 mod webapi;
@@ -746,6 +748,7 @@ struct DomBridge {
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     popup: Option<window::popups::Page>,
+    printing: printing::Requests,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     /// Documents without a browsing context exist.
     has_documents: bool,
@@ -1783,6 +1786,7 @@ pub struct JsRuntime {
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     popup: Option<window::popups::Page>,
+    printing: printing::Requests,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     /// Documents without a browsing context exist.
     has_documents: bool,
@@ -2315,6 +2319,7 @@ impl JsRuntime {
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
             popup: None,
+            printing: Default::default(),
             parent_messages: None,
             has_documents: false,
             event_listeners: Vec::new(),
@@ -2571,6 +2576,7 @@ impl JsRuntime {
             canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
+            printing: self.printing.clone(),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             has_documents: self.has_documents,
@@ -2660,6 +2666,7 @@ impl JsRuntime {
         self.late = Default::default();
         self.parent_messages = None;
         self.popup = None;
+        self.printing = Default::default();
         self.has_documents = false;
         self.event_listeners.clear();
         self.loading = false;
