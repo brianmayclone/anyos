@@ -102,6 +102,14 @@
     orr     x0, x0, #(1 << 16)     /* nTWI */
     orr     x0, x0, #(1 << 18)     /* nTWE */
     orr     x0, x0, #(1 << 26)     /* UCI */
+    /* The kernel reads and writes the memory of programs directly, as on
+     * x86-64. SPAN: entering the kernel does not forbid that. */
+    orr     x0, x0, #(1 << 23)
     msr     sctlr_el1, x0
     isb
+    mrs     x0, id_aa64mmfr1_el1
+    ubfx    x0, x0, #20, #4        /* PAN: known since ARMv8.1 */
+    cbz     x0, .Lno_pan\@
+    .inst   0xd500409f             /* msr pan, #0 */
+.Lno_pan\@:
 .endm
