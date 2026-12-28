@@ -165,20 +165,25 @@ fn verify(fs: &ExFatFs, dirs: [u32; 2], emptied: &[bool; FILES]) -> Result<[u32;
 /// numbers decide which sectors are written, and so what a crash stores. They
 /// follow from the seed, so that a failure comes again.
 ///
-/// Two objects in one folder of the store are rare this way. That hides cases
-/// that are known and not repaired yet, see #2444.
+/// Two of three variants put all objects into two folders of the store or into
+/// one, so that a sector often has entries of several objects.
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn number() -> u32 {
     if NUMBER.load(AtomicOrdering::Relaxed) == 0 { return crate::random::next_u64() as u32; }
-    let mut x = NUMBER.fetch_add(1, AtomicOrdering::Relaxed).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let n = NUMBER.fetch_add(1, AtomicOrdering::Relaxed);
+    let mut x = n.wrapping_add(0x9e37_79b9_7f4a_7c15);
     x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
-    (x ^ x >> 31) as u32
+    let id = (x ^ x >> 31) as u32;
+    match (n >> 20) % 3 { 1 => id & !0xfe, 2 => id & !0xff, _ => id }
 }
 
-fn round(seed: u64) -> Result<(), String> {
-    NUMBER.store(seed << 20, AtomicOrdering::Relaxed);
+/// `across`: sets lie as other systems put them. `long`: half of the names
+/// need more than one sector wherever they are.
+fn round(seed: u64, variant: u64, across: bool, long: bool) -> Result<(), String> {
+    super::order::ACROSS_SECTORS.store(across, AtomicOrdering::Relaxed);
+    NUMBER.store(variant << 20, AtomicOrdering::Relaxed);
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let fail = |e: FsError| format!("{e:?}");
     format();
@@ -189,7 +194,8 @@ fn round(seed: u64) -> Result<(), String> {
     let mut fresh = |random: &mut Random, file: usize| {
         serial += 1;
         // Different lengths move entries across sector boundaries.
-        (dirs[random.below(2)], format!("f{file}-{serial}{}", "x".repeat(random.below(40))))
+        let more = if long && random.below(2) == 0 { 200 } else { 0 };
+        (dirs[random.below(2)], format!("f{file}-{serial}{}", "x".repeat(more + random.below(40))))
     };
     for file in 0..FILES {
         let (dir, name) = fresh(&mut random, file);
@@ -360,7 +366,6 @@ pub(crate) fn test_change_case(ctx: &mut TestContext) {
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
-    super::order::ACROSS_SECTORS.store(true, core::sync::atomic::Ordering::Relaxed);
     if !crate::fs::blockcache::is_ready() { crate::fs::blockcache::init(); }
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, read, write);
@@ -368,11 +373,14 @@ pub(crate) fn test(ctx: &mut TestContext) {
     let mut failed = 0;
     // ANYOS_KUNIT_SEED extends the search without making every run longer.
     let first = option_env!("ANYOS_KUNIT_SEED").and_then(|s| s.parse().ok()).unwrap_or(1u64);
-    for seed in first..first + 1500 {
-        if let Err(e) = round(seed) {
-            crate::serial_println!("    hard links, seed {}: {}", seed, e);
+    let count = option_env!("ANYOS_KUNIT_ROUNDS").and_then(|s| s.parse().ok()).unwrap_or(1500u64);
+    // Some that failed before #2444.
+    for seed in (first..first + count).chain([5018, 6318, 7852, 10364, 10606, 18054]) {
+        let (across, long) = (seed % 4 < 2, seed % 2 == 0);
+        if let Err(e) = round(seed, seed / 4 + 1, across, long) {
+            crate::serial_println!("    hard links, seed {}, across {}, long {}: {}", seed, across, long, e);
             failed += 1;
-            if failed == 10 { break; }
+            if failed == 200 { break; }
         }
     }
     NUMBER.store(0, AtomicOrdering::Relaxed);
@@ -457,6 +465,11 @@ fn across_clusters() -> Result<(), FsError> {
         }
         fs.delete_file(dir, last)?;
         fs.dir_cache_clear_dir(dir);
+        // The name is gone at once. Its rest waits until the medium knows.
+        fs.read_cluster(dir, &mut a)?;
+        fs.read_cluster(next, &mut b)?;
+        if a[CLUSTER - 64] & 0x80 != 0 || b[0] & 0x80 == 0 || !fs.has_freed() { return Err(FsError::Busy); }
+        fs.finish()?;
         // Nothing of the set may remain, in either cluster.
         fs.read_cluster(dir, &mut a)?;
         fs.read_cluster(next, &mut b)?;

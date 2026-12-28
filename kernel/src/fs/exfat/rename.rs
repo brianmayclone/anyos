@@ -5,7 +5,7 @@ use super::dir_part::DirPart;
 use super::*;
 
 /// An entry set where it lies in its directory.
-struct Place {
+pub(super) struct Place {
     part: DirPart,
     found: FoundEntry,
 }
@@ -33,14 +33,10 @@ impl Place {
         old[..set.len()].copy_from_slice(set);
         old[set.len()..].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
     }
-
-    fn clear(&mut self) {
-        self.put(&[]);
-    }
 }
 
 impl ExFatFs {
-    fn place(&self, dir: u32, name: &str) -> Result<Place, FsError> {
+    pub(super) fn place(&self, dir: u32, name: &str) -> Result<Place, FsError> {
         let mut cur = dir;
         loop {
             let part = self.read_dir_part(cur)?;
@@ -62,6 +58,14 @@ impl ExFatFs {
         }
         self.metadata_dirty = true;
         result
+    }
+
+    /// Remove an entry set from its directory.
+    pub(super) fn clear(&mut self, place: &mut Place) -> Result<(), FsError> {
+        let mut rest = Vec::new();
+        self.change(place, |place| rest = place.part.remove(place.range()))?;
+        self.forget_later(rest);
+        Ok(())
     }
 
     /// Rename (move) a file or directory. Replaces an existing target.
@@ -188,7 +192,7 @@ impl ExFatFs {
         let result = self.link_barrier().and_then(|()| {
             // Inserting may have changed the same cluster.
             let mut source = self.place(old_parent, old_name)?;
-            self.change(&mut source, Place::clear)?;
+            self.clear(&mut source)?;
             self.set_dir_insert_hint(old_parent, source.part.cluster());
             Ok(())
         });
@@ -198,7 +202,7 @@ impl ExFatFs {
         };
         if result.is_err() {
             if let Ok(mut added) = self.place(new_parent, new_name) {
-                let _ = self.change(&mut added, Place::clear);
+                let _ = self.clear(&mut added);
             }
         }
         self.dir_cache_remove(parent, name);
@@ -234,7 +238,7 @@ impl ExFatFs {
             self.change(&mut target, |place| place.put(set))?;
             let cleared = self.link_barrier().and_then(|()| {
                 let mut source = self.place(old_parent, old_name)?;
-                self.change(&mut source, Place::clear)
+                self.clear(&mut source)
             });
             if let Err(e) = cleared {
                 if let Ok(mut target) = self.place(new_parent, new_name) {
