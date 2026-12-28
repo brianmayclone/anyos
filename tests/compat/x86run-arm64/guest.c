@@ -27,6 +27,22 @@ static void messages(struct task *t, int writer) {
     }
 }
 
+/* Nobody waits here. The writer always stores the same number at two places,
+ * and whoever loads them the other way round never sees an older first one. */
+static void stream(struct task *t, int writer) {
+    volatile u32 *first = t->cells, *second = t->cells + CELLS / 2, *end = t->cells + CELLS - 1;
+    if (writer) {
+        for (u32 i = 1; !*end; i++) first[(i & 7) * 64] = i, second[(i & 7) * 64 + 32] = i;
+        return;
+    }
+    while (!second[32]) __builtin_ia32_pause();
+    for (u32 i = 0; i < t->rounds; i++) {
+        u32 late = second[(i & 7) * 64 + 32], early = first[(i & 7) * 64];
+        if ((int)(early - late) < 0) t->result++;
+    }
+    *end = 1;
+}
+
 static u32 (*volatile changed)(void);
 
 #ifdef __i386__
@@ -74,6 +90,8 @@ _start(struct task *t, int test) {
     }
     case WRITE: messages(t, 1); break;
     case READ: messages(t, 0); break;
+    case STREAM: stream(t, 1); break;
+    case WATCH: stream(t, 0); break;
     case COUNT:
         for (u32 i = 0; i < t->rounds; i++) __asm__ volatile("lock; incl %0" : "+m"(t->cells[0]));
         break;

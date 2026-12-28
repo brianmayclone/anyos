@@ -280,6 +280,10 @@ int main(int argc, char **argv) {
         together(WRITE, READ, 300000);
         check("two threads keep the order", !task->result);
     }
+    /* Without the order this processor shows that the test notices it. */
+    together(STREAM, WATCH, 20000000);
+    if (!unordered) check("a stream of stores keeps the order", !task->result);
+    printf("     %llu loads in the wrong order\n", task->result);
     check("no memory is writable and executable", separate());
     x86_process_destroy(process);
     return failed;
