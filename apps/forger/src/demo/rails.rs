@@ -80,7 +80,8 @@ pub fn train(s: &mut GameState) -> Demo {
     s.player.move_to(x0 as f32 + 7.5, y as f32 + 1.0, z0 as f32 + DEEP as f32 + 4.6);
     (s.player.yaw, s.player.pitch) = (-0.55, 0.14);
     let middle = [x0 as f32 + 0.5, y as f32 + 1.0, z0 as f32 + 0.5];
-    Demo::of(Scene::Train(Trip { engine, middle }))
+    let trip = Trip { engine, middle };
+    Demo::of(Scene::always(move |demo, s, beat| demo.travel_by_train(s, beat.now, trip)))
 }
 
 impl Demo {

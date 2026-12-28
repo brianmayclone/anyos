@@ -10,7 +10,7 @@ use crate::state::GameState;
 
 pub fn mine(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Mine;
+    demo.scene = Scene::each(work);
     demo
 }
 

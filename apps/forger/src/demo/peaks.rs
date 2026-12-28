@@ -25,7 +25,7 @@ pub fn peaks(s: &mut GameState) -> Demo {
     let way = [(top[0] - x) as f32, (top[1] - z) as f32];
     (s.player.yaw, s.player.pitch) = (atan2(way[0], -way[1]), 0.05);
     anyos_std::println!("forger: peak of {} at {:?} seen from {} {}", high, top, x, z);
-    Demo::of(Scene::Peaks)
+    Demo::of(Scene::steps(act))
 }
 
 /// The next light every few seconds.

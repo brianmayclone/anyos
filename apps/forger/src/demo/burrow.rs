@@ -29,7 +29,8 @@ pub fn burrow(s: &mut GameState) -> Demo {
     for (i, k) in (0..=1).flat_map(|i| (-LONG..-2).map(move |k| (i, k))) {
         (DEEP - 3..DEEP).for_each(|h| w.set_block(x + i, y - h, z + k, AIR));
     }
-    Demo::of(Scene::Burrow([x, y - DEEP + 1, z]))
+    let at = [x, y - DEEP + 1, z];
+    Demo::of(Scene::steps(move |s, second| each(s, at, second)))
 }
 
 pub(super) fn each(s: &mut GameState, [x, y, z]: [i32; 3], second: u32) {

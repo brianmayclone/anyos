@@ -30,12 +30,6 @@ pub struct Way {
     said: u32,
 }
 
-impl PartialEq for Way {
-    fn eq(&self, _: &Self) -> bool {
-        false
-    }
-}
-
 pub fn way(s: &mut GameState) -> Demo {
     let (x, _, z) = s.sim.world.spawn();
     let home = [x as i32, z as i32];
@@ -49,7 +43,7 @@ pub fn way(s: &mut GameState) -> Demo {
     s.sim.science.research.known = crate::research::ALL;
     let mut way = Way { sites, now: 0, runs: 0.0, said: 0 };
     way.arrive(s);
-    Demo::of(Scene::Way(way))
+    Demo::of(Scene::always(move |_, s, _| way.step(s)))
 }
 
 const SEA: i32 = crate::world::SEA_LEVEL;

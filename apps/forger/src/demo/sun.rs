@@ -16,7 +16,7 @@ const AWAY: i32 = 24;
 /// `way` is the answer to the last question.
 pub fn last_chapter(s: &mut GameState, way: u8) -> Demo {
     let mut demo = super::fog::plant(s);
-    demo.scene = Scene::Sun(way);
+    demo.scene = Scene::each(move |s, second, new| work(s, way, second, new));
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in (0..=70).filter(|n| !(16..=17).contains(n)) {

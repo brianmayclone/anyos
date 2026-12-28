@@ -48,9 +48,9 @@ pub fn hunt(s: &mut GameState, tracks: bool) -> Demo {
     s.inventory.bind(BOW);
     if tracks {
         s.player.pitch = 0.6;
-        return Demo { by_hand: true, ..Demo::of(Scene::Hunter) };
+        return Demo { by_hand: true, ..hunter() };
     }
-    Demo::of(Scene::Hunter)
+    hunter()
 }
 
 /// Wait, aim at the nearest deer, draw, let go, and again.
@@ -82,3 +82,11 @@ pub fn stalk(s: &mut GameState, now: u32) {
     }
 }
 
+
+fn hunter() -> Demo {
+    Demo::of(Scene::always(|demo, s, beat| {
+        if !demo.by_hand {
+            stalk(s, beat.ms);
+        }
+    }))
+}

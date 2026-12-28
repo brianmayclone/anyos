@@ -50,7 +50,7 @@ pub fn lab(s: &mut GameState) -> Demo {
     }
     s.player.move_to(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.35);
     (s.player.yaw, s.player.pitch) = (0.0, 0.32);
-    Demo::of(Scene::Chemist)
+    Demo::of(Scene::always(|_, s, beat| self::work(s, beat.second)))
 }
 
 /// Look, then open the bench and mix, then go out with acid and fertilizer.

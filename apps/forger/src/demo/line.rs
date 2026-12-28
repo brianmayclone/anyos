@@ -94,7 +94,7 @@ pub fn journey(s: &mut GameState) -> Demo {
     if let Some([x, y, z]) = s.sim.world.lines.home() {
         s.player.move_to(x as f32 + 8.0, y as f32 + 1.2, z as f32 - 2.0);
     }
-    Demo::of(Scene::Journey)
+    Demo::of(Scene::always(|demo, s, beat| demo.go_far(s, beat.second)))
 }
 
 impl Demo {

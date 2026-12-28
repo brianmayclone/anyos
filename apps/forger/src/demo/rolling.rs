@@ -38,7 +38,14 @@ pub fn rolling(s: &mut GameState) -> Demo {
     s.player.yaw = atan2(way[0], -way[2]);
     s.player.pitch = -0.12;
     anyos_std::println!("[forger/rolling] slope from {} down to {}", y, s.sim.world.height(x + dx * LONG, z + dz * LONG));
-    Demo::of(Scene::Rocks([x, y, z], [dx, dz]))
+    let (top, way) = ([x, y, z], [dx, dz]);
+    // Every three seconds, after the first look.
+    Demo::of(Scene::always(move |demo, s, beat| {
+        if beat.second >= 4 && beat.second / 3 != demo.stage {
+            demo.stage = beat.second / 3;
+            release(s, top, way);
+        }
+    }))
 }
 
 /// A few more come down.

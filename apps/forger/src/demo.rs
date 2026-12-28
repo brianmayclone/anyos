@@ -130,97 +130,59 @@ pub struct Demo {
     pub by_hand: bool,
     /// Save and load the world after so many seconds.
     pub reload_at: Option<u32>,
-    /// Corner of the furnished house, where things happen at the stops.
-    home: Option<[i32; 3]>,
-    pasture: Option<[i32; 3]>,
-    /// A bank, and the way to the water.
-    shore: Option<([f32; 3], [f32; 3])>,
-    /// Plants grow faster than they should.
-    grows: bool,
+    /// What happens on arrival at a stop of the tour, and where.
+    arrive: Option<(fn(&mut GameState, [i32; 3], u32), [i32; 3])>,
+    /// Goes on beside the scene.
+    beside: Option<fn(&mut GameState, u32)>,
 }
 
-#[derive(PartialEq)]
+/// What happens in a scene.
 enum Scene {
-    /// A lighthouse.
-    Cape,
-    /// A lake in winter.
-    Ice,
-    /// The beginning of the campaign.
-    Chapter,
-    /// The track wagon at work.
-    Wagon,
-    Light,
-    Northway,
-    Fog,
-    Stone,
-    Flood(u8),
-    Sun(u8),
-    Errands,
-    Wildfire,
-    Mine,
-    Debts,
-    /// The engine in the fallen shed.
-    Second,
-    Glasshouse,
-    /// The trail of the wolves, and which way it goes on.
-    Wolves(u8),
-    /// With the train along a line.
-    Journey,
-    Collapse,
-    /// The weather of a year.
-    Year,
-    /// Save the world, load it from disk and compare.
-    Reload,
-    /// Regions and places of the open world, one after the other.
+    /// From one place to the next.
     Tour(alloc::vec::Vec<Stop>),
-    Talk,
-    Craft(ride::Cruise),
-    Passenger,
-    Train(rails::Trip),
-    /// Somebody at the shore, from cast to catch.
-    Angler,
-    /// Somebody with a bow behind a deer.
-    Hunter,
-    /// Under water.
-    Diver([f32; 3]),
-    /// Work at a laboratory.
-    Chemist,
-    /// A nuclear plant from its start to its end.
-    Plant,
-    Coal,
-    Express(express::Part),
-    /// A Tokamak from the first cold on.
-    Ring,
-    /// Both of them built block by block.
-    Way(way::Way),
-    Mason,
-    Sandbox,
-    /// A helper watches and builds the same.
-    Apprentice([i32; 3]),
-    /// Somebody walks against a coach.
-    Hull,
-    Prints,
-    /// A helper comes out of a pasture.
-    Gate([i32; 3]),
-    /// The middle of the tower.
-    Crypt([i32; 3]),
-    Works(works::Yard),
-    Portraits([i32; 3]),
-    /// The people of the campaign in a row.
-    Cast([i32; 3]),
-    /// The bed of the host.
-    Night([i32; 3]),
-    Siege([i32; 3]),
-    Shadows(bool),
-    Together,
-    /// Bottom of a pit.
-    Burrow([i32; 3]),
-    /// Distant mountains in changing light.
-    Peaks,
     /// Nothing happens here.
     Look,
-    /// Top of the slope and the way down.
-    Rocks([i32; 3], [i32; 2]),
+    /// Somebody acts.
+    Acts(alloc::boxed::Box<dyn FnMut(&mut Demo, &mut GameState, Beat)>),
+}
+
+/// When a picture is drawn.
+#[derive(Clone, Copy)]
+struct Beat {
+    now: u32,
+    /// Since the scene began.
+    ms: u32,
+    second: u32,
+}
+
+impl Scene {
+    /// At every picture.
+    fn always(work: impl FnMut(&mut Demo, &mut GameState, Beat) + 'static) -> Scene {
+        Scene::Acts(alloc::boxed::Box::new(work))
+    }
+
+    /// At every picture, and told whether the second is a new one. Seconds
+    /// that passed without a picture are made up for.
+    fn each(mut work: impl FnMut(&mut GameState, u32, bool) + 'static) -> Scene {
+        Scene::always(move |demo, s, beat| demo.each(beat.second, |second, new| work(s, second, new)))
+    }
+
+    /// Once in every second, none left out.
+    fn steps(mut work: impl FnMut(&mut GameState, u32) + 'static) -> Scene {
+        Scene::always(move |demo, s, beat| {
+            if beat.second != demo.stage {
+                demo.missed(beat.second).for_each(|second| work(s, second));
+            }
+        })
+    }
+
+    /// Like `each`, but seconds without a picture are gone.
+    fn fresh(mut work: impl FnMut(&mut GameState, u32, bool) + 'static) -> Scene {
+        Scene::always(move |demo, s, beat| {
+            work(s, beat.second, beat.second != demo.stage);
+            demo.stage = beat.second;
+        })
+    }
 }
 
 /// Where to stand and what to look at.
@@ -238,13 +200,13 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None, pasture: None, shore: None, grows: false };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::always(|demo, s, beat| demo.fall(s, beat.second)), by_hand: false, reload_at: None, arrive: None, beside: None };
         demo.raise(s);
         demo
     }
 
     fn of(scene: Scene) -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None, pasture: None, shore: None, grows: false }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, arrive: None, beside: None }
     }
 
     /// Begin at a later stop of a tour.
@@ -253,7 +215,7 @@ impl Demo {
     }
 
     pub fn year() -> Demo {
-        Demo::of(Scene::Year)
+        Demo::of(Scene::always(|demo, s, beat| demo.show_year(s, beat.second)))
     }
 
     pub fn tour(s: &GameState) -> Demo {
@@ -291,16 +253,12 @@ impl Demo {
     }
 
     /// Four seconds at every stop.
-    fn travel(&mut self, s: &mut GameState, second: u32) {
-        let Scene::Tour(stops) = &self.scene else { return };
+    fn travel(&mut self, s: &mut GameState, stops: &[Stop], second: u32) {
         let stage = second / 4 % stops.len().max(1) as u32;
-        let Some(stop) = stops.get(stage as usize).filter(|_| stage != self.stage) else { return };
+        let Some(&stop) = stops.get(stage as usize).filter(|_| stage != self.stage) else { return };
         self.stage = stage;
-        if let Some(place) = self.home {
-            home::arrive(s, place, stage);
-        }
-        if let Some(place) = self.pasture {
-            farm::arrive(s, place, stage);
+        if let Some((arrive, place)) = self.arrive {
+            arrive(s, place, stage);
         }
         s.player.set_flying(true);
         s.player.move_to(stop.from[0], stop.from[1], stop.from[2]);
@@ -331,7 +289,7 @@ impl Demo {
     }
 
     pub fn reload() -> Demo {
-        Demo { reload_at: Some(5), ..Demo::of(Scene::Reload) }
+        Demo { reload_at: Some(5), ..Demo::of(Scene::Look) }
     }
 
     /// What has to be the same after loading.
@@ -485,150 +443,25 @@ impl Demo {
 
     pub fn play(&mut self, s: &mut GameState, now: u32) {
         let second = now.wrapping_sub(self.begin) / 1000;
-        if self.grows && second > 12 {
-            garden::hurry(s, 1.0 / 50.0);
+        if let Some(beside) = self.beside {
+            beside(s, second);
         }
         if self.reload_at.is_some_and(|at| second >= at) {
             self.reload_at = None;
             return Self::check_reload(s);
         }
-        match self.scene {
-            Scene::Year => return self.show_year(s, second),
-            Scene::Angler if second < 2 || self.by_hand => return,
-            Scene::Angler => return fishing::angle(s),
-            Scene::Diver(deep) => return diving::act(s, second, deep),
-            Scene::Chemist => return chemistry::work(s, second),
-            Scene::Rocks(top, way) if second >= 4 && second / 3 != self.stage => {
-                self.stage = second / 3;
-                return rolling::release(s, top, way);
-            }
-            Scene::Way(ref mut way) => return way.step(s),
-            Scene::Ring if second != self.stage => {
-                return self.missed(second).for_each(|second| ring::act(s, second));
-            }
-            Scene::Express(part) if second != self.stage => {
-                return self.missed(second).for_each(|second| express::act(s, part, second));
-            }
-            Scene::Express(_) => return,
-            Scene::Coal if second != self.stage => {
-                return self.missed(second).for_each(|second| coal::act(s, second));
-            }
-            Scene::Plant if second != self.stage => {
-                return self.missed(second).for_each(|second| plant::act(s, second));
-            }
-            Scene::Works(yard) if second != self.stage => {
-                return self.missed(second).for_each(|second| works::act(s, yard, second));
-            }
-            Scene::Crypt(at) if second != self.stage => {
-                return self.missed(second).for_each(|second| crypt::act(s, at, second));
-            }
-            Scene::Burrow(at) if second != self.stage => {
-                return self.missed(second).for_each(|second| burrow::each(s, at, second));
-            }
-            Scene::Burrow(_) => return,
-            Scene::Peaks if second != self.stage => {
-                return self.missed(second).for_each(|second| peaks::act(s, second));
-            }
-            Scene::Peaks => return,
-            Scene::Portraits(at) => return portraits::act(s, at, now.wrapping_sub(self.begin)),
-            Scene::Cast(at) => return portraits::stand(s, at, now.wrapping_sub(self.begin)),
-            Scene::Apprentice(at) if second != self.stage => {
-                return self.missed(second).for_each(|second| apprentice::act(s, at, second));
-            }
-            Scene::Prints if second != self.stage => {
-                return self.missed(second).for_each(|second| prints::act(s, second));
-            }
-            Scene::Hull if second != self.stage => {
-                return self.missed(second).for_each(|second| hull::act(s, second));
-            }
-            Scene::Gate(at) if second != self.stage => {
-                return self.missed(second).for_each(|second| farm::call(s, at, second));
-            }
-            Scene::Sandbox if second != self.stage => {
-                return self.missed(second).for_each(|second| sandbox::act(s, second));
-            }
-            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Coal | Scene::Ring | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) | Scene::Gate(_) | Scene::Hull | Scene::Prints => return,
-            Scene::Mason => return casting::work(s, second),
-            Scene::Hunter if self.by_hand => return,
-            Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),
-            Scene::Reload => return,
-            Scene::Tour(_) => return self.travel(s, second),
-            Scene::Talk => return self.converse(s, second),
-            Scene::Chapter if second != self.stage => {
-                return self.missed(second).for_each(|second| lastrail::tell(s, second));
-            }
-            Scene::Chapter => return,
-            Scene::Light => {
-                return self.each(second, |second, new| light::work(s, second, new));
-            }
-            Scene::Northway => {
-                return self.each(second, |second, new| northway::work(s, second, new));
-            }
-            Scene::Fog => {
-                return self.each(second, |second, new| fog::work(s, second, new));
-            }
-            Scene::Second => {
-                return self.each(second, |second, new| second::work(s, second, new));
-            }
-            Scene::Glasshouse => {
-                return self.each(second, |second, new| glasshouse::work(s, second, new));
-            }
-            Scene::Together => {
-                together::work(s, second, second != self.stage);
-                self.stage = second;
-            }
-            Scene::Night(bed) => {
-                night::work(s, second, second != self.stage, bed);
-                self.stage = second;
-            }
-            Scene::Shadows(one) => {
-                shadows::work(s, second, second != self.stage, one);
-                self.stage = second;
-            }
-            Scene::Siege(at) => {
-                siege::work(s, second, second != self.stage, at);
-                self.stage = second;
-            }
-            Scene::Ice => {
-                return self.each(second, |second, new| ice::work(s, second, new));
-            }
-            Scene::Wolves(way) => {
-                return self.each(second, |second, new| wolves::work(s, way, second, new));
-            }
-            Scene::Debts => {
-                return self.each(second, |second, new| debts::work(s, second, new));
-            }
-            Scene::Mine => {
-                return self.each(second, |second, new| mine::work(s, second, new));
-            }
-            Scene::Cape => {
-                let shore = self.shore;
-                return self.each(second, |second, new| cape::work(s, shore, second, new));
-            }
-            Scene::Wildfire => {
-                return self.each(second, |second, new| wildfire::work(s, second, new));
-            }
-            Scene::Errands => {
-                return self.each(second, |second, new| errands::work(s, second, new));
-            }
-            Scene::Sun(way) => {
-                return self.each(second, |second, new| sun::work(s, way, second, new));
-            }
-            Scene::Flood(held) => {
-                return self.each(second, |second, new| flood::work(s, held, second, new));
-            }
-            Scene::Stone => {
-                return self.each(second, |second, new| stone::work(s, second, new));
-            }
-            Scene::Wagon => {
-                return self.each(second, |second, new| lastrail::build(s, second, new));
-            }
-            Scene::Craft(cruise) => return self.cruise(s, now, cruise),
-            Scene::Train(trip) => return self.travel_by_train(s, now, trip),
-            Scene::Journey => return self.go_far(s, second),
-            Scene::Passenger => return self.go_aboard(s, second),
-            Scene::Collapse => {}
+        // It works on the rest of the scene meanwhile.
+        let mut scene = core::mem::replace(&mut self.scene, Scene::Look);
+        match &mut scene {
+            Scene::Tour(stops) => self.travel(s, stops, second),
+            Scene::Look => {}
+            Scene::Acts(work) => work(self, s, Beat { now, ms: now.wrapping_sub(self.begin), second }),
         }
+        self.scene = scene;
+    }
+
+    /// The walls give way at the bottom, then a tree falls.
+    fn fall(&mut self, s: &mut GameState, second: u32) {
         let [x0, y0, z0] = self.tower;
         if self.stage == 0 && second >= 8 {
             self.stage = 1;
@@ -773,7 +606,7 @@ pub fn talk(s: &mut GameState) -> Demo {
             s.inventory.add_block(id);
         }
     }
-    Demo::of(Scene::Talk)
+    Demo::of(Scene::always(|demo, s, beat| demo.converse(s, beat.second)))
 }
 
 /// A pond with torches at its shore beside a hut of two rooms, only one of

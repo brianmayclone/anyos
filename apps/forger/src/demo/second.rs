@@ -15,7 +15,7 @@ const CLEAR: u32 = 24;
 
 pub fn second(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Second;
+    demo.scene = Scene::each(work);
     demo
 }
 

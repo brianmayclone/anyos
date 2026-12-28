@@ -16,7 +16,7 @@ use crate::world::SEA_LEVEL;
 
 pub fn errands(s: &mut GameState) -> Demo {
     let mut demo = lastrail::first_chapter(s);
-    demo.scene = Scene::Errands;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         (0..=44).for_each(|n: usize| told[n / 8] |= 1 << (n % 8));

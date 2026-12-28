@@ -54,11 +54,18 @@ pub fn garden(s: &mut GameState) -> Demo {
         Stop { from: at(4.2, 0.6, -4.2), to: at(4.1, 1.2, -7.5) },
         Stop { from: at(1.0, 3.0, 13.0), to: at(-1.0, 3.0, -8.0) },
     ];
-    Demo { grows: true, ..Demo::of(Scene::Tour(stops)) }
+    Demo { beside: Some(grow), ..Demo::of(Scene::Tour(stops)) }
 }
 
 pub fn hurry(s: &mut GameState, dt: f32) {
     let w = &s.sim.weather;
     let climate = Climate { season: w.season, cold: w.cold(), rain: w.fall };
     s.sim.plants.step(&mut s.sim.world, climate, &[], |_| false, dt * HASTE);
+}
+
+/// Plants grow faster than they should, after the first pictures.
+fn grow(s: &mut GameState, second: u32) {
+    if second > 12 {
+        hurry(s, 1.0 / 50.0);
+    }
 }

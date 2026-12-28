@@ -68,7 +68,7 @@ impl Demo {
     }
 
     pub fn passenger() -> Demo {
-        Demo::of(Scene::Passenger)
+        Demo::of(Scene::always(|demo, s, beat| demo.go_aboard(s, beat.second)))
     }
 
     /// Walk to the craft of the host, step on it, look around.
@@ -125,14 +125,17 @@ pub fn cart(s: &mut GameState) -> Demo {
     put(0, 3, 1, HELM);
     s.player.move_to(x0 as f32 + 0.5, y as f32 + 3.0, z0 as f32 + 2.8);
     (s.player.yaw, s.player.pitch) = (0.0, 0.7);
-    Demo::of(Scene::Craft(Cruise { helm: [x0, y + 3, z0 + 1], right: (10, 10), left: (12, 12), end: 15, show: false }))
+    sail(Cruise { helm: [x0, y + 3, z0 + 1], right: (10, 10), left: (12, 12), end: 15, show: false })
+}
+
+pub fn ship(s: &mut GameState) -> Demo {
+    sail(rigged(s))
 }
 
 /// The raft with a mast, cloth across the course and more along the keel.
-pub fn ship(s: &mut GameState) -> Demo {
+fn rigged(s: &mut GameState) -> Cruise {
     use crate::block::*;
-    let mut demo = raft(s);
-    let Scene::Craft(cruise) = &mut demo.scene else { return demo };
+    let mut cruise = afloat(s);
     (cruise.show, cruise.end, cruise.right, cruise.left) = (true, 7, (5, 5), (6, 6));
     let [x, y, z] = cruise.helm;
     // Up into the cloth.
@@ -153,20 +156,24 @@ pub fn ship(s: &mut GameState) -> Demo {
     for (j, up) in [(-1, 3), (0, 3), (1, 3), (-1, 4), (0, 4), (1, 4), (-1, 5), (0, 5), (-1, 6)] {
         set(0, up, j, cloth(1));
     }
-    demo
+    cruise
 }
 
 /// The ship where it was built, left alone at once.
 pub fn anchor(s: &mut GameState) -> Demo {
-    let mut demo = ship(s);
-    if let Scene::Craft(cruise) = &mut demo.scene {
-        cruise.end = 4;
-    }
-    demo
+    sail(Cruise { end: 4, ..rigged(s) })
+}
+
+pub fn raft(s: &mut GameState) -> Demo {
+    sail(afloat(s))
+}
+
+fn sail(cruise: Cruise) -> Demo {
+    Demo::of(Scene::always(move |demo, s, beat| demo.cruise(s, beat.now, cruise)))
 }
 
 /// A raft with a cabin on the nearest open water.
-pub fn raft(s: &mut GameState) -> Demo {
+fn afloat(s: &mut GameState) -> Cruise {
     use crate::block::*;
     let (x0, z0) = s.sim.world.start;
     let y = crate::world::SEA_LEVEL;
@@ -191,5 +198,5 @@ pub fn raft(s: &mut GameState) -> Demo {
     }
     s.player.move_to(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.9);
     (s.player.yaw, s.player.pitch) = (0.0, 0.22);
-    Demo::of(Scene::Craft(Cruise { helm: [x, y + 1, z - 1], right: (9, 11), left: (14, 15), end: 24, show: false }))
+    Cruise { helm: [x, y + 1, z - 1], right: (9, 11), left: (14, 15), end: 24, show: false }
 }

@@ -7,7 +7,7 @@ use crate::state::GameState;
 
 pub fn hull(s: &mut GameState) -> Demo {
     let _ = super::rails::train(s);
-    Demo::of(Scene::Hull)
+    Demo::of(Scene::steps(act))
 }
 
 pub fn act(s: &mut GameState, second: u32) {

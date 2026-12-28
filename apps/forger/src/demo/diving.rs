@@ -22,7 +22,7 @@ pub fn dive(s: &mut GameState) -> Demo {
     s.inventory.bind(block::GEAR);
     crate::session::wear(s);
     s.vitals.breath.bottle = 171.0;
-    Demo::of(Scene::Diver(deep))
+    Demo::of(Scene::always(move |_, s, beat| act(s, beat.second, deep)))
 }
 
 pub fn act(s: &mut GameState, second: u32, deep: V3) {

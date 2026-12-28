@@ -14,7 +14,7 @@ pub fn crypt(s: &mut GameState) -> Demo {
         return Demo::of(super::Scene::Look);
     };
     s.sim.world.ensure_chunks_around(site.pos[0], site.pos[2], 3);
-    Demo::of(super::Scene::Crypt(site.pos))
+    Demo::of(super::Scene::steps(move |s, second| act(s, site.pos, second)))
 }
 
 pub(super) fn act(s: &mut GameState, [x, h, z]: [i32; 3], second: u32) {

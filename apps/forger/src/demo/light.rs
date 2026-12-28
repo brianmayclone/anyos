@@ -16,7 +16,7 @@ pub(super) const TOWNS: i32 = 5;
 
 pub fn fourth_chapter(s: &mut GameState) -> Demo {
     let mut demo = lastrail::first_chapter(s);
-    demo.scene = Scene::Light;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         // Water wheels, the first of all ways.

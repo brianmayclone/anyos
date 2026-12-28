@@ -14,7 +14,7 @@ use crate::world::SEA_LEVEL;
 /// `held` is the answer of the story: 0 the power line, 1 the houses.
 pub fn seventh_chapter(s: &mut GameState, held: u8) -> Demo {
     let mut demo = super::fog::plant(s);
-    demo.scene = Scene::Flood(held);
+    demo.scene = Scene::each(move |s, second, new| work(s, held, second, new));
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in (0..=61).filter(|n| !(16..=17).contains(n)) {

@@ -20,7 +20,7 @@ pub fn coal(s: &mut GameState) -> Demo {
     });
     s.player.set_flying(true);
     look(s, [13.0, 7.0, 17.0], [2.0, 7.0, 0.0]);
-    Demo::of(Scene::Coal)
+    Demo::of(Scene::steps(act))
 }
 
 fn look(s: &mut GameState, from: V3, to: V3) {

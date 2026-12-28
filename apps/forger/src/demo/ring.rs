@@ -37,7 +37,7 @@ pub fn ring(s: &mut GameState) -> Demo {
     }
     s.player.set_flying(true);
     look(s, [8.0, 6.5, 10.0], [0.0, 2.0, 0.0]);
-    Demo::of(Scene::Ring)
+    Demo::of(Scene::steps(act))
 }
 
 /// Look from one place of the yard to another.

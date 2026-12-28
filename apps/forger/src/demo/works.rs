@@ -67,7 +67,7 @@ pub fn works(s: &mut GameState) -> Demo {
     };
     s.sim.world.ensure_chunks_around(yard.at[0], yard.at[2], 4);
     build(s, yard);
-    Demo::of(super::Scene::Works(yard))
+    Demo::of(super::Scene::steps(move |s, second| act(s, yard, second)))
 }
 
 fn build(s: &mut GameState, yard: Yard) {

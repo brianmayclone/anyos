@@ -37,7 +37,7 @@ pub(super) fn bank(s: &mut GameState) -> Option<(V3, V3)> {
 pub fn fishing(s: &mut GameState) -> Demo {
     let Some((pos, ahead)) = bank(s) else {
         anyos_std::println!("[forger/fishing] no lake found");
-        return Demo::of(Scene::Angler);
+        return angler();
     };
     anyos_std::println!("[forger/fishing] at {:?} to {:?}", pos.map(|v| v as i32), ahead.map(|v| v as i32));
     s.player.move_to(pos[0], pos[1], pos[2]);
@@ -57,7 +57,7 @@ pub fn fishing(s: &mut GameState) -> Demo {
             s.sim.angling.shoal.add(kind, 0.7 + (i % 4) as f32 * 0.4, at);
         }
     }
-    Demo::of(Scene::Angler)
+    angler()
 }
 
 /// What a calm angler does.
@@ -88,4 +88,12 @@ pub fn angle(s: &mut GameState) {
         s.player.yaw = atan2(way[0], -way[2]);
         s.player.pitch = (atan2(-way[1], level) - 0.08).max(0.05);
     }
+}
+
+fn angler() -> Demo {
+    Demo::of(Scene::always(|demo, s, beat| {
+        if beat.second >= 2 && !demo.by_hand {
+            angle(s);
+        }
+    }))
 }

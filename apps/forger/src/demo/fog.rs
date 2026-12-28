@@ -11,7 +11,7 @@ const STATIONS: usize = 48;
 
 pub fn plant(s: &mut GameState) -> Demo {
     let mut demo = northway::fifth_chapter(s);
-    demo.scene = Scene::Fog;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in [43, 44, 45, 46, STATIONS] {

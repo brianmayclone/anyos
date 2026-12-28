@@ -83,7 +83,7 @@ pub fn home(s: &mut GameState) -> Demo {
         Stop { from: at(3.6, low + 0.3, 2.5), to: at(9.0, low + 1.1, 2.5) },
         Stop { from: at(3.6, low + 0.3, 2.4), to: at(9.0, low + 1.1, 2.4) },
     ];
-    Demo { home: Some([x0, y0, z0]), ..Demo::of(Scene::Tour(stops)) }
+    Demo { arrive: Some((arrive, [x0, y0, z0])), ..Demo::of(Scene::Tour(stops)) }
 }
 
 /// The door opens for a visitor, and somebody takes the props of the mine.
