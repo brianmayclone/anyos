@@ -71,7 +71,7 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 9] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS];
+const LATER: [block::Id; 17] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
@@ -86,7 +86,13 @@ pub fn slot(id: block::Id) -> usize {
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
-            block::CHEST => block::WOOD_PLANKS,
+            block::CHEST | block::HIVE => block::WOOD_PLANKS,
+            id if block::is_flower(id) => block::WOOLS + block::flower_dye(id),
+            id if block::dye(id).is_some() => block::WOOLS + block::dye(id).unwrap_or(0),
+            block::NEST | block::WAX => STRAW,
+            block::CANDLE | block::NET => WOOL,
+            block::HONEY | block::SWARM | block::GLOWWORM => SHIRT + 2,
+            block::LANTERN => METAL,
             block::PICKAXE | block::MILK | block::FISH | block::LIGHTER => METAL,
             block::ROD | block::BOW | block::ARROW | block::BUCKET | block::BUCKET_FULL => block::WOOD_PLANKS,
             block::MEAT => RED,
@@ -450,6 +456,12 @@ fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
             let curl = field(x + field(x, y, 8, 8, 5) as usize % 64, y, 4, 4, 81);
             (shade([232, 224, 208], curl + clump / 2), curl)
         }
+        // The same in the colours of flowers.
+        id if block::dyed(id).is_some() => {
+            let (r, g, b) = block::TONES[block::dyed(id).unwrap_or(0) as usize];
+            let ((light, ..), curl) = material(WOOL, x, y);
+            (shade([r, g, b].map(|c| (c * 255.0) as i16), (light as i16 - 232) * 3 / 4), curl)
+        }
         FUR | HAIR => {
             let strand = field(x, y, 1, 8, 83);
             let base = if id == FUR { [176, 132, 88] } else { [92, 62, 40] };
@@ -630,7 +642,7 @@ pub const FINE: usize = 256;
 pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
 /// Large tiles need much memory, so there are only as many rows as needed.
 /// The shader of the land counts with the same number.
-pub const FINE_ROWS: usize = 5;
+pub const FINE_ROWS: usize = 6;
 pub const HIGH: usize = FINE_ROWS * (FINE + FINE / 4);
 
 /// All tiles in the large size, one after the other: place, colours, slopes.

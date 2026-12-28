@@ -69,10 +69,10 @@ pub fn material(id: block::Id) -> &'static Material {
         block::DIRT | block::CLAY | block::CONCRETE_WET => &EARTH,
         block::GRASS => &GRASS,
         block::SAND | block::GRAVEL => &SAND,
-        block::SNOW | block::WOOL => &SNOW,
-        block::WATER_WHEEL | block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE | block::LADDER..=block::SHELF | block::POLE..=block::PADDOCK => &WOOD,
-        block::LEAVES | block::NEEDLES | block::CACTUS | block::HAY | block::SAPLING | block::PINE_SAPLING | block::WHEAT => &LEAVES,
-        block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LAMP => &GLASS,
+        block::SNOW | block::WOOL | block::WOOLS..block::HIVE | block::DYES..block::WOOLS => &SNOW,
+        block::WATER_WHEEL | block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE | block::LADDER..=block::SHELF | block::POLE..=block::PADDOCK | block::HIVE | block::NET => &WOOD,
+        block::LEAVES | block::NEEDLES | block::CACTUS | block::HAY | block::SAPLING | block::PINE_SAPLING | block::WHEAT | block::FLOWERS..=block::TANSY | block::NEST => &LEAVES,
+        block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LAMP | block::LANTERN | block::HONEY => &GLASS,
         block::RAIL..=block::HOPPER | block::IRON_ORE | block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
         _ => &STONE,
     }
@@ -135,6 +135,11 @@ pub const CRICKET: &[Layer] = &[
     t(Sine, 4300.0, 4300.0, 0.05, 0.05).after(0.07).swell(0.015),
     t(Sine, 4300.0, 4300.0, 0.05, 0.05).after(0.14).swell(0.015),
 ];
+
+/// Bees at their home, bees that are angry, and a net through the air.
+pub const HUM: &[Layer] = &[t(Triangle, 228.0, 242.0, 0.7, 0.2).swell(0.25).trembling(23.0, 0.05).within(150.0, 1400.0), t(Square, 236.0, 224.0, 0.6, 0.05).swell(0.25).trembling(29.0, 0.06).within(200.0, 1800.0)];
+pub const SWARM: &[Layer] = &[t(Square, 262.0, 318.0, 1.3, 0.2).swell(0.2).trembling(31.0, 0.09).within(200.0, 2600.0), t(Triangle, 281.0, 345.0, 1.3, 0.25).swell(0.3).trembling(37.0, 0.09)];
+pub const SWISH: &[Layer] = &[n(500.0, 2600.0, 0.22, 0.5).swell(0.09)];
 
 const WOOLLY: &[Layer] = &[
     t(Triangle, 320.0, 235.0, 0.6, 0.5).swell(0.07).trembling(11.0, 0.07).within(180.0, 1500.0),

@@ -57,6 +57,8 @@ mod trains;
 mod overall;
 #[path = "render/movers.rs"]
 pub mod movers;
+#[path = "render/insects.rs"]
+pub mod insects;
 #[path = "render/faces.rs"]
 mod faces;
 #[path = "render/sleepers.rs"]

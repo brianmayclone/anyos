@@ -629,6 +629,8 @@ void main() {
     lit = mix(lit, vec3(1.7, 0.45, 1.9), clamp((vPuff.z - 7.0) * 9.0, 0.0, 1.0));
     // The beam of a lighthouse.
     lit = mix(lit, vec3(1.9, 1.7, 1.25), clamp((vPuff.z - 9.0) * 9.0, 0.0, 1.0));
+    // A firefly.
+    lit = mix(lit, vec3(1.25, 1.9, 0.28), clamp((vPuff.z - 11.0) * 9.0, 0.0, 1.0));
     // Below zero it is the blue light around a core in water.
     lit = mix(lit, vec3(0.03, 0.42, 2.1) + soft * soft * vec3(0.08, 0.5, 0.9), clamp(vPuff.z * -9.0, 0.0, 1.0));
     gl_FragColor = vec4(lit, vPuff.w * soft * soft * (3.0 - 2.0 * soft));

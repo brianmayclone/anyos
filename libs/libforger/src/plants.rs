@@ -10,6 +10,10 @@ use crate::world::World;
 
 #[path = "plants/glass.rs"]
 pub mod glass;
+#[path = "plants/bees.rs"]
+pub mod bees;
+#[path = "plants/swarm.rs"]
+pub mod swarm;
 #[path = "plants/trees.rs"]
 pub mod trees;
 
@@ -25,6 +29,14 @@ pub const SAPLING: f32 = 200.0;
 const REACH: i32 = 4;
 /// More plants than this do not come by themselves.
 const WILD: usize = 240;
+
+/// How often a bare place in reach gets a flower by itself, and how many may
+/// stand around it already.
+const BLOOMS: f32 = 0.04;
+const CLOSE: usize = 5;
+/// So many insects a swarm gives in so many seconds.
+const GIVES: u8 = 3;
+const RECOVERS: f32 = 120.0;
 
 /// What plants feel of the weather.
 #[derive(Clone, Copy, Debug)]
@@ -55,19 +67,25 @@ pub enum Sign {
 
 pub struct Plants {
     pub trees: Trees,
+    pub bees: bees::Bees,
+    /// Swarms somebody has caught from: how many, and how long they are
+    /// fewer yet.
+    caught: Vec<(u32, u8, f32)>,
     wait: f32,
     random: Random,
 }
 
 impl Plants {
     pub fn new(seed: u32) -> Self {
-        Self { trees: Trees::default(), wait: TICK, random: Random(seed ^ 0x67A5_5EED) }
+        Self { trees: Trees::default(), bees: bees::Bees::new(seed), caught: Vec::new(), wait: TICK, random: Random(seed ^ 0x67A5_5EED) }
     }
 
     /// `near` are places of people, around them wild plants spread. `stands`
     /// tells whether somebody is in a cell.
     pub fn step(&mut self, world: &mut World, climate: Climate, near: &[V3], stands: impl Fn(Cell) -> bool, dt: f32) -> Vec<Sign> {
         self.trees.step(world, stands, dt);
+        self.caught.iter_mut().for_each(|c| c.2 -= dt);
+        self.caught.retain(|c| c.2 > 0.0);
         self.wait -= dt;
         if self.wait > 0.0 {
             return Vec::new();
@@ -91,7 +109,12 @@ impl Plants {
             }
             let water = if ground == block::FIELD { 0.35 } else { 1.0 };
             let warmth = if outside < glass::WARMTH && houses.warm(world, at) { glass::WARMTH } else { outside };
-            let time = if block::wheat(id).is_some() { WHEAT } else { SAPLING };
+            if block::is_flower(id) {
+                continue;
+            }
+            let wheat = block::wheat(id).is_some();
+            let time = if wheat { WHEAT } else { SAPLING };
+            let time = if wheat && outside > 0.3 && bees::visited(world, at) { time / bees::HELPS } else { time };
             if self.random.unit() < TICK / time * warmth * water * light(world, at) {
                 self.advance(world, at, false);
             }
@@ -100,6 +123,15 @@ impl Plants {
             self.spread(world, climate, pos);
         }
         signs
+    }
+
+    /// Take one insect of a swarm. False when it has given enough for now.
+    pub fn catches(&mut self, swarm: u32) -> bool {
+        match self.caught.iter_mut().find(|c| c.0 == swarm) {
+            Some(c) if c.1 >= GIVES => false,
+            Some(c) => { c.1 += 1; true }
+            None => { self.caught.push((swarm, 1, RECOVERS)); true }
+        }
     }
 
     /// One stage further. False if it is ripe or has no room.
@@ -151,7 +183,12 @@ impl Plants {
             };
             match world.get_block(x, y, z) {
                 block::DIRT if beside(world, &|id| id == block::GRASS, 1, -1..=1) => world.set_block(x, y, z, block::GRASS),
-                block::GRASS if world.plants.len() < WILD && self.random.unit() < 0.03 => {
+                block::GRASS if world.get_block(x, y + 1, z) != block::AIR => {}
+                block::GRASS if self.random.unit() < BLOOMS && !beside(world, &block::is_plant, 1, 0..=2) && crowd(world, [x, y, z]) < CLOSE => {
+                    let kind = world.flower(x, z);
+                    world.set_block(x, y + 1, z, kind);
+                }
+                block::GRASS if self.random.unit() < 0.03 && world.plants.iter().filter(|c| !block::is_flower(world.get_block(c[0], c[1], c[2]))).count() < WILD => {
                     let (oak, pine) = (beside(world, &|id| id == block::LEAVES, 4, 3..=7), beside(world, &|id| id == block::NEEDLES, 4, 3..=7));
                     // Not in the shade of another one.
                     if (oak || pine) && !beside(world, &block::is_sapling, 3, 0..=2) {
@@ -170,11 +207,29 @@ impl Plants {
         if block::is_field(world.get_block(x, y, z)) {
             return self.fertilize(world, above);
         }
+        if block::is_flower(world.get_block(x, y, z)) {
+            return self.sow(world, at);
+        }
         if block::is_plant(world.get_block(x, y, z)) {
             let fine = self.advance(world, at, true);
             return fine && { self.advance(world, at, true); true };
         }
         matches!(world.get_block(x, y, z), block::GRASS | block::DIRT) && self.trees.shoot(world, at, false, true)
+    }
+
+    /// A flower that is fed sows itself around. False without room.
+    fn sow(&mut self, world: &mut World, [x, y, z]: Cell) -> bool {
+        let id = world.get_block(x, y, z);
+        let mut left = 3;
+        for _ in 0..24 {
+            let (x, z) = (x + self.random.around(3.0) as i32, z + self.random.around(3.0) as i32);
+            let free = (y - 1..=y + 1).rev().find(|&y| world.get_block(x, y, z) == block::AIR && holds(id, world.get_block(x, y - 1, z)));
+            if let Some(y) = free.filter(|_| left > 0) {
+                world.set_block(x, y, z, id);
+                left -= 1;
+            }
+        }
+        left < 3
     }
 
     /// Turn soil over, or sow. `None` if that does nothing, else whether
@@ -205,6 +260,11 @@ pub fn holds(id: block::Id, ground: block::Id) -> bool {
         return block::is_field(ground);
     }
     matches!(ground, block::GRASS | block::DIRT | block::SNOW) || block::is_field(ground)
+}
+
+/// Flowers that stand around a cell of the ground.
+fn crowd(world: &World, [x, y, z]: Cell) -> usize {
+    (-5..=5).flat_map(|dx| (-5..=5).map(move |dz| (dx, dz))).filter(|(dx, dz)| (0..=2).any(|up| block::is_flower(world.get_block(x + dx, y + up, z + dz)))).count()
 }
 
 /// Nothing but leaves and glass over a cell.

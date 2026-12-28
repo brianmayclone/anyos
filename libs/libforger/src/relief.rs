@@ -63,6 +63,8 @@ impl Column {
             block::AIR if world.is_poured(x, z) => Self::Heap(y),
             // Pipes follow the ground, it does not make steps for them.
             block::AIR | block::PIPE => Self::Open(y),
+            // Flowers stand on the slope as it is.
+            id if block::is_flower(id) => Self::Open(y),
             block::WATER => Self::Wet(y),
             block::WOOD_LOG => Self::Rooted(y),
             block::CACTUS => Self::Held(y),

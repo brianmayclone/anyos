@@ -14,6 +14,10 @@ use crate::{block, surface};
 pub mod distant;
 #[path = "mesh/crops.rs"]
 mod crops;
+#[path = "mesh/apiary.rs"]
+mod apiary;
+#[path = "mesh/flowers.rs"]
+mod flowers;
 #[path = "mesh/duct.rs"]
 pub mod duct;
 #[path = "mesh/devices.rs"]
@@ -203,6 +207,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                     torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
                 }
                 let id = cells.get(wx, wy, wz);
+                if id == block::CANDLE || id == block::LANTERN {
+                    torches.push([wx as f32 + 0.5, wy as f32 + if id == block::CANDLE { 0.5 } else { 0.3 }, wz as f32 + 0.5]);
+                }
                 if id == block::LAMP_ON {
                     torches.push(lamp_glow(world, wx, wy, wz));
                 }

@@ -53,7 +53,7 @@ pub(super) fn read_index(text: &str) -> Vec<WorldSummary> {
 }
 
 fn land_of(v: &Value) -> u8 {
-    v["land"].as_u64().unwrap_or(0).min(crate::land::STORY as u64) as u8
+    v["land"].as_u64().unwrap_or(0).min(crate::land::NEWEST as u64) as u8
 }
 
 pub(super) fn write_index(items: &[WorldSummary]) -> String {

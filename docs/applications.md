@@ -396,6 +396,20 @@ An endless land with villages, weather and seasons, drawn through libgl
   3D graphics card, can be switched off)
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
+- Flowers: fourteen kinds, each in its own country, for example edelweiss in high
+  mountains and irises at the shore. They can be picked, planted and multiplied with
+  fertilizer. Two of them make dye, dyes mix, and dye colours wool. Worlds from before
+  get flowers and nests by and by, never under or in something built
+- Bees: wild nests at oaks and beehives of planks and hay. They fill up to three
+  combs where flowers grow nearby and rest at night, in rain and in winter. A right
+  click takes honey, which heals, and wax for candles. Without a burning campfire
+  close by they sting. Wheat within ten blocks grows a quarter faster. They multiply:
+  in spring a full hive divides into a free one within 14 blocks, and an insect net
+  takes a swarm from a hive with two combs or more for a new one
+- Small insects: butterflies, dragonflies and midges over water, moths at lamps and
+  fireflies on summer nights, none in rain, storm or cold. Fish bite more often under
+  midges. A net catches fireflies, three of them and a glass make a lantern. Crickets
+  sing in the grass and fall silent when somebody comes near
 - Plants: soil turned with the pickaxe, wheat that wants water, light and warmth,
   bread from the campfire, saplings that become trees, grass and woods that
   spread by themselves

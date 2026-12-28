@@ -372,6 +372,10 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     if s.inventory.selected_block() == Some(block::BOW) && s.player.seat.is_none() {
         bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
     }
+    let mood = crate::plants::swarm::Mood { hour: crate::clock::hour(now), ..s.sim.mood() };
+    let mood = if s.settings.weather { mood } else { crate::plants::swarm::Mood { season: 1.4, cold: 0.0, fall: 0.0, wind: 0.0, ..mood } };
+    let angry: alloc::vec::Vec<_> = s.sim.plants.bees.angry.iter().map(|a| crate::sim::middle(a.0)).collect();
+    s.renderer.swarm(&s.sim.world, &mood, s.renderer.movers.eye, &angry, now);
     s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.machines.lifts, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
     let wind = s.sim.weather.wind().map(|v| v * 1.3);
     s.renderer.movers.wind = s.sim.weather.wind();

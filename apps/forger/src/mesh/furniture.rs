@@ -108,7 +108,7 @@ pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, pa
 }
 
 fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32) {
-    if super::reactor::draw(&mut Piece::new(out, cell, 0), id) || super::ring::draw(out, world, cell, id) {
+    if super::reactor::draw(&mut Piece::new(out, cell, 0), id) || super::apiary::draw(&mut Piece::new(out, cell, 0), id) || super::ring::draw(out, world, cell, id) {
         return;
     }
     let set = block::set(id);
@@ -824,6 +824,9 @@ pub fn shown(id: block::Id) -> Vec<f32> {
     let world = World::new(0);
     let mut out = Vec::new();
     let half = |second| block::set_cell(Set { item: id, direction: 0, second, open: false });
+    if super::apiary::goods(&mut Piece::new(&mut out, [0, 0, 0], 0), id) {
+        return out;
+    }
     match id {
         PICKAXE => {
             beam(&mut out, [0.12, 0.02, 0.5], [0.72, 0.78, 0.5], 0.045, 0.09, WOOD_PLANKS);
@@ -936,6 +939,7 @@ pub fn shown(id: block::Id) -> Vec<f32> {
             beam(&mut out, [0.48, 0.27, 0.705], [0.52, 0.27, 0.705], 0.006, 0.12, textures::RED);
         }
         WHEAT => super::crops::sheaf(&mut out),
+        id if is_flower(id) => super::crops::plant(&mut out, [0, 0, 0], id),
         SAPLING | PINE_SAPLING => super::crops::plant(&mut out, [0, 0, 0], id),
         BREAD => super::crops::loaf(&mut out),
         ASH..=SOAP | CEMENT | GEL => ware(&mut out, id),

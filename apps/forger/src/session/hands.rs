@@ -79,6 +79,9 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         }
         return true;
     }
+    if block::item(id) == block::HIVE || block::combs(id).is_some() {
+        return bees(s, at, id);
+    }
     // With something in the hand one builds on.
     if block::is_machine(id) && (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand) || matches!(block::item(id), block::WATER_WHEEL | block::TAP)) && inspect(s, at, id) {
         return true;
@@ -134,14 +137,54 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     true
 }
 
+/// Take honey, or tell how the bees are.
+fn bees(s: &mut GameState, at: Cell, id: block::Id) -> bool {
+    let text = match block::combs(id) {
+        None => "The hive is empty. Catch a swarm with a net, or put it near a full hive in spring.",
+        Some(0) => {
+            let w = &s.sim.weather;
+            let climate = crate::plants::Climate { season: w.season, cold: w.cold(), rain: w.fall };
+            if climate.warmth() <= 0.3 {
+                "The bees rest. They gather again when it gets warm."
+            } else if crate::plants::bees::flowers(&s.sim.world, at).is_empty() {
+                "The bees find no flowers. Plant some around them."
+            } else {
+                "The bees are gathering. There is no honey yet."
+            }
+        }
+        Some(_) => {
+            let calm = crate::plants::bees::calm(&s.sim.world, at);
+            if let Session::Guest { client, .. } = &mut s.session {
+                client.send(ToServer::Touch(at));
+            } else {
+                s.sim.touch(at);
+            }
+            if let Some(sound) = &mut s.sound {
+                sound.near(crate::audio::sounds::PLOP, 0.8);
+                if !calm {
+                    sound.near(crate::audio::sounds::SWARM, 1.0);
+                }
+            }
+            if calm {
+                return true;
+            }
+            "The bees are angry! The smoke of a campfire keeps them calm."
+        }
+    };
+    say(s, "", t(text));
+    true
+}
+
 /// Make fire, add wood or hang food over it. False if that does nothing.
 fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let camp = block::logs(id).is_some();
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
+    // A net for bees and for fireflies, and a swarm for an empty hive.
+    let catches = hand == block::NET && (block::combs(id).is_some() || crate::rest::dark(crate::clock::hour(anyos_std::sys::uptime_ms())) && matches!(id, block::GRASS | block::DIRT | block::SAND | block::LEAVES) || block::is_flower(id)) || hand == block::SWARM && id == block::HIVE;
     let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
     let special = special || id == block::TORCH_OUT && matches!(hand, block::LIGHTER | block::TORCH) || matches!(hand, block::LIGHTER | block::TORCH) && id == block::BOILER || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
-    let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
+    let sense = catches || special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;
     }
@@ -158,7 +201,7 @@ fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
         }
     }
     if let Some(sound) = &mut s.sound {
-        sound.near(if farms { crate::audio::sounds::material(if hand == block::PICKAXE { block::DIRT } else { block::LEAVES }).touch } else if hand == block::ACID { crate::audio::sounds::FIZZ } else if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
+        sound.near(if catches { crate::audio::sounds::SWISH } else if farms { crate::audio::sounds::material(if hand == block::PICKAXE { block::DIRT } else { block::LEAVES }).touch } else if hand == block::ACID { crate::audio::sounds::FIZZ } else if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
     }
     true
 }

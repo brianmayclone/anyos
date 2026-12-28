@@ -512,6 +512,7 @@ impl Renderer {
         self.smoke.draw(mvp, eye, right, up, air);
         let rockets = self.fireworks.sparks.iter().map(|s| smoke::Disc { pos: s.pos, wide: s.size, high: s.size, light: s.color, dense: s.glow() });
         self.smoke.also(rockets.collect(), mvp, eye, right, up, air);
+        self.smoke.also(self.movers.insects.discs(), mvp, eye, right, up, air);
         self.smoke.also(self.spray.discs(), mvp, eye, right, up, air);
         self.bubbles.draw(mvp, eye, right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {

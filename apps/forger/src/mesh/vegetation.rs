@@ -50,6 +50,13 @@ impl<'a> Plants<'a> {
         cell.exact = !self.far;
         cell.single |= self.sky.as_ref().is_some_and(|s| s.uneven(x + nx, y + ny, z + nz));
         match cell.block_id {
+            id if block::is_flower(id) => {
+                if face == 0 && !self.far {
+                    let ground = self.ground;
+                    super::flowers::flower(&mut self.trees, [x, y, z], id, &|cx, cz| ground.height(cx, y - 1, cz));
+                }
+                return None;
+            }
             id if block::is_shaped(id) && id != block::TORCH => {
                 // Nobody looks into a room from so far away.
                 if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {

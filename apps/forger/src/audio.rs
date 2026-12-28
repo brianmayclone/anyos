@@ -53,6 +53,9 @@ pub struct Sound {
     inside: f32,
     /// What a radiation counter would show here.
     pub rays: f32,
+    /// Where the ears were when crickets last heard steps, and when.
+    crept: V3,
+    moved: u32,
     then: u32,
     playing: bool,
 }
@@ -100,6 +103,8 @@ impl Sound {
             fire: 0.0,
             inside: 0.0,
             rays: 0.0,
+            crept: [0.0; 3],
+            moved: now,
             then: now,
             playing: false,
         }
@@ -496,16 +501,47 @@ fn sky(a: &mut Sound, s: &GameState, now: u32, dt: f32) {
     let dark = crate::rest::dark(crate::clock::hour(now));
     let calm = !s.settings.weather || w.fall < 0.15;
     let mild = !s.settings.weather || w.cold() < 0.3;
-    if calm && mild && a.inside < 0.7 && a.random.unit() < dt / if dark { 1.6 } else { 4.5 } {
-        let song = if dark { sounds::CRICKET } else { sounds::BIRDS[a.random.next() as usize % 3] };
-        let volume = (0.35 + a.random.unit() * 0.65) * (1.0 - a.inside);
-        let side = a.random.around(1.0);
-        let speed = 0.85 + a.random.unit() * 0.35;
-        a.mixer.play(song, Place { volume, side, speed });
+    if calm && mild && a.inside < 0.7 && a.random.unit() < dt / if dark { 0.7 } else { 4.5 } {
+        if dark {
+            cricket(a, s, now);
+        } else {
+            let song = sounds::BIRDS[a.random.next() as usize % 3];
+            let volume = (0.35 + a.random.unit() * 0.65) * (1.0 - a.inside);
+            let side = a.random.around(1.0);
+            let speed = 0.85 + a.random.unit() * 0.35;
+            a.mixer.play(song, Place { volume, side, speed });
+        }
+    }
+    if let Some((pos, _)) = s.renderer.movers.insects.hum(a.pos).filter(|_| a.random.unit() < dt * 2.6) {
+        a.at(sounds::HUM, pos, 0.3, 3.0);
+    }
+    let angry = s.sim.plants.bees.angry.iter().map(|b| crate::sim::middle(b.0)).find(|p| length(sub(*p, a.pos)) < 14.0);
+    if let Some(pos) = angry.filter(|_| a.random.unit() < dt * 1.6) {
+        a.at(sounds::SWARM, pos, 0.8, 6.0);
     }
     if a.fire > 0.05 && a.random.unit() < dt * 5.0 {
         let volume = a.fire * a.random.unit();
         a.near(sounds::CRACKLE, volume);
+    }
+}
+
+/// One cricket sings from its place in the grass. Those near somebody who
+/// walks are silent, and stay so for a while.
+fn cricket(a: &mut Sound, s: &GameState, now: u32) {
+    let (sin, cos) = sin_cos(a.random.unit() * core::f32::consts::TAU);
+    let far = 5.0 + a.random.unit() * 17.0;
+    // Everyone has a place of its own.
+    let [x, z] = [a.pos[0] + cos * far, a.pos[2] + sin * far].map(|v| (floor(v).div_euclid(4)) * 4 + 2);
+    let y = s.sim.world.top(x, z);
+    let pos = [x as f32, y as f32 + 1.0, z as f32];
+    let near = length(sub(pos, a.pos));
+    if length(sub(a.pos, a.crept)) > 1.5 {
+        (a.crept, a.moved) = (a.pos, now);
+    }
+    let hush = if now.wrapping_sub(a.moved) < 5000 { 9.0 } else { 3.5 };
+    if s.sim.world.get_block(x, y, z) == block::GRASS && near > hush {
+        let volume = (0.45 + a.random.unit() * 0.55) * (1.0 - a.inside);
+        a.at(sounds::CRICKET, pos, volume, 12.0);
     }
 }
 
