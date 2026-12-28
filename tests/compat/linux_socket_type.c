@@ -33,6 +33,7 @@ int main(void) {
     check(pair[0], SOCK_STREAM, "Unix stream");
     socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair);
     check(pair[1], SOCK_SEQPACKET, "Unix packets");
+    check(socket(AF_UNIX, SOCK_DGRAM, 0), SOCK_DGRAM, "Unix datagrams");
 
     int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0);
     if (bind(server, (void *)&addr, len) || listen(server, 1) || getsockname(server, (void *)&addr, &len)

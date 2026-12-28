@@ -50,6 +50,9 @@ impl Rights {
                     LinuxSocketState::UnixPair { rx, tx: peer, .. } => {
                         self.1.extend_from_slice(&[rx, peer]);
                     }
+                    LinuxSocketState::UnixDatagram(own) => {
+                        self.1.extend([own.rx, own.tx].into_iter().filter(|&id| id != 0));
+                    }
                     _ => return Err(EOPNOTSUPP),
                 }
                 target.refs = target.refs.checked_add(1).ok_or(ENOMEM)?;
@@ -84,7 +87,7 @@ impl Rights {
     }
 }
 
-fn vectors(msg: &Message, sending: bool, packet: bool, mut left: usize) -> Result<Vec<(u64, usize)>, i32> {
+pub(super) fn vectors(msg: &Message, sending: bool, packet: bool, mut left: usize) -> Result<Vec<(u64, usize)>, i32> {
     let mut result = Vec::new();
     for index in 0..msg.count {
         let (start, len) = msg.vector(index)?;
@@ -165,6 +168,7 @@ pub(super) fn send(
     msg: &Message,
     flags: u64,
     packet: bool,
+    from: Option<alloc::sync::Arc<[u8]>>,
 ) -> Result<u64, i32> {
     let mut data = Vec::new();
     let capacity = if packet {
@@ -179,7 +183,7 @@ pub(super) fn send(
     let mut claim = None;
     let rights = read_control(msg, &mut claim)?;
     let (pid, uid, gid) = scheduler::linux_socket_credentials(claim).ok_or(EPERM)?;
-    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights };
+    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights, from };
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
     match anon_pipe::write_with_info(tx, &data, nonblock, true, info, packet || flags & MSG_NOSIGNAL != 0) {
         anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
@@ -234,8 +238,10 @@ pub(super) fn receive(
     let mut total = actual;
     let mut out = [0u8; MAX_CTRL];
     let mut installed = Vec::new();
+    let mut from = None;
     if let Some(mut packet) = meta {
         total = packet.len as usize;
+        from = packet.from.take();
         if actual < total {
             out_flags |= MSG_TRUNC;
         }
@@ -297,7 +303,10 @@ pub(super) fn receive(
         }
     }
     if (used > 0 && !handlers::helpers::copy_to_user_bytes(control, &out[..used], MAX_CTRL))
-        || !handlers::helpers::copy_to_user_bytes(msg.namelen_ptr(), &[0u8; 4], 4)
+        || (match from {
+            Some(name) if msg.name != 0 => copy_sockaddr(msg.name, msg.namelen_ptr(), &name).is_err(),
+            _ => !handlers::helpers::copy_to_user_bytes(msg.namelen_ptr(), &[0u8; 4], 4),
+        })
         || msg.finish(used, out_flags).is_err()
     {
         for fd in installed {
@@ -365,7 +374,7 @@ pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64
         };
         fd
     };
-    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights) };
+    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights), from: None };
     let sent = anon_pipe::write_with_info(tx, &[0], true, true, info, false);
     if sent == 1 {
         return Ok(fd as u64);
@@ -468,7 +477,7 @@ pub(super) fn send_native(tx: u32, ptr: u64) -> Result<u64, i32> {
         rights.add(fd)?;
     }
     let (pid, uid, gid) = scheduler::linux_socket_credentials(None).ok_or(EPERM)?;
-    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights) };
+    let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights), from: None };
     match anon_pipe::write_with_info(tx, &data, true, true, info, true) {
         anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
         anon_pipe::INTERRUPTED => Err(EINTR),

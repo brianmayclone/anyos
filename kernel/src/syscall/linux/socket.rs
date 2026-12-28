@@ -1,5 +1,6 @@
 use super::*;
 pub(super) mod unix;
+mod unix_dgram;
 mod blocking;
 mod datagram;
 mod datagram_options;
@@ -97,6 +98,7 @@ enum LinuxSocketKind {
     Empty,
     UnixStream,
     UnixSeqpacket,
+    UnixDatagram,
     Route,
     InetStream,
     InetDatagram,
@@ -109,6 +111,7 @@ enum LinuxSocketState {
     Echo { id: u16, peer: Option<Ipv4Addr> },
     Route(route::Route),
     UnixBound { token: u32 },
+    UnixDatagram(unix_dgram::Datagram),
     UnixPair { rx: u32, tx: u32, packet: bool, peer: unix::Peer },
     Empty,
     New,
@@ -283,8 +286,7 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
         (AF_UNIX, SOCK_SEQPACKET) if protocol == 0 => LinuxSocketKind::UnixSeqpacket,
         (AF_UNIX, _) if protocol != 0 => return linux_err(EPROTONOSUPPORT),
-        // Datagrams are missing. .NET takes EPROTONOSUPPORT for them as a
-        // system without any UNIX sockets.
+        (AF_UNIX, SOCK_DGRAM | SOCK_RAW) => LinuxSocketKind::UnixDatagram, // Linux knows no difference.
         (AF_UNIX, _) => return linux_err(ESOCKTNOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
     };
@@ -293,6 +295,13 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         Some(id) => id,
         None => return linux_err(ENOMEM),
     };
+    if kind == LinuxSocketKind::UnixDatagram {
+        let Some(own) = unix_dgram::Datagram::new() else {
+            socket_decref(socket_id);
+            return linux_err(ENOMEM);
+        };
+        socket_set_state(socket_id, LinuxSocketState::UnixDatagram(own));
+    }
     if kind == LinuxSocketKind::Route {
         let mut route = route::Route::default();
         route.raw = sock_type == SOCK_RAW;
@@ -411,6 +420,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             0
         }
         LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket => unix::connect(socket_id, addr_ptr, addr_len),
+        LinuxSocketKind::UnixDatagram => unix_dgram::connect(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Route => linux_err(EOPNOTSUPP),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
@@ -597,7 +607,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
-        LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket => unix::bind(socket_id, addr_ptr, addr_len, None),
+        LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket | LinuxSocketKind::UnixDatagram => unix::bind(socket_id, addr_ptr, addr_len, None),
         LinuxSocketKind::Route => route::bind(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
@@ -614,6 +624,7 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
     };
     let (local_port, address) = match entry.state {
         LinuxSocketState::UnixBound { token } => return unix::listen(token, backlog),
+        LinuxSocketState::UnixDatagram(_) => return linux_err(EOPNOTSUPP),
         LinuxSocketState::TcpBound {
             local_port,
             address,
@@ -788,6 +799,10 @@ pub(super) fn linux_sendto(
         }
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => linux_err(EOPNOTSUPP),
         LinuxSocketState::Route(_) => route::send(socket_id, buf_ptr, len, addr_ptr, addr_len),
+        LinuxSocketState::UnixDatagram(own) => {
+            let nonblock = fd_nonblock(fd) || flags & MSG_DONTWAIT != 0;
+            own.send(socket_id, &entry, Payload::User(buf_ptr), len, (addr_ptr, addr_len), nonblock).unwrap_or_else(linux_err)
+        }
         LinuxSocketState::UnixPair { tx, packet, .. } => {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
             match blocking::limit_pair(socket_id, &entry, Side::Send, nonblock, tx) {
@@ -900,6 +915,10 @@ pub(super) fn linux_recvfrom(
             uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None)
         }
         LinuxSocketState::Route(_) => route::recv(fd, socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None),
+        LinuxSocketState::UnixDatagram(own) => {
+            let nonblock = fd_nonblock(fd) || flags & MSG_DONTWAIT != 0;
+            own.receive(socket_id, &entry, buf_ptr, len, flags, nonblock, (addr_ptr, addrlen_ptr)).unwrap_or_else(linux_err)
+        }
         LinuxSocketState::UnixPair { rx, .. } => {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
             match blocking::limit_pair(socket_id, &entry, Side::Receive, nonblock, rx) {
@@ -989,8 +1008,11 @@ pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
     }
     if let LinuxSocketState::UnixPair { tx, packet, .. } = entry.state {
         if packet || msg.capacity != 0 {
-            return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
+            return rights::send(fd, tx, &msg, flags, packet, None).unwrap_or_else(linux_err);
         }
+    }
+    if let LinuxSocketState::UnixDatagram(own) = entry.state {
+        return own.send_message(fd, id, &entry, &msg, flags).unwrap_or_else(linux_err);
     }
     if matches!(entry.state, LinuxSocketState::Echo { .. } | LinuxSocketState::Route(_)) {
         if msg.count != 1 { return linux_err(EOPNOTSUPP); }
@@ -1049,6 +1071,15 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
     if msg.count == 0 {
         return 0;
     }
+    if let LinuxSocketState::UnixDatagram(own) = entry.state {
+        let nonblock = fd_nonblock(fd) || flags & MSG_DONTWAIT != 0;
+        if flags & blocking::MSG_PEEK != 0 {
+            return own.peek_message(id, &entry, &msg, flags, nonblock).unwrap_or_else(linux_err);
+        }
+        return blocking::limit_pair(id, &entry, Side::Receive, nonblock, own.rx)
+            .and_then(|()| rights::receive(fd, own.rx, &msg, flags, entry.passcred, true))
+            .unwrap_or_else(linux_err);
+    }
     if let LinuxSocketState::UnixPair { rx, packet, .. } = entry.state {
         return blocking::limit_pair(id, &entry, Side::Receive, fd_nonblock(fd) || flags & 0x40 != 0, rx)
             .and_then(|()| rights::receive(fd, rx, &msg, flags, entry.passcred, packet))
@@ -1106,6 +1137,7 @@ pub(super) fn linux_shutdown(fd: u32, how: u64) -> u64 {
             if how != 0 { anon_pipe::shutdown_channel(tx); }
             0
         }
+        LinuxSocketState::UnixDatagram(own) => unix_dgram::shutdown(socket_id, own, how),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } if how != 0 => {
             if stream::shutdown(tcp_id, entry.stream_key) { 0 } else { linux_err(ENOTCONN) }
@@ -1123,7 +1155,7 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
-    if matches!(entry.kind, LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket) {
+    if matches!(entry.kind, LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket | LinuxSocketKind::UnixDatagram) {
         return unix::socket_name(entry.state, false, addr_ptr, addrlen_ptr);
     }
     // The TCP control block holds the actual local address and port for
@@ -1178,7 +1210,7 @@ pub(super) fn linux_getpeername(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
     }
     let entry = socket_entry(socket_id);
     match entry.map(|entry| entry.state) {
-        Some(state @ LinuxSocketState::UnixPair { .. }) => {
+        Some(state @ (LinuxSocketState::UnixPair { .. } | LinuxSocketState::UnixDatagram(_))) => {
             unix::socket_name(state, true, addr_ptr, addrlen_ptr)
         }
         Some(LinuxSocketState::TcpConnected { remote_ip, remote_port, .. })
@@ -1224,7 +1256,8 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
     if protocol != 0 {
         return linux_err(EPROTONOSUPPORT);
     }
-    if !matches!(ty & SOCK_TYPE_MASK, SOCK_STREAM | SOCK_SEQPACKET) {
+    let datagram = matches!(ty & SOCK_TYPE_MASK, SOCK_DGRAM | SOCK_RAW);
+    if !datagram && !matches!(ty & SOCK_TYPE_MASK, SOCK_STREAM | SOCK_SEQPACKET) {
         return linux_err(ESOCKTNOSUPPORT);
     }
     if ty & !(SOCK_TYPE_MASK | SOCK_CLOEXEC | SOCK_NONBLOCK) != 0 {
@@ -1235,7 +1268,8 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
     }
     let Some(peer) = unix::Peer::current() else { return linux_err(ESRCH) };
     let packet = ty & SOCK_TYPE_MASK == SOCK_SEQPACKET;
-    let kind = if packet { LinuxSocketKind::UnixSeqpacket } else { LinuxSocketKind::UnixStream };
+    let kind = if datagram { LinuxSocketKind::UnixDatagram }
+        else if packet { LinuxSocketKind::UnixSeqpacket } else { LinuxSocketKind::UnixStream };
     let Some(a) = socket_alloc(kind, 0) else {
         return linux_err(ENOMEM);
     };
@@ -1243,21 +1277,19 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
         socket_decref(a);
         return linux_err(ENOMEM);
     };
-    let rx = anon_pipe::create_socket(packet);
-    let tx = anon_pipe::create_socket(packet);
-    if rx == 0 || tx == 0 {
-        for pipe in [rx, tx] {
-            if pipe != 0 {
-                anon_pipe::decref_read(pipe);
-                anon_pipe::decref_write(pipe);
-            }
-        }
+    let states = if datagram {
+        unix_dgram::Datagram::pair().map(|pair| pair.map(LinuxSocketState::UnixDatagram))
+    } else {
+        channel_pair(packet, peer)
+    };
+    let Some(states) = states else {
         socket_decref(a);
         socket_decref(b);
         return linux_err(ENOMEM);
+    };
+    for (id, state) in [a, b].into_iter().zip(states) {
+        socket_set_state(id, state);
     }
-    socket_set_state(a, LinuxSocketState::UnixPair { rx, tx, packet, peer });
-    socket_set_state(b, LinuxSocketState::UnixPair { rx: tx, tx: rx, packet, peer });
     let mut fds = [0; 2];
     for (i, id) in [a, b].into_iter().enumerate() {
         let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxSocket { socket_id: id }) else {
@@ -1283,6 +1315,21 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
         return linux_err(EFAULT);
     }
     0
+}
+
+fn channel_pair(packet: bool, peer: unix::Peer) -> Option<[LinuxSocketState; 2]> {
+    let rx = anon_pipe::create_socket(packet);
+    let tx = anon_pipe::create_socket(packet);
+    if rx == 0 || tx == 0 {
+        for pipe in [rx, tx] {
+            if pipe != 0 {
+                anon_pipe::decref_read(pipe);
+                anon_pipe::decref_write(pipe);
+            }
+        }
+        return None;
+    }
+    Some([(rx, tx), (tx, rx)].map(|(rx, tx)| LinuxSocketState::UnixPair { rx, tx, packet, peer }))
 }
 
 pub(super) fn pair_read(rx: u32, ptr: u64, len: u64, nonblock: bool) -> u64 {
@@ -1347,6 +1394,7 @@ pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, non
             uid: handlers::sys_getuid() as u16,
             gid: handlers::sys_getgid() as u16,
             len: 0,
+            from: None,
         }
     } else { anon_pipe::PacketInfo::default() };
     if packet && len > anon_pipe::UNIX_PACKET_MAX as u64 { return linux_err(90); } // EMSGSIZE
@@ -1499,7 +1547,7 @@ pub(super) fn linux_setsockopt(
                     return linux_err(EBADF);
                 }
             }
-            LinuxSocketState::UnixPair { packet: true, .. } => {}
+            LinuxSocketState::UnixPair { packet: true, .. } | LinuxSocketState::UnixDatagram(_) => {}
             LinuxSocketState::Route(_) if table[i].protocol == uevent::PROTOCOL => {}
             _ => return linux_err(EOPNOTSUPP),
         }
@@ -1576,7 +1624,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
         // Python refuses TLS on anything that is not a stream.
         (match socket.kind {
             LinuxSocketKind::UnixStream | LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream => SOCK_STREAM,
-            LinuxSocketKind::InetDatagram | LinuxSocketKind::Inet6Datagram => SOCK_DGRAM,
+            LinuxSocketKind::InetDatagram | LinuxSocketKind::Inet6Datagram | LinuxSocketKind::UnixDatagram => SOCK_DGRAM,
             LinuxSocketKind::UnixSeqpacket => SOCK_SEQPACKET,
             LinuxSocketKind::Route => match socket.state {
                 LinuxSocketState::Route(route::Route { raw: true, .. }) => SOCK_RAW,
@@ -1591,6 +1639,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
         // which stays fixed while the amount of free space fluctuates.
         let send = optname == SO_SNDBUF;
         match socket.state {
+            LinuxSocketState::UnixDatagram(own) => anon_pipe::capacity(own.rx).unwrap_or(0),
             LinuxSocketState::UnixPair { rx, tx, .. } => {
                 let Some(bytes) = anon_pipe::capacity(if send { tx } else { rx }) else {
                     return linux_err(EBADF);
@@ -1663,7 +1712,7 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
     };
     match entry.state {
         LinuxSocketState::Echo { .. } => linux_recvfrom(fd, buf_ptr, len, flags, 0, 0),
-        LinuxSocketState::UnixPair { .. } => linux_recvfrom(fd, buf_ptr, len, flags, 0, 0),
+        LinuxSocketState::UnixPair { .. } | LinuxSocketState::UnixDatagram(_) => linux_recvfrom(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             if len == 0 {
@@ -1719,6 +1768,10 @@ pub(super) fn socket_write_data(fd: u32, payload: Payload, len: u64, flags: u64)
     match entry.state {
         LinuxSocketState::Echo { .. } | LinuxSocketState::Route(_) => {
             buf_ptr.map_or_else(|| linux_err(EINVAL), |ptr| linux_sendto(fd, ptr, len, flags, 0, 0))
+        }
+        LinuxSocketState::UnixDatagram(own) => {
+            let nonblock = fd_nonblock(fd) || flags & MSG_DONTWAIT != 0;
+            own.send(socket_id, &entry, payload, len, (0, 0), nonblock).unwrap_or_else(linux_err)
         }
         LinuxSocketState::UnixPair { tx, packet, .. } => {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
@@ -1851,6 +1904,7 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             return (events & if readable { POLLIN | POLLOUT } else { POLLOUT }, epoch, 0);
         }
         LinuxSocketState::UnixBound { token } if unix::ready(token) => events & POLLIN,
+        LinuxSocketState::UnixDatagram(own) => return own.readiness(events),
         LinuxSocketState::UnixPair { rx, tx, .. } => {
             let (available, eof, writes) = anon_pipe::read_status(rx);
             let (room, broken, reads) = anon_pipe::write_status(tx);
@@ -1938,6 +1992,12 @@ pub(super) fn linux_socket_fionread(socket_id: u32, arg: u64) -> u64 {
         unsafe { write_u32(arg, 0, anon_pipe::bytes_available(rx)) };
         return 0;
     }
+    if let Some(LinuxSocketState::UnixDatagram(own)) = socket_entry(socket_id).map(|s| s.state) {
+        // The size of the next message, not of all.
+        let next = anon_pipe::peek_packet(own.rx, 0).map_or(0, |(_, len, _)| len);
+        unsafe { write_u32(arg, 0, next as u32) };
+        return 0;
+    }
     match refresh_tcp_connect(socket_id) {
         Ok(_) => {}
         Err(errno) => return linux_err(errno),
@@ -2014,7 +2074,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                     LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream => {
                         LinuxSocketState::New
                     }
-                    LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket => LinuxSocketState::New,
+                    LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket | LinuxSocketKind::UnixDatagram => LinuxSocketState::New,
                     LinuxSocketKind::Route => LinuxSocketState::Route(route::Route::default()),
                     LinuxSocketKind::Empty => LinuxSocketState::Empty,
                 },
@@ -2103,6 +2163,7 @@ pub(super) fn wakes(socket_id: u32) -> Option<Wakes> {
     match socket_entry(socket_id)?.state {
         LinuxSocketState::UnixPair { rx, tx, .. } => Some(Wakes::Pair { rx, tx }),
         LinuxSocketState::UnixBound { token } => Some(Wakes::Listener(token)),
+        LinuxSocketState::UnixDatagram(own) => Some(Wakes::Pair { rx: own.rx, tx: own.tx }),
         _ => None,
     }
 }
@@ -2121,7 +2182,7 @@ fn socket_entry(socket_id: u32) -> Option<LinuxSocketEntry> {
     // A connected UNIX pair is already a private channel. Its anonymous
     // pipes survive setns without resolving any names in the new stack.
     if table[idx].in_use && (table[idx].network == network
-        || matches!(table[idx].state, LinuxSocketState::UnixPair { .. }))
+        || matches!(table[idx].state, LinuxSocketState::UnixPair { .. } | LinuxSocketState::UnixDatagram(_)))
     {
         Some(table[idx])
     } else {
@@ -2256,6 +2317,7 @@ fn close_socket_state(state: LinuxSocketState) {
     match state {
         LinuxSocketState::Echo { id, .. } => crate::net::namespace::current().close_echo(id),
         LinuxSocketState::UnixBound { token } => unix::release(token),
+        LinuxSocketState::UnixDatagram(own) => own.release(),
         LinuxSocketState::UnixPair { rx, tx, .. } => {
             anon_pipe::decref_read(rx);
             anon_pipe::decref_write(tx);
