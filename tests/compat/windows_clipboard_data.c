@@ -32,11 +32,14 @@ static const uint8_t dib[] = {
     0,0,255, 0,255,0, 0,0
 };
 // DROPFILES uses 32-bit fields in both widths. The string adds the final NUL.
-#define NAMES L"C:\\clip2522\\one file.txt\0C:\\clip2522\\gr\u00fcn.txt\0"
-static const struct {
+#define FIRST L"C:\\clip2522\\one file.txt\0"
+#define SECOND L"C:\\clip2522\\gr\u00fcn.txt\0"
+typedef struct {
     U offset, x, y, non_client, wide;
-    W paths[sizeof(NAMES) / sizeof(W)];
-} drop = {20, 0, 0, 0, 1, NAMES};
+    W paths[sizeof(FIRST SECOND) / sizeof(W)];
+} Drop;
+static const Drop drop = {20, 0, 0, 0, 1, FIRST SECOND};
+static const Drop sorted = {20, 0, 0, 0, 1, SECOND FIRST};
 static const W text[] = L"clip2522-control";
 
 static U transfer(H window, U format, const void *payload, U size, int write) {
@@ -76,9 +79,61 @@ static int equals(const W *a, const W *b) {
     return *a == *b;
 }
 
+#ifdef _WIN64
+typedef struct { H process, thread; U pid, tid; } Child;
+API U __stdcall GetModuleFileNameW(H, W *, U);
+API H __stdcall CreateJobObjectW(void *, const W *);
+API int __stdcall SetInformationJobObject(H, U, const void *, U);
+API int __stdcall AssignProcessToJobObject(H, H);
+API int __stdcall CreateProcessW(const W *, W *, void *, void *, int, U, void *, void *, void *, Child *);
+API U __stdcall ResumeThread(H);
+API U __stdcall WaitForSingleObject(H, U);
+API int __stdcall GetExitCodeProcess(H, U *);
+API int __stdcall TerminateProcess(H, U);
+
+// A process cannot assign itself to a WXE job. Start a suspended copy,
+// restrict only the requested direction and return the child's result.
+static U restricted(const W *mode) {
+    int child32 = mode[0] == '3' && mode[1] == '2';
+    if (child32) mode += 2;
+    U flags = *mode == 'p' ? 4 : 2;
+    H job = CreateJobObjectW(0, 0);
+    if (!job || !SetInformationJobObject(job, 4, &flags, sizeof flags)) return 30;
+    W path[512], line[544];
+    U n = GetModuleFileNameW(0, path, 512);
+    if (!n || n >= 512) return 31;
+    if (child32) {
+        if (n < 10 || !equals(path + n - 10, L"clip64.exe")) return 36;
+        path[n-6] = '3';
+        path[n-5] = '2';
+    }
+    line[0] = '"';
+    for (U i = 0; i < n; ++i) line[i+1] = path[i];
+    line[++n] = '"';
+    line[++n] = ' ';
+    while (*mode && n < 542) line[++n] = *mode++;
+    if (*mode) return 32;
+    line[++n] = 0;
+    static H startup[13] = {104};
+    Child child;
+    if (!CreateProcessW(path, line, 0, 0, 0, 4, 0, 0, startup, &child)) return 33;
+    if (!AssignProcessToJobObject(job, child.process) || ResumeThread(child.thread) == UINT32_MAX
+        || WaitForSingleObject(child.process, 20000)) {
+        TerminateProcess(child.process, 34);
+        return 34;
+    }
+    U code;
+    return GetExitCodeProcess(child.process, &code) ? code : 35;
+}
+
+#endif
+
 void entry(void) {
     const W *cmd = GetCommandLineW(), *mode = 0;
     for (; *cmd; cmd++) if (*cmd == ' ') mode = cmd + 1;
+#ifdef _WIN64
+    if (mode && *mode == 'j') ExitProcess(restricted(mode+1));
+#endif
     if (!mode || (*mode != 'p' && *mode != 'g')) ExitProcess(1);
     int write = *mode++ == 'p';
     H win = CreateWindowExW(0, L"STATIC", L"Clipboard", 0x80000000u, 0, 0, 10, 10,
@@ -86,7 +141,8 @@ void entry(void) {
     if (!win) ExitProcess(2);
     U code = 1;
     if (equals(mode, L"dib")) code = transfer(win, CF_DIB, dib, sizeof dib, write);
-    if (equals(mode, L"files")) code = transfer(win, CF_HDROP, &drop, 20 + sizeof(NAMES), write);
+    if (equals(mode, L"files")) code = transfer(win, CF_HDROP, &drop, 20 + sizeof(drop.paths), write);
+    if (!write && equals(mode, L"finder")) code = transfer(win, CF_HDROP, &sorted, 20 + sizeof(sorted.paths), 0);
     if (equals(mode, L"text")) code = transfer(win, CF_UNICODETEXT, text, sizeof text, write);
     DestroyWindow(win);
     ExitProcess(code);

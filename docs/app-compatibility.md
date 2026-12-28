@@ -281,7 +281,7 @@ run on physical hardware.
 
 The [WXE message loop probes](wxe/waiting.md#tests) passed five runs each in 32 and 64 bits on an anyOS 0.6.7943 VM. These checks are separate from the app counts.
 
-In the [clipboard tests](../tests/compat/windows_clipboard_data.md#guest-results-on-28-december-2026) on anyOS 0.6.7900, text crossed process boundaries in both Windows widths. Other Windows processes could not retrieve file lists or bitmaps after the writer exited (#2522).
+In the [clipboard tests](../tests/compat/windows_clipboard_data.md#guest-results-on-28-december-2026) on anyOS 0.6.7900, text crossed process boundaries in both Windows widths. Other Windows processes could not retrieve file lists or bitmaps after the writer exited (#2522). Both widths read synthetic confidential text. The first PE32 job test stopped before the child started because CreateJobObjectW was missing. The native client probe with `47d941d4f2` rejected a one-line buffer and preserved both URIs after an oversized write.
 
 The Office marks refer to the **German x64 offline deployment** with the original installer. [Click-to-Run](wxe/office.md) installs the programs and reports that everything is ready. All Office results come from a system without a signed-in account, so activation is untested. Without a license the programs lock editing by hand. Teams uses a separate MSIX package.
 

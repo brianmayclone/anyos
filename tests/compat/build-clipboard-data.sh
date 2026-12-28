@@ -19,8 +19,13 @@ for bits in 32 64; do
         printf '%s\n' "LIBRARY $dll.dll" EXPORTS "${names[@]}" >"$work/$dll.def"
         llvm-dlltool -m "$arch" -k -d "$work/$dll.def" -l "$work/$dll.lib"
     }
+    job=()
+    if [[ $bits == 64 ]]; then
+        job=(GetModuleFileNameW CreateJobObjectW SetInformationJobObject AssignProcessToJobObject
+            CreateProcessW ResumeThread WaitForSingleObject GetExitCodeProcess TerminateProcess)
+    fi
     library kernel32 GlobalAlloc@8 GlobalLock@4 GlobalUnlock@4 GlobalSize@4 GlobalFree@4 \
-        GetModuleHandleW@4 GetCommandLineW@0 ExitProcess@4
+        GetModuleHandleW@4 GetCommandLineW@0 ExitProcess@4 "${job[@]}"
     library user32 CreateWindowExW@48 DestroyWindow@4 OpenClipboard@4 CloseClipboard@0 \
         EmptyClipboard@0 SetClipboardData@8 GetClipboardData@4 IsClipboardFormatAvailable@4
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fshort-wchar -fno-stack-protector \

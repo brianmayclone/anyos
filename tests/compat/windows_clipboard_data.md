@@ -59,3 +59,53 @@ exited. The earlier format was absent in every preparation check.
 After each DIB writer exited, the native reader still matched the text
 set before the test. This checks stale text only. The probes did not test
 native image transfer, simultaneous readers or access to the named files.
+
+## File list boundaries
+
+Run each check with both PE widths. The synthetic confidential text is
+the same control string as plain text. Never use a real secret.
+
+* After native `pprivate`, Windows `gtext` must succeed and `gfiles` must
+  return 20. Native `gprivate` must still match format 3.
+* After native `poutside` (a sibling of the drive root) or `pescape`
+  (an encoded parent component), Windows `gfiles` must return 20.
+* After native `pfiles`, Windows `jgfiles` must return 20 while unrestricted
+  `gfiles` succeeds. Repeat with `ptext`, `jgtext` and `gtext`.
+* After native `ptext`, run Windows `jpfiles`. Verify native `gtext` still
+  succeeds. Repeat with native `pfiles`, Windows `jptext` and native
+  `gfiles`. A successful local read in the writer does not prove publication.
+
+Use `clip64.exe` as the parent for all job checks. Prefix the command with
+`j` for a PE32+ child or `j32` for a PE32 child, for example
+`wxe run /System/bin/clip64.exe j32gtext`. Keep both executables in the same
+directory. The parent assigns the suspended child to a job with only the
+requested direction disabled. Codes 30–36 indicate a setup or child error.
+
+On the clean 0.6.7900 guest above, the original PE32 parent exited 127
+in all four job cases because WXE32 lacked CreateJobObjectW. No restricted
+PE32 child ran in that attempt. The PE32+ parent blocked text reads
+and left the native file list intact after a restricted text write.
+Neither restricted nor unrestricted readers could retrieve files on that
+image. Both widths read synthetic format 3 as text and left its format intact.
+
+After native `pfiles`, native `gshort` checks that a buffer ending exactly
+after the first URI line is refused (26 on failure), that a 64 KiB buffer
+returns both entries (27), and that a 65537-byte write is refused (28).
+It then rechecks the original bytes with the raw compositor API.
+
+
+Native `pmax` writes 1024 distinct URI lines of 64 bytes each. It compares
+all 65536 bytes, rejects a write one byte larger and repeats the comparison.
+Native codes 29–32 identify a write, read, size rejection or preservation failure.
+
+For the separate Finder check, use a disposable folder `C:\clip2522` with
+two synthetic files. Select both in ascending name order in Finder and copy.
+Run `gfinder` on each Windows width to check `grün.txt` before `one file.txt`.
+For the reverse check, `pfiles` still publishes `one file.txt` first. Use
+native `gfiles` to verify the order before pasting into an empty directory
+with Finder. Compare both destination files with the original bytes.
+
+On the clean 0.6.7900 guest (`22acbee0c433`), the native peer built with
+`47d941d4f2` passed `pfiles`, `gshort` and `gfiles`. A 56-byte read buffer
+was refused, a full buffer returned both lines (111 bytes), and the list
+survived an attempted 65537-byte write. This checks only the native client.
