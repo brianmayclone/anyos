@@ -2,6 +2,7 @@
 
 use alloc::collections::BTreeMap;
 use anyos_std::json::Value;
+use libforger::snapshot::Rings;
 
 use super::lore::{list, numbers};
 use crate::reactor::{Core, COLD};
@@ -52,8 +53,6 @@ pub fn read_boilers(v: &Value) -> BTreeMap<[i32; 3], Firebox> {
     let fire = |c: &[f64]| Firebox { coal: (c[3] as f32).clamp(0.0, firebox::BUNKER), fire: (c[4] as f32).clamp(0.0, 1.0), heat: (c[5] as f32).clamp(firebox::COLD, firebox::PLUG) };
     numbers(v).chunks_exact(6).map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], fire(c))).collect()
 }
-
-pub type Rings = BTreeMap<[i32; 3], (Ring, Wish)>;
 
 pub fn write_rings(rings: &Rings) -> Value {
     let part = |(at, (r, w)): (&[i32; 3], &(Ring, Wish))| {

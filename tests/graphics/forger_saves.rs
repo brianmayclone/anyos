@@ -3,6 +3,9 @@
 #![allow(dead_code)]
 extern crate alloc;
 extern crate self as anyos_std;
+extern crate self as libforger;
+#[path = "../../libs/libforger/src/snapshot.rs"]
+mod snapshot;
 #[path = "../../libs/libforger/src/tokamak.rs"]
 mod tokamak;
 #[path = "../../libs/libforger/src/reactor.rs"]

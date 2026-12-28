@@ -67,6 +67,8 @@ On a CPU renderer, **Normal** uses half resolution on each axis for the scene. T
 
 In the backpack, craft one log into four planks, two stones into two bricks, three sand into glass, or two planks into a torch. A craft must consume the exact input and produce the exact output. Place the torch, then verify its narrow stem and illuminated tip. Check that the selected stack decreases by one.
 
+The client and server share the world snapshot and compact block encoding in `libs/libforger/src/snapshot.rs`. The app converts snapshots and the world index to JSON in `save/format.rs`. Only `save.rs` chooses paths, keeps the original before upgrading an older save, and asks `files` to replace a file. The host test `forger_saves` covers the old block list, format 2, backups and rejected files. Set `WORLDS` to a comma-separated list of additional saves to exercise them in memory.
+
 Launch without `--showcase` for the persistent world test. Create a named world with **Überleben** enabled. Verify empty initial supplies, gravity, fall damage, health recovery on land and the air meter underwater. A rescue returns the player to the starting area and retains the inventory. Mine two blocks and move beyond several chunk boundaries. Return to the hole, save via Esc and reopen the same world. Check the edits, position, mode and inventory. Older saves without a mode load in building mode.
 
 #### Terrain, trees and ground cover

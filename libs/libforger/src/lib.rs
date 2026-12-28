@@ -36,6 +36,7 @@ pub mod relief;
 pub mod research;
 pub mod rest;
 pub mod sim;
+pub mod snapshot;
 pub mod story;
 pub mod survival;
 pub mod tokamak;
