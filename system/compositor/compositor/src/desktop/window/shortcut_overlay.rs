@@ -1,11 +1,75 @@
 //! The overview of all windows and their keys.
 
-use crate::desktop::Desktop;
 use crate::desktop::drawing::*;
 use crate::desktop::theme::*;
 use crate::desktop::window::title_buttons::title_display_len;
+use crate::desktop::Desktop;
+
+/// Where the cards are. Four in a row, three rows; on a small screen the whole
+/// overview becomes smaller, so that all cards stay visible.
+#[derive(Clone, Copy)]
+struct CardGrid {
+    card_w: u32,
+    card_h: u32,
+    gap: u32,
+    padding: u32,
+    title_h: u32,
+}
+
+impl CardGrid {
+    const COLUMNS: u32 = 4;
+    const ROWS: u32 = 3;
+
+    /// `width` and `height` are the space that the overview may use.
+    fn new(width: u32, height: u32) -> Self {
+        let (gap, padding, title_h) = (scale(12), scale(20), scale(36));
+        let sides = padding * 2 + (Self::COLUMNS - 1) * gap;
+        let above = padding * 2 + title_h + (Self::ROWS - 1) * gap;
+        CardGrid {
+            card_w: scale(160)
+                .min(width.saturating_sub(sides) / Self::COLUMNS)
+                .max(scale(60)),
+            card_h: scale(100)
+                .min(height.saturating_sub(above) / Self::ROWS)
+                .max(scale(32)),
+            gap,
+            padding,
+            title_h,
+        }
+    }
+
+    /// Width and height of the overview.
+    fn size(&self) -> (u32, u32) {
+        (
+            self.padding * 2 + Self::COLUMNS * self.card_w + (Self::COLUMNS - 1) * self.gap,
+            self.padding * 2
+                + self.title_h
+                + Self::ROWS * self.card_h
+                + (Self::ROWS - 1) * self.gap,
+        )
+    }
+
+    /// Upper left corner of a card within the overview.
+    fn card(&self, slot: usize) -> (i32, i32) {
+        let (column, row) = (slot as u32 % Self::COLUMNS, slot as u32 / Self::COLUMNS);
+        (
+            (self.padding + column * (self.card_w + self.gap)) as i32,
+            (self.padding + self.title_h + row * (self.card_h + self.gap)) as i32,
+        )
+    }
+}
 
 impl Desktop {
+    /// The cards fit between the menu bar and the lower edge of the screen.
+    fn card_grid(&self) -> CardGrid {
+        let margin = scale(8) * 2;
+        CardGrid::new(
+            self.screen_width.saturating_sub(margin),
+            self.screen_height
+                .saturating_sub(crate::desktop::window::menubar_height() + 1 + margin),
+        )
+    }
+
     /// Toggle the shortcut manager overlay on/off.
     pub(crate) fn toggle_shortcut_overlay(&mut self) {
         if self.shortcut_overlay_visible {
@@ -21,19 +85,11 @@ impl Desktop {
             return;
         }
 
-        // Overlay size: 4 columns × 3 rows of shortcut cards
-        let card_w = crate::desktop::theme::scale(160);
-        let card_h = crate::desktop::theme::scale(100);
-        let gap = crate::desktop::theme::scale(12);
-        let padding = crate::desktop::theme::scale(20);
-        let title_h = crate::desktop::theme::scale(36);
-        let cols = 4u32;
-        let rows = 3u32;
-        let overlay_w = padding * 2 + cols * card_w + (cols - 1) * gap;
-        let overlay_h = padding + title_h + rows * card_h + (rows - 1) * gap + padding;
-
+        let (overlay_w, overlay_h) = self.card_grid().size();
         let ox = (self.screen_width as i32 - overlay_w as i32) / 2;
-        let oy = (self.screen_height as i32 - overlay_h as i32) / 2;
+        // Centred, but never under the menu bar.
+        let top = (crate::desktop::window::menubar_height() + 1 + scale(8)) as i32;
+        let oy = ((self.screen_height as i32 - overlay_h as i32) / 2).max(top);
 
         // Create or reuse the overlay layer
         if self.shortcut_overlay_layer != 0 {
@@ -141,23 +197,15 @@ impl Desktop {
         let lx = mx - layer.x;
         let ly = my - layer.y;
 
-        let card_w = crate::desktop::theme::scale(160);
-        let card_h = crate::desktop::theme::scale(100);
-        let gap = crate::desktop::theme::scale(12);
-        let padding = crate::desktop::theme::scale(20);
-        let title_h = crate::desktop::theme::scale(36);
-        let cols = 4u32;
+        let grid = self.card_grid();
         let xbtn_sz = crate::desktop::theme::scale(18) as i32;
 
         for slot in 0..12usize {
             if self.fkey_slots[slot] == 0 {
                 continue;
             }
-            let col = (slot as u32) % cols;
-            let row = (slot as u32) / cols;
-            let cx = padding as i32 + (col * (card_w + gap)) as i32;
-            let cy = (padding + title_h) as i32 + (row * (card_h + gap)) as i32;
-            let xbtn_x = cx + card_w as i32 - xbtn_sz - crate::desktop::theme::scale_i32(4);
+            let (cx, cy) = grid.card(slot);
+            let xbtn_x = cx + grid.card_w as i32 - xbtn_sz - crate::desktop::theme::scale_i32(4);
             let xbtn_y = cy + crate::desktop::theme::scale_i32(4);
             if lx >= xbtn_x && lx < xbtn_x + xbtn_sz && ly >= xbtn_y && ly < xbtn_y + xbtn_sz {
                 return Some(slot);
@@ -181,27 +229,17 @@ impl Desktop {
             return None;
         }
 
-        let card_w = crate::desktop::theme::scale(160);
-        let card_h = crate::desktop::theme::scale(100);
-        let gap = crate::desktop::theme::scale(12);
-        let padding = crate::desktop::theme::scale(20);
-        let title_h = crate::desktop::theme::scale(36);
-        let cols = 4u32;
-
-        let overlay_w = padding * 2 + cols * card_w + (cols - 1) * gap;
-        let rows = 3u32;
-        let overlay_h = padding + title_h + rows * card_h + (rows - 1) * gap + padding;
+        let grid = self.card_grid();
+        let (overlay_w, overlay_h) = grid.size();
         if lx as u32 >= overlay_w || ly as u32 >= overlay_h {
             return None;
         }
 
         // Check each card
         for slot in 0..12usize {
-            let col = (slot as u32) % cols;
-            let row = (slot as u32) / cols;
-            let cx = padding as i32 + (col * (card_w + gap)) as i32;
-            let cy = (padding + title_h) as i32 + (row * (card_h + gap)) as i32;
-            if lx >= cx && lx < cx + card_w as i32 && ly >= cy && ly < cy + card_h as i32 {
+            let (cx, cy) = grid.card(slot);
+            if lx >= cx && lx < cx + grid.card_w as i32 && ly >= cy && ly < cy + grid.card_h as i32
+            {
                 return Some(slot);
             }
         }
@@ -217,15 +255,15 @@ impl Desktop {
             return;
         }
 
-        let card_w = crate::desktop::theme::scale(160);
-        let card_h = crate::desktop::theme::scale(100);
-        let gap = crate::desktop::theme::scale(12);
-        let padding = crate::desktop::theme::scale(20);
-        let title_h = crate::desktop::theme::scale(36);
-        let cols = 4u32;
-        let rows = 3u32;
-        let overlay_w = padding * 2 + cols * card_w + (cols - 1) * gap;
-        let overlay_h = padding + title_h + rows * card_h + (rows - 1) * gap + padding;
+        let grid = self.card_grid();
+        let CardGrid {
+            card_w,
+            card_h,
+            padding,
+            title_h,
+            ..
+        } = grid;
+        let (overlay_w, overlay_h) = grid.size();
 
         // Pre-compute multi-monitor data BEFORE layer_pixels takes a
         // mutable borrow on self.compositor.
@@ -278,7 +316,7 @@ impl Desktop {
             );
 
             // Title
-            let title_text = "Fenster-Shortcuts (Strg+F1..F12)";
+            let title_text = anyos_std::i18n::t("Windows (Ctrl+F1 to Ctrl+F12)");
             let fs = scaled_font_size();
             let text_color = color_titlebar_text();
             let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, title_text);
@@ -350,10 +388,7 @@ impl Desktop {
             let thumb_area_h = card_h.saturating_sub(thumb_top + crate::desktop::theme::scale(4));
 
             for slot in 0..12usize {
-                let col = (slot as u32) % cols;
-                let row = (slot as u32) / cols;
-                let cx = padding as i32 + (col * (card_w + gap)) as i32;
-                let cy = (padding + title_h) as i32 + (row * (card_h + gap)) as i32;
+                let (cx, cy) = grid.card(slot);
 
                 let is_selected = selection == slot as i32;
                 let bg = if is_selected {

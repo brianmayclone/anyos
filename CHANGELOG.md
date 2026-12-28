@@ -46,6 +46,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Device Manager says what every device is.** Devices without a model name are called by their maker and purpose, such as "Intel USB 3 controller (xHCI)", instead of "PCI" and a number, and graphics cards with a driver of their own no longer appear as "Driver module". Parts of the chipset that need no driver are no longer listed as a problem, and the search for drivers leaves them out, also the Management Engine of Intel computers.
 - **Diff compares large files that have little in common.** The memory and time it needs now have a limit. Before, two files with some thousand different lines could need more memory than the computer has.
 - **Escape no longer closes a Finder window.** It only ends renaming.
+- **The overview of windows and their keys (Ctrl+Escape) fits on small and strongly enlarged screens.** Its title now appears in the language of the user.
 
 ## 0.5.7570 (2026-12-28)
 
