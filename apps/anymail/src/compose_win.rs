@@ -5,6 +5,10 @@
 //! attachments, per-account signature, priority, return receipt, drafts
 //! with auto-save, and sending via SMTP as `multipart/alternative`.
 
+mod attachments;
+mod header;
+
+use attachments::refresh_attachments;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -164,29 +168,6 @@ fn after_signatures_changed(ui: &Ui, state: &Shared, enable: bool) {
     }
     refresh_signature_list(ui, acc, choice);
     apply_signature(ui, acc, choice);
-}
-
-fn refresh_attachments(ui: &Ui, st: &State) {
-    let mut items = String::new();
-    let mut total = 0usize;
-    for (i, a) in st.attachments.iter().enumerate() {
-        if i > 0 {
-            items.push('|');
-        }
-        items.push_str(&a.filename.replace('|', "_"));
-        items.push_str("  (");
-        items.push_str(&anyos_std::i18n::size(a.data.len() as u64));
-        items.push(')');
-        total += a.data.len();
-    }
-    ui.attach_list.set_items(&items);
-    ui.attach_title.set_text(&format!(
-        "{}: {}  ({})",
-        t("Attachments"),
-        st.attachments.len(),
-        anyos_std::i18n::size(total as u64)
-    ));
-    ui.attach_panel.set_visible(!st.attachments.is_empty());
 }
 
 fn add_attachment(ui: &Ui, state: &Shared) {
@@ -1650,21 +1631,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             }
         })
     };
-    {
-        let state = state.clone();
-        win.on_resize(move |_| {
-            let (w, _) = ui.win.get_size();
-            let fw = w.saturating_sub(76 + 16).max(200);
-            ui.from_list.set_size(fw, 26);
-            ui.to.set_size(fw, 26);
-            ui.cc.set_size(fw, 26);
-            ui.bcc.set_size(fw, 26);
-            ui.subject.set_size(fw, 26);
-            ui.attach_list.set_size(w.saturating_sub(150).max(100), 64);
-            ui.sig_list.set_size(w.saturating_sub(618 + 16).max(100), 24);
-            let _ = &state;
-        });
-    }
+    header::bind_resize(&win, ui, &state);
     {
         let state = state.clone();
         win.on_close(move |_| {
