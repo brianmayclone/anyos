@@ -21,8 +21,13 @@ PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
 ))
 
 
+SHARED = (
+    "filetime", "fileidentity", "createfile2", "registryspeed", "pipehandle",
+    "pipewait", "windowsize", "windowtext", "staticwindow",
+)
+
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (
-    "events", "continue", "duplicate", "listing", "openopts", "pipecall", "keymap",
+    *SHARED, "events", "continue", "duplicate", "listing", "openopts", "pipecall", "keymap",
 )}
 
 
@@ -126,9 +131,12 @@ if __name__ == "__main__":
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--log", type=Path, help="keeps the serial log here")
     cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--shared", nargs="+", choices=SHARED, help="run selected shared Windows tests")
     cases.add_argument("--clipboard", action="store_true", help="check three local clipboard formats and cross-process text")
     cases.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
     options = parser.parse_args()
+    if options.shared:
+        PROGRAMS = tuple(f"wxe-{name}.exe" for name in options.shared)
     if options.clipboard:
         PROGRAMS = ("wxe-clipwrite.exe", "wxe-clipread.exe")
     if options.file_dialogs:

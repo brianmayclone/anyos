@@ -18,6 +18,25 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
+The ARM64 builder also compiles nine unchanged Windows C probes from
+the parent directory. Select one or more with `image.py --shared`.
+Each requires exit code zero. This group passed on the ARM64 desktop.
+
+```sh
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle windowsize
+```
+
+Four more cases are selectable individually. Initial ARM64 runs exposed
+these failures. They are outside the default suite and retain their original
+assertions. No x86-64 comparison is implied.
+
+| Probe | Exit | Failing operation |
+| --- | ---: | --- |
+| windowtext | 48 | WM_GETTEXT dispatch to the registered procedure |
+| staticwindow | 51 | STM_SETIMAGE and STM_GETIMAGE on a top-level STATIC |
+| pipewait | 81 | ReadFileEx submission, preserved last error and deferred callback |
+| registryspeed | 85 | RegCreateKeyExW with REG_OPTION_VOLATILE |
+
 Run each EXE as a separate process. Use real.py for wxe-loopback.exe and image.py --file-dialogs for wxe-pickers.exe. Expect **42** unless the table
 specifies another exit code. The shared Windows probes return zero on success
 and a source line number on failure. For the window probe start

@@ -354,18 +354,26 @@ typedef U32 U;
             *([shell_build.resource(work, run)] if name == 'version' else []))
         images[exe.stem] = exe
     # Shared Windows tests exit with zero.
-    for name, source, libs in [
-        ('continue', 'continue_handler', ['kernel32']),
-        ('listing', 'handle_listing', ['kernel32']),
-        ('openopts', 'nt_open_options', ['kernel32', 'ntdll']),
-        ('duplicate', 'duplicate_close', ['kernel32']),
-        ('pipecall', 'pipe_call', ['kernel32', 'shlwapi', 'advapi32']),
-        ('keymap', 'key_map', ['user32', 'kernel32']),
+    for name, source, libs, entry in [
+        ('continue', 'continue_handler', ['kernel32'], 'start'),
+        ('listing', 'handle_listing', ['kernel32'], 'start'),
+        ('openopts', 'nt_open_options', ['kernel32', 'ntdll'], 'start'),
+        ('duplicate', 'duplicate_close', ['kernel32'], 'start'),
+        ('pipecall', 'pipe_call', ['kernel32', 'shlwapi', 'advapi32'], 'start'),
+        ('keymap', 'key_map', ['user32', 'kernel32'], 'mainCRTStartup'),
+        ('filetime', 'filetime', ['kernel32'], 'mainCRTStartup'),
+        ('fileidentity', 'file_identity', ['kernel32'], 'mainCRTStartup'),
+        ('createfile2', 'createfile2', ['kernel32'], 'mainCRTStartup'),
+        ('registryspeed', 'registry_speed', ['advapi32', 'kernel32'], 'mainCRTStartup'),
+        ('pipehandle', 'pipe_handle', ['kernel32'], 'mainCRTStartup'),
+        ('pipewait', 'pipe_wait', ['kernel32'], 'entry'),
+        ('windowsize', 'window_size', ['kernel32', 'user32'], 'mainCRTStartup'),
+        ('windowtext', 'window_text', ['kernel32', 'user32'], 'mainCRTStartup'),
+        ('staticwindow', 'static_window', ['kernel32', 'user32'], 'mainCRTStartup'),
     ]:
         obj = work / (name + '-probe.obj')
         run(*cc, tests.parent / ('windows_' + source + '.c'), '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
-        entry = 'mainCRTStartup' if name == 'keymap' else 'start'
         run(*link, '/entry:' + entry, '/out:' + str(exe), obj, *(work / (lib + '.lib') for lib in libs))
         images[exe.stem] = exe
     images.update(event_probe.build(work, repo / 'tests/compat', cc, link, run))

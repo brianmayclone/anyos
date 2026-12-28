@@ -164,6 +164,63 @@ IMPORTS = {
         "ntdll.dll": {"WxeDialogError", "WxeOpenFileNameW", "WxeSaveFileNameW", "memcpy"},
         "ucrtbase.dll": {"free", "malloc"},
     },
+    "wxe-filetime.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CompareFileTime CreateFileW DeleteFileW ExitProcess GetFileInformationByHandle
+            GetFileTime GetLastError GetSystemTimeAsFileTime GetSystemTimePreciseAsFileTime GetTempFileNameW
+            GetTempPath2W GetTempPathW SetFileTime WriteFile""".split()),
+    },
+    "wxe-fileidentity.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CreateFileW DeleteFileW ExitProcess GetFileAttributesW GetFileInformationByHandle
+            GetLastError GetTempPathW MoveFileExW ReadFile SetFilePointer WriteFile""".split()),
+    },
+    "wxe-createfile2.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CreateFile2 CreateSymbolicLinkW DeleteFileW ExitProcess GetFileAttributesW
+            GetHandleInformation GetLastError SetFileAttributesW SetFileInformationByHandle WriteFile""".split()),
+    },
+    "wxe-registryspeed.exe": {
+        "advapi32.dll": set("""
+            RegCloseKey RegCreateKeyExW RegDeleteTreeW RegOpenKeyExW RegQueryValueExW RegSetValueExW""".split()),
+        "kernel32.dll": set("""
+            ExitProcess GetStdHandle GetTickCount WriteFile""".split()),
+    },
+    "wxe-pipehandle.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CreateEventW CreateFileMappingW CreatePipe CreateProcessW DuplicateHandle ExitProcess
+            GetCommandLineW GetExitCodeProcess GetLastError GetModuleFileNameW MapViewOfFile ReadFile SetEvent
+            WaitForSingleObject WriteFile""".split()),
+    },
+    "wxe-pipewait.exe": {
+        "kernel32.dll": set("""
+            CancelIo CancelIoEx CloseHandle ConnectNamedPipe CreateEventW CreateFileW CreateIoCompletionPort
+            CreateNamedPipeW CreateThread DisconnectNamedPipe ExitProcess GetExitCodeThread GetLastError
+            GetNamedPipeHandleStateW GetOverlappedResult GetQueuedCompletionStatus PeekNamedPipe ReadFile
+            ReadFileEx SetEvent SetLastError SetNamedPipeHandleState Sleep SleepEx TransactNamedPipe
+            WaitForMultipleObjects WaitForSingleObject WaitNamedPipeW WriteFile WriteFileEx""".split()),
+    },
+    "wxe-windowsize.exe": {
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+        "user32.dll": set("""
+            AdjustWindowRectEx ClientToScreen CreateWindowExW DefWindowProcW DestroyWindow GetClientRect
+            GetSystemMetrics GetWindowRect RegisterClassW SetWindowPos""".split()),
+    },
+    "wxe-windowtext.exe": {
+        "kernel32.dll": set("""
+            ExitProcess GetModuleHandleW""".split()),
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DestroyWindow GetWindowTextA GetWindowTextLengthW GetWindowTextW
+            RegisterClassW SetWindowTextA SetWindowTextW""".split()),
+    },
+    "wxe-staticwindow.exe": {
+        "kernel32.dll": set("""
+            CreateThread ExitProcess GetExitCodeThread Sleep WaitForSingleObject""".split()),
+        "user32.dll": set("""
+            CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
+            IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
+    },
     "wxe-clipwrite.exe": {
         "kernel32.dll": set("ExitProcess GlobalAlloc GlobalLock GlobalSize GlobalUnlock".split()),
         "user32.dll": set("""CloseClipboard EmptyClipboard GetClipboardData GetDesktopWindow
