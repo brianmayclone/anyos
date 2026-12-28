@@ -57,8 +57,8 @@ def install():
     for folder in (new, old):
         shutil.rmtree(folder, ignore_errors=True)
     new.mkdir(mode=0o700)
-    for name in ("lab.py", "book.py", "hetzner.py", "runner.py", "runs.py"):
-        shutil.copyfile(Path(__file__).resolve().parent / name, new / name)
+    for module in Path(__file__).resolve().parent.glob("*.py"):
+        shutil.copyfile(module, new / module.name)
     json.loads(subprocess.run([sys.executable, "-B", new / "lab.py", "state"], check=True, capture_output=True, cwd="/").stdout)
     if HOME.exists():
         HOME.rename(old)
