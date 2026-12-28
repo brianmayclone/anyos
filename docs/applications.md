@@ -430,8 +430,15 @@ blocks rest on the slope. Loose stones roll down a hill until it gets level or
 something stops them, sand and gravel slide until no side is steeper than one to
 one and then lie in soft heaps, on land and on any floor. Sunlight behind coloured
 glass takes its colour. What somebody digs or builds keeps the edges of
-blocks. The heights come from `apps/forger/src/relief.rs` alone, which the
+blocks. The heights come from `libs/libforger/src/relief.rs` alone, which the
 picture, the feet and the physics all ask.
+
+The game consists of two parts. `libs/libforger` is the core: the world and its
+rules, creatures, trains, the campaign, and what game and server tell each other.
+It has no window, picture, sound, file or network access and no system calls; time and a place
+for notes come from the program (`outside.rs`). `apps/forger` is the program
+around it: drawing, sound, menus, input, saving and the network connection. The game, its
+server and the versions for other systems all use this one core.
 
 The checks and their results are in `tests/graphics/forger.md`.
 
