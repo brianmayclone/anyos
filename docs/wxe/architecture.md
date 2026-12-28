@@ -94,6 +94,19 @@ files. Before two versions become one, compare them. A difference is either a
 mistake in one of them, which gets its own commit and test, or intended, which gets
 a comment. Never drop one version silently.
 
+## Tests
+
+| Test | What it checks |
+|---|---|
+| `tests/compat/windows_*.c` | One Windows program for each subject, for 32 and 64 bit where both exist. It ends with 0, or with the number of the check that failed |
+| `tests/compat/build-pe-*.sh` | Builds such a program with Clang and LLD. No Windows SDK is needed |
+| `tests/compat/run.py` | Starts programs in a fresh virtual machine and compares the exit codes |
+| Host tests of `libwxecore` | Rust parts without a kernel, such as the installer: `cargo +stable test --lib --features host` with the target of the host |
+| Kernel tests | `kernel/src/**/*_test.rs`. They start with the kernel in a virtual machine |
+
+A fixed mistake gets a test that fails without the fix. Results with real
+programs go to the [list of tested applications](../app-compatibility.md).
+
 ## Further reading
 
 - [Kernel extensions](kernel-extensions.md): services, handles, memory, isolation
