@@ -1,8 +1,8 @@
 //! Network controllers inside Intel chipsets, from 6 Series (82579) to today
 //! (I219). Register definitions cross-checked against Intel's e1000e in Linux
 //! v6.8 and its BSD licensed counterpart in FreeBSD (e1000_ich8lan.c).
-//! Only take over D0, firmware-initialized copper devices. A global reset
-//! would also affect the shared PHY and require the PCH descriptor flush.
+//! Only take over D0, firmware-initialized copper devices. What a start over
+//! the network left running is stopped, and the MAC reset without its PHY.
 
 /// Generations that need different settings, oldest first.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -46,13 +46,20 @@ pub fn name(id: u16) -> Option<&'static str> {
 const MANC: u32 = 0x5820;
 const FWSM: u32 = 0x5b54;
 
-// The polled data path cannot service firmware management traffic.
-// Leave active SMBus, ASF, TCO, AMT and ME PCI transfers to firmware.
-fn management_busy(bus: &impl Bus) -> bool {
-    let fw = bus.read(FWSM);
-    fw & (1 << 24) != 0
-        || (fw & (1 << 15) != 0 && fw & (2 << 1) != 0)
-        || bus.read(MANC) & (3 | 1 << 17 | 1 << 21) != 0
+/// The firmware of the 82579 transfers something right now. Remote management
+/// itself is no obstacle on any chip: it has its own filters and buffers, and
+/// shares the PHY through the flag in EXTCNF.
+fn firmware_transfers(bus: &impl Bus) -> bool {
+    bus.family() == Family::Cougar && bus.read(FWSM) & 1 << 24 != 0
+}
+
+/// How the firmware left the adapter, for the log
+pub fn found(bus: &impl Bus) -> [(&'static str, u32); 8] {
+    [
+        ("ctrl", CTRL), ("status", STATUS), ("ext", EXT), ("rctl", RCTL),
+        ("tctl", TCTL), ("fwsm", FWSM), ("manc", MANC), ("extcnf", EXTCNF),
+    ]
+    .map(|(name, reg)| (name, bus.read(reg)))
 }
 
 pub const CTRL: u32 = 0;
@@ -64,6 +71,8 @@ pub const STATUS: u32 = 8;
 pub const EXT: u32 = 0x18;
 pub const MDIC: u32 = 0x20;
 pub const EXTCNF: u32 = 0xf00;
+const ICR: u32 = 0xc0;
+const IMC: u32 = 0xd8;
 pub const RCTL: u32 = 0x100;
 pub const TCTL: u32 = 0x400;
 pub const RX: u32 = 0x2800;
@@ -134,7 +143,7 @@ pub type Result<T> = core::result::Result<T, &'static str>;
 
 fn require_phy(bus: &impl Bus) -> Result<u32> {
     let held = bus.read(EXTCNF);
-    if held == u32::MAX || held & SWFLAG == 0 || management_busy(bus) {
+    if held == u32::MAX || held & SWFLAG == 0 || firmware_transfers(bus) {
         return Err("PHY arbitration lost");
     }
     Ok(held)
@@ -204,23 +213,82 @@ fn copper(bus: &mut impl Bus) -> Result<()> {
     Ok(())
 }
 
+const RST: u32 = 1 << 26;
+const PHY_RST: u32 = 1 << 31;
+const KABGTXD: u32 = 0x3004;
+
+/// No other driver is in charge, and no engine or old ring is left. RCTL and
+/// TCTL enable both queues, so the second one counts as well.
+fn idle(bus: &impl Bus) -> bool {
+    bus.read(EXT) & DRV_LOAD == 0
+        && (bus.read(RCTL) | bus.read(TCTL)) & ENABLE == 0
+        && bus.read(RX + 0x108) == 0
+        && bus.read(TX + 0x108) == 0
+        && [TX, TX + 0x100].iter().all(|q| bus.read(q + 0x10) == bus.read(q + TAIL))
+}
+
+/// Stop what a start over the network left running, and reset the MAC. The PHY
+/// keeps its connection, which the firmware may be using as well.
+fn stop(bus: &mut impl Bus) -> Result<()> {
+    let address = [bus.read(0x5400), bus.read(0x5404)];
+    bus.write(IMC, u32::MAX);
+    bus.write(RCTL, 0);
+    bus.write(TCTL, 8);
+    let _ = bus.read(STATUS);
+    bus.wait_us(10_000);
+    quiesce(bus)?;
+    for attempt in 0.. {
+        let held = bus.read(EXTCNF);
+        if held & SWFLAG == 0 {
+            bus.write(EXTCNF, held | SWFLAG);
+            if bus.read(EXTCNF) & SWFLAG != 0 {
+                break;
+            }
+        }
+        if attempt == 100 {
+            return Err("firmware owns PHY");
+        }
+        bus.wait_us(1000);
+    }
+    let ctrl = bus.read(CTRL);
+    bus.write(CTRL, ctrl | RST);
+    // Reading anything too early hangs the adapter.
+    bus.wait_us(20_000);
+    let ctrl = bus.read(CTRL);
+    if ctrl == u32::MAX || ctrl & RST != 0 {
+        return Err("PCH reset did not finish");
+    }
+    let held = bus.read(EXTCNF);
+    if held & SWFLAG != 0 {
+        bus.write(EXTCNF, held & !SWFLAG);
+    }
+    bus.write(IMC, u32::MAX);
+    let _ = bus.read(ICR);
+    bus.update(KABGTXD, 0, 0x0005_0000);
+    if bus.read(0x5404) & 1 << 31 == 0 {
+        bus.write(0x5400, address[0]);
+        bus.write(0x5404, address[1]);
+    }
+    Ok(())
+}
+
 pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
-    let ext = bus.read(EXT);
-    if management_busy(bus)
-        || ext & (DRV_LOAD | 0x800) != 0
-        || bus.read(CTRL) & 0x84000000 != 0
-        || bus.read(STATUS) == u32::MAX
-        || (bus.read(RCTL) | bus.read(TCTL)) & ENABLE != 0
-    {
-        return Err("PCH busy, resetting or in forced SMBus mode");
+    if bus.read(STATUS) == u32::MAX {
+        return Err("PCH inaccessible");
     }
-    // RCTL/TCTL enable both queues. Never expose an old second ring.
-    if bus.read(RX + 0x108) != 0 || bus.read(TX + 0x108) != 0 {
-        return Err("secondary firmware ring configured");
+    if firmware_transfers(bus) {
+        return Err("firmware uses the adapter");
     }
-    for q in [TX, TX + 0x100] {
-        if bus.read(q + 0x10) != bus.read(q + TAIL) {
-            return Err("pending firmware TX descriptors");
+    if bus.read(EXT) & FORCE_SMBUS != 0 {
+        return Err("PHY in forced SMBus mode");
+    }
+    if bus.read(CTRL) & (RST | PHY_RST) != 0 {
+        return Err("PCH resetting");
+    }
+    if !idle(bus) {
+        stop(bus)?;
+        if !idle(bus) {
+            return Err("firmware queues survived the reset");
         }
     }
     let low = bus.read(0x5400).to_le_bytes();
@@ -298,7 +366,7 @@ pub const LINK: u32 = 0xc3;
 /// Returns false while the firmware uses the PHY.
 pub fn tune(bus: &mut impl Bus, link: u32) -> Result<bool> {
     let held = bus.read(EXTCNF);
-    if management_busy(bus) || held & SWFLAG != 0 {
+    if firmware_transfers(bus) || held & SWFLAG != 0 {
         return Ok(false);
     }
     bus.write(EXTCNF, held | SWFLAG);
@@ -382,7 +450,7 @@ const FORCE_SMBUS: u32 = 1 << 11;
 
 fn answers(bus: &mut impl Bus) -> Result<bool> {
     let held = bus.read(EXTCNF);
-    if management_busy(bus) || held & SWFLAG != 0 {
+    if firmware_transfers(bus) || held & SWFLAG != 0 {
         return Ok(true); // In use, so it has power
     }
     bus.write(EXTCNF, held | SWFLAG);
@@ -406,7 +474,8 @@ pub fn connect(bus: &mut impl Bus) -> Result<()> {
     } else if bus.read(EXT) & FORCE_SMBUS == 0 {
         return Ok(());
     }
-    if management_busy(bus) || bus.read(FWSM) & 1 << 6 == 0 {
+    // Nothing else here takes the power of the PHY from the firmware.
+    if bus.read(FWSM) & (1 << 24 | 1 << 6) != 1 << 6 {
         return Err("firmware holds the PHY");
     }
     // The PHY gets 50 ms to load its settings.
@@ -434,7 +503,7 @@ pub fn connect(bus: &mut impl Bus) -> Result<()> {
 /// Stop new transactions first, drain existing requests, then disable PCI
 /// bus mastering before touching either firmware ring.
 pub fn quiesce(bus: &mut impl Bus) -> Result<()> {
-    if management_busy(bus) {
+    if firmware_transfers(bus) {
         return Err("firmware reclaimed controller");
     }
     let ctrl = bus.read(CTRL);
@@ -468,7 +537,7 @@ pub fn quiesce(bus: &mut impl Bus) -> Result<()> {
 /// platform reset. Never restart DMA against changed or firmware-owned rings.
 pub fn owns_queues(bus: &impl Bus, rx: u64, tx: u64, len: u32) -> bool {
     let ext = bus.read(EXT);
-    !management_busy(bus)
+    !firmware_transfers(bus)
         && ext != u32::MAX
         && ext & (DRV_LOAD | 0x800) == DRV_LOAD
         && bus.read(CTRL) & (0x84000000 | GIO_MASTER_DISABLE) == 0
@@ -498,8 +567,8 @@ fn queue(bus: &mut impl Bus, reg: u32, base: u64, len: u32) -> Result<()> {
 }
 
 pub fn configure(bus: &mut impl Bus, rx: u64, tx: u64, len: u32) -> Result<()> {
-    bus.write(0xd8, u32::MAX); // Poll mode: mask all causes before enabling DMA.
-    let _ = bus.read(0xc0);
+    bus.write(IMC, u32::MAX); // Poll mode: mask all causes before enabling DMA.
+    let _ = bus.read(ICR);
     queue(bus, RX, rx, len)?;
     queue(bus, TX, tx, len)?;
     // Disable NFS filtering to avoid the PCH UDP descriptor corruption

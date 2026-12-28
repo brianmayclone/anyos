@@ -152,6 +152,11 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     if !bus.command(cmd) {
         return Err("PCI command readback failed");
     }
+    let mut line = alloc::string::String::new();
+    for (name, value) in pch::found(&bus) {
+        let _ = core::fmt::Write::write_fmt(&mut line, format_args!(" {name}={value:x}"));
+    }
+    crate::serial_println!("[i219] 8086:{:04x} from the firmware:{}", p.device_id, line);
     let mut nic = Controller::new(bus, rx, tx)?;
     nic.start()?;
     super::register(Box::new(nic));
@@ -172,7 +177,7 @@ pub fn init(acpi: Option<&AcpiInfo>) -> bool {
             true
         }
         Err(reason) => {
-            crate::serial_verbose_println!("  i219: skipped: {}", reason);
+            crate::serial_println!("[WARN] i219: 8086:{:04x} not started: {}", p.device_id, reason);
             false
         }
     }
