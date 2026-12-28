@@ -541,10 +541,13 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     unsigned size = wxe_font_height(font);
     if (!size) return UINT32_MAX;
     const DwGlyph *glyph = dw_glyphs + id;
+    // The advance follows the selected cell even when no mask is requested.
+    int cell = wxe_fixed_width(dc);
+    int advance = cell ? cell : glyph_pixels(glyph->width, size);
     if (size > LARGE_TEXT && !format) { // GGO_METRICS needs no picture
         *metrics = (GdiGlyphMetrics){.width = glyph_pixels(glyph->xmax - glyph->xmin, size),
             .height = glyph_pixels(glyph->ymax - glyph->ymin, size), .x = glyph_pixels(glyph->left, size),
-            .y = glyph_pixels(glyph->ymax, size), .dx = glyph_pixels(glyph->width, size)};
+            .y = glyph_pixels(glyph->ymax, size), .dx = advance};
         return 0;
     }
     if (size > LARGE_GLYPH) return UINT32_MAX;
@@ -577,7 +580,7 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
             if (x >= x1) x1 = x + 1;
             if (y >= y1) y1 = y + 1;
         }
-    *metrics = (GdiGlyphMetrics){.dx = glyph_pixels(glyph->width, size)};
+    *metrics = (GdiGlyphMetrics){.dx = advance};
     if (!x1) { result = 0; goto done; }
     metrics->width = x1 - x0;
     metrics->height = y1 - y0;
