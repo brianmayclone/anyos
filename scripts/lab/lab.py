@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Try anyOS on test computers with real graphics cards, and end them again.
+
+    lab.py run JOB.json --output DIR              in a virtual machine on this computer
+    lab.py adopt NAME --number N --days D --hour EUR [--setup EUR]
+    lab.py run JOB.json --on NAME --output DIR [--end]
+    lab.py restart NAME | end NAME | status
+
+A rented computer is ordered by a person. "adopt" cancels it at once for the day
+after which it is not needed, so it ends even if this computer stays off, and
+writes its cost into the book. docs/hardware-lab.md describes the whole way.
+"""
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(ROOT / "tests/compat")]
+import book
+import hetzner
+import runner
+
+FAR = os.environ.get("ANYOS_LAB_FAR", "/root/anyos-lab")
+OVMF = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+
+
+def load(path):
+    job = {"firmware": OVMF, "files": []} | json.loads(path.read_text())
+    base = path.resolve().parent
+    for key in ("image", "firmware"):
+        job[key] = str((base / job[key]).resolve())
+    job["files"] = [str((base / file).resolve()) for file in job["files"]]
+    for test in job["tests"]:
+        if "image" in test:
+            raise SystemExit("A job has one image for all of its tests")
+        if "expect" not in test or "name" not in test:
+            raise SystemExit("Every test needs a name and what to expect")
+    return job
+
+
+def is_public(image):
+    """Only states of anyOS that everybody can see may leave this computer."""
+    manifest = Path(image).parent / "manifest.json"
+    if not manifest.exists():
+        raise SystemExit(f"{manifest} is missing. It has to name the commit of the image.")
+    commit = json.loads(manifest.read_text())["commit"]
+    if subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", commit, "origin/main"],
+                      stderr=subprocess.DEVNULL).returncode:
+        raise SystemExit(f"{commit[:10]} is not on origin/main, this image stays here")
+
+
+def run_here(job, output):
+    if any(t.get("devices", job.get("devices")) for t in job["tests"]):
+        raise SystemExit("The cards of this computer are never given to a guest")
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Lab/Hardware Lab")
+    import vm_preview
+    with (Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "anyos-lab-vm").open("w") as one:
+        import fcntl
+        try:
+            fcntl.flock(one, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Another guest of the lab is still running") from None
+        job["files_at"] = str(gather(job, output))
+        return runner.run(job, output, vm_preview.standalone_monitor)
+
+
+def gather(job, output):
+    folder = output / "files"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    for file in job["files"]:
+        shutil.copy2(file, folder)
+    return folder
+
+
+class Far:
+    """A rented Linux computer, reached with the SSH key of this user"""
+
+    def __init__(self, entry):
+        self.entry = entry
+        self.host = "root@" + entry["address"]
+        # Known hosts of the lab stay apart, rented addresses change owners.
+        self.options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+                        "-o", f"UserKnownHostsFile={book.STATE / ('hosts-' + entry['name'])}"]
+
+    def ssh(self, command, check=True):
+        return subprocess.run(["ssh", *self.options, self.host, command], check=check, capture_output=True, text=True)
+
+    def copy(self, *paths, back=False):
+        subprocess.run(["rsync", "-azS", "-e", "ssh " + " ".join(self.options), *paths], check=True)
+
+    def fresh(self):
+        """Restart Linux when a guest had the card since the last start."""
+        if self.ssh(f"test -e {runner.USED}", check=False).returncode:
+            return
+        boot = "cat /proc/sys/kernel/random/boot_id"
+        before = self.ssh(boot).stdout
+        self.ssh("systemctl reboot", check=False)
+        end = time.monotonic() + 600
+        while time.monotonic() < end:
+            time.sleep(10)
+            answer = self.ssh(boot, check=False)
+            if answer.returncode == 0 and answer.stdout != before:
+                return
+        raise SystemExit(f"The computer did not come back. Try: lab.py restart {self.entry['name']}")
+
+    def run(self, job, output):
+        results = []
+        self.ssh(f"mkdir -p {FAR}/files")
+        self.copy(job["image"], f"{self.host}:{FAR}/image")
+        self.copy(job["firmware"], f"{self.host}:{FAR}/firmware")
+        self.copy(str(HERE / "runner.py"), *job["files"], f"{self.host}:{FAR}/files/")
+        far = job | {"image": f"{FAR}/image", "firmware": f"{FAR}/firmware", "files_at": f"{FAR}/files", "work": FAR}
+        for test in job["tests"]:
+            self.fresh()
+            here = output / "job.json"
+            here.write_text(json.dumps(far | {"tests": [test]}))
+            self.copy(str(here), f"{self.host}:{FAR}/job.json")
+            # Goes on without this connection, the runner has its own deadline.
+            self.ssh(f"cd {FAR} && rm -rf out && setsid nohup python3 files/runner.py job.json out "
+                     "> runner.log 2>&1 < /dev/null &")
+            end = time.monotonic() + min(test.get("timeout", 120), runner.LONGEST) + 180
+            while self.ssh(f"test -e {FAR}/out/result.json", check=False).returncode:
+                if time.monotonic() > end or self.ssh("pgrep -f files/runner.py", check=False).returncode == 1 \
+                        and self.ssh(f"test -e {FAR}/out/result.json", check=False).returncode == 1:
+                    raise SystemExit("No result. The computer said:\n" + self.ssh(f"tail -20 {FAR}/runner.log", check=False).stdout)
+                time.sleep(5)
+            self.copy(f"{self.host}:{FAR}/out/", f"{output}/")
+            results += json.loads((output / "result.json").read_text())
+        (output / "result.json").write_text(json.dumps(results, indent=1) + "\n")
+        return results
+
+
+def adopt(args):
+    if args.days < 1 or args.days > 31:
+        raise SystemExit("Between one day and 31 days")
+    start = datetime.fromisoformat(args.since).astimezone(timezone.utc) if args.since else book.now()
+    day = (book.now() + timedelta(days=args.days)).date().isoformat()
+    entry = {"name": args.name, "number": args.number, "begin": start.isoformat(), "hour": args.hour,
+             "setup": args.setup, "latest": book.latest_end(day).isoformat()}
+    with book.opened() as pages:
+        if any(e["name"] == args.name for e in pages["computers"]):
+            raise SystemExit(f"The name {args.name} is in the book already")
+        # First of all the end. Even a computer over the limit gets one: it is
+        # rented already and must not go on for ever.
+        hetzner.cancel(args.number, day)
+        entry["address"] = hetzner.server(args.number)["server_ip"]
+        try:
+            gross = book.check(pages, entry)
+        except SystemExit:
+            print(f"The computer ends on {day} by itself. To end it now use https://robot.hetzner.com", file=sys.stderr)
+            raise
+        pages["computers"].append(entry)
+    print(f"{args.name} ends on {day} by itself. The month can cost {gross:.2f} EUR with VAT at most.")
+
+
+def end(name):
+    with book.opened() as pages:
+        entry = book.find(pages, name)
+        hetzner.cancel(entry["number"], "now")
+        entry["ended"] = book.now().isoformat()
+        print(f"{name} is cancelled. It cost about {book.cost(entry, book.now()) * vat():.2f} EUR with VAT.")
+
+
+def vat():
+    return 1 + book.limit()["vat"] / 100
+
+
+def status():
+    with book.opened() as pages:
+        month = book.now().isoformat()[:7]
+        for e in pages["computers"]:
+            state = "ended" if e.get("ended") else f"ends by {e['latest'][:16]} UTC"
+            moment = min(book.now(), book.last_moment(e))
+            print(f"{e['name']}: {state}, {book.cost(e, moment) * vat():.2f} EUR so far, "
+                  f"{book.cost(e, book.last_moment(e)) * vat():.2f} EUR at most")
+        print(f"{month}: {book.planned(pages, month) * vat():.2f} EUR at most, limit {book.limit()['month']:.2f} EUR")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    orders = parser.add_subparsers(dest="order", required=True)
+    p = orders.add_parser("run")
+    p.add_argument("job", type=Path)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--on", metavar="NAME", help="rented computer instead of this one")
+    p.add_argument("--end", action="store_true", help="end the rented computer afterwards, whatever happens")
+    p = orders.add_parser("adopt")
+    p.add_argument("name")
+    p.add_argument("--number", type=int, required=True, help="number of the computer at Hetzner")
+    p.add_argument("--days", type=int, required=True)
+    p.add_argument("--hour", type=float, required=True, help="price of an hour without VAT")
+    p.add_argument("--setup", type=float, default=0, help="price of the setup without VAT")
+    p.add_argument("--since", metavar="TIME", help="when the computer was handed over, such as 2026-12-28T14:00, now by default")
+    for order in ("restart", "end"):
+        orders.add_parser(order).add_argument("name")
+    orders.add_parser("status")
+    args = parser.parse_args()
+    if args.order == "adopt":
+        return adopt(args)
+    if args.order == "end":
+        return end(args.name)
+    if args.order == "status":
+        return status()
+    if args.order == "restart":
+        with book.opened() as pages:
+            hetzner.restart(book.find(pages, args.name)["number"])
+        return None
+    if args.end and not args.on:
+        parser.error("--end needs --on")
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    try:
+        job = load(args.job)
+        if args.on:
+            with book.opened() as pages:
+                entry = book.find(pages, args.on)
+            is_public(job["image"])
+            results = Far(entry).run(job, output)
+        else:
+            results = run_here(job, output)
+    finally:
+        if args.end:
+            end(args.on)
+    for r in results:
+        print(f"{r['result']:14} {r['name']}, {r.get('seconds', 0)} s, guest {r.get('end', 'not started')}")
+    return 0 if all(r["result"] == "PASS" for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

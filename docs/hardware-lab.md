@@ -1,0 +1,84 @@
+# Hardware Lab
+
+Most graphics drivers of anyOS were only checked against models. The lab tries
+them on real cards: in a computer that is rented for some days, or in an own
+one. `scripts/lab/lab.py` brings an image there, starts it, collects the serial
+log and a picture, and ends everything again.
+
+**State, December 28, 2026:** the whole way works with guests on the
+development computer, including the way through SSH with a stand-in for the
+rented computer. The web service of Hetzner was only checked against a model of
+its documented answers. No computer has been rented and no card was handed to a
+guest yet.
+
+## How a test runs
+
+The rented computer runs Linux. anyOS runs there in QEMU/KVM and gets the card
+through VFIO. This way the serial log always arrives, and a guest that stopped
+does not take the computer with it. Services that only rent containers, or
+virtual machines with their own images, are of no use: the driver needs the
+card itself.
+
+```sh
+python3 scripts/lab/lab.py run job.json --output build/lab            # here, without a card
+python3 scripts/lab/lab.py run job.json --on skylake --output build/lab
+```
+
+`job.json` names the image, the devices and the tests. Paths start at its folder:
+
+```json
+{"image": "anyos.img", "devices": ["0000:00:02.0"], "files": ["vfct.bin"],
+ "tests": [{"name": "start", "expect": "a line of the serial log", "fail": "another one",
+            "timeout": 120, "qemu": ["-acpitable", "file=@files/vfct.bin"]}]}
+```
+
+Every test gets a folder with `serial.log`, `screen.png` and `qemu.log`.
+`result.json` holds the results. The picture is the one of the virtual screen.
+What a card shows on its own connector can only be seen with the remote console
+of the provider.
+
+- All devices of an IOMMU group have to be named, otherwise the test does not start.
+- With a card the power button of the guest is pressed for up to 90 seconds.
+  Without a desktop anyOS reacts to it from the second minute on. A guest is only
+  ended hard after that, which can leave a card unusable until the next start.
+- After a guest had a card, Linux restarts before the next test.
+- Cards of the development computer are never handed over.
+
+## Money
+
+Nothing can be ordered with the tool. A person orders the computer and then
+tells the lab about it:
+
+```sh
+python3 scripts/lab/lab.py adopt skylake --number 321 --days 3 --hour 0.1357
+python3 scripts/lab/lab.py status
+python3 scripts/lab/lab.py end skylake
+```
+
+- `adopt` first cancels the computer for the last day. The provider ends it then,
+  even if the development computer stays off.
+- `~/.config/anyos-lab/limit.json`, such as `{"month": 25, "vat": 19}`, is the
+  limit of a month. The latest possible end counts, not the planned one. Without
+  this file the limit is zero.
+- `run … --end` ends the computer after the tests, also if they fail.
+- The access data of the web service are in `~/.config/anyos-lab/hetzner.json`
+  as `{"user": "…", "password": "…"}`, readable only by the user. They can order
+  computers as well, so they never leave the development computer.
+
+The tool computes the cost itself. The bill of the provider counts.
+
+## Rules on rented computers
+
+- Only images whose commit is on `origin/main`. `manifest.json` next to the image
+  has to name it. No keys and no private data.
+- Never write firmware, VBIOS, clocks, voltages or fan limits.
+- Results go to `driver-compatibility.json` with the words "rented hardware".
+
+## Checks
+
+```sh
+python3 tests/lab/rented.py                                      # model of the web service
+python3 tests/lab/local.py --build build --output build/lab-local   # guests on this computer
+python3 tests/lab/local.py --build build --output build/lab-off --off
+python3 tests/lab/local.py --build build --output build/lab-far --far
+```
