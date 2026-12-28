@@ -23,12 +23,14 @@ void mainCRTStartup(void) {
     if (!*arg) ExitProcess(42); // Standalone invocation.
     while (*arg == ' ') ++arg;
     W cwd[260], value[32];
-    if (GetCurrentDirectoryW(260, cwd) != 7 || !same(cwd, L"C:\\test")) ExitProcess(92);
+    if (!GetCurrentDirectoryW(260, cwd)) ExitProcess(92);
     if (same(arg, L"ansi")) {
+        if (!same(cwd, L"C:\\test")) ExitProcess(92);
         if (GetEnvironmentVariableW(L"WXE_CHILD", value, 32) != 5 ||
             !same(value, L"ascii")) ExitProcess(93);
         ExitProcess(38);
     }
+    if (!same(cwd, L"C:\\Windows")) ExitProcess(92);
     if (!same(arg, L"wide 42")) ExitProcess(94);
     if (GetEnvironmentVariableW(L"wxe_child", value, 32) != 5 ||
         !same(value, L"wide\u03a9")) ExitProcess(95);

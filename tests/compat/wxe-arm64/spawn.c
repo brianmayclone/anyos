@@ -59,7 +59,7 @@ static void wide(void) {
     si.out = si.err = writer;
     Child c;
     if (!CreateProcessW(L"C:\\test\\wxe-child.exe", command, 0, 0, 1,
-                        SUSPENDED | UNICODE_ENVIRONMENT, environment, L"C:\\test", &si, &c))
+                        SUSPENDED | UNICODE_ENVIRONMENT, environment, L"C:\\Windows", &si, &c))
         ExitProcess(62);
     if (!CloseHandle(writer) || !c.process || !c.thread || c.thread == c.process ||
         !c.pid || !c.tid) ExitProcess(63);

@@ -154,3 +154,4 @@
 2a4 Descriptor
 2a6 Peek
 30d NamedPipe
+30c TerminateChild

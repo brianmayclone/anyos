@@ -17,6 +17,7 @@ IMPORT u32 WxePeek(u32, void *, u32);
 IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 IMPORT uint64_t WxeSpawnChild(const void *, const void *, u32, const void *);
 IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+IMPORT int WxeTerminateChild(u32, u32);
 IMPORT u32 NtTerminateProcess(uintptr_t, u32);
 #include "spawn_shared.h"
 
@@ -47,6 +48,11 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         return 0;
     }
     uintptr_t process = result >> 32, own;
+    if (!process) {
+        WxeTerminateChild(id, 4);
+        SetLastError(4);
+        return 0;
+    }
     if (!WxeNativeDuplicate(UINTPTR_MAX, process, UINTPTR_MAX, &own, 0, 0, 2)) {
         u32 error = GetLastError();
         TerminateProcess(process, error);

@@ -15,8 +15,25 @@ EXPORT DWORD SuspendThread(HANDLE thread) {
     return (DWORD)WxeSuspend(thread, SUSPEND, 0);
 }
 
+extern HANDLE OpenThread(DWORD, int, DWORD);
+extern DWORD GetThreadId(HANDLE);
+extern DWORD GetLastError(void);
+extern void SetLastError(DWORD);
+extern int CloseHandle(HANDLE);
+static int context_op(HANDLE thread, DWORD mode, void *context) {
+    if (!FIRST(thread)) return WxeSuspend(thread, mode, context) != 0;
+    DWORD id = GetThreadId(thread);
+    HANDLE native = id ? OpenThread(0x18, 0, id) : 0;
+    if (!native) return 0;
+    int ok = WxeSuspend(native, mode, context) != 0;
+    DWORD error = GetLastError();
+    CloseHandle(native);
+    SetLastError(error);
+    return ok;
+}
+
 EXPORT int GetThreadContext(HANDLE thread, void *context) {
-    return WxeSuspend(thread, READ_CONTEXT, context) != 0;
+    return context_op(thread, READ_CONTEXT, context);
 }
 
 EXPORT int SetThreadContext(HANDLE thread, const void *context) {

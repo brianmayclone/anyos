@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "child.h"
 // Windows ARM64 kernel32 synchronization. All WXE services enter through
 // ntdll. The kernel owns named objects, waiting queues and TLS/FLS slots.
 #include <stdint.h>
@@ -109,6 +110,10 @@ EXPORT u32 WaitForMultipleObjects(u32 count, const Handle *handles, int all, u32
         SetLastError(87);
         return UINT32_MAX;
     }
+    Handle native[64];
+    for (u32 i = 0; i < count; ++i)
+        native[i] = FIRST(handles[i]) ? (Handle)OWNER(handles[i]) : handles[i];
+    handles = native;
     return all ? WxeWaitAll(count, handles, ms) : WxeWaitAny(count, handles, ms);
 }
 
