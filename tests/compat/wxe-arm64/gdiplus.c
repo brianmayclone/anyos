@@ -271,6 +271,68 @@ static void geometry(void) {
     }
 }
 
+API int GdipMeasureString(void *, const uint16_t *, int, void *, const RectF *, void *, RectF *, int *, int *);
+API int GdipCreateStringFormat(int, uint16_t, void **);
+API int GdipDeleteStringFormat(void *);
+API int GdipSetStringFormatAlign(void *, int);
+API int GdipSetStringFormatLineAlign(void *, int);
+API int GdipSetStringFormatFlags(void *, int);
+API int GdipSetStringFormatTrimming(void *, int);
+
+static void layout(void *g, void *font, void *brush) {
+    void *fmt;
+    int fit, lines;
+    RectF page = {0, 0, W, H}, box, line;
+    CHECK(234, !GdipCreateStringFormat(0, 0, &fmt));
+    CHECK(235, !GdipMeasureString(g, L"Hi", -1, font, &page, fmt, &line, &fit, &lines)
+               && fit == 2 && lines == 1 && line.h > 0 && line.h*2 <= H);
+    RectF narrow = {0, 0, line.w + 2, H};
+    CHECK(236, !GdipMeasureString(g, L"Hi Hi", -1, font, &narrow, fmt, &box, &fit, &lines)
+               && fit == 5 && lines == 2 && box.h == 2*line.h);
+    CHECK(237, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"Hi Hi", -1, font, &narrow, fmt, brush));
+    int rows[2] = {0};
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            if (pixels[y][x] & 0xffffff) {
+                CHECK(238, x < narrow.w && y < box.h);
+                ++rows[y >= line.h];
+            }
+    CHECK(239, rows[0] > 10 && rows[0] == rows[1]);
+    narrow.h = line.h;
+    CHECK(240, !GdipMeasureString(g, L"Hi Hi", -1, font, &narrow, fmt, &box, &fit, &lines)
+               && fit >= 2 && fit < 5 && lines == 1);
+    for (int i = 2; i >= 0; --i) {
+        CHECK(241, !GdipSetStringFormatAlign(fmt, i) && !GdipSetStringFormatLineAlign(fmt, i));
+        CHECK(242, !GdipMeasureString(g, L"Hi", 2, font, &page, fmt, &box, &fit, &lines)
+                   && box.x == i*(W-line.w)/2 && box.y == i*(H-line.h)/2);
+        CHECK(243, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"Hi", 2, font, &page, fmt, brush));
+        int ink = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < PITCH; ++x) {
+                if (x >= W) CHECK(244, !pixels[y][x]);
+                else if (pixels[y][x] & 0xffffff) {
+                    CHECK(245, x >= box.x-1 && x < box.x+box.w+1 && y >= box.y-1 && y < box.y+box.h+1);
+                    ++ink;
+                }
+            }
+        CHECK(246, ink == rows[0]);
+    }
+    static U reference[H][PITCH];
+    CHECK(247, !GdipSetStringFormatFlags(fmt, 0x1000));
+    CHECK(248, !GdipMeasureString(g, L"WW...", -1, font, &page, fmt, &box, &fit, &lines));
+    page.w = box.w;
+    CHECK(249, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"WW...", -1, font, &page, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) reference[y][x] = pixels[y][x];
+    CHECK(250, !GdipSetStringFormatTrimming(fmt, 3) && !GdipGraphicsClear(g, 0xff000000));
+    CHECK(251, !GdipMeasureString(g, L"WWWWWWWW", -1, font, &page, fmt, &box, &fit, &lines)
+               && lines == 1 && box.w <= page.w);
+    CHECK(252, !GdipDrawString(g, L"WWWWWWWW", -1, font, &page, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(253, reference[y][x] == pixels[y][x]);
+    CHECK(254, !GdipDeleteStringFormat(fmt));
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -307,6 +369,7 @@ void mainCRTStartup(void) {
             else CHECK(113, pixels[y][x] == (x < W ? 0xff000000u : 0));
         }
     CHECK(114, ink > 10);
+    layout(g, font, brush);
     CHECK(115, !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
     CHECK(116, !GdipDeletePen(pen) && !GdipDeleteBrush(brush));
     CHECK(117, !GdipDeleteGraphics(g));

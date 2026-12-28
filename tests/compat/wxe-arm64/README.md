@@ -191,6 +191,10 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The text probe measures a two-line wrap and a one-line height limit.
+It checks both rows of ink, near/center/far placement on both axes and
+the entire character-trimmed bitmap against an explicit “WW...” rendering.
+
 A padded 3×2 bitmap checks nearest-neighbor enlargement, scaled cropping,
 a quarter turn via three destination points and all eight RotateFlip modes.
 The probe compares pixel positions, dimensions and row padding.
