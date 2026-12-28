@@ -21,6 +21,12 @@ mod anchors;
 fn main() {
     println!("cargo:rerun-if-changed=stdole.rs");
     std::fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("stdole2.tlb"), stdole::library()).unwrap();
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
+        // ARM64 System32 comes from the staged native PE images. Only the
+        // architecture-neutral type library and native MSI decoder are built here.
+        build_lzx();
+        return;
+    }
     println!("cargo:rerun-if-changed=win32/double_click.h");
     println!("cargo:rerun-if-changed=win32/key_target.h");
     println!("cargo:rerun-if-changed=win32/control_kit.h");

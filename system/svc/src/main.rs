@@ -11,7 +11,7 @@ use libconf_schema::{default_bool, default_int, default_string, manifest, Servic
 
 anyos_std::entry!(main);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod prepare;
 mod recovery;
 
@@ -1428,7 +1428,7 @@ fn main() {
     }
     if cmd == "start-all" {
         cmd_start_all();
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if parts.get(1) == Some(&"--boot") {
             prepare::run();
         }

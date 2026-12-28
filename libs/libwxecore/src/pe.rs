@@ -55,7 +55,7 @@ impl PeInfo {
             _ => "unknown",
         }
     }
-
+    #[cfg(not(all(target_arch = "aarch64", target_os = "none")))]
     pub fn launchable_tier0(&self) -> bool {
         matches!(
             (self.machine, self.optional_magic),
@@ -236,3 +236,11 @@ pub use arm64::{inspect_arm64, inspect_arm64_reader};
 pub use arm64::preflight_reader;
 #[cfg(not(target_arch = "aarch64"))]
 pub use inspect_reader as preflight_reader;
+
+#[cfg(all(target_arch = "aarch64", target_os = "none"))]
+impl PeInfo {
+    pub fn launchable_tier0(&self) -> bool {
+        self.machine == 0xaa64 && self.optional_magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
+            && !self.is_dll && matches!(self.subsystem, 2 | 3)
+    }
+}

@@ -126,7 +126,7 @@ def portable(work):
     select('compare', 'CompareStringOrdinal')
 
 
-def build(work, out):
+def build(work, out, runtime_only=False):
     stubs(work)
     portable(work)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
@@ -170,6 +170,12 @@ def build(work, out):
         runtime + (arm / 'cxxrt_exports.txt').read_text(), ['ntdll', 'kernel32', 'ucrtbase'])
     dll('oleaut32', 'decimal64')
     build_ui(work, src, cc, run, thunks, dll)
+    if not runtime_only:
+        build_probes(work, images)
+    publish(images, out, runtime_only)
+
+
+def build_probes(work, images):
     tests = repo / 'tests/compat/wxe-arm64'
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
         obj = work / ('wxe-' + name + '.obj')
@@ -204,6 +210,8 @@ def build(work, out):
             work / 'vcruntime140.lib', work / 'kernel32.lib', work / 'ucrtbase.lib')
         images[exe.stem] = exe
 
+
+def publish(images, out, runtime_only):
     out.mkdir(parents=True, exist_ok=True)
     available = set()
     for name, pe in images.items():
@@ -215,6 +223,8 @@ def build(work, out):
             available.update((name, e) for e in exports)
         print(pe.name, len(exports), 'exports')
         shutil.copyfile(pe, out / pe.name)
+    if runtime_only:
+        return
     expected = {(dll.lower(), e) for dll, e, _ in manifest}
     missing = [f'{dll}.dll!{e}' for dll, e in sorted(expected - available)]
     (out / 'missing.txt').write_text('\n'.join(missing) + '\n')
@@ -223,6 +233,8 @@ def build(work, out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=repo / '.work/wxe-user')
+    parser.add_argument('--runtime-only', action='store_true',
+                        help='build only the runtime DLLs for a fresh image staging directory')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        build(Path(temp), args.output.resolve())
+        build(Path(temp), args.output.resolve(), args.runtime_only)

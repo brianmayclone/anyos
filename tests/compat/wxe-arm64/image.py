@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Exercise the installed ARM64 Windows runtime from the stock desktop."""
+import argparse
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from run import Guest
+
+PROGRAMS = ("wxe-console.exe", "wxe-window.exe")
+
+
+def stage(work, image, fixtures, mkimage):
+    # Stage only the programs. DLLs have to come from the normal image.
+    folder = work / "add/System/var/wxe/drive_c/test"
+    folder.mkdir(parents=True)
+    for program in PROGRAMS:
+        shutil.copyfile(fixtures / program, folder / program)
+    disk = work / "test.img"
+    shutil.copyfile(image, disk)
+    size, remain = divmod(disk.stat().st_size, 1024 * 1024)
+    if remain:
+        raise ValueError("Expected a raw anyOS disk with a whole number of MiB")
+    subprocess.run([mkimage.resolve(), "--arm64", "--image-size", str(size),
+                    "--sysroot", "add", "--output", disk.name], cwd=work, check=True,
+                   stdout=subprocess.DEVNULL)
+
+
+def desktop(guest):
+    guest.wait_login_ready()
+    time.sleep(1.5)
+    # Stock account picker, standard user. No installer elevation.
+    for key in ("down", "down", "right"):
+        guest.key(key)
+    time.sleep(.8)
+    guest.key("ret")
+    guest.wait(rb"authentication complete, uid=1000\b|identity switched to uid=1000\b", 30)
+    time.sleep(4)
+    guest.open_terminal()
+    for program in PROGRAMS:
+        guest.enter("wxe /System/var/wxe/drive_c/test/" + program)
+        out = guest.finish_windows(42)
+        if program == PROGRAMS[0] and b"wxe-console OK threads=4 rounds=100000" not in out:
+            raise RuntimeError("Missing console output")
+        print(f"PASS Terminal {program} exit 42", flush=True)
+
+
+def check(work, kernel):
+    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
+            "-m", "1G", "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
+            "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device",
+            "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=on",
+            "-device", "virtio-blk-device,drive=d0", "-display", "none", "-nic", "none",
+            "-monitor", "unix:mon,server=on,wait=off", "-serial", "file:serial", "-no-reboot"]
+    with subprocess.Popen(args, cwd=work) as proc, socket.socket(socket.AF_UNIX) as monitor:
+        try:
+            monitor.settimeout(10)
+            for _ in range(100):
+                if (work / "mon").exists() or proc.poll() is not None:
+                    break
+                time.sleep(.1)
+            monitor.connect(str(work / "mon"))
+            desktop(Guest(proc, monitor, work / "serial", True))
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+if __name__ == "__main__":
+    build = Path("build/arm64")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kernel", type=Path, default=build / "kernel.elf")
+    parser.add_argument("--image", type=Path, default=build / "anyos.img")
+    parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="wxe-arm64-") as tmp:
+        work = Path(tmp)
+        stage(work, options.image, options.fixtures, build / "tools/mkimage")
+        try:
+            check(work, options.kernel)
+        except Exception:
+            if (work / "serial").exists():
+                for line in (work / "serial").read_text(errors="replace").splitlines()[-100:]:
+                    if "wxe" in line.lower() or "panic" in line.lower():
+                        print(line, file=sys.stderr)
+            raise

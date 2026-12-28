@@ -1,10 +1,15 @@
 use alloc::string::String;
+#[cfg(target_arch = "aarch64")]
+include!("rootfs_arm64.rs");
+#[cfg(not(target_arch = "aarch64"))]
 use alloc::vec::Vec;
 use anyos_std::fs;
 
 use crate::config::WxeConfig;
+#[cfg(not(target_arch = "aarch64"))]
 use crate::runtime_files::{self, Expected};
 
+#[cfg(not(target_arch = "aarch64"))]
 const DLL_MANIFEST: &str = "\
 ntdll.dll
 kernelbase.dll
@@ -148,6 +153,7 @@ avrt.dll
 avicap32.dll
 ";
 
+#[cfg(not(target_arch = "aarch64"))]
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v4 (relocatable Win64 profile images)
 # format: dll!export=route
@@ -5902,6 +5908,7 @@ api-ms-win-core-profile-l1-1-0.dll!QueryPerformanceCounter=forward:kernelbase.dl
 api-ms-win-core-profile-l1-1-0.dll!QueryPerformanceFrequency=forward:kernelbase.dll!QueryPerformanceFrequency
 ";
 
+#[cfg(not(target_arch = "aarch64"))]
 const UI_ROUTES: &str = "\
 # WXE UI route manifest v1
 # format: dll!export=route
@@ -6938,6 +6945,7 @@ win32u.dll!NtGdiPatBlt=anyui-kernel:gdi:pat-blt
 win32u.dll!NtGdiBitBlt=anyui-kernel:gdi:bit-blt
 ";
 
+#[cfg(not(target_arch = "aarch64"))]
 const ANYUI_BINDINGS: &str = "\
 # WXE libanyui binding manifest v1
 # format: wxe-route=libanyui-export[,notes]
@@ -7017,6 +7025,7 @@ const NT_SERVICES: &str = "\
 /// `cmdroutes::cmd_dlls()` so their exports carry real implementation code
 /// instead of forwarders. These base DLLs are built from the static
 /// `DLL_ROUTES`/`UI_ROUTES` manifests.
+#[cfg(not(target_arch = "aarch64"))]
 const BASE_DLLS: &[&str] = &[
     "kernelbase.dll",
     "kernel32.dll",
@@ -7146,12 +7155,14 @@ const BASE_DLLS: &[&str] = &[
 ];
 
 /// Native path of services.exe if it has an automatic service to start.
+#[cfg(not(target_arch = "aarch64"))]
 pub fn automatic_services(config: &WxeConfig) -> Option<String> {
     crate::msi::service::automatic(&config.drive_c)
         .then(|| join(&config.system32(), "services.exe"))
 }
 
 /// Every file whose content comes from this program and never changes.
+#[cfg(not(target_arch = "aarch64"))]
 fn expected_files(config: &WxeConfig) -> Vec<Expected> {
     let system = |name: &str| join(&config.system32(), name);
     let drive = |path: &str| join(&config.drive_c, path);
@@ -7176,12 +7187,14 @@ fn expected_files(config: &WxeConfig) -> Vec<Expected> {
 
 /// Starting a second program must leave installed DLLs alone. Check the
 /// complete generated set so an interrupted first installation can resume.
+#[cfg(not(target_arch = "aarch64"))]
 pub fn runtime_ready(config: &WxeConfig) -> bool {
     runtime_files::verify(config, &expected_files(config)) && rest_ready(config)
 }
 
 /// The same before a program starts. Files that have not changed since
 /// `runtime_ready` are not read again.
+#[cfg(not(target_arch = "aarch64"))]
 pub fn runtime_unchanged(config: &WxeConfig) -> bool {
     let files = expected_files(config);
     (runtime_files::unchanged(config, &files) || runtime_files::verify(config, &files)) && rest_ready(config)
@@ -7200,14 +7213,24 @@ fn rest_ready(config: &WxeConfig) -> bool {
         return false;
     }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
-        && crate::cmdroutes::cmd_dlls()
-            .chain(BASE_DLLS.iter().copied())
-            .all(|dll| {
-                let mut st = [0; 7];
-                fs::stat(&installed_dll_path(config, dll), &mut st) == 0
-                    && st[0] == 0
-                    && st[1] >= 512
-            })
+        && {
+            #[cfg(target_arch = "aarch64")]
+            {
+                fs::read_to_vec(&join(&config.db, "dll-manifest"))
+                    .is_ok_and(|manifest| manifest == DLL_MANIFEST.as_bytes())
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                crate::cmdroutes::cmd_dlls()
+                    .chain(BASE_DLLS.iter().copied())
+                    .all(|dll| {
+                        let mut st = [0; 7];
+                        fs::stat(&installed_dll_path(config, dll), &mut st) == 0
+                            && st[0] == 0
+                            && st[1] >= 512
+                    })
+            }
+        }
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
         && (!path_exists(ICONS) || path_exists(&join(&config.drive_c, "Windows/WXEIcons")))
         && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
@@ -7414,6 +7437,7 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         ok = false;
     }
 
+    #[cfg(not(target_arch = "aarch64"))]
     if !install_contrib_cmd(config) {
         ok = false;
     }
@@ -7434,16 +7458,32 @@ pub fn expected_dlls() -> &'static [&'static str] {
     BASE_DLLS
 }
 
+// A prefix may have been used by either processor family. Recognize
+// an old generated command processor without relying on the Intel
+// build products being present in a native ARM64 installation.
+
+/// Whether a cmd.exe comes from WXE. It names itself in its answer to "ver".
+pub(crate) fn own_command(image: &[u8]) -> bool {
+    let mark: alloc::vec::Vec<u8> = "WXE command processor".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    image.windows(mark.len()).any(|part| part == mark)
+}
+
+#[cfg(not(target_arch = "aarch64"))]
 static MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
+#[cfg(not(target_arch = "aarch64"))]
 static SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
+#[cfg(not(target_arch = "aarch64"))]
 static NATIVE_IMAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nativeimages.exe"));
+#[cfg(not(target_arch = "aarch64"))]
 static MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
 /// The part of .NET Framework that Windows itself provides.
+#[cfg(not(target_arch = "aarch64"))]
 static MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
 /// System programs for each width.
+#[cfg(not(target_arch = "aarch64"))]
 static PROGRAMS: [(&str, &[u8]); 9] = [
     ("Windows/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer64.exe"))),
     ("Windows/SysWOW64/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer32.exe"))),
@@ -7458,32 +7498,39 @@ static PROGRAMS: [(&str, &[u8]); 9] = [
 ];
 /// The command processor. A copy of the Windows one that the user has placed
 /// there stays.
+#[cfg(not(target_arch = "aarch64"))]
 static COMMAND: [(&str, &[u8]); 2] = [
     ("Windows/System32/cmd.exe", include_bytes!(concat!(env!("OUT_DIR"), "/cmd64.exe"))),
     ("Windows/SysWOW64/cmd.exe", include_bytes!(concat!(env!("OUT_DIR"), "/cmd32.exe"))),
 ];
-/// Whether a cmd.exe comes from WXE. It names itself in its answer to "ver".
-pub(crate) fn own_command(image: &[u8]) -> bool {
-    let mark: alloc::vec::Vec<u8> = "WXE command processor".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    image.windows(mark.len()).any(|part| part == mark)
-}
 /// Type descriptions of the Windows Runtime classes that WXE has.
+#[cfg(not(target_arch = "aarch64"))]
 static METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Windows.Networking.winmd"));
+#[cfg(not(target_arch = "aarch64"))]
 const METADATA_PATHS: [&str; 2] = [
     "Windows/System32/WinMetadata/Windows.Networking.winmd",
     "Windows/SysWOW64/WinMetadata/Windows.Networking.winmd",
 ];
+#[cfg(not(target_arch = "aarch64"))]
 static DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
+#[cfg(not(target_arch = "aarch64"))]
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
+#[cfg(not(target_arch = "aarch64"))]
 static SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
+#[cfg(not(target_arch = "aarch64"))]
 static LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
+#[cfg(not(target_arch = "aarch64"))]
 static ATL_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/atl.dll"));
+#[cfg(not(target_arch = "aarch64"))]
 static MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
+#[cfg(not(target_arch = "aarch64"))]
 static WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
+#[cfg(not(target_arch = "aarch64"))]
 static WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
 // PE32 resolves kernel32, DirectX exports to the shared runtime. File-based version
 // queries through GetSystemDirectoryW must see that same image.
+#[cfg(not(target_arch = "aarch64"))]
 const PE32_RUNTIME_PATHS: [&str; 7] = [
     "Windows/SysWOW64/wxe32.dll",
     "Windows/SysWOW64/kernel32.dll",
@@ -7497,10 +7544,12 @@ const PE32_RUNTIME_PATHS: [&str; 7] = [
 
 /// The VC redistributable can replace the unversioned compatibility image.
 /// Compare with the exact generated bytes before transferring ownership.
+#[cfg(not(target_arch = "aarch64"))]
 pub(crate) fn generated_runtime(name: &str) -> bool {
     name.eq_ignore_ascii_case("Windows/System32/vcruntime140.dll")
 }
 
+#[cfg(not(target_arch = "aarch64"))]
 pub(crate) fn redistributable_fallback(name: &str, data: &[u8]) -> Option<alloc::vec::Vec<u8>> {
     if !generated_runtime(name) {
         return None;
@@ -7515,6 +7564,7 @@ pub(crate) fn redistributable_fallback(name: &str, data: &[u8]) -> Option<alloc:
     Some(crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed))
 }
 
+#[cfg(not(target_arch = "aarch64"))]
 pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     let mut ok = true;
     for path in PE32_RUNTIME_PATHS {
@@ -7617,6 +7667,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.
 /// Absent contrib is not an error — the rootfs is still valid without cmd.exe.
+#[cfg(not(target_arch = "aarch64"))]
 fn install_contrib_cmd(config: &WxeConfig) -> bool {
     let src = join(&config.root, "contrib/cmd.exe");
     if !path_exists(&src) {

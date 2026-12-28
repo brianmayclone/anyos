@@ -60,7 +60,7 @@ meta = json.loads(subprocess.check_output(["cargo", "metadata", "--quiet", "--no
 packages = {t["name"]: p["name"] for p in meta["packages"] for t in p["targets"] if "bin" in t["kind"]}
 programs = {"System/compositor/compositor": "compositor"}
 apps = {}
-small = set("amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
+small = set("wxe wxelaunch wxeui amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
 for service in Path("sysroot/System/etc/svc").iterdir():
     if service.is_file():
         small.update(re.findall(r"^exec=/System/bin/([\w.-]+)", service.read_text(), re.M))
@@ -137,6 +137,9 @@ def stage(root):
                    "System/CrashDialog.app", "System/etc/wifi", "Libraries", "Applications",
                    "Users/Shared/ftp", "tmp"):
         (root / folder).mkdir(parents=True, exist_ok=True)
+    # Keep ARM64 inputs separate from the writable Windows prefix.
+    run(sys.executable, "-B", "scripts/arm64/build-wxe-user.py", "--runtime-only",
+        "--output", root / "System/Library/WXE/arm64")
     run("python3", "scripts/build_translations.py", "sysroot/System/translations",
         root / "System/translations")
     config = Path("config").resolve()

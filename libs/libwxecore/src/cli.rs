@@ -27,7 +27,7 @@ macro_rules! log_fatal {
         println!("[FATAL]\t{}", alloc::format!($($arg)*))
     };
 }
-
+#[cfg(not(target_arch = "aarch64"))]
 pub fn run_cli(raw: &str) {
     if raw == "--msi-pipe" {
         crate::msi::worker::run();
@@ -769,10 +769,12 @@ fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &
         };
         arguments = crate::file_types::arguments(&crate::start_menu::file_types(config), &link.target, &file);
     }
+    #[cfg(target_arch = "aarch64")]
+    return native::execute(config, &program, &arguments, false).map(|_| ());
+    #[cfg(not(target_arch = "aarch64"))]
     launch(&program, &[&arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
 }
-
-/// Desktop opens are always literal native paths, never CLI subcommands.
+#[cfg(not(target_arch = "aarch64"))] // Literal desktop paths, never CLI subcommands
 pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !path.starts_with('/') || path.len() > 255 || path.contains(['"', '\0', '\r', '\n']) {
         return Err("WXE cannot open this file name.");
@@ -809,9 +811,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !package {
         return Err("This installation package is damaged or incomplete. Download it again.");
     }
-    // The native installer shows what it installs and where. Packages with
-    // actions or files next to them need the Windows one. It runs as a 32-bit
-    // program because most packages bring 32-bit actions.
+    // Packages with external files or actions need the 32-bit Windows installer.
     match crate::msi::install::run(&config.drive_c, path, false, true) {
         Err(crate::msi::transaction::UNSUPPORTED) => {}
         result => {
@@ -892,7 +892,7 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     }
     launch(&native_path, arguments)
 }
-
+#[cfg(not(target_arch = "aarch64"))]
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     let result = inspect_file(native_path);
     let Ok(pe) = result else {
@@ -1696,10 +1696,11 @@ fn read_line(buf: &mut [u8]) -> usize {
     pos
 }
 
-/// Diagnose the image without preparing an Intel runtime or requesting a spawn.
 #[cfg(target_arch = "aarch64")]
-fn run(config: &WxeConfig, _build: &str, args: &[&str]) -> Option<u32> {
-    inspect(config, args);
-    log_error!("wxe run: Windows execution on ARM64 is not available");
-    None
-}
+#[path = "cli_arm64.rs"]
+mod native;
+
+#[cfg(target_arch = "aarch64")]
+pub use native::{open_document, run_cli};
+#[cfg(target_arch = "aarch64")]
+use native::launch;
