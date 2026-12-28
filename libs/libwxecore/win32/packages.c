@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "appmodel.h"
 #include "package_inventory.h"
+#include "package_manager.h"
 extern u16 wxe_uppercase(u16);
 
 // Windows.Management.Deployment.PackageManager. This projection exposes
@@ -283,7 +284,7 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return 0;
     }
     if (!supports(o->kind, which))
-        return NO_INTERFACE;
+        return o->kind == MANAGER ? package_manager_part(o, which, out) : NO_INTERFACE;
     retain(o);
     *out = o;
     return 0;
