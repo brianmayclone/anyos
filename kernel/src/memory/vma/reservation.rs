@@ -105,6 +105,8 @@ struct Pages {
     pieces: Vec<Vec<Page>>, // empty: every page is as at the start
     count: usize,
     committed: bool,
+    #[cfg(feature = "kunit")]
+    fail_next_piece: bool,
 }
 
 const PIECE: usize = 512;
@@ -135,6 +137,10 @@ impl Pages {
         }
         let piece = &mut self.pieces[index / PIECE];
         if piece.is_empty() {
+            #[cfg(feature = "kunit")]
+            if core::mem::take(&mut self.fail_next_piece) {
+                return None;
+            }
             piece.try_reserve_exact(PIECE).ok()?;
             let committed = self.committed;
             piece.resize_with(PIECE, || if committed { Page::Committed } else { Page::Reserved });
@@ -150,6 +156,11 @@ pub(crate) struct SharedPages {
 }
 
 impl SharedPages {
+    #[cfg(feature = "kunit")]
+    pub(super) fn fail_next_piece(&self) {
+        self.pages.lock().fail_next_piece = true;
+    }
+
     pub(crate) fn new(size: u64) -> Option<Arc<Self>> {
         Self::filled(size, None)
     }
@@ -164,7 +175,11 @@ impl SharedPages {
         let mut pieces = Vec::new();
         pieces.try_reserve_exact(count.div_ceil(PIECE)).ok()?;
         pieces.resize_with(count.div_ceil(PIECE), Vec::new);
-        let pages = Spinlock::new(Pages { pieces, count, committed: room.is_some() });
+        let pages = Spinlock::new(Pages {
+            pieces, count, committed: room.is_some(),
+            #[cfg(feature = "kunit")]
+            fail_next_piece: false,
+        });
         Some(Arc::new(Self { pages, _room: room }))
     }
 }
@@ -490,11 +505,18 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
         let first = view.offset + ((start - r.base) / 4096) as usize;
         let limit = view.offset + ((end - r.base) / 4096) as usize;
         let mut pages = view.pages.pages.lock();
-        for index in first..limit {
-            if !pages.reserved(index) {
-                continue;
+        if pages.committed {
+            return true;
+        }
+        // Prepare every piece before making any change visible in any view.
+        // On failure the new entries still describe the original reserved pages.
+        for piece in first / PIECE..=(limit - 1) / PIECE {
+            if pages.entry(piece * PIECE).is_none() {
+                return false;
             }
-            let Some(page) = pages.entry(index) else { return false };
+        }
+        for index in first..limit {
+            let page = &mut pages.pieces[index / PIECE][index % PIECE];
             if matches!(page, Page::Reserved) {
                 *page = Page::Committed;
             }

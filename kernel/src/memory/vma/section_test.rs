@@ -24,6 +24,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
     let before = large_pages();
     init_process(FIRST, u64::from(MMAP_BASE));
     init_process(SECOND, u64::from(MMAP_BASE));
+    commit_across_pieces(ctx);
     round(ctx, before);
     destroy_process(FIRST);
     destroy_process(SECOND);
@@ -81,4 +82,31 @@ fn round(ctx: &mut TestContext, before: usize) {
         ctx.expect_true(whole(at + 8192) == Some((at, at + 12288, 4, true)), "only one is committed");
         ctx.expect_true(whole(at + 12288) == Some((at, at + VIEW, 0, true)), "the rest is reserved");
     }
+}
+
+fn commit_across_pieces(ctx: &mut TestContext) {
+    let Some(pages) = SharedPages::new(VIEW) else {
+        ctx.expect_true(false, "reserve two pieces");
+        return;
+    };
+    let (Some(a), Some(b)) = (view(FIRST, &pages, 0), view(SECOND, &pages, 0)) else {
+        ctx.expect_true(false, "map both views of the reservation");
+        return;
+    };
+    let edge = 512 * 4096;
+    let start = a + edge - 8192;
+    let end = a + edge + 4096;
+    ctx.expect_true(reservation::commit(FIRST, start, start + 4096, 4), "commit an earlier page");
+    let old = frame(FIRST, start);
+    pages.fail_next_piece();
+    ctx.expect_true(!reservation::commit(FIRST, start, end, 4), "the second piece cannot be allocated");
+    let other = b + edge - 4096;
+    let state = |at| reservation::query(SECOND, at).map(|(_, end, _, now, _)| (end, now));
+    ctx.expect_true(state(other) == Some((b + VIEW, 0)), "neither side of the boundary was committed");
+    ctx.expect_true(old.is_some() && frame(SECOND, other - 4096) == old, "the old frame survives failure");
+    ctx.expect_true(reservation::commit(FIRST, start, end, 4), "retry across the boundary");
+    ctx.expect_true(state(other) == Some((other + 8192, 4)), "both pages are now committed");
+    ctx.expect_true(frame(SECOND, other - 4096) == old, "retry preserves the old frame");
+    free_region64(FIRST, a, VIEW);
+    free_region64(SECOND, b, VIEW);
 }
