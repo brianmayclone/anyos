@@ -1,6 +1,6 @@
 //! The settings file of a Forger server.
 extern crate alloc;
-#[path = "../../apps/forger/src/net"]
+#[path = "../../libs/libforger/src/net"]
 mod net {
     pub mod access;
     pub mod hosting;

@@ -1,11 +1,11 @@
 //! Sleeping, and the name of the chosen thing, in Forger. Run: sh tests/graphics/forger_host.sh
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/held.rs"]
+#[path = "../../libs/libforger/src/held.rs"]
 mod held;
-#[path = "../../apps/forger/src/rest.rs"]
+#[path = "../../libs/libforger/src/rest.rs"]
 mod rest;
 
 #[test]

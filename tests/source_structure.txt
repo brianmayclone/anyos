@@ -156,9 +156,7 @@ include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/rfc2822.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/rules/engine.rs
 include tools/assistsign/src/rules.rs -> drivers/module/image.rs
 include tools/assistsign/src/rules.rs -> drivers/module/permit.rs
-include tools/forger-textures/main.rs -> apps/forger/src/block.rs
 include tools/forger-textures/main.rs -> apps/forger/src/logo.rs
-include tools/forger-textures/main.rs -> apps/forger/src/math.rs
 include tools/forger-textures/main.rs -> apps/forger/src/textures.rs
 include tools/surf-host/src/main.rs -> apps/surf/src/http/cookie_date.rs
 size 2000 apps/anybench/src/main.rs

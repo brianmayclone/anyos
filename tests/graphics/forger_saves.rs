@@ -3,72 +3,72 @@
 #![allow(dead_code)]
 extern crate alloc;
 extern crate self as anyos_std;
-#[path = "../../apps/forger/src/tokamak.rs"]
+#[path = "../../libs/libforger/src/tokamak.rs"]
 mod tokamak;
-#[path = "../../apps/forger/src/reactor.rs"]
+#[path = "../../libs/libforger/src/reactor.rs"]
 mod reactor;
-#[path = "../../apps/forger/src/research.rs"]
+#[path = "../../libs/libforger/src/research.rs"]
 mod research;
-#[path = "../../apps/forger/src/lab.rs"]
+#[path = "../../libs/libforger/src/lab.rs"]
 mod lab;
-#[path = "../../apps/forger/src/archery.rs"]
+#[path = "../../libs/libforger/src/archery.rs"]
 mod archery;
-#[path = "../../apps/forger/src/angling.rs"]
+#[path = "../../libs/libforger/src/angling.rs"]
 mod angling;
-#[path = "../../apps/forger/src/fire.rs"]
+#[path = "../../libs/libforger/src/fire.rs"]
 mod fire;
-#[path = "../../apps/forger/src/hearth.rs"]
+#[path = "../../libs/libforger/src/hearth.rs"]
 mod hearth;
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/circuit.rs"]
+#[path = "../../libs/libforger/src/circuit.rs"]
 mod circuit;
-#[path = "../../apps/forger/src/inventory.rs"]
+#[path = "../../libs/libforger/src/inventory.rs"]
 mod inventory;
-#[path = "../../apps/forger/src/life.rs"]
+#[path = "../../libs/libforger/src/life.rs"]
 mod life;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
-#[path = "../../apps/forger/src/net.rs"]
+#[path = "../../libs/libforger/src/net.rs"]
 mod net;
-#[path = "../../apps/forger/src/noise.rs"]
+#[path = "../../libs/libforger/src/noise.rs"]
 mod noise;
-#[path = "../../apps/forger/src/rest.rs"]
+#[path = "../../libs/libforger/src/rest.rs"]
 mod rest;
-#[path = "../../apps/forger/src/clock.rs"]
+#[path = "../../libs/libforger/src/clock.rs"]
 mod clock;
-#[path = "../../apps/forger/src/plants.rs"]
+#[path = "../../libs/libforger/src/plants.rs"]
 mod plants;
-#[path = "../../apps/forger/src/physics.rs"]
+#[path = "../../libs/libforger/src/physics.rs"]
 mod physics;
-#[path = "../../apps/forger/src/machines.rs"]
+#[path = "../../libs/libforger/src/machines.rs"]
 mod machines;
-#[path = "../../apps/forger/src/sim.rs"]
+#[path = "../../libs/libforger/src/sim.rs"]
 mod sim;
-#[path = "../../apps/forger/src/diving.rs"]
+#[path = "../../libs/libforger/src/diving.rs"]
 mod diving;
-#[path = "../../apps/forger/src/survival.rs"]
+#[path = "../../libs/libforger/src/survival.rs"]
 mod survival;
-#[path = "../../apps/forger/src/weather.rs"]
+#[path = "../../libs/libforger/src/weather.rs"]
 mod weather;
-#[path = "../../apps/forger/src/land.rs"]
+#[path = "../../libs/libforger/src/land.rs"]
 mod land;
-#[path = "../../apps/forger/src/relief.rs"]
+#[path = "../../libs/libforger/src/relief.rs"]
 mod relief;
-#[path = "../../apps/forger/src/world.rs"]
+#[path = "../../libs/libforger/src/world.rs"]
 mod world;
-#[path = "../../apps/forger/src/beacon.rs"]
+#[path = "../../libs/libforger/src/beacon.rs"]
 mod beacon;
-#[path = "../../apps/forger/src/story.rs"]
+#[path = "../../libs/libforger/src/story.rs"]
 mod story;
-#[path = "../../apps/forger/src/campaign.rs"]
+#[path = "../../libs/libforger/src/campaign.rs"]
 mod campaign;
-#[path = "../../apps/forger/src/outside.rs"]
+#[path = "../../libs/libforger/src/outside.rs"]
 mod outside;
 
 #[path = "../../apps/forger/src/save.rs"]
 mod save;
-#[path = "../../apps/forger/src/goals.rs"]
+#[path = "../../libs/libforger/src/goals.rs"]
 mod goals;
 #[path = "../../libs/stdlib/src/collections/mod.rs"]
 pub mod collections;
@@ -110,7 +110,7 @@ mod files {
         crate::fs::write_bytes(path, data).is_ok()
     }
 }
-#[path = "../../apps/forger/src/gait.rs"]
+#[path = "../../libs/libforger/src/gait.rs"]
 mod gait;
 
 use life::Species;

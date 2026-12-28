@@ -1,25 +1,25 @@
 //! Exercise production rules without a window or a running anyOS image.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../apps/forger/src/research.rs"]
+#[path = "../../libs/libforger/src/research.rs"]
 mod research;
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/inventory.rs"]
+#[path = "../../libs/libforger/src/inventory.rs"]
 mod inventory;
-#[path = "../../apps/forger/src/noise.rs"]
+#[path = "../../libs/libforger/src/noise.rs"]
 mod noise;
-#[path = "../../apps/forger/src/diving.rs"]
+#[path = "../../libs/libforger/src/diving.rs"]
 mod diving;
-#[path = "../../apps/forger/src/survival.rs"]
+#[path = "../../libs/libforger/src/survival.rs"]
 mod survival;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
-#[path = "../../apps/forger/src/land.rs"]
+#[path = "../../libs/libforger/src/land.rs"]
 mod land;
-#[path = "../../apps/forger/src/relief.rs"]
+#[path = "../../libs/libforger/src/relief.rs"]
 mod relief;
-#[path = "../../apps/forger/src/world.rs"]
+#[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
 use inventory::{Inventory, MATERIALS};

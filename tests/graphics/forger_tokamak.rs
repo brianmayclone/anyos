@@ -1,5 +1,5 @@
 //! The rules of the Tokamak alone.
-#[path = "../../apps/forger/src/tokamak.rs"]
+#[path = "../../libs/libforger/src/tokamak.rs"]
 mod tokamak;
 
 use tokamak::*;

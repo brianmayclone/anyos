@@ -3,7 +3,7 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/render/fireworks.rs"]
 mod fireworks;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
 
 use fireworks::Fireworks;

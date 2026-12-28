@@ -11,6 +11,7 @@ for lib in "$root"/libs/*; do
     [ "${lib##*/}" = libnoise ] || ln -s "$lib" "$work/libs/"
 done
 ln -s "$root/apps" "$work/libs/apps"
+ln -s "$root/libs" "$work/libs/libs"
 cp "$root/tests/graphics/forger_gate.rs" "$work/libs/libnoise/tests/"
 cd "$work/libs/libnoise"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/build/check/noise}" cargo +stable test -j8 --features host --target x86_64-unknown-linux-gnu "$@"

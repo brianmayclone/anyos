@@ -1,17 +1,15 @@
 //! Paints the materials of Forger while anyOS is built, so the game only has
 //! to load them. Usage: forger-textures FOLDER
+//! It is compiled against libs/libforger, see cmake/BuildTools.cmake.
 #![allow(dead_code)]
 extern crate alloc;
 
-#[path = "../../apps/forger/src/block.rs"]
-mod block;
 #[path = "../../apps/forger/src/logo.rs"]
 mod logo;
-#[path = "../../apps/forger/src/math.rs"]
-mod math;
 #[path = "../../apps/forger/src/textures.rs"]
 mod textures;
 
+use libforger::{block, math};
 use textures::store;
 
 const THREADS: usize = 4;

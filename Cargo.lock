@@ -1541,6 +1541,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libconf_schema",
+ "libforger",
  "libgl_client",
  "libnoise",
  "libphysics_client",
@@ -2156,6 +2157,10 @@ dependencies = [
  "anyos_std",
  "dynlink",
 ]
+
+[[package]]
+name = "libforger"
+version = "0.1.0"
 
 [[package]]
 name = "libgdbremote"

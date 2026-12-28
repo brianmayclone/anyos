@@ -116,6 +116,7 @@ get_filename_component(_CARGO_DIR "${CARGO_EXECUTABLE}" DIRECTORY)
 find_program(RUSTC_EXECUTABLE rustc HINTS "${_CARGO_DIR}" "$ENV{HOME}/.cargo/bin" REQUIRED)
 set(FORGER_TEXTURES_DIR "${CMAKE_BINARY_DIR}/forger/textures")
 set(_FORGER_TEXTURES_TOOL "${CMAKE_BINARY_DIR}/buildsystem/forger-textures${CMAKE_EXECUTABLE_SUFFIX}")
+set(_FORGER_CORE "${CMAKE_BINARY_DIR}/buildsystem/liblibforger.rlib")
 set(_FORGER_SRC "${CMAKE_SOURCE_DIR}/apps/forger/src")
 set(FORGER_TEXTURES
   "${FORGER_TEXTURES_DIR}/logo.tex"
@@ -127,13 +128,15 @@ set(FORGER_TEXTURES
 add_custom_command(
   OUTPUT ${FORGER_TEXTURES}
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/buildsystem"
-  COMMAND ${RUSTC_EXECUTABLE} --edition 2021 -O -Awarnings
+  COMMAND ${RUSTC_EXECUTABLE} --edition 2021 -O -Awarnings --crate-type rlib --crate-name libforger
+    -o "${_FORGER_CORE}" "${CMAKE_SOURCE_DIR}/libs/libforger/src/lib.rs"
+  COMMAND ${RUSTC_EXECUTABLE} --edition 2021 -O -Awarnings --extern "libforger=${_FORGER_CORE}"
     -o "${_FORGER_TEXTURES_TOOL}" "${CMAKE_SOURCE_DIR}/tools/forger-textures/main.rs"
   COMMAND "${_FORGER_TEXTURES_TOOL}" "${FORGER_TEXTURES_DIR}"
   DEPENDS
     "${CMAKE_SOURCE_DIR}/tools/forger-textures/main.rs"
-    "${_FORGER_SRC}/block.rs"
-    "${_FORGER_SRC}/math.rs"
+    "${CMAKE_SOURCE_DIR}/libs/libforger/src/block.rs"
+    "${CMAKE_SOURCE_DIR}/libs/libforger/src/math.rs"
     "${_FORGER_SRC}/logo.rs"
     "${_FORGER_SRC}/textures.rs"
     "${_FORGER_SRC}/textures/fine.rs"

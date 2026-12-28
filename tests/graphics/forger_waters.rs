@@ -1,21 +1,21 @@
 //! The level of the rivers, and snow on roofs that slides when it gets warm.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/land.rs"]
+#[path = "../../libs/libforger/src/land.rs"]
 mod land;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
-#[path = "../../apps/forger/src/noise.rs"]
+#[path = "../../libs/libforger/src/noise.rs"]
 mod noise;
-#[path = "../../apps/forger/src/physics.rs"]
+#[path = "../../libs/libforger/src/physics.rs"]
 mod physics;
-#[path = "../../apps/forger/src/relief.rs"]
+#[path = "../../libs/libforger/src/relief.rs"]
 mod relief;
-#[path = "../../apps/forger/src/weather.rs"]
+#[path = "../../libs/libforger/src/weather.rs"]
 mod weather;
-#[path = "../../apps/forger/src/world.rs"]
+#[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
 

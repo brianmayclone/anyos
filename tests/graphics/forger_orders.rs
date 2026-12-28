@@ -1,7 +1,7 @@
 //! Orders to a running server.
 extern crate alloc;
 
-#[path = "../../apps/forger/src/net/orders.rs"]
+#[path = "../../libs/libforger/src/net/orders.rs"]
 mod orders;
 use orders::{read, Order};
 

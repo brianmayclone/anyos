@@ -31,7 +31,7 @@ const CHUNK_X: usize = 16;
 pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
 const CHUNK_SIZE: usize = CHUNK_X * CHUNK_Y * CHUNK_Z;
-pub(crate) const SEA_LEVEL: i32 = 64;
+pub const SEA_LEVEL: i32 = 64;
 /// A chunk grows by this many layers.
 const LAYERS: usize = 16;
 /// Everything beside a column or a chunk.

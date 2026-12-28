@@ -2,11 +2,11 @@
 //! its end, answers change what comes, and saves keep all of it.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
-#[path = "../../apps/forger/src/story.rs"]
+#[path = "../../libs/libforger/src/story.rs"]
 mod story;
 
 use std::collections::BTreeSet;

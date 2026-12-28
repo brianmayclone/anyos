@@ -1,7 +1,7 @@
 //! Calling again after a broken connection.
 extern crate alloc;
 
-#[path = "../../apps/forger/src/net/retry.rs"]
+#[path = "../../libs/libforger/src/net/retry.rs"]
 #[allow(dead_code)]
 mod retry;
 use retry::{Next, Retry, SILENCE};

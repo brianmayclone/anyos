@@ -1,6 +1,6 @@
 //! Running in Forger. Run: sh tests/graphics/forger_host.sh
 
-#[path = "../../apps/forger/src/gait.rs"]
+#[path = "../../libs/libforger/src/gait.rs"]
 mod gait;
 use gait::Gait;
 

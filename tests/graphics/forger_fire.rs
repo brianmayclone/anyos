@@ -1,27 +1,27 @@
 //! Fire: fuel and air, wind, rain, water and closed rooms.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/fire.rs"]
+#[path = "../../libs/libforger/src/fire.rs"]
 mod fire;
-#[path = "../../apps/forger/src/hearth.rs"]
+#[path = "../../libs/libforger/src/hearth.rs"]
 mod hearth;
-#[path = "../../apps/forger/src/life.rs"]
+#[path = "../../libs/libforger/src/life.rs"]
 mod life;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
-#[path = "../../apps/forger/src/noise.rs"]
+#[path = "../../libs/libforger/src/noise.rs"]
 mod noise;
-#[path = "../../apps/forger/src/plants.rs"]
+#[path = "../../libs/libforger/src/plants.rs"]
 mod plants;
-#[path = "../../apps/forger/src/physics.rs"]
+#[path = "../../libs/libforger/src/physics.rs"]
 mod physics;
-#[path = "../../apps/forger/src/land.rs"]
+#[path = "../../libs/libforger/src/land.rs"]
 mod land;
-#[path = "../../apps/forger/src/relief.rs"]
+#[path = "../../libs/libforger/src/relief.rs"]
 mod relief;
-#[path = "../../apps/forger/src/world.rs"]
+#[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
 use block::*;

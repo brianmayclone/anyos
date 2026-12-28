@@ -1,9 +1,12 @@
 //! The way into a server of Forger, with honest, clumsy and hostile guests.
 extern crate alloc;
-#[path = "../../apps/forger/src/net"]
+#[path = "../.."]
 mod net {
+    #[path = "libs/libforger/src/net/access.rs"]
     pub mod access;
+    #[path = "apps/forger/src/net/gate.rs"]
     pub mod gate;
+    #[path = "libs/libforger/src/net/rules.rs"]
     pub mod rules;
 }
 use net::access::*;

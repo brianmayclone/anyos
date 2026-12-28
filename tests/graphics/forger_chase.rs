@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 #[path = "../../apps/forger/src/chase.rs"]
 mod chase;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
 
 use chase::Chase;

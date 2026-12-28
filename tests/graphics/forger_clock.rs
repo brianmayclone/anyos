@@ -1,8 +1,8 @@
 //! The time of day in Forger, without a window.
 
-#[path = "../../apps/forger/src/clock.rs"]
+#[path = "../../libs/libforger/src/clock.rs"]
 mod clock;
-#[path = "../../apps/forger/src/outside.rs"]
+#[path = "../../libs/libforger/src/outside.rs"]
 mod outside;
 
 use std::sync::atomic::{AtomicU32, Ordering};

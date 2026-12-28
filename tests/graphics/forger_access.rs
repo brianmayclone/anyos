@@ -1,6 +1,6 @@
 //! Who gets into a server of Forger.
 extern crate alloc;
-#[path = "../../apps/forger/src/net/access.rs"]
+#[path = "../../libs/libforger/src/net/access.rs"]
 mod access;
 use access::*;
 

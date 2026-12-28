@@ -1,6 +1,6 @@
 //! Breath under water, with and without gear.
 #![allow(dead_code)]
-#[path = "../../apps/forger/src/diving.rs"]
+#[path = "../../libs/libforger/src/diving.rs"]
 mod diving;
 use diving::{Breath, BOTTLE, LUNGS};
 

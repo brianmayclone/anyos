@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 extern crate alloc;
 
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod math;
 #[path = "../../apps/forger/src/render/skin.rs"]
 mod skin;

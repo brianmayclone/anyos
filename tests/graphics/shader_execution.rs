@@ -13,7 +13,7 @@ mod lexer;
 mod lower;
 #[path = "../../libs/libgl/src/rasterizer/math.rs"]
 mod gl_math;
-#[path = "../../apps/forger/src/math.rs"]
+#[path = "../../libs/libforger/src/math.rs"]
 mod forger_math;
 /// libgl and Forger both call theirs `math`.
 pub mod math {
@@ -386,19 +386,19 @@ fn floor_ray_moves_with_the_soft_body_axes() {
     assert!((wide[0] - narrow[0]).abs() > 0.01, "{wide:?} {narrow:?}");
 }
 
-#[path = "../../apps/forger/src/block.rs"]
+#[path = "../../libs/libforger/src/block.rs"]
 mod block;
-#[path = "../../apps/forger/src/noise.rs"]
+#[path = "../../libs/libforger/src/noise.rs"]
 mod noise;
 #[path = "../../apps/forger/src/render/surface.rs"]
 mod surface;
 #[path = "../../apps/forger/src/textures.rs"]
 mod textures;
-#[path = "../../apps/forger/src/land.rs"]
+#[path = "../../libs/libforger/src/land.rs"]
 mod land;
-#[path = "../../apps/forger/src/relief.rs"]
+#[path = "../../libs/libforger/src/relief.rs"]
 mod relief;
-#[path = "../../apps/forger/src/world.rs"]
+#[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
 mod forger_water {

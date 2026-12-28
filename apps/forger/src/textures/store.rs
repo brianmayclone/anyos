@@ -56,8 +56,8 @@ const KEY: u64 = {
         include_bytes!("../textures.rs"),
         include_bytes!("fine.rs"),
         include_bytes!("blocks.rs"),
-        include_bytes!("../block.rs"),
-        include_bytes!("../math.rs"),
+        include_bytes!("../../../../libs/libforger/src/block.rs"),
+        include_bytes!("../../../../libs/libforger/src/math.rs"),
         include_bytes!("../logo.rs"),
     ];
     let mut sum = 0xcbf2_9ce4_8422_2325_u64;
