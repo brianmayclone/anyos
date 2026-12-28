@@ -64,6 +64,7 @@ pub const COLUMNS: [&[Group]; 2] = [
                 line(&["J"], "Diary of a campaign"),
                 line(&["H"], "Call a helper, give orders"),
                 line(&["T"], "Write to other players"),
+                line(&["/"], "Commands"),
                 line(&["F1"], "This page"),
                 line(&["Esc"], "Pause"),
                 // The window of these versions takes the keys itself.

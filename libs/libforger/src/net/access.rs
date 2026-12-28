@@ -77,6 +77,8 @@ pub struct Member {
     pub name: String,
     pub key: Key,
     pub banned: bool,
+    /// May use commands.
+    pub trusted: bool,
 }
 
 #[derive(Default)]
@@ -89,7 +91,7 @@ pub struct Access {
 }
 
 /// Names that look the same are the same.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
@@ -170,7 +172,7 @@ impl Access {
             Some(_) => Err(No::Taken),
             None if !self.limits.newcomers || self.members.len() >= MEMBERS => Err(No::Closed),
             None => {
-                self.members.push(Member { name: String::from(name), key, banned: false });
+                self.members.push(Member { name: String::from(name), key, banned: false, trusted: false });
                 Ok(())
             }
         }
@@ -181,6 +183,18 @@ impl Access {
         let Some(m) = self.members.iter_mut().find(|m| same(&m.name, name)) else { return false };
         m.banned = banned;
         true
+    }
+
+    /// Let somebody use commands, or no longer. Only a name with a key can be
+    /// trusted, so nobody gets it by taking the name.
+    pub fn trust(&mut self, name: &str, trusted: bool) -> bool {
+        let Some(m) = self.members.iter_mut().find(|m| same(&m.name, name)) else { return false };
+        m.trusted = trusted;
+        true
+    }
+
+    pub fn trusts(&self, name: &str) -> bool {
+        self.members.iter().any(|m| m.trusted && !m.banned && same(&m.name, name))
     }
 
     /// Free a name, for somebody who lost the key.

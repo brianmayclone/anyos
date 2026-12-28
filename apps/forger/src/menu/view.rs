@@ -21,6 +21,8 @@ pub struct Input {
     pub adjust: i32,
     pub text: Option<char>,
     pub erase: bool,
+    /// The key that deletes what is chosen.
+    pub delete: bool,
     /// Text from another program.
     pub pasted: String,
 }
@@ -39,6 +41,14 @@ pub struct View<'a> {
 }
 
 pub const ROW: i32 = 40;
+
+/// What was done with a line that can be deleted.
+#[derive(PartialEq)]
+pub enum Pick {
+    Nothing,
+    Open,
+    Delete,
+}
 
 impl View<'_> {
     /// Register a control. Returns whether it is chosen and was activated.
@@ -218,5 +228,38 @@ impl View<'_> {
             self.p.text(x + 54, y + 24, 11, QUIET, note);
         }
         pressed
+    }
+
+    /// The same with a bin at its right end. It is part of the line: the
+    /// keyboard goes from line to line and uses the delete key.
+    pub fn item_with_bin(&mut self, x: i32, y: i32, w: i32, icon: crate::block::Id, title: &str, note: &str) -> Pick {
+        const BIN: i32 = 44;
+        let me = self.count;
+        let pressed = self.item(x, y, w, icon, title, note);
+        let left = x + w - BIN;
+        let (mx, my) = self.input.mouse;
+        let over = (left..x + w).contains(&mx) && (y..y + 44).contains(&my);
+        if over {
+            self.p.fill(left + 4, y + 4, BIN - 8, 36, 7, 0x50E05040);
+        }
+        self.bin(left + 14, y + 13, if over { TEXT } else { QUIET });
+        if self.focus == me && self.input.delete || pressed && self.input.clicked && over {
+            Pick::Delete
+        } else if pressed {
+            Pick::Open
+        } else {
+            Pick::Nothing
+        }
+    }
+
+    /// A bin, 16 wide and 18 high.
+    fn bin(&self, x: i32, y: i32, color: u32) {
+        self.p.fill(x + 5, y, 6, 2, 0, color);
+        self.p.fill(x, y + 2, 16, 2, 0, color);
+        self.p.fill(x + 2, y + 6, 2, 12, 0, color);
+        self.p.fill(x + 12, y + 6, 2, 12, 0, color);
+        self.p.fill(x + 4, y + 16, 8, 2, 0, color);
+        self.p.fill(x + 6, y + 6, 1, 8, 0, color);
+        self.p.fill(x + 9, y + 6, 1, 8, 0, color);
     }
 }

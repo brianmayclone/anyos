@@ -419,7 +419,19 @@ An endless land with villages, weather and seasons, drawn through libgl
   percent of the players have to sleep for the night to pass, chat, greeting. A server that is
   open to the internet does not start without a password unless `open = yes`.
   `Forger --tell=ORDER` gives the running server an order: `stop`, `save`,
-  `who`, `say TEXT`, `kick`, `ban`, `pardon` and `forget` with a name
+  `who`, `say TEXT`, `kick`, `ban`, `pardon`, `forget`, `trust` and `distrust`
+  with a name
+- Commands: `/` opens a line that lists what fits while you type. Tab completes,
+  the arrow keys up and down bring back earlier commands. `/time 7:30` (or
+  `morning`, `noon`, `evening`, `night`), `/weather clear|cloudy|rain|storm`,
+  `/tp X Z`, `/tp X Y Z`, `/tp NAME`, `/tp start`, `/give THING [COUNT] [NAME]`
+  with the names of things in your language, and the orders of a server. Alone
+  and as the host of a game you may use all of them. Guests may only use `/who`
+  and `/help`, until the owner trusts them: `/trust NAME`, on a server without a
+  window `Forger --tell=trust NAME`. Trust belongs to the key of a player, not
+  to the name alone, and is kept in `names.txt` beside the world. `trust`,
+  `distrust` and `stop` stay with the owner, and trusted players cannot send
+  away or ban each other
 - The campaign with several players: one story for all, told by the host or a
   server. Everybody has talks and races of their own, answers count for all
 - Worlds are saved with everything that stands and moves in them

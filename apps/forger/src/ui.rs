@@ -39,6 +39,8 @@ pub mod desk;
 pub mod panel;
 #[path = "ui/ring.rs"]
 pub mod ring;
+#[path = "ui/prompt.rs"]
+mod prompt;
 #[path = "ui/bench.rs"]
 pub mod bench;
 
@@ -417,7 +419,7 @@ pub fn draw_company(s: &crate::state::GameState) {
     chart::draw(s);
     diary::draw(s);
     // Messages stand above a talk.
-    let mut y = tale.map_or(h - 120, |top| (top - 6).max(120)) - s.talk.len() as i32 * 19;
+    let mut y = tale.map_or(h - 120, |top| (top - 6).max(120)) - s.talk.len() as i32 * 19 - prompt::tall(s);
     let (left, room) = crate::touch::messages(w);
     let folded = s.talk.iter().flat_map(|(line, _)| if room > 0 { crate::paint::wrap(line, 13, room) } else { alloc::vec![line.clone()] });
     let folded: alloc::vec::Vec<_> = folded.collect();
@@ -426,10 +428,7 @@ pub fn draw_company(s: &crate::state::GameState) {
         shaded(c, left, y, line);
         y += 19;
     }
-    if let Some(line) = &s.chat {
-        p.fill(8, h - 114, w / 2, 24, 6, 0xB0101418);
-        c.draw_text(14, h - 109, 0xFFFFFFFF, 1, 13, &format!("{}_", line));
-    }
+    prompt::draw(s);
     if s.orders {
         draw_orders(s);
     }

@@ -23,5 +23,6 @@ pub fn put(lines: &mut Vec<Line>, line: String, told: bool, now: u32) {
 }
 
 pub fn forget(lines: &mut Vec<Line>, now: u32) {
-    lines.retain(|(_, then)| now.wrapping_sub(*then) < STAYS);
+    // A line may be newer than `now`, which was read when the picture began.
+    lines.retain(|(_, then)| (now.wrapping_sub(*then) as i32) < STAYS as i32);
 }

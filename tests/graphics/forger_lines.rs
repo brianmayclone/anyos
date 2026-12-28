@@ -26,3 +26,17 @@ fn only_the_last_lines_stay() {
     (0..9).for_each(|i| put(&mut l, i.to_string(), true, i));
     assert_eq!((l.len(), l[0].0.as_str()), (6, "3"));
 }
+
+#[test]
+fn a_line_newer_than_the_picture_stays() {
+    let mut all = Vec::new();
+    put(&mut all, "here".into(), true, 1005);
+    forget(&mut all, 1000);
+    assert_eq!(all.len(), 1);
+    forget(&mut all, 10_005);
+    assert!(all.is_empty());
+    // Also where the clock of the system starts over.
+    put(&mut all, "here".into(), true, 3);
+    forget(&mut all, u32::MAX - 2);
+    assert_eq!(all.len(), 1);
+}

@@ -6,6 +6,8 @@
 pub mod access;
 #[path = "net/client.rs"]
 pub mod client;
+#[path = "net/commands.rs"]
+pub mod commands;
 #[path = "net/hosting.rs"]
 pub mod hosting;
 #[path = "net/naming.rs"]

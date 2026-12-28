@@ -11,6 +11,7 @@ use crate::logo;
 use crate::net::hosting::Plan;
 use crate::net::rules::Rules;
 use crate::paint::*;
+use crate::save::WorldSummary;
 use crate::session::Session;
 use crate::settings::GameSettings;
 use crate::state::{AppMode, GameState};
@@ -19,6 +20,8 @@ use crate::state::{AppMode, GameState};
 mod about;
 #[path = "menu/campaign.rs"]
 mod campaign;
+#[path = "menu/delete.rs"]
+mod delete;
 #[path = "menu/hosting.rs"]
 mod hosting;
 #[path = "menu/keys.rs"]
@@ -27,7 +30,7 @@ mod keys;
 mod settings;
 #[path = "menu/view.rs"]
 mod view;
-use view::{Input, View};
+use view::{Input, Pick, View};
 
 const LEFT: i32 = 44;
 const PANEL_W: i32 = 520;
@@ -62,6 +65,8 @@ pub struct Menu {
     part: u8,
     /// Where the page with the keys was opened.
     keys_from: Option<AppMode>,
+    /// The world to delete, as long as the question is open.
+    doomed: Option<WorldSummary>,
 }
 
 /// What a page wants. Done after drawing, when nothing is borrowed.
@@ -77,6 +82,9 @@ enum Action {
     /// Begin the campaign.
     Story,
     World(String),
+    /// Ask whether to delete this world.
+    Doom(WorldSummary),
+    Delete(String),
     Join(String),
     Open(bool),
     /// Copy the invitation.
@@ -143,6 +151,7 @@ impl Menu {
             ui::KEY_RIGHT => input.adjust = 1,
             ui::KEY_ENTER => input.enter = true,
             ui::KEY_BACKSPACE => input.erase = true,
+            ui::KEY_DELETE => input.delete = true,
             _ if ch == ' ' as u32 && !self.writing => input.enter = true,
             _ => input.text = char::from_u32(ch).filter(|c| ch != 0 && !c.is_control()),
         }
@@ -166,6 +175,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
     let p = Painter::new(&s.canvas);
     let mut v = View { p, icons: &s.icons, input, focus: m.focus, count: 0, writing: false, blink };
     let action = match s.app_mode {
+        _ if m.doomed.is_some() => m.doomed.as_ref().and_then(|world| delete::draw(world, &mut v)),
         AppMode::MainMenu => start(m, &mut v),
         AppMode::Paused => pause_page(&mut v, s),
         AppMode::WorldSelect => worlds(m, &mut v, s),
@@ -336,15 +346,22 @@ fn worlds(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
     }
     for (i, world) in list.iter().skip(at).take(room).enumerate() {
         let icon = [block::GRASS, block::SAND, block::SNOW, block::STONE, block::CLAY][world.seed as usize % 5];
-        if v.item(x, y + i as i32 * LINE, w - 10, icon, &world.name, "") {
-            out = Some(Action::World(world.id.clone()));
-        }
+        out = chosen(v.item_with_bin(x, y + i as i32 * LINE, w - 10, icon, &world.name, ""), world).or(out);
     }
     bar(v, x + w - 4, y, at, room, list.len());
     if v.button(x, foot, 120, t("Back"), false) {
         out = Some(Action::Back);
     }
     out
+}
+
+/// What a line of the lists of worlds and stories asks for.
+fn chosen(pick: Pick, world: &WorldSummary) -> Option<Action> {
+    match pick {
+        Pick::Nothing => None,
+        Pick::Open => Some(Action::World(world.id.clone())),
+        Pick::Delete => Some(Action::Doom(world.clone())),
+    }
 }
 
 fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
@@ -420,6 +437,20 @@ fn perform(s: &mut GameState, action: Action) {
             }
         }
         Action::World(id) => open_world(s, &id),
+        Action::Doom(world) => {
+            refresh_menu_state(s);
+            s.menu.doomed = Some(world);
+        }
+        Action::Delete(id) => {
+            // Nothing may write the world once more after it is gone.
+            crate::saver::settle();
+            let done = crate::save::delete_world(&id);
+            s.world_summaries = crate::save::load_world_summaries();
+            refresh_menu_state(s);
+            if !done {
+                s.menu.status = String::from(t("The world could not be deleted completely. Try it again."));
+            }
+        }
         Action::Join(address) => join(s, &address),
         Action::Open(true) => {
             let title = s.current_world_name.clone();
@@ -508,6 +539,9 @@ fn resume(s: &mut GameState) {
 
 /// One step back, as the escape key and the buttons do it.
 pub fn back(s: &mut GameState) {
+    if s.menu.doomed.is_some() {
+        return refresh_menu_state(s);
+    }
     match s.app_mode {
         AppMode::Paused => return resume(s),
         AppMode::Keys => match s.menu.keys_from.take() {
@@ -585,6 +619,7 @@ pub fn refresh_menu_state(s: &mut GameState) {
     m.focus = 0;
     m.scroll = 0;
     m.writing = false;
+    m.doomed = None;
     s.canvas.focus();
 }
 

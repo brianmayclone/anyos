@@ -85,6 +85,7 @@ pub struct GameState {
     pub lift_hints: u8,
     /// The line being written.
     pub chat: Option<String>,
+    pub past: crate::session::console::Past,
     /// The orders for the helper are open.
     pub orders: bool,
     /// The name of what was chosen last.
@@ -215,6 +216,7 @@ impl GameState {
             lessons,
             lift_hints: 0,
             chat: None,
+            past: Default::default(),
             orders: false,
             held: Default::default(),
             rest: Default::default(),

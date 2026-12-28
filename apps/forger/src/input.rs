@@ -2,8 +2,6 @@
 //! they steer the player or call what `session` can do. Nothing is decided
 //! here about what a deed does.
 
-use alloc::string::String;
-
 use libanyui_client::KeyEvent;
 use libgl_client as gl;
 
@@ -282,14 +280,15 @@ pub fn place_targeted_block(s: &mut GameState) {
 /// Keys while a line is written or an order chosen. False if the key is for
 /// the game.
 pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
-    use libanyui_client::{KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE};
+    use libanyui_client::{KEY_BACKSPACE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
+    use session::console;
     if let Some(line) = &mut s.chat {
         match key {
             KEY_ESCAPE => s.chat = None,
-            KEY_ENTER => {
-                let line = s.chat.take().unwrap_or_default();
-                session::talk(s, &line);
-            }
+            KEY_ENTER => console::send(s),
+            KEY_TAB => console::complete(s),
+            KEY_UP => console::leaf(s, true),
+            KEY_DOWN => console::leaf(s, false),
             KEY_BACKSPACE => {
                 line.pop();
             }
@@ -307,8 +306,8 @@ pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         match key {
             KEY_ESCAPE => s.diary = None,
             KEY_ENTER => ui::diary::pin(s),
-            libanyui_client::KEY_UP => ui::diary::step(s, -1),
-            libanyui_client::KEY_DOWN => ui::diary::step(s, 1),
+            KEY_UP => ui::diary::step(s, -1),
+            KEY_DOWN => ui::diary::step(s, 1),
             _ if ch == 'j' as u32 || ch == 'J' as u32 => s.diary = None,
             // Walking goes on while one reads.
             _ => return false,
@@ -336,10 +335,8 @@ pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         return true;
     }
     match char::from_u32(ch) {
-        Some('t' | 'T') if s.session.online() => {
-            s.player.clear_keys();
-            s.chat = Some(String::new());
-        }
+        Some('t' | 'T') if s.session.online() => console::write(s, ""),
+        Some('/') => console::write(s, "/"),
         Some('j' | 'J') if s.campaign.is_some() && !s.backpack => {
             s.sheet = None;
             s.diary = Some(0);

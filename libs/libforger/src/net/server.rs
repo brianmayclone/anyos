@@ -30,6 +30,8 @@ const FAST: f32 = 18.0;
 /// Messages per second, and how many may come at once.
 const RATE: f32 = 90.0;
 const BURST: f32 = 240.0;
+/// Seconds between two commands of a guest.
+const PAUSE: f32 = 0.3;
 /// Seconds between two pictures of the scene.
 const BEAT: f32 = 0.05;
 /// Bytes waiting for a guest before pictures of the scene are left out, and
@@ -67,6 +69,8 @@ pub struct Guest {
     messages: f32,
     dig: f32,
     strike: f32,
+    /// Until the next command.
+    pause: f32,
     way: f32,
     silent: f32,
     bodies: Vec<u32>,
@@ -122,6 +126,8 @@ pub struct Server {
     pub host: Option<String>,
     /// Name and what happened, for the host.
     pub news: Vec<(String, Notice)>,
+    /// Commands of guests. Whoever has the door looks whether they may.
+    pub asked: Vec<(u32, String)>,
     next: u32,
     beat: f32,
     hour_in: f32,
@@ -159,6 +165,13 @@ fn ice(sim: &Sim) -> ToGuest {
     ToGuest::Ice { holes: sim.world.ice.holes.clone(), strains: sim.world.ice.strains.clone(), breaks: sim.world.ice.breaks }
 }
 
+impl Guest {
+    /// The name proven at the gate.
+    pub fn proven(&self) -> Option<&str> {
+        self.called.as_deref()
+    }
+}
+
 impl Server {
     pub fn new(survival: bool, day_seconds: u32, host: Option<String>) -> Self {
         Self {
@@ -176,6 +189,7 @@ impl Server {
             greeting: String::new(),
             host,
             news: Vec::new(),
+            asked: Vec::new(),
             next: HOST + 1,
             beat: 0.0,
             hour_in: 0.0,
@@ -213,6 +227,7 @@ impl Server {
             messages: BURST,
             dig: 0.0,
             strike: 0.0,
+            pause: 0.0,
             way: 4.0,
             silent: 0.0,
             bodies: Vec::new(),
@@ -237,6 +252,23 @@ impl Server {
             }
         }
         old
+    }
+
+    /// Somebody by the name everybody sees.
+    pub fn find(&self, name: &str) -> Option<&Guest> {
+        self.guests.iter().find(|g| g.name.as_deref().is_some_and(|n| super::access::same(n, name)))
+    }
+
+    /// Put a guest somewhere else.
+    pub fn send_to(&mut self, who: u32, to: V3) {
+        let Some(guest) = self.guests.iter_mut().find(|g| g.id == who) else { return };
+        (guest.pos, guest.shown) = (to, to);
+        guest.out.extend(ToGuest::Teleport(to).encode());
+    }
+
+    /// Tell everybody the hour and the weather with the next step.
+    pub fn hurry(&mut self) {
+        self.hour_in = 0.0;
     }
 
     /// End the visit of somebody. False if nobody is there by that name.
@@ -660,6 +692,13 @@ impl Server {
                 guest.inventory.craft(n as usize, bench, sim.science.research.known | if self.plan { crate::inventory::PLAN } else { 0 });
                 guest.supplies = None;
             }
+            ToServer::Command(text) => {
+                // A command may cost more than a step.
+                if guest.pause <= 0.0 {
+                    guest.pause = PAUSE;
+                    self.asked.push((guest.id, text));
+                }
+            }
             ToServer::Chat(text) => {
                 let text = String::from(text.trim());
                 if self.chat && !text.is_empty() {
@@ -797,6 +836,7 @@ impl Server {
             guest.dig = (guest.dig + dt).min(2.5);
             guest.way = (guest.way + FAST * dt).min(FAST);
             guest.strike -= dt;
+            guest.pause -= dt;
             guest.silent += dt;
             if guest.silent > 15.0 {
                 guest.gone = Some("no answer");

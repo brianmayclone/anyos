@@ -104,8 +104,25 @@ pub mod fs {
         DISK.with(|d| d.borrow_mut().insert(path.into(), String::from_utf8(data.to_vec()).unwrap()));
         Ok(())
     }
+    pub fn unlink(path: &str) -> u32 {
+        if STUCK.with(|s| s.borrow().as_str() == path) {
+            return u32::MAX;
+        }
+        DISK.with(|d| d.borrow_mut().remove(path)).map_or(u32::MAX, |_| 0)
+    }
+    pub fn stat(path: &str, _: &mut [u32; 7]) -> u32 {
+        DISK.with(|d| if d.borrow().contains_key(path) { 0 } else { u32::MAX })
+    }
+    /// All files whose path has this in it.
+    pub fn with(part: &str) -> Vec<String> {
+        DISK.with(|d| d.borrow().keys().filter(|k| k.contains(part)).cloned().collect())
+    }
+    thread_local!(pub static STUCK: RefCell<String> = RefCell::default());
 }
 mod files {
+    pub fn remove(path: &str) -> bool {
+        crate::fs::unlink(path) == 0 || crate::fs::stat(path, &mut [0; 7]) != 0
+    }
     pub fn replace(path: &str, data: &[u8], _: bool) -> bool {
         crate::fs::write_bytes(path, data).is_ok()
     }
@@ -197,6 +214,35 @@ fn the_story_and_what_guests_own_come_back() {
     let runa = &back.guests[0];
     assert_eq!((runa.name.as_str(), runa.pos, runa.home), ("Runa", [1.0, 80.0, 2.0], Some([3, 80, 3])));
     assert_eq!(runa.counts, things.counts_snapshot());
+}
+
+#[test]
+fn a_deleted_world_is_gone_and_the_others_stay() {
+    let first = save::create_world("Eikdal", 42, true).unwrap();
+    let second = save::create_world("Eikdal", 43, true).unwrap();
+    let folder = |id: &str| format!("{}/worlds/{}/", save::data_root(), id);
+    for name in ["host.conf", "names.txt", "names.txt.new", "world.format1.json"] {
+        fs::write_bytes(&format!("{}{}", folder(&first.id), name), b"{}").unwrap();
+    }
+    let ids = || save::load_world_summaries().into_iter().map(|w| w.id).collect::<Vec<_>>();
+
+    // The disk refuses: the world stays in the list, and can still be played.
+    fs::STUCK.with(|s| *s.borrow_mut() = format!("{}host.conf", folder(&first.id)));
+    assert!(!save::delete_world(&first.id));
+    assert_eq!(ids(), [second.id.clone(), first.id.clone()]);
+    assert!(load_world(&first.id).is_some());
+    fs::STUCK.with(|s| s.borrow_mut().clear());
+
+    assert!(save::delete_world(&first.id));
+    assert_eq!(ids(), [second.id.clone()]);
+    assert_eq!(fs::with(&folder(&first.id)), [""; 0]);
+    assert_eq!(load_world(&second.id).unwrap().summary.seed, 43);
+    // What is not in the list is never touched.
+    assert!(!save::delete_world(&first.id) && !save::delete_world("../worlds"));
+    // A new world of that name begins anew.
+    assert_eq!(save::create_world("Eikdal", 44, true).unwrap().id, first.id);
+    assert_eq!(load_world(&first.id).unwrap().summary.seed, 44);
+    assert_eq!(fs::with(&folder(&first.id)).len(), 1);
 }
 
 /// Worlds of earlier versions, given by hand: WORLDS=a.json,b.json.

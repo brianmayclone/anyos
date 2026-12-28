@@ -11,7 +11,9 @@ use super::keys;
 use super::lan::Door;
 use super::orders::Order;
 use super::rules::Rules;
+use super::commands::Deed;
 use super::server::{Absent, Notice, Server};
+use super::steward;
 use super::telling::Cue;
 use crate::beacon::Beacons;
 use crate::campaign::{course, shared, Campaign};
@@ -127,6 +129,13 @@ pub fn run(options: &str) -> bool {
                 }
             }
         }
+        let asked = steward::listen(&mut door, &mut server, &mut sim, None);
+        wanted |= asked.save;
+        for deed in asked.deeds {
+            if let Deed::Hour(hour) = deed {
+                crate::clock::set_day(rules.day, hour);
+            }
+        }
         if core::mem::take(&mut server.morning) {
             crate::clock::set_day(rules.day, crate::rest::MORNING);
         }
@@ -190,7 +199,7 @@ const UNSAVED: &str = "forger: THE WORLD COULD NOT BE SAVED";
 /// who may write its files can do that. True if a server took it.
 pub fn tell(order: &str) -> bool {
     if super::orders::read(order).is_none() {
-        anyos_std::println!("forger: orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME");
+        anyos_std::println!("forger: orders are: stop, save, who, say TEXT, kick NAME, ban NAME, pardon NAME, forget NAME, trust NAME, distrust NAME");
         return false;
     }
     let answer = inbox::post(order);
@@ -203,27 +212,17 @@ pub fn tell(order: &str) -> bool {
 }
 
 fn obey(order: Order, door: &mut Door, server: &mut Server) {
-    let done = match &order {
-        Order::Say(text) => {
-            server.say("", text);
-            true
-        }
+    match &order {
+        Order::Say(text) => server.say("", text),
         Order::Who => {
             for g in &server.guests {
                 anyos_std::println!("forger: here: {}", g.name.as_deref().unwrap_or("(coming in)"));
             }
             anyos_std::println!("forger: {} of {} players", server.guests.len(), server.room);
-            true
         }
-        Order::Kick(name) => server.dismiss(name, "You were sent away."),
-        Order::Ban(name) => {
-            server.dismiss(name, "You are banned from this server.");
-            door.members(|a| a.ban(name, true))
-        }
-        Order::Pardon(name) => door.members(|a| a.ban(name, false)),
-        Order::Forget(name) => door.members(|a| a.forget(name)),
-        Order::Stop | Order::Save => true,
-    };
+        _ => {}
+    }
+    let done = steward::manage(&order, door, server);
     anyos_std::println!("forger: {:?}: {}", order, if done { "done" } else { "nobody by that name" });
 }
 

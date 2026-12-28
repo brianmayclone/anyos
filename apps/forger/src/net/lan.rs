@@ -80,6 +80,11 @@ impl Door {
         changed
     }
 
+    /// Whether the player with this name may use commands.
+    pub fn trusts(&self, name: &str) -> bool {
+        self.access.trusts(name)
+    }
+
     /// Write the names now, before the game ends.
     pub fn flush(&self) {
         if self.unsaved {

@@ -415,6 +415,30 @@ pub fn create(name: &str, of: crate::land::Origin, survival: bool, trains: Vec<T
     Some(summary)
 }
 
+/// Delete a world with all that belongs to it. False if something is left;
+/// the world stays in the list then and it can be tried again.
+pub fn delete_world(id: &str) -> bool {
+    let mut list = load_world_summaries();
+    let Some(at) = list.iter().position(|w| w.id == id) else { return false };
+    // Only files the game has made, whatever else lies there.
+    let folder = world_dir_path(id);
+    let mut files: Vec<String> = ["names.txt", "host.conf"].iter().map(|name| format!("{}/{}", folder, name)).collect();
+    files.extend((1..FORMAT).map(|format| original_path(id, format)));
+    // The last one, so the world can be played as long as it is there.
+    files.push(world_file_path(id));
+    for file in files {
+        // Beside it is what an interrupted attempt to write left behind.
+        if !crate::files::remove(&format!("{}.new", file)) || !crate::files::remove(&file) {
+            anyos_std::println!("forger: could not delete {}", file);
+            return false;
+        }
+    }
+    // It stays if the player has put something into it.
+    crate::files::remove(&folder);
+    list.remove(at);
+    save_world_index(&list)
+}
+
 /// Counts up when an older game could not read all of a world. Since 2 there
 /// are blocks beyond 255.
 const FORMAT: u32 = 2;
@@ -789,7 +813,7 @@ fn read_trains(all: &Value) -> Vec<Train> {
     trains
 }
 
-fn save_world_index(items: &[WorldSummary]) {
+fn save_world_index(items: &[WorldSummary]) -> bool {
     mkdir_p(&worlds_root());
     let mut root = Value::new_object();
     let mut worlds = Value::new_array();
@@ -802,7 +826,7 @@ fn save_world_index(items: &[WorldSummary]) {
         worlds.push(item);
     }
     root.set("worlds", worlds);
-    crate::files::replace(&index_path(), root.to_json_string_pretty().as_bytes(), false);
+    crate::files::replace(&index_path(), root.to_json_string_pretty().as_bytes(), false)
 }
 
 fn worlds_root() -> String {

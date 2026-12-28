@@ -18,6 +18,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Device Manager names the graphics, sound and Wi-Fi devices of the Lenovo LOQ 16IRH8**, also when no driver uses them.
 - **Updates tidy up.** Programs and files that earlier versions had installed and that no longer belong to anyOS are removed once, after the first start of the new version. Files that somebody changed stay and are named in the system log.
 - `tar` takes its options without a dash, too: `tar xzf archive.tar.gz`.
+- **Forger has a command line.** `/` opens it, in every world: `/time`, `/weather`, `/tp` and `/give` change the game, `/who`, `/kick`, `/ban` and others look after a game with several players. It suggests what fits while you type. In a game with others only the host may use it, and players the host trusts with `/trust`. All players of a game need this version.
 
 ## 0.5.7570 (2026-12-28)
 
@@ -78,6 +79,7 @@ Focus: Stabilize. Network, USB and the start on real computers ([how releases fo
 - **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
 - **Changes in the Web Manager take effect when they are saved.** Until now a disabled or deleted site stayed reachable until you chose "Reload".
 - **The VNC server ends lost connections at once** instead of trying to use them for a long time.
+- **Forger:** worlds and stories of the campaign can be deleted: with the bin beside them in the list, or with the delete key. The game asks before it does.
 - **Forger:** lakes and rivers mirror the real trees, houses and shores around them, also those on the far side, instead of rough blocks. This needs a graphics card with 3D; with ray tracing the water stays as it was.
 - **Safer keyring:** if a saved password cannot be removed, the program says so. A message after signing in tells you if the keyring cannot read its key; anyOS never makes a new key while saved passwords exist.
 - **Installed Mac programs keep their passwords in the anyOS keyring.** Before, they were forgotten when the program ended. Each program only finds its own, and each user as well.

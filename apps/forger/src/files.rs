@@ -53,3 +53,9 @@ pub fn replace(path: &str, data: &[u8], private: bool) -> bool {
 pub fn read(path: &str) -> Option<String> {
     anyos_std::fs::read_to_string(path).ok()
 }
+
+/// Delete a file, or a folder without content. True if nothing is there
+/// afterwards, so a second try after a failure goes on where the first ended.
+pub fn remove(path: &str) -> bool {
+    anyos_std::fs::unlink(path) == 0 || anyos_std::fs::stat(path, &mut [0; 7]) != 0
+}

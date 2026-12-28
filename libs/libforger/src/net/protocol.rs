@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 37;
+pub const VERSION: u16 = 38;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -59,6 +59,8 @@ pub enum ToServer {
     CallHelper,
     Craft(u8),
     Chat(String),
+    /// A command without its slash, see `commands`.
+    Command(String),
     /// Back to the starting point after an accident.
     Rescue,
     /// Flip a switch or light a charge.
@@ -398,6 +400,7 @@ impl ToServer {
             Self::CallHelper => Out::new(7).done(),
             Self::Craft(n) => Out::new(8).u8(*n).done(),
             Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
+            Self::Command(text) => Out::new(41).text(text, CHAT).done(),
             Self::Rescue => Out::new(10).done(),
             Self::Touch(c) => Out::new(11).cell(*c).done(),
             Self::Talk(id) => Out::new(12).u32(*id).done(),
@@ -457,6 +460,7 @@ impl ToServer {
             7 => Self::CallHelper,
             8 => Self::Craft(r.u8()?),
             9 => Self::Chat(r.text(CHAT)?),
+            41 => Self::Command(r.text(CHAT)?),
             10 => Self::Rescue,
             11 => Self::Touch(r.cell()?),
             12 => Self::Talk(r.u32()?),

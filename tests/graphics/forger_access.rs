@@ -114,3 +114,19 @@ fn nobody_comes_as_the_host() {
     assert_eq!(a.enter(AWAY, [2; 32], "runa", true, 1, 0), Err(No::Taken));
     assert!(a.members.is_empty());
 }
+
+#[test]
+fn trust_belongs_to_a_key() {
+    let mut a = server(Limits::default());
+    assert!(!a.trust("Runa", true));
+    assert_eq!(a.enter(HOME, [1; 32], "Runa", true, 0, 0), Ok(()));
+    assert!(!a.trusts("Runa"));
+    assert!(a.trust("runa", true) && a.trusts("Runa"));
+    // Whoever is kept out has no say, and a freed name starts anew.
+    assert!(a.ban("Runa", true) && !a.trusts("Runa"));
+    assert!(a.ban("Runa", false) && a.trusts("Runa"));
+    assert!(a.forget("Runa"));
+    assert_eq!(a.enter(AWAY, [2; 32], "Runa", true, 0, 0), Ok(()));
+    assert!(!a.trusts("Runa"));
+    assert!(a.trust("Runa", true) && a.trust("Runa", false) && !a.trusts("Runa"));
+}

@@ -19,3 +19,10 @@ fn half_orders_do_nothing() {
         assert_eq!(read(line), None, "{line:?}");
     }
 }
+
+#[test]
+fn a_written_order_reads_the_same() {
+    for line in ["stop", "save", "who", "say Good evening, all", "kick Runa", "ban Runa vom Berg", "pardon A", "forget B", "trust C", "distrust D"] {
+        assert_eq!(read(line).unwrap().write(), line);
+    }
+}

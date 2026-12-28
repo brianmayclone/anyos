@@ -105,6 +105,11 @@ impl Vitals {
         self.health <= 0.0 || y < -16.0
     }
 
+    /// Was put somewhere else, which is no fall.
+    pub fn landed(&mut self) {
+        self.fall_start = None;
+    }
+
     pub fn outfit(&self) -> Outfit {
         match () {
             _ if self.breath.worn => Outfit::Diving,

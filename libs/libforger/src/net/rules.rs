@@ -225,17 +225,17 @@ impl Rules {
     }
 }
 
-/// The list of names, one per line: key, a mark for a ban, and the name.
+/// The list of names, one per line: key, a mark for a ban or for trust, and the name.
 pub fn members(text: &str) -> Vec<super::access::Member> {
     text.lines()
         .filter_map(|line| {
             let mut parts = line.trim().splitn(3, ' ');
             let (key, mark, name) = (unhex(parts.next()?)?, parts.next()?, parts.next()?);
-            Some(super::access::Member { name: String::from(name), key, banned: mark == "banned" })
+            Some(super::access::Member { name: String::from(name), key, banned: mark.starts_with("banned"), trusted: mark.ends_with("trusted") })
         })
         .collect()
 }
 
 pub fn write_members(all: &[super::access::Member]) -> String {
-    all.iter().map(|m| format!("{} {} {}\n", hex(&m.key), if m.banned { "banned" } else { "-" }, m.name)).collect()
+    all.iter().map(|m| format!("{} {} {}\n", hex(&m.key), ["-", "trusted", "banned", "banned-trusted"][m.banned as usize * 2 + m.trusted as usize], m.name)).collect()
 }

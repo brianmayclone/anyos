@@ -127,7 +127,7 @@ pub fn read(s: &mut GameState) {
                     crate::game::sync_selected_block(&s.inventory, &mut s.player);
                 }
                 News::Strike { damage, from } => strike(s, damage, from),
-                News::Teleport([x, y, z]) => s.player.move_to(x, y, z),
+                News::Teleport(to) => super::console::arrive(s, to),
                 News::Blast(pos) => shake(s, pos),
                 News::Hour(hour) => crate::clock::set_day(s.day_seconds, hour),
                 News::Night { lies, night } => crate::slumber::hear(s, lies, night),

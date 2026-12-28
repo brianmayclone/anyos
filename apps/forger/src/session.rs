@@ -1,6 +1,7 @@
 //! Alone, host or guest: who decides about the world, and how the player of
 //! this machine takes part.
 
+pub mod console;
 mod entry;
 mod finds;
 mod gear;
@@ -211,6 +212,7 @@ pub fn step(s: &mut GameState) {
             _ => {}
         }
     }
+    console::serve(s, &mut session);
     if let Session::Host { server, .. } = &mut session {
         let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.outfit(), bed: server.vigil.bed(HOST) };
         server.step(&mut s.sim, &effects, Some(me), hour, STEP);

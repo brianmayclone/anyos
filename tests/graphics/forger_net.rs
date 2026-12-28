@@ -1064,3 +1064,121 @@ fn a_guest_who_was_struck_down_is_left_alone_for_a_while() {
     hits(&mut g, 8.0);
     assert!(hits(&mut g, 8.0) > 0, "not for ever");
 }
+
+fn thing(name: &str) -> Option<block::Id> {
+    ["Stein", "Alte Kiste"].iter().zip([block::STONE, block::BRICK]).find(|(n, _)| **n == name).map(|(_, id)| id)
+}
+
+#[test]
+fn commands_are_understood() {
+    use net::commands::*;
+    use net::orders::Order as O;
+    use weather::Kind;
+    let ok = |text: &str| read(text, &thing).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+    assert_eq!(ok("time 7:30"), Command::Time(7.5));
+    assert_eq!(ok("time night"), Command::Time(22.0));
+    assert_eq!(ok(" weather  storm "), Command::Weather(Kind::Storm));
+    assert_eq!(ok("tp 10 -20"), Command::Go(Goal::Spot { x: 10.0, y: None, z: -20.0 }));
+    assert_eq!(ok("tp Runa vom Berg"), Command::Go(Goal::Player("Runa vom Berg".into())));
+    assert_eq!(ok("give Stein"), Command::Give { id: block::STONE, count: 1, to: None });
+    assert_eq!(ok("give Alte Kiste 5 Runa vom Berg"), Command::Give { id: block::BRICK, count: 5, to: Some("Runa vom Berg".into()) });
+    assert_eq!(ok("ban Runa vom Berg"), Command::Order(O::Ban("Runa vom Berg".into())));
+    for text in ["help", "time 23:59", "time 0:07", "weather clear", "tp start", "tp Ada", "tp 1.5 80 -3", "tp 7 9", "give Stein 64", "give Stein 3 Ada B", "who", "trust Ada"] {
+        // On the other side nobody knows the names of this language.
+        assert_eq!(read(&ok(text).write(), &|_| None).unwrap(), ok(text), "{text}");
+    }
+    for text in ["", "fly", "time", "time 24", "time 7:60", "time -1", "time +7", "weather hot", "tp", "tp nan 3", "tp inf 0", "tp 1e9 0", "tp 0 300 0", "give", "give Gold", "give Stein 0",
+        "give Stein 1000", "give Stein -1", "give #65535", "give #0", "give Stein Ada", "kick", "stop now", "help me"] {
+        assert!(read(text, &thing).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn every_command_has_a_rank() {
+    use net::commands::*;
+    let rank = |text: &str| read(text, &thing).unwrap().rank();
+    for text in ["who", "help"] {
+        assert_eq!(rank(text), Rank::Anybody);
+    }
+    for text in ["stop", "trust Ada", "distrust Ada"] {
+        assert_eq!(rank(text), Rank::Owner);
+    }
+    for text in ["time 7", "weather rain", "tp start", "give Stein", "say x", "save", "kick A", "ban A", "pardon A", "forget A"] {
+        assert_eq!(rank(text), Rank::Trusted, "{text}");
+    }
+    assert_eq!(fitting("").count(), LIST.len());
+    assert_eq!(fitting("t").map(|e| e.word).collect::<Vec<_>>(), ["time", "tp", "trust"]);
+    assert_eq!(fitting("tp 3").count(), 1);
+}
+
+#[test]
+fn commands_wait_for_somebody_who_may_allow_them() {
+    let mut g = game(true);
+    let a = g.join("Ada");
+    let stone = g.server.guests[0].inventory.count(block::STONE);
+    for _ in 0..5 {
+        g.guests[a].client.send(ToServer::Command(format!("give #{} 64", block::STONE)));
+    }
+    g.run(5);
+    // The server itself does nothing, and one at a time is enough.
+    assert_eq!(g.server.asked.len(), 1);
+    assert_eq!(g.server.guests[0].inventory.count(block::STONE), stone);
+    // Nobody proved this name at a gate.
+    assert_eq!(g.server.guests[0].proven(), None);
+    g.run(30);
+    g.guests[a].client.send(ToServer::Command("who".into()));
+    g.run(5);
+    assert_eq!(g.server.asked.len(), 2);
+}
+
+#[test]
+fn commands_do_what_they_say() {
+    use net::commands::*;
+    let mut g = game(true);
+    let (a, b) = (g.join("Ada"), g.join("Bo"));
+    let (ada, bo) = (g.server.guests[0].id, g.server.guests[1].id);
+    let run = |g: &mut Game, who: u32, text: &str| {
+        let host = Host { name: "Host", at: [5.5, 90.0, 5.5], lies: false };
+        let command = read(text, &thing).unwrap();
+        let out = carry_out(&command, who, Some(host), &mut g.sim, Some(&mut g.server));
+        g.run(5);
+        out
+    };
+    run(&mut g, ada, "give Stein 12");
+    assert_eq!(g.server.guests[0].inventory.count(block::STONE), 12);
+    run(&mut g, ada, "give Stein 7 bo");
+    assert_eq!(g.server.guests[1].inventory.count(block::STONE), 7);
+    assert!(g.guests[b].news.iter().any(|n| matches!(n, News::Supplies(c) if c[block::STONE as usize] == 7)));
+    assert_eq!(run(&mut g, ada, "give Stein 7 Host").1, Some(Deed::Gets(block::STONE, 7)));
+    assert_eq!(run(&mut g, 1, "give Stein").1, Some(Deed::Gets(block::STONE, 1)));
+    assert_eq!(run(&mut g, ada, "give Stein 7 Nobody").1, None);
+    assert_eq!(g.server.guests[0].inventory.count(block::STONE), 12);
+
+    // Far away, on the ground, and the guest is not pulled back.
+    run(&mut g, bo, "tp 200 -150");
+    let at = g.server.guests[1].pos;
+    assert_eq!([at[0], at[2]], [200.5, -149.5]);
+    let [x, y, z] = cell(at);
+    assert!(g.sim.world.is_solid(x, y - 1, z) || g.sim.world.get_block(x, y - 1, z) == block::WATER, "{at:?}");
+    assert!(!g.sim.world.is_solid(x, y, z) && !g.sim.world.is_solid(x, y + 1, z));
+    assert!(g.guests[b].news.contains(&News::Teleport(at)));
+    g.guests[b].pos = at;
+    g.run(60);
+    assert_eq!(g.server.guests[1].pos, at);
+    // Nobody ends up inside a mountain.
+    run(&mut g, bo, "tp 200 2 -150");
+    let [x, y, z] = cell(g.server.guests[1].pos);
+    assert!(!g.sim.world.is_solid(x, y, z) && !g.sim.world.is_solid(x, y + 1, z));
+    g.guests[b].pos = g.server.guests[1].pos;
+    run(&mut g, ada, "tp BO");
+    assert_eq!(g.server.guests[0].pos, g.server.guests[1].pos);
+    g.guests[a].pos = g.server.guests[0].pos;
+    run(&mut g, ada, "tp host");
+    assert_eq!(g.server.guests[0].pos, [5.5, 90.0, 5.5]);
+    assert_eq!(run(&mut g, 1, "tp Bo").1, Some(Deed::Goes(g.server.guests[1].pos)));
+
+    assert_eq!(run(&mut g, ada, "time 18:15").1, Some(Deed::Hour(18.25)));
+    run(&mut g, ada, "weather rain");
+    assert_eq!(g.sim.weather.kind, weather::Kind::Rain);
+    assert_eq!(g.guests[b].sim.weather.kind, weather::Kind::Rain);
+}

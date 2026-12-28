@@ -49,7 +49,8 @@ fn the_internet_asks_for_a_password() {
 
 #[test]
 fn names_and_keys_are_kept() {
-    let all = vec![Member { name: "Runa vom Berg".into(), key: [1; 32], banned: false }, Member { name: "Levin".into(), key: [0xF0; 32], banned: true }];
+    let all = vec![Member { name: "Runa vom Berg".into(), key: [1; 32], banned: false, trusted: true }, Member { name: "Levin".into(), key: [0xF0; 32], banned: true, trusted: false },
+        Member { name: "Ada".into(), key: [2; 32], banned: true, trusted: true }, Member { name: "Bo".into(), key: [3; 32], banned: false, trusted: false }];
     assert_eq!(members(&write_members(&all)), all);
     assert_eq!(members("nonsense\n12 - x\n\n"), []);
 }

@@ -617,6 +617,11 @@ and stayed away, and the longest turn of the server.
 `--night --host --hour=22 --day=2400` opens a room with two beds. A guest comes
 over a real connection, lies down, gets up, and later both sleep until morning.
 
+`forger_net` also reads commands (`/time`, `/weather`, `/tp`, `/give`) and carries
+them out for guests, `forger_access` checks who is trusted, `forger_orders` the
+orders. That the server only stores what a guest asks, until somebody with the
+door looks at the rank, is part of `forger_net`.
+
 ## Opening a world from the pause
 
 `forger_rules` checks what the page may set: the internet only with a password,

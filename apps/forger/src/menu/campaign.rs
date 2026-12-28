@@ -19,9 +19,8 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     let room = ((foot - 12 - y) / LINE).max(1) as usize;
     let at = scrolled(m, v, 0, told.len(), room);
     for (i, world) in told.iter().skip(at).take(room).enumerate() {
-        if v.item(x, y + i as i32 * LINE, w - 10, block::RAIL, &world.name, t("Go on with this story")) {
-            out = Some(Action::World(world.id.clone()));
-        }
+        let pick = v.item_with_bin(x, y + i as i32 * LINE, w - 10, block::RAIL, &world.name, t("Go on with this story"));
+        out = chosen(pick, world).or(out);
     }
     bar(v, x + w - 4, y, at, room, told.len());
     if v.button(x + w - 200, foot, 200, t("Begin a new story"), true) {
