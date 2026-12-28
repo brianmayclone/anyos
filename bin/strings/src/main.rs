@@ -15,7 +15,7 @@ fn main() {
     let mut min_len: usize = 4;
     let mut path = "";
 
-    let parts: alloc::vec::Vec<&str> = args.split_ascii_whitespace().collect();
+    let parts = anyos_std::args::tokenize(args);
     let mut i = 0;
     while i < parts.len() {
         if parts[i] == "-n" && i + 1 < parts.len() {
@@ -31,7 +31,7 @@ fn main() {
             }
             i += 2;
         } else {
-            path = parts[i];
+            path = parts[i].as_str();
             i += 1;
         }
     }

@@ -29,7 +29,7 @@ fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args_str = anyos_std::process::args(&mut args_buf);
 
-    if args_str.contains("--help") {
+    if args_str.trim() == "--help" {
         anyos_std::println!(
             "awk - Pattern scanning and processing\n\nUsage: awk 'PATTERN {{ACTION}}' [FILE...]"
         );
@@ -43,49 +43,19 @@ fn main() {
     let mut program_text: Option<String> = None;
     let mut files: Vec<String> = Vec::new();
 
-    let mut parts: Vec<&str> = Vec::new();
-    let mut in_quote = false;
-    let mut quote_char = ' ';
-    let mut start = 0;
-    let bytes = args_str.as_bytes();
-    let mut i = 0;
-    // Custom splitting that respects quotes
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_quote {
-            if c == quote_char {
-                in_quote = false;
-            }
-            i += 1;
-        } else if c == '\'' || c == '"' {
-            in_quote = true;
-            quote_char = c;
-            i += 1;
-        } else if c == ' ' || c == '\t' {
-            if i > start {
-                parts.push(&args_str[start..i]);
-            }
-            i += 1;
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    if i > start {
-        parts.push(&args_str[start..i]);
-    }
+    let parts = anyos_std::args::tokenize(args_str);
 
     let mut pi = 0;
     while pi < parts.len() {
-        let arg = parts[pi];
+        let arg = parts[pi].as_str();
         if arg == "-F" && pi + 1 < parts.len() {
             pi += 1;
-            fs_opt = Some(String::from(parts[pi]));
+            fs_opt = Some(parts[pi].clone());
         } else if arg.starts_with("-F") {
             fs_opt = Some(String::from(&arg[2..]));
         } else if arg == "-v" && pi + 1 < parts.len() {
             pi += 1;
-            let assign = parts[pi];
+            let assign = parts[pi].as_str();
             if let Some(eq) = assign.find('=') {
                 var_assigns.push((String::from(&assign[..eq]), String::from(&assign[eq + 1..])));
             }
@@ -94,15 +64,18 @@ fn main() {
             if let Some(eq) = assign.find('=') {
                 var_assigns.push((String::from(&assign[..eq]), String::from(&assign[eq + 1..])));
             }
+        } else if arg == "-f" && pi + 1 < parts.len() {
+            pi += 1;
+            // Several program files count as one program.
+            let Ok(text) = fs::read_to_string(&parts[pi]) else {
+                anyos_std::println!("awk: cannot open '{}'", parts[pi]);
+                return;
+            };
+            let program = program_text.get_or_insert_with(String::new);
+            program.push_str(&text);
+            program.push('\n');
         } else if program_text.is_none() {
-            // Strip surrounding quotes if present
-            let mut p = arg;
-            if (p.starts_with('\'') && p.ends_with('\''))
-                || (p.starts_with('"') && p.ends_with('"'))
-            {
-                p = &p[1..p.len() - 1];
-            }
-            program_text = Some(String::from(p));
+            program_text = Some(String::from(arg));
         } else {
             files.push(String::from(arg));
         }

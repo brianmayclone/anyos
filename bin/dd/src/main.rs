@@ -109,7 +109,7 @@ fn parse_args(raw: &str) -> Result<Opts, String> {
     let mut o = Opts::default();
     let mut bs_set = false;
 
-    for tok in raw.split_whitespace() {
+    for tok in &anyos_std::args::tokenize(raw) {
         let (k, v) = match tok.find('=') {
             Some(i) => (&tok[..i], &tok[i + 1..]),
             None => {
