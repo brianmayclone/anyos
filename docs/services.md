@@ -4,7 +4,7 @@ The anyOS service system provides a unified mechanism for managing background da
 
 | Component | Type | Source | Binary |
 |-----------|------|--------|--------|
-| **svc** | CLI tool | `system/svc/` | `/System/svc` |
+| **svc** | CLI tool | `system/svc/` | `/System/bin/svc` |
 | **ami** | CLI tool | `bin/ami/` | `/System/bin/ami` |
 | **logd** | System daemon | `system/daemons/logd/` | `/System/bin/logd` |
 | **certd** | System daemon | `system/daemons/certd/` | `/System/bin/certd` |
@@ -15,8 +15,8 @@ The anyOS service system provides a unified mechanism for managing background da
 | **vdagent** | System daemon | `system/daemons/vdagent/` | `/System/bin/vdagent` |
 | **amid** | System daemon | `system/daemons/amid/` | `/System/bin/amid` |
 | **fontd** | System daemon | `system/daemons/fontd/` | `/System/fontd` |
-| **Event Viewer** | GUI application | `system/eventviewer/` | `/Applications/Event Viewer.app` |
-| **AMI Console** | GUI application | `system/amiconsole/` | `/Applications/AMI Console.app` |
+| **Event Viewer** | GUI application | `system/utilities/eventviewer/` | `/Applications/Event Viewer.app` |
+| **AMI Console** | GUI application | `system/utilities/amiconsole/` | `/Applications/Management/AMI Console.app` |
 
 ### Managed Services
 
@@ -35,6 +35,11 @@ The following services are configured in `/System/etc/svc/` and started at boot 
 | **domain-sync** | Refresh supported interactive AD logon rights on enrolled machines |
 | **dnsd** | DNS resolver daemon (cache, hosts integration, stats/reload IPC) |
 | **ntpd** | Sets the clock by a time server, see below |
+| **keyringd** | Keyring of each user |
+| **contactsd** | Address book of each user, see [Contacts](contacts.md) |
+| **spoold** | Print jobs |
+| **rdpd** | Remote desktop with RDP |
+| **lxed** | Decides who may use or change the Linux environment, see [LXE](lxe/architecture.md) |
 
 ### Time server and hardware clock
 
@@ -60,14 +65,16 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 |--------|--------|-------------|
 | **fontd** | `/System/fontd` | Font server — loads TTF fonts into SHM on demand, shared across all processes. Compositor waits for `EVT_FONTD_READY` (0x6000) before initializing libfont. See `docs/libfont-api.md` for protocol details. |
 | **amid** | `/System/bin/amid` | Anywhere Management Interface daemon — shared runtime state store with `LIST`/`WATCH`-style IPC. Spawned early by the kernel before the compositor so core services can register immediately. |
+| **confd** | `/System/bin/confd` | Registry with the settings of the system. Spawned by the kernel right after amid |
+| **displayd** | `/System/displayd` | Arrangement of several monitors. Spawned by the compositor |
 
-**Compositor login services** — launched before the login screen via `compositor.conf [login]`:
+**Compositor login services** — launched before the login screen. The list is in the registry under `login/programs_blob` of the compositor:
 
 | Daemon | Binary | Description |
 |--------|--------|-------------|
 | **inputmon** | `/System/inputmon` | Input device monitoring (keyboard layout ready at login) |
 
-**Compositor autostart** — launched after successful login via `compositor.conf [autostart]`:
+**Compositor autostart** — launched after successful login. notifyd, netmon, btmon and audiomon are in the registry under `autostart/programs_blob` of the compositor, the others always start:
 
 | Daemon | Binary | Description |
 |--------|--------|-------------|
@@ -77,6 +84,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 | **btmon** | `/System/btmon` | Bluetooth menu with adapter status and user-initiated classic discovery |
 | **audiomon** | `/System/audiomon` | Audio monitoring service |
 | **storekeeper** | `/System/storekeeper` | Keeps the catalogs of the App Store and installed Android apps current, see [App Store](app-store.md#android-apps-stay-current). Each source is one entry in `system/compositor/storekeeper/src/source.rs` |
+| **searchd** | `/System/bin/searchd` | Keeps the index for the search for files, with the rights of the user |
 | **axe keep** | `/System/bin/axe` | Runs the services that all Android apps share, and starts a closed app when a message for it arrives. After signing in it ends at once unless the user allowed messages. See [AXE](axe/README.md) |
 
 **Compositor-spawned** — launched directly by the compositor:
@@ -85,6 +93,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 |--------|--------|-------------|
 | **login** | `/System/login` | Login manager (spawned by compositor at startup, destroyed after authentication) |
 | **dock** | `/System/compositor/dock` | Desktop dock (spawned after login succeeds) |
+| **desktopd** | `/System/Desktop` | Icons on the desktop (spawned together with the dock) |
 
 **Sessionhost-spawned** — launched on demand by sessionhost:
 
@@ -104,7 +113,6 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 
 | Daemon | Binary | Description |
 |--------|--------|-------------|
-| **desktopd** | `/System/desktopd` | Desktop shell daemon — menu bar registration and focus tracking |
 | **wifimon** | `/System/wifimon` | WiFi tray icon — macOS-style WiFi status/scanning menu in the menu bar |
 
 ---
@@ -565,7 +573,7 @@ Records buffered in a dead daemon or its old endpoint can be lost.
 
 The Event Viewer is a GUI application modeled after the Windows Event Viewer (Ereignisanzeige). It reads log files produced by `logd` and displays them in a sortable, filterable table with a detail pane.
 
-**Source:** `system/eventviewer/src/main.rs`
+**Source:** `system/utilities/eventviewer/src/main.rs`
 **Binary:** `/Applications/Event Viewer.app`
 **UI Framework:** libanyui (not uisys)
 
@@ -650,7 +658,7 @@ The Level column uses color-coded text:
 
 To add a new managed service:
 
-1. **Create the service binary** in `bin/<name>/` (Rust) or `bin/<name>/src/<name>.c` (C)
+1. **Create the service** in `system/daemons/<name>/`, as a Rust program without a window
 
 2. **Create the service config** at `sysroot/System/etc/svc/<name>`:
    ```
@@ -663,7 +671,7 @@ To add a new managed service:
    ```cmake
    add_rust_user_program(<name>)
    ```
-   Cargo finds every folder in `bin/` by itself.
+   Also add the folder to `members` in the `Cargo.toml` at the top.
 
 4. The service will be started automatically at boot by `svc start-all`.
 
