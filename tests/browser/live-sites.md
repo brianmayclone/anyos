@@ -196,3 +196,17 @@ static and class-controlled checks. Surf 0.6.8100 showed all four
 expected checks in each location. The host tests also covered cancellation,
 important declarations and reuse of the final image after an animation
 without forward fill. These local drawings do not test a real challenge.
+
+## Public test widget after SVG animation support (#2524)
+
+On 2026-12-28 the same local test page with the official public test
+key ran in fresh overlays of anyOS 0.6.7900 (QEMU, `22acbee0c433`,
+4 GiB, 1024 × 768). On the dark desktop Surf 0.6.8100 showed the
+ready and success callbacks at the three-second sample. The light desktop
+still showed “Verifiziere…” at three seconds and the success callback at six
+seconds. In both themes at 6, 9, 15,
+24 and 40 seconds a white check mark was visible in the green circle
+beside “Erfolg!”. Surf 0.6.7938 showed the label alone in those samples.
+The public testing documentation still clipped the first and last
+cookie buttons at a 900 px viewport. No choice was made. This test
+does not establish that a real challenge or a sign-in works.
