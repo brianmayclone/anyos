@@ -16,4 +16,10 @@ image are for this computer. They do not belong in the repository.
 `window.py` signs in, opens the clock of the system image with `axe window`
 and counts the pixels of its background on the desktop.
 
-Open: the Vulkan driver, shared services such as microG and packages of the Store.
+`vulkan.py NDK` computes and draws with the Vulkan driver of the tree and
+checks every number and pixel. NDK is the folder
+`toolchains/llvm/prebuilt/linux-x86_64` of the NDK, the shaders need
+`glslangValidator`. `inside.c` runs one program of the tree without an app.
+
+Open: the Vulkan driver for a virtual graphics card (Venus), shared services
+such as microG and packages of the Store.

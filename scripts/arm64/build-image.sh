@@ -64,7 +64,7 @@ meta = json.loads(subprocess.check_output(["cargo", "metadata", "--quiet", "--no
 packages = {t["name"]: p["name"] for p in meta["packages"] for t in p["targets"] if "bin" in t["kind"]}
 programs = {"System/compositor/compositor": "compositor"}
 apps = {}
-small = set("wxe wxelaunch wxeui axe axelaunch amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
+small = set("wxe wxelaunch lxe wxeui axe axelaunch amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
 for service in Path("sysroot/System/etc/svc").iterdir():
     if service.is_file():
         small.update(re.findall(r"^exec=/System/bin/([\w.-]+)", service.read_text(), re.M))

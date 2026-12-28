@@ -7,8 +7,8 @@ Put this folder first in PATH and name the program of Windows:
         python3 -B tests/compat/wxe-arm64/image.py
 
 It takes the options the tests use, asks for the real processor, translates
-paths and serves the monitor at the same socket. ANYOS_QEMU_DISPLAY=gtk shows
-a window. ANYOS_QEMU_TMP is a folder on a drive of Windows for copies of disks,
+paths and serves the monitor at the same socket. ANYOS_QEMU_DISPLAY=gtk,scale=2.0
+shows a window in twice the size. ANYOS_QEMU_TMP is a folder on a drive of Windows for copies of disks,
 since QEMU cannot open one inside WSL. Needs the Windows feature "Windows Hypervisor Platform".
 """
 import itertools

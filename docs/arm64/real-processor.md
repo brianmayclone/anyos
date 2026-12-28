@@ -26,7 +26,8 @@ The emulated run stays part of every check. It uses another processor (Cortex-A7
 
 - **Security: PAN is off.** Page tables, copies from and to programs and the layers read memory of programs directly.
   x86-64 has the same protection under the name SMAP. Turning PAN on needs one marked way for all these accesses, for both processors together.
-- **Graphics drivers of the Android layer** (`vulkan.lavapipe.so`, `vulkan.venus.so`) are built, not tested in a guest.
+- **Graphics drivers of the Android layer:** `vulkan.lavapipe.so` computes and draws, see `tests/compat/axe-arm64/vulkan.py`.
+  `vulkan.venus.so` is built, not tested in a guest.
   Before `main` takes them over: the prebuilt parts `lavapipe-`, `native-vulkan-` and `llvm-` change their names, since the processor becomes part of them,
   and PyYAML 6.0.3 has not been used for the build on x86-64.
 - Power cuts, long runs and code that Java makes while it runs have not been tried here yet.
