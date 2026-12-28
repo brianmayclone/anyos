@@ -10,7 +10,7 @@ typedef struct { NSUInteger x,y,z; Extent size; } Box;
 typedef struct { NSUInteger x,y,z; } Origin;
 @interface MTLTextureDescriptor : NSObject
 + (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m;
-@property NSUInteger usage, textureType, sampleCount, storageMode, depth, mipmapLevelCount;
+@property NSUInteger usage, textureType, sampleCount, storageMode, depth, mipmapLevelCount, arrayLength;
 @end
 @interface MTLRenderPassDescriptor : NSObject
 + (id)renderPassDescriptor;
@@ -37,6 +37,8 @@ typedef struct { NSUInteger size, align; } HeapSize;
 - (id)parentTexture;
 - (id)rootResource;
 - (NSUInteger)parentRelativeLevel;
+- (NSUInteger)parentRelativeSlice;
+- (NSUInteger)arrayLength;
 - (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s;
 - (id)blitCommandEncoder;
 - (void)copyFromBuffer:(id)b sourceOffset:(NSUInteger)o sourceBytesPerRow:(NSUInteger)r
@@ -101,6 +103,16 @@ static const Box box = {0,0,0,{Width,Height,1}};
 static NSString *const source = @R"(
 #include <metal_stdlib>
 using namespace metal;
+kernel void readSlices(texture2d_array<float> t [[texture(0)]], sampler s [[sampler(0)]],
+                       device float4 *result [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+    result[6*p.y+p.x] = t.sample(s,float2(0.5f),p.x,level(float(p.y)));
+}
+kernel void readFaces(texturecube<float> t [[texture(0)]], sampler s [[sampler(0)]],
+                      device float4 *result [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+    float sign = (p.x & 1) ? -1.0f : 1.0f;
+    float3 dir = p.x < 2 ? float3(sign,0,0) : p.x < 4 ? float3(0,sign,0) : float3(0,0,sign);
+    result[6*p.y+p.x] = t.sample(s,dir,level(float(p.y)));
+}
 kernel void editVolume(texture3d<float, access::read_write> lut [[texture(0)]],
                        uint3 p [[thread_position_in_grid]]) {
     lut.write(lut.read(p).bgra, p);
@@ -838,6 +850,124 @@ static int mipViews(M device, M queue, M lib, unsigned format, const char *name)
     return 0;
 }
 
+static M sliceView(M texture, unsigned type, unsigned mip, unsigned levels,
+                   NSUInteger first, NSUInteger count) {
+    return [texture newTextureViewWithPixelFormat:RGBA32F textureType:type
+                    levels:NSMakeRange(mip,levels) slices:NSMakeRange(first,count)];
+}
+
+// The first blit copies a 2x2 patch from layer 2, mip 2 to layer 3, mip 3.
+// Subsequent mip generation filters the linear pattern from mip 1.
+static Pixel sliceColor(unsigned step, unsigned layer, unsigned mip, float x, float y) {
+    if (step == 1 && layer == 3 && mip == 3) {
+        layer = 2;
+        mip = 2;
+        x += 1;
+        y += 1;
+    } else if (step >= 2 && mip >= 2 && mip <= 3 && (step == 3 || (layer >= 1 && layer <= 4))) {
+        float factor = 1u << (mip-1);
+        x = (x+0.5f)*factor-0.5f;
+        y = (y+0.5f)*factor-0.5f;
+        mip = 1;
+    }
+    return (Pixel){layer+0.25f, mip+0.125f, x/16, y/32};
+}
+
+static int sliceViews(M device, M queue, M lib, BOOL cube) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:RGBA32F
+                                   width:16 height:16 mipmapped:YES];
+    d.textureType = cube ? 5 : 3;
+    d.arrayLength = cube ? 1 : 6;
+    d.mipmapLevelCount = 5;
+    d.usage = 1|16;
+    M parent = [device newTextureWithDescriptor:d];
+    M faces = cube ? sliceView(parent,5,1,3,0,6) : nil;
+    M outer = sliceView(parent,3,1,3,1,4), child = sliceView(outer,3,1,2,1,2);
+    CHECK(parent && [parent mipmapLevelCount] == 5 && [parent arrayLength] == (cube ? 1 : 6));
+    CHECK(outer && [outer width] == 8 && [outer height] == 8 && [outer arrayLength] == 4 &&
+          [outer mipmapLevelCount] == 3 && [outer parentRelativeSlice] == 1);
+    CHECK(child && [child width] == 4 && [child height] == 4 && [child arrayLength] == 2 &&
+          [child mipmapLevelCount] == 2 && [child parentRelativeSlice] == 1 &&
+          [child parentRelativeLevel] == 1 && [child parentTexture] == outer && [child rootResource] == parent);
+    M single = sliceView(child,2,1,1,1,1);
+    CHECK(single && [single width] == 2 && [single height] == 2 && [single arrayLength] == 1 &&
+          [single mipmapLevelCount] == 1 && [single parentRelativeSlice] == 1 &&
+          [single parentRelativeLevel] == 1 && [single rootResource] == parent);
+    CHECK(!sliceView(child,2,0,1,0,2));
+    CHECK(!sliceView(outer,3,2,2,0,1) && !sliceView(outer,3,1,1,3,2));
+    if (cube) {
+        CHECK(faces && [faces width] == 8 && [faces height] == 8 && [faces arrayLength] == 1 &&
+              [faces mipmapLevelCount] == 3);
+        CHECK(!sliceView(parent,5,1,1,0,7) && !sliceView(parent,5,1,1,0,5));
+    }
+    CHECK(!sliceView(parent,3,0,1,1ULL<<32,1));
+
+    M config = [NSClassFromString(@"MTLSamplerDescriptor") new];
+    [config setMinFilter:1];
+    [config setMagFilter:1];
+    [config setMipFilter:2];
+    M sampler = [device newSamplerStateWithDescriptor:config];
+    NSError *error = nil;
+    M arrayPipe = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"readSlices"] error:&error];
+    M cubePipe = cube ? [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"readFaces"] error:&error] : nil;
+    if (cube && !cubePipe) fprintf(stderr,"Cube pipeline %s\n",error.localizedDescription.UTF8String);
+    CHECK(sampler && arrayPipe && (!cube || cubePipe));
+    M views[] = {outer,child,faces};
+    unsigned layers[] = {4,2,6}, first[] = {1,2,0}, mip[] = {1,2,1}, levels[] = {3,2,3};
+    M result = [device newBufferWithLength:20*sizeof(Pixel) options:0];
+    Pixel *out = [result contents], pattern[256], actual[256];
+    CHECK(out);
+    for (unsigned step = 0; step <= (cube ? 3 : 2); step++) {
+        if (step) {
+            M commands = [queue commandBuffer], blit = [commands blitCommandEncoder];
+            if (step == 1)
+                [blit copyFromTexture:outer sourceSlice:1 sourceLevel:1 sourceOrigin:(Origin){1,1,0}
+                     sourceSize:(Extent){2,2,1} toTexture:child destinationSlice:1 destinationLevel:1
+                     destinationOrigin:(Origin){0,0,0}];
+            else [blit generateMipmapsForTexture:step == 2 ? outer : faces];
+            [blit endEncoding];
+            CHECK(complete(commands));
+        }
+        for (unsigned l = 0; l < 6; l++) for (unsigned m = 0; m < 5; m++) {
+            unsigned side = 16 >> m, row = side*sizeof(Pixel);
+            Box region = {0,0,0,{side,side,1}};
+            for (unsigned y = 0; y < side; y++) for (unsigned x = 0; x < side; x++)
+                pattern[y*side+x] = sliceColor(step,l,m,x,y);
+            if (!step) [parent replaceRegion:region mipmapLevel:m slice:l withBytes:pattern
+                                   bytesPerRow:row bytesPerImage:side*row];
+            memset(actual,0x55,sizeof actual);
+            [parent getBytes:actual bytesPerRow:row bytesPerImage:side*row fromRegion:region mipmapLevel:m slice:l];
+            CHECK(!memcmp(actual,pattern,side*row));
+            if (l == 3 && m == 3) {
+                memset(actual,0x55,sizeof actual);
+                [single getBytes:actual bytesPerRow:row fromRegion:region mipmapLevel:0];
+                CHECK(!memcmp(actual,pattern,side*row));
+            }
+        }
+        for (unsigned v = 0; v < (cube ? 3 : 2); v++) {
+            memset(out,0x55,20*sizeof(Pixel));
+            M commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+            [enc setComputePipelineState:v == 2 ? cubePipe : arrayPipe];
+            [enc setTexture:views[v] atIndex:0];
+            [enc setSamplerState:sampler atIndex:0];
+            [enc setBuffer:result offset:sizeof(Pixel) atIndex:0];
+            [enc dispatchThreads:(Extent){layers[v],levels[v],1} threadsPerThreadgroup:(Extent){2,1,1}];
+            [enc endEncoding];
+            CHECK(complete(commands));
+            Pixel expected[20];
+            memset(expected,0x55,sizeof expected);
+            for (unsigned l = 0; l < layers[v]; l++) for (unsigned m = 0; m < levels[v]; m++) {
+                float center = ((16 >> (mip[v]+m))-1)*0.5f;
+                expected[1+m*6+l] = sliceColor(step,first[v]+l,mip[v]+m,center,center);
+            }
+            CHECK(!memcmp(out,expected,sizeof expected));
+        }
+    }
+    printf("PASS %s mip views 6 slices, 5 levels, nested blit, sampling and mip guards\n",
+           cube ? "cube" : "2D array");
+    return 0;
+}
+
 static int cube(M device, M queue, M library, unsigned format, const char *name) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                   width:4 height:4 mipmapped:NO];
@@ -1009,6 +1139,8 @@ int main(void) {
         status |= partialBlits(device,queue,RGBA32F,"RGBA32Float");
         status |= mipViews(device,queue,lib,RGBA16F,"RGBA16Float");
         status |= mipViews(device,queue,lib,RGBA32F,"RGBA32Float");
+        status |= sliceViews(device,queue,lib,NO);
+        status |= sliceViews(device,queue,lib,YES);
         status |= render(device, queue, lib, 1);
         status |= render(device, queue, lib, 4);
         return status;

@@ -192,6 +192,7 @@ def exercise(guest, args):
                        b"PASS odd 3D mips RGBA16Float", b"PASS odd 3D mips RGBA32Float",
                        b"PASS partial 3D blits RGBA16Float", b"PASS partial 3D blits RGBA32Float",
                        b"PASS 3D mip views RGBA16Float", b"PASS 3D mip views RGBA32Float",
+                       b"PASS 2D array mip views", b"PASS cube mip views",
                        b"PASS MRT 1x", b"PASS MRT 4x",
                        b"BGRA10_XR format 552 available="):
             match = re.search(marker + rb"[^\r\n]+", out)
