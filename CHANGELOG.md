@@ -16,6 +16,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Planned tasks (`crontab`) get all of their arguments and start at the next minute.** Before, the first argument was lost, and new tasks waited up to five minutes. `crontab -e` opens the list of tasks instead of an empty file. `crontab -r` and a new list really remove the earlier tasks.
 - **File manager `ac`:** editing opens the chosen file instead of an empty one.
 - **Terminal:** Ctrl+click on a web address opens it in Surf again.
+- **Some Linux programs that come as one single file can start other programs again.** This affects programs that were built with the C library musl, for example many written in Rust. Before, starting failed with "Function not implemented".
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
 - **Long downloads in Windows programs no longer stop after 30 seconds.** The limit now counts only while no data arrives.
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.

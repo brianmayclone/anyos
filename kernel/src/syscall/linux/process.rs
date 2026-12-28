@@ -223,7 +223,8 @@ pub(super) fn linux_clone(
     // glibc posix_spawn supplies its own child stack to clone3/clone.
     // Use the same isolated address space as LXE vfork. In particular
     // this must not take the pthread path or share the FD table on exec.
-    if flags == (CLONE_VM | CLONE_VFORK | SIGCHLD) && tls == 0 {
+    // Without CLONE_SETTLS the TLS argument has no meaning, musl leaves junk.
+    if flags == (CLONE_VM | CLONE_VFORK | SIGCHLD) {
         let mut child = *regs;
         if child_stack != 0 {
             if child_stack < 16 || !handlers::helpers::is_user_range_accessible(child_stack - 16, 16) {
