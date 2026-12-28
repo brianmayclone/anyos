@@ -8,6 +8,9 @@ common::runs! {
     alternatives = 110, r#"
         fn hit(v: u32) -> u32 { match v { 1 | 3 | 5 => 1, _ => 0 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { hit(5) * 100 + hit(1) * 10 + hit(4) }"#;
+    open_ranges = 43, r#"
+        fn width(c: u8) -> u32 { match c { 0xf0.. => 4, 0xe0.. => 3, _ => 1 } }
+        #[no_mangle] pub extern "C" fn probe() -> u32 { width(0xf0) * 10 + width(0xef) }"#;
     ranges = 321, r#"
         fn kind(c: u8) -> u32 { match c { b'0'..=b'9' => 1, b'a'..=b'f' | b'A'..=b'F' => 2, _ => 3 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { kind(b'z') * 100 + kind(b'F') * 10 + kind(b'9') }"#;

@@ -3485,6 +3485,10 @@ impl<'a> Parser<'a> {
                     if self.at_exact(&TokenKind::DotDot) || self.at_exact(&TokenKind::DotDotEq) {
                         let inclusive = self.at_exact(&TokenKind::DotDotEq);
                         self.bump();
+                        if !inclusive && self.at_exact(&TokenKind::FatArrow) {
+                            let span = self.span_from(start);
+                            return Pattern::Range(Some(Box::new(Expr::Lit(Literal::Int(v), span))), None, false, span);
+                        }
                         if let TokenKind::IntLit(hi, _) = self.bump().kind {
                             return Pattern::Range(
                                 Some(Box::new(Expr::Lit(Literal::Int(v), self.span_from(start)))),
@@ -3507,6 +3511,10 @@ impl<'a> Parser<'a> {
                     if self.at_exact(&TokenKind::DotDot) || self.at_exact(&TokenKind::DotDotEq) {
                         let inclusive = self.at_exact(&TokenKind::DotDotEq);
                         self.bump();
+                        if !inclusive && self.at_exact(&TokenKind::FatArrow) {
+                            let span = self.span_from(start);
+                            return Pattern::Range(Some(Box::new(Expr::Lit(Literal::Char(c), span))), None, false, span);
+                        }
                         if let TokenKind::CharLit(hi) = self.bump().kind {
                             return Pattern::Range(
                                 Some(Box::new(Expr::Lit(Literal::Char(c), self.span_from(start)))),
