@@ -91,15 +91,19 @@ pub(crate) fn bind_grid(
     msg_grid.on_selection_changed(|_| {
         let a = app();
         let row = a.msg_grid.selected_row();
-        if a.current_account == usize::MAX {
-            // Column changes and Ctrl-deselection also fire this callback.
-            if row as usize >= a.messages.len() || !a.msg_grid.is_row_selected(row) {
-                on_message_selected(u32::MAX);
-                return;
-            }
-            if a.selected_msg_idx == Some(row as usize) {
-                return;
-            }
+        // A Ctrl-click can leave the focus on an unmarked row. Never use
+        // that row for the preview or as a fallback target for deletion.
+        if row as usize >= a.messages.len() || !a.msg_grid.is_row_selected(row) {
+            let remaining = if a.current_account == usize::MAX {
+                None
+            } else {
+                (0..a.messages.len() as u32).find(|&i| a.msg_grid.is_row_selected(i))
+            };
+            on_message_selected(remaining.unwrap_or(u32::MAX));
+            return;
+        }
+        if a.current_account == usize::MAX && a.selected_msg_idx == Some(row as usize) {
+            return;
         }
         on_message_selected(row);
     });
@@ -544,22 +548,13 @@ pub(crate) fn select_relative_message(delta: i32) {
     on_message_selected(next as u32);
 }
 
-/// Indices (into `messages`) of every selected row. The grid allows
-/// Ctrl/Shift multi-selection; without any marked row the single selection
-/// counts.
+/// Only rows marked in the grid may be targets of mailbox actions.
 pub(crate) fn selected_indices() -> Vec<usize> {
     let a = app();
     let mut out = Vec::new();
     for row in 0..a.messages.len() {
         if a.msg_grid.is_row_selected(row as u32) {
             out.push(row);
-        }
-    }
-    if out.is_empty() {
-        if let Some(idx) = a.selected_msg_idx {
-            if idx < a.messages.len() {
-                out.push(idx);
-            }
         }
     }
     out
