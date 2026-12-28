@@ -205,6 +205,16 @@ layout pads a height of three, so 4×3×2 is rejected on this backend.
 Rejected allocations leave no reservation. Mip generation above uses
 the automatic heap. Non-power-of-two mip generation remains untested.
 
+The reuse check places two successive 5×4×3 textures at the same offset,
+with a guard allocation on either side. Each lifetime writes and reads
+its own 60-voxel pattern synchronously before calling `makeAliasable`.
+In MXE a placement heap continues to count the region until the last view
+is released. The test checks `usedSize` at each step, the available span
+after release and every byte in both guards. For comparison, an automatic
+heap releases capacity immediately on `makeAliasable`. Its replacement
+must remain counted when the first wrapper goes away. Neither case reads
+through an old view or assumes the previous texture's contents survive.
+
 The render check writes RGBA16Float and RGBA32Float in one pass. It checks
 both targets at 1× and resolves both at 4×. The red values from sample IDs
 0 through 3 in the first target average to 0.625. Selecting any one sample
