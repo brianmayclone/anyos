@@ -250,7 +250,6 @@ size 3300 libs/libwebview/src/js/window.rs
 size 1800 libs/libwebview/src/layout/block.rs
 size 2000 libs/libwebview/src/layout/flex.rs
 size 2600 libs/libwebview/src/layout/inline.rs
-size 4400 libs/libwebview/src/layout/mod.rs
 size 4000 libs/libwebview/src/lib.rs
 size 2000 libs/libwebview/src/renderer/raster.rs
 size 2600 libs/libwebview/src/style/engine/declarations.rs
