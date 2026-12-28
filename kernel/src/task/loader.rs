@@ -24,6 +24,8 @@ mod linux;
 pub(crate) use linux::spawn_android;
 mod macos;
 pub(crate) use macos::{spawn_mac, MXE_HOST};
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub(crate) use macos::test_mac_program;
 mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{

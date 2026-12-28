@@ -35,7 +35,7 @@ pub fn of_place(path: &str) -> String {
 }
 
 /// Without links, as far as the path exists.
-fn real_path(path: &str) -> String {
+pub fn real_path(path: &str) -> String {
     let mut path = vfs::path::normalize_path(path);
     let (mut end, mut links) = (0, 0);
     while end < path.len() {
