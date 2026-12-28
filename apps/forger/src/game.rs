@@ -160,6 +160,13 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
 
 fn simulate(s: &mut crate::state::GameState) {
     s.sim.world.swing(STEP);
+    if s.vitals.dead.is_some() {
+        // Nobody presses a key in a scene.
+        if s.demo.is_some() {
+            crate::death::end(s);
+        }
+        return;
+    }
     crate::session::ride(s);
     crate::slumber::step(s);
     let rides = s.player.seat.is_some();
@@ -189,36 +196,24 @@ fn simulate(s: &mut crate::state::GameState) {
     }
     s.player.floor = floor.or(hull.floor.map(|f| f.0)).or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
     s.player.lid = s.sim.world.ice_lid([x, y, z]).filter(|_| !rides);
-    s.player.update(&s.sim.world, STEP, wet, climbs);
+    s.player.sticks = !rides && s.sim.in_lava([x, y + 0.3, z]);
+    let swims = wet || s.player.sticks;
+    s.player.update(&s.sim.world, STEP, swims, climbs);
     crate::frost::step(s, wet);
     let (x, y, z) = s.player.position();
     let deck = s.sim.bodies.moored.below([x, y, z]).filter(|_| !rides);
     s.sway.follow(deck.map(|ship| crate::math::sub(ship.point([x, y, z]), [x, y, z])), STEP);
     let (x, y, z) = s.player.eye_position();
-    let submerged = s
-        .sim
-        .world
-        .is_under([x, y, z])
-        || s.sim.world.lines.stale([x, y, z].map(player::floor));
+    let dives = s.sim.world.is_under([x, y, z]);
+    s.vitals.stuffy = !dives && s.sim.world.lines.stale([x, y, z].map(player::floor));
+    let submerged = dives || s.vitals.stuffy;
     if s.vitals.step(
         y - player::EYE_HEIGHT,
         rides || s.player.on_ground(),
-        wet || climbs,
+        swims || climbs,
         submerged,
     ) {
-        s.sim.world.load_start();
-        let (x, y, z) = crate::session::home(s);
-        libphysics_client::physics_init(crate::state::world_query);
-        s.player = player::Player::new(x, y, z);
-        sync_selected_block(&s.inventory, &mut s.player);
-        if let Some(client) = s.session.guest() {
-            client.send(crate::net::protocol::ToServer::Rescue);
-        }
-        s.sim.life.spare(crate::net::server::HOST);
-        s.vitals.rescue();
-        s.rescue_notice = 180;
-        s.mining_active = false;
-        reset_mining(s);
+        crate::death::begin(s, s.vitals.dead.unwrap_or_default());
     }
     s.rescue_notice = s.rescue_notice.saturating_sub(1);
 }
@@ -262,6 +257,7 @@ fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
         for _ in 0..steps {
             simulate(s);
             crate::session::step(s);
+            crate::eruption::feel(s, STEP);
             crate::session::follow(s);
             crate::session::look_at_goals(s);
             crate::session::heed_alarm(s);
@@ -385,6 +381,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);
+    crate::eruption::show(s, wind);
     show_feast(s, [x, y, z], wind, now);
     show_breath(s, &others, now);
 }
@@ -612,6 +609,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
     s.renderer.under = s.sim.world.is_under(eye);
+    s.renderer.molten = s.sim.world.get_block(player::floor(eye[0]), player::floor(eye[1]), player::floor(eye[2])) == block::LAVA;
     // Another way of drawing: waves and distant shadows come with the card.
     if s.sim.world.sea.fine != s.renderer.shows_waves() {
         s.sim.world.sea.fine = s.renderer.shows_waves();
@@ -687,6 +685,12 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
     // Nothing else is shown over the end of the story.
     if let Some(end) = s.campaign.as_ref().and_then(|c| c.sun.finale.as_ref()).filter(|_| draw_hud) {
         return crate::ui::finale::draw(&crate::paint::Painter::new(&s.canvas), s.canvas_w as i32, s.canvas_h as i32, end);
+    }
+    if let Some(cause) = s.vitals.dead.filter(|_| draw_hud) {
+        let p = crate::paint::Painter::new(&s.canvas);
+        crate::ui::death::shade(&p);
+        crate::ui::draw_company(s);
+        return crate::ui::death::draw(&p, cause, s.vitals.deaths, crate::death::ready(s));
     }
     if draw_hud {
         crate::ui::draw_company(s);

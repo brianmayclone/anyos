@@ -278,7 +278,6 @@ pub fn is_grown(id: Id) -> bool {
     matches!(id, GLOWCAP..=ICICLE | CRYSTAL..=CASCADE)
 }
 
-
 /// Wild flowers, see `plants/flowers.rs`. Every one gives a dye.
 pub const FLOWERS: Id = 320;
 pub const POPPY: Id = FLOWERS;
@@ -362,6 +361,13 @@ pub fn combs(id: Id) -> Option<u8> {
 pub fn with_combs(id: Id, combs: u8) -> Id {
     (if item(id) == NEST { NEST } else { HIVES }) + combs.min(COMBS) as Id
 }
+
+/// Molten rock. It stands in deep caves and in volcanoes, see
+/// `physics/lava.rs`, and becomes one of the two stones below.
+pub const LAVA: Id = ARMOUR + 1;
+pub const BASALT: Id = LAVA + 1;
+/// Lava of a lake that met water. No blast and no lava gets through it soon.
+pub const OBSIDIAN: Id = LAVA + 2;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -543,6 +549,9 @@ pub fn name(id: Id) -> &'static str {
         SWARM => return "Bee swarm",
         GLOWWORM => return "Firefly",
         LANTERN => return "Firefly lantern",
+        LAVA => return "Lava",
+        BASALT => return "Basalt",
+        OBSIDIAN => return "Obsidian",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -659,7 +668,7 @@ pub fn yields(id: Id) -> bool {
 /// Things with a shape of their own when they lie around, no small blocks.
 #[inline]
 pub fn is_thing(id: Id) -> bool {
-    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id) && dyed(id).is_none()
+    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id) && dyed(id).is_none() && !matches!(id, LAVA..=OBSIDIAN | LIMESTONE..=GUANO)
 }
 
 /// Things with a shape of their own that stand in a room.
@@ -780,7 +789,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..CAVES_END | WOOLS..NESTS_END | CANDLE | LANTERN)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..CAVES_END | WOOLS..NESTS_END | CANDLE | LANTERN | LAVA..=OBSIDIAN)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
@@ -889,7 +898,7 @@ pub static BLOCK_NAMES: [&str; BLOCK_COUNT] = [
 #[inline]
 pub fn is_solid(id: Id) -> bool {
     match item(id) {
-        AIR | WATER | LADDER | BED | CHAIR | CAMPFIRE | WATER_WHEEL => false,
+        AIR | WATER | LAVA | LADDER | BED | CHAIR | CAMPFIRE | WATER_WHEEL => false,
         DOOR | PADDOCK => !set(id).is_some_and(|s| s.open),
         _ => !is_slim(id),
     }
@@ -902,7 +911,7 @@ pub fn is_transparent(id: Id) -> bool {
 
 #[inline]
 pub fn is_light_source(id: Id) -> bool {
-    matches!(id, TORCH | LAMP_ON | MELT | GLOWCAP | CANDLE | LANTERN | BOILER_ON | CAMPS..ASHES)
+    matches!(id, TORCH | LAMP_ON | MELT | GLOWCAP | CANDLE | LANTERN | LAVA | BOILER_ON | CAMPS..ASHES)
 }
 
 #[inline]
@@ -916,13 +925,13 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | LIMESTONE..=GLOWCAP | FLOWERS..=HIVE | HONEY..=LANTERN) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | LIMESTONE..=GLOWCAP | FLOWERS..=HIVE | HONEY..=LANTERN | BASALT | OBSIDIAN) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 #[inline]
 pub fn is_breakable(id: Id) -> bool {
     // A closed chest is opened first.
-    known(id) && !matches!(id, AIR | WATER | BEDROCK | MELT | JOURNAL | CASCADE | CHEST..CHESTS_OPEN)
+    known(id) && !matches!(id, AIR | WATER | LAVA | BEDROCK | MELT | JOURNAL | CASCADE | CHEST..CHESTS_OPEN)
 }
 
 #[inline]
@@ -933,7 +942,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         BATTERY => MaterialKind::Stone,
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
-        WATER => MaterialKind::Liquid,
+        WATER | LAVA => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT | SHED..=SHED_HUGE | MOSS | GLOWCAP | FERN | FLOWERS..WOOLS_END => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET | SANDBAG | GUANO => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL | HIVE | NEST => MaterialKind::Wood,
@@ -949,6 +958,9 @@ pub fn break_time_seconds(id: Id, tool: ToolKind) -> Option<f32> {
         return None;
     }
     let time = match (material_kind(id), tool) {
+        // Hard as glass.
+        (_, ToolKind::Pick) if id == OBSIDIAN => 2.6,
+        (_, ToolKind::Hand) if id == OBSIDIAN => 9.0,
         (MaterialKind::Stone | MaterialKind::Metal, ToolKind::Pick) => 0.5,
         (MaterialKind::Dirt, ToolKind::Pick) => 0.4,
         (MaterialKind::Fragile, _) => 0.18,
@@ -1043,6 +1055,9 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         ICICLE | CAVE_ICE | CASCADE => (0.70, 0.84, 0.92),
         CRYSTAL => (0.88, 0.90, 0.92),
         BONES => (0.80, 0.76, 0.66),
+        LAVA => (0.95, 0.38, 0.08),
+        BASALT => (0.20, 0.19, 0.20),
+        OBSIDIAN => (0.10, 0.08, 0.14),
         BUCKET => (0.55, 0.40, 0.25),
         BUCKET_FULL => (0.25, 0.50, 0.70),
         HOPPER | GENERATOR | BOILER | GANTRY | SUBSTATION | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),

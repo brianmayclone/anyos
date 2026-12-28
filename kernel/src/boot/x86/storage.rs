@@ -25,6 +25,8 @@ pub(super) fn init_storage_and_userspace(
     let optical = drivers::storage::atapi::is_present() && drivers::storage::atapi::capacity_lba() > 0
         || drivers::storage::ahci::optical::present()
         || drivers::usb::storage::first_cdrom_disk_id().is_some();
+    let try_live = params.split_ascii_whitespace().any(|token| matches!(token, "live" | "live=save"));
+    let save = params.split_ascii_whitespace().any(|token| token == "live=save");
     let setup = raw_iso || optical_iso || (SETUP_MODE.load(Ordering::Relaxed) && optical);
     crate::drivers::rsod::stage(&"Root device");
     let esp_id = params.split_ascii_whitespace()
@@ -56,7 +58,15 @@ pub(super) fn init_storage_and_userspace(
     }
     fs::vfs::mount_devfs();
     drivers::storage::async_io::init();
-    if let Some(source) = installer {
+    let live = try_live && setup && {
+        crate::drivers::rsod::stage(&"Live system");
+        super::live::mount(installer.as_ref(), save)
+    };
+    if live {
+        // As in an installed system, except that no disk of the computer is
+        // touched before somebody asks for it.
+        SETUP_MODE.store(false, Ordering::Relaxed);
+    } else if let Some(source) = installer {
         SETUP_MODE.store(true, Ordering::Relaxed);
         crate::drivers::rsod::stage(&"USB installer filesystem");
         fs::vfs::mount_installer_disk(&source).expect("Failed to mount raw installer filesystem");
@@ -66,10 +76,11 @@ pub(super) fn init_storage_and_userspace(
         maybe_mount_cdrom_root();
         assert!(!setup || fs::vfs::has_overlay(), "Installer optical media unavailable");
     }
-    if !SETUP_MODE.load(Ordering::Relaxed) {
+    if !live && !SETUP_MODE.load(Ordering::Relaxed) {
         drivers::storage::blockdev::mount_secondary_disks();
     }
     crate::boot::reset_root_tmp_dir_or_halt();
+    super::live::tell();
 
     #[cfg(not(test))]
     crate::drivers::rsod::stage(&"Graphics drivers");

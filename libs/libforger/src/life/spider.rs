@@ -357,7 +357,7 @@ fn stroll(c: &mut Creature, a: &Around, random: &mut Random, deeds: &mut Vec<Dee
     if let Some((who, far)) = near {
         if far < BITES && who.mortal && c.nature.warned > PATIENCE && c.mind.strike <= 0.0 {
             c.mind.strike = 3.0;
-            deeds.push(Deed::Strike { person: who.id, damage: c.bite(), from: c.pos });
+            deeds.push(Deed::Strike { person: who.id, damage: c.bite(), from: c.pos, by: c.species });
             (c.wary.flees, c.wary.from, c.nature.warned) = (5.0, who.pos, 0.0);
         }
         return look_at(c, who.pos);
@@ -431,7 +431,7 @@ fn hunt(c: &mut Creature, a: &Around, random: &mut Random, deeds: &mut Vec<Deed>
     let (there, wish) = chase(c, world, who.pos, pace, dt);
     if there && c.mind.strike <= 0.0 && dread::reaches(c, world, &who) {
         c.mind.strike = 1.3;
-        deeds.push(Deed::Strike { person: who.id, damage: c.bite(), from: c.pos });
+        deeds.push(Deed::Strike { person: who.id, damage: c.bite(), from: c.pos, by: c.species });
     }
     wish
 }

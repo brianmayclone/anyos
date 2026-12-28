@@ -264,6 +264,29 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
             let ember = blend(crust, [214.0, 62.0, 14.0], wide * (0.25 + 0.75 * hot));
             (blend(ember, [255.0, 190.0, 74.0], line * hot), broad * 4.0 - wide * 3.0)
         }
+        block::LAVA => {
+            // Bright melt under plates of thin dark skin.
+            let broad = cloud(u, v, 3, 3, 700);
+            let seam = crack(u, v, 3, 704, 0.34);
+            let core = crack(u, v, 3, 704, 0.12);
+            let skin = blend([92.0, 18.0, 6.0], [190.0, 46.0, 8.0], smooth(-0.4, 0.5, broad));
+            let melt = blend(skin, [246.0, 108.0, 16.0], seam);
+            (tint(blend(melt, [255.0, 186.0, 62.0], core * 0.85), noise(u, v, 48, 48, 708) * 7.0), broad * 3.0 - seam * 2.0)
+        }
+        block::BASALT => {
+            // Dark and dense, with the small holes that gas has left.
+            let broad = cloud(u, v, 4, 4, 710);
+            let holes = smooth(0.45, 0.75, noise(u, v, 30, 30, 714)) + smooth(0.55, 0.8, noise(u, v, 54, 54, 715)) * 0.6;
+            let line = crack(u, v, 3, 716, 0.03);
+            (tint([62.0, 60.0, 65.0], broad * 20.0 + noise(u, v, 90, 90, 719) * 6.0 - holes * 20.0 - line * 16.0), broad * 4.0 - holes * 2.6 - line * 2.0)
+        }
+        block::OBSIDIAN => {
+            // Black glass, broken in shells whose edges catch the light.
+            let shell = noise(u, v, 5, 5, 720) + 0.5 * noise(u, v, 11, 11, 721);
+            let edge = 1.0 - smooth(0.0, 0.09, turn(shell * 2.5).min(1.0 - turn(shell * 2.5)));
+            let sheen = smooth(0.1, 0.7, cloud(u, v, 3, 4, 724));
+            (blend(blend([22.0, 18.0, 30.0], [58.0, 46.0, 82.0], sheen), [128.0, 116.0, 158.0], edge * 0.55), turn(shell * 2.5) * 3.0)
+        }
         block::SANDBAG => {
             // Three rows of full sacks, each row set off by a third,
             // so that it goes on above and below.
@@ -521,7 +544,7 @@ pub fn reduced(id: block::Id) -> Option<Vec<(Color, i16)>> {
 /// Fine grain that only shows at arm's length: strength in light and height.
 fn close(id: block::Id) -> [f32; 2] {
     match id {
-        block::STONE | block::LIMESTONE | block::PAINTING..=PAINTINGS | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG => [13.0, 0.75],
+        block::STONE | block::LIMESTONE | block::PAINTING..=PAINTINGS | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG | block::BASALT => [13.0, 0.75],
         block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
         block::DIRT | block::GUANO | block::MOSS | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | block::SANDBAG | GRASS_BANK => [15.0, 0.8],
         block::WOOD_PLANKS | block::WOOD_LOG | CUT_LOG => [9.0, 0.4],

@@ -23,7 +23,7 @@ use crate::net::visit::Visit;
 use crate::physics::Cell;
 use crate::sim::Effect;
 use crate::state::GameState;
-use crate::survival::STEP;
+use crate::survival::{Cause, STEP};
 
 pub use entry::{close, house, join, keep_house, leave, open, read};
 pub use finds::look_at_goals;
@@ -97,9 +97,9 @@ pub fn own(s: &GameState) -> u32 {
     }
 }
 
-pub fn strike(s: &mut GameState, damage: f32, _from: V3) {
-    if s.vitals.survival && damage > 0.0 {
-        s.vitals.health -= damage;
+pub fn strike(s: &mut GameState, damage: f32, _from: V3, cause: Cause) {
+    if s.vitals.survival && s.vitals.dead.is_none() && damage > 0.0 {
+        s.vitals.hurt(damage, cause);
         s.vitals.recovering = 5.0;
         s.struck = 1.0;
     }
@@ -166,7 +166,7 @@ pub fn step(s: &mut GameState) {
     rattle(s);
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
-    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && !crate::theatre::reads(s) }];
+    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && s.vitals.dead.is_none() && !crate::theatre::reads(s) }];
     s.sim.hour = hour;
     s.sim.shielded.clear();
     s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
@@ -193,10 +193,12 @@ pub fn step(s: &mut GameState) {
         say(s, "", t("The storm shakes what has no hold. Prop it up or keep away!"));
     }
     let inventory = &mut s.inventory;
-    s.sim.bodies.collect(pos, STEP, |id| inventory.add_block(id));
+    if s.vitals.dead.is_none() {
+        s.sim.bodies.collect(pos, STEP, |id| inventory.add_block(id));
+    }
     for effect in &effects {
         match *effect {
-            Effect::Strike { person: HOST, damage, from } => strike(s, damage, from),
+            Effect::Strike { person: HOST, damage, from, cause } => strike(s, damage, from, cause),
             Effect::Give { person: HOST, id, count } => {
                 for _ in 0..count {
                     s.inventory.add_block(id);
@@ -211,7 +213,7 @@ pub fn step(s: &mut GameState) {
             Effect::Blast(at) => shake(s, at),
             // Falling masonry hurts.
             Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(pos, [0.0, 0.9, 0.0]))) < 1.4 => {
-                strike(s, hit.speed * 1.5, hit.pos);
+                strike(s, hit.speed * 1.5, hit.pos, Cause::Debris);
             }
             _ => {}
         }
@@ -231,6 +233,7 @@ pub fn step(s: &mut GameState) {
                 Notice::Joined => say(s, "", &tf("{} joined", &[&name])),
                 Notice::Left => say(s, "", &tf("{} has left", &[&name])),
                 Notice::Said(text) => say(s, &name, &text),
+                Notice::Died(cause) => crate::death::tell(s, &name, cause),
             }
         }
     }

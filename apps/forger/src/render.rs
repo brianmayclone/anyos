@@ -245,6 +245,8 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    /// The eye is in lava.
+    pub molten: bool,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,

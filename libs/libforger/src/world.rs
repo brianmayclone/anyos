@@ -168,7 +168,7 @@ impl Chunk {
         let natural = self.natural[i] as usize;
         let intact = (1..CHUNK_Y).contains(&natural) && block::is_solid(self.get(x, natural, z));
         let lowest = if intact { natural + 1 } else { 1 };
-        let open = |id| matches!(id, block::AIR | block::WATER) || block::is_slim(id);
+        let open = |id| matches!(id, block::AIR | block::WATER | block::LAVA) || block::is_slim(id);
         self.poured[i] = (lowest..=self.max_y.min(CHUNK_Y - 2))
             .rev()
             .find(|&y| crate::relief::pours(self.get(x, y, z)) && open(self.get(x, y + 1, z)))
@@ -231,6 +231,8 @@ pub struct World {
     pub undermined: alloc::vec::Vec<[i32; 3]>,
     /// Cells beside furniture that no longer hold anything.
     pub loosened: alloc::vec::Vec<[i32; 3]>,
+    /// Changes in lava or beside it, see `physics/lava.rs`.
+    pub stirred: alloc::vec::Vec<[i32; 3]>,
     /// Heads of masts, and generators.
     pub poles: alloc::collections::BTreeSet<[i32; 3]>,
     /// Campfires in flames.
@@ -287,6 +289,9 @@ pub struct World {
     pub cover: cover::Cover,
 }
 
+/// Most changes beside lava that wait for somebody to look at them.
+const STIRRED: usize = 8192;
+
 /// From this share on a village has light.
 pub const ENOUGH: f32 = 0.6;
 
@@ -328,6 +333,7 @@ impl World {
             swinging: alloc::vec::Vec::new(),
             undermined: alloc::vec::Vec::new(),
             loosened: alloc::vec::Vec::new(),
+            stirred: alloc::vec::Vec::new(),
             poles: Default::default(),
             engines: Default::default(),
             machines: Default::default(),
@@ -416,7 +422,7 @@ impl World {
                             continue;
                         }
                         let point = (x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5);
-                        if !matches!(id, block::WATER | block::WOOD_LOG | block::CACTUS) && !block::is_leaves(id) {
+                        if !matches!(id, block::WATER | block::LAVA | block::WOOD_LOG | block::CACTUS) && !block::is_leaves(id) {
                             return point;
                         }
                         fallback.get_or_insert(point);
@@ -437,7 +443,7 @@ impl World {
     pub fn can_place(&self, x: i32, y: i32, z: i32) -> bool {
         (0..CHUNK_Y as i32).contains(&y)
             && self.known(x, z)
-            && matches!(self.get_block(x, y, z), block::AIR | block::WATER | block::FLOWERS..=block::TANSY)
+            && matches!(self.get_block(x, y, z), block::AIR | block::WATER | block::FLOWERS..=block::TANSY | block::LAVA)
     }
 
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
@@ -472,6 +478,10 @@ impl World {
             if sides.iter().any(|s| block::is_furniture(self.get_block(x + s[0], y + s[1], z + s[2]))) || block::hangs(self.get_block(x, y - 1, z)) || block::is_flower(self.get_block(x, y + 1, z)) {
                 self.loosened.push([x, y, z]);
             }
+        }
+        let hot = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        if self.stirred.len() < STIRRED && (id == block::LAVA || hot.iter().any(|s| self.get_block(x + s[0], y + s[1], z + s[2]) == block::LAVA)) {
+            self.stirred.push([x, y, z]);
         }
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);
@@ -648,7 +658,7 @@ impl World {
 
     /// Whatever people built in this part of the map.
     pub fn site(&self, x: i32, z: i32) -> Option<land::Site> {
-        if self.land == 0 { None } else { land::near(self.lines.of, x, z) }
+        if self.land == 0 { None } else { self.lines.near(x, z) }
     }
 
     /// A chunk of the new land as nobody has touched it.

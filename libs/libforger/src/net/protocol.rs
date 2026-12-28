@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::telling::{Board, Cue};
 use crate::rest::Night;
-use crate::survival::Outfit;
+use crate::survival::{Cause, Outfit};
 use crate::angling::{fish, News as Bite, State};
 use crate::archery::{Arrow, Held};
 use crate::block;
@@ -61,6 +61,8 @@ pub enum ToServer {
     Chat(String),
     /// A command without its slash, see `commands`.
     Command(String),
+    /// The player has died, and comes back with `Rescue`.
+    Died(Cause),
     /// Back to the starting point after an accident.
     Rescue,
     /// Flip a switch or light a charge.
@@ -174,7 +176,11 @@ pub enum ToGuest {
     Poses(Vec<Pose>),
     Burst { id: block::Id, pos: V3, count: u8 },
     Supplies([u16; block::KINDS]),
-    Strike { damage: f32, from: V3 },
+    Strike { damage: f32, from: V3, cause: Cause },
+    /// Somebody else has died.
+    Died { name: String, cause: Cause },
+    /// How often this guest has died here before.
+    Deaths(u32),
     Teleport(V3),
     Chat { from: String, text: String },
     /// Time of the day, sent now and then.
@@ -219,6 +225,9 @@ pub enum ToGuest {
     Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
     Flames { fire: Vec<(Cell, u8)>, spits: Vec<(Cell, block::Id, u8)> },
+    /// Volcanoes that are awake, by a column of theirs, and for how many
+    /// seconds.
+    Volcanoes(Vec<([i32; 2], f32)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -404,6 +413,7 @@ impl ToServer {
             Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
             Self::Command(text) => Out::new(41).text(text, CHAT).done(),
             Self::Rescue => Out::new(10).done(),
+            Self::Died(cause) => Out::new(42).u8(*cause as u8).done(),
             Self::Touch(c) => Out::new(11).cell(*c).done(),
             Self::Talk(id) => Out::new(12).u32(*id).done(),
             Self::Board(c) => Out::new(13).cell(*c).done(),
@@ -464,6 +474,7 @@ impl ToServer {
             9 => Self::Chat(r.text(CHAT)?),
             41 => Self::Command(r.text(CHAT)?),
             10 => Self::Rescue,
+            42 => Self::Died(Cause::from_u8(r.u8()?)?),
             11 => Self::Touch(r.cell()?),
             12 => Self::Talk(r.u32()?),
             13 => Self::Board(r.cell()?),
@@ -597,7 +608,9 @@ impl ToGuest {
                 }
                 o.done()
             }
-            Self::Strike { damage, from } => Out::new(13).f32(*damage).v3(*from).done(),
+            Self::Strike { damage, from, cause } => Out::new(13).f32(*damage).v3(*from).u8(*cause as u8).done(),
+            Self::Died { name, cause } => Out::new(43).text(name, NAME).u8(*cause as u8).done(),
+            Self::Deaths(n) => Out::new(44).u32(*n).done(),
             Self::Teleport(pos) => Out::new(14).v3(*pos).done(),
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
             Self::Ice { holes, strains, breaks } => {
@@ -734,6 +747,14 @@ impl ToGuest {
                 });
                 o.done()
             }
+            Self::Volcanoes(all) => {
+                let mut o = Out::new(42);
+                o.u16(all.len() as u16);
+                all.iter().for_each(|([x, z], age)| {
+                    o.cell([*x, 0, *z]).f32(*age);
+                });
+                o.done()
+            }
             Self::Flames { fire, spits } => {
                 let mut o = Out::new(25);
                 o.u16(fire.len() as u16);
@@ -849,7 +870,9 @@ impl ToGuest {
                 }
                 Self::Supplies(counts)
             }
-            13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()? },
+            13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()?, cause: Cause::from_u8(r.u8()?)? },
+            43 => Self::Died { name: r.text(NAME)?, cause: Cause::from_u8(r.u8()?)? },
+            44 => Self::Deaths(r.u32()?),
             14 => Self::Teleport(r.place()?),
             15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
             37 => Self::Story(Board::read(&mut r)?),
@@ -955,6 +978,10 @@ impl ToGuest {
                 }).filter(|l| l.len() <= crate::archery::MOST)?,
                 draws: r.list(5, |r| Some((r.u32()?, r.u8()?))).filter(|l| l.len() <= 32)?,
             },
+            42 => Self::Volcanoes(r.list(14, |r| {
+                let [x, _, z] = r.cell()?;
+                Some(([x, z], r.f32().filter(|age| (0.0..1000.0).contains(age))?))
+            }).filter(|l| l.len() <= 16)?),
             25 => Self::Flames {
                 fire: r.list(11, |r| Some((r.cell()?, r.u8()?))).filter(|l| l.len() <= crate::fire::MOST)?,
                 spits: r.list(13, |r| Some((r.cell()?, r.id().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,

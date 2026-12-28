@@ -1,6 +1,6 @@
 //! Villages, towers and temples, one at most in every square of the map.
 
-use super::{crypt, dice, line, mix, noise2d, wild, Origin, Region};
+use super::{crypt, dice, line, mix, noise2d, volcano, wild, Origin, Region};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
 
@@ -65,7 +65,9 @@ pub fn site(o: Origin, rx: i32, rz: i32) -> Option<Site> {
     if let Some(stop) = line::site(o, rx, rz) {
         return stop;
     }
-    found(o, rx, rz).filter(|s| !line::quiet(o, rx, rz, s.kind))
+    // Nobody has built on a volcano or right below it.
+    let safe = |s: &Site| volcano::near(o, s.pos[0], s.pos[2]).is_none_or(|v| v.far(s.pos[0], s.pos[2]) > volcano::FOOT as f32 + 50.0);
+    found(o, rx, rz).filter(|s| !line::quiet(o, rx, rz, s.kind)).filter(safe)
 }
 
 fn found(Origin { seed, .. }: Origin, rx: i32, rz: i32) -> Option<Site> {

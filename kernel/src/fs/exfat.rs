@@ -831,7 +831,15 @@ impl ExFatFs {
     pub fn fs_stats(&self) -> (u64, u64) {
         let cluster_size = 1u64 << (self.bytes_per_sector_shift + self.sectors_per_cluster_shift);
         let total = self.cluster_count as u64 * cluster_size;
-        (total, self.free_clusters as u64 * cluster_size)
+        self.with_store(total, self.free_clusters as u64 * cluster_size)
+    }
+
+    /// The live system has less space than its volume.
+    fn with_store(&self, total: u64, free: u64) -> (u64, u64) {
+        #[cfg(target_arch = "x86_64")]
+        return crate::drivers::storage::live::stats(self.device_id as u8, total, free);
+        #[cfg(not(target_arch = "x86_64"))]
+        (total, free)
     }
 
     // =================================================================
@@ -902,6 +910,14 @@ impl ExFatFs {
         {
             return Err(FsError::IoError);
         }
+
+        // The live system has a volume that is much larger than what can be
+        // stored. The tables need to cover only that.
+        #[cfg(target_arch = "x86_64")]
+        let (cluster_count, fat_length) = match crate::drivers::storage::live::cluster_limit(device_id as u8) {
+            Some(limit) if limit < cluster_count => (limit, (limit + 2).div_ceil(128)),
+            _ => (cluster_count, fat_length),
+        };
 
         let cluster_size = 512u32 << sectors_per_cluster_shift;
         crate::serial_verbose_println!(
@@ -1397,7 +1413,7 @@ impl ExFatFs {
                     let lba = self.cluster_to_lba(bm_cluster)?;
                     crate::debug_println!("  [exFAT] load_bitmap: bitmap lba={}", lba);
                     self.read_sectors(lba, total_sectors, &mut raw)?;
-                    raw.truncate(bm_size as usize);
+                    raw.truncate((bm_size as usize).min(self.cluster_count.div_ceil(8) as usize));
                     self.bitmap = raw;
 
                     crate::serial_verbose_println!(
@@ -1622,8 +1638,18 @@ impl ExFatFs {
         None
     }
 
+    /// Fails when the live system cannot store another cluster.
+    fn check_store(&self) -> Result<(), FsError> {
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::storage::live::is_exhausted(self.device_id as u8) {
+            return Err(FsError::NoSpace);
+        }
+        Ok(())
+    }
+
     /// Allocate a single cluster. Marks bitmap + writes EOC to FAT (deferred flush).
     fn alloc_cluster(&mut self) -> Result<u32, FsError> {
+        self.check_store()?;
         for _ in 0..self.cluster_count {
             let Some(i) = self.find_free_cluster_idx() else {
                 if self.make_room() {
@@ -1655,6 +1681,7 @@ impl ExFatFs {
         if self.free_clusters < n {
             return Err(FsError::NoSpace);
         }
+        self.check_store()?;
         if n == 1 {
             return self.alloc_cluster();
         }
@@ -4035,6 +4062,9 @@ impl ExFatFsDriver {
             .stats_free_clusters
             .load(AtomicOrdering::Relaxed)
             .saturating_mul(self.stats_cluster_size);
+        #[cfg(target_arch = "x86_64")]
+        return crate::drivers::storage::live::stats(self.disk as u8, self.stats_total_bytes, free);
+        #[cfg(not(target_arch = "x86_64"))]
         (self.stats_total_bytes, free)
     }
 

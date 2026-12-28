@@ -7,7 +7,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::{dice, wild, Column, Lines, Region};
+use super::{dice, volcano, wild, Column, Lines, Region};
 use crate::block::{self, Id};
 use crate::noise::{noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
@@ -484,7 +484,7 @@ impl Plan<'_> {
             let Some(y) = found else { continue };
             let safe = [(0, 0), (-20, -20), (20, -20), (-20, 20), (20, 20), (-20, 0), (20, 0), (0, -20), (0, 20)].iter().all(|(a, b)| {
                 let (x, z) = (x + a, z + b);
-                wild(self.seed, x, z).height > y + COVER && self.lines.bed(x, z).is_none() && self.lines.near(x, z).is_none_or(|s| s.reach(x, z) <= 0.0)
+                wild(self.seed, x, z).height > y + COVER && self.lines.bed(x, z).is_none() && self.lines.near(x, z).is_none_or(|s| s.reach(x, z) <= 0.0) && self.lines.volcano(x, z).is_none_or(|v| v.far(x, z) > volcano::FOOT as f32 + 8.0)
             });
             if safe {
                 return Some([x, y, z]);

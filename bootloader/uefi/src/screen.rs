@@ -138,14 +138,39 @@ impl Screen {
 
     /// Complete menu. Only two rows change when the selection moves.
     pub fn menu(&self, titles: &[&str], selected: usize) {
+        let hint = t("Up and Down to choose, Enter to start, Esc for the normal start");
+        self.list(titles, selected, t("Start options"), hint);
+    }
+    /// What an installer medium can do
+    pub fn media_menu(&self, titles: &[&str], selected: usize) {
+        let hint = t("Up and Down to choose, Enter to start, Esc for more options");
+        self.list(titles, selected, t("Welcome to anyOS"), hint);
+    }
+    /// Seconds until the first entry starts by itself, 0 if it does not
+    pub fn countdown(&self, seconds: u32) {
+        let y = self.height.saturating_sub(56);
+        self.card(0, y, self.width, CELL_H as u32, 0, BLACK, BLACK);
+        if seconds == 0 {
+            return;
+        }
+        let digits = [b'0' + (seconds / 10 % 10) as u8, b'0' + (seconds % 10) as u8];
+        let number = core::str::from_utf8(&digits[(seconds < 10) as usize..]).unwrap_or("");
+        let (before, after) = (t("The installation starts in "), t(" seconds"));
+        let mut x = self.width.saturating_sub(measure(before) + measure(number) + measure(after)) / 2;
+        for part in [before, number, after] {
+            self.text(x, y, part, QUIET, BLACK);
+            x += measure(part);
+        }
+    }
+    fn list(&self, titles: &[&str], selected: usize, title: &str, hint: &str) {
         self.clear();
         let (x, y, w, h) = self.menu_area(titles.len() as u32);
         self.card(x, y, w, h, 12, CARD, BLACK);
-        self.centered(y + 18, t("Start options"), TEXT, CARD);
+        self.centered(y + 18, title, TEXT, CARD);
         for n in 0..titles.len() {
             self.row(titles, n, n == selected);
         }
-        self.centered(y + h + 14, t("Up and Down to choose, Enter to start, Esc for the normal start"), QUIET, BLACK);
+        self.centered(y + h + 14, hint, QUIET, BLACK);
     }
     pub fn select(&self, titles: &[&str], from: usize, to: usize) {
         self.row(titles, from, false);

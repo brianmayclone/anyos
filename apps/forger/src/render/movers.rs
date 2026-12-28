@@ -65,7 +65,7 @@ impl Movers {
 
     /// A box around `middle`. `sides` has a bit per side to draw.
     pub fn cuboid(&mut self, middle: V3, turn: &Turn, half: V3, id: block::Id, part: f32, sides: u8) {
-        let light = if id == block::TORCH || id == textures::FLAME || id == textures::GLOW { 5.0 } else { 0.95 };
+        let light = if id == block::TORCH || id == block::LAVA || id == textures::FLAME || id == textures::GLOW { 5.0 } else { 0.95 };
         for (i, (n, u, v, face)) in SIDES.into_iter().enumerate() {
             if sides >> i & 1 == 0 {
                 continue;

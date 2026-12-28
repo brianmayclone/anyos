@@ -23,7 +23,7 @@ const PACE: f32 = 2.1;
 pub struct Sound {
     mixer: Mixer,
     ready: Vec<i16>,
-    random: Random,
+    pub random: Random,
     available: bool,
     look_again: u32,
     /// Where the ears are and what is right of them.
@@ -588,7 +588,7 @@ fn look_around(a: &mut Sound, s: &GameState) {
             seen += 1;
             covered += (world.top(x + dx, z + dz) > y) as i32;
             for dy in -2..=2 {
-                if world.get_block(x + dx, y + dy, z + dz) == block::TORCH {
+                if matches!(world.get_block(x + dx, y + dy, z + dz), block::TORCH | block::LAVA) {
                     fire = fire.max(1.0 / (1.0 + (dx * dx + dy * dy + dz * dz) as f32 * 0.35));
                 }
             }

@@ -73,7 +73,7 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 27] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7];
+const LATER: [block::Id; 30] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;

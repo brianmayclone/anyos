@@ -38,6 +38,16 @@ pub static SUITE: TestSuite = TestSuite {
             name: "exfat_hard_links_survive_interrupted_writes",
             run: crate::fs::exfat::links_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "live_disk_keeps_changes",
+            run: crate::drivers::storage::live::test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "live_data_only_in_safe_places",
+            run: crate::drivers::storage::live::place::test,
+        },
         TestCase {
             name: "exfat_several_writers",
             run: crate::fs::vfs::extent_test::test,

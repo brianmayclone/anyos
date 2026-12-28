@@ -84,6 +84,15 @@ pub(super) const MIST: [f32; 2] = [5.0, 74.0];
 /// How far one sees under water, in blocks.
 pub(super) const DIM: f32 = 26.0;
 
+/// How far one sees in lava, in blocks.
+pub(super) const GLARE: f32 = 1.6;
+
+/// In lava everything glows.
+pub(super) fn sink(sun: &mut SunState) {
+    (sun.sky_horizon, sun.sky_top, sun.sky_bottom) = ([0.95, 0.33, 0.05], [1.0, 0.45, 0.08], [0.7, 0.18, 0.02]);
+    sun.visible_opacity = 0.0;
+}
+
 /// Light below the surface: water swallows red first, and what is far away
 /// ends in green and blue instead of the sky.
 pub(super) fn dive(sun: &mut SunState) {

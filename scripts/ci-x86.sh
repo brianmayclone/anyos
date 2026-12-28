@@ -29,6 +29,7 @@ for firmware in BIOS UEFI; do
     grep -Eq "El Torito boot img .* $firmware +y +none" build/ci-tests/boot.log
 done
 python3 tests/compat/check_installer_iso.py build/anyos.iso
+python3 tests/compat/check_live_iso.py build/anyos.iso
 python3 tests/compat/check_upgrade_iso.py build/anyos.iso
 # Check the actual release medium even when the working sysroot has extra users.
 accounts=$(mktemp -d)

@@ -249,6 +249,10 @@ fn apply_swap_config() {
     PROGRESS.store(12, Ordering::Release);
 
     let _ = KERNEL_SCHEMA.register();
+    if anyos_std::fs::stat("/System/live", &mut [0; 7]) == 0 {
+        // Its disk is in memory or on a stick.
+        return;
+    }
     let enabled = KERNEL_SCHEMA.read_bool("swap/enabled").unwrap_or(true);
     let path = KERNEL_SCHEMA
         .read_string("swap/path")

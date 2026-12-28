@@ -202,7 +202,9 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
     };
     vitals.suit = root["player"]["suit"].as_bool().unwrap_or(false);
     vitals.armour = root["player"]["armour"].as_bool().unwrap_or(false);
-    vitals.rescues = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
+    // The name is from the time when nobody was told of a death.
+    vitals.deaths = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
+    vitals.dead = root["player"]["dead"].as_u64().and_then(|n| crate::survival::Cause::from_u8(n.min(255) as u8));
     let player = PlayerSnapshot {
         new_spawn: root["player"]["new_spawn"].as_bool().unwrap_or(false),
         hour: root["player"]["hour"].as_f64().map_or(MORNING, |h| (h as f32).clamp(0.0, 23.99)),
@@ -257,7 +259,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
         for (n, value) in counts.iter_mut().zip(item["counts"].as_array().into_iter().flatten()) {
             *n = value.as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
         }
-        guests.push(Absent { name: String::from(item["name"].as_str().unwrap_or("")), pos: place(item), counts, home: read_home(&item["home"]) });
+        guests.push(Absent { name: String::from(item["name"].as_str().unwrap_or("")), pos: place(item), counts, home: read_home(&item["home"]), deaths: item["deaths"].as_u64().unwrap_or(0) as u32, dead: item["dead"].as_bool().unwrap_or(false) });
     }
     let helper = &root["helper"];
     let helper = helper["order"].as_u64().and_then(|n| Order::from_u8(n as u8)).map(|order| HelperSnapshot {
@@ -359,7 +361,10 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     player.set("gear", snapshot.player.vitals.breath.worn.into());
     player.set("suit", snapshot.player.vitals.suit.into());
     player.set("armour", snapshot.player.vitals.armour.into());
-    player.set("rescues", snapshot.player.vitals.rescues.into());
+    player.set("rescues", snapshot.player.vitals.deaths.into());
+    if let Some(cause) = snapshot.player.vitals.dead {
+        player.set("dead", (cause as u32).into());
+    }
     root.set("player", player);
     if let Some(w) = snapshot.weather {
         let mut sky = Value::new_object();
@@ -408,6 +413,8 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
         if let Some(home) = guest.home {
             item.set("home", write_home(home));
         }
+        item.set("deaths", guest.deaths.into());
+        item.set("dead", guest.dead.into());
         guests.push(item);
     }
     root.set("guests", guests);

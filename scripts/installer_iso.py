@@ -17,8 +17,34 @@ def link_or_copy(src, dst):
         shutil.copyfile(src, dst)
 
 
+def live_tree(root, accounts, target):
+    """Everything of the live system, with links to the content in `root`."""
+    top = {"Users", "install", "lxe.tar"}
+
+    def skip(directory, names):
+        rel = Path(directory).relative_to(root)
+        if rel == Path("."):
+            return [n for n in names if n in top]
+        return ["users"] if rel == Path("System") else []
+
+    shutil.copytree(root, target, symlinks=True, copy_function=link_or_copy, ignore=skip)
+    shutil.copytree(accounts, target, symlinks=True, dirs_exist_ok=True)
+    for folder in ("Shared/www", "settings", "live/.config"):
+        (target / "Users" / folder).mkdir(parents=True, exist_ok=True)
+    shutil.copytree(root / "install/Installer.app", target / "Applications/Installer.app",
+                    copy_function=link_or_copy)
+    # Programs know the live system by this file.
+    with (target / "System/live").open("xb"):
+        pass
+
+
 def build(mkimage, version, installer, *options):
     args = list(options)
+    accounts = None
+    if "--live-accounts" in args:
+        at = args.index("--live-accounts")
+        accounts = Path(args[at + 1])
+        del args[at:at + 2]
     source = Path(args[args.index("--sysroot") + 1])
     kernel = args[args.index("--kernel") + 1]
     loader = Path(args[args.index("--bootloader") + 1])
@@ -53,6 +79,10 @@ def build(mkimage, version, installer, *options):
         subprocess.run([mkimage, "--iso-kernel", kernel, flat], check=True)
         package(root, flat, manifest.parent, version, manifest_only=True)
         args[args.index("--sysroot") + 1] = str(root)
+        if accounts:
+            live = Path(work) / "live"
+            live_tree(root, accounts, live)
+            args += ["--iso-live", str(live)]
         subprocess.run([mkimage, *args], check=True)
 
 

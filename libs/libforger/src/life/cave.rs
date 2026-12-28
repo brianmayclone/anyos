@@ -59,7 +59,7 @@ impl Creature {
         let free = |p: V3| {
             let [x, y, z] = cell(p);
             let id = world.get_block(x, y, z);
-            if bat { !block::is_solid(id) && id != block::WATER && world.is_loaded(x, z) } else { id == block::WATER }
+            if bat { !block::is_solid(id) && !matches!(id, block::WATER | block::LAVA) && world.is_loaded(x, z) } else { id == block::WATER }
         };
         let speed = self.species.speed() * if self.hurt < 3.0 { 1.8 } else { 1.0 };
         // Never quite straight on.

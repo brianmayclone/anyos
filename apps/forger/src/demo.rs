@@ -134,6 +134,8 @@ pub mod village;
 #[cfg(feature = "scenes")]
 pub mod way;
 #[cfg(feature = "scenes")]
+pub mod volcano;
+#[cfg(feature = "scenes")]
 pub mod wildfire;
 #[cfg(feature = "scenes")]
 pub mod wolves;

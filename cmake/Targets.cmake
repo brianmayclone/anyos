@@ -599,9 +599,19 @@ add_custom_command(
     -DCONFIG_DIR=${CMAKE_SOURCE_DIR}/config
     -DSYSROOT_DIR=${CMAKE_BINARY_DIR}/iso-accounts
     -P ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_BINARY_DIR}/live-accounts"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/live-accounts/System/users/perm"
+  COMMAND ${CMAKE_COMMAND}
+    -DUSERS_CONF=${CMAKE_SOURCE_DIR}/config/live-users.conf
+    -DCONFIG_DIR=${CMAKE_SOURCE_DIR}/config
+    -DSYSROOT_DIR=${CMAKE_BINARY_DIR}/live-accounts
+    -P ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
   COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/installer_iso.py
     ${MKIMAGE_EXECUTABLE} ${ANYOS_VERSION} ${INSTALLER_BUNDLE} --iso ${ISO_LXE_ARGS}
     --iso-users ${CMAKE_BINARY_DIR}/iso-accounts/System/users
+    --live-accounts ${CMAKE_BINARY_DIR}/live-accounts
+    --boot-cfg ${CMAKE_SOURCE_DIR}/config/live-boot.cfg
+    --boot-font ${BOOT_FONT_BIN}
     --bootloader ${UEFI_BOOTLOADER_EFI}
     --stage1 ${CMAKE_BINARY_DIR}/stage1.bin
     --stage2 ${CMAKE_BINARY_DIR}/stage2.bin
@@ -628,6 +638,9 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/scripts/installer_iso.py
     ${CMAKE_SOURCE_DIR}/scripts/pack_update.py
     ${CMAKE_SOURCE_DIR}/config/release-users.conf
+    ${CMAKE_SOURCE_DIR}/config/live-users.conf
+    ${CMAKE_SOURCE_DIR}/config/live-boot.cfg
+    ${BOOT_FONT_BIN}
     ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
     ${C_TOOLCHAIN_DEPS}
     ${CXX_TOOLCHAIN_DEPS}

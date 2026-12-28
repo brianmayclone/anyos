@@ -43,7 +43,7 @@ fn prepare() -> Option<()> {
     things.gain(block::IRON_ORE, 40);
     things.gain(block::COAL_ORE, 60);
     let name = crate::settings::GameSettings::load(true).name();
-    snapshot.guests.push(Absent { name, pos: [x, y, z], counts: things.counts_snapshot(), home: None });
+    snapshot.guests.push(Absent { name, pos: [x, y, z], counts: things.counts_snapshot(), home: None, deaths: 0, dead: false });
     crate::save::save_world_snapshot(&snapshot).then_some(())
 }
 

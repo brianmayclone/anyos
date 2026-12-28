@@ -105,6 +105,8 @@ pub struct GameState {
     pub hit_at: u32,
     /// Trembling of the picture, from one to zero.
     pub shake: f32,
+    /// Volcanoes that were awake a step ago.
+    pub eruptions: crate::eruption::Known,
     pub icons: crate::icons::Icons,
     /// None only while it listens.
     pub sound: Option<crate::audio::Sound>,
@@ -152,6 +154,8 @@ pub struct GameState {
     pub inventory_key_down: bool,
     pub fly_key_down: bool,
     pub rescue_notice: u32,
+    /// When the player died, while `vitals.dead` is set.
+    pub died_at: u32,
     pub mouse_captured: bool,
     pub fullscreen: bool,
     /// A world is loaded, whatever menu lies over it.
@@ -233,6 +237,7 @@ impl GameState {
             rattle: 0.0,
             hit_at: 0,
             shake: 0.0,
+            eruptions: Vec::new(),
             icons,
             sound: Some(crate::audio::Sound::new()),
             demo: None,
@@ -266,6 +271,7 @@ impl GameState {
             inventory_key_down: false,
             fly_key_down: false,
             rescue_notice: 0,
+            died_at: 0,
             mouse_captured: false,
             fullscreen: false,
             in_world: false,
@@ -387,6 +393,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.talk.clear();
     s.struck = 0.0;
     s.rescue_notice = 0;
+    s.died_at = anyos_std::sys::uptime_ms();
     s.mining_active = false;
     s.inventory_key_down = false;
     s.fly_key_down = false;

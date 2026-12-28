@@ -226,7 +226,7 @@ pub struct Person {
 /// A change creatures want in the world outside of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Deed {
-    Strike { person: u32, damage: f32, from: V3 },
+    Strike { person: u32, damage: f32, from: V3, by: Species },
     Break(Cell),
     Place(Cell, block::Id),
     /// A part of something a player has shown.

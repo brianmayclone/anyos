@@ -303,3 +303,44 @@ fn nothing_of_it_is_in_the_campaign() {
     assert!(sim.life.creatures.iter().all(|c| !c.species.is_adrift()));
     assert!(w.land > 4);
 }
+
+#[test]
+fn volcanoes_stand_on_firm_ground_without_finds() {
+    let mut w = World::with_land(164, land::NEWEST);
+    let v = (-3..=3).flat_map(|a| (-3..=3).map(move |b| (a * 768, b * 768))).find_map(|(x, z)| w.lines.volcano(x, z)).expect("a volcano");
+    let [vx, y, vz] = v.pos;
+    w.ensure_chunks_around(vx, vz, 7);
+    let foot = land::volcano::FOOT;
+    let (mut below, mut lava) = (0, 0);
+    for (x, z) in (vx - foot..=vx + foot).flat_map(|x| (vz - foot..=vz + foot).map(move |z| (x, z))).filter(|(x, z)| v.far(*x, *z) < foot as f32) {
+        for h in 6..w.natural(x, z) {
+            let open = w.get_block(x, h, z);
+            assert!(open != AIR || h <= y - 26, "a hole in the slope at {x} {h} {z}");
+            below += (open == AIR) as usize;
+            lava += (open == LAVA && h <= land::volcano::LAKE) as usize;
+        }
+        if let Some(find) = w.lines.find(x, z) {
+            assert!(v.far(find.at[0], find.at[2]) > foot as f32, "{:?} below a volcano", find.kind);
+        }
+    }
+    assert!(below > 1000 && lava > 100, "{below} {lava}");
+}
+
+#[test]
+fn bad_air_is_what_somebody_dies_of() {
+    for (stuffy, cause) in [(true, survival::Cause::Air), (false, survival::Cause::Drowned)] {
+        let mut v = survival::Vitals::new(true);
+        v.stuffy = stuffy;
+        assert!((0..60_000).any(|_| v.step(20.0, true, false, true)));
+        assert_eq!(v.dead, Some(cause));
+    }
+}
+
+#[test]
+fn full_blocks_lie_around_as_small_blocks() {
+    // Whatever is a cube in the ground is one in the bag and in the grass.
+    for id in [LIMESTONE, FLOWSTONE, MOSS, GUANO, BASALT, OBSIDIAN, WOOLS, CONCRETE] {
+        assert!(!is_thing(id) && !is_shaped(id), "{}", name(id));
+    }
+    assert!(is_thing(GLOWCAP));
+}

@@ -371,7 +371,12 @@ pub(crate) fn protect_installer_disk(device_id: u8) {
     INSTALLER_DEVICE.store(device_id as u32, Ordering::Release);
 }
 
+/// The running system needs this disk as it is.
 pub(crate) fn is_installer_disk(disk: u8) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if super::live::is_host(disk) {
+        return true;
+    }
     let id = INSTALLER_DEVICE.load(Ordering::Acquire);
     id != u32::MAX && find_device(disk, None).is_some_and(|dev| dev.id as u32 == id)
 }

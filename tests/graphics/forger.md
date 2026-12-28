@@ -525,6 +525,27 @@ water beside it ends it; charges go off; the number of burning cells is limited.
 A campfire eats one log after the other, turns to ashes, grills, and lights hay
 that stands beside it.
 
+## Death
+
+`forger.rs` checks that nobody dies twice and that the dead are not hurt or
+healed, `forger_net.rs` that all others read who has died of what, that creatures
+leave the dead alone and that a guest who left while dead comes back at the first
+place. `forger_saves.rs` checks that the number of deaths and a death that was not
+confirmed yet are saved. By hand: a saved world with `survival` and `y` 170 begins
+with a fall; the text, the line in the chat and the number have to appear, and
+Enter or a click leads back to the first place.
+
+## Volcanoes and lava
+
+`--showcase --volcano --hour=16` (requires `scenes`) flies to the nearest volcano
+and wakes it: rumbling, the eruption from above, the side on which lava runs down,
+the view from afar and a lake of lava below. On a slow machine the scene makes
+extra steps, so it stays with the clock.
+
+`forger_volcano` checks where volcanoes stand and what they are made of,
+`forger_lava` how lava flows, cools, burns and meets water, and a whole eruption.
+`forger_net.rs` checks that a guest goes to a volcano and sees it erupt.
+
 ## Hunting
 
 `--showcase --hunt` stands before a herd of deer and boars, draws the bow with the

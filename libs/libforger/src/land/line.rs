@@ -12,6 +12,7 @@ use core::cell::RefCell;
 use core::ops::Range;
 
 use super::places::{Kind, Site, INSIDE, SQUARE};
+use super::volcano::{self, Volcano};
 use super::{dice, mix, wild, Column, Origin, Region, STORY};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
@@ -89,6 +90,11 @@ pub fn stop(o: Origin, band: i32, k: i32) -> Stop {
     let lonely = k.abs() > 1 && dice(o.seed, k, band, 31) % 100 < 22;
     let village = (if told { bad <= 26 } else { bad <= 11 && !lonely }).then_some(Site { kind: Kind::Village, pos, seed, station: true });
     Stop { pos, village }
+}
+
+/// Whether rails could lie in the row of squares of this column.
+pub(super) fn passes(z: i32) -> bool {
+    band(z.div_euclid(SQUARE)).is_some()
 }
 
 /// The band whose line may reach a row of squares.
@@ -377,11 +383,12 @@ pub struct Lines {
     sites: RefCell<BTreeMap<(i32, i32), Option<Site>>>,
     /// What the caves have to offer, by square.
     pub(super) finds: super::karst::Memory,
+    volcanoes: RefCell<BTreeMap<(i32, i32), Option<Volcano>>>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default() }
     }
 
     /// The place whose ground reaches this column.
@@ -392,6 +399,18 @@ impl Lines {
             sites.clear();
         }
         *sites.entry(key).or_insert_with(|| super::places::near(self.of, x, z))
+    }
+
+    /// The volcano in this part of the map.
+    pub fn volcano(&self, x: i32, z: i32) -> Option<Volcano> {
+        if self.of.land < volcano::SINCE {
+            return None;
+        }
+        let mut all = self.volcanoes.borrow_mut();
+        if all.len() > 256 {
+            all.clear();
+        }
+        *all.entry(volcano::square(x, z)).or_insert_with(|| volcano::near(self.of, x, z))
     }
 
     /// The leg whose columns these could be.

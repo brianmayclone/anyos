@@ -566,6 +566,17 @@ fn main() {
     if !ui::init() {
         return;
     }
+    // The live system runs from the medium itself, which the installer needs.
+    if anyos_std::fs::stat("/System/live", &mut [0; 7]) == 0 {
+        ui::MessageBox::confirm(
+            t("Restart to install anyOS?"),
+            t("Choose “Install anyOS” when the computer starts."),
+            t("Restart"),
+            || process::reboot(),
+        );
+        ui::run();
+        return;
+    }
     set_app(view::build());
     let a = app();
     install_menu(a.win.id());
