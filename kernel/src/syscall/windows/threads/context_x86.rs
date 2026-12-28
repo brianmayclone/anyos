@@ -68,6 +68,12 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     if helpers::copy_to_user_bytes(buffer, &bytes, CONTEXT_BYTES) { 1 } else { fail(998, 0) }
 }
 
+/// Where the processor starts the thread
+#[inline(always)]
+fn started_at(_regs: &SyscallRegs, first: u64, rsp: u64) -> Option<(u64, u64)> {
+    Some((first, rsp))
+}
+
 /// First instruction of a new thread, and what its start code finds at RSP.
 #[inline(always)]
 fn start_values(regs: &SyscallRegs) -> (u64, u64, u64) {

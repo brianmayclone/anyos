@@ -80,8 +80,9 @@ pub(super) fn demand_page(virt: VirtAddr, flags: u64, shared: Option<PhysAddr>) 
 pub(super) fn demand_page_locked(virt: VirtAddr, flags: u64, shared: Option<PhysAddr>) -> Option<bool> {
     let entry = read_pte(virt);
     if entry != 0 {
-        // Without the present flag it still owns a frame, as a guard page.
-        return (entry & PAGE_PRESENT != 0).then_some(false);
+        // Without the present flag it still owns a frame, as a guard page. A
+        // page without access also faults as if it was missing, and stays so.
+        return (entry & (PAGE_PRESENT | PTE_USER_NONE) == PAGE_PRESENT).then_some(false);
     }
     let addr = virt.as_u64();
     if let Some(frame) = shared {

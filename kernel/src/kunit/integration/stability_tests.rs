@@ -174,6 +174,14 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "aarch64")]
         TestCase {
+            name: "closed_page_stays_closed",
+            run: |ctx| {
+                let good = crate::memory::virtual_mem::closed_page_stays_closed();
+                ctx.expect_true(good == Some(true), "a page without access gets no new one");
+            },
+        },
+        #[cfg(target_arch = "aarch64")]
+        TestCase {
             name: "one_page_on_all_processors",
             run: |ctx| {
                 let looks = crate::memory::virtual_mem::one_page_on_all_processors();

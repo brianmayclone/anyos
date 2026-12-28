@@ -81,6 +81,10 @@ mod cow_test;
 #[cfg(feature = "kunit")]
 pub(crate) use cow_test::*;
 #[cfg(feature = "kunit")]
+mod closed_test;
+#[cfg(feature = "kunit")]
+pub(crate) use closed_test::closed_page_stays_closed;
+#[cfg(feature = "kunit")]
 mod parallel_test;
 #[cfg(feature = "kunit")]
 pub(crate) use parallel_test::one_page_on_all_processors;

@@ -78,7 +78,7 @@ def notice(source):
 def windows(clang, work, out):
     """The program that runs x64 programs. It has no imports and no DLL."""
     objects = []
-    for part in ("loader/block.S", "loader/loader.c", "loader/windows.c", "loader/pieces.c", "windows/start.c", "windows/memory.c"):
+    for part in ("loader/block.S", "loader/loader.c", "loader/windows.c", "loader/pieces.c", "windows/start.c", "windows/threads.c", "windows/memory.c"):
         objects.append(work / (part.replace("/", "-") + ".obj"))
         run(clang, "--target=aarch64-pc-windows-msvc", "-O2", "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin",
             "-fno-stack-protector", "-I", LIB / "include", "-I", out, "-c", LIB / part, "-o", objects[-1])
