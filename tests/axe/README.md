@@ -565,6 +565,7 @@ They do not cover account migration or app startup.
 | Starting version | Android identifier | 2FAS file | microG file | Unpack time |
 | --- | --- | --- | --- | --- |
 | 0.4.4709 | Matched | Preserved | Preserved | 15,806 ms |
+| 0.4.4792 | Matched | Preserved | Preserved | 6,531 ms |
 
 ## Android files after an ISO upgrade
 
