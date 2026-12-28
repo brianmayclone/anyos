@@ -28,3 +28,20 @@ common::runs! {
     letters = 1, r#"
         #[no_mangle] pub extern "C" fn probe() -> u32 { let a = 'g'; let b: u8 = b'F'; (!a.is_ascii_hexdigit() && b.is_ascii_hexdigit() && a.to_ascii_uppercase() == 'G' && b.to_ascii_lowercase() == b'f' && 'z'.to_digit(36) == Some(35)) as u32 }"#;
 }
+
+#[test]
+fn unknown_scalar_methods_are_errors_even_when_unused() {
+    use anyrc::driver::{compile, CompileOptions, CrateType, EmitKind};
+    let opts = CompileOptions {
+        crate_type: CrateType::Lib,
+        emit: EmitKind::Obj,
+        ..Default::default()
+    };
+    for ty in ["bool", "char", "u8", "i64", "&u32"] {
+        let src = format!("pub fn probe(value: {ty}) {{ value.nonexistent(); }}");
+        let errors = compile(&src, "probe.rs", &opts).unwrap_err();
+        let receiver = ty.trim_start_matches('&');
+        let message = format!("no method named `nonexistent` for type `{receiver}`");
+        assert!(errors.iter().any(|e| e.message.contains(&message)), "{ty}: {errors:?}");
+    }
+}

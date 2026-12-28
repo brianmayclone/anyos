@@ -2843,6 +2843,20 @@ impl<'a> TypeChecker<'a> {
                     return ty;
                 }
 
+                // Do not lower an unresolved integer, character or boolean
+                // method to a unit constant after exhausting trait lookup.
+                let scalar = match &inner_ty {
+                    TyKind::Int(n) => Some(format!("{n:?}").to_ascii_lowercase()),
+                    TyKind::Uint(n) => Some(format!("{n:?}").to_ascii_lowercase()),
+                    TyKind::Char => Some(String::from("char")),
+                    TyKind::Bool => Some(String::from("bool")),
+                    _ => None,
+                };
+                if let Some(name) = scalar {
+                    let msg = format!("no method named `{method_str}` for type `{name}`");
+                    self.error(expr.span, &msg);
+                    return TyKind::Error;
+                }
                 self.fresh_infer(InferKind::General)
             }
 
