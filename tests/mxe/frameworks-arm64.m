@@ -191,6 +191,117 @@ static int tables(void) {
     return 0;
 }
 
+// Expose the payload only to a destination in this process.
+@interface SampleSource : NSView <NSDraggingSource, NSToolbarDelegate>
+@property BOOL began, finished;
+@property NSDragOperation operation;
+@property NSInteger actions;
+@end
+
+@implementation SampleSource
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)bar { return @[@"Copy"]; }
+- (NSToolbarItem *)toolbar:(NSToolbar *)bar itemForItemIdentifier:(NSString *)identifier
+        willBeInsertedIntoToolbar:(BOOL)inserted {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.label = identifier;
+    item.target = self;
+    item.action = @selector(copySample:);
+    return item;
+}
+- (void)copySample:(id)sender { self.actions++; }
+- (void)drawRect:(NSRect)rect { [NSColor.systemTealColor set]; NSRectFill(self.bounds); }
+- (void)mouseDragged:(NSEvent *)event {
+    if (self.began) return;
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:@"Basalt"];
+    self.began = [self beginDraggingSessionWithItems:@[item] event:event source:self] != nil;
+    if (self.began) { puts("local drag began"); fflush(stdout); }
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+        sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return context == NSDraggingContextWithinApplication ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
+    self.operation = op;
+    self.finished = YES;
+}
+@end
+
+@interface SampleTarget : NSView
+@property (nonatomic, assign) SampleSource *source;
+@property NSInteger drops;
+@end
+
+@implementation SampleTarget
+- (void)drawRect:(NSRect)rect { [NSColor.systemOrangeColor set]; NSRectFill(self.bounds); }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
+    if (info.draggingSource != self.source) return NSDragOperationNone;
+    puts("local drag entered");
+    fflush(stdout);
+    return NSDragOperationCopy;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    if (info.draggingSource != self.source ||
+        ![[info.draggingPasteboard stringForType:NSPasteboardTypeString] isEqual:@"Basalt"]) return NO;
+    self.drops++;
+    return YES;
+}
+@end
+
+static int split(BOOL drag) {
+    NSApplication *app = [NSApplication sharedApplication];
+    [app finishLaunching];
+    NSRect frame = NSMakeRect(0, 0, 640, 300);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+                          backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.title = @"Drag from teal to orange";
+    NSSplitView *view = [[NSSplitView alloc] initWithFrame:frame];
+    view.vertical = YES;
+    SampleSource *left = [[SampleSource alloc] initWithFrame:NSMakeRect(0, 0, 200, 300)];
+    SampleTarget *right = [[SampleTarget alloc] initWithFrame:NSMakeRect(0, 0, 434, 300)];
+    right.source = left;
+    [right registerForDraggedTypes:@[NSPasteboardTypeString]];
+    [view addSubview:left];
+    [view addSubview:right];
+    [window.contentView addSubview:view];
+    [view adjustSubviews];
+    if (NSWidth(left.frame) != 200) return 61;
+    [view setPosition:317 ofDividerAtIndex:0];
+    if (NSWidth(left.frame) != 317 || NSMinX(right.frame) != 317 + view.dividerThickness ||
+        NSMaxX(right.frame) != NSWidth(view.bounds)) return 62;
+    NSToolbar *bar = [[NSToolbar alloc] initWithIdentifier:@"Samples"];
+    bar.delegate = left;
+    window.toolbar = bar;
+    if (bar.items.count != 1 || ![bar.items[0].itemIdentifier isEqual:@"Copy"]) return 63;
+    [bar insertItemWithItemIdentifier:NSToolbarFlexibleSpaceItemIdentifier atIndex:0];
+    if (bar.items.count != 2 || bar.items[1].toolbar != bar) return 64;
+    [bar removeItemAtIndex:0];
+    NSToolbarItem *button = bar.items.firstObject;
+    if (bar.items.count != 1 || ![app sendAction:button.action to:button.target from:button] ||
+        left.actions != 1) return 65;
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!window.visible || !bar.visible || ![bar.visibleItems containsObject:button]) return 66;
+    if (drag) {
+        puts("local drag ready");
+        fflush(stdout);
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:20];
+        while (!left.finished && end.timeIntervalSinceNow > 0) {
+            // Drag callbacks can run without returning a mouse event.
+            NSDate *tick = [NSDate dateWithTimeIntervalSinceNow:.1];
+            NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:tick
+                             inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [app sendEvent:event];
+        }
+    }
+    // Detach while the window's content is still available for resizing.
+    window.toolbar = nil;
+    if (drag && (!left.finished || left.operation != NSDragOperationCopy || right.drops != 1)) return 67;
+    [window close];
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -200,6 +311,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "panel")) result = panel();
         if (!strcmp(argv[1], "picker")) result = picker();
         if (!strcmp(argv[1], "tables")) result = tables();
+        if (!strcmp(argv[1], "split")) result = split(NO);
+        if (!strcmp(argv[1], "drag")) result = split(YES);
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
