@@ -6,10 +6,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
 
 repo = Path(__file__).resolve().parents[2]
 src = repo / 'libs/libwxecore'
 arm = src / 'arm64'
+sys.path.insert(0, str(arm))
+from ui_build import build_ui, ui_services
+
 target = 'aarch64-pc-windows-msvc'
 cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
       '-fno-stack-protector', '-funwind-tables', '-nostdlibinc', '-c']
@@ -33,6 +37,7 @@ nt = memory + ''' RtlInitUnicodeString RtlCopyUnicodeString RtlIntegerToUnicodeS
 RtlCompareUnicodeString RtlEqualUnicodeString RtlPrefixUnicodeString RtlUpcaseUnicodeChar'''
 services = {name: int(route[3:], 16) for dll, name, route in manifest
             if dll == 'ntdll' and route.startswith('nt:0x')}
+services.update(ui_services(repo))
 services.update(NtContinue=0x13, NtRaiseException=0x14, WxeVirtualQuery=0x228,
                 NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
                 NtQuerySystemInformation=17, WxeRawAlloc=0x200, WxeRawFree=0x201,
@@ -164,6 +169,7 @@ def build(work, out):
     dll('vcruntime140', 'vcrt cxxbridge cxxrt cxxrt_ops',
         runtime + (arm / 'cxxrt_exports.txt').read_text(), ['ntdll', 'kernel32', 'ucrtbase'])
     dll('oleaut32', 'decimal64')
+    build_ui(work, src, cc, run, thunks, dll)
     tests = repo / 'tests/compat/wxe-arm64'
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
         obj = work / ('wxe-' + name + '.obj')
@@ -175,13 +181,14 @@ def build(work, out):
     for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
                       ('stdio', 'ucrtbase'), ('libraries', 'wxe-attach'), ('refused', 'wxe-refuse'),
-                      ('traps', 'ntdll'), ('calls', 'ntdll')]:
+                      ('traps', 'ntdll'), ('calls', 'ntdll'), ('gdi', 'gdi32'), ('window', 'user32')]:
         obj = work / (test + '-test.obj')
         flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'libraries', 'refused', 'traps') else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
-            *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio', 'libraries', 'refused', 'traps') else []))
+            *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio', 'libraries', 'refused', 'traps', 'gdi', 'window') else []),
+            *([work / 'gdi32.lib', work / 'comctl32.lib'] if test == 'window' else []))
         images[exe.stem] = exe
 
     run(*cc, '-x', 'c', arm / 'cxxrt_type.h', '-o', work / 'cxxrt_type.obj')
