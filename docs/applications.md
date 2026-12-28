@@ -299,6 +299,11 @@ Previews installed system fonts:
 | Category | Games |
 | Capabilities | all |
 
+The native anyOS app is version 1.0. For Windows, Linux, macOS and the
+browser, download [Forger 0.5.21](https://github.com/brianmayclone/forger/releases/tag/v0.5.21).
+The release also includes dedicated servers. In multiplayer, update the
+host or server so rain fills newly dug trenches for all players.
+
 An endless land with villages, weather and seasons, drawn through libgl
 (OpenGL ES 2.0) on a graphics card or on the processor.
 - An introduction shows somebody new how to look, walk, dig and build, one step at
