@@ -13,44 +13,35 @@ mod contexts;
 pub mod displayport;
 pub(crate) mod fill;
 pub(crate) mod firmware;
-#[cfg(all(target_arch = "x86_64", not(test)))]
-pub(crate) mod spare;
 pub(crate) mod native;
 #[cfg_attr(target_arch = "aarch64", path = "service_arm64.rs")]
 pub(crate) mod service;
 pub(crate) mod service_fences;
-#[cfg(target_arch = "x86_64")]
-pub(crate) mod service_start;
-#[cfg(target_arch = "x86_64")]
-pub(crate) mod video;
-#[cfg(target_arch = "x86_64")]
-pub mod amd_fb;
-#[cfg(target_arch = "x86_64")]
-pub mod bochs_vga;
 pub(crate) mod damage;
 pub(crate) mod surface;
-#[cfg(target_arch = "x86_64")]
-#[path = "../../../../drivers/gpu/intel/display.rs"]
-pub mod intel_fb;
-#[cfg(target_arch = "x86_64")]
-#[path = "../../../../drivers/gpu/intel/aux.rs"]
-mod intel_aux;
-#[cfg(target_arch = "x86_64")]
-#[path = "../../../../drivers/gpu/intel/port.rs"]
-mod intel_port;
-#[cfg(target_arch = "x86_64")]
-pub mod nvidia_fb;
 pub mod output;
-#[cfg(all(target_arch = "x86_64", not(test)))]
-pub(crate) mod picture;
-#[cfg(target_arch = "x86_64")]
-mod svga_fifo;
-#[cfg(target_arch = "x86_64")]
-pub mod vbox_vga;
-#[cfg(target_arch = "x86_64")]
-pub mod virtio_gpu;
-#[cfg(target_arch = "x86_64")]
-pub mod vmware_svga;
+
+crate::arch::x86_only! {
+    #[cfg(not(test))]
+    pub(crate) mod spare;
+    pub(crate) mod service_start;
+    pub(crate) mod video;
+    pub mod amd_fb;
+    pub mod bochs_vga;
+    #[path = "../../../../drivers/gpu/intel/display.rs"]
+    pub mod intel_fb;
+    #[path = "../../../../drivers/gpu/intel/aux.rs"]
+    mod intel_aux;
+    #[path = "../../../../drivers/gpu/intel/port.rs"]
+    mod intel_port;
+    pub mod nvidia_fb;
+    #[cfg(not(test))]
+    pub(crate) mod picture;
+    mod svga_fifo;
+    pub mod vbox_vga;
+    pub mod virtio_gpu;
+    pub mod vmware_svga;
+}
 
 pub use output::{
     DisplayEvent, LayoutError, OutputInfo, OutputLayout, OutputLayoutEntry, OutputMode, MAX_OUTPUTS,
