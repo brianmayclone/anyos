@@ -4,6 +4,7 @@
 // also hears of changes that another program makes, and of its own.
 // usage: windows_registry_shared.exe OTHER.exe   Exit code 0 if all is right.
 // For #57 use @OTHER.exe for subkeys or @@OTHER.exe for value names. No spaces.
+// @=OTHER.exe keeps the name B but changes its string data from B to D.
 // The second process replaces a key while the first holds an enumeration cursor.
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type __stdcall
@@ -193,31 +194,49 @@ static void report(U index, U status, const W *name) {
     WriteFile(GetStdHandle((U)-11), line, sizeof line - 1, &written, 0);
 }
 
-static void cursor(uintptr_t parent, const W *program, int values) {
+static long second_value(uintptr_t key, W *name, W *data) {
+    U n = 16, type = 0, bytes = 2 * sizeof(W);
+    long status = RegEnumValueW(key, 1, name, &n, 0, &type, data, &bytes);
+    if (!status) CHECK(type == 1 && bytes == 2 * sizeof(W) && !data[1]);
+    return status;
+}
+
+static void cursor(uintptr_t parent, const W *program, W mode) {
+    int values = mode != 'c';
+    W data[2], observed[2];
     W name[16], repeat[16], restart[16];
     uintptr_t old = make_pair(parent, L"A", L"B", values);
     CHECK(!item(old, 0, name, values) && name[0] == 'A' && !name[1]);
     CHECK(!item(old, 1, name, values) && name[0] == 'B' && !name[1]);
-    uintptr_t thread, process = start(program, values ? 'v' : 'c', &thread);
+    if (mode == 'b') CHECK(!second_value(old, name, data) && name[0] == 'B' && !name[1] && data[0] == 'B');
+    uintptr_t thread, process = start(program, mode, &thread);
     U code;
     CHECK(!WaitForSingleObject(process, 20000) && GetExitCodeProcess(process, &code) && !code);
     CloseHandle(process), CloseHandle(thread);
 
-    long again = item(old, 1, repeat, values);
+    long again = mode == 'b' ? second_value(old, repeat, observed) : item(old, 1, repeat, values);
     long first = item(old, 0, restart, values);
     CHECK(!RegCloseKey(old));
     uintptr_t fresh;
     CHECK(!RegOpenKeyExW(parent, L"Cursor", 0, 0x20019, &fresh));
     CHECK(!item(fresh, 0, name, values) && name[0] == 'C' && !name[1]);
-    CHECK(!item(fresh, 1, name, values) && name[0] == 'D' && !name[1]);
+    if (mode == 'b') {
+        CHECK(!second_value(fresh, name, data) && name[0] == 'B' && !name[1] && data[0] == 'D');
+    } else CHECK(!item(fresh, 1, name, values) && name[0] == 'D' && !name[1]);
     CHECK(!RegCloseKey(fresh) && !RegDeleteTreeW(parent, L"Cursor"));
     if (again != 1018 || first != 1018) {
         report(1, again, repeat);
         report(0, first, restart);
+        if (mode == 'b' && !again) {
+            char line[] = "data -\n";
+            if (observed[0] >= 'A' && observed[0] <= 'D') line[5] = (char)observed[0];
+            U written;
+            WriteFile(GetStdHandle((U)-11), line, sizeof line - 1, &written, 0);
+        }
     }
     // Distinguish a cached old name followed by a name from the replacement.
     if (!again && repeat[0] == 'B' && !repeat[1] && !first && restart[0] == 'C' && !restart[1])
-        ExitProcess(values ? 1002 : 1001);
+        ExitProcess(mode == 'b' && observed[0] == 'D' ? 1003 : values ? 1002 : 1001);
     CHECK(again == 1018 && first == 1018);
 }
 
@@ -226,15 +245,18 @@ void mainCRTStartup(void) {
     CHECK(!RegCreateKeyExW(user, folder, 0, 0, 0, 0xf003f, 0, &h, 0));
     W *p = GetCommandLineW(), *last = p;
     for (; *p; ++p) if (*p == ' ' && p[1] && p[1] != ' ') last = p + 1;
-    if ((last[0] == 'c' || last[0] == 'v') && !last[1]) {
+    if ((last[0] == 'c' || last[0] == 'v' || last[0] == 'b') && !last[1]) {
         CHECK(!RegDeleteTreeW(h, L"Cursor"));
-        CHECK(!RegCloseKey(make_pair(h, L"C", L"D", last[0] == 'v')));
+        uintptr_t key = make_pair(h, L"C", last[0] == 'b' ? L"B" : L"D", last[0] != 'c');
+        if (last[0] == 'b') CHECK(!RegSetValueExW(key, L"B", 0, 1, L"D", 2 * sizeof(W)));
+        CHECK(!RegCloseKey(key));
         ExitProcess(0);
     }
     if (last[0] == '@' && last[1]) {
-        int values = last[1] == '@';
-        CHECK(last[1 + values]);
-        cursor(h, last + 1 + values, values);
+        W mode = last[1] == '=' ? 'b' : last[1] == '@' ? 'v' : 'c';
+        const W *program = last + (mode == 'c' ? 1 : 2);
+        CHECK(*program);
+        cursor(h, program, mode);
         CHECK(!RegCloseKey(h));
         ExitProcess(0);
     }

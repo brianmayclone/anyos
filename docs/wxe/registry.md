@@ -86,6 +86,31 @@ The new handle listed C and D. All four child processes exited with 0.
 Both old-handle calls should return 1018. Repeating the subkey test with
 the same binaries again returned B and C on the old handle.
 
+Use `@=c:/rs32.exe` or `@=c:/rs64.exe` to keep the value name B and
+change its contents. This case checks the observed enumeration order
+A, B before replacement and C, B afterwards. At index 1, the parent
+initially read B with string data B. After the child replaced the key,
+all four pairings on 0.6.7900 returned B with the new string D through
+the old handle (REG_SZ, four bytes including the terminator). Index 0
+then returned C. The fresh handle confirmed C and B with data D for B.
+
+### Running all 14 replacement checks
+
+From the repository root, choose a new output directory for each run.
+The [runner](../../tests/compat/windows_registry_reopen.py) uses a fresh
+offline overlay and a standard account. It checks both single-process
+cases and all four parent and child combinations for each of the three
+enumeration modes. Each child must finish successfully. The runner
+reports nonzero parent exits together at the end. All 14 checks failed
+on the 0.6.7900 baseline described above.
+
+```sh
+mkdir -p build/registry-probes
+bash tests/compat/build-pe-registry-store.sh build/registry-probes/store64.exe build/registry-probes/store32.exe
+bash tests/compat/build-pe-registry-shared.sh build/registry-probes/rs64.exe build/registry-probes/rs32.exe
+python3 tests/compat/windows_registry_reopen.py --probes build/registry-probes --output build/registry-result
+```
+
 ## Memory
 
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
