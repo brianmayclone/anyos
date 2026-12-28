@@ -971,6 +971,60 @@ static int fieldSync(void) {
     return result;
 }
 
+// Native text area -> field -> area. LF survives in the pasteboard and
+// disappears only when the single-line field accepts the paste.
+static int mixedPaste(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 200)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 60, 360, 140)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 340, 36)];
+    [window.contentView addSubview:view];
+    [window.contentView addSubview:field];
+    NSString *piece = @"Björk\n🎹終", *flat = @"Björk🎹終";
+    NSString *original = @"Ω:Björk\n🎹終!", *cut = @"Ω:!", *joined = @"Ω:Björk🎹終!";
+    NSRange selected = NSMakeRange(2, piece.length), caret = NSMakeRange(2, 0);
+    view.string = original;
+    view.allowsUndo = YES;
+    field.stringValue = @"seed";
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    NSApp.mainMenu = bar;
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:view];
+    view.selectedRange = selected;
+    [window display];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    if (!awaitInput("mixed copy", ^BOOL{ return [[board stringForType:NSPasteboardTypeString] isEqual:piece]; }) ||
+        ![view.string isEqual:original] || !NSEqualRanges(view.selectedRange, selected)) return 236;
+    // Force a distinct clipboard update for cut of the same selection.
+    [board setString:@"sentinel" forType:NSPasteboardTypeString];
+    if (!awaitInput("mixed cut", ^BOOL{ return [view.string isEqual:cut] &&
+        [[board stringForType:NSPasteboardTypeString] isEqual:piece]; }) ||
+        !NSEqualRanges(view.selectedRange, caret)) return 237;
+    if (!waitForText(view, original, "mixed undo") || !NSEqualRanges(view.selectedRange, selected)) return 238;
+    if (!waitForText(view, cut, "mixed redo") || !NSEqualRanges(view.selectedRange, caret)) return 239;
+    [window makeFirstResponder:field];
+    if (!awaitInput("mixed field", ^BOOL{ return [field.stringValue isEqual:flat]; })) return 240;
+    if (!awaitInput("mixed back", ^BOOL{ return [field.stringValue isEqual:@"seed"]; }) ||
+        ![view.string isEqual:cut]) return 241;
+    if (!awaitInput("mixed forward", ^BOOL{ return [field.stringValue isEqual:flat]; })) return 242;
+    if (!awaitInput("mixed return", ^BOOL{ return [[board stringForType:NSPasteboardTypeString] isEqual:flat]; })) return 243;
+    [window makeFirstResponder:view];
+    if (!waitForText(view, joined, "mixed paste") ||
+        !NSEqualRanges(view.selectedRange, NSMakeRange(2 + flat.length, 0))) return 244;
+    if (!waitForText(view, cut, "mixed revert") || !NSEqualRanges(view.selectedRange, caret)) return 245;
+    if (!waitForText(view, joined, "mixed repeat") || ![field.stringValue isEqual:flat]) return 246;
+    [board clearContents];
+    [window close];
+    return 0;
+}
+
 static int fieldPaste(void) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 100)
@@ -1221,6 +1275,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "field-sync")) result = fieldSync();
+        if (!strcmp(argv[1], "mixed-paste")) result = mixedPaste();
         if (!strcmp(argv[1], "field-paste")) result = fieldPaste();
         if (!strcmp(argv[1], "paste-windows")) result = pasteWindows();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();

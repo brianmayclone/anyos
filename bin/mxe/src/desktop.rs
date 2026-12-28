@@ -507,8 +507,8 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
             }
             control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
             control.on_event(ui::EVENT_BLUR, used(action::BLUR));
-            if kind == ui::KIND_TEXTFIELD {
-                // A native field consumes copy and cut before the window's
+            if matches!(kind, ui::KIND_TEXTFIELD | ui::KIND_TEXT_AREA) {
+                // A native text control consumes copy and cut before the window's
                 // key handler can offer the new clipboard to NSPasteboard.
                 control.on_key_down(|key| {
                     if key.ctrl() && matches!(char::from_u32(key.char_code), Some('c' | 'C' | 'x' | 'X')) {

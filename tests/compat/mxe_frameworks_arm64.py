@@ -9,6 +9,7 @@ checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
 Use --case field-sync with --kernel for native field to NSPasteboard synchronization.
+Use --case mixed-paste with --kernel for a multi-line text view and a single-line field.
 Use --case field-paste with --kernel for Unicode replacement and undo before Enter.
 Use --case paste-windows with --kernel for a guest clipboard round trip.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
@@ -381,6 +382,26 @@ def field_sync(guest):
     print("PASS guest native field copy and cut to NSPasteboard, ASCII and Unicode", flush=True)
 
 
+def mixed_paste(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe mixed-paste")
+    for marker, keys in (
+        (b"copy", "ctrl-c"), (b"cut", "ctrl-x"),
+        (b"undo", "ctrl-y"), (b"redo", "ctrl-shift-y"),
+        (b"field", "ctrl-a ctrl-v"), (b"back", "ctrl-y"),
+        (b"forward", "ctrl-shift-y"), (b"return", "ctrl-a ctrl-c"),
+        (b"paste", "ctrl-v"), (b"revert", "ctrl-y"), (b"repeat", "ctrl-shift-y"),
+    ):
+        guest.wait(b"mixed " + marker, 40 if marker == b"copy" else 15)
+        for key in keys.split():
+            time.sleep(.4)
+            guest.key(key)
+    if b"PASS mixed-paste" not in guest.wait(guest.done, 20):
+        raise RuntimeError("mixed clipboard round trip failed")
+    print("PASS guest multi-line selection, clipboard round trip, undo and redo", flush=True)
+
+
 def field_paste(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
@@ -446,6 +467,7 @@ def paste_windows(guest):
 
 GUEST_CASES = {"paste-windows": paste_windows,
                "field-sync": field_sync,
+               "mixed-paste": mixed_paste,
                "field-paste": field_paste,
                "cell-typing": lambda guest: sort_input(guest, typing=True),
                "large-input": large_input,
