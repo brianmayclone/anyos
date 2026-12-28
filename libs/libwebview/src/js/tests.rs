@@ -3017,3 +3017,86 @@ fn local_iframe_runner_dispatches_events_and_records_raf_callbacks() {
         "score callback should receive a finite score"
     );
 }
+
+#[test]
+fn template_constructor_can_return_an_existing_node() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<head></head><body></body>");
+    page.execute_js(&[String::from(r#"
+        let selected;
+        class Base { constructor() { return selected; } }
+        class Layer extends Base {
+            constructor() {
+                super();
+                this.meta = {name: this.id};
+            }
+            get info() { return this.meta.name; }
+        }
+        class Forward extends Layer {}
+        class Template extends Forward {
+            constructor(...args) { super(...args); this.ready = true; }
+        }
+        Object.setPrototypeOf(Base.prototype, HTMLTemplateElement.prototype);
+        const values = [];
+        for (let i = 0; i < 2; i++) {
+            selected = document.createElement('template');
+            selected.id = 't' + i;
+            document.body.appendChild(selected);
+            Object.setPrototypeOf(selected, Template.prototype);
+            const bound = new Template();
+            values.push(bound === selected, selected.info, selected.ready);
+        }
+        console.log(values.join(','));
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true,t0,true,true,t1,true");
+}
+
+#[test]
+fn a_control_keeps_its_text_when_the_default_changes() {
+    let mut page = crate::WebView::new_headless(320, 180);
+    page.set_html_no_js("<body><form id='f'><input id='a' value='first'><input id='b'><input id='c' type='submit' value='go'></form></body>");
+    let read = |page: &mut crate::WebView, script: &str| {
+        page.execute_js(&[alloc::format!("var seen = [{script}].join();")]);
+        page.js_runtime.engine.vm().get_global("seen").to_js_string()
+    };
+    page.execute_js(&[String::from("var a = document.getElementById('a'), b = document.getElementById('b'), c = document.getElementById('c');")]);
+    assert_eq!(read(&mut page, "a.value, a.defaultValue, b.value, b.getAttribute('value')"), "first,first,,");
+    assert_eq!(read(&mut page, "(a.defaultValue = 'second', a.value), Object.hasOwn(a, 'value')"), "second,false");
+    assert_eq!(read(&mut page, "(a.value = 'mine', a.defaultValue), (a.setAttribute('value', 'third'), a.value), a.getAttribute('value')"), "second,mine,third");
+    assert_eq!(read(&mut page, "(c.value = 'send', c.getAttribute('value'))"), "send");
+    let mut dom = page.dom_val.take().unwrap();
+    let ids: Vec<usize> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(super::Tag::Input)).collect();
+    page.enter_value(&mut dom, ids[0], "typed");
+    page.enter_value(&mut dom, ids[1], "typed too");
+    page.dom_val = Some(dom);
+    assert_eq!(read(&mut page, "a.value, a.defaultValue, b.value, b.hasAttribute('value')"), "typed,third,typed too,false");
+    assert_eq!(read(&mut page, "(b.defaultValue = '', b.value)"), "typed too");
+    let mut dom = page.dom_val.take().unwrap();
+    for &id in &ids {
+        page.js_runtime.reset_value(&mut dom, id);
+    }
+    page.dom_val = Some(dom);
+    assert_eq!(read(&mut page, "a.value, b.value, b.getAttribute('value')"), "third,,");
+}
+
+#[test]
+fn a_user_editing_a_field_fires_the_usual_events() {
+    let mut page = crate::WebView::new_headless(320, 180);
+    page.set_html_no_js("<body><input id='a'></body>");
+    page.execute_js(&[String::from(
+        "var a = document.getElementById('a'), log = [];
+         for (const n of ['focus', 'focusin', 'keydown', 'keypress', 'input', 'keyup', 'change', 'blur', 'focusout'])
+             a.addEventListener(n, e => log.push(e.type + (e.key || '') + (document.activeElement === a ? '+' : '-') + e.constructor.name));",
+    )]);
+    let node = (0..).find(|&id| page.dom_val.as_ref().unwrap().tag(id) == Some(super::Tag::Input)).unwrap();
+    page.renderer.form_controls.push(crate::renderer::FormControl::test_text(7, node));
+    let key = |down| crate::ControlInput::Key { down, data: super::EventData::Keyboard {
+        key: "h".into(), code: "KeyH".into(), key_code: 72, which: 72, char_code: 104,
+        ctrl_key: false, shift_key: false, alt_key: false, meta_key: false, repeat: false, is_composing: false,
+    } };
+    for input in [crate::ControlInput::Focus, key(true), crate::ControlInput::Text, key(false), crate::ControlInput::Blur, crate::ControlInput::Focus, crate::ControlInput::Blur] {
+        page.control_input(7, input);
+    }
+    let seen = page.js_runtime.engine.eval("log.join(' ')").to_js_string();
+    assert_eq!(seen, "focus+FocusEvent focusin+FocusEvent keydownh+KeyboardEvent keypressh+KeyboardEvent input+InputEvent keyuph+KeyboardEvent change+Event blur-FocusEvent focusout-FocusEvent focus+FocusEvent focusin+FocusEvent blur-FocusEvent focusout-FocusEvent");
+}
