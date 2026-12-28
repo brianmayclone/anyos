@@ -463,6 +463,20 @@ previous unpacker's launch. The service still delays retries for 15 seconds.
   The probe read 970 progress samples while the request was pending.
   The manual unpacker finished in 22,986 ms.
 
+### Archive rejection on one retry (#2558)
+
+In a separate run of the corrected service, the German progress message
+appeared after space was freed. During extraction, AXE rejected
+`android-14.tar.xz` and stopped. The guest log did not distinguish a
+length mismatch from a checksum mismatch. The failure occurred with the
+dark theme at 200% scale. There is no evidence that the theme caused it.
+
+After shutdown, all 23 archive lengths and SHA-256 checksums on that
+guest disk matched the manifest. Part 14 contained 4,527,056 bytes.
+A cold boot on a new overlay of the same disk, with unchanged programs,
+unpacked 670 MB in 39,134 ms. The Android version line and both test files
+matched. The cause of the original rejection remains open.
+
 ### Additional public ISO upgrades (#2218)
 
 Each row uses the cold boot and file checks described above. The target
