@@ -102,8 +102,35 @@ so the logical WXE adapter has no matching physical GPU identity.
 The trial reused the earlier provider build. All 17 files from the
 cleaned Venus patch matched the Mesa 25.1.9 build trees after the PE32
 calling convention changes in [build-venus.sh](../../scripts/wxe-mesa/build-venus.sh).
-Only the changed vkd3d-proton loader was recompiled and the core DLL
-relinked. A clean build of all providers remains unverified.
+The initial runs recompiled only the changed vkd3d-proton loader and
+relinked the core DLL.
+
+## Clean Direct3D 12 rebuild
+
+For the follow-up, a private copy of the unpacked vkd3d-proton 3.2.0
+sources had the patch from `2777e270e2` reversed and the one from
+`150016be9e` applied, both with zero fuzz. Meson 1.6.1 and MinGW built
+132 object files in a new build directory. The tests reused the existing
+Mesa and Direct3D 11 providers. The installed PE32+ files had these hashes.
+
+| DLL | SHA-256 |
+| --- | --- |
+| d3d12.dll | `4ccac67b0fc0993786ef3aaa1fed40cc0a99660718c2a500f265d549b6f12a6c` |
+| d3d12core.dll | `cf801b35d0153bf69cda38ab60bbca108f6c44de0553789900e31f76d570f3a0` |
+
+Three fresh anyOS 0.6.7900 overlays on `22acbee0c433` each ran the
+adapter, window and capability probes in separate processes. All nine
+exited with zero. Each adapter log recorded zero remaining device and
+adapter references, including the VGA run. Both Direct3D 12 processes
+still reported the DXGI matching warning in every VM.
+
+| VM display | DLLs loaded by each Direct3D 12 probe | Capability query (card / any / card) |
+| --- | --- | --- |
+| Venus | Card DLL alone | 160 / 160 / 160 |
+| Venus with failing system card DLL | Card DLL, then lavapipe | 160 / 160 / 160 |
+| Standard VGA | Card DLL, then lavapipe | 0 / 256 / 0 |
+
+## Library references
 
 An isolated host check with simulated library calls alternated drivers
 10,000 times and held one reference per valid DLL. It also checked a
