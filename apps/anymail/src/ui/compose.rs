@@ -11,7 +11,7 @@ pub(crate) struct Toolbar {
     pub(crate) view: anyui::Toolbar,
     pub(crate) send: anyui::IconButton,
     pub(crate) attach: anyui::IconButton,
-    pub(crate) save_draft: anyui::IconButton,
+    pub(crate) format: anyui::IconButton,
 }
 
 pub(crate) fn build_toolbar(background: u32, text: u32, tr: fn(&str) -> &str) -> Toolbar {
@@ -23,17 +23,17 @@ pub(crate) fn build_toolbar(background: u32, text: u32, tr: fn(&str) -> &str) ->
 
     let send = view.add_icon_button("");
     send.set_size(34, 34);
-    send.set_system_icon("mail-fast", IconType::Outline, text, 24);
+    send.set_system_icon("send", IconType::Outline, text, 20);
     send.set_tooltip(tr("Send"));
     let attach = view.add_icon_button("");
     attach.set_size(34, 34);
-    attach.set_system_icon("paperclip", IconType::Outline, text, 24);
+    attach.set_system_icon("paperclip", IconType::Outline, text, 20);
     attach.set_tooltip(tr("Attach"));
-    let save_draft = view.add_icon_button("");
-    save_draft.set_size(34, 34);
-    save_draft.set_system_icon("device-floppy", IconType::Outline, text, 24);
-    save_draft.set_tooltip(tr("Save Draft"));
-    Toolbar { view, send, attach, save_draft }
+    let format = view.add_icon_button("");
+    format.set_size(34, 34);
+    format.set_system_icon("typography", IconType::Outline, text, 20);
+    format.set_tooltip(tr("Format"));
+    Toolbar { view, send, attach, format }
 }
 
 pub(crate) fn build_contact_suggestions(address_book: &AddressBook) -> String {

@@ -8,7 +8,6 @@
 mod attachments;
 mod header;
 
-use attachments::refresh_attachments;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -57,6 +56,8 @@ struct State {
     done: bool,
     /// Selected signature: 0 = none, n = n-th signature of the account.
     sig_choice: usize,
+    receipt: bool,
+    plain_only: bool,
 }
 
 impl State {
@@ -80,13 +81,9 @@ struct Ui {
     from_list: anyui::DropDown,
     priority: anyui::DropDown,
     sig_list: anyui::DropDown,
-    receipt: anyui::Checkbox,
-    plain_only: anyui::Checkbox,
     /// 0 none, 1-3 S/MIME (sign, encrypt, both), 4-6 OpenPGP.
     security: anyui::DropDown,
-    attach_list: anyui::ListBox,
-    attach_panel: anyui::View,
-    attach_title: anyui::Label,
+    attach_panel: anyui::ScrollView,
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -211,7 +208,8 @@ fn add_attachment_path(ui: &Ui, state: &Shared, path: &str) {
         content_id: String::new(),
     });
     st.dirty = true;
-    refresh_attachments(ui, &st);
+    drop(st);
+    attachments::refresh(*ui, state);
 }
 
 // ── Message assembly ─────────────────────────────────────────────────
@@ -245,7 +243,7 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
     let subject = String::from(subject.trim());
 
     let text = ui.editor.plain_text(76);
-    let html = if ui.plain_only.get_state() != 0 {
+    let html = if st.plain_only {
         String::new()
     } else {
         format!(
@@ -287,7 +285,7 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
         bcc: if for_draft { &bcc } else { &[] },
         reply_to: &reply_to,
         priority,
-        return_receipt: ui.receipt.get_state() != 0,
+        return_receipt: st.receipt,
         inline: &inline,
     };
     let data = mime_compose::build_message_ex(
@@ -315,6 +313,7 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
 fn is_empty_compose(ui: &Ui, state: &Shared) -> bool {
     field_text(&ui.to).trim().is_empty()
         && field_text(&ui.cc).trim().is_empty()
+        && field_text(&ui.bcc).trim().is_empty()
         && field_text(&ui.subject).trim().is_empty()
         && ui.editor.char_count() == 0
         && state.borrow().attachments.is_empty()
@@ -489,7 +488,7 @@ fn forgotten_attachment(ui: &Ui, state: &Shared) -> Option<&'static str> {
     }
     let subject = field_text(&ui.subject);
     let kw = crate::mail::attach_check::mentioned_attachment(&subject, &ui.editor.plain_text(0))?;
-    if ui.plain_only.get_state() == 0 && !ui.editor.images().is_empty() {
+    if !state.borrow().plain_only && !ui.editor.images().is_empty() {
         return None;
     }
     Some(kw)
@@ -1049,6 +1048,36 @@ fn signature_dialog(owner: &anyui::Window, account_idx: usize, on_saved: impl Fn
     name_field.focus();
 }
 
+fn toggle_signature(ui: &Ui, state: &Shared) {
+    let (idx, choice) = {
+        let st = state.borrow();
+        (st.account_idx(), st.sig_choice)
+    };
+    let a = app();
+    let Some(acc) = a.config.accounts.get(idx) else { return };
+    let set = SigSet::parse(&acc.signature, t("Signature"));
+    let new_choice = if choice != 0 {
+        0
+    } else if set.items.is_empty() {
+        // Nothing to insert yet: open the manager.
+        let state2 = state.clone();
+        let ui = *ui;
+        signature_dialog(&ui.win, idx, move || {
+            after_signatures_changed(&ui, &state2, true);
+        });
+        return;
+    } else {
+        set.default_choice().max(1)
+    };
+    {
+        let mut st = state.borrow_mut();
+        st.sig_choice = new_choice;
+        st.dirty = true;
+    }
+    ui.sig_list.set_selected_index(new_choice as u32);
+    apply_signature(ui, acc, new_choice);
+}
+
 // ── Window ───────────────────────────────────────────────────────────
 
 pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option<&FullMessage>) {
@@ -1061,7 +1090,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         );
         return;
     }
-    let src = src.or_else(|| a.current_full_msg.as_ref().filter(|m| m.summary.inbox_account.is_some()));
+    let src = src.or(a.current_full_msg.as_ref());
     let source = src.filter(|_| mode != ComposeMode::New);
     let current = a.current_account.min(a.config.accounts.len() - 1);
     let ids = a.config.accounts.iter().map(|acc| acc.id.as_str());
@@ -1218,29 +1247,18 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     }
 
     let colors = tc();
-    let win = anyui::Window::new(t("Compose Message"), -1, -1, WIN_W, WIN_H);
-    win.set_color(colors.window_bg);
+    let title = if subject.trim().is_empty() { t("Write Mail") } else { subject.trim() };
+    let win = anyui::Window::new(title, -1, -1, WIN_W, WIN_H);
+    win.set_color(colors.editor_bg);
 
-    // Toolbar: send, attach, draft, signature.
+    // Keep the formatting bar out of the writing area until requested.
     let tb = ui::compose::build_toolbar(colors.toolbar_bg, colors.text, t);
     win.add(&tb.view);
-    let btn_sig = tb.view.add_icon_button("");
-    btn_sig.set_size(34, 34);
-    btn_sig.set_system_icon("signature", IconType::Outline, colors.text, 24);
-    btn_sig.set_tooltip(t("Add or remove signature"));
-    let btn_sig_edit = tb.view.add_icon_button("");
-    btn_sig_edit.set_size(34, 34);
-    btn_sig_edit.set_system_icon("pencil", IconType::Outline, colors.text, 24);
-    btn_sig_edit.set_tooltip(t("Edit signature..."));
-    let btn_later = tb.view.add_icon_button("");
-    btn_later.set_size(34, 34);
-    btn_later.set_system_icon("clock", IconType::Outline, colors.text, 24);
-    btn_later.set_tooltip(t("Send later..."));
-
     // Editor first (the format bar needs its handle); added to the window last.
     let editor = anyui::RichTextEditor::new();
     editor.set_dock(anyui::DOCK_FILL);
-    editor.set_color(colors.editor_bg);
+    editor.set_color(0);
+    editor.set_margin(18, 12, 18, 12);
     editor.set_text_color(colors.text);
 
     let win_for_link = win.clone();
@@ -1253,21 +1271,6 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     );
     win.add(&bar.view);
 
-    // Header fields.
-    let header = anyui::View::new();
-    header.set_dock(anyui::DOCK_TOP);
-    header.set_size(WIN_W, 198);
-    header.set_color(colors.card_bg);
-    let field_w = WIN_W - 88 - 16;
-    let mk_label = |text: &str, y: i32| {
-        let l = anyui::Label::new(&format!("{}:", text));
-        l.set_position(12, y + 3);
-        l.set_size(74, 20);
-        l.set_text_color(colors.text_secondary);
-        header.add(&l);
-    };
-
-    mk_label(t("From"), 6);
     let labels: Vec<String> = from_entries
         .iter()
         .map(|(_, n, e)| {
@@ -1276,66 +1279,22 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         })
         .collect();
     let from_list = anyui::DropDown::new(&labels.join("|"));
-    from_list.set_position(88, 4);
-    from_list.set_size(field_w, 26);
     from_list.set_selected_index(from_sel as u32);
-    header.add(&from_list);
-
     app().address_book.refresh();
     let suggestions = crate::build_contact_suggestions(&app().address_book);
-    let mk_addr = |label: &str, y: i32, text: &str| {
-        // The caption doubles as the address book button.
-        let pill = style::Pill::new(&header, 8, y + 1, 74, 24, &format!("{}...", label), style::Kind::Secondary);
-        let f = anyui::AutoCompleteTextField::new();
-        f.set_position(88, y);
-        f.set_size(field_w, 26);
-        f.set_text(text);
-        f.set_placeholder(t("recipient@example.com"));
-        f.set_suggestions(&suggestions);
-        header.add(&f);
-        (f, pill)
+    let address = |text: &str| {
+        let field = anyui::AutoCompleteTextField::new();
+        field.set_text(text);
+        field.set_suggestions(&suggestions);
+        field
     };
-    let (to, to_pick) = mk_addr(t("To"), 34, &to_str);
-    let (cc, cc_pick) = mk_addr(t("Cc"), 62, &cc_str);
-    let (bcc, bcc_pick) = mk_addr(t("Bcc"), 90, &bcc_str);
-    mk_label(t("Subject"), 118);
+    let to = address(&to_str);
+    let cc = address(&cc_str);
+    let bcc = address(&bcc_str);
     let subject_field = anyui::TextField::new();
-    subject_field.set_position(88, 118);
-    subject_field.set_size(field_w, 26);
     subject_field.set_text(&subject);
-    header.add(&subject_field);
-
-    let prio_label = anyui::Label::new(&format!("{}:", t("Priority")));
-    prio_label.set_position(12, 150);
-    prio_label.set_size(74, 20);
-    prio_label.set_text_color(colors.text_secondary);
-    header.add(&prio_label);
     let priority = anyui::DropDown::new(&format!("{}|{}|{}", t("Normal"), t("High"), t("Low")));
-    priority.set_position(88, 146);
-    priority.set_size(110, 24);
-    header.add(&priority);
-    let receipt = anyui::Checkbox::new(t("Return receipt"));
-    receipt.set_position(214, 148);
-    receipt.set_size(176, 20);
-    header.add(&receipt);
-    let plain_only = anyui::Checkbox::new(t("Plain text only"));
-    plain_only.set_position(400, 148);
-    plain_only.set_size(140, 20);
-    header.add(&plain_only);
-    let sig_label = anyui::Label::new(&format!("{}:", t("Signature")));
-    sig_label.set_position(546, 150);
-    sig_label.set_size(70, 20);
-    sig_label.set_text_color(colors.text_secondary);
-    header.add(&sig_label);
     let sig_list = anyui::DropDown::new(&SigSet::parse(&account.signature, t("Signature")).dropdown_items(t("(none)")));
-    sig_list.set_position(618, 146);
-    sig_list.set_size(WIN_W - 618 - 16, 24);
-    header.add(&sig_list);
-    let sec_label = anyui::Label::new(&format!("{}:", t("Security")));
-    sec_label.set_position(12, 178);
-    sec_label.set_size(74, 20);
-    sec_label.set_text_color(colors.text_secondary);
-    header.add(&sec_label);
     let security = anyui::DropDown::new(&format!(
         "{}|{}|{}|{}|{}|{}|{}",
         t("No protection"),
@@ -1346,29 +1305,10 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         t("OpenPGP: encrypt"),
         t("OpenPGP: sign and encrypt")
     ));
-    security.set_position(88, 174);
-    security.set_size(230, 24);
-    header.add(&security);
-    win.add(&header);
-
-    // Attachment panel (bottom, shown only with attachments).
-    let attach_panel = anyui::View::new();
+    let attach_panel = anyui::ScrollView::new();
     attach_panel.set_dock(anyui::DOCK_BOTTOM);
-    attach_panel.set_size(WIN_W, 96);
-    attach_panel.set_color(colors.card_bg);
-    let attach_title = anyui::Label::new("");
-    attach_title.set_position(12, 4);
-    attach_title.set_size(500, 18);
-    attach_title.set_text_color(colors.text_secondary);
-    attach_panel.add(&attach_title);
-    let attach_list = anyui::ListBox::new("");
-    attach_list.set_position(12, 26);
-    attach_list.set_size(WIN_W - 150, 64);
-    attach_panel.add(&attach_list);
-    let remove_btn = style::Pill::new(&attach_panel, (WIN_W - 126) as i32, 26, 110, 30, t("Remove"), style::Kind::Secondary);
-    win.add(&attach_panel);
-
-    win.add(&editor);
+    attach_panel.set_size(WIN_W, 54);
+    attach_panel.set_color(colors.editor_bg);
 
     // Content.
     for (cid, data) in &inline_res {
@@ -1398,13 +1338,12 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         from_list,
         priority,
         sig_list,
-        receipt,
-        plain_only,
         security,
-        attach_list,
         attach_panel,
-        attach_title,
     };
+    let header = header::Header::new(&ui, bar.view);
+    win.add(&attach_panel);
+    win.add(&editor);
     if !draft_like {
         apply_signature(&ui, &account, sig_choice);
     }
@@ -1430,8 +1369,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         dirty: false,
         done: false,
         sig_choice,
+        receipt: false,
+        plain_only: false,
     }));
-    refresh_attachments(&ui, &state.borrow());
+    attachments::refresh(ui, &state);
+    header.bind(ui, &state, tb.format);
 
     // Files can be dropped anywhere in the compose window.  The files
     // payload is NUL-separated and may contain more than one path.
@@ -1470,68 +1412,24 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     }
 
     // ── Callbacks ────────────────────────────────────────────────────
-    for (pill, field, title) in [
-        (to_pick, to, t("To")),
-        (cc_pick, cc, t("Cc")),
-        (bcc_pick, bcc, t("Bcc")),
-    ] {
-        let owner = ui.win.clone();
-        pill.on_click(move |_| address_book_dialog(&owner, field, title));
-    }
     {
         let state = state.clone();
         tb.send.on_click(move |_| send(&ui, &state));
     }
     {
         let state = state.clone();
-        btn_later.on_click(move |_| schedule_dialog(&ui, &state));
-    }
-    {
-        let state = state.clone();
         tb.attach.on_click(move |_| add_attachment(&ui, &state));
     }
-    {
+    for field in [ui.to, ui.cc, ui.bcc] {
         let state = state.clone();
-        tb.save_draft.on_click(move |_| save_draft(&ui, &state, false));
-    }
-    {
-        // Toolbar button: switch the signature off, or on again (default one).
-        let state = state.clone();
-        btn_sig.on_click(move |_| {
-            let (idx, choice) = {
-                let st = state.borrow();
-                (st.account_idx(), st.sig_choice)
-            };
-            let a = app();
-            let Some(acc) = a.config.accounts.get(idx) else { return };
-            let set = SigSet::parse(&acc.signature, t("Signature"));
-            let new_choice = if choice != 0 {
-                0
-            } else if set.items.is_empty() {
-                // Nothing to insert yet: open the manager.
-                let state2 = state.clone();
-                signature_dialog(&ui.win, idx, move || {
-                    after_signatures_changed(&ui, &state2, true);
-                });
-                return;
-            } else {
-                set.default_choice().max(1)
-            };
-            {
-                let mut st = state.borrow_mut();
-                st.sig_choice = new_choice;
-                st.dirty = true;
-            }
-            ui.sig_list.set_selected_index(new_choice as u32);
-            apply_signature(&ui, acc, new_choice);
-        });
+        field.on_text_changed(move |_| state.borrow_mut().dirty = true);
     }
     {
         let state = state.clone();
-        btn_sig_edit.on_click(move |_| {
-            let idx = state.borrow().account_idx();
-            let state = state.clone();
-            signature_dialog(&ui.win, idx, move || after_signatures_changed(&ui, &state, false));
+        ui.subject.on_text_changed(move |_| {
+            let subject = field_text(&ui.subject);
+            ui.win.set_title(if subject.trim().is_empty() { t("Write Mail") } else { subject.trim() });
+            state.borrow_mut().dirty = true;
         });
     }
     {
@@ -1550,18 +1448,6 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 if let Some(acc) = app().config.accounts.get(idx) {
                     apply_signature(&ui, acc, e.index as usize);
                 }
-            }
-        });
-    }
-    {
-        let state = state.clone();
-        remove_btn.on_click(move |_| {
-            let sel = ui.attach_list.selected_index() as usize;
-            let mut st = state.borrow_mut();
-            if sel < st.attachments.len() {
-                st.attachments.remove(sel);
-                st.dirty = true;
-                refresh_attachments(&ui, &st);
             }
         });
     }
@@ -1601,22 +1487,6 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         let state = state.clone();
         editor.on_text_changed(move |_| state.borrow_mut().dirty = true);
     }
-    {
-        let state = state.clone();
-        win.on_key_down(move |e| {
-            let c = e.char_code;
-            if e.ctrl() && (c == b's' as u32 || c == b'S' as u32) {
-                save_draft(&ui, &state, false);
-            } else if e.ctrl() && e.keycode == anyui::KEY_ENTER {
-                send(&ui, &state);
-            } else if e.ctrl() && (c == b'k' as u32 || c == b'K' as u32) {
-                format_bar::link_dialog(&ui.win, ui.editor, t);
-            } else if e.ctrl() && (c == b'f' as u32 || c == b'F' as u32 || c == b'h' as u32 || c == b'H' as u32) {
-                format_bar::find_dialog(ui.editor, t);
-            }
-        });
-    }
-
     // Formatting state follows the caret; auto-save keeps the draft fresh.
     let ui_timer = {
         let bar = bar.clone();
@@ -1631,10 +1501,10 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             }
         })
     };
-    header::bind_resize(&win, ui, &state);
     {
         let state = state.clone();
-        win.on_close(move |_| {
+        // The default close removes the fields before the callback runs.
+        win.on_close_request(move |_| {
             anyui::kill_timer(ui_timer);
             anyui::kill_timer(autosave_timer);
             let (dirty, done) = {
@@ -1645,6 +1515,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             if dirty && !done && !is_empty_compose(&ui, &state) {
                 save_draft(&ui, &state, true);
             }
+            ui.win.destroy();
         });
     }
 
