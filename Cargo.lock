@@ -2835,6 +2835,7 @@ dependencies = [
  "libanyui_client",
  "libdmg",
  "libhttp_client",
+ "libkeyring",
  "libmxecore",
  "libopen",
  "libprint",

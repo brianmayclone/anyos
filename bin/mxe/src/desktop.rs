@@ -17,6 +17,7 @@ use libanyui_client::{self as ui, dpi, Widget};
 
 use crate::handover::Inbox;
 use crate::microphone::{self, Microphone};
+use crate::secrets;
 
 const MAX_EDGE: u32 = 8192;
 /// Views inside a window may be larger than it: what a scroll view moves.
@@ -159,6 +160,8 @@ mod message {
     pub const SPOOL: u32 = 28;
     /// 1 begins a recording into shared memory, see `microphone`, 0 ends it.
     pub const RECORD: u32 = 29;
+    /// A password for the keyring or from it, see `secrets`: what to do, number, length.
+    pub const SECRET: u32 = 30;
 }
 
 struct Pane {
@@ -209,6 +212,8 @@ struct State {
     layout: Option<u32>,
     helpers: Helpers,
     microphone: Microphone,
+    /// Where the keyring has the passwords of the program, if it may keep any.
+    secrets: Option<String>,
 }
 
 /// Programs that the program has started can have windows too. Each of them
@@ -770,6 +775,17 @@ fn record(data: &[u8]) -> Option<()> {
     Some(())
 }
 
+fn secret(data: &[u8]) -> Option<()> {
+    let a = app();
+    let (what, number, length) = (word(data, 0)?, word(data, 1)?, word(data, 2)?);
+    if a.descriptors.is_empty() {
+        return None;
+    }
+    let buffer = LxeBuffer::memory(a.descriptors.remove(0), secrets::BYTES).ok()?;
+    secrets::answer(a.secrets.as_deref(), &buffer, what as u8, number, length as usize);
+    Some(())
+}
+
 /// A picture of a control for cells. The program waits for the word behind the
 /// pixels: 1 is a picture, 2 none.
 fn draw(data: &[u8]) -> Option<()> {
@@ -859,6 +875,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::PRINT => return print(id, data),
         message::SPOOL => return spool(data),
         message::RECORD => return record(data),
+        message::SECRET => return secret(data),
         message::ACCEPT => {
             pane(id)?;
             match word(data, 0)? {
@@ -1160,6 +1177,7 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             layout: None,
             helpers,
             microphone: Microphone::default(),
+            secrets: None,
         });
     }
     // Three events: the screen, if there is a microphone, and the part of the
@@ -1235,6 +1253,9 @@ fn show(program: &str, tid: Option<u32>, inbox: Option<Inbox>) -> Option<u32> {
         None => program,
     };
     app().microphone.name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
+    // Only for the program that this `mxe` started itself: the command line of a
+    // helper could name any other.
+    app().secrets = tid.and_then(|_| secrets::folder(program));
     let status = attend(program, tid, inbox);
     app().microphone.end();
     // A program may end right after it has printed.

@@ -16,6 +16,7 @@ mod handover;
 mod install;
 mod keys;
 mod microphone;
+mod secrets;
 mod shared;
 mod unpacked;
 mod window;

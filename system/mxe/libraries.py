@@ -478,8 +478,8 @@ class Builder:
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
         services = self.root / f"{FRAMEWORKS}/ApplicationServices.framework/ApplicationServices".lstrip("/")
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl", "opener"):
-            extra = [services] if name in ("print", "shapes") else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("WebKit", "Carbon", "Security")] if name == "pieces" else [self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")] if name == "opengl" else []
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl", "opener", "passwords"):
+            extra = [services] if name in ("print", "shapes") else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("WebKit", "Carbon", "Security")] if name == "pieces" else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in {"opengl": ["CoreVideo"], "passwords": ["Security"]}.get(name, [])]
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, *extra, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit, *extra]), "-o", out / name)
         metal = self.root / f"{FRAMEWORKS}/Metal.framework/Metal".lstrip("/")

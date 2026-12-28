@@ -50,11 +50,41 @@ cannot select or cross application namespaces.
 
 The service is started by `svc` from `/System/etc/svc/keyringd`.
 
+## Lists
+
+`names(prefix)` tells an application the names of its own records that begin
+like this. Programs of other systems need it: their records are numbered, in a
+folder for each program (`libs/libkeyring/src/records.rs`).
+
 ## Linux programs
 
 Linux programs reach the keyring through the Secret Service interface. All of
 them belong to the application `lxegui`, which separates them by name. See
 `docs/lxe/cli.md`.
+
+## Mac programs
+
+The passwords that a Mac program keeps with `SecItemAdd` and the functions
+before it are records of the application `mxe`, in a folder for each bundle in
+`/Applications` (`libs/libkeyring/src/records.rs`, shared with `lxegui`).
+`bin/mxe` asks the keyring for the program it has started itself, never for a
+helper, and not if `MXE_ROOT` names other libraries. A program without a window,
+one outside `/Applications` and one with other libraries keep their passwords
+in memory until they end. The same holds for what a program keeps before it is
+an application (`NSApplication`), and for its helpers.
+
+A program hears that a password is missing only if all of its records could be
+read. Otherwise it gets `errSecNotAvailable`, as it would make a new one, and the
+next call tries again. After an error of a change the records are read again,
+because the keyring may have made the change anyway. If the desktop does not
+begin with a request in ten seconds, the program takes it back; once it has
+begun, the program waits for the answer. A program reads its passwords once:
+what a second instance changes meanwhile is seen after the next start.
+
+`mxe-host` knows none of the `DYLD_` variables, so nobody can bring a library of
+their own into an installed program with them.
+
+`tests/compat/mxe_passwords.py` checks this in a guest with two accounts.
 
 ## anyMail migration
 
