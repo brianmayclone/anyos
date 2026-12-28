@@ -45,6 +45,76 @@ The route tables do not apply.
 
 Both need Clang and LLD for the build. The C files use no C library.
 
+## Kernel or program
+
+A Windows function runs in the program whenever it can. The kernel has a part
+only where one of these is true:
+
+- It decides about rights, or about something several programs share: files,
+  handles, processes, named objects, who owns a window.
+- It changes memory, threads or processes.
+- It waits, or wakes somebody who waits.
+- Something has to be put in order when a program ends without warning.
+
+Converting text, taking apart a structure or a command line, computing sizes and
+drawing do not belong there. Some older files still do such work in the kernel,
+for example `crt.rs`, `codepage.rs` and parts of `ui/`. Do not add to them.
+
+The way of a call: the stub of the function loads the service number and enters
+the kernel. `serve` in `syscall/windows/mod.rs` finds the module for this number.
+The module copies what it needs from the program, checks it, does the work and
+returns an `NTSTATUS` or a result. The C function turns that into the return
+value and `GetLastError` of Windows. The verbose log names most calls, see
+[debugging](debugging.md).
+
+A start of a program: `task/loader/windows.rs` reads the headers and maps the
+file, `loader/windows/shared.rs` maps the system DLLs, `tls.rs` and `ldr.rs`
+prepare what the first thread expects, and `variables.rs` the environment.
+32-bit programs go through `pe32.rs` instead. Start-up code of the program and
+its DLLs then runs in the program, never in the kernel.
+
+## Who may do what
+
+A Windows program has the account of the person who starts it, and the rights of
+that account on every file. An access list of Windows can take rights to a file
+away, but never give more than anyOS allows.
+
+| Who | Account |
+|---|---|
+| An ordinary program | The person who is signed in |
+| An approved installation and the services it creates | `windows-setup` (900). Windows code takes it for an administrator, the rest of anyOS for an ordinary account |
+| A program with a restricted token | The same account with fewer rights. The kernel holds the limits, and children keep them |
+
+Rules for new code:
+
+- Ask for rights in the kernel, at the moment of the action, and for what was
+  actually opened. Copy a path or a structure once, then only use the copy.
+- Named objects of different accounts are separate. The exceptions for services
+  are listed in [What a service and root share](kernel-extensions.md#what-a-service-and-root-share).
+- If in doubt, refuse with the error Windows has for it.
+
+## Files and paths
+
+Drive C is the folder `/System/var/wxe/drive_c`. There is no other drive letter.
+
+| Path in a program | Meaning |
+|---|---|
+| `C:\Folder\file`, `\Folder\file` | Below the folder of drive C |
+| `C:file`, `file` | In the current folder |
+| `\\?\C:\…`, `\??\C:\…` | The same as `C:\…` |
+| `/Users/…` | A path of anyOS, used as it is. This is how a program opens a document outside drive C |
+| `C:\Windows\Sysnative` | For 32-bit programs: the real `System32` |
+| `\\.\pipe\name` | A named pipe, not a file |
+| `NUL`, `CONIN$`, `CONOUT$` | Nothing, and the console |
+
+`dos_path_to_native` in `syscall/windows/mod.rs` does this translation. Every
+service that takes a path uses it. A second translation somewhere else would
+sooner or later give another answer to the question whose file it is.
+
+Handles for files are descriptors of anyOS. What Windows adds is kept beside
+them: sharing modes and deletion on close in `sharing.rs`, locked ranges in
+`sharing_ranges.rs`.
+
 ## Adding a function
 
 1. Write it once, for both widths if possible. `WIN(Name, bytes)` declares it.
