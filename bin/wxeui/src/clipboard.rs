@@ -1,8 +1,8 @@
 //! Carries text or a file list between a Windows program and the clipboard of anyOS.
-mod uri;
 use anyos_std::{ipc, vec};
 use core::sync::atomic::Ordering;
 use libcompositor_client::TrayClient;
+use libdesktop::uri_list as uri;
 use libwxeui::clipboard::{Transfer, READ, READ_FILES, TEXT_BYTES, WRITE, WRITE_FILES};
 
 /// Arguments: shared region, thread that lent it, direction.
