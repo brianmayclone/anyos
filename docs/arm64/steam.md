@@ -403,6 +403,102 @@ occur here. Validate each supported service and its arguments explicitly.
    slots. Test missing runtime, malformed headers, wrong-machine DLLs,
    redirected stdout and the native ARM64 control case alongside success.
 
+### Stage 2b — one translated thread per native WXE thread
+
+This proposal refers to WXE at d9818d509 and the separately inspected
+libx86run at e657b3d30. The C interface in that revision supersedes the
+tentative names above for this stage. No kernel changes are assumed to
+exist for translated threads.
+
+#### Ownership and startup
+
+Choose a native ARM64 user-space starter in the process. Keep native
+ntdll responsible for native startup. The starter owns one x86_process
+with wide enabled and a stable per-thread record containing the Windows
+TID, guest TEB address, stack bounds, x86_thread, outstanding service and
+stop generation. Pin the record while a request is pending. Remove it
+before TID reuse and destroy the process after the last thread exits.
+
+* [windows.rs](../../kernel/src/task/loader/windows.rs) 60–68 reserves the
+  block at 0x00007ffee0000000. The process PEB is at 0x00007ffee0001000
+  and the initial TEB at 0x00007ffee0008000. Lines 322–325 publish IDs and
+  the scheduler's Windows thread base. Lines 741–746 set stack bounds,
+  Self (+0x30) and PEB (+0x60). Preserve these guest addresses. Supply
+  separate native stack bounds and native runtime bookkeeping so that
+  guest stack walks never cross into the starter.
+* [threads.rs](../../kernel/src/syscall/windows/threads.rs) 360–412 and
+  491–504 initialize each worker's own TEB, TLS vector, shared PEB pointer
+  and TID. In the proposed translated path, the starter must initialize
+  x86_state.gs_base from that thread's guest TEB before x86_thread_create.
+  The scheduler base feeds native X18. It cannot initialize emulated GS.
+  See libx86run/src/state.cpp 19 and 41 for gs_cached round trips.
+  Test GS:[0x30], GS:[0x48], GS:[0x58] and GS:[0x60] in two threads.
+* Each native owner calls x86_run on its own thread object and handles
+  X86_CALL, X86_TRAP, X86_FAULT or X86_STOP after return. Follow
+  libx86run/include/x86run.h and src/thread.cpp 71–78. Only read or
+  change state outside execution or inside that thread's on_call.
+
+#### From a host fault to guest exception dispatch
+
+1. On the failing owner thread, preserve the native exception frame and
+   supply x86_host and the fault kind to x86_fault. In src/fault.cpp,
+   X86_FOREIGN leaves the native handler responsible. X86_RESUME means
+   restore the modified host frame. The helper may have completed an
+   alignment repair or arranged to leave the run loop after handler
+   return. Never apply the PC adjustment twice. A stop doorbell produces
+   X86_STOP. A guest INT3 produces X86_TRAP with vector 3.
+2. On return, fetch guest x86_state. Use
+   [faults/x86.rs](../../kernel/src/syscall/windows/faults/x86.rs)
+   describe and prepare as the reference. For vector 14 report
+   0xc0000005 with access kind (read 0, write 1, execute 8) and the
+   failing guest address. At e657b3d30, fault.cpp sets event.error to
+   zero for access faults. Preserve the access kind separately from
+   the host fault before leaving the handler. A blanket read diagnosis
+   would misreport writes. Keep host_pc out of the guest record.
+3. For INT3 report 0x80000003 at the breakpoint instruction. The native
+   x86 path subtracts one from a post-INT3 RIP. First test the saved RIP
+   of a known one-byte breakpoint. The existing host.c INT3 test at
+   line 179 checks vector and RCX only. Adjust once if it points past
+   the instruction. Verify a handler can advance past it exactly once.
+4. Reuse the AMD64 guest dispatcher. On a checked, aligned guest stack
+   prepare the 64-byte packet used by faults/x86.rs (IP, saved flags,
+   original RSP, code, parameter count, two parameters and zero). Clear
+   TF, DF and AC for dispatch and resume guest translation at the AMD64
+   wxegdi!KiUserExceptionDispatcher with the interrupted registers.
+   [exception64.asm](../../libs/libwxecore/exception64.asm) 115–160
+   constructs the aligned 1232-byte AMD64 CONTEXT with RIP at 248,
+   RSP at 152 and FXSAVE at 256. [exception.c](../../libs/libwxecore/exception.c)
+   1093 builds the EXCEPTION_RECORD and dispatches it. Keep the existing
+   unhandled-exception outcome for stack failure or recursive dispatch.
+   Test handler continuation and second-chance termination separately.
+
+#### Suspension and context requests
+
+Use the AMD64 [remote64.c](../../libs/libwxecore/win32/remote64.c)
+contract, lines 92–193. After Windows handle and access checks, route a
+translated target to its owner. Start with same-process targets. A child
+in another address space requires an authenticated OS-mediated request
+to that process. Never pass an x86_thread pointer across processes.
+
+1. Return the prior suspend count. On the first request, pin the target,
+   request x86_stop and wait for an acknowledged generation without
+   holding the registry lock. Let the owner reach X86_STOP before parking
+   it. Freezing the native thread first prevents acknowledgement.
+2. If the owner is in a service, use a stable service-boundary snapshot
+   and mark SERVICE_ACTIVE when requested. Defer changes until the call
+   finishes. Account for the pending stop on guest re-entry. Wake waiters
+   on exit and reject stale generations.
+3. For READ_CONTEXT (5), pack the requested groups from x86_get_state
+   into remote64.c's 696-byte KernelContext by field name. Its register
+   order differs from x86_state. The guest wrapper fills ThreadContext.
+   For WRITE_CONTEXT (6), merge only selected groups into the parked
+   snapshot, preserving GS base and unrequested vector state. Validate
+   flags, guest PC and stack before x86_set_state. Resume execution at
+   count zero. Verify nested stops, an unchanged readback and controlled
+   register edits. Keep unsupported debug and extended state explicit.
+   src/state.cpp exports only selected x87 status bits. Full floating
+   point fidelity needs a separate round-trip test.
+
 ### Linux via LXE
 
 Follow the [LXE architecture](../lxe/architecture.md) and
