@@ -157,8 +157,10 @@ listed build 10795132 in the same directory, so the exact executable build
 is uncertain. We did not run the Steam setup script or test BattlEye.
 
 By 35 seconds WXE reported exit code `0xc0000005` (access violation).
-We could not confirm a menu, audio signal or Direct3D 9 frame rate. The
-exit code alone does not establish a link to the earlier memory error.
+We could not confirm a menu, audio signal or Direct3D 9 frame rate.
+A second launch on a fresh overlay returned the same status. This time
+WXE traced a read from address zero to `arma2.exe` at offset `0x2090d4`.
+The cause of the read and any link to the earlier memory error remain unknown.
 
 ## Library and games
 
