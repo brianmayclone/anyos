@@ -910,10 +910,25 @@ Text-mode console syscalls for headless / nogui mode. These bypass the composito
 | 293 | `con_get_size` | — | cols<<16 \| rows | Get console dimensions. High 16 bits = columns, low 16 bits = rows |
 | 294 | `con_set_mode` | flags | previous_flags | Set console mode flags. Bit 0 (0x01): hide cursor. Bit 1 (0x02): disable auto-scroll. Returns previous flags |
 | 295 | `con_resize` | cols<<16 \| rows | new_packed_size or 0 | Resize the text console. Recomputes cell width/height and repaints. Returns new packed size (same format as `con_get_size`), or 0 on error |
-| 296 | `pty_set_winsize` | input_pipe_id, (cols<<16)\|rows | 0 or error | Set the size of the terminal that belongs to the input pipe |
-| 297 | `pty_takes_interrupt` | input_pipe_id | 1 or 0 | 1 while a Linux program, a Windows console program or one with `pty_keys` runs in the PTY with this input pipe. A terminal then writes Ctrl+C (0x03) into the pipe. Otherwise it ends the program itself |
-| 298 | `pty_keys` | on (1 or 0) | (cols<<16)\|rows, 0 without a PTY | The caller's own terminal passes on single keys without echo, for example for a password. Ends with the calling thread. `anyos_std::users::read_password` uses it |
-| 737 | `pty_hang_up` | input_pipe_id, tell | programs that still run, 0xFFFFFFFF for the terminal of another process | The window of a terminal closes. With `tell` 1 the Windows programs in it get CTRL_CLOSE_EVENT, or end if they have no handler. With 0 it only counts them. The terminal waits up to 5 seconds and then ends them itself. Linux and native programs are not counted. Only the process that shows the terminal may call it. Requires CAP_PIPE |
+
+## Pseudoterminals (PTYs)
+
+A terminal frontend identifies a PTY by its named input pipe. A program
+running inside the terminal uses `pty_keys` on its own PTY. Packed sizes
+store columns in the high 16 bits and rows in the low 16 bits.
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 296 | `pty_set_winsize` | input_pipe_id, packed_size | packed_size or 0 | Return the requested size even if unchanged. A change triggers `SIGWINCH`. A missing PTY or a zero pipe ID, row count or column count returns 0 |
+| 297 | `pty_takes_interrupt` | input_pipe_id | 1 or 0 | Return 1 when a Linux program or Windows console program runs in the PTY or single-key mode is active |
+| 298 | `pty_keys` | on | packed_size or 0 without a PTY | A nonzero value enables single-key input without echo. The owning thread can disable it with 0. The mode also ends when that thread exits |
+| 737 | `pty_hang_up` | input_pipe_id, tell | Windows program count or u32::MAX | Requires `CAP_PIPE`. A missing PTY or a caller that does not own its master returns `u32::MAX`. On x86-64, a nonzero `tell` also sends `CTRL_CLOSE_EVENT` to the counted programs |
+
+The [shell](../bin/sh/src/terminal.rs) forwards Ctrl+C as byte `0x03` when
+`pty_takes_interrupt` returns 1. Otherwise it ends the running program.
+On window closure the shell calls `pty_hang_up` once with `tell = 1`, then
+checks with `tell = 0` at 50 ms intervals for up to 100 iterations before
+calling `kill`. The syscall itself returns the count taken before notification.
 
 ## Platform / Thermal / ACPI / I2C
 

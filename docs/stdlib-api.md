@@ -708,6 +708,19 @@ the pipe ID.
 |----------|-----------|-------------|
 | `pipe_bytes_available_fd` | `fn pipe_bytes_available_fd(fd: u32) -> u32` | Poll a read descriptor. Returns the available byte count, `u32::MAX - 1` for drained EOF or `u32::MAX` for an invalid descriptor or one without a pipe read end. |
 
+### Pseudoterminals
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `pty_set_winsize` | `fn pty_set_winsize(input_pipe: u32, cols: u16, rows: u16) -> bool` | Set the size in characters. Returns true for an accepted size, including the current size. Zero in any argument returns false. |
+| `pty_takes_interrupt` | `fn pty_takes_interrupt(input_pipe: u32) -> bool` | Check whether the terminal should forward Ctrl+C to the program. |
+| `pty_hang_up` | `fn pty_hang_up(input_pipe: u32, tell: bool) -> u32` | Count Windows console programs. Pass true once to notify them on x86-64, then false to check again. The wrapper returns 0 for an absent or unowned terminal. |
+| `terminal_keys` | `fn terminal_keys(on: bool) -> Option<(u32, u32)>` | Toggle single-key input without echo in the caller's PTY. Returns `Some((columns, rows))` on success or `None` on failure. |
+| `has_terminal` | `fn has_terminal() -> bool` | Probe for a PTY by enabling single-key mode and then disabling it. This clears a previously active single-key mode. |
+
+See the [PTY system calls](syscalls.md#pseudoterminals-ptys) for the raw
+return values and the shell's handling of window closure.
+
 ### System Event Bus
 
 | Function | Signature | Description |
