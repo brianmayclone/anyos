@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The keyring service [checks less often](tests/services/keyringd.md) after two seconds without requests. It resumes checking every 2 ms after handling a request (#2532).
+
 - If the configuration service starts late, the desktop checks the saved display scale once more before login (#2565).
 
 - In [offline tests of Back to the Future](docs/wxe/steam.md#back-to-the-future-offline), episodes 3 and 4 responded to mouse and keyboard input in Hill Valley and the waiting room. The first two episodes launched Steam, but their game menus remain unconfirmed offline.
