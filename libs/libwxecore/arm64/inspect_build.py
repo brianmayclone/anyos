@@ -13,6 +13,8 @@ def build(work, src, cc, run):
     names = names.replace('extern unsigned WxeProcessQuery', 'IMPORT unsigned WxeProcessQuery')
     names += process[process.index('IMPORT uintptr_t WxeObjectInfo'):].replace(
         'IMPORT unsigned GetLastError', 'extern unsigned GetLastError')
+    # Programs launched outside the DOS drive can have native paths.
+    names = names.replace("if (path[i] ==", "if (path[i] == '/' || path[i] ==")
     files = (win / 'file_streams.c').read_text()
     nls = (win / 'nls_search64.c').read_text()
     calendar = (win / 'clr_runtime.c').read_text()
