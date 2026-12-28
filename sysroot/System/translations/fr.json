@@ -8431,6 +8431,7 @@
   "Scan pending": "Recherche en attente",
   "Scan failed": "Échec de la recherche",
   "2D fallback": "2D de secours",
+  "NVIDIA graphics card": "Carte graphique NVIDIA",
   "Dedicated graphics memory": "Mémoire graphique dédiée",
   "Shared display buffer": "Mémoire d’affichage partagée",
   "2D acceleration": "Accélération 2D",

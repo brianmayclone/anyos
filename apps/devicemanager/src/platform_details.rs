@@ -29,11 +29,14 @@ fn wifi_model(p: &PciDeviceInfo) -> Option<u16> {
 }
 
 pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
+    if (p.vendor, p.class[0]) == (0x10de, 3) {
+        return Some(libdevices::nvidia::name(p.product)
+            .unwrap_or_else(|| t("NVIDIA graphics card", "NVIDIA-Grafikkarte")));
+    }
     Some(match (p.vendor, p.product) {
         (0x8086, 0x9b41) => "Intel UHD Graphics",
-        (0x10de, 0x1d34) => "NVIDIA Quadro P520",
-        (0x10de, 0x28e0) => "NVIDIA GeForce RTX 4060 Laptop GPU",
-        (0x10de, 0x22be) => "NVIDIA HDMI/DisplayPort Audio",
+        // The sound of graphics cards from the GTX 900 series on. Lower numbers are boards.
+        (0x10de, 0x0fb0..) if p.class[0] == 4 => "NVIDIA HDMI/DisplayPort Audio",
         (0x8086, 0x51ca) => "Intel Smart Sound Audio",
         (0x10ec, 0xb852) => "Realtek Wi-Fi 6 RTL8852BE",
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
@@ -96,7 +99,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
             d.add(t("2D fallback", "2D-Diagnose"), reason);
         }
     }
-    if (p.vendor, p.product, p.class[0]) == (0x10de, 0x1d34, 3) {
+    if (p.vendor, p.class[0]) == (0x10de, 3) {
         let bdf = u16::from_be_bytes([p.bus, p.device << 3 | p.function]);
         if let Some(stats) = adapters::stats(bdf).filter(|s| s.vram_total != adapters::UNKNOWN) {
             d.add(t("Dedicated graphics memory", "Dedizierter Grafikspeicher"),

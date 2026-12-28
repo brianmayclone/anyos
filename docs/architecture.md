@@ -725,7 +725,7 @@ The kernel shows the desktop through the `GpuDriver` trait:
 | **VirtIO GPU** | 1AF4:1050 | VirtIO graphics device, **3D via virgl** (when `VIRTIO_GPU_F_VIRGL` negotiated) |
 | **Intel HD/UHD/Iris** | 8086:* (class 03:00) | Firmware-inherited framebuffer (UEFI GOP / VBE), Gen 5+ (HD 3000 through Xe) |
 | **AMD Radeon** | 1002:* (class 03:00) | Validated 32-bit GOP/VBE scanout, 64-bit aperture addresses, CPU rendering |
-| **NVIDIA GeForce** | 10DE:* (class 03:00) | Validated 32-bit GOP/VBE scanout, 64-bit aperture addresses, CPU rendering |
+| **NVIDIA** | 10DE:* (class 03:00) | Validated 32-bit GOP/VBE scanout, 64-bit aperture addresses, CPU rendering |
 
 GPU auto-detection happens during PCI enumeration. The compositor uses whichever driver is available, falling back to software-only rendering if no known GPU is found. The Intel, AMD, and NVIDIA drivers inherit the display mode configured by UEFI GOP or VBIOS firmware, providing a working framebuffer at native resolution without full modesetting.
 
