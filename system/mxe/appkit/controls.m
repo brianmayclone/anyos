@@ -36,6 +36,9 @@ VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VAL
 - (void)_describe { if (_disabled) control_set(self, SET_ENABLED, 0); [self _type]; [self _show]; }
 @end
 
+static BOOL rejected_field(NSWindow *window);
+static void focus_control(NSControl *control);
+
 @implementation NSButton
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _title = @"Button"; _other = _key = @""; } return self; }
 - (void)dealloc { [_image release]; [_second release]; [_tint release]; [_title release]; [_other release]; [_key release]; [super dealloc]; }
@@ -71,7 +74,12 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_describe { _made = [self _part]; [super _describe]; NSColor *c = colour_of([self _ownTitle]); if (c) control_set(self, SET_TEXT_COLOR, argb(c)); }
 // Radio buttons with the same action in the same view belong together.
 - (void)_chosen { if (_type != NSButtonTypeRadio || !_state) return; for (NSView *v in [_superview subviews]) if (v != self && [v isKindOfClass:[NSButton class]] && ((NSButton *)v)->_type == NSButtonTypeRadio && ((NSButton *)v)->_action == _action && ((NSButton *)v)->_state) [(NSButton *)v setState:NSControlStateValueOff]; }
-- (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CLICK && e->v[0] != ACTION_CHANGE) return; if (_type == NSButtonTypeSwitch || _type == NSButtonTypeRadio) { _state = e->v[1] != 0; [self _chosen]; } else if (_type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff) [self setState:!_state]; [self sendAction:_action to:_target]; }
+- (void)_used:(const Event *)e text:(NSString *)t {
+  if (e->v[0] == ACTION_FOCUS) { focus_control(self); return; }
+  if (e->v[0] != ACTION_CLICK && e->v[0] != ACTION_CHANGE) return;
+  // A mouse-up may still deliver the click after a rejected focus change.
+  if (rejected_field(_window) && ![_key isEqual:@"\033"]) return;
+  if (_type == NSButtonTypeSwitch || _type == NSButtonTypeRadio) { _state = e->v[1] != 0; [self _chosen]; } else if (_type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff) [self setState:!_state]; [self sendAction:_action to:_target]; }
 - (void)performClick:(id)s { if (_disabled) return; if (_type == NSButtonTypeSwitch || _type == NSButtonTypeRadio) { [self setState:_type == NSButtonTypeRadio || !_state]; [self _chosen]; } else if ([self _stays]) [self setState:!_state]; [self sendAction:_action to:_target]; }
 - (void)mouseDown:(NSEvent *)e { [self performClick:nil]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e { if (_disabled || [self isHiddenOrHasHiddenAncestor] || ![_key length] || ![[e charactersIgnoringModifiers] isEqual:_key] || ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagOption)) != _keyMask) return NO; [self performClick:nil]; return YES; }
@@ -86,6 +94,20 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 
 @interface NSTextField () { @public NSUndoManager *_fieldUndo; id _beforeEditing; NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _rejectedBlur, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
+static BOOL rejected_field(NSWindow *window) {
+  NSResponder *old = [window firstResponder];
+  return [old isKindOfClass:[NSTextField class]] && ((NSTextField *)old)->_rejectedBlur;
+}
+
+static void focus_control(NSControl *control) {
+  NSWindow *window = [control window];
+  NSResponder *old = [window firstResponder];
+  if (!old || old == control) return;
+  // The desktop queues blur then focus before validation has completed.
+  if (rejected_field(window)) control_set((NSTextField *)old, SET_FOCUS, 1);
+  else window->_first = control;
+}
+
 @implementation NSTextField
 // Undo actions do not retain their targets. A client may retain the manager
 // after this editing session ends, or even after the control is released.
@@ -155,17 +177,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 }
 - (void)_used:(const Event *)e text:(NSString *)t {
   switch (e->v[0]) {
-    case ACTION_FOCUS: {
-      NSResponder *old = [_window firstResponder];
-      if (!old || old == self) break;
-      // Tab queues blur then focus after the desktop has already switched.
-      // Return native focus if the previous field rejected that blur.
-      if ([old isKindOfClass:[NSTextField class]] && ((NSTextField *)old)->_rejectedBlur) {
-        ((NSTextField *)old)->_rejectedBlur = NO;
-        control_set((NSTextField *)old, SET_FOCUS, 1);
-      } else _window->_first = self;
-      break;
-    }
+    case ACTION_FOCUS: focus_control(self); break;
     case ACTION_CHANGE: {
       _rejectedBlur = NO;
       if (!_editing) {
@@ -203,7 +215,17 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
         [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)];
         [self _store];
       }
-      if (e->v[0] == ACTION_SUBMIT) [self sendAction:_action to:_target];
+      if (e->v[0] == ACTION_SUBMIT) {
+        if (_action) [self sendAction:_action to:_target];
+        else if (_window) {
+          // Native fields consume Return. Only after successful validation,
+          // let the window try its default key equivalent.
+          NSEvent *enter = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+              modifierFlags:0 timestamp:0 windowNumber:[_window windowNumber] context:nil
+              characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
+          [_window performKeyEquivalent:enter];
+        }
+      }
       break; }
 }
 @end

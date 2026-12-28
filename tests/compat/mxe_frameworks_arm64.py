@@ -17,6 +17,7 @@ Use --case sort-input or outline-sort with --kernel for sorting and cell editing
 Use --case cell-typing with --kernel for a known failing libanyui DataGrid probe.
 Active cell text is private to the grid until submission. The test expects
 Undo and Redo to work before Enter, separately from model edits.
+Use --kernel with --case form-mouse, form-order or form-keys for form controls.
 Use --case tab-input with --kernel for focus traversal and formatter rejection.
 Use --case field-lifetime for cancellation, focus, window close and release.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
@@ -270,6 +271,35 @@ def collection_input(guest):
     print("PASS guest collection selection, context action and popover", flush=True)
 
 
+def form_input(guest, mode):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe form-" + mode)
+    steps = {
+        "mouse": (("mouse", "ctrl-a x"), ("reject", "click ctrl-a 8"),
+                  ("change", "click ctrl-a n"), ("previous", "shift-tab ctrl-a x"),
+                  ("block", "move click ctrl-a 7"), ("click", "click")),
+        "order": (("order", "tab"), ("space", "spc"), ("next", "tab"),
+                  ("back", "shift-tab"), ("skip", "shift-tab")),
+        "keys": (("default", "ctrl-a x ret ctrl-a 4 2 ret"), ("cancel", "esc")),
+    }
+    for i, (marker, keys) in enumerate(steps[mode]):
+        guest.wait(b"form " + marker.encode(), 40 if not i else 15)
+        for key in keys.split():
+            time.sleep(.35)
+            if key == "click":
+                guest.send("mouse_button 1")
+                time.sleep(.2)
+                guest.send("mouse_button 0")
+            elif key == "move":
+                guest.send("mouse_move 0 70")
+            else:
+                guest.key(key)
+    if b"PASS form-" + mode.encode() not in guest.wait(guest.done, 20):
+        raise RuntimeError(f"form {mode} failed")
+    print(f"PASS guest form {mode}", flush=True)
+
+
 def tab_input(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
@@ -488,6 +518,9 @@ def paste_windows(guest):
 GUEST_CASES = {"paste-windows": paste_windows,
                "field-sync": field_sync,
                "mixed-paste": mixed_paste,
+               "form-mouse": lambda guest: form_input(guest, "mouse"),
+               "form-order": lambda guest: form_input(guest, "order"),
+               "form-keys": lambda guest: form_input(guest, "keys"),
                "tab-input": tab_input,
                "field-paste": field_paste,
                "cell-typing": lambda guest: sort_input(guest, typing=True),
@@ -616,7 +649,7 @@ def main():
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         if args.case in ("collection", "collection-input"):
             source = "collection-arm64.m"
-        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime", "tab-input"):
+        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime", "tab-input", "form-mouse", "form-order", "form-keys"):
             source = "zoom-field-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:
