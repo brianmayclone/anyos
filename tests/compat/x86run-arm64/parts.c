@@ -85,7 +85,7 @@ void part(struct task *t, int number) {
     case 4: t->result = copies(t); break;
     case 5: t->result = loads(t); break;
     case 6: t->result = stores(t); break;
-    case 7: t->result = unaligned(t); break;
+    case UNALIGNED: t->result = unaligned(t); break;
     case 8: t->result = empty(t->rounds); break;
     }
 }

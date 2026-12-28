@@ -268,6 +268,11 @@ int main(int argc, char **argv) {
     run(ODD, 2000), end();
     check("atomic access across a cache line", task->result == 2000);
     printf("     %d alignment faults\n", unaligned);
+    static struct task native;
+    native.rounds = 5000;
+    part(&native, UNALIGNED);
+    run(PART + UNALIGNED, 5000), end();
+    check("words at odd addresses", task->result == native.result && !memcmp(task->cells, native.cells, sizeof native.cells));
     run(CHANGE, 1000), end();
     check("changed code", task->result == 999 * 500);
     run(SEGMENT, 0), end();

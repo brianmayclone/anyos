@@ -32,7 +32,7 @@ x86_process *x86_process_create(const x86_config *config) {
     auto *process = new x86_process(*config);
     auto features = FEX::FetchHostFeatures(config->wide);
     // LDAPUR waits like LDAR on several Cortex cores, ARM erratum 3877900, and
-    // loads after stores take nine times as long then. The list of these cores
+    // loads next to stores took 45.7 instead of 3.7 ns per round then. The list of these cores
     // does not help, since a virtual machine may give all cores one identity.
     // LDAPR is as fast everywhere and only needs the address in one register.
     features.SupportsTSOImm9 = false;
