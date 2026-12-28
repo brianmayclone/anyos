@@ -318,6 +318,11 @@ A zero shift preserved the `u64` value. The other program verified that
 `false.then_some(f())` evaluated `f` once and returned `None`, and that
 `true.then_some((2, 3))` preserved both values.
 
+A fifth program checked `saturating_add_unsigned`. Starting at `i8::MIN`,
+adding 0, 200 or 255 returned -128, 72 or 127 respectively. Adding 2 to
+`-3i32` returned -1. Adding `u32::MAX` to `-3i32` and adding
+`9223372036854775807u64` to `1i64` each returned the signed type’s maximum.
+
 The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
 check unknown methods on signed integers, characters, booleans and a borrowed
 integer. The diagnostic covers receivers with a known integer, character or
