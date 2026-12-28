@@ -20,6 +20,7 @@ const EDGE: i32 = 24;
 const HEADER: &[u8] = include_bytes!("header.png");
 const HEADER_HEIGHT: u32 = 96;
 const ICON_SIZE: u32 = 68;
+const BELOW_MARK: i32 = 88;
 const WIDE: u32 = steps::WIDTH - 2 * EDGE as u32;
 
 struct Page {
@@ -122,6 +123,14 @@ fn heading(view: &ui::View, title: &str, note: &str, y: i32) {
     }
 }
 
+/// The symbol above a heading that starts at `BELOW_MARK`.
+fn mark(view: &ui::View, name: &str) {
+    let mark = ui::ImageView::new(40, 40);
+    mark.set_position((steps::WIDTH as i32 - 40) / 2, 32);
+    mark.set_system_icon(name, ui::IconType::Outline, theme::colors().text_secondary, 40);
+    view.add(&mark);
+}
+
 fn go(step: Step) {
     state::set(step);
 }
@@ -180,21 +189,21 @@ fn consent(view: &ui::View) {
     } else {
         (
             t("This version only reads. It does not try drivers yet.", "Diese Version liest nur. Sie probiert noch keine Treiber aus."),
-            t("The computer signs out and may restart. Save your work.", "Er meldet sich ab und startet neu. Sichere deine Arbeit."),
+            t("The computer signs out and may restart. Save your work.", "Er meldet sich ab und kann neu starten. Sichere deine Arbeit."),
         )
     };
     heading(view, NAME, what, 18);
     let mut y = 94;
     let mut points = alloc::vec![
-        ("cpu", t("Devices and kernel messages are read and sent encrypted.", "Geräte und Systemmeldungen werden verschlüsselt gesendet.")),
+        ("cpu", t("Devices and system messages are read and sent encrypted.", "Geräte und Systemmeldungen werden verschlüsselt gesendet.")),
         ("lock", t("Names, serial numbers and network addresses are removed.", "Namen, Seriennummern und Netzwerkadressen werden entfernt.")),
         ("eye-off", t("Nobody sees your screen or your files, or can type here.", "Niemand sieht Bildschirm oder Dateien oder kann hier tippen.")),
+        ("alert-triangle", t("Only use a computer without important data.", "Nutze nur einen Rechner ohne wichtige Daten.")),
         ("logout", danger),
-        ("alert-triangle", t("Use a computer without important data only.", "Nutze nur einen Rechner ohne wichtige Daten.")),
-        ("x", t("It holds for 8 hours, also after restarts. End it any time.", "Das gilt 8 Stunden, auch nach Neustarts. Beenden geht immer.")),
+        ("clock", t("It holds for 8 hours, also after restarts. End it any time.", "Das gilt 8 Stunden, auch nach Neustarts. Beenden geht immer.")),
     ];
     if anyos_std::driver_visit::tries_drivers() {
-        points.insert(4, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
+        points.insert(5, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
     }
     let step = if points.len() > 6 { 26 } else { 30 };
     for (icon, text) in points {
@@ -222,11 +231,8 @@ fn power(view: &ui::View, page: &Shared) {
             t("anyOS cannot tell on this computer yet.", "anyOS kann das auf diesem Rechner noch nicht erkennen."),
         ),
     };
-    heading(view, title, text, 88);
-    let mark = ui::ImageView::new(40, 40);
-    mark.set_position((steps::WIDTH as i32 - 40) / 2, 32);
-    mark.set_system_icon("plug", ui::IconType::Outline, c.text_secondary, 40);
-    view.add(&mark);
+    heading(view, title, text, BELOW_MARK);
+    mark(view, "plug");
     let mut y = 168;
     for line in [
         t("This can take hours. If the power runs out meanwhile,", "Das kann Stunden dauern. Geht dabei der Strom aus,"),
@@ -330,8 +336,8 @@ fn sent_line(view: &ui::View) {
     let text = match state::sent() {
         0 => return,
         state::DEVICES => t("Sent: devices", "Gesendet: Geräteliste"),
-        state::MESSAGES => t("Sent: kernel messages", "Gesendet: Systemmeldungen"),
-        _ => t("Sent: devices, kernel messages", "Gesendet: Geräteliste, Systemmeldungen"),
+        state::MESSAGES => t("Sent: system messages", "Gesendet: Systemmeldungen"),
+        _ => t("Sent: devices, system messages", "Gesendet: Geräteliste, Systemmeldungen"),
     };
     let color = theme::colors().text_secondary;
     steps::label(view, text, EDGE, steps::HEIGHT as i32 - 47, WIDE - 130, 12, color);
@@ -343,19 +349,22 @@ fn over(view: &ui::View, why: Why) {
         Why::There => (t("The visit is over", "Der Besuch ist zu Ende"), t("Thank you for your help!", "Danke für deine Hilfe!")),
         Why::WrongNumber => (t("That did not work", "Das hat nicht geklappt"), t("The number is wrong or no longer valid.", "Die Nummer ist falsch oder nicht mehr gültig.")),
         Why::NotKept => (t("That did not work", "Das hat nicht geklappt"), t("anyOS could not save the visit on this computer.", "anyOS konnte den Besuch auf diesem Rechner nicht speichern.")),
-        Why::NotAllowed => (t("Not permitted", "Nicht erlaubt"), t("Drivers can only be tried with the permission of an administrator.", "Treiber dürfen nur mit Erlaubnis der Verwaltung ausprobiert werden.")),
+        Why::NotAllowed => (t("Not permitted", "Nicht erlaubt"), t("This needs the password of an administrator.", "Dafür ist das Passwort eines Administrators nötig.")),
         Why::NoNetwork => (t("No connection", "Keine Verbindung"), t("Check the network and try again.", "Prüfe das Netzwerk und versuche es erneut.")),
     };
+    let symbol = if matches!(why, Why::Here | Why::There) { "circle-check" } else { "alert-triangle" };
     if state::own_session() {
         let next = t("After a restart you can sign in as usual.", "Nach einem Neustart kannst du dich wie gewohnt anmelden.");
-        heading(view, title, &format!("{text}\n{next}"), 64);
+        heading(view, title, &format!("{text}\n{next}"), BELOW_MARK);
+        mark(view, symbol);
         steps::button(view, t("Restart", "Neu starten"), 0, true, |_| {
             anyos_std::driver_visit::end();
             anyos_std::driver_visit::restart();
         });
         return;
     }
-    heading(view, title, text, 64);
+    heading(view, title, text, BELOW_MARK);
+    mark(view, symbol);
     steps::button(view, t("Close", "Schließen"), 0, true, |_| ui::quit());
     if matches!(why, Why::WrongNumber | Why::NoNetwork | Why::NotAllowed) {
         steps::button(view, t("Try again", "Nochmal"), 1, false, |_| state::again());
