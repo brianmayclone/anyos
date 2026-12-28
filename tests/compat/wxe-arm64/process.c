@@ -35,7 +35,14 @@ IMPORT int FindClose(void *);
 typedef int (*Filter)(void *);
 IMPORT Filter SetUnhandledExceptionFilter(Filter);
 IMPORT void RaiseException(U32, U32, U32, const U64 *);
-static U32 filtered;
+IMPORT void *AddVectoredContinueHandler(U32, Filter);
+IMPORT U32 RemoveVectoredContinueHandler(void *);
+static U32 filtered, continued;
+static int on_continue(void *info) {
+    (void)info;
+    ++continued;
+    return 0;
+}
 static int resume(void *info) {
     if (**(U32 **)info != 0xe0123456) return 0;
     filtered++;
@@ -82,8 +89,12 @@ void mainCRTStartup(void) {
     U64 data[74];
     void *find = FindFirstFileW(L"C:\\test\\*.exe", data);
     if (find == (void *)-1 || !FindClose(find)) ExitProcess(121);
+    // A top-level filter alone does not trigger vectored continue callbacks.
+    void *handler = AddVectoredContinueHandler(1, on_continue);
+    if (!handler) ExitProcess(123);
     Filter previous = SetUnhandledExceptionFilter(resume);
     RaiseException(0xe0123456, 0, 0, 0);
     if (SetUnhandledExceptionFilter(previous) != resume || filtered != 1) ExitProcess(122);
+    if (!RemoveVectoredContinueHandler(handler) || continued) ExitProcess(124);
     ExitProcess(42);
 }

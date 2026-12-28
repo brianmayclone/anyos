@@ -100,6 +100,8 @@ __declspec(dllexport) int WxeCreateProcessWithLimits(
 
 __declspec(dllexport) int DuplicateHandle(uintptr_t src, uintptr_t object, uintptr_t dst,
                                         uintptr_t *out, u32 access, int inherit, u32 flags) {
+    // DUPLICATE_CLOSE_SOURCE without a destination only closes the source.
+    if (src == UINTPTR_MAX && !dst && (flags & 1)) return CloseHandle(object);
     if (!FIRST(object)) return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
     if (!out || (flags & ~3u)) { SetLastError(87); return 0; }
     // Like the shared dispatcher, keep first-thread handles local. A process

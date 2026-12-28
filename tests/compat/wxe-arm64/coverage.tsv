@@ -1,5 +1,5 @@
 DLL	missing_before	missing_after	resolved	link_scripts
-advapi32.dll	269	198	71	50
+advapi32.dll	269	196	73	50
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
 api-ms-win-core-com-l1-1-0.dll	26	12	14	0
@@ -91,7 +91,7 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	13	2	3
-kernel32.dll	769	331	438	335
+kernel32.dll	769	332	437	340
 kernelbase.dll	328	114	214	0
 ktmw32.dll	3	3	0	1
 mfplat.dll	0	3	-3	0
@@ -105,7 +105,7 @@ mswsock.dll	2	2	0	1
 ncrypt.dll	24	24	0	3
 netapi32.dll	24	24	0	1
 normaliz.dll	2	2	0	2
-ntdll.dll	140	128	12	16
+ntdll.dll	140	128	12	17
 ole32.dll	123	94	29	24
 oleacc.dll	6	6	0	0
 osppc.dll	4	4	0	0
@@ -119,7 +119,7 @@ sensapi.dll	3	3	0	0
 setupapi.dll	26	26	0	3
 shcore.dll	8	8	0	0
 shell32.dll	78	70	8	7
-shlwapi.dll	115	88	27	10
+shlwapi.dll	115	87	28	10
 slc.dll	31	31	0	0
 sppc.dll	31	31	0	0
 t2embed.dll	6	6	0	0

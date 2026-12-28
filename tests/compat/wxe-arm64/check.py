@@ -22,7 +22,7 @@ fn main() {
 }
 '''
 
-KERNEL = {"NtClose", "NtTerminateProcess", "NtTerminateThread", "WxeCreateThread",
+KERNEL = {"NtQueryDirectoryFile", "RtlNtStatusToDosError", "NtClose", "NtTerminateProcess", "NtTerminateThread", "WxeCreateThread",
           "WxeGetExitCodeThread", "WxeThreadExit", "WxeWaitForSingleObject",
           "RtlRaiseException", "RtlAddVectoredExceptionHandler", "RtlAddVectoredContinueHandler",
           "RtlRemoveVectoredExceptionHandler", "RtlRemoveVectoredContinueHandler", "WxeVirtualQuery"}
@@ -111,6 +111,7 @@ IMPORTS = {
             FreeLibrary GetCurrentProcessId GetModuleHandleW GetProcAddress GetProcessHeap
             GetStdHandle GetSystemInfo GetSystemTimeAsFileTime HeapAlloc HeapFree HeapReAlloc
             HeapSize LoadLibraryW QueryPerformanceCounter QueryPerformanceFrequency Sleep
+            AddVectoredContinueHandler RemoveVectoredContinueHandler
             RaiseException SetUnhandledExceptionFilter VirtualAlloc VirtualFree VirtualProtect WriteConsoleW""".split()),
     },
     "wxe-memory-order.exe": {
@@ -215,6 +216,29 @@ IMPORTS = {
         CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
+    "wxe-listing.exe": {"kernel32.dll": set("""
+        WriteFile CreateFileW CloseHandle CreateDirectoryW RemoveDirectoryW DeleteFileW CreatePipe
+        GetLastError GetFileInformationByHandleEx GetVolumeInformationByHandleW GetVolumeInformationW
+        ExitProcess""".split())},
+    "wxe-openopts.exe": {
+        "ntdll.dll": {"NtCreateFile", "NtOpenFile"},
+        "kernel32.dll": {"CloseHandle", "RemoveDirectoryW", "DeleteFileW", "GetFileAttributesW", "ExitProcess"},
+    },
+    "wxe-pipecall.exe": {
+        "kernel32.dll": set("""
+            ExitProcess GetLastError CloseHandle CreateNamedPipeW CreateFileW ConnectNamedPipe
+            DisconnectNamedPipe CreateEventW ReadFile WriteFile FlushFileBuffers CreateThread
+            WaitForSingleObject CallNamedPipeW CallNamedPipeA GetNamedPipeClientComputerNameW""".split()),
+        "shlwapi.dll": {"StrTrimW"},
+        "advapi32.dll": {"InitializeSecurityDescriptor", "SetSecurityDescriptorSacl", "GetSecurityDescriptorSacl"},
+    },
+    "wxe-duplicate.exe": {"kernel32.dll": set("""
+        DuplicateHandle CreatePipe ReadFile CreateEventW SetEvent CloseHandle GetFileType
+        GetLastError SetLastError ExitProcess""".split())},
+    "wxe-continue.exe": {"kernel32.dll": set("""
+        AddVectoredExceptionHandler RemoveVectoredExceptionHandler AddVectoredContinueHandler
+        RemoveVectoredContinueHandler RaiseException ExitProcess GetLastError CreateIoCompletionPort
+        PostQueuedCompletionStatus GetQueuedCompletionStatusEx""".split())},
     "wxe-events.exe": {
         "advapi32.dll": {"OpenProcessToken", "CreateRestrictedToken", "CreateProcessAsUserW"},
         "kernel32.dll": set("""
