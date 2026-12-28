@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 9 · VM 39 · Host 73 · Unknown 172
+Hardware 9 · VM 40 · Host 72 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1403,7 +1403,7 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 | [Intel I225 and I226](#driver-free-igc) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [Intel PCH Ethernet](#driver-net-i219) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 | [Intel PCI WLAN inventory](#driver-net-intel-inventory) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
-| [Intel PCIe Ethernet](#driver-net-igc) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
+| [Intel PCIe Ethernet](#driver-net-igc) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Intel PRO/1000 and I217 to I219](#driver-free-em) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [Intel Wi-Fi 6 AX201](#driver-net-ax201) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Intel Wi-Fi 6 AX201 driver](#driver-win-intel-ax201) | Windows | PCI | Yes | No | Unknown | hardware | Unknown |
@@ -1785,13 +1785,13 @@ Inventory only. Registered PCI IDs are declined by the firmware preflight. No ra
 <a id="driver-net-igc"></a>
 ### Intel PCIe Ethernet
 
-PCI candidates and simulated DMA checks only. Physical link and board compatibility unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.
+Loads and checks files over the emulated 82576 in a VM. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.
 
-- **Models** `I210`, `I211`, `I220`, `I221`, `I225`, `I226`
-- **Device IDs** `8086:1533`, `8086:1539`, `8086:15F6`, `8086:15F2`, `8086:15F3`, `8086:15F8`, `8086:3100`, `8086:3101`, `8086:5502`, `8086:0D9F`, `8086:125B`, `8086:125C`, `8086:125D`, `8086:3102`, `8086:5503`, `8086:15F7`, `8086:125E`
+- **Models** `I210`, `I211`, `I220`, `I221`, `I225`, `I226`, `82576`
+- **Device IDs** `8086:1533`, `8086:1539`, `8086:15F6`, `8086:15F2`, `8086:15F3`, `8086:15F8`, `8086:3100`, `8086:3101`, `8086:5502`, `8086:0D9F`, `8086:125B`, `8086:125C`, `8086:125D`, `8086:3102`, `8086:5503`, `8086:15F7`, `8086:125E`, `8086:10C9`
 - **License** MIT
 - **Source** [drivers/network/igc.rs](../drivers/network/igc.rs)
-- **Evidence** [tests/drivers/ethernet.rs](../tests/drivers/ethernet.rs), [tests/network/ethernet_dma.rs](../tests/network/ethernet_dma.rs)
+- **Evidence** [tests/drivers/igc.rs](../tests/drivers/igc.rs), [tests/drivers/ethernet.rs](../tests/drivers/ethernet.rs), [tests/network/download.py](../tests/network/download.py), [tests/network/ethernet_dma.rs](../tests/network/ethernet_dma.rs)
 
 <a id="driver-free-em"></a>
 ### Intel PRO/1000 and I217 to I219

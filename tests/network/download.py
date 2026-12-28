@@ -53,7 +53,7 @@ def pack_disk(args, work, root):
     with (work / "mkimage.log").open("w") as log:
         subprocess.run([
             args.build / "buildsystem/mkimage", "--uefi", "--bootloader", args.build / "bootx64.efi",
-            "--kernel", kernel, "--output", disk, "--image-size", "2048", "--sysroot", root,
+            "--kernel", kernel, "--output", disk, "--image-size", "4096", "--sysroot", root,
         ], check=True, stdout=log)
     shutil.rmtree(root)
     return disk
@@ -94,7 +94,7 @@ def guest_parser(description):
     parser.add_argument("--build", type=Path, default=REPO / "build")
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
-    parser.add_argument("--nic", choices=["virtio-net-pci", "e1000"], default="virtio-net-pci")
+    parser.add_argument("--nic", choices=["virtio-net-pci", "e1000", "igb"], default="virtio-net-pci")
     parser.add_argument("--smp", type=int, default=4)
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     return parser

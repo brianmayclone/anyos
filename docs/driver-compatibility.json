@@ -3169,7 +3169,8 @@
       "8086:3102",
       "8086:5503",
       "8086:15F7",
-      "8086:125E"
+      "8086:125E",
+      "8086:10C9"
     ],
     "classes": [],
     "models": [
@@ -3178,15 +3179,18 @@
       "I220",
       "I221",
       "I225",
-      "I226"
+      "I226",
+      "82576"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "vm",
     "stable": null,
-    "scope": "PCI candidates and simulated DMA checks only. Physical link and board compatibility unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
+    "scope": "Loads and checks files over the emulated 82576 in a VM. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
     "source": "drivers/network/igc.rs",
     "evidence": [
+      "tests/drivers/igc.rs",
       "tests/drivers/ethernet.rs",
+      "tests/network/download.py",
       "tests/network/ethernet_dma.rs"
     ],
     "basis": "anyos",

@@ -40,6 +40,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **A USB device that does not answer no longer disturbs others.** anyOS switches its socket off until it is plugged in again. A USB controller that no longer reacts is switched off safely, so that it cannot write into memory of other programs.
 - **USB 1 and USB 2 sockets ask new devices in the same order as Windows**, as the USB 3 sockets already do. Some devices only answer when they are asked this way. Tested with emulated devices.
 - **A USB socket whose device needs longer to start is tried again.** Three failed attempts to reset the socket ended the search until the device was unplugged. Now anyOS tries again every five seconds.
+- **Network cables on Intel adapters (I217, I218, I219) with remote management:** anyOS now waits when the management of the computer is using the adapter, instead of giving up the setting. Tested with a model of the adapter.
+- **Network cables on Realtek adapters (RTL8168, RTL8111):** newer adapters announce received data with a message of their own and no longer depend on an interrupt line that the firmware has to describe correctly. The system log tells when an adapter takes too long to start. Tested with a model of the adapter, not yet with a real one.
+- **Network cables on Intel adapters I210, I211, I225 and I226**, as on many boards for desktop computers: anyOS now waits until the adapter is ready, negotiates the speed with the other side and lets it announce received data with a message of its own. The older 82576 works as well. Tested in a virtual machine with the 82576, not yet with a real adapter.
 
 ## 0.5.7570 (2026-12-28)
 
