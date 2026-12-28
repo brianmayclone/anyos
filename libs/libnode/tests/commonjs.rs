@@ -171,3 +171,53 @@ fn delayed_imports_use_the_calling_modules_directory() {
         "inner,outer",
     );
 }
+
+#[test]
+fn parent_imports_resolve_from_the_absolute_entry_directory() {
+    let root = std::env::temp_dir().join(format!("node-parents-{}", std::process::id()));
+    let sub = root.join("sub");
+    let deep = sub.join("deep");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(root.join("part.js"), "exports.name = 'outer';").unwrap();
+    fs::write(sub.join("part.js"), "exports.name = 'inner';").unwrap();
+    fs::write(deep.join("part.js"), "exports.name = 'deep';").unwrap();
+    fs::write(
+        deep.join("loader.js"),
+        "module.exports = () => import('../../part.js');",
+    )
+    .unwrap();
+
+    let absolute = sub.join("main.js");
+    for (cwd, script) in [
+        (&sub, "main.js"),
+        (&sub, absolute.to_str().unwrap()),
+        (&root, "sub/main.js"),
+        (&deep, "../main.js"),
+    ] {
+        let options = NodeOptions {
+            cwd: cwd.to_str().unwrap().into(),
+            ..NodeOptions::default()
+        };
+        let mut runtime = NodeRuntime::new(options);
+        let value = runtime.run_script(
+            script,
+            r#"const id = '../part.js';
+               const ref = require(id);
+               const result = [ref.name, require('./part.js').name];
+               import(id).then(m => result.push(m === ref));
+               require('./deep/loader.js')().then(m => result.push(m === ref));
+               result"#,
+        );
+        assert_eq!(value.to_js_string(), "outer,inner,true,true", "{script}");
+    }
+    let mut runtime = NodeRuntime::new(NodeOptions {
+        cwd: deep.to_str().unwrap().into(),
+        ..NodeOptions::default()
+    });
+    let result = runtime.run_script("main.js", "require.resolve('../../part.js')");
+    assert_eq!(
+        result.to_js_string(),
+        root.join("part.js").to_str().unwrap()
+    );
+    fs::remove_dir_all(root).unwrap();
+}

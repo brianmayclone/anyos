@@ -24,24 +24,28 @@ pub struct ModuleResolver {
 
 impl ModuleResolver {
     pub fn new(cwd: &str) -> Self {
-        Self {
-            cwd: normalize_path(cwd),
-        }
+        let cwd = if cwd.starts_with('/') {
+            normalize_path(cwd)
+        } else {
+            let mut buf = [0u8; 1024];
+            let len = anyos_std::fs::getcwd(&mut buf) as usize;
+            let base = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok());
+            join_path(base.unwrap_or("."), cwd)
+        };
+        Self { cwd }
     }
 
     pub fn resolve(&self, specifier: &str, from_dir: &str) -> Option<ResolvedModule> {
         if is_core_module(specifier) {
             return None;
         }
+        // Anchor relative entries before resolving '..'. Nested modules
+        // already carry an absolute directory and keep it through join_path.
+        let dir = join_path(&self.cwd, from_dir);
         if is_relative_or_absolute(specifier) {
-            let base = if specifier.starts_with('/') {
-                normalize_path(specifier)
-            } else {
-                normalize_path(&join_path(from_dir, specifier))
-            };
-            return self.load_as_file_or_directory(&base, specifier);
+            return self.load_as_file_or_directory(&join_path(&dir, specifier), specifier);
         }
-        self.load_node_modules(specifier, from_dir)
+        self.load_node_modules(specifier, &dir)
     }
 
     fn load_node_modules(&self, specifier: &str, from_dir: &str) -> Option<ResolvedModule> {
