@@ -88,21 +88,27 @@ registry for loaded-module handles and `GetProcAddress` export resolution.
 
 ## Kernel Module Layout
 
-The Windows syscall layer should be split by responsibility, mirroring LXE but
-using Windows names and data contracts:
+All files are in `kernel/src/syscall/windows/`. The first lines of each file say
+what it does and where its limits are.
 
-| File | Responsibility |
+| Task | Files |
 | --- | --- |
-| `kernel/src/syscall/windows/mod.rs` | service constants, dispatch table and tracing |
-| `kernel/src/syscall/windows/abi.rs` | user-copy helpers, NTSTATUS helpers, UTF-16 helpers |
-| `kernel/src/syscall/windows/path.rs` | drive-letter, DOS path, NT path and object-name translation |
-| `kernel/src/syscall/windows/handle.rs` | per-process HANDLE table and object type routing |
-| `kernel/src/syscall/windows/file.rs` | `NtCreateFile`, `NtReadFile`, `NtWriteFile`, metadata |
-| `kernel/src/syscall/windows/memory.rs` | `NtAllocateVirtualMemory`, sections, map/unmap/protect |
-| `kernel/src/syscall/windows/process.rs` | process/thread basics, exit, wait, time, priority |
-| `kernel/src/syscall/windows/sync.rs` | events, waits, timers and critical startup synchronization |
-| `kernel/src/syscall/windows/console.rs` | console object behavior behind `CONIN$` and `CONOUT$` |
-| `kernel/src/syscall/windows/registry.rs` | minimal registry facade, initially read-only or stubbed |
+| Service numbers, dispatch, process records | `mod.rs`. It also still holds virtual memory, module lookup, opening files, process queries and the start of child processes |
+| Handles and waiting | `handles.rs`, `waits.rs`, `event.rs`, `job_names.rs`, `atoms.rs` |
+| Files | `files.rs`, `overlapped.rs`, `rename.rs`, `object_path.rs`, `sharing.rs`, `sharing_ranges.rs` |
+| Pipes | `named_pipe.rs`, `pipe_files.rs`, `pipe_handles.rs` |
+| Memory | `sections.rs`, `small_heap.rs`, `remote.rs`, `frees.rs` |
+| Threads and processes | `threads.rs`, `priority.rs`, `toolhelp.rs`, `background.rs`, `power.rs` |
+| Exceptions and debugging | `faults.rs`, `access32.rs`, `debugger.rs` |
+| Libraries of a running program | `library.rs`, `resources.rs`, `unload32.rs`, `appv.rs`, `atl.rs` |
+| Rights | `security.rs`, `object_security.rs`, `restrict.rs`, `protection.rs`, `secrets.rs` |
+| Registry | `registry.rs`, `registry_watch.rs`, `hives/` |
+| Services, COM and RPC | `services.rs`, `activation.rs`, `rpc.rs` |
+| Console and C runtime | `console.rs`, `console_events.rs`, `crt.rs`, `codepage.rs` |
+| Windows | `ui.rs`, `ui/` |
+| Network, opening documents | `net.rs`, `open_file.rs` |
+| Processor and time | `processor_x86.rs`, `shared_data.rs` |
+| Diagnosis in the verbose log | `trace.rs`, `durations.rs`, `samples.rs`, `stalls.rs` |
 
 ## Initial NT Service Surface
 
