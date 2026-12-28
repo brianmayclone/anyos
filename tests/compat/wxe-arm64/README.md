@@ -218,6 +218,11 @@ linear gradients are checked at every pixel with a two-level tolerance
 for interpolated channels. The first row or column catches a wrap to
 the opposite color from floating-point drift at a tile boundary.
 
+BMP and PNG also round-trip through an OLE stream created with
+CreateStreamOnHGlobal. The probe checks signatures, raw format and every
+pixel. It verifies cursor restoration after successful loading and after
+a truncated stream fails, then checks the final COM release count.
+
 The text probe measures a two-line wrap and a one-line height limit.
 It checks both rows of ink, near/center/far placement on both axes and
 the entire character-trimmed bitmap against an explicit “WW...” rendering.

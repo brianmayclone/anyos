@@ -181,11 +181,13 @@ IMPORTS = {
             SetDlgItemInt GetDlgItemInt CheckDlgButton IsDlgButtonChecked""".split()),
     },
     "wxe-gdiplus.exe": {
+        "ole32.dll": {"CreateStreamOnHGlobal"},
         "kernel32.dll": {"CreateFileW", "ReadFile", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdi32.dll": set("""
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipSaveImageToStream GdipLoadImageFromStream
             GdipCreateRegionRectI GdipCombineRegionRectI GdipSetClipRegion GdipDeleteRegion
             GdipCreateImageAttributes GdipSetImageAttributesColorMatrix GdipDisposeImageAttributes
             GdipCreateMatrix GdipScaleMatrix GdipRotateMatrix GdipTranslateMatrix

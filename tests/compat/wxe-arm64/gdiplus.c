@@ -136,6 +136,53 @@ static void quality(void *image, const uint16_t *name, const void *codec) {
     }
 }
 
+typedef struct Stream Stream;
+typedef struct {
+    U (*query)(Stream *, const void *, void **);
+    U (*add)(Stream *);
+    U (*release)(Stream *);
+    U (*read)(Stream *, void *, U, U *);
+    U (*write)(Stream *, const void *, U, U *);
+    U (*seek)(Stream *, int64_t, U, uint64_t *);
+    U (*resize)(Stream *, uint64_t);
+} StreamMethods;
+struct Stream { const StreamMethods *v; };
+API U CreateStreamOnHGlobal(void *, int, Stream **);
+API int GdipSaveImageToStream(void *, Stream *, const void *, const void *);
+API int GdipLoadImageFromStream(Stream *, void **);
+
+static void stream_image(void *source, const void *codec, int png) {
+    Stream *stream;
+    void *back = 0;
+    uint64_t pos;
+    U n, format[4];
+    unsigned char header[8];
+    CHECK(1, !CreateStreamOnHGlobal(0, 1, &stream));
+    CHECK(2, !GdipSaveImageToStream(source, stream, codec, 0));
+    CHECK(3, !stream->v->seek(stream, 0, 1, &pos) && pos > 54);
+    CHECK(4, !stream->v->seek(stream, 0, 0, 0));
+    CHECK(5, !stream->v->read(stream, header, 8, &n) && n == 8);
+    if (png) {
+        const unsigned char sig[] = {137,80,78,71,13,10,26,10};
+        for (int i = 0; i < 8; ++i) CHECK(6, header[i] == sig[i]);
+    } else CHECK(7, header[0] == 'B' && header[1] == 'M');
+    // Loading starts at the beginning and must restore our nonzero cursor.
+    CHECK(8, !GdipLoadImageFromStream(stream, &back) && back);
+    CHECK(9, !stream->v->seek(stream, 0, 1, &pos) && pos == 8);
+    CHECK(10, !GdipGetImageRawFormat(back, format) && format[0] == (png ? 0xb96b3caf : 0xb96b3cab));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            U color;
+            CHECK(11, !GdipBitmapGetPixel(back, x, y, &color) && color == pixels[y][x]);
+        }
+    CHECK(12, !GdipDisposeImage(back));
+    back = 0;
+    CHECK(13, !stream->v->resize(stream, 8) && !stream->v->seek(stream, 3, 0, 0));
+    CHECK(14, GdipLoadImageFromStream(stream, &back) != 0 && !back);
+    CHECK(15, !stream->v->seek(stream, 0, 1, &pos) && pos == 3);
+    CHECK(16, !stream->v->release(stream));
+}
+
 static void roundtrip(void *image) {
     static _Alignas(8) unsigned char codecs[1024];
     uint16_t dir[260], name[260];
@@ -167,6 +214,7 @@ static void roundtrip(void *image) {
             }
         CHECK(126 + i * 5, !GdipDisposeImage(loaded));
         if (i == 1) quality(image, name, codecs + 104);
+        else stream_image(image, codecs + 104*i, i == 2);
         CHECK(127 + i * 5, DeleteFileW(name));
     }
 }

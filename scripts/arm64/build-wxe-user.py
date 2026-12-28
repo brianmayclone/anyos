@@ -296,7 +296,7 @@ def build_probes(work, images):
     run('llvm-rc', '/no-preprocess', '/fo', work / 'dialog.res', tests / 'dialog.rc')
     probes['dialog'] = ['comdlg32', 'user32', 'gdi32', 'kernel32']
     probes['pickers'] = ['comdlg32', 'kernel32']
-    probes['gdiplus'] = ['gdiplus', 'gdi32', 'kernel32']
+    probes['gdiplus'] = ['gdiplus', 'gdi32', 'ole32', 'kernel32']
     probes['keyboard'] = ['user32', 'kernel32']
     probes['shell'] = ['shfolder', 'shell32', 'ole32', 'kernel32']
     probes['paths'] = ['shlwapi', 'kernel32']
