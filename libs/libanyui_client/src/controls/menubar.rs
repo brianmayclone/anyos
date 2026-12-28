@@ -72,6 +72,8 @@ impl MenuBar {
 /// ```
 pub struct MenuBarBuilder {
     buf: Vec<u8>,
+    // Length field, prefix size and original label size for optional icons.
+    icons: Vec<(usize, usize, usize)>,
     num_menus: usize,
     num_menus_offset: usize,
 }
@@ -86,6 +88,7 @@ impl MenuBarBuilder {
     pub fn new() -> Self {
         let mut b = MenuBarBuilder {
             buf: Vec::with_capacity(4096),
+            icons: Vec::new(),
             num_menus: 0,
             num_menus_offset: 0,
         };
@@ -118,7 +121,31 @@ impl MenuBarBuilder {
         let nm = self.num_menus as u32;
         self.buf[self.num_menus_offset..self.num_menus_offset + 4]
             .copy_from_slice(&nm.to_le_bytes());
+        if self.buf.len() > libdesktop::menu_icons::MENU_BYTES && !self.icons.is_empty() {
+            self.drop_icons();
+        }
         &self.buf
+    }
+
+    /// Keep a previously valid menu intact if the added names would exceed
+    /// the desktop limit. Copy the original captions and keys in one pass.
+    fn drop_icons(&mut self) {
+        let mut src = 0;
+        let mut dst = 0;
+        for (offset, prefix, len) in self.icons.drain(..) {
+            self.buf.copy_within(src..offset, dst);
+            dst += offset - src;
+            self.buf[dst..dst + 4].copy_from_slice(&(len as u32).to_le_bytes());
+            let text = offset + 4 + prefix;
+            self.buf.copy_within(text..text + len, dst + 4);
+            src = (text + len).next_multiple_of(4);
+            dst += 4 + len;
+            let padded = dst.next_multiple_of(4);
+            self.buf[dst..padded].fill(0);
+            dst = padded;
+        }
+        self.buf.copy_within(src.., dst);
+        self.buf.truncate(dst + self.buf.len() - src);
     }
 
     fn write_u32(&mut self, val: u32) {
@@ -138,7 +165,23 @@ impl MenuBarBuilder {
 }
 
 impl MenuBuilder {
-    pub fn item(mut self, item_id: u32, label: &str, flags: u32) -> Self {
+    pub fn item(self, item_id: u32, label: &str, flags: u32) -> Self {
+        // The application and desktop can be using different languages.
+        // English commands already work on every desktop.
+        let caption = label.split('\t').next().unwrap_or("");
+        if anyos_std::i18n::lang() != "en"
+            && flags & (MENU_FLAG_CHECKED | MENU_FLAG_SEPARATOR) == 0
+            && libdesktop::menu_icons::split(caption).0.is_none()
+            && libdesktop::menu_icons::resolve(caption, |key| key).is_none()
+        {
+            if let Some(icon) = libdesktop::menu_icons::resolve(caption, anyos_std::i18n::t) {
+                return self.item_with_icon(item_id, label, flags, icon);
+            }
+        }
+        self.write_item(item_id, label, flags)
+    }
+
+    fn write_item(mut self, item_id: u32, label: &str, flags: u32) -> Self {
         self.inner.write_u32(item_id);
         self.inner.write_u32(flags);
         self.inner.write_text(label);
@@ -148,11 +191,12 @@ impl MenuBuilder {
 
     /// Name from ico.pak, independent of the language of the label.
     /// The caption and its optional tab-separated shortcut take priority.
-    pub fn item_with_icon(self, item_id: u32, label: &str, flags: u32, icon: &str) -> Self {
+    pub fn item_with_icon(mut self, item_id: u32, label: &str, flags: u32, icon: &str) -> Self {
         if libdesktop::menu_icons::valid_name(icon) && label.len() + icon.len() + 2 <= LONGEST_TEXT {
-            self.item(item_id, &alloc::format!("@{icon}\x1f{label}"), flags)
+            self.inner.icons.push((self.inner.buf.len() + 8, icon.len() + 2, label.len()));
+            self.write_item(item_id, &alloc::format!("@{icon}\x1f{label}"), flags)
         } else {
-            self.item(item_id, label, flags)
+            self.write_item(item_id, label, flags)
         }
     }
 

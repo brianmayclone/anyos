@@ -162,3 +162,72 @@ fn menus_bound_distinct_requests_and_cache_missing_symbols() {
     assert_eq!(icons.len(), 512);
     assert!(icons.iter().all(Option::is_none));
 }
+
+extern crate self as anyos_std;
+mod i18n {
+    pub fn lang() -> &'static str { "de" }
+
+    pub fn t(key: &str) -> &str {
+        match key {
+            "Reply" => "Antworten",
+            "Settings" => "Einstellungen",
+            _ => key,
+        }
+    }
+}
+
+#[test]
+fn translated_actions_keep_their_icon_on_an_english_desktop() {
+    let mut bar = MenuBarBuilder::new().menu("Nachricht")
+        .item_with_keys(11, "Antworten", "Strg+R", 0)
+        .item(12, "Einstellungen…", 1)
+        .item_with_icon(13, "Antworten", 0, "send")
+        .item(14, "Antworten", 4)
+        .end_menu();
+    let def = MenuBarDef::parse(bar.build()).unwrap();
+    let items = &def.menus[0].items;
+    assert_eq!(items[0].keys(), Some("Strg+R"));
+    assert_eq!(items[0].text(), "Antworten");
+    assert_eq!(menu_icons::resolve(items[0].caption(), |key| key), Some("arrow-back-up"));
+    assert_eq!(menu_icons::resolve(items[1].caption(), |key| key), Some("settings"));
+    assert_eq!(menu_icons::resolve(items[2].caption(), |key| key), Some("send"));
+    assert_eq!(items[3].caption(), "Antworten");
+}
+
+#[test]
+fn checkmarks_and_submenu_arrows_replace_even_explicit_icons() {
+    let mut item = types::MenuItem { item_id: 1, label: "@copy\x1fCopy".into(), flags: 0 };
+    assert_eq!(item.icon_caption(), item.caption());
+    for flags in [types::MENU_FLAG_CHECKED, types::MENU_FLAG_SUBMENU, types::MENU_FLAG_SEPARATOR] {
+        item.flags = flags;
+        assert_eq!(item.icon_caption(), "");
+        assert_eq!(item.text(), "Copy");
+    }
+}
+
+#[test]
+fn uncommon_commands_are_plain() {
+    for label in ["Save As…", "Quit", "View Source", "Close Tab", "Zoom In", "Reply All"] {
+        assert_eq!(menu_icons::resolve(label, |key| key), None);
+    }
+}
+
+#[test]
+fn added_names_never_push_menu_commands_past_the_desktop_limit() {
+    let mut bar = MenuBarBuilder::new();
+    for menu in 0..20 {
+        let mut group = bar.menu("Datei");
+        for id in 0..90 {
+            group = group.item_with_keys(id, "Antworten", "Strg+R", 0);
+        }
+        bar = group.item(99, "Ende", 0).end_menu();
+    }
+    let bytes = bar.build();
+    assert!(bytes.len() <= types::MENU_BYTES);
+    let parsed = MenuBarDef::parse(bytes).unwrap();
+    assert_eq!(parsed.menus.len(), 20);
+    for group in parsed.menus {
+        assert_eq!(group.items[89].label, "Antworten\tStrg+R");
+        assert_eq!(group.items[90].item_id, 99);
+    }
+}

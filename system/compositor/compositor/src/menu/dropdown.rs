@@ -192,7 +192,7 @@ impl MenuBar {
             return None;
         }
         let size = scale(16);
-        let captions = rows.iter().map(|&i| if items[i].is_separator() { "" } else { items[i].caption() });
+        let captions = rows.iter().map(|&i| items[i].icon_caption());
         let icons = libdesktop::menu_icons::masks(captions, anyos_std::i18n::t, |name| {
             let mut pixels = alloc::vec![0; (size * size) as usize];
             libimage_client::iconpack_render_cached(name, false, size, 0xffffffff, &mut pixels)

@@ -104,7 +104,7 @@ pub(super) const MENU_FLAG_PROGRAM: u32 = 0x10;
 pub(super) const MENU_FLAGS_STATE: u32 = MENU_FLAG_DISABLED | MENU_FLAG_CHECKED;
 
 /// Largest description of a menu bar, in bytes.
-pub const MENU_BYTES: usize = 64 * 1024;
+pub use libdesktop::menu_icons::MENU_BYTES;
 
 // ── Well-known App Menu Item IDs ─────────────────────────────────────────────
 
@@ -143,6 +143,14 @@ impl MenuItem {
 
     pub(crate) fn caption(&self) -> &str {
         self.label.split('\t').next().unwrap_or("")
+    }
+
+    pub(crate) fn icon_caption(&self) -> &str {
+        if self.is_separator() || self.is_checked() || self.is_submenu() {
+            ""
+        } else {
+            self.caption()
+        }
     }
 
     pub fn keys(&self) -> Option<&str> {
