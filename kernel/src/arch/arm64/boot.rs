@@ -52,9 +52,8 @@ pub(crate) fn discover(addr: u64) -> Option<Hardware> {
         let f = acpi::discover()?;
         // MCFG contains no BAR windows. Until AML _CRS is available,
         // support only the QEMU virt PCI host's known apertures.
-        if f.ecam != 0x40_1000_0000 || f.first != 0 || f.last != 255
-            || f.its.is_some_and(|pa| pa != 0x0808_0000) { return None; }
-        let mut host = dt::Host::virt(f.ecam, f.coherent, f.direct && !f.smmu);
+        if f.first != 0 || f.its.is_some_and(|pa| pa != 0x0808_0000) { return None; }
+        let mut host = dt::Host::virt(f.ecam, f.last, f.coherent, f.direct && !f.smmu)?;
         if let Some(its) = f.its {
             for m in f.msi_map {
                 host.add_msi(m.first, m.end, its, m.device);

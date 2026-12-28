@@ -97,6 +97,30 @@ fn enabled_cpus_timer_serial_and_psci() {
     assert!(!f.psci_hvc && !f.coherent);
 }
 
+/// As the firmware describes a virtual machine of Windows
+#[test]
+fn a_machine_without_its_has_no_routes() {
+    let mut t = fixture();
+    t[0].truncate(244);
+    put(&mut t[0], 4, 244);
+    let mut i = sdt(b"IORT", 5, 84);
+    put(&mut i, 36, 1);
+    put(&mut i, 40, 48);
+    i[48..52].copy_from_slice(&[2, 36, 0, 3]);
+    put(&mut i, 60, 36);
+    put(&mut i, 64, 1);
+    i[71] = 3;
+    i[80] = 64;
+    let with = std::mem::replace(&mut t[4], i);
+    let f = parse(&t).unwrap();
+    assert!(f.its.is_none() && f.msi_map.is_empty() && f.coherent && f.direct && !f.smmu);
+    put(&mut t[4], 56, 1);
+    assert!(parse(&t).is_none(), "a route without its entry");
+    // Both tables have to agree.
+    t[4] = with;
+    assert!(parse(&t).is_none());
+}
+
 #[test]
 fn reject_truncation_even_with_adjusted_lengths() {
     let original = fixture();
@@ -116,7 +140,7 @@ fn reject_truncation_even_with_adjusted_lengths() {
 fn reject_ambiguous_hardware_and_bad_routes() {
     for (index, pos, byte) in [
         (0, 45, 0), (0, 64, 2), (0, 156, 0), (0, 216, 0), (0, 242, 1),
-        (1, 56, 32), (1, 60, 1), (2, 36, 0), (2, 40, 1), (2, 54, 28),
+        (1, 64, 32), (1, 68, 1), (2, 36, 0), (2, 40, 1), (2, 54, 28),
         (3, 129, 2), (4, 49, 0), (4, 68, 1), (4, 84, 16), (4, 100, 1),
         (4, 112, 254), (4, 114, 1), (4, 120, 49), (4, 124, 1), (5, 52, 1),
     ] {

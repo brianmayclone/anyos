@@ -1,4 +1,4 @@
-//! IORT revision 3. References are absolute offsets from the table origin,
+//! IORT revisions 3 and 5. References are absolute offsets from the table origin,
 //! mapping array offsets are relative to the containing node.
 use super::{header, mmio, u16_at, u32_at, u64_at, Msi, Vec};
 
@@ -44,7 +44,7 @@ fn routes(entries: &[u8], its: u32, smmu: Option<u32>) -> Option<Vec<Msi>> {
 pub(super) fn parse(b: &[u8], its_id: Option<u32>, first: u8, last: u8) -> Option<Routing> {
     header(b, b"IORT", 48)?;
     let count = u32_at(b, 36)?;
-    if b[8] != 3 || !(2..=3).contains(&count) || u32_at(b, 40)? != 48 || u32_at(b, 44)? != 0 {
+    if !matches!(b[8], 3 | 5) || !(1..=3).contains(&count) || u32_at(b, 40)? != 48 || u32_at(b, 44)? != 0 {
         return None;
     }
     let mut pos = 48;
@@ -69,7 +69,12 @@ pub(super) fn parse(b: &[u8], its_id: Option<u32>, first: u8, last: u8) -> Optio
                 its = Some(pos as u32);
             }
             (2, 3) if root.is_none() => {
-                let entries = mappings(node, 36)?;
+                let entries = match its_id {
+                    Some(_) => mappings(node, 36)?,
+                    // Without an ITS no message of a device has a target.
+                    None if length == 36 && u32_at(node, 8)? == 0 => &[],
+                    None => return None,
+                };
                 let cca = u32_at(node, 16)?;
                 // No ATS, PASID, translated DMA or nonzero PCI segments.
                 if cca > 1 || u32_at(node, 24)? != 0 || u32_at(node, 28)? != 0
@@ -91,8 +96,11 @@ pub(super) fn parse(b: &[u8], its_id: Option<u32>, first: u8, last: u8) -> Optio
     if pos != b.len() {
         return None;
     }
-    let its = its?;
     let (coherent, entries) = root?;
+    if its_id.is_none() && smmu.is_none() {
+        return Some(Routing { coherent, smmu: false, maps: Vec::new() });
+    }
+    let its = its?;
     let mut maps = routes(entries, its, smmu.map(|(offset, _)| offset))?;
     if let Some((_, translations)) = smmu {
         // QEMU can route only a subset of RIDs through the IOMMU. Until
