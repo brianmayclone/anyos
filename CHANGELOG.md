@@ -7,6 +7,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The menus of translated Windows programs are complete.** In Notepad++ in German, for example, each menu had only its own title in it, and the commands stayed English. Ticks and greyed-out commands in submenus are shown too.
 - **The start menu offers the test of the AMD driver again** (*AMD 3D driver test*, computers with UEFI). The driver was in the last version, but its entry was missing. It counts for one start only. The driver has not run on a real AMD card yet, and programs of anyOS do not draw in 3D with it.
 - vi no longer loses what is typed right after Escape, such as `:wq`.
+- **GIMP 3.2.8 for Windows can be installed and used.** It paints, and saves and opens its own XCF files. Export to PNG and JPEG does not work yet.
 - **The setup of Git for Windows works.** The installed `git` creates repositories and commits files. Git Bash does not start yet.
 - **32-bit Windows programs can place and turn off text input** with an input method, as 64-bit programs could before.
 - **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
