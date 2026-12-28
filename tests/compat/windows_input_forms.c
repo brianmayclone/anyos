@@ -12,6 +12,7 @@ typedef struct { uint8_t metrics[28]; W face[32]; } FontW;
 typedef struct { uint8_t metrics[28]; char face[32]; } FontA;
 API(H) ImmGetContext(H);
 API(int) ImmReleaseContext(H, H);
+API(int) ImmAssociateContextEx(H, H, U);
 API(int) ImmGetCompositionWindow(H, Composition *);
 API(int) ImmSetCompositionWindow(H, const Composition *);
 API(int) ImmGetCandidateWindow(H, U, Candidate *);
@@ -62,5 +63,14 @@ void __stdcall mainCRTStartup(void) {
     CHECK(10 + code, !code);
     CHECK(14, !ImmSetCompositionWindow(0, &form) && GetLastError() == 6);
     CHECK(15, ImmReleaseContext(window, first));
+    H child = CreateWindowExW(0, L"STATIC", L"", 0x40000000, 0, 0, 9, 9, window, 0, 0, 0);
+    CHECK(16, child && ImmGetContext(child) == first);
+    CHECK(17, ImmAssociateContextEx(window, 0, 0) && !ImmGetContext(window) && ImmGetContext(child) == first);
+    CHECK(18, ImmAssociateContextEx(window, first, 0x20) && !ImmGetContext(window)); // has none, stays so
+    CHECK(19, ImmAssociateContextEx(window, 0, 0x10) && ImmGetContext(window) == first);
+    CHECK(20, ImmAssociateContextEx(window, 0, 1) && !ImmGetContext(window) && !ImmGetContext(child));
+    CHECK(21, ImmAssociateContextEx(window, 0, 0x11) && ImmGetContext(child) == first);
+    CHECK(22, !ImmAssociateContextEx(window, 0, 2) && GetLastError() == 87);
+    CHECK(23, !ImmAssociateContextEx(window, 0x1234, 0) && GetLastError() == 6);
     ExitProcess(0);
 }

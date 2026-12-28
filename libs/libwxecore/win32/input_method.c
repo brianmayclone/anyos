@@ -52,6 +52,33 @@ u32 WIN(ImmAssociateContext, 8) ImmAssociateContext(u32 hwnd, u32 h) {
     return previous;
 }
 
+typedef struct { u32 context, flags; } Association;
+
+static int associate(u32 hwnd, const Association *a) {
+    wxe_window_lock();
+    int *detached = wxe_window_imc_detached(hwnd);
+    u32 tid = wxe_window_thread(hwnd), error = 0;
+    if (!detached) error = 1400;
+    else if (tid != GetCurrentThreadId() || (!(a->flags & 0x10) && a->context && a->context != thread_imc(tid))) error = 6;
+    else if (!(a->flags & 0x20) || !*detached) *detached = !(a->flags & 0x10) && !a->context;
+    wxe_window_unlock();
+    return error ? fail(error) : 1;
+}
+static int __stdcall associate_child(u32 hwnd, intptr_t data) {
+    associate(hwnd, (const Association *)data);
+    return 1;
+}
+int WIN(EnumChildWindows, 12) EnumChildWindows(u32, int(__stdcall *)(u32, intptr_t), intptr_t);
+// 1 = also the children, 0x10 = back to the default context, 0x20 = leave a
+// window alone that has no context.
+int WIN(ImmAssociateContextEx, 12) ImmAssociateContextEx(u32 hwnd, u32 h, u32 flags) {
+    Association a = {h, flags};
+    if (flags & ~0x31u) return fail(87);
+    if (!associate(hwnd, &a)) return 0;
+    if (flags & 1) EnumChildWindows(hwnd, associate_child, (intptr_t)&a);
+    return 1;
+}
+
 int WIN(ImmReleaseContext, 8) ImmReleaseContext(u32 hwnd, u32 h) {
     wxe_window_lock();
     u32 tid = wxe_window_thread(hwnd);

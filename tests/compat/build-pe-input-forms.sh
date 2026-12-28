@@ -8,7 +8,7 @@ library() { # name exports...
     printf '%s\n' "LIBRARY $1.dll" EXPORTS "${@:2}" >"$work/$1.def"
     llvm-dlltool -m i386 -k -d "$work/$1.def" -l "$work/$1.lib"
 }
-library imm32 ImmGetContext@4 ImmReleaseContext@8 ImmGetCompositionWindow@8 ImmSetCompositionWindow@8 \
+library imm32 ImmGetContext@4 ImmReleaseContext@8 ImmAssociateContextEx@12 ImmGetCompositionWindow@8 ImmSetCompositionWindow@8 \
     ImmGetCandidateWindow@12 ImmSetCandidateWindow@8 ImmGetCompositionFontW@8 ImmSetCompositionFontA@8 \
     ImmSetCompositionStringW@24
 library user32 CreateWindowExW@48
