@@ -44,7 +44,8 @@ def stage(work, image, fixtures, mkimage):
                    stdout=subprocess.DEVNULL)
 
 
-def desktop(guest):
+def sign_in(guest):
+    """Leaves a terminal open."""
     guest.wait_login_ready()
     time.sleep(1.5)
     # Stock account picker, standard user. No installer elevation.
@@ -55,6 +56,10 @@ def desktop(guest):
     guest.wait(rb"authentication complete, uid=1000\b|identity switched to uid=1000\b", 30)
     time.sleep(4)
     guest.open_terminal()
+
+
+def desktop(guest):
+    sign_in(guest)
     guest.enter("cd /System/var/wxe/drive_c/test")
     time.sleep(1)
     for program in PROGRAMS:
@@ -67,9 +72,9 @@ def desktop(guest):
         print(f"PASS Terminal {program} exit {expected}", flush=True)
 
 
-def check(work, kernel):
-    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
-            "-m", "1G", "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
+def check(work, kernel, run=desktop, cpu="cortex-a72", memory="1G"):
+    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", cpu,
+            "-m", memory, "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
             "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device",
             "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=on",
             "-device", "virtio-blk-device,drive=d0", "-display", "none", "-nic", "none",
@@ -82,7 +87,7 @@ def check(work, kernel):
                     break
                 time.sleep(.1)
             monitor.connect(str(work / "mon"))
-            desktop(Guest(proc, monitor, work / "serial", True))
+            run(Guest(proc, monitor, work / "serial", True))
         finally:
             proc.terminate()
             try:

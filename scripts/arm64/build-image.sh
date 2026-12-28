@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the ARM64 data disk (the kernel is loaded separately).
-# scripts/arm64/build-image.sh [--all] [--reset]
+# scripts/arm64/build-image.sh [--all] [--reset] [--axe DIR] [--output FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 exec python3 - "$@" <<'PY'
@@ -22,7 +22,11 @@ parser = argparse.ArgumentParser(
            "Use --reset for a fresh disk. JOBS=1..4, IMAGE_SIZE_MIB defaults to 512.")
 parser.add_argument("--all", action="store_true", help="include all ARM64 programs and app bundles")
 parser.add_argument("--reset", action="store_true", help="replace disk contents including guest changes")
+parser.add_argument("--axe", type=Path, help="add the Android tree that build-axe-tree.py has built here")
+parser.add_argument("--output", type=Path, help="write this disk instead of build/arm64/anyos.img")
 args = parser.parse_args()
+if args.axe and not (args.axe / "enter").is_file():
+    parser.error(f"{args.axe} has no Android tree")
 out = Path("build/arm64").resolve()
 tools = out / "tools"
 tools.mkdir(parents=True, exist_ok=True)
@@ -60,7 +64,7 @@ meta = json.loads(subprocess.check_output(["cargo", "metadata", "--quiet", "--no
 packages = {t["name"]: p["name"] for p in meta["packages"] for t in p["targets"] if "bin" in t["kind"]}
 programs = {"System/compositor/compositor": "compositor"}
 apps = {}
-small = set("wxe wxelaunch wxeui amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
+small = set("wxe wxelaunch wxeui axe axelaunch amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
 for service in Path("sysroot/System/etc/svc").iterdir():
     if service.is_file():
         small.update(re.findall(r"^exec=/System/bin/([\w.-]+)", service.read_text(), re.M))
@@ -170,6 +174,11 @@ def stage(root):
         store.mkdir(exist_ok=True, parents=True)
         for file in ("catalog.tsv", "debian.tsv", "android.tsv", "android-icons.tsv"):
             shutil.copy2(Path("apps/store") / file, store)
+    if args.axe:
+        rootfs = root / "System/var/lxe/rootfs"
+        for folder in ("proc", "tmp", "dev"):
+            (rootfs / folder).mkdir(parents=True, exist_ok=True)
+        shutil.copytree(args.axe, rootfs / "opt/axe", symlinks=True)
     for name, (src, folder) in apps.items():
         options = []
         if (src / "Icon.ico").is_file():
@@ -180,13 +189,13 @@ def stage(root):
         run(bundle, "-i", src / "Info.conf", "-e", convert(name), "--version", version,
             "-o", root / folder, "--force", *options)
 
-image = out / "anyos.img"
+image = args.output.resolve() if args.output else out / "anyos.img"
 size = int(os.getenv("IMAGE_SIZE_MIB", "512"))
 if size < 128:
     parser.error("IMAGE_SIZE_MIB must be at least 128")
 if image.exists() and not args.reset and image.stat().st_size != size * 1024**2:
     sys.exit("Disk size differs. Set IMAGE_SIZE_MIB to match or use --reset to replace the disk.")
-with tempfile.TemporaryDirectory(dir=out, prefix="image-") as work:
+with tempfile.TemporaryDirectory(dir=image.parent, prefix="image-") as work:
     root = Path(work) / "sysroot"
     stage(root)
     disk = Path(work) / "anyos.img"
@@ -201,7 +210,7 @@ with tempfile.TemporaryDirectory(dir=out, prefix="image-") as work:
     manifest.write_text("".join(f"/{p.relative_to(root)}\n" for p in sorted(root.rglob("*"))
                                 if p.is_file() or p.is_symlink()))
     disk.replace(image)
-    manifest.replace(out / "image-files.txt")
+    manifest.replace(image.with_name("image-files.txt" if image.name == "anyos.img" else image.stem + "-files.txt"))
 print(f"{image}: {len(shared)} shared libraries, {len(fixed)} DLIBs, "
       f"{len(programs)} programs, {len(apps)} bundles")
 PY

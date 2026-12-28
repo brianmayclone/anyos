@@ -73,16 +73,16 @@ def dump(image, target):
         raise RuntimeError(f"nothing extracted from {image.name}")
 
 
-def extract(sdk, work):
+def extract(sdk, work, system="x86_64/system.img"):
     """Unpack the system image and its modules."""
     root = work / "root"
     with ZipFile(sdk) as archive:
-        with archive.open("x86_64/system.img") as src:
+        with archive.open(system) as src:
             found = partitions(src)
         for name in PARTITIONS:
             offset, left = found[name]
             image = work / f"{name}.ext4"
-            with archive.open("x86_64/system.img") as src, image.open("wb") as dst:
+            with archive.open(system) as src, image.open("wb") as dst:
                 src.seek(offset)
                 while left:
                     chunk = src.read(min(left, 1 << 20))
