@@ -126,6 +126,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps:** apps built with Electron, such as draw.io, no longer end with an error when you quit them with the keyboard.
 - **Games made with Unity:** Windows games that wait for the screen in the older way show their picture. Alex Kidd in Miracle World DX from Steam stayed grey before. Games with the overlay of Steam no longer end when they look for input devices. (#2437)
 - **Microsoft Teams no longer crashes on its sign-in page.**
+- **Windows games:** Age of Mythology: Extended Edition from Steam starts and plays, with saving and loading. In our test in a virtual machine with a fast graphics card it reached 20 to 28 pictures per second at 1920×1080.
 
 ## 0.5.6915 (2026-12-27)
 
