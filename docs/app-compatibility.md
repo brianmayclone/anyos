@@ -535,7 +535,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Saved a 15 s mono AAC-LC file at 48 kHz in Documents, listed it and played it to the end. The simulated microphone tone began after permission. |
 | [Fossify Clock 1.6.0](axe/apps.md) | Android · AXE | ? | ✓ | A timer of four seconds ran out, and its notification appeared on the desktop. |
 | [Gramophone 1.1.2](axe/apps.md) | Android · AXE | ? | ✓ | Asked for the music of the user, listed the songs with their covers and played one of them. |
-| [Fossify Music Player 1.8.6](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.5.7397 VM (#2218). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
+| [Fossify Music Player 1.8.6](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.5.7397 VM (#2218, [#2535](https://github.com/brianmayclone/anyos/issues/2535)). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
 | [Diary 1.105](axe/README.md) | Android · AXE | ✓ | ? | Installed from the App Store, opened, removed and installed again. No entry was written. |
 | [KC3ICT Ham Study 1.0.1](axe/README.md) | Android · AXE | ? | ? | Opened its page in a separate process and reacted to a click. No question was answered. |
 | [Link Clear 1.1.0](axe/README.md) | Android · AXE | ✓ | ? | Installed from an APK, opened and removed again. No link was cleaned. |
@@ -666,7 +666,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Caravella 2.7.1](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Created a group, added an expense of 12 euros and saw the new total. |
 | [Constanza 1.2.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a habit, it was in the list of today. |
 | [Drift 1.2.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a news feed over the network and read an entry. |
-| [Freqcast 3.24.0](axe/apps.md) | Android · AXE | ? | ✗ | anyOS 0.5.7397 VM (#2218). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
+| [Freqcast 3.24.0](axe/apps.md) | Android · AXE | ? | ✗ | anyOS 0.5.7397 VM (#2218, [#2536](https://github.com/brianmayclone/anyos/issues/2536)). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
 | [Pocket Prose 0.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder of anyOS and wrote a text, the file was in the folder afterwards. |
 | [PriceGrab 0.1.17](axe/apps.md) | Android · AXE | ? | ✓ | Compared two offers and got the cheaper one per kilogram. |
 | [Remember 1.32.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |

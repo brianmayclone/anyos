@@ -210,9 +210,9 @@ this round. The other seven apps ran from staged APKs.
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
 | Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
-| Fossify Music Player | 1.8.6 | x86-64 | ? | **✗** anyOS 0.5.7397 VM (#2218). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
+| Fossify Music Player | 1.8.6 | x86-64 | ? | **✗** anyOS 0.5.7397 VM (#2218, [#2535](https://github.com/brianmayclone/anyos/issues/2535)). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
 | Fractal Forge | 1.2.2 | x86-64 | ✓ | **✓** Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
-| Freqcast | 3.24.0 | x86-64 | ✓ | **✗** anyOS 0.5.7397 VM (#2218). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
+| Freqcast | 3.24.0 | x86-64 | ✓ | **✗** anyOS 0.5.7397 VM (#2218, [#2536](https://github.com/brianmayclone/anyos/issues/2536)). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
 | GeauxWeather | 1.0.25 | none | ✓ | **✓** Searched for a city and got its current weather and the curve of the day. |
 | Ghost Commander | 1.64.2b6 | none | ✓ | **✓** Went through the folders of the app and created a new one, it was still there after the second start. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
