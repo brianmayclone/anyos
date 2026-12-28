@@ -282,6 +282,7 @@ impl JsExecutionState {
     }
 
     pub fn run_timers_with_budget(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
+        self.runtime.prepare_for_load(&self.dom, &self.url);
         self.runtime
             .tick_with_budget(&self.dom, delta_ms, callback_budget)
     }
@@ -2247,6 +2248,7 @@ impl WebView {
             None => return false,
         };
 
+        self.js_runtime.prepare_for_load(&dom, &self.current_url);
         let fired = self
             .js_runtime
             .tick_with_budget(&dom, delta_ms, callback_budget);
@@ -2865,6 +2867,7 @@ impl WebView {
                 let pending_http_before = self.js_runtime.pending_http_requests.len();
                 let pending_nav_before = self.js_runtime.pending_navigation_requests.len();
                 let pending_ws_before = self.js_runtime.pending_socket_requests();
+                self.js_runtime.prepare_for_load(&dom, &self.current_url);
                 let fired = self.js_runtime.tick_with_budget(
                     &dom,
                     timer_delta_ms,
@@ -4227,6 +4230,7 @@ impl WebView {
             None => return true,
         };
         self.sync_native_form_controls_into_dom(&mut dom);
+        self.js_runtime.prepare_for_event(&dom, &self.current_url, node_id, event_name);
         let default_allowed = self
             .js_runtime
             .dispatch_event(&dom, node_id, event_name, data);

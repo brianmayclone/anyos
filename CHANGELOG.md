@@ -55,6 +55,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** the sign-in page of Discord appears, with the code for signing in with a phone. Before, it stayed blank.
 - **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
 - **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
+- **Surf: buttons on very simple web pages work.** On pages without any script of their own, commands written directly into a button or into the page did nothing.
 
 ## 0.5.7339 (2026-12-28)
 
