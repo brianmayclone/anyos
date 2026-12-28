@@ -439,14 +439,14 @@ DISPATCH_IMPORT u32 SleepEx(u32, int);
 
 // Observe one matching category without removing its message. A wait with
 // MWMO_INPUTAVAILABLE also accepts input already observed by PeekMessage.
-static int input_ready(u32 mask, int available) {
+static int input_ready(u32 mask, int available, int observe) {
     u32 tid = me();
     enter();
     int ready = find(tid)->quitting;
     for (u32 i = 0; !ready && i < count; ++i) {
         Message *m = queue + i;
         if (m->tid != tid || !(mask & m->category & (available ? ~0u : ~m->seen))) continue;
-        m->seen |= mask & m->category;
+        if (observe) m->seen |= mask & m->category;
         ready = 1;
     }
     leave();
@@ -455,21 +455,34 @@ static int input_ready(u32 mask, int available) {
 
 EXPORT u32 MsgWaitForMultipleObjectsEx(u32 n, const uintptr_t *handles, u32 ms, u32 mask, u32 flags) {
     if (n >= 64 || (n && !handles) || (flags & ~7u)) { fail(87); return UINT32_MAX; }
-    if (n && (flags & 1)) { fail(50); return UINT32_MAX; }
     if (!ensure_queue()) return UINT32_MAX;
     u32 start = GetTickCount();
+    int all = n && (flags & 1), sent = 0;
     for (;;) {
         u32 seen = news_number();
-        if (n) {
+        if (n && !all) {
             u32 status = WaitForMultipleObjectsEx(n, handles, 0, 0, flags & 2);
             if (status != 258) return status;
         } else if ((flags & 2) && SleepEx(0, 1) == 0xc0) return 0xc0;
-        if ((mask & QS_SEND) && dispatch_sent()) return n;
-        if (mask) {
+        if ((mask & QS_SEND) && dispatch_sent()) sent = 1;
+        int ready = sent;
+        if (mask && !ready) {
             poll_native();
-            if (input_ready(mask, flags & 4)) return n;
-            if ((mask & QS_TIMER) && stage_user_timer(0, 0, 0, mask) &&
-                input_ready(mask, flags & 4)) return n;
+            ready = input_ready(mask, flags & 4, !all);
+            if (!ready && (mask & QS_TIMER) && stage_user_timer(0, 0, 0, mask))
+                ready = input_ready(mask, flags & 4, !all);
+        }
+        if (!all && ready) return n;
+        // Only this thread can retrieve its input. Leave it fresh until
+        // the atomic wait-all succeeds, and never consume an auto-reset
+        // event while the requested queue category is absent.
+        if (all && (ready || !mask)) {
+            u32 status = WaitForMultipleObjectsEx(n, handles, 1, 0, 0);
+            if (status != 258) {
+                if (!sent && mask && (status == 0 || (status >= 0x80 && status < 0x80 + n)))
+                    input_ready(mask, flags & 4, 1);
+                return status;
+            }
         }
         // Handle waits can include user-space objects. Recheck those and
         // alertable waits frequently, using the news counter for wakeups.

@@ -30,7 +30,8 @@ The tabs probe checks tab items, tooltip registration, deferred window
 placement and timer messages. The loopwakes probe exercises cross-thread
 timers, repaint requests, posted messages, event handles and timeouts.
 The window probe checks object priority, queue masks and MWMO_INPUTAVAILABLE.
-Waiting for all handles and queue input together remains unsupported.
+Wait-all checks two auto-reset events and a posted message. Timeouts must
+leave both the handles and the queued input available for a later wait.
 
 The combo probe checks item data, ANSI and Unicode strings, wrapping
 searches, selection changes on insertion and deletion, and CBS_SORT.

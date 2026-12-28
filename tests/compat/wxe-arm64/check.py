@@ -401,7 +401,7 @@ IMPORTS = {
             PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageW
             SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
         "kernel32.dll": set("""
-            CloseHandle CreateEventW CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
+            CloseHandle CreateEventW SetEvent CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
             GlobalAlloc GlobalLock GlobalUnlock GetLastError GetModuleHandleW WaitForSingleObject""".split()),
         "gdi32.dll": {"CreateSolidBrush", "DeleteObject", "TextOutW"},
         "comctl32.dll": {"InitCommonControlsEx"},
