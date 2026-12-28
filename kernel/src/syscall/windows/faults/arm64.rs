@@ -77,6 +77,7 @@ pub(crate) fn deliver(frame: &mut ExceptionFrame, syndrome: u64, address: u64) -
         0x15 | 0x07 | 0x30 => return false,
         // Undefined and trapped instructions, a jump past its landing pad (BTI),
         // a wrong signature of a pointer (FPAC) and what later processors add.
+        // That Windows reports BTI and FPAC with this code is an assumption.
         _ => (ILLEGAL_INSTRUCTION, [0; 2], 0),
     };
     // The fault came from the program, so this thread holds no kernel lock.
