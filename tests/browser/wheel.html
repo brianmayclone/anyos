@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Wheel and pointer events</title>
+<style>
+  html, body { margin: 0; overflow: hidden; font: 20px sans-serif }
+  #pane { height: 240px; overflow: auto; line-height: 40px; background: #eee }
+  #counts { height: 60px; line-height: 60px }
+  button { width: 230px; height: 60px }
+</style>
+<div id="pane"></div>
+<div id="counts"></div>
+<button type="button" id="test">Count activation</button>
+<p>Scroll over the lines to line 16. Keep scrolling at the end and over the button.</p>
+<p>The counts should stay at zero. Click the button once. Each count should be one.</p>
+<script>
+  const pane = document.getElementById("pane");
+  for (let i = 1; i <= 16; i++) {
+    const row = document.createElement("div");
+    row.textContent = "Line " + i + " select this text with the primary button";
+    pane.appendChild(row);
+  }
+  let down = 0, up = 0, clicks = 0, activated = 0;
+  function report() {
+    document.getElementById("counts").textContent =
+      "Down " + down + " / Up " + up + " / Click " + clicks + " / Activated " + activated;
+  }
+  document.addEventListener("mousedown", () => { down++; report(); });
+  document.addEventListener("mouseup", () => { up++; report(); });
+  document.addEventListener("click", () => { clicks++; report(); });
+  document.getElementById("test").addEventListener("click", () => { activated++; report(); });
+  report();
+</script>
