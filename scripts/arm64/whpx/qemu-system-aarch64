@@ -11,8 +11,10 @@ paths and serves the monitor at the same socket. ANYOS_QEMU_DISPLAY=gtk shows
 a window. ANYOS_QEMU_TMP is a folder on a drive of Windows for copies of disks,
 since QEMU cannot open one inside WSL. Needs the Windows feature "Windows Hypervisor Platform".
 """
+import itertools
 import os
 from pathlib import Path
+import queue
 import re
 import signal
 import shutil
@@ -22,6 +24,8 @@ import sys
 import tempfile
 import threading
 
+NUMBERS = itertools.count()
+
 
 def windows(path):
     path = Path(path).resolve()
@@ -29,22 +33,44 @@ def windows(path):
     return subprocess.check_output(["wslpath", "-w", str(path)], text=True).strip().replace("\\", "/")
 
 
+def link(path, copy, back):
+    """Shows a file of Windows under the name that the tests know. They may end
+    this program while it still copies."""
+    path.unlink(missing_ok=True)
+    path.symlink_to(copy)
+    back.append((copy, path))
+
+
 def disk(value, folder, back):
     """The value of -drive with a path of Windows. Notes in `back` what to copy
     to its place when the guest has ended."""
     path = Path(re.search(r"(?<=file=)[^,]+", value)[0]).resolve()
     if not path.is_relative_to("/mnt"):
-        copy = Path(folder) / f"disk{len(back)}.img"
+        copy = Path(folder) / f"disk{next(NUMBERS)}.img"
         # Most of a disk is empty, and the tests do not wait long.
         subprocess.run(["cp", "--sparse=always", path, copy], check=True)
-        back.append((copy, None if "snapshot=on" in value else path))
+        if "snapshot=on" not in value:
+            link(path, copy, back)
         path = copy
     return re.sub(r"(?<=file=)[^,]+", lambda _: windows(path), value)
 
 
+def serial(path, folder, back):
+    """Where QEMU writes the log. It writes every character on its own, which
+    takes ten times as long into WSL, and the guest waits for it. A link shows
+    the log to the tests, and the file takes its place at the end."""
+    log = Path(folder) / f"serial{next(NUMBERS)}.txt"
+    log.touch()
+    link(path, log, back)
+    return log
+
+
 def translate(args, folder, back):
-    """The options for Windows and the path of the monitor's socket, if any."""
-    out, monitor, args = ["-accel", "whpx"], None, iter(args)
+    """The options for Windows and the socket of the monitor, if any."""
+    # First of all, since copying a disk takes longer than the tests wait.
+    log = next((serial(Path(value[5:]), folder, back) for value in args if value.startswith("file:")), None)
+    monitor = next((greet(value[5:].split(",")[0]) for value in args if value.startswith("unix:")), None)
+    out, args = ["-accel", "whpx"], iter(args)
     for option in args:
         out.append(option)
         if option not in ("-cpu", "-kernel", "-drive", "-serial", "-monitor", "-display"):
@@ -57,22 +83,42 @@ def translate(args, folder, back):
         elif option == "-drive":
             value = disk(value, folder, back)
         elif option == "-serial" and value.startswith("file:"):
-            Path(value[5:]).touch()
-            value = "file:" + windows(value[5:])
+            value = "file:" + windows(log)
         elif option == "-monitor" and value.startswith("unix:"):
-            monitor, value = value[5:].split(",")[0], "stdio"
+            value = "stdio"
         elif option == "-display":
             value = os.environ.get("ANYOS_QEMU_DISPLAY", value)
         out.append(value)
     return out, monitor
 
 
-def serve(path, qemu):
+PROMPT = b"(qemu) "
+
+
+def greet(path):
+    """Shows the first prompt of the monitor before QEMU runs. The answer is a
+    queue that gets the connection."""
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen(1)
+    found = queue.Queue()
+
+    def accept():
+        with server:
+            client, _ = server.accept()
+        client.sendall(PROMPT)
+        found.put(client)
+    threading.Thread(target=accept, daemon=True).start()
+    return found
+
+
+def serve(found, qemu):
     """Passes the socket of the monitor on to QEMU and back."""
-    with socket.socket(socket.AF_UNIX) as server:
-        server.bind(path)
-        server.listen(1)
-        client, _ = server.accept()
+    client, first = found.get(), b""
+    while PROMPT not in first:
+        if not (data := os.read(qemu.stdout.fileno(), 4096)):
+            return
+        first += data
 
     def answers():
         while data := os.read(qemu.stdout.fileno(), 4096):
@@ -129,8 +175,12 @@ def main():
         except Stopped:
             code = 0
         for copy, path in back:
-            if path and path.parent.exists():
-                shutil.copyfile(copy, path)
+            whole = path.with_name(path.name + ".part")
+            try:
+                shutil.copyfile(copy, whole)
+                whole.replace(path)
+            except FileNotFoundError:
+                pass  # The test has removed its folder.
     sys.stdout.flush()
     os._exit(code)  # A thread may still wait for the monitor.
 
