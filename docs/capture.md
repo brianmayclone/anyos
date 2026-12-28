@@ -4,17 +4,29 @@ How a picture or a sound gets from a device into a program, and who decides abou
 
 ## Purpose and limits
 
-A program can only record while the user of the desktop allows it. anyOS asks each
-time and shows a mark in the menu bar as long as a recording runs. This is the same for programs
-of anyOS and for those of [other systems](architecture.md#programs-from-other-systems).
+For each new recording session, anyOS asks the desktop user for permission
+and shows an indicator in the menu bar while recording. This also applies to
+programs from [other systems](architecture.md#programs-from-other-systems).
 
 | | Microphone | Sound of the system | Camera | Screen |
 |---|---|---|---|---|
 | anyOS | yes | no | yes | yes |
-| LXE · Linux | yes | yes | no ([#961](https://github.com/brianmayclone/anyos/issues/961)) | whole screen, no single windows ([#2367](https://github.com/brianmayclone/anyos/issues/2367)) |
-| WXE · Windows | yes, WASAPI only | yes, WASAPI loopback | no | no |
+| LXE · Linux | PulseAudio microphone | PulseAudio monitor | no ([#961](https://github.com/brianmayclone/anyos/issues/961)) | whole screen, no single windows ([#2367](https://github.com/brianmayclone/anyos/issues/2367)) |
+| WXE · Windows | WASAPI shared mode | WASAPI loopback | no | no |
 | MXE · macOS | yes, programs with AppKit | no | no | no |
-| AXE · Android | yes | no | yes | no |
+| AXE · Android | main app process only | no | main app process only | no |
+
+System sound means the mix of what programs play. For example, OBS can include
+a video file’s own audio in a scene even on a system where it cannot record
+the sound of other programs.
+
+- In **WXE**, after a refusal or a stop from the menu bar, WASAPI supplies
+  silence for that source. Restart the program to ask again. The microphone
+  and system sound have separate permissions.
+- In **MXE**, an AppKit program can close and reopen the microphone within
+  two seconds as part of the same recording. See [MXE recording](mxe/README.md).
+- For **Android**, the [AXE guide](axe/README.md) describes microphone and camera
+  access from the main app process.
 
 A virtual machine in AVM can use the microphone as well.
 
@@ -59,15 +71,16 @@ therefore asks twice, and a second program has to wait until the place is free.
 - A program needs the capability for its source: `audio`, `camera` or `display`. This only
   permits the question, never the recording.
 - Only the user who is signed in at the desktop is asked, and only for own programs.
-- On the desktop of the administrator, Linux programs may ask for the microphone and the sound
-  of the system, not for the screen.
+- On the administrator’s desktop, the [kernel policy](../kernel/src/syscall/handlers/capture/linux.rs)
+  allows requests for the microphone, camera and system sound. It excludes screen capture.
+  LXE still lacks a camera interface for Linux applications.
 - Only `audiomon`, started by the compositor for this session, can pass on the answer.
 - **The screen is only read after a question.** The exceptions are Screenshot and the servers
   for VNC and RDP. They have a call of their own, `capture_screen`, and a fixed list in the kernel.
 
 ## Rules for changes
 
-- A layer never decides about consent and never keeps an answer. It passes the request on.
+- A layer passes requests to anyOS. It cannot grant access or reuse a previous approval.
 - The mark must be visible before the first sound or picture reaches the program.
 - After a refusal or the end, the program gets silence or an error, never old data.
 - Nothing is opened to find out whether a device exists.

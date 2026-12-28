@@ -318,6 +318,15 @@ eine der Freigaben beendet, laufen die anderen weiter.
 | 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |
+
+Die Befehle 29 bis 31 gehören zur internen Aufnahmeverwaltung des Kernels.
+Die [native Schnittstelle](../../kernel/src/syscall/mod.rs) stellt sie über
+`SYS_AUDIO_CTL` nicht bereit. [LXE](../../kernel/src/syscall/linux/mod.rs)
+übersetzt die Befehle 6 bis 8 und [WXE](../../kernel/src/syscall/windows/mod.rs)
+die Befehle 14 bis 16 in dieser Reihenfolge.
+
+| Kernelintern | Argumente | Ergebnis |
+| --- | --- | --- |
 | 29 | keine | Systemton anfragen, also was alle Programme zusammen abspielen |
 | 30 | Ausgabepuffer, Länge | Wie 12. Liefert nur Ton, den das Gerät schon abgespielt hat, vor der Gesamtlautstärke. 1, wenn nichts spielt. 0 vor der Freigabe oder wenn das Gerät noch Ton schuldet, der dann verspätet kommt |
 | 31 | keine | Eigene Anfrage oder Aufnahme des Systemtons beenden |
