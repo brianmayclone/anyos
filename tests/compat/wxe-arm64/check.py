@@ -253,6 +253,36 @@ IMPORTS = {
             WindowsDeleteString WindowsDuplicateString WindowsGetStringRawBuffer""".split()),
         "kernel32.dll": {"ExitProcess"},
     },
+    "shlwapi.dll": {
+        "kernel32.dll": {"GetFileAttributesW", "MultiByteToWideChar", "WideCharToMultiByte"},
+    },
+    "shell32.dll": {
+        "kernel32.dll": set("""
+            CreateDirectoryW GetFileAttributesW GetLastError GetProcessHeap""".split()),
+        "ole32.dll": {"CoTaskMemAlloc"},
+    },
+    "version.dll": {
+        "kernel32.dll": set("""
+            CloseHandle CreateFileW GetFileSizeEx GetLastError GetProcessHeap HeapAlloc
+            HeapFree MultiByteToWideChar ReadFile SetFilePointer SetLastError
+            WideCharToMultiByte""".split()),
+    },
+    "wxe-paths.exe": {
+        "shlwapi.dll": set("""
+            PathAppendW PathCombineA PathCombineW PathFileExistsW PathFindExtensionW
+            PathFindFileNameW PathIsDirectoryW PathIsRelativeW PathMatchSpecA PathMatchSpecW
+            PathRemoveFileSpecW""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "wxe-shell.exe": {
+        "shell32.dll": {"SHGetFolderPathW", "SHGetKnownFolderPath"},
+        "ole32.dll": {"CoTaskMemFree"},
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "wxe-version.exe": {
+        "version.dll": {"GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW"},
+        "kernel32.dll": {"ExitProcess", "GetModuleFileNameW"},
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},

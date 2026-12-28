@@ -15,6 +15,7 @@ sys.path.insert(0, str(arm))
 import security_build
 import net_build
 import ole_build
+import shell_build
 from ui_build import build_ui, ui_services
 from kernel_build import KERNEL, kernel, contracts, contract_probe
 
@@ -44,6 +45,7 @@ services = {name: int(route[3:], 16) for dll, name, route in manifest
 services.update(security_build.services)
 services.update(net_build.services)
 services.update(ole_build.services)
+services.update(shell_build.services)
 services.update(ui_services(repo))
 services.update(NtContinue=0x13, NtRaiseException=0x14, WxeVirtualQuery=0x228,
                 NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
@@ -180,6 +182,7 @@ def build(work, out, runtime_only=False):
     security_build.build(work, src, cc, run, thunks, dll)
     net_build.build(work, src, cc, run, thunks, dll)
     ole_build.build(work, src, cc, run, thunks, dll)
+    shell_build.build(work, src, cc, run, thunks, dll)
     if not runtime_only:
         build_probes(work, images)
     publish(images, out, runtime_only)
@@ -194,12 +197,16 @@ def build_probes(work, images):
     probes['net'] = ['ws2_32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
+    probes['shell'] = ['shell32', 'ole32', 'kernel32']
+    probes['paths'] = ['shlwapi', 'kernel32']
+    probes['version'] = ['version', 'kernel32']
     for name, libs in probes.items():
         obj = work / (name + '-probe.obj')
         run(*cc, tests / (name + '.c'), '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
-            *(work / (lib + '.lib') for lib in libs))
+            *(work / (lib + '.lib') for lib in libs),
+            *([shell_build.resource(work, run)] if name == 'version' else []))
         images[exe.stem] = exe
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
         obj = work / ('wxe-' + name + '.obj')
