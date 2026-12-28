@@ -211,6 +211,16 @@ The public testing documentation still clipped the first and last
 cookie buttons at a 900 px viewport. No choice was made. This test
 does not establish that a real challenge or a sign-in works.
 
+### Turnstile test widget at larger scales (#2524)
+
+With Surf 0.6.8100 on anyOS 0.6.7900 (22acbee0c433, 1024 × 768 VM),
+the same public test key produced a callback, “Erfolg!” and a white
+check in a green circle in both themes at 150% and 200%. All four
+showed them at 15 and 40 seconds. At six seconds the dark 150% run
+was still verifying. The test-only notice overlaps the bottom of the
+circle and reaches the viewport edge at 200%. No account or real
+challenge was involved.
+
 ## Public page and cookie notice, 2026-12-28 (#2524)
 
 Surf 0.6.8100 in two fresh anyOS 0.6.7900 guests (QEMU, `22acbee0c433`,
