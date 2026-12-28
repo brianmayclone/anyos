@@ -9,13 +9,16 @@ def build(work, src, cc, run):
     manifest = routes.table(src)
     exports = sorted(set(re.findall(r'^gdiplus\.dll!(Gdip\w+)=', manifest, re.M)))
     exports.extend(['GdipAddPathString', 'GdipAddPathStringI'])
+    exports.extend(['GdipNewPrivateFontCollection', 'GdipDeletePrivateFontCollection',
+                    'GdipGetFontCollectionFamilyCount', 'GdipGetFontCollectionFamilyList',
+                    'GdipPrivateAddFontFile', 'GdipPrivateAddMemoryFont'])
     win = src / 'win32'
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
     units = []
     zlib = src.parent.parent / 'third_party/libgit2/deps/zlib'
     codecs = [zlib / (name + '.c') for name in
               ('inflate', 'inftrees', 'inffast', 'crc32', 'adler32', 'zutil', 'deflate', 'trees')]
-    for path in [src / 'arm64/path_text.c', win / 'stream.c', win / 'png.c', *codecs, *sorted(win.glob('gdiplus*.c')), *sorted((win / 'gdiplus').glob('*.c'))]:
+    for path in [src / 'arm64/private_fonts.c', src / 'arm64/path_text.c', win / 'stream.c', win / 'png.c', *codecs, *sorted(win.glob('gdiplus*.c')), *sorted((win / 'gdiplus').glob('*.c'))]:
         obj = work / ('plus-' + path.stem + '.bc')
         options = ['-DZ_SOLO='] if path in codecs else []
         if path.name in ('gdiplus.c', 'codecs.c'):

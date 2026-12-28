@@ -75,7 +75,12 @@ GdipCreateFontFamilyFromName(const u16 *name, const void *collection, FontFamily
     if (!gdip_active()) return UNINITIALIZED;
     if (!name || !out) return INVALID;
     *out = NULL;
-    if (collection) return NO_FAMILY; // private collections stay empty
+#ifdef _M_ARM64
+    int gp_private_family(const void *, const u16 *, FontFamily **);
+    if (collection) return gp_private_family(collection, name, out);
+#else
+    if (collection) return NO_FAMILY;
+#endif
     LogicalFont font = {.weight = 400, .charset = 1};
     u32 n = 0;
     for (; n < 31 && name[n]; ++n) font.face[n] = name[n];

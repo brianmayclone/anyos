@@ -187,6 +187,10 @@ IMPORTS = {
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipNewPrivateFontCollection GdipDeletePrivateFontCollection GdipPrivateAddFontFile
+            GdipPrivateAddMemoryFont GdipGetFontCollectionFamilyCount GdipGetFontCollectionFamilyList
+            GdipCreateFontFamilyFromName GdipGetFamilyName GdipGetEmHeight GdipGetCellAscent
+            GdipGetCellDescent GdipGetLineSpacing
             GdipSaveImageToStream GdipLoadImageFromStream
             GdipCreateRegionRectI GdipCombineRegionRectI GdipSetClipRegion GdipDeleteRegion
             GdipCreateImageAttributes GdipSetImageAttributesColorMatrix GdipDisposeImageAttributes

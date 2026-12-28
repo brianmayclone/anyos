@@ -622,6 +622,51 @@ static void region_colors(void *g, void *brush) {
     CHECK(96, !GdipDisposeImageAttributes(a) && !GdipDisposeImage(image));
 }
 
+API int GdipNewPrivateFontCollection(void **);
+API int GdipDeletePrivateFontCollection(void **);
+API int GdipPrivateAddFontFile(void *, const uint16_t *);
+API int GdipPrivateAddMemoryFont(void *, const void *, int);
+API int GdipGetFontCollectionFamilyCount(void *, int *);
+API int GdipGetFontCollectionFamilyList(void *, int, void **, int *);
+API int GdipCreateFontFamilyFromName(const uint16_t *, const void *, void **);
+API int GdipGetFamilyName(void *, uint16_t *, uint16_t);
+API int GdipGetEmHeight(void *, int, uint16_t *);
+API int GdipGetCellAscent(void *, int, uint16_t *);
+API int GdipGetCellDescent(void *, int, uint16_t *);
+API int GdipGetLineSpacing(void *, int, uint16_t *);
+
+static void private_fonts(void) {
+    static unsigned char data[512*1024];
+    const uint16_t *file = L"C:\\test\\private.ttf";
+    void *c, *family, *listed, *font;
+    int count;
+    U n;
+    CHECK(98, !GdipNewPrivateFontCollection(&c));
+    CHECK(99, !GdipGetFontCollectionFamilyCount(c, &count) && !count);
+    CHECK(100, !GdipPrivateAddFontFile(c, file));
+    CHECK(256, !GdipGetFontCollectionFamilyList(c, 1, &listed, &count) && count == 1);
+    CHECK(257, !GdipDeletePrivateFontCollection(&c) && !c);
+    uint16_t name[32], value;
+    CHECK(258, !GdipGetFamilyName(listed, name, 0));
+    for (int i = 0; i <= 17; ++i) CHECK(259, name[i] == L"JetBrains Mono NL"[i]);
+    CHECK(260, !GdipDeleteFontFamily(listed));
+    void *f = CreateFileW(file, 0x80000000, 0, 0, 3, 0x80, 0);
+    CHECK(261, f && f != (void *)-1 && ReadFile(f, data, sizeof data, &n, 0) && CloseHandle(f));
+    CHECK(262, !GdipNewPrivateFontCollection(&c) && GdipPrivateAddMemoryFont(c, data, 12) == 16);
+    CHECK(263, !GdipPrivateAddMemoryFont(c, data, n) && !GdipPrivateAddMemoryFont(c, data, n));
+    for (U i = 0; i < n; ++i) data[i] = 0;
+    CHECK(264, !GdipGetFontCollectionFamilyCount(c, &count) && count == 1);
+    CHECK(265, GdipCreateFontFamilyFromName(L"Arial", c, &family) == 14 && !family);
+    CHECK(266, !GdipCreateFontFamilyFromName(L"jetbrains mono nl", c, &family));
+    CHECK(267, !GdipDeletePrivateFontCollection(&c) && !c);
+    CHECK(268, !GdipGetEmHeight(family, 0, &value) && value == 1000);
+    CHECK(269, !GdipGetCellAscent(family, 0, &value) && value == 1020);
+    CHECK(270, !GdipGetCellDescent(family, 0, &value) && value == 300);
+    CHECK(271, !GdipGetLineSpacing(family, 0, &value) && value == 1320);
+    CHECK(272, !GdipCreateFont(family, 16, 0, 2, &font) && !GdipDeleteFontFamily(family));
+    CHECK(273, !GdipDeleteFont(font));
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -674,6 +719,7 @@ void mainCRTStartup(void) {
     jpeg();
     geometry();
     other_formats();
+    private_fonts();
     GdiplusShutdown(token);
     CHECK(118, GdipGetGenericFontFamilySansSerif(&family) == 18);
     ExitProcess(42);
