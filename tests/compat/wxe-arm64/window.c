@@ -62,6 +62,7 @@ IMPORT int KillTimer(HANDLE, WPARAM);
 IMPORT int PostMessageW(HANDLE, DWORD, WPARAM, LPARAM);
 IMPORT LRESULT SendMessageW(HANDLE, DWORD, WPARAM, LPARAM);
 IMPORT int DestroyWindow(HANDLE);
+IMPORT int IsWindow(HANDLE);
 IMPORT void PostQuitMessage(int);
 
 enum {
@@ -310,10 +311,65 @@ static void hierarchy(HANDLE window, const WNDCLASSEXW *wc) {
     if (!label || !IsChild(window, label) || GetAncestor(label, GA_ROOT) != window)
         ExitProcess(119);
     class_name(label, L"Static", 120);
+    HANDLE tip = CreateWindowExW(8, L"tooltips_class32", 0, 0x80000001, 0, 0, 0, 0,
+                                 label, 0, wc->instance, 0);
+    if (!tip || !IsWindow(tip) || IsChild(label, tip)) ExitProcess(155);
     if (!DestroyWindow(label) || IsChild(window, label)) ExitProcess(122);
+    if (IsWindow(tip)) ExitProcess(156);
+}
+
+IMPORT DWORD MsgWaitForMultipleObjectsEx(DWORD, const HANDLE *, DWORD, DWORD, DWORD);
+IMPORT DWORD MsgWaitForMultipleObjects(DWORD, const HANDLE *, int, DWORD, DWORD);
+IMPORT int PeekMessageW(MSG *, HANDLE, DWORD, DWORD, DWORD);
+IMPORT HANDLE CreateEventW(void *, int, int, const WCHAR *);
+IMPORT int SetEvent(HANDLE);
+
+static void message_waits(void) {
+    enum { POST = 8, TIMER_INPUT = 16, AVAILABLE = 4, TIMEOUT = 258 };
+    HANDLE event = CreateEventW(0, 0, 1, 0);
+    MSG msg;
+    if (!event || !PostMessageW(0, WM_POSTED, REQUEST, 0)) ExitProcess(151);
+    // The signalled auto-reset event wins before the posted message.
+    if (MsgWaitForMultipleObjects(1, &event, 0, 0, POST) != 0 ||
+        MsgWaitForMultipleObjectsEx(1, &event, 0, TIMER_INPUT, 0) != TIMEOUT ||
+        MsgWaitForMultipleObjectsEx(1, &event, 0, POST, 0) != 1) ExitProcess(152);
+    // The wait observes the message but leaves it in the queue.
+    if (MsgWaitForMultipleObjectsEx(0, 0, 0, POST, 0) != TIMEOUT ||
+        MsgWaitForMultipleObjectsEx(0, 0, 0, POST, AVAILABLE) != 0 ||
+        !PeekMessageW(&msg, (HANDLE)-1, WM_POSTED, WM_POSTED, 1) || msg.w != REQUEST ||
+        MsgWaitForMultipleObjectsEx(0, 0, 0, POST, AVAILABLE) != TIMEOUT) ExitProcess(153);
+    if (MsgWaitForMultipleObjectsEx(1, 0, 0, POST, 0) != 0xffffffffu ||
+        GetLastError() != 87 || !CloseHandle(event)) ExitProcess(154);
+}
+
+static void wait_all_input(void) {
+    enum { POST = 8, ALL = 1, AVAILABLE = 4, TIMEOUT = 258 };
+    HANDLE pair[] = {CreateEventW(0, 0, 1, 0), CreateEventW(0, 0, 0, 0)};
+    MSG msg;
+    // A partial handle set must leave both the input and first event ready.
+    if (!pair[0] || !pair[1] || !PostMessageW(0, WM_POSTED, REQUEST, 0) ||
+        MsgWaitForMultipleObjectsEx(2, pair, 5, POST, ALL) != TIMEOUT) ExitProcess(161);
+    if (!SetEvent(pair[1]) || MsgWaitForMultipleObjects(2, pair, 1, 0, POST) != 0 ||
+        WaitForSingleObject(pair[0], 0) != TIMEOUT ||
+        WaitForSingleObject(pair[1], 0) != TIMEOUT) ExitProcess(162);
+    // Already observed input requires MWMO_INPUTAVAILABLE. Both events
+    // must survive the first timeout, and the message must remain queued.
+    if (!SetEvent(pair[0]) || !SetEvent(pair[1]) ||
+        MsgWaitForMultipleObjectsEx(2, pair, 0, POST, ALL) != TIMEOUT ||
+        MsgWaitForMultipleObjectsEx(2, pair, 0, POST, ALL | AVAILABLE) != 0 ||
+        !PeekMessageW(&msg, (HANDLE)-1, WM_POSTED, WM_POSTED, 1) ||
+        msg.w != REQUEST) ExitProcess(163);
+    if (!SetEvent(pair[0]) || !SetEvent(pair[1]) ||
+        MsgWaitForMultipleObjectsEx(2, pair, 5, POST, ALL | AVAILABLE) != TIMEOUT ||
+        !PostMessageW(0, WM_POSTED, REQUEST, 0) ||
+        MsgWaitForMultipleObjectsEx(2, pair, 0, POST, ALL) != 0 ||
+        !PeekMessageW(&msg, (HANDLE)-1, WM_POSTED, WM_POSTED, 1) ||
+        !CloseHandle(pair[0]) || !CloseHandle(pair[1])) ExitProcess(164);
 }
 
 void mainCRTStartup(void) {
+    message_waits();
+    wait_all_input();
     static WNDCLASSEXW wc;
     owner = GetCurrentThreadId();
     wc.size = sizeof(wc);

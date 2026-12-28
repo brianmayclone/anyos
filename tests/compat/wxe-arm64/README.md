@@ -18,13 +18,24 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-The ARM64 builder also compiles thirteen unchanged Windows C probes from
+The ARM64 builder also compiles seventeen unchanged Windows C probes from
 the parent directory. Select one or more with `image.py --shared`.
 Each requires exit code zero. This group passed on the ARM64 desktop.
 
 ```sh
-python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines combo
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines combo tabs loopwakes timerthread messagelimit
 ```
+
+The timerthread probe starts and cancels a window timer from another thread.
+The messagelimit probe fills one thread's queue with 10,000 posts, checks
+FIFO order and verifies that a second thread can still receive messages.
+
+The tabs probe checks tab items, tooltip registration, deferred window
+placement and timer messages. The loopwakes probe exercises cross-thread
+timers, repaint requests, posted messages, event handles and timeouts.
+The window probe checks object priority, queue masks and MWMO_INPUTAVAILABLE.
+Wait-all checks two auto-reset events and a posted message. Timeouts must
+leave both the handles and the queued input available for a later wait.
 
 The combo probe checks item data, ANSI and Unicode strings, wrapping
 searches, selection changes on insertion and deletion, and CBS_SORT.
