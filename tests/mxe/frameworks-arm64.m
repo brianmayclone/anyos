@@ -110,6 +110,87 @@ static int picker(void) {
     return 0;
 }
 
+// The outline and table hold weak references to this shared data source.
+@interface Catalog : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSOutlineViewDataSource>
+@property (nonatomic, copy) NSArray<NSString *> *names;
+@property (nonatomic) NSInteger changes;
+@end
+
+@implementation Catalog
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.names.count; }
+- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return self.names[row];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note { self.changes++; }
+- (NSInteger)outlineView:(NSOutlineView *)outline numberOfChildrenOfItem:(id)item {
+    return item == nil ? 2 : ([item isEqual:@"Samples"] ? self.names.count : 0);
+}
+- (id)outlineView:(NSOutlineView *)outline child:(NSInteger)index ofItem:(id)item {
+    if (!item) return index == 0 ? @"Samples" : @"Archive";
+    return self.names[index];
+}
+- (BOOL)outlineView:(NSOutlineView *)outline isItemExpandable:(id)item {
+    return [item isEqual:@"Samples"];
+}
+- (id)outlineView:(NSOutlineView *)outline objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
+    return item;
+}
+@end
+
+static int tables(void) {
+    NSApplication *app = [NSApplication sharedApplication];
+    [app finishLaunching];
+    __attribute__((objc_precise_lifetime)) Catalog *catalog = [Catalog new];
+    catalog.names = @[@"Granite", @"Basalt", @"Marble"];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(10, 10, 200, 150)];
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(220, 10, 200, 150)];
+    for (NSTableView *view in @[table, outline]) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+        column.title = view == table ? @"Name" : @"Folders";
+        column.width = 190;
+        [view addTableColumn:column];
+    }
+    table.delegate = catalog;
+    table.dataSource = catalog;
+    table.allowsMultipleSelection = YES;
+    [table reloadData];
+    if (table.numberOfRows != 3 || table.numberOfColumns != 1 || table.selectedRow != -1) return 51;
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:YES];
+    if (table.numberOfSelectedRows != 2 || ![table isRowSelected:2] || catalog.changes != 2) return 52;
+    [table deselectAll:nil];
+    if (table.selectedRow != -1 || catalog.changes != 3) return 53;
+
+    outline.outlineTableColumn = [outline tableColumnWithIdentifier:@"name"];
+    outline.dataSource = catalog;
+    [outline reloadData];
+    id root = [outline itemAtRow:0];
+    id archive = [outline itemAtRow:1];
+    if (outline.numberOfRows != 2 || ![outline isExpandable:root] || [outline isExpandable:archive]) return 54;
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [outline expandItem:root];
+    if (outline.numberOfRows != 5 || [outline itemAtRow:outline.selectedRow] != archive) return 55;
+    id child = [outline itemAtRow:2];
+    if (![child isEqual:@"Basalt"] || [outline levelForRow:2] != 1 || [outline parentForItem:child] != root) return 56;
+    [outline collapseItem:root];
+    if (outline.numberOfRows != 2 || [outline rowForItem:child] != -1 || outline.selectedRow != 1) return 57;
+    [outline expandItem:root];
+
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 430, 170)
+                          styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.title = @"ARM64 Catalog";
+    [window.contentView addSubview:table];
+    [window.contentView addSubview:outline];
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!window.visible || table.window != window || outline.window != window) return 58;
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.5]];
+    [window close];
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -118,6 +199,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "session")) result = session();
         if (!strcmp(argv[1], "panel")) result = panel();
         if (!strcmp(argv[1], "picker")) result = picker();
+        if (!strcmp(argv[1], "tables")) result = tables();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
