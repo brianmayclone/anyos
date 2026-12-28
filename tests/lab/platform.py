@@ -98,7 +98,7 @@ def lan(args, devices, more, driver):
              f"-DSUM={total}ull"]
     text = ("iface lo loopback\n  address 127.0.0.1\n  netmask 255.0.0.0\n\niface eth0 static\n"
             f"  address {args.address}\n  netmask {args.netmask}\n  gateway {args.gateway}\n  dns {args.dns}\n")
-    tests = [{"name": "lan", "expect": driver + r"[\s\S]*LAB LOADED[^\n]*\n", "fail": FAIL + r"|i219: skipped[^\n]*\n",
+    tests = [{"name": "lan", "expect": driver + r"[\s\S]*LAB LOADED[^\n]*\n", "fail": FAIL + r"|i219: 8086:[0-9a-f]{4} not started[^\n]*\n",
               "timeout": 180, "qemu": VERBOSE + more} | ({"restart": True} if devices else {})]
     return make(args, "lan", "LAN", extra, tests, devices, [("System/etc/network/interfaces", text)], "Network card: one file")
 
