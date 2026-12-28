@@ -16,6 +16,22 @@ mod journal;
 mod manifest;
 #[path = "../bin/sysupdate/src/replacement.rs"]
 mod replacement;
+#[path = "../bin/sysupdate/src/retired.rs"]
+mod retired;
+type Result<T> = core::result::Result<T, &'static str>;
+#[macro_export]
+macro_rules! log_info {
+    ($($a:tt)*) => { let _ = format!($($a)*); };
+}
+#[macro_export]
+macro_rules! log_warn {
+    ($($a:tt)*) => { let _ = format!($($a)*); };
+}
+pub mod sys {
+    pub fn uptime_ms() -> u32 {
+        0
+    }
+}
 
 use journal::{Outcome, Place};
 use manifest::FileEntry;
@@ -59,6 +75,7 @@ pub mod error {
 }
 pub mod fs {
     use super::*;
+    use core::result::Result;
     pub use std::io::{Read, Write};
     pub struct File {
         path: String,
@@ -111,6 +128,14 @@ pub mod fs {
             None => stat[0] = 1,
         }
         Ok(0)
+    }
+    pub fn write_bytes(path: &str, data: &[u8]) -> Result<(), ()> {
+        change(|disk| disk.insert(path.into(), Some(data.into())));
+        Ok(())
+    }
+    pub fn read_dir(path: &str) -> Result<std::vec::IntoIter<String>, ()> {
+        let inside = format!("{path}/");
+        Ok(disk().into_keys().filter(|name| name.starts_with(&inside)).collect::<Vec<_>>().into_iter())
     }
     pub fn fsync(_: i32) -> bool {
         true
@@ -178,7 +203,7 @@ fn old_system(place: Place) {
     STATE.with(|s| *s.borrow_mut() = State { disk, ..State::default() });
 }
 
-fn update(place: Place) -> Result<(), &'static str> {
+fn update(place: Place) -> Result<()> {
     let mut hash = sha256::Sha256::new();
     hash.update(&[2; 8]);
     let file = FileEntry { path: "", size: 8, hash: hash.finalize(), offset: 0 };
@@ -329,4 +354,75 @@ fn a_journal_of_the_installer_is_finished_by_the_running_system() {
     assert_eq!(journal::recover(RUNNING), Ok(Outcome::Changed));
     assert_eq!(disk()["/System/init"], Some(vec![2; 8]));
     assert_eq!(disk()[loader], Some(vec![1; 8]));
+}
+
+/// Files of earlier releases: the first two go, the others are not in the list
+/// or no longer what the release had installed.
+fn with_earlier_files() -> (Disk, Disk) {
+    let line = |data: &[u8], path: &str| {
+        let mut hash = sha256::Sha256::new();
+        hash.update(data);
+        let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        format!("{hash}\t{}\t{path}\n", data.len())
+    };
+    let list = ["# Files of earlier releases\n".to_string()]
+        .into_iter()
+        .chain([
+            line(b"one", "/Applications/Old.app/Old"),
+            line(b"first", "/System/sbin/old"),
+            line(b"second", "/System/sbin/old"),
+            line(b"gone long ago", "/System/sbin/older"),
+            line(b"release", "/System/share/changed"),
+        ])
+        .collect::<String>();
+    let mut after = Disk::new();
+    for folder in ["/System", "/System/sbin", "/System/share", "/Applications"] {
+        after.insert(folder.into(), None);
+    }
+    after.insert("/System/retired-files".into(), Some(list.into()));
+    after.insert("/System/share/changed".into(), Some(b"my text".to_vec()));
+    after.insert("/System/sbin/mine".into(), Some(b"second".to_vec()));
+    let mut before = after.clone();
+    before.insert("/Applications/Old.app".into(), None);
+    before.insert("/Applications/Old.app/Old".into(), Some(b"one".to_vec()));
+    before.insert("/System/sbin/old".into(), Some(b"second".to_vec()));
+    (before, after)
+}
+
+fn without_mark() -> Disk {
+    let mut disk = disk();
+    assert!(disk.remove("/System/.retired-files").is_some());
+    disk
+}
+
+#[test]
+fn files_of_earlier_releases_go_although_the_power_fails() {
+    let (before, after) = with_earlier_files();
+    for steps in 0.. {
+        STATE.with(|s| *s.borrow_mut() = State { disk: before.clone(), ..State::default() });
+        let done = cut(steps, retired::remove).is_some();
+        journal::recover(RUNNING).unwrap();
+        retired::remove().unwrap();
+        assert_eq!(without_mark(), after, "after {steps} steps");
+        if done {
+            assert!(steps > 4);
+            return;
+        }
+    }
+}
+
+#[test]
+fn files_of_earlier_releases_are_looked_for_once() {
+    let (before, after) = with_earlier_files();
+    STATE.with(|s| s.borrow_mut().disk = before.clone());
+    // An update that is not finished comes first.
+    fs::mkdir("/System/.sysupdate");
+    assert_eq!(retired::remove(), Err("busy"));
+    fs::unlink("/System/.sysupdate");
+    assert_eq!(disk(), before);
+    retired::remove().unwrap();
+    assert_eq!(without_mark(), after);
+    // Put back by somebody: this list does not take it away again.
+    change(|disk| disk.insert("/System/sbin/old".into(), Some(b"second".to_vec())));
+    assert_eq!(cut(0, retired::remove), Some(Ok(())));
 }

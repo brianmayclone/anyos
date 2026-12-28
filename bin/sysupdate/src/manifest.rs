@@ -72,6 +72,28 @@ pub struct Manifest<'a> {
     pub files: Vec<FileEntry<'a>>,
 }
 
+/// Hash, size and path, as in the manifest
+fn entry(line: &str) -> Result<FileEntry<'_>> {
+    let mut cols = line.split('\t');
+    let hex = cols.next().ok_or(INVALID)?;
+    let size: u32 = cols.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+    let path = cols.next().ok_or(INVALID)?;
+    if cols.next().is_some() || !allowed(path) || hex.len() != 64 || !hex.is_ascii() {
+        return Err(INVALID);
+    }
+    let mut hash = [0; 32];
+    for (i, b) in hash.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| INVALID)?;
+    }
+    Ok(FileEntry { path, size, offset: 0, hash })
+}
+
+/// Lines without the head of a manifest. A path can come more than once.
+#[allow(dead_code)]
+pub fn entries<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Vec<FileEntry<'a>>> {
+    lines.map(entry).collect()
+}
+
 pub fn parse(data: &[u8]) -> Result<Manifest<'_>> {
     let mut lines = core::str::from_utf8(data).map_err(|_| INVALID)?.lines();
     let mut h = lines.next().ok_or(INVALID)?.split('\t');
@@ -88,30 +110,13 @@ pub fn parse(data: &[u8]) -> Result<Manifest<'_>> {
     let mut paths = BTreeSet::new();
     let mut offset = 0u32;
     for line in lines {
-        let mut cols = line.split('\t');
-        let hex = cols.next().ok_or(INVALID)?;
-        let len: u32 = cols.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
-        let path = cols.next().ok_or(INVALID)?;
-        if cols.next().is_some()
-            || !allowed(path)
-            || !paths.insert(path.to_ascii_lowercase())
-            || files.len() >= 8192
-            || hex.len() != 64
-            || !hex.is_ascii()
-        {
+        let mut file = entry(line)?;
+        if !paths.insert(file.path.to_ascii_lowercase()) || files.len() >= 8192 {
             return Err(INVALID);
         }
-        let mut hash = [0; 32];
-        for (i, b) in hash.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| INVALID)?;
-        }
-        files.push(FileEntry {
-            path,
-            size: len,
-            offset,
-            hash,
-        });
-        offset = offset.checked_add(len).ok_or(INVALID)?;
+        file.offset = offset;
+        offset = offset.checked_add(file.size).ok_or(INVALID)?;
+        files.push(file);
     }
     if offset != size
         || !files

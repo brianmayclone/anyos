@@ -33,6 +33,7 @@ mod raster;
 #[path = "../../../../libs/librender/src/sampling.rs"]
 mod sampling;
 mod render;
+mod replaced;
 mod settings;
 mod starting;
 mod starts;

@@ -21,6 +21,8 @@ mod artwork;
 mod identity;
 #[path = "../system/compositor/dock/src/types.rs"]
 mod types;
+#[path = "../system/compositor/dock/src/replaced.rs"]
+mod replaced;
 #[path = "../system/compositor/dock/src/starting.rs"]
 mod starting;
 #[path = "../libs/libanyui/src/resample.rs"]
@@ -120,3 +122,26 @@ fn the_dock_receives_titles_and_pictures_in_the_order_it_asked() {
 
 #[path = "../libs/librender/src/sampling.rs"]
 mod sampling;
+
+#[test]
+fn dock_entries_follow_programs_that_were_replaced() {
+    let item = |name: &str| types::DockItem {
+        name: name.into(),
+        bin_path: format!("/Applications/{name}.app"),
+        icon: None,
+        icon_hires: None,
+        running: false,
+        tid: 0,
+        others: Vec::new(),
+        pinned: true,
+        start: None,
+        bounce: None,
+        own_edge: 0,
+    };
+    let names = |items: &[types::DockItem]| items.iter().map(|i| (i.name.clone(), i.bin_path.clone())).collect::<Vec<_>>();
+    // The successor may already be there. It takes the first place.
+    let mut items = vec![item("VM Manager"), item("Surf"), item("AVM"), item("anyOS Code")];
+    assert!(replaced::rename(&mut items));
+    assert_eq!(names(&items), names(&[item("AVM"), item("Surf"), item("anyOS Studio")]));
+    assert!(!replaced::rename(&mut items));
+}

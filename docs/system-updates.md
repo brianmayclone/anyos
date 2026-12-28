@@ -34,10 +34,35 @@ a mirror are installed with `apkg`.
 The manifest covers selected files under /Applications, /Libraries and
 /System plus the flat kernel. It excludes user directories, ConfD data,
 configuration, LXE state, build sources under /Libraries/sources and symlinks.
-The updater does not delete obsolete files. Programs that got another name
-are the exception: init removes the former bundle with the next start, once
-the new one is complete (system/init/src/retire_code.rs). The updater does not
-replace a bootloader, change partitions or migrate data between filesystems.
+The updater does not replace a bootloader, change partitions or migrate data
+between filesystems.
+
+## Files that a release no longer has
+
+The updater only adds and replaces files. The new system removes the others
+after its first complete start: svc runs `sysupdate retire` before it prepares
+Windows and Android programs. The desktop does not wait for it.
+
+`/System/retired-files` names every file of a published release that the
+current one does not have, with its size and SHA-256. A file goes only if all
+three match, and its folder only if nothing else is in it. Changed files stay
+and are named in the system log. Everything that is not in the list, such as
+people's own files, is never touched. If the power fails, the next start
+continues. A list that was worked through is not used again.
+
+After a release, add its manifest and write the list again:
+
+```bash
+python3 scripts/retired_files.py NEW_MANIFEST OLD_MANIFEST... --without /System/axe
+```
+
+Name the manifests of all published versions, also of those for testers. The
+files of Android below `/System/axe` stay out of the list until a version
+brings its new Android.
+
+`scripts/pack_update.py` stops if a file in the list is part of the system
+again. Programs that got another name are handled earlier: init removes the
+former bundle once the new one is complete (system/init/src/retire_code.rs).
 
 Drives with a CoreFS partition after the system still start, but the partition
 itself can no longer be opened. If the system itself is on a CoreFS partition,

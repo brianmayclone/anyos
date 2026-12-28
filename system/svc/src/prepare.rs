@@ -8,6 +8,11 @@ use anyos_std::{fs, println, process};
 
 /// The first start of such a program does the same work if this did not happen.
 pub fn run() {
+    // Android must not find libraries of an earlier release.
+    let tid = process::spawn("/System/bin/sysupdate", "sysupdate retire");
+    if tid != 0 && tid != u32::MAX && process::waitpid(tid) != 0 {
+        println!("svc: files of an earlier release are still there");
+    }
     // Custom layouts and failed updates still use the normal launch path.
     spawn("/System/bin/wxe", "wxe --prepare-system", "WXE");
     // AXE is optional. Only locally installed runtime files are read. There

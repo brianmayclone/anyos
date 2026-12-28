@@ -16,6 +16,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Touchpads behave more as under Linux.** The right one of two separate buttons now makes a right click, the left one no longer does. A touchpad that does not confirm its reset or refuses a setting is used all the same, and one whose interrupt does not work is asked regularly instead. The pointer no longer jumps if the touchpad does not report that a finger was lifted. Checked with the descriptions of twelve touchpads from the tests of Linux, not yet on a notebook.
 - **Sound may now work on more notebooks with Intel chipsets**, such as the Lenovo LOQ 16IRH8. Some firmware leaves the sound controller asleep, switched off or without an address, and anyOS gave up on it without a message. It now sets the controller up itself, and the system log names the step that fails. Checked with models and in a virtual machine, not yet on such a notebook.
 - **Device Manager names the graphics, sound and Wi-Fi devices of the Lenovo LOQ 16IRH8**, also when no driver uses them.
+- **Updates tidy up.** Programs and files that earlier versions had installed and that no longer belong to anyOS are removed once, after the first start of the new version. Files that somebody changed stay and are named in the system log.
+- `tar` takes its options without a dash, too: `tar xzf archive.tar.gz`.
 
 ## 0.5.7570 (2026-12-28)
 

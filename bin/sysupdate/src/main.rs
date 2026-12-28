@@ -8,6 +8,7 @@ use anyos_std::{fs, json::Value, println, process};
 use libdevices::{drivers, model, windows};
 use libtls::crypto;
 mod release;
+mod retired;
 mod roots;
 use release::{verify, KEY_BYTES};
 
@@ -102,6 +103,9 @@ fn run() -> Result<()> {
     let action = args.next().unwrap_or("check");
     if action == "roots" {
         return roots::update();
+    }
+    if action == "retire" {
+        return if process::getuid() == 0 { retired::remove() } else { Err("admin") };
     }
     if action == "windows-list" {
         return windows_update::list(args.next() == Some("new"));

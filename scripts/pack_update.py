@@ -103,6 +103,12 @@ def package(root, kernel, dest, version, *, manifest_only=False):
                 target.write(content)
     if size > 2**31 - 1 or not kernel.stat().st_size:
         raise ValueError("Invalid payload size or missing kernel")
+    retired = root / "System/retired-files"
+    if retired.exists():
+        lines = [line for line in retired.read_text("ascii").splitlines() if not line.startswith("#")]
+        back = sorted({line.split("\t")[2] for line in lines if line.split("\t")[2].lower() in names})
+        if back:
+            raise ValueError(f"The system would remove its own files, run scripts/retired_files.py: {back[:5]}")
     header = f"ANYOS-1\tx86_64\t{version}\t{size}\n"
     if len(files) > 8192:
         raise ValueError("Too many files for the system updater")
