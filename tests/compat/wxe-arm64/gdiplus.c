@@ -333,6 +333,53 @@ static void layout(void *g, void *font, void *brush) {
     CHECK(254, !GdipDeleteStringFormat(fmt));
 }
 
+API int GdipSetPixelOffsetMode(void *, int);
+API int GdipFlattenPath(void *, void *, float);
+API int GdipCreatePath(int, void **);
+API int GdipAddPathBezierI(void *, int, int, int, int, int, int, int, int);
+API int GdipClosePathFigure(void *);
+API int GdipFillPath(void *, void *, void *);
+API int GdipSetClipPath(void *, void *, int);
+API int GdipSetClipRectI(void *, int, int, int, int, int);
+API int GdipDeletePath(void *);
+API int GdipResetClip(void *);
+
+static void curved_clip(void *g, void *brush) {
+    const U white = 0xffffffff, red = 0xffff0000;
+    static U mask[H][PITCH];
+    void *path;
+    // Sample at pixel centers, as the region rasterizer does.
+    CHECK(18, !GdipSetPixelOffsetMode(g, 4));
+    CHECK(20, !GdipCreatePath(0, &path));
+    CHECK(21, !GdipAddPathBezierI(path, 12, 32, 36, 0, 60, 0, 84, 32));
+    CHECK(22, !GdipClosePathFigure(path));
+    CHECK(23, !GdipGraphicsClear(g, white) && !GdipFillPath(g, brush, path));
+    // x = 12 + 72t, y = 8 + (x-48)^2/54. Allow one pixel at the
+    // flattened curve, then compare the two rasterizations everywhere.
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            U pixel = mask[y][x] = pixels[y][x];
+            int dx = 2*x + 1 - 96, delta = 108*(2*y + 1 - 16) - dx*dx;
+            if (x >= W) CHECK(24, pixel == 0);
+            else if (y >= 32 || delta < -216) CHECK(25, pixel == white);
+            else if (delta > 216) CHECK(26, pixel == red);
+        }
+    // Match FillPath flatness for an exact edge comparison.
+    CHECK(19, !GdipFlattenPath(path, 0, 0.1f));
+    CHECK(27, !GdipGraphicsClear(g, white) && !GdipSetClipPath(g, path, 0));
+    CHECK(28, !GdipDeletePath(path)); // the clip must own its geometry
+    CHECK(29, !GdipSetClipRectI(g, 48, 0, 48, H, 1));
+    CHECK(30, !GdipFillRectangleI(g, brush, 0, 0, W, H));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x)
+            CHECK(31, pixels[y][x] == (x < 48 ? white : mask[y][x]));
+    CHECK(34, !GdipSetPixelOffsetMode(g, 0));
+    CHECK(32, !GdipResetClip(g) && !GdipFillRectangleI(g, brush, 0, 0, W, H));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x)
+            CHECK(33, pixels[y][x] == (x < W ? red : 0));
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -355,6 +402,8 @@ void mainCRTStartup(void) {
             if (y == 5 && x >= 5 && x <= 15) expected = blue;
             CHECK(109, pixels[y][x] == expected);
         }
+
+    curved_clip(g, brush);
 
     // Like windows_gdip_text.c, allow different glyph outlines but require
     // red ink near the left edge and a clean area beyond the two glyphs.

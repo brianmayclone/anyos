@@ -191,6 +191,12 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The GraphicsPath probe fills a closed cubic Bézier and checks its
+analytic boundary with one pixel of tolerance. It matches pixel-center
+sampling and flattening tolerance before comparing every pixel of a
+path/rectangle clip intersection against the corresponding fill mask.
+It deletes the path before painting, resets the clip and checks padding.
+
 The text probe measures a two-line wrap and a one-line height limit.
 It checks both rows of ink, near/center/far placement on both axes and
 the entire character-trimmed bitmap against an explicit “WW...” rendering.
