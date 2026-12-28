@@ -115,15 +115,22 @@ disposable disk overlay at 1024 × 768.
   scene continued to animate, but the menu choices remained outside the
   visible area at 70, 105 and 145 seconds after launch.
 
-Two more Venus runs reached the truck beyond the beach. One displayed
+Two more Venus runs reached the vehicle with the raised hood beyond the beach. One displayed
 the text `Keyboard_Switch` in place of a key icon in the tutorial. In the
 other, the player marker moved from Bud to Terence and the computer took
 over Bud. After quitting and starting the game again on the same overlay,
 the main menu offered Story Mode. Enter opened the level selection with
 Village available. Both launches ended with exit code 0.
 
-These checks did not establish player-controlled combat, saving and
-loading a checkpoint or a sustained frame rate.
+In a longer offline run on the same RTX 5090, Space dismissed the
+character switch prompt. Keyboard input moved the characters and
+switched control during combat by the water. The player score increased
+from 280 to 560 and then 800. The health bars changed, enemies fell and
+play continued to the hut. Escape opened the pause menu. This time WXE
+did not report an exit status within eight seconds of Alt+F4.
+
+The test did not verify saving and loading a checkpoint or establish
+a sustained frame rate.
 Installation through Steam and cloud saves were outside this test.
 
 ## Retests
