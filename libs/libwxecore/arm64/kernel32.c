@@ -93,7 +93,9 @@ EXPORT int GetExitCodeThread(HANDLE handle, DWORD *code) {
     return WxeGetExitCodeThread(handle, code);
 }
 
+int close_token(void *);
 EXPORT int CloseHandle(HANDLE handle) {
+    if (((SIZE_T)handle >> 24) == 0x5a00) return close_token(handle);
     if (NtClose(handle) == 0) return 1;
     SetLastError(6); // NtClose returns STATUS_INVALID_HANDLE on failure.
     return 0;

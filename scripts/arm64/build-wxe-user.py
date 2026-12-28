@@ -13,6 +13,7 @@ src = repo / 'libs/libwxecore'
 arm = src / 'arm64'
 sys.path.insert(0, str(arm))
 from ui_build import build_ui, ui_services
+from kernel_build import KERNEL, kernel
 
 target = 'aarch64-pc-windows-msvc'
 cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
@@ -123,18 +124,18 @@ def portable(work):
     select('rtl', nt)
     select('ucrt', crt)
     select('vcrt', memory)
-    select('compare', 'CompareStringOrdinal')
 
 
 def build(work, out, runtime_only=False):
     stubs(work)
     portable(work)
+    kernel(work, src, cc, run)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
     for name, body, unit in [('WxeProcessStart', 'wxe_process_start', 'process-start'),
                              ('WxeThreadStart', 'wxe_thread_start', 'thread-start')]:
         run('clang', '-target', target, '-DNAME=' + name, '-DBODY=' + body, '-c', arm / 'start.S',
             '-o', work / (unit + '.obj'))
-    for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32',
+    for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32', 'arm64/kernel_ext',
                  'arm64/process', 'arm64/sync', 'arm64/threads', 'arm64/cxxmeta', 'arm64/cxxrt', 'arm64/cxxrt_tls'):
         run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
     run(*cxx, arm / 'cxxrt_ops.cpp', '-o', work / 'cxxrt_ops.obj')
@@ -153,8 +154,8 @@ def build(work, out, runtime_only=False):
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 compare process sync threads forward thread-start',
-        'CompareStringOrdinal ' + ' '.join(forward), ['ntdll'])
+    dll('kernel32', 'kernel32 kernel_ext common process sync threads forward thread-start',
+        ' '.join(KERNEL + forward), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
     functions = re.findall(r'^  Name: (\S+)', table, re.M)
