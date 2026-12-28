@@ -110,6 +110,10 @@ fn installed(config: &LxeConfig) -> Result<(Vec<Installed>, BTreeSet<String>)> {
     Ok((all, own))
 }
 
+fn parent(path: &str) -> &str {
+    path.trim_start_matches('/').rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 /// Leaves out the paths that a package other than `removed` lists as well.
 pub(super) fn keep_shared(
     config: &LxeConfig,
@@ -117,6 +121,15 @@ pub(super) fn keep_shared(
     paths: &mut Vec<String>,
 ) -> Result<()> {
     let folder = linux_path_in_rootfs(&config.rootfs, "/var/lib/dpkg/info");
+    // Names that differ only in letter case are two files, if one of them has
+    // a stored name. Otherwise they are the same file and stay, also when the
+    // folder is written in another way, such as /bin and /usr/bin.
+    let mut names = crate::case_names::CaseNames::load(&config.rootfs);
+    let mut on_disk = |path: &str| {
+        removal::same_file(&names.place(path.trim_start_matches('/'), false, |rel| {
+            package::installed_payload_path_exists(&config.rootfs, rel)
+        }))
+    };
     let mut left: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in paths.drain(..) {
         left.entry(removal::same_file(&path)).or_default().push(path);
@@ -131,7 +144,10 @@ pub(super) fn keep_shared(
         let text = fs::read_to_string(&format!("{folder}/{}", entry.name))
             .map_err(|_| "could not read the list of packages")?;
         for line in text.lines() {
-            left.remove(&removal::same_file(line));
+            if let Some(paths) = left.get_mut(&removal::same_file(line)) {
+                let kept = on_disk(line);
+                paths.retain(|path| parent(path) == parent(line) && on_disk(path) != kept);
+            }
         }
     }
     paths.extend(left.into_values().flatten());
