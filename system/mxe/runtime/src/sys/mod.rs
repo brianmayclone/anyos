@@ -12,6 +12,7 @@ pub mod errno;
 pub mod exception;
 pub mod extra;
 pub mod names;
+pub mod fork;
 pub mod fs;
 pub mod given;
 pub mod group;

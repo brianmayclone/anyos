@@ -5,6 +5,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <signal.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <sys/mman.h>
+#include <sys/event.h>
 /* A child must not inherit locks of threads that it does not have. Here they
  * run new code all the time, which the translator for ARM64 has to translate. */
 #define F(n) __attribute__((noinline)) static double f##n(double x) { for (int i = 0; i < 3; i++) x = x * n + i; return x; }
@@ -25,6 +29,21 @@ static int storm(void) {
   for (int i = 0; i < 2000 && ended < MANY; i++) usleep(5000);
   signal(SIGCHLD, SIG_DFL); alarm(0); if (ended != MANY) printf("FAIL %d of %d ended\n", ended, MANY); return ended == MANY;
 }
+/* What children do before they start a program, while threads of the parent do the same. */
+static _Atomic int over;
+static int descriptors(void) { int d = dup(0), q = kqueue(); return d >= 0 && q >= 0 && !close(d) && !close(q); }
+static int memory(void) { void *p = mmap(0, 1 << 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); return p != MAP_FAILED && !mprotect(p, 1 << 16, PROT_READ) && !munmap(p, 1 << 16); }
+static int names(void) { return dlsym(RTLD_DEFAULT, "getpid") && !dlsym(RTLD_DEFAULT, "there is no such name"); }
+static int ports(void) { mach_port_t p = 0; return !mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p) && !mach_port_mod_refs(mach_task_self(), p, MACH_PORT_RIGHT_RECEIVE, -1); }
+static int keys(void) { pthread_key_t k; return !pthread_key_create(&k, 0) && !pthread_key_delete(k); }
+static int (*const does[])(void) = {descriptors, memory, names, ports, keys};
+static const char *const called[] = {"descriptors", "memory", "names", "ports", "keys"};
+static void *busy(void *p) { while (!over) does[(size_t)p](); return 0; }
+static int same_work(size_t what) {
+  over = 0; pthread_t t[4]; for (int i = 0; i < 4; i++) pthread_create(t + i, 0, busy, (void *)what);
+  int good = 0; for (int i = 0; i < 100; i++) { pid_t c = fork(); if (!c) { alarm(5); _exit(does[what]() ? 7 : 1); } int s = 0; waitpid(c, &s, 0); if (s == 7 << 8) good++; else { printf("FAIL child %d of %s: status %x\n", i, called[what], s); break; } }
+  over = 1; for (int i = 0; i < 4; i++) pthread_join(t[i], 0); return good == 100;
+}
 int main(void) { pthread_t t[6]; for (int i = 0; i < 6; i++) pthread_create(t + i, 0, work, 0); int good = 0;
   for (int i = 0; i < 100; i++) { pid_t c = fork(); if (!c) { alarm(5); volatile double d = all(2); (void)d; _exit(7); } int s; waitpid(c, &s, 0); good += WIFEXITED(s) && WEXITSTATUS(s) == 7; if (s != 7 << 8) printf("FAIL child %d: status %x\n", i, s); }
-  for (int i = 0; i < 6; i++) pthread_join(t[i], 0); good += storm(); printf("fork: %d checks, %d failures\n", 101, 101 - good); return good != 101; }
+  for (int i = 0; i < 6; i++) pthread_join(t[i], 0); good += storm(); for (size_t i = 0; i < 5; i++) good += same_work(i); printf("fork: %d checks, %d failures\n", 106, 106 - good); return good != 106; }

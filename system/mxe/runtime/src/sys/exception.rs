@@ -150,6 +150,12 @@ pub unsafe extern "C" fn thread_get_exception_ports(
 }
 
 static OF_PROCESS: Mutex<[Option<Target>; KINDS]> = Mutex::new([None; KINDS]);
+/// The locks that a fork holds, see `fork`.
+pub fn try_hold(held: &mut Vec<super::fork::Held>) -> Option<()> {
+    held.push(super::fork::try_hold(&STOPPED)?);
+    held.push(super::fork::try_hold(&OF_PROCESS)?);
+    Some(())
+}
 
 pub unsafe extern "C" fn task_set_exception_ports(task: u32, mask: u32, port: u32, behavior: u32, flavor: c_int) -> c_int {
     if task != super::mach::TASK_SELF {

@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <atomic>
 #include <new>
-#include <pthread.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -61,8 +60,7 @@ static bool clear(uintptr_t at, uint64_t bytes) {
   }
 }
 static Buffer *whole(uintptr_t at, uint64_t bytes) {
-  static const bool forks = !pthread_atfork([] { lock.lock(); drop_unused(0); }, [] { lock.unlock(); }, [] { lock.unlock(); });
-  if (!forks || !clear(at, bytes)) return nullptr;
+  if (!clear(at, bytes)) return nullptr;
   Buffer *b = buffer(bytes, nullptr, true); if (!b) return nullptr; void *place = b->contents; auto *theirs = reinterpret_cast<char *>(at);
   if (!exchange(place, theirs, bytes)) { release(b); return nullptr; }
   b->place = place; b->contents = theirs; shared[at] = b; sharing = true; return b;
@@ -81,6 +79,8 @@ static void forget(uintptr_t at, uint64_t bytes) {
 /// The program gives this memory back. Nobody shares any memory until `mxe_metal_left`, in between it is unmapped.
 extern "C" void mxe_metal_leave(uintptr_t at, uint64_t bytes) { lock.lock(); if (bytes) { forget(at, bytes); forget_copied(at, bytes); } }
 extern "C" void mxe_metal_left() { lock.unlock(); }
+/// The program makes a child, see sys/fork.rs. False if another thread is busy here. `mxe_metal_left` ends it, on both sides.
+extern "C" bool mxe_metal_forks() { if (!lock.try_lock()) return false; drop_unused(0); return true; }
 /// Another process gets this memory, or it gets a second address. Buffers in use go on with copies.
 extern "C" void mxe_metal_apart(uintptr_t at, uint64_t bytes) {
   if (!sharing) return; Device *d = device(); std::lock_guard<std::mutex> no_commands(d->submitting); { std::lock_guard<std::mutex> one(lock); if (clear(at, bytes)) return; } if (!d->lost) d->good(d->QueueWaitIdle(d->queue));

@@ -72,6 +72,10 @@ struct Queue {
 /// Copies of a descriptor lead to the same queue.
 static QUEUES: Mutex<Option<HashMap<c_int, Arc<Mutex<Queue>>>>> = Mutex::new(None);
 
+pub fn try_hold() -> Option<super::fork::Held> {
+    super::fork::try_hold(&QUEUES)
+}
+
 fn queue_of(kq: c_int) -> Option<Arc<Mutex<Queue>>> {
     QUEUES.lock().unwrap().as_ref()?.get(&kq).cloned()
 }

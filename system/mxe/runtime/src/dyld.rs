@@ -96,6 +96,10 @@ impl std::ops::DerefMut for Guard {
     }
 }
 
+pub fn try_hold() -> Option<crate::sys::fork::Held> {
+    crate::sys::fork::try_hold(&DYLD)
+}
+
 pub fn lock() -> Guard {
     let mut guard = DYLD.lock().unwrap();
     guard.get_or_insert_with(Dyld::default);
@@ -211,6 +215,7 @@ impl Dyld {
         let slices = libmacho::slices(data).map_err(text)?;
         if self.images.is_empty() {
             choose(&slices, path)?;
+            crate::sys::fork::init();
             crate::place::release();
         }
         let slice = slices.iter().find(|s| s.cpu == processor()).ok_or("no code for this kind of program in this file")?;

@@ -20,7 +20,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
+         "share", "fork", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
@@ -66,6 +66,7 @@ def output(guest, command, path, timeout):
     try:
         guest.command(f"{command} > {path} 2>&1", timeout)
     except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
+        guest.key("ctrl-c")  # else what is typed next goes to the program that hangs
         return str(error)
     return ""
 
@@ -226,7 +227,7 @@ def main():
                               + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")]
                               + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", f"mxe run /System/mxe/root/bin/sh {NATIVE}/reports.sh"] if libraries else [])):
                 path = f"{NATIVE}/out-{len(native)}"
-                native[command] = path, output(guest, command, path, 40)
+                native[command] = path, output(guest, command, path, 90)
         guest.command("sync", 60)
     texts = guest_files.read(disk, [f"{GUEST}/out/{n}" for n in range(len(checks))] + [path for path, _ in native.values()])
     check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")
