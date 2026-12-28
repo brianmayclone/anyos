@@ -13,6 +13,7 @@
 #import <AppKit/NSNibs.h>
 #import <AppKit/NSLayouts.h>
 #import <AppKit/NSTables.h>
+#import <AppKit/NSCollectionView.h>
 #import <AppKit/NSTexts.h>
 #import <AppKit/NSPanels.h>
 #import <AppKit/NSServices.h>

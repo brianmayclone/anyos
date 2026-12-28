@@ -8,6 +8,8 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case collection for a local fixed-grid test or --case collection-input with
+--kernel to exercise its context menu and popover in the guest.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
@@ -215,7 +217,35 @@ def window_input(guest):
     print("PASS guest destination tab after source close", flush=True)
 
 
-GUEST_CASES = {"window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
+def collection_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe collection-input")
+    guest.wait(b"collection ready", 40)
+    time.sleep(.8)
+    guest.send("mouse_move 0 -80")
+    time.sleep(.3)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    guest.wait(b"collection selected", 15)
+    time.sleep(.4)
+    guest.send("mouse_move 0 90")
+    time.sleep(.3)
+    guest.send("mouse_button 2")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    guest.wait(b"context opened", 15)
+    time.sleep(.8)
+    guest.key("down")
+    guest.key("ret")
+    guest.wait(rb"first_present tid=\d+ win=\d+ size=160x90\b", 15)
+    if b"PASS collection-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("collection context menu or popover failed")
+    print("PASS guest collection selection, context action and popover", flush=True)
+
+
+GUEST_CASES = {"collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 
 
@@ -315,7 +345,7 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + SCROLL_PROBES + tuple(GUEST_CASES))
+    cli.add_argument("--case", choices=CASES + ("collection",) + SCROLL_PROBES + tuple(GUEST_CASES))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
@@ -333,6 +363,8 @@ def main():
         program = (args.emit or work / "probe-arm64").resolve()
         cases = [args.case] if args.case else CASES
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
+        if args.case in ("collection", "collection-input"):
+            source = "collection-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:
             guest_test(work, program, args, GUEST_CASES[args.case])
