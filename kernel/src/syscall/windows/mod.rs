@@ -1248,7 +1248,14 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             0
         }),
         0x0290 if named_pipe::lookup(a1).is_some() => return 3,
-        0x0290 => return files::file_type(a1).unwrap_or(0),
+        0x0290 => {
+            // FILE_TYPE_UNKNOWN stands for both, the error tells them apart.
+            let kind = files::file_type(a1);
+            if !matches!(kind, Some(1..)) {
+                write_user_u32(last_error_address(), if kind.is_some() { 0 } else { 6 });
+            }
+            return kind.unwrap_or(0);
+        }
         0x02d4 => return files::volume_information(regs, a1, a2, a3 as u32, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
