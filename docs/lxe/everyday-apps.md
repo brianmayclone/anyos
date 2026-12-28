@@ -37,7 +37,7 @@ does not invalidate a verified save or extraction.
 | 11 | featherpad | 1,077 | 1.3.5-1 | ✓ | ✓ | ✓ | Typed test into a new empty document, saved and reopened the file. Verified its contents in the shell. |
 | 12 | scite | 145 | 5.3.3-1 | ✓ | ✓ | ✓ | Saved and reopened a four-byte document containing test. Verified its contents in the shell. |
 | 13 | lxterminal | 1,689 | 0.4.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
-| 14 | xterm | 10,405 | 379-1 | ✓ | ✓ | ✓ | Ran echo 42 and read 42 in the terminal. The Dock showed a placeholder icon. |
+| 14 | xterm | 10,405 | 379-1 | ✓ | ✓ | ✓ | Ran echo 42 and read 42 in the terminal. The Dock showed a placeholder icon. In an anyOS 0.5.7397 VM, the [menu test](https://github.com/brianmayclone/anyos/issues/2461) first ended with a missing font. With the 0.5.7796 LXE build offering 12-point Latin-1, Ctrl+left-click opened the menu and echo 42 worked again after closing it. |
 | 15 | sakura | 188 | 3.8.6-1 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
 | 16 | xfce4-terminal | 12,428 | 1.0.4-1 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
 | 17 | galculator | 1,081 | 2.1.4-1.2 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |

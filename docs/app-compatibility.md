@@ -196,15 +196,15 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Wireshark 4.0.17](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [wxMaxima 22.12.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Opens and accepts formulas, but never answers. Maxima needs a system call that LXE does not have yet. |
 | [Xarchiver 0.5.4.20-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a TAR file and extracted text via Ctrl+E. The extracted file matched the original and the host reference byte for byte. |
-| xclock (x11-apps 7.7+9) | Linux · LXE | ✓ | ✓ | Both the analog hands and digital time advanced with `-update 1`. |
+| xclock (x11-apps 7.7+9) | Linux · LXE | ✓ | ✓ | Installed in an anyOS 0.5.7397 VM. The stock X11 server rejected `ListFontsWithInfo`. With the 0.5.7796 LXE build, analog hands and digital time advanced with `-update 1`. Xt still warned about missing character sets. |
 | [Xfce Terminal 1.0.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
 | [Xfe 1.45-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed the only file with F2 and checked the directory from the shell. |
 | [xloadimage](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Displayed an image through X11. |
-| xlsfonts (x11-utils 7.7+5) | Linux · LXE | ✓ | ✓ | Listed the metrics of the fixed font with `-l -fn fixed`. |
+| xlsfonts (x11-utils 7.7+5) | Linux · LXE | ✓ | ✓ | Installed in an anyOS 0.5.7397 VM. The stock X11 server rejected `-l -fn fixed`. With the 0.5.7796 LXE build, the command listed the metrics of the fixed font and returned 0. |
 | [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ? | ✓ | Joined Stormkeep with three bots and moved using AMD VirGL. Audio disabled. |
 | [Xournal++ 1.1.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew with the pen, saved the note and exported it as PDF. |
 | [Xpdf 3.04+git20220601-1+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed PDF pages with Page Down and Page Up, then exited cleanly. |
-| [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Opened the Ctrl+left-click menu with the fixed fallback font. Displayed the output of `echo 42`. The Dock icon was a placeholder. |
+| [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | In an anyOS 0.5.7397 VM with LXE built from 0.5.7796, [Ctrl+left-click](https://github.com/brianmayclone/anyos/issues/2461) opened the menu and `echo 42` still worked afterwards. Xt warned about missing Helvetica and used the fixed font. The Dock icon was a placeholder. |
 | [XZoom 0.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ? | Installed from the App Store, opened and removed again. Its window stays black until screen recording is allowed. Magnifying was not checked. |
 | [Zathura 0.5.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF with Shift+G and gg. |
 | [Zim 0.75.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a notebook, wrote a page and found it again after a new start. |
