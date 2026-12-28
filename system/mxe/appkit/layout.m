@@ -34,7 +34,13 @@
 // The clip follows the direction of its document.
 - (BOOL)isFlipped { return [_document isFlipped]; } - (NSView *)documentView { return _document; } - (void)setDocumentView:(NSView *)v { if (v == _document) return; [_document removeFromSuperview]; int k = [self _kind]; _document = v; if (_number && k != [self _kind]) [self _remake]; if (v) [self addSubview:v]; [self _fit]; } - (void)willRemoveSubview:(NSView *)v { if (v == _document) _document = nil; } - (NSRect)documentVisibleRect { return _document ? [_document convertRect:_bounds fromView:self] : NSZeroRect; }
 - (void)scrollToPoint:(NSPoint)p { NSRect d = [_document frame]; p.x = fmax(d.origin.x, fmin(p.x, NSMaxX(d) - _bounds.size.width)); p.y = fmax(d.origin.y, fmin(p.y, NSMaxY(d) - _bounds.size.height)); [self setBoundsOrigin:p]; }
-- (void)scrollWheel:(NSEvent *)e { CGFloat d = [e scrollingDeltaY] * 20; [self scrollToPoint:NSMakePoint(_bounds.origin.x, _bounds.origin.y + ([self isFlipped] ? -d : d))]; }
+- (void)scrollWheel:(NSEvent *)e {
+  CGFloat step = [e hasPreciseScrollingDeltas] ? 1 : 20;
+  NSPoint p = _bounds.origin;
+  p.x -= [e scrollingDeltaX] * step;
+  p.y += [e scrollingDeltaY] * ([self isFlipped] ? -step : step);
+  [self scrollToPoint:p];
+}
 @end
 @implementation NSScrollView { NSClipView *_clip; BOOL _vertical, _horizontal, _hides, _draws; NSUInteger _border; }
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _draws = YES; NSClipView *c = [[[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, r.size.width, r.size.height)] autorelease]; [self setContentView:c]; } return self; }
