@@ -25,6 +25,8 @@ API int EndDialog(H, H);
 API int IsDialogMessageW(H, const Message *);
 API int IsDialogMessageA(H, const Message *);
 API int DestroyWindow(H);
+API H SendDlgItemMessageW(H, int, U, H, H);
+API int GetObjectW(H, int, void *);
 API int SetDlgItemTextW(H, int, const uint16_t *);
 API U GetDlgItemTextW(H, int, uint16_t *, int);
 API int SetDlgItemTextA(H, int, const char *);
@@ -71,6 +73,23 @@ static void modeless(H h, H param) {
     if (!DestroyWindow(h)) ExitProcess(40);
 }
 
+static void images(H module) {
+    enum { STM_GETICON = 0x171, STM_GETIMAGE = 0x173, IMAGE_BITMAP = 0, IMAGE_ICON = 1 };
+    H h = CreateDialogParamW(module, 78, 0, callback, 0);
+    if (!h) ExitProcess(43);
+    H bitmap = SendDlgItemMessageW(h, 11, STM_GETIMAGE, IMAGE_BITMAP, 0);
+    int info[8]; // Win64 BITMAP
+    if (!bitmap || GetObjectW(bitmap, sizeof info, info) != sizeof info ||
+        info[1] != 2 || info[2] != 1) ExitProcess(44);
+    H icon = SendDlgItemMessageW(h, 12, STM_GETIMAGE, IMAGE_ICON, 0);
+    if (!icon || SendDlgItemMessageW(h, 12, STM_GETICON, 0, 0) != icon) ExitProcess(45);
+    if (SendDlgItemMessageW(h, 11, STM_GETICON, 0, 0) ||
+        SendDlgItemMessageW(h, 12, STM_GETIMAGE, IMAGE_BITMAP, 0)) ExitProcess(46);
+    if (!DestroyWindow(h)) ExitProcess(47);
+    // The control owns its template bitmap. The shared icon remains cached.
+    if (GetObjectW(bitmap, sizeof info, info)) ExitProcess(48);
+}
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(0);
     if (!module || CreateDialogParamW(module, 99, 0, callback, 0) ||
@@ -81,5 +100,6 @@ void mainCRTStartup(void) {
     if (DialogBoxParamW(module, 77, 0, callback, 0x100000007ull) != 0x100000007ull ||
         DialogBoxParamA(module, 77, 0, callback, 77) != 77)
         ExitProcess(41);
+    images(module);
     ExitProcess(42);
 }

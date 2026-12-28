@@ -21,13 +21,9 @@ def dialogs(work, src):
     modeless = modeless.replace('DISPATCH_IMPORT int GetSystemMetrics', 'int GetSystemMetrics')
     modeless = modeless.replace('i->title,\n', '(uintptr_t)i->title,\n').replace('f->title, f->style', '(uintptr_t)f->title, f->style')
     modeless = modeless.replace('instance, NULL)', 'instance, 0)')
-    # Reject application bitmap/icon controls before creating any windows.
-    modeless = modeless.replace('    if (parse(data, t)) return t;', '''    if (parse(data, t)) {
-        for (u32 j = 0; j < t->count; ++j)
-            if (t->items[j].image) { free(t); return fail(50), NULL; }
-        return t;
-    }''')
-    modeless = modeless.replace(section(modeless, '        if (i->image)', '        if (!focus'), '')
+    controls = (win / 'controls64.h').read_text()
+    (work / 'static_image_message.h').write_text(section(
+        controls, '        if (b && !b->proc && m >= 0x170', '        if (b && b->proc && b->ending'))
     modeless = modeless.replace('#include "dialog_template.h"', '')
     messages = (src / 'arm64/messages.c').read_text()
     (work / 'dialog_shared.h').write_text('\n'.join((

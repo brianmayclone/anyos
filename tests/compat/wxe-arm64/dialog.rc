@@ -4,3 +4,30 @@ STYLE 0x80000000
 BEGIN
     LTEXT "Initial", 10, 10, 10, 80, 16
 END
+
+78 DIALOGEX 0, 0, 140, 80
+STYLE 0x80000000
+BEGIN
+    CONTROL 201, 11, "Static", 0x5000000e, 10, 10, 12, 12
+    CONTROL 202, 12, "Static", 0x50000003, 30, 10, 12, 12
+END
+
+// RT_BITMAP: two 24-bit pixels (red, blue) and two padding bytes.
+201 2
+BEGIN
+    40L, 2L, 1L, 1, 24, 0L, 8L, 0L, 0L, 0L, 0L,
+    0, 0xffff, 0, 0
+END
+
+// RT_ICON: one opaque green BGRA pixel and a padded AND mask.
+203 3
+BEGIN
+    40L, 1L, 2L, 1, 32, 0L, 4L, 0L, 0L, 0L, 0L,
+    0xff00ff00L, 0L
+END
+
+// RT_GROUP_ICON: a 1x1 image in RT_ICON 203.
+202 14
+BEGIN
+    0, 1, 1, 0x0101, 0, 1, 32, 48L, 203
+END

@@ -41,8 +41,8 @@ typedef struct {
     int erased, destroying, wide;
     u32 framed, framed_ex, caption, size_known, size_state, size_sent;
     int told[4];
-    H modal_result, dialog_font, font;
-    int dialog_unit, modal_state;
+    H modal_result, dialog_font, font, image;
+    int dialog_unit, modal_state, image_owned;
     const u16 *class_name;
     unsigned char *extra;
     struct Subclass64 *subclasses;
@@ -189,7 +189,12 @@ static int attach(H h, const H *cs, int wide) {
     return 1;
 }
 IMPORT int DeleteObject(H);
+IMPORT int WxeControlPixels(H, u32, u32, const u32 *);
+#include "../win32/static_image64.h"
+
 static void detach(H h) {
+    H owned[WINDOWS];
+    unsigned count = 0;
     H font = 0;
     wxe_queue_destroy(h);
     wxe_gdi_destroy(h);
@@ -200,15 +205,20 @@ static void detach(H h) {
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (windows[i].class_name && child_locked(h, windows[i].h)) removed[i] = 1;
     for (unsigned i = 0; i < WINDOWS; ++i)
-        if (removed[i]) windows[i] = (Window64){0};
+        if (removed[i]) {
+            if (windows[i].image_owned) owned[count++] = windows[i].image;
+            windows[i] = (Window64){0};
+        }
     Window64 *b = binding(h);
     if (b) {
         while (b->subclasses) unlink_subclass(&b->subclasses);
+        if (b->image_owned) owned[count++] = b->image;
         font = b->dialog_font;
         free(b->extra);
         *b = (Window64){0};
     }
     leave();
+    while (count) DeleteObject(owned[--count]);
     if (font) DeleteObject(font);
 }
 
@@ -223,6 +233,13 @@ H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
     if (proc) return proc(h, msg, w, l);
+    if (msg >= 0x170 && msg <= 0x173) {
+        u32 m = msg;
+        enter();
+        Window64 *b = binding(h);
+#include "static_image_message.h"
+        leave();
+    }
     if (msg == 0x31) { // WM_GETFONT on native dialog controls
         enter();
         Window64 *b = binding(h);
@@ -247,7 +264,8 @@ static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
         if (!name || !(style & 0x40000000u)) return h;
         enter();
         Window64 *b = binding(0);
-        if (b) *b = (Window64){.h=h, .tid=me(), .wide=wide, .class_name=name,
+        if (!++generation) ++generation;
+        if (b) *b = (Window64){.h=h, .serial=generation, .tid=me(), .wide=wide, .class_name=name,
             .parent=parent, .style=style, .ex=ex, .id=menu, .instance=instance};
         leave();
         if (!b) { WxeDestroyWindow(h); return fail(1158); }
