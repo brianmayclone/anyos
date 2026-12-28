@@ -375,6 +375,29 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Unicode lowercase conversion
+
+On 28 December 2026, the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+ran three programs with `acargo run --format elf`, `ccargo` 0.2.0 and
+`anyrc` 0.1.0 ([#2498](https://github.com/brianmayclone/anyos/issues/2498)).
+The method, function argument and separately built library all produced
+`i` followed by U+0307 for `İ`, mapped `Σ` to `σ` and preserved `中`.
+Repeated calls to `next()` after the last character returned `None`.
+All three programs printed `OK`. No physical anyOS machine was tested.
+
+The [host tests](../../tools/anyrc-hosttests/tests/lowercase.rs) cover
+these cases. A separate host comparison checked all 1,112,064 Unicode
+scalar values against Rust nightly-2026-06-11 (Unicode 17.0.0). Two runs
+of the generator produced identical files. The host build embeds the
+mappings in the compiler. Rebuilding anyrc inside anyOS remains untested
+because guest acargo emulates build scripts.
+
+The original `sort_key("ÄÖÜß")` from `libs/stdlib/src/names.rs` compiled
+in the VM but the test program faulted at address zero (SIGSEGV) before
+printing the expected `aouss`. The command timed out. A separate host
+probe of `"Ab".chars().flat_map(twice)` returned a sum of 0 instead of
+326. Iteration through this chain remains open.
+
 ### Version Requirements (Cargo-compatible)
 
 | Syntax | Meaning |
