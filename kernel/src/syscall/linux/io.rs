@@ -1909,6 +1909,9 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
                     }
                     return 0;
                 }
+                if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
+                    return linux_file_fionread(global_id, arg);
+                }
                 if let crate::fs::fd_table::FdKind::PtySlave { pty_id } = entry.kind {
                     if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, 4) {
                         return linux_err(EFAULT);
@@ -1937,6 +1940,25 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             linux_err(ENOTTY)
         }
     }
+}
+
+/// What is left from the position to the end of a file, below 0 behind the end.
+/// Java reads files with a buffer of this size.
+fn linux_file_fionread(global_id: u32, arg: u64) -> u64 {
+    use crate::fs::file::FileType;
+    let (kind, size, position, _, _) = match crate::fs::vfs::fstat_with_metadata(global_id) {
+        Ok(found) => found,
+        Err(e) => return linux_fs_err(e),
+    };
+    let left = match kind {
+        FileType::Regular => size.wrapping_sub(position) as i32,
+        FileType::Directory => return linux_err(ENOTTY),
+        _ => 0,
+    };
+    if !handlers::helpers::copy_to_user_bytes(arg, &left.to_ne_bytes(), 4) {
+        return linux_err(EFAULT);
+    }
+    0
 }
 
 fn linux_tioclinux(fd: u32, arg: u64) -> u64 {

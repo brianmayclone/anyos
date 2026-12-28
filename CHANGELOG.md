@@ -62,6 +62,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
 - **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 - **Surf: buttons on very simple web pages work.** On pages without any script of their own, commands written directly into a button or into the page did nothing.
+- **Java programs on the Linux side read files completely.** Some took a file for empty, because they were told that nothing is left to read in it.
 
 ## 0.5.7339 (2026-12-28)
 
