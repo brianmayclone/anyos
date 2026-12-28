@@ -2,6 +2,7 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
+pub(crate) mod motion;
 mod references;
 pub mod sprites;
 pub use references::LocalSvgRoots;
@@ -274,6 +275,9 @@ impl PaintKey {
             }
         };
         mix(svg.as_bytes());
+        if let Some(revision) = view.svg_motion.revision(root) {
+            mix(&revision.to_le_bytes());
+        }
         if svg.contains("<text") {
             mix(&crate::font_generation().to_le_bytes());
         }
@@ -498,7 +502,7 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
         ancestors.push(id);
         parent = source.nodes[id].parent;
     }
-    if !css.has_svg_paint && !ancestors.iter().any(|&id| {
+    if !css.has_svg_paint && view.svg_motion.revision(root).is_none() && !ancestors.iter().any(|&id| {
         source.attr(id, "style").is_some_and(|s| {
             s.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"fill"))
                 || s.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"stroke"))
@@ -595,7 +599,8 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
     // inheritance stays inside the SVG tree (e.g. a group with fill=none).
     let mut inherited: [Option<CssValue>; 2] = [None, None];
     let places = page_nodes(source, root, &dom, start);
-    for (id, paints) in css.svg_paints(&dom, source, &ancestors, start).into_iter().enumerate() {
+    for (id, winners) in css.svg_paints(&dom, source, &ancestors, start).into_iter().enumerate() {
+        let paints = winners.map(|d| d.map(|decl| &decl.value));
         let inline = dom.attr(id, "style").map(crate::css::parse_inline_style).unwrap_or_default();
         for (index, attr) in ["fill", "stroke"].into_iter().enumerate() {
             let local = inline.iter().rev().filter(|d| matches!((&d.property, index),
@@ -667,14 +672,18 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
         if id < start {
             continue;
         }
-        for (property, paint) in SVG_PAINTS.iter().zip(paints).skip(4) {
+        for (property, winner) in SVG_PAINTS.iter().zip(winners).skip(4) {
+            let animated = (id > start && !winner.is_some_and(|d| d.important))
+                .then(|| view.svg_motion.value(root, places[id - start], property)).flatten();
+            let paint = animated.or_else(|| winner.map(|d| &d.value));
             let (attr, value) = match (property, paint) {
                 (Property::SvgLook(at), Some(value)) => (crate::css::SVG_LOOKS[usize::from(*at)], value),
                 // The page itself blends the whole drawing.
                 (Property::Opacity, Some(value)) if id > start => ("opacity", value),
                 _ => continue,
             };
-            if inline.iter().any(|d| d.property == *property) {
+            let has_inline = inline.iter().any(|d| d.property == *property);
+            if has_inline && (animated.is_none() || inline.iter().any(|d| d.property == *property && d.important)) {
                 continue;
             }
             let resolved;
@@ -698,7 +707,13 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
             let Some(left) = remaining.checked_sub(attr.len() + text.len() + 4) else { return svg };
             remaining = left;
             let (slot, end) = slots[id - start];
-            if dom.attr(id, attr).is_none() {
+            if has_inline {
+                if let Some((_, to)) = attribute_value(&svg[slot..end], "style") {
+                    let mut edit = alloc::format!(";{attr}:");
+                    escape_xml(&text, &mut edit);
+                    edits.push((slot + to, slot + to, edit));
+                }
+            } else if dom.attr(id, attr).is_none() {
                 let mut edit = alloc::format!(" {attr}=\"");
                 escape_xml(&text, &mut edit);
                 edit.push('"');

@@ -94,6 +94,15 @@ pub(super) fn between(from: &Declaration, to: &Declaration, part: i32, base: Opt
 
 fn blend(property: &Property, from: &CssValue, to: &CssValue, part: i32) -> Option<CssValue> {
     Some(match (from, to) {
+        (CssValue::Keyword(a), CssValue::Keyword(b)) if matches!(property,
+            Property::SvgLook(i) if crate::css::SVG_LOOKS.get(*i as usize) == Some(&"stroke-dashoffset")) => {
+            // Unitless SVG lengths and CSS px share the same user coordinate.
+            let px = |s: &str| s.strip_suffix("px").unwrap_or(s).trim().parse::<f64>().ok().filter(|n| n.is_finite());
+            let (a, b) = (px(a)?, px(b)?);
+            let value = a + (b - a) * f64::from(part) / 1000.;
+            if !value.is_finite() { return None; }
+            CssValue::Keyword(alloc::format!("{value}"))
+        }
         (CssValue::Keyword(a), CssValue::Keyword(b)) if matches!(property, Property::Transform) =>
             CssValue::Keyword(interpolate_transform_value(a, b, part)?),
         (CssValue::None, CssValue::Keyword(b)) if matches!(property, Property::Transform) =>

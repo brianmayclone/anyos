@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Surf updates inline SVG strokes and opacity during CSS animations on the main page and inside frames (#2524).
+
 - The [Arma 2 report](docs/wxe/steam.md#arma-2-offline) now records an access violation during an offline launch separately from the earlier memory error.
 
 - The [Age of Empires II HD test report](docs/wxe/steam.md#age-of-empires-ii-hd-offline) now distinguishes the earlier match launched from the Steam library from the offline tests that could not confirm a game menu.

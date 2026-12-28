@@ -9,6 +9,9 @@
 //! - External image discovery and submission to the network worker
 //! - SVG rasterisation and raster image decoding helpers for worker threads
 
+mod animated;
+pub(crate) use animated::refresh_animated_drawings;
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -1684,6 +1687,14 @@ pub(crate) fn queue_inline_svgs(
     base_url: &crate::http::Url,
     tab_index: usize,
 ) -> bool {
+    let Some(dom) = webview.dom() else { return false };
+    raster_drawings(webview, base_url, tab_index, 0..dom.nodes.len(), true)
+}
+
+fn raster_drawings(
+    webview: &libwebview::WebView, base_url: &crate::http::Url, tab_index: usize,
+    roots: impl IntoIterator<Item = usize>, full_scan: bool,
+) -> bool {
     let Some(dom) = webview.dom() else {
         return false;
     };
@@ -1706,7 +1717,8 @@ pub(crate) fn queue_inline_svgs(
     let mut reused = 0u32;
     let mut wait = false;
     let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
-    for (node_id, node) in dom.nodes.iter().enumerate() {
+    for node_id in roots {
+        let Some(node) = dom.nodes.get(node_id) else { continue };
         if let libwebview::dom::NodeType::Element {
             tag: libwebview::dom::Tag::Svg,
             attrs,
@@ -1774,7 +1786,9 @@ pub(crate) fn queue_inline_svgs(
         }
     }
 
-    crate::state().tabs[tab_index].inline_svgs_wait = wait;
+    if full_scan {
+        crate::state().tabs[tab_index].inline_svgs_wait = wait;
+    }
     let sprite_count = sprite_urls.len();
     queue_svg_sprite_fetches(tab_index, sprite_urls);
 

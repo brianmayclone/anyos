@@ -90,6 +90,8 @@ impl WebView {
         } else {
             Vec::new()
         };
+        let held = self.js_runtime.completed_animations.iter().map(|(id, _, ds)| (*id, ds));
+        self.svg_motion.update(d, held.chain(self.anim_overrides.iter().chain(&self.running_values).map(|(id, ds)| (*id, ds))));
         if self.anim_overrides.is_empty() && self.running_values.is_empty()
             && self.js_runtime.completed_animations.is_empty()
         {

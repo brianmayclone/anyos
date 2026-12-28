@@ -448,6 +448,7 @@ pub(crate) fn start_anim_timer() {
                 .webview
                 .tick_visual_only(delta_ms as u64)
         };
+        resources::refresh_animated_drawings(active_tab);
         if st.tabs.get(active_tab).is_some_and(|tab| tab.webview.has_effect_events()) {
             schedule_js_runtime_timer();
         }

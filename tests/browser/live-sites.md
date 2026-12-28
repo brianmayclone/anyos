@@ -168,3 +168,31 @@ No query was submitted and no consent button was pressed. The Maps
 and YouTube runs did not establish a time to a usable map or playable
 video. The order reversed between runs on YouTube. These samples do
 not establish a consistent speed improvement.
+
+## Public test widget after the frame timer change (#2524)
+
+On 2026-12-28 Surf 0.6.7938 ran in a fresh QEMU overlay of anyOS
+0.6.7900 (`22acbee0c433`, 4 GiB, 1024 × 768, dark desktop). The same
+local page loaded the official Turnstile script with the public test key.
+The first sample at about 3 seconds showed the ready and success callbacks.
+The German success label “Erfolg!” was visible at the 6, 9, 15, 24 and
+40 second samples. A green disk remained without a distinct check mark.
+The public testing documentation loaded behind a cookie notice whose
+top and bottom controls were partially clipped after 15 seconds.
+No cookie choice was made. This check covers the test key and display
+only. No real challenge or account was used.
+
+## Animated SVG checks (#2524)
+
+On 2026-12-28 a local test displayed five separate drawings directly,
+in a same-origin frame and in a frame on another port. A timer changed a
+class after 700 ms. Two 400 ms CSS animations revealed a stroke by
+changing its dash offset and another by changing its opacity. The final
+drawing stayed hidden as a control.
+
+On the light desktop of anyOS 0.6.7900 (QEMU, `22acbee0c433`, 4 GiB,
+1024 × 768), the six-second samples with Surf 0.6.7938 showed only the
+static and class-controlled checks. Surf 0.6.8100 showed all four
+expected checks in each location. The host tests also covered cancellation,
+important declarations and reuse of the final image after an animation
+without forward fill. These local drawings do not test a real challenge.

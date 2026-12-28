@@ -832,6 +832,7 @@ pub struct WebView {
     /// Pending animation/transition overrides to apply during the next relayout.
     /// Each entry is (node_id, declarations_to_overlay).
     anim_overrides: Vec<(usize, Vec<css::Declaration>)>,
+    svg_motion: inline_svg::motion::Motion,
     /// The same for a layout that is not part of an animation frame.
     running_values: Vec<(usize, Vec<css::Declaration>)>,
     /// Per-node scroll offsets set via JS `element.scrollTop`/`scrollLeft`.
@@ -1007,6 +1008,7 @@ impl WebView {
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
             resolved_selector_state: style::SelectorState::default(),
             anim_overrides: Vec::new(),
+            svg_motion: Default::default(),
             running_values: Vec::new(),
             scroll_offsets: Vec::new(),
             smooth_scrolls: Vec::new(),
@@ -1291,6 +1293,7 @@ impl WebView {
         self.waiting_embedded.clear();
         self.clear_late();
         self.frame_svg = None;
+        self.svg_motion = Default::default();
         self.selection_drag = None;
         self.last_press = (0, 0, 0, 0);
         // Clear rendered UI controls.
@@ -2957,6 +2960,10 @@ impl WebView {
             let (any_active, overrides) = self
                 .js_runtime
                 .advance_animations(delta_ms, &self.keyframes, &self.resolved_styles_cache);
+            if let Some(dom) = self.dom_val.as_ref() {
+                let held = self.js_runtime.completed_animations.iter().map(|(id, _, ds)| (*id, ds));
+                self.svg_motion.update(dom, held.chain(overrides.iter().map(|(id, ds)| (*id, ds))));
+            }
             if !overrides.is_empty() {
                 let seen = self.seen_animations(&overrides);
                 if !seen.is_empty() && !self.paint_animation_frame(&seen) {
@@ -3065,6 +3072,7 @@ impl WebView {
         self.waiting_embedded.clear();
         self.clear_late();
         self.frame_svg = None;
+        self.svg_motion = Default::default();
         self.images.clear();
         self.dom_val = None;
         self.layout_root = None;

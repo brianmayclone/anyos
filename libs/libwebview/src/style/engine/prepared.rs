@@ -529,7 +529,7 @@ pub(crate) const SVG_PAINTS: [Property; 5 + crate::css::SVG_LOOKS.len()] = [
     Property::SvgLook(5), Property::SvgLook(6), Property::SvgLook(7), Property::SvgLook(8), Property::SvgLook(9),
     Property::SvgLook(10),
 ];
-type SvgPaints<'a> = [Option<&'a CssValue>; SVG_PAINTS.len()];
+type SvgPaints<'a> = [Option<&'a Declaration>; SVG_PAINTS.len()];
 
 #[derive(Clone)]
 pub struct PreparedStylesheets {
@@ -923,7 +923,7 @@ impl PreparedStylesheets {
                             {
                                 continue;
                             }
-                            *winner = Some((key, &d.value));
+                            *winner = Some((key, d));
                         }
                     }
                 }
