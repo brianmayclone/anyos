@@ -7,7 +7,38 @@
 
 extern id MTLCreateSystemDefaultDevice(void);
 typedef struct { NSUInteger width, height, depth; } GroupSize;
+typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
+@interface MTLTextureDescriptor : NSObject
++ (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m;
+@property NSUInteger usage;
+@end
+@interface MTLRenderPassDescriptor : NSObject
++ (id)renderPassDescriptor;
+@property (readonly) NSArray *colorAttachments;
+@end
 @protocol Metal <NSObject>
+- (void)setVertexFunction:(id)f;
+- (void)setFragmentFunction:(id)f;
+- (NSArray *)colorAttachments;
+- (void)setPixelFormat:(NSUInteger)f;
+- (void)setTexture:(id)t;
+- (void)setLoadAction:(NSUInteger)v;
+- (void)setStoreAction:(NSUInteger)v;
+- (id)newTextureWithDescriptor:(id)d;
+- (void)getBytes:(void *)p bytesPerRow:(NSUInteger)r fromRegion:(Box)g mipmapLevel:(NSUInteger)l;
+- (id)newRenderPipelineStateWithDescriptor:(id)d error:(NSError **)e;
+- (id)renderCommandEncoderWithDescriptor:(id)d;
+- (void)setRenderPipelineState:(id)p;
+- (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setMaxVertexBufferBindCount:(NSUInteger)n;
+- (void)setMaxFragmentBufferBindCount:(NSUInteger)n;
+- (id)indirectRenderCommandAtIndex:(NSUInteger)i;
+- (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n
+         instanceCount:(NSUInteger)c baseInstance:(NSUInteger)b;
+- (void)drawIndexedPrimitives:(NSUInteger)p indexCount:(NSUInteger)n indexType:(NSUInteger)t
+                 indexBuffer:(id)i indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)c
+                  baseVertex:(NSInteger)v baseInstance:(NSUInteger)b;
 - (NSUInteger)argumentBuffersSupport;
 - (id)newArgumentEncoderWithArguments:(NSArray *)args;
 - (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index;
@@ -57,6 +88,12 @@ typedef struct { NSUInteger width, height, depth; } GroupSize;
 static NSString *const source = @R"(
 #include <metal_stdlib>
 using namespace metal;
+vertex float4 column(uint i [[vertex_id]], constant uint &x [[buffer(0)]]) {
+    return float4(float(x + (i & 1)) * 0.5f - 1.0f, i & 2 ? 1 : -1, 0, 1);
+}
+fragment float4 paint(constant uint &channel [[buffer(0)]]) {
+    return float4(channel == 0 ? 1 : 0, channel == 1 ? 1 : 0, channel == 2 ? 1 : 0, 1);
+}
 struct Table {
     const device uint *values [[id(0)]];
     uint bias [[id(1)]];
@@ -68,6 +105,71 @@ kernel void lookup(constant Table &table [[buffer(0)]], device uint *result [[bu
 )";
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "Metal feature probe failed at line %d: %s\n", __LINE__, #test); return 1; } } while (0)
+static int checkRender(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    id<Metal> config = [NSClassFromString(@"MTLRenderPipelineDescriptor") new];
+    [config setVertexFunction:[library newFunctionWithName:@"column"]];
+    [config setFragmentFunction:[library newFunctionWithName:@"paint"]];
+    [config setSupportIndirectCommandBuffers:YES];
+    [[config colorAttachments][0] setPixelFormat:70];
+    NSError *error = nil;
+    id<Metal> pipeline = [device newRenderPipelineStateWithDescriptor:config error:&error];
+    CHECK([pipeline supportIndirectCommandBuffers]);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:32 height:8 mipmapped:NO];
+    d.usage = 5;
+    id<Metal> texture = [device newTextureWithDescriptor:d];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    id<Metal> attachment = pass.colorAttachments[0];
+    [attachment setTexture:texture];
+    [attachment setLoadAction:2];
+    [attachment setStoreAction:1];
+
+    // Slots 0 and 2 would paint over the clear strip if range/reset failed.
+    id<Metal> desc = [NSClassFromString(@"MTLIndirectCommandBufferDescriptor") new];
+    [desc setCommandTypes:1|2];
+    [desc setMaxVertexBufferBindCount:1];
+    [desc setMaxFragmentBufferBindCount:1];
+    id<Metal> icb = [device newIndirectCommandBufferWithDescriptor:desc maxCommandCount:4 options:0];
+    CHECK(icb && ![icb indirectComputeCommandAtIndex:0]);
+    const uint32_t cols[] = {0, 1, 2, 3};
+    const uint16_t order[] = {99, 99, 0, 1, 2, 2, 1, 3};
+    id<Metal> data = [device newBufferWithLength:sizeof cols options:0];
+    id<Metal> indices = [device newBufferWithLength:sizeof order options:0];
+    memcpy([data contents], cols, sizeof cols);
+    memcpy([indices contents], order, sizeof order);
+    for (unsigned i = 0; i < 4; ++i) {
+        id<Metal> c = [icb indirectRenderCommandAtIndex:i];
+        [c setRenderPipelineState:pipeline];
+        [c setVertexBuffer:data offset:i == 1 ? 0 : i == 3 ? 4 : 12 atIndex:0];
+        [c setFragmentBuffer:data offset:i == 1 ? 4 : 0 atIndex:0];
+        if (i == 3)
+            [c drawIndexedPrimitives:3 indexCount:6 indexType:0 indexBuffer:indices indexBufferOffset:4
+                       instanceCount:1 baseVertex:0 baseInstance:0];
+        else [c drawPrimitives:4 vertexStart:0 vertexCount:4 instanceCount:1 baseInstance:0];
+    }
+    [icb resetWithRange:NSMakeRange(2,1)];
+    [desc setInheritBuffers:YES];
+    [desc setInheritPipelineState:YES];
+    id<Metal> inherited = [device newIndirectCommandBufferWithDescriptor:desc maxCommandCount:1 options:0];
+    [[inherited indirectRenderCommandAtIndex:0] drawPrimitives:4 vertexStart:0 vertexCount:4 instanceCount:1 baseInstance:0];
+    id<Metal> buffer = [queue commandBuffer], enc = [buffer renderCommandEncoderWithDescriptor:pass];
+    [enc setRenderPipelineState:pipeline];
+    [enc setVertexBuffer:data offset:8 atIndex:0];
+    [enc setFragmentBuffer:data offset:8 atIndex:0];
+    [enc executeCommandsInBuffer:icb withRange:NSMakeRange(1,3)];
+    [enc executeCommandsInBuffer:inherited withRange:NSMakeRange(0,1)];
+    [enc endEncoding];
+    [buffer commit];
+    [buffer waitUntilCompleted];
+    CHECK([buffer status] == 4);
+    uint32_t pixels[8][32];
+    [texture getBytes:pixels bytesPerRow:128 fromRegion:(Box){0,0,0,{32,8,1}} mipmapLevel:0];
+    const uint32_t expected[] = {0x00ff00, 0x0000ff, 0xff0000, 0};
+    for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 32; ++x)
+        CHECK((pixels[y][x] & 0xffffff) == expected[x/8]);
+    puts("PASS render ICB direct+indexed, inherited draw and clear, 256 pixels");
+    return 0;
+}
+
 int main(void) {
     @autoreleasepool {
         id<Metal> device = MTLCreateSystemDefaultDevice();
@@ -168,7 +270,7 @@ int main(void) {
         // Two independent slots, one reset command, one out-of-range slot,
         // and a second ICB inheriting the caller's original bindings.
         id<Metal> desc = [NSClassFromString(@"MTLIndirectCommandBufferDescriptor") new];
-        [desc setCommandTypes:1];
+        [desc setCommandTypes:1|32];
         CHECK(![device newIndirectCommandBufferWithDescriptor:desc maxCommandCount:4 options:0]);
         [desc setCommandTypes:32|64];
         [desc setMaxKernelBufferBindCount:2];
@@ -209,6 +311,7 @@ int main(void) {
         }
         CHECK(out[Count] == UINT32_MAX);
         puts("PASS compute ICB groups+threads, range, reset and inheritance");
+        CHECK(!checkRender(device, library, queue));
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;

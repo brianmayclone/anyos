@@ -105,12 +105,17 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEBlitEncoder : MXEEncoder
 @end
-@interface MXEStateEncoder : MXEEncoder { @public MXEMetalState _state; MXEMetalStage _tiles; }  // what the functions for tiles get
+@interface MXEStateEncoder : MXEEncoder { @public MXEMetalState _state; MXEMetalStage _tiles; BOOL _indirect; }  // what the functions for tiles get
 @end
 @interface MXERenderEncoder : MXEStateEncoder
+- (void)setRenderPipelineState:(MXEPipelineState *)p;
+- (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)c baseInstance:(NSUInteger)b;
+- (void)drawIndexedPrimitives:(NSUInteger)p indexCount:(NSUInteger)n indexType:(NSUInteger)t indexBuffer:(MXEBuffer *)i indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)c baseVertex:(NSInteger)v baseInstance:(NSUInteger)b;
 - (id)initWithCommands:(MXECommandBuffer *)c pass:(MTLRenderPassDescriptor *)p;
 @end
-@interface MXEComputeEncoder : MXEStateEncoder { @public BOOL _indirect; }
+@interface MXEComputeEncoder : MXEStateEncoder
 - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
 - (void)setComputePipelineState:(MXEPipelineState *)p;
 - (void)dispatchThreadgroups:(MTLSize)n threadsPerThreadgroup:(MTLSize)g;
