@@ -6,6 +6,7 @@ import subprocess
 EXPORTS = """
 GetDC GetWindowDC ReleaseDC FillRect FrameRect InvertRect GetSysColorBrush
 DrawTextA DrawTextW DrawTextExW wxe_dc_present wxe_gdi_destroy wxe_gdi_hooks
+PlayEnhMetaFile PlayEnhMetaFileRecord EnumEnhMetaFile
 CreateEnhMetaFileW GetEnhMetaFileW SetEnhMetaFileBits
 CloseEnhMetaFile CopyEnhMetaFileW DeleteEnhMetaFile GetEnhMetaFileBits GetEnhMetaFileHeader
 EnumFontFamiliesExW ExtSelectClipRgn GdiComment PolyPolygon SetPolyFillMode
@@ -49,12 +50,12 @@ def build_gdi(work, src, cc):
     # excludes unrelated display management, layered windows and WGL.
     units = []
     for name in ('win32/dib_mirror', 'win32/text_cache',
-                 'win32/metafile/file', 'win32/metafile/record', 'arm64/gdi_bind'):
+                 'win32/metafile/file', 'win32/metafile/record', 'win32/metafile/play', 'arm64/gdi_bind'):
         obj = work / ('gdi-' + name.rsplit('/', 1)[-1] + '.bc')
         options = ['-D__declspec(x)=']
         if name == 'arm64/gdi_bind':
             options += ['-I', src / 'arm64/gdi_include', '-I', work]
-        if name == 'win32/metafile/record':
+        if name in ('win32/metafile/record', 'win32/metafile/play'):
             options += ['-D__builtin_ia32_pause()=__asm__ volatile ("yield")']
         if name == 'win32/metafile/file':
             options += ['-Wno-unused-value']

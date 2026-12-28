@@ -89,3 +89,11 @@ int wxe_large_text(const uint16_t *text, int n, void *request) {
     (void)request;
     return fail_with(50);
 }
+
+// EMF text records can contain DirectWrite glyph indices instead of UTF-16.
+// Without the face table, report no mapping rather than drawing a code point.
+unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
+    (void)id;
+    (void)out;
+    return 0;
+}
