@@ -1,0 +1,13 @@
+EmptyWorkingSet=forward:kernel32.dll!K32EmptyWorkingSet
+GetPerformanceInfo=forward:kernel32.dll!K32GetPerformanceInfo
+EnumProcesses=forward:wxegdi.dll!K32EnumProcesses
+EnumProcessModules=forward:kernel32.dll!K32EnumProcessModules
+EnumProcessModulesEx=forward:kernel32.dll!K32EnumProcessModulesEx
+GetModuleBaseNameW=forward:kernel32.dll!K32GetModuleBaseNameW
+GetProcessMemoryInfo=forward:kernel32.dll!K32GetProcessMemoryInfo
+GetModuleFileNameExA=forward:kernel32.dll!K32GetModuleFileNameExA
+GetModuleInformation=forward:kernel32.dll!K32GetModuleInformation
+GetModuleFileNameExW=forward:kernel32.dll!K32GetModuleFileNameExW
+GetProcessImageFileNameA=forward:kernel32.dll!K32GetProcessImageFileNameA
+GetProcessImageFileNameW=forward:kernel32.dll!K32GetProcessImageFileNameW
+GetMappedFileNameW=forward:kernel32.dll!K32GetMappedFileNameW

@@ -26,7 +26,7 @@ WXE has no original Windows files. A program imports names such as
 programs do this differently.
 
 **64-bit programs (PE32+).** `src/wxedll.rs` generates one DLL file for each
-system DLL while drive C is set up. The route tables in `src/rootfs.rs` say what
+system DLL while drive C is set up. The route tables in `routes/` say what
 stands behind each name:
 
 | Route | Meaning |
@@ -72,7 +72,7 @@ New files follow this layout. Existing files move step by step.
 | `common/AREA/` | Built for both widths. The normal case |
 | `win64/AREA/` | Only for 64-bit programs |
 | `win32/AREA/` | Only for 32-bit programs |
-| `routes/DLL.txt` | The names a system DLL exports |
+| `routes/dll/`, `routes/ui/` | One file for each system DLL with the names it exports. `routes.rs` puts them together |
 
 `AREA` is one of `kernel`, `window`, `gdi`, `text`, `graphics`, `shell`, `com`,
 `rpc`, `xml`, `crypto`, `net`, `installer`, `registry`, `crt`, `media`, `print`.

@@ -1,0 +1,4 @@
+IsDebuggerPresent=forward:kernel32.dll!IsDebuggerPresent
+DebugBreak=forward:kernel32.dll!DebugBreak
+OutputDebugStringA=forward:kernel32.dll!OutputDebugStringA
+OutputDebugStringW=forward:kernel32.dll!OutputDebugStringW

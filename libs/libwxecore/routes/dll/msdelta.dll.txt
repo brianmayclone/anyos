@@ -1,0 +1,3 @@
+ApplyDeltaB=forward:wxegdi.dll!ApplyDeltaB
+CreateDeltaB=forward:wxegdi.dll!CreateDeltaB
+DeltaFree=forward:wxegdi.dll!DeltaFree

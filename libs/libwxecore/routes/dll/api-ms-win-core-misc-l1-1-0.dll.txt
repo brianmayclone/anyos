@@ -1,0 +1,4 @@
+FormatMessageW=forward:kernel32.dll!FormatMessageW
+LocalAlloc=forward:kernel32.dll!LocalAlloc
+LocalFree=forward:kernel32.dll!LocalFree
+Sleep=forward:kernel32.dll!Sleep

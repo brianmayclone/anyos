@@ -1,0 +1,16 @@
+CreateRestrictedToken=forward:advapi32.dll!CreateRestrictedToken
+SetTokenInformation=forward:advapi32.dll!SetTokenInformation
+GetTokenInformation=forward:advapi32.dll!GetTokenInformation
+AllocateAndInitializeSid=forward:advapi32.dll!AllocateAndInitializeSid
+CopySid=forward:advapi32.dll!CopySid
+CreateWellKnownSid=forward:advapi32.dll!CreateWellKnownSid
+IsWellKnownSid=forward:advapi32.dll!IsWellKnownSid
+EqualSid=forward:advapi32.dll!EqualSid
+FreeSid=forward:advapi32.dll!FreeSid
+GetLengthSid=forward:advapi32.dll!GetLengthSid
+GetSidSubAuthority=forward:advapi32.dll!GetSidSubAuthority
+GetSidSubAuthorityCount=forward:advapi32.dll!GetSidSubAuthorityCount
+InitializeAcl=forward:advapi32.dll!InitializeAcl
+IsValidSid=forward:advapi32.dll!IsValidSid
+MakeSelfRelativeSD=forward:advapi32.dll!MakeSelfRelativeSD
+RevertToSelf=forward:advapi32.dll!RevertToSelf

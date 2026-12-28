@@ -1,0 +1,11 @@
+GetFileVersionInfoSizeW=forward:wxegdi.dll!GetFileVersionInfoSizeW
+GetFileVersionInfoSizeA=forward:wxegdi.dll!GetFileVersionInfoSizeA
+GetFileVersionInfoW=forward:wxegdi.dll!GetFileVersionInfoW
+GetFileVersionInfoA=forward:wxegdi.dll!GetFileVersionInfoA
+GetFileVersionInfoSizeExW=forward:wxegdi.dll!GetFileVersionInfoSizeExW
+GetFileVersionInfoSizeExA=forward:wxegdi.dll!GetFileVersionInfoSizeExA
+GetFileVersionInfoExW=forward:wxegdi.dll!GetFileVersionInfoExW
+GetFileVersionInfoExA=forward:wxegdi.dll!GetFileVersionInfoExA
+VerQueryValueW=forward:wxegdi.dll!VerQueryValueW
+VerQueryValueA=forward:wxegdi.dll!VerQueryValueA
+VerLanguageNameW=forward:wxegdi.dll!VerLanguageNameW

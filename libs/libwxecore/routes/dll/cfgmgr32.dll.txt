@@ -1,0 +1,12 @@
+CM_Register_Notification=forward:wxegdi.dll!CM_Register_Notification
+CM_Unregister_Notification=forward:wxegdi.dll!CM_Unregister_Notification
+CM_Locate_DevNodeW=forward:wxegdi.dll!CM_Locate_DevNodeW
+CM_Get_Parent=forward:wxegdi.dll!CM_Get_Parent
+CM_Locate_DevNodeA=forward:wxegdi.dll!CM_Locate_DevNodeA
+CM_Get_Child=forward:wxegdi.dll!CM_Get_Child
+CM_Get_Sibling=forward:wxegdi.dll!CM_Get_Sibling
+CM_Get_Device_IDA=forward:wxegdi.dll!CM_Get_Device_IDA
+CM_Get_Device_IDW=forward:wxegdi.dll!CM_Get_Device_IDW
+CM_Get_DevNode_PropertyW=forward:wxegdi.dll!CM_Get_DevNode_PropertyW
+CM_Get_Device_ID_List_SizeW=forward:wxegdi.dll!CM_Get_Device_ID_List_SizeW
+CM_Get_Device_ID_ListW=forward:wxegdi.dll!CM_Get_Device_ID_ListW

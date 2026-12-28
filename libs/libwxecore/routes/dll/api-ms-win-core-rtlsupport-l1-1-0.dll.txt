@@ -1,0 +1,4 @@
+RtlCaptureContext=forward:kernel32.dll!RtlCaptureContext
+RtlRestoreContext=forward:kernel32.dll!RtlRestoreContext
+RtlLookupFunctionEntry=forward:kernel32.dll!RtlLookupFunctionEntry
+RtlVirtualUnwind=forward:kernel32.dll!RtlVirtualUnwind

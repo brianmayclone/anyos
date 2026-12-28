@@ -1,0 +1,5 @@
+GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
+SetProcessDpiAwareness=forward:wxegdi.dll!SetProcessDpiAwareness
+GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor
+CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
+CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream

@@ -1,0 +1,15 @@
+GetExtendedTcpTable=forward:wxegdi.dll!GetExtendedTcpTable
+GetTcpTable=forward:wxegdi.dll!GetTcpTable
+GetIfEntry=forward:wxegdi.dll!GetIfEntry
+NotifyAddrChange=forward:wxegdi.dll!NotifyAddrChange
+CancelIPChangeNotify=forward:wxegdi.dll!CancelIPChangeNotify
+GetAdaptersAddresses=forward:wxegdi.dll!GetAdaptersAddresses
+GetNetworkParams=forward:wxegdi.dll!GetNetworkParams
+GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
+ConvertInterfaceGuidToLuid=forward:wxegdi.dll!ConvertInterfaceGuidToLuid
+ConvertInterfaceLuidToGuid=forward:wxegdi.dll!ConvertInterfaceLuidToGuid
+ConvertInterfaceIndexToLuid=forward:wxegdi.dll!ConvertInterfaceIndexToLuid
+ConvertInterfaceLuidToIndex=forward:wxegdi.dll!ConvertInterfaceLuidToIndex
+GetIfEntry2=forward:wxegdi.dll!GetIfEntry2
+CreateSortedAddressPairs=forward:wxegdi.dll!CreateSortedAddressPairs
+FreeMibTable=forward:wxegdi.dll!FreeMibTable

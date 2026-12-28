@@ -1,0 +1,1 @@
+IsTextUnicode=win32:text:is-unicode

@@ -16,9 +16,11 @@ mod keyboard_tables;
 mod stdole;
 mod winmd;
 mod root_certificates;
+mod routes;
 mod anchors;
 
 fn main() {
+    routes::generate(&PathBuf::from(env::var_os("OUT_DIR").unwrap()));
     println!("cargo:rerun-if-changed=stdole.rs");
     std::fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("stdole2.tlb"), stdole::library()).unwrap();
     println!("cargo:rerun-if-changed=win32/double_click.h");

@@ -1,0 +1,11 @@
+GetProfileType=forward:wxegdi.dll!GetProfileType
+LoadUserProfileW=forward:wxegdi.dll!LoadUserProfileW
+UnloadUserProfile=forward:wxegdi.dll!UnloadUserProfile
+CreateEnvironmentBlock=forward:wxegdi.dll!CreateEnvironmentBlock
+DestroyEnvironmentBlock=forward:wxegdi.dll!DestroyEnvironmentBlock
+ExpandEnvironmentStringsForUserW=forward:wxegdi.dll!ExpandEnvironmentStringsForUserW
+GetUserProfileDirectoryW=forward:wxegdi.dll!GetUserProfileDirectoryW
+RegisterGPNotification=forward:wxegdi.dll!RegisterGPNotification
+UnregisterGPNotification=forward:wxegdi.dll!UnregisterGPNotification
+EnterCriticalPolicySection=forward:wxegdi.dll!EnterCriticalPolicySection
+LeaveCriticalPolicySection=forward:wxegdi.dll!LeaveCriticalPolicySection

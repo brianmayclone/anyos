@@ -1,0 +1,11 @@
+RmStartSession=forward:wxegdi.dll!RmStartSession
+RmRegisterResources=forward:wxegdi.dll!RmRegisterResources
+RmGetList=forward:wxegdi.dll!RmGetList
+RmEndSession=forward:wxegdi.dll!RmEndSession
+RmShutdown=forward:wxegdi.dll!RmShutdown
+RmRestart=forward:wxegdi.dll!RmRestart
+RmAddFilter=forward:wxegdi.dll!RmAddFilter
+RmRemoveFilter=forward:wxegdi.dll!RmRemoveFilter
+RmGetFilterList=forward:wxegdi.dll!RmGetFilterList
+RmCancelCurrentTask=forward:wxegdi.dll!RmCancelCurrentTask
+RmJoinSession=forward:wxegdi.dll!RmJoinSession

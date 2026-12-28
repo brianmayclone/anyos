@@ -1,0 +1,9 @@
+WerReportCreate=forward:wxegdi.dll!WerReportCreate
+WerReportSetParameter=forward:wxegdi.dll!WerReportSetParameter
+WerReportAddFile=forward:wxegdi.dll!WerReportAddFile
+WerReportSetUIOption=forward:wxegdi.dll!WerReportSetUIOption
+WerReportAddDump=forward:wxegdi.dll!WerReportAddDump
+WerReportSubmit=forward:wxegdi.dll!WerReportSubmit
+WerReportCloseHandle=forward:wxegdi.dll!WerReportCloseHandle
+WerAddExcludedApplication=forward:wxegdi.dll!WerAddExcludedApplication
+WerRemoveExcludedApplication=forward:wxegdi.dll!WerRemoveExcludedApplication
