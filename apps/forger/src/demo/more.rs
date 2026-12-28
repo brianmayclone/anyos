@@ -1,5 +1,5 @@
 //! Scenes and helpers only for pictures and tests of anyOS itself, by the
-//! name that calls them. Called from options and the scene selector.
+//! name that calls them. `--features scenes` builds them in.
 
 use super as demo;
 use crate::options::{has, value};

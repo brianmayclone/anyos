@@ -37,6 +37,7 @@ pub fn beside(opts: &str) -> bool {
         }
         return true;
     }
+    #[cfg(feature = "scenes")]
     if demo::more::beside(opts) {
         return true;
     }
@@ -96,6 +97,7 @@ pub fn begin(s: &mut GameState, opts: &str) {
         session::open(s, net::rules::Rules { title: s.current_world_name.clone(), ..Default::default() });
     }
     // A second Forger comes and steps on the craft.
+    #[cfg(feature = "scenes")]
     if has(opts, "--passenger") {
         demo::guests::visitor();
     }
@@ -124,10 +126,12 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if let Some(n) = number(opts, "--sight=") {
         s.renderer.set_view_quality(0.0, Some(n as f32));
     }
+    #[cfg(feature = "scenes")]
     demo::more::add(s, opts);
     if let Some(address) = value(opts, "--join=") {
         let password = value(opts, "--password=").unwrap_or("");
         session::join(s, address, password, false);
+        #[cfg(feature = "scenes")]
         demo::more::join(s, opts);
     }
 }

@@ -3,6 +3,7 @@
 use crate::state::GameState;
 
 /// The game itself, for scenes that need a server or more guests.
+#[cfg(feature = "scenes")]
 pub const FORGER: &str = "/Applications/Forger.app/Forger";
 
 mod camera;
@@ -13,67 +14,128 @@ mod rigging;
 pub mod scenes;
 pub mod worth;
 
-// Scenes for pictures and tests.
+// Only for pictures and tests, not in the game people get.
+#[cfg(feature = "scenes")]
 pub mod apprentice;
+#[cfg(feature = "scenes")]
 pub mod bedside;
+#[cfg(feature = "scenes")]
 pub mod blaze;
+#[cfg(feature = "scenes")]
 mod builder;
+#[cfg(feature = "scenes")]
 pub mod burrow;
+#[cfg(feature = "scenes")]
 pub mod cape;
+#[cfg(feature = "scenes")]
 pub mod casting;
+#[cfg(feature = "scenes")]
 pub mod cave;
+#[cfg(feature = "scenes")]
 pub mod chapel;
+#[cfg(feature = "scenes")]
 pub mod checks;
+#[cfg(feature = "scenes")]
 pub mod chemistry;
+#[cfg(feature = "scenes")]
 pub mod coal;
+#[cfg(feature = "scenes")]
 pub mod coal_yard;
+#[cfg(feature = "scenes")]
 pub mod collapse;
+#[cfg(feature = "scenes")]
 pub mod crowd;
+#[cfg(feature = "scenes")]
 pub mod crypt;
+#[cfg(feature = "scenes")]
 pub mod debts;
+#[cfg(feature = "scenes")]
 pub mod diving;
+#[cfg(feature = "scenes")]
 pub mod errands;
+#[cfg(feature = "scenes")]
 pub mod farm;
+#[cfg(feature = "scenes")]
 pub mod fishing;
+#[cfg(feature = "scenes")]
 pub mod flood;
+#[cfg(feature = "scenes")]
 pub mod fog;
+#[cfg(feature = "scenes")]
 pub mod garden;
+#[cfg(feature = "scenes")]
 pub mod glasshouse;
+#[cfg(feature = "scenes")]
 pub mod guests;
+#[cfg(feature = "scenes")]
 pub mod home;
+#[cfg(feature = "scenes")]
 pub mod hull;
+#[cfg(feature = "scenes")]
 pub mod hunt;
+#[cfg(feature = "scenes")]
 pub mod ice;
+#[cfg(feature = "scenes")]
 pub mod light;
+#[cfg(feature = "scenes")]
 pub mod line;
+#[cfg(feature = "scenes")]
 pub mod litter;
+#[cfg(feature = "scenes")]
 pub mod mine;
+#[cfg(feature = "scenes")]
 pub mod night;
+#[cfg(feature = "scenes")]
 pub mod northway;
+#[cfg(feature = "scenes")]
 pub mod peaks;
+#[cfg(feature = "scenes")]
 pub mod plant;
+#[cfg(feature = "scenes")]
 mod plant_yard;
+#[cfg(feature = "scenes")]
 pub mod portraits;
+#[cfg(feature = "scenes")]
 pub mod prints;
+#[cfg(feature = "scenes")]
 pub mod ride;
+#[cfg(feature = "scenes")]
 pub mod ring;
+#[cfg(feature = "scenes")]
 mod ring_yard;
+#[cfg(feature = "scenes")]
 pub mod rolling;
+#[cfg(feature = "scenes")]
 pub mod sandbox;
+#[cfg(feature = "scenes")]
 pub mod second;
+#[cfg(feature = "scenes")]
 pub mod shadows;
+#[cfg(feature = "scenes")]
 pub mod siege;
+#[cfg(feature = "scenes")]
 pub mod stone;
+#[cfg(feature = "scenes")]
 pub mod storm;
+#[cfg(feature = "scenes")]
 pub mod sun;
+#[cfg(feature = "scenes")]
 pub mod together;
+#[cfg(feature = "scenes")]
 pub mod tour;
+#[cfg(feature = "scenes")]
 pub mod village;
+#[cfg(feature = "scenes")]
 pub mod way;
+#[cfg(feature = "scenes")]
 pub mod wildfire;
+#[cfg(feature = "scenes")]
 pub mod wolves;
+#[cfg(feature = "scenes")]
 pub mod works;
+#[cfg(feature = "scenes")]
 pub mod yards;
+#[cfg(feature = "scenes")]
 pub mod more;
 
 /// A scene and how far it is.
