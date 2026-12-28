@@ -30,7 +30,7 @@ pub fn last_rail(s: &mut GameState) -> Demo {
 /// The first chapter: the letter, everybody of the story is spoken to, gets
 /// what they wait for, and the first question is answered.
 pub fn first_chapter(s: &mut GameState) -> Demo {
-    if let Some(world) = crate::campaign::create("The last rail", 42) {
+    if let Some(world) = crate::theatre::create("The last rail", 42) {
         crate::menu::open_world(s, &world.id);
     }
     Demo::of(Scene::Chapter)
@@ -197,9 +197,9 @@ pub(super) fn tell(s: &mut GameState, second: u32) {
     if second < 8 {
         return;
     }
-    if crate::campaign::asks(s).is_some() {
+    if crate::theatre::asks(s).is_some() {
         if second % 8 == 7 {
-            crate::campaign::choose(s, 0);
+            crate::theatre::choose(s, 0);
         }
         return;
     }
@@ -251,7 +251,7 @@ pub(super) fn tell(s: &mut GameState, second: u32) {
     s.player.move_to(p[0], p[1] + 0.1, p[2] + 2.4);
     s.player.yaw = 0.0;
     s.player.pitch = 0.0;
-    if second % 3 == 0 && crate::campaign::speak(s, id) {
+    if second % 3 == 0 && crate::theatre::speak(s, id) {
         anyos_std::println!("forger: spoke to {} about {}", who.name(), name);
     }
 }

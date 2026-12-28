@@ -110,9 +110,8 @@ mod files {
         crate::fs::write_bytes(path, data).is_ok()
     }
 }
-mod player {
-    pub const EYE_HEIGHT: f32 = 1.62;
-}
+#[path = "../../apps/forger/src/gait.rs"]
+mod gait;
 
 use life::Species;
 use save::{load_world, save_world_snapshot, WorldSnapshot};

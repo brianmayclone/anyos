@@ -611,7 +611,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
         s.sim.world.chunks.values_mut().for_each(|c| c.dirty = true);
     }
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
-    s.renderer.set_mist(crate::campaign::mist(s, eye));
+    s.renderer.set_mist(crate::theatre::mist(s, eye));
     s.renderer.look_far(&s.sim.world, x, z);
     s.renderer.spread_light(&s.sim.world, eye, now);
 }
@@ -704,7 +704,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
-            crate::campaign::known(s),
+            crate::theatre::known(s),
             s.page,
             s.goals.next().filter(|_| s.campaign.is_none() && s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );

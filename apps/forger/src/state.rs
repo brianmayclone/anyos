@@ -347,7 +347,7 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
-    crate::campaign::greet(s);
+    crate::theatre::greet(s);
 }
 
 /// Meshes of all land that is there.

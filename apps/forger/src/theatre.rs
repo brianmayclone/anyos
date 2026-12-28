@@ -5,9 +5,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::i18n::{t, tf};
 
-use super::stage::{Cue, Line, Part, Stage, Tone, View};
-use super::sun::Finale;
-use super::*;
+use crate::campaign::stage::{Cue, Line, Part, Stage, Tone, View};
+use crate::campaign::sun::Finale;
+use crate::campaign::*;
+use crate::block;
 use crate::math::V3;
 use crate::net::protocol::ToServer;
 use crate::net::server::Member;

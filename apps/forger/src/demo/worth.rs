@@ -99,7 +99,7 @@ fn supply(s: &mut GameState, second: u32, stop: i32, id: block::Id, n: u16) {
     (s.player.yaw, s.player.pitch) = (0.0, 0.0);
     let waits = s.campaign.as_ref().is_some_and(|c| c.story.business(Taker::Stop(stop), |_| 0).is_some());
     if second % 2 == 0 && waits {
-        crate::campaign::speak(s, who);
+        crate::theatre::speak(s, who);
         anyos_std::println!("forger: supplied stop {} with {}", stop, block::name(id));
     }
 }

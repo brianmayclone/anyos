@@ -68,9 +68,8 @@ mod outside;
 use std::sync::atomic::{AtomicU32, Ordering};
 static NOW: AtomicU32 = AtomicU32::new(1000);
 static TEST: outside::Outside = outside::Outside { uptime: || NOW.load(Ordering::Relaxed), note: |line| println!("{line}") };
-mod player {
-    pub const EYE_HEIGHT: f32 = 1.62;
-}
+#[path = "../../apps/forger/src/gait.rs"]
+mod gait;
 
 use beacon::Beacons;
 use campaign::{course, shared, Campaign};
