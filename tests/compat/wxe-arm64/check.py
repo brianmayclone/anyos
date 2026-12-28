@@ -392,7 +392,7 @@ IMPORTS = {
         "ntdll.dll": {"WxeClipboardText"},
         "user32.dll": set("""
             MsgWaitForMultipleObjectsEx MsgWaitForMultipleObjects PeekMessageW
-            GetClassNameW GetClassNameA GetDesktopWindow IsWindowEnabled IsZoomed GetWindow
+            GetClassNameW GetClassNameA GetDesktopWindow IsWindow IsWindowEnabled IsZoomed GetWindow
             GetAncestor IsChild IsIconic GetForegroundWindow GetTopWindow
             SetWindowPos MoveWindow GetClientRect GetWindowRect
             OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable

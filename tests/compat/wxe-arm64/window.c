@@ -62,6 +62,7 @@ IMPORT int KillTimer(HANDLE, WPARAM);
 IMPORT int PostMessageW(HANDLE, DWORD, WPARAM, LPARAM);
 IMPORT LRESULT SendMessageW(HANDLE, DWORD, WPARAM, LPARAM);
 IMPORT int DestroyWindow(HANDLE);
+IMPORT int IsWindow(HANDLE);
 IMPORT void PostQuitMessage(int);
 
 enum {
@@ -310,7 +311,11 @@ static void hierarchy(HANDLE window, const WNDCLASSEXW *wc) {
     if (!label || !IsChild(window, label) || GetAncestor(label, GA_ROOT) != window)
         ExitProcess(119);
     class_name(label, L"Static", 120);
+    HANDLE tip = CreateWindowExW(8, L"tooltips_class32", 0, 0x80000001, 0, 0, 0, 0,
+                                 label, 0, wc->instance, 0);
+    if (!tip || !IsWindow(tip) || IsChild(label, tip)) ExitProcess(155);
     if (!DestroyWindow(label) || IsChild(window, label)) ExitProcess(122);
+    if (IsWindow(tip)) ExitProcess(156);
 }
 
 IMPORT DWORD MsgWaitForMultipleObjectsEx(DWORD, const HANDLE *, DWORD, DWORD, DWORD);

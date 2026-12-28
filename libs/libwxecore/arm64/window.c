@@ -208,10 +208,18 @@ static void detach(H h) {
     // The host removes native descendants with their parent. Resolve all
     // links before clearing any slots, including nested controls.
     unsigned char removed[WINDOWS] = {0};
-    for (unsigned i = 0; i < WINDOWS; ++i)
-        if (windows[i].class_name && child_locked(h, windows[i].h)) removed[i] = 1;
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        Window64 *child = windows + i;
+        if (!child->class_name || child->h == h) continue;
+        // A tooltip follows its native owner on destruction even though
+        // WS_POPUP excludes it from IsChild and ordinary child traversal.
+        int popup = child->class_name == control_names[13];
+        H target = popup ? child->parent : child->h;
+        if (target == h || child_locked(h, target)) removed[i] = 1;
+    }
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (removed[i]) {
+            while (windows[i].subclasses) unlink_subclass(&windows[i].subclasses);
             if (windows[i].image_owned) owned[count++] = windows[i].image;
             windows[i] = (Window64){0};
         }
