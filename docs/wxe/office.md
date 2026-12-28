@@ -1092,6 +1092,14 @@ The dialog of anyOS does not show them yet. A program reads back what it has set
 the menu of the button "Open" gives its first item. The dialog gives one file, also if a
 program allows several. `tests/compat/windows_dialog_controls.c` does the steps of Word.
 
+### Excel waits until it is in front
+
+Before a dialog or another workbook, Excel waits until its main window has heard
+`WM_ACTIVATEAPP`. There is no time limit: without the message Excel ignores all input after
+"Browse" on the page "Open". `win32/app_activation.c` keeps which threads are in front. All
+top-level windows of a 64-bit thread hear the change, a change between two of them is none.
+Programs with 32 bit do not get the message yet. `tests/compat/windows_app_activation.c`.
+
 ## Hidden windows
 
 A window that is not shown gets no `WM_PAINT`, nor do the windows inside it.

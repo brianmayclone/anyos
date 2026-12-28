@@ -271,6 +271,13 @@ impl Work<'_> {
         let saved = self.saved();
         let ear = Ear::new(&self.visit.relay, format!("{}/up", place(&paired.place)));
         let mut end: Option<(String, End)> = None;
+        let base = place(&paired.place);
+        if let Some(run) = &saved.run {
+            // The desk was started again and has lost the keys of this
+            // connection, which the computer cannot see. Something that makes no
+            // sense there lets it connect anew.
+            let _ = self.calls(vec![put(format!("{base}/down/{run}/{}", piece(99_999_999)), "AA")]);
+        }
         let mut known = HashSet::new();
         let mut waiting: VecDeque<Sender<Result<Answer, String>>> = VecDeque::new();
         let mut cleared = false;
@@ -308,8 +315,10 @@ impl Work<'_> {
                 // one do not bring it back.
                 if known.insert(run.to_string()) {
                     let fresh = End::new(true, run, saved.own, random(), &paired);
-                    if let Some((old, _)) = end.replace((run.into(), fresh)) {
-                        let base = place(&paired.place);
+                    end = Some((run.into(), fresh));
+                    let before = self.saved().run;
+                    let _ = self.change(|s| s.run = Some(run.into()));
+                    if let Some(old) = before.filter(|old| old != run) {
                         let _ = self.calls(["up", "down"].map(|d| delete(format!("{base}/{d}/{old}"))).into());
                     }
                     waiting.drain(..).for_each(|t| drop(t.send(Err("The connection was interrupted".into()))));

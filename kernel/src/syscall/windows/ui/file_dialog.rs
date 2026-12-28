@@ -108,7 +108,7 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     let folder = first_folder(&initial, addr(80));
     let kinds = if save { String::new() } else { filename::extensions(&filters) };
     let mut wishes = kind.to_string();
-    for field in [&*folder, if folders { "" } else { name }, &*title, "", &*kinds] {
+    for field in [&*folder, if folders { "" } else { name }, &*title, "", &*kinds, WXE_DRIVE_C_ROOT] {
         wishes.push(DIALOG_FIELD);
         wishes.extend(field.chars().map(|c| if c.is_control() { ' ' } else { c }));
     }

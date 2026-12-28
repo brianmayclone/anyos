@@ -5,10 +5,11 @@ extern crate alloc;
 mod permit;
 use permit::*;
 
+const HEADER: &str = include_str!("../../drivers/module/include/anyos_module.h");
 const SERVICES: &str = include_str!("../../kernel/src/drivers/module/services.rs");
 
 fn example() -> Permit {
-    Permit { visit: [7; 16], kernel: "0123abcd".into(), name: "card-reader".into(), at: (2, 31, 7), vendor: 0x10ec, device: 0x525a, sum: [9; 32] }
+    Permit { purpose: Purpose::Visit { number: [7; 16], kernel: "0123abcd".into() }, name: "card-reader".into(), at: (2, 31, 7), vendor: 0x10ec, device: 0x525a, sum: [9; 32] }
 }
 
 #[test]
@@ -21,6 +22,101 @@ fn there_is_one_text_for_each_permission() {
                   text.replace("0909", "+909"), text.replace("device 02", "device +2")] {
         assert_eq!(Permit::parse(other.as_bytes()), None, "{other:?}");
     }
+}
+
+#[test]
+fn a_permission_to_stay_is_another_one() {
+    let stays = Permit { purpose: Purpose::Stay { computer: [7; 16], interface: 1 }, ..example() };
+    let text = stays.text();
+    assert!(text.len() <= MOST);
+    assert_eq!(Permit::parse(text.as_bytes()), Some(stays));
+    let tries = example().text();
+    let mixed = [text.replace("kept", "visit"), tries.replace("visit driver", "kept driver"), text.replace("computer", "visit"),
+                 text.replace("interface 1", "interface 01"), text.replace("interface 1", "interface +1"), text.replace("interface 1", "kernel 1"),
+                 text.replace("interface 1", "interface 4294967296")];
+    for other in mixed {
+        assert_eq!(Permit::parse(other.as_bytes()), None, "{other:?}");
+    }
+}
+
+/// What drivers that stay were built with. The first line is the version.
+///
+/// If this fails: a new service needs a new line here and nothing else. Any
+/// other change breaks drivers on the computers of testers. Then the old one
+/// has to go on working under its name, or INTERFACE counts up.
+const RECORDED: &str = "\
+version 1
+int anyos_module_init(void);
+int anyos_module_exit(void);
+void ak_log(const char *text);
+void ak_log_from(const char *module, const char *text);
+void *ak_alloc(size_t bytes);
+void ak_free(void *);
+enum { AK_PAGES_RUN = 1 };
+int ak_pages_alloc(size_t pages, unsigned flags, uint64_t *addresses);
+void ak_pages_free(size_t pages, unsigned flags, const uint64_t *addresses);
+void *ak_ram(uint64_t physical);
+uint64_t ak_physical(const void *);
+enum { AK_CACHED, AK_COMBINED, AK_UNCACHED };
+void *ak_map_pages(const uint64_t *addresses, size_t pages, int caching);
+void *ak_map_range(uint64_t physical, uint64_t bytes, int caching);
+void ak_unmap(void *, uint64_t bytes);
+uint64_t ak_time_ns(void);
+uint64_t ak_calendar_us(void);
+void ak_spin_us(uint32_t us);
+void ak_relax(void);
+void ak_sleep_us(uint64_t us);
+int ak_thread(void (*entry)(void *), void *arg);
+uint32_t ak_thread_id(void);
+unsigned ak_cpu(void);
+unsigned ak_cpus(void);
+uint64_t ak_cpu_hz(void);
+struct ak_semaphore *ak_semaphore_new(unsigned count);
+void ak_semaphore_free(struct ak_semaphore *);
+int ak_down(struct ak_semaphore *, uint64_t timeout_us);
+int ak_try_down(struct ak_semaphore *);
+void ak_up(struct ak_semaphore *);
+struct ak_pci { uint8_t bus, slot, function, revision; uint16_t vendor, device, subsystem_vendor, subsystem_device; uint32_t class_code; struct { uint64_t address, bytes; } bar[6]; };
+int ak_pci_at(unsigned index, struct ak_pci *);
+void ak_pci_bars(struct ak_pci *);
+int ak_pci_read(const struct ak_pci *, unsigned offset, unsigned width, uint32_t *);
+int ak_pci_write(const struct ak_pci *, unsigned offset, unsigned width, uint32_t);
+int ak_irq_open(const struct ak_pci *, void (*handler)(void *), void *arg);
+void ak_irq_close(const struct ak_pci *, int irq);
+void ak_random(void *, size_t);
+enum { AK_KILLED = 2 };
+int ak_interrupted(void);
+int ak_power(const struct ak_pci *, int (*suspend)(void *), void (*resume)(void *), void *context);
+";
+
+#[test]
+fn the_interface_for_drivers_that_stay_is_the_recorded_one() {
+    // Without comments, and every declaration in one line.
+    let mut plain = String::new();
+    let mut rest = HEADER;
+    while let Some((before, after)) = rest.split_once("/*") {
+        plain += before;
+        rest = after.split_once("*/").unwrap().1;
+    }
+    plain += rest;
+    let plain: Vec<&str> = plain.lines().filter(|l| !l.starts_with('#')).flat_map(str::split_whitespace).collect();
+    let mut found = vec![format!("version {INTERFACE}")];
+    let mut depth = 0;
+    let mut one = String::new();
+    for c in plain.join(" ").chars() {
+        one.push(c);
+        depth += (c == '{') as i32 - (c == '}') as i32;
+        if c == ';' && depth == 0 {
+            let line = core::mem::take(&mut one).trim().to_string();
+            let name = |n: &str| line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == n);
+            let types = ["AK_PAGES_RUN", "AK_CACHED", "AK_KILLED", "anyos_module_init", "anyos_module_exit"].iter().any(|n| name(n));
+            if types || line.starts_with("struct ak_pci {") || services().iter().any(|s| line.contains(&format!("{s}("))) {
+                found.push(line);
+            }
+        }
+    }
+    assert_eq!(found.len(), 1 + 6 + services().len());
+    assert_eq!(found.join("\n"), RECORDED.trim_end());
 }
 
 #[test]

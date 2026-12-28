@@ -1070,6 +1070,7 @@ fn pick((id, owner, wishes, text): (u32, u32, u32, String)) {
         title: next(),
         action: next(),
         kinds: next(),
+        ..Default::default()
     }
     .run()
     .join("\x1E");

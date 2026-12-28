@@ -138,6 +138,19 @@ impl Computer {
             }
         }
     }
+    /// Waits for something that makes no sense, after which the app connects anew.
+    fn interrupted(&mut self) {
+        let mut buf = [0; 4096];
+        loop {
+            let n = self.stream.read(&mut buf).unwrap();
+            for event in self.events.feed(&buf[..n]).unwrap() {
+                let Event::Texts(texts) = event else { continue };
+                if texts.iter().any(|(path, text)| self.end.take(path.trim_start_matches('/'), text).is_err()) {
+                    return;
+                }
+            }
+        }
+    }
     fn send(&mut self, answer: &Answer) {
         self.end.send(&answer.write()).unwrap();
         self.flush();
@@ -165,17 +178,22 @@ fn from_the_number_to_the_end() {
     assert!(pair(&relay.1, &format!("{}{last}", &number[..number.len() - 1]), 1).is_none());
     let (paired, token) = pair(&relay.1, &number, 2).unwrap();
     assert_eq!(visit(&first.1, 0)["wrong"], 1);
-    let computer = Computer::new(&relay.1, &paired, &token, 3, None);
+    let mut computer = Computer::new(&relay.1, &paired, &token, 3, None);
     until("connected", || visit(&first.1, 0)["connected"] == true);
     // The number is used up.
     assert!(pair(&relay.1, &number, 4).is_none());
 
-    // The desk starts again, and so does the computer.
-    drop((computer, first));
+    // The desk starts again. The computer did not lose the relay, so the desk
+    // has to tell it. Then the computer starts again, too.
+    drop(first);
     let second = desk(&relay.1, &folder.0);
+    computer.interrupted();
+    drop(computer);
+    let computer = Computer::new(&relay.1, &paired, &token, 4, None);
+    until("connected after a restart of the desk", || visit(&second.1, 0)["connected"] == true);
+    drop(computer);
     let mut computer = Computer::new(&relay.1, &paired, &token, 5, Some("mydriver"));
-    until("connected again", || visit(&second.1, 0)["connected"] == true);
-    assert_eq!(visit(&second.1, 0)["crashed"], "mydriver");
+    until("connected again", || visit(&second.1, 0)["crashed"] == "mydriver");
 
     page(&second.1, "/api/end", json!({ "id": id }));
     assert_eq!(computer.asked(), Request::End);

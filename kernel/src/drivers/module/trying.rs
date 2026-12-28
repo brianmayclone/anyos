@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 #[path = "../../../../drivers/module/permit.rs"]
 mod permit;
 pub(super) use permit::service;
-use permit::Permit;
+use permit::{Permit, Purpose};
 
 pub const KEY: usize = 384;
 /// Its private half is on the developer's computer only.
@@ -80,10 +80,13 @@ fn check(data: &[u8], number: &[u8; 16], kernel: &str) -> Result<(Permit, usize)
         return Err("the signature is not valid");
     }
     let permit = Permit::parse(text).ok_or("the permission cannot be read")?;
-    if permit.visit != *number || *number == [0; 16] {
+    let Purpose::Visit { number: visit, kernel: built } = &permit.purpose else {
+        return Err("the permission is not for a visit");
+    };
+    if visit != number || *number == [0; 16] {
         return Err("the permission is for another visit");
     }
-    if kernel.is_empty() || permit.kernel != kernel {
+    if kernel.is_empty() || built != kernel {
         return Err("the permission is for another kernel");
     }
     if permit.sum != sha256(file) {

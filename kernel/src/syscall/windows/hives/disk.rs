@@ -28,6 +28,8 @@ const COMPLETE: usize = 2;
 /// number and has to rename the keys first.
 const LETTERS: usize = 3;
 const LETTERS_NOW: u64 = 1;
+/// `Store::number`: 1 when `HKLM\SYSTEM` is one key for all programs, see `merge`
+const ONE_SYSTEM: usize = 4;
 
 pub(super) struct State {
     hive: Hive<Frames>,
@@ -179,6 +181,11 @@ impl Disk {
             store.set_number(LETTERS, LETTERS_NOW);
             store.set_number(COMPLETE, super::super::filetime_now().max(1));
         }
+        self.commit()
+    }
+    pub(super) fn merged(&self) -> bool { self.state.lock().hive.store.number(ONE_SYSTEM) != 0 }
+    pub(super) fn set_merged(&self) -> Result<(), u32> {
+        self.state.lock().hive.store.set_number(ONE_SYSTEM, 1);
         self.commit()
     }
     pub(super) fn completed(&self) -> u64 { self.state.lock().hive.store.number(COMPLETE) }

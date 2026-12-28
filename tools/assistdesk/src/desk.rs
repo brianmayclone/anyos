@@ -96,6 +96,7 @@ impl Desk {
             wrong: 0,
             own: random(),
             paired: None,
+            run: None,
             over: None,
             drivers: false,
             work: Work::default(),

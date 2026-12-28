@@ -7,6 +7,7 @@
 mod disk;
 mod frames;
 mod import;
+mod merge;
 #[cfg(feature = "kunit")]
 pub(crate) mod test;
 mod writer;

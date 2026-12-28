@@ -5,6 +5,7 @@
 
 mod browser;
 mod panel;
+mod typed;
 #[path = "../../../system/compositor/finder/src/volumes.rs"]
 #[allow(dead_code)]
 mod volumes;
@@ -163,6 +164,23 @@ fn child_path(name: &[u8], out: &mut [u8; 257]) -> Option<usize> {
         status_error(tr("Invalid or too long path"));
     }
     len
+}
+
+/// The path for the text in the name field.
+fn typed_path(text: &str, drive: &str, out: &mut [u8; 257]) -> Option<usize> {
+    let folder = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
+    let path = typed::path(core::str::from_utf8(folder).ok()?, text, drive)?;
+    if path.len() >= out.len() {
+        return None;
+    }
+    out[..path.len()].copy_from_slice(path.as_bytes());
+    out[path.len()] = 0;
+    Some(path.len())
+}
+
+fn is_folder(path: &[u8]) -> bool {
+    let mut stat = [0; 7];
+    core::str::from_utf8(path).is_ok_and(|path| anyos_std::fs::stat(path, &mut stat) == 0) && stat[0] == 1
 }
 
 fn path_parent(path: &[u8], out: &mut [u8; 257]) -> usize {
@@ -804,12 +822,32 @@ extern "C" fn dialog_confirm_clicked(_id: u32, _event_type: u32, mode: u64) {
     if name.is_empty() {
         return;
     }
-    if let Some(p) = panel() {
-        name = p.complete(&String::from_utf8_lossy(&name)).into_bytes();
+    let text = String::from_utf8_lossy(&name).into_owned();
+    let drive = panel().map(|p| p.drive.clone()).unwrap_or_default();
+    if mode == 2 && typed::names_place(&text, &drive) {
+        // A folder is a place to look at, not an answer.
+        let place = typed_path(&text, &drive, &mut full);
+        if place.is_some_and(|len| is_folder(&full[..len])) {
+            open_path(&full[..place.unwrap_or(0)]);
+            let name = panel().map(|p| p.name.clone()).unwrap_or_default();
+            set_control_text(field, name.as_bytes(), None);
+            sync_confirm_button();
+            return;
+        }
     }
-    let Some(len) = child_path(&name, &mut full) else {
+    if let Some(p) = panel() {
+        name = p.complete(&text).into_bytes();
+    }
+    let Some(len) = typed_path(&String::from_utf8_lossy(&name), &drive, &mut full) else {
+        status_error(tr("Invalid or too long path"));
         return;
     };
+    let mut parent = [0u8; 257];
+    let above = path_parent(&full[..len], &mut parent);
+    if !is_folder(&parent[..above]) {
+        status_error(tr("This folder does not exist"));
+        return;
+    }
     if let Some(p) = panel() {
         if !may_replace(p, &full[..len]) {
             return;

@@ -2,6 +2,7 @@
    The width is no multiple of 16, so that the rows are longer than the picture. */
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include <android/hardware_buffer.h>
+#include <android/hardware_buffer_jni.h>
 #include <android/log.h>
 #include <jni.h>
 #include <stdio.h>
@@ -37,24 +38,24 @@ static const char *start(void) {
   return NULL;
 }
 
-static const char *draw(AHardwareBuffer *b) {
+static const char *draw(AHardwareBuffer *b, int width, int height) {
   AHardwareBuffer_Planes p;
   NEED(AHardwareBuffer_lockPlanes(b, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, &p));
   if (p.planeCount != 3) return "planes";
   for (int n = 0; n < 3; n++)
-    for (int y = 0; y < HEIGHT >> (n > 0); y++)
-      for (int x = 0; x < WIDTH >> (n > 0); x++)
+    for (int y = 0; y < height >> (n > 0); y++)
+      for (int x = 0; x < width >> (n > 0); x++)
         ((uint8_t *)p.planes[n].data)[y * p.planes[n].rowStride + x * p.planes[n].pixelStride] =
-            parts[(y << (n > 0)) / (HEIGHT / 2) * 2 + (x << (n > 0)) / (WIDTH / 2)][n];
+            parts[(y << (n > 0)) / (height / 2) * 2 + (x << (n > 0)) / (width / 2)][n];
   NEED(AHardwareBuffer_unlock(b, NULL));
   return NULL;
 }
 
-static const char *show(uint32_t kind) {
-  AHardwareBuffer *b;
-  NEED(AHardwareBuffer_allocate(&(AHardwareBuffer_Desc){WIDTH, HEIGHT, 1, kind,
-      AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN}, &b));
-  const char *bad = draw(b);
+static const char *show(AHardwareBuffer *b) {
+  AHardwareBuffer_Desc desc;
+  AHardwareBuffer_describe(b, &desc);
+  const uint32_t kind = desc.format;
+  const char *bad = draw(b, desc.width, desc.height);
   if (bad) return bad;
 
   PFN_vkGetAndroidHardwareBufferPropertiesANDROID describe = (void *)vkGetDeviceProcAddr(device, "vkGetAndroidHardwareBufferPropertiesANDROID");
@@ -67,7 +68,7 @@ static const char *show(uint32_t kind) {
       VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
   VkImage image;
   NEED(vkCreateImage(device, &(VkImageCreateInfo){VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &outside, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_UNDEFINED,
-      {WIDTH, HEIGHT, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT}, NULL, &image));
+      {desc.width, desc.height, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT}, NULL, &image));
   const VkMemoryDedicatedAllocateInfo own = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = image};
   const VkImportAndroidHardwareBufferInfoANDROID import = {VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, &own, b};
   VkDeviceMemory memory, result_memory;
@@ -139,17 +140,31 @@ static const char *show(uint32_t kind) {
   const uint8_t *colors;
   NEED(vkMapMemory(device, result_memory, 0, VK_WHOLE_SIZE, 0, (void **)&colors));
   for (int i = 0; i < 4; i++) {
-    __android_log_print(ANDROID_LOG_INFO, "PICTURES", "format %x part %d: %d %d %d", kind, i, colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2]);
+    __android_log_print(ANDROID_LOG_INFO, "PICTURES", "format %x, %u in rows of %u, part %d: %d %d %d", kind, desc.width, desc.stride, i, colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2]);
     for (int n = 0; n < 3; n++)
       if (abs(colors[i * 4 + n] - expected[i][n]) > 4) snprintf(wrong, sizeof wrong, "format %x: wrong color in part %d", kind, i);
   }
-  AHardwareBuffer_release(b);
   return *wrong ? wrong : NULL;
+}
+
+static const char *make(uint32_t kind) {
+  AHardwareBuffer *b;
+  NEED(AHardwareBuffer_allocate(&(AHardwareBuffer_Desc){WIDTH, HEIGHT, 1, kind,
+      AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN}, &b));
+  const char *bad = show(b);
+  AHardwareBuffer_release(b);
+  return bad;
 }
 
 JNIEXPORT jstring JNICALL Java_org_anyos_test_pictures_Main_run(JNIEnv *env, jclass type) {
   const char *bad = start();
-  if (!bad) bad = show(YV12);
-  if (!bad) bad = show(AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420);
+  if (!bad) bad = make(YV12);
+  if (!bad) bad = make(AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420);
+  return bad ? (*env)->NewStringUTF(env, bad) : NULL;
+}
+
+/* A buffer of the app, whose rows can be longer than it is wide. */
+JNIEXPORT jstring JNICALL Java_org_anyos_test_pictures_Main_show(JNIEnv *env, jclass type, jobject buffer) {
+  const char *bad = show(AHardwareBuffer_fromHardwareBuffer(env, buffer));
   return bad ? (*env)->NewStringUTF(env, bad) : NULL;
 }

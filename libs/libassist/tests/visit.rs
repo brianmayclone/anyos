@@ -3,7 +3,7 @@ use libassist::{
     link::{Link, Lost, MOST},
     message::{Answer, Device, Phase, Request},
     pairing::{Attempts, Developer, Fresh, Paired, Tester, Wrong},
-    permit::Permit,
+    permit::{Permit, Purpose},
     ticket::Ticket,
 };
 
@@ -197,7 +197,7 @@ fn unknown_requests_and_forbidden_tables_are_refused() {
 
 #[test]
 fn a_permit_has_exactly_one_text() {
-    let permit = Permit { visit: [1; 16], kernel: "98f09a051+abc".into(), name: "card-reader".into(), at: (2, 0x1f, 7), vendor: 0x10ec, device: 0x525a, sum: [0xab; 32] };
+    let permit = Permit { purpose: Purpose::Visit { number: [1; 16], kernel: "98f09a051+abc".into() }, name: "card-reader".into(), at: (2, 0x1f, 7), vendor: 0x10ec, device: 0x525a, sum: [0xab; 32] };
     let text = permit.text();
     assert_eq!(Permit::parse(text.as_bytes()), Some(permit.clone()));
     for bad in [

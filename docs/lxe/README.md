@@ -61,7 +61,9 @@ Ristretto. The viewer can open full images without the service.
 
 The Store's [companion list](../../apps/store/debian-companions.tsv)
 pairs each desktop package with a recommended Debian package needed by
-its default configuration. Each row contains two tab-separated package IDs.
+its default configuration. Each row contains two tab-separated package IDs. A
+program can have several rows: KDevelop and GNOME Builder bring a compiler
+and their build tools this way.
 
 The [Debian desktop tests](https://github.com/brianmayclone/anyos/issues/735)
 cover these additional workflows on x86-64.

@@ -7,7 +7,7 @@ use serde_json::Value;
 mod image;
 #[path = "../../../drivers/module/permit.rs"]
 mod permit;
-use permit::Permit;
+use permit::{Permit, Purpose};
 
 /// Sources of one driver
 const FILES: usize = 40;
@@ -69,7 +69,7 @@ impl Wanted {
 
     /// The text to sign, if the kernel will understand it.
     pub fn permit(&self, sum: [u8; 32]) -> Result<String, String> {
-        let permit = Permit { visit: self.visit, kernel: self.kernel.clone(), name: self.name.clone(), at: self.at, vendor: self.vendor, device: self.device, sum };
+        let permit = Permit { purpose: Purpose::Visit { number: self.visit, kernel: self.kernel.clone() }, name: self.name.clone(), at: self.at, vendor: self.vendor, device: self.device, sum };
         let text = permit.text();
         (Permit::parse(text.as_bytes()) == Some(permit)).then_some(text).ok_or("The permission makes no sense".into())
     }

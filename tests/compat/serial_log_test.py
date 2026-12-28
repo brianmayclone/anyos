@@ -72,7 +72,7 @@ with serial_log.serial_log({str(log)!r}) as target:
     line = open(target.removeprefix("file:"), "wb", buffering=0)
     for i in range(2000): line.write(b"[%d] line of the kernel\\r\\n" % i)
     print("written", flush=True)
-    time.sleep(60)
+    while True: time.sleep(.1)  # a signal just before one long sleep would be noticed after it
 """
     with subprocess.Popen([sys.executable, "-c", program], stdout=subprocess.PIPE) as process:
         process.stdout.readline()

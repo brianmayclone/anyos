@@ -1,4 +1,5 @@
 // What Java code of AXE asks for, and the start of this library.
+#include "decoded.h"
 #include "host.h"
 #include "attach.h"
 #include "binder.h"
@@ -162,6 +163,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
   JNIEnv *e;
   if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;
   axe_images(e);
+  axe_decoded(e);
   axe_camera(e);
   axe_textures(e);
   axe_copies(e);

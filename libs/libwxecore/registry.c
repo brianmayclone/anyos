@@ -553,12 +553,30 @@ static void control_set(const Key *key, const Unit **name) {
     if (!(*name)[UNITS] || (*name)[UNITS] == '\\') *name = current;
 }
 
-// Both views share the list of time zones. Its keys are in the 64-bit one.
-static void shared_key(Key *key) {
-    if (key->root == MACHINE && !key->temporary && key->path[ROOT_UNITS + 9] == '3' &&
-        equal(key->path + ROOT_UNITS + 10,
-              L"\\KSOFTWARE\\KMICROSOFT\\KWINDOWS~0020NT\\KCURRENTVERSION\\KTIME~0020ZONES"))
-        key->path[ROOT_UNITS + 9] = '6';
+// Both views share HKLM\SYSTEM and the list of time zones, with all below.
+// The keys are in the 64-bit one.
+static int shared_place(const Key *key) {
+    static const Unit *const places[] = {
+        L"\\KSYSTEM", L"\\KSOFTWARE\\KMICROSOFT\\KWINDOWS~0020NT\\KCURRENTVERSION\\KTIME~0020ZONES"};
+    if (key->root != MACHINE || key->temporary) return 0;
+    for (unsigned i = 0; i < sizeof places / sizeof *places; ++i) {
+        const Unit *name = key->path + ROOT_UNITS + 10, *place = places[i];
+        while (*place && wxe_uppercase(*name) == *place) name++, place++;
+        if (!*place && (!*name || *name == '\\')) return 1;
+    }
+    return 0;
+}
+static int shared_key(Key *key, int create) {
+    Unit *view = key->path + ROOT_UNITS + 9;
+    if (!shared_place(key) || *view != '3') return 0;
+    *view = '6';
+    if (!create) return 0;
+    // Maybe only programs with 32 bits have been here.
+    Unit next = view[1];
+    view[1] = 0;
+    int err = directory(key->path);
+    view[1] = next;
+    return err;
 }
 
 static int package_key(const Key *key);
@@ -583,7 +601,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         return DENIED;
     if (access & 0x300) {
         // Another view than the parent's names the same place over there.
-        if (*key.path && key.view != (access & 0x300) && key.root == MACHINE) {
+        if (*key.path && key.view != (access & 0x300) && key.root == MACHINE && !shared_place(&key)) {
             key.path[ROOT_UNITS + 9] = access & VIEW_64 ? '6' : '3';
             if (create && !key.path[ROOT_UNITS + 10] && (err = directory(key.path)))
                 return err;
@@ -664,7 +682,7 @@ again:
             if (hardware < 0) return MISSING;
             key.system = hardware;
         } else if (!key.system) {
-            shared_key(&key);
+            if ((err = shared_key(&key, create))) return err;
             if (at_once) {
                 if (*name) continue;
                 if (is_directory(path)) break;

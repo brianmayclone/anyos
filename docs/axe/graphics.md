@@ -20,6 +20,8 @@ Android needs:
 - `vn_android_axe.c` and `window.patch`: an app draws into an image on the card. When it shows
   the picture, the card copies it into memory that the window can read. There is no way
   without this copy yet.
+- `vn_pictures.c` and `pictures.patch`: pictures of decoders and cameras, see
+  [below](#pictures-of-videos-and-cameras-in-vulkan).
 - `vn_unpack.c`, `unpack_etc2.comp` and `unpack.patch`: Android games bring their textures as
   ETC2, EAC or ASTC. Most graphics cards of PCs do not know these formats. So the card unpacks
   them with a compute shader when an app uploads them. Such textures take four to eight
@@ -220,8 +222,17 @@ there is none. `screens.cpp` describes one, so `HardwareRenderer` and `lockHardw
 ## Pictures of videos and cameras in Vulkan
 
 Decoders and cameras make pictures with separate brightness and color (YV12 and `Y8Cb8Cr8_420`). Flutter
-gives them to Vulkan as images with an external format. `lavapipe-video.patch` tells the driver how
+gives them to Vulkan as images with an external format. `runtime/pictures.patch` tells both drivers how
 these buffers are laid out (`native/buffers.cpp`) and which colors they mean, by the same rule as for all
-other videos. The test is `tests/axe/pictures`. It passes with software drawing only. With Venus, the driver for
-a virtual graphics card, it already ends when it opens the device. Videos in Flutter apps may therefore stay
-black there, nobody has checked this yet.
+other videos. `lavapipe-video.patch` lets the software driver use their memory directly.
+
+The graphics card does not reach this memory. `venus/vn_pictures.c` therefore gives such an image memory of
+its own on the card. The barrier that hands the picture to the card copies it there, and the barrier that gives
+it back copies it out again. An app that changes a picture has to wait for the card then. Shared buffers that
+are no pictures (`BLOB`) are not offered with a card.
+
+A decoder makes the rows longer than the video is wide, for example 384 instead of 360. `native/decoded.cpp`
+gives apps a view of the visible width, or they would show a green stripe at the side.
+
+The test is `tests/axe/pictures`. It passes with software drawing and with a virtual card that the processor
+computes, and a Flutter app played videos with both. A real card is not tested.

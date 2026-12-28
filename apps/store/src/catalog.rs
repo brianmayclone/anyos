@@ -580,7 +580,7 @@ mod tests {
     fn appstream_and_manual_packages() {
         let apps = tested(None);
         assert!(debian(&apps, "").len() > 1500);
-        for id in ["vlc", "some-editor-5.0+amd64"] {
+        for id in ["xiphos", "some-editor-5.0+amd64"] {
             let entries = debian(&apps, id);
             let e = entries.first().unwrap();
             assert_eq!(e.coverage, Coverage::Experimental);

@@ -3,8 +3,13 @@
 //! text, and there is only one text for each permission.
 use alloc::{format, string::String, vec::Vec};
 
-/// Keeps a signature from counting for anything else.
-const TITLE: &str = "anyOS visit driver v1";
+/// They keep a signature from counting for anything else.
+const VISIT: &str = "anyOS visit driver v1";
+const STAY: &str = "anyOS kept driver v1";
+/// Version of the services below, for drivers that stay after a visit and have
+/// to work with later versions of anyOS. It changes only if a service goes or
+/// behaves in another way. `tests/drivers/permit.rs` has the recorded list.
+pub const INTERFACE: u32 = 1;
 /// No permission is longer.
 pub const MOST: usize = 512;
 
@@ -18,6 +23,10 @@ const SERVICES: [&str; 35] = [
     "ak_semaphore_free", "ak_down", "ak_try_down", "ak_up", "ak_pci_at", "ak_pci_bars", "ak_pci_read",
     "ak_pci_write", "ak_irq_open", "ak_irq_close", "ak_interrupted", "ak_random", "ak_power",
 ];
+#[cfg(test)]
+pub fn services() -> &'static [&'static str] {
+    &SERVICES
+}
 pub fn service(name: &str) -> bool {
     SERVICES.contains(&name)
 }
@@ -28,12 +37,20 @@ pub fn device_class(class: u8, subclass: u8) -> bool {
     !matches!((class, subclass), (1 | 3 | 5 | 6 | 8 | 0x0b, _) | (0x0c, 3 | 5 | 0x80) | (7, 0x80)) || (class, subclass) == (8, 5)
 }
 
+/// What the driver may be loaded for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// To try it in one start of a visit: random number that the kernel made for
+    /// it, and commit of the running kernel.
+    Visit { number: [u8; 16], kernel: String },
+    /// To stay on one computer after the visit: random number that its kernel
+    /// made once, and version of the services.
+    Stay { computer: [u8; 16], interface: u32 },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permit {
-    /// Random number that the kernel made for this visit.
-    pub visit: [u8; 16],
-    /// Commit of the running kernel.
-    pub kernel: String,
+    pub purpose: Purpose,
     /// Name of the driver.
     pub name: String,
     /// Bus, slot and function of the only device that it finds.
@@ -64,21 +81,35 @@ fn plain(text: &str) -> bool {
 impl Permit {
     pub fn text(&self) -> String {
         let (bus, slot, function) = self.at;
+        let purpose = match &self.purpose {
+            Purpose::Visit { number, kernel } => format!("{VISIT}\nvisit {}\nkernel {kernel}", hex(number)),
+            Purpose::Stay { computer, interface } => format!("{STAY}\ncomputer {}\ninterface {interface}", hex(computer)),
+        };
         format!(
-            "{TITLE}\nvisit {}\nkernel {}\nname {}\ndevice {bus:02x}{slot:02x}{function:02x} {:04x}{:04x}\nsha256 {}\n",
-            hex(&self.visit), self.kernel, self.name, self.vendor, self.device, hex(&self.sum)
+            "{purpose}\nname {}\ndevice {bus:02x}{slot:02x}{function:02x} {:04x}{:04x}\nsha256 {}\n",
+            self.name, self.vendor, self.device, hex(&self.sum)
         )
     }
 
     pub fn parse(text: &[u8]) -> Option<Self> {
         let text = core::str::from_utf8(text).ok().filter(|t| t.len() <= MOST)?;
         let lines: Vec<&str> = text.lines().collect();
-        let [TITLE, visit, kernel, name, device, sum] = lines[..] else { return None };
+        let [title, whom, version, name, device, sum] = lines[..] else { return None };
+        let purpose = match title {
+            VISIT => Purpose::Visit {
+                number: bytes(whom.strip_prefix("visit ")?)?,
+                kernel: version.strip_prefix("kernel ").filter(|k| plain(k))?.into(),
+            },
+            STAY => Purpose::Stay {
+                computer: bytes(whom.strip_prefix("computer ")?)?,
+                interface: version.strip_prefix("interface ")?.parse().ok()?,
+            },
+            _ => return None,
+        };
         let (at, id) = device.strip_prefix("device ")?.split_once(' ')?;
         let ([bus, slot, function], id) = (bytes(at)?, bytes::<4>(id)?);
         let permit = Self {
-            visit: bytes(visit.strip_prefix("visit ")?)?,
-            kernel: kernel.strip_prefix("kernel ").filter(|k| plain(k))?.into(),
+            purpose,
             name: name.strip_prefix("name ").filter(|n| plain(n))?.into(),
             at: (bus, slot, function),
             vendor: u16::from_be_bytes([id[0], id[1]]),

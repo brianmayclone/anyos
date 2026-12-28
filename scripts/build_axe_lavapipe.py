@@ -34,13 +34,14 @@ LLVM = ("llvm-project-19.1.7.src.tar.xz",
 DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
        "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
 SOURCES = (MESA, VENUS_MESA, LLVM, DRM)
-PATCHES = (*(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window", "-video")),
+PATCHES = (*(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window", "-video")), RUNTIME / "pictures.patch",
            # Textures packed as BC7, shared with the graphics service.
            Path(__file__).resolve().parents[1] / "drivers/gpu/service/mesa.patch")
 SHARED = Path(__file__).resolve().parent / "lxe-mesa"
-VENUS = (SHARED / "venus.patch", SHARED / "wake.patch", SHARED / "lost.patch", SHARED / "commands.patch", SHARED / "rings.patch", RUNTIME / "venus/window.patch", RUNTIME / "venus/unpack.patch")
+VENUS = (SHARED / "venus.patch", SHARED / "wake.patch", SHARED / "lost.patch", SHARED / "commands.patch", SHARED / "rings.patch", RUNTIME / "venus/window.patch", RUNTIME / "venus/unpack.patch",
+         RUNTIME / "pictures.patch", RUNTIME / "venus/pictures.patch")
 VENUS_FILES = (SHARED / "vn_renderer_lxe.c", *(RUNTIME / "venus" / name for name in (
-    "vn_android_axe.c", "vn_unpack.c", "vn_unpack.h", "unpack_etc2.comp")))
+    "vn_android_axe.c", "vn_pictures.c", "vn_pictures.h", "vn_unpack.c", "vn_unpack.h", "unpack_etc2.comp")))
 PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")
 # Program and the Debian or Ubuntu package it comes from.
 TOOLS = {"m4": "m4", "bison": "bison", "flex": "flex", "glslangValidator": "glslang-tools"}

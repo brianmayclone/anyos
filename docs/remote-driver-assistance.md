@@ -540,6 +540,11 @@ hour and is renewed during a visit.
   expired, every hour.
 - One switch closes everything.
 
+If the desk itself starts again, it has lost the keys of the connection, and the
+computer cannot notice that, because the relay still answers. So the desk
+remembers the name of the newest connection and puts a piece there that makes no
+sense. The app then connects anew.
+
 ## Order of work
 
 1. Protocol library in `libs/`, with tests: CPace, messages, reconnection.

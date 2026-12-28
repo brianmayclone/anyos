@@ -1,4 +1,9 @@
 diffuse	python3-distutils
+gnome-builder	build-essential
+gnome-builder	git
+gnome-builder	meson
+kdevelop	build-essential
+kdevelop	cmake
 octave	fonts-freefont-otf
 openttd	openttd-opengfx
 prusa-slicer	locales-all
