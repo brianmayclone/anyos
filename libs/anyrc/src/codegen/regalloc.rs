@@ -47,6 +47,10 @@ pub fn ty_layout_size(ty: &TyKind, struct_sizes: &StructSizes) -> i32 {
                 elems.iter().map(|ty| ty_size(ty, struct_sizes)).sum()
             }
         }
+        // MaybeUninit<T> has the same layout as T, including array stride.
+        TyKind::Adt(crate::typeck::MAYBE_UNINIT_DEF_ID, args) if args.len() == 1 => {
+            ty_layout_size(&args[0], struct_sizes)
+        }
         TyKind::Adt(def_id, _) => struct_sizes.get(def_id).copied().unwrap_or(8) as i32,
         TyKind::Array(elem, len) if *len > (1usize << 30) => {
             ty_layout_size(elem, struct_sizes).max(1)

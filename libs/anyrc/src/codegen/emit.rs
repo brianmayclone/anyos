@@ -1207,7 +1207,7 @@ impl<'a> CodeEmitter<'a> {
                 if let Operand::Constant(c) = func {
                     if let ConstValue::FnItem(sym) | ConstValue::MethodRef(sym) = &c.value {
                         let fn_name = interner.resolve(*sym);
-                        is_intrinsic = self.try_emit_intrinsic(fn_name, args, dest);
+                        is_intrinsic = self.try_emit_intrinsic(fn_name, &c.ty, args, dest);
                     }
                 }
 
@@ -1253,7 +1253,13 @@ impl<'a> CodeEmitter<'a> {
     }
 
     /// Try to emit an intrinsic call. Returns true if the function was recognized as an intrinsic.
-    fn try_emit_intrinsic(&mut self, fn_name: &str, args: &[Operand], dest: &Place) -> bool {
+    fn try_emit_intrinsic(
+        &mut self,
+        fn_name: &str,
+        func_ty: &TyKind,
+        args: &[Operand],
+        dest: &Place,
+    ) -> bool {
         let fn_name = Self::canonical_intrinsic_name(fn_name);
 
         if let Some(argc) = Self::raw_syscall_arg_count(fn_name) {
@@ -1635,11 +1641,21 @@ impl<'a> CodeEmitter<'a> {
                 true
             }
             // core::mem
+            "core::mem::MaybeUninit::uninit" | "std::mem::MaybeUninit::uninit"
+                if args.is_empty() =>
+            {
+                // There is no constructor to link. Pick a deterministic bit pattern for the storage.
+                self.zero_dest(dest);
+                true
+            }
             "size_of" => {
-                // Try to determine actual type size from generic args
-                // For now: types are 8 bytes unless we know better
-                // Common sizes: u8=1, u16=2, u32=4, u64/usize/ptr=8, u128=16
-                self.asm.mov_ri(Reg::RAX, 8);
+                let bytes = match func_ty {
+                    TyKind::FnDef(_, types) if types.len() == 1 => {
+                        regalloc::ty_layout_size(&types[0], self.struct_sizes)
+                    }
+                    _ => 8,
+                };
+                self.asm.mov_ri(Reg::RAX, bytes as i64);
                 self.store_place(dest, Reg::RAX);
                 true
             }

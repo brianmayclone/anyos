@@ -69,6 +69,7 @@ pub enum FloatTy {
     F64,
 }
 
+pub(crate) const MAYBE_UNINIT_DEF_ID: DefId = DefId(0x7F00_0007);
 const SYNTH_PARSED_ARGS_DEF_ID: DefId = DefId(0x7F00_0001);
 const SYNTH_CMP_ORDERING_DEF_ID: DefId = DefId(0x7F00_0002);
 const SYNTH_ATOMIC_ORDERING_DEF_ID: DefId = DefId(0x7F00_0003);
@@ -3277,6 +3278,23 @@ impl<'a> TypeChecker<'a> {
                         {
                             let arg_tys =
                                 args.iter().map(|a| self.check_expr(a)).collect::<Vec<_>>();
+                            if args.is_empty()
+                                && matches!(
+                                    intrinsic_path.as_str(),
+                                    "core::mem::MaybeUninit::uninit"
+                                        | "std::mem::MaybeUninit::uninit"
+                                )
+                            {
+                                if let HirExprKind::Path(path) = &callee.kind {
+                                    if let Some(owner) = path.segments.iter().rev().nth(1) {
+                                        let mut params = self.type_args_from_segment(owner);
+                                        if params.is_empty() {
+                                            params.push(self.fresh_infer(InferKind::General));
+                                        }
+                                        return TyKind::Adt(MAYBE_UNINIT_DEF_ID, params);
+                                    }
+                                }
+                            }
                             if let Some(ty) = self.intrinsic_call_return_type(&intrinsic_path) {
                                 return ty;
                             }
@@ -5213,6 +5231,14 @@ impl<'a> TypeChecker<'a> {
                 if let Some(ty) = self.intrinsic_enum_variant_type(path_str) {
                     return ty;
                 }
+                if matches!(
+                    path_str.as_str(),
+                    "core::mem::size_of" | "std::mem::size_of"
+                ) {
+                    if let Some(last) = path.segments.last() {
+                        return TyKind::FnDef(def_id, self.type_args_from_segment(last));
+                    }
+                }
                 return TyKind::FnDef(def_id, vec![]);
             }
             // Enum variant resolved by the name resolver. Unit variants are
@@ -6686,6 +6712,22 @@ impl<'a> TypeChecker<'a> {
                 if let Some(&idx) = self.current_generic_params.get(&sym) {
                     return TyKind::Param(idx);
                 }
+                let owner = match &full_path {
+                    Some(path) => Some(self.expanded_type_path(path)),
+                    None => {
+                        let module = self.module_key_from_symbols(&self.current_module_path);
+                        self.scoped_type_aliases.get(&(module, sym)).cloned()
+                    }
+                };
+                if matches!(
+                    owner.as_deref(),
+                    Some("core::mem::MaybeUninit" | "std::mem::MaybeUninit")
+                ) {
+                    return TyKind::Adt(
+                        MAYBE_UNINIT_DEF_ID,
+                        self.type_args_from_segment(last_segment),
+                    );
+                }
                 if let Some(full_path) = &full_path {
                     if let Some(iter_ty) = self.std_slice_iter_ty(full_path, last_segment) {
                         return iter_ty;
@@ -6698,40 +6740,14 @@ impl<'a> TypeChecker<'a> {
                 if let Some(full_path) = &full_path {
                     if Self::is_extern_type_path(full_path) {
                         if let Some(def_id) = self.lookup_intrinsic_def_by_path(full_path) {
-                            let type_args = if let Some(ref args) = last_segment.args {
-                                args.args
-                                    .iter()
-                                    .filter_map(|a| {
-                                        if let HirGenericArg::Type(ty) = a {
-                                            Some(self.hir_ty_to_ty(ty))
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect()
-                            } else {
-                                vec![]
-                            };
+                            let type_args = self.type_args_from_segment(last_segment);
                             return TyKind::Adt(def_id, type_args);
                         }
                     }
                 }
                 if let Some(full_path) = &full_path {
                     if let Some(def_id) = self.resolve_qualified_type_path(full_path) {
-                        let type_args = if let Some(ref args) = last_segment.args {
-                            args.args
-                                .iter()
-                                .filter_map(|a| {
-                                    if let HirGenericArg::Type(ty) = a {
-                                        Some(self.hir_ty_to_ty(ty))
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect()
-                        } else {
-                            vec![]
-                        };
+                        let type_args = self.type_args_from_segment(last_segment);
                         return TyKind::Adt(def_id, type_args);
                     }
                 }
@@ -6739,20 +6755,7 @@ impl<'a> TypeChecker<'a> {
                     let type_args = self.type_args_from_segment(last_segment);
                     self.substitute_params(&alias_ty, &type_args)
                 } else if let Some(def_id) = self.resolve_scoped_type_name(sym) {
-                    let type_args = if let Some(ref args) = last_segment.args {
-                        args.args
-                            .iter()
-                            .filter_map(|a| {
-                                if let HirGenericArg::Type(ty) = a {
-                                    Some(self.hir_ty_to_ty(ty))
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect()
-                    } else {
-                        vec![]
-                    };
+                    let type_args = self.type_args_from_segment(last_segment);
                     TyKind::Adt(def_id, type_args)
                 } else {
                     if let Some(full_path) = &full_path {
