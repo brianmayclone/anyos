@@ -1,5 +1,6 @@
 //! The time zones that Windows itself lists in the registry. Programs look up
 //! the current zone there and offer the others for appointments.
+use crate::registry_names::part;
 use crate::registry_store as store;
 use alloc::format;
 use alloc::string::String;
@@ -142,21 +143,9 @@ fn names(name: &str, bias: i32, places: &str) -> (String, String, String) {
     (format!("{offset} {places}"), String::from(standard), standard.replace(" Standard Time", " Daylight Time"))
 }
 
-/// Name of a key in the storage, see component() in registry.c.
-fn component(name: &str) -> String {
-    let mut out = String::from("K");
-    for c in name.chars() {
-        match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '_' | '-' => out.push(c),
-            _ => out.push_str(&format!("~{:04X}", c as u32)),
-        }
-    }
-    out
-}
-
 /// The last zone is complete, and so are those before it.
 pub(crate) fn present(drive: &str) -> bool {
-    let last = component(ZONES[ZONES.len() - 1].0);
+    let last = part('K', ZONES[ZONES.len() - 1].0);
     store::exists(drive, &format!("{}/{last}/VTZI", list()))
         && store::exists(drive, &format!("{CURRENT}/VTimeZoneKeyName"))
 }
@@ -171,7 +160,7 @@ pub(crate) fn seed(drive: &str) -> bool {
     store::create(drive, &version('3'))
         && store::create(drive, &list)
         && ZONES.iter().all(|(name, bias, places, rule)| {
-            let key = format!("{list}/{}", component(name));
+            let key = format!("{list}/{}", part('K', name));
             if store::exists(drive, &format!("{key}/VTZI")) {
                 return true;
             }
@@ -201,6 +190,6 @@ mod tests {
         assert_eq!(names(berlin.0, berlin.1, "Berlin").0, "(UTC+01:00) Berlin");
         assert_eq!(names(berlin.0, berlin.1, "").2, "W. Europe Daylight Time");
         assert_eq!(names("UTC", 0, UTC).1, UTC);
-        assert_eq!(component(berlin.0), "KW~002E~0020Europe~0020Standard~0020Time");
+        assert_eq!(part('K', berlin.0), "KW~002E~0020Europe~0020Standard~0020Time");
     }
 }
