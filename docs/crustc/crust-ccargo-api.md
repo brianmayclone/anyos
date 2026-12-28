@@ -323,6 +323,17 @@ adding 0, 200 or 255 returned -128, 72 or 127 respectively. Adding 2 to
 `-3i32` returned -1. Adding `u32::MAX` to `-3i32` and adding
 `9223372036854775807u64` to `1i64` each returned the signed type’s maximum.
 
+A sixth program verified the floor square root for every `u8` value, for
+`46340²` and its two neighbours as `i32`, and for `i64::MAX` and `u64::MAX`.
+The two maxima gave 3037000499 and 4294967295 respectively.
+
+A separate program called `(-1i64).isqrt()`. On x86-64, negative input
+executes `ud2` without invoking a Rust panic handler or unwinding the stack.
+Linux reported SIGILL. The anyOS VM recorded signal 132 (SIGILL) and
+launched the crash dialog. The first test timed out looking for a normal
+exit code. A repeat matched the thread ID and instruction address in the
+fault and crash report.
+
 The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
 check unknown methods on signed integers, characters, booleans and a borrowed
 integer. The diagnostic covers receivers with a known integer, character or
