@@ -67,6 +67,7 @@ API int DeleteObject(void *);
 API int DeleteDC(void *);
 API int PlayEnhMetaFile(void *, void *, const int *);
 API int DeleteEnhMetaFile(void *);
+API int GdipDrawImageRectI(void *, void *, int, int, int, int);
 API int GdipRecordMetafileI(void *, int, const int *, int, const uint16_t *, void **);
 API int GdipGetHemfFromMetafile(void *, void **);
 API int GdipGetMetafileHeaderFromEmf(void *, U *);
@@ -88,6 +89,15 @@ static void metafile(void) {
         CHECK(139, !GdipCreateSolidFill(0xffff0000, &brush));
         CHECK(140, !GdipFillRectangleI(g, brush, 10, 10, 20, 20));
         CHECK(141, !GdipDeleteBrush(brush) && !GdipDeleteGraphics(g));
+        if (type == 4) {
+            void *image = 0, *target = 0;
+            CHECK(149, !GdipCreateBitmapFromScan0(W, H, 4 * PITCH, ARGB32, pixels[0], &image));
+            CHECK(150, !GdipGetImageGraphicsContext(image, &target));
+            CHECK(151, !GdipGraphicsClear(target, 0xffffffff));
+            CHECK(152, !GdipDrawImageRectI(target, meta, 0, 0, W, H));
+            CHECK(153, pixels[20][20] == 0xffff0000 && pixels[20][40] == 0xffffffff);
+            CHECK(154, !GdipDeleteGraphics(target) && !GdipDisposeImage(image));
+        }
         CHECK(142, !GdipGetHemfFromMetafile(meta, &emf) && emf);
         CHECK(143, !GdipGetMetafileHeaderFromEmf(emf, header) && header[0] == (U)type);
         if (type != 4) { // Plain EMF and EMF+ Dual contain GDI records.

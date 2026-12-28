@@ -184,7 +184,12 @@ saves to temporary files, loads each image by signature and checks every
 ARGB pixel against the original. It records a rectangle in EMF, EMF+ Only
 and EMF+ Dual, verifies all three headers and replays the GDI records of
 EMF and Dual into a DIB. It checks pixels inside and outside the rectangle.
-EMF+ Only playback and DirectWrite glyph-index mapping remain unsupported.
+For EMF+ Only it uses GdipDrawImageRectI and verifies the red fill and an
+untouched white pixel. The ARM64 player supports clear and solid fills
+with uncompressed floating-point paths in the format emitted here. It
+renders into a temporary bitmap limited to 16,777,216 pixels.
+Unsupported records abort before the destination is changed. DirectWrite
+glyph-index mapping is unavailable.
 
 The math probe runs the numeric checks in windows_ucrt_numbers.h and
 the path checks in windows_ucrt_strings.h. It imports functions directly
