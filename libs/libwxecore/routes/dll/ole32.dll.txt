@@ -157,3 +157,4 @@ HWND_UserSize=forward:wxegdi.dll!HWND_UserSize
 HWND_UserMarshal=forward:wxegdi.dll!HWND_UserMarshal
 HWND_UserUnmarshal=forward:wxegdi.dll!HWND_UserUnmarshal
 HWND_UserFree=forward:wxegdi.dll!HWND_UserFree
+CoGetCurrentProcess=forward:wxegdi.dll!CoGetCurrentProcess

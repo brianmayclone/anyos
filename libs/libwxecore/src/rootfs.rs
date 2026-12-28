@@ -109,6 +109,10 @@ propsys.dll
 cryptui.dll
 wevtapi.dll
 httpapi.dll
+mfplat.dll
+mfreadwrite.dll
+mfplay.dll
+oledlg.dll
 winhttp.dll
 iphlpapi.dll
 dnsapi.dll
@@ -319,6 +323,10 @@ const BASE_DLLS: &[&str] = &[
     "cryptui.dll",
     "wevtapi.dll",
     "httpapi.dll",
+    "mfplat.dll",
+    "mfreadwrite.dll",
+    "mfplay.dll",
+    "oledlg.dll",
     "winhttp.dll",
     "iphlpapi.dll",
     "dnsapi.dll",

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+// Exponents, remainders, the rounding mode and wide numbers of the universal
+// C runtime, and system libraries whose features WXE does not have. Programs
+// must still load, and learn from the call itself. The exit code names the
+// failed check.
+#include <stdint.h>
+typedef uint32_t U;
+typedef uint16_t W;
+#define CRT(type) __declspec(dllimport) type __cdecl
+#define API(type) __declspec(dllimport) type __stdcall
+CRT(int) ilogb(double);
+CRT(int) ilogbf(float);
+CRT(float) remainderf(float, float);
+CRT(int) fegetround(void);
+CRT(int) fesetround(int);
+CRT(double) nearbyint(double);
+CRT(int64_t) llabs(int64_t);
+CRT(W *) _ltow(long, W *, int);
+CRT(int) _crt_at_quick_exit(int(__cdecl *)(void));
+CRT(void) quick_exit(int);
+API(int) MFCreateSourceReaderFromURL(const W *, void *, void **);
+API(int) MFPCreateMediaPlayer(const W *, int, U, void *, void *, void **);
+API(int) MFCreateMediaType(void **);
+API(U) OleUIInsertObjectW(void *);
+__declspec(dllimport) _Noreturn void __stdcall ExitProcess(U);
+#define CHECK(n, what) do { if (!(what)) ExitProcess(n); } while (0)
+int _fltused;
+
+static int same(const W *a, const W *b) {
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
+static int __cdecl last(void) { ExitProcess(0); }
+
+void mainCRTStartup(void) {
+    volatile double zero = 0, tiny = 0x1p-1074, small = 0x1p-1030, half = 2.5;
+    W text[40];
+    void *out = &out;
+    CHECK(1, ilogb(8) == 3 && ilogb(-9.5) == 3 && ilogb(0.75) == -1 && ilogbf(0x1p-140f) == -140);
+    CHECK(2, ilogb(tiny) == -1074 && ilogb(small) == -1030 && ilogb(tiny * 3) == -1073);
+    CHECK(3, ilogb(zero) == -INT32_MAX - 1 && ilogb(1 / zero) == INT32_MAX);
+    CHECK(4, remainderf(5, 3) == -1 && remainderf(-7, 2) == 1 && remainderf(1e30f, 1) == 0);
+    CHECK(5, remainderf(1, 0) != remainderf(1, 0));
+    CHECK(6, fegetround() == 0 && nearbyint(half) == 2);
+    CHECK(7, !fesetround(0x200) && fegetround() == 0x200 && nearbyint(half) == 3); // FE_UPWARD
+    CHECK(8, !fesetround(0x100) && fegetround() == 0x100 && nearbyint(-half) == -3); // FE_DOWNWARD
+    CHECK(9, fesetround(5) && !fesetround(0) && nearbyint(-half) == -2);
+    CHECK(10, llabs(-5000000000) == 5000000000);
+    CHECK(11, same(_ltow(-1234, text, 10), L"-1234") && same(_ltow(255, text, 16), L"ff"));
+    CHECK(12, MFCreateSourceReaderFromURL(L"a.mp4", 0, &out) < 0 && !out);
+    out = &out;
+    CHECK(13, MFPCreateMediaPlayer(L"a.mp4", 0, 0, 0, 0, &out) < 0 && !out);
+    CHECK(14, MFPCreateMediaPlayer(0, 0, 0, 0, 0, 0) < 0 && MFCreateMediaType(&out) < 0);
+    CHECK(15, OleUIInsertObjectW(0) == 101 && OleUIInsertObjectW(text) != 1);
+    CHECK(16, !_crt_at_quick_exit(last));
+    quick_exit(17);
+}

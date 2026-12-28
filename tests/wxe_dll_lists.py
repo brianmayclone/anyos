@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "libs/libwxecore"
 
 # Has functions, but no file on drive C yet.
-WITHOUT_FILE = {"mfplat.dll"}
+WITHOUT_FILE = set()
 # A setup program installs it, so its own file counts while the program runs.
 INSTALLED = {"vcruntime140.dll"}
 # The runtime itself, which no program names in its imports.

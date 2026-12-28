@@ -165,6 +165,21 @@ int WIN(CountClipboardFormats, 0) CountClipboardFormats(void) {
     leave();
     return n;
 }
+// Works without opening the clipboard.
+int WIN(GetUpdatedClipboardFormats, 12) GetUpdatedClipboardFormats(u32 *out, u32 room, u32 *count) {
+    u32 n = 0;
+    if (!count || (room && !out)) return fail(998); // ERROR_NOACCESS
+    clipboard_fetch();
+    enter();
+    for (unsigned i = 0; i < CLIP_FORMATS; ++i) {
+        if (!clipboard_formats[i].data) continue;
+        if (n < room) out[n] = clipboard_formats[i].format;
+        ++n;
+    }
+    leave();
+    *count = n;
+    return n <= room || fail(122); // ERROR_INSUFFICIENT_BUFFER
+}
 int WIN(GetClipboardFormatNameA, 12) GetClipboardFormatNameA(u32 format, char *out, int cap) {
     u16 wide[256];
     int n = GetClipboardFormatNameW(format, wide, 256);

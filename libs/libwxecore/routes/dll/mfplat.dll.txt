@@ -1,3 +1,4 @@
 MFStartup=forward:wxegdi.dll!MFStartup
 MFShutdown=forward:wxegdi.dll!MFShutdown
 MFCreateAttributes=forward:wxegdi.dll!MFCreateAttributes
+MFCreateMediaType=forward:wxegdi.dll!MFCreateMediaType
