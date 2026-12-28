@@ -21,7 +21,7 @@ pub fn fill_random(buf: &mut [u8]) {
 /// Key generation must fail closed if this is less than the requested size.
 pub fn fill_from_rng(buf: &mut [u8]) -> usize {
     let mut filled = 0usize;
-
+    #[cfg(target_arch = "aarch64")] { filled = crate::arch::arm64::entropy::fill(buf); }
     #[cfg(target_arch = "x86_64")]
     {
         filled = crate::drivers::virtio::rng::fill_random(buf);
@@ -53,7 +53,7 @@ fn has_hw_rng() -> bool {
 }
 
 #[inline]
-fn hw_random_u64() -> Option<u64> {
+pub(crate) fn hw_random_u64() -> Option<u64> {
     #[cfg(target_arch = "x86_64")]
     {
         let val: u64;

@@ -7,6 +7,10 @@ use core::mem::size_of;
 
 pub(crate) const HANDOFF: u64 = 0x403f_f000;
 const MAP: u64 = 0x403f_9000;
+/// A page of its own. The one of BootInfo has other optional records.
+const SEED: u64 = 0x403f_8000;
+/// Must match the loader.
+const SEED_MARK: u64 = u64::from_le_bytes(*b"anyOSrng");
 const KERNEL: u64 = 0x4040_0000;
 const LIMIT: u64 = 0x8000_0000;
 const PAGE: u64 = 4096;
@@ -96,6 +100,21 @@ fn framebuffer(info: &BootInfo, map: &[E820Entry]) -> Option<RamFb> {
         return None;
     }
     Some(RamFb { phys, pitch, width, height })
+}
+
+/// The random seed of the firmware, once. Without its mark the page is not ours.
+pub(super) fn take_seed() -> Option<[u8; super::entropy::SEED]> {
+    let mark = SEED as *mut u64;
+    let place = (SEED + 8) as *mut [u8; super::entropy::SEED];
+    // SAFETY: boot.S maps all RAM, and with the mark the loader has allocated
+    // the page for this. Nobody can read the seed there later.
+    unsafe {
+        if mark.read_volatile() != SEED_MARK { return None; }
+        let seed = place.read_volatile();
+        mark.write_volatile(0);
+        place.write_volatile([0; super::entropy::SEED]);
+        Some(seed)
+    }
 }
 
 /// Only used on the explicit UEFI entry during bootstrap. boot.S identity

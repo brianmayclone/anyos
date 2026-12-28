@@ -64,7 +64,7 @@ fn hardware_seed() -> u64 {
     #[cfg(target_arch = "x86_64")]
     let tsc = crate::arch::x86::pit::rdtsc();
     #[cfg(not(target_arch = "x86_64"))]
-    let tsc: u64 = 0;
+    let tsc: u64 = crate::arch::hal::cycles::now();
 
     let mut seed = tsc;
     let mut got_rdrand = false;
@@ -119,8 +119,8 @@ fn fill_virtio_random(buf: &mut [u8]) -> usize {
 }
 
 #[cfg(not(target_arch = "x86_64"))]
-fn fill_virtio_random(_buf: &mut [u8]) -> usize {
-    0
+fn fill_virtio_random(buf: &mut [u8]) -> usize {
+    crate::arch::arm64::entropy::fill(buf)
 }
 
 // ── Öffentliche API ──────────────────────────────────────────────────────────

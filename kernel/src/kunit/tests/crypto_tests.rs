@@ -68,6 +68,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "password_rehash_legacy_md5",
             run: test_password_needs_rehash,
         },
+        #[cfg(target_arch = "aarch64")]
+        TestCase {
+            name: "random_from_a_seed",
+            run: test_random,
+        },
     ],
 };
 
@@ -242,4 +247,9 @@ fn test_password_needs_rehash(ctx: &mut TestContext) {
         needs_rehash("5f4dcc3b5aa765d61d8327deb882cf99"),
         "legacy MD5 password records require rehash",
     );
+}
+
+#[cfg(target_arch = "aarch64")]
+fn test_random(ctx: &mut TestContext) {
+    ctx.expect_true(!crate::arch::arm64::entropy::repeats(), "nothing repeats after a seed");
 }

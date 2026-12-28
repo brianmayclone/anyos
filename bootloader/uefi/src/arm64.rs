@@ -8,6 +8,23 @@ use uefi::mem::memory_map::{MemoryDescriptor, MemoryMapMut, MemoryMapOwned};
 pub(super) const MEMORY_MAP_ADDR: u64 = 0x403f_9000;
 pub(super) const BOOT_INFO_ADDR: u64 = 0x403f_f000;
 const BASE: u64 = 0x4040_0000;
+/// Below the memory map: a mark and 32 random bytes. Must match the kernel.
+const SEED_ADDR: u64 = 0x403f_8000;
+const SEED_MARK: u64 = u64::from_le_bytes(*b"anyOSrng");
+
+/// Pass on random numbers of the firmware, if it has any.
+fn seed() -> Option<()> {
+    let handle = boot::get_handle_for_protocol::<uefi::proto::rng::Rng>().ok()?;
+    let mut random = boot::open_protocol_exclusive::<uefi::proto::rng::Rng>(handle).ok()?;
+    let mut bytes = [0u8; 32];
+    random.get_rng(None, &mut bytes).ok()?;
+    let page = boot::allocate_pages(AllocateType::Address(SEED_ADDR), MemoryType::LOADER_DATA, 1).ok()?;
+    unsafe {
+        page.cast::<u64>().write(SEED_MARK);
+        page.add(8).cast::<[u8; 32]>().write(bytes);
+    }
+    Some(())
+}
 
 pub(super) fn serial_init() {}
 
@@ -55,6 +72,7 @@ pub(super) fn prepare(image: KernelImage, screen: screen::Screen) -> Option<(Ker
         return None;
     }
     let (entry, end) = (elf.entry, elf.end);
+    if seed().is_none() { serial_print("[UEFI] No random numbers from the firmware\n"); }
     let bytes = (end - MEMORY_MAP_ADDR) as usize;
     let Ok(buffer) = boot::allocate_pages(AllocateType::Address(MEMORY_MAP_ADDR),
                                         MemoryType::LOADER_DATA, bytes.div_ceil(4096)) else {
@@ -85,6 +103,6 @@ pub(super) unsafe fn jump(entry: u64, image: KernelImage) -> ! {
         "3:", "mrs x3, sctlr_el2", "bic x3, x3, #1", "bic x3, x3, #4", "bic x3, x3, #4096",
         "msr sctlr_el2, x3", "isb", "br x1",
         in("x0") BOOT_INFO_ADDR, in("x1") entry, in("x2") BASE + image.size as u64,
-        in("x5") MEMORY_MAP_ADDR, options(noreturn, nostack)
+        in("x5") SEED_ADDR, options(noreturn, nostack)
     )
 }

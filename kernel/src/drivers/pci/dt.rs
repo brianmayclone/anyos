@@ -270,6 +270,13 @@ impl Host {
     }
 }
 
+/// `rng-seed` of the node `chosen`, the only place the bindings know for it
+pub(crate) fn random_seed<const N: usize>(blob: &[u8]) -> Option<[u8; N]> {
+    let tree = Tree::read(blob)?;
+    let seed = tree.nodes.iter().filter(|n| n.parent == Some(0)).find_map(|n| n.get(b"rng-seed"))?;
+    seed.get(..N)?.try_into().ok()
+}
+
 /// Read QEMU virt platform resources and the PCI host in a single walk.
 pub(crate) fn hardware(blob: &[u8]) -> Option<crate::arch::arm64::boot::Hardware> {
     use crate::arch::arm64::boot::Hardware;

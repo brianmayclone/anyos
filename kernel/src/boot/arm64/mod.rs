@@ -34,6 +34,7 @@ pub(super) fn kernel_main(firmware: u64) -> ! {
 
     init_cpu();
     init_memory(firmware);
+    arch::arm64::boot::seed_random(firmware);
     let hw = arch::arm64::boot::discover(firmware).expect("Invalid ARM64 firmware description");
     arch::arm64::power::init();
     run_unit_tests();
