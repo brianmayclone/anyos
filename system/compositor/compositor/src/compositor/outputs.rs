@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Rounds of the box filter behind frosted glass. Each one reaches one radius
+/// further.
+const BLUR_PASSES: u32 = 3;
+
 /// One output (display) the compositor scans out to.
 ///
 /// Output 0 ("primary") is mirrored by the inline `fb_ptr / fb_width /
@@ -11,7 +15,7 @@ use super::*;
 /// render fast paths keep working without refactoring risk. Outputs ≥ 1
 /// live in `Compositor::outputs` and own their own framebuffer mapping
 /// (`SYS_DISPLAY_MAP_FB(id)` returns a per-output VA at
-/// 0x2000_0000 + id*64 MiB), back buffer, and damage list.
+/// 0x2000_0000 + id*64 MiB), back buffer, and damage.
 ///
 /// `virtual_x / virtual_y` is the output's top-left position in the
 /// global virtual desktop. Windows live in virtual coordinates; per
@@ -26,7 +30,9 @@ pub struct Output {
     pub fb_height: u32,
     pub fb_pitch: u32,
     pub back_buffer: Vec<u32>,
-    pub damage: Vec<Rect>,
+    /// Part of this screen that has to be painted again, in its own
+    /// coordinates. Stays empty for the primary.
+    pub damage: Rect,
     pub primary: bool,
     pub mirror_of: Option<u32>,
 
@@ -62,10 +68,10 @@ impl Output {
             fb_height: h,
             fb_pitch: pitch,
             // Output 0's back_buffer / damage live in the legacy inline
-            // fields for now; this entry's vectors stay empty so we
+            // fields for now; this entry's stay empty so we
             // never accidentally render into a duplicate buffer.
             back_buffer: Vec::new(),
-            damage: Vec::new(),
+            damage: Rect::new(0, 0, 0, 0),
             primary: true,
             mirror_of: None,
             scale_percent: 100,
@@ -152,7 +158,7 @@ impl Compositor {
             o.fb_width = logical_w;
             o.fb_height = logical_h;
             o.back_buffer = alloc::vec![0u32; (logical_w * logical_h) as usize];
-            o.damage.clear();
+            o.damage = Rect::new(0, 0, logical_w, logical_h);
             o.rotation = new_rot;
         }
 
@@ -224,7 +230,7 @@ impl Compositor {
                 fb_height: logical_h,
                 fb_pitch: fb_info.pitch,
                 back_buffer: alloc::vec![0u32; (logical_w * logical_h) as usize],
-                damage: Vec::with_capacity(32),
+                damage: Rect::new(0, 0, logical_w, logical_h),
                 primary: false,
                 mirror_of: None,
                 scale_percent,
@@ -319,7 +325,7 @@ impl Compositor {
                 fb_height: logical_h,
                 fb_pitch: fb_info.pitch,
                 back_buffer: alloc::vec![0u32; (logical_w * logical_h) as usize],
-                damage: Vec::with_capacity(32),
+                damage: Rect::new(0, 0, logical_w, logical_h),
                 primary: false,
                 mirror_of: None,
                 scale_percent,
@@ -347,26 +353,60 @@ impl Compositor {
         }
     }
 
-    /// Render every secondary output (id ≥ 1).
-    ///
-    /// Called after the primary `compose()` pass. For each non-primary
-    /// output the function fills its back-buffer with the desktop
-    /// background colour, blits any visible layer that overlaps the
-    /// output's virtual rect (translated into the output's local
-    /// coordinates), copies the back-buffer into the output's
-    /// framebuffer, and finally requests a per-output `SYS_DISPLAY_FLUSH`.
-    ///
-    /// Intentionally minimal: no shadow / blur / hardware cursor support
-    /// on secondary outputs yet. Those can land in a follow-up commit
-    /// once the basic per-output coordinate flow is verified visually.
-    /// Damage tracking is also coarse (full-output rerender every frame
-    /// when `force` is set) — fine-grained per-output damage rings will
-    /// be wired up in a later phase.
-    pub fn render_secondary_outputs(&mut self, force: bool) {
-        if self.outputs.len() < 2 || !force {
-            return;
+    /// Note a change for the screens beside the primary one.
+    pub(super) fn damage_beside(&mut self, rect: Rect) {
+        for o in self.outputs.iter_mut().skip(1) {
+            let local = Rect::new(rect.x - o.virtual_x, rect.y - o.virtual_y, rect.width, rect.height);
+            o.damage = o.damage.union(&local.clip_to_screen(o.fb_width, o.fb_height));
         }
+    }
 
+    /// Repaint the screens beside the primary one completely.
+    pub(super) fn damage_all_beside(&mut self) {
+        for o in self.outputs.iter_mut().skip(1) {
+            o.damage = Rect::new(0, 0, o.fb_width, o.fb_height);
+        }
+    }
+
+    /// The part to paint again on screen `oi`, in its own coordinates.
+    ///
+    /// Frosted glass is made from the picture around it. A part that touches
+    /// such a layer grows until all of the glass and its surroundings are in.
+    fn part_to_paint(&self, oi: usize) -> Rect {
+        let o = &self.outputs[oi];
+        let mut part = o.damage;
+        loop {
+            let before = part;
+            for layer in &self.layers {
+                if !layer.visible || !layer.blur_behind || layer.blur_radius == 0 {
+                    continue;
+                }
+                let glass = layer.bounds();
+                let reach = Rect::new(glass.x - o.virtual_x, glass.y - o.virtual_y, glass.width, glass.height)
+                    .expand((layer.blur_radius * BLUR_PASSES) as i32)
+                    .clip_to_screen(o.fb_width, o.fb_height);
+                if part.intersect(&reach).is_some() {
+                    part = part.union(&reach);
+                }
+            }
+            if part == before {
+                return part;
+            }
+        }
+    }
+
+    /// Paint what changed on the screens beside the primary one.
+    ///
+    /// Called after the primary `compose()` pass, which also collects the
+    /// changes. A screen can need this although the primary shows nothing
+    /// new. For each one the function fills the changed part of its
+    /// back-buffer with the wallpaper, blits any visible layer that overlaps
+    /// it (translated into the output's local coordinates), copies it into
+    /// the output's framebuffer, and finally requests a per-output
+    /// `SYS_DISPLAY_FLUSH`.
+    ///
+    /// The hardware cursor stays on the primary.
+    pub fn render_secondary_outputs(&mut self) {
         // Desktop-background colour (matches the wallpaper "fill" used on
         // the primary while the wallpaper image is loading). Anything that
         // wants the actual wallpaper to extend across outputs needs the
@@ -391,6 +431,11 @@ impl Compositor {
         let n_layers = self.layers.len();
 
         for oi in 1..n_outputs {
+            if self.outputs[oi].damage.is_empty() {
+                continue;
+            }
+            let part = self.part_to_paint(oi);
+            self.outputs[oi].damage = Rect::new(0, 0, 0, 0);
             let (ox, oy, ow, oh, fb_ptr, fb_pitch) = {
                 let o = &self.outputs[oi];
                 (
@@ -418,9 +463,6 @@ impl Compositor {
             // wallpaper hasn't been drawn into the layer yet (early
             // boot, or wallpaper image still loading).
             //
-            // The scale is recomputed per frame; a per-output cache
-            // would be a worthwhile optimisation but only matters for
-            // animated content and the wallpaper is essentially static.
             let used_wallpaper = if !self.layers.is_empty() {
                 let bg = &self.layers[0];
                 let sw = bg.width as usize;
@@ -433,11 +475,11 @@ impl Compositor {
                     let bb = &mut self.outputs[oi].back_buffer;
                     let dst_w = ow as usize;
                     let dst_h = oh as usize;
-                    for y in 0..dst_h {
+                    for y in part.y as usize..part.bottom() as usize {
                         let sy = y * sh / dst_h;
                         let row_off = y * dst_w;
                         let src_off = sy * sw;
-                        for x in 0..dst_w {
+                        for x in part.x as usize..part.right() as usize {
                             let sx = x * sw / dst_w;
                             bb[row_off + x] = bg.pixels[src_off + sx] | 0xFF00_0000;
                         }
@@ -450,12 +492,15 @@ impl Compositor {
                 false
             };
             if !used_wallpaper {
-                self.outputs[oi].back_buffer.fill(BG);
+                for row in self.outputs[oi].back_buffer.chunks_exact_mut(ow as usize)
+                    .skip(part.y as usize).take(part.height as usize)
+                {
+                    row[part.x as usize..part.right() as usize].fill(BG);
+                }
             }
 
-            // Output rect in virtual coordinates.
-            let ox2 = ox + ow as i32;
-            let oy2 = oy + oh as i32;
+            // The same part in virtual coordinates.
+            let screen = Rect::new(ox + part.x, oy + part.y, part.width, part.height);
 
             // Shadow, backdrop and pixels of one layer after the other, as on
             // the primary: a window casts its shadow on the windows below.
@@ -473,7 +518,6 @@ impl Compositor {
                 if self.layers[li].has_shadow {
                     let layer = &self.layers[li];
                     let area = layer.shadow_bounds();
-                    let screen = Rect::new(ox, oy, ow, oh);
                     let part = layer.clip.map_or(Some(area), |clip| area.intersect(&clip));
                     if let Some(overlap) = part.and_then(|part| part.intersect(&screen)) {
                         let focused = self.focused_layer_id == Some(layer.id);
@@ -486,15 +530,11 @@ impl Compositor {
                 let lx = layer.x;
                 let ly = layer.y;
 
-                // Intersect layer with output rect (virtual coords).
-                let shown = layer.bounds();
-                let ix = shown.x.max(ox);
-                let iy = shown.y.max(oy);
-                let ix2 = shown.right().min(ox2);
-                let iy2 = shown.bottom().min(oy2);
-                if ix >= ix2 || iy >= iy2 {
+                let Some(shown) = layer.bounds().intersect(&screen) else {
                     continue;
-                }
+                };
+                let (ix, iy) = (shown.x, shown.y);
+                let (ix2, iy2) = (shown.right(), shown.bottom());
                 let blur_behind = layer.blur_behind;
                 let blur_radius = layer.blur_radius;
 
@@ -520,7 +560,7 @@ impl Compositor {
                         bw,
                         bh,
                         blur_radius,
-                        3,
+                        BLUR_PASSES,
                         &mut self.blur_temp,
                     );
                     saved.restore(&mut self.outputs[oi].back_buffer);
@@ -592,24 +632,20 @@ impl Compositor {
             // landscape layout, so we apply the transform during the
             // copy. Identity (rotation == 0) is the fast row-memcpy path.
             let rotation = self.outputs[oi].rotation;
-            let (hw_w, hw_h) = if rotation == 1 || rotation == 3 {
-                (oh, ow)
-            } else {
-                (ow, oh)
-            };
-            unsafe {
+            let shown = unsafe {
                 let bb = &self.outputs[oi].back_buffer;
                 let dst_stride_px = fb_pitch / 4;
                 copy_rotated_to_fb(
-                    bb, ow, oh, fb_ptr, dst_stride_px, rotation, Rect::new(0, 0, ow, oh),
-                );
-            }
+                    bb, ow, oh, fb_ptr, dst_stride_px, rotation, part,
+                )
+            };
 
             // Tell the GPU to transfer + flush this output. The flush
-            // rect is in hardware-pixel coordinates, so we hand it the
-            // post-rotation hw_w/hw_h.
+            // rect is in hardware-pixel coordinates, after the rotation.
             let output_id = self.outputs[oi].id;
-            let _ = anyos_std::display::flush(output_id, 0, 0, hw_w, hw_h);
+            let _ = anyos_std::display::flush(
+                output_id, shown.x as u32, shown.y as u32, shown.width, shown.height,
+            );
         }
     }
 }

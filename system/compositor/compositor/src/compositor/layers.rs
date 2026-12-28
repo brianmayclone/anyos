@@ -124,8 +124,8 @@ impl Compositor {
     /// Remove a layer by ID.
     pub fn remove_layer(&mut self, id: u32) {
         if let Some(idx) = self.layer_index(id) {
+            self.push_damage(self.layers[idx].damage_bounds());
             let layer = &self.layers[idx];
-            self.damage.push(layer.damage_bounds());
             self.blur_generation = self.blur_generation.wrapping_add(1);
             // Free off-screen VRAM allocation if this was a VRAM-direct layer
             if layer.is_vram {
@@ -271,7 +271,7 @@ impl Compositor {
             if self.layers[idx].opacity != opacity {
                 self.layers[idx].opacity = opacity;
                 self.blur_generation = self.blur_generation.wrapping_add(1);
-                self.damage.push(self.layers[idx].damage_bounds());
+                self.push_damage(self.layers[idx].damage_bounds());
             }
         }
     }
@@ -284,7 +284,7 @@ impl Compositor {
                 let bounds = layer.damage_bounds();
                 self.layers.push(layer);
                 self.blur_generation = self.blur_generation.wrapping_add(1);
-                self.damage.push(bounds);
+                self.push_damage(bounds);
             }
         }
     }
@@ -297,13 +297,13 @@ impl Compositor {
             if let Some(old_id) = self.focused_layer_id {
                 if let Some(idx) = self.layer_index(old_id) {
                     let bounds = self.layers[idx].damage_bounds();
-                    self.damage.push(bounds);
+                    self.push_damage(bounds);
                 }
             }
             if let Some(new_id) = id {
                 if let Some(idx) = self.layer_index(new_id) {
                     let bounds = self.layers[idx].damage_bounds();
-                    self.damage.push(bounds);
+                    self.push_damage(bounds);
                 }
             }
             self.focused_layer_id = id;
@@ -339,7 +339,7 @@ impl Compositor {
             }
 
             let old_bounds = self.layers[idx].damage_bounds();
-            self.damage.push(old_bounds);
+            self.push_damage(old_bounds);
 
             // Preserve old content — copy existing pixels into the new buffer
             // so the previous frame stays visible until the app redraws.

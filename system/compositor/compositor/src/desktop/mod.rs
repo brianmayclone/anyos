@@ -925,14 +925,9 @@ impl Desktop {
         }
         let had_damage = self.compositor.compose();
 
-        // After the primary output's compose() pass, render every
-        // secondary output. The secondary path is independent of the
-        // primary's hardware double-buffer / damage-coalescing fast
-        // paths; it just walks the visible layer list, blits the
-        // overlapping pixels into the per-output back buffer, copies
-        // into the per-output framebuffer, and issues SYS_DISPLAY_FLUSH.
-        // Cheap when there is only one output (early-returns inside).
-        self.compositor.render_secondary_outputs(had_damage);
+        // The other screens have their own changes. Do not make them wait
+        // for one on the primary, which `had_damage` speaks of.
+        self.compositor.render_secondary_outputs();
         for i in self.fullscreen_hidden.drain(..) {
             self.compositor.layers[i].visible = true;
         }
