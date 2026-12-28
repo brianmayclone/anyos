@@ -281,3 +281,20 @@ any scheduling delays and cannot be assigned to a specific operation
 inside the TLS library. The diagnostic probes recorded durations and
 counts only. They were removed after building. These runs establish
 neither time to an interactive map nor a speedup between builds.
+
+### Waiting for HTTPS data (#2523)
+
+On anyOS 0.6.7900 (22acbee0c433, x86-64 VM), a guest probe ran
+the old and new Surf receive callbacks in sequence against the same
+local TCP server. It delayed each of 32 bytes by 3 ms and waited
+for an acknowledgement after each byte. Both callbacks received all
+bytes in order and returned EOF. Elapsed time fell from 330 to 131 ms
+in this single comparison. A separate FIN after 125 ms returned EOF
+at 131 and 126 ms. A reset returned an error at 130 and 127 ms.
+A silent peer triggered the five-second timeout at 5004 and 5000 ms.
+
+Three fresh Maps runs with diagnostic Surf 0.6.8105 on the same guest
+base took 1042, 1156 and 991 ms for the initial document including the
+redirect. The TLS intervals were 799, 896 and 735 ms, including 110,
+103 and 75 ms in receive callbacks. The callback times overlap the
+range seen with 0.6.8104. The live runs do not establish a Maps speedup.

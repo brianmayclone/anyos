@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Surf on x86-64 now wakes when HTTPS data arrives instead of polling every 10 ms (#2523).
+
 - Paint opens the image passed at startup, including paths with spaces and umlauts (#2412).
 
 - A new [Notepad++ test](docs/wxe/portable-apps.md#notepad-converter) verifies that the bundled Converter saves text as hexadecimal and converts it back after an application restart under WXE (#786).
