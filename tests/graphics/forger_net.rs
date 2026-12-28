@@ -1164,7 +1164,33 @@ fn every_command_has_a_rank() {
     }
     assert_eq!(fitting("").count(), LIST.len());
     assert_eq!(fitting("t").map(|e| e.word).collect::<Vec<_>>(), ["time", "tp", "trust"]);
+    assert_eq!(fitting("sea").map(|e| e.word).collect::<Vec<_>>(), ["season"]);
     assert_eq!(fitting("tp 3").count(), 1);
+}
+
+#[test]
+fn season_changes_the_time_of_year_and_keeps_the_weather() {
+    use net::commands::*;
+    let mut sim = Sim::new(World::new(1));
+    sim.weather.brew(weather::Kind::Rain, 300.0);
+    sim.weather.wet = 0.3;
+    for (index, name) in ["spring", "summer", "autumn", "winter"].into_iter().enumerate() {
+        let text = format!("season {name}");
+        let command = read(&text, &thing).unwrap();
+        assert_eq!(read(&format!("season {index}"), &thing).unwrap(), command);
+        assert_eq!(command.write(), text);
+        assert_eq!(command.rank(), Rank::Trusted);
+        carry_out(&command, net::server::HOST, None, &mut sim, None);
+        assert_eq!(sim.weather.season, index as f32 + 0.5);
+        assert_eq!((sim.weather.kind, sim.weather.wet), (weather::Kind::Rain, 0.3));
+    }
+    assert_eq!(sim.weather.name(), "snowfall");
+    assert!(sim.weather.snow > 0.0);
+    carry_out(&read("season summer", &thing).unwrap(), net::server::HOST, None, &mut sim, None);
+    assert_eq!((sim.weather.name(), sim.weather.snow), ("rain", 0.0));
+    for text in ["season", "season -1", "season 4", "season 1.5", "season +1", "season 01", "season cold", "season summer winter"] {
+        assert!(read(text, &thing).is_err(), "{text}");
+    }
 }
 
 #[test]
@@ -1248,6 +1274,11 @@ fn commands_do_what_they_say() {
     run(&mut g, ada, "weather rain");
     assert_eq!(g.sim.weather.kind, weather::Kind::Rain);
     assert_eq!(g.guests[b].sim.weather.kind, weather::Kind::Rain);
+    run(&mut g, ada, "season winter");
+    assert_eq!(g.sim.weather.name(), "snowfall");
+    assert_eq!(g.guests[b].sim.weather.season_name(), "Winter");
+    assert_eq!(g.guests[b].sim.weather.name(), "snowfall");
+    assert!(g.guests[b].sim.weather.snow > 0.0);
 }
 
 #[test]

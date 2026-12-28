@@ -1552,6 +1552,8 @@
   "Write to other players": "Scrivi agli altri giocatori",
   "Commands": "Comandi",
   "Set the time of day": "Impostare l’ora del giorno",
+  "Change the season": "Cambiare stagione",
+  "The season is now {}.": "Stagione attuale: {}.",
   "Change the weather": "Cambiare il tempo",
   "Go to a place or a player": "Andare in un luogo o da un giocatore",
   "Get things, or give them to a player": "Ottenere oggetti o darli a un giocatore",

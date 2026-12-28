@@ -130,6 +130,12 @@ impl Weather {
         self.snow = snow.clamp(0.0, 1.0);
     }
 
+    /// Jump to the middle of a season without interrupting the current weather.
+    pub fn change_season(&mut self, index: usize) {
+        self.season = index as f32 + 0.5;
+        self.snow = WINTER_COVER * self.cold();
+    }
+
     /// This weather comes now and stays for some seconds.
     pub fn brew(&mut self, kind: Kind, seconds: f32) {
         (self.kind, self.left) = (kind, seconds);

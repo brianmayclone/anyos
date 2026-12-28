@@ -3639,6 +3639,8 @@
   "Write to other players": "Andere Spieler schriibe",
   "Commands": "Befähl",
   "Set the time of day": "Tageszyt iistelle",
+  "Change the season": "Jahreszyt wächsle",
+  "The season is now {}.": "Es isch jetzt {}.",
   "Change the weather": "Wätter ändere",
   "Go to a place or a player": "Zumene Ort oder Spieler springe",
   "Get things, or give them to a player": "Sache hole oder emene Spieler gää",
