@@ -18,11 +18,11 @@ for your devices.
 
 ```sh
 sysupdate check
-sysupdate install 0.5.6143
+sysupdate install NUMBER
 ```
 
-The first command prints the newest version. Write its number, without the "v", in the second
-one, which needs root. Then restart.
+The first command prints the newest version. In the second one, write its number instead of
+`NUMBER`, without the "v". It needs root. Then restart.
 
 ## Programs
 

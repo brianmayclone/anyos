@@ -18,7 +18,8 @@ A short tour. The [architecture overview](../architecture.md) has the details.
   into shared memory. See
   [Graphics and compositor](../architecture.md#graphics--compositor).
 - **Rights.** Every program names the rights it needs. anyOS asks the user for them. See
-  [App permissions](../architecture.md#app-permissions).
+  [App permissions](../architecture.md#app-permissions) and
+  [Recording sound, camera and screen](../capture.md).
 - **Other systems.** LXE, WXE, AXE and MXE translate the calls of a program. They do not
   start a virtual machine. The
   [map of the layers](../architecture.md#programs-from-other-systems) shows where each part

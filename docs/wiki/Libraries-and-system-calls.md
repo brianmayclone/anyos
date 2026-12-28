@@ -15,7 +15,7 @@
 | 3D | [libgl](../libgl-api.md) · [Graphics interface](../graphics-api.md) |
 | Data | [libdb](../libdb-api.md) · [libini](../libini-api.md) · [libzip](../libzip-api.md) |
 | Web | [libwebview](../libwebview-api.md) · [libjs](../libjs-api.md) |
-| Sound and video | [libsynth](../libsynth-api.md) · [Video formats](../video-codecs.md) |
+| Sound and video | [Recording](../capture.md) · [libsynth](../libsynth-api.md) · [Video formats](../video-codecs.md) |
 | Secure connections | [Certificates](../certificates.md) · [Keyring](../keyring.md) |
 | Windows without libanyui | [libcompositor](../libcompositor-api.md) |
 | C and C++ | [C library](../libc/libc-api.md) · [C++ library](../libc/libcxx-api.md) |
