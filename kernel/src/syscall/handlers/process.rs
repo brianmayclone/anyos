@@ -1137,7 +1137,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 && !live_cd
             {
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = &config.app_id(name);
+                let app_id = &config.app_id(path, name);
 
                 use crate::task::capabilities::Decision;
                 let decision = crate::task::permissions::read_decision(uid, app_id);
@@ -1173,7 +1173,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             {
                 // Only auto-granted caps — auto-create empty permission file
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = &config.app_id(name);
+                let app_id = &config.app_id(path, name);
                 if crate::task::permissions::read_stored_perms(uid, app_id).is_none() {
                     crate::task::permissions::write_stored_perms(uid, app_id, 0, 0);
                 }

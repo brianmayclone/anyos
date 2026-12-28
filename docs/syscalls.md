@@ -606,7 +606,7 @@ These syscalls require prior `register_compositor()` call (only root, first call
 
 ## App Permissions
 
-Runtime per-user, per-app permission management. Apps declare capabilities in their `Info.conf`; sensitive capabilities require user consent via a permission dialog on first launch. Permissions are stored in `/System/users/perm/{uid}/{app_id}`.
+Runtime per-user, per-app permission management. Apps declare capabilities in their `Info.conf`; sensitive capabilities require user consent via a permission dialog on first launch. Permissions are stored in `/System/users/perm/{uid}/{app_id}`. For a bundle outside `/Applications` and `/System`, pass its path instead of its ID.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|

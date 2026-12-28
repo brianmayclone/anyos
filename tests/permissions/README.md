@@ -8,7 +8,7 @@ scripts/run-kunit.sh
 ```
 
 `self_grant.rs` is a guest probe. Build it like any program with `anyos_std` and
-put it into a bundle in a home folder:
+put it into the bundle `Grant.app` in a home folder:
 
 ```
 id=org.anyos.test.grant
@@ -29,3 +29,6 @@ By hand, with an app that plays sound:
    next start.
 3. Set `asked=` in `/System/users/perm/UID/APP_ID` to fewer rights than the app
    declares: the question appears again. New rights are on, refused ones off.
+   `APP_ID` is the ID of the app only in `/Applications` and `/System`. For a
+   bundle elsewhere it is made from its path, see `kernel/src/task/app_id.rs`.
+4. Copy the bundle to another folder: the copy asks again, even with the same ID.

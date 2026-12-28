@@ -871,6 +871,14 @@ pub(super) fn load_and_run_with_args_x86_64(
     }
 
     let name = package.map_or(name, |(package, _, _)| package);
+    // The host of an app is the same for all of them.
+    let app_id = crate::task::app_id::of_place(&if is_mac {
+        argv.get(1).cloned().unwrap_or_default()
+    } else if android {
+        alloc::format!("{load_path}/{name}")
+    } else {
+        load_path.clone()
+    });
     let tid = crate::task::scheduler::spawn_blocked(user_thread_trampoline, 100, name);
     if tid == 0 {
         crate::memory::vma::destroy_process(pd_phys);
@@ -916,7 +924,7 @@ pub(super) fn load_and_run_with_args_x86_64(
         parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    crate::task::scheduler::set_thread_app_id(tid, name);
+    crate::task::scheduler::set_thread_app_id(tid, &app_id);
 
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();

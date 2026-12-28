@@ -75,6 +75,11 @@ pub(crate) fn shared_library(path: &str) -> bool {
     matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(SYSTEM_PARENT)
 }
 
+/// Whether only administrators put programs at this place.
+pub(crate) fn fixed_place(path: &str) -> bool {
+    matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && matches!(scope(path), Some(SYSTEM_PARENT | APPLICATIONS))
+}
+
 pub(super) fn scope(path: &str) -> Option<u32> {
     if path.split('/').any(|p| p == "..") {
         return classify(&super::path::normalize_path(path));

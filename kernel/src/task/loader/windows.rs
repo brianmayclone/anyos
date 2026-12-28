@@ -392,7 +392,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Another account does not get what the creator may do with the system.
     let caps = if account.is_some() { caps & !crate::task::capabilities::CAP_OF_THE_SYSTEM } else { caps };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    crate::task::scheduler::set_thread_app_id(tid, name);
+    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of(path, name));
 
     // As on Windows, a thread that runs as a caller starts programs of its
     // own process.

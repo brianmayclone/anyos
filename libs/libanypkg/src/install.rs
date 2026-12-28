@@ -113,19 +113,29 @@ fn present(new: &Package, folder: &str) -> Result<Option<Package>> {
     let mut found = None;
     for entry in fs::read_dir(folder).map_err(|_| "The folder for applications cannot be read.")? {
         let path = format!("{folder}/{}", entry.name);
+        let mut taken = false;
         if entry.name.to_lowercase() == own.to_lowercase() {
             let old = package_of(&path).filter(|old| old.manifest.id == new.manifest.id);
             found = Some(old.ok_or("Another application with this name is installed.")?);
         } else if entry.name.ends_with(".app") && !entry.name.starts_with('.') {
-            // Granted rights belong to the ID, so there is one of each.
-            let info = fs::read_to_string(&format!("{path}/Info.conf")).unwrap_or_default();
-            let id = info.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "id");
-            if id.is_some_and(|(_, id)| id.trim() == new.manifest.id) {
-                return Err("The application is installed under another name. Remove it first.");
-            }
+            taken = claims(&path, &new.manifest.id);
+        } else if !entry.name.starts_with('.') {
+            // A folder with applications, such as Management
+            let mut inside = fs::read_dir(&path).into_iter().flatten();
+            taken = inside.any(|e| e.name.ends_with(".app") && claims(&format!("{path}/{}", e.name), &new.manifest.id));
+        }
+        // Granted rights belong to the ID, so there is one of each.
+        if taken {
+            return Err("The application is installed under another name. Remove it first.");
         }
     }
     Ok(found)
+}
+/// Whether the application says that this is its ID. Capital letters make no
+/// difference, as in the names of files.
+fn claims(app: &str, id: &str) -> bool {
+    let info = fs::read_to_string(&format!("{app}/Info.conf")).unwrap_or_default();
+    info.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "id" && v.trim().eq_ignore_ascii_case(id))
 }
 /// The package that an installed application came from.
 pub fn package_of(app: &str) -> Option<Package> {
