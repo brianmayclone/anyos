@@ -41,7 +41,27 @@ subjects and body markers to identify the copies. Never send a message.
    and C. Select X and filter it out. Shift-click B, then Shift-click C.
    Expect B alone after the first click and B and C after the second.
    A must stay unselected. Repeat with the same visible order after
-   sorting. This check is pending the shared control fix.
+   sorting. Use the same DataGrid library for both runs.
 6. Snooze A in its own INBOX. Search both bodies in Unified Inbox. Wait
    for the scan to finish. Only B should appear. Unsnooze A and rerun
    the search. Both copies should appear and open their own bodies.
+
+### Compose window and blind copies
+
+Use a disposable offline guest and local accounts with example.invalid
+addresses. Never send a message. The host test checks the draft and
+outgoing MIME representations without opening a connection.
+
+1. With one account, open a new message. Expect To, Subject and the editor.
+   With two accounts, also check the From selector.
+2. Click To to show Cc and Bcc. Use Ctrl+Shift+C and View to hide and
+   reopen empty fields. Enter a blind recipient. Both fields must stay
+   visible when toggled again.
+3. Enter a subject. Check the window title, save the draft, close it and
+   reopen it from Drafts. Verify that Bcc is still visible and populated.
+4. Reply and Reply All to a message with a second recipient. Check that
+   the copy appears automatically only for Reply All. Forward a message
+   containing a text attachment and check its name and size.
+5. Check the Format toolbar and the Message menu at small window sizes.
+   Repeat with a long German subject in both themes and at 100%, 150%
+   and 200% scale.

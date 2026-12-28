@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **anyMail leaves more space for writing.** Click To or press Ctrl+Shift+C to show Cc and Bcc. Addresses already entered stay visible. Formatting appears on request, and the Message menu contains the signature, receipt and security options. The subject becomes the window title.
+
 - Autocomplete fields now highlight text selected with the keyboard, including the visible part of a long address.
 
 - Fixed a race in the [WXE message loop test](docs/wxe/waiting.md#tests) that could signal an extra event and report a false timeout failure (#2354).
