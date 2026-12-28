@@ -111,3 +111,12 @@ python3 tests/lab/local.py --build build --output build/lab-local   # guests on 
 python3 tests/lab/local.py --build build --output build/lab-off --off
 python3 tests/lab/local.py --build build --output build/lab-far --far
 ```
+
+## Results
+
+Every run on a real device goes into [hardware-tests.json](hardware-tests.json),
+also a failure. Then `python3 tests/compat/hardware_tests.py --write` makes
+[the page](hardware-tests.md), and `tested` in
+[driver-compatibility.json](driver-compatibility.json) becomes `hardware`. The
+website reads both files. The order of the graphics cards is Intel, AMD, NVIDIA,
+each with 2D and 3D.
