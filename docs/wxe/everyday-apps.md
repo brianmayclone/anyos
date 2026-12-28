@@ -24,7 +24,8 @@ The results below distinguish the two paths.
 | 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
 | – | Notepad3 7.26.602.1 | Portable ZIP | Yes | Opened, changed and saved a text file. | Black background behind some pictures of the tool bar, empty status bar. |
 | – | Audacity 4.0.2 | 64-bit 7z archive, unpacked with 7-Zip for Windows | Yes | Went through the welcome pages without an account, created a tone of 30 seconds, saved the project through the save dialog and exported a WAV file: 440 Hz at the chosen level. A second guest opened the project and played it. The recorded sound had no gaps. Closed with exit 0 both times. | Menus stand in a white rectangle instead of a soft shadow. Recording, effects, MP3 and the online account are untested. |
-| – | Krita 6.0.5 | 64-bit ZIP archive, unpacked with 7-Zip for Windows | No | Shows its start picture and loads its resources and Python modules. | Ends with exit 139 before the main window: a jump to an address outside every module. Fontconfig also reports that `SHGetFolderPathA` fails, and precise timers (`timeSetEvent`) are missing. |
+| – | Krita 6.0.5 | 64-bit ZIP archive, unpacked with 7-Zip for Windows | Yes | Painted on a new picture, saved it as KRA and PNG and opened it again. | Animation, plug-ins and a pen are untested. |
+| 24 | Geany 2.1 | NSIS setup, silent (`/S`) | Yes | Typed text, copied and pasted it, saved, closed and reopened a file with colors and the list of symbols. Starts from its icon on the desktop. | Italic text is shown upright. Once, a part of the text stayed white after a jump to the end, until the next page. |
 | – | KeePassXC 2.8.0 | Portable ZIP | Yes | Created a database, added an entry, saved and closed it, twice in a row. The password opened it again. | There is no Windows Hello, and the program says that it cannot keep its window out of screenshots. |
 
 ## Additional applications and games
@@ -95,7 +96,6 @@ recorded above once the application has been exercised.
 | 21 | Notepad2 | Edit and reopen a UTF-8 document. |
 | 22 | CMake | Configure a minimal project and generate a build file. |
 | 23 | AkelPad | Open a document and edit two lines. |
-| 24 | Geany | Open a source file and use syntax highlighting. |
 | 26 | Emacs | Create a text file and reopen it. |
 | 27 | Zim | Create a notebook and follow a link. |
 | 28 | AbiWord | Edit and save a formatted document. |
