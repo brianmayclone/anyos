@@ -18,6 +18,7 @@ dependencies = [
  "libanyui_client",
  "libconf_schema",
  "libdesktop",
+ "libfiles",
  "libimage_client",
  "libopen",
 ]
@@ -57,6 +58,13 @@ dependencies = [
 
 [[package]]
 name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
+name = "libfiles"
 version = "0.1.0"
 dependencies = [
  "anyos_std",

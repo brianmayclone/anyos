@@ -1314,6 +1314,7 @@ several programs share:
 | [`libdevices`](../libs/libdevices) | Devices of this computer and the driver packages for them. Finds, checks and stores packages, only the kernel runs them, see [Device Manager](device-manager.md) | Device Manager, System Update, Settings |
 | [`libinstall`](../libs/libinstall) | Installs an archive of `apkg` completely or not at all. After a power failure it puts the old files back | `apkg`, `init` |
 | [`libpixel`](../libs/libpixel) | Arithmetic for drawing: coverage of round edges, colours, scaling of images and coordinates. No windows, files or allocation | libanyui, compositor, Dock, libwebview, notifications and others |
+| [`libfiles`](../libs/libfiles) | List of drives with their names, copying and moving files | Finder, desktop, file dialog |
 | [`libdesktop`](../libs/libdesktop) | Messages between programs, the Dock and the compositor | Dock, compositor, session host, App Store |
 | [`libwebview`](../libs/libwebview), [`libjs`](../libs/libjs) | Web pages and JavaScript | Surf, anyMail, anyOS Studio |
 

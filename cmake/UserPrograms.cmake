@@ -868,7 +868,6 @@ add_gpu_driver(vulkan ${CMAKE_SOURCE_DIR}/drivers/gpu/vulkan)
 # Its search uses the regular expressions of libjs
 file(GLOB_RECURSE _REGEX_RS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp/*.rs")
 add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_REGEX_RS}
-  ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
   ${CMAKE_SOURCE_DIR}/libs/libregex/src/lib.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp.rs
   ${CMAKE_SOURCE_DIR}/libs/libjs/src/text.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/units.rs)
 add_shared_lib(libfont ${CMAKE_SOURCE_DIR}/libs/libfont)
@@ -1623,8 +1622,6 @@ add_custom_command(
     ${DESKTOPD_SRC_DIR}/Cargo.toml
     ${DESKTOPD_SRC_DIR}/build.rs
     ${DESKTOPD_SOURCES}
-    ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
-    ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/transfers.rs
     ${STDLIB_DEPS}
   DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/desktopd.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}

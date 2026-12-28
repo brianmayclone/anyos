@@ -21,10 +21,7 @@ mod grid;
 use libdesktop::label;
 mod jobs;
 mod paint;
-#[path = "../../../compositor/finder/src/transfers.rs"]
-mod transfers;
-#[path = "../../../compositor/finder/src/volumes.rs"]
-mod volumes;
+use libfiles::{transfers, volumes};
 use grid::{Grid, Positions, Slot, HEIGHT, WIDTH};
 use volumes::Volume;
 

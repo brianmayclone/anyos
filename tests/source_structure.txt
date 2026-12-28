@@ -63,7 +63,6 @@ include kernel/src/fs/vfs/tmpfs/squashfs.rs -> libs/libzip_client/src/squashfs.r
 include kernel/src/memory/ops.rs -> libs/stdlib/src/mem/small.rs
 include kernel/src/syscall/linux/kvm/io.rs -> libs/libavm/src/x86_mmio.rs
 include kernel/src/task/users/provision.rs -> libs/stdlib/src/directory_profile.rs
-include libs/libanyui/src/dialogs.rs -> system/compositor/finder/src/volumes.rs
 include libs/libanyui_dnd_tests/src/lib.rs -> libs/libanyui/src/dnd.rs
 include libs/libassist/src/lib.rs -> drivers/module/permit.rs
 include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/abi.rs
@@ -111,8 +110,6 @@ include system/compositor/settings/src/locator.rs -> apps/rdpclient/src/credssp/
 include system/compositor/settings/src/main.rs -> system/daemons/rdpd/src/config.rs
 include system/compositor/settings/src/page_dock.rs -> system/compositor/dock/src/settings.rs
 include system/daemons/confd/src/ipc.rs -> libs/libconf/src/text.rs
-include system/daemons/desktopd/src/main.rs -> system/compositor/finder/src/transfers.rs
-include system/daemons/desktopd/src/main.rs -> system/compositor/finder/src/volumes.rs
 include system/daemons/domain-sync/build.rs -> system/daemons/rdpd/build.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/domain.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/gpo.rs

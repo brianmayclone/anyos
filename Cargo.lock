@@ -1521,6 +1521,7 @@ dependencies = [
  "libanyui_client",
  "libconf_schema",
  "libdesktop",
+ "libfiles",
  "libopen",
  "zeroize",
 ]
@@ -2153,6 +2154,13 @@ dependencies = [
  "anyos_std",
  "libhttp_client",
  "libtls",
+]
+
+[[package]]
+name = "libfiles"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

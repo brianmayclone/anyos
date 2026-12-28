@@ -4,11 +4,11 @@ extern crate alloc;
 mod grid;
 #[path = "../libs/libdesktop/src/label.rs"]
 mod label;
-#[path = "../system/compositor/finder/src/transfers.rs"]
+#[path = "../libs/libfiles/src/transfers.rs"]
 mod transfers;
 #[path = "../libs/libopen/src/disc_image.rs"]
 mod disc_image;
-#[path = "../system/compositor/finder/src/volumes.rs"]
+#[path = "../libs/libfiles/src/volumes.rs"]
 mod volumes;
 #[path = "../system/daemons/desktopd/src/drives.rs"]
 mod drives;

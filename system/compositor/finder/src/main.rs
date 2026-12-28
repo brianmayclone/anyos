@@ -105,11 +105,10 @@ struct Location {
 mod columns;
 mod selection;
 mod copying;
-mod volumes;
 use libdesktop::label;
+use libfiles::{transfers, volumes};
 mod unc;
 mod network;
-mod transfers;
 use volumes::{Volume, discover_volumes};
 
 fn load_locations() -> Vec<Location> {

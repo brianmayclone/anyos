@@ -7,9 +7,7 @@ mod browser;
 mod panel;
 mod typed;
 mod types;
-#[path = "../../../system/compositor/finder/src/volumes.rs"]
-#[allow(dead_code)]
-mod volumes;
+use libfiles::volumes;
 pub(crate) mod layout;
 
 use crate::control::{ControlId, ControlKind, DockStyle};
