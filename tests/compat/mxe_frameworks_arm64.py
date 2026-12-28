@@ -25,7 +25,7 @@ import libraries
 
 
 SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m"}
-CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", *SUITES)
+CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "audio", *SUITES)
 
 
 def build(root, work, output, cases):
@@ -34,7 +34,7 @@ def build(root, work, output, cases):
     flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
              "-fobjc-runtime=macosx-11", "-fobjc-arc", "-fblocks", "-fconstant-cfstrings"]
     frameworks = root / "System/Library/Frameworks"
-    libs = [frameworks / f"{name}.framework" / name for name in ("AppKit", "Foundation")]
+    libs = [frameworks / f"{name}.framework" / name for name in ("AppKit", "Foundation", "CoreAudio", "AudioToolbox")]
     libs.append(root / "usr/lib/libobjc.A.dylib")
     with builder.pool:
         programs = [("frameworks-arm64.m", output)]
@@ -72,7 +72,7 @@ def desktop(guest):
     print("PASS guest toolbar, split and local drag", flush=True)
     time.sleep(.8)  # Return keyboard focus to Terminal before typing the next command.
 
-    for name in ("gcd", "session", "tables", "toolbar-close", "document"):
+    for name in ("gcd", "session", "tables", "toolbar-close", "document", "audio"):
         data = guest.command("mxe run /probe " + name, 120)
         if b"spawn: '/System/mxe/bin/mxe-host'" not in data or f"PASS {name}".encode() not in data:
             raise RuntimeError(f"missing guest result for {name}")

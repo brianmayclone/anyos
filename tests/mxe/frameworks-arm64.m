@@ -1,6 +1,7 @@
 // Small, independent ARM64 framework checks. Run under an isolated MXE host.
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
+#include "../../system/mxe/small/AudioToolbox/converter.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -390,6 +391,37 @@ static int document(void) {
     return 0;
 }
 
+// A 10 ms, 1 kHz test signal. No device, output queue, file or audio unit.
+extern UInt64 AudioGetCurrentHostTime(void);
+extern UInt64 AudioConvertHostTimeToNanos(UInt64);
+extern UInt64 AudioConvertNanosToHostTime(UInt64);
+extern OSStatus AudioConverterConvertBuffer(Converter *, UInt32, const void *, UInt32 *, void *);
+
+static int audio(void) {
+    enum { frames = 480 };
+    UInt64 start = AudioGetCurrentHostTime();
+    UInt64 ticks = AudioConvertNanosToHostTime(10000000);
+    UInt64 duration = AudioConvertHostTimeToNanos(ticks);
+    if (!ticks || duration < 9999000 || duration > 10001000) return 81;
+    Format mono = floats(48000, 1, false);
+    Format stereo = {48000, 'lpcm', SIGNED | PACKED, 4, 1, 4, 2, 16, 0};
+    float input[frames];
+    for (int i = 0; i < frames; ++i) input[i] = .25f * sinf(i * (float)M_PI / 24);
+    SInt16 output[frames * 2] = {0};
+    Converter *converter = NULL;
+    if (AudioConverterNew(&mono, &stereo, &converter)) return 82;
+    UInt32 bytes = sizeof output;
+    OSStatus status = AudioConverterConvertBuffer(converter, sizeof input, input, &bytes, output);
+    if (AudioConverterDispose(converter) || status || bytes != sizeof output) return 83;
+    if (output[12 * 2] != 8192 || output[36 * 2] != -8192) return 84;
+    for (int i = 0; i < frames; ++i) {
+        if (output[2 * i] != output[2 * i + 1] ||
+            fabsf(output[2 * i] - input[i] * 32768.f) > 1.f) return 85;
+    }
+    if (AudioGetCurrentHostTime() < start) return 86;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -403,6 +435,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "drag")) result = split(YES);
         if (!strcmp(argv[1], "toolbar-close")) result = toolbarClose();
         if (!strcmp(argv[1], "document")) result = document();
+        if (!strcmp(argv[1], "audio")) result = audio();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
