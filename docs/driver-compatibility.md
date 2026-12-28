@@ -1684,35 +1684,35 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-net-ax200"></a>
 ### Intel AX200
 
-Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.
+Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
 
 - **Models** `AX200`
 - **Device IDs** `8086:2723`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
 
 <a id="driver-net-ax210"></a>
 ### Intel AX210
 
-Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.
+Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
 
 - **Models** `AX210`
 - **Device IDs** `8086:2725`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
 
 <a id="driver-net-ax211"></a>
 ### Intel AX211
 
-Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.
+Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
 
 - **Models** `AX211`
 - **Device IDs** `8086:51F0`, `8086:51F1`, `8086:54F0`, `8086:7A70`, `8086:7AF0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
 
 <a id="driver-free-ice"></a>
 ### Intel E810 and E830, 100 Gbit/s
@@ -1808,13 +1808,13 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-ax201"></a>
 ### Intel Wi-Fi 6 AX201
 
-Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.
+Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
 
 - **Models** `AX201`, `QuZ HR2`, `8086:0074`, `Qu HR2`
 - **Device IDs** `8086:02F0`, `8086:06F0`, `8086:34F0`, `8086:3DF0`, `8086:4DF0`, `8086:43F0`, `8086:A0F0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
 
 <a id="driver-win-intel-ax201"></a>
 ### Intel Wi-Fi 6 AX201 driver

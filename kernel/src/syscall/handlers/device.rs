@@ -176,6 +176,23 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                     Err((code, why)) => { reply(&why); code as u32 }
                 }
             }
+            // A trial never replaces the installed driver package.
+            0x071b => {
+                use crate::{drivers::network::selection, syscall::handlers::authorization};
+                let Some(req) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32; };
+                let at = [req[0], req[1], req[2]];
+                let action = match req[3] {
+                    0 => return selection::change(at, None) as u32,
+                    1 => authorization::INSTALL_DRIVER,
+                    2 => authorization::REMOVE_DRIVER,
+                    _ => return (-22i32) as u32,
+                };
+                let name = alloc::format!("WiFi-Test-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
+                if !authorization::driver_change(action, &name) { return (-13i32) as u32; }
+                let result = selection::change(at, Some(req[3] == 1));
+                authorization::spend(action);
+                result as u32
+            }
             0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },

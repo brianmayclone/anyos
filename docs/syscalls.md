@@ -497,6 +497,16 @@ change needs an approval of `Action::InstallDriver` or `Action::RemoveDriver`
 for the name of this driver, which an administrator confirms with a password.
 An approval is good for one change. See [own drivers](externe-treiber.md).
 
+### One Wi-Fi test boot on x86-64
+
+`devioctl(9, 0x071B, arg)` requires `CAP_DEVICE`. The four bytes at `arg`
+are PCI bus, slot, function and operation. Use 0 to query, 1 to request
+a test on the next boot or 2 to cancel it. Only driverctl may change
+the selection, using the same approval as above for `WiFi-Test-bb-ss-f`
+(hexadecimal, lower case). Results are 0 for unsupported, 1 for available,
+2 for pending, 3 for selected on this boot, or a negative error.
+Selection says nothing about a successful connection.
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command

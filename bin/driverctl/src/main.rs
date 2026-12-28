@@ -13,6 +13,8 @@ const USAGE: &str = "driverctl - Install and load drivers under development
 Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl remove NAME        No longer start it
        driverctl retry NAME         Load a driver of a visit again that was switched off
+       driverctl wifi-test BUS SLOT FUNCTION   Test once on the next boot (decimal)
+       driverctl wifi-cancel BUS SLOT FUNCTION Cancel a pending test
        driverctl list               Show the installed drivers
        driverctl log NAME           Show what a driver printed
 
@@ -37,6 +39,16 @@ fn main() {
         ["remove", name] => remove(name),
         ["retry", name] => retry(name),
         ["list"] => list(),
+        [verb @ ("wifi-test" | "wifi-cancel"), bus, slot, function] => {
+            let (Ok(bus), Ok(slot), Ok(function)) = (bus.parse(), slot.parse(), function.parse()) else {
+                process::exit(1)
+            };
+            let enable = verb == "wifi-test";
+            match anyos_std::wifi_trial::change([bus, slot, function], enable) {
+                Ok(()) => true,
+                Err(code) => fail("The Wi-Fi driver choice was not saved.", code),
+            }
+        }
         // The same for programs.
         ["states"] => sys::own_drivers().map(|list| anyos_std::print!("{}", list)).is_ok(),
         ["log", name] => {

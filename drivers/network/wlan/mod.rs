@@ -462,10 +462,21 @@ impl Drop for Area {
 
 static UNITS: Spinlock<Option<Remappers<'static>>> = Spinlock::new(None);
 
+/// Only offer a registered station driver, never the receive-only diagnostic.
+pub(crate) fn can_try(p: &pci::PciDevice) -> bool {
+    matches!((p.vendor_id, p.device_id), (0x10ec, 0xb852 | 0xc852))
+        && !unsafe { wlan_supported(&describe(p)) }.is_null()
+}
+
+// The RTL8922AE has passed association and data transfer on a physical card.
+fn allowed(p: &pci::PciDevice) -> bool {
+    (p.vendor_id, p.device_id) == (0x10ec, 0x8922) || super::selection::selected(p)
+}
+
 /// Run once after the root filesystem is mounted.
 pub(crate) fn inspect_installed(acpi: Option<&AcpiInfo>) {
     let found = pci::devices().iter().find_map(|p| {
-        if p.class_code != 2 {
+        if p.class_code != 2 || !allowed(p) {
             return None;
         }
         let name = unsafe { wlan_supported(&describe(p)) };
@@ -473,7 +484,7 @@ pub(crate) fn inspect_installed(acpi: Option<&AcpiInfo>) {
     });
     let Some((device, name)) = found else { return };
     // A Windows driver package the user chose for this device
-    if crate::drivers::nt::claims(&device) {
+    if !super::selection::selected(&device) && crate::drivers::nt::claims(&device) {
         return;
     }
     let units = Remappers::new(acpi).map(Remappers::into_owned);
@@ -525,6 +536,7 @@ pub(crate) fn wake() {
 }
 /// Serve the device after a Windows driver gave it up.
 pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>) -> bool {
+    if !allowed(device) { return false; }
     let name = unsafe { wlan_supported(&describe(device)) };
     if name.is_null() {
         return false;

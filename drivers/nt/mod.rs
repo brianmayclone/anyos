@@ -271,6 +271,10 @@ fn unregistered(p: &PciDevice) -> bool {
 /// A built-in driver that works keeps its device unless the user decided
 /// otherwise. One that left the device alone gives way.
 fn served(p: &PciDevice, package: &Package) -> bool {
+    use crate::drivers::network::{selection, wlan};
+    if !usb::is(p) && selection::selected(p) && (unregistered(p) || wlan::uses(p)) {
+        return true;
+    }
     !package.replace && !usb::is(p) && (bound(p) || unregistered(p))
 }
 fn bound(p: &PciDevice) -> bool {

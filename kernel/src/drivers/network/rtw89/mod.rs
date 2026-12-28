@@ -55,7 +55,7 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>)
         return;
     };
     // Receiving only, this driver cannot join a network. Any other one is better.
-    if crate::drivers::nt::fits(&dev) {
+    if super::selection::selected(&dev) || crate::drivers::nt::fits(&dev) {
         return;
     }
     let Some(image) = File::open(FIRMWARE).and_then(|f| f.contents(FIRMWARE_LIMIT)) else {

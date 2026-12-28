@@ -25,6 +25,21 @@ the PCI function, BAR and D0 state. A transition or unavailable register
 reports unknown. An unblocked switch does not imply a functioning radio.
 Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
 
+## Try the built-in driver once
+
+In Device Manager, select the wireless adapter and choose the Wi-Fi button.
+Confirm the test and restart. The previous driver stays installed. Before
+restarting, the back arrow cancels a pending test. Restart again to return
+to the previous driver, even if the test stopped during startup.
+
+The kernel checks the PCI location, revision, device and subsystem again.
+Before starting a test it clears the request on disk and verifies the write.
+Missing hardware, a changed identity, a failed write or a boot with
+`nodrivers` leaves the test off. A failed Windows driver alone does not
+authorize a test. See [the device call](syscalls.md#one-wi-fi-test-boot-on-x86-64)
+and [the selection model](../tests/drivers/wifi_trial.rs). The model cannot
+verify radio operation, storage durability or an actual reboot.
+
 ## Intel Wi-Fi installer test
 
 Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during

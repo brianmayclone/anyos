@@ -40,6 +40,9 @@ pub mod virtio_net;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../../drivers/network/wlan/mod.rs"]
 pub mod wlan;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+#[path = "../../../../drivers/network/wifi/selection.rs"]
+pub(crate) mod selection;
 
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;

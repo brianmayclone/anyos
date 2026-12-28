@@ -5,6 +5,7 @@ mod inventory;
 mod online;
 mod install;
 mod stayed;
+mod wireless;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
@@ -65,6 +66,7 @@ struct Manager {
     driver: ui::IconButton,
     eject: ui::IconButton,
     retry: ui::IconButton,
+    wireless: ui::IconButton,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -125,6 +127,8 @@ impl Manager {
         win.add(&eject);
         let retry = action(t("Try the driver again", "Treiber erneut versuchen"));
         win.add(&retry);
+        let wireless = action("");
+        win.add(&wireless);
         let summary = label(13, false);
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
@@ -156,6 +160,7 @@ impl Manager {
             driver,
             eject,
             retry,
+            wireless,
             report: String::new(),
             summary,
             picture,
@@ -174,7 +179,7 @@ impl Manager {
         let count = self
             .devices
             .iter()
-            .map(|d| d.properties.len() + 2)
+            .map(|d| d.properties.len() + 3)
             .max()
             .unwrap_or(0)
             .max(5);
@@ -199,6 +204,7 @@ impl Manager {
         place(&self.expand, left - 20, 15, 32, 30);
         place(&self.tree, 14, 60, left, h - 76);
         place(&self.summary, x, 20, right - 90, 22);
+        place(&self.wireless, w - 132, 15, 32, 30);
         place(&self.copy, w - 93, 15, 32, 30);
         place(&self.refresh, w - 54, 15, 32, 30);
         place(&self.picture, x + 2, 72, 56, 56);
@@ -243,6 +249,7 @@ impl Manager {
         let mut fields: Vec<(&str, String)> = Vec::new();
         let mut state = Binding::Detected;
         let mut class = None;
+        let mut trial = None;
         match self.nodes.get(self.tree.selected() as usize) {
             Some(Node::Item(idx)) => {
                 let d = &self.devices[*idx];
@@ -308,6 +315,10 @@ impl Manager {
                 if let Some(driver) = d.hardware.and_then(stayed::Stayed::of) {
                     fields.push((t("Added driver", "Zusatztreiber"), driver.about()));
                 }
+                trial = wireless::choice(self);
+                if let Some((_, mode)) = trial {
+                    fields.push(wireless::describe(self.wireless, mode));
+                }
                 fields.extend(d.properties.iter().cloned());
             }
             Some(Node::Group(group)) => {
@@ -350,6 +361,8 @@ impl Manager {
         let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);
         self.retry.set_visible(show_retry);
+        self.wireless.set_visible(trial.is_some());
+        self.summary.set_size(right - if trial.is_some() { 129 } else { 90 }, 22);
         let width = right - if show_online || show_retry { 153 } else { 114 };
         self.heading.set_size(width, 31);
         self.caption.set_size(width, 24);
@@ -574,6 +587,7 @@ fn main() {
     let state = Rc::new(RefCell::new(m));
     if !read_only {
         online::connect(&state);
+        wireless::connect(&state);
         let s = state.clone();
         driver.on_click(move |_| {
             if !stayed::remove(&s) {

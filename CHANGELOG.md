@@ -26,6 +26,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - **Forger keeps pond reflections at the right height** when a nearby river rises. You can also see the river's reflection from below the rim of a higher basin. The railway tour now starts with the train in view.
 
+- Device Manager can try the built-in Intel Wi-Fi driver for one start. Restarting again brings back the previous driver.
+
 - **anyMail replies from the account that received the message.** In the combined inbox, two accounts could use the same message number. The preview and replies now follow the selected message, including in tabs and separate windows. The search count also includes matches in the message body.
 
 - A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.

@@ -65,11 +65,18 @@ fn ask(state: &Rc<RefCell<Manager>>, verb: &'static str, [title, about, action]:
         let Some(driver) = d.hardware.and_then(Stayed::of) else { return false };
         (m.win, d.name.clone(), driver)
     };
-    let (win, info, ok) = question(&owner, title, &device, about, action, 158);
+    confirm(state, owner, &device, [title, about, action], format!("driverctl {verb} {}", driver.name));
+    true
+}
+
+/// Run driverctl once, keeping the dialog open until authorization finishes.
+pub(super) fn confirm(state: &Rc<RefCell<Manager>>, owner: ui::Window, device: &str,
+                      [title, about, action]: [&str; 3], command: String) {
+    let (win, info, ok) = question(&owner, title, device, about, action, 158);
     let state = state.clone();
     ok.on_click(move |_| {
         ok.set_enabled(false);
-        let tool = process::spawn(TOOL, &format!("driverctl {verb} {}", driver.name));
+        let tool = process::spawn(TOOL, &command);
         if tool == u32::MAX {
             info.set_text(t("Nothing was changed.", "Es wurde nichts geändert."));
             return;
@@ -92,5 +99,4 @@ fn ask(state: &Rc<RefCell<Manager>>, verb: &'static str, [title, about, action]:
             }
         }));
     });
-    true
 }

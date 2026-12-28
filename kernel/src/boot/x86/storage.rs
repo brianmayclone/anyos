@@ -75,6 +75,8 @@ pub(super) fn init_storage_and_userspace(
     crate::drivers::rsod::stage(&"Graphics drivers");
     drivers::gpu::video::probe::init(boot_info, acpi_info.as_mut());
     #[cfg(not(test))]
+    drivers::network::selection::begin(params);
+    #[cfg(not(test))]
     drivers::network::iwl_wifi::inspect_installed(acpi_info.as_ref(), params);
     #[cfg(not(test))]
     drivers::network::rtw89::inspect_installed(acpi_info.as_ref());
