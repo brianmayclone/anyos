@@ -33,6 +33,17 @@ for a specific revision and keep the answers with the build recipe.
    ARM64 CPU and the target hardware separately. Record unsupported features
    and whether an existing anyOS user API supplies each host operation.
 
+Evaluate **FEXCore alone**. Leave the Linux frontend, command-line launcher,
+guest root filesystem and Linux syscall handling outside the proposed
+library. WXE and LXE already own different process environments. Require a
+minimal link test with a list of undefined symbols and an inventory of
+runtime calls. Identify which dependencies the core can omit, which need
+an anyOS adapter and which would require new host services. Record the
+licence of each retained component, including code generators and their
+outputs. The existing plan's project-level licence entry cannot settle this.
+The local tree contains no FEXCore implementation, so neither the standalone
+link nor the availability of the following callbacks is established.
+
 No downloads are part of this design. Obtain specific approval for the file,
 source and size before acquiring any dependency, runtime, client or game.
 Keep third-party application files and user data outside the repository.
@@ -66,6 +77,28 @@ calls, including a callback that calls back into the same service. Keep
 translation metadata and native stacks outside guest allocations. The
 translation boundary itself is not a process sandbox.
 
+### Proposed C interface for libx86run
+
+These names describe an anyOS contract for review. They make no assumption
+about FEXCore symbol names. Use opaque process and thread handles, a
+size-tagged configuration with ABI version and callback context, fixed-width
+guest addresses and explicit error returns. Keep C++ types and exceptions
+inside the adapter to the selected backend.
+
+| Operation | Ownership and result |
+| --- | --- |
+| `x86_process_create`, `x86_process_destroy` | Own mappings and cache metadata through adapter callbacks. Release the process after the last thread and callback. |
+| `x86_thread_create`, `x86_thread_destroy` | Create one guest CPU for the given process and initial state. Destruction requires a stopped CPU. The OS adapter owns the host thread. |
+| `x86_get_reg`, `x86_set_reg`, `x86_get_state`, `x86_set_state` | Read or write a scalar register by ID or a sized state buffer including vectors and x87. Allow access only while stopped or from the current thread's callback. |
+| `x86_run`, `x86_stop` | A single host thread runs the CPU. Another thread can request a stop. Report the reason and guest PC at a precise boundary. |
+| `on_syscall`, `on_native_call` | The first callback identifies the guest instruction and service number. The second receives a registered guest entry address. Each returns resume, stop or fault and sets the return state on success. An unknown address is a fault. |
+| `x86_translate_fault` | Given host PC, fault address, access type and saved host context, recover the guest instruction, guest address and restart state. Return unhandled for faults outside translated code. Keep PC maps alive through in-flight faults. |
+| `x86_invalidate` | Take process, guest base and byte length. Mark every overlapping block stale across threads. Complete only once the adapter can safely reuse the range. |
+
+The first backend test must show a native callback entering guest code again
+and a guest memory fault resuming after the adapter repairs a mapping. If
+precise state cannot be recovered, stop before enabling exceptions or signals.
+
 ### Windows via WXE
 
 The [ARM64 loader](../../kernel/src/task/loader/windows/pe_arm64.rs) uses
@@ -86,6 +119,15 @@ together. Reject mismatches and unsupported mixed images before mapping.
   including large-address-aware images. Keep pointers, stack slots,
   exception frames and COM vtables at guest width. Test cdecl, stdcall,
   thiscall, stack cleanup, callbacks and pointer returns above 2 GiB.
+* **WOW64 and mixed images.** Compare the candidate's WOW64 entry contract
+  with the WXE PE32 gate before adopting it. A new 32-bit process needs
+  an i386 entry PC, a low initial stack, FS-based thread state and a 32-bit
+  loader view. Switch to a private native stack at service entry and restore
+  guest state on return. Do not mix that path with ARM64EC. For ARM64EC
+  first prove one x64 caller, one native callee and one reverse callback
+  with stack unwinding. Evaluate ARM64X packaging only when the loader can
+  select the right image view and process its metadata.
+
 * **Both modes.** Construct guest PEB, TEB, TLS and loader lists, including
   the correct FS or GS view. Exercise DLL attach and detach, delay imports,
   structured exceptions and context restoration. Route each child by its own
@@ -161,6 +203,25 @@ presentation. Start with a CPU renderer such as lavapipe. Compare readback
 pixels and compute output, then exercise resize and present on an anyOS
 window. Record software and hardware results separately. Frame timing must
 include translation, bridge overhead, rendering and presentation.
+
+## Timing against Prism
+
+After correctness passes, compare identical, locally built Windows Intel
+fixtures on anyOS and Windows with Prism on the same ARM64 machine, where
+available. Match bitness, inputs, thread counts, power settings and CPU
+affinity. Keep one-core and four-core measurements separate. If either
+environment is virtualized, record the hypervisor, vCPU count and memory
+allocation. Exclude instruction-emulated QEMU results from this comparison.
+
+Measure fresh-process launch to first output, repeated calls within one
+process, a fixed compute loop, callback round trips and a contended queue.
+Collect wall time, CPU time and peak resident memory when available. Run
+at least ten samples per case and report median and range with output
+checksums. Distinguish cold compilation from reused in-process code.
+Compare the same offscreen rendering workload only when the providers
+match. Otherwise report end-to-end frame times separately. Keep LXE results
+in a separate table against native Intel Linux fixtures. There are no
+Prism measurements in this proposal.
 
 ## Acceptance sequence
 
