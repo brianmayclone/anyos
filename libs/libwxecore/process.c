@@ -214,6 +214,8 @@ EXPORT uintptr_t DecodePointer(uintptr_t value) {
 // imports. Keep these offsets in sync with task/loader/windows.rs.
 #define CRT_BLOCK ((uint8_t *)(uintptr_t)0x00007ffee0007000ULL)
 
+IMPORT int *_errno(void);
+
 static int configure_arguments(int mode) {
     if (!mode || mode == 1)
         // The loader already split the original command line and set argc
@@ -221,7 +223,7 @@ static int configure_arguments(int mode) {
         return 0;
     // Match the i386 runtime until wildcard expansion is supported.
     int error = mode == 2 ? 40 : 22;
-    *(int *)CRT_BLOCK = error;
+    *_errno() = error;
     return error;
 }
 
@@ -255,13 +257,13 @@ EXPORT void _lock(int id) {
     if ((unsigned)id < CRT_LOCK_COUNT)
         EnterCriticalSection(crt_guards[id]);
     else
-        *(int *)CRT_BLOCK = 22;
+        *_errno() = 22;
 }
 EXPORT void _unlock(int id) {
     if ((unsigned)id < CRT_LOCK_COUNT)
         LeaveCriticalSection(crt_guards[id]);
     else
-        *(int *)CRT_BLOCK = 22;
+        *_errno() = 22;
 }
 
 static unsigned char env_fold(unsigned char c) {
