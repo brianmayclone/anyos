@@ -606,6 +606,24 @@ groups and updates the snapshot. Resume through dispatch with the revised
 PC only when the suspend count reaches zero. Test nested stops, a changed
 PC and a changed register without repeating an already completed service.
 
+### State and limits of libx86run
+
+The library in `libs/libx86run` runs our own x86-64 and i386 programs,
+see `tests/compat/x86run-arm64`. No memory is writable and executable. A
+thread stops at the start of a block and at jumps back, also in loops
+that end with a conditional jump, and continues with the same result.
+
+* A stop does not interrupt loops inside of one instruction such as
+  `REP MOVS`. The thread stops after that instruction.
+* The code mapping is shared memory. After a fork of a Linux program the
+  child needs code memory of its own, which is part of stage 3.
+* The question whether to stop costs no measurable time.
+* The memory order of x86 costs the most. In a first measurement on a
+  busy computer 10 million rounds that each load and store one word took
+  12 to 46 ms instead of 5 ms natively, and 3 ms without that order.
+* Fixed addresses below 0x10000000 are refused to position-independent
+  programs by LXE, but usual x86 programs start at 0x400000.
+
 ## Graphics path
 
 Use the [WXE DirectX records](../wxe/directx.md) and
