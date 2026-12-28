@@ -129,9 +129,14 @@ from 280 to 560 and then 800. The health bars changed, enemies fell and
 play continued to the hut. Escape opened the pause menu. This time WXE
 did not report an exit status within eight seconds of Alt+F4.
 
-The test did not verify saving and loading a checkpoint or establish
-a sustained frame rate.
-Installation through Steam and cloud saves were outside this test.
+In a separate run, Alt+F4 from the pause menu by the vehicle returned
+exit code 0. After restarting on the same overlay, selecting Village
+in Story Mode and choosing a character, the level loaded from the
+opening raft scene. The second launch also ended with exit code 0.
+
+Saving and resuming at a checkpoint remain unverified. Sampling changes
+in a screen region did not establish the rendered frame rate. The tests
+did not cover installation through Steam or cloud saves.
 
 ## Retests
 
