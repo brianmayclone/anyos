@@ -15,8 +15,6 @@ use core::sync::atomic::Ordering;
 /// Check retransmissions, flush delayed ACKs, and perform TIME_WAIT cleanup.
 /// Called from net::poll().
 pub fn check_retransmissions(stack: &NetworkNamespace) {
-    let now = crate::arch::hal::timer_current_ticks();
-
     // Pump at most one bounded burst per connection. ACKs normally drive
     // this path. The timer also handles a reopened or stalled zero window.
     let hz = crate::arch::hal::timer_frequency_hz();
@@ -39,6 +37,8 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
             Some(t) => t,
             None => return,
         };
+        // Not before the lock: others set newer times while this one waits.
+        let now = crate::arch::hal::timer_current_ticks();
         for i in 0..table.len() {
             if let Some(tcb) = table[i].as_mut() {
                 if super::stream::ready(tcb, now)
@@ -47,7 +47,7 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
                     streams[count] = (i as u32, tcb.stream.key);
                     count += 1;
                 }
-                if tcb.pending_ack && now.wrapping_sub(tcb.last_ack_tick) >= DELAYED_ACK_TICKS {
+                if tcb.pending_ack && age(now, tcb.last_ack_tick) >= DELAYED_ACK_TICKS {
                     let win = tcb.advertised_window();
                     if tcb.is_ipv6 {
                         if delayed_ack_count_v6 < delayed_acks_v6.len() {
@@ -102,8 +102,8 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
     }
 
     // ── Pass 2: retransmissions and cleanup ──
-    let now = crate::arch::hal::timer_current_ticks();
     let mut conns = stack.tcp.lock();
+    let now = crate::arch::hal::timer_current_ticks();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return,
@@ -149,14 +149,14 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
             // Data retransmit for Established (from send_buf)
             should_retransmit = !tcb.send_buf.is_empty()
                 && super::stream::in_flight(tcb) > 0
-                && now.wrapping_sub(tcb.last_send_tick) >= rto
+                && age(now, tcb.last_send_tick) >= rto
                 && (tcb.retransmit_count < MAX_RETRANSMITS || tcb.stream.options.user_timeout_ms != 0)
                 && matches!(tcb.state, TcpState::Established | TcpState::CloseWait);
 
             // SYN / SYN-ACK retransmit
             should_syn_retransmit = (tcb.state == TcpState::SynReceived
                 || tcb.state == TcpState::SynSent)
-                && now.wrapping_sub(tcb.last_send_tick) >= rto
+                && age(now, tcb.last_send_tick) >= rto
                 && tcb.retransmit_count < MAX_RETRANSMITS;
         } else {
             continue;
@@ -297,9 +297,8 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
 /// Retransmit FIN for FinWait1 / LastAck states.
 /// This is handled separately since FIN doesn't use the send_buf.
 pub fn check_fin_retransmissions(stack: &NetworkNamespace) {
-    let now = crate::arch::hal::timer_current_ticks();
-
     let mut conns = stack.tcp.lock();
+    let now = crate::arch::hal::timer_current_ticks();
     let table = match conns.as_mut() {
         Some(t) => t,
         None => return,
@@ -309,7 +308,7 @@ pub fn check_fin_retransmissions(stack: &NetworkNamespace) {
         let should_retransmit_fin = if let Some(tcb) = &table[i] {
             let rto = RETRANSMIT_TICKS << tcb.retransmit_count.min(5);
             (tcb.state == TcpState::FinWait1 || tcb.state == TcpState::LastAck)
-                && now.wrapping_sub(tcb.last_send_tick) >= rto
+                && age(now, tcb.last_send_tick) >= rto
                 && tcb.retransmit_count < MAX_RETRANSMITS
         } else {
             false

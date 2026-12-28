@@ -46,6 +46,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "tcp_unreachable_ends_connect", run: test_tcp_unreachable },
         TestCase { name: "tcp_connect_without_answer_ends", run: test_tcp_connect_expiry },
         TestCase { name: "tcp_rest_arrives_after_close", run: test_tcp_left_connections },
+        TestCase { name: "tcp_newer_times_are_not_old", run: test_tcp_times_ahead },
         TestCase { name: "dns_waits_for_the_reply_to_its_query", run: test_dns_reply },
     ],
 };
@@ -403,6 +404,15 @@ fn test_tcp_left_connections(ctx: &mut TestContext) {
     ctx.expect_true(open == silent, "an open window changes nothing");
     let opens = crate::net::tcp::stream::kunit_window_opens();
     ctx.expect_true(opens == [(0, 1460), (1460, 1460), (1, 1460)], "only a refused probe is sent again when there is room");
+}
+
+fn test_tcp_times_ahead(ctx: &mut TestContext) {
+    let (over, ages) = crate::net::tcp::stream::kunit_times_ahead();
+    for [ahead, early, late] in over {
+        ctx.expect_false(ahead, "a time stamp newer than the timer is not over");
+        ctx.expect_true(!early && late, "it is over when its time has come");
+    }
+    ctx.expect_true(ages == [30 * 86_400_000, 10], "long pauses count, also when the ticks start again");
 }
 
 fn test_dns_reply(ctx: &mut TestContext) {

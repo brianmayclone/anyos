@@ -159,7 +159,7 @@ fn refuse_connect(t: &mut Tcb, seq: u32, failure: ConnectFailure) -> bool {
 pub(super) fn expire_connect(t: &mut Tcb, now: u32) -> bool {
     let expired = t.state == TcpState::SynSent
         && t.retransmit_count >= MAX_RETRANSMITS
-        && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5);
+        && age(now, t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5);
     if expired {
         fail_connect(t, ConnectFailure::TimedOut);
     }
@@ -366,7 +366,7 @@ pub(super) fn forgotten(t: &mut Tcb, now: u32) -> bool {
         TcpState::Established | TcpState::CloseWait => {}
         TcpState::FinWait1 | TcpState::LastAck => {
             if t.retransmit_count >= MAX_RETRANSMITS
-                && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5)
+                && age(now, t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5)
             {
                 return true;
             }
@@ -441,7 +441,7 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
             pump_in(stack, id, key);
             return Ok(n);
         }
-        if timer_current_ticks().wrapping_sub(start) >= wait_ticks {
+        if age(timer_current_ticks(), start) >= wait_ticks {
             return Err(SendError::WouldBlock);
         }
         crate::net::poll();
@@ -496,6 +496,37 @@ pub(crate) fn kunit_left_expiry() -> [bool; 4] {
     t.last_send_tick = end;
     let wait = RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5);
     [early, late, forgotten(&mut t, end + wait - 1), forgotten(&mut t, end + wait)]
+}
+
+/// KUnit hook: what counts as over when the time stamp is one tick ahead of
+/// the timer, when it is just too early and when it is time: the wait after
+/// the end, an end that nobody confirms, the timer of a stream. Last a pause
+/// of 30 days, and the ticks starting again.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_times_ahead() -> ([[bool; 3]; 3], [u32; 2]) {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let start = 5000;
+    let mut wait = Tcb::new(ip, 61001, ip, 443);
+    wait.state = TcpState::TimeWait;
+    wait.time_wait_start = start;
+    let mut end = Tcb::new(ip, 61002, ip, 443);
+    end.state = TcpState::FinWait2;
+    end.detached_at = Some(start);
+    let mut stream = Tcb::new(ip, 61003, ip, 443);
+    stream.state = TcpState::Established;
+    adopt_in(&mut stream, start);
+    stream.send_buf.resize(100, 0);
+    stream.stream.last_progress = start;
+    leave(&mut stream, start);
+    let around = |limit: u32| [start - 1, start + limit - 1, start + limit];
+    (
+        [
+            around(TIME_WAIT_TICKS).map(|now| wait.close_expired(now, 1000)),
+            around(60_000).map(|now| end.close_expired(now, 1000)),
+            around(PATIENCE_MS as u32).map(|now| maintenance(&stream, now, 1000) == Maintenance::Expire),
+        ],
+        [age(30 * 86_400_000, 0), age(5, u32::MAX - 4)],
+    )
 }
 
 /// KUnit hook: repetitions counted after an answer: with a closed window, with
@@ -562,7 +593,7 @@ fn next_len(t: &Tcb, now: u32) -> usize {
     }
     if t.snd_wnd == 0 {
         // Persist probe. NODELAY never bypasses the remote receive window.
-        return usize::from(flight == 0 && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS);
+        return usize::from(flight == 0 && age(now, t.last_send_tick) >= RETRANSMIT_TICKS);
     }
     let room = (t.snd_wnd as usize)
         .min(MAX_IN_FLIGHT)
@@ -773,7 +804,7 @@ pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
 /// Elapsed time in the monotonic timer domain. Avoid rounding a positive
 /// millisecond deadline down to zero on a slow platform.
 fn elapsed_ms(now: u32, since: u32, hz: u64) -> u64 {
-    now.wrapping_sub(since) as u64 * 1000 / hz.max(1)
+    u64::from(age(now, since)) * 1000 / hz.max(1)
 }
 
 /// Last valid peer activity for idle probes. This is intentionally separate
@@ -800,19 +831,19 @@ pub(super) fn maintenance(t: &Tcb, now: u32, hz: u64) -> Maintenance {
     }
     let deadline = t.stream.options.user_timeout_ms as u64;
     if !t.send_buf.is_empty() {
-        let age = elapsed_ms(now, t.stream.last_progress, hz);
-        if deadline != 0 && age >= deadline {
+        let waited = elapsed_ms(now, t.stream.last_progress, hz);
+        if deadline != 0 && waited >= deadline {
             return Maintenance::Expire;
         }
         // Nobody waits for this rest any more, and nobody takes it.
-        if t.detached_at.is_some() && age >= PATIENCE_MS {
+        if t.detached_at.is_some() && waited >= PATIENCE_MS {
             return Maintenance::Expire;
         }
         // Once normal retransmission attempts are exhausted, a buffered
         // socket must report failure rather than retain an undrainable queue.
         if deadline == 0
             && t.retransmit_count >= MAX_RETRANSMITS
-            && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5)
+            && age(now, t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5)
         {
             return Maintenance::Expire;
         }

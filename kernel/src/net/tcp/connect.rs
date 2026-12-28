@@ -287,7 +287,7 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
         }
 
         let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout_ticks {
+        if age(now, start) >= timeout_ticks {
             crate::serial_verbose_println!("TCP: connect timeout");
             drop_slot_if_ours(stack, socket_id, my_port);
             return u32::MAX;
@@ -332,7 +332,7 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
         }
 
         let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout_ticks {
+        if age(now, start) >= timeout_ticks {
             let mut conns = stack.tcp.lock();
             if let Some(table) = conns.as_mut() {
                 remove_slot_hash(stack, table, socket_id as usize);
@@ -500,7 +500,7 @@ pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
 
             // Check timeout
             let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= timeout_ticks {
+            if age(now, start) >= timeout_ticks {
                 if let Some(tcb) = table[lid].as_mut() {
                     tcb.waiting_tid = 0;
                 }
@@ -572,7 +572,7 @@ pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
             }
 
             let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= timeout_ticks {
+            if age(now, start) >= timeout_ticks {
                 if let Some(tcb) = table[lid].as_mut() {
                     tcb.waiting_tid = 0;
                 }
@@ -780,7 +780,7 @@ pub fn close(socket_id: u32) -> u32 {
         }
 
         let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout || crate::task::scheduler::user_retirement_requested() {
+        if age(now, start) >= timeout || crate::task::scheduler::user_retirement_requested() {
             // A slow receiver still gets the rest.
             let left = stack.tcp.lock().as_mut()
                 .and_then(|table| table[id].as_mut())

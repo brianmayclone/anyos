@@ -381,7 +381,7 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
 
             // Check timeout before blocking
             let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= timeout_ticks {
+            if age(now, start) >= timeout_ticks {
                 tcb.waiting_tid = 0;
                 return u32::MAX;
             }

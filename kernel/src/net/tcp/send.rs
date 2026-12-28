@@ -427,7 +427,7 @@ pub fn send(socket_id: u32, data: &[u8], patience_ticks: u32) -> u32 {
             }
             Err(stream::SendError::WouldBlock) => {
                 let now = crate::arch::hal::timer_current_ticks();
-                if now.wrapping_sub(progress) >= patience_ticks {
+                if age(now, progress) >= patience_ticks {
                     crate::serial_verbose_println!("TCP: no room to send on socket {}", socket_id);
                     break;
                 }

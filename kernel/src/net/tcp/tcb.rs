@@ -72,6 +72,17 @@ pub(crate) const SEND_BATCH_SIZE: usize = 64;
 pub(crate) const DELAYED_ACK_SEGMENTS: u32 = 2;
 /// Delayed ACK: flush after this many ticks (20 ms at 100 Hz).
 pub(crate) const DELAYED_ACK_TICKS: u32 = 2;
+
+/// Ticks from `since` to `now`. A time stamp can be slightly ahead of `now`:
+/// another processor took it while this one waited for the table, or the
+/// clocks of the two differ a little. That is no age, not one of 49 days.
+pub(crate) fn age(now: u32, since: u32) -> u32 {
+    const AHEAD: u32 = 60_000;
+    match now.wrapping_sub(since) {
+        ticks if ticks > u32::MAX - AHEAD => 0,
+        ticks => ticks,
+    }
+}
 /// Maximum out-of-order segments buffered per connection.
 ///
 /// WAN downloads can deliver sizeable bursts after a single missing segment.
@@ -355,11 +366,11 @@ impl Tcb {
     pub(super) fn close_expired(&self, now: u32, hz: u64) -> bool {
         match self.state {
             TcpState::FinWait2 => self.detached_at.is_some_and(|start| {
-                u64::from(now.wrapping_sub(start)) >= 60 * hz.max(1)
+                u64::from(age(now, start)) >= 60 * hz.max(1)
             }),
             TcpState::TimeWait => {
                 (self.stream.key == 0 || self.detached_at.is_some())
-                    && now.wrapping_sub(self.time_wait_start) >= TIME_WAIT_TICKS
+                    && age(now, self.time_wait_start) >= TIME_WAIT_TICKS
             }
             _ => false,
         }
