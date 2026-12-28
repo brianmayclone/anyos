@@ -704,7 +704,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
-| [Alacritty 0.17.0](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ? | Universal DMG, anyOS 0.5.7397 VM with updated MXE. Surf and Finder both opened the [installer](mxe/README.md#checking-downloads). Cancelled at the administrator prompt. Installation and launch remain untested. |
+| [Alacritty 0.17.0](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ? | Universal DMG, anyOS 0.5.7397 and 0.6.7900 VMs with updated MXE. Surf and Finder both opened the [installer](mxe/README.md#checking-downloads). Cancelled at the administrator prompt. Installation and launch remain untested. |
 | [Audacity 4.0.2](../tests/compat/mxe_audacity.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Generated a tone, played it without gaps and exported it as AIFF. The waveform of a clip stays empty. The ARM64 version also [recorded](../tests/compat/mxe_audacity_record.py) a tone from a synthetic microphone and played it. Plug-ins do not work, the update and account functions are untested. |
 | [bat 0.27.0](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Printed a file. |
 | [Cyberduck 9.7.0](../tests/compat/mxe_cyberduck.py) | macOS · MXE | ? | ✓ | ARM64 (translated), with its own Java. Connected to an FTP server, listed a folder, renamed a file, downloaded another and quit. The checksum of the file matched. Encrypted connections, uploads, cloud storage, Bonjour and dragging files out are untested or missing; passwords are forgotten when it quits. |

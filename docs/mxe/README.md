@@ -143,9 +143,12 @@ the same way: a double click on the bundle offers to install it.
 
 ### Checking downloads
 
-This check used a standard account in an anyOS 0.5.7397 VM (`8843abd6e97d`)
-with the `mxe` command matching `e47b3164c5`. It covers opening downloads and
-cancelling installation. It does not establish that the downloaded app runs.
+A standard account opened the downloads and cancelled installation in two
+VMs. The first ran anyOS 0.5.7397 (`8843abd6e97d`) with `mxe` from
+`e47b3164c5`. The second ran anyOS 0.6.7900 (`22acbee0c433`) with the
+installer fix from `280dc7786a`. In the second run, pressing Escape at the
+administrator prompt left a single period at the end of the message.
+Neither run tested launching the downloaded app.
 
 1. Put the test bundle `Äpfel Test.app` in Downloads. Use the ARM64 build of
    [opener](../../tests/mxe/opener.m) as its executable. Double-click it in
