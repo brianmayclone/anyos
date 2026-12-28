@@ -34,6 +34,39 @@ static UINT32 advance(IDWriteFontFace *face, UINT32 letter, UINT16 *em) {
 }
 #ifdef _WIN64
 #include <usp10.h>
+typedef struct { UINT32 seen; int stop; } Families;
+static int CALLBACK inspect(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM data) {
+    Families *state = (Families *)data;
+    const NEWTEXTMETRICEXW *m = (const NEWTEXTMETRICEXW *)tm;
+    UINT32 index;
+    BOOL found;
+    CHECK(type == TRUETYPE_FONTTYPE && lf->lfCharSet == tm->tmCharSet);
+    CHECK(!IDWriteFontCollection_FindFamilyName(list, lf->lfFaceName, &index, &found) && found);
+    CHECK(index < 32 && !(state->seen & (1u << index)));
+    state->seen |= 1u << index;
+    if (lf->lfPitchAndFamily & FIXED_PITCH) {
+        CHECK(!(tm->tmPitchAndFamily & TMPF_FIXED_PITCH) && m->ntmTm.ntmSizeEM == 1000);
+        CHECK(tm->tmAveCharWidth == tm->tmMaxCharWidth && tm->tmAveCharWidth > 0);
+    } else CHECK((tm->tmPitchAndFamily & TMPF_FIXED_PITCH) && m->ntmTm.ntmSizeEM == 2048);
+    return state->stop ? 0 : 7;
+}
+static void enumerate(UINT32 count, UINT32 courier) {
+    HDC dc = CreateCompatibleDC(NULL);
+    LOGFONTW query = {.lfCharSet = DEFAULT_CHARSET};
+    Families state = {0};
+    CHECK(dc && count < 32);
+    CHECK(EnumFontFamiliesExW(dc, &query, inspect, (LPARAM)&state, 0) == 7 && state.seen == (1u << count) - 1);
+    state.seen = 0;
+    CHECK(EnumFontFamiliesW(dc, NULL, inspect, (LPARAM)&state) == 7 && state.seen == (1u << count) - 1);
+    state = (Families){.stop = 1};
+    CHECK(!EnumFontFamiliesExW(dc, &query, inspect, (LPARAM)&state, 0) && state.seen && !(state.seen & (state.seen - 1)));
+    LOGFONTW named = {.lfCharSet = ANSI_CHARSET, .lfFaceName = L"courier new"};
+    state = (Families){0};
+    CHECK(EnumFontFamiliesExW(dc, &named, inspect, (LPARAM)&state, 0) == 7 && state.seen == (1u << courier));
+    state.seen = 0;
+    CHECK(EnumFontFamiliesW(dc, named.lfFaceName, inspect, (LPARAM)&state) == 7 && state.seen == (1u << courier));
+    CHECK(DeleteDC(dc));
+}
 // The name in LOGFONT is a logical family. GDI must return the file and
 // glyph numbers of the physical face selected for that family.
 static void selected_face(LOGFONTW *lf, IDWriteFontFace *expected, UINT16 em) {
@@ -146,6 +179,9 @@ void __stdcall start(void) {
     CHECK(segoe < count);
     CHECK(tahoma < count);
     CHECK(courier < count);
+#ifdef _WIN64
+    enumerate(count, courier);
+#endif
     CHECK(segoe != tahoma && tahoma != courier);
     CHECK(find(L"No such font") == NO_FAMILY);
     ExitProcess(0);

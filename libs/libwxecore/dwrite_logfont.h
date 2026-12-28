@@ -127,3 +127,22 @@ static Hr dw_fonts_by_logfont(Object *o, const DwLogFont *lf, Object *set, void 
     dw_logfont_name(lf, name);
     return dw_return_object(set == &dw_set && dw_gdi_font(name) ? &dw_set : &dw_no_set, out);
 }
+
+#ifndef DW_NO_GDI
+// GDI enumerates the same system collection, including its logical aliases.
+// Never call the program while holding or selecting a font on its DC.
+int wxe_has_fixed_face(void) { return dw_fixed_face() != NULL; }
+const uint16_t *wxe_family_name(unsigned index, const uint16_t *filter, int *fixed) {
+    if (*filter) {
+        int found = 0;
+        if (index || dw_find_name(&dw_fonts, filter, &index, &found) || !found) return NULL;
+    } else if (index >= dw_family_count(&dw_fonts)) return NULL;
+    *fixed = index >= DW_FIXED;
+    return dw_family_names[index];
+}
+void wxe_gdi_signature(int fixed, uint32_t *out) {
+    DwSignature signature;
+    dw_font_signature(NULL, fixed ? dw_fixed_face() : &dw_face, &signature);
+    __builtin_memcpy(out, &signature, sizeof signature);
+}
+#endif

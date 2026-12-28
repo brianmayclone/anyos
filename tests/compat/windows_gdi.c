@@ -8,6 +8,14 @@
 #include "../../libs/libwxecore/gdi.c"
 #include "../../libs/libwxecore/win32/text_cache.c"
 
+// The host raster fixture has no installed font files or DirectWrite loader.
+int wxe_has_fixed_face(void) { return 0; }
+const uint16_t *wxe_family_name(unsigned index, const uint16_t *filter, int *fixed) {
+  (void)index; (void)filter; (void)fixed;
+  return NULL;
+}
+void wxe_gdi_signature(int fixed, uint32_t *out) { (void)fixed; memset(out, 0, 24); }
+
 uint64_t wxe_display_luid(void) { return 1; }
 static unsigned insets = 0x48009900; // top 25 and bottom 72 logical pixels
 static unsigned error;
@@ -326,6 +334,10 @@ int main(void) {
   assert(GetTextFaceW(outer, 0, NULL) == 6 && GetTextFaceW(outer, 8, face_out) == 6);
   assert(!memcmp(face_out, u"Inter", 12) && !GetTextFaceW(0, 8, face_out));
   assert(GetTextFaceA(outer, 3, short_face) == 2 && !strcmp(short_face, "In"));
+  Handle before_fixed = SelectObject(outer, GetStockObject(16));
+  assert(before_fixed && !wxe_fixed_size(outer) && !wxe_fixed_width(outer));
+  assert(GetTextFaceW(outer, 8, face_out) == 6 && !memcmp(face_out, u"Inter", 12));
+  assert(SelectObject(outer, before_fixed) == GetStockObject(16));
   assert(SetTextColor(outer, 0x9876) == 0 && !GetTextColor(inner));
   assert(ReleaseDC(0, inner) && !ReleaseDC(0, inner));
   // HWND_MESSAGE windows still provide font metrics and device caps.

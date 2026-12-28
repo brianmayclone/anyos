@@ -11,7 +11,7 @@ for target in i686 x86_64; do
     if [[ $target == x86_64 ]]; then
         arch=i386:x86-64 output=$2 flags=(/entry:start)
         printf '%s\n' 'LIBRARY GDI32.dll' EXPORTS CreateCompatibleDC CreateFontIndirectW SelectObject GetFontData \
-            GetTextFaceW GetOutlineTextMetricsW GetGlyphIndicesW DeleteDC DeleteObject >"$tmp/gdi32.def"
+            EnumFontFamiliesExW EnumFontFamiliesW GetTextFaceW GetOutlineTextMetricsW GetGlyphIndicesW DeleteDC DeleteObject >"$tmp/gdi32.def"
         printf '%s\n' 'LIBRARY USP10.dll' EXPORTS ScriptGetCMap ScriptShape ScriptPlace ScriptFreeCache >"$tmp/usp10.def"
         sed -i -E 's/@[0-9]+$//' "$tmp"/*.def
     fi
