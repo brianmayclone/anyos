@@ -26,8 +26,10 @@ mod sync {
 }
 mod arch {
     pub mod hal {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        pub static TICKS: AtomicU32 = AtomicU32::new(0);
         pub fn timer_current_ticks() -> u32 {
-            0
+            TICKS.load(Ordering::Relaxed)
         }
         pub fn timer_frequency_hz() -> u64 {
             1000
@@ -515,6 +517,7 @@ fn ax201_client_requires_unambiguous_separate_boot_token() {
     assert!(!preflight::scan_requested("ax201=client"));
 }
 
+static CANCELLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 struct Air(std::sync::atomic::AtomicU64);
 impl wifi::Radio for Air {
     fn scan(&self, id: u64) -> bool {
@@ -527,7 +530,11 @@ impl wifi::Radio for Air {
     fn join(&self, id: u64, _: &wifi::BssInfo, _: &[u8]) -> bool {
         self.scan(id)
     }
-    fn cancel(&self, _: u64) {}
+    fn cancel(&self, id: u64) {
+        assert_eq!(id, self.0.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!wifi::is_connected());
+        CANCELLED.store(id, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The only test that uses the shared management state
@@ -575,4 +582,8 @@ fn a_failed_connection_keeps_its_reason_until_the_next_attempt() {
     join();
     wifi::disconnect();
     assert_eq!(wifi::refusal(), Refusal::None);
+    recovery::exercise(&AIR, &beacon, PEER);
 }
+
+#[path = "wifi_recovery.rs"]
+mod recovery;

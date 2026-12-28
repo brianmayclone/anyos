@@ -1718,35 +1718,35 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-net-ax200"></a>
 ### Intel AX200
 
-Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
+Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test. In-memory boot records require a new explicit choice after interruption.
 
 - **Models** `AX200`
 - **Device IDs** `8086:2723`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-net-ax210"></a>
 ### Intel AX210
 
-Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
+Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test. In-memory boot records require a new explicit choice after interruption.
 
 - **Models** `AX210`
 - **Device IDs** `8086:2725`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-net-ax211"></a>
 ### Intel AX211
 
-Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
+Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test. In-memory boot records require a new explicit choice after interruption.
 
 - **Models** `AX211`
 - **Device IDs** `8086:51F0`, `8086:51F1`, `8086:54F0`, `8086:7A70`, `8086:7AF0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-free-ice"></a>
 ### Intel E810 and E830, 100 Gbit/s
@@ -1842,13 +1842,13 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-ax201"></a>
 ### Intel Wi-Fi 6 AX201
 
-Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). VM 0.6.7900 with kernel and Device Manager 0.6.7922, synthetic 8086:02F0 subsystem 8086:0074 rev 01: selected, cancelled, selected again, DMA busy, interrupted boot, no replay. No Windows package in this VM. A separate AX201 dialog test used Device Manager and kernel 0.6.7952 on VM 0.6.7900. Selection, dismissal and cancellation passed in German and English, light and dark, at 100%, 150% and 200% (36 images per language). Two simulated AX201 functions on this VM: Device Manager and driverctl rejected competing requests and preserved the first choice until cancellation. No radio or physical adapter tested.
+Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). VM 0.6.7900 with kernel and Device Manager 0.6.7922, synthetic 8086:02F0 subsystem 8086:0074 rev 01: selected, cancelled, selected again, DMA busy, interrupted boot, no replay. No Windows package in this VM. A separate AX201 dialog test used Device Manager and kernel 0.6.7952 on VM 0.6.7900. Selection, dismissal and cancellation passed in German and English, light and dark, at 100%, 150% and 200% (36 images per language). Two simulated AX201 functions on this VM: Device Manager and driverctl rejected competing requests and preserved the first choice until cancellation. No radio or physical adapter tested. Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test. In-memory boot records require a new explicit choice after interruption.
 
 - **Models** `AX201`, `QuZ HR2`, `8086:0074`, `Qu HR2`
 - **Device IDs** `8086:02F0`, `8086:06F0`, `8086:34F0`, `8086:3DF0`, `8086:4DF0`, `8086:43F0`, `8086:A0F0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [docs/intel-wlan.md](../docs/intel-wlan.md)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [docs/intel-wlan.md](../docs/intel-wlan.md), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-win-intel-ax201"></a>
 ### Intel Wi-Fi 6 AX201 driver
@@ -2254,26 +2254,26 @@ Additional rtw89 devices outside the included PCI sources.
 <a id="driver-net-rtw89-8852be"></a>
 ### Realtek RTL8852BE PCIe source
 
-Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. B852 requires an explicit trial and B85B is excluded even when the vendor table matches. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified. B852 receive diagnostics are listed separately (#1867).
+Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. B852 requires an explicit trial and B85B is excluded even when the vendor table matches. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified. B852 receive diagnostics are listed separately (#1867). Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test. In-memory boot records require a new explicit choice after interruption.
 
 - **Models** `RTL8852BE`
 - **Device IDs** `10EC:B852`, `10EC:B85B`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852be.c](../third_party/rtw89/rtw8852be.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-net-rtw89-8852ce"></a>
 ### Realtek RTL8852CE PCIe source
 
-Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. C852 requires an explicit trial. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified.
+Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. C852 requires an explicit trial. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified. Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test. In-memory boot records require a new explicit choice after interruption.
 
 - **Models** `RTL8852CE`
 - **Device IDs** `10EC:C852`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852ce.c](../third_party/rtw89/rtw8852ce.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-net-rtl8188eu"></a>
 ### Realtek USB WLAN
@@ -2299,13 +2299,13 @@ Firmware, radio and passive receive diagnostics. No verified station connection.
 <a id="driver-net-rtl8922ae"></a>
 ### Realtek Wi-Fi 7
 
-Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS 0.4.3417 VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet. Separate host model (#1898, ff6ca72587) verified cleanup after a missing BAR2. No new physical test.
+Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS 0.4.3417 VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet. Separate host model (#1898, ff6ca72587) verified cleanup after a missing BAR2. No new physical test. Host model (#1898, 917e5eb2aa base): shared station retries an open link after cancellation, loss, timeout and driver reattach with a fresh scan. No radio or OS reboot in this test.
 
 - **Models** `RTL8922AE`
 - **Device IDs** `10EC:8922`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [drivers/network/wlan/mod.rs](../drivers/network/wlan/mod.rs)
-- **Evidence** [tests/drivers/wlan/vfio.c](../tests/drivers/wlan/vfio.c), [tests/drivers/wlan/station/src/main.rs](../tests/drivers/wlan/station/src/main.rs), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c)
+- **Evidence** [tests/drivers/wlan/vfio.c](../tests/drivers/wlan/vfio.c), [tests/drivers/wlan/station/src/main.rs](../tests/drivers/wlan/station/src/main.rs), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-win-realtek"></a>
 ### Realtek network drivers
