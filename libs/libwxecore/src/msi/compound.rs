@@ -1,4 +1,5 @@
-//! Flat CFB v3/v4 MSI storage. Follow FAT chains within a fixed package budget.
+//! The outer storage of a CFB v3/v4 MSI file. Storages inside it, such as the
+//! transforms of an installer for many languages, are left alone. Follow FAT chains within a fixed package budget.
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 pub(super) fn word(b: &[u8], i: usize) -> Option<usize> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize)
@@ -10,7 +11,7 @@ const END: usize = 0xffff_fffe;
 const FREE: usize = 0xffff_ffff;
 const FAT_SECTOR: usize = 0xffff_fffd;
 const DIFAT_SECTOR: usize = 0xffff_fffc;
-const DIRECTORY_LIMIT: usize = 128 * 512;
+const DIRECTORY_LIMIT: usize = 128 * 16384;
 const FAT_LIMIT: usize = 8 * 1024 * 1024;
 type ReadAt<'a> = dyn FnMut(usize, &mut [u8]) -> Option<()> + 'a;
 
@@ -162,6 +163,32 @@ fn stream_name(entry: &[u8]) -> Option<String> {
         }
     }
     Some(s)
+}
+
+/// Which entries lie directly in the outer storage. None if the package has no
+/// storages inside, so that all of them do.
+fn outer_entries(dir: &[u8]) -> Option<Option<Vec<bool>>> {
+    const NONE: usize = 0xffff_ffff;
+    let count = dir.len() / 128;
+    if !dir.chunks_exact(128).skip(1).any(|e| e[66] == 1) {
+        return Some(None);
+    }
+    let mut outer = Vec::new();
+    outer.try_reserve_exact(count).ok()?;
+    outer.resize(count, false);
+    // The entries of a storage form a binary tree.
+    let mut open = alloc::vec![long(dir, 76)?];
+    while let Some(id) = open.pop() {
+        if id == NONE {
+            continue;
+        }
+        if id == 0 || id >= count || core::mem::replace(&mut outer[id], true) || !matches!(dir[id * 128 + 66], 1 | 2) {
+            return None;
+        }
+        open.push(long(dir, id * 128 + 68)?);
+        open.push(long(dir, id * 128 + 72)?);
+    }
+    Some(Some(outer))
 }
 pub(super) type Streams = BTreeMap<String, Vec<u8>>;
 pub(super) const MAX_INPUT: usize = 16 * 1024 * 1024;
@@ -364,8 +391,9 @@ fn decode_storage(
     let mut streams = Streams::new();
     let mut budget = size.min(MAX_INPUT);
     let mut logical = size;
-    for e in dir.chunks_exact(128).skip(1) {
-        if e[66] == 0 {
+    let outer = outer_entries(&dir)?;
+    for (id, e) in dir.chunks_exact(128).enumerate().skip(1) {
+        if e[66] == 0 || outer.as_ref().is_some_and(|o| !o[id] || e[66] == 1) {
             continue;
         }
         if e[66] != 2 || long(e, 124)? != 0 {
@@ -553,6 +581,28 @@ mod tests {
         assert!(decode(&b).unwrap().is_empty());
         b[40] = 2;
         assert!(decode(&b).is_none());
+    }
+
+    #[test]
+    fn only_the_outer_storage_counts() {
+        const NONE: usize = 0xffff_ffff;
+        // Root, table, storage with a table of the same name, table.
+        let mut dir = vec![0u8; 128 * 5];
+        for (id, kind, left, right, child) in
+            [(0, 5, NONE, NONE, 2), (1, 2, NONE, NONE, NONE), (2, 1, 1, 4, 3), (3, 2, NONE, NONE, NONE), (4, 2, NONE, NONE, NONE)]
+        {
+            dir[id * 128 + 66] = kind;
+            for (at, value) in [(68, left), (72, right), (76, child)] {
+                set(&mut dir, id * 128 + at, value);
+            }
+        }
+        assert_eq!(outer_entries(&dir).unwrap().unwrap(), [false, true, true, false, true]);
+        set(&mut dir, 4 * 128 + 68, 1); // two ways to one entry
+        assert!(outer_entries(&dir).is_none());
+        set(&mut dir, 4 * 128 + 68, 5);
+        assert!(outer_entries(&dir).is_none());
+        dir[2 * 128 + 66] = 2;
+        assert_eq!(outer_entries(&dir), Some(None));
     }
     fn set(b: &mut [u8], at: usize, value: usize) {
         b[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
@@ -772,5 +822,24 @@ mod tests {
             )
             .is_none());
         assert_eq!(count, 2);
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    /// Tables, plan and cabinet of a package with storages inside, such as
+    /// LibreOffice's, which has a transform for each language.
+    #[test]
+    #[ignore = "WXE_TEST_STORAGES_MSI points at a real package"]
+    fn package_with_storages() {
+        use std::os::unix::fs::FileExt;
+        let file = std::fs::File::open(std::env::var("WXE_TEST_STORAGES_MSI").unwrap()).unwrap();
+        let size = file.metadata().unwrap().len() as usize;
+        let mut read = |at: usize, out: &mut [u8]| file.read_exact_at(out, at as u64).ok();
+        let db = super::decode_metadata(size, &mut read).expect("tables");
+        let rows = crate::msi::table_rows(&db, "File").expect("File table");
+        crate::msi::preview_tables(&db, "", |p| assert!(!p.features.is_empty())).expect("plan");
+        let payload = crate::msi::stream::stage(size, &mut read, usize::MAX, |_| Some(())).expect("cabinet");
+        assert_eq!(payload.files.len(), rows);
     }
 }
