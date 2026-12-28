@@ -4,7 +4,7 @@ use crate::diagnostics::Span;
 use crate::hir::*;
 use crate::intern::Symbol;
 use crate::prelude::*;
-use super::{InferKind, TyKind, TypeChecker, UintTy};
+use super::{InferKind, TyKind, TypeChecker, UintTy, UNKNOWN_FN};
 
 impl<'a> TypeChecker<'a> {
     fn assoc_fn_candidates_on_path(&self, path: &HirPath) -> Option<Vec<DefId>> {
@@ -167,7 +167,7 @@ impl<'a> TypeChecker<'a> {
                 return None;
             }
             self.expr_types
-                .insert(callee.id, TyKind::FnDef(DefId(0), vec![]));
+                .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
             return Some(ret_ty);
         }
 
@@ -188,7 +188,7 @@ impl<'a> TypeChecker<'a> {
                 let expected = TyKind::Ref(Box::new(TyKind::Str), Mutability::Immutable);
                 self.unify(&expected, &arg_ty, args[0].span);
                 self.expr_types
-                    .insert(callee.id, TyKind::FnDef(DefId(0), vec![]));
+                    .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
                 return Some(target_resolved);
             }
         }
@@ -463,7 +463,7 @@ impl<'a> TypeChecker<'a> {
         }
 
         self.expr_types
-            .insert(callee.id, TyKind::FnDef(DefId(0), vec![]));
+            .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
         Some(
             self.resolve_qualified_type_alias("core::fmt::Result")
                 .or_else(|| self.resolve_qualified_type_alias("std::fmt::Result"))
@@ -808,7 +808,7 @@ impl<'a> TypeChecker<'a> {
         }
 
         self.expr_types
-            .insert(callee.id, TyKind::FnDef(DefId(0), vec![]));
+            .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
         Some(if returns_slice {
             TyKind::Ref(Box::new(TyKind::Slice(elem_ty)), receiver_mut)
         } else {
@@ -842,7 +842,7 @@ impl<'a> TypeChecker<'a> {
             self.unify(&expected, &arg_ty, args[0].span);
         }
         self.expr_types
-            .insert(callee.id, TyKind::FnDef(DefId(0), vec![]));
+            .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
         Some(ret_ty)
     }
 

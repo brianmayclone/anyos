@@ -839,15 +839,17 @@ fn codegen_to_object_with_statics(
     let mut symbols = Vec::new();
     let mut relocations = Vec::new();
 
+    let own_functions = bodies.iter().map(|body| body.name).collect();
     for body in bodies {
         let alloc = regalloc::allocate(body, struct_sizes);
-        let (code, relocs) = CodeEmitter::emit_fn(
+        let (code, relocs) = CodeEmitter::emit_fn_among(
             body,
             &alloc,
             interner,
             struct_sizes,
             field_offsets,
             field_types,
+            &own_functions,
         );
 
         let fn_offset = text_data.len() as u64;

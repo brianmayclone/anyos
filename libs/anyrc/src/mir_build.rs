@@ -10,7 +10,7 @@ use crate::intern::{Interner, Symbol};
 use crate::mir::*;
 use crate::resolve::ResolveResult;
 use crate::trait_lookup::{is_concrete, subst_ty};
-use crate::typeck::{FloatTy, IntTy, TyKind, TypeckResult, UintTy};
+use crate::typeck::{FloatTy, IntTy, TyKind, TypeckResult, UintTy, UNKNOWN_FN};
 
 pub struct MirBuilder<'a> {
     interner: &'a mut Interner,
@@ -384,14 +384,10 @@ impl<'a> MirBuilder<'a> {
         builder.push_block();
 
         // Local _0 = return place
-        let ret_ty = func
-            .ret_ty
-            .as_ref()
-            .and_then(|_| typeck.expr_types.values().next()) // We'll derive from fn sig
-            .cloned()
-            .unwrap_or(TyKind::Unit);
-        // Actually get return type properly - look at the fn sig via typeck
-        let ret_ty = builder.get_fn_ret_ty(func);
+        let ret_ty = match typeck.fn_sigs.get(&func.def_id) {
+            Some((_, ret)) => subst_ty(ret, substs),
+            None => builder.get_fn_ret_ty(func),
+        };
         builder.alloc_local(ret_ty, None, Span::dummy());
 
         // Params: _1 .. _arg_count
@@ -1973,7 +1969,7 @@ impl<'a> MirBuilder<'a> {
                         let sym = self.interner.intern("is_null");
                         self.terminate(Terminator::Call {
                             func: Operand::Constant(Constant {
-                                ty: TyKind::FnDef(DefId(0), vec![]),
+                                ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
                                 value: ConstValue::FnItem(sym),
                             }),
                             args: vec![recv_op],
@@ -2205,7 +2201,7 @@ impl<'a> MirBuilder<'a> {
                         let next_block = self.push_block();
                         self.terminate(Terminator::Call {
                             func: Operand::Constant(Constant {
-                                ty: TyKind::FnDef(DefId(0), vec![]),
+                                ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
                                 value: ConstValue::FnItem(fn_sym),
                             }),
                             args: all_args,
@@ -2394,7 +2390,7 @@ impl<'a> MirBuilder<'a> {
                     let fn_sym = self.interner.intern(&fn_name);
                     self.terminate(Terminator::Call {
                         func: Operand::Constant(Constant {
-                            ty: TyKind::FnDef(DefId(0), vec![]),
+                            ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
                             value: ConstValue::FnItem(fn_sym),
                         }),
                         args: all_args,
@@ -2457,7 +2453,7 @@ impl<'a> MirBuilder<'a> {
                     let fn_sym = self.interner.intern(&fn_name);
                     self.terminate(Terminator::Call {
                         func: Operand::Constant(Constant {
-                            ty: TyKind::FnDef(DefId(0), vec![]),
+                            ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
                             value: ConstValue::FnItem(fn_sym),
                         }),
                         args: all_args,
@@ -3125,7 +3121,7 @@ impl<'a> MirBuilder<'a> {
                         let next_block = self.push_block();
                         self.terminate(Terminator::Call {
                             func: Operand::Constant(Constant {
-                                ty: TyKind::FnDef(DefId(0), vec![]),
+                                ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
                                 value: ConstValue::MethodRef(next_sym),
                             }),
                             args: vec![Operand::Ref(Place::local(iter_local), Mutability::Mut)],

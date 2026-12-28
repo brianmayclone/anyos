@@ -82,6 +82,8 @@ pub enum FloatTy {
     F64,
 }
 
+/// The type of a called function whose definition is not known. It only has a name.
+pub(crate) const UNKNOWN_FN: DefId = DefId(0x7F00_0000);
 pub(crate) const MAYBE_UNINIT_DEF_ID: DefId = DefId(0x7F00_0007);
 const SYNTH_PARSED_ARGS_DEF_ID: DefId = DefId(0x7F00_0001);
 const SYNTH_CMP_ORDERING_DEF_ID: DefId = DefId(0x7F00_0002);
@@ -440,6 +442,7 @@ impl<'a> TypeChecker<'a> {
 
     fn contains_synthetic_def(ty: &TyKind) -> bool {
         match ty {
+            TyKind::FnDef(UNKNOWN_FN, _) => false,
             TyKind::FnDef(def_id, _) | TyKind::Adt(def_id, _) => def_id.0 >= 10000,
             TyKind::Tuple(tys) => tys.iter().any(Self::contains_synthetic_def),
             TyKind::Array(inner, _)

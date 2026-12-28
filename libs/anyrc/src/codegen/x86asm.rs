@@ -78,6 +78,20 @@ impl X86Assembler {
         &self.code
     }
 
+    /// The place reached, for `rewind`.
+    pub fn position(&self) -> (usize, usize) {
+        (self.code.len(), self.relocations.len())
+    }
+
+    /// Takes back everything since `position`. There must be no jump and no
+    /// label in between.
+    pub fn rewind(&mut self, (code, relocations): (usize, usize)) {
+        self.code.truncate(code);
+        self.relocations.truncate(relocations);
+        debug_assert!(self.fixups.iter().all(|fixup| fixup.offset < code));
+        debug_assert!(self.labels.iter().flatten().all(|label| *label <= code));
+    }
+
     pub fn new_label(&mut self) -> Label {
         let id = self.labels.len();
         self.labels.push(None);

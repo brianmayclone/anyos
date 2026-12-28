@@ -6,6 +6,9 @@ use crate::intern::{Interner, Symbol};
 use crate::mir::*;
 use crate::prelude::*;
 use crate::typeck::TyKind;
+use anyos_std::collections::HashSet;
+
+mod calls;
 
 /// System V AMD64 argument registers
 const ARG_REGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9];
@@ -19,6 +22,8 @@ pub struct CodeEmitter<'a> {
     field_offsets: &'a StructFieldOffsets,
     field_types: &'a StructFieldTypes,
     block_labels: Vec<Label>,
+    /// The functions of this program. They come before builtins of that name.
+    own_functions: &'a HashSet<Symbol>,
 }
 
 impl<'a> CodeEmitter<'a> {
@@ -29,6 +34,20 @@ impl<'a> CodeEmitter<'a> {
         struct_sizes: &StructSizes,
         field_offsets: &StructFieldOffsets,
         field_types: &StructFieldTypes,
+    ) -> (Vec<u8>, Vec<Relocation>) {
+        let none = HashSet::new();
+        Self::emit_fn_among(body, alloc, interner, struct_sizes, field_offsets, field_types, &none)
+    }
+
+    /// Like `emit_fn`, for a program that consists of these functions.
+    pub fn emit_fn_among(
+        body: &MirBody,
+        alloc: &RegAlloc,
+        interner: &Interner,
+        struct_sizes: &StructSizes,
+        field_offsets: &StructFieldOffsets,
+        field_types: &StructFieldTypes,
+        own_functions: &HashSet<Symbol>,
     ) -> (Vec<u8>, Vec<Relocation>) {
         let mut asm = X86Assembler::new();
 
@@ -46,6 +65,7 @@ impl<'a> CodeEmitter<'a> {
             field_offsets,
             field_types,
             block_labels,
+            own_functions,
         };
 
         emitter.emit_prologue();
@@ -167,6 +187,7 @@ impl<'a> CodeEmitter<'a> {
                     field_idx as i32 * 8
                 }
             }
+            TyKind::Tuple(elems) => regalloc::tuple_offset(elems, field_idx, self.struct_sizes),
             _ => field_idx as i32 * 8,
         }
     }
@@ -281,11 +302,7 @@ impl<'a> CodeEmitter<'a> {
             }
             AggregateKind::Tuple => {
                 if let TyKind::Tuple(elems) = &self.body.locals[place.local.0].ty {
-                    let offset = elems
-                        .iter()
-                        .take(field_idx)
-                        .map(|ty| self.ty_layout_size(ty))
-                        .sum();
+                    let offset = regalloc::tuple_offset(elems, field_idx, self.struct_sizes);
                     let size = elems
                         .get(field_idx)
                         .map(|ty| self.ty_layout_size(ty))
@@ -362,8 +379,9 @@ impl<'a> CodeEmitter<'a> {
     fn emit_prologue(&mut self) {
         self.asm.push(Reg::RBP);
         self.asm.mov_rr(Reg::RBP, Reg::RSP);
-        if self.alloc.frame_size > 0 {
-            self.asm.sub_ri(Reg::RSP, self.alloc.frame_size);
+        let frame_size = self.whole_frame_size();
+        if frame_size > 0 {
+            self.asm.sub_ri(Reg::RSP, frame_size);
         }
     }
 
@@ -371,26 +389,6 @@ impl<'a> CodeEmitter<'a> {
         self.asm.mov_rr(Reg::RSP, Reg::RBP);
         self.asm.pop(Reg::RBP);
         self.asm.ret();
-    }
-
-    fn store_args_to_stack(&mut self) {
-        // Locals: 0 = return place, 1..=arg_count = arguments
-        // Each arg may span multiple slots (structs), consuming multiple registers.
-        let mut reg_idx = 0;
-        for i in 0..self.body.arg_count {
-            let local = i + 1; // arguments start at local 1
-            if local < self.alloc.stack_slots.len() {
-                let slot = self.alloc.stack_slots[local];
-                let n_slots = Self::slots_for_size(self.alloc.local_sizes[local]);
-                for s in 0..n_slots {
-                    if reg_idx < ARG_REGS.len() {
-                        self.asm
-                            .mov_mr(Reg::RBP, slot + (s as i32) * 8, ARG_REGS[reg_idx]);
-                        reg_idx += 1;
-                    }
-                }
-            }
-        }
     }
 
     fn operand_slot_count(&self, op: &Operand) -> usize {
@@ -1165,6 +1163,11 @@ impl<'a> CodeEmitter<'a> {
                 // Some builtins consume callback or constructor values only at
                 // the type level. Recognize those before argument setup so
                 // function items such as `Reverse` do not become ELF relocs.
+                if self.is_own_function(func) {
+                    self.emit_plain_call(func, args, dest);
+                    self.asm.jmp(self.block_labels[target.0]);
+                    return;
+                }
                 if let Operand::Constant(c) = func {
                     if let ConstValue::FnItem(sym) | ConstValue::MethodRef(sym) = &c.value {
                         let fn_name = interner.resolve(*sym);
@@ -1175,8 +1178,9 @@ impl<'a> CodeEmitter<'a> {
                     }
                 }
 
-                // Move args into calling convention registers.
-                // Struct args span multiple slots and consume multiple registers.
+                // Builtins expect all parts of all arguments in registers one
+                // after the other. A real call begins anew below.
+                let before_args = self.asm.position();
                 let mut reg_idx = 0;
                 for arg in args.iter() {
                     let n_slots = self.operand_slot_count(arg);
@@ -1212,38 +1216,13 @@ impl<'a> CodeEmitter<'a> {
                 }
 
                 if !is_intrinsic {
-                    // Extract the function name or do indirect call
-                    match func {
-                        Operand::Constant(c) => match &c.value {
-                            ConstValue::FnItem(sym) | ConstValue::MethodRef(sym) => {
-                                if let Some(local) = self.local_named(*sym) {
-                                    self.load_place(&Place::local(local), Reg::R10);
-                                    self.asm.call_reg(Reg::R10);
-                                } else {
-                                    let fn_name = interner.resolve(*sym).to_string();
-                                    self.asm.call_extern(&fn_name);
-                                }
-                            }
-                            _ => {
-                                self.asm.call_extern("__unknown");
-                            }
-                        },
-                        Operand::Copy(place) | Operand::Move(place) | Operand::Ref(place, _) => {
-                            // Indirect call: load function pointer from place, call through register
-                            self.load_place(place, Reg::R10);
-                            self.asm.call_reg(Reg::R10);
-                        }
-                    };
-                    // Store return value
-                    self.store_place(dest, Reg::RAX);
+                    self.asm.rewind(before_args);
+                    self.emit_plain_call(func, args, dest);
                 }
                 self.asm.jmp(self.block_labels[target.0]);
             }
             Terminator::Return => {
-                // Load return value from _0
-                let slot = self.alloc.stack_slots[0];
-                self.asm.mov_rm(Reg::RAX, Reg::RBP, slot);
-                self.emit_epilogue();
+                self.emit_return();
             }
             Terminator::Unreachable => {
                 // UD2 — just emit a nop as placeholder

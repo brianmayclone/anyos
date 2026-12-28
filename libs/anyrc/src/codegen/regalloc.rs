@@ -75,6 +75,11 @@ pub fn ty_size(ty: &TyKind, struct_sizes: &StructSizes) -> i32 {
     align_to(ty_layout_size(ty, struct_sizes).max(1), 8)
 }
 
+/// The distance of a part from the beginning of a tuple.
+pub fn tuple_offset(elems: &[TyKind], index: usize, struct_sizes: &StructSizes) -> i32 {
+    elems.iter().take(index).map(|ty| ty_size(ty, struct_sizes)).sum()
+}
+
 pub fn allocate(body: &MirBody, struct_sizes: &StructSizes) -> RegAlloc {
     // First pass: determine sizes, looking at Aggregate assignments to find struct sizes
     let mut local_sizes: Vec<i32> = body
