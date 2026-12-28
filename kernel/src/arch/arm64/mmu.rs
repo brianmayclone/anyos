@@ -27,6 +27,7 @@ const MAIR_VALUE: u64 = (0x00u64) |          // Attr0: Device-nGnRnE
 /// - IPS = 0b101 (48-bit PA)
 /// - SH0/SH1 = 0b11 (Inner Shareable)
 /// - ORGN0/IRGN0/ORGN1/IRGN1 = 0b01 (WB-RW-Alloc)
+/// - TBI0 = 1 (programs may mark the top byte of an address, as on Linux)
 const TCR_VALUE: u64 = {
     let t0sz: u64 = 16;
     let t1sz: u64 = 16;
@@ -39,6 +40,7 @@ const TCR_VALUE: u64 = {
     let orgn1: u64 = 0b01;
     let irgn1: u64 = 0b01;
     let ips: u64 = 0b101; // 48-bit PA (256 TiB)
+    let tbi0: u64 = 1;
 
     t0sz | (t1sz << 16)
         | (tg0 << 14)
@@ -50,6 +52,7 @@ const TCR_VALUE: u64 = {
         | (orgn1 << 26)
         | (irgn1 << 24)
         | (ips << 32)
+        | (tbi0 << 37)
 };
 
 /// Initialize the MMU configuration registers (TCR_EL1, MAIR_EL1).
