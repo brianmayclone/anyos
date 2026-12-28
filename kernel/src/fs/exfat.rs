@@ -554,6 +554,8 @@ pub struct ExFatFs {
     bitmap_span: core::ops::Range<usize>,
     /// Clusters that the medium can still have an entry for.
     freed: alloc::collections::VecDeque<order::Freed>,
+    /// Entries of removed names that wait for the medium, in this order.
+    rests: alloc::collections::VecDeque<dir_part::Rest>,
     /// Folders without an entry on the medium, with the pass that brings it.
     new_dirs: BTreeMap<u32, u64>,
     /// Clusters of folders that the medium does not know yet.
@@ -964,6 +966,7 @@ impl ExFatFs {
             fat_span: 0..0,
             bitmap_span: 0..0,
             freed: Default::default(),
+            rests: Default::default(),
             new_dirs: BTreeMap::new(),
             growing: Default::default(),
         };
@@ -1057,7 +1060,7 @@ impl ExFatFs {
             self.repair_dir_sizes();
         }
         // Come back for the clusters that still wait.
-        self.metadata_dirty |= !self.freed.is_empty() || self.has_growth();
+        self.metadata_dirty |= self.has_freed() || self.has_growth();
 
         // Note: we do NOT call storage::flush() here (AHCI FLUSH CACHE EXT is
         // extremely expensive — 10-100ms). The writeback flushes the drive
@@ -3320,7 +3323,10 @@ impl ExFatFs {
             if at % 512 == 0 && set.len() <= 512 && !order::test_across_sectors() {
                 run = 0;
             }
-            run = if free(buf, at) { run + 32 } else { 0 };
+            // The first two entries hold everything that changes later. In one
+            // sector, a disk stores such a change completely or not at all.
+            let last = at % 512 == 480 && run == 0 && set.len() > 512 && !order::test_across_sectors();
+            run = if free(buf, at) && !last { run + 32 } else { 0 };
             if run >= set.len() {
                 found = Some(at + 32 - set.len());
                 break;
@@ -3592,15 +3598,10 @@ impl ExFatFs {
                 }
                 let total = 1 + found.secondary_count as usize;
                 let off = found.file_entry_offset;
-                // Mark all entries as deleted (clear InUse bit 7)
-                for e in 0..total {
-                    let eoff = off + e * 32;
-                    if eoff < cbuf.len() {
-                        cbuf[eoff] &= 0x7F;
-                    }
-                }
+                let rest = part.remove(off..off + total * 32);
                 let written = self.write_dir_part(&part);
                 self.changed(&[parent_cluster], written)?;
+                self.forget_later(rest);
                 self.dir_cache_remove(parent_cluster, name);
                 self.set_dir_insert_hint(parent_cluster, cur);
                 if found.attributes & ATTR_DIRECTORY != 0 {

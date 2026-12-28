@@ -33,6 +33,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **More Windows programs find the functions they need**, among them those for links, embedded objects, web addresses and stored properties. 32-bit programs can use five more system libraries.
 - **A Windows service that crashes starts again** if its settings ask for that, after the pause they name. After the first installation of such a service this works from the next restart of anyOS.
 - **`wxe schtasks` in the Terminal understands Windows paths with a backslash.**
+- **A deleted file with a long name does not come back damaged after a power failure.** Before, half of its name could remain. Parts of deleted names can now stay in the folder instead. They do no harm, but a check of the disk on Linux (`fsck.exfat`) can report them as `unknown entry type 0xc1`.
 
 ## 0.5.7570 (2026-12-28)
 
