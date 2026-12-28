@@ -659,6 +659,13 @@ anew with it, also the one behind. The log ends with `LOOK_TEST_OK`. The next st
 8 dB, switching it off has to bring it back, and the loudness enhancer has to raise it by about
 10 dB. The log ends with `EFFECTS_TEST_OK`.
 
+## Names of the Internet
+
+`names.cpp` lets eight threads ask for the same name at once, 300 times. Android's C library then uses memory that
+it has already given back. The replacement in `bin/axe/runtime/native/names.cpp` lets one thread ask at a time. Build
+the test with the NDK and run it in the unpacked Android tree with `libaxe.so` preloaded, as its first lines
+describe. It ends with `NAMES_OK`, without the library with a fault.
+
 ## Apps that behave badly
 
 - `insist/` asks for a permission after every refusal, forever. The log says after five seconds how
