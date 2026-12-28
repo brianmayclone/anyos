@@ -126,7 +126,7 @@ t2embed.dll	6	6	0	0
 ucrtbase.dll	260	310	-50	11
 uiautomationcore.dll	13	13	0	0
 urlmon.dll	16	16	0	3
-user32.dll	539	520	19	74
+user32.dll	539	509	30	74
 userenv.dll	11	10	1	0
 usp10.dll	21	21	0	0
 uxtheme.dll	66	66	0	0

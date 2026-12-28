@@ -62,7 +62,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
-| wxe-window.exe | Class registration, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
+| wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
@@ -171,6 +171,14 @@ The guest uses the stock German keyboard layout without a password.
 
 ## Export coverage
 
+Run `python3 -B tests/compat/wxe-arm64/exports.py .work/wxe-user` after
+a full build into a fresh output directory. It counts missing DLL/name
+pairs from the Intel manifest for DLLs present in both builds, excluding
+API contracts, kernelbase, wxegdi and private Wxe-prefixed names. The
+baseline at ca9559713 was 2145. Add `--list` to rank by the number of
+windows_*.c test files mentioning each function, including declarations.
+This measures test references, not call frequency.
+
 [Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
 the current ARM64 build, grouped by the DLL before each exclamation mark. The 144 rows
 include API contracts resolved through host libraries. Multiple contracts
@@ -183,7 +191,7 @@ also includes additional imports, so some missing counts have increased.
 | kernel32 | 769 | 332 |
 | kernelbase | 328 | 114 |
 | ntdll | 140 | 128 |
-| user32 | 539 | 520 |
+| user32 | 539 | 509 |
 | msvcrt | 388 | 306 |
 | ucrtbase | 260 | 310 |
 | vcruntime140 | 15 | 12 |
@@ -196,7 +204,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4351 |
+| All manifest entries including unchanged DLLs | 5657 | 4340 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
