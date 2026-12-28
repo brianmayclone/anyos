@@ -770,7 +770,7 @@ fn open_link(config: &WxeConfig, path: &str, file: Option<&str>) -> Result<(), &
         arguments = crate::file_types::arguments(&crate::start_menu::file_types(config), &link.target, &file);
     }
     #[cfg(target_arch = "aarch64")]
-    return native::execute(config, &program, &arguments, false).map(|_| ());
+    return arm64::execute(config, &program, &arguments, false).map(|_| ());
     #[cfg(not(target_arch = "aarch64"))]
     launch(&program, &[&arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
 }
@@ -1695,12 +1695,6 @@ fn read_line(buf: &mut [u8]) -> usize {
     }
     pos
 }
-
+#[cfg(target_arch = "aarch64")] mod arm64;
 #[cfg(target_arch = "aarch64")]
-#[path = "cli_arm64.rs"]
-mod native;
-
-#[cfg(target_arch = "aarch64")]
-pub use native::{open_document, run_cli};
-#[cfg(target_arch = "aarch64")]
-use native::launch;
+pub use arm64::{launch, open_document, run_cli};

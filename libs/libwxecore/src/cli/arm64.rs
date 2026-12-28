@@ -47,7 +47,7 @@ pub(super) fn execute(
 }
 
 // Used by shared CLI helpers.
-pub(super) fn launch(path: &str, args: &[&str]) -> Option<u32> {
+pub fn launch(path: &str, args: &[&str]) -> Option<u32> {
     execute(&WxeConfig::load(), path, &join_args(args), false).ok()
 }
 
