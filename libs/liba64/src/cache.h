@@ -4,8 +4,10 @@
 #pragma once
 
 #include <atomic>
+#include <cerrno>
 #include <cpuid.h>
 #include <cstring>
+#include <fcntl.h>
 #include <link.h>
 #include <memory>
 #include <mutex>
@@ -16,6 +18,8 @@
 #include <vector>
 
 #include <dynarmic/interface/A64/config.h>
+
+#include "blake2b.h"
 
 using Dynarmic::A64::StoredBlock;
 using Dynarmic::A64::StoredFix;
@@ -120,6 +124,36 @@ struct a64_cache {
         }
     };
     static constexpr std::uint64_t head_magic = 0x3165686361633461, part_magic = 0x3174726170343661;
+    static constexpr std::uint64_t sealed_magic = 0x31656c6165733461;
+
+    // A sealed file is for places where other programs can write. After the
+    // start of a part follow its seal, the entries, a digest for each of them
+    // and the data. The seal is made with the key and covers all but the data,
+    // which the digests cover. So the key is needed to open the file and to add
+    // to it, but not to use it: a process can forget the key before it gives up
+    // its rights. An old part that somebody puts back is harmless, as every
+    // block is compared with the code of the program.
+    using Digest = Blake2b::Digest;
+    bool sealed = false, has_key = false;
+    unsigned char key[Blake2b::key_size] = {};
+    int source = -1;  // the sealed file, read piece by piece: what was checked must not change
+    std::vector<Digest> digests;  // Entry::check of a loaded entry is its place here
+
+    Digest seal(const Part& part, const void* entries, const void* sums) const {
+        Blake2b hash(key);
+        const std::uint64_t about[] = {sealed_magic, translator_identity(), owner};
+        hash.add(about, sizeof about).add(&part, sizeof part).add(entries, part.count * sizeof(Entry));
+        return hash.add(sums, part.count * sizeof(Digest)).end();
+    }
+    static bool same(const Digest& a, const Digest& b) {
+        unsigned char differs = 0;
+        for (size_t i = 0; i < a.size(); i++) differs |= a[i] ^ b[i];
+        return !differs;
+    }
+    void forget_key() {
+        explicit_bzero(key, sizeof key);
+        has_key = false;
+    }
     static constexpr size_t max_block = 1 << 20;
 
     static std::uint32_t check(const void* p, size_t n, std::uint64_t seed) {
@@ -174,7 +208,11 @@ struct a64_cache {
     std::uint64_t file_end = 0, owner = 0;
     std::atomic<std::uint64_t> reused{0}, added{0};
 
-    ~a64_cache() { for (const auto& [p, n] : maps) munmap(p, n); }
+    ~a64_cache() {
+        for (const auto& [p, n] : maps) munmap(p, n);
+        if (source >= 0) close(source);
+        forget_key();
+    }
 
     // What is not from the file is copied to `copy`: it may go at any time.
     bool get(std::uint64_t location, Entry& e, std::vector<unsigned char>& copy) {
@@ -182,8 +220,16 @@ struct a64_cache {
             const Entry* found = loaded.place(location);
             if (found->data) {
                 e = *found;
+                if (sealed) {
+                    // First the copy, then the check: others can write the file.
+                    copy.resize(e.size());
+                    if (take(source, copy.data(), copy.size(), e.data) && same(Blake2b().add(copy.data(), copy.size()).end(), digests[e.check])) {
+                        e.data = reinterpret_cast<std::uint64_t>(copy.data());
+                        return true;
+                    }
+                }
                 // The file may be damaged. Everything else in it was checked.
-                if (check(e.bytes(), e.code_at() + e.code_size, location) == e.check) return true;
+                else if (check(e.bytes(), e.code_at() + e.code_size, location) == e.check) return true;
             }
         }
         std::lock_guard guard(lock);
@@ -264,14 +310,67 @@ struct a64_cache {
         return true;
     }
 
+    // The same for a sealed file. It is read through a descriptor of its own.
+    bool open_sealed(int fd, std::uint64_t owner_, const unsigned char* key_) {
+        owner = owner_;
+        sealed = has_key = true;
+        std::memcpy(key, key_, sizeof key);
+        struct stat s;
+        Head head;
+        if (fstat(fd, &s) || !take(fd, &head, sizeof head, 0)) return false;
+        if (head.magic != sealed_magic || head.translator != translator_identity() || head.owner != owner) return false;
+        if ((source = fcntl(fd, F_DUPFD_CLOEXEC, 3)) < 0) return false;
+        const std::uint64_t length = s.st_size;
+        std::uint64_t at = sizeof head;
+        std::vector<Entry> entries;
+        std::vector<Digest> sums;
+        constexpr size_t each = sizeof(Entry) + sizeof(Digest), before = sizeof(Part) + sizeof(Digest);
+        while (length > at && length - at >= before) {
+            Part part;
+            Digest mark;
+            if (!take(source, &part, sizeof part, at) || !take(source, &mark, sizeof mark, at + sizeof part)) break;
+            const std::uint64_t room = length - at - before;
+            if (part.magic != part_magic || part.count > room / each || part.size > room - part.count * each || part.size % 8) break;
+            entries.resize(part.count);
+            sums.resize(part.count);
+            const std::uint64_t list = at + before, data = list + part.count * each;
+            if (!take(source, entries.data(), part.count * sizeof(Entry), list) ||
+                !take(source, sums.data(), part.count * sizeof(Digest), list + part.count * sizeof(Entry))) break;
+            if (!same(seal(part, entries.data(), sums.data()), mark)) break;
+            loaded.reserve(part.count);
+            for (size_t i = 0; i < part.count; i++) {
+                Entry e = entries[i];
+                if (e.guest_size > max_block || e.code_size > max_block || e.fix_count > max_block || e.data % 8 || e.data > part.size || e.size() > part.size - e.data) continue;
+                e.data += data;
+                e.check = static_cast<std::uint32_t>(digests.size());
+                digests.push_back(sums[i]);
+                loaded.put(e);
+            }
+            at = data + part.size;
+        }
+        file_end = at;
+        return true;
+    }
+
     // This process will not write the file.
     void only_read() {
         std::lock_guard guard(lock);
+        forget_key();
         saves = false;
         waiting.clear();
         std::vector<Entry>().swap(young->unsaved);
     }
 
+    static bool take(int fd, void* data, size_t size, std::uint64_t at) {
+        auto* p = static_cast<unsigned char*>(data);
+        while (size) {
+            const ssize_t n = pread(fd, p, size, at);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return false;
+            p += n; size -= n; at += n;
+        }
+        return true;
+    }
     static bool put(int fd, const void* data, size_t size, std::uint64_t at) {
         const auto* p = static_cast<const unsigned char*>(data);
         while (size) {
@@ -288,6 +387,7 @@ struct a64_cache {
         std::vector<std::shared_ptr<Generation>> from_these;
         {
             std::lock_guard guard(lock);
+            if (sealed && !has_key) return -1;
             from_these.swap(waiting);
             from_these.push_back(young);
             for (const auto& g : from_these) {
@@ -296,16 +396,18 @@ struct a64_cache {
             }
         }
         if (!file_end) {
-            const Head head{head_magic, translator_identity(), owner, 0};
+            const Head head{sealed ? sealed_magic : head_magic, translator_identity(), owner, 0};
             if (ftruncate(fd, 0) || !put(fd, &head, sizeof head, 0)) return -1;
             file_end = sizeof head;
         }
         if (list.empty()) return file_end;
         // The data goes out in pieces: a second copy of all of it would be large.
         std::vector<const unsigned char*> from;
+        std::vector<Digest> sums;
         std::uint64_t size = 0;
         for (Entry& e : list) {
             from.push_back(e.bytes());
+            if (sealed) sums.push_back(Blake2b().add(e.bytes(), e.size()).end());
             e.data = size;
             size += e.size();
         }
@@ -313,8 +415,15 @@ struct a64_cache {
         const Part part{part_magic, list.size(), size, mix(list.data(), entries, list.size() ^ size)};
         // The start last: without it the part does not count.
         std::uint64_t at = file_end + sizeof part;
+        if (sealed) {
+            const Digest mark = seal(part, list.data(), sums.data());
+            if (!put(fd, &mark, sizeof mark, at)) return -1;
+            at += sizeof mark;
+        }
         if (!put(fd, list.data(), entries, at)) return -1;
         at += entries;
+        if (!put(fd, sums.data(), sums.size() * sizeof(Digest), at)) return -1;
+        at += sums.size() * sizeof(Digest);
         std::vector<unsigned char> piece;
         for (size_t i = 0; i < list.size(); i++) {
             piece.insert(piece.end(), from[i], from[i] + list[i].size());
