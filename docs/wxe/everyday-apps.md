@@ -242,8 +242,19 @@ before departure. After departure, quitting and restarting the game,
 the same entry appeared under **Your current missions** on New Boston.
 The initial load produced 42 warnings about `uuid` attributes and the
 new save produced 41 on reload. Both processes exited with status 0.
-This confirms that the assignment stayed on the list. Delivery, payment
-and the identity of the underlying mission object remain unverified.
+This confirms that the assignment stayed on the list. The identity of
+the underlying mission object remains unverified.
+
+#### Passenger flight to New Greenland
+
+In a separate run, the pilot accepted the passenger on New Boston and
+selected Arcturus on the map. After closing the navigation tutorial,
+holding J for 1.5 seconds engaged the jump autopilot. The shuttle
+arrived in Arcturus with 136,994 credits. Holding L for 1.2 seconds
+started the landing on New Greenland. James offered 10,000 credits in
+the arrival dialogue. After the dialogue the balance was 146,994 credits.
+The game exited with status 0. This flight had no restart between
+acceptance and delivery. We did not check the balance after reloading.
 
 The [UUID conversion in Endless Sky 0.11.4](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/EsUuid.cpp#L75-L77)
 passes the text to [its UTF-8 helper](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/text/Utf8.cpp#L51-L63).
