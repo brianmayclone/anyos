@@ -37,6 +37,16 @@ pub(crate) fn pinned_current_tid() -> u32 {
     tid
 }
 
+/// Whether this thread will never run again: it is marked as ended or gone,
+/// and no processor is still on its stack.
+pub(crate) fn has_ended(tid: u32) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref().filter(|_| tid != 0) else { return false };
+    !sched.is_idle_tid(tid)
+        && !sched.per_cpu.iter().any(|cpu| cpu.current_tid == Some(tid))
+        && sched.find_idx(tid).is_none_or(|i| sched.threads[i].state == ThreadState::Terminated)
+}
+
 /// Check if the current thread is a user process.
 ///
 /// Lock-free: reads from PER_CPU_IS_USER (same rationale as current_tid).

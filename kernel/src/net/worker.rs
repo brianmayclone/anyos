@@ -30,6 +30,9 @@ impl Pace {
 pub extern "C" fn run() {
     let mut pace = Pace { quick: 0 };
     loop {
+        if super::recover(crate::task::scheduler::has_ended) != 0 {
+            crate::serial_println!("  Network: a program ended while it received, reception goes on");
+        }
         let found = super::poll_primary_rx();
         // Acknowledgements and repeated segments are due as well.
         super::maintain(&super::namespace::current());

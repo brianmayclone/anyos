@@ -35,7 +35,7 @@ mod primary_rx;
 pub(crate) mod worker;
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_arch = "x86_64")]
-pub(crate) use primary_rx::{poll_primary_rx, switch_idle};
+pub(crate) use primary_rx::{poll_primary_rx, recover, switch_idle};
 use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
 /// Global network configuration protected by a spinlock.

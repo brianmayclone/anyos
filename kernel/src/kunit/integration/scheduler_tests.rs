@@ -44,6 +44,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_idle_le_total,
         },
         TestCase {
+            name: "gone_threads_have_ended",
+            run: test_has_ended,
+        },
+        TestCase {
             name: "deferred_wake_no_crash",
             run: test_deferred_wake_noop,
         },
@@ -447,4 +451,10 @@ fn kernel_threads_take_interrupts(ctx: &mut TestContext) {
         crate::task::scheduler::schedule();
     }
     ctx.expect_eq(SEEN.load(Ordering::Acquire), 2, "it starts with interrupts on");
+}
+
+/// The network takes its work back from threads that this names.
+fn test_has_ended(ctx: &mut TestContext) {
+    ctx.expect_false(scheduler::has_ended(0), "no thread, as during the start, has not ended");
+    ctx.expect_true(scheduler::has_ended(u32::MAX - 7), "a thread that is gone has ended");
 }

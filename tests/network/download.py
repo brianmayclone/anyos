@@ -59,7 +59,7 @@ def pack_disk(args, work, root):
     return disk
 
 
-def measure(args, disk, command="tcpbench"):
+def measure(args, disk, command="tcpbench", timeout=150, during=None):
     log = disk.parent / "guest.serial"
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "monitor")
@@ -83,7 +83,9 @@ def measure(args, disk, command="tcpbench"):
                 sock.connect(path)
                 guest = Guest(proc, sock, log, False)
                 guest.login(False)
-                return guest.command(command, timeout=150)
+                if during:
+                    during(guest)
+                return guest.command(command, timeout=timeout)
             finally:
                 proc.terminate()
                 proc.wait(10)
@@ -94,7 +96,7 @@ def guest_parser(description):
     parser.add_argument("--build", type=Path, default=REPO / "build")
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
-    parser.add_argument("--nic", choices=["virtio-net-pci", "e1000", "igb"], default="virtio-net-pci")
+    parser.add_argument("--nic", choices=["virtio-net-pci", "e1000", "e1000e", "igb", "pcnet", "rtl8139"], default="virtio-net-pci")
     parser.add_argument("--smp", type=int, default=4)
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     return parser
