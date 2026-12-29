@@ -46,34 +46,34 @@ def tunnel(m): return dig(15 * m) + build(stone=2 * m, plank=2 * m)
 # Reckoned hours and estimated hours (search, fights, thinking, looking).
 MAIN = [
  ("1", "Endstation", [
-  ("Der letzte Zug", "Ankommen, Werkzeug, Unterstand, erste Nacht", build(plank=220, stone=120, glass=10) + walk(1.5), 1.2),
-  ("Eine Lok ohne Gleise", "Mit Mara die stehende Lok untersuchen, Kessel flicken", bring(ore=40, coal=60) + walk(2) + talk(4), 0.7),
-  ("Holz und Brot", "Das Dorf durch den Winter bringen: Brennholz, Essen, drei Dächer", bring(wood=260, food=60) + house(3) + talk(6), 1.0),
-  ("Unter Tage", "Eigene Mine auf 45 m Tiefe, abgestützt, mit Leitern und Licht", dig(2600) + build(plank=300, wood=80, stone=150) + walk(3), 1.5),
-  ("ENTSCHEIDUNG 1", "Die letzten Kohlen: Dorf heizen oder die Lok retten", bring(coal=120) + walk(2) + talk(3), 0.5)]),
+  ("Der letzte Zug", "Werkbank und zwei Fackeln aufstellen", build(plank=8) + walk(0.1), 0.1),
+  ("Eine Lok ohne Gleise", "Jorin 12 Eisenerz und 16 Kohle bringen", bring(ore=12, coal=16) + walk(0.2) + talk(1), 0.25),
+  ("Holz und Brot", "64 Stämme fällen und 12 Brote am Feuer backen", bring(wood=64, food=12) + walk(0.4) + talk(1), 0.3),
+  ("Unter Tage", "25 m tief graben, sechs Leitern und zwei Fackeln setzen", dig(50) + build(plank=8) + walk(0.1), 0.2),
+  ("ENTSCHEIDUNG 1", "40 Kohle und danach 8 Eisen oder 48 Ziegel und 12 Glas", bring(coal=40) + min(bring(iron=8), bring(brick=48, glass=12)) + walk(0.2) + talk(2), 0.2)]),
  ("2", "Stille Gleise", [
   ("Spuren im Gras", "Der Trasse zu Fuß nach Osten folgen, zwei Dörfer finden", walk(2 * HOP) + talk(8), 1.5),
-  ("ENTSCHEIDUNG 2", "Alte Schienen zurückfordern, abkaufen oder neue schmieden", bring(rail=1500, food=60) + talk(16) + walk(3), 1.0),
+  ("ENTSCHEIDUNG 2", "Alte Schienen zurückfordern, abkaufen oder neue schmieden", min(bring(plank=384), bring(gold=12, food=12), bring(rail=384)) + talk(16) + walk(3), 1.0),
   ("Die ersten drei Kilometer", "Gleis bis ins zweite Dorf, von Hand", rails(HOP), 0.5),
   ("Der gebrochene Viadukt", "Zwei Bögen und ein verschütteter Tunnel", bridge(70) + tunnel(60) + plan(30), 1.0),
-  ("Der Gleisbauwagen", "Wagen bauen, der Schienen selbst verlegt; braucht Dampf und Räder", bring(loco=1, hopper=3, iron=60, rail=400) + talk(4), 1.0),
+  ("Der Gleisbauwagen", "Wagen bauen, der Schienen selbst verlegt; braucht Dampf und Räder", bring(iron=24, cable=16, ore=8, plank=12) + talk(4), 1.0),
   ("Bis zur Mühle", "Gleis zu zwei weiteren Dörfern", wagon(2 * HOP) + bridge(60) + ride(12), 0.6),
   ("Fahrplan", "Zwei Bahnhöfe, Verladerampen, Wasser und Kohle an der Strecke", 2 * build(brick=700, plank=600, stone=500, glass=60) + bring(coal=400, hopper=4) + ride(18), 1.0)]),
  ("3", "Was ein Dorf wert ist", [
   ("Das fünfte Dorf", "Gleis zum vierten Halt", wagon(HOP) + ride(2 * HOP), 0.3),
-  ("Ware gegen Ware", "Acht Lieferungen in vier Dörfer", ride(8 * HOP) + bring(coal=240, brick=240, plank=400, glass=24, rail=120, food=24, iron=12), 1.2),
+  ("Ware gegen Ware", "Acht Lieferungen in vier Dörfer", ride(8 * HOP) + bring(coal=120, brick=96, plank=144, glass=12, rail=64, food=12, iron=6), 1.2),
   ("Zwei Dörfer, eine Quelle", "Stoßheber am Fluss, Rohre und Brunnen für zwei Dörfer", bring(ore=60) + h(300 * PUT) + ride(6 * HOP) + plan(20), 1.0),
-  ("ENTSCHEIDUNG 3", "Wem gehört die Bahn: allen, dem Händler Kasper, dir allein; danach je Weg eine Aufgabe", talk(4) + ride(8 * HOP) + bring(food=64), 0.5),
+  ("ENTSCHEIDUNG 3", "Wem gehört die Bahn: allen, dem Händler Kasper, dir allein; danach je Weg eine Aufgabe", talk(4) + ride(8 * HOP) + bring(food=32), 0.5),
   ("Neue Häuser", "Acht Häuser für Rückkehrer, mit Tür, Bett und Licht", house(8), 1.2),
   ("Runas Labor", "Alle dreizehn Stoffe herstellen", bring(iron=20, gold=5) + h(60 * 45), 1.5),
   ("Hausbesuche", "Seife und Salz für vier Dörfer", ride(8 * HOP) + h(48 * 15), 0.3),
-  ("Das Barometer fällt", "Stämme für drei Dörfer", ride(8 * HOP) + bring(wood=180), 0.3),
-  ("Sturmnacht", "Abstützen, den Sturm überstehen, danach je Weg aufbauen", plan(11) + bring(plank=400, brick=100, glass=8, gold=17), 0.8)]),
+  ("Das Barometer fällt", "Stämme für drei Dörfer", ride(8 * HOP) + bring(wood=72), 0.3),
+  ("Sturmnacht", "Abstützen, den Sturm überstehen, danach je Weg aufbauen", plan(11) + bring(plank=160, brick=43, glass=4, gold=6), 0.8)]),
  ("4", "Das erste Licht", [
   ("Strom für die Schmiede", "Zwei Wasserräder, Kabel, Schalter und vier Lampen", build(cable=60) + bring(ore=4, wood=4, plank=20, glass=4) + walk(1) + plan(15), 0.6),
   ("ENTSCHEIDUNG 4", "Acht Wasserräder am Fluss oder ein Kohlekraftwerk mit vier Generatoren", build(cable=120) + bring(ore=16, wood=16, plank=80) + talk(4) + walk(2) + plan(20), 0.8),
   ("Fünf Dörfer am Netz", "Masten entlang der Bahn, fünf Anschlüsse", line(4 * HOP) + bring(station=5, ore=28, wood=28, plank=140) + build(cable=250) + ride(20), 1.0),
-  ("Wer hat das Licht genommen?", "Lücke in der Leitung finden, nachts wachen, Verfolgung, Levin anhören", walk(6) + bring(food=60, coal=80) + ride(12) + talk(6), 1.2),
+  ("Wer hat das Licht genommen?", "Lücke in der Leitung finden, nachts wachen, Verfolgung, Levin anhören", walk(6) + bring(food=24, coal=40) + ride(12) + talk(6), 1.2),
   ("Förderband und Aufzug", "Aufzug und zwölf Bänder unter Strom, 45 m tief", dig(1200) + build(plank=120, cable=90) + bring(ore=30) + plan(15), 0.8)]),
  ("5", "Die Nordbahn", [
   ("Die alte Karte", "Fünf Orte aus Truhenkarten finden, Türme und Tempel", walk(14) + ride(25), 4.0),
@@ -82,7 +82,7 @@ MAIN = [
    wagon(6.1) + bed(6.1, 3.2) + min(tunnel(900) + bridge(80), bridge(420) + tunnel(60)) + plan(90), 3.0),
   ("Zwei Bahnhöfe im Norden", "Bahnhof, Lager, Lokschuppen", 2 * build(brick=900, plank=800, stone=700, glass=80), 1.0),
   ("Das Werk im Nebel", "Die Ruine der Gesellschaft: Schutzanzug, Zähler, Tagebücher", bring(iron=20, gold=6, glass=20) + walk(4) + dig(900), 3.0),
-  ("ENTSCHEIDUNG 6", "Die Wahrheit über die Gleise: allen sagen, nur dem Rat, niemandem", talk(24) + ride(45), 1.5)]),
+  ("ENTSCHEIDUNG 6", "Die Wahrheit über die Gleise: allen sagen, nur dem Rat, niemandem", talk(24) + ride(45) + bring(wood=80, food=24), 1.5)]),
  ("6", "Der glühende Stein", [
   ("Tief unten", "Mine auf 60 m, Leuchtgestein für zwei Kerne, Blei fehlt: Beton", dig(5200) + bring(pitch=70) + build(plank=700, concrete=200), 2.0),
   ("Beton", "Kalkofen, Tongrube, Mischplatz am Fluss", build(brick=600, stone=500) + bring(iron=30) + dig(1200), 1.0),
@@ -92,17 +92,17 @@ MAIN = [
   ("Zehn Dörfer", "Netz nach Norden, fünf weitere Anschlüsse", line(6.1 + 2 * HOP) + bring(station=5) + ride(40), 1.0),
   ("Das Leck", "Acht Stellen mit dem Zähler finden, ausgraben, mit Beton füllen, Leitung für Trinkwasser", dig(700) + build(concrete=144) + bring(iron=120) + walk(6) + ride(12), 2.5)]),
  ("7", "Hochwasser", [
-  ("Der lange Regen", "Dämme um die unteren Häuser von drei Dörfern, zwei Reihen Sandsäcke oder Stein, dazu Brot", build(sack=750) + ride(6 * HOP) + bring(food=90) + walk(4), 1.0),
+  ("Der lange Regen", "Dämme um die unteren Häuser von drei Dörfern, zwei Reihen Sandsäcke oder Stein, dazu Brot", build(sack=750) + ride(6 * HOP) + bring(food=45) + walk(4), 1.0),
   ("ENTSCHEIDUNG 8", "Die Nacht am Damm: das Werk halten oder die untere Stadt", h(680) + ride(HOP), 0.8),
   ("Nach der Flut", "Je nach Entscheidung sechs Häuser am Fluss oder der gerissene Mast und Kabel; dazu die Brücke mit ihrem Gleis", house(3) + bridge(18) + rails(0.05) + ride(8 * HOP), 1.2),
-  ("Vom Dorf zur Stadt", "Zwei Dörfer bekommen zusammen 24 Häuser; die Bewohner bauen, du lieferst", bring(brick=1200, plank=1800, glass=144) + ride(10 * HOP), 1.0)]),
+  ("Vom Dorf zur Stadt", "Zwei Dörfer bekommen zusammen 24 Häuser; die Bewohner bauen, du lieferst", bring(brick=512, plank=768, glass=64) + ride(10 * HOP), 1.0)]),
  ("8", "Eine Sonne im Ring", [
   ("Alles, was man wissen muss", "Magnete, Kälte, Plasma, schweres Wasser, Fusion", bring(gold=230, iron=190, diamond=95, glass=140) + h(120 * 40), 1.5),
   ("Der Platz am See", "Ebener Boden aus Beton am Wasser, darauf das Herz", dig(2500) + build(concrete=625) + plan(60), 1.0),
   ("Sechzehn Kammern", "Kammern, Spulen, Kühler, Pumpen", bring(vessel=16) + bring(cable=500, gold=90, iron=300, diamond=32), 1.2),
   ("Der erste Anstoß", "Heizer, Turbinen, schweres Wasser und Generatoren für den Start", bring(turbine=7, cable=600, gold=40, iron=260, ore=170, coal=520) + ride(30) + build(cable=200), 1.0),
   ("ENTSCHEIDUNG 9", "Zünden, 3000 Kilowatt halten, und wem das Licht gehört", talk(20) + ride(30), 1.5),
-  ("Was die Antwort verlangt", "Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See", bring(cable=240, iron=40, glass=60) + ride(3 * HOP), 0.6),
+  ("Was die Antwort verlangt", "Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See", bring(cable=120, iron=20, glass=32) + ride(3 * HOP), 0.6),
   ("Licht für das ganze Land", "Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt", line(4 * HOP) + bring(station=6) + build(cable=600) + ride(60), 1.5)]),
 ]
 
