@@ -339,3 +339,87 @@ The guest serial log contained none of the three marker strings
 This checks synthetic loopback redirects only. Provider sign-in, history
 storage and delivery to a verified app via a custom scheme remain untested
 in this run.
+### Turnstile test notice and scrolling, 2026-12-29 (#2524)
+
+Two clean anyOS 0.6.8685 guests (`5ba6077909d8`, 1024 × 768, dark
+desktop at 200%) ran the bundled Surf with the public test widget on
+a local page. Both showed the ready and success callbacks, “Erfolg!”
+and a white check mark. The German test notice reached the bottom of
+the content area. End and Home left the widget in place, including in
+the second run after a click in the white space beside the heading.
+
+In the second run, one wheel step down moved the widget up 30 screen
+pixels. At x=17 its visible rows changed from 449–572 to 419–548.
+The original 600 × 124 visible pixels matched at the new position.
+Six additional rows including the bottom border came into view, with
+24 white rows below. Scrolling up restored the initial position.
+The test notice still covered the bottom of the green circle.
+
+Headless Chrome 159.0.8154.112 loaded the same local HTML in German,
+dark mode, at device scale factor 2. At 512 × 161 CSS pixels, End
+changed scrollY from 0 to 12. At 512 × 260 it returned to 0.
+The callback succeeded. Chrome showed a narrower notice covering much
+of the widget at both heights. The two renders differ, so this comparison
+does not attribute the overlap to a particular layout rule. Only the
+public test key was used.
+
+### Comparing the test notice across scales (#2524)
+
+Recheck the archived Surf 0.6.8100 desktop captures from the larger
+scales test with `python3 tests/browser/widget_geometry.py DIRECTORY`.
+The directory contains `verify-{theme}{scale}-{seconds}.png` at 1024 × 768.
+Use d/l for dark/light, 2/3 for 150%/200% and 6, 15 and 40 seconds.
+
+At 15 and 40 seconds the two themes gave the same measurements in
+screen pixels. Coordinates start at zero. The end of the green span
+is exclusive.
+
+| Scale | Green x start | Green width | Green y span | First red border row | White pixels inside green rows |
+| --- | ---: | ---: | --- | ---: | ---: |
+| 150% | 26 | 45 | 364–403 | 403 | 98 |
+| 200% | 34 | 60 | 483–535 | 535 | 168 |
+
+The visible green span ends at the notice in all eight samples. If the
+uncovered circle is as tall as it is wide, the difference is 6 screen
+pixels at 150% and 8 at 200%, or 4 CSS pixels in both cases. This is
+an estimate from color boundaries. It does not identify a CSS rule.
+At six seconds the dark 150% capture still showed verification in
+progress and had zero white pixels inside green rows. The other three
+matched their later samples. White pixel counts alone cannot identify
+a check mark or establish a callback.
+
+In the separate 200% dark desktop run with the Home and End fix
+(#2714), End moved the green span to [453, 505) and the red border
+to row 505. Home restored [483, 535) and row 535. The white count
+stayed at 168. Scrolling exposed the lower border of the widget while
+preserving the relative position of the notice and circle.
+
+### Comparing the visible widget area at 200% (#2524)
+
+The archived Chrome 159.0.8154.112 reference used a 512 × 161 CSS
+viewport at device scale factor 2. Compare its 1024 × 322 capture with
+the content area of the Surf guest with #2714 (desktop rows 251 through
+572). Within the first 800 screen columns, take the bottom group of
+consecutive rows containing nonwhite pixels. Bound those pixels
+horizontally. This separates the test area from the text above it.
+
+| Sample | Left | Top in content | Width | Visible height |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome initial | 16 | 190 | 300 | 65 |
+| Chrome End | 16 | 166 | 300 | 65 |
+| Chrome tall viewport | 16 | 190 | 300 | 65 |
+| Surf initial | 16 | 198 | 600 | 124 |
+| Surf End | 16 | 168 | 600 | 130 |
+
+All three Chrome regions have identical RGB pixels. In Surf the first
+124 rows after End match the initial region exactly. After scrolling,
+Surf's visible region has twice the width and height of Chrome's.
+Both begin at x=16. Neither browser's scroll changes the notice within
+the common rows.
+
+These bounds describe painted pixels, not the iframe's CSS dimensions.
+Chrome's notice fills the visible region, so the same green-circle
+measurement cannot be made there. The Surf source initializes
+`window.devicePixelRatio` to 1 in `libs/libwebview/src/js/window.rs`.
+Desktop scale and the value reported to script need separate measurements
+before attributing the difference to scaling.
