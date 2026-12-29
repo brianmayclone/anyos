@@ -452,6 +452,11 @@ impl World {
             && matches!(self.get_block(x, y, z), block::AIR | block::WATER | block::FLOWERS..=block::TANSY | block::LAVA)
     }
 
+    fn near_lava(&self, [x, y, z]: [i32; 3]) -> bool {
+        let hot = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        hot.iter().any(|s| self.get_block(x + s[0], y + s[1], z + s[2]) == block::LAVA)
+    }
+
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
         if y < 0 || y >= CHUNK_Y as i32 {
             return;
@@ -485,8 +490,7 @@ impl World {
                 self.loosened.push([x, y, z]);
             }
         }
-        let hot = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-        if self.stirred.len() < STIRRED && (id == block::LAVA || hot.iter().any(|s| self.get_block(x + s[0], y + s[1], z + s[2]) == block::LAVA)) {
+        if self.stirred.len() < STIRRED && (id == block::LAVA || self.near_lava([x, y, z])) {
             self.stirred.push([x, y, z]);
         }
         let cx = chunk_coord(x);
@@ -909,6 +913,13 @@ impl World {
             }
             (0..256).filter(|&i| touched[i]).for_each(|i| chunk.heap(i % 16, i / 16));
         }
+        // A saved opening may expose lava in the next chunk. Look at the
+        // edits on both sides after the blocks are in place, in either load order.
+        let edits = self.changes([cx * 16 - 1, cz * 16 - 1], 18);
+        let openings = edits.filter(|&([x, y, z], id)| id == block::AIR && (0..CHUNK_Y as i32).contains(&y) && self.is_loaded(x, z))
+            .map(|(cell, _)| cell).filter(|&cell| self.near_lava(cell));
+        let wake: alloc::vec::Vec<_> = openings.take(STIRRED.saturating_sub(self.stirred.len())).collect();
+        self.stirred.extend(wake);
     }
 
     fn dirty_borders(&mut self, cx: i32, cz: i32) {
