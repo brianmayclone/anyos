@@ -464,10 +464,13 @@ dependencies = [
  "libaxe",
  "libdesktop",
  "libhttp_client",
+ "libhttps",
+ "libhttpwire",
  "libkeyring",
  "libopen",
  "libsyscall",
  "libtls",
+ "libwebwire",
  "libzip",
 ]
 

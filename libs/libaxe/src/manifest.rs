@@ -1,5 +1,10 @@
 //! Read the binary XML root without loading code or resolving resources.
 use alloc::{string::String, vec::Vec};
+
+const ANDROID: &str = "http://schemas.android.com/apk/res/android";
+const NO_STRING: usize = 0xffffffff;
+const ANDROID_NAME: usize = 0x01010003;
+
 fn word(d: &[u8], p: usize) -> Option<usize> {
     Some(u16::from_le_bytes(d.get(p..p + 2)?.try_into().ok()?) as usize)
 }
@@ -51,6 +56,66 @@ pub struct ManifestInfo {
     /// Oldest Android version the app accepts, and the one it was made for.
     pub min: u32,
     pub target: u32,
+    /// One unconditional INTERNET declaration. This is not a runtime grant.
+    pub internet: bool,
+}
+
+/// Android reads android:name by its resource ID. Require the spelling,
+/// namespace and typed string to agree. An ambiguous declaration disables
+/// this flag without changing whether the package can be installed.
+fn internet_permission(pool: &[u8], ids: &[u8], ext: &[u8], rest: &[u8]) -> Option<bool> {
+    let tag = string(pool, int(ext, 4)?)?;
+    if !matches!(
+        tag.as_str(),
+        "uses-permission" | "uses-permission-sdk-23" | "uses-permission-sdk-m"
+    ) {
+        return Some(false);
+    }
+    let (start, stride, count) = (word(ext, 8)?, word(ext, 10)?, word(ext, 12)?);
+    if start != 20 || stride != 20 || count > 256 {
+        return None;
+    }
+    let mut permission = None;
+    for attr in ext.get(start..start + stride * count)?.chunks_exact(stride) {
+        let index = int(attr, 4)?;
+        let name = string(pool, index)?;
+        let id = int(ids, index.checked_mul(4)?)?;
+        if name != "name" && id != ANDROID_NAME {
+            continue;
+        }
+        if name != "name"
+            || id != ANDROID_NAME
+            || string(pool, int(attr, 0)?)? != ANDROID
+            || word(attr, 12)? != 8
+            || attr[14] != 0
+            || attr[15] != 3
+            || permission.is_some()
+        {
+            return None;
+        }
+        let value = string(pool, int(attr, 16)?)?;
+        let raw = int(attr, 8)?;
+        if raw != NO_STRING && string(pool, raw)? != value {
+            return None;
+        }
+        permission = Some(value);
+    }
+    if permission? != "android.permission.INTERNET" {
+        return Some(false);
+    }
+    // SDK limits and required features can be attributes or child elements.
+    if tag != "uses-permission"
+        || int(ext, 0)? != NO_STRING
+        || count != 1
+        || ext.len() != 40
+        || word(rest, 0)? != 0x103
+        || word(rest, 2)? != 16
+        || int(rest, 4)? != 24
+        || rest.get(16..24)? != ext.get(..8)?
+    {
+        return None;
+    }
+    Some(true)
 }
 
 /// Read the version limits of a uses-sdk element.
@@ -90,6 +155,8 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
     }
     let mut rest = &xml[8..];
     let mut pool = None;
+    let mut resources = None;
+    let mut internet = Some(0usize);
     let mut result = None;
     let mut depth = 0usize;
     while !rest.is_empty() {
@@ -106,10 +173,24 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
                     return None;
                 }
             }
+            0x180 => {
+                if resources.is_some() || pool.is_none() || result.is_some() || h != 8 || n % 4 != 0
+                {
+                    internet = None;
+                }
+                resources = Some(&c[h..]);
+            }
             0x102 => {
                 depth += 1;
                 if depth == 2 {
                     versions(pool?, &c[h..], &mut info)?;
+                    internet = internet.and_then(|n| {
+                        if h != 16 {
+                            return None;
+                        }
+                        let requested = internet_permission(pool?, resources?, &c[h..], rest)?;
+                        Some(n + usize::from(requested))
+                    });
                 }
                 if depth != 1 {
                     continue;
@@ -129,8 +210,8 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
                     let name = string(pool, int(attr, 4)?)?;
                     let ns = int(attr, 0)?;
                     let value = int(attr, 16)?;
-                    if ns != 0xffffffff {
-                        if string(pool, ns)? == "http://schemas.android.com/apk/res/android" {
+                    if ns != NO_STRING {
+                        if string(pool, ns)? == ANDROID {
                             match name.as_str() {
                                 "versionCode" | "versionCodeMajor" => {
                                     let slot = if name == "versionCode" {
@@ -187,6 +268,7 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
     }
     if depth == 0 {
         info.package = result?;
+        info.internet = internet == Some(1);
         info.min = info.min.max(1);
         info.target = info.target.max(info.min);
         info.code = (high.unwrap_or(0) as u64) << 32 | low.unwrap_or(0) as u64;

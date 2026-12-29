@@ -166,6 +166,13 @@ fn inspect(store: &str, app: &crate::apps::Record) -> super::Result<Option<Short
     Ok(Some(Shortcut { path, text, old_rights, current_launcher }))
 }
 
+/// User bundles are keyed by their location. Never repair a shortcut while
+/// identifying the permission decision for a running app.
+pub(crate) fn permission_path(app: &crate::apps::Record) -> Option<String> {
+    let entry = inspect(&libaxe::store_dir()?, app).ok()??;
+    (entry.current() && entry.path.starts_with('/') && entry.path.len() <= 128).then_some(entry.path)
+}
+
 /// The launch path may renew known metadata, never a different executable.
 pub(super) fn shortcut(store: &str, app: &crate::apps::Record) -> Option<String> {
     let entry = inspect(store, app).ok()??;

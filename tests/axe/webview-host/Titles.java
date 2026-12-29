@@ -1,0 +1,100 @@
+import android.net.LocalSocket;
+import org.anyos.axe.WebPage;
+import java.io.PipedOutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+public class Titles extends Queued {
+    static void state(String url, String title, int scroll, int progress) throws Exception {
+        byte[] address = url.getBytes(UTF_8), text = title.getBytes(UTF_8);
+        inject(report(2, 36 + address.length + text.length)
+                .putInt(address.length).put(address).putInt(text.length).put(text)
+                .putInt(progress).putInt(0).putInt(0).putInt(0).putInt(scroll).putInt(400).putInt(1200));
+    }
+
+    static Runnable next() throws Exception {
+        Runnable work = view.queue.poll(3, TimeUnit.SECONDS);
+        expect(work != null, "missing UI work");
+        return work;
+    }
+
+    public static void main(String[] args) throws Exception {
+        List<String> got = new ArrayList<>();
+        List<Integer> progress = new ArrayList<>();
+        boolean[] drained = {false};
+        wire = new PipedOutputStream(LocalSocket.in);
+        WebPage[] active = new WebPage[1];
+        WebPage page = new WebPage(view, link -> drained[0] = link.equals(BASE + "barrier"), got::add, value -> {
+            progress.add(value);
+            if (value == 77) active[0].load("replacement", BASE, "text/html", true);
+        });
+        active[0] = page;
+        try {
+            request(1);
+            inject(report(0x10001, 4).putInt(1));
+            request(2); request(11);
+            expect(page.title() == null && page.progress() == 0, "initial state");
+            page.load("first", BASE, "text/html", true);
+            request(4);
+            state(BASE, "Café", 0, 379);
+            Runnable first = next();
+            expect(got.isEmpty() && page.title() == null, "title delivered before UI dispatch");
+            expect(page.progress() == 0 && progress.isEmpty(), "progress before UI dispatch");
+            first.run();
+            expect(page.progress() == 37, "round down");
+            expect("Café".equals(page.title()) && got.equals(Arrays.asList("Café")), "first title");
+
+            state(BASE, "Café", 100, 371);
+            state(BASE, "Changed", 100, 371);
+            state(BASE, "Changed", 100, 999);
+            // The reader may discard a duplicate before posting or on the UI thread.
+            event("barrier").run();
+            while (!drained[0]) next().run();
+            expect("Changed".equals(page.title()) && got.equals(Arrays.asList("Café", "Changed")),
+                    "scroll or title change " + got);
+
+            expect(page.progress() == 99 && progress.equals(Arrays.asList(37, 99)), "progress " + progress);
+            state(BASE, "Stale", 100, 1000);
+            Runnable stale = next();
+            page.load("second", BASE, "text/html", true);
+            request(4);
+            expect(page.progress() == 0, "reload did not reset progress");
+            stale.run();
+            expect(page.progress() == 0 && progress.size() == 2, "stale progress");
+            expect(page.title() == null && got.size() == 2, "stale title");
+            state(BASE + "other", "Wrong address", 0, 550);
+            next().run();
+            expect(page.title() == null && got.size() == 2, "wrong address");
+            expect(page.progress() == 0 && progress.size() == 2, "wrong address progress");
+            state(BASE, "Current", 0, 1000);
+            next().run();
+            expect("Current".equals(page.title()), "current title");
+            expect(page.progress() == 100, "completion");
+            page.load("static", BASE + "static/", "text/html", false);
+            expect(page.progress() == 0, "static load progress");
+            inject(report(0x10006, 0).putInt(12, Rejected.staticRequest()));
+            next().run();
+            expect("Current".equals(page.title()), "missing title after static rejection");
+            expect(page.progress() == 100, "progress after static rejection");
+            state(BASE, "Replaced during callback", 0, 770);
+            next().run();
+            request(4);
+            expect(page.title() == null && page.progress() == 0 && got.size() == 3,
+                    "old title delivered after callback replaced page");
+            state(BASE, "Closed", 0, 0);
+            Runnable closed = next();
+            page.close();
+            closed.run();
+            expect(!"Closed".equals(page.title()) && got.equals(Arrays.asList("Café", "Changed", "Current")),
+                    "wrong title callbacks " + got);
+            expect(progress.equals(Arrays.asList(37, 99, 100, 77)), "wrong progress callbacks " + progress);
+            System.out.println("titles " + got + " progress " + progress);
+        } finally {
+            page.close();
+            wire.close();
+        }
+    }
+}

@@ -162,7 +162,8 @@ final class Packages {
                 "android.hardware.type.pc", "android.software.input_methods",
                 "android.software.activities_on_secondary_displays", "android.software.freeform_window_management"})
             features.put(n, 0);
-        if (new File(WEBVIEW_FILE).exists()) features.put("android.software.webview", 0);
+        if (new File(WEBVIEW_FILE).exists() || (WebPage.available() && org.anyos.axe.web.Provider.install()))
+            features.put("android.software.webview", 0);
         features.put("android.hardware.vulkan.version", 0x403000);
         features.put("android.hardware.vulkan.level", 1);
         features.put("android.hardware.vulkan.compute", 0);

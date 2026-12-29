@@ -53,6 +53,7 @@ mod native {
         last: u32,
         limits: super::Timeouts,
         wanted: fn() -> bool,
+        pub(super) interruptible: bool,
         pub late: bool,
     }
     impl Socket {
@@ -92,7 +93,7 @@ mod native {
                 return Err("Cannot connect to server");
             }
             let now = sys::uptime_ms();
-            Ok(Self { fd, start: now, last: now, limits: timeouts, wanted, late: false })
+            Ok(Self { fd, start: now, last: now, limits: timeouts, wanted, interruptible: false, late: false })
         }
         pub fn write(&mut self, data: &[u8]) -> i32 {
             if !self.in_time(self.limits.send) {
@@ -110,6 +111,31 @@ mod native {
             while self.in_time(self.limits.receive) {
                 if !(self.wanted)() {
                     return -1;
+                }
+                // A native recv on an empty socket can sleep for three seconds.
+                // This connection owns the only reader, so buffered bytes are
+                // still available when we enter recv.
+                if self.interruptible {
+                    match net::tcp_recv_available(self.fd) {
+                        u32::MAX => return -1,
+                        0xffff_fffe => return 0,
+                        0 => {
+                            let now = sys::uptime_ms();
+                            let idle = self.limits.receive.saturating_sub(now.wrapping_sub(self.last));
+                            let total = self.limits.total.saturating_sub(now.wrapping_sub(self.start));
+                            let wait = idle.min(total).min(100);
+                            if wait == 0 {
+                                break;
+                            }
+                            #[cfg(target_pointer_width = "64")]
+                            if net::tcp_wait_readable(&[self.fd], wait) {
+                                continue;
+                            }
+                            process::sleep(wait.min(20));
+                            continue;
+                        }
+                        _ => {}
+                    }
                 }
                 let n = net::tcp_recv(self.fd, out);
                 if n != u32::MAX {
@@ -303,6 +329,14 @@ impl Connection {
         }
         Ok(Self { state, _name: name, socket, secure })
     }
+    /// Recheck the caller's cancellation callback during idle native reads.
+    /// This applies to subsequent reads, including those made by TLS.
+    /// It does not interrupt connection setup, writes or an ongoing syscall.
+    #[cfg(not(feature = "host"))]
+    pub fn enable_interruptible_reads(&mut self) {
+        self.socket.interruptible = true;
+    }
+
     /// Whether the next request may go over this connection, with new limits.
     pub fn reuse(&mut self, timeouts: Timeouts) -> bool {
         self.socket.renew(timeouts);

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libhttpwire = { path = "../../libs/libhttpwire" }
+libhttps = { path = "../../libs/libhttps" }
+libwebwire = { path = "../../libs/libwebwire" }
+
 libkeyring = { path = "../../libs/libkeyring" }
 libtls = { path = "../../libs/libtls" }
 libzip = { path = "../../libs/libzip", features = ["embedded"] }
