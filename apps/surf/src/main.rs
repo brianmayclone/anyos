@@ -180,7 +180,7 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
     }
     let tab = &st.tabs[tab_index];
     crate::surf_log!(
-        "[surf] state: tab={} reason={} phase={} loading={} pending_css={} pending_script={} pending_module={} deferred_images={} inflight_images={} ready_for_scripts={}",
+        "[surf] state: tab={} reason={} phase={} loading={} pending_css={} pending_script={} pending_module={} deferred_images={} inflight_images={} ready_for_scripts={} early_images={}",
         tab_index,
         reason,
         phase_name(tab.load_state.phase),
@@ -190,7 +190,8 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
         tab.modules.loading(),
         tab.deferred_images.len(),
         tab.deferred_images_inflight.len(),
-        tab.ready_for_script_execution()
+        tab.ready_for_script_execution(),
+        tab.early_images_inflight.len()
     );
 }
 

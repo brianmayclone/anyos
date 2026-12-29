@@ -982,40 +982,39 @@ pub(crate) fn queue_images(
         let (width, height) = image_decode_dimensions(dom, webview, i);
         let should_start_immediately = webview.layout_root_ref().is_none()
             && crate::image_priority::early_candidate(loading, fetchpriority, &mut prelayout_budget);
+        let priority = if should_start_immediately || high_priority || (!lazy_requested && i < 24) {
+            crate::net_worker::ImagePriority::Viewport
+        } else {
+            crate::net_worker::ImagePriority::Deferred
+        };
+        let request = crate::tab::DeferredImageRequest {
+            node_id: i,
+            dom_index: i,
+            src,
+            url: img_url,
+            priority,
+            width,
+            height,
+            lazy_requested,
+            high_priority,
+            generation,
+        };
         if should_start_immediately {
+            crate::state().tabs[tab_index].early_images_inflight.push(request.clone());
             crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
                 tab_index,
-                src,
-                url: img_url,
+                src: request.src,
+                url: request.url,
                 target_width: width.map(|v| v.max(1) as u32),
                 target_height: height.map(|v| v.max(1) as u32),
-                priority: crate::net_worker::ImagePriority::Viewport,
+                priority,
                 from_deferred: false,
                 generation,
             });
             immediate_count += 1;
         } else {
-            let priority = if high_priority || (!lazy_requested && i < 24) {
-                crate::net_worker::ImagePriority::Viewport
-            } else {
-                crate::net_worker::ImagePriority::Deferred
-            };
             let rank = deferred_image_rank(i, width, height, lazy_requested, high_priority);
-            deferred.push((
-                rank,
-                crate::tab::DeferredImageRequest {
-                    node_id: i,
-                    dom_index: i,
-                    src,
-                    url: img_url,
-                    priority,
-                    width,
-                    height,
-                    lazy_requested,
-                    high_priority,
-                    generation,
-                },
-            ));
+            deferred.push((rank, request));
         }
         count += 1;
     }

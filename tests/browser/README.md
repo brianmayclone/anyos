@@ -216,6 +216,16 @@ completed only `/new.png`. No original tile was requested after release
 in that case. These checks cover deferred images. See #2769 for the
 separate form and script history checks.
 
+### Images submitted before layout (#2777)
+
+Add `--early` to any of the three cases to start two images before
+layout and leave eighteen in the deferred queue. The test also checks
+the separate count of immediate requests. With the empty 503 response,
+the first two tiles previously stayed blank even after the deferred
+queue drained. The corrected guest completed all twenty images in
+generation 2, each with 576 pixels. All three counters reached zero
+after a single form submission. Desktop scale stayed at 100%.
+
 ## Forward after a failed Back or link (#2737)
 
 Use the same image and overlay options as the callback test.

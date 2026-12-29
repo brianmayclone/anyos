@@ -97,15 +97,10 @@ pub(crate) fn handle_nav_done(
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
     st.tabs[tab_idx].start_at_top();
-    st.tabs[tab_idx].webview.navigate_clear();
+    st.tabs[tab_idx].clear_document_images_and_view();
     st.tabs[tab_idx].clear_scripts();
     // The previous page logged on until its successor arrived.
     st.tabs[tab_idx].js_console_logged_len = 0;
-    st.tabs[tab_idx].deferred_images.clear();
-    st.tabs[tab_idx].requested_image_urls.clear();
-    st.tabs[tab_idx].image_request_aliases.clear();
-    st.tabs[tab_idx].requested_iframe_snapshots.clear();
-    st.tabs[tab_idx].deferred_images_inflight.clear();
     st.tabs[tab_idx].favicon_pixels.clear();
     st.tabs[tab_idx].favicon_w = 0;
     st.tabs[tab_idx].favicon_h = 0;

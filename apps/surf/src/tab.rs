@@ -416,6 +416,17 @@ impl PageLoadState {
 }
 
 impl TabState {
+    /// Drop image work only once a replacement document takes over.
+    pub(crate) fn clear_document_images_and_view(&mut self) {
+        self.webview.navigate_clear();
+        self.deferred_images.clear();
+        self.requested_image_urls.clear();
+        self.image_request_aliases.clear();
+        self.requested_iframe_snapshots.clear();
+        self.deferred_images_inflight.clear();
+        self.early_images_inflight.clear();
+    }
+
     /// What relative addresses of the page start from.
     pub(crate) fn base_url(&self) -> Option<crate::http::Url> {
         let page = self.current_url.as_ref()?;
@@ -548,6 +559,9 @@ pub(crate) struct TabState {
     /// Keep the bounded submitted batch until completion. A cancelled
     /// generation produces no completion for a retained document.
     pub(crate) deferred_images_inflight: Vec<DeferredImageRequest>,
+    /// Pre-layout images have a separate admission budget. If cancelled,
+    /// they resume through the normal viewport-ranked queue.
+    pub(crate) early_images_inflight: Vec<DeferredImageRequest>,
     pub(crate) stylesheet_links: crate::stylesheet_loads::StylesheetLoads,
     /// External CSS has completed and background images should be discovered
     /// after the next layout refreshes the computed-style cache.
@@ -620,6 +634,7 @@ impl TabState {
             image_request_aliases: Vec::new(),
             requested_iframe_snapshots: Vec::new(),
             deferred_images_inflight: Vec::new(),
+            early_images_inflight: Vec::new(),
             stylesheet_links: Default::default(),
             css_background_scan_pending: false,
             inline_svgs_wait: false,
@@ -756,9 +771,9 @@ pub(crate) fn stay_with_status(index: usize, message: String) {
         let generation = tab.load_state.generation;
         // Old worker jobs are cancelled at navigation start. Preserve any
         // live jobs when returning to the same document a second time.
-        tab.deferred_images.extend(tab.deferred_images_inflight.extract_if(.., |image| {
-            image.generation != generation
-        }));
+        for active in [&mut tab.early_images_inflight, &mut tab.deferred_images_inflight] {
+            tab.deferred_images.extend(active.extract_if(.., |image| image.generation != generation));
+        }
         tab.deferred_images.iter_mut().for_each(|image| image.generation = generation);
         tab.url_text = libwebview::url_privacy::display_url(&crate::ui::format_url(&url));
         if let Some(dom) = tab.webview.dom() {
@@ -1031,13 +1046,8 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
     st.tabs[tab_idx].start_at_top();
-    st.tabs[tab_idx].webview.navigate_clear();
+    st.tabs[tab_idx].clear_document_images_and_view();
     st.tabs[tab_idx].clear_scripts();
-    st.tabs[tab_idx].deferred_images.clear();
-    st.tabs[tab_idx].requested_image_urls.clear();
-    st.tabs[tab_idx].image_request_aliases.clear();
-    st.tabs[tab_idx].requested_iframe_snapshots.clear();
-    st.tabs[tab_idx].deferred_images_inflight.clear();
     st.tabs[tab_idx].stylesheet_links.clear();
     st.tabs[tab_idx].css_background_scan_pending = false;
     st.tabs[tab_idx].inline_svg_cache.clear();

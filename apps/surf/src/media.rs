@@ -649,7 +649,7 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
     let st = state();
     let tab = &mut st.tabs[index];
     tab.start_at_top();
-    tab.webview.navigate_clear();
+    tab.clear_document_images_and_view();
     tab.is_loading = false;
     let text = ui::format_url(&url);
     tab.record_history(&text);

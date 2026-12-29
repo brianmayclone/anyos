@@ -40,7 +40,10 @@ class Fixture(BaseHTTPRequestHandler):
             return self.reply(204, "text/plain", b"")
         self.server.visits.append(self.path)
         if self.path == "/first":
-            tiles = "".join(f'<img loading="lazy" width="{SIZE}" height="{SIZE}" src="{path}">' for path in IMAGES)
+            tiles = ""
+            for i, path in enumerate(IMAGES):
+                mode = "eager" if i < self.server.early else "lazy"
+                tiles += f'<img loading="{mode}" width="{SIZE}" height="{SIZE}" src="{path}">'
             html = f"""<!doctype html><title>Pictures</title><body style="background:#315c98">
                 <form method="post" action="/submit">
                 <input type="hidden" name="sample" value="one">
@@ -73,6 +76,7 @@ class Fixture(BaseHTTPRequestHandler):
 
 def exercise(args, server):
     server.case = args.case
+    server.early = 2 if args.early else 0
     replace = args.case == "replace"
     status = {"replace": 200, "binary": 502, "empty": 503}[args.case]
     colors = {**COLORS, NEW: NEW_COLOR}
@@ -134,8 +138,12 @@ def exercise(args, server):
     batches = re.findall(rb"submitted \d+ deferred image.*remaining=(\d+) inflight=(\d+)", initial)
     check(bool(batches), "No original image batch")
     queued, active = map(int, batches[-1])
-    check(queued > 0 and active > 0 and queued + active == len(IMAGES), "Expected both image groups")
-    print("original queued", queued, "submitted", active, "released at", released_at, flush=True)
+    early = server.early
+    summary = re.search(rb"image queue summary: total=(\d+) immediate=(\d+) deferred=(\d+)", initial)
+    check(summary and tuple(map(int, summary.groups())) == (len(IMAGES), early, len(IMAGES) - early),
+          "Unexpected pre-layout image selection")
+    check(queued > 0 and active > 0 and queued + active + early == len(IMAGES), "Expected both image groups")
+    print("original queued", queued, "submitted", active, "early", early, "released at", released_at, flush=True)
     completed = re.findall(rb"image done: tab=0 src=(/tile\d+\.png|/new\.png) bytes=\d+ priority=\w+ gen=(\d+)", log)
     wanted = [NEW] if replace else IMAGES
     check(all(path in server.visits for path in wanted), "Missing image request")
@@ -146,6 +154,9 @@ def exercise(args, server):
     else:
         check(NEW not in server.visits, "Unexpected replacement image")
     check(states[-1] == (b"0", b"0"), "Unfinished image queue")
+    if early:
+        immediate = re.findall(rb"reason=(?:after_queue_images|after_image_done|retained_response) .*?early_images=(\d+)", log)
+        check(immediate and immediate[0] == b"2" and immediate[-1] == b"0", "Unexpected immediate queue")
     check(count == expected, "Unexpected image pixels")
     print("PASS", args.case, "one POST, expected pictures and empty queues")
 
@@ -153,4 +164,5 @@ def exercise(args, server):
 if __name__ == "__main__":
     cli = parser()
     cli.add_argument("--case", choices=("empty", "binary", "replace"), default="empty")
+    cli.add_argument("--early", action="store_true", help="Start two images before layout")
     run_fixture(Fixture, exercise, ThreadingHTTPServer, cli=cli)

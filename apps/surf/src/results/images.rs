@@ -44,13 +44,15 @@ pub(crate) fn handle_image_done(
         generation
     );
 
-    if from_deferred {
-        let active = &mut st.tabs[tab_index].deferred_images_inflight;
-        if let Some(i) = active.iter().position(|image| {
-            image.generation == generation && image.src == src && image.url == url
-        }) {
-            active.swap_remove(i);
-        }
+    let active = if from_deferred {
+        &mut st.tabs[tab_index].deferred_images_inflight
+    } else {
+        &mut st.tabs[tab_index].early_images_inflight
+    };
+    if let Some(i) = active.iter().position(|image| {
+        image.generation == generation && image.src == src && image.url == url
+    }) {
+        active.swap_remove(i);
     }
 
     if let Some(sprite) = src.strip_prefix(svg_sprites::PREFIX) {
