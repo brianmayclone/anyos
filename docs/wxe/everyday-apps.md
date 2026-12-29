@@ -440,7 +440,31 @@ The two metadata files retained their original hashes.
 In separate direct launches, a missing world path, the absent default
 world and an empty directory all returned 0 with error messages before
 play. Check the join and the coordinates even when the process succeeds.
-This test leaves camera control and Direct3D 9 unverified.
+
+For the [pointer comparison](ui.md#pointer-of-games) we booted two fresh
+overlays of the same base. Each received the same ZIP contents, settings,
+pointer probes and the two metadata files from `trial`. Neither received
+the database or player data. Only the second configuration replaced WXE
+with the build from `199ff00537`. The stationary and moving hidden-pointer
+probes exited with 56 and 60 on the original build and both returned 0
+on the replacement. Both builds reported two raw steps of (+10, 0).
+After each step the replacement reported (430, 331) through both
+`WM_MOUSEMOVE` and `GetCursorPos`, then (420, 331) after recentering.
+Showing the pointer restored (434, 309).
+
+Both game sessions joined over loopback at (0, 3.5, 192) and exited with
+status 0. We sampled F5 two seconds after each absolute pointer event.
+
+| Desktop target | Original yaw / pitch | Updated yaw / pitch |
+|---|---|---|
+| Before motion and at (508, 396) | 0° / 89.5° | 0° / 0° |
+| (508, 406) | 0° / −14.5° | 0° / −4.2° |
+| (518, 396) | 244° / −16.5° | 358° / −2.2° |
+| (508, 396) and five seconds later | 238° / −16.5° | 0° / −2.2° |
+
+Yaw returned to its starting value with the replacement. Pitch retained
+a −2.2° offset. This comparison covers small movements inside the window.
+Direct3D 9 and sustained turning at the screen edge remain untested here.
 
 ### Endless Sky 0.11.4 for Windows x64
 
