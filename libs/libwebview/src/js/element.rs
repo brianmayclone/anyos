@@ -907,10 +907,8 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
         obj.set("setSelectionRange".into(), native_fn("setSelectionRange", input_selection::set_range));
     }
     // Additional form properties (HTML §4.10).
-    if matches!(tag_name.as_str(), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON" | "FORM") {
-        if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
-            install_reflected_accessors(&mut obj, &["placeholder"]);
-        }
+    if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
+        install_reflected_accessors(&mut obj, &["placeholder"]);
     }
     if tag_name.eq_ignore_ascii_case("select") {
         obj.properties.insert("options".into(), Property::accessor(
