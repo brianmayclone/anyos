@@ -342,10 +342,10 @@ fn reload_if_showing(account_idx: usize, folder: &str) {
 
 /// Save (or update) the draft. `silent` = auto-save: no status text and no
 /// copy on the IMAP server.
-fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
+fn save_draft(ui: &Ui, state: &Shared, silent: bool) -> bool {
     let built = match build(ui, state, true) {
         Some(b) => b,
-        None => return,
+        None => return false,
     };
     let (account_idx, old_uid) = {
         let st = state.borrow();
@@ -354,24 +354,27 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
         Some(acc) => acc.clone(),
-        None => return,
+        None => return false,
     };
     let base = a.base_dir.clone();
-    let idx_path = maildir::index_path(&base, &account.id, "Drafts");
-    let mut drafts = maildir::load_index(&idx_path);
-    let uid = match old_uid {
-        Some(u) => u,
-        None if account.is_exchange() => crate::protocol::exchange::alloc_local_uid(&base, &account.id),
-        None => drafts.iter().map(|m| m.uid).max().unwrap_or(0) + 1,
+    let summary = crate::mail::mime::draft_summary(&built.data, old_uid.unwrap_or(0), crate::now_string());
+    let uid = if let Some(uid) = old_uid {
+        let idx_path = maildir::index_path(&base, &account.id, "Drafts");
+        let mut drafts = maildir::load_index(&idx_path);
+        maildir::save_message(&maildir::message_path(&base, &account.id, "Drafts", uid), &built.data);
+        match drafts.iter_mut().find(|m| m.uid == uid) {
+            Some(slot) => *slot = summary,
+            None => drafts.push(summary),
+        }
+        maildir::save_index(&idx_path, &drafts);
+        uid
+    } else {
+        let assigned = account.is_exchange().then(|| crate::protocol::exchange::alloc_local_uid(&base, &account.id));
+        let Some(saved) = maildir::save_new_message(&base, &account.id, "Drafts", summary, &built.data, assigned) else {
+            return false;
+        };
+        saved.uid
     };
-
-    let summary = crate::mail::mime::draft_summary(&built.data, uid, crate::now_string());
-    maildir::save_message(&maildir::message_path(&base, &account.id, "Drafts", uid), &built.data);
-    match drafts.iter_mut().find(|m| m.uid == uid) {
-        Some(slot) => *slot = summary,
-        None => drafts.push(summary),
-    }
-    maildir::save_index(&idx_path, &drafts);
 
     {
         let mut st = state.borrow_mut();
@@ -387,6 +390,15 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
         set_status(t("Draft saved"));
     }
     reload_if_showing(account_idx, "Drafts");
+    true
+}
+
+fn save_or_warn(ui: &Ui, state: &Shared, silent: bool) -> bool {
+    if save_draft(ui, state, silent) {
+        return true;
+    }
+    warn(t("Could not save the draft. The message is still open."));
+    false
 }
 
 fn delete_draft(state: &Shared) {
@@ -437,8 +449,9 @@ fn local_send_dialog(ui: &Ui, state: &Shared) {
     let state = state.clone();
     yes.on_click(move |_| {
         w.destroy();
-        save_draft(&ui, &state, false);
-        close_compose(&ui, &state);
+        if save_or_warn(&ui, &state, false) {
+            close_compose(&ui, &state);
+        }
     });
     win.on_close(|_| {});
 }
@@ -1497,8 +1510,9 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     state.borrow_mut().timers = Some([ui_timer, autosave_timer]);
     // The default close removes the fields before the callback runs.
     win.on_close_request(move |_| {
-        if state.borrow().dirty && !is_empty_compose(&ui, &state) {
-            save_draft(&ui, &state, true);
+        let dirty = state.borrow().dirty;
+        if dirty && !is_empty_compose(&ui, &state) && !save_or_warn(&ui, &state, true) {
+            return;
         }
         close_compose(&ui, &state);
     });

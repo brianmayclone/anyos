@@ -122,6 +122,7 @@ fn main() {
     check_move_slots(&base, accounts[0]);
     check_batch_moves(&base, accounts[1]);
     check_copy_slot(&base, accounts[0]);
+    check_new_messages(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -297,4 +298,65 @@ fn check_copy_slot(base: &str, account: &str) {
     assert_eq!(rows[0].uid, u32::MAX);
     assert!(maildir::load_message(&path("CopyFull", 0)).is_none());
     anyos_std::println!("MAIL_COPY_SLOT_OK");
+}
+
+fn check_new_messages(base: &str) {
+    for (account, folder, flags) in [
+        ("00000003", "Drafts", message::FLAG_DRAFT),
+        ("00000004", "Sent", FLAG_SEEN),
+    ] {
+        assert!(maildir::ensure_dirs(base, account));
+        let index = maildir::index_path(base, account, folder);
+        let path = |uid| maildir::message_path(base, account, folder, uid);
+        let save = |raw: &[u8], assigned| {
+            let mut row = mime::parse_headers_only(raw);
+            row.flags = flags;
+            maildir::save_new_message(base, account, folder, row, raw, assigned)
+        };
+        let explicit = b"Subject: Assigned\r\n\r\nOriginal";
+        let automatic = b"Subject: Automatic\r\n\r\nNew";
+
+        // Even with an empty index, UID 1 may already have a stored body.
+        maildir::save_message(&path(1), b"orphan");
+        assert!(save(automatic, None).is_none());
+        assert!(maildir::load_index(&index).is_empty());
+        assert_eq!(maildir::load_message(&path(1)).unwrap(), b"orphan");
+
+        assert!(save(explicit, Some(0)).is_none());
+        assert_eq!(save(explicit, Some(72)).unwrap().uid, 72);
+        assert!(save(automatic, Some(72)).is_none());
+        assert_eq!(save(automatic, None).unwrap().uid, 73);
+        let mut last = mime::parse_headers_only(b"Subject: Last\r\n\r\n");
+        last.uid = u32::MAX;
+        maildir::append_index(&index, &[last]);
+        assert!(save(automatic, None).is_none());
+        assert!(maildir::load_message(&path(0)).is_none());
+
+        let rows = maildir::load_index(&index);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|m| m.uid == u32::MAX && m.subject == "Last"));
+        for (uid, subject, raw) in [
+            (72, "Assigned", explicit.as_slice()),
+            (73, "Automatic", automatic.as_slice()),
+        ] {
+            let row = rows.iter().find(|m| m.uid == uid).unwrap();
+            assert_eq!(row.subject, subject);
+            assert_eq!(row.flags, flags);
+            assert_eq!(maildir::load_message(&path(uid)).unwrap(), raw);
+        }
+        assert_eq!(maildir::load_message(&path(1)).unwrap(), b"orphan");
+    }
+    let account = "00000005";
+    assert!(maildir::ensure_dirs(base, account));
+    let index = maildir::index_path(base, account, "Drafts");
+    let dir = index.strip_suffix("/index.json").unwrap();
+    anyos_std::fs::mkdir(dir);
+    anyos_std::fs::write_bytes(&index, br#"{"messages":[{"uid":40,"subject":"Earlier"}]}"#).unwrap();
+    let raw = b"Subject: New\r\n\r\nHello";
+    let row = mime::parse_headers_only(raw);
+    assert_eq!(maildir::save_new_message(base, account, "Drafts", row, raw, None).unwrap().uid, 41);
+    let rows = maildir::load_index(&index);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|m| m.uid == 40 && m.subject == "Earlier"));
+    anyos_std::println!("MAIL_NEW_MESSAGE_OK");
 }

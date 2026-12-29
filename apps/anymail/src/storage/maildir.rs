@@ -515,16 +515,35 @@ fn slot_free(db: &Database, base: &str, account: &str, to: &str, uid: u32) -> bo
 /// Insert a local rule copy without replacing any existing rows or files.
 /// A failed target write must stop the caller before it deletes the source.
 pub fn copy_to_new_slot(
-    base: &str, account: &str, to: &str, mut msg: MessageSummary, raw: &[u8],
+    base: &str, account: &str, to: &str, msg: MessageSummary, raw: &[u8],
 ) -> Option<MessageSummary> {
+    save_new_message(base, account, to, msg, raw, None)
+}
+
+/// Exchange assigns local IDs across folders. Other accounts allocate a
+/// folder-local ID. In both cases an existing body owns its slot.
+pub fn save_new_message(
+    base: &str, account: &str, to: &str, mut msg: MessageSummary, raw: &[u8], assigned: Option<u32>,
+) -> Option<MessageSummary> {
+    let index = index_path(base, account, to);
+    if path_exists(&index) {
+        // Preserve the normal index migration before choosing the next UID.
+        let _ = load_index(&index);
+    }
     let db = open_db(base, account)?;
     let folder = sanitize_folder(to);
-    let rows = db.query(&alloc::format!(
-        "SELECT uid FROM msg_head WHERE folder = {} ORDER BY uid DESC LIMIT 1",
-        sql_text(&folder)
-    )).ok()?;
-    let last = if rows.row_count() == 0 { 0 } else { u32::try_from(rows.get_int(0, 0)?).ok()? };
-    msg.uid = last.checked_add(1)?;
+    msg.uid = match assigned {
+        Some(0) => return None,
+        Some(uid) => uid,
+        None => {
+            let rows = db.query(&alloc::format!(
+                "SELECT uid FROM msg_head WHERE folder = {} ORDER BY uid DESC LIMIT 1",
+                sql_text(&folder)
+            )).ok()?;
+            let last = if rows.row_count() == 0 { 0 } else { u32::try_from(rows.get_int(0, 0)?).ok()? };
+            last.checked_add(1)?
+        }
+    };
     if !slot_free(&db, base, account, to, msg.uid) {
         return None;
     }

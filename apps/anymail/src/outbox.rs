@@ -52,27 +52,24 @@ pub(crate) fn transmit(account: &Account, recipients: &[&str], bcc: &[String], d
 fn store_sent_copy(account_idx: usize, account: &Account, data: &[u8], has_attach: bool) -> String {
     let a = app();
     let base = a.base_dir.clone();
-    let idx_path = maildir::index_path(&base, &account.id, "Sent");
-    let mut sent = maildir::load_index(&idx_path);
-    let uid = if account.is_exchange() {
-        crate::protocol::exchange::alloc_local_uid(&base, &account.id)
-    } else {
-        sent.iter().map(|m| m.uid).max().unwrap_or(0) + 1
-    };
+    let assigned = account.is_exchange().then(|| crate::protocol::exchange::alloc_local_uid(&base, &account.id));
     let mut summary = mime::parse_headers_only(data);
-    summary.uid = uid;
     summary.date = crate::now_string();
     summary.size = data.len() as u64;
     summary.flags = FLAG_SEEN | if has_attach { FLAG_HAS_ATTACHMENT } else { 0 };
-    maildir::save_message(&maildir::message_path(&base, &account.id, "Sent", uid), data);
-    sent.push(summary);
-    maildir::save_index(&idx_path, &sent);
-
+    let saved = maildir::save_new_message(&base, &account.id, "Sent", summary, data, assigned).is_some();
+    // Delivery already succeeded. A copy failure must never requeue the message.
     let mut status = String::from(t("Message sent successfully"));
     if account.is_imap() {
         if let Err(err) = crate::remote_imap_append(account, "Sent", data) {
             status = anyos_std::i18n::tf("Sent locally, IMAP append pending: {}", &[&err]);
+            if !saved {
+                return String::from(t("Message sent. The local copy failed and the IMAP copy is unconfirmed."));
+            }
         }
+    }
+    if !saved {
+        return String::from(t("Message sent, but the local Sent copy could not be saved."));
     }
     if a.current_account == account_idx && a.current_folder == "Sent" {
         crate::load_folder_messages();
@@ -102,8 +99,8 @@ pub(crate) fn send_now(
         &format!("Message sent to {} recipient(s) via {}", recipients.len(), via),
     );
     let status = store_sent_copy(account_idx, &account, data, has_attach);
-    set_status(&status);
     crate::sync_after_send(account_idx);
+    set_status(&status);
     Ok(())
 }
 

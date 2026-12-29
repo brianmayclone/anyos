@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail protects existing local mail when saving a new draft or a sent copy. If the first draft save fails, the message stays open (#2664).
+
 - Rechecked [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-release-check-on-anyos-068375) with WXE 0.6.8610. The game reopened the saved track. The later image comparison detected a local change near a tree (#1991).
 
 - Terminal keeps enough room for 40 columns and eight rows at the default font size when you shrink the window or reopen a small saved profile (#2261).

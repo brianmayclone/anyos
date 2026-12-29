@@ -159,7 +159,7 @@ impl Header {
             let menu = menu.clone();
             Rc::new(move |id| {
                 match id {
-                    1 => save_draft(&ui, &state, false),
+                    1 => { save_or_warn(&ui, &state, false); }
                     2 => add_attachment(&ui, &state),
                     3 => schedule_dialog(&ui, &state),
                     4 => return send(&ui, &state),
