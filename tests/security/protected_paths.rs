@@ -66,7 +66,7 @@ mod task {
         }
     }
 }
-#[path = "."]
+#[path = "../../kernel/src/fs/vfs"]
 mod vfs {
     pub type FileDescriptor = u32;
     #[derive(Debug, PartialEq)]
@@ -125,7 +125,9 @@ mod vfs {
             format!("/{}", parts.join("/"))
         }
     }
-    #[path = "../../kernel/src/fs/vfs/protected.rs"]
+    pub mod windows_shared {
+        pub const DRIVE: &str = "/System/var/wxe/drive_c";
+    }
     pub mod protected;
     #[test]
     fn only_the_kernel_writes_a_visit() {
