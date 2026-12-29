@@ -1,0 +1,19 @@
+[package]
+name = "anysky"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+dynlink = { path = "../../libs/dynlink" }
+libanyui_client = { path = "../../libs/libanyui_client" }
+libfont_client = { path = "../../libs/libfont_client" }
+libgl_client = { path = "../../libs/libgl_client" }
+libanysky = { path = "../../libs/libanysky" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

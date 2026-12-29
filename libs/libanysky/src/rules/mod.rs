@@ -1,0 +1,24 @@
+//! The rules. Everything counts in whole numbers and in a fixed order, so the
+//! same world and the same commands always give the same result, whether time
+//! passes in front of the player or while the game is closed.
+
+pub mod belts;
+pub mod carts;
+pub mod command;
+pub mod energy;
+pub mod goals;
+pub mod goods;
+pub mod island;
+pub mod kinds;
+pub mod people;
+pub mod research;
+pub mod save;
+pub mod time;
+pub mod trade;
+pub mod weather;
+pub mod world;
+
+pub use command::{Command, Refused};
+pub use goods::Good;
+pub use kinds::Kind;
+pub use world::World;

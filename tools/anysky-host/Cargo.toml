@@ -1,0 +1,14 @@
+[package]
+name = "anysky-host"
+version = "0.1.0"
+edition = "2021"
+description = "Plays, draws and tests anySky on Linux, without anyOS"
+
+[dependencies]
+libanysky = { path = "../../libs/libanysky" }
+
+[profile.dev]
+opt-level = 2
+
+# Standalone project, not part of the anyOS workspace.
+[workspace]

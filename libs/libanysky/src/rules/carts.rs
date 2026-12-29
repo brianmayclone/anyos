@@ -1,0 +1,190 @@
+//! Steam carts bring goods between the depot and what lies along the roads.
+
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::goods::Good;
+use super::island::{index, inside, place, Top};
+use super::kinds::{holds, wants, Kind};
+use super::research::Topic;
+use super::time::Event;
+use super::world::World;
+
+/// Milliseconds for one field and for loading.
+pub const PACE: u64 = 250;
+pub const LOADING: u64 = 1000;
+/// Nobody drives further.
+pub const FAR: u16 = 40;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Trip {
+    #[default]
+    Idle,
+    /// To a building, with goods or empty.
+    Out,
+    Back,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Cart {
+    pub trip: Trip,
+    pub other: u16,
+    pub load: Option<(Good, u16)>,
+    pub since: u64,
+    pub until: u64,
+}
+
+impl World {
+    fn cart_size(&self) -> u16 {
+        if self.knows(Topic::BigCarts) { 16 } else { 8 }
+    }
+
+    /// Search the ways from every depot along the roads.
+    pub(super) fn find_ways(&mut self) {
+        let many = if self.knows(Topic::ThirdCart) { 3 } else { 2 };
+        for n in 0..self.buildings.len() as u16 {
+            let Some(depot) = self.building(n).filter(|b| b.kind == Kind::Depot) else { continue };
+            let mut from: Vec<Option<(u16, usize)>> = vec![None; self.fields.len()];
+            let mut open = VecDeque::new();
+            let mut reach: Vec<(u16, u16, Vec<[i32; 2]>)> = Vec::new();
+            for ([x, y], _) in depot.around() {
+                let i = index(x, y);
+                let f = &self.fields[i];
+                if f.top == Top::Road {
+                    from[i] = Some((1, i));
+                    open.push_back(i);
+                } else if f.building > 0 && !reach.iter().any(|r| r.0 == f.building - 1) {
+                    reach.push((f.building - 1, 1, vec![[x, y]]));
+                }
+            }
+            while let Some(i) = open.pop_front() {
+                let far = from[i].map_or(0, |f| f.0);
+                let [x, y] = place(i);
+                for side in 0..4 {
+                    let [nx, ny] = World::neighbour(x, y, side);
+                    if !inside(nx, ny) {
+                        continue;
+                    }
+                    let k = index(nx, ny);
+                    let f = &self.fields[k];
+                    if f.building > 0 && f.building - 1 != n && !reach.iter().any(|r| r.0 == f.building - 1) {
+                        let mut way = vec![[x, y]];
+                        let mut at = i;
+                        while let Some((_, back)) = from[at].filter(|f| f.1 != at) {
+                            way.push(place(back));
+                            at = back;
+                        }
+                        way.reverse();
+                        reach.push((f.building - 1, far + 1, way));
+                    } else if f.top == Top::Road && from[k].is_none() && far < FAR {
+                        from[k] = Some((far + 1, i));
+                        open.push_back(k);
+                    }
+                }
+            }
+            let mut fresh = Vec::new();
+            if let Some(b) = self.building_mut(n) {
+                b.reach = reach;
+                while b.carts.len() < many {
+                    fresh.push(b.carts.len() as u8);
+                    b.carts.push(Cart::default());
+                }
+            }
+            for c in fresh {
+                self.at(self.now + 200 * u64::from(c), Event::Cart(n, c));
+            }
+        }
+    }
+
+    /// Whether a depot can be reached from here, and how far it is.
+    pub fn way_to_depot(&self, n: u16) -> Option<u16> {
+        self.all().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min()
+    }
+
+    pub(super) fn cart(&mut self, n: u16, c: u8) {
+        let Some(mut cart) = self.building(n).and_then(|b| b.carts.get(c as usize)).copied() else { return };
+        match cart.trip {
+            Trip::Out => {
+                self.unload(&mut cart);
+                let far = cart.until - cart.since;
+                (cart.trip, cart.since, cart.until) = (Trip::Back, self.now, self.now + far);
+            }
+            _ => {
+                if let Some((good, load)) = cart.load.take() {
+                    self.stock[good as usize] += i32::from(load);
+                }
+                cart = self.next_trip(n).unwrap_or(Cart { since: self.now, until: self.now + 1000, ..Cart::default() });
+            }
+        }
+        if let Some(slot) = self.building_mut(n).and_then(|b| b.carts.get_mut(c as usize)) {
+            *slot = cart;
+        }
+        self.at(cart.until, Event::Cart(n, c));
+    }
+
+    fn unload(&mut self, cart: &mut Cart) {
+        let (size, room) = (self.cart_size(), self.room());
+        let stock = self.stock;
+        let Some(b) = self.building_mut(cart.other) else { return };
+        let Some(r) = &b.kind.spec().recipe else { return };
+        if let Some((good, load)) = cart.load {
+            // Somebody may have replaced the building meanwhile.
+            if let Some(i) = r.takes.iter().position(|t| t.0 == good) {
+                b.has[i] += load;
+                b.coming[i] = b.coming[i].saturating_sub(load);
+                cart.load = None;
+            }
+        }
+        if cart.load.is_none() {
+            let most = (0..r.gives.len()).filter(|&i| b.done[i] > 0).max_by_key(|&i| (b.done[i], 9 - i));
+            if let Some(i) = most {
+                let good = r.gives[i].0;
+                let take = i32::from(b.done[i].min(size)).min(room - stock[good as usize]).max(0) as u16;
+                b.done[i] -= take;
+                cart.load = (take > 0).then_some((good, take));
+            }
+        }
+        self.supplied(cart.other);
+    }
+
+    /// The most urgent of all errands, if there is one.
+    fn next_trip(&mut self, n: u16) -> Option<Cart> {
+        let (size, room) = (self.cart_size(), self.room());
+        let depot = self.building(n)?;
+        let mut best: Option<(i32, u16, u16, Option<(Good, u16)>)> = None;
+        for (other, far, _) in &depot.reach {
+            let Some(b) = self.building(*other) else { continue };
+            let Some(r) = &b.kind.spec().recipe else { continue };
+            // Others that are already on their way there.
+            let busy = depot.carts.iter().filter(|c| c.trip == Trip::Out && c.other == *other && c.load.is_none()).count() as i32;
+            let mut offer = |score: i32, load| {
+                let score = score - i32::from(*far) * 2;
+                if score > 40 && best.is_none_or(|b| score > b.0) {
+                    best = Some((score, *other, *far, load));
+                }
+            };
+            for (i, t) in r.takes.iter().enumerate() {
+                let full = wants(b.kind, t.0);
+                let gap = full.saturating_sub(b.has[i] + b.coming[i]);
+                let load = i32::from(gap.min(size)).min(self.stock[t.0 as usize]);
+                if load > 0 && b.on {
+                    offer(1100 * i32::from(gap) / i32::from(full), Some((t.0, load as u16)));
+                }
+            }
+            for (i, t) in r.gives.iter().enumerate() {
+                if b.done[i] > 0 && self.stock[t.0 as usize] < room {
+                    offer(1000 * i32::from(b.done[i]) / i32::from(holds(b.kind, t.0)) - 1000 * busy, None);
+                }
+            }
+        }
+        let (_, other, far, load) = best?;
+        if let Some((good, count)) = load {
+            self.stock[good as usize] -= i32::from(count);
+            let b = self.building_mut(other)?;
+            let i = b.kind.spec().recipe.as_ref()?.takes.iter().position(|t| t.0 == good)?;
+            b.coming[i] += count;
+        }
+        Some(Cart { trip: Trip::Out, other, load, since: self.now, until: self.now + LOADING + PACE * u64::from(far) })
+    }
+}

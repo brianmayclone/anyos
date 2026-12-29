@@ -301,6 +301,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "anysky"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanysky",
+ "libanyui_client",
+ "libfont_client",
+ "libgl_client",
+]
+
+[[package]]
 name = "anysonar"
 version = "0.1.0"
 dependencies = [
@@ -2027,6 +2039,10 @@ dependencies = [
  "libtls",
  "libzip",
 ]
+
+[[package]]
+name = "libanysky"
+version = "0.1.0"
 
 [[package]]
 name = "libanyui_client"

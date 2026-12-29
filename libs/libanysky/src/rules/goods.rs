@@ -1,0 +1,33 @@
+//! What the factory makes and moves.
+
+pub const COUNT: usize = 15;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[repr(u8)]
+pub enum Good {
+    Water, Algae, Food, Briquette, Scrap, Steel, Alloy, Brass, Gear, Tool, Cloth, Quartz, Glass, Tube, Core,
+}
+
+pub const ALL: [Good; COUNT] = [
+    Good::Water, Good::Algae, Good::Food, Good::Briquette, Good::Scrap, Good::Steel, Good::Alloy, Good::Brass,
+    Good::Gear, Good::Tool, Good::Cloth, Good::Quartz, Good::Glass, Good::Tube, Good::Core,
+];
+
+/// Name and price in crowns when a trader takes one. Traders ask twice as much.
+const TABLE: [(&str, i64); COUNT] = [
+    ("Wasser", 1), ("Algen", 2), ("Nahrung", 5), ("Briketts", 5), ("Schrott", 1), ("Stahl", 4), ("Buntmetall", 4),
+    ("Messing", 8), ("Getriebe", 18), ("Werkzeug", 16), ("Kleidung", 10), ("Quarz", 2), ("Glas", 9), ("Röhren", 26),
+    ("Rechenkerne", 90),
+];
+
+impl Good {
+    pub fn from(n: u8) -> Option<Good> {
+        ALL.get(n as usize).copied()
+    }
+    pub fn name(self) -> &'static str {
+        TABLE[self as usize].0
+    }
+    pub fn price(self) -> i64 {
+        TABLE[self as usize].1
+    }
+}
