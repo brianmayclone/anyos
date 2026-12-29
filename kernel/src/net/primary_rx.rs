@@ -14,7 +14,8 @@
 //!
 //! An adapter can take long to hand out its frames. Only one CPU asks at a
 //! time, and the others do not wait for it: they leave a note, and it asks
-//! once more. The queue itself is only locked for moments.
+//! once more. The queue itself is only locked for moments. If somebody else
+//! uses the adapter for long, such as to send, the worker asks it later.
 
 use super::ethernet;
 use crate::sync::spinlock::Spinlock;
@@ -51,6 +52,8 @@ static RX: Spinlock<RxQueue> = Spinlock::new(RxQueue {
 static FETCH: Spinlock<Fetch> = Spinlock::new(Fetch { batch: Vec::new(), frames: Vec::new() });
 /// Somebody wanted to ask while another CPU did.
 static AGAIN: AtomicBool = AtomicBool::new(false);
+/// An adapter was in use for too long, and the worker has to ask it.
+static LATER: AtomicBool = AtomicBool::new(false);
 /// How often one caller asks again for others
 const ROUNDS: usize = 4;
 
@@ -73,6 +76,11 @@ pub(super) fn rest(until: u32) {
         if rx.handed || AGAIN.load(Ordering::SeqCst) {
             return;
         }
+        let until = if LATER.load(Ordering::SeqCst) {
+            crate::arch::hal::timer_current_ticks().wrapping_add(1)
+        } else {
+            until
+        };
         // Still under the lock, so that nobody hands over in between.
         scheduler::prepare_to_block_until(until);
     }
@@ -127,11 +135,14 @@ fn poll_once(as_worker: bool) -> bool {
                 }
             }
             let Fetch { batch, frames } = &mut **fetch;
-            crate::drivers::network::poll_rx_into(batch);
+            let mut all = crate::drivers::network::poll_rx_into(batch);
             frames.extend(batch.drain(..).map(|frame| (None, frame)));
-            crate::drivers::network::poll_others(|mac, more| {
+            all &= crate::drivers::network::poll_others(|mac, more| {
                 frames.extend(more.drain(..).map(|frame| (Some(mac), frame)));
             });
+            if !LATER.swap(!all, Ordering::SeqCst) && !all {
+                wake_worker(as_worker);
+            }
         }
         let mut rx = RX.lock();
         if as_worker && core::mem::take(&mut rx.handed) {

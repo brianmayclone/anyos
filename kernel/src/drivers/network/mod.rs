@@ -272,23 +272,26 @@ pub(crate) fn adapters() -> Vec<Adapter> {
 pub(crate) fn transmit_from(mac: [u8; 6], frame: &[u8]) -> bool {
     ADAPTERS.with_mac(mac, |d| enabled(d) && d.transmit(frame)).unwrap_or(false)
 }
-/// Frames of the adapters other than the preferred one
-pub(crate) fn poll_others(mut take: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {
-    let mut frames = Vec::new();
+/// Frames of the adapters other than the preferred one. False if one of them
+/// is in use and has to be asked again.
+pub(crate) fn poll_others(mut take: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) -> bool {
+    let (mut frames, mut all) = (Vec::new(), true);
     let preferred = ADAPTERS.preferred();
     for at in (0..places::PLACES).filter(|at| Some(*at) != preferred) {
         // Most places are empty.
         if ADAPTERS.mac(at).is_none() {
             continue;
         }
-        ADAPTERS.with(at, |d| {
+        let asked = ADAPTERS.soon(at, |d| {
             d.poll_rx_into(&mut frames);
             if !frames.is_empty() && enabled(d) {
                 take(d.get_mac(), &mut frames);
             }
         });
+        all &= asked.is_some();
         frames.clear();
     }
+    all
 }
 pub(crate) fn set_adapter_enabled(mac: [u8; 6], on: bool) -> bool {
     let found = ADAPTERS.with_mac(mac, |d| switch(d, on)).is_some();
@@ -373,9 +376,12 @@ pub(crate) fn transmit_burst(headers: &[u8], payload: &[u8], mss: u16, generatio
     .unwrap_or(false)
 }
 
-/// Poll the registered primary NIC for received Ethernet frames.
-pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
-    let _ = with_net(|d| {
+/// Poll the registered primary NIC for received Ethernet frames. False if it
+/// is in use and has to be asked again.
+pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) -> bool {
+    let Some(at) = ADAPTERS.preferred() else { return true };
+    // If another one is preferred by now, its address does not fit.
+    let asked = ADAPTERS.soon(at, |d| {
         if d.get_mac() == crate::net::config().mac.0 {
             let before = out.len();
             d.poll_rx_into(out);
@@ -384,6 +390,7 @@ pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
             }
         }
     });
+    asked.is_some()
 }
 
 /// Get the MAC address of the registered NIC.

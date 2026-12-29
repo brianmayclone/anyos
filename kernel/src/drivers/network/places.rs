@@ -64,6 +64,9 @@ pub struct Changed {
     pub preferred: Option<Seen>,
 }
 
+/// Attempts to get an adapter that is in use, some ten microseconds
+const PATIENCE: usize = 1000;
+
 impl Places {
     pub const fn new(on: fn(&dyn NetworkDriver) -> bool) -> Self {
         Self {
@@ -105,6 +108,17 @@ impl Places {
     /// Call an adapter in its place.
     pub fn with<R>(&self, at: usize, f: impl FnOnce(&mut dyn NetworkDriver) -> R) -> Option<R> {
         self.all[at].driver.lock().as_mut().map(|d| f(d.as_mut()))
+    }
+    /// Call an adapter unless somebody else uses it for longer than a frame
+    /// takes. `None` if so, `Some(None)` without an adapter.
+    pub fn soon<R>(&self, at: usize, f: impl FnOnce(&mut dyn NetworkDriver) -> R) -> Option<Option<R>> {
+        for _ in 0..PATIENCE {
+            if let Some(mut driver) = self.all[at].driver.try_lock() {
+                return Some(driver.as_mut().map(|d| f(d.as_mut())));
+            }
+            core::hint::spin_loop();
+        }
+        None
     }
     /// Call the preferred adapter. It cannot be another one than at the time
     /// its place was locked.

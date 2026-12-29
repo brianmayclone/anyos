@@ -9,6 +9,7 @@ mod sync {
         impl<T> Spinlock<T> {
             pub const fn new(value: T) -> Self { Self(std::sync::Mutex::new(value)) }
             pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() }
+            pub fn try_lock(&self) -> Option<std::sync::MutexGuard<'_, T>> { self.0.try_lock().ok() }
         }
     }
 }
@@ -97,6 +98,10 @@ fn a_slow_adapter_holds_up_only_its_own_users() {
         assert_eq!(preferred(&other), Some(1));
         assert!(other.refresh(1) || true);
         assert!(other.seen(2).unwrap().link && other.serves("even"));
+        // Whoever fetches frames does not even wait for the one in use.
+        assert!(other.soon(2, |_| ()).is_none());
+        assert_eq!(other.soon(1, |d| d.get_mac()[5]), Some(Some(1)));
+        assert_eq!(other.soon(3, |_| ()), Some(None));
         assert!(other.prefer([2, 0, 0, 0, 0, 2], |_, _| {}));
         done.send(()).unwrap();
     });

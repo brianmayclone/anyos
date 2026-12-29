@@ -8,6 +8,8 @@ static SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static DISPATCH_STARTED: OnceLock<Barrier> = OnceLock::new();
 static CONTROL_STARTED: OnceLock<Barrier> = OnceLock::new();
 static ENDED: std::sync::LazyLock<Barrier> = std::sync::LazyLock::new(|| Barrier::new(2));
+/// Somebody else uses the adapter.
+static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ASKED: std::sync::LazyLock<Barrier> = std::sync::LazyLock::new(|| Barrier::new(2));
 static NUMBERS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
@@ -47,7 +49,9 @@ mod task {
             true
         }
         pub fn deferred_wake(_: u32) {}
-        pub fn prepare_to_block_until(_: u32) {
+        pub static UNTIL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        pub fn prepare_to_block_until(until: u32) {
+            UNTIL.store(until, std::sync::atomic::Ordering::SeqCst);
             ASLEEP.set(true);
         }
         pub fn schedule() {}
@@ -55,18 +59,32 @@ mod task {
     }
 }
 
+mod arch {
+    pub mod hal {
+        pub fn timer_current_ticks() -> u32 {
+            1000
+        }
+    }
+}
+
 mod drivers {
     pub mod network {
         pub fn refresh_primary_identity() {}
-        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
+        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) -> bool {
+            if crate::BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
             out.append(&mut crate::IN.lock().unwrap());
             if crate::SLOW.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 // The adapter takes long, after it was asked for its frames.
                 crate::ASKED.wait();
                 crate::ASKED.wait();
             }
+            true
         }
-        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {}
+        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) -> bool {
+            true
+        }
     }
 }
 
@@ -226,6 +244,27 @@ fn polling_reentry_and_concurrent_handoff() {
     assert!(slow.join().unwrap());
     assert_eq!(*SEEN.lock().unwrap(), [13]);
     assert!(primary_rx::switch_idle(|| true));
+
+    // While somebody else uses the adapter, nobody waits for it. The worker is
+    // woken once and looks again soon instead of late.
+    use std::sync::atomic::Ordering::SeqCst;
+    let rests = || {
+        primary_rx::rest(5000);
+        assert!(task::scheduler::ASLEEP.take());
+        task::scheduler::UNTIL.load(SeqCst)
+    };
+    assert_eq!(rests(), 5000);
+    task::scheduler::WOKEN.lock().unwrap().clear();
+    BUSY.store(true, SeqCst);
+    IN.lock().unwrap().push(vec![14]);
+    assert!(!primary_rx::poll_primary_rx() && !primary_rx::poll_primary_rx());
+    assert_eq!(*task::scheduler::WOKEN.lock().unwrap(), [90]);
+    assert!(!primary_rx::poll_as_worker());
+    assert_eq!(rests(), 1001);
+    BUSY.store(false, SeqCst);
+    assert!(primary_rx::poll_as_worker());
+    assert_eq!(SEEN.lock().unwrap().last(), Some(&14));
+    assert_eq!(rests(), 5000);
 
     // Many at once: when all have left and the worker rests, nothing is left
     // at the adapter, and the frames of each came in order.

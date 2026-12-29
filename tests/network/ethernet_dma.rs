@@ -113,6 +113,11 @@ mod memory {
 }
 
 mod arch {
+    pub mod hal {
+        pub fn timer_current_ticks() -> u32 {
+            0
+        }
+    }
     pub mod x86 {
         pub mod pit {
             pub fn delay_ms(_: u32) {}
@@ -171,9 +176,12 @@ mod drivers {
     }
     pub mod network {
         pub fn refresh_primary_identity() {}
-        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {}
-        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
-            crate::driver().as_mut().unwrap().poll_rx_into(out)
+        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) -> bool {
+            true
+        }
+        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) -> bool {
+            crate::driver().as_mut().unwrap().poll_rx_into(out);
+            true
         }
     }
 }
