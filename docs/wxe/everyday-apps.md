@@ -172,7 +172,27 @@ before launching OpenTTD. On the following boot, without copying files
 back into the overlay, the game opened `railcheck.sav` and displayed the
 same landscape. The date advanced from 26 January to 13 February 1950.
 The game and guest both exited with status 0. This run covers a synced
-shutdown. Power loss and the font warning remain untested here.
+shutdown. We did not test power loss.
+
+### OpenTTD startup with private font files
+
+On 29 December 2026 we compared two WXE builds on fresh overlays of the
+same offline anyOS 0.6.7900 guest described above (#2588). Both runs used
+OpenTTD 16.0 Win64, OpenGFX 7.1, the Win32 video driver at 800×600 and
+`-G 317 -g` with sound and music disabled. We left `prefer_sprite_font`
+unset. We read back the executable, configuration, OpenGFX archive,
+Small font and eleven graphics package files from each overlay and
+verified that their SHA-256 hashes matched.
+
+With WXE 0.6.8354 (`7e9b3df123`), OpenTTD reported that it could not
+load `OpenTTD-Sans.ttf` for the medium font. The warning was still visible
+at 45 seconds. We left it open. This was a different file from the Small
+font in the earlier run.
+
+With WXE 0.6.8357 (`08c605c276`), the log recorded successful opens of
+the Sans, Small and Serif files. At 45 seconds the map was visible and
+the game showed 20 January 1950. We stopped both VMs after the startup
+check. This comparison does not identify which font drew the text.
 
 ### Loading a puzzle with the keyboard
 
