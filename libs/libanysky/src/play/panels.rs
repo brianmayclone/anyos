@@ -24,10 +24,12 @@ struct Draw<'a> {
     p: &'a mut Plates,
     spots: &'a mut Spots,
     k: f32,
+    /// A hint that must lie above everything else.
+    late: Option<(f32, f32, String)>,
 }
 
 pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
-    let mut d = Draw { s, l, k: p.scale, p, spots };
+    let mut d = Draw { s, l, k: p.scale, p, spots, late: None };
     d.top();
     d.stock();
     d.goal();
@@ -40,6 +42,9 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Report) => d.report(),
         Some(Window::Help) => d.help(),
         None => {}
+    }
+    if let Some((x, y, text)) = d.late.take() {
+        d.hint(x, y, &text);
     }
 }
 
@@ -160,7 +165,7 @@ impl Draw<'_> {
         let w = &self.s.world;
         let show: Vec<Good> = goods::ALL.into_iter().filter(|g| w.stock[*g as usize] > 0 || w.made[*g as usize] > 0).collect();
         let row = 22.0 * k;
-        let a = Area::new(8.0 * k, 54.0 * k, 74.0 * k, row * show.len() as f32 + 12.0 * k);
+        let a = Area::new(8.0 * k, 54.0 * k, self.stock_width(), row * show.len() as f32 + 12.0 * k);
         self.plate(a);
         let room = w.room();
         for (i, good) in show.into_iter().enumerate() {
@@ -168,13 +173,21 @@ impl Draw<'_> {
             let n = w.stock[good as usize];
             self.p.icon(good_icon(good), Area::new(a.x + 7.0 * k, y, 20.0 * k, 20.0 * k), 1.0);
             let c = if n == 0 { RED } else if n >= room { GOLD } else { INK };
-            self.text(Font::Text, a.x + 32.0 * k, y + 1.0 * k, c, &format!("{n}"));
+            self.text(Font::Text, a.x + 32.0 * k, y + 1.0 * k, if n == 0 { PALE } else { INK }, good.name());
+            let count = format!("{n}");
+            let wide = self.l.width(Font::Text, &count);
+            self.text(Font::Text, a.x + a.w - 10.0 * k - wide, y + 1.0 * k, c, &count);
             let line = Area::new(a.x, y, a.w, row);
             if self.hot(line) {
                 let text = format!("{}: {n} von {room}", good.name());
                 self.hint(a.x + a.w + 6.0 * k, y, &text);
             }
         }
+    }
+    /// Wide enough for every name and a number beside it.
+    fn stock_width(&self) -> f32 {
+        let name = goods::ALL.iter().map(|g| self.l.width(Font::Text, g.name())).fold(0.0f32, f32::max);
+        name + self.l.width(Font::Text, "0000") + 52.0 * self.k
     }
     fn hint(&mut self, x: f32, y: f32, text: &str) {
         let k = self.k;
@@ -186,7 +199,8 @@ impl Draw<'_> {
     fn goal(&mut self) {
         let k = self.k;
         let Some((n, goal)) = goals::next(&self.s.world) else { return };
-        let a = Area::new(90.0 * k, 54.0 * k, 290.0 * k, 0.0);
+        // In narrow windows the buttons are beside it.
+        let a = Area::new(14.0 * k + self.stock_width(), 54.0 * k, if self.narrow() { 210.0 } else { 290.0 } * k, 0.0);
         // Measure first: the plate must lie below its text.
         let mut probe = Plates::new(self.p.size, k);
         let high = probe.block(self.l, Font::Small, [0.0; 2], a.w - 24.0 * k, INK, goal.text);
@@ -197,52 +211,63 @@ impl Draw<'_> {
         self.p.block(self.l, Font::Small, [x, a.y + 9.0 * k + self.high(Font::Text)], a.w - 24.0 * k, INK, goal.text);
     }
 
-    fn cost(&mut self, x: f32, y: f32, crowns: i64, list: &[(Good, u16)]) -> f32 {
+    /// One good with its picture and name. Returns how wide it is.
+    fn good(&mut self, x: f32, y: f32, good: Good, n: u16, c: Color, named: bool) -> f32 {
+        let k = self.k;
+        let mut at = x;
+        if n > 1 || !named {
+            at += self.text(Font::Text, at, y, c, &format!("{n}")) + 3.0 * k;
+        }
+        let icon = Area::new(at, y - 2.0 * k, 20.0 * k, 20.0 * k);
+        self.p.icon(good_icon(good), icon, 1.0);
+        at += 22.0 * k;
+        if named {
+            at += self.text(Font::Text, at, y, c, good.name());
+        }
+        at - x
+    }
+
+    /// A price. Where there is no room for names, they appear below the mouse.
+    fn cost(&mut self, x: f32, y: f32, crowns: i64, list: &[(Good, u16)], named: bool) {
         let k = self.k;
         let w = &self.s.world;
         if crowns == 0 && list.is_empty() {
-            return self.text(Font::Text, x, y, GREEN, "kostenlos");
+            self.text(Font::Text, x, y, GREEN, "kostenlos");
+            return;
         }
         let mut at = x + self.text(Font::Text, x, y, if w.crowns < crowns { RED } else { GOLD }, &format!("{} Kronen", number(crowns)));
         for (good, n) in list {
             at += 10.0 * k;
-            self.p.icon(good_icon(*good), Area::new(at, y - 2.0 * k, 20.0 * k, 20.0 * k), 1.0);
-            at += 22.0 * k;
-            at += self.text(Font::Text, at, y, if w.stock[*good as usize] < i32::from(*n) { RED } else { INK }, &format!("{n}"));
+            let c = if w.stock[*good as usize] < i32::from(*n) { RED } else { INK };
+            let wide = self.good(at, y, *good, *n, c, named);
+            if !named && self.hot(Area::new(at, y - 4.0 * k, wide, 24.0 * k)) {
+                self.late = Some((at, y - 34.0 * k, format!("{n} {}, vorhanden: {}", good.name(), w.stock[*good as usize])));
+            }
+            at += wide;
         }
-        at - x
     }
 
     fn recipe(&mut self, x: f32, y: f32, kind: Kind) {
         let k = self.k;
         let Some(r) = &kind.spec().recipe else { return };
         let mut at = x;
-        let mut list = |d: &mut Self, list: &[(Good, u16)]| {
-            for (good, n) in list {
-                if *n > 1 {
-                    at += d.text(Font::Text, at, y, INK, &format!("{n}")) + 2.0 * k;
-                }
-                d.p.icon(good_icon(*good), Area::new(at, y - 3.0 * k, 22.0 * k, 22.0 * k), 1.0);
-                at += 26.0 * k;
+        for (i, (good, n)) in r.takes.iter().enumerate() {
+            if i > 0 {
+                at += self.text(Font::Text, at + 5.0 * k, y, PALE, "+") + 10.0 * k;
             }
-            at
-        };
-        list(self, r.takes);
-        let mid = list(self, &[]);
-        let wide = self.text(Font::Text, mid, y, GOLD, "→") + 6.0 * k;
-        at = mid + wide;
-        let mut end = at;
-        for (good, n) in r.gives {
-            if *n > 1 {
-                end += self.text(Font::Text, end, y, INK, &format!("{n}")) + 2.0 * k;
+            at += self.good(at, y, *good, *n, INK, true);
+        }
+        at += self.text(Font::Text, at + 6.0 * k, y, GOLD, "→") + 12.0 * k;
+        for (i, (good, n)) in r.gives.iter().enumerate() {
+            if i > 0 {
+                at += self.text(Font::Text, at + 5.0 * k, y, PALE, "+") + 10.0 * k;
             }
-            self.p.icon(good_icon(*good), Area::new(end, y - 3.0 * k, 22.0 * k, 22.0 * k), 1.0);
-            end += 26.0 * k;
+            at += self.good(at, y, *good, *n, INK, true);
         }
         if kind == Kind::Boiler {
-            end += self.text(Font::Text, end, y, INK, "100 kW Dampf") + 8.0 * k;
+            at += self.text(Font::Text, at, y, INK, "100 kW Dampf");
         }
-        self.text(Font::Small, end + 4.0 * k, y + 2.0 * k, PALE, &format!("alle {} s", r.ms / 1000));
+        self.text(Font::Small, at + 8.0 * k, y + 2.0 * k, PALE, &format!("alle {} s", r.ms / 1000));
     }
 
     fn tools(&mut self) {
@@ -281,7 +306,7 @@ impl Draw<'_> {
     /// What a tool is good for, above the tools.
     fn about(&mut self, tool: Tool, bottom: f32) {
         let k = self.k;
-        let wide = 380.0 * k;
+        let wide = 440.0 * k;
         let spec = if let Tool::Build(kind) = tool { Some((kind, kind.spec())) } else { None };
         let (title, line) = (self.high(Font::Title), self.high(Font::Text) + 6.0 * k);
         let mut probe = Plates::new(self.p.size, k);
@@ -309,7 +334,7 @@ impl Draw<'_> {
             }
             self.text(Font::Small, x, y + 2.0 * k, PALE, &parts.join("  ·  "));
             y += line;
-            self.cost(x, y, s.crowns, s.goods);
+            self.cost(x, y, s.crowns, s.goods, true);
             y += line;
         }
         if let Some(t) = locked {
@@ -381,7 +406,7 @@ impl Draw<'_> {
             }
         }
         if upgrade {
-            self.cost(x, y, 100, &UPGRADE);
+            self.cost(x, y, 100, &UPGRADE, true);
             y += line;
             if let Err(why) = w.can_upgrade(n) {
                 self.text(Font::Small, x, y, PALE, why.text());
@@ -453,7 +478,7 @@ impl Draw<'_> {
             } else if let Some(after) = t.after.filter(|_| !open) {
                 self.text(Font::Small, x, c.y + 55.0 * k, dim, &format!("Nach: {}", TOPICS[after as usize].name));
             } else {
-                self.cost(x, c.y + 54.0 * k, t.crowns, t.goods);
+                self.cost(x, c.y + 54.0 * k, t.crowns, t.goods, false);
             }
             self.spots.push((c, if open && !known { Act::Study(id) } else { Act::Nothing }));
         }

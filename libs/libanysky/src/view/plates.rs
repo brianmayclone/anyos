@@ -291,7 +291,8 @@ fn photograph(s: &Shape, page: &mut [u8], n: usize) {
                 let d = d * d * d * d;
                 let shine = d * d * d * metal * 0.7;
                 let light = if v[9] > 1.0 { 1.15 } else { light };
-                fine[y * W + x] = [v[6] * light + shine, v[7] * light + shine, v[8] * light + shine, 1.0];
+                // Coal must not vanish on a dark plate.
+                fine[y * W + x] = [v[6] * light + shine + 0.05, v[7] * light + shine + 0.05, v[8] * light + shine + 0.05, 1.0];
             }
         }
     }
