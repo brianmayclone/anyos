@@ -3290,6 +3290,7 @@
       "tests/drivers/ax201.rs",
       "tests/drivers/ax201_board.c",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "docs/intel-wlan.md",
       "tests/drivers/wifi_recovery.rs"
     ],
@@ -3322,6 +3323,7 @@
       "tests/drivers/ax201.rs",
       "tests/drivers/ax201_board.c",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "tests/drivers/wifi_recovery.rs"
     ],
     "basis": "anyos",
@@ -3353,6 +3355,7 @@
       "tests/drivers/ax201.rs",
       "tests/drivers/ax201_board.c",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "tests/drivers/wifi_recovery.rs"
     ],
     "basis": "anyos",
@@ -3388,6 +3391,7 @@
       "tests/drivers/ax201.rs",
       "tests/drivers/ax201_board.c",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "tests/drivers/wifi_recovery.rs"
     ],
     "basis": "anyos",
@@ -3419,6 +3423,7 @@
       "tests/drivers/intel_wlan.rs",
       "tests/drivers/ax201.rs",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "drivers/network/iwl_wifi/mod.rs"
     ],
     "basis": "anyos",
@@ -6540,6 +6545,7 @@
       "tests/drivers/realtek/run.sh",
       "tests/drivers/realtek/no_bar.c",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "drivers/compat/linux/drivers.c",
       "tests/drivers/wifi_delivery.py",
       "tests/drivers/wifi_recovery.rs",
@@ -6576,6 +6582,7 @@
       "tests/drivers/realtek/run.sh",
       "tests/drivers/realtek/no_bar.c",
       "tests/drivers/wifi_trial.rs",
+      "tests/drivers/wifi_lasting.rs",
       "drivers/compat/linux/drivers.c",
       "tests/drivers/wifi_delivery.py",
       "tests/drivers/wifi_recovery.rs",

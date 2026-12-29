@@ -596,6 +596,12 @@ the selection, using the same approval as above for `WiFi-Test-bb-ss-f`
 2 for pending, 3 for selected on this boot, or a negative error.
 Selection says nothing about a successful connection.
 
+Operations 3 and 4 switch the driver on and off for every start, with the
+approval `WiFi-Always-bb-ss-f`. Operation 3 returns −16 unless the built-in
+driver runs on this boot and is connected. Operation 5 returns 0 if this was
+never switched on, 1 if it is on, 2 if this start has not proved itself yet
+and 3 if it went off because the driver did not work.
+
 ### One local i915 test boot on x86-64
 
 `devioctl(9, 0x071C, arg)` requires `CAP_DEVICE` and a 12-byte buffer.

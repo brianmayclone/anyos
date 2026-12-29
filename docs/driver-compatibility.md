@@ -1727,7 +1727,7 @@ Opt-in client test shared with AX201: firmware start, scan, channels 1â€“13, 36â
 - **Device IDs** `8086:2723`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-net-ax210"></a>
 ### Intel AX210
@@ -1738,7 +1738,7 @@ Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1â€
 - **Device IDs** `8086:2725`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-net-ax211"></a>
 ### Intel AX211
@@ -1749,7 +1749,7 @@ Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1â€
 - **Device IDs** `8086:51F0`, `8086:51F1`, `8086:54F0`, `8086:7A70`, `8086:7AF0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-free-ice"></a>
 ### Intel E810 and E830, 100 Gbit/s
@@ -1851,7 +1851,7 @@ One explicitly selected boot only, for Intel subsystems 8086:1671 and 8086:1672 
 - **Device IDs** `8086:7F70`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/preflight.rs](../drivers/network/iwl_wifi/preflight.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/network/iwl_wifi/mod.rs](../drivers/network/iwl_wifi/mod.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [drivers/network/iwl_wifi/mod.rs](../drivers/network/iwl_wifi/mod.rs)
 
 <a id="driver-net-ax201"></a>
 ### Intel Wi-Fi 6 AX201
@@ -1862,7 +1862,7 @@ Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the
 - **Device IDs** `8086:02F0`, `8086:06F0`, `8086:34F0`, `8086:3DF0`, `8086:4DF0`, `8086:43F0`, `8086:A0F0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [docs/intel-wlan.md](../docs/intel-wlan.md), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [docs/intel-wlan.md](../docs/intel-wlan.md), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs)
 
 <a id="driver-win-intel-ax201"></a>
 ### Intel Wi-Fi 6 AX201 driver
@@ -2276,7 +2276,7 @@ Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checke
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852be.c](../third_party/rtw89/rtw8852be.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs), [tests/drivers/realtek/reports.c](../tests/drivers/realtek/reports.c)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs), [tests/drivers/realtek/reports.c](../tests/drivers/realtek/reports.c)
 
 <a id="driver-net-rtw89-8852ce"></a>
 ### Realtek RTL8852CE PCIe source
@@ -2288,7 +2288,7 @@ Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checke
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852ce.c](../third_party/rtw89/rtw8852ce.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs), [tests/drivers/realtek/reports.c](../tests/drivers/realtek/reports.c)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [tests/drivers/wifi_lasting.rs](../tests/drivers/wifi_lasting.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py), [tests/drivers/wifi_recovery.rs](../tests/drivers/wifi_recovery.rs), [tests/drivers/realtek/reports.c](../tests/drivers/realtek/reports.c)
 
 <a id="driver-net-rtl8188eu"></a>
 ### Realtek USB WLAN

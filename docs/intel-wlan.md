@@ -55,6 +55,19 @@ authorize a test. See [the device call](syscalls.md#one-wi-fi-test-boot-on-x86-6
 and [the selection model](../tests/drivers/wifi_trial.rs). The model cannot
 verify radio operation, storage durability or an actual reboot.
 
+### Use it at every start
+
+While the built-in driver is connected during such a test, the same button
+offers it for every start. This also applies to the Realtek RTL8852BE and
+RTL8852CE. The kernel notes each attempt on disk before it begins. The attempt
+counts as successful when the radio has run for a minute, or until an orderly
+shutdown before that. Otherwise the next start uses the previous driver until
+somebody switches it on again. A radio that is gone for a minute later on counts
+as a failure, too. The driver has not been fully tested on these adapters.
+
+`driverctl wifi-always status BUS SLOT FUNCTION` shows the present state. The
+model is in [wifi_lasting.rs](../tests/drivers/wifi_lasting.rs).
+
 ### Interrupted boot test (#1898)
 
 The 0.6.7922 kernel and Device Manager ran on a private exFAT overlay of
