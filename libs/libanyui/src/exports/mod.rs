@@ -6,6 +6,7 @@
 
 mod canvas;
 mod containers;
+mod tile_grid;
 mod controls;
 mod data_grid;
 mod desktop;

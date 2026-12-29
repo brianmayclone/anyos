@@ -56,6 +56,7 @@ pub const KIND_LINK_LABEL: u32 = 49;
 pub const KIND_ANTI_ALIAS_FILTER_CONTAINER: u32 = 50;
 pub const KIND_RICH_TEXT_EDITOR: u32 = 51;
 pub const KIND_TIMELINE: u32 = 52;
+pub const KIND_TILE_GRID: u32 = 53;
 
 // ── DockStyle constants ─────────────────────────────────────────────
 
@@ -551,6 +552,10 @@ struct AnyuiLib {
     // TabBar extensions
     pub(crate) tabbar_set_pinned: Option<extern "C" fn(u32, u32, u32)>,
     pub(crate) tabbar_set_busy: Option<extern "C" fn(u32, u32, u32)>,
+    pub(crate) tile_grid_set_options: Option<extern "C" fn(u32, u32, u32)>,
+    pub(crate) tile_grid_set_picture: Option<unsafe extern "C" fn(u32, u32, *const u32, u32, u32, u32)>,
+    pub(crate) tile_grid_full_height: Option<extern "C" fn(u32, u32) -> u32>,
+    pub(crate) tile_grid_take_move: Option<extern "C" fn(u32) -> u32>,
     pub(crate) tabbar_get_pressed: Option<extern "C" fn(u32) -> u32>,
     pub(crate) tabbar_show_plus: extern "C" fn(u32, u32),
     pub(crate) tabbar_set_tab_icon: extern "C" fn(u32, u32, *const u32, u32, u32),
@@ -1028,6 +1033,10 @@ pub fn init() -> bool {
             on_menu_item_fn: resolve(&handle, "anyui_on_menu_item"),
             tabbar_set_pinned: resolve_optional(&handle, "anyui_tabbar_set_pinned"),
             tabbar_set_busy: resolve_optional(&handle, "anyui_tabbar_set_busy"),
+            tile_grid_set_options: resolve_optional(&handle, "anyui_tile_grid_set_options"),
+            tile_grid_set_picture: resolve_optional(&handle, "anyui_tile_grid_set_picture"),
+            tile_grid_full_height: resolve_optional(&handle, "anyui_tile_grid_full_height"),
+            tile_grid_take_move: resolve_optional(&handle, "anyui_tile_grid_take_move"),
             tabbar_get_pressed: resolve_optional(&handle, "anyui_tabbar_get_pressed"),
             tabbar_show_plus: resolve(&handle, "anyui_tabbar_show_plus"),
             tabbar_set_tab_icon: resolve(&handle, "anyui_tabbar_set_tab_icon"),

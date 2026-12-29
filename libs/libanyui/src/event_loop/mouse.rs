@@ -480,6 +480,10 @@ fn secondary_click(
         );
         if let Some(menu_id) = match tabs {
             Some(bar) => bar.menu(),
+            None if st.controls[idx2].kind() == ControlKind::TileGrid => {
+                control::cast_ref::<crate::controls::tile_grid::TileGrid>(&st.controls[idx2], ControlKind::TileGrid)
+                    .and_then(|grid| grid.menu())
+            }
             None => row_menu.or(st.controls[idx2].base().context_menu),
         }
         {

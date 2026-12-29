@@ -104,6 +104,10 @@ mod table_selection_tests;
 mod tabbar;
 #[path = "anyui/tabs.rs"]
 mod tab_tests;
+#[path = "../libs/libanyui/src/controls/tile_grid/mod.rs"]
+mod tile_grid;
+#[path = "anyui/tiles.rs"]
+mod tile_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]
