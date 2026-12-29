@@ -38,9 +38,18 @@ Open the map with M, close with M, open it again and press Esc.
 
 The map left the Wood and bread task and five completion messages readable
 on its right. The legend remained clear. Esc returned to Mara’s dialogue.
+
+A second run used a 2048 × 1536 desktop with German text and the same
+800 × 600 window. We launched the game at 100%, 150% and 200% in both
+light and dark mode. For each of the six starts we captured the story,
+pressed M to show the map and pressed Esc to return to the story. The
+“Der letzte Zug” task and the “Nachbarn” completion message stayed to
+the right of the map at all six settings. Esc restored the story panel.
+These checks cover the game content inside the window.
+
 The host test in `forger_places.rs` checks widths from 384 to 1600.
-It also checks centring without a task panel. The VM run did not cover an
-empty task list, a numbered choice or touch input.
+It also checks centring without a task panel. Neither guest run covered
+an empty task list, a numbered choice or touch input.
 
 ## Rain in trenches
 
