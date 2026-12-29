@@ -352,7 +352,7 @@ Gemessen am 2026-12-29:
 
 Aus Meilenstein 4 gibt es schon Solar, Wind, Turbinen, Stürme und die Eisenbahn. Es fehlen Wasserkraft,
 Speicher, Drohnen und weitere Inseln. Dampfwalze und Schlepper sind bisher nur Schmuck.
-Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren und Züge warten an Kreuzungen nicht aufeinander.
+Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren und Fußgänger warten an Übergängen auf den Zug und fahren einander nicht um (`view/street.rs`). Das ist nur das Bild: Lieferzeiten rechnen die Regeln ohne Stau.
 Ton, Musik und Übersetzungen fehlen ebenfalls.
 
 ## Testen

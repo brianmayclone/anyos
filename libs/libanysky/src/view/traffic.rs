@@ -1,89 +1,66 @@
-//! Everything that drives, walks and flies: carts, tractors, residents and
-//! airships.
+//! Everything that drives, walks and flies: carts, tractors, the roller,
+//! residents and airships.
 
 use alloc::vec::Vec;
 
-use super::scene::{middle, quarter_matrix, Craft, Painter, REACH};
+use super::scene::{middle, Craft, Painter, REACH};
 use super::models::Looker;
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
+use super::street::{seed, Who};
 use super::{actors, loco, rail, ship, tractor, vehicles};
 use crate::math::*;
-use crate::rules::carts::{Trip, LOADING};
 use crate::rules::island::{Ground, SIDE};
 use crate::rules::rails::Train;
 use crate::rules::{trade, Kind, World};
 
+/// How large tractors are on a road. Two of them have to pass each other.
+pub(super) const TRUCK: f32 = 0.8;
+
 impl Painter {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, night: f32, light: V3) {
-        for (d, depot) in world.all().filter(|(_, b)| b.kind == Kind::Depot) {
-            for (c, cart) in depot.carts.iter().enumerate() {
-                let way = depot.reach.iter().find(|r| r.0 == cart.other).map(|r| &r.2[..]);
-                let load = cart.load.map(|l| l.0);
-                let (at, turn, roll) = match way.filter(|_| cart.trip != Trip::Idle) {
-                    Some(way) => {
-                        let whole = (cart.until - cart.since).saturating_sub(LOADING).max(1) as f32;
-                        let k = ((world.now - cart.since) as f32 - LOADING as f32).max(0.0) / whole;
-                        let k = if cart.trip == Trip::Out { k } else { 1.0 - k };
-                        let (p, turn) = along(way, k, if cart.trip == Trip::Out { 1.0 } else { -1.0 }, 0.21);
-                        (p, turn, k * way.len() as f32)
+    pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
+        for m in &self.street.movers {
+            let (at, turn, load) = (m.at, m.turn, m.load);
+            match m.who {
+                Who::Cart(d, c) => {
+                    let Some(dot) = by.dot(at, 1.4) else { continue };
+                    s.dot = dot;
+                    let place = mul(&moved(at), &turned(1, turn));
+                    let large = c == 1;
+                    if large {
+                        crafts.push((Craft::Truck, at, turn));
+                        s.within(mul(&place, &sized([TRUCK; 3])), |s| tractor::moving(s, load, m.roll / TRUCK));
+                        below.below(at, turn, [1.36, 0.56], 0.7);
+                    } else {
+                        s.within(place, |s| vehicles::cart(s, load, m.roll));
+                        below.below(at, turn, [0.95, 0.5], 0.65);
                     }
-                    None => {
-                        let m = mul(&moved(middle(depot)), &quarter_matrix(depot.turn));
-                        (point(&m, [c as f32 * 0.75 - 0.5, 0.12, 1.2]), -f32::from(depot.turn) * PI / 2.0, 0.0)
-                    }
-                };
-                let Some(dot) = by.dot(at, 1.4) else { continue };
-                s.dot = dot;
-                let m = mul(&moved(at), &turned(1, turn));
-                if c == 1 {
-                    crafts.push((Craft::Tractor, at, turn));
-                    s.within(m, |s| tractor::moving(s, load, roll));
-                    below.below(at, turn, [1.7, 0.7], 0.7);
-                } else {
-                    s.within(m, |s| vehicles::cart(s, load, roll));
-                    below.below(at, turn, [0.95, 0.5], 0.65);
-                }
-                if signs {
-                    if let Some(good) = load {
-                        for k in 0..4 {
-                            signals.sign(face, [at[0], 0.55 + k as f32 * 0.26, at[2]], 0.28, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.22]);
+                    if signs {
+                        if let Some(good) = load {
+                            for k in 0..4 {
+                                signals.sign(face, [at[0], 0.55 + k as f32 * 0.26, at[2]], 0.28, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.22]);
+                            }
                         }
+                    } else if !self.simple {
+                        let pipe = point(&place, if large { [0.50 * TRUCK, 0.70 * TRUCK, 0.0] } else { [0.28, 0.48, 0.0] });
+                        smoke.puffs(face, pipe, t * 1.7 + f32::from(c) * 0.4 + f32::from(d), large, 0.3, light);
                     }
-                } else if !self.simple {
-                    let pipe = point(&m, if c == 1 { [0.50, 0.70, 0.0] } else { [0.28, 0.48, 0.0] });
-                    smoke.puffs(face, pipe, t * 1.7 + c as f32 * 0.4 + f32::from(d), c == 1, 0.3, light);
                 }
-            }
-        }
-        // People walk between home and depot. At night most stay in.
-        for (n, house) in world.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0) {
-            let way = world.all().filter(|(_, b)| b.kind == Kind::Depot).flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).min_by_key(|r| r.1).map(|r| &r.2[..]);
-            let Some(way) = way else { continue };
-            let count = (house.people as u32).div_ceil(if self.simple { 8 } else { 3 });
-            for k in 0..count {
-                let h = hash(u32::from(n) * 131 + k);
-                if unit(hash(h)) < night * 0.75 {
-                    continue;
-                }
-                let whole = way.len().max(2) as f32 * (2.2 + unit(h));
-                let r = fract(t / (2.0 * whole) + unit(hash(h ^ 5))) * 2.0;
-                let (r, dir) = if r < 1.0 { (r, 1.0) } else { (2.0 - r, -1.0) };
-                let (mut p, turn) = along(way, r, dir, 0.40);
-                if way.len() == 1 {
-                    p = add(p, [cos(h as f32) * 0.3, 0.0, 0.0]);
-                }
-                let Some(dot) = by.dot(p, 0.6) else { continue };
-                s.dot = dot;
-                let step = t * 7.0 + unit(h) * 6.0;
-                if !self.simple {
-                    below.below(p, 0.0, [0.26, 0.26], 0.6);
-                }
-                s.within(mul(&moved(p), &turned(1, turn)), |s| actors::person(s, house.level, h, step));
-                if signs {
-                    let need = house.content.count_ones() < crate::rules::people::needs(house.level).len() as u32;
-                    signals.sign(face, [p[0], 0.58, p[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
+                Who::Walker(n, k) => {
+                    let (Some(house), Some(dot)) = (world.building(n), by.dot(at, 0.6)) else { continue };
+                    s.dot = dot;
+                    let h = seed(n, k);
+                    // Legs stand still when there is no way on.
+                    let step = if m.speed > 0.02 { m.roll * 19.0 + unit(h) * 6.0 + 0.001 } else { 0.0 };
+                    if !self.simple {
+                        below.below(at, 0.0, [0.26, 0.26], 0.6);
+                    }
+                    s.within(mul(&moved(at), &turned(1, turn)), |s| actors::person(s, house.level, h, step));
+                    if signs {
+                        let need = house.content.count_ones() < crate::rules::people::needs(house.level).len() as u32;
+                        signals.sign(face, [at[0], 0.58, at[2]], 0.2, h, if need { [1.0, 0.62, 0.12, 1.0] } else { [0.6, 1.0, 0.7, 0.9] });
+                    }
                 }
             }
         }

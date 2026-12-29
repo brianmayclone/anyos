@@ -13,7 +13,9 @@ use super::plates::{self, Plates, FLAT};
 use super::shaders::*;
 use super::shape::{Detail, Paint, Shape};
 use super::sprites::{Face, Sprites};
-use super::{actors, buildings, dress, loco, rail, ship, skin, tractor, vehicles};
+use super::street::Street;
+use super::traffic::TRUCK;
+use super::{actors, buildings, dress, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
@@ -34,6 +36,8 @@ pub struct Ghost {
 pub enum Craft {
     Ship(u32),
     Tractor,
+    /// The same on the road, smaller.
+    Truck,
     LargeEngine,
     SmallEngine,
     /// One field of track, for engines on show.
@@ -63,7 +67,7 @@ impl Craft {
                 super::works::rocket(&mut s, self == Craft::Farship);
                 s
             }
-            Craft::Tractor => tractor::tractor(how),
+            Craft::Tractor | Craft::Truck => tractor::tractor(how),
             Craft::LargeEngine => loco::large(how),
             Craft::SmallEngine => loco::small(how),
             Craft::Engine | Craft::Tender | Craft::Tram => rail::shape(self, how),
@@ -117,6 +121,8 @@ pub struct Painter {
     smoke: Option<u32>,
     front: Option<u32>,
     back: Option<u32>,
+    /// Who drives and walks on the roads.
+    pub(super) street: Street,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -170,7 +176,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), wet: 0.0,
-            phases: Vec::new(), moving: None, smoke: None, front: None, back: None, letters, simple: false,
+            phases: Vec::new(), moving: None, smoke: None, front: None, back: None, street: Street::default(), letters, simple: false,
         }
     }
 
@@ -350,7 +356,11 @@ impl Painter {
         if signs {
             self.currents(world, &mut signals, face, t);
         }
-        self.traffic(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, night, steam);
+        if let Some((at, turn)) = yards::roller_at(world, t) {
+            self.street.roller(world, at, turn);
+        }
+        self.street.step(world, if self.simple { 8 } else { 3 }, night);
+        self.traffic(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.trains(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
@@ -374,9 +384,10 @@ impl Painter {
             let Some(dot) = by.dot(at, REACH) else { continue };
             // What is not finished yet shows the first of its parts.
             let (craft, part) = if let Craft::Slip(n) = craft { (Craft::Ship(0), n as i32) } else { (craft, 24) };
+            let (craft, size) = if craft == Craft::Truck { (Craft::Tractor, TRUCK) } else { (craft, 1.0) };
             let mesh = self.models.craft(gl, craft, dot);
-            let (c, s) = (cos(turn), -sin(turn));
-            gl.set(program, "uPlace", &[at[0], at[1], at[2], 1.0]);
+            let (c, s) = (cos(turn) * size, -sin(turn) * size);
+            gl.set(program, "uPlace", &[at[0], at[1], at[2], size]);
             gl.set(program, "uTurn", &[c, s]);
             gl.draw(program, mesh.id, 0, mesh.count / 3 * part / 24 * 3);
             if part < 24 {
@@ -386,7 +397,7 @@ impl Painter {
                 panes.push((mesh.id, mesh.count, mesh.clear, at, [c, s]));
             }
             if !simple && !signs {
-                glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + at[0], g[1] + at[1], g[0] * s + g[2] * c + at[2]], *color, 1.0)));
+                glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + at[0], g[1] * size + at[1], g[0] * s + g[2] * c + at[2]], *color, 1.0)));
             }
         }
 

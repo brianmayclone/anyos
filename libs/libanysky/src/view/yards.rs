@@ -31,7 +31,8 @@ fn rolling(world: &World, shed: u16, t: f32) -> Option<(V3, f32)> {
     let flat = road(0) || road(2) || !(road(1) || road(3));
     let k = 0.45 * sin(t * 0.8);
     let turn = if flat { 0.0 } else { -PI / 2.0 };
-    let at = if flat { [x as f32 + 0.5 + k, 0.024, y as f32 + 0.5] } else { [x as f32 + 0.5, 0.024, y as f32 + 0.5 + k] };
+    // On the right side, so that carts get past on the other one.
+    let at = if flat { [x as f32 + 0.5 + k, 0.024, y as f32 + 0.7] } else { [x as f32 + 0.3, 0.024, y as f32 + 0.5 + k] };
     // It also rolls backwards, the driver never turns the machine.
     Some((at, turn))
 }
