@@ -690,7 +690,23 @@ matched all 2,560 bytes of the program. `C:\NsProbe` remained absent.
 The temporary directory and `Un.exe` remained present. The executable
 was byte-identical before and after the boot (SHA-256
 `5328ac8ab2caa3b17f156f75cbc0515b953ecf82dc9e7b57429346ae157f81ff`).
-Whether the uninstaller requested deferred deletion remains open.
+
+All eight stopped overlays contained the same 119-byte
+`C:\Windows\wininit.ini`. Its `[Rename]` section had two `NUL=` lines
+requesting deletion of the temporary directory first and its `Un.exe`
+second. Both paths matched the temporary worker's recorded spawn path
+and parent exactly. The rebooted copy retained the identical file
+(SHA-256 `37837f17b2c90a037641c0e2f7161b7008632de8dcdb0a4442e19a060fb059d9`).
+
+In the 213 ms run, WXE logged two `MoveFileExW` calls (service
+`0x02a8`) with a null destination and flags `0x5`. The first logged
+error 50 for the uninstaller launcher just before creation of
+`wininit.ini`. The file grew from 61 to 119 bytes after the second
+call. On this build, `kernel/src/syscall/windows/files.rs` rejects
+a null destination or flag bit 4 before reading the source path.
+The log alone cannot assign either source pointer to a path. The
+INI contents establish the deletion requests. Cleanup after a
+subsequent WXE launch remains untested.
 
 ### NSIS section times on a normal boot (#2703)
 
