@@ -27,6 +27,20 @@ class PauseAudioTest(unittest.TestCase):
 
 
 class ToneTimingTest(unittest.TestCase):
+    def test_last_millisecond_must_be_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "end.wav"
+            for frames in (47, 48, 49):
+                with self.subTest(frames=frames):
+                    with wave.open(str(path), "wb") as wav:
+                        wav.setparams((2, 2, 48_000, 0, "NONE", "not compressed"))
+                        wav.writeframes(bytes(48 * 4))
+                        wav.writeframes(array.array("h", [2000, 2000]) * frames)
+                    heard = tones(path, [(0.5 + frames / 48_000, path.stat().st_size)])
+                    self.assertEqual(len(heard), int(frames >= 48))
+                    if heard:
+                        self.assertAlmostEqual(heard[0], 0.5)
+
     def test_only_observations_containing_the_detected_millisecond_count(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "capture.wav"

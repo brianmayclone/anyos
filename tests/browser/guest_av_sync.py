@@ -116,7 +116,7 @@ def tones(capture, sizes):
     data = capture.read_bytes()[44:]
     samples = array.array("h", data[:len(data) // 4 * 4])[::2]
     found, quiet = [], RATE
-    for at in range(0, len(samples) - 48, 48):
+    for at in range(0, len(samples) - 48 + 1, 48):
         if max(map(abs, samples[at:at + 48])) < 1000:
             quiet += 48
             continue
