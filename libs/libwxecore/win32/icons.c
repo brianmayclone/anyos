@@ -2,6 +2,7 @@
 // USER32 application icons. Resource directories are packed little-endian,
 // including DWORDs at odd multiples of two. Decode in the PE process.
 #include "resource.h"
+#include "pointer.h"
 #include "icon_bits.h"
 #include "image_list_object.h"
 #ifndef _M_IX86
@@ -1034,6 +1035,15 @@ static void cursor_lock(void) {
         __asm__ volatile("pause");
 }
 #ifdef _M_X64
+// Every return to a visible pointer ends the previous virtual position.
+// Read this under the cursor lock, outside the window lock.
+static u32 hidden_epoch = 1;
+u32 wxe_hidden_epoch(void) {
+    cursor_lock();
+    u32 epoch = display_count < 0 || !GetCursor() ? hidden_epoch : 0;
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    return epoch;
+}
 DISPATCH_IMPORT int GetCursorPos(int *);
 typedef struct {
     u32 size, flags;
@@ -1159,6 +1169,9 @@ int WIN(ShowCursor, 4) ShowCursor(int show) {
     int previous = display_count;
     int count = (int)((u32)previous + (show ? 1u : ~0u));
     display_count = count;
+#ifdef _M_X64
+    if (count == 0 && previous < 0 && GetCursor()) ++hidden_epoch;
+#endif
     if ((count < 0) != (previous < 0) && GetCursor())
         cursor_visible(count >= 0 ? GetCursor() : 0);
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
@@ -1180,6 +1193,9 @@ uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
     uintptr_t old = 0;
     if (display_count < 0 || cursor_visible(handle))
         old = __atomic_exchange_n(&cursor, handle, __ATOMIC_RELAXED);
+#ifdef _M_X64
+    if (!old && handle && display_count >= 0 && GetCursor()) ++hidden_epoch;
+#endif
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return old;
 }

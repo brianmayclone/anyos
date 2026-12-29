@@ -12,4 +12,8 @@ int wxe_pointer_limited(void);
 #ifdef _M_X64
 void wxe_pointer_recenter(void);
 void wxe_resume_pointer(uintptr_t window);
+void wxe_pointer_blur(uintptr_t window);
+// Call without the window lock. Zero while the cursor is visible.
+uint32_t wxe_hidden_epoch(void);
+void wxe_translate_hidden(uintptr_t target, int *point);
 #endif

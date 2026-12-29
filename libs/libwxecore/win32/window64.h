@@ -190,6 +190,7 @@ void wxe_window_store_unlock(void) { leave(); }
 
 static void class_menu(uintptr_t h);
 static void release_binding(Window64 *b) {
+    wxe_pointer_blur(b->h);
     power_release_window(b->h);
     device_release_window(b->h);
     wxe_caret_release(queue_slot(b->tid), b->h);

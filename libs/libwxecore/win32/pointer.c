@@ -10,6 +10,8 @@ DISPATCH_IMPORT int __stdcall MapWindowPoints(uintptr_t, uintptr_t, u32 *, u32);
 #ifdef _M_IX86
 u32 __stdcall GetForegroundWindow(void);
 #else
+DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
+DISPATCH_IMPORT int GetClientRect(uintptr_t, int *);
 DISPATCH_IMPORT int WxeNativeCursorPos(int *);
 DISPATCH_IMPORT int GetCursorPos(int *);
 #endif
@@ -31,7 +33,70 @@ static int pointer_relative, pointer_exclusive, pointer_virtual[2];
 #ifdef _M_X64
 // From the physical to the virtual position while a window has the capture.
 static int cursor_offset[2];
-void wxe_pointer_recenter(void) { cursor_offset[0] = cursor_offset[1] = 0; }
+// A hidden pointer can also be repositioned without a clip. Keep this
+// translation local to the foreground window and its input thread.
+static uintptr_t hidden_window;
+static u32 hidden_session;
+static int hidden_offset[2];
+void wxe_pointer_blur(uintptr_t window) {
+    if (hidden_window == window) hidden_window = 0;
+}
+void wxe_pointer_recenter(void) {
+    hidden_window = 0;
+    cursor_offset[0] = cursor_offset[1] = 0;
+}
+
+void wxe_translate_hidden(uintptr_t target, int *point) {
+    wxe_window_lock();
+    uintptr_t h = hidden_window;
+    int own = h && (!target || target == h) && wxe_window_thread(h) == GetCurrentThreadId();
+    wxe_window_unlock();
+    if (!own) return;
+    u32 epoch = wxe_hidden_epoch();
+    int active = epoch && GetForegroundWindow() == h && GetFocus() == h;
+    wxe_window_lock();
+    if (hidden_window == h && active && hidden_session == epoch) {
+        point[0] += hidden_offset[0];
+        point[1] += hidden_offset[1];
+    }
+    wxe_window_unlock();
+}
+#endif
+
+static int native_point(int *pt) {
+#ifdef _M_IX86
+    int available = wxe_call(0x13c, U(pt), 0, 0, 0);
+#else
+    int available = WxeNativeCursorPos(pt);
+#endif
+    if (!available) {
+        pt[0] = GetSystemMetrics(0) / 2;
+        pt[1] = GetSystemMetrics(1) / 2;
+    }
+    return available;
+}
+
+#ifdef _M_X64
+static int position_hidden(int *target) {
+    u32 epoch = wxe_hidden_epoch();
+    if (!epoch) return 0;
+    uintptr_t h = GetFocus();
+    int rect[4], local[2] = {target[0], target[1]}, pos[2];
+    if (!h || GetForegroundWindow() != h || !GetClientRect(h, rect)) return 0;
+    MapWindowPoints(0, h, (u32 *)local, 1);
+    if (local[0] < 0 || local[1] < 0 || local[0] >= rect[2] || local[1] >= rect[3]) return 0;
+    native_point(pos);
+    wxe_window_lock();
+    int own = !cursor_limited && !wxe_window_captured() && wxe_window_thread(h) == GetCurrentThreadId();
+    if (own) {
+        hidden_window = h;
+        hidden_session = epoch;
+        hidden_offset[0] = target[0] - pos[0];
+        hidden_offset[1] = target[1] - pos[1];
+    }
+    wxe_window_unlock();
+    return own;
+}
 #endif
 int wxe_pointer_limited(void) { return cursor_limited; }
 
@@ -107,20 +172,13 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
     }
     wxe_window_unlock();
     if (relative) return 1;
-#ifdef _M_IX86
-    int available = wxe_call(0x13c, U(pt), 0, 0, 0);
-#else
-    int available = WxeNativeCursorPos(pt);
-#endif
-    // A one-pixel clip fixes the position even before the first event.
-    if (!available) {
-        const int one = limited && area[2] - area[0] == 1 && area[3] - area[1] == 1;
-        // The pointer always has a position on Windows. A program that has not
-        // had it over one of its windows is told the middle of the screen.
-        pt[0] = one ? area[0] : GetSystemMetrics(0) / 2;
-        pt[1] = one ? area[1] : GetSystemMetrics(1) / 2;
+    int available = native_point(pt);
+    if (!available && limited && area[2] - area[0] == 1 && area[3] - area[1] == 1) {
+        pt[0] = area[0];
+        pt[1] = area[1];
     }
 #ifndef _M_IX86
+    if (!limited) wxe_translate_hidden(0, pt);
     if (available && limited) {
         wxe_window_lock();
         if (wxe_window_captured()) {
@@ -151,6 +209,7 @@ int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
         }
     }
 #ifndef _M_IX86
+    if (position_hidden(target)) return 1;
     // Recenter only this thread's captured, clipped pointer. Keep the
     // physical pointer intact so subsequent motion produces a fresh delta.
     if (WxeNativeCursorPos(pos)) {

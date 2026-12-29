@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the probe for programs that capture the pointer.
+# build-pe-pointer-lock.sh OUTPUT.exe [--focus|hidden|motion] (hidden needs a stationary mouse)
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -10,11 +10,16 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 GetModuleHandleA ExitProcess Sleep GetTickCount OutputDebugStringA
-imports user32 GetClipCursor wsprintfA RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW \
-    ShowCursor ClipCursor SetCursorPos GetCursorPos GetClientRect ClientToScreen GetSystemMetrics \
-    RegisterRawInputDevices GetRawInputData
 flags=()
-if [[ ${2:-} == --focus ]]; then flags+=(-DTEST_FOCUS); fi
-clang "${flags[@]}" --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
-    -c "$(dirname "$0")/windows_pointer_lock.c" -o "$work/test.obj"
+case ${2:-} in
+    hidden) flags=(-DHIDDEN_ONLY); extra=(GetFocus GetCapture) ;;
+    motion) flags=(-DHIDDEN_ONLY -DMOTION); extra=(GetFocus GetCapture RegisterRawInputDevices GetRawInputData) ;;
+    --focus) flags=(-DTEST_FOCUS); extra=(GetClipCursor ClipCursor GetSystemMetrics RegisterRawInputDevices GetRawInputData) ;;
+    '') extra=(ClipCursor GetSystemMetrics RegisterRawInputDevices GetRawInputData) ;;
+    *) echo "unknown pointer mode: $2" >&2; exit 2 ;;
+esac
+imports user32 wsprintfA RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW \
+    ShowCursor SetCursorPos GetCursorPos GetClientRect ClientToScreen "${extra[@]}"
+clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
+    "${flags[@]}" -c "$(dirname "$0")/windows_pointer_lock.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" "$work/test.obj" "$work"/*.lib

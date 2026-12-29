@@ -1720,11 +1720,18 @@ static int poll_native(uintptr_t painting, int mail) {
     }
     // Mouse lParam is client relative, but MSG.pt and GetMessagePos use
     // screen coordinates. Convert before taking the queue lock.
+    // A logical warp affects legacy messages, never the physical
+    // positions used to compute raw input deltas.
+    uintptr_t raw_position = status == 1 ? event[3] : 0;
     int point[2] = {0, 0};
     int mouse = status == 1 && event[1] >= 0x200 && event[1] <= 0x20e;
     if (mouse) {
         point[0] = (int16_t)event[3];
         point[1] = (int16_t)(event[3] >> 16);
+#ifdef _M_X64
+        wxe_translate_hidden(event[0], point);
+        event[3] = (u16)point[0] | ((u32)point[1] << 16);
+#endif
         if (event[1] != 0x20a && event[1] != 0x20e)
             mouse = ClientToScreen(event[0], point);
     }
@@ -1746,6 +1753,7 @@ static int poll_native(uintptr_t painting, int mail) {
         return POLL_STAGED;
     }
 #ifdef _M_X64
+    if (msg == 6 && !(u16)event[2]) wxe_pointer_blur(event[0]);
     if (msg == 5 && event[0]) {
         Window64 *window = binding(event[0]);
         if (window && window->initial_size && !zoom_changed) {
@@ -1801,7 +1809,7 @@ static int poll_native(uintptr_t painting, int mail) {
         queue[count++] = (Message){.tid = me(), .category = 0x108,
                                    .data = {.h = event[0], .msg = 0x86, .w = (u16)event[2] != 0,
                                             .ticks = GetTickCount()}};
-    raw_event(event[0], msg, event[2], event[3], relative ? motion : NULL);
+    raw_event(event[0], msg, event[2], raw_position, relative ? motion : NULL);
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
                    : msg >= 0x100 && msg <= 0x109 ? 1

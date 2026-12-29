@@ -2,7 +2,8 @@
 // A window that hides, clips and recenters its pointer, as games with a free
 // camera do. Moving the mouse right by more than the desktop is wide must
 // keep arriving, both as raw motion and relative to the center.
-// Needs relative mouse motion from outside. Exits with 0 after enough of it.
+// Default and TEST_FOCUS use relative motion. HIDDEN_ONLY tests a hidden
+// pointer without clipping, either stationary or with absolute MOTION.
 #include <stdint.h>
 typedef uintptr_t H;
 typedef unsigned U;
@@ -33,6 +34,105 @@ API int GetSystemMetrics(int);
 API int RegisterRawInputDevices(const Device *, U, U);
 API U GetRawInputData(H, U, void *, U *, U);
 
+static void pump(U ms) {
+    for (U end = GetTickCount() + ms; (int)(GetTickCount() - end) < 0; Sleep(2)) {
+        Msg m;
+        while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
+    }
+}
+
+#ifdef HIDDEN_ONLY
+// WXE keeps the desktop pointer in place. Move only on the MOTION prompts.
+API H GetFocus(void);
+API H GetCapture(void);
+
+static int at(const char *phase, const int *expected) {
+    char line[128];
+    int p[2];
+    if (!GetCursorPos(p)) return 0;
+    wsprintfA(line, "POINTER_HIDDEN %s at %d,%d expected %d,%d\n", phase, p[0], p[1], expected[0], expected[1]);
+    OutputDebugStringA(line);
+    return p[0] == expected[0] && p[1] == expected[1];
+}
+
+#ifdef MOTION
+// One absolute move per prompt, to (410,310), (420,310), then (430,310).
+// The first sample seeds raw input before the first virtual recenter.
+static int samples, moves, dx, dy, mouse[2];
+static H observe(H h, U m, H w, H l) {
+    if (m == 0xff) {
+        U data[12], size = sizeof data;
+        if (GetRawInputData(l, 0x10000003, data, &size, 24) == 48 && data[0] == 0) {
+            ++samples;
+            dx += (int)data[9];
+            dy += (int)data[10];
+        }
+    } else if (m == 0x200) {
+        mouse[0] = (int16_t)l;
+        mouse[1] = (int16_t)(l >> 16);
+        if (ClientToScreen(h, mouse)) ++moves;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+static int sample(const char *prompt) {
+    samples = moves = dx = dy = 0;
+    OutputDebugStringA(prompt);
+    U start = GetTickCount();
+    while ((!samples || !moves) && GetTickCount() - start < 12000) pump(10);
+    pump(50);
+    char line[128];
+    wsprintfA(line, "POINTER_MOTION raw %d,%d move %d,%d counts %d,%d\n", dx, dy, mouse[0], mouse[1], samples, moves);
+    OutputDebugStringA(line);
+    return samples && moves;
+}
+#endif
+
+void mainCRTStartup(void) {
+    static const W name[] = {'h','i','d','e',0};
+    Class c = {.proc = DefWindowProcW, .inst = GetModuleHandleA(0), .name = name};
+#ifdef MOTION
+    c.proc = observe;
+#endif
+    if (!RegisterClassW(&c)) ExitProcess(1);
+    H h = CreateWindowExW(0, name, name, 0x10cf0000, 100, 80, 640, 480, 0, 0, c.inst, 0);
+    if (!h) ExitProcess(2);
+    pump(1000);
+    if (GetFocus() != h || GetCapture()) ExitProcess(3);
+#ifdef MOTION
+    Device d = {1, 2, 0, h};
+    if (!RegisterRawInputDevices(&d, 1, sizeof d)) ExitProcess(7);
+    if (!sample("POINTER_MOTION base\n") || !at("base", mouse)) ExitProcess(9);
+#endif
+    int r[4], original[2];
+    if (!GetClientRect(h, r) || r[2] < 8 || r[3] < 8 || !GetCursorPos(original)) ExitProcess(4);
+    int target[2] = {r[2] / 2, r[3] / 2};
+    if (!ClientToScreen(h, target)) ExitProcess(5);
+    // Both axes must change, even on a desktop reporting its center by default.
+    if (target[0] == original[0]) target[0] += r[2] / 4;
+    if (target[1] == original[1]) target[1] += r[3] / 4;
+    if (ShowCursor(0) != -1) ExitProcess(6);
+    U status = 0;
+    if (!SetCursorPos(target[0], target[1])) status |= 8;
+    if (!at("set", target)) status |= 16;
+    pump(250);
+    if (!at("idle", target)) status |= 32;
+#ifdef MOTION
+    int moved[2] = {target[0] + 10, target[1]};
+    for (int step = 0; step < 2; ++step) {
+        int arrived = sample(step ? "POINTER_MOTION step2\n" : "POINTER_MOTION step1\n");
+        if (!arrived || dx != 10 || dy != 0) status |= 1u << step;
+        if (!at("moved", moved) || !arrived || mouse[0] != moved[0] || mouse[1] != moved[1]) status |= 4;
+        if (!SetCursorPos(target[0], target[1])) status |= 8;
+        if (!at("centered", target)) status |= 16;
+        original[0] += 10;
+    }
+#endif
+    if (ShowCursor(1) != 0 || !at("shown", original)) status |= 64;
+    pump(250);
+    if (GetFocus() != h || GetCapture() || !at("restored", original)) status |= 128;
+    ExitProcess(status);
+}
+#else
 static int raw, arrivals, center[2], legacy;
 #ifdef TEST_FOCUS
 static int away, back, armed, free_position;
@@ -98,12 +198,6 @@ static H proc(H h, U m, H w, H l) {
         }
     }
     return DefWindowProcW(h, m, w, l);
-}
-static void pump(U ms) {
-    for (U end = GetTickCount() + ms; (int)(GetTickCount() - end) < 0; Sleep(2)) {
-        Msg m;
-        while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
-    }
 }
 static void say(const char *what) {
     char t[160];
@@ -194,3 +288,4 @@ void mainCRTStartup(void) {
     ExitProcess(done ? 0 : 7);
 #endif
 }
+#endif

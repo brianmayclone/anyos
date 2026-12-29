@@ -53,6 +53,7 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     enter();
     FocusState *f = focus_state();
     uintptr_t told = f ? f->told : 0;
+    if (old != h) wxe_pointer_blur(old);
     if (f) f->told = h;
     leave();
     if (h == old && told == h) return old;
