@@ -109,11 +109,23 @@ impl New {
 
     fn configuration(&self, number: u8) -> ResultHC<Vec<u8>> {
         let kind = DESC_CONFIG | u16::from(number);
-        let head = self.patient_descriptor(kind, 9)?;
-        let total = u16::from_le_bytes([head[2], head[3]]);
-        if head[0] != 9 || !(9..=4096).contains(&total) || head[5] == 0 {
+        let head = match self.patient_descriptor(kind, 9) {
+            // Windows asks for so much at once. Some devices were never tried
+            // with anything else.
+            Err(NO_ANSWER) => self.device.ask(&question(kind, 255), &[])?,
+            other => other?,
+        };
+        if head.len() < 9 || head[..2] != [9, (DESC_CONFIG >> 8) as u8] {
             return Err("xHCI: invalid configuration");
         }
+        let total = u16::from_le_bytes([head[2], head[3]]);
+        if !(9..=4096).contains(&total) || head[5] == 0 {
+            return Err("xHCI: invalid configuration");
+        }
+        if head.len() >= total as usize {
+            return Ok(head[..total as usize].to_vec());
+        }
+        self.step("whole configuration")?;
         let data = self.patient_descriptor(kind, total)?;
         if data[..9] != head[..9] {
             return Err("xHCI: inconsistent configuration");
