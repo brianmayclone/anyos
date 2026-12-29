@@ -7,13 +7,13 @@
 use alloc::string::String;
 use libstd::sync::OnceLock;
 
-/// Tests set `SURF_CONSOLE=1` to see the console of pages and all addresses.
+/// Tests create this file to see the console of pages and all addresses. Only
+/// an administrator can write there.
+const ASKED: &str = "/System/surf-console";
+
 pub(crate) fn wanted() -> bool {
     static WANTED: OnceLock<bool> = OnceLock::new();
-    *WANTED.get_or_init(|| {
-        let mut value = [0u8; 4];
-        anyos_std::env::get("SURF_CONSOLE", &mut value) == 1 && value[0] == b'1'
-    })
+    *WANTED.get_or_init(|| anyos_std::fs::stat(ASKED, &mut [0; 7]) == 0)
 }
 
 pub(crate) fn clean(message: &str) -> String {

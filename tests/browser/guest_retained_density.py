@@ -163,7 +163,7 @@ def exercise(args, server, disk):
             time.sleep(2)
             guest.key("alt-f4")
             time.sleep(1)
-        guest.enter("SURF_CONSOLE=1")
+        guest.enter("touch /System/surf-console")
         guest.enter(f"/Applications/Surf.app http://10.0.2.2:{server.server_port}/first")
         # A fresh guest may still be unpacking Android. Wait for the page itself.
         wanted = {"/e%d.png" % old, "/l%d.png" % old}

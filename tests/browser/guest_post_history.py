@@ -101,7 +101,7 @@ def exercise(args, server):
             print(name, pixel, active, flush=True)
             return frame.crop((67, 674, 166, 691)).tobytes()
 
-        guest.enter("SURF_CONSOLE=1")
+        guest.enter("touch /System/surf-console")
         guest.enter(f"/Applications/Surf.app http://10.0.2.2:{server.server_port}/first")
         for index, (name, color) in enumerate([("empty", "315c98"), ("binary", "116796")]):
             before = sample(name + "-form", color, (bool(index), False), (155, 394) if index else None)
