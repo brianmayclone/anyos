@@ -307,6 +307,14 @@ gave a maximum phase error of 0.011499 cycles, still above the 0.01 limit.
 The original check was unchanged. These measurements do not establish
 that VLC added two periods of sound or explain the shorter AAC playback.
 
+A separate guest played the same 24 s frequency sweep generated at
+48 kHz instead of 44.1 kHz. The unchanged phase check counted 24,000
+rising crossings with a maximum error of 0.000113 cycles. The channels
+matched, with no internal gaps. The last nonzero frame was at index
+1,151,999 in both source and capture. The capture ended with 3,008
+additional zero frames. Both exits returned zero and guest diagnostics
+passed. This single comparison does not isolate the effect of resampling.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
