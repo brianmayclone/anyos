@@ -80,6 +80,10 @@ pub struct GameState {
     pub campaign: Option<crate::campaign::Campaign>,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
+    /// What somebody of the story calls out.
+    pub called: Option<crate::voices::Called>,
+    /// Help for whoever gets stuck in the story.
+    pub advice: crate::advice::Advice,
     /// The first steps of somebody new.
     pub lessons: crate::lessons::Lessons,
     /// How often it was said how a lift works.
@@ -224,6 +228,8 @@ impl GameState {
             intro: None,
             campaign: None,
             goals_in: 0,
+            called: None,
+            advice: Default::default(),
             lessons,
             lift_hints: 0,
             chat: None,
@@ -387,6 +393,8 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.backpack = false;
     s.lab = None;
     s.orders = false;
+    s.called = None;
+    s.advice = Default::default();
     s.deal = None;
     s.sheet = None;
     s.diary = None;

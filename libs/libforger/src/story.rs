@@ -26,6 +26,8 @@ pub mod pages;
 pub mod prologue;
 #[path = "story/sheets.rs"]
 pub mod sheets;
+#[path = "story/advice.rs"]
+pub mod advice;
 #[path = "story/voices.rs"]
 pub mod voices;
 #[path = "story/tasks.rs"]

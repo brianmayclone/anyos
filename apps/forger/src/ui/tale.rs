@@ -296,3 +296,24 @@ pub fn draw(s: &GameState) -> Option<i32> {
     p.text(x + 20, at + 6, 12, QUIET, t(crate::touch::say(foot)));
     Some(y)
 }
+
+/// What somebody calls out from afar. The upper edge comes back.
+pub fn called(s: &GameState) -> Option<i32> {
+    let c = s.called.as_ref().filter(|_| !s.orders && s.chat.is_none())?;
+    let w = W.min(s.canvas_w as i32 - 28);
+    let words = wrap(&c.words, 14, w - 40);
+    let h = 44 + words.len() as i32 * 20 + if c.way.is_empty() { 0 } else { 22 };
+    let (x, y) = ((s.canvas_w as i32 - w) / 2, (s.canvas_h as i32 - 112 - h).max(8));
+    let p = Painter::new(&s.canvas);
+    p.panel(x, y, w, h, 12, 0xD8242B32, 0xE0171C21);
+    p.text(x + 20, y + 10, 13, SOFT, t(c.who));
+    let mut at = y + 31;
+    for line in &words {
+        p.text(x + 20, at, 14, 0xFFE8ECEE, line);
+        at += 20;
+    }
+    if !c.way.is_empty() {
+        p.text(x + 20, at + 3, 13, 0xFFFFFFFF, &c.way);
+    }
+    Some(y)
+}

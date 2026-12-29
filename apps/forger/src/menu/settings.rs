@@ -20,7 +20,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     }
     let mut y = top + TABS;
     // Low pictures have the rows closer together, above the buttons.
-    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { ROWS + 2 * crate::touch::on() as i32 };
+    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { ROWS + 1 + 2 * crate::touch::on() as i32 };
     let step = ((foot - 6 - y) / rows).clamp(30, ROW);
     let mut next = || {
         y += step;
@@ -74,6 +74,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         }
         changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
         changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
+        changed |= v.switch(x, next(), w, t("Hints"), &mut c.hints);
         changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
         changed |= v.switch(x, next(), w, t("Speech output"), &mut c.speech);
         if c.speech {

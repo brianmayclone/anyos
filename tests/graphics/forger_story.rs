@@ -474,6 +474,86 @@ fn the_end_is_told_from_the_first_word_to_the_last_name() {
     assert_eq!((dark(1500), dark(9000)), (1.0, 0.0));
 }
 
+fn facts<'a>(carries: &'a dyn Fn(block::Id) -> u16, stands: &'a dyn Fn(block::Id) -> u16) -> Facts<'a> {
+    Facts { carries, stands, ..NOTHING }
+}
+
+fn stuck(watch: &mut story::advice::Watch, s: &Story, f: &Facts) -> u32 {
+    (0..5000).find(|_| watch.wait(s, f, 0.5)).expect("nobody helps") / 2
+}
+
+#[test]
+fn whoever_gets_stuck_is_helped() {
+    use story::advice::{Watch, PATIENCE};
+    let mut s = Story::default();
+    let mut watch = Watch::default();
+    let nothing = facts(&|_| 0, &|_| 0);
+    // First in general, four minutes later more exactly, never the same twice.
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        assert_eq!(stuck(&mut watch, &s, &nothing), PATIENCE as u32 - 1);
+        let hint = watch.next(&s, &nothing, |_| false).unwrap();
+        assert_eq!(hint.task, 0);
+        said.push(hint.words);
+    }
+    assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 4);
+    // From then on they come more seldom.
+    stuck(&mut watch, &s, &nothing);
+    assert_eq!(watch.next(&s, &nothing, |_| false).unwrap().words, said[0]);
+    assert!(stuck(&mut watch, &s, &nothing) > PATIENCE as u32 + 100);
+    // With a workbench only the torch is missing.
+    let bench = facts(&|_| 0, &|id| (id == block::WORKBENCH) as u16);
+    assert!(!watch.wait(&s, &bench, 0.5));
+    let mut fresh = Watch::default();
+    let words: Vec<_> = (0..3).map(|_| fresh.next(&s, &bench, |_| false).unwrap().words).collect();
+    assert!(words.iter().any(|w| w.contains("torch")) && !words.iter().any(|w| w.contains("workbench")), "{words:?}");
+    s.check(&facts(&|_| 0, &|_| 2));
+    // Coal that was dug counts before Jorin has it, and leads are only given
+    // where there is something.
+    let bag = |n: u16| move |id: block::Id| if id == block::COAL_ORE { n } else { 0 };
+    let (one, two) = (bag(1), bag(2));
+    let mut watch = Watch::default();
+    watch.wait(&s, &facts(&one, &|_| 0), PATIENCE - 1.0);
+    assert!(!watch.wait(&s, &facts(&two, &|_| 0), 2.0));
+    assert!(!watch.wait(&s, &facts(&one, &|_| 0), 2.0));
+    let none = watch.clone().next(&s, &nothing, |_| false).unwrap().seek;
+    assert_eq!(none, block::AIR);
+    let mut leads = watch.clone();
+    assert!((0..3).any(|_| leads.next(&s, &nothing, |id| id == block::COAL_ORE).unwrap().seek == block::COAL_ORE));
+}
+
+#[test]
+fn every_early_task_has_hints_and_later_ones_have_none() {
+    use story::advice::HINTS;
+    for task in all().filter(|t| !t.side) {
+        let hints: Vec<_> = HINTS.iter().filter(|h| h.task == task.number).collect();
+        assert_eq!(!hints.is_empty(), task.chapter <= 2, "{}", task.name);
+        assert!(hints.is_empty() || hints.len() >= 4, "{}", task.name);
+        assert!(hints.iter().all(|h| Some(h.who) == task.told.map(|t| t.0)), "{}", task.name);
+        // Something is said even when nothing is found close by.
+        assert!(hints.is_empty() || hints[0].seek == block::AIR);
+    }
+}
+
+#[test]
+fn the_closest_ore_that_can_be_reached_is_found() {
+    use story::advice::{direction, Search};
+    let ore = |cells: &'static [([i32; 3], bool)]| move |x: i32, y: i32, z: i32| {
+        if cells.iter().any(|(c, _)| *c == [x, y, z]) { return block::COAL_ORE }
+        if cells.iter().any(|(c, open)| *open && [c[0], c[1] + 1, c[2]] == [x, y, z]) { block::AIR } else { block::STONE }
+    };
+    let find = |cells| {
+        let mut search = Search::new(block::COAL_ORE, [0, 50, 0]);
+        while !search.step(ore(cells)) {}
+        search.found()
+    };
+    assert_eq!(find(&[([3, 50, 0], false), ([20, 45, 9], true), ([0, 40, -30], true)]), Some([20, 45, 9]));
+    assert_eq!(find(&[([3, 50, 0], false)]), Some([3, 50, 0]));
+    assert_eq!(find(&[([90, 50, 0], true)]), None);
+    let ways = [(9, 0), (9, 9), (0, 9), (-9, 9), (-9, 0), (-9, -9), (0, -9), (9, -9)].map(|(x, z)| direction(x, z));
+    assert_eq!(ways, ["to the east", "to the south-east", "to the south", "to the south-west", "to the west", "to the north-west", "to the north", "to the north-east"]);
+}
+
 /// The recordings are named by a tool that must agree with the game.
 #[test]
 fn recordings_have_the_name_the_tool_gives_them() {

@@ -597,7 +597,7 @@ pub fn draw_company(s: &crate::state::GameState) {
     }
     draw_line(s);
     deal::draw(s);
-    let tale = if s.sheet.is_none() { tale::draw(s) } else { None };
+    let tale = if s.sheet.is_none() { tale::draw(s).or_else(|| tale::called(s)) } else { None };
     let tasks = s.settings.tasks && s.lessons.next().is_none() && s.diary.is_none()
         && s.campaign.as_ref().is_some_and(|c| s.sheet.is_none() || c.story.open().next().is_some());
     let (left, beside) = place::map_left(w, chart::SIZE, tasks.then(|| tale::task_left(w)));

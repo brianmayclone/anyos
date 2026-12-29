@@ -50,6 +50,8 @@ def lines():
             chapter = re.match(r"(?:main|side)\(\s*\w+,\s*(\d+)", part)
             for who, text in re.findall(r"\.by\(\s*(\w+),\s*" + TEXT, part):
                 out.append((who, words(text), f"{name} {chapter[1] if chapter else '?'}"))
+    for task, who, text in re.findall(rf"^    hint\((\d+), \w+, ({PEOPLE}), [\w:]+, " + TEXT, (STORY / "advice.rs").read_text(), re.M):
+        out.append((who, words(text), f"hint {task}"))
     for who, text in re.findall(rf"({PEOPLE}) => " + TEXT, (STORY / "bonds.rs").read_text()):
         out.append((who, words(text), "bonds"))
     for text in re.findall(TEXT, re.search(r"const LOCALS.*?\];", tale, re.S)[0]):
