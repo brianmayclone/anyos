@@ -40,6 +40,11 @@ Unciv opened at 984×553 and the other three at 420×629.
   `game1/depth1.dat` (1911 bytes) and `journal.dat` (363 bytes).
   All three files decoded as JSON on both disks. Whether the game can
   resume the saved room remains unverified.
+  On another offline boot from the same original disk, confirming the
+  warrior opened the sewers introduction again. The game wrote a second
+  slot, `game2`. Its `game.dat` (3206 bytes) and `depth1.dat` (1821 bytes)
+  decoded as JSON and differed from their counterparts in `game1`.
+  Both files in `game1` still matched their original SHA-256 hashes.
 * The Store installed Unciv 5.0.9. Quickstart opened the English tutorial
   as Persia in 4000 BC. The map showed two idle units on turn zero.
   The test ended before the first move.
