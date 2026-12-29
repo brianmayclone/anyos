@@ -7,6 +7,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod address;
 pub mod content;
 #[cfg(any(target_os = "none", test))]
 pub mod disc_image;
@@ -16,6 +17,8 @@ pub mod registry;
 #[cfg(target_os = "none")]
 mod start;
 pub mod types;
+#[cfg(target_os = "none")]
+pub mod web;
 #[cfg(all(target_os = "none", feature = "ui"))]
 pub mod ui;
 

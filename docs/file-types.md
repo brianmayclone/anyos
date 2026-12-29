@@ -22,6 +22,10 @@ skipped. Two forms are special:
 - `*` stands for a program that takes every file. It is offered behind the
   programs that name the type and never opens a file without a question.
 
+A browser names `x-scheme-handler/http` and `x-scheme-handler/https`, another
+program its own scheme, such as `x-scheme-handler/claude`. See
+[Web addresses](#web-addresses).
+
 The list may have up to 16 KiB, the whole `Info.conf` up to 32 KiB.
 
 | Layer | Source of the entries |
@@ -97,6 +101,30 @@ it is. Spaces and umlauts are neither quoted nor escaped:
 first `/` to the end is the path. The starter of a layer hands it on to the
 program in the notation of that system. The layers take installers the same
 way: `/System/bin/wxe`, `mxe`, `lxe` and `axe` with one full path.
+
+## Web addresses
+
+Links from programs open in the browser that the user chose under **Settings →
+File Types → Web browser**. Without a choice this is Surf. The choice is stored
+as `user/files/defaults/mime/x-scheme-handler/https`.
+
+```rust
+libopen::web::open(url) -> Opened           // the browser of the user, or the program for another scheme
+libopen::web::open_in(app, url) -> Opened   // this browser
+libopen::web::browsers()                    // Surf first
+libopen::web::default_browser()
+libopen::web::set_default_browser(app)
+```
+
+Programs that are not written in Rust run `/System/bin/open --address URL`. An
+address may have 3000 characters. Characters that could end an argument are
+written as `%XX`, control characters are refused, and `open` never prints it.
+
+Linux programs reach the browser through `xdg-open` and through the default
+applications of the desktop. Both end in `/usr/local/bin/xdg-open` of anyOS, which
+asks `lxegui` over the display of the program. Only `http` and `https` go this
+way, at most one page per second. A Linux program that already runs gets the
+address on its own display. So Firefox opens a tab instead of refusing to start twice.
 
 ## The library
 
