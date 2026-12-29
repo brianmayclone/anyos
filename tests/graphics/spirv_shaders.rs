@@ -51,6 +51,12 @@ fn operations(module: &[u32]) -> Vec<u32> {
 }
 
 fn check(name: &str, source: &str, stage: u32) -> Vec<u32> {
+    // libgl does not mind these words, other drivers refuse the shader.
+    const RESERVED: &str = " asm class union enum typedef template this packed goto switch default inline noinline volatile public static extern external interface long short double half fixed unsigned superp input output sizeof cast namespace using sampler1D sampler3D ";
+    let code: String = source.lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join("\n");
+    for word in code.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()) {
+        assert!(!RESERVED.contains(&format!(" {word} ")), "{name}: `{word}` is reserved");
+    }
     let module = words(source, stage);
     let found = operations(&module);
     if let Ok(validator) = std::env::var("SPIRV_VAL") {

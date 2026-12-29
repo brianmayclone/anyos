@@ -36,11 +36,11 @@ macro_rules! edge {
         concat!("    part = ", $weight, ";
     way = vec2(l", $right, " - l", $left, ", l", $down, " - l", $up, ");
     most = max(max(abs(l", $right, " - l", $middle, "), abs(l", $middle, " - l", $left, ")), 0.00001);
-    long = clamp(abs(way.x) / most, 0.0, 1.0);
-    len += long * long * part;
+    span = clamp(abs(way.x) / most, 0.0, 1.0);
+    len += span * span * part;
     most = max(max(abs(l", $down, " - l", $middle, "), abs(l", $middle, " - l", $up, ")), 0.00001);
-    long = clamp(abs(way.y) / most, 0.0, 1.0);
-    len += long * long * part;
+    span = clamp(abs(way.y) / most, 0.0, 1.0);
+    len += span * span * part;
     dir += way * part;
 ")
     };
@@ -74,7 +74,7 @@ read!("i", "-1.0", "1.0"), read!("j", "0.0", "1.0"), read!("k", "1.0", "1.0"), r
     float len = 0.0;
     float part = 0.0;
     float most = 0.0;
-    float long = 0.0;
+    float span = 0.0;
 ", edge!("(1.0 - pp.x) * (1.0 - pp.y)", "b", "e", "f", "g", "j"), edge!("pp.x * (1.0 - pp.y)", "c", "f", "g", "h", "k"), edge!("(1.0 - pp.x) * pp.y", "f", "i", "j", "k", "n"), edge!("pp.x * pp.y", "g", "j", "k", "l", "o"),
 "    float size = dot(dir, dir);
     dir = size < 0.0000305 ? vec2(1.0, 0.0) : dir * inversesqrt(max(size, 0.0000305));
