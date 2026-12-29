@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 10 · VM 45 · Host 76 · Unknown 169
+Hardware 10 · VM 46 · Host 76 · Unknown 168
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1076,7 +1076,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Synaptics PS/2 touchpad (optional)](#driver-input-ps2-synaptics) | anyOS | PS2 | Yes | No | Yes | host | Unknown |
 | [Synaptics RMI I2C touchpads](#driver-win-touchpad-synaptics) | Windows | ACPI | No | No | Yes | unknown | Unknown |
 | [ThinkPad special keys](#driver-free-thinkpad) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
-| [VMware absolute pointer](#driver-input-vmmouse) | anyOS | PLATFORM | Yes | Yes | Yes | unknown | Unknown |
+| [VMware absolute pointer](#driver-input-vmmouse) | anyOS | PLATFORM | Yes | Yes | Yes | vm | Unknown |
 | [Wacom tablets](#driver-free-uwacom) | anyOS | USB | No | No | Yes | unknown | Unknown |
 | [virtio input (vioinput.sys)](#driver-win-vioinput) | Windows | PCI | No | No | Yes | unknown | Unknown |
 
@@ -1377,11 +1377,12 @@ Function keys, brightness and sensors. Free source that may be ported. Not part 
 <a id="driver-input-vmmouse"></a>
 ### VMware absolute pointer
 
-Absolute pointer coordinates on supported virtual machines.
+QEMU x86-64 absolute pointer. In 0.6.8685 the window received the wheel before the move in both combined input cases.
 
 - **Models** `VMMouse`, `VMware`, `QEMU`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/vmmouse.rs](../kernel/src/drivers/input/vmmouse.rs)
+- **Evidence** [tests/compat/guest_wheel_order.py](../tests/compat/guest_wheel_order.py), [tests/compat/native_wheel.rs](../tests/compat/native_wheel.rs)
 
 <a id="driver-free-uwacom"></a>
 ### Wacom tablets

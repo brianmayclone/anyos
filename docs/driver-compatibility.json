@@ -5464,11 +5464,14 @@
       "QEMU"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "Absolute pointer coordinates on supported virtual machines.",
+    "scope": "QEMU x86-64 absolute pointer. In 0.6.8685 the window received the wheel before the move in both combined input cases.",
     "source": "kernel/src/drivers/input/vmmouse.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/compat/guest_wheel_order.py",
+      "tests/compat/native_wheel.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",

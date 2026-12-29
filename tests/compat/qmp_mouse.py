@@ -26,7 +26,9 @@ def pointer(guest, qmp_path, delay=.13):
                     if "return" in message:
                         return
 
-            def mouse(*points):
+            def mouse(*points, together=False):
+                """Optionally submit all points in a single QMP input report."""
+                batch = []
                 for point in points:
                     if point in ("wheel-up", "wheel-down"):
                         events = [{"type": "btn", "data": {"button": point, "down": held}}
@@ -40,7 +42,14 @@ def pointer(guest, qmp_path, delay=.13):
                         events = [{"type": "abs", "data": {"axis": axis,
                                   "value": round((v + .5) * 32767 / size)}}
                                   for axis, v, size in zip("xy", point, SCREEN)]
+                    if together:
+                        batch.extend(events)
+                        continue
                     cmd("input-send-event", events=events)
+                    time.sleep(max(delay, guest.delay * 1.25))
+
+                if batch:
+                    cmd("input-send-event", events=batch)
                     time.sleep(max(delay, guest.delay * 1.25))
 
             cmd("qmp_capabilities")
