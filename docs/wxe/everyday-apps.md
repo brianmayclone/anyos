@@ -143,6 +143,16 @@ The larger landscape sample differed from the pre-save image. Both
 processes exited with status 0. We did not reboot the guest or check
 every block in the level.
 
+We also saved a separate world underwater at (64, 30, 60), closed the
+game, ran `sync` and shut down the guest. After a cold boot of the same
+overlay, the new game opened on grass. Loading **trial.cw** restored
+the underwater view and the displayed coordinates. The 736 white pixels
+in the position display occupied the same locations as before saving.
+After a second clean shutdown we compared the file with the copy read
+after the first shutdown. Both reads yielded 71,381 bytes with the same
+SHA-256 digest. Both game processes and both shutdowns returned 0.
+We did not test sudden power loss.
+
 ### Offline Win64 games on anyOS 0.6.8213
 
 On 29 December 2026 we used separate offline VM overlays with four
