@@ -27,6 +27,11 @@ Unciv opened at 984×553 and the other three at 420×629.
   and continuing past the sewers introduction opened the first room with
   the movement prompt. The test closed the window there. Four network lock
   timeouts (178, 217, 188 and 175 ms) appeared in the log.
+  In a second guest, the room layout differed. Tapping the red book
+  moved the warrior from the stairs to the book. The game confirmed the pickup
+  of the Tome of Dungeon Mastery and highlighted the journal
+  button. This happened on the first tap. The log recorded one 177 ms
+  timeout on `PRIMARY_WIFI`.
 * The Store installed Unciv 5.0.9. Quickstart opened the English tutorial
   as Persia in 4000 BC. The map showed two idle units on turn zero.
   The test ended before the first move.
