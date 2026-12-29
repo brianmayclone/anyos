@@ -124,6 +124,7 @@ fn main() {
     check_copy_slot(&base, accounts[0]);
     check_new_messages(&base);
     check_draft_changes(&base);
+    check_new_message_retry(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -431,4 +432,50 @@ fn check_draft_changes(base: &str) {
     assert_eq!(body, if accepted { quoted.as_slice() } else { raw.as_slice() });
     anyos_std::println!("MAIL_DRAFT_INDEX_OK quoted={} subject={} neighbor={} flags={}",
         accepted, target.subject, other.subject, other.flags);
+}
+
+fn check_new_message_retry(base: &str) {
+    let account = "00000007";
+    assert!(maildir::ensure_dirs(base, account));
+    for (folder, assigned) in [("Drafts", None), ("Sent", Some(42)), ("Archive", None)] {
+        let uid = assigned.unwrap_or(1);
+        let index = maildir::index_path(base, account, folder);
+        let path = maildir::message_path(base, account, folder, uid);
+        let save = |raw: &[u8]| {
+            let row = mime::parse_headers_only(raw);
+            if folder == "Archive" {
+                maildir::copy_to_new_slot(base, account, folder, row, raw)
+            } else {
+                maildir::save_new_message(base, account, folder, row, raw, assigned)
+            }
+        };
+        // A database that rejects the quoted field must leave this UID free.
+        let quoted = if folder == "Sent" {
+            b"Subject: Copy\r\nIn-Reply-To: <o'connor@example.invalid>\r\n\r\ntext".as_slice()
+        } else {
+            b"Subject: Editor's copy\r\n\r\ntext".as_slice()
+        };
+        let accepted = save(quoted).is_some();
+        let rows = maildir::load_index(&index);
+        let body = maildir::load_message(&path);
+        let normal = b"Subject: Retry\r\n\r\nnew";
+        let retry = if accepted { None } else { save(normal) };
+        anyos_std::println!("MAIL_RETRY {} accepted={} rows={} body={} retry={}",
+            folder, accepted, rows.len(), body.is_some(), retry.is_some());
+        if accepted {
+            assert_eq!(rows.len(), 1);
+            let expected = mime::parse_headers_only(quoted);
+            assert_eq!(rows[0].subject, expected.subject);
+            assert_eq!(rows[0].in_reply_to, expected.in_reply_to);
+            assert_eq!(body.unwrap(), quoted);
+        } else {
+            assert!(rows.is_empty() && body.is_none());
+            assert_eq!(retry.unwrap().uid, uid);
+            let saved = maildir::load_index(&index);
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].subject, "Retry");
+            assert_eq!(maildir::load_message(&path).unwrap(), normal);
+        }
+    }
+    anyos_std::println!("MAIL_RETRY_OK");
 }

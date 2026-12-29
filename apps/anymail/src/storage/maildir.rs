@@ -290,27 +290,37 @@ pub fn change_draft(
     let Some(db) = open_db(base, account) else { return false };
     let folder = "Drafts";
     let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), uid);
-    if db.exec("BEGIN").is_err() { return false; }
     let remove = |table| db.exec(&alloc::format!("DELETE FROM {} WHERE {}", table, key));
-    let ok = matches!(remove("msg_head"), Ok(1))
-        && matches!(remove("msg_meta"), Ok(1))
-        && remove("msg_body").is_ok()
-        && remove("msg_body_chunk").is_ok()
-        && match replacement {
-            Some((row, raw)) => {
-                let encoded = base64::encode_str(raw);
-                insert_summary(&db, folder, row).is_ok()
-                    && stage_message_chunks(&db, folder, uid, &encoded)
-                    && load_message_chunks(&db, folder, uid).as_ref() == Some(&encoded)
+    let ok = message_transaction(&db, || {
+        matches!(remove("msg_head"), Ok(1))
+            && matches!(remove("msg_meta"), Ok(1))
+            && remove("msg_body").is_ok()
+            && remove("msg_body_chunk").is_ok()
+            && match replacement {
+                Some((row, raw)) => stage_message(&db, folder, row, raw),
+                None => true,
             }
-            None => true,
-        };
-    if !ok || db.exec("COMMIT").is_err() {
+    });
+    if !ok { return false; }
+    let _ = anyos_std::fs::unlink(&message_path(base, account, folder, uid));
+    true
+}
+
+/// Keep the summary and body together even if only one INSERT fails.
+fn message_transaction(db: &Database, write: impl FnOnce() -> bool) -> bool {
+    if db.exec("BEGIN").is_err() { return false; }
+    if !write() || db.exec("COMMIT").is_err() {
         let _ = db.exec("ROLLBACK");
         return false;
     }
-    let _ = anyos_std::fs::unlink(&message_path(base, account, folder, uid));
     true
+}
+
+fn stage_message(db: &Database, folder: &str, row: &MessageSummary, raw: &[u8]) -> bool {
+    let encoded = base64::encode_str(raw);
+    insert_summary(db, folder, row).is_ok()
+        && stage_message_chunks(db, folder, row.uid, &encoded)
+        && load_message_chunks(db, folder, row.uid).as_ref() == Some(&encoded)
 }
 
 /// Save the message index for a folder.
@@ -582,15 +592,7 @@ pub fn save_new_message(
         return None;
     }
     msg.category = classify_message(&msg, to);
-    let encoded = base64::encode_str(raw);
-    if !insert_message_chunks(&db, &folder, msg.uid, &encoded)
-        || load_message_chunks(&db, &folder, msg.uid)? != encoded
-    {
-        return None;
-    }
-    insert_summary(&db, &folder, &msg).ok()?;
-    db.flush().ok()?;
-    Some(msg)
+    message_transaction(&db, || stage_message(&db, &folder, &msg, raw)).then_some(msg)
 }
 
 /// Recheck after remote work. Only the caller removes the source index row.
@@ -1121,10 +1123,6 @@ fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) ->
         uid
     ));
 
-    insert_message_chunks(db, folder, uid, encoded)
-}
-
-fn insert_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
     stage_message_chunks(db, folder, uid, encoded) && db.flush().is_ok()
 }
 
