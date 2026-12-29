@@ -183,10 +183,15 @@ fn collectible(n: u64) -> Option<block::Id> {
 /// Return the source version so the caller can keep a copy before upgrading.
 pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
     let root = Value::parse(text).ok()?;
-    let version = root["format"].as_u64().unwrap_or(1) as u32;
-    if version > FORMAT {
-        return None;
-    }
+    // Only worlds without a version field default to the legacy format.
+    // Compare before converting so a future or fractional version cannot be truncated.
+    let version = match root.as_object()?.get("format") {
+        None => 1,
+        Some(value) => {
+            let number = value.as_f64()?;
+            (1..=FORMAT).find(|&v| f64::from(v) == number)?
+        }
+    };
 
     let name = root["name"].as_str().unwrap_or(id);
     let seed = root["seed"].as_u64().unwrap_or(42) as u32;

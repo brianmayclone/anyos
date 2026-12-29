@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Forger leaves [world files with an invalid format or a non-object JSON root](tests/graphics/forger.md#world-format-checks) untouched when opening a save (#2634).
+
 - A [Windows test](docs/wxe/ui.md#independent-windows-after-a-thread-returns) confirmed that a second thread can still repaint its window after the first window owner returns (#900).
 
 - Reproduced [missing GDI+ text on 32-bit bitmap targets](docs/wxe/dlls.md#gdi-image-text) with both row directions (#2632).

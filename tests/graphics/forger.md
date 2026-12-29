@@ -347,6 +347,43 @@ The client and server share the world snapshot and compact block encoding in `li
 
 Launch without `--showcase` for the persistent world test. Create a named world with **Überleben** enabled. Verify empty initial supplies, gravity, fall damage, health recovery on land and the air meter underwater. A rescue returns the player to the starting area and retains the inventory. Mine two blocks and move beyond several chunk boundaries. Return to the hole, save via Esc and reopen the same world. Check the edits, position, mode and inventory. Older saves without a mode load in building mode.
 
+#### World format checks
+
+Forger expects a JSON object. A missing `format` field identifies a
+legacy world. If present, its parsed numeric value must equal a supported
+version. The host test also covers `1.0` and `2e0`, checks that only legacy
+worlds get an original copy and verifies that rejected inputs leave no
+extra files.
+
+Use a disposable guest overlay for this check. The `scenes` build tries
+to save each world it opens. Put one synthetic `world.json` per ID under
+`/.forger/worlds/<id>/` in the test guest and run
+`--showcase --fps-log --open=wide,part,empty,zero,array,newer,two,alt04`.
+Use `{"format":4294967298,"seed":42,"blocks":"-3,68,2,1;"}` for `wide`.
+Replace the version with `2.5`, `null`, `0`, `3` and `2` for `part`, `empty`,
+`zero`, `newer` and `two` respectively. Use `[]` for `array` and a legacy
+world with an unversioned list of block edits for `alt04`.
+
+On 29 December 2026 two fresh LXE overlays of `6fe6ecbe7f40` (0.6.8375,
+software graphics) used identical world files, textures and libgl. Before
+#2634, Forger opened and rewrote the first five inputs. After the change
+it refused all five. Both builds refused version 3. In each rejected
+case the guest compared the original file with the bytes read back after
+the save attempt and reported `opened=false` and `untouched=true`.
+Both builds opened and saved version 2 and the unversioned world.
+The latter had 2,500 block edits and a byte-identical backup. All seven
+host tests passed, including an exact comparison of the 2,500 edits after
+saving and reloading in memory.
+
+A third overlay ran `--open=one,one,two,two,alt04,alt04` in one process.
+For `one`, use version 1 with a single entry in `modifications` at
+`(-3,68,2)` with block ID 1. Both versions 1 and 2 retained that edit
+(hash `a5389620`). The legacy world retained 2,500 edits (hash
+`9e7b5e45`) and an inventory total of 558. For version 1 and the unversioned
+world, `copy=true` on first open compares the backup with the original
+bytes. On reopening, `copy=false` compares that backup with the converted
+file. The host test separately verifies preservation of the first backup.
+
 #### Terrain, trees and ground cover
 
 The showcase generates two 512×512 atlases at startup, with tiles
