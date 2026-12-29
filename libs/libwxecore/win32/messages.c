@@ -2344,11 +2344,13 @@ void wxe_view_poll(u32 thread, u32 ticks);
 #ifdef _M_X64
 #include "menubar64.h"
 #endif
+void wxe_present_pending(void);
 static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 modal) {
     if (!out)
         return fail(87);
     if (!ensure_queue())
         return 0;
+    wxe_present_pending();
     device_poll();
     if (__atomic_load_n(&wxe_view_observers, __ATOMIC_ACQUIRE))
         wxe_view_poll(me(), GetTickCount());

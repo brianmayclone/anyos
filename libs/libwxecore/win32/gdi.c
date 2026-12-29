@@ -1074,6 +1074,15 @@ int WIN(GdiFlush, 0) GdiFlush(void) {
     return ok;
 }
 
+// GdiFlush walks only this thread's canvases and skips clean images.
+u32 __stdcall GetLastError(void);
+void wxe_present_pending(void) {
+    if (!canvas_head) return;
+    u32 error = GetLastError();
+    GdiFlush();
+    SetLastError(error);
+}
+
 typedef struct {
     u32 dc, erase;
     int rect[4];

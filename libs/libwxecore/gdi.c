@@ -41,6 +41,7 @@ IMPORT void *MapViewOfFile(Handle, unsigned, unsigned, unsigned, size_t);
 IMPORT int UnmapViewOfFile(const void *);
 IMPORT Handle GetProcessHeap(void);
 IMPORT void SetLastError(unsigned);
+IMPORT unsigned GetLastError(void);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
 IMPORT Handle WxeGetSurface(Handle);
@@ -156,6 +157,7 @@ static void release_context(Context *d);
 typedef struct {
   Handle owner;
   unsigned char presenting;
+  unsigned writer;
   Context dc;
   Object bitmap;
   int caret_x, caret_y, caret_width, caret_height, gray;
@@ -330,6 +332,7 @@ void wxe_gdi_destroy(Handle id) {
   release_selection(&slot->dc);
   release(&slot->bitmap.image);
   slot->caret_width = 0;
+  __atomic_store_n(&slot->writer, 0, __ATOMIC_RELEASE);
   __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
   unlock_surface(slot);
 }
@@ -417,11 +420,25 @@ static Rect dc_bounds(const Context *dc, Rect box) {
     box = restrict_bounds(box, dc->app_clip);
   return box;
 }
+#ifndef WXE_HOST_TEST
+#include "gdi_pending.h"
+#endif
 static void changed(Context *d) {
   if (d && d->screen)
     d = context(WxeGetSurface(d->target));
-  if (d && d->window)
+  if (d && d->window) {
+#ifndef WXE_HOST_TEST
+    Surface *surface = find_surface(d->id);
+    if (surface) {
+      unsigned tid = GetCurrentThreadId();
+      if (!d->dirty || __atomic_load_n(&surface->writer, __ATOMIC_RELAXED) != tid) {
+        __atomic_store_n(&surface->writer, tid, __ATOMIC_RELEASE);
+        queue_frame((unsigned)(surface - surfaces));
+      }
+    }
+#endif
     d->dirty = 1;
+  }
   if (d)
     wxe_dib_store(&d->selected[BITMAP]->mirror);
 }

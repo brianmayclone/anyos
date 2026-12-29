@@ -124,6 +124,7 @@ fn main() {
     println!("cargo:rerun-if-changed=path_names.h");
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
+    println!("cargo:rerun-if-changed=gdi_pending.h");
     println!("cargo:rerun-if-changed=gdi_mapping.h");
     println!("cargo:rerun-if-changed=gdi_shapes.h");
     println!("cargo:rerun-if-changed=gdi_curves.h");
