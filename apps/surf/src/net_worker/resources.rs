@@ -426,6 +426,7 @@ pub(super) fn script(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
         }
         Ok(mut resp) => {
             stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
+            crate::other_browser::answered_tab(tab_index, generation, &url, resp.status);
             surf_net_log!(
                 "script fetch HTTP failure: slot={} status={} bytes={} src={}",
                 slot,

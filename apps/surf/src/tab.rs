@@ -508,6 +508,7 @@ pub(crate) struct TabState {
     pub(crate) search_instead: Option<String>,
     /// The server was refused; a warning covers the page.
     pub(crate) not_opened: Option<crate::not_opened::Refusal>,
+    pub(crate) other_browser: crate::other_browser::Notice,
     /// The document on its way answers a form that was posted.
     pub(crate) posted: bool,
     /// Parsed URL of the currently loaded page.
@@ -613,6 +614,7 @@ impl TabState {
             url_text: String::new(),
             search_instead: None,
             not_opened: None,
+            other_browser: Default::default(),
             posted: false,
             current_url: None,
             page_title: String::new(),

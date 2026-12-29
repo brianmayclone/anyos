@@ -1094,6 +1094,9 @@ fn script_load(
     );
     pool.close_all();
     crate::problems::request(&request.method, result.as_ref().map(|response| response.status));
+    if let Ok(response) = &result {
+        crate::other_browser::answered(&request.referrer.document, &url, response.status);
+    }
     let response = result.ok()?;
     if !matches!(request.method.as_str(), "GET" | "HEAD" | "OPTIONS") && (200..400).contains(&response.status) {
         invalidate_script(&key);

@@ -51,11 +51,15 @@ extern "C" fn update_auxiliary_tabs(_: u64) {
         ui::close_tab(index);
         if last { return; }
     }
-    while let Some((url, context)) = state().tabs.iter_mut().find_map(|tab| tab.popup.take()) {
+    while let Some((opener, url, context)) = state().tabs.iter_mut().find_map(|tab| {
+        let (url, context) = tab.popup.take()?;
+        Some((tab.current_url.as_ref().map(ui::format_url), url, context))
+    }) {
         if context.close_requested() { continue; }
         ui::add_tab();
         let st = state();
         st.tabs[st.active_tab].context = context;
+        st.tabs[st.active_tab].other_browser.opened_by = opener;
         tab::navigate(&url);
     }
     schedule_js_runtime_timer();

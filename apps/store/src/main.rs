@@ -951,6 +951,12 @@ fn main() {
             anyui::quit();
         }
     });
+    let mut args = [0; 256];
+    if let Some(name) = process::args(&mut args).strip_prefix("--show ") {
+        app().sidebar.search.set_text(name);
+        app().search = name.into();
+        app().filter();
+    }
     anyui::set_timer(100, poll);
     anyui::run();
 }

@@ -111,6 +111,7 @@ mod timer;
 mod tls;
 mod ui;
 mod not_opened;
+mod other_browser;
 mod ws;
 
 anyos_std::entry!(main);
@@ -236,6 +237,8 @@ struct AppState {
     /// an address that is being typed.
     url_shown: String,
     tab_bar_view: ui_lib::TabBar,
+    /// Room above the page for the bar that offers another browser.
+    other_browser_place: ui_lib::View,
     content_view: ui_lib::View,
     status_label: ui_lib::Label,
     /// DevTools window (Inspector / Console / Network / …).
@@ -1052,11 +1055,12 @@ fn main() {
 
     // Hamburger context menu.
     let menu_items = anyos_std::format!(
-        "{}|{}|-|{}|{}|-|{}|{}|-|{}|{}",
+        "{}|{}|-|{}|{}|{}|-|{}|{}|-|{}|{}",
         i18n::t("New Tab"),
         i18n::t("Close Tab"),
         i18n::t("Bookmarks"),
         i18n::t("Fullscreen"),
+        i18n::t("Open in another browser"),
         i18n::t("Settings"),
         i18n::t("Developer Tools"),
         i18n::t("About Surf"),
@@ -1070,6 +1074,12 @@ fn main() {
     tab_bar_view.set_dock(ui_lib::DOCK_TOP);
     tab_bar_view.set_size(0, 30);
     win.add(&tab_bar_view);
+
+    let other_browser_place = ui_lib::View::new();
+    other_browser_place.set_dock(ui_lib::DOCK_TOP);
+    other_browser_place.set_size(0, other_browser::HEIGHT);
+    other_browser_place.set_visible(false);
+    win.add(&other_browser_place);
 
     // ── DevTools window (Inspector / Console / Network / …) ────────────────
     let devtools = devtools::build();
@@ -1128,6 +1138,7 @@ fn main() {
             url_field,
             url_shown: String::new(),
             tab_bar_view,
+            other_browser_place,
             content_view,
             status_label,
             devtools,
@@ -1180,6 +1191,7 @@ fn main() {
         .menu(i18n::t("File"))
         .item(1, i18n::t("New Tab"), 0)
         .item(2, i18n::t("Close Tab"), 0)
+        .item(5, i18n::t("Open in another browser"), 0)
         .separator()
         .item_with_icon(printing::MENU_PRINT,
             &alloc::format!("{}\t{}+P", i18n::t("Print…"), i18n::t("Ctrl")),
@@ -1211,6 +1223,7 @@ fn main() {
                 ui::close_tab(st.active_tab);
             }
             3 => downloads::quit(),
+            5 => other_browser::open_current(),
             printing::MENU_PRINT => printing::current(),
             10 => bookmarks::add_current_page(),
             11 => bookmarks::open_bookmark_manager(),
@@ -1255,10 +1268,11 @@ fn main() {
             } // Close Tab
             3 => bookmarks::open_bookmark_manager(),
             4 => media::fullscreen::toggle(),
-            6 => settings::open_settings(),
-            7 => ui::toggle_devtools(),
-            9 => ui_lib::show_about(),
-            10 => downloads::quit(),
+            5 => other_browser::open_current(),
+            7 => settings::open_settings(),
+            8 => ui::toggle_devtools(),
+            10 => ui_lib::show_about(),
+            11 => downloads::quit(),
             _ => {}
         }
     });
@@ -1287,7 +1301,10 @@ fn main() {
         ui::switch_tab(e.index as usize);
     });
 
-    win.on_focus(|_| downloads::set_behind(false));
+    win.on_focus(|_| {
+        downloads::set_behind(false);
+        other_browser::look_again();
+    });
     win.on_blur(|_| downloads::set_behind(true));
     win.on_close_request(|_| {
         downloads::quit();
