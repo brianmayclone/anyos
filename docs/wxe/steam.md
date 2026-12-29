@@ -285,6 +285,35 @@ after converting the text to lowercase. Recounting the complete lines gave
 rates to the game.
 The earlier match, save and load results apply to the library launch.
 
+### File times in directory searches
+
+To investigate the 1601 save dates reported in #2392, build
+[windows_find_time.c](../../tests/compat/windows_find_time.c) with both
+MinGW targets using `-Os -static`. The probe writes one byte to a temporary
+file, sets access and modification times, closes it and opens it again.
+It checks the name and size in both searches before deleting the file.
+
+On 29 December 2026 both PE32 and PE32+ returned 96 on clean anyOS
+0.6.8375 (`6fe6ecbe7f40`). All nonzero times below are at 12:34:56 UTC
+in February 2024. The rows follow the four `FindTime` records in order.
+
+| Query | Creation | Last access | Last write |
+| --- | --- | --- | --- |
+| Reopened handle | 29 Feb | 28 Feb | 29 Feb |
+| `GetFileAttributesExW` | 29 Feb | 28 Feb | 29 Feb |
+| `FindFirstFileW` with the exact path | 29 Feb | 28 Feb | 29 Feb |
+| Directory search with `*` | Zero | Zero | 29 Feb |
+
+Exit bit 16 flags a write time mismatch, 32 an access time mismatch and
+64 a creation time different from the reopened handle. WXE uses the last
+write time as a substitute for creation time in direct queries. The directory
+entry supplies only the last write time, and `write_find_entry` leaves the
+other two fields at zero. Zero represents 1 January 1601 in FILETIME.
+The probe does not establish which field or query the game uses.
+The separate PE32 CRT probe in `windows_crt_search32.c` (#2578) checks
+the current zero fields in its optional `times` mode. Review those expectations
+when changing directory timestamps.
+
 ## Back to the Future offline
 
 On 28 and 29 December 2026 we started five preinstalled episodes directly in
