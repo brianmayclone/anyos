@@ -492,10 +492,13 @@ With makensis on PATH, run
 `python3 tests/compat/windows_nsis_probe.py --nvme --base build/common-base/clean --output build/nsis-first`
 from the repository root. Use a new output directory for each run. The test
 builds its own PE32 installer, starts an offline guest with four virtual CPUs
-and writes a private overlay. The installer copies its source as a sample
-file and creates an uninstaller. Removal requires the sample to exist.
-After shutdown the reader checks that both files are absent and reads back
-the six phase markers.
+and writes a private overlay. By default the installer copies its source as a
+sample file and creates an uninstaller. Add `--binary` to replace the sample
+with 1 MiB of reproducible binary data. Between the two timed processes the
+guest copies the installed file outside the installation directory. After
+removal, sync and shutdown the reader compares that copy byte for byte with
+the input, checks that the original and the uninstaller are absent and reads
+back the six phase markers.
 
 Guest times in milliseconds on clean 5ba6077909d8 with NSIS 3.10, NVMe and
 serial logging enabled were as follows.
@@ -514,6 +517,13 @@ Zero means the two GetTickCount samples fell in the same tick. The launcher
 can exit before the temporary Un.exe begins deleting files. Check both exit
 codes and use the later exit for the total. These two observations cover a
 small silent fixture only. They exclude boot, WXE setup and shell input.
+
+Two further runs with the copy check on the same baseline verified all
+971 source bytes and all 1,048,576 binary bytes. Setup took 132 and 135 ms
+respectively. Removal took 36 and 14 ms, including 35 and 13 ms through
+un.onInit. Most variation occurred before the deletion section. The extra
+copy changes the interval between processes, so these observations do not
+isolate the effect of file size.
 
 ### InstallShield component metadata in an MSI session (#2703)
 

@@ -44,6 +44,7 @@ def timings(log, records):
 def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
+    cli.add_argument("--binary", action="store_true", help="install a reproducible 1 MiB binary sample")
     args = cli.parse_args()
     base = args.base.resolve(strict=True)
     meta = json.loads((base / "manifest.json").read_text())
@@ -52,6 +53,9 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     source = Path(__file__).with_suffix(".nsi")
     shutil.copyfile(source, out / source.name)
+    payload = (hashlib.shake_256(b"anyOS NSIS test").digest(1 << 20)
+               if args.binary else source.read_bytes())
+    (out / "payload.bin").write_bytes(payload)
     subprocess.run(["makensis", "-V2", source.name], cwd=out, check=True)
     exe = out / SETUP
     print(meta["commit"], hashlib.sha256(exe.read_bytes()).hexdigest())
@@ -62,6 +66,8 @@ def main():
         guest.delay = .07
         guest.command("wxe setup", timeout=120)
         guest.command("wxe run " + DRIVE + SETUP, expected_status=0)
+        # Keep a copy outside the install directory for verification after shutdown.
+        guest.command("cp " + DRIVE + "NsProbe/sample.txt /ns-copy.bin", expected_status=0)
         data = guest.command("wxe run " + DRIVE + REMOVE, expected_status=0)
         # The launcher can exit while the temporary uninstaller is still running.
         worker = re.search(rb"/Un\.exe' -> T(\d+) ", data)
@@ -69,9 +75,12 @@ def main():
         done = rb"lxe exit: tid=" + worker[1] + rb" parent=\d+ code=\d+ "
         if not re.search(done, data):
             guest.wait(done, timeout=30)
+        guest.command("sync")
 
     marker = DRIVE + "ns-times.txt"
-    files = read(disk, [marker, DRIVE + "NsProbe/sample.txt", DRIVE + REMOVE])
+    files = read(disk, [marker, "/ns-copy.bin", DRIVE + "NsProbe/sample.txt", DRIVE + REMOVE])
+    check(files.pop("/ns-copy.bin", None) == payload, "installed content differs from input")
+    print("Verified payload", len(payload), hashlib.sha256(payload).hexdigest())
     check(set(files) == {marker}, f"missing timing file or incomplete removal: {list(files)}")
     (out / "times.txt").write_bytes(files[marker])
     print("Guest milliseconds", timings(guest.log.read_bytes(), files[marker]))

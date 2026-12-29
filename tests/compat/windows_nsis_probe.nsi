@@ -21,7 +21,7 @@ FunctionEnd
 Section
   !insertmacro mark install
   SetOutPath "$INSTDIR"
-  File /oname=sample.txt "windows_nsis_probe.nsi"
+  File /oname=sample.txt "payload.bin"
   WriteUninstaller "$INSTDIR\remove.exe"
   IfErrors failed
   !insertmacro mark installed
