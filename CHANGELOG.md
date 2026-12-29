@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Mouse Test leaves pointer and monitor readings unset until the first position is available (#2682).
+
 - Scrolling after the first click in a newly opened window works even if the pointer has not moved (#2684).
 
 - Mouse Test fits both columns and the click and wheel counters into the desktop at startup, including at 200% on 1024×768.

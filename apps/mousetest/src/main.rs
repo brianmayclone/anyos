@@ -46,8 +46,7 @@ struct AppState {
     canvas: ui::Canvas,
 
     /// Last cursor position in canvas-local coords.
-    cur_x: i32,
-    cur_y: i32,
+    cursor: Option<(i32, i32)>,
 
     /// Position trail for visualization (last N samples).
     trail: anyos_std::Vec<(i32, i32)>,
@@ -184,14 +183,15 @@ fn render_grid(s: &AppState) {
     }
 
     // Crosshair at current cursor.
-    if s.cur_x >= 0 && s.cur_x < cw && s.cur_y >= 0 && s.cur_y < ch {
-        canvas.fill_rect(0, s.cur_y, cw as u32, 1, COL_CROSSHAIR);
-        canvas.fill_rect(s.cur_x, 0, 1, ch as u32, COL_CROSSHAIR);
+    let Some((cx, cy)) = s.cursor else { return };
+    if cx >= 0 && cx < cw && cy >= 0 && cy < ch {
+        canvas.fill_rect(0, cy, cw as u32, 1, COL_CROSSHAIR);
+        canvas.fill_rect(cx, 0, 1, ch as u32, COL_CROSSHAIR);
         // Centre marker.
         let r = 6i32;
         canvas.draw_rect(
-            (s.cur_x - r).max(0),
-            (s.cur_y - r).max(0),
+            (cx - r).max(0),
+            (cy - r).max(0),
             (r * 2) as u32,
             (r * 2) as u32,
             COL_CROSSHAIR,
@@ -217,10 +217,11 @@ fn refresh_position_labels(s: &AppState) {
         .set_text(&anyos_std::i18n::tf("Window pos: ({}, {})", &[&(wx), &(wy)]));
     s.lbl_win_size
         .set_text(&anyos_std::i18n::tf("Window size: {}x{}", &[&(ww), &(wh)]));
+    let Some((cx, cy)) = s.cursor else { return };
     s.lbl_canvas_pos
-        .set_text(&anyos_std::i18n::tf("Canvas-local: ({}, {})", &[&(s.cur_x), &(s.cur_y)]));
+        .set_text(&anyos_std::i18n::tf("Canvas-local: ({}, {})", &[&(cx), &(cy)]));
 
-    let (dx, dy) = canvas_to_desktop(s, s.cur_x, s.cur_y);
+    let (dx, dy) = canvas_to_desktop(s, cx, cy);
     s.lbl_desktop_pos
         .set_text(&anyos_std::i18n::tf("Desktop: ({}, {})", &[&(dx), &(dy)]));
 
@@ -270,8 +271,7 @@ fn refresh_button_labels(s: &AppState) {
 
 fn handle_mouse_move(cx: i32, cy: i32) {
     let s = app();
-    s.cur_x = cx;
-    s.cur_y = cy;
+    s.cursor = Some((cx, cy));
     if s.trail.len() >= TRAIL_LEN {
         s.trail.remove(0);
     }
@@ -283,8 +283,7 @@ fn handle_mouse_move(cx: i32, cy: i32) {
 fn handle_mouse_down(cx: i32, cy: i32, button_mask: u32) {
     // With on_wheel installed the canvas delivers wheel events separately.
     let s = app();
-    s.cur_x = cx;
-    s.cur_y = cy;
+    s.cursor = Some((cx, cy));
     record_click(s, button_mask as u8);
     render_grid(s);
     refresh_button_labels(s);
@@ -322,6 +321,12 @@ fn handle_mouse_up(cx: i32, cy: i32, button_mask: u32) {
 
 fn handle_wheel(dz: i32) {
     let s = app();
+    let (cx, cy, _) = s.canvas.get_mouse();
+    if s.cursor != Some((cx, cy)) {
+        s.cursor = Some((cx, cy));
+        render_grid(s);
+        refresh_position_labels(s);
+    }
     if dz > 0 {
         s.wheel_up_events = s.wheel_up_events.saturating_add(1);
     } else if dz < 0 {
@@ -335,14 +340,14 @@ fn handle_wheel(dz: i32) {
     } else {
         "none"
     };
-    let (dx, dy) = canvas_to_desktop(s, s.cur_x, s.cur_y);
+    let (dx, dy) = canvas_to_desktop(s, cx, cy);
     let monitor = monitor_label(dx, dy);
     anyos_std::println!(
         "[mousetest] WHEEL {} dz={} canvas=({},{}) desktop=({},{}) {} up={} down={}",
         dir,
         dz,
-        s.cur_x,
-        s.cur_y,
+        cx,
+        cy,
         dx,
         dy,
         monitor,
@@ -371,12 +376,16 @@ fn monitor_label(dx: i32, dy: i32) -> String {
 
 fn one_second_tick() {
     let s = app();
-    let (dx, dy) = canvas_to_desktop(s, s.cur_x, s.cur_y);
+    let Some((cx, cy)) = s.cursor else {
+        anyos_std::println!("[mousetest] tick awaiting pointer");
+        return;
+    };
+    let (dx, dy) = canvas_to_desktop(s, cx, cy);
     let monitor = monitor_label(dx, dy);
     anyos_std::println!(
         "[mousetest] tick canvas=({},{}) desktop=({},{}) {} btn={} clicks={} wheel={}",
-        s.cur_x,
-        s.cur_y,
+        cx,
+        cy,
         dx,
         dy,
         monitor,
@@ -495,8 +504,7 @@ fn main() {
     unsafe {
         APP = Some(AppState {
             canvas: canvas.clone(),
-            cur_x: -1,
-            cur_y: -1,
+            cursor: None,
             trail: anyos_std::Vec::with_capacity(TRAIL_LEN),
             click: ClickInfo {
                 button: 0,
