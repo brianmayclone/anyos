@@ -171,8 +171,10 @@ pub fn create(name: &str) -> u32 {
     name_buf[..len].copy_from_slice(&name.as_bytes()[..len]);
 
     let mut pipes = PIPES.lock();
-    let replaced = pipes.iter().position(|p| pipe_name_eq(p, &name_buf, len))
-        .map(|index| pipes.swap_remove(index));
+    let replaced = pipes.iter().position(|p| pipe_name_eq(p, &name_buf, len)).map(|index| {
+        wake_readers(&mut pipes[index]);
+        pipes.swap_remove(index)
+    });
     pipes.push(Pipe {
         id,
         name: name_buf,
@@ -184,9 +186,7 @@ pub fn create(name: &str) -> u32 {
         guard,
     });
     drop(pipes);
-    if let Some(old) = replaced {
-        wake_readers(old.readers);
-    }
+    drop(replaced);
     id
 }
 
@@ -196,9 +196,7 @@ pub fn set_eof(pipe_id: u32) {
     let mut pipes = PIPES.lock();
     if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
         pipe.eof = true;
-        let readers = core::mem::take(&mut pipe.readers);
-        drop(pipes);
-        wake_readers(readers);
+        wake_readers(pipe);
     }
 }
 
@@ -207,9 +205,7 @@ pub fn set_reader_gone(pipe_id: u32) {
     let mut pipes = PIPES.lock();
     if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
         pipe.reader_gone = true;
-        let readers = core::mem::take(&mut pipe.readers);
-        drop(pipes);
-        wake_readers(readers);
+        wake_readers(pipe);
     }
 }
 
@@ -275,7 +271,7 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
         return 0;
     }
 
-    let (written, readers) = {
+    let written = {
         let mut pipes = PIPES.lock();
         if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
             match pipe.guard.turn(data) {
@@ -297,12 +293,12 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
             }
             pipe.buffer.extend(&data[..n]);
             pipe.guard.wrote(&data[..n]);
-            (n as u32, core::mem::take(&mut pipe.readers))
+            wake_readers(pipe);
+            n as u32
         } else {
             return u32::MAX;
         }
     };
-    wake_readers(readers);
 
     if notify_pty && written != u32::MAX && written != 0 {
         crate::ipc::pty::notify_input_pipe_written(pipe_id);
@@ -395,15 +391,19 @@ pub fn clear(pipe_id: u32) {
 pub fn close(pipe_id: u32) {
     let mut pipes = PIPES.lock();
     if let Some(index) = pipes.iter().position(|p| p.id == pipe_id && p.guard.may_read()) {
-        let pipe = pipes.swap_remove(index);
+        wake_readers(&mut pipes[index]);
+        let gone = pipes.swap_remove(index);
         drop(pipes);
-        wake_readers(pipe.readers);
+        drop(gone);
         crate::ipc::pty::input_closed(pipe_id);
     }
 }
 
-fn wake_readers(readers: Vec<u32>) {
-    for tid in readers {
+/// Taken off the list and woken under one lock, so with interrupts off. A
+/// thread that ended between the two would leave the readers asleep for good,
+/// they have no time limit. `wait_readable` takes the locks in the same order.
+fn wake_readers(pipe: &mut Pipe) {
+    for tid in pipe.readers.drain(..) {
         crate::task::scheduler::wake_thread(tid);
     }
 }
