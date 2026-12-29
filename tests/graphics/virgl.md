@@ -156,12 +156,27 @@ Der Test mit `--ignored --nocapture` misst nur den Vergleich auf der CPU.
 ### Fähigkeiten prüfen
 
 Die [vtest-Probe](virpipe_caps.rs) für #504 vergleicht die Kernelabfragen
-mit den Antworten einer `libvirpipe::Session` im selben Prozess. Mit
-`tests/compat/guest_probe.py` und `build_probe` als `vcaps` bauen,
-`libraries=("libvirpipe", "libsyscall")` angeben und die Datei über ein
-privates Overlay unter `/System/bin/vcaps` einspielen. Der Gast braucht
-VirGL mit Capset 2 und isolierten Kontexten. `vcaps` muss
-`VIRPIPE_CAPS_PASS` ausgeben und mit Code 0 enden.
+mit den Antworten einer `libvirpipe::Session` im selben Prozess.
+Der [Testlauf](virpipe_caps.py) baut `vcaps`, spielt es in ein privates
+Overlay ein und startet QEMU mit SDL im Offscreen-Modus. Er benötigt
+Mesa EGL mit llvmpipe, VirGL mit Capset 2 und isolierten Kontexten sowie
+die [gemeinsame Gastbasis](../../docs/compat-vms.md). Für jeden Lauf ein
+neues Ausgabeverzeichnis wählen.
+
+```sh
+. scripts/toolchain_env.sh
+python3 tests/graphics/virpipe_caps.py --build build/common-base/current \
+    --output build/virpipe-check
+```
+
+Der Test verlangt beide PASS-Meldungen, Exit 0 und ein fehlerfreies
+Ergebnis von `guest_diagnostics`. Bei einem Fehler bleibt das Overlay
+erhalten. Mit dem installierten QEMU ohne Venus meldete T24802 auf
+derselben LXE-Basis wie unten beide Erfolge einschließlich 324 Antwortbytes.
+Vor dem Programmstart bei 10069 ms meldete der Desktop bei 4252 ms einen
+Stillstand von 603 ms. Mesa EGL warnte beim Start vor der erzwungenen
+Softwarewahl bei expliziter Geräteauswahl. Der Test fordert llvmpipe an
+und fragt den tatsächlichen Host-Renderer nicht ab.
 
 Auf der LXE-Basis `6fe6ecbe7f40` (0.6.8375, 1af4:1050) mit Software-VirGL
 lieferte der Kernel 352 Wörter für Capset 2. Die Probe las die Anfragen
