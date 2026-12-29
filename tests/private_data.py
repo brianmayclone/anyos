@@ -1,4 +1,5 @@
 """The check before a release finds the builder's name, also in packed files, and does not repeat it."""
+import bz2
 import io
 import lzma
 import re
@@ -50,6 +51,14 @@ def chance():
     return data, re.search(rb"(?<![A-Za-z0-9])[A-Za-z]{2}(?![A-Za-z0-9])", data[100:-100])[0].decode()
 
 
+def long_archive(compress):
+    # Keep the trailing account name beyond the first KiB of compressed data.
+    payload = " ".join(str(n * n) for n in range(3000)).encode()
+    data = compress(payload)
+    assert len(data) > 1024
+    return data + b" built by jdoe "
+
+
 CASES = [
     (b"\0/home/jdoe/.cargo/registry\0", {"home folder", "account"}),
     (b"\0/build/anyos/kernel/src/main.rs\0", set()),
@@ -64,6 +73,8 @@ CASES = [
     (damaged([("bad", b"x" * 99), ("good", b"by jdoe " * 9)], "bad"), {"account"}),
     (damaged([("bad", b"x" * 99), ("jdoe", b"x" * 99)], "bad"), {"account"}),
     (lzma.compress(b"clean") + b"/home/jdoe/x", {"home folder", "account"}),
+    (long_archive(lzma.compress), {"account"}),
+    (long_archive(bz2.compress), {"account"}),
     (b"", set()),
 ]
 with tempfile.TemporaryDirectory() as folder:

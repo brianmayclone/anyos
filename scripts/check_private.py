@@ -106,8 +106,8 @@ def unpacked(data, name):
                         yield f"{name}: {entry.name}", archive.extractfile(entry).read(), None
         return
     with opener(io.BytesIO(bytes(data))) as file:
-        # The header of gzip can name a file, so its start always counts.
-        yield name + " (unpacked)", file.read(), (1024, len(data))
+        # Stream readers can ignore trailing bytes. Only ZIP entries supply exact ranges.
+        yield name + " (unpacked)", file.read(), None
 
 
 def search(data, name, wanted, depth=0):
