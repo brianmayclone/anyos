@@ -6,7 +6,7 @@
 //! on computers without the old interrupt lines the others can be silent too.
 use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
 use super::primary_rx::{become_worker, poll_as_worker, rest};
-use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// How often to look: seldom, and often for a while after a frame that nobody
 /// had announced.
@@ -26,6 +26,16 @@ impl Pace {
         self.quick = if found { QUICK_ROUNDS } else { self.quick.saturating_sub(1) };
         if self.quick > 0 { OFTEN } else { SELDOM }
     }
+}
+
+/// The worker has found frames lately that nobody had announced.
+static FOUND: AtomicBool = AtomicBool::new(false);
+
+/// Whether a program may sleep until its data arrives. With an adapter that
+/// does not announce frames it has to look for them itself, as the worker
+/// looks too seldom for a fast connection.
+pub(crate) fn wakes() -> bool {
+    super::primary_rx::announced() && !FOUND.load(Relaxed)
 }
 
 pub extern "C" fn run() {
@@ -48,7 +58,9 @@ pub extern "C" fn run() {
         }
         // Acknowledgements and repeated segments are due as well.
         super::maintain(&super::namespace::current());
-        let ticks = (pace.next(found) * timer_frequency_hz() / 1000).max(1);
+        let pause = pace.next(found);
+        FOUND.store(pace.quick > 0, Relaxed);
+        let ticks = (pause * timer_frequency_hz() / 1000).max(1);
         rest(timer_current_ticks().wrapping_add(ticks as u32));
     }
 }

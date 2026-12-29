@@ -340,20 +340,24 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
 
 /// What can wake a thread that waits for an object.
 pub(super) enum Kind {
-    Counter,
+    /// Whoever changes it wakes the thread.
+    Notifies,
+    /// The arrival of one of these signals
+    Signals(u64),
     Timer,
     /// The active watches with their events.
     Epoll(Vec<(FdKind, i16)>),
-    /// Nothing does.
-    Other,
+    /// It is gone.
+    Gone,
 }
 
 pub(super) fn kind(id: u32) -> Kind {
     match lookup(id).as_deref() {
-        Some(Object::Counter { .. }) => Kind::Counter,
+        Some(Object::Counter { .. } | Object::Inotify(_)) => Kind::Notifies,
+        Some(Object::Signal(signal)) => Kind::Signals(signal.mask()),
         Some(Object::Timer(_)) => Kind::Timer,
         Some(Object::Epoll(list)) => Kind::Epoll(active(&list.lock()).collect()),
-        _ => Kind::Other,
+        None => Kind::Gone,
     }
 }
 

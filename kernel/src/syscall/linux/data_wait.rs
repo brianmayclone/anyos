@@ -14,7 +14,7 @@ const POLLIN: i16 = 1;
 const POLLOUT: i16 = 4;
 /// More connections than this wait for the tick.
 const MOST: usize = 16;
-/// A socket can become one that wakes. After so many ticks, register again.
+/// An adapter can begin to announce its frames. After so many ticks, register again.
 const REGISTER_AGAIN: u32 = 128;
 const MOST_TIMERS: usize = 16;
 /// A safety net, in case a source forgets to wake.
@@ -30,9 +30,13 @@ pub(super) struct DataWait {
     /// What the caller added, and the epoll instance that it waits for.
     list: Vec<(FdKind, i16)>,
     instance: Option<u32>,
-    /// The list contains an epoll instance. Another thread can change what
-    /// that one contains.
-    nested: bool,
+    /// The sources have to be found again after a wake: another thread can
+    /// change the content of an epoll instance or connect a socket.
+    changes: bool,
+    /// Signals that a signalfd of the list reports
+    signals: u64,
+    /// The last sleep ended at once because of a signal.
+    signalled: bool,
     /// Every descriptor of the list can wake the thread.
     all_wake: bool,
     /// Sleeps for a tick since the last registration.
@@ -51,7 +55,8 @@ impl DataWait {
         self.timers.clear();
         self.list.clear();
         self.instance = None;
-        self.nested = false;
+        self.changes = false;
+        self.signals = 0;
         self.all_wake = true;
         self.fresh = true;
     }
@@ -113,7 +118,11 @@ impl DataWait {
                 self.waiter.add(Source::Data(pipe_id)) && self.waiter.add(Source::Room(pipe_id))
             }
             FdKind::LinuxEvent { id } => self.waiter.add(Source::Event(id)) && match event::kind(id) {
-                event::Kind::Counter => true,
+                event::Kind::Notifies => true,
+                event::Kind::Signals(set) => {
+                    self.signals |= set;
+                    true
+                }
                 event::Kind::Timer => {
                     let room = self.timers.len() < MOST_TIMERS && self.timers.try_reserve(1).is_ok();
                     if room {
@@ -122,10 +131,10 @@ impl DataWait {
                     room
                 }
                 event::Kind::Epoll(watches) => {
-                    self.nested = true;
+                    self.changes = true;
                     depth < 2 && watches.iter().all(|&(kind, events)| self.register(kind, events, depth + 1))
                 }
-                event::Kind::Other => false,
+                event::Kind::Gone => false,
             },
             FdKind::LinuxSocket { socket_id } => match socket::wakes(socket_id) {
                 // The end of the other side always counts, room only on demand.
@@ -134,6 +143,11 @@ impl DataWait {
                         && (events & POLLOUT == 0 || self.waiter.add(Source::Room(tx)))
                 }
                 Some(socket::Wakes::Listener(token)) => self.waiter.add(Source::Listener(token)),
+                Some(socket::Wakes::Inet(source, becomes)) => {
+                    self.changes |= becomes;
+                    self.waiter.add(Source::Socket(socket_id))
+                        && source.is_none_or(|source| self.waiter.add(source))
+                }
                 None => false,
             },
             _ => false,
@@ -152,8 +166,16 @@ impl DataWait {
     pub(super) fn sleep(&mut self, left: Option<u32>) {
         if self.all_wake && crate::arch::hal::interrupts_enabled() {
             if !core::mem::take(&mut self.fresh) {
-                self.waiter.sleep(timer_current_ticks().wrapping_add(self.longest(left)));
-                if self.nested {
+                let until = timer_current_ticks().wrapping_add(self.longest(left));
+                let slept = self.waiter.sleep_with_signals(until, self.signals);
+                // The caller has seen this signal and does not want it now,
+                // such as an edge-triggered one that nobody has read.
+                if !slept && core::mem::replace(&mut self.signalled, true) {
+                    crate::net::wait_for_poll_progress();
+                } else if slept {
+                    self.signalled = false;
+                }
+                if self.changes {
                     self.refresh();
                 }
             }
@@ -161,7 +183,7 @@ impl DataWait {
         }
         // Those that can wake the thread do so during the tick too.
         if self.waiter.changed() {
-            if self.nested {
+            if self.changes {
                 self.refresh();
             }
             return;

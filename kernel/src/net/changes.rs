@@ -3,6 +3,7 @@
 //! hold either NET_CONFIG or the NIC registry; readers never acquire those
 //! locks under HISTORY. No allocation or socket access on the producer path.
 use super::types::{Ipv4Addr, Ipv6Addr, NetConfig};
+use crate::ipc::watch::{notify, Source};
 use crate::sync::spinlock::Spinlock;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -79,6 +80,8 @@ pub(crate) fn publish(link: Link) -> Link {
     if history.link != Some(link) {
         history.link = Some(link);
         history.push(Change::Link(link));
+        drop(history);
+        notify(Source::Devices);
     }
     link
 }
@@ -128,6 +131,8 @@ pub(super) fn ipv4(cfg: &NetConfig, ip: Ipv4Addr, mask: Ipv4Addr) {
             added: true,
         });
     }
+    drop(history);
+    notify(Source::Devices);
 }
 
 pub(super) fn ipv6(cfg: &NetConfig, ip: Ipv6Addr, prefix: u8) {
@@ -152,6 +157,8 @@ pub(super) fn ipv6(cfg: &NetConfig, ip: Ipv6Addr, prefix: u8) {
             added: true,
         });
     }
+    drop(history);
+    notify(Source::Devices);
 }
 
 pub(crate) fn next_sequence() -> u64 {

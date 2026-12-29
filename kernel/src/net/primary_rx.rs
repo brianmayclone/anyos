@@ -65,6 +65,14 @@ const MOST: usize = 256;
 const MOST_OF_WORKER: usize = 4096;
 /// Thread of the worker, 0 without one. Then nobody can take over.
 static WORKER: AtomicU32 = AtomicU32::new(0);
+/// An interrupt has brought frames.
+static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+
+/// Whether an adapter tells by itself that frames have arrived. Otherwise
+/// somebody has to look all the time.
+pub(super) fn announced() -> bool {
+    ANNOUNCED.load(Ordering::Relaxed)
+}
 
 pub(super) fn become_worker() {
     WORKER.store(current_tid(), Ordering::Release);
@@ -109,6 +117,9 @@ fn poll(as_worker: bool) -> bool {
         // Before the attempt: whoever holds the lock now looks at it later.
         AGAIN.store(true, Ordering::SeqCst);
         found |= poll_once(as_worker);
+        if found && !as_worker && !crate::arch::hal::interrupts_enabled() {
+            ANNOUNCED.store(true, Ordering::Relaxed);
+        }
         // Taken by us, and nobody came since, or somebody else asks now.
         if !AGAIN.load(Ordering::SeqCst) || FETCH.is_locked() {
             return found;
