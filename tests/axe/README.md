@@ -23,6 +23,12 @@ Unciv opened at 984×553 and the other three at 420×629.
   a tile and ended the turn, the tutorial asked the player to select
   their kingdom again. The log also contained four `SPIN TIMEOUT` messages
   for network locks (219, 185, 180 and 175 ms). Play continued.
+  After an offline cold boot, the same user ran
+  `axe open de.sesu8642.feudaltactics`. The game logged
+  `GameController loading latest autosave`. Before any in-game click,
+  the island and “Your turn – select a kingdom.” prompt were visible
+  again. The tutorial dialog from the end of the previous run was absent.
+  The test did not complete another turn.
 * The Store provided Shattered Pixel Dungeon 4.0.4. Selecting the warrior
   and continuing past the sewers introduction opened the first room with
   the movement prompt. The test closed the window there. Four network lock
