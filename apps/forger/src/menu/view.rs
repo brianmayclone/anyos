@@ -182,7 +182,6 @@ impl View<'_> {
     #[allow(clippy::too_many_arguments)]
     fn line(&mut self, x: i32, y: i32, w: i32, hint: &str, text: &mut String, most: usize, hidden: bool) -> bool {
         let (chosen, _) = self.control(x, y, w, 34);
-        crate::touch::field([x, y, w, 34], chosen);
         if chosen {
             self.writing = true;
             if self.input.erase {
@@ -197,6 +196,7 @@ impl View<'_> {
                 }
             }
         }
+        crate::touch::field([x, y, w, 34], chosen, text, most);
         self.p.fill(x, y, w, 34, 8, 0x70000000);
         self.p.frame(x, y, w, 34, 8, 1.0, if chosen { ACCENT } else { 0x48FFFFFF });
         let dots: String = if hidden { text.chars().map(|_| '•').collect() } else { String::new() };

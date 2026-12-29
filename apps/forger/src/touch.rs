@@ -67,7 +67,14 @@ pub fn clear_fields() {
     COUNT.store(0, Relaxed);
 }
 
-pub fn field([x, y, w, h]: [i32; 4], chosen: bool) {
+// Keep the game text private. The keyboard only needs the space taken
+// by each existing character to give that space back on Backspace.
+const LONGEST: usize = 160;
+static WIDTHS: [[core::sync::atomic::AtomicU8; LONGEST]; 8] =
+    [const { [const { core::sync::atomic::AtomicU8::new(0) }; LONGEST] }; 8];
+static LIMITS: [AtomicI32; 8] = [const { AtomicI32::new(0) }; 8];
+
+pub fn field([x, y, w, h]: [i32; 4], chosen: bool, text: &str, most: usize) {
     if !on() || w <= 0 || h <= 0 {
         return;
     }
@@ -76,6 +83,14 @@ pub fn field([x, y, w, h]: [i32; 4], chosen: bool) {
         for (slot, value) in field.iter().zip([x, y, w, h, chosen as i32]) {
             slot.store(value, Relaxed);
         }
+        let mut widths = WIDTHS[i].iter();
+        for (c, slot) in text.chars().zip(&mut widths) {
+            slot.store(c.len_utf8() as u8, Relaxed);
+        }
+        if let Some(end) = widths.next() {
+            end.store(0, Relaxed);
+        }
+        LIMITS[i].store(if most <= LONGEST { most as i32 } else { 0 }, Relaxed);
         COUNT.store(i + 1, Relaxed);
     }
 }
