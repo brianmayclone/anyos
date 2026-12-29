@@ -53,6 +53,8 @@ The **anyui** framework is a Windows Forms-inspired UI toolkit providing 44 cont
   - [ScrollView](#scrollview)
   - [Sidebar](#sidebar)
   - [NavigationBar](#navigationbar)
+  - [TileGrid](#tilegrid)
+  - [SuggestionList](#suggestionlist)
   - [TabBar](#tabbar)
   - [Toolbar](#toolbar)
   - [Alert](#alert)
@@ -1325,6 +1327,42 @@ Top navigation bar container.
 ```rust
 NavigationBar::new(title: &str) -> Self
 ```
+
+### TileGrid
+
+Large tiles with a picture and a name, for places that are opened often. Tiles
+can be dragged, or moved with Ctrl and an arrow key.
+
+```rust
+TileGrid::new() -> Self
+fn set_tiles(&self, tiles: impl Iterator<Item = (&str, bool)>, pinned_menu: &ContextMenu, adding: bool)
+fn set_picture(&self, tile: usize, pixels: &[u32], w: u32, h: u32, kind: TilePicture)
+fn full_height(&self, width: u32) -> u32
+fn pressed(&self) -> Option<usize>    // The tile a context menu belongs to
+fn on_open(&self, f)                  // Click or Enter, the plus has the number behind the last tile
+fn on_remove(&self, f)                // Delete key
+fn on_move(&self, f: impl FnMut(from, to))
+```
+
+`true` in `set_tiles` shows a pin and gives the tile `pinned_menu`. The other
+tiles use the menu of `set_context_menu`. Set the tiles anew after a move.
+
+### SuggestionList
+
+A card with suggestions below a field, inside the window. The field keeps the
+keyboard, and the app calls `step` for the arrow keys.
+
+```rust
+SuggestionList::new() -> Self
+fn show(&self, typed: &str, rows: impl Iterator<Item = Suggestion>)  // Hidden without rows
+fn step(&self, down: bool, rows: usize) -> Option<usize>
+fn chosen(&self) -> Option<usize>
+fn on_open(&self, f)                  // A row was clicked
+struct Suggestion { icon: &str, text: &str, remark: &str }
+```
+
+Add it to the window last and without docking. It is `MARGIN` wider than its
+card on both sides, for the shadow. Typed words are bold.
 
 ### TabBar
 
