@@ -410,6 +410,34 @@ fn the_shore_of_a_pond_ends_at_what_stands_beside_it() {
     assert!(meets);
 }
 
+/// Moss was an ordinary block once. Whoever was saved on it, stands in a hill
+/// of today.
+#[test]
+fn feet_of_an_old_world_come_out_of_the_ground() {
+    let mut w = wild();
+    let [x, z] = columns(&w).into_iter().find(|[x, z]| Slope::of(&w, *x, *z).is_none() && (0..9).all(|i| w.natural(x + i % 3 - 1, z + i / 3 - 1) == w.natural(*x, *z))).unwrap();
+    let y = w.natural(x, z);
+    for i in 0..9 {
+        w.set_block(x + i % 3 - 1, y + 1, z + i / 3 - 1, if i == 4 { block::AIR } else { block::GRASS });
+    }
+    w.set_block(x, y, z, block::MOSS);
+    w.chunks.values_mut().for_each(|c| c.survey());
+    let at = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+    let size = [0.3, 1.8];
+    assert_eq!(relief::tread(&w, at, at), Tread::Wall);
+    let out = relief::way_out(&w, at, size).unwrap();
+    assert!(out[0] == at[0] && out[2] == at[2] && out[1] > at[1] + 0.6, "{out:?}");
+    assert!(matches!(relief::tread(&w, out, out), Tread::Ground(g) if (g - out[1]).abs() < 0.001));
+    assert_eq!(relief::way_out(&w, out, size), None, "once is enough");
+    // Beside it where something is above, and never out of a cave.
+    w.set_block(x, y + 3, z, block::LEAVES);
+    let out = relief::way_out(&w, at, size).unwrap();
+    assert!((out[0] != at[0] || out[2] != at[2]) && relief::tread(&w, out, out) != Tread::Wall);
+    w.set_block(x, y + 3, z, block::AIR);
+    w.set_block(x, y - 1, z, block::AIR);
+    assert_eq!(relief::way_out(&w, [at[0], y as f32 - 1.0, at[2]], size), None);
+}
+
 #[test]
 fn plants_and_crowns_leave_a_cliff_as_it_is() {
     for on in [block::FERN, block::LEAVES, block::NEEDLES] {

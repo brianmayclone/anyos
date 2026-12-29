@@ -701,6 +701,14 @@ impl Creature {
                         self.vel[axis] = 0.0;
                         continue;
                     }
+                    Tread::Wall => {
+                        let (half, height) = self.size();
+                        if let Some(place) = relief::way_out(world, self.pos, [half.min(0.36), height]) {
+                            next = place;
+                            self.vel[1] = 0.0;
+                            self.grounded = true;
+                        }
+                    }
                     Tread::Ground(ground) if next[1] < ground || stood && self.vel[1] <= 0.0 && next[1] - ground < 0.3 => {
                         next[1] = ground;
                         self.vel[1] = self.vel[1].max(0.0);
