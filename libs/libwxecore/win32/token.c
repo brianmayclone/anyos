@@ -1412,7 +1412,6 @@ static int descriptor_view(const WxeDescriptor *d, WxeDescriptor *view) {
     return 1;
 }
 
-#ifdef _M_IX86
 u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
     WxeDescriptor sd;
     if (!descriptor_view(d, &sd)) return 1338;
@@ -1420,6 +1419,24 @@ u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
     if (sd.group || sd.sacl || (sd.control & ~0x150cu) || !(sd.control & 4)) return 50;
     if (sd.owner && !wxe_root_owner(sd.owner)) return 50;
     return wxe_list_mode(sd.dacl, 1, UINT32_MAX, mode);
+}
+
+#ifdef _M_X64
+DISPATCH_IMPORT int WxeMakeDirectory(const u16 *);
+DISPATCH_IMPORT u32 WxeFileRights(const u16 *, u32, u32);
+typedef struct {
+    u32 length;
+    const WxeDescriptor *descriptor;
+    int inherit;
+} DirectoryAttributes;
+
+int WIN(WxeCreateDirectory, 8) WxeCreateDirectory(const u16 *path, const DirectoryAttributes *attrs) {
+    if (attrs && attrs->length != sizeof(*attrs)) return error(87);
+    if (!attrs || !attrs->descriptor) return WxeMakeDirectory(path);
+    u32 mode;
+    u32 status = wxe_directory_mode(attrs->descriptor, &mode);
+    if (status) return error(status);
+    return WxeFileRights(path, mode, 0);
 }
 #endif
 

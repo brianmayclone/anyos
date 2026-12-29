@@ -42,8 +42,10 @@ enum { STOPPED = 1, RUNNING = 4, DONE = 200 };
 // WXE maps f00 to two full grants (setup and root). f11 adds read
 // grants for the setup group and Everyone. A full public grant must
 // never reach the root of C: through the setup exception.
+typedef struct { U length; void *descriptor; int inherit; } Attributes;
+
 static U mode(const W *sddl, U grants) {
-    struct { U length; void *descriptor; int inherit; } attrs = {sizeof attrs, 0, 0};
+    Attributes attrs = {sizeof attrs, 0, 0};
     if (sddl && !ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, &attrs.descriptor, 0))
         return 21;
     int created = CreateDirectoryW(FOLDER, sddl ? &attrs : 0);
@@ -96,7 +98,21 @@ static U directories(void) {
     result = mode(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;WD)", 4);
     if (result) return 200 + result;
     result = mode(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 2);
-    return result ? 300 + result : DONE;
+    if (result) return 300 + result;
+
+    Attributes attrs = {sizeof attrs - 1, 0, 0};
+    if (CreateDirectoryW(FOLDER, &attrs) || GetLastError() != 87) return 401;
+    attrs.length = sizeof attrs;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;FA;;;BA)(A;;FA;;;SY)", 1, &attrs.descriptor, 0)) return 402;
+    // A non-inheriting list cannot be represented by a directory mode.
+    int created = CreateDirectoryW(FOLDER, &attrs);
+    U code = GetLastError();
+    LocalFree(attrs.descriptor);
+    if (created || code != 50) return 403;
+    attrs.descriptor = 0;
+    if (!CreateDirectoryW(FOLDER, &attrs) || !RemoveDirectoryW(FOLDER)) return 404;
+    return DONE;
 }
 
 static U __stdcall control(U code, U event, void *data, void *context) {

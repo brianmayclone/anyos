@@ -161,6 +161,25 @@ each created a directory, received 183 on a second attempt, wrote one byte,
 received 145 on removal with the file present, then deleted the file and
 removed the empty directory. Both probes exited with code 0.
 
+The extended directory probe also checks the returned access lists for
+a direct child of the drive root. On 29 December 2026 the same two test
+executables ran on three private overlays of clean 0.6.8685 (`5ba6077909d8`).
+
+| Directory test | PE32 exit | PE32+ exit |
+| --- | --- | --- |
+| Unmodified kernel and WXE | 324 | 324 |
+| Kernel preserves private mode ([#2673](https://github.com/brianmayclone/anyos/issues/2673)) | 0 | 324 |
+| Same kernel and [PE32+ attribute handling](https://github.com/brianmayclone/anyos/issues/2680) | 0 | 0 |
+
+Exit 324 means the private directory's access list had an unexpected
+entry count. With both changes, `CreateDirectoryW` preserved `0xf00`
+(full access for setup and root only). The default and a request for
+`0xfff` both produced `0xf11`, adding read access for the setup group
+and everyone. Both widths checked the SIDs and masks. A further run
+also checked an invalid structure size (87), a non-inheriting list (50)
+and an attributes structure without a descriptor (success). These were
+service probes. We did not repeat the Office installation with these changes.
+
 The MSI worker keeps the last absolute assignment to each value in the
 shared machine SYSTEM branch. It uses that plan for publication, strict
 type and byte verification, rollback and removal. Key creation and relative
