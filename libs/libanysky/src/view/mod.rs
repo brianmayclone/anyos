@@ -10,6 +10,7 @@ pub mod ground;
 pub mod light;
 pub mod loco;
 pub mod letters;
+mod models;
 pub mod photo;
 pub mod plates;
 pub mod rail;

@@ -26,7 +26,7 @@ impl Camera {
         let most = SIDE as f32;
         (g.0[0], g.0[2]) = (g.0[0].clamp(0.0, most), g.0[2].clamp(0.0, most));
         g.2 = g.2.clamp(0.16, 1.45);
-        g.3 = g.3.clamp(6.0, 95.0);
+        g.3 = g.3.clamp(3.2, 95.0);
         let k = (dt * 9.0).min(1.0);
         self.at = mix3(self.at, g.0, k);
         self.turn = mix(self.turn, g.1, k);
@@ -44,8 +44,19 @@ impl Camera {
         add(self.at, scale([s * cos(self.tilt), sin(self.tilt), c * cos(self.tilt)], self.far))
     }
     pub fn view(&self) -> M4 {
-        let near = (self.far * 0.05).max(0.3);
+        let near = (self.far * 0.05).max(0.2);
         mul(&perspective(FOV, self.size[0] / self.size[1], near, 420.0), &look(self.eye(), self.at))
+    }
+    /// How large one pixel is at this distance.
+    pub fn pixel(&self, far: f32) -> f32 {
+        2.0 * sin(FOV / 2.0) / cos(FOV / 2.0) * far.max(0.5) / self.size[1]
+    }
+    pub fn sight(&self) -> Sight {
+        let m = self.view();
+        let row = |k: usize| [m[k], m[k + 4], m[k + 8], m[k + 12]];
+        let w = row(3);
+        let edge = |k: usize, sign: f32| { let r = row(k); core::array::from_fn(|i| w[i] + sign * r[i]) };
+        Sight([edge(0, 1.0), edge(0, -1.0), edge(1, 1.0), edge(1, -1.0)])
     }
     /// Direction through a point of the screen, -1 to 1 from left below.
     pub fn ray(&self, x: f32, y: f32) -> V3 {
@@ -71,6 +82,19 @@ impl Camera {
         let w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
         let q = point(&m, p);
         (w > 0.1).then(|| [(q[0] / w + 1.0) / 2.0 * self.size[0], (1.0 - q[1] / w) / 2.0 * self.size[1]])
+    }
+}
+
+/// The four sides of what the camera sees.
+pub struct Sight([[f32; 4]; 4]);
+
+impl Sight {
+    /// Whether some of the box between these corners may be on the screen.
+    pub fn has(&self, lo: V3, hi: V3) -> bool {
+        self.0.iter().all(|p| {
+            let far = |k: usize| p[k] * if p[k] > 0.0 { hi[k] } else { lo[k] };
+            far(0) + far(1) + far(2) + p[3] > 0.0
+        })
     }
 }
 

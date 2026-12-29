@@ -226,7 +226,7 @@ fn drawing(scale: f32, put: &mut dyn FnMut(usize, usize, [f32; 4])) {
 }
 
 fn fine() -> Shape {
-    Shape { fine: true, ..Shape::default() }
+    Shape::new(Detail::BEST)
 }
 fn gear(teeth: usize, spokes: usize) -> Shape {
     let mut s = fine();

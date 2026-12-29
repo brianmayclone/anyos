@@ -38,14 +38,14 @@ fn works(s: &mut Shape, at: V3, r: f32) {
 }
 
 /// Engine and tender as one piece, to look at.
-pub fn large(fine: bool) -> Shape {
-    let mut s = engine(fine);
-    s.append(&tender(fine));
+pub fn large(how: Detail) -> Shape {
+    let mut s = engine(how);
+    s.append(&tender(how));
     s
 }
 
-pub fn tender(fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn tender(how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     s.paint(IRON).block([-1.55, 0.18, 0.0], [0.92, 0.08, 0.50]);
     s.paint(OLD).block([-1.55, 0.26, 0.0], [0.88, 0.36, 0.56]);
@@ -68,8 +68,8 @@ pub fn tender(fine: bool) -> Shape {
     shape
 }
 
-pub fn engine(fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn engine(how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     const Y: f32 = 0.60;
     const R: f32 = 0.235;
@@ -229,8 +229,8 @@ pub fn engine_moving(s: &mut Shape, roll: f32) {
     }
 }
 
-pub fn small(fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn small(how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     const TEAL: Paint = [0.24, 0.42, 0.38, 0.75];
     const Y: f32 = 0.56;

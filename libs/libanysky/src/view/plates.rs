@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use super::buildings;
 use super::dress::{self, Part};
 use super::letters::{Font, Letters, WHITE};
-use super::shape::{Shape, FLOATS};
+use super::shape::{Detail, Shape};
 use super::vehicles;
 use crate::math::*;
 use crate::rules::{goods, kinds, Good, Kind};
@@ -243,12 +243,12 @@ pub fn icons() -> Vec<u8> {
         n += 1;
     };
     for good in goods::ALL {
-        let mut s = Shape { fine: true, ..Shape::default() };
+        let mut s = Shape::new(Detail::BEST);
         vehicles::piece(&mut s, good);
         add(&s);
     }
     for kind in kinds::ALL {
-        let mut s = buildings::model(kind, 1, 1, false);
+        let mut s = buildings::model(kind, 1, 1, Detail { fine: false, dot: 0.0 });
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
@@ -260,7 +260,7 @@ pub fn icons() -> Vec<u8> {
 
 fn tool_shape(tool: usize) -> Shape {
     use super::shape::*;
-    let mut shape = Shape { fine: true, ..Shape::default() };
+    let mut shape = Shape::new(Detail::BEST);
     let s = &mut shape;
     match tool {
         0 => {

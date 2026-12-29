@@ -166,6 +166,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "LargeEngine" => Craft::LargeEngine,
                     "SmallEngine" => Craft::SmallEngine,
                     "Track" => Craft::Track,
+                    "People" => Craft::People(1),
+                    "Finer" => Craft::People(2),
                     _ => Craft::Ship(0),
                 };
                 stage.session.show(craft, [num(2), num(3), num(4)], num(5), num(6));

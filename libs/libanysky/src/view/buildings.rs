@@ -162,9 +162,8 @@ pub(super) fn crate_box(s: &mut Shape, at: V3, k: f32) {
     s.paint(BRASS).block([at[0], at[1] + k * 0.42, at[2]], [k * 1.04, k * 0.14, k * 1.04]);
 }
 
-/// `fine`: rounder, for real graphics cards.
-pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     let [w, d] = kind.spec().size.map(|v| v as f32);
     if kind != Kind::Solar {
@@ -502,7 +501,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
         }
         Kind::Tank => {
             let (at, r, high) = tanks::TANK;
-            tanks::bubbles(s, at, r, high * 0.78, t, if s.far { 10 } else { 34 }, [0.80, 1.0, 0.55, 1.75]);
+            tanks::bubbles(s, at, r, high * 0.78, t, if s.far() { 10 } else { 34 }, [0.80, 1.0, 0.55, 1.75]);
         }
         Kind::Kitchen => {
             s.within(mul(&moved([0.78, 0.74, 0.35]), &turned(1, t * 2.0)), |s| { s.paint(WOOD).tube([0.05, 0.0, 0.0], [0.14, 0.34, 0.0], 0.025, 0.025, 5); });

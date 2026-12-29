@@ -67,24 +67,51 @@ fn skin_of(p: Paint) -> f32 {
     }
 }
 
+/// How exactly something is built.
+#[derive(Clone, Copy)]
+pub struct Detail {
+    /// Rounder and with surfaces, for real graphics cards.
+    pub fine: bool,
+    /// How large a pixel is there. What is smaller is left out, 0 shows all.
+    pub dot: f32,
+}
+
+impl Detail {
+    pub const BEST: Detail = Detail { fine: true, dot: 0.0 };
+}
+
 pub struct Shape {
     pub v: Vec<f32>,
     pub m: M4,
     pub paint: Paint,
     pub skin: f32,
-    /// Rounder. For shapes that are built once, not for every picture.
+    /// As in `Detail`.
     pub fine: bool,
-    /// Too far away for cleats, bolts and small gears.
-    pub far: bool,
+    pub dot: f32,
 }
 
 impl Default for Shape {
     fn default() -> Self {
-        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, far: false }
+        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0 }
     }
 }
 
 impl Shape {
+    pub fn new(how: Detail) -> Shape {
+        Shape { fine: how.fine, dot: how.dot, ..Shape::default() }
+    }
+    /// How large something is on the screen, in pixels.
+    fn pixels(&self, size: f32) -> f32 {
+        if self.dot <= 0.0 { 1e6 } else { size * length([self.m[0], self.m[1], self.m[2]]) / self.dot }
+    }
+    /// Nobody would see it. Lamps are always seen.
+    fn tiny(&self, size: f32) -> bool {
+        self.dot > 0.0 && self.paint[3] <= 1.0 && self.pixels(size) < 1.0
+    }
+    /// Too far away for cleats, bolts and small gears.
+    pub fn far(&self) -> bool {
+        self.dot > 0.015
+    }
     pub fn count(&self) -> i32 {
         (self.v.len() / FLOATS) as i32
     }
@@ -98,8 +125,10 @@ impl Shape {
         self.skin = skin;
         self
     }
-    fn round(&self, sides: usize) -> usize {
-        if self.fine && sides >= 6 { sides * 2 } else { sides }
+    /// So many sides that a circle of this radius looks round.
+    fn round(&self, sides: usize, r: f32) -> usize {
+        let most = if self.fine && sides >= 6 { sides * 2 } else { sides };
+        if self.dot <= 0.0 { most } else { most.min((sqrt(self.pixels(r)) * 3.0) as usize + 3) }
     }
     /// Do something in a place of its own.
     pub fn within(&mut self, m: M4, f: impl FnOnce(&mut Shape)) -> &mut Self {
@@ -174,12 +203,18 @@ impl Shape {
     }
     /// A box whose top is smaller or larger by this factor.
     pub fn taper(&mut self, [x, y, z]: V3, [w, h, d]: V3, top: f32) -> &mut Self {
+        if self.tiny(w.max(h).max(d)) {
+            return self;
+        }
         let (a, b) = (w / 2.0, d / 2.0);
         let (c, e) = (a * top, b * top);
         let lo = [[x - a, y, z - b], [x + a, y, z - b], [x + a, y, z + b], [x - a, y, z + b]];
         let hi = [[x - c, y + h, z - e], [x + c, y + h, z - e], [x + c, y + h, z + e], [x - c, y + h, z + e]];
         self.quad([hi[3], hi[2], hi[1], hi[0]]);
-        self.quad([lo[0], lo[1], lo[2], lo[3]]);
+        // From far away nobody sees what looks down.
+        if self.dot <= 0.0 || self.m[5] <= 0.9 * length([self.m[4], self.m[5], self.m[6]]) {
+            self.quad([lo[0], lo[1], lo[2], lo[3]]);
+        }
         for i in 0..4 {
             let k = (i + 1) % 4;
             self.quad([lo[k], lo[i], hi[i], hi[k]]);
@@ -205,9 +240,13 @@ impl Shape {
     /// A body turned around the y axis from heights and radii, bottom first.
     /// `soft`: light flows over the edges.
     pub fn lathe(&mut self, c: V3, profile: &[[f32; 2]], sides: usize, soft: bool) -> &mut Self {
-        let sides = self.round(sides);
-        let k = 1.0 / SIZES[self.skin as usize & 15];
         let most = profile.iter().fold(0.0f32, |m, p| m.max(p[1]));
+        let high = profile.iter().fold(0.0f32, |m, p| m.max((p[0] - profile[0][0]).abs()));
+        if self.tiny(high.max(most * 2.0)) {
+            return self;
+        }
+        let sides = self.round(sides, most);
+        let k = 1.0 / SIZES[self.skin as usize & 15];
         let turns = floor(TAU * most * k + 0.5).max(1.0);
         let slope = |i: usize| -> [f32; 2] {
             let (a, b) = (profile[i], profile[i + 1]);
@@ -241,12 +280,16 @@ impl Shape {
     }
     /// A round body from one point to another.
     pub fn tube(&mut self, from: V3, to: V3, r0: f32, r1: f32, sides: usize) -> &mut Self {
+        if self.tiny(length(sub(to, from)).max(r0.max(r1) * 2.0)) {
+            return self;
+        }
         let axis = normalize(sub(to, from));
         let help = if axis[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         let u = normalize(cross(help, axis));
         let v = cross(axis, u);
         let slope = (r0 - r1) / length(sub(to, from)).max(1e-4);
-        let sides = self.round(sides);
+        let sides = self.round(sides, r0.max(r1));
+        let ends = self.pixels(r0.max(r1)) > 1.2;
         let k = 1.0 / SIZES[self.skin as usize & 15];
         let (turns, far) = (floor(TAU * r0.max(r1) * k + 0.5).max(1.0), length(sub(to, from)) * k);
         let boards = self.skin == PLANKS;
@@ -266,10 +309,10 @@ impl Shape {
                 ([[a, 0.0], [b, 0.0], [b, far], [a, far]], [s, t, t, s])
             };
             self.quad_uv([at(from, d, r0), at(from, e, r0), at(to, e, r1), at(to, d, r1)], [n, m, m, n], uv, t);
-            if r1 > 0.0 {
+            if r1 > 0.0 && ends {
                 self.tri([to, at(to, d, r1), at(to, e, r1)], [axis; 3]);
             }
-            if r0 > 0.0 {
+            if r0 > 0.0 && ends {
                 self.tri([from, at(from, e, r0), at(from, d, r0)], [scale(axis, -1.0); 3]);
             }
         }
@@ -281,7 +324,11 @@ impl Shape {
     }
     /// The part of an ellipsoid between two heights, -1 to 1.
     pub fn cap(&mut self, c: V3, r: V3, sides: usize, rows: usize, low: f32, high: f32) -> &mut Self {
-        let (sides, rows) = (self.round(sides), if self.fine { rows * 2 } else { rows });
+        let most = r[0].max(r[1]).max(r[2]);
+        if self.tiny(most * 2.0) {
+            return self;
+        }
+        let (sides, rows) = (self.round(sides, most), self.round(rows.max(6), most * (high - low) / 4.0).min(if self.fine { rows * 2 } else { rows }));
         let k = 1.0 / SIZES[self.skin as usize & 15];
         let turns = floor(TAU * r[0].max(r[2]) * k + 0.5).max(1.0);
         let row = |j: usize| {
@@ -316,15 +363,18 @@ impl Shape {
     }
     /// A ring around the y axis.
     pub fn ring(&mut self, c: V3, big: f32, small: f32, sides: usize) -> &mut Self {
-        const ROUND: usize = 6;
-        let sides = self.round(sides);
+        if self.tiny(small * 3.5) {
+            return self;
+        }
+        let round = match self.pixels(small) { p if p < 1.0 => 3, p if p < 2.5 => 4, _ => 6 };
+        let sides = self.round(sides, big);
         let at = |i: usize, j: usize| {
-            let (a, b) = (i as f32 * TAU / sides as f32, j as f32 * TAU / ROUND as f32);
+            let (a, b) = (i as f32 * TAU / sides as f32, j as f32 * TAU / round as f32);
             let n = [cos(a) * cos(b), sin(b), -sin(a) * cos(b)];
             ([c[0] + cos(a) * big + n[0] * small, c[1] + n[1] * small, c[2] - sin(a) * big + n[2] * small], n)
         };
         for i in 0..sides {
-            for j in 0..ROUND {
+            for j in 0..round {
                 let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
                 self.quad_n(q.map(|t| t.0), q.map(|t| t.1));
             }
@@ -333,7 +383,13 @@ impl Shape {
     }
     /// A toothed wheel around the z axis with spokes and hub.
     pub fn gear(&mut self, r: f32, thick: f32, teeth: usize) -> &mut Self {
+        if self.tiny(r * 2.0) {
+            return self;
+        }
         let half = thick / 2.0;
+        if self.pixels(r) < 5.0 {
+            return self.tube([0.0, 0.0, -half], [0.0, 0.0, half], r * 0.92, r * 0.92, 8);
+        }
         let n = teeth * 4;
         let inner = r * 0.62;
         let at = |i: usize, r: f32, z: f32| {
@@ -379,13 +435,13 @@ impl Shape {
             s.paint(RUBBER).lathe([0.0; 3], &[[-h * 0.8, i], [-h, r * 0.76], [-h * 0.86, r * 0.92], [-h * 0.5, r], [h * 0.5, r], [h * 0.86, r * 0.92], [h, r * 0.76], [h * 0.8, i]], 14, true);
             s.paint(rim).lathe([0.0; 3], &[[-h * 0.8, r * 0.2], [-h * 0.35, r * 0.3], [-h * 0.45, r * 0.52], [-h * 0.95, r * 0.60], [-h * 0.8, i]], 14, false);
             s.lathe([0.0; 3], &[[h * 0.8, i], [h * 0.95, r * 0.60], [h * 0.45, r * 0.52], [h * 0.35, r * 0.3], [h * 0.8, r * 0.2]], 14, false);
-            for side in if s.far { [].iter() } else { [-1.0, 1.0].iter() } {
+            for side in if s.far() { [].iter() } else { [-1.0, 1.0].iter() } {
                 s.rivets([0.0, side * h * 0.42, 0.0], r * 0.40, r * 0.07, 8);
             }
         });
         self.paint(BRASS).tube([0.0, 0.0, -h * 1.15], [0.0, 0.0, h * 1.15], r * 0.2, r * 0.2, 8);
         self.paint(RUBBER);
-        for k in 0..if self.far { 0 } else { cleats } {
+        for k in 0..if self.far() { 0 } else { cleats } {
             for side in [-1.0f32, 1.0] {
                 let a = (k as f32 + if side > 0.0 { 0.5 } else { 0.0 }) * TAU / cleats as f32;
                 self.within(mul(&turned(2, a), &moved([0.0, r * 0.97, side * h * 0.5])), |s| {
@@ -397,7 +453,7 @@ impl Shape {
     }
     /// Little heads along a circle around the y axis.
     pub fn rivets(&mut self, c: V3, r: f32, size: f32, count: usize) -> &mut Self {
-        for i in 0..count {
+        for i in 0..if self.tiny(size) { 0 } else { count } {
             let a = i as f32 * TAU / count as f32;
             let at = [c[0] + cos(a) * r, c[1], c[2] + sin(a) * r];
             if self.fine { self.ball(at, [size * 0.55; 3], 5) } else { self.block([at[0], at[1] - size / 2.0, at[2]], [size; 3]) };

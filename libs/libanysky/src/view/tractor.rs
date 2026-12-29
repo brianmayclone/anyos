@@ -21,8 +21,8 @@ pub fn lamp(s: &mut Shape, at: V3, r: f32, light: Paint) {
 }
 
 /// All that does not turn.
-pub fn tractor(fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn tractor(how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     s.paint(IRON).block([0.20, 0.13, 0.0], [0.78, 0.06, 0.15]);
     s.within(mul(&moved([0.0, 0.31, 0.0]), &turned(2, -PI / 2.0)), |s| {
@@ -114,7 +114,7 @@ pub fn moving(s: &mut Shape, load: Option<Good>, roll: f32) {
         wheel(s, 0.47, z, FRONT, 0.065, 0);
         wheel(s, -0.52, z * 0.98, 0.10, 0.045, 0);
         s.within(mul(&moved([0.27, 0.24, z * 1.12]), &turned(2, -roll * 9.0)), |s| { s.paint(IRON).of(BRUSHED).wheel(0.115, 0.032, 6); });
-        if s.far {
+        if s.far() {
             continue;
         }
         for (x, y, r, k, n) in [(0.40, 0.27, 0.052, 7.0, 12), (0.345, 0.325, 0.030, -12.1, 7), (0.45, 0.215, 0.026, -14.0, 6)] {

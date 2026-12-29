@@ -56,8 +56,8 @@ fn clock(s: &mut Shape, x: f32, y: f32, z: f32, r: f32) {
     }
 }
 
-pub fn airship(look: u32, fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn airship(look: u32, how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     let hull: Paint = [HULL_SKIN, [0.50, 0.33, 0.25, 0.8], [0.42, 0.46, 0.44, 0.8], [0.56, 0.44, 0.27, 0.8]][look as usize % 4];
     let lying = mul(&moved([0.0, HIGH, 0.0]), &turned(2, -PI / 2.0));

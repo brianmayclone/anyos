@@ -149,8 +149,8 @@ fn crossing(s: &mut Shape, side: u8) {
 const WAGON: f32 = 1.10;
 
 /// 0: open, for everything dry. 1: a tank.
-pub fn wagon(kind: u8, fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+pub fn wagon(kind: u8, how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     s.paint(IRON).block([0.0, 0.125, 0.10], [0.96, 0.045, 0.04]).block([0.0, 0.125, -0.10], [0.96, 0.045, 0.04]);
     for x in [-0.49f32, 0.49] {
@@ -284,13 +284,13 @@ pub fn moving(s: &mut Shape, p: &Part, roll: f32, full: f32) {
 }
 
 /// The parts of `loco`, as large as they are in the game.
-pub fn shape(craft: Craft, fine: bool) -> Shape {
+pub fn shape(craft: Craft, how: Detail) -> Shape {
     let (model, x) = match craft {
-        Craft::Engine => (loco::engine(fine), 0.0),
-        Craft::Tender => (loco::tender(fine), 1.55 * SIZE),
-        _ => (loco::small(fine), 0.0),
+        Craft::Engine => (loco::engine(how), 0.0),
+        Craft::Tender => (loco::tender(how), 1.55 * SIZE),
+        _ => (loco::small(how), 0.0),
     };
-    let mut s = Shape { fine, ..Shape::default() };
+    let mut s = Shape::new(how);
     s.within(mul(&moved([x, RAIL_TOP - 0.01, 0.0]), &sized([SIZE; 3])), |s| s.append(&model));
     s
 }

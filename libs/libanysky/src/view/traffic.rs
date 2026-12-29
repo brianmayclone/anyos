@@ -3,7 +3,8 @@
 
 use alloc::vec::Vec;
 
-use super::scene::{middle, quarter_matrix, Craft, Painter};
+use super::scene::{middle, quarter_matrix, Craft, Painter, REACH};
+use super::models::Looker;
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
 use super::{actors, loco, rail, ship, tractor, vehicles};
@@ -15,7 +16,7 @@ use crate::rules::{trade, Kind, World};
 
 impl Painter {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn traffic(&self, world: &World, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, night: f32, light: V3) {
+    pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, night: f32, light: V3) {
         let mut longest: Option<&[[i32; 2]]> = None;
         for (d, depot) in world.all().filter(|(_, b)| b.kind == Kind::Depot) {
             for (c, cart) in depot.carts.iter().enumerate() {
@@ -34,6 +35,8 @@ impl Painter {
                         (point(&m, [c as f32 * 0.75 - 0.5, 0.12, 1.2]), -f32::from(depot.turn) * PI / 2.0, 0.0)
                     }
                 };
+                let Some(dot) = by.dot(at, 1.4) else { continue };
+                s.dot = dot;
                 let m = mul(&moved(at), &turned(1, turn));
                 if c == 1 {
                     crafts.push((Craft::Tractor, at, turn));
@@ -61,11 +64,15 @@ impl Painter {
             }
         }
         // The roller has a long way and all the time in the world.
-        if let Some(way) = longest.filter(|w| w.len() > 5) {
+        let roller = longest.filter(|w| w.len() > 5).and_then(|way| {
             let whole = way.len() as f32 * 3.0;
             let k = fract(t / (2.0 * whole)) * 2.0;
             let (k, dir) = if k < 1.0 { (k, 1.0) } else { (2.0 - k, -1.0) };
             let (p, turn) = along(way, k, dir, 0.22);
+            Some((way, k, dir, p, turn, by.dot(p, 1.4)?))
+        });
+        if let Some((way, k, dir, p, turn, dot)) = roller {
+            s.dot = dot;
             let m = mul(&moved(p), &turned(1, turn));
             s.within(m, |s| vehicles::roller(s, k * way.len() as f32 * dir));
             below.below(p, turn, [1.2, 0.6], 0.7);
@@ -90,6 +97,8 @@ impl Painter {
                 if way.len() == 1 {
                     p = add(p, [cos(h as f32) * 0.3, 0.0, 0.0]);
                 }
+                let Some(dot) = by.dot(p, 0.6) else { continue };
+                s.dot = dot;
                 let step = t * 7.0 + unit(h) * 6.0;
                 if !self.simple {
                     below.below(p, 0.0, [0.26, 0.26], 0.6);
@@ -104,11 +113,13 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn trains(&self, world: &World, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
+    pub(super) fn trains(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         for train in world.trains.iter().flatten() {
             let full = f32::from(train.count()) / f32::from(Train::space(train.large));
             let way = train.front(world.now) * if train.pulls { 1.0 } else { -1.0 };
             for p in rail::parts(train, world.now) {
+                let Some(dot) = by.dot(p.at, 2.5) else { continue };
+                s.dot = dot;
                 crafts.push((p.craft, p.at, p.turn));
                 let m = mul(&moved(p.at), &turned(1, p.turn));
                 s.within(m, |s| rail::moving(s, &p, way, full));
@@ -132,8 +143,10 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn ships(&self, world: &World, s: &mut Shape, smoke: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
+    pub(super) fn ships(&self, world: &World, by: &Looker, s: &mut Shape, smoke: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         let mut ship = |p: V3, turn: f32, look: u32| {
+            let Some(dot) = by.dot(p, REACH) else { return };
+            s.dot = dot;
             let m = mul(&moved(p), &turned(1, turn));
             crafts.push((Craft::Ship(look % 4), p, turn));
             s.within(m, |s| ship::propellers(s, t));
@@ -169,8 +182,10 @@ impl Painter {
 
     /// Engines and ships that were put somewhere by hand.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn show(&self, s: &mut Shape, smoke: &mut Sprites, below: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, steam: V3) {
+    pub(super) fn show(&self, by: &Looker, s: &mut Shape, smoke: &mut Sprites, below: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, steam: V3) {
         for (craft, at, turn, roll) in &self.shown {
+            let Some(dot) = by.dot(*at, REACH) else { continue };
+            s.dot = dot;
             crafts.push((*craft, *at, *turn));
             let m = mul(&moved(*at), &turned(1, *turn));
             let vents: &[(V3, bool, f32)] = match craft {

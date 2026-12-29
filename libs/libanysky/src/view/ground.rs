@@ -14,8 +14,26 @@ pub const BELT_HEIGHT: f32 = 0.2;
 pub const PIPE_HEIGHT: f32 = 0.62;
 pub const CABLE_HEIGHT: f32 = 0.95;
 
+/// Fields along each side of a tile.
+pub const TILE: i32 = 16;
+
+/// The shape of the rock, for all tiles.
+pub struct Land {
+    deep: Vec<f32>,
+    pub deepest: f32,
+    /// How many corners away the open sky is.
+    far: Vec<u8>,
+}
+
+impl Land {
+    pub fn new(world: &World) -> Land {
+        let (deep, far) = depth(world);
+        Land { deepest: deep.iter().fold(0.0, |a, b| a.max(*b)), deep, far }
+    }
+}
+
 /// How far each corner between the fields is from the open sky.
-fn depth(world: &World) -> Vec<f32> {
+fn depth(world: &World) -> (Vec<f32>, Vec<u8>) {
     let n = SIDE as usize + 1;
     let mut far = vec![0u8; n * n];
     let rock = |x: i32, y: i32| world.field(x, y).ground == Ground::Rock;
@@ -27,20 +45,27 @@ fn depth(world: &World) -> Vec<f32> {
         all = all.iter().copied().filter(|i| deep(*i)).collect();
         step += 1;
     }
-    far.iter().enumerate()
+    let deep = far.iter().enumerate()
         .map(|(i, d)| {
             let (x, y) = ((i % n) as f32, (i / n) as f32);
             let d = f32::from(*d);
             0.55 + noise(x * 0.9, y * 0.9, 5) * 0.8 + d * 0.95 + noise(x * 0.35, y * 0.35, 9) * d * 0.75
         })
-        .collect()
+        .collect();
+    (deep, far)
 }
 
-pub fn island(world: &World, fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+/// The fields of a tile.
+fn fields([x, y]: [i32; 2]) -> impl Iterator<Item = [i32; 2]> {
+    (0..TILE * TILE).map(move |i| [x * TILE + i % TILE, y * TILE + i / TILE])
+}
+
+/// Rock and decks of one tile.
+pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
     let n = SIDE as usize + 1;
-    let deep = depth(world);
+    let deep = &land.deep;
     let low = |x: i32, y: i32| {
         let i = y as usize * n + x as usize;
         let k = |seed| (unit(hash2(x, y, seed)) - 0.5) * 0.35;
@@ -52,8 +77,8 @@ pub fn island(world: &World, fine: bool) -> Shape {
         let c = mix3([0.24, 0.27, 0.17], [0.36, 0.33, 0.26], smooth(0.35, 0.75, g));
         [c[0] + k, c[1] + k, c[2] + k * 0.6, 0.0]
     };
-    for y in 0..SIDE {
-        for x in 0..SIDE {
+    {
+        for [x, y] in fields(tile) {
             let (fx, fz) = (x as f32, y as f32);
             let f = world.field(x, y);
             if f.ground == Ground::Sky {
@@ -78,14 +103,16 @@ pub fn island(world: &World, fine: bool) -> Shape {
                     let (p, paint) = c[i];
                     s.paint(paint).of(GRASS).corner(p, [0.0, 1.0, 0.0], [p[0] / SIZES[11], -p[2] / SIZES[11]], [1.0, 0.0, 0.0]);
                 }
+                // Below the middle nobody can look.
                 let k = unit(hash2(x, y, 4)) * 0.07;
+                let hidden = land.far[y as usize * n + x as usize] > 4;
                 s.paint([0.42 + k, 0.38 + k, 0.35 + k, 0.0]).of(ROCK);
                 let q = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(|[a, b]| {
                     let d = |a: i32, b: i32| deep[b.clamp(0, SIDE) as usize * n + a.clamp(0, SIDE) as usize];
                     (low(a, b), normalize([d(a - 1, b) - d(a + 1, b), -1.6, d(a, b - 1) - d(a, b + 1)]))
                 });
-                for i in [0, 1, 2, 0, 2, 3] {
-                    let (p, dir) = q[i];
+                for i in if hidden { &[][..] } else { &[0, 1, 2, 0, 2, 3] } {
+                    let (p, dir) = q[*i];
                     s.corner(p, dir, [p[0] / SIZES[12], p[2] / SIZES[12]], [1.0, 0.0, 0.0]);
                 }
             }
@@ -116,7 +143,7 @@ pub fn island(world: &World, fine: bool) -> Shape {
             if !deck && f.building == 0 && f.top == Top::Free && f.above == 0 {
                 let h = hash2(x, y, world.seed);
                 let at = [fx + 0.2 + unit(h) * 0.6, 0.0, fz + 0.2 + unit(hash(h)) * 0.6];
-                if fine {
+                if how.fine && !s.far() {
                     tufts(s, [fx, 0.0, fz], h, soil(x, y));
                 }
                 match h % 23 {
@@ -137,21 +164,26 @@ pub fn island(world: &World, fine: bool) -> Shape {
             }
         }
     }
-    // The machine that carries it all looks out below.
+    shape
+}
+
+/// The machine that carries it all looks out below.
+pub fn keel(how: Detail) -> Shape {
+    let mut s = Shape::new(how);
     let mid = SIDE as f32 / 2.0 + 0.5;
     s.within(moved([mid, 0.0, mid]), |s| {
         s.paint(IRON).tube([0.0, -7.0, 0.0], [0.0, -13.5, 0.0], 2.6, 1.5, 14);
         s.paint(BRASS).ring([0.0, -9.5, 0.0], 2.4, 0.22, 20).ring([0.0, -11.8, 0.0], 2.0, 0.18, 20).ring([0.0, -13.5, 0.0], 1.6, 0.2, 20);
         s.paint([0.35, 0.92, 0.85, 1.75]).cap([0.0, -13.6, 0.0], [1.2, 1.9, 1.2], 10, 3, -1.0, 0.0);
     });
-    shape
+    s
 }
 
 /// Blades of grass, a few in every place.
 fn tufts(s: &mut Shape, at: V3, seed: u32, soil: Paint) {
     let mut h = seed;
     let mut next = || { h = hash(h); unit(h) };
-    for _ in 0..5 {
+    for _ in 0..if s.dot > 0.0 { 3 } else { 5 } {
         let (cx, cz) = (at[0] + next(), at[2] + next());
         for _ in 0..4 {
             let (x, z, a, tall) = (cx + next() * 0.10 - 0.05, cz + next() * 0.10 - 0.05, next() * TAU, 0.04 + next() * 0.07);
@@ -180,14 +212,16 @@ fn tree(s: &mut Shape, at: V3, look: u32) {
             }
             // Dark inside, leaves all around.
             s.paint([0.13, 0.14, 0.07, 0.0]).of(ROUGH).ball([x, y, z], [r * 0.72, r * 0.60, r * 0.72], 5);
-            for _ in 0..(r * 2100.0) as u32 {
+            // Fewer but larger leaves where nobody can count them.
+            let coarse = 1.0 + s.dot * 60.0;
+            for _ in 0..(r * 2100.0 / (coarse * coarse)) as u32 {
                 let mut next = || { h = hash(h); unit(h) };
                 let (a, up) = (next() * TAU, next() * 2.0 - 1.0);
                 let flat = sqrt(1.0 - up * up);
                 let n = [cos(a) * flat, up, sin(a) * flat];
                 let out = r * (0.70 + next() * 0.38);
                 let p = [x + n[0] * out, y + n[1] * out * 0.85, z + n[2] * out];
-                let (b, d) = (next() * TAU, 0.015 + next() * 0.013);
+                let (b, d) = (next() * TAU, (0.015 + next() * 0.013) * coarse);
                 let u = normalize([cos(b), next() - 0.5, sin(b)]);
                 let v = scale(normalize(cross(n, u)), d * 0.6);
                 let u = scale(u, d);
@@ -211,34 +245,37 @@ fn joins(world: &World, x: i32, y: i32, line: u8) -> bool {
         })
 }
 
-/// Roads, belts, pipes and cables. Rebuilt whenever something is laid.
-pub fn lines(world: &World, fine: bool) -> Shape {
-    let mut shape = Shape { fine, ..Shape::default() };
+/// Roads, belts, pipes and cables of one tile.
+pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
+    let mut shape = Shape::new(how);
     let s = &mut shape;
-    for (i, f) in world.fields.iter().enumerate() {
-        let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
+    for [x, y] in fields(tile) {
+        let f = world.field(x, y);
         let (cx, cz) = (x as f32 + 0.5, y as f32 + 0.5);
         match f.top {
             Top::Free | Top::Rail => {}
             Top::Road | Top::Crossing => {
                 let (fx, fz) = (x as f32, y as f32);
-                s.paint(if fine { [0.42, 0.42, 0.42, 0.0] } else { [0.17, 0.155, 0.145, 0.0] }).of(COBBLE);
+                s.paint(if how.fine { [0.42, 0.42, 0.42, 0.0] } else { [0.17, 0.155, 0.145, 0.0] }).of(COBBLE);
                 for (px, pz) in [(fx, fz + 1.0), (fx + 1.0, fz + 1.0), (fx + 1.0, fz), (fx, fz + 1.0), (fx + 1.0, fz), (fx, fz)] {
                     s.corner([px, 0.02, pz], [0.0, 1.0, 0.0], [px / SIZES[13], -pz / SIZES[13]], [1.0, 0.0, 0.0]);
                 }
-                if !fine {
+                if !how.fine {
                     // No surfaces there, so the stones are laid one by one.
-                    for k in 0..16 {
-                        let (a, b) = (k % 4, k / 4);
+                    let n = if s.dot > 0.03 { 2 } else { 4 };
+                    let one = 1.0 / n as f32;
+                    for k in 0..n * n {
+                        let (a, b) = (k % n, k / n);
                         let shift = if b % 2 == 0 { 0.0 } else { 0.06 };
                         let c = 0.30 + unit(hash2(x * 4 + a, y * 4 + b, 2)) * 0.12;
-                        let (px, pz) = (fx + 0.02 + a as f32 * 0.245 + shift, fz + 0.02 + b as f32 * 0.25);
-                        let w = if a == 3 { 0.21 - shift } else { 0.21 };
-                        s.paint([c, c * 0.95, c * 0.9, 0.0]).quad([[px, 0.03, pz + 0.21], [px + w, 0.03, pz + 0.21], [px + w, 0.03, pz], [px, 0.03, pz]]);
+                        let (px, pz) = (fx + 0.02 + a as f32 * (one - 0.005) + shift, fz + 0.02 + b as f32 * one);
+                        let w = one - 0.04;
+                        let (w, l) = (if a == n - 1 { w - shift } else { w }, w);
+                        s.paint([c, c * 0.95, c * 0.9, 0.0]).quad([[px, 0.03, pz + l], [px + w, 0.03, pz + l], [px + w, 0.03, pz], [px, 0.03, pz]]);
                     }
                 }
                 // Kerbs where the road ends.
-                for side in if fine { 0..4 } else { 0..0 } {
+                for side in if how.fine { 0..4 } else { 0..0 } {
                     let [a, b] = World::neighbour(x, y, side);
                     let g = world.field(a, b);
                     if g.top.road() || g.building != 0 {
