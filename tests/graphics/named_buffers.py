@@ -19,7 +19,7 @@ def stage(args):
     disk = args.output / "probe.qcow2"
     check(not disk.exists(), "use a fresh output directory to preserve the previous guest")
     probe = build_probe(args.output, base / "buildsystem/anyelf", Path(__file__).with_suffix(".rs"),
-                        "glprobe", libraries=("libgl_client",))
+                        "glprobe", libraries=("libgl_client", "dynlink"))
     files = [(probe, "/System/bin/glprobe")]
     if args.sysroot:
         files.append((args.sysroot / "Libraries/libgl.so", "/Libraries/libgl.so"))
@@ -44,6 +44,7 @@ def main():
     args.persistent_overlay = args.image is None
     with linux_gui.boot(args, disk, fresh=True) as guest:
         result = guest.command("glprobe")
+        check(b"GL profile OpenGL ES " in result, "missing software profile report")
         check(b"NATIVE_NAMED_BUFFERS_PASS" in result, "missing libgl success marker")
     errors = guest_diagnostics(guest.log.read_bytes())
     check(not errors, f"guest diagnostics: {errors}")

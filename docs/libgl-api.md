@@ -524,6 +524,12 @@ The probe passed and exited with code 0. The overall run failed because
 the kernel logged a 196 ms wait on `PRIMARY_WIFI` before the probe started
 (#2563). The desktop also reported pauses of 2,501 and 703 ms before launch.
 
+A third run on the same base with the shader page fix passed the extended
+probe. `glGetString` reported `OpenGL ES 2.0 (anyOS libgl 2.0)`,
+`GLSL ES 1.00` and `anyOS Software Rasterizer`. The probe now requires a
+non-null extension string so a failed query cannot pass the three checks
+for absent extensions.
+
 ### Texture Objects
 
 ```rust
