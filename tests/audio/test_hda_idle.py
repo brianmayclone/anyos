@@ -2,7 +2,7 @@
 """Check QEMU HDA playback around and during capture."""
 import unittest
 
-from hda_idle_trace import verify, verify_capture, verify_output
+from hda_idle_trace import verify, verify_denial, verify_capture, verify_input_only, verify_input_release, verify_output
 
 
 PLAY = "st #4: start 1 (ring buf 123 bytes)"
@@ -10,6 +10,20 @@ STOP_PLAY = "st #4: stop 1"
 RECORD = "st #0: start 1 (ring buf 123 bytes)"
 STOP_RECORD = "st #0: stop 1"
 TRACE = [PLAY, STOP_PLAY, RECORD, PLAY, STOP_PLAY, STOP_RECORD, PLAY, STOP_PLAY]
+
+
+class DeniedOnlyTest(unittest.TestCase):
+    def test_idle_controller_required(self):
+        idle = ["write OUT4 CTL : 0x1", "read  OUT4 CTL : 0x0"]
+        verify_denial(idle, 0)
+        with self.assertRaises(ValueError):
+            verify_denial([], 0)
+        with self.assertRaises(ValueError):
+            verify_denial(idle, 4)
+        for event in (PLAY, RECORD, STOP_RECORD, STOP_PLAY, "write IN0 CTL : 0x2",
+                      "read  OUT4 CTL : 0x1e", "hda_audio_overrun"):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                verify_denial(idle + [event], 0)
 
 
 class HdaIdleTraceTest(unittest.TestCase):
@@ -52,6 +66,59 @@ class HdaIdleTraceTest(unittest.TestCase):
     def test_extra_complete_playback_cycle(self):
         with self.assertRaises(ValueError):
             verify(TRACE + [PLAY, STOP_PLAY])
+
+
+class InputOnlyTest(unittest.TestCase):
+    def test_disconnect_before_optional_gain_reads(self):
+        adc, pin, gain = 0x00470600, 0x00570700, 0x004b2000
+        for tail in ([adc, pin], [adc, pin, gain, gain]):
+            verify_input_release(tail, 0)
+            with self.assertRaises(ValueError):
+                verify_input_release(tail, 4)
+        for tail in ([], [adc], [pin], [pin, adc], [adc, gain, pin],
+                     [adc | 32, pin], [adc, pin | 32], [adc, pin, adc | 32]):
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                verify_input_release(tail, 0)
+
+    start = "st #0: start 2 (ring buf 65536 bytes)"
+    stop = "st #0: stop 2"
+    lap = ["read IN0 LPIB: 0x8000", "read IN0 LPIB: 0x0"]
+
+    def test_wraps_and_minimum(self):
+        verify_input_only([self.start] + self.lap * 4 + [self.stop])
+        prefix = [self.start] + self.lap * 3
+        last = 240000 - 3 * 65536
+        verify_input_only(prefix + [f"read IN0 LPIB: {last:#x}", self.stop])
+        with self.assertRaises(ValueError):
+            verify_input_only(prefix + [f"read IN0 LPIB: {last - 4:#x}", self.stop])
+
+    def test_only_progress_from_running_input_counts(self):
+        for reads in ([], self.lap[:1] * 8, self.lap * 3,
+                      ["read IN1 LPIB: 0x8000", "read IN1 LPIB: 0x0"] * 4):
+            with self.subTest(reads=reads), self.assertRaises(ValueError):
+                verify_input_only(self.lap * 4 + [self.start] + reads + [self.stop] + self.lap * 4)
+
+    def test_invalid_cursor_or_overrun_despite_full_laps(self):
+        for line in ("read IN0 LPIB: 0x8001", "read IN0 LPIB: 0x10000",
+                     "read IN0 LPIB: 0xffffffff", "hda_audio_overrun"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                verify_input_only([self.start, line] + self.lap * 4 + [self.stop])
+
+    def test_exact_input_stream_and_tag(self):
+        reads = self.lap * 4
+        for start, stop in (("", self.stop), (self.start, ""), (self.stop, self.start),
+                            (self.start.replace("start 2", "start 1"), self.stop),
+                            (self.start.replace("65536", "131072"), self.stop),
+                            (self.start, STOP_RECORD)):
+            with self.subTest(start=start, stop=stop), self.assertRaises(ValueError):
+                verify_input_only([start] + reads + [stop])
+
+    def test_extra_dma_events(self):
+        lines = [self.start] + self.lap * 4 + [self.stop]
+        for extra in ([PLAY], [STOP_PLAY], [PLAY, STOP_PLAY], [self.start], [self.stop]):
+            for at in (0, 3, len(lines)):
+                with self.subTest(extra=extra, at=at), self.assertRaises(ValueError):
+                    verify_input_only(lines[:at] + extra + lines[at:])
 
 
 class OutputTest(unittest.TestCase):

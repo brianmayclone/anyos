@@ -37,8 +37,8 @@ def check_power(lines, *, queried):
         raise ValueError("wrong number of power exchanges")
 
 
-def completed(lines):
-    """Count complete command exchanges and verbs after the last output stop.
+def completed(lines, *, stream=4):
+    """Count complete command exchanges and verbs after the selected stream stops.
 
     The guest uses 256 entries and one solicited reply per command. A status
     clear is evidence of consumption here, not of ring DMA being disabled.
@@ -47,7 +47,7 @@ def completed(lines):
     count = 0
     tail = None
     for line in lines:
-        if "st #4: stop " in line:
+        if f"st #{stream}: stop " in line:
             tail = []
         reg = REGISTER.search(line)
         if reg and reg[1] == "write RIRBCTL":
@@ -87,7 +87,7 @@ def completed(lines):
     return count, tail or []
 
 
-def recovered(lines):
+def recovered(lines, *, stream=4):
     """Check a fixture kernel that returns None after submitting GET_PARAM 0x0f.
 
     QEMU has already put the reply on the ring. Require a confirmed link
@@ -135,7 +135,7 @@ def recovered(lines):
                         ("write GCTL", 1), ("read GCTL", 1), ("write CORBCTL", 0),
                         ("write CORBWP", 0), ("write CORBCTL", 2), ("write RIRBCTL", 0)]:
         raise ValueError("unexpected power query recovery")
-    after, tail = completed(lines[i:])
+    after, tail = completed(lines[i:], stream=stream)
     first = next(VERB.search(line) for line in lines[i:] if "[rp " in line)
     if int(first[2], 16) != 0x000f0000:
         raise ValueError("missing codec rediscovery")

@@ -43,6 +43,11 @@ class PowerTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_select_stream_stop(self):
+        lines = [ENABLE, STOP] + command(1) + ["st #0: stop 2"] + command(2, 0x004b2000)
+        self.assertEqual(completed(lines, stream=0), (2, [0x004b2000]))
+        self.assertEqual(completed(lines), (2, [0x000f0000, 0x004b2000]))
+
     def test_unread_power_reply_requires_reset_and_fresh_enumeration(self):
         before = [ENABLE] + command(1)
         query = command(2, 0x001f000f)[:3]
@@ -63,6 +68,8 @@ class CommandTest(unittest.TestCase):
                 recovered(before + query + reset[:2] + readings + reset[4:] + after)
         trace = before + query + reset + after
         self.assertEqual(recovered(trace), (3, [0x004b2000]))
+        capture = ["st #0: stop 2" if line == STOP else line for line in trace]
+        self.assertEqual(recovered(capture, stream=0), (3, [0x004b2000]))
         with self.assertRaises(ValueError):
             completed(trace)
         for i in range(len(query + reset)):

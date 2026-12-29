@@ -25,7 +25,7 @@ from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check, guest_diagnostics
 from synthetic_microphone import answer, microphone
-from hda_idle_trace import verify_capture
+from hda_idle_trace import verify_denial, verify_capture, verify_input_only, verify_input_release
 from hda_commands import check_power, completed, recovered
 
 
@@ -33,6 +33,8 @@ def parse_args():
     cli = parser()
     cli.add_argument("--probe", type=Path, required=True)
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--input-only", action="store_true", help="capture synthetic input without output DMA")
+    mode.add_argument("--deny-only", action="store_true", help="refuse input without playing any audio")
     mode.add_argument("--rapid", action="store_true", help="play again as soon as the guest reports idle, without input")
     mode.add_argument("--deny", action="store_true", help="refuse synthetic input and require output only")
     kernel = cli.add_mutually_exclusive_group()
@@ -45,6 +47,8 @@ def parse_args():
                      help="match idle commands against the test-only gain trace")
     cli.add_argument("--monitor", type=Path, help="check the sound menu on a 1024x768 gain-trace fixture")
     args = cli.parse_args()
+    if (args.input_only or args.deny_only) and args.gain_trace:
+        cli.error("--gain-trace requires a final output stop")
     if args.monitor and not args.gain_trace:
         cli.error("--monitor needs --gain-trace")
     if args.gain_trace and (not args.power_kernel or args.lost_power_reply):
@@ -76,14 +80,19 @@ def main():
     qmp = str(args.output / "q")
     with boot(args, disk, fresh=True, qmp=qmp, cpus=4, online=False) as guest:
         with pointer(guest, qmp) as mouse:
-            if args.rapid:
+            if args.input_only or args.deny_only:
+                mode = "refuse" if args.deny_only else "input"
+                guest.enter("hdaprobe " + mode)
+                answer(guest, mouse, args.output, "synthetic", allow=args.input_only)
+                guest.wait(f"PASS HDA {mode} only".encode(), 30)
+            elif args.rapid:
                 guest.enter("hdaprobe rapid")
                 guest.wait(rb"PASS HDA rapid reopen [0-9]+ [0-9]+ [0-9]+ ms", 30)
             else:
                 guest.enter("hdaprobe deny" if args.deny else "hdaprobe")
                 answer(guest, mouse, args.output, "synthetic", allow=not args.deny)
                 guest.wait(b"PASS HDA idle denied reopen" if args.deny else b"PASS HDA idle duplex reopen", 30)
-            # Keep the controller visible after the final output stop.
+            # Keep the controller visible after the final stream stop.
             time.sleep(3)
             if args.monitor:
                 from hda_gain import check_menu
@@ -93,8 +102,12 @@ def main():
     diagnostics = guest_diagnostics(log)
     print("Guest diagnostics", diagnostics)
     trace = Path(str(args.output) + ".qemu.log").read_text(errors="replace")
-    count, tail = (recovered if args.lost_power_reply else completed)(trace.splitlines())
-    print("Completed codec exchanges", count, "verbs after final stop", [hex(v) for v in tail])
+    exchanges = recovered if args.lost_power_reply else completed
+    count, tail = exchanges(trace.splitlines(), stream=0 if args.input_only else 4)
+    if args.deny_only:
+        print("Completed codec exchanges", count)
+    else:
+        print("Completed codec exchanges", count, "verbs after final stop", [hex(v) for v in tail])
     check_power(trace.splitlines(), queried=not args.legacy_no_power_query)
     if not args.legacy_no_power_query:
         expected = (b"HDA: power query failed, restarting link" if args.lost_power_reply else
@@ -105,6 +118,17 @@ def main():
         from hda_gain import idle_reader
         tid = idle_reader(log, count, tail)
         print(f"PASS audiomon T{tid} read input gain in slots {count - len(tail) + 1}..{count}")
+    if args.deny_only:
+        verify_denial(trace.splitlines(), (args.output / "sound/played.raw").stat().st_size)
+        check(not diagnostics, "guest diagnostics")
+        print("PASS HDA denial without stream activity")
+        return
+    if args.input_only:
+        verify_input_only(trace.splitlines())
+        verify_input_release(tail, (args.output / "sound/played.raw").stat().st_size)
+        check(not diagnostics, "guest diagnostics")
+        print("PASS HDA capture and stop without playback")
+        return
     verify_capture(trace.splitlines(), (args.output / "sound/played.raw").read_bytes(), deny=args.deny or args.rapid)
     check(not diagnostics, "guest diagnostics")
     mode_name = "rapid output only" if args.rapid else ("denied input" if args.deny else "duplex")

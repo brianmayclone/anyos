@@ -3,12 +3,34 @@
 import re
 
 
-def verify(lines, *, deny=False):
+def stream_events(lines):
     events = []
     for line in lines:
         match = re.search(r"st #(\d+): (start|stop)\b", line)
         if match:
             events.append((int(match[1]), match[2]))
+    return events
+
+
+def verify_input_only(lines):
+    """Require one input DMA run with enough cursor progress for the guest probe."""
+    from playback import hda_cursors
+
+    events = [line[line.index("st #"):].strip() for line in lines
+              if re.search(r"st #\d+: (start|stop)\b", line)]
+    if events != ["st #0: start 2 (ring buf 65536 bytes)", "st #0: stop 2"]:
+        raise ValueError("unexpected capture-only DMA sequence")
+    try:
+        totals, overruns = hda_cursors(lines, capture=True)
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from exc
+    if len(totals) != 1 or totals[0] < 60000 * 4 or overruns:
+        raise ValueError(f"input DMA bytes {totals}, overruns {overruns}")
+    print("HDA input LPIB bytes", totals[0], "no output DMA")
+
+
+def verify(lines, *, deny=False):
+    events = stream_events(lines)
     output = [(4, "start"), (4, "stop")]
     expected = output * 3 if deny else output + [(0, "start")] + output + [(0, "stop")] + output
     if events != expected:
@@ -57,3 +79,31 @@ def verify_capture(lines, data, *, deny=False):
             errors.append(str(exc))
     if errors:
         raise ValueError(", ".join(errors))
+
+
+def verify_input_release(tail, output_bytes):
+    """QEMU duplex codec 1af4:0022 uses ADC 4 and input pin 5."""
+    if output_bytes:
+        raise ValueError("unexpected playback bytes during capture")
+    # Disconnect the converter and disable the input pin before any gain reads.
+    if tail[:2] != [0x00470600, 0x00570700] or any(v != 0x004b2000 for v in tail[2:]):
+        raise ValueError("unexpected codec commands after input stop")
+
+
+def verify_denial(lines, output_bytes):
+    """No stream may run before or after rejecting the isolated request."""
+    if output_bytes or stream_events(lines):
+        raise ValueError("unexpected audio activity during denial")
+    controls = re.compile(r"(read|write) +(IN|OUT)(\d+) CTL +: 0x([0-9a-fA-F]+)")
+    initialized = False
+    for line in lines:
+        match = controls.search(line)
+        if match:
+            if int(match[4], 16) & 2:
+                raise ValueError("HDA stream RUN bit during denial")
+            if match.groups()[:3] == ("read", "OUT", "4"):
+                initialized = True
+        if "hda_audio_overrun" in line:
+            raise ValueError("unexpected overrun during denial")
+    if not initialized:
+        raise ValueError("missing HDA stream control trace")

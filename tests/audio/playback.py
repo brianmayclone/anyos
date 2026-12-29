@@ -63,12 +63,13 @@ def card_options(card, *, clock="sink", trace=False):
     return options
 
 
-def hda_cursors(lines):
-    """Unwrap observed HDA output Link Position in Buffer reads per stream run.
+def hda_cursors(lines, *, capture=False):
+    """Unwrap observed HDA Link Position in Buffer reads per stream run.
 
     The guest polls more frequently than one ring period. Return lower bounds,
-    including the driver's final silent drain. Never count an input stream.
+    including the driver's final silent drain for output. Count one direction only.
     """
+    direction = "IN" if capture else "OUT"
     running = {}
     totals = []
     overruns = 0
@@ -81,7 +82,7 @@ def hda_cursors(lines):
             check(ring > 0 and stream not in running, "invalid HDA stream start")
             running[stream] = (ring, 0, 0, 0)
             continue
-        cursor = re.search(r"read +OUT(\d+) LPIB *: 0x([0-9a-fA-F]+)", line)
+        cursor = re.search(rf"read +{direction}(\d+) LPIB *: 0x([0-9a-fA-F]+)", line)
         if cursor and int(cursor[1]) in running:
             stream, pos = int(cursor[1]), int(cursor[2], 16)
             ring, last, total, reads = running[stream]

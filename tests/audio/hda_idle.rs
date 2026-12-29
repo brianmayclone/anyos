@@ -18,7 +18,22 @@ fn main() {
     assert!(!audio::audio_is_playing());
     assert!(audio::read_capture(&mut buffer).is_none());
     let volume = audio::audio_get_volume();
-    if process::args(&mut [0; 128]) == "rapid" {
+    let mut args = [0; 128];
+    let mode = process::args(&mut args);
+    if mode == "input" || mode == "refuse" {
+        assert!(audio::request_capture());
+        if mode == "refuse" {
+            expect_denial(&mut buffer);
+        } else {
+            capture(&mut buffer, false);
+        }
+        assert!(audio::read_capture(&mut buffer).is_none());
+        assert!(!audio::audio_is_playing());
+        assert_eq!(audio::audio_get_volume(), volume);
+        println!("PASS HDA {} only", mode);
+        return;
+    }
+    if mode == "rapid" {
         let mut elapsed = [0; 3];
         for (i, period) in [96, 64, 48].into_iter().enumerate() {
             let start = anyos_std::sys::uptime_ms();
@@ -38,13 +53,13 @@ fn main() {
     process::sleep(800);
     assert!(!audio::audio_is_playing());
     assert!(audio::request_capture());
-    let deny = process::args(&mut [0; 128]) == "deny";
+    let deny = mode == "deny";
     if deny {
         expect_denial(&mut buffer);
         burst(64);
         process::sleep(800);
     } else {
-        duplex(&mut buffer);
+        capture(&mut buffer, true);
     }
     assert!(audio::read_capture(&mut buffer).is_none());
     assert!(!audio::audio_is_playing());
@@ -75,7 +90,7 @@ fn expect_denial(buffer: &mut [u8]) {
     }
 }
 
-fn duplex(buffer: &mut [u8]) {
+fn capture(buffer: &mut [u8], duplex: bool) {
     let mut frames = 0;
     let mut edges = 0usize;
     let mut last = 0;
@@ -90,7 +105,7 @@ fn duplex(buffer: &mut [u8]) {
             last = sample;
             frames += 1;
         }
-        if frames >= 12000 && !sent {
+        if duplex && frames >= 12000 && !sent {
             burst(64);
             sent = true;
         }
