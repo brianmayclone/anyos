@@ -107,6 +107,10 @@ A key, the power button or opening the lid ends both. Try S3 with
 `suspended` in between. On ThinkPads the sleep mode in the firmware setup has
 to be "Linux".
 
+`sleep_soak.py` sleeps and wakes many times while files are written and
+checked, and loads a page each time. `--light` takes the lighter sleep.
+`--early` presses a key while the computer is still going to sleep.
+
 The session is locked before it sleeps, unless "Password after waking" is
 off in Settings → Power. The menu, Super+L and the lock key lock it too. The
 sign-in program runs as the user of the session and asks for that password

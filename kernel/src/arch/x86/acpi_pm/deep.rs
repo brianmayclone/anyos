@@ -92,6 +92,9 @@ pub(super) fn sleep() -> bool {
             return false;
         }
     };
+    if super::sleep::woken() {
+        return false;
+    }
     let tries = unfinished();
     mark(tries + 1);
     set.early();
@@ -99,7 +102,9 @@ pub(super) fn sleep() -> bool {
     let mask = affinity::move_worker(1);
     let mut slept = false;
     let mut problem = "";
-    if !smp::is_bsp() {
+    if super::sleep::woken() {
+        problem = "it was woken before";
+    } else if !smp::is_bsp() {
         problem = "the first CPU is not free";
     } else if !set_waking_vector(smp::wake_address()) {
         problem = "the firmware takes no address to wake at";
