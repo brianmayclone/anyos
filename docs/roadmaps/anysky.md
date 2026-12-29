@@ -1,0 +1,352 @@
+# anySky: Plan
+
+Stand: 2026-12-29, vierter Entwurf. Noch kein Code. Branch `anySky`.
+Das Spiel entsteht vorerst nur lokal, parallel zu anyOS: keine Tickets auf GitHub, kein Push dieses
+Branches, kein Merge nach `main`. Commits hier tragen deshalb kein `Refs #N`.
+Offene Entscheidungen stehen am Ende. Alle Spielwerte sind Startwerte und werden beim Testen angepasst.
+
+## Worum es geht
+
+**Ein Aufbauspiel über schwebende Fabriken, Raumfahrt und eine KI, die du selbst wieder aufbaust.**
+
+Die Erde liegt unter einer geschlossenen Wolkendecke. Darüber schweben Inseln, die früher eine KI
+namens LOTSE in der Luft hielt und versorgte. Eines Tages verstummte sie. Chipfabriken gibt es nicht
+mehr, also bauen die Überlebenden mit dem, was sie haben: Messing, Dampf, Röhren und geborgene Rechenkerne.
+
+Du übernimmst eine kleine Werkstattinsel mit einem beschädigten Kern von LOTSE. Du baust Warenketten
+auf, versorgst Bewohner, bringst der KI bei, die Fabrik mitzusteuern, und erreichst am Ende den Orbit.
+Dort liegt die Antwort auf die Frage: **Warum hat LOTSE aufgehört zu sprechen?**
+
+### Was woher kommt
+
+| Vorbild | Anteil | In anySky |
+| --- | --- | --- |
+| Anno | trägt das Spiel | Warenketten, Bewohnerstufen, Handel, mehrere Inseln, Blick von oben |
+| Fabrikspiele | viel | Bänder, Drohnen, Netze, Nebenprodukte, Engpässe |
+| Idle-Tycoon | mittel | läuft in Abwesenheit weiter, Forschung, lange Raumflüge |
+| Minecraft | wenig | die Insel wächst Stück für Stück aus Plattformen |
+
+### Abgrenzung zu Forger
+
+| | Forger | anySky |
+| --- | --- | --- |
+| Rolle | Figur in der Welt | Leitung eines Werks, keine Spielfigur |
+| Blick | Ich-Perspektive | frei drehbar von oben |
+| Welt | Landschaft aus Blöcken | Inseln aus Plattformen, Gebäude als ganze Maschinen |
+| Tätigkeit | graben, bauen, erkunden | planen, verbinden, optimieren, automatisieren |
+| Eisenbahn | selbst fahren, als Teil der Geschichte | Strecken und Fahrpläne planen, als Teil der Warenketten |
+| Thema | Dörfer, Natur, Überleben | Energie, Raumfahrt, KI, Zukunft |
+
+Auch technisch ist das Spiel unabhängig: kein Code, keine Texturen, keine Töne und keine Werkzeuge
+von Forger. Ein Test prüft, dass `anysky` und `libanysky` nichts davon einbinden.
+
+## Optik: zwei Ansichten derselben Fabrik
+
+| | Werkansicht | Signalansicht |
+| --- | --- | --- |
+| Richtung | Steampunk und Makerwerkstatt | Matrix |
+| Bild | Messing, Kupfer, Nieten, Zahnräder, Dampf, Glasröhren, offene Platinen, Kabelbündel | dunkle Umrisse, darüber leuchtend grüne Ströme aus Zeichen |
+| Licht | warmes Glühen vor dunklem Himmel | nur Daten leuchten |
+| Zweck | bauen und zusehen | verstehen und optimieren |
+
+Die Signalansicht ist **kein Filter, sondern das wichtigste Werkzeug**. Jeder Strom zeigt eine echte
+Ware: Dichte ist Menge, Tempo ist Durchsatz. Wo es stockt, stauen sich die Zeichen und färben sich
+bernstein, wo etwas fehlt, reißt der Strom ab. Eine Taste wechselt mit einer kurzen Überblendung.
+
+Die Zeichen sind eine eigene Schrift aus Schaltsymbolen und Zahnradformen. Namen, Zeichenregen und
+Figuren aus dem Film werden nicht nachgebaut. Gebäude sehen gebastelt aus, und keines ist nur ein
+Kasten: Man soll am Lauf der Maschine erkennen, ob sie arbeitet.
+
+### Bewohner, Häuser und Fahrzeuge
+
+Alles, was in der Werkansicht zu sehen ist, gehört zur selben Steampunk-Welt, auch Drohnen und Raketen.
+
+| Stufe | Kleidung | Häuser |
+| --- | --- | --- |
+| Schrauber | Lederschürze, Schutzbrille, Werkzeuggürtel | Hütten aus Kesselblech und Schiffsteilen, schiefe Schornsteine |
+| Mechaniker | Weste, Schiebermütze, mechanischer Handschuh | Backstein und Messing, Dampfheizung, Zahnraduhr am Giebel |
+| Signaltechniker | langer Mantel, Kopfhörer, leuchtende Röhren am Gürtel | Türme mit Antennen, Kabeln und Röhrenlicht |
+| Orbitalisten | Druckanzug aus Leder und Messing, runder Helm | Kuppeln aus Glas und Kupfer, Bullaugen, Teleskope |
+| Synths | sichtbares Uhrwerk, Porzellangesicht, glühender Kern | Ladenischen in einer Halle voller Spulen |
+
+| Fahrzeug | Aufgabe |
+| --- | --- |
+| Dampfkarren | bringt Waren vom Lager zu den Häusern |
+| Dampfeisenbahn | große Mengen auf langen Wegen, über Brücken auch zu nahen Inseln |
+| Glühkopfschlepper nach Art des Lanz Bulldog | zieht schwere Anhänger ohne Schienen, bestellt Felder, treibt über einen Riemen Maschinen an |
+| Dampfwalze | baut befestigte Straßen, auf denen alle Fahrzeuge schneller sind |
+| Dampfkran und Dampfbagger | bauen große Gebäude und neue Plattformen |
+| Dampfomnibus und Dampfautomobil | bringen Bewohner zur Arbeit |
+| Einrad | Bewohner unterwegs, nur Zierde |
+| Drohne mit Messingrumpf und Propellern | kleine Mengen, auch zwischen Inseln |
+| Luftschiffe mit Ballon und Dampfmaschine | verbinden alle Inseln, siehe unten |
+| Rakete mit Nieten, Kupferdüsen und Bullaugen | Orbit und Asteroiden |
+
+Alle Fahrzeuge mit Aufgabe fahren wirklich für die Fabrik und lassen sich verfolgen. Selbst steuern
+lassen sie sich nicht. Der Schlepper bekommt einen eigenen Namen und eine eigene Form, denn Lanz ist eine Marke.
+
+#### Luftschiffe
+
+Sie sind das Wahrzeichen des Spiels: genähte Hüllen mit Messingrippen, hölzerne Gondeln, große
+Propeller, Dampffahnen und nachts leuchtende Bullaugen. Am Himmel ist immer eines zu sehen.
+
+| Luftschiff | Aufgabe |
+| --- | --- |
+| Kurier | klein und schnell, eilige Waren und Post |
+| Frachter | 200 Waren je Fahrt, das Rückgrat zwischen den Inseln |
+| Passagierschiff | bringt neue Bewohner und Besucher, die Geld ausgeben |
+| Kranschiff | trägt ganze Gebäude und Plattformen auf andere Inseln |
+| Forschungsschiff | sucht neue Inseln, sammelt in Stürmen Messwerte |
+| Händler | gehört anderen, kauft und verkauft im Hafen |
+
+- **Hafen:** Luftschiffe legen an Ankermasten und Docks am Inselrand an. Dort laden sie Waren,
+  Briketts und Wasser. Die Werft baut sie sichtbar Stück für Stück, vom Gerippe bis zur Hülle.
+- **Linien:** Du legst Routen mit Halten und Ladelisten fest. LOTSE kann Linien später übernehmen.
+- **Ausbau:** Kessel, Hülle, Propeller und Laderaum lassen sich einzeln verbessern, Farbe, Name und
+  Wappen frei wählen.
+- **Wetter:** Gegenwind bremst, Rückenwind hilft. Mit Dampf fliegen sie auch durch
+  elektromagnetische Stürme, wenn die Drohnen längst gelandet sind. Abstürzen können sie nicht.
+
+**Man sieht, wie es läuft:** Bewohner gehen zur Arbeit, stehen am Markt und sitzen abends vor dem Haus.
+Bei guter Versorgung leuchten die Fenster, und die Häuser bekommen Anbauten. Fehlt etwas, bleiben
+Fenster dunkel, und über dem Haus erscheint die fehlende Ware. In der Signalansicht werden Bewohner
+zu Lichtpunkten, die ihre Bedürfnisse als Zeichen mit sich tragen.
+
+## Der Kreislauf
+
+1. **Bauen:** Gebäude setzen, mit Bändern, Rohren und Kabeln verbinden.
+2. **Versorgen:** Bewohner verbrauchen Waren, zahlen und steigen auf.
+3. **Verstehen:** In der Signalansicht den Engpass finden.
+4. **Automatisieren:** LOTSE Aufgaben übergeben und Regeln setzen.
+5. **Ausgreifen:** neue Inseln, dann Orbit und Asteroiden.
+
+## Systeme
+
+Jedes System kommt einzeln dazu, wenn das vorige sitzt. So wird das Spiel komplex, ohne am Anfang zu erschlagen.
+
+### Auftrieb
+
+Jedes Gebäude und jede Plattform hat Masse, und der Schwebekern trägt nur eine bestimmte Last. Mehr
+Auftrieb kostet Waren und Energie. An der Grenze lässt sich nichts mehr bauen, abstürzen kann die Insel nie.
+
+### Bewohner
+
+| Stufe | Wer | Braucht zusätzlich | Schaltet frei |
+| --- | --- | --- | --- |
+| 1 | Schrauber | Wasser, Nahrung | Dampf, Metall, Getriebe |
+| 2 | Mechaniker | Werkzeug, Kleidung, Heizung | Bahn, Schlepper, Wind- und Wasserkraft, zweite Insel |
+| 3 | Signaltechniker | Röhrenradios, Licht | Drohnen, Solarfelder, Rechenleistung, LOTSE |
+| 4 | Orbitalisten | Druckanzüge, Medizin | Raumfahrt |
+| – | Synths | nur Strom und Rechenleistung | Arbeit an Orten ohne Atemluft |
+
+Fehlt etwas, sinken Einnahmen und Aufstieg. Niemand stirbt oder zieht aus.
+
+### Energie, das durchgehende Thema
+
+Fast jede Maschine braucht Energie, vom ersten Hammerwerk bis zum Fernschiff. Die Grundfrage lautet immer:
+**robuster Dampf oder moderner Strom?**
+
+| | Dampf | Strom |
+| --- | --- | --- |
+| Stärke | **unempfindlich gegen elektromagnetische Störungen**, viel Kraft | sauber, reicht weit, braucht keinen Brennstoff |
+| Schwäche | braucht Brennstoff und Wasser, verliert mit jedem Meter Rohr Druck | fällt bei Störungen aus, Sonne und Wind schwanken |
+| Treibt an | Pressen, Hütten, Pumpen, Bahn, Schlepper, Walzen | Drohnen, Labore, Rechenwerke, LOTSE, Synths |
+
+| Quelle | Leistung | Eigenheit |
+| --- | --- | --- |
+| Dampfkessel | 100 kW Dampf | 7,5 Briketts und 7,5 Wasser pro Minute |
+| Dampfturbine | macht aus 100 kW Dampf 60 kW Strom | überbrückt Flauten |
+| Solarfeld | 40 kW am Tag, im Mittel 20 kW | über den Wolken immer klar, braucht viel Fläche |
+| Windrad | 10 bis 60 kW, im Mittel 30 kW | am besten am Inselrand und auf der Sturmkante |
+| Wasserrad und Wasserturbine | 50 kW, gleichmäßig | nur auf Inseln mit Quelle, das Wasser stürzt über den Rand |
+| Fusion | 1000 kW | spätes Spiel, braucht Rechenleistung zur Steuerung |
+
+Briketts kommen aus Algen und wachsen nach: Eine Brikettpresse macht in 8 s aus 2 Algen 1 Brikett
+und versorgt damit genau einen Kessel. **Speicher:** Druckkessel für Dampf, Batterien und Schwungräder
+für Strom, Stausee für Wasser.
+
+**Elektromagnetische Stürme** ziehen regelmäßig vorbei:
+
+| Stärke | Wirkung |
+| --- | --- |
+| schwach | Drohnen fliegen langsamer, die Signalansicht rauscht |
+| mittel | Drohnen landen, Rechenwerke laufen mit halber Leistung |
+| stark | Strom aus, LOTSE verstummt. Dampf, Bahn, Schlepper und Luftschiffe laufen weiter |
+
+Ein Sturm kündigt sich an und zerstört nie etwas, er hält nur an. Schutz bieten Abschirmung aus
+Kupfer, mechanische Steuerungen und ein Notbetrieb mit Dampf. Wer nur auf Strom setzt, steht still,
+wer nur auf Dampf setzt, kommt nicht in den Orbit. Gute Fabriken mischen beides. Die Stürme führen
+auch zur Geschichte: LOTSE verstummte im stärksten von allen.
+
+**Rechenleistung** ist das dritte Netz. Rechenwerke machen sie aus Strom und erzeugen dabei Wärme,
+die Häuser heizen oder Wasser für Kessel vorwärmen kann.
+
+### LOTSE, die KI
+
+- **Aufgaben:** LOTSE übernimmt Bereiche, etwa Drohnen verteilen, Rezepte umschalten, Lager
+  ausgleichen oder Energie sparen. Jeder Bereich kostet Rechenleistung.
+- **Regeln:** Du baust sie aus Bausteinen: „Wenn Messing unter 50, dann Getriebe anhalten.“
+- **Lernen:** Je länger ein Bereich läuft, desto besser wird er. Das sind feste Spielwerte, kein echtes KI-Modell.
+- **Freiheit:** Je Bereich wählst du Vorschlagen, Nachfragen oder Selbst handeln. Mehr Freiheit
+  bringt mehr Leistung, aber LOTSE verfolgt dann auch eigene Vorhaben und verbraucht dafür Waren.
+  Gebäude reißt sie nie ohne Zustimmung ab.
+- **Folge:** Wie viel Freiheit du gibst, bestimmt das Ende der Geschichte.
+
+### Raumfahrt
+
+| Schritt | Bringt |
+| --- | --- |
+| Höhenluftschiff | Karte der oberen Luftschichten, erster Schritt zum Orbit |
+| Startturm und Rakete | Satelliten: mehr Reichweite für Drohnen, Wettervorhersage |
+| Orbitalstation | eigene Baufläche ohne Auftriebsgrenze, dafür mit Hitze und Luft als Problem |
+| Asteroidenflüge | seltene Metalle, Flüge dauern Stunden und laufen in Abwesenheit |
+| Fernschiff | Schlussprojekt, danach geht das Spiel weiter |
+
+### Inseln
+
+| Insel | Besonderheit | Rohstoff |
+| --- | --- | --- |
+| Werkstatt | Start | Schrott, Wasser |
+| Glasbank | viel Staub, verstopft Filter | Quarz |
+| Sturmkante | viel Wind, häufige elektromagnetische Stürme | Windkraft, Kupfer |
+| Quellinsel | Wasserfälle über den Rand | Wasserkraft, Ackerland |
+| Gewächsinsel | Reste alter Biotechnik | Fasern, Wirkstoffe |
+| Altes Rechenzentrum | abgeschaltete Teile von LOTSE | Rechenkerne |
+| Startfeld | verlassener Raumhafen | Raketentechnik |
+
+## Wirtschaft
+
+Ziel für die fertige Fassung: etwa 45 Waren und 70 Gebäude. Die ersten Ketten, durchgerechnet:
+
+| Gebäude | Takt | Verbraucht | Liefert | Pro Minute |
+| --- | --- | --- | --- | --- |
+| Kondensator | 3 s | – | 1 Wasser | 20 |
+| Algentank | 6 s | 1 Wasser | 1 Alge | 10 |
+| Garküche | 6 s | 1 Alge, 1 Wasser | 1 Nahrung | 10 |
+| Schrottfänger | 4 s | – | 1 Schrott | 15 |
+| Sortierwerk | 8 s | 2 Schrott | 1 Stahl, 1 Buntmetall | je 7,5 |
+| Messinghütte | 8 s | 1 Buntmetall | 1 Messing | 7,5 |
+| Getriebewerkstatt | 8 s | 1 Stahl, 1 Messing | 1 Getriebe | 7,5 |
+| Staubabscheider | 4 s | – | 1 Quarz | 15 |
+| Glashütte | 8 s | 2 Quarz | 1 Glas | 7,5 |
+| Röhrenwerk | 8 s | 1 Glas, 1 Messing | 1 Röhre | 7,5 |
+| Kernwerk | 16 s | 2 Röhren, 1 Getriebe | 1 Rechenkern | 3,75 |
+
+- **Einstieg:** Kondensator, Algentank und Garküche passen genau 1 : 1 : 1.
+- **Fortgeschritten:** 2 Kernwerke brauchen 2 Röhrenwerke, 2 Glashütten, 2 Staubabscheider,
+  1 Getriebewerkstatt, 3 Messinghütten, 3 Sortierwerke und 3 Schrottfänger, zusammen 18 Gebäude.
+- **Nebenprodukte:** Dabei bleiben 15 Stahl pro Minute übrig. Werden sie nicht verbraucht, blockiert
+  das Sortierwerk. Daraus entstehen Plattformen, oder du verkaufst sie. Solche Knoten sind der Reiz der späteren Ketten.
+
+**Keine Sackgassen:** Wasser und Schrott gehen nie aus, und Abriss erstattet alles. Kondensator,
+Algentank, Brikettpresse und Schrottfänger sind kostenlos und laufen von Hand auch ganz ohne Energie.
+So lässt sich jeder erloschene Kessel wieder anheizen.
+
+**Energie rechnet mit:** Die Tabelle nennt nur Waren. Kessel, Turbinen und Leitungen kommen dazu,
+bei der Kernkette also auch die Frage, was im Sturm weiterlaufen soll.
+
+**Transport:** Bänder tragen 60 Waren pro Minute, aber nur auf der Insel. Drohnen fliegen auch
+zwischen Inseln, tragen 4 Waren und schaffen bei 100 m Abstand etwa 8 pro Minute. Luftschiffe
+übernehmen große Mengen: Ein Frachter schafft bei 500 m Abstand etwa 75 pro Minute (10 m/s, zweimal
+30 s Laden). Ein Zug mit 4 Wagen zu 50 Waren schafft auf einem Rundkurs von 400 m
+etwa 170 pro Minute (8 m/s, 20 s Laden), braucht aber Platz für Gleise. Dampfkarren beliefern die Häuser über Wege. Wie viele Häuser ein
+Lager versorgt, hängt vom Weg ab, wie bei den Marktplätzen in Anno.
+
+## Technik
+
+### Aufteilung
+
+| Ort | Inhalt |
+| --- | --- |
+| `libs/libanysky` | alle Regeln: Inseln, Gebäude, Netze, Bewohner, LOTSE, Raumfahrt, Speicherformat. Eigene Mathematik und Zufallswerte. `no_std`, ohne Fenster und Systemaufrufe |
+| `apps/anysky` | Fenster, Eingabe, Darstellung mit `libgl`, Anzeigen, Ton, Dateien |
+| `tools/anysky-host` | rechnet und zeichnet Szenen auf dem Host, ohne anyOS |
+| `tests/anysky` | Tests der Regeln |
+
+Waren, Gebäude und Rezepte stehen in Tabellen, nicht im Programmablauf. Ein Test rechnet jede Kette
+nach und meldet Waren ohne Quelle oder ohne Abnehmer. Die App ändert die Welt nur über Befehle,
+damit sich Abläufe in Tests nachspielen lassen. LOTSE benutzt dieselben Befehle.
+
+### Welt
+
+Jede Insel ist ein Raster von höchstens 128 × 128 Feldern mit bis zu 8 Ebenen für Brücken, Rohre und
+Bänder. Erweitert wird sie in Plattformen von 4 × 4 Feldern. Gebäude sind eigene Objekte mit Grundfläche und Anschlüssen.
+
+### Simulation
+
+- **Ein Modell:** Offenes Spiel und Abwesenheit benutzen denselben Code, auch für LOTSE und Raumflüge.
+- **Ereignisse statt Takte:** Gebäude melden, wann sie fertig sind, Bänder, wann etwas ankommt.
+  Wartende Gebäude kosten nichts.
+- **Netze:** Dampf, Strom und Rechenleistung werden nur neu gerechnet, wenn sich etwas ändert.
+  Wetter und Stürme folgen aus dem Startwert der Welt, damit sie auch in Abwesenheit gleich ablaufen.
+- **Ganze Zahlen und feste Reihenfolge:** Gleicher Stand und gleiche Befehle ergeben immer dasselbe.
+- **Abwesenheit:** zuerst höchstens 8 Stunden, mit Forschung bis 24. Danach berichtet LOTSE, was
+  entstanden ist und was gefehlt hat. Die Zeit kommt aus `anyos_std::sys::time` (UTC). Geht die Uhr
+  rückwärts, zählt sie als null.
+
+Überschlag für 8 Stunden: 500 Gebäude mit 8 s Takt sind 1,8 Millionen Durchläufe. Bei zehn Ereignissen
+je Durchlauf und angenommenen 100 bis 200 ns je Ereignis dauert das 2 bis 4 Sekunden, ohne Netze und
+LOTSE. Gemessen ist das noch nicht. Reicht es nicht, wird abschnittsweise hochgerechnet: ein Stück
+genau rechnen, Raten messen, bis zum nächsten vollen oder leeren Lager springen.
+
+### Darstellung
+
+- Gebäude entstehen aus Bauteilen wie Kessel, Zahnrad, Rohr, Röhre und Platine. So sehen 70 Gebäude
+  verschieden und trotzdem zusammengehörig aus.
+- Zahnräder, Kolben, Waren und Signalströme bewegt der Shader anhand der Zeit. `libgl_client` hat
+  kein Instancing, deshalb liegen gleiche Teile gesammelt in Puffern.
+- Bewohner auf den Wegen sind reine Darstellung und werden aus dem Stand der Häuser abgeleitet. Die
+  Simulation rechnet je Haus, nicht je Person. Wie viele zu sehen sind, hängt von der Grafikleistung ab.
+- Figuren, Häuser und Fahrzeuge entstehen aus demselben Baukasten wie die Maschinen.
+- Beide Ansichten benutzen dieselbe Geometrie mit anderen Shadern.
+- Ohne Grafikkarte läuft das Spiel mit weniger Licht und Dampf.
+
+### Speichern und Rechte
+
+- Spielstände liegen in `~/.anysky`, mit Versionsnummer. Eine neue Datei ersetzt die alte erst, wenn sie
+  vollständig ist. Die letzte gute Kopie bleibt.
+- Größen und Verweise werden beim Laden geprüft, damit beschädigte Stände nichts zum Absturz bringen.
+- `Info.conf` nennt nur die nötigen Rechte, nicht `all` und nicht `network`. Der Kernel bleibt unverändert.
+
+## Meilensteine
+
+| Nr. | Inhalt | Fertig, wenn |
+| --- | --- | --- |
+| 1 | **Stilprobe:** App, Kamera, eine Insel, drei laufende Maschinen, zwei Häuser, einige Bewohner, Dampfkarren, Schlepper und Luftschiff, beide Ansichten | Die Optik gefällt. 30 FPS bei 800 × 600 mit dem Software-Renderer |
+| 2 | **Fabrikkern:** Rezepte, Lager, Bänder, Auftrieb, Speichern | Nahrungskette liefert 10 pro Minute. 8 Stunden am Stück und in Teilen ergeben denselben Stand. 500 Gebäude brauchen höchstens 5 s |
+| 3 | **Erste spielbare Fassung:** Stufen 1 und 2, Dampf, erste Fahrzeuge, Geld, Forschung, Getriebekette, Abwesenheit, Einführung | Jemand ohne Vorwissen versorgt in 20 Minuten die ersten Bewohner. **Hier entscheiden wir, ob es Spaß macht** |
+| 4 | **Energie und Inseln:** Strom aus Solar, Wind und Wasser, Speicher, Stürme, Eisenbahn, Drohnen, Hafen, Werft und Luftschiffe, Glasbank, Sturmkante und Quellinsel | Zwei Inseln versorgen sich auch in Abwesenheit. Eine gemischte Fabrik übersteht einen starken Sturm, eine rein elektrische steht still und läuft danach von selbst wieder an |
+| 5 | **LOTSE:** Rechenleistung, Kernkette, Regeln, Freiheit je Bereich | Eine Fabrik läuft 24 Stunden Spielzeit nur unter LOTSE |
+| 6 | **Raumfahrt:** Stufe 4, Synths, Rakete, Orbitalstation, Asteroiden | Vom Start bis zur ersten Asteroidenfracht ohne Sackgasse |
+| 7 | **Geschichte und Feinschliff:** übrige Inseln, Fernschiff, Enden, Ton, Musik, Übersetzungen | Durchspielbar, Aufnahme in den App-Katalog |
+
+Nicht in der ersten Version: Mehrspieler, Kampf, Mods, Fassungen für andere Systeme.
+
+## Testen
+
+- **Regeln:** auf dem Host, ohne anyOS und ohne VM.
+- **Bild:** `tools/anysky-host` soll mit dem Software-Renderer von `libgl` Bilder fester Szenen
+  erzeugen. Ob er sich dafür auf dem Host bauen lässt, klärt Meilenstein 1. Sonst bleibt QEMU.
+- **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.
+
+## Risiken
+
+| Risiko | Gegenmittel |
+| --- | --- |
+| Der Umfang ist groß | Jeder Meilenstein ist für sich spielbar. Ab 4 nur weiter, wenn 3 Spaß macht |
+| Komplexität überfordert | Ein System nach dem anderen, die Signalansicht erklärt Engpässe |
+| Die Optik kostet zu viel Leistung | Stilprobe und Messung zuerst |
+| LOTSE nimmt dem Spieler das Spiel ab | Rechenleistung ist knapp, Layout und Ausbau bleiben beim Spieler |
+| Nachrechnen dauert zu lange | Messung in Meilenstein 2, Hochrechnung als Ausweg |
+
+## Entscheidungen
+
+Fest: unabhängig von Forger, eher Anno als Minecraft, Science-Fiction mit Raumfahrt und KI, Optik aus
+Matrix, Steampunk und Makerszene. Energie ist das durchgehende Thema. Bewohner in Stufen, sie selbst, ihre Häuser und alle Fahrzeuge im
+Steampunk-Stil.
+
+| Offen | Vorschlag |
+| --- | --- |
+| Eigenwille von LOTSE | Ja, mit einstellbarer Freiheit je Bereich |
+| Geschichte | Leichter roter Faden mit mehreren Enden, freies Bauen steht im Vordergrund |
+| Abwesenheit | 8 Stunden, mit Forschung bis 24 |
