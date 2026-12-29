@@ -109,8 +109,9 @@ def exercise(args, server):
     print("PASS Back and Forward skipped the callback, Reload kept both targets and serial omitted the marker")
 
 
-def run_fixture(handler, exercise, server_type=HTTPServer):
-    cli = parser()
+def run_fixture(handler, exercise, server_type=HTTPServer, *, cli=None):
+    if cli is None:
+        cli = parser()
     cli.add_argument("--surf", type=Path, help="replacement Surf executable for the private overlay")
     args = cli.parse_args()
     args.output = args.output.resolve()

@@ -185,6 +185,37 @@ updated executable both submissions ended in interactive, each Back
 produced one popstate, and both GET error views reported failed. The
 server received exactly one POST per form. No images were in flight.
 
+## Deferred images across a form submission (#2773)
+
+Use the same guest options as above. Run one case per fresh guest.
+The default case is `empty`. The other choices are `binary` and `replace`.
+
+```bash
+python3 tests/browser/guest_retained_images.py --case binary --output build/surf-images-binary
+```
+
+The local server holds twenty lazy images until Surf processes the POST
+response. Each image has its own color. The log shows how many jobs were
+still queued and how many had been submitted before the response. The
+test checks completions by URL and document generation, the final queue
+counts, the color counts and the single POST body.
+
+On the clean 0.6.8685 base with the updated Surf, eight jobs were queued
+and twelve submitted before each response. The results were as follows.
+
+| POST response | Image completions in generation 2 | Original image pixels | New image pixels |
+| --- | --- | --- | --- |
+| Empty 503 | 20 | 11,520 | 0 |
+| Binary 502 | 20 | 11,520 | 0 |
+| New HTML document, 200 | 1 | 0 | 576 |
+
+Both counters reached zero in all three cases. Some HTTP image requests
+repeated while the server held the responses. Each error run recorded
+36 image requests and one completion per tile. The replacement page
+completed only `/new.png`. No original tile was requested after release
+in that case. These checks cover deferred images. See #2769 for the
+separate form and script history checks.
+
 ## Forward after a failed Back or link (#2737)
 
 Use the same image and overlay options as the callback test.
