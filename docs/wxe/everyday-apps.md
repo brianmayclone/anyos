@@ -269,6 +269,22 @@ terrain and matched the saved view exactly at 10 and 25 seconds after
 relaunch. Both processes exited with status 0. The separate cold boot
 test above used sprite fonts.
 
+### OpenTTD release check on anyOS 0.6.8375
+
+We repeated the track construction test in two fresh offline VMs on
+`6fe6ecbe7f40` with the default font settings, OpenGFX 7.1, map seed 317,
+Win32 video at 800×600 and audio disabled (#1991). The first used WXE
+0.6.8606 (`ba3368a78f`) with the base image's window helper. The second
+used both WXE and its window helper from 0.6.8610 (`78d2cda691`).
+The saves were 79,148 and 78,996 bytes respectively. Each game reopened
+its own save in a new process on the same VM. All four processes exited 0.
+
+The strict image check failed in both runs. The 268×67 track area matched
+the saved view at 10 seconds after relaunch. At 25 seconds the track was
+still visible, with 200 pixels changed in a 19×42 area around a tree.
+The two runs produced identical RGB hashes at each corresponding step
+before construction, at save and at both reload observations.
+
 ### Loading a puzzle with the keyboard
 
 In separate offline runs of Fifteen and Mines 20261129.8291b01 on
