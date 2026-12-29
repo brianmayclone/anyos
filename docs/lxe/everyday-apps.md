@@ -238,6 +238,34 @@ passed with no repeated pair spanning 30 ms and no logged spin timeout.
 These controls show that a timeout alone does not predict an audible gap.
 The timing drift remains unexplained.
 
+### Rechecking a saved 440 Hz capture
+
+Use the [native control's analyzer](../../tests/audio/continuous.py) on a
+copy of the 48 kHz stereo WAV in a writable directory. Keep the matching
+guest log beside it. From the repository root, pass both paths in order.
+FFmpeg writes a new `.silence.log` beside the WAV.
+
+```sh
+PYTHONPATH=tests/audio python3 - capture.wav install.log <<'PYTHON'
+import sys
+from pathlib import Path
+from continuous import analyze, guest_diagnostics
+
+errors = guest_diagnostics(Path(sys.argv[2]).read_bytes())
+print("Guest diagnostics", errors)
+analyze(Path(sys.argv[1]), sweep=False)
+if errors:
+    raise SystemExit("Guest diagnostics failed")
+PYTHON
+```
+
+For the 24 s tone, the analyzer rejects internal silence of at least
+30 ms at −60 dB or a duration error over 30 ms after trimming edge silence.
+It does not check pitch. Rechecking the last four captures rejected the
+11-gap and two-gap runs. The two continuous captures passed the audio
+check with active spans of 23.991500 and 24.000354 s. Only the latter
+also passed guest diagnostics.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
