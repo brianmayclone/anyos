@@ -881,6 +881,51 @@ identical to the 27/28 run. Only the exit code of `lock32` changed,
 from 50 to 0. Neither lock test reported a late wait. The longest waits
 were 20,995 µs for PE32 and 21,006 µs for PE32+.
 
+We also checked the published graphics packages from `3c4ba1bc25` on
+29 December (#2446, #2437). Two fresh VGA overlays used the same
+`74d217130575` kernel and WXE (0.6.8213, four CPUs, 4 GiB). Only the
+graphics packages came from the newer revision. All three IDs matched
+the requested column above. We checked the following SHA-256 digests
+before installation and read the files back through the guest filesystem
+during overlay preparation.
+
+| File in `/System/share/wxe` | SHA-256 |
+| --- | --- |
+| `d3d11.dll` | `4917e059bfb7db7cc086384833640352bfdb714713301ecfaee116d762b015a1` |
+| `d3d11.id` | `7d094cac82ad5919c9e9002d9f44adbd9e763d3512b6b02a3afcbd9a0d12c75e` |
+| `d3d11_32.dll` | `6ed721c9a04952ae40d1c6411634c7f2e4799bdd50ec6ca900a604663dec34c3` |
+| `d3d11_32.id` | `06506483a67d802f59aa84e1cfdef6759be0c4246b94b575d83b3752c068f2bd` |
+| `d3d12.dll` | `89d42642687c80158287949dd6fe064718df157eaff8d07b704f0d0cda07e178` |
+| `d3d12.id` | `3de91e2f667ad5285134546fa13d06ff8dc4f0a192a46b0a33fb65cada467062` |
+| `d3d12core.dll` | `7969e86cc9a7a9ac9d0ed919f7c2c1f419246d241f7055196a3dfaf3d037acbe` |
+| `dxgi_32.dll` | `ab4e1ca10a9697b5ac8d1f4604dedb416cf30fd7ac867ac08e7708fad0948829` |
+| `vulkan.dll` | `2ffea82423da80f0bf7d72f82d9227afa560a16b11f4b8ff14c67b39267e320b` |
+| `vulkan_32.dll` | `c56c941a8dcf911a81e169be6442d518ecdc1ca70ce8b3eda1287929b896e0db` |
+| `vulkan_card.dll` | `9cb1927486fb1c63beb0c1b464075e14a032b6f383e1acd2cf2338c1f7d2dbbf` |
+
+Both runs kept the original 28 executables, order and expected exit codes.
+We then ran the [updated fullscreen probe](directx.md#fullscreen-mode-changes)
+with `DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH` separately in each guest.
+The following times are the maximum waits in microseconds. The number in
+parentheses counts late waits.
+
+| Run | Matched | `lock32` | `lock64` | `full64` / `swr64` exits | Extra fullscreen exit |
+| --- | --- | --- | --- | --- | --- |
+| First | 26/28 | 311,120 (1) | 218,903 (1) | 0 / 0 | 0 |
+| Repeat | 27/28 | 20,042 (0) | 103,495 (1) | 0 / 0 | 0 |
+
+Both lock probes returned 50 in the first run. Only `lock64` returned 50
+on the repeat. Both complete runs therefore failed. An intervening attempt
+stopped before any probe launched because the guest received `/sysstem`
+in the first command.
+The timing results do not identify which wait exceeded its limit.
+
+In both runs the three graphics processes each loaded `wxe-d3d11.dll`,
+`wxe-vulkan-card.dll` and `wxe-vulkan.dll`. Each fullscreen test reported
+five matching buffer and client sizes, starting at 1024×768 and alternating
+between 800×600 and 640×480 twice. These checks do not identify the active
+renderer or establish Direct3D 12 operation.
+
 On 28 December 2026 a separate run on the original 0.6.8213 image
 matched 125 of 127 expected exit codes. The suite includes expected
 nonzero codes. Both mismatches used executables built from `ed34e08671`.
