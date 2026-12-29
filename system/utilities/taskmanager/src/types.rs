@@ -14,10 +14,11 @@ pub enum ResourceView {
     Network,
     System,
     Graphics,
+    Sensors,
 }
 
 impl ResourceView {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
 
     pub fn from_index(index: usize) -> Self {
         match index {
@@ -28,6 +29,7 @@ impl ResourceView {
             5 => Self::Network,
             6 => Self::System,
             7 => Self::Graphics,
+            8 => Self::Sensors,
             _ => Self::Overview,
         }
     }
@@ -42,6 +44,7 @@ impl ResourceView {
             Self::Network => "Network",
             Self::System => "System",
             Self::Graphics => "Graphics",
+            Self::Sensors => "Sensors",
         })
     }
 }

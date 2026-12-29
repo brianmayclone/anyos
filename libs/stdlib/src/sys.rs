@@ -743,6 +743,20 @@ pub struct ThermalEntry {
     pub temp_x10: i32,
 }
 
+impl ThermalEntry {
+    /// Name to translate, and the number of the sensor if there can be several
+    pub fn label(&self) -> (&'static str, Option<u8>) {
+        match self.src_type {
+            0 | 1 | 5 => ("Processor", None),
+            2 | 3 => ("Board sensor", Some(self.src_id)),
+            4 => ("Chipset", None),
+            6 => ("NVMe disk", Some(self.src_id)),
+            7 => ("Firmware sensor", Some(self.src_id)),
+            _ => ("Other sensor", Some(self.src_id)),
+        }
+    }
+}
+
 /// Read all registered thermal sensors.
 ///
 /// Returns a `Vec` of up to `max` entries.  Pass a large value (e.g. 32)

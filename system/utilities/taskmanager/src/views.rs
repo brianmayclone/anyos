@@ -15,6 +15,7 @@ fn symbol(view: ResourceView) -> &'static str {
         Network => "world",
         System => "device-desktop",
         Graphics => "cube",
+        Sensors => "temperature",
     }
 }
 
@@ -83,9 +84,11 @@ pub fn sidebar(a: &AppState) {
             Network => (speed(a.rates.network()), &hist.net_rx, 1),
             System => (tf("{} cores", &[&a.cpu.num_cpus]), &hist.cpu_freq, 1),
             Graphics => (a.graphics.label(), a.graphics.history(), 1),
+            Sensors => (a.sensors.label(), &hist.cpu, 0),
         };
         let narrow = w < 158;
-        let spark = if narrow { 0 } else { (w - 135).min(62) };
+        // One temperature says little about the others, so no curve.
+        let spark = if narrow || view == Sensors { 0 } else { (w - 135).min(62) };
         let top = y + (s - 4 - 36) / 2;
         if active {
             cv.title(43, top, w - 59 - spark, 13, tc.text, view.title());
@@ -130,6 +133,10 @@ pub fn details(a: &AppState) {
         a.graphics.draw(&s, b);
         return;
     }
+    if a.selected == Sensors {
+        a.sensors.draw(&s, b);
+        return;
+    }
     if b.w < 300 || b.h < 210 || (a.selected != Overview && b.h < 240) {
         if a.selected == Overview {
             let entries = [
@@ -168,7 +175,7 @@ pub fn details(a: &AppState) {
         Memory => memory(&s, a, b),
         Disk | Network => rates(&s, a, b),
         System => system(&s, a, b),
-        Processes | Graphics => {}
+        Processes | Graphics | Sensors => {}
     }
 }
 

@@ -31,18 +31,9 @@ fn sensors() {
     anyos_std::process::sleep(200);
     let temperatures = sys::thermal_read(64);
     for sensor in &temperatures {
-        let (name, numbered) = match sensor.src_type {
-            0 | 1 | 5 => ("Processor", false),
-            2 | 3 => ("Board sensor", true),
-            4 => ("Chipset", false),
-            6 => ("NVMe disk", true),
-            7 => ("Firmware sensor", true),
-            _ => ("Other sensor", true),
-        };
-        if numbered {
-            println!("{name} {}: {}", sensor.src_id, Celsius(sensor.temp_x10));
-        } else {
-            println!("{name}: {}", Celsius(sensor.temp_x10));
+        match sensor.label() {
+            (name, Some(number)) => println!("{name} {number}: {}", Celsius(sensor.temp_x10)),
+            (name, None) => println!("{name}: {}", Celsius(sensor.temp_x10)),
         }
     }
     if temperatures.is_empty() {
