@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! Errors of pages in the log of the system, for the Event Viewer: which
-//! server refused a request and what no script handled. Never a path,
-//! parameter, cookie or anything a page said.
+//! Errors of pages in the log of the system, for the Event Viewer: which kind
+//! of request was refused and what kind of error no script handled. All users
+//! can read this log, so it never names a server, a path or a page's words.
 
 use crate::http::FetchError;
 use alloc::{collections::VecDeque, format, string::String};
@@ -21,15 +21,15 @@ pub(crate) fn init() {
 }
 
 /// A request of a script that failed.
-pub(crate) fn request(host: &str, method: &str, result: Result<u16, &FetchError>) {
+pub(crate) fn request(method: &str, result: Result<u16, &FetchError>) {
     let method = match method {
         "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" => method,
         _ => "request",
     };
     match result {
         Ok(status) if status < 400 => {}
-        Ok(status) => write(&format!("{host}: {method} answered {status}")),
-        Err(error) => write(&format!("{host}: {method} failed, {}", reason(error))),
+        Ok(status) => write(&format!("{method} answered {status}")),
+        Err(error) => write(&format!("{method} failed, {}", reason(error))),
     }
 }
 

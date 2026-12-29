@@ -66,7 +66,7 @@ pub(super) fn report(vm: &mut Vm, source: &str, error: &JsValue) {
             JsValue::Object(_) => vm.get_property_with_proto(error, "name").to_js_string(),
             _ => String::new(),
         };
-        problems::uncaught(&address, &name, error);
+        problems::uncaught(&name);
         vm.console_output.push(line);
     }
 }

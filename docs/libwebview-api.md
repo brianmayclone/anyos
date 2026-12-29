@@ -524,7 +524,7 @@ ws.onmessage = function(e) { console.log(e.data); };
 
 ### Errors for the log
 
-`js::problems::on_problem(sink)` passes one line for each uncaught error of all pages, such as `site.test: TypeError: Cannot read properties of null (reading 'form')`. It names the server and the kind of error. The message is included only for `TypeError`, `ReferenceError` and `RangeError`, without words that could be addresses, numbers or tokens. `JsRuntime::get_console` keeps the full text for the developer tools.
+`js::problems::on_problem(sink)` passes the kind of each uncaught error of all pages, such as `TypeError`. Only names from the standards are passed, never a message, a name chosen by the page or its server. `JsRuntime::get_console` keeps the full text for the developer tools.
 
 ### Pictures on a canvas
 
