@@ -102,6 +102,15 @@ class Installations:
             if item.package == package:
                 self._retired.add((package, item.generation))
 
+    def remove_package(self, package):
+        """Release app IDs only after the installer saved the removal."""
+        if not package or package not in self._blocked:
+            return False
+        self.installed = {app: item for app, item in self.installed.items()
+                          if item.package != package}
+        self._blocked.remove(package)
+        return True
+
     def publish_install(self, package, generation, targets):
         """The installer calls this only after saving and verifying all targets."""
         if (not package or package not in self._blocked
