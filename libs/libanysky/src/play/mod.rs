@@ -11,6 +11,8 @@ pub use session::Session;
 pub enum Key {
     Char(char),
     Left, Right, Up, Down, Escape, Tab, Space, Delete,
+    /// Shows how many pictures a second there are.
+    Rate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

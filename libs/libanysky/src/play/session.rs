@@ -199,11 +199,17 @@ impl Session {
         }
     }
 
+    /// Whether this key is down.
+    pub fn holds(&self, key: Key) -> bool {
+        self.keys.contains(&key)
+    }
+
     fn key(&mut self, key: Key) {
         match key {
             Key::Escape => self.back(),
             Key::Tab => self.act(Act::View),
             Key::Space => self.act(Act::Speed(if self.speed == 0 { 1 } else { 0 })),
+            Key::Rate => self.show_fps = !self.show_fps,
             Key::Delete => self.act(Act::Pick(Tool::Clear)),
             Key::Char(c) => match c {
                 'r' => self.turn = (self.turn + 1) % 4,

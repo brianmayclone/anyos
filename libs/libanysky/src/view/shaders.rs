@@ -2,7 +2,9 @@
 //! only outlines and lets signs run down over them.
 //!
 //! Written for OpenGL ES 2.0 without loops and arrays, so the renderer
-//! without a graphics card can run them too.
+//! without a graphics card can run them too. The compiler of anyOS takes
+//! functions it does not know for zero, `tools/anysky-host/tests/shaders.rs`
+//! holds the list of those it has. `step` and `smoothstep` are not among them.
 
 pub const SOLID: &[(&str, i32)] = &[("aPos", 3), ("aNormal", 3), ("aPaint", 4)];
 pub const SPRITE: &[(&str, i32)] = &[("aPos", 3), ("aUv", 2), ("aColor", 4)];
@@ -44,21 +46,22 @@ void main() {
     look = look / far;
     float sun = max(dot(n, uSun), 0.0);
     float up = n.y * 0.5 + 0.5;
-    float near = clamp(1.0 - vPos.y * 1.6, 0.0, 1.0) * step(-0.04, vPos.y);
+    float near = clamp(1.0 - vPos.y * 1.6, 0.0, 1.0) * (vPos.y >= -0.04 ? 1.0 : 0.0);
     vec4 shade = texture2D(uShade, vPos.xz * 0.015625);
     sun = sun * mix(1.0, shade.r, near);
     vec3 light = uSky * (0.35 + 0.65 * up) * mix(1.0, shade.g, near) + uSunColor * sun;
     float metal = clamp(vPaint.a, 0.0, 1.0);
     vec3 r = look - n * (2.0 * dot(look, n));
-    float bright = smoothstep(-0.25, 0.75, r.y) * 0.75 + smoothstep(-0.12, 0.02, -abs(r.y)) * 0.35;
+    float high = clamp(r.y + 0.25, 0.0, 1.0);
+    float bright = high * high * (3.0 - 2.0 * high) * 0.75 + clamp(0.857 - abs(r.y) * 7.14, 0.0, 1.0) * 0.35;
     float spark = pow(max(dot(r, uSun), 0.0), 20.0);
     vec3 dull = vPaint.rgb * light;
     vec3 shine = vPaint.rgb * (light * 0.45 + (uSky + uSunColor * 0.35) * bright) + uSunColor * spark * 0.8 * (vPaint.rgb + 0.2);
-    vec3 color = mix(dull, shine, metal * step(vPaint.a, 1.0));
-    float always = clamp(vPaint.a - 1.0, 0.0, 1.0) * step(1.001, vPaint.a) * step(vPaint.a, 2.0);
+    vec3 color = mix(dull, shine, vPaint.a <= 1.0 ? metal : 0.0);
+    float always = vPaint.a <= 2.0 ? clamp(vPaint.a - 1.0, 0.0, 1.0) : 0.0;
     float lamps = clamp(vPaint.a - 2.0, 0.0, 1.0) * uNight * uDim;
     color = mix(color, vPaint.rgb * 1.25, max(always, lamps));
-    color = mix(color, uFog, smoothstep(70.0, 260.0, far));
+    color = mix(color, uFog, clamp(far * 0.0053 - 0.37, 0.0, 1.0));
     gl_FragColor = vec4(color, 1.0);
 }
 ";
@@ -75,7 +78,7 @@ void main() {
     vec3 look = vPos - uEye;
     float far = length(look);
     float rim = 1.0 - abs(dot(n, look) / far);
-    float level = step(0.6, abs(n.y));
+    float level = abs(n.y) >= 0.6 ? 1.0 : 0.0;
     vec2 uv = mix(vec2(vPos.x * n.z - vPos.z * n.x, -vPos.y), vPos.xz, level) * 3.0;
     float row = floor(uv.x);
     float luck = fract(sin(row * 12.9898) * 43758.547);
@@ -83,10 +86,10 @@ void main() {
     float mark = texture2D(uSigns, vec2(uv.x, uv.y - floor(run * 3.0)) * 0.0625).r;
     float trail = fract(uv.y * 0.07 - run * 0.21 + luck * 7.0);
     trail = trail * trail * trail;
-    float quiet = mix(1.0, 0.25, level * step(vPos.y, 0.12));
+    float quiet = vPos.y <= 0.12 ? 1.0 - 0.75 * level : 1.0;
     vec3 color = uTint.rgb * (0.035 + rim * rim * 0.30) + uTint.rgb * mark * (0.08 + trail * 1.3) * quiet * min(uTint.a, 1.0);
-    color = color + vec3(0.7, 1.0, 0.8) * mark * smoothstep(0.93, 1.0, trail) * quiet * min(uTint.a, 1.0);
-    gl_FragColor = vec4(color * (1.0 - smoothstep(60.0, 200.0, far)), 1.0);
+    color = color + vec3(0.7, 1.0, 0.8) * mark * clamp(trail * 14.3 - 13.3, 0.0, 1.0) * quiet * min(uTint.a, 1.0);
+    gl_FragColor = vec4(color * clamp(1.43 - far * 0.0071, 0.0, 1.0), 1.0);
 }
 ";
 
@@ -116,7 +119,7 @@ uniform sampler2D uCloud;
 void main() {
     vec3 ray = normalize(vColor.xyz);
     float glow = max(dot(ray, uSun), 0.0);
-    vec3 color = mix(uFog, uTop, smoothstep(0.0, 0.55, ray.y)) + uSunColor * (pow(glow, 8.0) * 0.12 + pow(glow, 220.0) * 0.9);
+    vec3 color = mix(uFog, uTop, clamp(ray.y * 1.8, 0.0, 1.0)) + uSunColor * (pow(glow, 8.0) * 0.12 + pow(glow, 220.0) * 0.9);
     float down = max(-ray.y, 0.015);
     vec2 at = uEye.xz + ray.xz * ((uEye.y + 30.0) / down);
     float a = texture2D(uCloud, at * 0.0045 + vec2(uTime * 0.0012, 0.0)).r;
@@ -124,10 +127,12 @@ void main() {
     float cloud = a * 0.68 + b * 0.32;
     float side = texture2D(uCloud, at * 0.0045 + vec2(uTime * 0.0012 + 0.012, 0.012)).r;
     vec3 deep = uFog * 0.50;
-    vec3 lit = mix(deep, uFog * 1.02 + uSunColor * 0.12, smoothstep(0.30, 0.72, cloud)) + uSunColor * (a - side) * 0.7;
-    float sea = smoothstep(0.0, 0.10, -ray.y);
+    float heap = clamp(cloud * 2.38 - 0.714, 0.0, 1.0);
+    heap = heap * heap * (3.0 - 2.0 * heap);
+    vec3 lit = mix(deep, uFog * 1.02 + uSunColor * 0.12, heap) + uSunColor * (a - side) * 0.7;
+    float sea = clamp(ray.y * -10.0, 0.0, 1.0);
     color = mix(color, lit, sea);
-    vec3 dark = vec3(0.0, 0.012, 0.008) + vec3(0.0, 0.05, 0.025) * smoothstep(0.55, 0.75, cloud) * sea;
+    vec3 dark = vec3(0.0, 0.012, 0.008) + vec3(0.0, 0.05, 0.025) * clamp(cloud * 5.0 - 2.75, 0.0, 1.0) * sea;
     gl_FragColor = vec4(mix(color, dark, uSignal), 1.0);
 }
 ";

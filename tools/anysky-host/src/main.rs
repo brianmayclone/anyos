@@ -14,6 +14,7 @@
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
+//!   icons              all icons as one picture
 //!   map | tell         the island as text
 //!   shot name          writes name.png             time
 
@@ -183,6 +184,13 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.shot(&folder.join(format!("{}.png", word(1))));
                 println!("{}: {} draws, {} triangles", word(1), stage.host.draws, stage.host.triangles);
             }
+            "icons" => {
+                let pixels = libanysky::view::plates::icons();
+                let side = ((pixels.len() / 4) as f64).sqrt() as u32;
+                let mut out = png::Encoder::new(std::fs::File::create(folder.join("icons.png")).unwrap(), side, side);
+                out.set_color(png::ColorType::Rgba);
+                out.write_header().unwrap().write_image_data(&pixels).unwrap();
+            }
             "time" => {
                 let begin = Instant::now();
                 for _ in 0..60 {
@@ -287,7 +295,7 @@ fn key(k: minifb::Key) -> Option<Key> {
         K::Escape => Key::Escape, K::Tab => Key::Tab, K::Space => Key::Space, K::Delete => Key::Delete,
         K::W => Key::Char('w'), K::A => Key::Char('a'), K::S => Key::Char('s'), K::D => Key::Char('d'),
         K::Q => Key::Char('q'), K::E => Key::Char('e'), K::R => Key::Char('r'), K::X => Key::Char('x'),
-        K::F => Key::Char('f'), K::H => Key::Char('h'), K::F1 => Key::Char('?'),
+        K::F => Key::Char('f'), K::H => Key::Char('h'), K::F1 => Key::Char('?'), K::F3 => Key::Rate,
         K::Key1 => Key::Char('1'), K::Key2 => Key::Char('2'), K::Key3 => Key::Char('3'), K::Key4 => Key::Char('4'), K::Key5 => Key::Char('5'),
         _ => return None,
     })
