@@ -996,11 +996,18 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display only when the adapter owns the active framebuffer. The usual start does not touch a second graphics chip. The start menu entry \"Second graphics chip asleep\" puts it into its PCI sleep state to save power, checked with a modelled Quadro M2200 beside an Intel chip. The entry \"NVIDIA GPU initialization test\" reads chipset and memory size. No acceleration: it needs signed NVIDIA firmware, which is not included. Never run on real hardware. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display only when the adapter owns the active framebuffer. The usual start does not touch a second graphics chip. The start menu entry \"Second graphics chip asleep\" puts it into its PCI sleep state to save power, checked with a modelled Quadro M2200 beside an Intel chip. The entry \"NVIDIA GPU initialization test\" reads chipset and memory size. No acceleration: it needs signed NVIDIA firmware, which is not included. Never run on real hardware. The read-only gpu=peek check excluded a simulated 10DE:1436 with bus mastering enabled on Q35. With and without the check the model stayed in D0, with no MMIO or PMCSR writes after serial output began. In a separate Q35 run with the multifunction bit set on function zero only, gpu=peek reported shared device and later_pm=D0. The display owner was excluded. The model recorded no MMIO and all three PMCSR writes preceded serial output. No sibling function was emulated. In a separate Q35 test, explicit gpu=rest requested D3hot once after serial output began and the simulated M2200 reported D3hot. Default and gpu=peek controls stayed in D0. Host PCI tests cover ignored bus master writes, unavailable registers including 0xffff, changed identity and command recovery in confirmed D0. In the PCIe model a second status check after disabling bus mastering allowed D3hot with clear status. A late pending transaction kept the card in D0 and restored bus mastering. Simulated unreadable PCIe status or a changed header blocked further writes. No hardware or energy measurement. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
-      "tests/drivers/two_cards.py"
+      "tests/drivers/two_cards.py",
+      "kernel/src/drivers/gpu/spare.rs",
+      "kernel/src/drivers/gpu/spare/check.rs",
+      "tests/drivers/gpu_idle.rs",
+      "tests/drivers/gpu_idle.py",
+      "kernel/src/drivers/gpu/spare/transition.rs",
+      "tests/drivers/gpu_rest.rs",
+      "tests/drivers/gpu_pending.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1317,14 +1324,19 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate Nouveau test (#2180, Linux 6.14): on anyOS 0.6.7900 in a VM (22acbee0c433), Nouveau rejected the unresponsive RTX 4000 SFF Ada model (10DE:27B0) with -19. Userspace started and LinuxKPI released the devices. The module returned 0 with no working device. No physical NVIDIA card or rendering was tested in this run.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate Nouveau test (#2180, Linux 6.14): on anyOS 0.6.7900 in a VM (22acbee0c433), Nouveau rejected the unresponsive RTX 4000 SFF Ada model (10DE:27B0) with -19. Userspace started and LinuxKPI released the devices. The module returned 0 with no working device. No physical NVIDIA card or rendering was tested in this run. Host PCI fixtures for 10DE:28E0 cover read-only gpu=peek sampling of D0 through D3hot on an unbound secondary function zero, including a shared slot with bus mastering enabled. Simulated changes to either the PM or PCIe header invalidate the sample even when PMCSR stays at D0. No subsystem filter, power transition, physical test or energy measurement. Q35 model only, 10DE:28E0 (03:02) and 10DE:22BE (04:03) on the same slot. gpu=peek reported shared device and later_pm=D0 for function zero. No GPU MMIO or PMCSR writes after serial output began. In the companion gpu=rest run with both functions present the GPU remained in D0 with no GPU MMIO or PMCSR writes after serial output began. A separate 436 ms desktop stall was logged. A repeat with explicit exclusion logging identified 01:00.0 10DE:28E0 as a shared device and again left the GPU in D0. No Ada driver, rendering or hardware power test.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
       "tests/drivers/nvidia_port.c",
       "tests/graphics/nvidia_picture.sh",
       "tests/graphics/nouveau.md",
-      "tests/drivers/dead_card.py"
+      "tests/drivers/dead_card.py",
+      "kernel/src/drivers/gpu/spare.rs",
+      "kernel/src/drivers/gpu/spare/check.rs",
+      "tests/drivers/gpu_idle.rs",
+      "tests/drivers/cavs.py",
+      "tests/drivers/gpu_idle.py"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1405,11 +1417,14 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Read-only inventory and optional firmware validation. Does not power up an inactive discrete GPU or enable rendering. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Host PCI fixtures for 10DE:1D34 cover read-only gpu=peek sampling of D0 through D3hot on an unbound secondary function zero, including a shared slot with bus mastering enabled. Simulated changes to either the PM or PCIe header invalidate the sample even when PMCSR stays at D0. No subsystem filter, power transition, physical test or energy measurement.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
-      "tests/graphics/nvidia_gp108.rs"
+      "tests/graphics/nvidia_gp108.rs",
+      "kernel/src/drivers/gpu/spare.rs",
+      "kernel/src/drivers/gpu/spare/check.rs",
+      "tests/drivers/gpu_idle.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1495,14 +1510,15 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM. Win64 softpipe on 1024x768 QEMU VGA (#1330) missed the far pixel before the first fullscreen swap after either 500 or 5000 ms. The second clear reached it. In three further softpipe probes only detaching and rebinding the context reached the far pixel on the first swap. The viewport and same-pair binding controls missed it. All exited 0, but guest diagnostics failed on two spin timeouts (#2563). No attribution to the VGA driver.",
+    "scope": "Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM. Win64 softpipe on 1024x768 QEMU VGA (#1330) missed the far pixel before the first fullscreen swap after either 500 or 5000 ms. The second clear reached it. In three further softpipe probes only detaching and rebinding the context reached the far pixel on the first swap. The viewport and same-pair binding controls missed it. All exited 0, but guest diagnostics failed on two spin timeouts (#2563). No attribution to the VGA driver. With 1234:1111 as the only PCI display, gpu=rest reported no other PCI display function. The PCI address matched the GOP owner and display inventory. The guest ran uname on the desktop. A 477 ms desktop stall was logged separately. No power measurement.",
     "source": "kernel/src/drivers/gpu/bochs_vga.rs",
     "evidence": [
       "tests/compat/windows_wgl.c",
       "docs/wxe/ui.md",
       "tests/graphics/display_modes.py",
       "tests/graphics/routing.md",
-      "tests/power/README.md"
+      "tests/power/README.md",
+      "tests/drivers/gpu_idle.py"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4414,14 +4430,15 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. In a QEMU guest running anyOS 0.6.8375 (6fe6ecbe7f40), a third controller (8086:2668) registered after two simulated 8086:02C8 functions reported no codecs. It also registered when one could not enter reset and the other could not leave reset. In both runs without AC97, the 2668 capture contained three ordered 600 ms stereo pairs with no nonperiodic stereo frames and 390 ms of duplicated mono in 10 ms blocks. Playback on 02C8 remains unverified. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. Intel controllers that the firmware leaves without an address or switched off are set up: checked on the host only, not confirmed on a notebook. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.",
+    "scope": "Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. In a QEMU guest running anyOS 0.6.8375 (6fe6ecbe7f40), a third controller (8086:2668) registered after two simulated 8086:02C8 functions reported no codecs. It also registered when one could not enter reset and the other could not leave reset. In both runs without AC97, the 2668 capture contained three ordered 600 ms stereo pairs with no nonperiodic stereo frames and 390 ms of duplicated mono in 10 ms blocks. Playback on 02C8 remains unverified. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. Intel controllers that the firmware leaves without an address or switched off are set up: checked on the host only, not confirmed on a notebook. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec. Q35 model only, 10DE:22BE (04:03) on function one next to 10DE:28E0. The class driver reset the controller, read STATESTS=0 and stopped the rings and controller before the GPU sample. No HDMI codec or playback test.",
     "source": "kernel/src/drivers/audio/hda.rs",
     "evidence": [
       "tests/audio/README.md",
       "tests/audio/playback.py",
       "tests/drivers/cavs.py",
       "tests/drivers/hda_route.rs",
-      "tests/power/README.md"
+      "tests/power/README.md",
+      "tests/drivers/gpu_idle.py"
     ],
     "basis": "anyos",
     "shipped": true,
