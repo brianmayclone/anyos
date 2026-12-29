@@ -17,15 +17,18 @@ import mmap
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 # Accounts and computers that name nobody.
 COMMON = {"root", "user", "build", "builder", "runner", "ubuntu", "debian", "localhost", "anyos", "admin", "test", "home"}
 DEPTH = 4
+CHANCE = 6  # Longer words do not appear in compressed bytes by accident.
 
 
 def private_words():
@@ -54,8 +57,32 @@ def patterns(words):
     return found
 
 
+FAILURES = (OSError, EOFError, lzma.LZMAError, zlib.error, zipfile.BadZipFile, tarfile.TarError,
+            subprocess.CalledProcessError, NotImplementedError, RuntimeError)
+
+
+def zip_parts(data, name):
+    with zipfile.ZipFile(io.BytesIO(bytes(data))) as archive:
+        for entry in archive.infolist():
+            if entry.flag_bits & 1:
+                continue
+            try:
+                content = archive.read(entry)
+            except (*FAILURES, ValueError) as error:
+                # One damaged part must not hide the parts behind it.
+                print(f"note: {name}: {entry.filename} was not unpacked ({type(error).__name__})")
+                continue
+            packed = None
+            if entry.compress_type != zipfile.ZIP_STORED:
+                at = entry.header_offset
+                start = at + 30 + sum(struct.unpack("<HH", data[at + 26:at + 30]))
+                packed = start, start + entry.compress_size
+            yield f"{name}: {entry.filename}", content, packed
+
+
 def unpacked(data, name):
-    """The parts of an archive. Nothing for other files."""
+    """The parts of an archive, each with the place of its compressed bytes if
+    those say nothing by themselves. Nothing for other files."""
     head = bytes(data[:6])
     if head[:2] == b"\x1f\x8b":
         opener = gzip.open
@@ -64,13 +91,11 @@ def unpacked(data, name):
     elif head == b"\xfd7zXZ\x00":
         opener = lzma.open
     elif head[:4] == b"\x28\xb5\x2f\xfd":
-        yield name + " (unpacked)", subprocess.run(["zstd", "-dc"], input=bytes(data), stdout=subprocess.PIPE, check=True).stdout
+        yield (name + " (unpacked)",
+               subprocess.run(["zstd", "-dc"], input=bytes(data), stdout=subprocess.PIPE, check=True).stdout, None)
         return
     elif head[:4] == b"PK\x03\x04":
-        with zipfile.ZipFile(io.BytesIO(bytes(data))) as archive:
-            for entry in archive.infolist():
-                if not entry.flag_bits & 1:
-                    yield f"{name}: {entry.filename}", archive.read(entry)
+        yield from zip_parts(data, name)
         return
     else:
         if bytes(data[257:262]) == b"ustar":
@@ -78,23 +103,30 @@ def unpacked(data, name):
                 for entry in archive:
                     # The owner stands in the archive itself, which was searched already.
                     if entry.isfile():
-                        yield f"{name}: {entry.name}", archive.extractfile(entry).read()
+                        yield f"{name}: {entry.name}", archive.extractfile(entry).read(), None
         return
     with opener(io.BytesIO(bytes(data))) as file:
-        yield name + " (unpacked)", file.read()
+        # The header of gzip can name a file, so its start always counts.
+        yield name + " (unpacked)", file.read(), (1024, len(data))
 
 
 def search(data, name, wanted, depth=0):
-    for label in dict.fromkeys(label for label, pattern in wanted if pattern.search(data)):
-        yield name, label
+    """Compressed bytes can spell a short word by chance. A match there does not
+    count if exactly these bytes were unpacked, because then their content did."""
+    hits = [(label, match.span()) for label, pattern in wanted for match in pattern.finditer(data)]
+    known = []
     if depth < DEPTH:
         try:
-            for inner, content in unpacked(data, name):
+            for inner, content, packed in unpacked(data, name):
+                if packed:
+                    known.append(packed)
                 yield from search(content, inner, wanted, depth + 1)
-        except (OSError, EOFError, lzma.LZMAError, zipfile.BadZipFile, tarfile.TarError, subprocess.CalledProcessError,
-                NotImplementedError, RuntimeError) as error:
-            # A file can look like an archive without being one. Its bytes were searched.
+        except FAILURES as error:
+            # A file can look like an archive without being one. Its bytes are searched.
             print(f"note: {name} was not unpacked ({type(error).__name__})")
+    for label in dict.fromkeys(label for label, (start, end) in hits
+                               if end - start > CHANCE or not any(a <= start and end <= b for a, b in known)):
+        yield name, label
 
 
 def files(paths):
