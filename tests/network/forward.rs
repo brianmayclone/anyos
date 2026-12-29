@@ -2,6 +2,12 @@
 //! a capture-only NIC. This test never transmits on a physical interface.
 #![allow(dead_code)]
 extern crate alloc;
+
+mod health {
+    use core::sync::atomic::AtomicU32;
+    pub static NOT_SENT: AtomicU32 = AtomicU32::new(0);
+}
+
 extern crate self as net;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
