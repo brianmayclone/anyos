@@ -178,29 +178,22 @@ fn exec_select(
     let all_rows = load_candidate_rows(db, table_idx, where_clause)?;
     let mut result_rows = Vec::new();
 
-    for (_page, _offset, row) in &all_rows {
+    for (_page, _offset, row) in all_rows {
         if let Some(expr) = where_clause {
             if !eval_where(expr, &row.values, &schema_cols)? {
                 continue;
             }
         }
-        // Project selected columns
-        let projected: Vec<Value> = col_indices.iter().map(|&i| {
-            if i < row.values.len() {
-                row.values[i].clone()
-            } else {
-                Value::Null
-            }
-        }).collect();
-        result_rows.push(Row { values: projected });
+        result_rows.push(row);
     }
 
-    // ORDER BY
+    // Sort while source columns are still available. DISTINCT keeps its
+    // restriction to sort keys in the output.
     if !order_by.is_empty() {
-        // Resolve order-by column indices in the projected result
-        let mut sort_specs: Vec<(usize, bool)> = Vec::new();
+        let mut sort_specs = Vec::with_capacity(order_by.len());
         for ob in order_by {
-            let idx = col_names.iter().position(|n| n.eq_ignore_ascii_case(&ob.column))
+            let idx = schema_cols.iter().position(|c| c.name.eq_ignore_ascii_case(&ob.column))
+                .filter(|i| !distinct || col_indices.contains(i))
                 .ok_or_else(|| DbError::ColumnNotFound(ob.column.clone()))?;
             sort_specs.push((idx, ob.ascending));
         }
@@ -215,6 +208,12 @@ fn exec_select(
             }
             core::cmp::Ordering::Equal
         });
+    }
+
+    for row in &mut result_rows {
+        row.values = col_indices.iter().map(|&i| {
+            row.values.get(i).cloned().unwrap_or(Value::Null)
+        }).collect();
     }
 
     // DISTINCT

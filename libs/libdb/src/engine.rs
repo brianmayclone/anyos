@@ -196,10 +196,7 @@ impl Database {
             self.cache.put(page_num, buf, false);
             return Ok(());
         }
-        let offset = page_num as i32 * PAGE_SIZE as i32;
-        if syscall::lseek(self.fd, offset, syscall::SEEK_SET) == u32::MAX {
-            return Err(DbError::Io(String::from("Seek failed")));
-        }
+        crate::journal::seek_page(self.fd, page_num)?;
         let n = syscall::read(self.fd, buf);
         if n == u32::MAX {
             return Err(DbError::Io(String::from("Read failed")));
