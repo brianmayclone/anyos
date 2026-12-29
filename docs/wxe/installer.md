@@ -723,6 +723,24 @@ original overlay byte for byte. The installer and the saved copies
 of the 1 MiB payload and test program also matched. This checks one
 ordinary WXE launch. The test never executed instructions from the INI.
 
+### Repeating the NSIS installation and removal (#2778, #2703)
+
+Another offline copy of the first post-removal overlay ran the same
+installer, console program and uninstaller again after boot. All four
+PE32 processes returned 0. Setup took 130 guest ms, the program ran for
+5 ms and removal took 631 ms. Of those 631 ms, 625 elapsed before the
+temporary worker started. The installed program and 1 MiB payload
+matched the first run byte for byte.
+
+Both runs spawned the worker at `Temp\~nsu1.tmp\Un.exe`. After sync
+and VM stop, `C:\NsProbe` was absent and the worker at that path had
+the same 133,387 bytes. The second run logged an attribute lookup
+error 2 for that path before copying the worker, so matching bytes
+do not establish continuous file presence. `wininit.ini` grew from
+119 to 228 bytes. Its original contents were followed by a second
+copy of the same two `NUL=` lines, with the directory first. The
+test checked the recorded paths only.
+
 ### NSIS section times on a normal boot (#2703)
 
 Use the saved guest file from the same fresh run. The following command
