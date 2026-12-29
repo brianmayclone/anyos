@@ -131,12 +131,21 @@ fn fields(values: [(i64, i64); 2]) -> Result<TimeUpdate, i32> {
     Ok(TimeUpdate { atime: fields[0].map(|(s, _)| s), mtime: fields[1] })
 }
 
-/// An open file outside of the folders of Linux: a native program has handed
-/// it over, and says with that what may be done with this one file.
+/// An open file that this program cannot reach by a name: a native program has
+/// handed it over, and says with that what may be done with this one file.
+/// Files in the folders of a user have a Linux name, too, but a program with
+/// mounts of its own may find nothing there, or another file.
 fn handed_over(dirfd: i32) -> Option<u32> {
     let FdKind::File { global_id } = crate::task::scheduler::current_fd_get(u32::try_from(dirfd).ok()?)?.kind else { return None };
-    let path = vfs::path_for_times(global_id, false).ok()?;
-    (!linux_path_under_rootfs(&current_linux_rootfs(), &path)).then_some(global_id)
+    let real = vfs::real_name(global_id)?;
+    if linux_path_under_rootfs(&current_linux_rootfs(), &real) {
+        return None;
+    }
+    let reached = vfs::path_for_times(global_id, false).ok()
+        .and_then(|name| linux_resolve_translated_path(&name, false, false).ok())
+        .and_then(|name| mounts::private_mount(&name))
+        .is_some_and(|route| matches!(route, vfs::tmpfs::Route::Disk { backing, .. } if backing == real));
+    (!reached).then_some(global_id)
 }
 
 fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: bool) -> u64 {

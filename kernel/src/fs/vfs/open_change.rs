@@ -30,6 +30,13 @@ fn new_name(slot: FileDescriptor, old: &str) -> Option<String> {
     (!file.path_retired && file.path != old).then(|| file.path.clone())
 }
 
+/// Where an open file lies on the volume, whatever its name is for the caller.
+pub(crate) fn real_name(slot: FileDescriptor) -> Option<String> {
+    let vfs = vfs_lock();
+    let file = vfs.as_ref()?.open_files.get(slot as usize)?.as_ref()?;
+    (!file.path_retired && matches!(file.fs_id, 3 | 6)).then(|| file.path.clone())
+}
+
 /// `path` is that of the description. All others of the file are updated, too.
 pub(super) fn truncate(slot: FileDescriptor, mut path: String, size: u64) -> Result<(), FsError> {
     protected::descriptor(slot)?;

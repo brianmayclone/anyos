@@ -51,7 +51,7 @@ mod rename_ways;
 pub(crate) use rename_ways::rename_new;
 use rename_ways::{rename_description, still_named};
 mod open_change;
-pub(crate) use open_change::set_open_times;
+pub(crate) use open_change::{real_name, set_open_times};
 use open_change::Opened;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]

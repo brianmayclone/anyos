@@ -427,14 +427,19 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
         return pin.is_none().then_some(path);
     }
     let root = current_linux_rootfs();
-    let (path, pin) = match user_folders::opened_as(&root, &path) {
-        Some(name) => (name, pin.filter(|pin| current().is_some_and(|ns| ns.bindings.lock().iter().any(|b| Arc::ptr_eq(&b.pin, pin))))),
-        None => (path, pin),
-    };
+    let Some(name) = user_folders::opened_as(&root, &path) else { return name_in_tree(&root, path, pin) };
+    let own = pin.filter(|pin| current().is_some_and(|ns| ns.bindings.lock().iter().any(|b| Arc::ptr_eq(&b.pin, pin))));
+    // A program with a tree of its own may have no name for a file that a
+    // native program has handed over. It keeps the real one then, as any
+    // other file outside of the Linux root.
+    name_in_tree(&root, name, own).or(Some(path))
+}
+
+fn name_in_tree(root: &str, path: String, pin: Option<Arc<()>>) -> Option<String> {
     let Some(ns) = current() else {
         return pin.is_none().then_some(path);
     };
-    if !linux_path_under_rootfs(&root, &path) {
+    if !linux_path_under_rootfs(root, &path) {
         return Some(path);
     }
     let local = if path == root {
@@ -451,7 +456,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
                     Some(BindEntry::PinnedDirectory { .. }) => linux_path_under_rootfs(&b.source, local),
                     _ => false,
                 })?;
-            return Some(rebase(&rebase(local, &alias.source, &alias.target), "/", &root));
+            return Some(rebase(&rebase(local, &alias.source, &alias.target), "/", root));
         }
         return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. }))) {
             None
@@ -475,7 +480,7 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
         if bind.source.as_ref() == "/" || linux_path_under_rootfs(&bind.source, local) {
             let alias = rebase(local, &bind.source, &bind.target);
             if covering(&table, &alias).is_some_and(|b| core::ptr::eq(b, bind)) {
-                return Some(rebase(&alias, "/", &root));
+                return Some(rebase(&alias, "/", root));
             }
         }
     }
