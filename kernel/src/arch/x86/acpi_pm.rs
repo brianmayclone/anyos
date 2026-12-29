@@ -1081,6 +1081,7 @@ pub(crate) extern "C" fn power_worker() {
     DYNAMIC.store(dynamic, core::sync::atomic::Ordering::Relaxed);
     let zones = zones::init();
     let events = events::start();
+    super::power::read_firmware_speeds();
     let fallback = SUPPLIES.lock().static_power();
     // Only a permanently empty inventory can terminate this worker. A
     // missing runtime sample expires the snapshot, never the polling loop.

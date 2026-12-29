@@ -82,6 +82,12 @@ int main(int argc, char **argv)
     refuse_write = false;
     assert(anyos_power_read(packs, &ac) == 1);
     assert(!anyos_power_stalled() && packs[0].remaining == 1000 + POWER_INFO_SAMPLES - 1);
+    // Speeds: used while all processors state the same.
+    struct speed_state speeds[SPEED_STATES];
+    assert(anyos_speed_states(speeds) == 3);
+    assert(speeds[0].mhz == 2667 && speeds[0].control == 21 && speeds[2].control == 9);
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.NEXT") == UACPI_STATUS_OK);
+    assert(!anyos_speed_states(speeds)); // one processor differs
     // Thermal zones: one answers, one always fails, one has no sensor.
     uacpi_u32 heat[THERMAL_ZONES];
     assert(anyos_thermal_init() == 3);
@@ -101,6 +107,6 @@ int main(int argc, char **argv)
     ec[0x22] = 60;
     assert(anyos_thermal_read(heat) == 3 && heat[0] == 3332);
     uacpi_state_reset();
-    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery, thermal zones");
+    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery, speeds, thermal zones");
     return 0;
 }

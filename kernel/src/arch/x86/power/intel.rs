@@ -2,6 +2,9 @@
 //!
 //! Handles Intel HWP and legacy PERF_CTL based P-state control.
 
+#[path = "listed.rs"]
+mod listed;
+
 use super::{
     msr, policy::Level, set_active_control, set_driver_kind, set_frequency_limits, PowerProfile,
 };
@@ -30,6 +33,8 @@ static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
 /// Multipliers that the processor states: lowest, highest without turbo, and
 /// highest, in one byte each
 static LEGACY_RATIOS: AtomicU32 = AtomicU32::new(0);
+/// Lowest bit of the multiplier in the control and status registers
+static LEGACY_SHIFT: AtomicU32 = AtomicU32::new(8);
 
 /// Processors whose control register holds nothing but the multiplier in bits
 /// 8 to 15, and which state their multipliers: the Core and Xeon models from
@@ -164,6 +169,11 @@ pub(super) fn apply_hwp_profile(profile: PowerProfile, on_battery: bool) -> bool
 
 fn legacy_unavailable() {
     LEGACY_UNAVAILABLE.store(true, Ordering::Relaxed);
+    keep_clock();
+}
+
+/// The clock stays as the firmware left it.
+fn keep_clock() {
     LEGACY_PSTATE_OK.store(false, Ordering::Relaxed);
     set_active_control(false);
     set_driver_kind(0);
@@ -174,29 +184,60 @@ fn legacy_unavailable() {
 /// SpeedStep, for processors that do not choose their clock themselves or have
 /// that switched off.
 fn read_legacy_ratios() -> Option<[u8; 3]> {
-    let (signature, _, features, _) = crate::arch::x86::cpuid::cpuid(1, 0);
-    if LEGACY_UNAVAILABLE.load(Ordering::Relaxed)
-        || &crate::arch::x86::cpuid::vendor()[..12] != b"GenuineIntel"
-        || !has_ratios(signature)
-        || features & 1 << 7 == 0
-    {
+    if !speedstep_on(has_ratios) {
         return None;
     }
     unsafe {
-        // The firmware may have switched SpeedStep off.
-        if msr::read(MSR_MISC_ENABLE)? & 1 << 16 == 0 {
-            return None;
-        }
         let turbo = if super::has_turbo() { msr::read(MSR_TURBO_RATIO_LIMIT)? } else { 0 };
         legacy_ratios(msr::read(MSR_PLATFORM_INFO)?, turbo)
     }
 }
 
+/// Is it one of these Intel processors, with SpeedStep switched on?
+fn speedstep_on(known: fn(u32) -> bool) -> bool {
+    let (signature, _, features, _) = crate::arch::x86::cpuid::cpuid(1, 0);
+    !LEGACY_UNAVAILABLE.load(Ordering::Relaxed)
+        && &crate::arch::x86::cpuid::vendor()[..12] == b"GenuineIntel"
+        && known(signature)
+        && features & 1 << 7 != 0
+        // The firmware may have switched it off.
+        && unsafe { msr::read(MSR_MISC_ENABLE) }.is_some_and(|value| value & 1 << 16 != 0)
+}
+
+/// For the first Core i generation, once the interpreter for the firmware
+/// runs. Until then, and if its list does not fit, the clock stays as it is.
+pub(super) fn use_firmware_list() -> bool {
+    extern "C" {
+        fn anyos_speed_states(out: *mut [listed::Speed; 32]) -> u32;
+    }
+    if !speedstep_on(listed::needs_list) {
+        return false;
+    }
+    let mut list = [listed::Speed::default(); 32];
+    let count = unsafe { anyos_speed_states(&mut list) } as usize;
+    let list = &list[..count.min(32)];
+    let Some(platform) = (unsafe { msr::read(MSR_PLATFORM_INFO) }) else { return false };
+    let Some(controls) = listed::controls(platform, list) else {
+        crate::serial_println!("[POWER] {} speeds from the firmware, not used", count);
+        return false;
+    };
+    LEGACY_SHIFT.store(0, Ordering::Relaxed);
+    start_legacy(controls, list[0].mhz, controls[1] as u32 * 400 / 3);
+    true
+}
+
 pub(super) fn init_legacy_pstate() {
+    if speedstep_on(listed::needs_list) {
+        return keep_clock();
+    }
     let Some(ratios) = read_legacy_ratios() else { return legacy_unavailable() };
+    start_legacy(ratios, ratios[2] as u32 * 100, ratios[1] as u32 * 100);
+}
+
+fn start_legacy(ratios: [u8; 3], top_mhz: u32, base_mhz: u32) {
     let [lowest, base, top] = ratios;
     LEGACY_RATIOS.store(u32::from_le_bytes([lowest, base, top, 0]), Ordering::Relaxed);
-    set_frequency_limits(top as u32 * 100, base as u32 * 100);
+    set_frequency_limits(top_mhz, base_mhz);
     LEGACY_PSTATE_OK.store(true, Ordering::Relaxed);
     set_driver_kind(DRIVER_INTEL_LEGACY);
     set_active_control(true);
@@ -217,7 +258,7 @@ pub(super) fn set_ratio(ratio: u8) -> bool {
 }
 
 fn write_ratio(ratio: u8) -> bool {
-    let applied = unsafe { msr::write(MSR_PERF_CTL, (ratio as u64) << 8) };
+    let applied = unsafe { msr::write(MSR_PERF_CTL, (ratio as u64) << LEGACY_SHIFT.load(Ordering::Relaxed)) };
     if !applied {
         legacy_unavailable();
     }
@@ -229,8 +270,10 @@ pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
         legacy_unavailable();
         return base_mhz;
     };
-    match (status >> 8) as u32 & 0xFF {
+    let shift = LEGACY_SHIFT.load(Ordering::Relaxed);
+    match (status >> shift) as u32 & 0xFF {
         0 => base_mhz,
+        ratio if shift == 0 => ratio * 400 / 3,
         ratio => ratio * 100,
     }
 }

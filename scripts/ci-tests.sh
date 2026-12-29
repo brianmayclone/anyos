@@ -49,6 +49,8 @@ iasl -p build/ci-tests/ax201_board tests/drivers/ax201_board.asl
 cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
     tests/drivers/ax201_board.c third_party/uacpi/source/*.c -o build/ci-tests/touchpad_aml
 build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml build/ci-tests/i2c_several_ssdt.aml build/ci-tests/i2c_limit.aml
+rustc --edition 2021 --test tests/power/listed.rs -o build/ci-tests/listed
+build/ci-tests/listed
 iasl -p build/ci-tests/control tests/power/control.asl
 cc -std=gnu11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include tests/power/control.c third_party/uacpi/source/*.c -o build/ci-tests/control
 build/ci-tests/control build/ci-tests/control.aml

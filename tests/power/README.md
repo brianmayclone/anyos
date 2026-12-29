@@ -348,7 +348,9 @@ state numbers in KUnit. No physical processor has run this yet.
 
 `sysinfo --sensors` lists all temperatures and fans that can be read. A
 virtual machine usually has none. `control.c` reads thermal zones of simulated
-firmware: one behind the controller, a broken one, one without a sensor.
+firmware: one behind the controller, a broken one, one without a sensor. It also
+reads the speeds that processors state, and `listed.rs` checks which lists are
+used for the first Core i generation.
 
 In a VM check that the hypervisor driver reports no adaptive request.
 A missing reading must stay unavailable. Compare responsiveness and

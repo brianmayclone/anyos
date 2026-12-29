@@ -365,6 +365,14 @@ pub fn set_fixed_clock(value: u8) -> bool {
     }
 }
 
+/// Speeds that only the firmware states. On the thread that owns the ACPI
+/// interpreter; the processors take them over with their next look.
+pub(crate) fn read_firmware_speeds() {
+    if !has_hypervisor() && driver_kind() == 0 && intel::use_firmware_list() {
+        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
+    }
+}
+
 pub fn sync_profile_on_current_cpu() {
     let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
     if cpu >= MAX_CPUS {

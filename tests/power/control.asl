@@ -1,5 +1,35 @@
 DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
     Name (DMOD, Zero)
+    Scope (\_SB) {
+        Processor (CPU0, 0, 0, 0) {
+            Name (_PCT, Package () {
+                ResourceTemplate () { Register (FFixedHW, 0, 0, 0) },
+                ResourceTemplate () { Register (FFixedHW, 0, 0, 0) }
+            })
+            Name (_PSS, Package () {
+                Package () { 2667, 35000, 10, 10, 21, 21 },
+                Package () { 2666, 34000, 10, 10, 20, 20 },
+                Package () { 1200, 12000, 10, 10, 9, 9 }
+            })
+        }
+        Processor (CPU1, 1, 0, 0) {
+            Name (_PCT, Package () {
+                ResourceTemplate () { Register (FFixedHW, 0, 0, 0) },
+                ResourceTemplate () { Register (FFixedHW, 0, 0, 0) }
+            })
+            Name (LAST, 9)
+            Method (NEXT, 0) { LAST = 10 }
+            Method (_PSS, 0, Serialized) {
+                Local0 = Package () {
+                    Package () { 2667, 35000, 10, 10, 21, 21 },
+                    Package () { 2666, 34000, 10, 10, 20, 20 },
+                    Package () { 1200, 12000, 10, 10, 9, 9 }
+                }
+                DerefOf (Local0[2])[4] = LAST
+                Return (Local0)
+            }
+        }
+    }
     Scope (\_TZ) {
         // Through the controller, broken, without a sensor
         ThermalZone (TZ00) { Method (_TMP, 0) { Return (\_SB.EC0.HEAT * 10 + 2732) } }

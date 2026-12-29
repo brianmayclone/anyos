@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: MIT
+ * Speeds of the processors (_PCT and _PSS). Only reads what the firmware
+ * states; the kernel decides whether to use it.
+ */
+#define SPEED_STATES 32
+
+struct speed_state {
+    uacpi_u32 mhz, control;
+};
+struct speed_scan {
+    struct speed_state states[SPEED_STATES];
+    uacpi_u32 count;
+    uacpi_bool differs;
+};
+
+/* The first register of _PCT must be the processor's own (space 0x7F). */
+static uacpi_bool speed_register(uacpi_namespace_node *node)
+{
+    uacpi_object *obj;
+    uacpi_object_array registers;
+    uacpi_data_view view;
+    if (uacpi_eval_simple_package(node, "_PCT", &obj) != UACPI_STATUS_OK) return UACPI_FALSE;
+    uacpi_bool own = uacpi_object_get_package(obj, &registers) == UACPI_STATUS_OK &&
+                     registers.count >= 2 &&
+                     uacpi_object_get_buffer(registers.objects[0], &view) == UACPI_STATUS_OK &&
+                     view.length >= 15 && view.const_bytes[0] == 0x82 && view.const_bytes[3] == 0x7f;
+    uacpi_object_unref(obj);
+    return own;
+}
+
+/* Each state: MHz, power, two latencies, control and status value */
+static uacpi_bool speed_list(uacpi_namespace_node *node, struct speed_scan *out)
+{
+    uacpi_object *obj;
+    uacpi_object_array list, entry;
+    uacpi_u64 mhz, control;
+    if (uacpi_eval_simple_package(node, "_PSS", &obj) != UACPI_STATUS_OK) return UACPI_FALSE;
+    uacpi_bool valid = uacpi_object_get_package(obj, &list) == UACPI_STATUS_OK && list.count &&
+                       list.count <= SPEED_STATES;
+    for (unsigned i = 0; valid && i < list.count; ++i) {
+        valid = uacpi_object_get_package(list.objects[i], &entry) == UACPI_STATUS_OK &&
+                entry.count >= 6 &&
+                uacpi_object_get_integer(entry.objects[0], &mhz) == UACPI_STATUS_OK &&
+                uacpi_object_get_integer(entry.objects[4], &control) == UACPI_STATUS_OK &&
+                mhz <= 0xffff && control <= 0xffff;
+        if (valid) {
+            out->states[i].mhz = (uacpi_u32)mhz;
+            out->states[i].control = (uacpi_u32)control;
+        }
+    }
+    out->count = valid ? (uacpi_u32)list.count : 0;
+    uacpi_object_unref(obj);
+    return valid;
+}
+
+static uacpi_iteration_decision speed_processor(void *context, uacpi_namespace_node *node,
+                                                uacpi_u32 depth)
+{
+    static const char *ids[] = {"ACPI0007", UACPI_NULL};
+    struct speed_scan *all = context, one = {0};
+    uacpi_namespace_node *method;
+    uacpi_object_type type;
+    (void)depth;
+    if (uacpi_namespace_node_type(node, &type) != UACPI_STATUS_OK ||
+        (type != UACPI_OBJECT_PROCESSOR && !uacpi_device_matches_pnp_id(node, ids)) ||
+        !usable(node) || uacpi_namespace_node_find(node, "_PSS", &method) != UACPI_STATUS_OK)
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    if (!speed_register(node) || !speed_list(node, &one)) {
+        all->differs = UACPI_TRUE;
+    } else if (!all->count) {
+        *all = one;
+    } else {
+        all->differs = one.count != all->count;
+        for (unsigned i = 0; !all->differs && i < one.count; ++i)
+            all->differs = one.states[i].mhz != all->states[i].mhz ||
+                           one.states[i].control != all->states[i].control;
+    }
+    return all->differs ? UACPI_ITERATION_DECISION_BREAK : UACPI_ITERATION_DECISION_CONTINUE;
+}
+
+/* The list that all processors share. 0 if there is none, if one cannot be
+ * read or if they differ. */
+uacpi_u32 anyos_speed_states(struct speed_state out[SPEED_STATES])
+{
+    struct speed_scan all = {0};
+    if (!power_bus.retained ||
+        uacpi_namespace_for_each_child(uacpi_namespace_root(), speed_processor, UACPI_NULL,
+            UACPI_OBJECT_PROCESSOR_BIT | UACPI_OBJECT_DEVICE_BIT, 64, &all) != UACPI_STATUS_OK ||
+        all.differs)
+        return 0;
+    for (unsigned i = 0; i < all.count; ++i) out[i] = all.states[i];
+    return all.count;
+}
