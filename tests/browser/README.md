@@ -1503,6 +1503,7 @@ missing callback.
 
 See the [application return proposal](app-return.md) for callers, ownership
 and additional guest checks.
+
 ## Desktop scale and responsive image measurements (#2763)
 
 Run `python3 -B tests/browser/test_density.py -v` for the local fixture

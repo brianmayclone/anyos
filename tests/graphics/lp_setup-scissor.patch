@@ -1,0 +1,20 @@
+--- a/src/gallium/drivers/llvmpipe/lp_setup.c
++++ b/src/gallium/drivers/llvmpipe/lp_setup.c
+@@ -1562,7 +1562,7 @@
+       plane_s->dcdx = ~0U << 8;
+       plane_s->dcdy = 0;
+       plane_s->c = x0 << 8;
+-      plane_s->c += adj;
++      plane_s->c += multisample ? 255 : 0;
+       plane_s->c = -plane_s->c; /* flip sign */
+       plane_s->eo = 1 << 8;
+       plane_s++;
+@@ -1581,7 +1581,7 @@
+       plane_s->dcdx = 0;
+       plane_s->dcdy = 1 << 8;
+       plane_s->c = y0 << 8;
+-      plane_s->c += adj;
++      plane_s->c += multisample ? 255 : 0;
+       plane_s->c = -plane_s->c; /* flip sign */
+       plane_s->eo = 1 << 8;
+       plane_s++;

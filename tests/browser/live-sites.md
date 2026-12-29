@@ -339,6 +339,7 @@ The guest serial log contained none of the three marker strings
 This checks synthetic loopback redirects only. Provider sign-in, history
 storage and delivery to a verified app via a custom scheme remain untested
 in this run.
+
 ### Turnstile test notice and scrolling, 2026-12-29 (#2524)
 
 Two clean anyOS 0.6.8685 guests (`5ba6077909d8`, 1024 × 768, dark

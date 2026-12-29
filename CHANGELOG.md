@@ -2,6 +2,14 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+- In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
+- Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
+- Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
+- Linux programs can read the correct symbolic link when package entries differ only in letter case.
+- Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
+
 ## 0.6.8798 (2026-12-29)
 
 Focus: Extend. Android from its free sources, more games, and new drivers to try ([how releases follow each other](docs/releases.md)).

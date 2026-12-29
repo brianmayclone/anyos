@@ -1130,6 +1130,7 @@ Build `tests/compat/build-pe-pointer-lock.sh hide.exe hidden` for the
 stationary check. For `motion.exe motion`, move the pointer inside the
 window at the base prompt, then ten pixels right at each step prompt.
 The test compares both input paths across two successive recenters.
+
 When a game changes the clip during relative input, `GetCursorPos` immediately
 returns a point inside the new bounds. The right and bottom edges are exclusive.
 Expanding the clip keeps the adjusted position. The Win64 focus probe checks

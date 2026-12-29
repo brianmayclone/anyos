@@ -1525,7 +1525,7 @@
       "tests/graphics/vulkan_probe/windows_clip.c",
       "tests/graphics/vulkan_probe/clip.comp",
       "tests/graphics/vulkan_probe/lines.vert",
-      "scripts/wxe-mesa/lavapipe.patch",
+      "tests/graphics/lp_setup-scissor.patch",
       "tests/graphics/wxe-d3d12.md"
     ],
     "basis": "anyos",

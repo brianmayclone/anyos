@@ -837,7 +837,7 @@ That executable links its own copy of lavapipe. To test the lower
 scissor planes there, build the static service with the functions in
 `scripts/build_graphics_service.py`. Keep the original binary. In the
 private Mesa 25.0.7 source tree apply only the two `lp_setup.c` hunks
-from `scripts/wxe-mesa/lavapipe.patch`. Rebuild the static lavapipe
+from `tests/graphics/lp_setup-scissor.patch`. Rebuild the static lavapipe
 archive and relink with the same object order. The incremental Mesa
 build recompiled only `lp_setup.c`.
 
