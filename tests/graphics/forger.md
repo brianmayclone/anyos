@@ -424,6 +424,18 @@ loaded.” Down selected the second world. The message remained visible
 until Enter opened that world and the **Look around** tutorial appeared.
 This checks recovery by choosing another world in the same process.
 
+A separate guest on the same base checked recovery of the **same world**.
+For ID `short`, place the 19-byte truncated backup above beside the
+69-byte format 1 world. Run `--showcase --fps-log --open=short,short`.
+Both attempts left all 69 bytes unchanged. After Alt+F4 (exit 0), move
+the truncated backup aside in the guest and repeat the command.
+
+The second process kept a byte-identical copy before conversion and
+reopened the 4,921-byte save. Both successful reads reported one edit
+with hash `a5389620`. On the second read, `copy=false` compares the
+original backup with the converted save. This test used one VM session
+and an explicit rename. Forger did not remove the damaged backup.
+
 The separate Forger port at `ef848931c532` imported the complete anyOS
 source selection from `5439f8562811` with `tools/fetch_anyos.py --from`.
 The port's file adapter returns `std::io::Result`, so its missing-file
