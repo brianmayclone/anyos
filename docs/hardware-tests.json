@@ -22,6 +22,27 @@
     ]
   },
   {
+    "id": "p15s-ax201-builtin-20261229",
+    "device": "Intel Wi-Fi 6 AX201",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:02F0",
+    "driver": "net.ax201",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "report",
+    "date": "2026-12-29",
+    "version": "unknown",
+    "commit": "",
+    "results": {
+      "start": "fails"
+    },
+    "notes": "Photo of the Device Manager after the anyOS driver was chosen for one start. It refused the adapter, because message interrupts were still on from before anyOS started. The Windows driver ran instead. The version is not in the photo. A change that ends this state first has not been tried on the notebook yet (#2555).",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
     "id": "rtl8922ae-builtin-0.4.3417",
     "device": "Realtek RTL8922AE",
     "kind": "network",

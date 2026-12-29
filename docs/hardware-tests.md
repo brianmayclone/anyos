@@ -5,7 +5,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ## How we test
 
-1. Every test uses a build whose source is public. Its version and commit are in the list.
+1. Every test uses a build whose source is public. Its version and commit are in the list, as far as a report names them.
 2. On rented computers a test runs without anybody there. It decides by itself whether the result is right, for example by comparing every pixel of a picture.
 3. A device in a rented computer is handed to anyOS in a virtual machine. The driver works with the real device then, but the start of the computer, its screen and its sleep are not tested.
 4. No test changes the firmware, the clocks, the voltage or the fans of a device.
@@ -135,6 +135,7 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Intel I219-LM](#d3401-i219-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
+| [Intel Wi-Fi 6 AX201](#p15s-ax201-builtin-20261229) | Lenovo ThinkPad P15s Gen 1 | ✗ |  | Report | 2026-12-29 | unknown |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
@@ -195,6 +196,18 @@ No link and no address, while Linux uses the same adapter with the same cable. S
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
 
 </details>
+
+<a id="p15s-ax201-builtin-20261229"></a>
+### Intel Wi-Fi 6 AX201 in Lenovo ThinkPad P15s Gen 1
+
+Photo of the Device Manager after the anyOS driver was chosen for one start. It refused the adapter, because message interrupts were still on from before anyOS started. The Windows driver ran instead. The version is not in the photo. A change that ends this state first has not been tried on the notebook yet (#2555).
+
+- **Device ID** `8086:02F0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Somebody else tried it and told us
+- **Build** unknown, tested on 2026-12-29
+- **Driver** [net.ax201](driver-compatibility.md#driver-net-ax201)
+- **Test** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs)
 
 <a id="p15s-ax201-0.4.4567"></a>
 ### Intel Wi-Fi 6 AX201, with a Windows driver in Lenovo ThinkPad P15s Gen 1
