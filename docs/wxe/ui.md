@@ -1019,10 +1019,61 @@ with their container (they are hidden).
 
 Its digits and the decimal key arrive as `VK_NUMPAD0` to `VK_NUMPAD9` and
 `VK_DECIMAL`, with their scan codes and the character of the keyboard layout.
-Num Lock is `VK_NUMLOCK`, and `GetKeyState` and `GetKeyboardState` tell
-whether it is on. While it is off, the keys are cursor keys. On a US layout
+Num Lock is `VK_NUMLOCK`. On PE32+, `GetKeyState` and `GetKeyboardState`
+report its toggle state. While it is off, the keys are cursor keys. On a US layout
 the slash of the number pad is reported as the slash of the main block.
 `windows_numpad.c` checks the codes with key presses in a guest.
+
+### Caps Lock and Num Lock snapshots
+
+Set `MINGW_INCLUDE` to the MinGW header directory and run
+`bash tests/compat/build-pe-numpad.sh lock32.exe lock64.exe locks`.
+Start each program with Caps Lock off and Num Lock on. Send two separate
+key presses at each marker, releasing the first before the second.
+
+| Marker | Keys | Expected input |
+| --- | --- | --- |
+| LOCK_CAPS_ON | Caps Lock, K | Uppercase K |
+| LOCK_CAPS_OFF | Caps Lock, K | Lowercase k |
+| LOCK_NUM_OFF | Num Lock, keypad 7 | VK_HOME |
+| LOCK_NUM_ON | Num Lock, keypad 7 | VK_NUMPAD7 and character 7 |
+
+The probe compares the low bit from `GetKeyState` and the corresponding
+byte from `GetKeyboardState` before input and after each step. Bits 0 and
+1 flag a mismatch in these calls for Caps Lock, bits 2 and 3 for Num Lock.
+Each bit accumulates across the five snapshots. The 256-byte array has
+a guard on each side. Other failures exit with 256 plus the source line.
+
+On 29 December 2026 both programs received the expected input on clean
+`6fe6ecbe7f40` (0.6.8375, offline, four vCPUs, 4 GiB). PE32+ exited 0.
+PE32 exited 15, with at least one mismatch in every group. The PE32
+implementation in `win32/messages.c` returns the down bit but discards
+the toggle bit. `win32/window_misc32.h` also builds each array byte from
+the down state alone. Scroll Lock and Word were outside this test (#1090, #2658).
+
+### Scroll Lock delivery and toggle bits
+
+Build with `bash tests/compat/build-pe-numpad.sh scroll32.exe scroll64.exe scroll`.
+Run each executable with Caps Lock off. Send Num Lock at both
+`LOCK_NUM_FIRST` and `LOCK_NUM_SECOND`, then Scroll Lock at
+`LOCK_SCROLL_FIRST` and `LOCK_SCROLL_SECOND`. After each lock key,
+release it and type a lowercase k. The probe checks the K down and up
+messages and the translated character, and requires both Num Lock
+messages in each control interval.
+
+For each Scroll Lock press the probe records missing `VK_SCROLL` down
+and up messages in bits 0 and 1. Bits 2 and 3 record a wrong toggle
+bit in `GetKeyState` and `GetKeyboardState` respectively. The second
+press uses bits 4 through 7 in the same order. Both APIs should invert
+their initial low bit on the first press and restore it on the second.
+
+On 29 December 2026 both programs exited 63 (0x3f) on clean
+`6fe6ecbe7f40` (0.6.8375, offline, four vCPUs, 4 GiB). QEMU accepted
+all 16 key requests with a 50 ms hold. Both Num Lock controls and all
+four K checks passed in each program. Neither program saw a Scroll Lock
+down or up message in either interval. Both toggle bits remained at
+their initial values. The test stops each interval at the K check and
+does not locate the loss between the virtual keyboard and WXE (#1090, #2659).
 
 ## Pointer of games
 
