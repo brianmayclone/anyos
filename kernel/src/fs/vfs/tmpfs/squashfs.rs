@@ -1,6 +1,7 @@
 //! Immutable SquashFS 4.0 views. Index bounded directory metadata at mount,
 //! then decode only the requested blocks from the compressed snapshot.
 use super::*;
+use crate::sync::role::Role;
 use core::sync::atomic::AtomicBool;
 
 // Use the native Rust codecs directly. Kernel code must never invoke the
@@ -103,13 +104,8 @@ impl Snapshot {
 
 // Bound temporary codec buffers independently of the resident inode pool.
 // A concurrent request gets EBUSY. Never hold a lock across source I/O.
-static DECODING: AtomicBool = AtomicBool::new(false);
-struct Decode;
-impl Drop for Decode {
-    fn drop(&mut self) {
-        DECODING.store(false, Ordering::Release);
-    }
-}
+// What an ended thread leaves behind is private to it, so the next one may go on.
+static DECODING: Role = Role::new();
 
 pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
     if lstat(source)?.file_type != FileType::Regular {
@@ -122,10 +118,7 @@ pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
 }
 
 pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
-    if DECODING.swap(true, Ordering::Acquire) {
-        return Err(FsError::Busy);
-    }
-    let _guard = Decode;
+    let _decoding = DECODING.try_enter().ok_or(FsError::Busy)?;
     let (kind, size, _, _) = fstat(fd)?;
     if kind != FileType::Regular || size > MAX_VOLUME as u64 {
         return Err(FsError::InvalidPath);
