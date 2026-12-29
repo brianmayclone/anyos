@@ -7,9 +7,40 @@ static HANDLE ready, finish;
 static HWND window;
 static const WCHAR name[] = L"ClipboardThread";
 
+static HWND popup(void) {
+    return CreateWindowExW(0, name, name, WS_POPUP, 0, 0, 80, 60,
+                           NULL, NULL, GetModuleHandleW(NULL), NULL);
+}
+
+static DWORD WINAPI sibling(void *cleanup) {
+    HWND h = popup();
+    CHECK(h && h != window);
+    CHECK(GetOpenClipboardWindow() == window && GetClipboardOwner() == window);
+    SetLastError(705);
+    CHECK(!OpenClipboard(h) && GetLastError() == ERROR_ACCESS_DENIED);
+    if (cleanup) CHECK(DestroyWindow(h));
+    return 38;
+}
+
+// Neither a sibling's DestroyWindow nor its thread teardown may clear
+// the opening thread or the two references to its window.
+static void preserve(void) {
+    window = popup();
+    CHECK(window && OpenClipboard(window) && EmptyClipboard());
+    for (unsigned i = 0; i < 2; ++i) {
+        HANDLE thread = CreateThread(NULL, 0, sibling, i ? NULL : &window, 0, NULL);
+        CHECK(thread && WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
+        DWORD code;
+        CHECK(GetExitCodeThread(thread, &code) && code == 38 && CloseHandle(thread));
+        CHECK(IsWindow(window) && GetOpenClipboardWindow() == window);
+        CHECK(GetClipboardOwner() == window && EmptyClipboard());
+    }
+    CHECK(CloseClipboard() && DestroyWindow(window));
+    CHECK(OpenClipboard(NULL) && EmptyClipboard() && CloseClipboard());
+}
+
 static DWORD WINAPI worker(void *cleanup) {
-    window = CreateWindowExW(0, name, name, WS_POPUP, 0, 0, 80, 60,
-                             NULL, NULL, GetModuleHandleW(NULL), NULL);
+    window = popup();
     CHECK(window && OpenClipboard(window) && EmptyClipboard());
     CHECK(SetEvent(ready));
     CHECK(WaitForSingleObject(finish, 10000) == WAIT_OBJECT_0);
@@ -56,6 +87,7 @@ int main(void) {
     ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     finish = CreateEventW(NULL, FALSE, FALSE, NULL);
     CHECK(ready && finish);
+    preserve();
     unsigned control = probe(1);
     CHECK(!(control & 8));
     unsigned result = probe(0);

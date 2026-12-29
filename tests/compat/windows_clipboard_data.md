@@ -228,3 +228,17 @@ clipboard cleanup present in the PE32+ paths in `window64.h` and
 `messages.c`. The guest logged desktop stalls of 629 ms before launch
 and 937 ms during PE32+. This covers process-local ownership (#1115).
 External writes, data transfer and Word were outside the test.
+
+### Unrelated thread control
+
+The expanded probe first has the main thread open and empty the clipboard
+for its own popup. Two other threads each create a separate popup, check
+the opening window and owner, and fail to open the clipboard with error 5.
+The first destroys its popup explicitly and the other returns with it open.
+After each return the main thread checks its own window, both clipboard
+references and its ability to empty the clipboard before closing it.
+
+In a fresh guest on the same clean build both unrelated threads returned
+38 in each executable format. The main thread passed both checks. The
+subsequent owner tests repeated the original results, PE32+ 0 and PE32
+178. A 618 ms desktop stall preceded both launches.
