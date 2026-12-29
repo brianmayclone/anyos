@@ -416,6 +416,11 @@ pub(crate) fn setup_adds(path: &str) -> bool {
     uid == windows_setup::UID && setup_entry(path, uid, windows_setup::manages(), SetupOperation::CreateDirectory)
 }
 
+/// Setup may request a private directory, but cannot grant writes to other accounts.
+pub(super) fn setup_mode(requested: Option<u16>) -> u16 {
+    if requested == Some(0xf00) { 0xf00 } else { 0xf11 }
+}
+
 pub(super) fn setup_removes(path: &str, owner: u16, directory: bool, link: bool) -> bool {
     use crate::task::users::windows_setup;
     let op = if directory {

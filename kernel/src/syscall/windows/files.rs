@@ -1289,7 +1289,8 @@ pub(super) fn make_directory(name: &str, requested: Option<u16>) -> Result<u64, 
     // exist, also below a folder in which they may not create anything.
     let refused = || if path != WXE_DRIVE_C_ROOT && vfs::stat(&path).is_ok() { 183u32 } else { 5 };
     if vfs::protected::setup_adds(&path) {
-        return vfs::windows_shared::setup_folder(&path, false).map(|_| 1).map_err(file_error);
+        return vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Create(requested))
+            .map(|_| 1).map_err(file_error);
     }
     let inherited = checked_parent(&path, true, true)
         .map_err(|e| if matches!(e, FsError::NotFound) { 3 } else { refused() })?;
@@ -1433,7 +1434,8 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
         _ => file_error(e),
     };
     if setup {
-        return vfs::windows_shared::setup_folder(&path, true).map(|_| 1).map_err(removal_error);
+        return vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Remove)
+            .map(|_| 1).map_err(removal_error);
     }
     let stat = vfs::stat(&path).map_err(removal_error)?;
     if stat.is_symlink {

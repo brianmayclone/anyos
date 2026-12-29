@@ -21,6 +21,9 @@ int API CopyFileW(const W *, const W *, int);
 int API DeleteFileW(const W *);
 int API CreateDirectoryW(const W *, void *);
 int API RemoveDirectoryW(const W *);
+int API ConvertStringSecurityDescriptorToSecurityDescriptorW(const W *, U, void **, U *);
+U API GetNamedSecurityInfoW(const W *, U, U, void **, void **, void **, void **, void **);
+H API LocalFree(void *);
 U API GetModuleFileNameW(H, W *, U);
 U API GetLastError(void);
 void API Sleep(U);
@@ -36,6 +39,47 @@ __declspec(noreturn) void API ExitProcess(U);
 #define FILE_PATH FOLDER L"\\sample.txt"
 enum { STOPPED = 1, RUNNING = 4, DONE = 200 };
 
+// WXE maps f00 to two full grants (setup and root). f11 adds read
+// grants for the setup group and Everyone. A full public grant must
+// never reach the root of C: through the setup exception.
+static U mode(const W *sddl, U grants) {
+    struct { U length; void *descriptor; int inherit; } attrs = {sizeof attrs, 0, 0};
+    if (sddl && !ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, &attrs.descriptor, 0))
+        return 21;
+    int created = CreateDirectoryW(FOLDER, sddl ? &attrs : 0);
+    if (attrs.descriptor) LocalFree(attrs.descriptor);
+    if (!created) return 22;
+    void *descriptor = 0, *list = 0;
+    U status = GetNamedSecurityInfoW(FOLDER, 1, 4, 0, 0, &list, 0, &descriptor);
+    U *acl = list;
+    U result = 0;
+    if (status || !acl) result = 23;
+    else if ((acl[1] & 0xffff) != grants) result = 24;
+    else if ((acl[0] >> 16) != (grants == 2 ? 56u : 100u)) result = 27;
+    else {
+        U *ace = acl + 2;
+        for (U i = 0; i < grants; ++i) {
+            U bytes = ace[0] >> 16;
+            if ((ace[0] & 255) || bytes != (i == 3 ? 20u : 24u) ||
+                ace[1] != (i < 2 ? 0x1f01ffu : 0x1200a9u)) {
+                result = 25;
+                break;
+            }
+            // S-1-22-1-900, S-1-22-1-0, S-1-22-2-900, S-1-1-0.
+            if (i == 3 ? (ace[2] != 0x101 || ace[3] != (1u << 24) || ace[4]) :
+                (ace[2] != 0x201 || ace[3] != (22u << 24) || ace[4] != (i == 2 ? 2u : 1u) ||
+                 ace[5] != (i == 1 ? 0u : 900u))) {
+                result = 28;
+                break;
+            }
+            ace += bytes / 4;
+        }
+    }
+    if (descriptor) LocalFree(descriptor);
+    if (!RemoveDirectoryW(FOLDER)) return 26;
+    return result;
+}
+
 static U directories(void) {
     if (!CreateDirectoryW(FOLDER, 0)) return 1000 + GetLastError();
     if (CreateDirectoryW(FOLDER, 0) || GetLastError() != 183) return 11;
@@ -47,7 +91,12 @@ static U directories(void) {
     if (RemoveDirectoryW(FOLDER) || GetLastError() != 145) return 14;
     if (!DeleteFileW(FILE_PATH)) return 3000 + GetLastError();
     if (!RemoveDirectoryW(FOLDER)) return 4000 + GetLastError();
-    return DONE;
+    U result = mode(0, 4);
+    if (result) return 100 + result;
+    result = mode(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;WD)", 4);
+    if (result) return 200 + result;
+    result = mode(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 2);
+    return result ? 300 + result : DONE;
 }
 
 static U __stdcall control(U code, U event, void *data, void *context) {

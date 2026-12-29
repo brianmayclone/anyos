@@ -7,6 +7,11 @@ fn cases(mut check: impl FnMut(bool, &str)) {
     let remove = || RemoveDirectory { owner: UID, directory: true, link: false };
     check(UID == 900, "Windows setup account");
 
+    check(super::setup_mode(Some(0xf00)) == 0xf00, "keep a private directory private");
+    for requested in [None, Some(0xf11), Some(0xfff)] {
+        check(super::setup_mode(requested) == 0xf11, "limit access for other accounts");
+    }
+
     for path in [
         DIRECT,
         "/sYsTeM/vAr/WxE/DRIVE_C/Tools",

@@ -328,7 +328,7 @@ pub fn sys_mkdir(path_ptr: u64) -> u32 {
 
     use crate::fs::vfs;
     let result = if vfs::protected::setup_adds(&path) {
-        vfs::windows_shared::setup_folder(&path, false)
+        vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Create(None))
     } else if folder_allows(&path, |_| PERM_CREATE) {
         vfs::mkdir(&path)
     } else {
@@ -357,7 +357,7 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
         if !vfs::protected::setup_adds(&path) {
             return u32::MAX;
         }
-        return match vfs::windows_shared::setup_folder(&path, true) {
+        return match vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Remove) {
             Ok(()) => {
                 crate::syscall::linux::invalidate_native_paths(&[&path]);
                 0
