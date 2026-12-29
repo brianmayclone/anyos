@@ -9,6 +9,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
 - Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
 - Linux programs can read the correct symbolic link when package entries differ only in letter case.
+- Sound keeps working for all programs if one of them crashes at the moment it starts to play.
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.

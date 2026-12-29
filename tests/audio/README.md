@@ -179,6 +179,8 @@ Der USB-Code enthält bisher keinen isochronen PCM-Versand.
 ```sh
 rustc --edition 2021 --test tests/audio/mixer.rs -o build/audio-mixer-test
 build/audio-mixer-test
+rustc --edition 2021 --test tests/audio/mixer_wake.rs -o build/audio-mixer-wake-test
+build/audio-mixer-wake-test
 ```
 
 Der Test nutzt die Warteschlangen des Kernels direkt. Er prüft Sättigung,
