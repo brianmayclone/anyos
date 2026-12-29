@@ -735,4 +735,6 @@ fn downloaded_body_only_changes_its_own_attachment_bit() {
 #[cfg(test)]
 mod imap_fetch;
 #[cfg(test)]
+use imap_fetch as protocol;
+#[cfg(test)]
 use imap_fetch::{applog, mail, oauth};

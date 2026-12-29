@@ -4,6 +4,7 @@
 
 pub(crate) mod apply;
 pub(crate) mod dialog;
+mod imap_update;
 mod layout;
 pub(crate) mod engine;
 pub(crate) mod store;

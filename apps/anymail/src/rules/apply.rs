@@ -630,19 +630,9 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
             }
 
             if let Some(c) = client.as_mut() {
-                let mut ok = true;
-                if set_flags & FLAG_SEEN != 0 {
-                    ok &= c.store_flags(it.uid, "+FLAGS", "\\Seen").is_ok();
-                }
-                if set_flags & FLAG_FLAGGED != 0 {
-                    ok &= c.store_flags(it.uid, "+FLAGS", "\\Flagged").is_ok();
-                }
-                if ok {
-                    if let Some(t) = &target {
-                        ok &= c.move_message(it.uid, &account.remote_folder(t)).is_ok();
-                    }
-                }
-                if !ok {
+                let dest = target.as_deref().map(|t| account.remote_folder(t));
+                if let Err(err) = super::imap_update::update(c, it.uid, set_flags, false, dest.as_deref()) {
+                    rep.first_error.get_or_insert_with(|| format!("{}", err));
                     rep.errors += 1;
                     if !entry.redirected.is_empty() {
                         entries.push(entry);
@@ -854,15 +844,9 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
         c.select(&account.remote_folder(&cur)).map_err(|x| format!("{:?}", x))?;
         let uids = c.search(&quote_id(&e.message_id)?).map_err(|x| format!("{:?}", x))?;
         let uid = *uids.first().ok_or_else(|| String::from(anyos_std::i18n::t("The message was not found on the server.")))?;
-        if e.flags & FLAG_SEEN != 0 {
-            let _ = c.store_flags(uid, "-FLAGS", "\\Seen");
-        }
-        if e.flags & FLAG_FLAGGED != 0 {
-            let _ = c.store_flags(uid, "-FLAGS", "\\Flagged");
-        }
-        if moved {
-            c.move_message(uid, &account.remote_folder(&e.folder)).map_err(|x| format!("{:?}", x))?;
-        }
+        let dest = moved.then(|| account.remote_folder(&e.folder));
+        super::imap_update::update(&mut c, uid, e.flags, true, dest.as_deref())
+            .map_err(|err| format!("{}", err))?;
         c.logout();
     }
 

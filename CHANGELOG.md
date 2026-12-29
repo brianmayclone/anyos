@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail applies read and star changes together for IMAP rules and stops undoing a rule if the server rejects those changes (#520).
+
 - anyMail rules retry an IMAP copy only when the server reports a missing folder and the rule allows creating it (#2647).
 
 - In Surf, clicking a checkbox or the label of a checkbox or radio button moves keyboard focus to that control (#2644).

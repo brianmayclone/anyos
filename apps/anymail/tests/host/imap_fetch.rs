@@ -3,7 +3,9 @@
 #![allow(dead_code)]
 
 #[path = "../../src/protocol/imap.rs"]
-mod imap;
+pub(crate) mod imap;
+#[path = "../../src/rules/imap_update.rs"]
+mod imap_update;
 
 pub(crate) mod mail {
     pub use crate::{message, mime};
@@ -1105,6 +1107,71 @@ fn rule_append_preserves_interruption_instead_of_attempting_create() {
     rule_append(
         &mut append_client(&append_exchange("A0002 OK saved\r\n")),
         true,
+    )
+    .unwrap();
+}
+
+#[test]
+fn rule_flags_rejected_undo_stops_before_move() {
+    for status in ["NO refused\r\n", "BAD invalid\r\n", "OK truncated"] {
+        let wire = format!("> A0002 UID STORE 42 -FLAGS (\\Seen)\r\nA0002 {status}");
+        let mut client = mailbox(&wire);
+        let result = imap_update::update(
+            &mut client,
+            42,
+            crate::message::FLAG_SEEN,
+            true,
+            Some("Inbox"),
+        );
+        if status.ends_with('\n') {
+            assert!(matches!(result, Err(imap::ImapError::ServerError(_))));
+        } else {
+            assert!(matches!(result, Err(imap::ImapError::ParseError(_))));
+        }
+    }
+}
+
+#[test]
+fn rule_flags_undo_reports_failure_without_a_move() {
+    let mut client = mailbox("> A0002 UID STORE 42 -FLAGS (\\Flagged)\r\nA0002 NO denied\r\n");
+    assert!(
+        imap_update::update(&mut client, 42, crate::message::FLAG_FLAGGED, true, None).is_err()
+    );
+}
+
+#[test]
+fn rule_flags_combine_both_changes_and_stop_on_refusal() {
+    for (undo, sign) in [(false, "+"), (true, "-")] {
+        for status in ["OK", "NO", "BAD"] {
+            let wire = format!(
+                "> A0002 UID STORE 42 {sign}FLAGS (\\Seen \\Flagged)\r\nA0002 {status} done\r\n"
+            );
+            let flags = crate::message::FLAG_SEEN
+                | crate::message::FLAG_FLAGGED
+                | crate::message::FLAG_DELETED;
+            let mut client = mailbox(&wire);
+            let dest = (status != "OK").then_some("Trash");
+            let result = imap_update::update(&mut client, 42, flags, undo, dest);
+            assert_eq!(result.is_ok(), status == "OK");
+        }
+    }
+}
+
+#[test]
+fn rule_flags_skip_empty_and_move_only_after_success() {
+    let mut client = mailbox(concat!(
+        "> A0002 UID STORE 42 +FLAGS (\\Flagged)\r\nA0002 OK marked\r\n",
+        "> A0003 UID COPY 42 \"Remote Mail\"\r\nA0003 OK copied\r\n",
+        "> A0004 UID STORE 42 +FLAGS (\\Deleted)\r\nA0004 OK deleted\r\n",
+        "> A0005 EXPUNGE\r\nA0005 OK done\r\n"
+    ));
+    imap_update::update(&mut client, 42, crate::message::FLAG_DELETED, false, None).unwrap();
+    imap_update::update(
+        &mut client,
+        42,
+        crate::message::FLAG_FLAGGED,
+        false,
+        Some("Remote Mail"),
     )
     .unwrap();
 }
