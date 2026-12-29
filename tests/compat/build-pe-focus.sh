@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group]
+# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -12,6 +12,10 @@ flags=()
 probe=windows_focus.c
 case ${3:-focus} in
     focus) ;;
+    dialog-arrows)
+        probe=windows_dialog_arrows.c
+        names[kernel32]+=" OutputDebugStringA@4"
+        names[user32]+=" SendMessageW@16 GetNextDlgGroupItem@12 IsDialogMessageW@8 IsDialogMessageA@8" ;;
     --clip)
         flags=(-DTEST_CLIP)
         names[user32]+=' ClipCursor@4 GetClipCursor@4 ShowCursor@4 SetCursorPos@8 GetCursorPos@4' ;;
