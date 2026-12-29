@@ -1114,3 +1114,12 @@ libanyui 14a76424cf9d presented all 180 frames. The largest gap was
 submitted 288,000 PCM frames. All 288,003 stereo frames captured by
 AC97 contained zeros on both channels. This checks the captured output
 for this local video. It does not measure sound during a seek pause.
+
+For comparison, a separate `--retry-play` run on the same setup tried
+to start with sound. The first play request returned NotAllowedError.
+Immediately before retrying on the same video, the click handler saw
+a paused player at 0 s and zero playing events. One playing event
+followed, then the play promise resolved. The player reached 6.008 s,
+presented all 180 frames and submitted 288,000 PCM frames. The largest
+frame gap was 71 ms. The AC97 check measured 439.83 Hz over 6.000 s.
+This single passing run leaves the earlier frame losses unexplained.
