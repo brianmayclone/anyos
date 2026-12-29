@@ -6,6 +6,17 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
+#[path = "music.rs"]
+mod music;
+pub use music::Music;
+
+/// Cover the last frame plus a third, easing back to 100 ms as rendering
+/// recovers. Keep below one second, even after a suspension or clock wrap.
+pub fn lookahead(previous: usize, elapsed_ms: u32) -> usize {
+    let need = elapsed_ms.min(750) as usize * 64;
+    need.max(previous.saturating_sub(previous / 8)).clamp(4800, 48000)
+}
+#[path = "speech.rs"]
 mod speech;
 pub use speech::Speech;
 
@@ -141,6 +152,7 @@ pub struct Mixer {
     pub volume: f32,
     /// What somebody says, over everything else.
     pub speech: Speech,
+    pub music: Music,
     seed: u32,
 }
 
@@ -165,11 +177,11 @@ fn noise(seed: &mut u32) -> f32 {
 
 impl Mixer {
     pub fn new(seed: u32) -> Self {
-        Self { voices: Vec::with_capacity(VOICES), loops: [None; LOOPS], volume: 1.0, speech: Speech::new(), seed: seed | 1 }
+        Self { voices: Vec::with_capacity(VOICES), loops: [None; LOOPS], volume: 1.0, speech: Speech::new(), music: Music::default(), seed: seed | 1 }
     }
 
     pub fn silent(&self) -> bool {
-        self.speech.silent() && self.voices.is_empty() && self.loops.iter().flatten().all(|l| l.goal == [0.0; 2] && l.now[0] + l.now[1] < 0.0005)
+        self.music.silent() && self.speech.silent() && self.voices.is_empty() && self.loops.iter().flatten().all(|l| l.goal == [0.0; 2] && l.now[0] + l.now[1] < 0.0005)
     }
 
     pub fn play(&mut self, sound: &[Layer], place: Place) {
@@ -219,6 +231,7 @@ impl Mixer {
         for part in out.chunks_mut(512) {
             let mix = &mut mix[..part.len() / 2];
             mix.fill([0.0; 2]);
+            self.music.mix(mix);
             let seed = &mut self.seed;
             self.voices.retain_mut(|v| {
                 v.add(mix, seed);

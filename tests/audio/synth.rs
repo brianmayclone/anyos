@@ -111,3 +111,47 @@ fn speech_waits_and_falls_silent() {
     m.speech.add((0..100).map(|_| 8000));
     assert!(!m.speech.speaks() && play(&mut m, 0.1).iter().all(|&s| s == 0));
 }
+
+#[test]
+fn stereo_crossfade_is_eight_seconds_and_speech_ducks_both_sides() {
+    let mut m = Mixer::new(1);
+    m.music.volume = 1.0;
+    m.music.select(Some(0));
+    m.music.add(0, &[8192, 0].repeat(16 * RATE as usize));
+    let up = play(&mut m, 8.0);
+    assert_eq!(up[0], 0);
+    assert_eq!(&up[up.len()-2..], &[6400, 0]);
+    m.music.select(Some(1));
+    m.music.add(1, &[0, -8192].repeat(11 * RATE as usize));
+    let middle = play(&mut m, 4.0);
+    let at = &middle[middle.len()-2..];
+    assert!(at[0] > 3500 && at[0] < 3600 && at[0] == -at[1]);
+    m.speech.begin();
+    m.speech.add((0..RATE).map(|_| 0));
+    let quiet = play(&mut m, 0.5);
+    assert!(quiet[quiet.len()-2] < 1800 && quiet[quiet.len()-1] > -1800);
+    m.speech.more = false;
+    let done = play(&mut m, 3.5);
+    assert!(!m.music.active(0) && m.music.active(1));
+    assert_eq!(done[done.len()-2], 0);
+    assert!(done[done.len()-1] < -6350);
+    m.music.select(None);
+    play(&mut m, 8.0);
+    assert!(m.silent());
+    m.music.select(Some(1));
+    m.music.add(1, &[100, -100]);
+    m.music.stop();
+    assert!(m.silent() && m.music.left(1) == 0);
+}
+
+#[test]
+fn the_queue_covers_slow_pictures_and_recovers() {
+    assert_eq!(lookahead(4800, 16), 4800);
+    assert_eq!(lookahead(4800, 500), 32000);
+    let mut frames = lookahead(32000, u32::MAX);
+    assert_eq!(frames, 48000);
+    for _ in 0..20 {
+        frames = lookahead(frames, 16);
+    }
+    assert_eq!(frames, 4800);
+}
