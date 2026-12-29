@@ -4,6 +4,7 @@
 pub mod actors;
 pub mod buildings;
 pub mod camera;
+mod depot;
 pub mod dress;
 pub mod gl;
 pub mod ground;

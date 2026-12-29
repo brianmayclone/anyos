@@ -182,21 +182,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             s.paint(BRASS).ring([0.0, 2.35, 0.0], 0.58, 0.07, 20);
             s.paint(IRON).post([0.0, 0.4, 0.0], 0.3, 0.42, 12);
         }
-        Kind::Depot => {
-            hall(s, [0.0, 0.1, -0.25], [2.6, 1.15, 2.1], BRICK, DARK_WOOD);
-            s.paint(VERDIGRIS).gable([0.0, 1.25, -0.25], [2.8, 0.75, 2.35]);
-            s.paint(BRASS).block([0.0, 1.97, -0.25], [2.84, 0.06, 0.1]);
-            windows(s, 0, [0.0, 0.62, 0.81], 2, 1.75, [0.3, 0.32]);
-            windows(s, 1, [1.31, 0.55, -0.25], 3, 0.6, [0.26, 0.38]);
-            windows(s, 3, [-1.31, 0.55, -0.25], 3, 0.6, [0.26, 0.38]);
-            s.paint(DARK_WOOD).block([0.0, 0.1, 0.81], [1.0, 0.8, 0.06]);
-            s.paint(IRON).block([0.0, 0.94, 0.84], [1.2, 0.07, 0.1]);
-            for (x, z, k) in [(-1.1, 1.15, 0.3), (-0.75, 1.2, 0.24), (1.05, 1.1, 0.32), (1.1, 1.38, 0.2)] {
-                crate_box(s, [x, 0.12, z], k);
-            }
-            gauge(s, 0, [0.0, 1.5, 0.94], 0.2);
-            lantern(s, [-1.35, 0.1, 1.35]);
-        }
+        Kind::Depot => super::depot::model(s),
         Kind::Dock => {
             s.paint(WOOD).block([0.0, 0.1, 0.0], [2.9, 0.08, 2.9]);
             s.paint(IRON);
@@ -487,9 +473,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
                 s.within(turned(2, t * 0.7 + 1.0), |s| { s.ring([0.0; 3], 0.84, 0.03, 20); });
             });
         }
-        Kind::Depot => {
-            s.within(mul(&moved([1.36, 1.0, 0.35]), &turned(1, PI / 2.0)), |s| { s.within(turned(2, t * 0.5), |s| { s.paint(BRASS).gear(0.3, 0.07, 10); }); });
-        }
+        Kind::Depot => super::depot::moving(s, t),
         Kind::House if level == 2 => {
             s.within(mul(&moved([-0.83, 0.75, -0.1]), &turned(1, PI / 2.0)), |s| { s.within(turned(2, t * 0.8), |s| { s.paint(BRASS).gear(0.2, 0.05, 8); }); });
         }
@@ -631,6 +615,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
 /// Where smoke or steam leaves: place and whether it is dark.
 pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
     match kind {
+        Kind::Depot => super::depot::VENTS,
         Kind::Kitchen => &[([0.35, 2.0, -0.4], false)],
         Kind::Sorter => &[([-1.05, 2.0, -0.45], false)],
         Kind::Foundry => &[([-0.15, 2.4, -0.1], true)],
