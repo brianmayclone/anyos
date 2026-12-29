@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
+- On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 
 ## 0.6.8798 (2026-12-29)
 

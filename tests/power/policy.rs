@@ -31,7 +31,7 @@ fn profiles(p: &Policy, mains: PowerProfile, battery: PowerProfile) {
 }
 
 #[test]
-fn idle_requires_ten_consecutive_samples_and_ends_immediately_at_25_percent() {
+fn saving_on_battery_requires_ten_idle_samples_and_ends_immediately_at_25_percent() {
     let mut p = Policy::new();
     profiles(&p, Balanced, Balanced);
     samples(&mut p, 9, 0);
@@ -39,9 +39,9 @@ fn idle_requires_ten_consecutive_samples_and_ends_immediately_at_25_percent() {
     samples(&mut p, 9, 10);
     profiles(&p, Balanced, Balanced);
     samples(&mut p, 1, 10);
-    profiles(&p, PowerSaver, PowerSaver);
+    profiles(&p, Balanced, PowerSaver);
     samples(&mut p, 1, 24);
-    profiles(&p, PowerSaver, PowerSaver);
+    profiles(&p, Balanced, PowerSaver);
     samples(&mut p, 1, 25);
     profiles(&p, Balanced, Balanced);
 }
@@ -72,7 +72,7 @@ fn missing_load_breaks_streaks_but_preserves_the_current_state() {
     profiles(&p, Balanced, Balanced);
     samples(&mut p, 9, 10);
     p.update(None, None);
-    profiles(&p, PowerSaver, PowerSaver);
+    profiles(&p, Balanced, PowerSaver);
     samples(&mut p, 2, 75);
     p.update(None, None);
     samples(&mut p, 1, 75);
@@ -103,15 +103,15 @@ fn heat_only_takes_back_the_extra_speed_until_a_confirmed_cool_sample() {
 
 #[test]
 fn source_needs_confirmed_mains_or_a_valid_discharging_battery() {
-    assert_eq!(source(2, None), 0);
+    assert_eq!(source(2, None, 2), 0);
     for state in 0..=7 {
-        assert_eq!(source(0, Some([1, 50, 0, state, 0])), if state & 1 == 1 { 2 } else { 0 });
-        assert_eq!(source(0, Some([1, 50, 1, state, 0])), 1);
-        assert_eq!(source(0, Some([1, 50, u32::MAX, state, 0])), 0);
+        assert_eq!(source(0, Some([1, 50, 0, state, 0]), 2), if state & 1 == 1 { 2 } else { 0 });
+        assert_eq!(source(0, Some([1, 50, 1, state, 0]), 2), 1);
+        assert_eq!(source(0, Some([1, 50, u32::MAX, state, 0]), 2), 0);
     }
     for invalid in [8, 9, u32::MAX] {
-        assert_eq!(source(0, Some([1, 50, 0, invalid, 0])), 0);
-        assert_eq!(source(0, Some([1, 50, 1, invalid, 0])), 1);
+        assert_eq!(source(0, Some([1, 50, 0, invalid, 0]), 2), 0);
+        assert_eq!(source(0, Some([1, 50, 1, invalid, 0]), 2), 1);
     }
 }
 
@@ -119,12 +119,27 @@ fn source_needs_confirmed_mains_or_a_valid_discharging_battery() {
 #[test]
 fn battery_operation_survives_missing_readings_only() {
     let missing = Some([1, u32::MAX, u32::MAX, u32::MAX, u32::MAX]);
-    assert_eq!(source(2, missing), 2);
-    assert_eq!(source(1, missing), 0);
-    assert_eq!(source(0, missing), 0);
+    assert_eq!(source(2, missing, 2), 2);
+    assert_eq!(source(1, missing, 2), 0);
+    assert_eq!(source(0, missing, 2), 0);
     // Charging without a reported adapter, and a confirmed adapter
-    assert_eq!(source(2, Some([1, 50, 0, 2, 0])), 0);
-    assert_eq!(source(2, Some([1, 50, 1, 0, 0])), 1);
+    assert_eq!(source(2, Some([1, 50, 0, 2, 0]), 2), 0);
+    assert_eq!(source(2, Some([1, 50, 1, 0, 0]), 2), 1);
+}
+
+#[test]
+fn a_desktop_without_a_battery_runs_on_mains() {
+    let unread = Some([1, u32::MAX, u32::MAX, u32::MAX, u32::MAX]);
+    for computer in 0..=9 {
+        let desktop = [1, 3, 4, 5, 7].contains(&computer);
+        for none in [None, Some([0, 0, u32::MAX, u32::MAX, u32::MAX]), Some([1, 0, u32::MAX, u32::MAX, u32::MAX])] {
+            assert_eq!(source(0, none, computer), desktop as u32, "{computer}");
+        }
+        // With a battery, only its readings count.
+        assert_eq!(source(0, unread, computer), 0);
+        assert_eq!(source(2, unread, computer), 2);
+        assert_eq!(source(1, Some([1, 50, 0, 1, 90]), computer), 2);
+    }
 }
 
 #[test]

@@ -4,8 +4,12 @@ use super::PowerProfile;
 
 /// 1 mains, 2 battery, 0 unknown. Slow firmware can leave both readings out
 /// for a while. A computer that ran on battery keeps saving meanwhile.
-pub(super) fn source(last: u32, status: Option<[u32; 5]>) -> u32 {
+/// `computer` is what the firmware calls it. A desktop or server that has no
+/// battery runs on mains, although it does not say so.
+pub(super) fn source(last: u32, status: Option<[u32; 5]>, computer: u8) -> u32 {
+    let desktop = matches!(computer, 1 | 3 | 4 | 5 | 7);
     match status {
+        None | Some([_, 0, ..]) if desktop => 1,
         Some([_, _, u32::MAX, u32::MAX, _]) if last == 2 => 2,
         Some([_, _, 1, _, _]) => 1,
         // Firmware can report only one of several adapters. Require discharge.
@@ -90,7 +94,9 @@ impl Policy {
     pub(super) fn effective(&self, profile: PowerProfile, source: u32) -> PowerProfile {
         use PowerProfile::*;
         match (profile, self.band) {
-            (Balanced, 1) => PowerSaver,
+            // On mains, short work after a rest keeps the full speed. The
+            // processor lowers its clock by itself meanwhile.
+            (Balanced, 1) if source == 2 => PowerSaver,
             // Many processors run at 90 to 95 °C by design. Heat only takes
             // back the extra speed, never what the user chose.
             (Balanced, 2) if source == 1 && !self.hot => Performance,

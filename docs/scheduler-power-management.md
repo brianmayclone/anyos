@@ -189,18 +189,23 @@ Behavior:
 
 - On battery, `Balanced` leans further towards energy on processors that choose
   their clock themselves. The highest clock stays available for longer work.
+  After a second of rest it also gives up the turbo until there is work again.
+- On mains, `Balanced` keeps the turbo at rest too, so that short work after a
+  pause is not slowed down.
+- A computer without a battery whose firmware calls it a desktop, workstation
+  or server counts as running on mains.
 - Intel HWP writes `MSR_HWP_REQUEST` with min/max ratio and EPP-style profile
   hints.
 - Intel processors without HWP, or with HWP switched off by the firmware, use
   SpeedStep. `MSR_PERF_CTL` only gets the lowest ratio, the base ratio or the
-  highest turbo ratio that the processor states. This applies to the listed
+  highest turbo ratio that the processor states, read on each core. This applies to the listed
   Core and Xeon models from Sandy Bridge to Raptor Lake. Nothing is written if
   SpeedStep is off, a value is implausible or the model is not listed. Atoms
   are left alone, because on some the register also sets the voltage.
 - The first Core i generation keeps the multiplier in other bits. For its models
-  with two cores (Arrandale, Clarkdale) anyOS takes the values from the firmware's list (`_PSS`), and only
-  if every processor states the same list, it holds nothing but multipliers and
-  its base clock fits `MSR_PLATFORM_INFO`. Otherwise the clock stays as the
+  with two cores (Arrandale, Clarkdale) anyOS takes the values from the
+  firmware's list (`_PSS`), and only if every processor states the same list,
+  it holds nothing but multipliers and its base clock fits `MSR_PLATFORM_INFO`. Otherwise the clock stays as the
   firmware left it. anyOS does not announce itself with `_PDC`, so firmware that
   loads the list only afterwards has none. Models with four cores or more
   (Nehalem, Gulftown) are not controlled.

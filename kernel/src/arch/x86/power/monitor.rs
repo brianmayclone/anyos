@@ -3,7 +3,7 @@
 //! snapshot and only needs to apply changes in the requested policy.
 use super::{amd, policy, PowerProfile, MAX_CPUS};
 use core::sync::atomic::{AtomicU64, Ordering::*};
-use crate::task::scheduler;
+use crate::{arch::x86::acpi_pm, task::scheduler};
 
 // Source, load band, thermal limit, busiest CPU percent and signed temperature.
 static INPUT: AtomicU64 = AtomicU64::new((1 << 63) | (255 << 8));
@@ -14,11 +14,14 @@ pub(crate) struct Monitor {
     prev: [(u32, u32); MAX_CPUS],
     temp: Option<i32>,
     rounds: u8,
+    /// Kind of computer, as the firmware states it
+    computer: u8,
 }
 
 impl Monitor {
     pub(crate) fn new() -> Self {
-        Self { policy: policy::Policy::new(), prev: core::array::from_fn(ticks), temp: None, rounds: 0 }
+        let computer = acpi_pm::get_fadt().map_or(0, |table| table.preferred_pm_profile);
+        Self { policy: policy::Policy::new(), prev: core::array::from_fn(ticks), temp: None, rounds: 0, computer }
     }
 
     pub(crate) fn sample(&mut self, interval: u32) {
@@ -36,7 +39,7 @@ impl Monitor {
             };
         }
         self.rounds = (self.rounds + 1) % 10;
-        let source = policy::source(INPUT.load(Relaxed) as u32 & 3, crate::arch::x86::acpi_pm::power_sources());
+        let source = policy::source(INPUT.load(Relaxed) as u32 & 3, acpi_pm::power_sources(), self.computer);
         self.policy.update(load, self.temp);
         let value = source as u64 | (self.policy.band as u64) << 2
             | (self.policy.hot as u64) << 4 | (load.unwrap_or(255) as u64) << 8
