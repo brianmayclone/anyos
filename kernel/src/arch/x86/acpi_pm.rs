@@ -777,51 +777,25 @@ const MSR_AMD_PERF_STATUS: u32 = 0xC001_0063;
 /// - Intel: writes `ratio` to bits [15:8] of `IA32_PERF_CTL`.
 /// - AMD:   writes `ratio & 0x07` to bits [2:0] of `MSR_AMD_PERF_CTL`
 ///           (P-state index 0–7).
-pub fn set_perf_level(ratio: u8) {
-    use crate::drivers::thermal::cpu_vendor;
-    use crate::drivers::thermal::CpuVendor;
-
-    match cpu_vendor() {
-        CpuVendor::Intel => {
-            let val = (ratio as u64) << 8;
-            // Safety: writing IA32_PERF_CTL adjusts CPU frequency; valid on Intel CPUs
-            // with SpeedStep (CPUID 6 EAX bit 5). The power driver already checked this.
-            unsafe {
-                wrmsr(IA32_PERF_CTL, val);
-            }
-        }
-        CpuVendor::Amd => {
-            let pstate_idx = (ratio & 0x07) as u64;
-            unsafe {
-                wrmsr(MSR_AMD_PERF_CTL, pstate_idx);
-            }
-        }
-        CpuVendor::Unknown => {
-            crate::serial_verbose_println!("  ACPI PM: set_perf_level — unknown CPU vendor");
-        }
-    }
+pub fn set_perf_level(ratio: u8) -> bool {
+    use crate::drivers::thermal::{cpu_vendor, CpuVendor};
+    let (index, value) = match cpu_vendor() {
+        CpuVendor::Intel => (IA32_PERF_CTL, (ratio as u64) << 8),
+        CpuVendor::Amd if super::power::has_active_control() => (MSR_AMD_PERF_CTL, (ratio & 7) as u64),
+        _ => return false,
+    };
+    unsafe { super::power::msr::write(index, value) }
 }
 
-/// Read the current CPU frequency ratio.
-///
-/// - Intel: reads bits [15:8] of `IA32_PERF_STATUS`.
-/// - AMD:   reads bits [2:0] of `MSR_AMD_PERF_STATUS` (current P-state index).
-///
-/// Returns the raw ratio/index byte.
-pub fn get_perf_level() -> u8 {
-    use crate::drivers::thermal::cpu_vendor;
-    use crate::drivers::thermal::CpuVendor;
-
+/// Read the current Intel ratio or AMD P-state index when available.
+pub fn get_perf_level() -> Option<u8> {
+    use crate::drivers::thermal::{cpu_vendor, CpuVendor};
     match cpu_vendor() {
-        CpuVendor::Intel => {
-            let val = unsafe { rdmsr(IA32_PERF_STATUS) };
-            ((val >> 8) & 0xFF) as u8
-        }
-        CpuVendor::Amd => {
-            let val = unsafe { rdmsr(MSR_AMD_PERF_STATUS) };
-            (val & 0x07) as u8
-        }
-        CpuVendor::Unknown => 0,
+        CpuVendor::Intel => unsafe { super::power::msr::read(IA32_PERF_STATUS) }
+            .map(|value| (value >> 8) as u8),
+        CpuVendor::Amd if super::power::has_active_control() =>
+            unsafe { super::power::msr::read(MSR_AMD_PERF_STATUS) }.map(|value| (value & 7) as u8),
+        _ => None,
     }
 }
 
@@ -943,45 +917,6 @@ pub fn acpi_reboot() -> bool {
         }
         _ => false,
     }
-}
-
-// ── MSR Helpers ───────────────────────────────────────────────────────────────
-
-/// Read a Model Specific Register.
-///
-/// # Safety
-/// RDMSR with an unsupported MSR causes a #GP fault. Callers must guard with
-/// CPUID capability checks before invoking.
-#[inline]
-unsafe fn rdmsr(msr: u32) -> u64 {
-    let lo: u32;
-    let hi: u32;
-    core::arch::asm!(
-        "rdmsr",
-        in("ecx") msr,
-        out("eax") lo,
-        out("edx") hi,
-        options(nostack, preserves_flags),
-    );
-    ((hi as u64) << 32) | (lo as u64)
-}
-
-/// Write a Model Specific Register.
-///
-/// # Safety
-/// WRMSR with an unsupported MSR causes a #GP fault. Writing incorrect values
-/// can affect CPU frequency, voltage, and power state.
-#[inline]
-unsafe fn wrmsr(msr: u32, value: u64) {
-    let lo = value as u32;
-    let hi = (value >> 32) as u32;
-    core::arch::asm!(
-        "wrmsr",
-        in("ecx") msr,
-        in("eax") lo,
-        in("edx") hi,
-        options(nostack, preserves_flags),
-    );
 }
 
 /// Supply validated tables to the existing static power-source decoder.

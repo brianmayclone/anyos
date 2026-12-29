@@ -14,6 +14,11 @@ pub static SUITE: TestSuite = TestSuite {
     cases: &[
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "power_msr_fault_recovery",
+            run: test_power_msr_recovery,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "amd_processor_clock",
             run: crate::arch::x86::power::test_amd_frequency,
         },
@@ -118,6 +123,40 @@ pub static SUITE: TestSuite = TestSuite {
         },
     ],
 };
+
+#[cfg(target_arch = "x86_64")]
+fn test_power_msr_recovery(ctx: &mut TestContext) {
+    use crate::arch::x86::power::msr;
+    use core::ptr::addr_of;
+
+    extern "C" {
+        static anyos_power_msr_read_site: u8;
+        static anyos_power_msr_write_site: u8;
+        static anyos_power_msr_unavailable: u8;
+    }
+
+    let read = addr_of!(anyos_power_msr_read_site) as u64;
+    let write = addr_of!(anyos_power_msr_write_site) as u64;
+    let unavailable = addr_of!(anyos_power_msr_unavailable) as u64;
+    ctx.expect_ne(read, write, "distinct MSR instruction sites");
+    for site in [read, write] {
+        let mut rip = site;
+        ctx.expect_true(msr::recover(13, 0x08, 0, &mut rip), "kernel MSR #GP(0)");
+        ctx.expect_eq(rip, unavailable, "resume at the error return");
+        for (vector, cs, error, ip) in [
+            (13, 0x08, 0, site + 1),
+            (13, 0x2b, 0, site),
+            (13, 0x08, 1, site),
+            (14, 0x08, 0, site),
+        ] {
+            let mut rip = ip;
+            ctx.expect_false(msr::recover(vector, cs, error, &mut rip), "unrelated fault");
+            ctx.expect_eq(rip, ip, "preserve unrelated fault address");
+        }
+    }
+    // IA32_TIME_STAMP_COUNTER is readable at CPL 0 and has no read side effects.
+    ctx.expect_true(unsafe { msr::read(0x10) }.is_some(), "read the time stamp counter");
+}
 
 /// Build a DOS date word: year is offset from 1980.
 fn make_date(year: u16, month: u16, day: u16) -> u16 {

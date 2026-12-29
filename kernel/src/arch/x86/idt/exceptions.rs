@@ -163,6 +163,10 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         // (uses debug_is_current_user which doesn't depend on frame.cs)
     }
 
+    #[cfg(not(test))]
+    if crate::arch::x86::power::msr::recover(frame.int_no, frame.cs, frame.err_code, &mut frame.rip) {
+        return;
+    }
     let is_user_mode = frame.cs & 3 != 0;
     // Division, breakpoint after a fast fail, invalid opcode, protection and
     // page faults of a Windows driver stop that driver, not the system.

@@ -18,6 +18,7 @@ pub(crate) use intel::{test_levels as test_intel_levels, test_ratios as test_int
 mod intel;
 pub(crate) mod idle;
 mod kvm;
+pub(crate) mod msr;
 pub(crate) mod quiet;
 
 // ── MSR Constants ───────────────────────────────────────────────────────────
@@ -248,10 +249,7 @@ fn measure_current_cpu_frequency_mhz(cpu: usize) -> u32 {
     }
 
     if IS_AMD.load(Ordering::Relaxed) {
-        return amd::current_frequency_mhz(
-            BASE_FREQ_MHZ.load(Ordering::Relaxed),
-            IS_HYPERVISOR.load(Ordering::Relaxed),
-        );
+        return amd::current_frequency_mhz(BASE_FREQ_MHZ.load(Ordering::Relaxed));
     }
 
     // Intel legacy: read current ratio from PERF_STATUS (only if MSR is available)
@@ -326,12 +324,7 @@ pub fn apply_profile_on_current_cpu() -> bool {
         return true;
     }
     if IS_AMD.load(Ordering::Relaxed) && !IS_HYPERVISOR.load(Ordering::Relaxed) {
-        let applied = amd::apply_profile(
-            profile,
-            on_battery,
-            IS_HYPERVISOR.load(Ordering::Relaxed),
-            ACTIVE_CONTROL_OK.load(Ordering::Relaxed),
-        );
+        let applied = amd::apply_profile(profile, on_battery);
         if applied {
             mark_current_cpu_profile_synced(generation);
         }
@@ -383,7 +376,7 @@ pub fn init() {
     if max_leaf >= 6 {
         let (eax6, _, ecx6, _) = crate::arch::x86::cpuid::cpuid(6, 0);
         let turbo = eax6 & (1 << 1) != 0;
-        let hwp = eax6 & (1 << 7) != 0;
+        let hwp = !is_amd && eax6 & (1 << 7) != 0;
         let aperf = ecx6 & (1 << 0) != 0;
 
         HAS_TURBO.store(turbo, Ordering::Relaxed);
@@ -412,7 +405,7 @@ pub fn init() {
         // control is not generally writable from the guest. Keep this path
         // read-only unless a backend later proves safe synthetic controls.
     } else if is_amd {
-        amd::init_pstates(hypervisor);
+        amd::init_pstates();
     } else if HAS_HWP.load(Ordering::Relaxed) {
         intel::init_hwp(hypervisor);
     } else {
@@ -422,9 +415,7 @@ pub fn init() {
 
     // ── Initialize APERF/MPERF baseline ──
     if HAS_APERF_MPERF.load(Ordering::Relaxed) {
-        unsafe {
-            let aperf = rdmsr(MSR_APERF);
-            let mperf = rdmsr(MSR_MPERF);
+        if let Some((aperf, mperf)) = counters() {
             PER_CPU_PREV_APERF[0].store(aperf, Ordering::Relaxed);
             PER_CPU_PREV_MPERF[0].store(mperf, Ordering::Relaxed);
         }
@@ -460,6 +451,14 @@ pub fn init_ap() {
 
 // ── APERF/MPERF Frequency Calculation ───────────────────────────────────────
 
+fn counters() -> Option<(u64, u64)> {
+    let pair = unsafe { msr::read(MSR_APERF).zip(msr::read(MSR_MPERF)) };
+    if pair.is_none() {
+        HAS_APERF_MPERF.store(false, Ordering::Relaxed);
+    }
+    pair
+}
+
 fn aperf_mperf_frequency(cpu: usize) -> u32 {
     let base = BASE_FREQ_MHZ.load(Ordering::Relaxed) as u64;
     if base == 0 {
@@ -469,22 +468,19 @@ fn aperf_mperf_frequency(cpu: usize) -> u32 {
         return base as u32;
     }
 
-    unsafe {
-        let aperf = rdmsr(MSR_APERF);
-        let mperf = rdmsr(MSR_MPERF);
+    let Some((aperf, mperf)) = counters() else { return base as u32 };
 
-        let prev_a = PER_CPU_PREV_APERF[cpu].swap(aperf, Ordering::Relaxed);
-        let prev_m = PER_CPU_PREV_MPERF[cpu].swap(mperf, Ordering::Relaxed);
+    let prev_a = PER_CPU_PREV_APERF[cpu].swap(aperf, Ordering::Relaxed);
+    let prev_m = PER_CPU_PREV_MPERF[cpu].swap(mperf, Ordering::Relaxed);
 
-        let da = aperf.wrapping_sub(prev_a);
-        let dm = mperf.wrapping_sub(prev_m);
+    let da = aperf.wrapping_sub(prev_a);
+    let dm = mperf.wrapping_sub(prev_m);
 
-        if dm == 0 || prev_m == 0 {
-            return base as u32;
-        }
-
-        // actual_freq = base_freq * (aperf_delta / mperf_delta)
-        let freq = base * da / dm;
-        freq as u32
+    if dm == 0 || prev_m == 0 {
+        return base as u32;
     }
+
+    // actual_freq = base_freq * (aperf_delta / mperf_delta)
+    let freq = base * da / dm;
+    freq as u32
 }

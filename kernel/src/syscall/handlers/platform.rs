@@ -174,16 +174,13 @@ pub fn sys_power(op: u32, value: u32) -> u32 {
 /// - 0 = get current ratio (returns the ratio byte as u32)
 /// - 1 = set ratio to `arg` (returns 0)
 ///
-/// Returns `u32::MAX` for unknown commands.
+/// Returns `u32::MAX` for unsupported commands or unavailable registers.
 pub fn sys_acpi_perf(cmd: u32, arg: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
         match cmd {
-            0 => crate::arch::x86::acpi_pm::get_perf_level() as u32,
-            1 if root() => {
-                crate::arch::x86::acpi_pm::set_perf_level(arg as u8);
-                0
-            }
+            0 => crate::arch::x86::acpi_pm::get_perf_level().map_or(u32::MAX, u32::from),
+            1 if root() && crate::arch::x86::acpi_pm::set_perf_level(arg as u8) => 0,
             _ => u32::MAX,
         }
     }
