@@ -94,7 +94,7 @@ pub fn adapters() -> alloc::vec::Vec<Adapter> {
 }
 pub mod health;
 mod lease;
-pub use lease::{keep_dhcp, Kept};
+pub use lease::{keep_dhcp, set_name_server, set_router, Kept};
 pub use health::{health, Health};
 
 /// Switch one adapter on or off. For root and the desktop user.
@@ -127,7 +127,8 @@ pub fn dhcp_for_generation(generation: u64, result: &mut [u8; 16]) -> u32 {
     rc
 }
 
-/// Set network config. Takes 16 bytes: [ip:4, mask:4, gw:4, dns:4]
+/// Set network config by hand, an address from DHCP is not renewed any more.
+/// Takes 16 bytes: [ip:4, mask:4, gw:4, dns:4]
 pub fn set_config(buf: &[u8; 16]) -> u32 {
     syscall2(SYS_NET_CONFIG, 1, buf.as_ptr() as u64)
 }

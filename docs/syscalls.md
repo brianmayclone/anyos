@@ -1083,6 +1083,10 @@ fields of operation 34, then preferred, fixed address, enabled, and the names of
 interface and driver). Operation 38 switches one adapter by its hardware address,
 for root and the desktop user. See [network-adapters.md](network-adapters.md).
 
+`SYS_NET_CONFIG` operations 41 and 42 change only the router or the name server
+(4 bytes), for root only. The address stays and is still renewed. Operation 1
+sets everything by hand and ends the renewal.
+
 `SYS_NET_CONFIG` operation 40 renews the DHCP address of the adapter with the
 given generation (8 bytes, little-endian) if it is time for that, for root only.
 0: nothing to do or renewed, 1: other settings than before, 2: the address ended

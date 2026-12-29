@@ -329,13 +329,17 @@ pub(crate) fn physical_config_identity() -> (NetConfig, bool, u64) {
     (copy, physical_wifi(), physical_generation())
 }
 
+/// Another router or name server. The address stays with its DHCP server.
+pub(crate) fn set_servers(gateway: Option<Ipv4Addr>, dns: Option<Ipv4Addr>) {
+    let mut cfg = NET_CONFIG.lock();
+    cfg.gateway = gateway.unwrap_or(cfg.gateway);
+    cfg.dns = dns.unwrap_or(cfg.dns);
+}
+
 /// Set the network configuration by hand.
 pub fn set_config(ip: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Ipv4Addr) {
     let mut cfg = NET_CONFIG.lock();
-    // Another router alone, as from `route`, leaves the address with its server.
-    if (cfg.ip, cfg.mask, cfg.dns) != (ip, mask, dns) {
-        lease::forget(cfg.mac);
-    }
+    lease::forget(cfg.mac);
     changes::ipv4(&cfg, ip, mask);
     cfg.ip = ip;
     cfg.mask = mask;

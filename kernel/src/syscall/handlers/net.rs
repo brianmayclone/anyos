@@ -47,7 +47,7 @@ pub(crate) fn bind_allowed(uid: u16, port: u32) -> bool {
 
 /// `SYS_NET_CONFIG` commands that only root may use.
 pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
-    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36 | 40)
+    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36 | 40 | 41 | 42)
 }
 
 /// `SYS_NET_CONFIG` commands for root or the active desktop user.
@@ -194,6 +194,13 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
             let generation = u64::from_le_bytes(raw[..8].try_into().unwrap());
             sys_net_dhcp_inner(buf_ptr, Some(generation))
+        }
+        // Another router (41) or name server (42), the address stays as it is
+        41 | 42 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 4, 4) else { return u32::MAX };
+            let ip = Some(crate::net::types::Ipv4Addr(raw[..4].try_into().unwrap()));
+            if cmd == 41 { crate::net::set_servers(ip, None) } else { crate::net::set_servers(None, ip) }
+            0
         }
         // Renew the DHCP address of an adapter if it is time: 0 same, 1 changed, 2 ended
         40 => {

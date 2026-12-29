@@ -21,3 +21,13 @@ pub fn keep_dhcp(generation: u64) -> Option<Kept> {
         _ => None,
     }
 }
+
+/// Use another router. The address stays, and is still renewed if it came from
+/// DHCP. Requires root, as `set_config`.
+pub fn set_router(ip: [u8; 4]) -> u32 {
+    syscall2(SYS_NET_CONFIG, 41, ip.as_ptr() as u64)
+}
+/// The same for the name server
+pub fn set_name_server(ip: [u8; 4]) -> u32 {
+    syscall2(SYS_NET_CONFIG, 42, ip.as_ptr() as u64)
+}

@@ -145,7 +145,7 @@ pub(crate) fn keep(generation: u64) -> Outcome {
             return (Some([Ipv4Addr::ZERO; 4]), Outcome::Ended);
         };
         leases.extend(Lease::new(answer));
-        // A router set by hand stays as long as the server says the same.
+        // A router or name server set by hand stays as long as the server says the same.
         let new = given(answer);
         if new == old { (None, Outcome::Same) } else { (Some(new), Outcome::Changed) }
     });
