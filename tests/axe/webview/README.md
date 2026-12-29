@@ -304,7 +304,14 @@ After its yellow button appears, the second tap checks the Android offset
 of 900 and calls `clearView()`. Expect zero offset and content height,
 no scrolling in either direction and a blank 400×300 viewport.
 
-The offline 0.6.8685 run with PageClear confirmed the change from 900
+The extended probe also submits 24 script requests just before clearing
+the view. Enabling script requests after loading a static document leaves
+the document static. Both a rejected script and a cancelled request must
+return `"null"`. Expect one callback per request in submission order on
+the UI thread, followed by `WEBVIEW_CLEAR_OK callbacks 24`. The guest
+cannot tell which requests reached the service before the close.
+
+The original offline 0.6.8685 run with PageClear confirmed the change from 900
 to 0 and both scroll limits. The red and yellow buttons each contained
 11,813 pixels of the expected color. After clearing, all 120,000 pixels
 of the viewport were black. The service and window exited with status 0.

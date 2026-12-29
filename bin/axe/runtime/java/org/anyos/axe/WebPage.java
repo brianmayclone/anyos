@@ -19,7 +19,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.LinkedHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
@@ -38,7 +38,8 @@ public final class WebPage {
     private final ValueCallback<Integer> scrollChanged;
     private final ValueCallback<String> finished;
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
-    private final ConcurrentHashMap<Integer, ValueCallback<String>> pending = new ConcurrentHashMap<>();
+    // Guarded by this. Cancel outstanding scripts in submission order.
+    private final LinkedHashMap<Integer, ValueCallback<String>> pending = new LinkedHashMap<>();
     private volatile LocalSocket socket;
     private OutputStream output;
     private DataInputStream input;
@@ -388,8 +389,12 @@ public final class WebPage {
             case RESULT:
                 String value = text(b);
                 String result = text(b).isEmpty() ? value : "null";
-                ValueCallback<String> callback = pending.remove(id);
-                if (callback != null) view.post(() -> callback.onReceiveValue(result));
+                // Keep close() from posting cancellations between removal
+                // of a completed request and enqueueing its result.
+                synchronized (this) {
+                    ValueCallback<String> callback = pending.remove(id);
+                    if (callback != null) view.post(() -> callback.onReceiveValue(result));
+                }
                 break;
             default: throw new IOException("Unsupported web report " + kind);
         }
@@ -456,9 +461,9 @@ public final class WebPage {
         closed = true;
         writer.shutdown();
         try { if (socket != null) socket.close(); } catch (IOException ignored) {}
-        for (Integer key : pending.keySet()) {
-            ValueCallback<String> callback = pending.remove(key);
-            if (callback != null) view.post(() -> callback.onReceiveValue("null"));
+        for (ValueCallback<String> callback : pending.values()) {
+            view.post(() -> callback.onReceiveValue("null"));
         }
+        pending.clear();
     }
 }

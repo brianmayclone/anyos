@@ -330,7 +330,7 @@ def exercise_page_resize(guest, qmp):
     print("PASS AXE viewport growth at bottom and two steps back")
 
 
-CLEAR = [b"WEBVIEW_CLEAR_OK down", b"WEBVIEW_CLEAR_OK 900 0"]
+CLEAR = [b"WEBVIEW_CLEAR_OK down", b"WEBVIEW_CLEAR_OK 900 0", b"WEBVIEW_CLEAR_OK callbacks 24"]
 
 
 def cleared_page(image):
@@ -343,12 +343,14 @@ def cleared_page(image):
 def exercise_page_clear(guest, qmp):
     center = wait_button(guest, "clear-top", RED)
     with pointer(guest, qmp) as mouse:
-        for index, expected in enumerate(CLEAR):
+        for index, expected in enumerate(CLEAR[:2]):
             mouse(center, "left-down", "left-up", (804, 410))
             log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
             check(expected in log, "unexpected clearView state")
             if index == 0:
                 check(wait_button(guest, "clear-bottom", YELLOW) == center, "missing bottom")
+    log = guest.wait(CLEAR[2] + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+    check(CLEAR[2] in log, "missing or reordered callbacks after clearView")
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         guest.screenshot("clear-empty")

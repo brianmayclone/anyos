@@ -16,3 +16,6 @@ done
 for mode in late static twice picture; do
     timeout 15 java -cp "$classes:$jar" Rejected "$mode"
 done
+for mode in eof close result; do
+    timeout 15 java -cp "$classes:$jar" Pending "$mode"
+done
