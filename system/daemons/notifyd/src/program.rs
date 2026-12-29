@@ -1,9 +1,7 @@
 //! The icon of the program that sent a notification or of the device it is about.
 use alloc::{string::String, vec::Vec};
 use anyos_std::{icons, sys};
-use libanyui_client::Icon;
-
-pub const SIZE: u32 = 32;
+use libanyui_client::{dpi, theme, Icon};
 
 /// Name of the process a task belongs to. A notification may come from one of
 /// its threads.
@@ -22,8 +20,13 @@ fn process_name(records: &[u8], mut tid: u32) -> Option<String> {
     None
 }
 
+/// Side of an icon in pixels of the display.
+fn side() -> u32 {
+    dpi::scale_size(crate::render::ICON, theme::get_scale_factor())
+}
+
 fn load(path: &str) -> Option<Vec<u32>> {
-    Icon::load_scaled(path, SIZE).map(|icon| icon.pixels)
+    Icon::load_scaled(path, side()).map(|icon| icon.pixels)
 }
 
 pub fn device(name: &str) -> Option<Vec<u32>> {
@@ -39,6 +42,8 @@ impl Icons {
     /// gets the general icon of a program.
     pub fn of(&mut self, tid: u32) -> Option<Vec<u32>> {
         let name = sys::threads().and_then(|records| process_name(&records, tid)).unwrap_or_default();
+        // Load them again after a change of the display scale.
+        self.0.retain(|(_, pixels)| pixels.len() == (side() * side()) as usize);
         if let Some((_, pixels)) = self.0.iter().find(|(known, _)| *known == name) {
             return Some(pixels.clone());
         }

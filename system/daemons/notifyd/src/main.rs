@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use anyos_std::println;
 
-use libanyui_client as anyui;
+use libanyui_client::{self as anyui, dpi};
 
 anyos_std::entry!(main);
 
@@ -407,7 +407,13 @@ fn tick() {
             };
             let key = (n.id, light, glass, scale);
             if banner.rendered != Some(key) {
-                render::render_banner(&mut a.fb, n, light, glass);
+                let mut side = (dpi::scale_size(BANNER_W, scale), dpi::scale_size(BANNER_H, scale));
+                let mut drawn = scale;
+                if !banner.canvas.set_pixel_size(side.0, side.1) {
+                    (side, drawn) = ((BANNER_W, BANNER_H), 100);
+                }
+                a.fb.reset(side.0, side.1);
+                render::render_banner(&mut a.fb, n, light, glass, drawn);
                 banner.canvas.copy_pixels_from(&a.fb.pixels);
                 anyui::set_blur_behind(&banner.win, if glass { 0 } else { 14 });
                 anyui::set_glass(&banner.win, 0, 0, BANNER_W, BANNER_H, render::BANNER_RADIUS);
