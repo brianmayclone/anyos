@@ -80,6 +80,19 @@ def fast_measurement(guest, picture, offset, tour):
           f"{detail}", flush=True)
 
 
+def check_trench(log):
+    """Check both 3 by 8 floors during the first minute of continuous rain."""
+    rows = re.findall(rb"forger: trench (\d+)s open=(\d+) covered=(\d+)\b", log)
+    samples = [tuple(map(int, row)) for row in rows[:21]]
+    check([t for t, _, _ in samples] == list(range(0, 61, 3)), "incomplete trench timeline")
+    check(all(roof == 0 for _, _, roof in samples), "water under the glass roof")
+    levels = [water for _, water, _ in samples]
+    check(levels[0] == 0 and levels[-1] == 48 and 24 in levels, "expected two layers of rainwater")
+    check(levels == sorted(levels), "water receded during continuous rain")
+    print(f"Open trench reached 24 blocks at {levels.index(24) * 3}s and 48 at "
+          f"{levels.index(48) * 3}s. Covered trench dry in all {len(samples)} samples.", flush=True)
+
+
 def software_gl():
     """Let QEMU draw on a private X server with Mesa's software renderer."""
     os.environ.pop("WAYLAND_DISPLAY", None)
@@ -111,6 +124,8 @@ def main():
                         help="walk on the CPU with buffered frame reports (requires scenes and --software)")
     launch.add_argument("--check-fast-tour", action="store_true",
                         help="measure 40 reports across open-world stops (requires scenes and --software)")
+    launch.add_argument("--check-trench", action="store_true",
+                        help="check one minute of rain in open and roofed trenches (requires scenes)")
     launch.add_argument("--check-line", action="store_true",
                         help="check the railway tour without an explicit land generator (requires scenes)")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
@@ -126,6 +141,10 @@ def main():
             cli.error("Fast measurements require --software without --app, --series or --loading")
         args.options = "--showcase --fps-log --quality=fast --seed=164 --hour=11 --size=800x600"
         args.options += " --land=1 --tour --quiet=40" if args.check_fast_tour else " --quiet=20"
+    if args.check_trench:
+        if args.app or args.series or args.loading:
+            cli.error("--check-trench takes its own views without --app, --series or --loading")
+        args.options = "--showcase --fps-log --trench --hour=11 --size=800x600"
     if args.app and (args.check_line or args.check_scene_order):
         cli.error("scene checks require Forger and cannot be combined with --app")
     if args.check_line:
@@ -238,6 +257,12 @@ def main():
             views = [("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))]
             if measure:
                 fast_measurement(guest, picture, launch_offset, args.check_fast_tour)
+                views = []
+            elif args.check_trench:
+                for second in (30, 60):
+                    guest.wait(rf"forger: trench {second}s open=\d+ covered=\d+\r?\n".encode(), 90)
+                    picture(f"rain{second}")
+                check_trench(guest.log.read_bytes()[launch_offset:])
                 views = []
             elif args.series:
                 views = [(f"series{i}", ()) for i in range(args.series)]

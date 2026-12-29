@@ -84,6 +84,20 @@ the frame log.
 eight long and two deep. Compare the logged water counts and the pictures
 at the start, halfway through and after both layers fill.
 
+Use `--check-trench` in `forger_guest.py` with a scenes build to check
+the first minute automatically. The runner captures the view after the first frame
+report and takes pictures after the 30 and 60 second reports. It requires
+21 samples at three-second intervals. The open trench must start dry,
+reach 24 blocks and finish with 48 without losing water between samples.
+The covered trench must stay dry at every sample. The check allows the
+two layers to fill at different times across runs.
+
+On 29 December 2026 the software run on LXE 0.6.8375
+(`6fe6ecbe7f40`, scenes build `c8d18e2381f2`, libgl `b6507dfb0c5e`)
+reached 24 blocks at 21 seconds and 48 at 39 seconds. All 21 covered
+counts were zero. The three pictures showed the open trench dry, partly
+filled and full. This run used a single local game.
+
 On 28 December 2026, build `83f9fb3da4` ran under VirGL in the x86-64
 anyOS 0.6.7900 VM based on `22acbee0c433`. The open trench held 0 water
 blocks at the start, 24 at 21 seconds and 48 at 39 seconds. The trench
