@@ -9,22 +9,37 @@ use super::world::World;
 use super::Refused;
 
 /// Need and thousandths of a piece each person uses in half a minute.
-pub const NEEDS: [(Good, u32); 5] = [(Water, 100), (Food, 100), (Briquette, 50), (Cloth, 25), (Tool, 25)];
+pub const NEEDS: [(Good, u32); NEED] = [
+    (Water, 100), (Food, 100), (Briquette, 50), (Cloth, 25), (Tool, 25), (Bread, 60), (Radio, 10), (Medicine, 12), (Suit, 8),
+];
+pub const NEED: usize = 9;
+/// What people of each level are called.
+pub const LEVELS: [&str; 4] = ["Schrauber", "Mechaniker", "Signaltechniker", "Orbitalisten"];
 const BEAT: u64 = 30_000;
 
 pub fn needs(level: u8) -> &'static [(Good, u32)] {
-    if level >= 2 { &NEEDS } else { &NEEDS[..2] }
+    &NEEDS[..[2, 5, 7, 9][usize::from(level.clamp(1, 4)) - 1]]
 }
 pub fn beds(level: u8) -> u16 {
-    if level >= 2 { 16 } else { 10 }
+    [10, 16, 22, 28][usize::from(level.clamp(1, 4)) - 1]
 }
-pub const UPGRADE: [(Good, u16); 2] = [(Steel, 4), (Brass, 4)];
+/// What it takes to lift a house from this level to the next one.
+pub fn upgrade(level: u8) -> Option<(i64, [(Good, u16); 2], Topic)> {
+    Some(match level {
+        1 => (100, [(Steel, 4), (Brass, 4)], Topic::Mechanics),
+        2 => (300, [(Glass, 4), (Tube, 2)], Topic::Signals),
+        3 => (800, [(Core, 1), (Hull, 2)], Topic::Orbitals),
+        _ => return None,
+    })
+}
 
 impl World {
     pub(super) fn count_hands(&mut self) {
-        for level in 0..2 {
-            let jobs = self.jobs(level == 1).max(1);
-            self.hands[level] = (self.people(level as u8 + 1) * 1000 / jobs).clamp(250, 1000) as u16;
+        // Synths know every trade.
+        let synths = 10 * self.all().filter(|(_, b)| b.kind == Kind::SynthHall && b.on && b.rate > 500).count() as u32;
+        for level in 0..4 {
+            let jobs = self.jobs(level as u8).max(1);
+            self.hands[level] = ((self.people(level as u8 + 1) + synths) * 1000 / jobs).clamp(250, 1000) as u16;
         }
         for (i, (_, use_)) in NEEDS.iter().enumerate() {
             let living = self.all().filter(|(_, b)| b.kind == Kind::House && i < needs(b.level).len());
@@ -70,11 +85,13 @@ impl World {
     }
 
     pub fn can_upgrade(&self, n: u16) -> Result<(), Refused> {
-        let b = self.building(n).filter(|b| b.kind == Kind::House && b.level == 1).ok_or(Refused::Busy)?;
-        if !self.knows(Topic::Mechanics) {
+        let b = self.building(n).filter(|b| b.kind == Kind::House).ok_or(Refused::Busy)?;
+        let (_, _, topic) = upgrade(b.level).ok_or(Refused::Busy)?;
+        if !self.knows(topic) {
             return Err(Refused::Unknown);
         }
-        if b.people < beds(1) || b.content & 3 != 3 {
+        let all = (1 << needs(b.level).len()) - 1;
+        if b.people < beds(b.level) || b.content & all != all {
             return Err(Refused::Unhappy);
         }
         Ok(())
@@ -82,9 +99,10 @@ impl World {
 
     pub(super) fn upgrade(&mut self, n: u16) -> Result<(), Refused> {
         self.can_upgrade(n)?;
-        self.pay(100, &UPGRADE)?;
+        let (crowns, goods, _) = self.building(n).and_then(|b| upgrade(b.level)).ok_or(Refused::Busy)?;
+        self.pay(crowns, &goods)?;
         if let Some(b) = self.building_mut(n) {
-            b.level = 2;
+            b.level += 1;
         }
         self.lay_out();
         Ok(())

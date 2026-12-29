@@ -74,7 +74,72 @@ fn limb(s: &mut Shape, p: [V3; 3], r: [f32; 3], paint: [Paint; 2]) {
 pub fn person(s: &mut Shape, level: u8, n: u32, step: f32) {
     let look = look(level, n);
     let k = look.tall;
-    s.within(sized([k, k, k]), |s| body(s, level, &look, step));
+    s.within(sized([k, k, k]), |s| match level {
+        4.. => diver(s, &look, step),
+        3 => {
+            body(s, level, &look, step);
+            signaller(s, &look, step);
+        }
+        _ => body(s, level, &look, step),
+    });
+}
+
+/// What signallers wear above the rest: a long coat, headphones and a small
+/// set of valves on the back.
+fn signaller(s: &mut Shape, l: &Look, step: f32) {
+    let sway = if step == 0.0 { 0.0 } else { 0.008 * sin(step) };
+    s.within(sized([0.80, 1.0, l.wide]), |s| { s.paint(l.coat).of(CLOTH).lathe([-0.010 + sway, 0.0, 0.0], &[[0.070, 0.082], [0.075, 0.084], [0.15, 0.066], [HIP + 0.022, 0.053]], 11, true); });
+    s.paint(COPPER).of(BRUSHED).block([-0.072, 0.245, 0.0], [0.040, 0.085, 0.075]);
+    s.paint(BRASS).block([-0.072, 0.328, 0.0], [0.044, 0.006, 0.079]);
+    for z in [-0.022, 0.0, 0.022] {
+        s.paint([1.0, 0.60, 0.26, 1.85]).post([-0.072, 0.334, z], 0.024, 0.0075, 6);
+    }
+    s.paint(IRON).tube([-0.085, 0.33, 0.030], [-0.100, 0.52, 0.036], 0.0025, 0.0015, 4);
+    // Headphones, a bow over the hat and a wire to the back.
+    let ear = CHIN + 0.036;
+    for z in [-0.033, 0.033] {
+        s.paint(HIDE).ball([0.0, ear, z], [0.0155, 0.0175, 0.0080], 7).paint(BRASS).ball([0.0, ear, z * 1.14], [0.0100, 0.0115, 0.0055], 6);
+        s.tube([0.0, ear + 0.012, z * 1.05], [0.0, ear + 0.034, z * 1.08], 0.0030, 0.0030, 4);
+    }
+    s.paint(COAL).tube([-0.004, ear - 0.014, 0.034], [-0.060, 0.33, 0.026], 0.0022, 0.0022, 4);
+}
+
+/// A pressure suit of leather and brass with a round helmet.
+fn diver(s: &mut Shape, l: &Look, step: f32) {
+    let swing = sin(step);
+    let bob = if step == 0.0 { 0.0 } else { 0.006 * cos(step * 2.0) };
+    let suit: Paint = [0.27 + l.skin[0] * 0.08, 0.205, 0.135, 0.08];
+    for (z, a) in [(0.034f32, swing), (-0.034, -swing)] {
+        let foot = [a * 0.060, 0.030, z];
+        let knee = [a * 0.030 + 0.008, 0.120, z];
+        limb(s, [[0.0, HIP + bob, z * 0.8], knee, foot], [0.036, 0.031, 0.029], [suit, suit]);
+        s.paint(BRASS).ring([knee[0], knee[1], z], 0.031, 0.0045, 8);
+        s.paint(IRON).block([foot[0] + 0.012, 0.0, z], [0.078, 0.026, 0.044]);
+    }
+    s.paint(suit).of(CLOTH).within(sized([0.82, 1.0, 1.0]), |s| { s.lathe([0.0, bob, 0.0], &[[HIP - 0.020, 0.058], [HIP + 0.030, 0.064], [0.31, 0.074], [SHOULDER, 0.066], [0.372, 0.040]], 11, true); });
+    s.paint(BRASS).ring([0.0, 0.366 + bob, 0.0], 0.044, 0.0085, 14).within(sized([0.82, 1.0, 1.0]), |s| { s.ring([0.0, HIP + 0.028 + bob, 0.0], 0.065, 0.0060, 12); });
+    // A dial on the chest and two bottles behind.
+    s.within(moved([0.060, 0.292 + bob, 0.0]), |s| { s.within(turned(2, -PI / 2.0), |s| { s.paint(BRASS).post([0.0; 3], 0.008, 0.021, 10).paint([0.45, 1.0, 0.6, 1.7]).post([0.0, 0.006, 0.0], 0.004, 0.015, 8); }); });
+    for z in [-0.026, 0.026] {
+        s.paint(COPPER).post([-0.080, 0.215 + bob, z], 0.125, 0.024, 9).dome([-0.080, 0.340 + bob, z], [0.024, 0.017, 0.024], 9);
+        s.paint(HIDE).tube([-0.076, 0.352 + bob, z], [-0.030, 0.400 + bob, z * 1.4], 0.0065, 0.0065, 5);
+    }
+    for (z, a) in [(1.0f32, -swing), (-1.0, swing)] {
+        let shoulder = [0.0, 0.338 + bob, z * 0.066];
+        let elbow = [a * 0.035, 0.265 + bob, z * 0.090];
+        let hand = [a * 0.075 + 0.020, 0.198 + bob, z * 0.084];
+        limb(s, [shoulder, elbow, hand], [0.029, 0.025, 0.022], [suit, suit]);
+        s.paint(BRASS).ring([shoulder[0], shoulder[1] - 0.012, shoulder[2]], 0.029, 0.0045, 8);
+        s.paint(HIDE).ball(add(hand, [0.004, -0.012, 0.0]), [0.021, 0.023, 0.019], 6);
+    }
+    let y = 0.424 + bob;
+    s.paint(BRASS).of(PLATE).ball([-0.004, y, 0.0], [0.056, 0.058, 0.056], 14);
+    // Round panes in front and at both sides.
+    for (a, r) in [(0.0f32, 0.034f32), (1.25, 0.020), (-1.25, 0.020)] {
+        s.within(mul(&moved([-0.004, y + 0.002, 0.0]), &mul(&turned(1, a), &turned(2, -PI / 2.0))), |s| {
+            s.paint(COPPER).ring([0.0, 0.050, 0.0], r, 0.0060, 12).paint([0.24, 0.50, 0.47, 1.12]).post([0.0, 0.040, 0.0], 0.0165, r, 12);
+        });
+    }
 }
 
 fn body(s: &mut Shape, level: u8, l: &Look, step: f32) {

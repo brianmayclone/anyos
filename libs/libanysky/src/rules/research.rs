@@ -5,12 +5,13 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 15;
+pub const COUNT: usize = 28;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Topic {
     Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine,
+    Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion,
 }
 
 pub struct Entry {
@@ -42,11 +43,24 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Rechenkerne", "Das Kernwerk für LOTSE", 2500, &[(Tube, 16)], 300, Some(Topic::Tubes)),
     entry("Eisenbahn", "Gleise, Bahnhöfe und die kleine Lok", 500, &[(Steel, 20), (Gear, 6)], 120, Some(Topic::Belts)),
     entry("Große Lok", "Schneller, mit 120 statt 40 Waren", 1200, &[(Brass, 30), (Tool, 10)], 180, Some(Topic::Rails)),
+    entry("Speicher", "Druckkessel und Batterien", 600, &[(Brass, 16), (Gear, 8)], 120, Some(Topic::Turbines)),
+    entry("Wasserkraft", "Wasserräder und Pumpwerke am Bach", 600, &[(Gear, 12)], 120, Some(Topic::Mechanics)),
+    entry("Landwirtschaft", "Schlepper, Äcker und Brot", 500, &[(Gear, 10), (Tool, 6)], 120, Some(Topic::Mechanics)),
+    entry("Straßenbau", "Die Dampfwalze befestigt Straßen", 300, &[(Steel, 20), (Gear, 2)], 90, Some(Topic::Belts)),
+    entry("Luftschiffe", "Werft, Linien und neue Inseln", 1200, &[(Cloth, 20), (Gear, 16)], 180, Some(Topic::Mechanics)),
+    entry("Signaltechniker", "Dritte Stufe und Radios", 2000, &[(Tube, 8), (Glass, 8)], 240, Some(Topic::Tubes)),
+    entry("Drohnen", "Lieferung ohne Straßen", 1800, &[(Tube, 12), (Gear, 12)], 180, Some(Topic::Signals)),
+    entry("LOTSE", "Rechenwerke. Weckt die KI", 3000, &[(Core, 4)], 300, Some(Topic::Cores)),
+    entry("Heilkunde", "Gewächshaus und Apotheke", 2500, &[(Glass, 20), (Radio, 4)], 240, Some(Topic::Signals)),
+    entry("Raketen", "Rumpf, Treibstoff, Anzüge, Startturm", 5000, &[(Core, 6), (Tool, 20)], 360, Some(Topic::Signals)),
+    entry("Orbitalisten", "Vierte Stufe der Bewohner", 5000, &[(Suit, 6), (Medicine, 6)], 360, Some(Topic::Rockets)),
+    entry("Synths", "Arbeiter, die keine Luft brauchen", 6000, &[(Core, 12)], 360, Some(Topic::Lotse)),
+    entry("Fusion", "1000 kW aus einer Kammer", 12000, &[(Iridium, 10), (Core, 16)], 600, Some(Topic::Orbitals)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion].get(n as usize).copied()
 }
 
 impl World {
@@ -62,7 +76,7 @@ impl World {
         if e.after.is_some_and(|t| !self.knows(t)) {
             return Err(Refused::Unknown);
         }
-        let labs = self.count(Kind::Lab) as u32;
+        let labs = self.everyone().filter(|b| b.kind == Kind::Lab).count() as u32;
         if labs == 0 {
             return Err(Refused::NoLab);
         }
@@ -77,8 +91,8 @@ impl World {
         if let Some((topic, _, _)) = self.studying.take() {
             self.known |= 1 << topic as u32;
             self.say(super::world::Note::Studied(topic));
-            // A third cart appears at every depot.
-            self.lay_out();
+            // A third cart appears at every depot of every isle.
+            self.everywhere(World::lay_out);
         }
     }
 }

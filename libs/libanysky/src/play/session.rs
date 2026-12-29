@@ -9,6 +9,7 @@ use super::act::{Act, Tool, Window};
 use super::{Button, Input, Key};
 use crate::math::floor;
 use crate::rules::goods;
+use crate::rules::lotse::LIST;
 use crate::rules::island::{Ground, Top, CABLE, PIPE};
 use crate::rules::research::TOPICS;
 use crate::rules::trade::{Deal, Order};
@@ -400,6 +401,11 @@ impl Session {
                 Note::Traded(n) => self.toast(format!("Handel: {n:+} Kronen"), GOLD),
                 Note::Storm(n) => self.toast(String::from(["", "Schwacher Sturm zieht auf", "Sturm zieht auf: Halbe Kraft für alles mit Strom", "Schwerer Sturm: Der Strom wird ausfallen, Dampf läuft weiter"][n as usize & 3]), RED),
                 Note::Calm => self.toast(String::from("Der Sturm ist vorbei"), INK),
+                Note::Settled(site) => self.toast(format!("Siedler sind angekommen: {}", site.place().name), GOLD),
+                Note::Launched(class) => self.toast(format!("Von der Helling gelaufen: {}", class.design().name), GOLD),
+                Note::Flown(m) => self.toast(format!("Mission erfüllt: {}", m.plan().name), GOLD),
+                Note::Wish(task) => self.toast(format!("LOTSE hat einen Vorschlag: {}", LIST[task as usize % LIST.len()].name), GREEN),
+                Note::Project(done) => self.toast(String::from(if done { "LOTSE hat jetzt einen eigenen Speicher" } else { "LOTSE hat sich einen Rechenkern genommen" }), GREEN),
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
             }
         }

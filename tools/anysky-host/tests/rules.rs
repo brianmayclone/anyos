@@ -8,7 +8,7 @@ use libanysky::rules::island::{index, Ground, Top, SIDE};
 use libanysky::rules::kinds::{self, Kind};
 use libanysky::rules::research::{topic, Topic, TOPICS};
 use libanysky::rules::trade::{Deal, Order};
-use libanysky::rules::{save, weather, Command, Refused, World};
+use libanysky::rules::{save, space, weather, Command, Refused, World};
 
 const SECOND: u64 = 1000;
 const MINUTE: u64 = 60 * SECOND;
@@ -42,7 +42,7 @@ fn belt(w: &mut World, x: i32, y: i32, to: u8) {
 fn settle(w: &mut World) {
     for n in 0..w.buildings.len() {
         if let Some(b) = w.buildings[n].as_mut().filter(|b| b.kind == Kind::House) {
-            b.people = if b.level == 2 { 16 } else { 10 };
+            b.people = libanysky::rules::people::beds(b.level);
         }
     }
     // Any change makes the world count again.
@@ -53,12 +53,13 @@ fn settle(w: &mut World) {
 fn every_good_has_a_source_and_a_use() {
     let recipes = || kinds::KINDS.iter().filter_map(|k| k.recipe.as_ref());
     for good in goods::ALL {
-        assert!(recipes().any(|r| r.gives.iter().any(|t| t.0 == good)), "nobody makes {good:?}");
+        // Iridium only comes from the asteroids.
+        assert!(good == Good::Iridium || recipes().any(|r| r.gives.iter().any(|t| t.0 == good)), "nobody makes {good:?}");
         let used = recipes().any(|r| r.takes.iter().any(|t| t.0 == good))
             || kinds::KINDS.iter().any(|k| k.goods.iter().any(|t| t.0 == good))
+            || space::ALL.iter().any(|m| m.plan().goods.iter().any(|t| t.0 == good))
             || libanysky::rules::people::NEEDS.iter().any(|t| t.0 == good);
-        // The first use of cores comes with LOTSE.
-        assert!(used || good == Good::Core, "nobody needs {good:?}");
+        assert!(used, "nobody needs {good:?}");
     }
 }
 
@@ -69,7 +70,8 @@ fn research_can_be_finished_in_order() {
     for _ in 0..TOPICS.len() {
         for (n, t) in TOPICS.iter().enumerate() {
             let open = |k: &kinds::Spec| k.needs.is_none_or(|t| known & 1 << t as u32 != 0);
-            let made = |g: Good| kinds::KINDS.iter().any(|k| open(k) && k.recipe.as_ref().is_some_and(|r| r.gives.iter().any(|t| t.0 == g)));
+            let fuel = known & 1 << Topic::Orbitals as u32 != 0;
+            let made = |g: Good| (g == Good::Iridium && fuel) || kinds::KINDS.iter().any(|k| open(k) && k.recipe.as_ref().is_some_and(|r| r.gives.iter().any(|t| t.0 == g)));
             if t.after.is_none_or(|a| known & 1 << a as u32 != 0) && t.goods.iter().all(|g| made(g.0)) {
                 known |= 1 << n;
             }
@@ -208,16 +210,16 @@ fn time_in_pieces_is_the_same_as_at_once() {
         rest -= t;
         step = step * 7 % 100_003 + 1;
     }
-    assert_eq!(save::write(&a), save::write(&b));
+    assert_eq!(save::write(&mut a), save::write(&mut b));
 }
 
 #[test]
 fn a_saved_world_goes_on_as_if_nothing_happened() {
     let mut a = factory(60);
     a.advance(37 * MINUTE + 123);
-    let bytes = save::write(&a);
+    let bytes = save::write(&mut a);
     let mut b = save::read(&bytes).expect("readable");
-    assert_eq!(bytes, save::write(&b));
+    assert_eq!(bytes, save::write(&mut b));
     a.advance(3 * HOUR);
     b.advance(3 * HOUR);
     assert_eq!(a.stock, b.stock);
@@ -229,7 +231,7 @@ fn a_saved_world_goes_on_as_if_nothing_happened() {
 fn damaged_files_are_refused_and_never_crash() {
     let mut w = factory(30);
     w.advance(5 * MINUTE);
-    let good = save::write(&w);
+    let good = save::write(&mut w);
     for cut in 0..good.len().min(400) {
         assert!(save::read(&good[..cut]).is_none());
     }

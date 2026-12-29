@@ -226,17 +226,19 @@ pub fn kind_icon(kind: Kind) -> usize {
 pub const TOOL_ICONS: usize = goods::COUNT + kinds::COUNT;
 
 const ICON: usize = 128;
-pub const ICON_PAGE: usize = 1024;
+/// Pictures in a row, and width and height of them all.
+const ROW: usize = 16;
+pub const ICON_PAGE: [usize; 2] = [ROW * ICON, 8 * ICON];
 
 fn icon_place(n: usize) -> [f32; 4] {
-    let k = ICON as f32 / ICON_PAGE as f32;
-    let (x, y) = ((n % 8) as f32 * k, (n / 8) as f32 * k);
-    [x, y, x + k, y + k]
+    let (w, h) = (1.0 / ROW as f32, ICON as f32 / ICON_PAGE[1] as f32);
+    let (x, y) = ((n % ROW) as f32 * w, (n / ROW) as f32 * h);
+    [x, y, x + w, y + h]
 }
 
 /// Photograph every good, building and tool once, on the processor.
 pub fn icons() -> Vec<u8> {
-    let mut page = vec![0u8; ICON_PAGE * ICON_PAGE * 4];
+    let mut page = vec![0u8; ICON_PAGE[0] * ICON_PAGE[1] * 4];
     let mut n = 0;
     let mut add = |s: &Shape| {
         photograph(s, &mut page, n);
@@ -309,9 +311,9 @@ fn tool_shape(tool: usize) -> Shape {
 
 fn photograph(s: &Shape, page: &mut [u8], n: usize) {
     let picture = super::photo::take(s, &mul(&turned(0, 0.62), &turned(1, -0.6)), [ICON; 2], 2, 0.94);
-    let (ox, oy) = (n % 8 * ICON, n / 8 * ICON);
+    let (ox, oy) = (n % ROW * ICON, n / ROW * ICON);
     for (i, c) in picture.iter().enumerate() {
-        let at = ((oy + i / ICON) * ICON_PAGE + ox + i % ICON) * 4;
+        let at = ((oy + i / ICON) * ICON_PAGE[0] + ox + i % ICON) * 4;
         page[at..at + 4].copy_from_slice(&c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
     }
 }

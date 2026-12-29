@@ -1,6 +1,7 @@
 //! Light of the hour and of the weather.
 
 use crate::math::*;
+use crate::rules::sites::Site;
 use crate::rules::{weather, World};
 
 pub const SUN: V3 = [0.56, 0.60, 0.42];
@@ -13,6 +14,8 @@ pub struct Light {
     pub night: f32,
     /// 0 dry to 1 pouring.
     pub rain: f32,
+    /// How clearly the stars are seen.
+    pub stars: f32,
 }
 
 /// Rain comes with every storm and now and then without one.
@@ -26,6 +29,9 @@ impl Light {
     /// `simple` counts light as the plain shaders do, else it is as strong as
     /// in nature and the shaders press it into the range of the screen.
     pub fn now(world: &World, simple: bool) -> Light {
+        if world.site == Site::Orbit {
+            return Light::space(simple);
+        }
         let p = (world.now % weather::DAY) as f32 / 1000.0;
         let half = weather::DAY as f32 / 2000.0;
         let day = smooth(-12.0, 25.0, p) * (1.0 - smooth(half - 25.0, half + 8.0, p)) + smooth(2.0 * half - 12.0, 2.0 * half + 25.0, p);
@@ -41,7 +47,7 @@ impl Light {
                 sky: add(scale(add(mix3([0.27, 0.30, 0.43], [0.44, 0.50, 0.60], day), scale([0.10, 0.02, 0.0], dusk)), grim), [bolt * 0.5, bolt * 0.55, bolt * 0.7]),
                 fog: scale(add(mix3([0.09, 0.11, 0.20], [0.42, 0.46, 0.46], day), scale([0.22, 0.06, -0.06], dusk)), grim),
                 top: scale(mix3([0.02, 0.03, 0.09], [0.16, 0.26, 0.32], day), grim),
-                night, rain,
+                night, rain, stars: 0.0,
             };
         }
         let grim = 1.0 - 0.45 * rain;
@@ -51,8 +57,13 @@ impl Light {
             sky: add(scale(add(mix3([0.075, 0.120, 0.135], [0.27, 0.36, 0.38], day), scale([0.10, 0.02, 0.0], dusk)), grey), [bolt * 0.7, bolt * 0.95, bolt]),
             fog: add(scale(add(mix3([0.022, 0.042, 0.046], [0.125, 0.172, 0.172], day), scale([0.060, 0.022, 0.0], dusk)), grey), [bolt * 0.10, bolt * 0.15, bolt * 0.15]),
             top: scale(mix3([0.006, 0.014, 0.020], [0.030, 0.058, 0.066], day), grey),
-            night, rain,
+            night, rain, stars: smooth(0.6, 1.0, night) * (1.0 - rain) * 0.55,
         }
+    }
+    /// Above the weather the sun always shines, out of a black sky.
+    fn space(simple: bool) -> Light {
+        let k = if simple { 0.45 } else { 1.0 };
+        Light { sun: scale([2.7, 2.55, 2.35], k), sky: scale([0.11, 0.14, 0.20], if simple { 2.2 } else { 1.0 }), fog: scale([0.030, 0.050, 0.085], if simple { 2.0 } else { 1.0 }), top: [0.001, 0.002, 0.005], night: 0.75, rain: 0.0, stars: 1.0 }
     }
     /// The colour of a puff of steam in this light, as the screen shows it.
     pub fn steam(&self, simple: bool) -> V3 {

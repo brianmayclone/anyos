@@ -16,6 +16,7 @@ use super::sprites::{Face, Sprites};
 use super::{actors, buildings, dress, loco, rail, ship, skin, tractor, vehicles};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
+use crate::rules::sites::Site;
 use crate::rules::world::Building;
 use crate::rules::{belts, goals, Kind, World};
 
@@ -45,12 +46,23 @@ pub enum Craft {
     Tram,
     /// 0 open, 1 a tank.
     Wagon(u8),
+    /// An airship on the slip, so many parts of 24 are done.
+    Slip(u32),
+    Rocket,
+    /// The ship that goes far away.
+    Farship,
 }
 
 impl Craft {
     pub(super) fn shape(self, how: Detail) -> Shape {
         match self {
             Craft::Ship(look) => ship::airship(look, how),
+            Craft::Slip(_) => ship::airship(0, how),
+            Craft::Rocket | Craft::Farship => {
+                let mut s = Shape::new(how);
+                super::works::rocket(&mut s, self == Craft::Farship);
+                s
+            }
             Craft::Tractor => tractor::tractor(how),
             Craft::LargeEngine => loco::large(how),
             Craft::SmallEngine => loco::small(how),
@@ -136,7 +148,7 @@ pub(super) fn quarter_matrix(turn: u8) -> M4 {
 impl Painter {
     pub fn new(gl: &mut dyn Gl, letters: Letters) -> Painter {
         let page = letters::PAGE as i32;
-        let icons = plates::ICON_PAGE as i32;
+        let icons = plates::ICON_PAGE.map(|n| n as i32);
         let signs = letters::SIGN_PAGE as i32;
         Painter {
             solid: gl.program(WORKS_VS, WORKS_FS, SOLID),
@@ -151,7 +163,7 @@ impl Painter {
             flat: gl.program(PLATE_VS, MASK_FS, PLATE),
             picture: gl.program(PLATE_VS, PICTURE_FS, PLATE),
             letters_page: gl.texture(None, [page; 2], &letters.pixels, false),
-            icons_page: gl.texture(None, [icons; 2], &plates::icons(), false),
+            icons_page: gl.texture(None, icons, &plates::icons(), false),
             dress_page: gl.texture(None, [dress::PAGE as i32; 2], &dress::page(letters.scale), false),
             signs_page: gl.texture(None, [signs; 2], &letters::signs(), true),
             clouds_page: gl.texture(None, [skin::CLOUDS as i32; 2], &skin::clouds(), true),
@@ -302,7 +314,9 @@ impl Painter {
         let up = cross(right, normalize(sub(cam.at, eye)));
         let face = (right, up);
         if !signs && !self.simple {
-            smoke.banks(face, eye, SIDE as f32 / 2.0, t, scale(light.steam(false), 0.80));
+            if world.site != Site::Orbit {
+                smoke.banks(face, eye, SIDE as f32 / 2.0, t, scale(light.steam(false), 0.80));
+            }
         }
         for (n, b) in world.all() {
             // Its smoke may be seen without it.
@@ -339,6 +353,8 @@ impl Painter {
         self.traffic(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, night, steam);
         self.trains(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
+        self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
+        self.flights(world, &by, &mut s, [&mut smoke, &mut signals], &mut crafts, face, t, signs, steam);
         self.show(&by, &mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         s.dot = 0.0;
         if let Some(b) = chosen.and_then(|n| world.building(n)) {
@@ -356,11 +372,16 @@ impl Painter {
         gl.draw(program, id, 0, s.count());
         for (craft, at, turn) in crafts {
             let Some(dot) = by.dot(at, REACH) else { continue };
+            // What is not finished yet shows the first of its parts.
+            let (craft, part) = if let Craft::Slip(n) = craft { (Craft::Ship(0), n as i32) } else { (craft, 24) };
             let mesh = self.models.craft(gl, craft, dot);
             let (c, s) = (cos(turn), -sin(turn));
             gl.set(program, "uPlace", &[at[0], at[1], at[2], 1.0]);
             gl.set(program, "uTurn", &[c, s]);
-            gl.draw(program, mesh.id, 0, mesh.count);
+            gl.draw(program, mesh.id, 0, mesh.count / 3 * part / 24 * 3);
+            if part < 24 {
+                continue;
+            }
             if mesh.clear > 0 {
                 panes.push((mesh.id, mesh.count, mesh.clear, at, [c, s]));
             }
@@ -411,6 +432,9 @@ impl Painter {
         let mut shine = Sprites::default();
         let mut drops = Sprites::default();
         if !signs {
+            if light.stars > 0.02 {
+                shine.stars(face, eye, light.stars);
+            }
             let warm = 0.18 + 0.82 * smooth(0.25, 0.8, night);
             for (g, c, k) in glows.into_iter().filter(|g| g.2 * warm > 0.05) {
                 // A little nearer to the eye, or the wall cuts through it.

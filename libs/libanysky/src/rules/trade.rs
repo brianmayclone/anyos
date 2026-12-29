@@ -38,6 +38,9 @@ impl World {
         if self.building(n).is_none_or(|b| b.kind != Kind::Dock) {
             return;
         }
+        if self.site == super::sites::Site::Orbit {
+            return;
+        }
         self.at(self.now + EVERY, Event::Trader(n));
         let now = self.now;
         if let Some(b) = self.building_mut(n) {

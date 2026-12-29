@@ -3,14 +3,17 @@
 
 use super::goods::Good::{self, *};
 use super::research::Topic;
+use super::sites::Site;
 
-pub const COUNT: usize = 25;
+pub const COUNT: usize = 48;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
 pub enum Kind {
     Heart, Depot, Dock, House, Condenser, Tank, Kitchen, Press, Catcher, Sorter, Foundry, GearShop, Weaver, Smith,
     Boiler, Turbine, Wind, Solar, DustTrap, GlassWorks, TubeShop, CoreShop, Lifter, Lab, Station,
+    SteamTank, Battery, WaterWheel, Pump, Paver, TractorYard, Acre, Bakery, Drones, Yard, Computer, RadioShop, Greenhouse,
+    Pharmacy, SuitShop, HullShop, FuelShop, Pad, SynthHall, Radiator, CrystalOven, Salvage, Fusion,
 }
 
 /// What a machine does over and over again.
@@ -31,18 +34,23 @@ pub struct Spec {
     /// Kilowatts of steam and of current while it is switched on.
     pub steam: i32,
     pub power: i32,
-    /// How many people work here and whether they must be mechanics.
+    /// How many people work here and what they must have learned: 0 anybody,
+    /// 1 mechanics, 2 signallers, 3 orbitalists.
     pub workers: u16,
-    pub mechanics: bool,
+    pub crew: u8,
     /// Crowns a minute.
     pub upkeep: i64,
     /// Must touch the open sky.
     pub edge: bool,
+    /// Must touch flowing water.
+    pub stream: bool,
+    /// The only place where it can stand.
+    pub only: Option<Site>,
     pub needs: Option<Topic>,
 }
 
 const fn spec(name: &'static str, text: &'static str, size: [i32; 2], tons: i32, crowns: i64, goods: &'static [(Good, u16)]) -> Spec {
-    Spec { name, text, size, tons, crowns, goods, recipe: None, steam: 0, power: 0, workers: 0, mechanics: false, upkeep: 0, edge: false, needs: None }
+    Spec { name, text, size, tons, crowns, goods, recipe: None, steam: 0, power: 0, workers: 0, crew: 0, upkeep: 0, edge: false, stream: false, only: None, needs: None }
 }
 const fn makes(ms: u32, takes: &'static [(Good, u16)], gives: &'static [(Good, u16)]) -> Option<Recipe> {
     Some(Recipe { ms, takes, gives })
@@ -64,23 +72,48 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(8000, &[(Algae, 2)], &[(Cloth, 1)]), steam: 10, workers: 5, upkeep: 4, needs: Some(Topic::Workshops), ..spec("Weberei", "Webt Kleidung aus Algenfasern.", [2, 2], 18, 260, &[(Steel, 6), (Gear, 2)]) },
     Spec { recipe: makes(12000, &[(Steel, 1), (Briquette, 1)], &[(Tool, 1)]), steam: 10, workers: 5, upkeep: 4, needs: Some(Topic::Workshops), ..spec("Schmiede", "Schmiedet Werkzeug mit dem Dampfhammer.", [2, 2], 22, 260, &[(Steel, 8), (Gear, 2)]) },
     Spec { recipe: makes(8000, &[(Briquette, 1), (Water, 1)], &[]), workers: 3, upkeep: 3, ..spec("Dampfkessel", "Liefert 100 kW Dampf. Kein Sturm hält ihn auf.", [2, 2], 30, 200, &[(Steel, 10)]) },
-    Spec { steam: 100, workers: 2, mechanics: true, upkeep: 4, needs: Some(Topic::Turbines), ..spec("Dampfturbine", "Macht aus 100 kW Dampf 60 kW Strom.", [2, 2], 28, 500, &[(Brass, 12), (Gear, 6)]) },
-    Spec { workers: 1, mechanics: true, upkeep: 2, needs: Some(Topic::Wind), ..spec("Windrad", "10 bis 60 kW Strom, je nach Wind.", [2, 2], 14, 350, &[(Steel, 10), (Gear, 4)]) },
-    Spec { workers: 1, mechanics: true, upkeep: 2, needs: Some(Topic::Solar), ..spec("Solarfeld", "40 kW Strom am Tag, nachts nichts.", [2, 2], 10, 450, &[(Glass, 6), (Brass, 4)]) },
+    Spec { steam: 100, workers: 2, crew: 1, upkeep: 4, needs: Some(Topic::Turbines), ..spec("Dampfturbine", "Macht aus 100 kW Dampf 60 kW Strom.", [2, 2], 28, 500, &[(Brass, 12), (Gear, 6)]) },
+    Spec { workers: 1, crew: 1, upkeep: 2, needs: Some(Topic::Wind), ..spec("Windrad", "10 bis 60 kW Strom, je nach Wind.", [2, 2], 14, 350, &[(Steel, 10), (Gear, 4)]) },
+    Spec { workers: 1, crew: 1, upkeep: 2, needs: Some(Topic::Solar), ..spec("Solarfeld", "40 kW Strom am Tag, nachts nichts.", [2, 2], 10, 450, &[(Glass, 6), (Brass, 4)]) },
     Spec { recipe: makes(4000, &[], &[(Quartz, 1)]), power: 10, workers: 2, upkeep: 2, needs: Some(Topic::Tubes), ..spec("Staubabscheider", "Zieht mit Hochspannung Quarz aus der Luft.", [2, 2], 14, 300, &[(Steel, 8), (Brass, 4)]) },
     Spec { recipe: makes(8000, &[(Quartz, 2)], &[(Glass, 1)]), steam: 20, workers: 5, upkeep: 4, needs: Some(Topic::Tubes), ..spec("Glashütte", "Bläst Glas aus Quarz.", [2, 2], 24, 350, &[(Steel, 10), (Brass, 4)]) },
-    Spec { recipe: makes(8000, &[(Glass, 1), (Brass, 1)], &[(Tube, 1)]), power: 20, workers: 4, mechanics: true, upkeep: 6, needs: Some(Topic::Tubes), ..spec("Röhrenwerk", "Baut Elektronenröhren.", [2, 2], 18, 500, &[(Brass, 10), (Tool, 4)]) },
-    Spec { recipe: makes(16000, &[(Tube, 2), (Gear, 1)], &[(Core, 1)]), power: 40, workers: 8, mechanics: true, upkeep: 12, needs: Some(Topic::Cores), ..spec("Kernwerk", "Setzt Rechenkerne für LOTSE zusammen.", [3, 3], 36, 1200, &[(Brass, 20), (Gear, 10), (Tube, 6)]) },
+    Spec { recipe: makes(8000, &[(Glass, 1), (Brass, 1)], &[(Tube, 1)]), power: 20, workers: 4, crew: 1, upkeep: 6, needs: Some(Topic::Tubes), ..spec("Röhrenwerk", "Baut Elektronenröhren.", [2, 2], 18, 500, &[(Brass, 10), (Tool, 4)]) },
+    Spec { recipe: makes(16000, &[(Tube, 2), (Gear, 1)], &[(Core, 1)]), power: 40, workers: 8, crew: 1, upkeep: 12, needs: Some(Topic::Cores), ..spec("Kernwerk", "Setzt Rechenkerne für LOTSE zusammen.", [3, 3], 36, 1200, &[(Brass, 20), (Gear, 10), (Tube, 6)]) },
     Spec { steam: 50, workers: 2, upkeep: 4, needs: Some(Topic::Lift), ..spec("Auftriebskessel", "Trägt 400 t, solange er 50 kW Dampf bekommt.", [2, 2], 0, 400, &[(Steel, 12), (Brass, 10)]) },
     Spec { workers: 4, upkeep: 5, ..spec("Labor", "Hier wird geforscht. Mehr Labore forschen schneller.", [3, 2], 20, 250, &[(Steel, 8)]) },
     Spec { workers: 2, upkeep: 2, needs: Some(Topic::Rails), ..spec("Bahnhof", "Sein Kran versorgt alles im Umkreis von 3 Feldern per Zug. Gehört an ein Gleis.", [4, 2], 18, 200, &[(Steel, 10), (Gear, 2)]) },
+    Spec { needs: Some(Topic::Storage), upkeep: 1, ..spec("Druckkessel", "Speichert Dampf: 100 kW für 80 Sekunden. An ein Rohr anschließen.", [2, 2], 24, 300, &[(Steel, 12), (Brass, 4)]) },
+    Spec { needs: Some(Topic::Storage), upkeep: 1, ..spec("Batterie", "Speichert Strom: 100 kW für eine Minute. Hilft nachts und bei Flaute.", [2, 2], 20, 500, &[(Brass, 12), (Glass, 4)]) },
+    Spec { workers: 1, crew: 1, upkeep: 2, stream: true, needs: Some(Topic::Water), ..spec("Wasserrad", "50 kW Strom, Tag und Nacht. Gehört an den Bach der Quellinsel.", [2, 2], 14, 400, &[(Steel, 10), (Gear, 6)]) },
+    Spec { recipe: makes(2000, &[], &[(Water, 1)]), workers: 2, upkeep: 1, stream: true, needs: Some(Topic::Water), ..spec("Pumpwerk", "Pumpt Wasser aus dem Bach, schneller als jeder Kondensator.", [2, 2], 12, 150, &[(Steel, 6), (Gear, 2)]) },
+    Spec { recipe: makes(3000, &[(Scrap, 1)], &[]), workers: 2, upkeep: 2, needs: Some(Topic::Paving), ..spec("Walzenschuppen", "Die Dampfwalze walzt Schrott in alle Straßen. Dort fahren Karren fast doppelt so schnell.", [2, 2], 20, 250, &[(Steel, 12), (Gear, 4)]) },
+    Spec { recipe: makes(15000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 2, needs: Some(Topic::Farming), ..spec("Schlepperhof", "Sein Glühkopfschlepper bestellt bis zu 6 Äcker im Umkreis von 10 Feldern.", [3, 2], 22, 300, &[(Steel, 12), (Gear, 6)]) },
+    Spec { recipe: makes(12000, &[(Water, 2)], &[(Grain, 3)]), workers: 1, upkeep: 1, needs: Some(Topic::Farming), ..spec("Acker", "Getreide auf festem Boden. Braucht einen Schlepperhof in der Nähe.", [4, 4], 0, 40, &[]) },
+    Spec { recipe: makes(8000, &[(Grain, 2), (Water, 1)], &[(Bread, 2)]), steam: 10, workers: 4, upkeep: 3, needs: Some(Topic::Farming), ..spec("Dampfbäckerei", "Backt Brot für Signaltechniker.", [2, 2], 18, 260, &[(Steel, 8), (Brass, 4)]) },
+    Spec { power: 30, workers: 2, crew: 1, upkeep: 4, needs: Some(Topic::Drones), ..spec("Drohnenturm", "4 Drohnen tragen je 4 Waren im Umkreis von 9 Feldern, ohne Straßen. Bei Sturm landen sie.", [2, 2], 16, 900, &[(Brass, 12), (Tube, 6), (Gear, 6)]) },
+    Spec { steam: 30, workers: 8, crew: 1, upkeep: 6, edge: true, needs: Some(Topic::Airships), ..spec("Luftschiffwerft", "Baut Luftschiffe und rüstet Siedler für neue Inseln aus. Braucht den Inselrand.", [4, 3], 50, 1000, &[(Steel, 30), (Gear, 10), (Cloth, 10)]) },
+    Spec { power: 40, workers: 2, crew: 2, upkeep: 8, needs: Some(Topic::Lotse), ..spec("Rechenwerk", "10 Einheiten Rechenleistung für LOTSE und Synths, auf allen Inseln.", [3, 2], 26, 1500, &[(Core, 2), (Tube, 8), (Brass, 16)]) },
+    Spec { recipe: makes(12000, &[(Tube, 1), (Brass, 1)], &[(Radio, 1)]), power: 10, workers: 4, crew: 1, upkeep: 5, needs: Some(Topic::Signals), ..spec("Radiowerk", "Baut Röhrenradios für Signaltechniker.", [2, 2], 18, 600, &[(Steel, 8), (Tube, 4)]) },
+    Spec { recipe: makes(10000, &[(Water, 2)], &[(Herb, 2)]), power: 10, workers: 3, upkeep: 4, only: Some(Site::Growth), needs: Some(Topic::Healing), ..spec("Gewächshaus", "Kräuter aus alter Biotechnik. Wächst nur auf der Gewächsinsel.", [3, 2], 20, 500, &[(Glass, 12), (Brass, 6)]) },
+    Spec { recipe: makes(12000, &[(Herb, 2), (Glass, 1)], &[(Medicine, 1)]), steam: 10, workers: 4, crew: 2, upkeep: 6, needs: Some(Topic::Healing), ..spec("Apotheke", "Destilliert Medizin aus Kräutern.", [2, 2], 18, 700, &[(Glass, 8), (Brass, 8)]) },
+    Spec { recipe: makes(16000, &[(Cloth, 2), (Tube, 1)], &[(Suit, 1)]), power: 20, workers: 5, crew: 2, upkeep: 7, needs: Some(Topic::Rockets), ..spec("Anzugschneiderei", "Näht Druckanzüge aus Leder, Stoff und Messing.", [2, 2], 18, 800, &[(Brass, 10), (Tool, 6)]) },
+    Spec { recipe: makes(12000, &[(Steel, 3), (Brass, 1)], &[(Hull, 1)]), steam: 40, workers: 6, crew: 1, upkeep: 7, needs: Some(Topic::Rockets), ..spec("Rumpfwerk", "Nietet Rumpfteile für Raketen.", [3, 2], 34, 900, &[(Steel, 24), (Gear, 10)]) },
+    Spec { recipe: makes(8000, &[(Algae, 2), (Water, 1)], &[(Fuel, 1)]), power: 40, workers: 4, crew: 2, upkeep: 6, needs: Some(Topic::Rockets), ..spec("Treibstoffwerk", "Spaltet Algen und Wasser zu Raketentreibstoff.", [2, 2], 22, 900, &[(Steel, 12), (Glass, 8)]) },
+    Spec { power: 30, workers: 10, crew: 2, upkeep: 12, only: Some(Site::Launch), needs: Some(Topic::Rockets), ..spec("Startturm", "Von hier starten Raketen. Steht auf dem Startfeld.", [4, 4], 60, 3000, &[(Steel, 60), (Hull, 10), (Core, 2)]) },
+    Spec { power: 40, upkeep: 6, needs: Some(Topic::Synths), ..spec("Synthhalle", "Synths arbeiten in jedem Beruf, 10 Stellen je Stufe. Braucht 5 Einheiten Rechenleistung.", [3, 2], 24, 2500, &[(Core, 4), (Gear, 12), (Brass, 16)]) },
+    Spec { only: Some(Site::Orbit), ..spec("Kühlfächer", "Strahlt 150 kW Wärme ins All ab.", [2, 2], 0, 500, &[(Steel, 10), (Brass, 6)]) },
+    Spec { recipe: makes(20000, &[(Quartz, 2), (Iridium, 1)], &[(Crystal, 1)]), power: 80, workers: 4, crew: 3, upkeep: 14, only: Some(Site::Orbit), ..spec("Kristallofen", "Züchtet in Schwerelosigkeit Kristalle für das Fernschiff.", [3, 3], 0, 3000, &[(Hull, 8), (Core, 2)]) },
+    Spec { recipe: makes(30000, &[(Tool, 1)], &[(Core, 1)]), power: 20, workers: 5, crew: 2, upkeep: 8, only: Some(Site::Archive), needs: Some(Topic::Lotse), ..spec("Bergungsturm", "Birgt Rechenkerne aus dem alten Rechenzentrum.", [3, 3], 30, 1200, &[(Steel, 20), (Gear, 8)]) },
+    Spec { recipe: makes(20000, &[(Fuel, 1), (Water, 1)], &[]), workers: 6, crew: 3, upkeep: 20, needs: Some(Topic::Fusion), ..spec("Fusionskammer", "1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", [4, 4], 80, 12000, &[(Iridium, 20), (Core, 10), (Hull, 20)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
     Kind::Heart, Kind::Depot, Kind::Dock, Kind::House, Kind::Condenser, Kind::Tank, Kind::Kitchen, Kind::Press,
     Kind::Catcher, Kind::Sorter, Kind::Foundry, Kind::GearShop, Kind::Weaver, Kind::Smith, Kind::Boiler, Kind::Turbine,
     Kind::Wind, Kind::Solar, Kind::DustTrap, Kind::GlassWorks, Kind::TubeShop, Kind::CoreShop, Kind::Lifter, Kind::Lab,
-    Kind::Station,
+    Kind::Station, Kind::SteamTank, Kind::Battery, Kind::WaterWheel, Kind::Pump, Kind::Paver, Kind::TractorYard, Kind::Acre,
+    Kind::Bakery, Kind::Drones, Kind::Yard, Kind::Computer, Kind::RadioShop, Kind::Greenhouse, Kind::Pharmacy, Kind::SuitShop,
+    Kind::HullShop, Kind::FuelShop, Kind::Pad, Kind::SynthHall, Kind::Radiator, Kind::CrystalOven, Kind::Salvage, Kind::Fusion,
 ];
 
 impl Kind {
@@ -89,6 +122,23 @@ impl Kind {
     }
     pub fn spec(self) -> &'static Spec {
         &KINDS[self as usize]
+    }
+    /// Works only while somebody needs it, and others wait for its fire.
+    pub fn fired(self) -> bool {
+        matches!(self, Kind::Boiler | Kind::Fusion | Kind::TractorYard)
+    }
+    /// Gives current without a recipe.
+    pub fn dynamo(self) -> bool {
+        matches!(self, Kind::Turbine | Kind::Wind | Kind::Solar | Kind::WaterWheel)
+    }
+    /// Whether pipes or cables connect to it.
+    pub fn joins(self, power: bool) -> bool {
+        let s = self.spec();
+        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::SteamTank) }
+    }
+    /// Needs air, wind or ground that there is not in orbit.
+    pub fn earthly(self) -> bool {
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler)
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

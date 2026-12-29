@@ -1,0 +1,32 @@
+//! Worlds that were saved long ago.
+
+use libanysky::rules::{save, Kind};
+
+/// `v1.save` is from before the railway, `v2.save` from before the other isles.
+const OLD: [&[u8]; 2] = [include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save")];
+
+#[test]
+fn worlds_of_older_versions_still_open() {
+    for (n, bytes) in OLD.into_iter().enumerate() {
+        let mut w = save::read(bytes).unwrap_or_else(|| panic!("version {}", n + 1));
+        let new = save::write(&mut w);
+        let mut again = save::read(&new).expect("readable");
+        assert_eq!(new, save::write(&mut again));
+        w.advance(3_600_000);
+        again.advance(3_600_000);
+        assert_eq!(save::write(&mut w), save::write(&mut again));
+    }
+}
+
+#[test]
+fn everything_in_an_old_town_is_still_there() {
+    let w = save::read(OLD[1]).unwrap();
+    assert_eq!((w.crowns, w.people(1), w.people(2), w.all().count(), w.trains.len(), w.now), (989_274, 80, 48, 52, 1, 200_000));
+    assert_eq!(w.stock[..15], [15, 89, 122, 14, 206, 157, 169, 148, 178, 184, 188, 171, 167, 174, 189]);
+    assert!(w.stock[15..].iter().all(|n| *n == 0));
+    // It goes on: carts drive, houses pay.
+    let mut w = w;
+    let earned = w.earned;
+    w.advance(600_000);
+    assert!(w.earned > earned && w.count(Kind::House) > 5);
+}

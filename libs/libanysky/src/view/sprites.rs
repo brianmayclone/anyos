@@ -71,6 +71,19 @@ impl Sprites {
             self.puff(face, p, 9.0 + unit(hash(h ^ 4)) * 9.0, h, [light[0], light[1], light[2], 0.5 * clear]);
         }
     }
+    /// Stars above and all around, always the same ones.
+    pub fn stars(&mut self, face: Face, eye: V3, much: f32) {
+        for i in 0..420u32 {
+            let h = hash(i * 41 + 3);
+            let (up, a) = (unit(h) * 1.25 - 0.25, unit(hash(h ^ 1)) * TAU);
+            let flat = sqrt((1.0 - up * up).max(0.0));
+            let far = 330.0;
+            let p = add(eye, [cos(a) * flat * far, up * far, sin(a) * flat * far]);
+            let k = unit(hash(h ^ 2));
+            let c = [0.85 + 0.15 * k, 0.92, 1.0 - 0.2 * k];
+            self.dot(face, p, 0.7 + k * k * 1.7, [c[0], c[1], c[2], much * (0.35 + 0.65 * k)]);
+        }
+    }
     /// Streaks around the place the camera looks at.
     pub fn rain(&mut self, (right, _): Face, eye: V3, at: V3, far: f32, t: f32, much: f32) {
         let wide = far * 0.75;

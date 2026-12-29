@@ -10,7 +10,7 @@ use super::session::Session;
 use crate::rules::energy::BOILER;
 use crate::rules::goods::{self, Good};
 use crate::rules::kinds::{holds, wants, Kind};
-use crate::rules::people::{beds, needs, UPGRADE};
+use crate::rules::people::{beds, needs, upgrade, LEVELS};
 use crate::rules::rails::Train;
 use crate::rules::research::{topic, TOPICS};
 use crate::rules::trade::{asks, Deal};
@@ -113,9 +113,9 @@ impl Draw<'_> {
             x += a.max(b).max(least * k) + 16.0 * k;
         };
         pair(self, "Kronen", &number(w.crowns), GOLD, 52.0);
-        for (level, name) in [(0usize, "Schrauber"), (1, "Mechaniker")] {
-            let (people, jobs) = (w.people(level as u8 + 1), w.jobs(level == 1));
-            if level == 1 && people == 0 && jobs == 0 {
+        for (level, name) in LEVELS.iter().enumerate() {
+            let (people, jobs) = (w.people(level as u8 + 1), w.jobs(level as u8));
+            if level > 0 && people == 0 && jobs == 0 {
                 continue;
             }
             pair(self, name, &format!("{people} / {jobs}"), if people < jobs { RED } else { INK }, 54.0);
@@ -356,7 +356,7 @@ impl Draw<'_> {
                 y += line;
             }
             let mut parts: Vec<String> = Vec::new();
-            for (n, unit) in [(s.steam, "kW Dampf"), (s.power, "kW Strom"), (i32::from(s.workers), if s.mechanics { "Mechaniker" } else { "Schrauber" }), (s.tons, "t"), (s.upkeep as i32, "Kronen/min")] {
+            for (n, unit) in [(s.steam, "kW Dampf"), (s.power, "kW Strom"), (i32::from(s.workers), LEVELS[usize::from(s.crew)]), (s.tons, "t"), (s.upkeep as i32, "Kronen/min")] {
                 if n > 0 {
                     parts.push(format!("{n} {unit}"));
                 }
@@ -387,8 +387,8 @@ impl Draw<'_> {
             + if b.kind == Kind::Station { 7.0 } else { 0.0 }
             + f32::from(u8::from(spec.steam > 0 || spec.power > 0))
             + if b.kind == Kind::Boiler { 3.0 } else { 0.0 };
-        let upgrade = house && b.level == 1;
-        let h = self.high(Font::Title) + rows * line + 72.0 * k + if upgrade { line * 2.0 } else { 0.0 };
+        let better = if house { upgrade(b.level) } else { None };
+        let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
         let a = Area::new(self.width() - wide - 8.0 * k, if self.narrow() { 120.0 } else { 92.0 } * k, wide, h);
         self.plate(a);
         let x = a.x + 20.0 * k;
@@ -396,7 +396,7 @@ impl Draw<'_> {
         self.p.piece(Part::Dial, [a.x + a.w - 34.0 * k, a.y + 34.0 * k], 1.0);
         let speed = if b.kind == Kind::Boiler { boiler_load(w, n) as f32 / BOILER as f32 } else if !b.on { 0.0 } else if b.runs() { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
         self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
-        self.text(Font::Title, x, y, GOLD, if house && b.level == 2 { "Haus der Mechaniker" } else if house { "Haus der Schrauber" } else { spec.name });
+        self.text(Font::Title, x, y, GOLD, &if house { format!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
         match trouble {
             Some((text, good)) => {
@@ -453,8 +453,8 @@ impl Draw<'_> {
                 y += line;
             }
         }
-        if upgrade {
-            self.cost(x, y, 100, &UPGRADE, true);
+        if let Some((crowns, goods, _)) = better {
+            self.cost(x, y, crowns, &goods, false);
             y += line;
             if let Err(why) = w.can_upgrade(n) {
                 self.text(Font::Small, x, y, PALE, why.text());
@@ -462,7 +462,7 @@ impl Draw<'_> {
         }
         let by = a.y + a.h - 42.0 * k;
         let half = (wide - 46.0 * k) / 2.0;
-        if upgrade {
+        if better.is_some() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Upgrade, w.can_upgrade(n).is_ok(), "Aufwerten");
         } else if spec.workers > 0 {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Switch, false, if b.on { "Anhalten" } else { "Anschalten" });
@@ -678,5 +678,9 @@ impl Draw<'_> {
 /// carry the same part of the load, with what the pipes lose.
 fn boiler_load(w: &World, n: u16) -> i32 {
     let burns = w.building(n).is_some_and(|b| b.work.is_some());
-    w.net_of(n, false).filter(|t| burns && t.supply > 0).map_or(0, |t| BOILER * t.demand.min(t.supply) / t.supply)
+    w.net_of(n, false).filter(|_| burns).map_or(0, |t| {
+        // What comes out of the stores is part of the supply, what goes into them of the load.
+        let made = t.supply + t.flow.min(0);
+        if made > 0 { BOILER * (t.demand + t.flow).clamp(0, made) / made } else { 0 }
+    })
 }

@@ -3,7 +3,11 @@
 use super::goods::Good;
 use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
 use super::kinds::Kind;
+use super::lotse::{Mode, Rule, RULES};
 use super::research::Topic;
+use super::ships::Class;
+use super::sites::Site;
+use super::space::Mission;
 use super::time::Event;
 use super::trade::Order;
 use super::world::World;
@@ -28,11 +32,26 @@ pub enum Command {
     /// A train for the line of this station.
     Train { station: u16, large: bool },
     SellTrain { station: u16 },
+    /// Settlers for a new isle.
+    Found(Site),
+    /// A ship for a line from here to that isle.
+    Ship { class: Class, to: u8 },
+    Improve { ship: u16 },
+    SellShip { ship: u16 },
+    /// 1 from the first isle of the line to the second, 2 back, 0 not at all.
+    Cargo { ship: u16, good: Good, way: u8 },
+    Launch(Mission),
+    /// How much a task of LOTSE may do.
+    Allow { task: u8, mode: Mode },
+    Answer { wish: u8, yes: bool },
+    /// Change a rule, add one behind the last or take one away.
+    Rule { n: u8, rule: Option<Rule> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Refused {
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
+    Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
 }
 
 impl Refused {
@@ -54,6 +73,18 @@ impl Refused {
             Refused::Short => "Das Gleis ist zu kurz für diesen Zug",
             Refused::Trains => "Auf jedem Gleis fährt nur ein Zug",
             Refused::Rolling => "Hier fährt gerade der Zug",
+            Refused::Stream => "Das muss am Bach stehen",
+            Refused::Wet => "Hier fließt der Bach",
+            Refused::Soil => "Äcker brauchen gewachsenen Boden",
+            Refused::Site => "Das geht nur auf einer bestimmten Insel",
+            Refused::NoAir => "Hier oben gibt es keine Luft",
+            Refused::Heat => "Zu heiß: Die Station braucht mehr Kühlfächer",
+            Refused::NoYard => "Dafür muss auf dieser Insel eine Werft arbeiten",
+            Refused::NoDock => "Drüben fehlt ein Lufthafen",
+            Refused::NoIsle => "Dafür brauchst du eine zweite Insel",
+            Refused::NoPad => "Das startet nur vom Startturm auf dem Startfeld",
+            Refused::NotOrbit => "Das startet nur von der Orbitalstation",
+            Refused::NoCrew => "Es leben zu wenig Orbitalisten auf den Inseln",
         }
     }
 }
@@ -83,12 +114,42 @@ impl World {
             Command::Platform { x, y } => self.platform(x, y)?,
             Command::Clear { x, y } => self.clear(x, y)?,
             Command::Switch { building } => {
-                let b = self.building_mut(building).filter(|b| b.kind.spec().workers > 0).ok_or(Refused::Nothing)?;
+                let b = self.building_mut(building).filter(|b| b.kind.spec().workers > 0 || b.kind == Kind::SynthHall).ok_or(Refused::Nothing)?;
                 b.on = !b.on;
+                b.paused = 0;
                 self.lay_out();
             }
             Command::Upgrade { building } => self.upgrade(building)?,
             Command::Study(topic) => self.start_research(topic)?,
+            Command::Found(site) => self.found_isle(site)?,
+            Command::Ship { class, to } => self.order_ship(class, to)?,
+            Command::Improve { ship } => self.improve_ship(ship)?,
+            Command::SellShip { ship } => self.sell_ship(ship)?,
+            Command::Cargo { ship, good, way } => {
+                let s = self.ships.get_mut(ship as usize).and_then(Option::as_mut).ok_or(Refused::Nothing)?;
+                s.cargo[good as usize] = way % 3;
+            }
+            Command::Launch(mission) => self.launch(mission)?,
+            Command::Allow { task, mode } => {
+                if !self.knows(Topic::Lotse) {
+                    return Err(Refused::Unknown);
+                }
+                *self.lotse.modes.get_mut(task as usize).ok_or(Refused::Nothing)? = mode;
+                self.lotse.wishes.retain(|w| w.task != task);
+            }
+            Command::Answer { wish, yes } => self.answer(wish as usize, yes),
+            Command::Rule { n, rule } => {
+                if !self.knows(Topic::Lotse) {
+                    return Err(Refused::Unknown);
+                }
+                let n = n as usize;
+                match rule {
+                    Some(new) if n < self.rules.len() => self.rules[n] = Rule { level: new.level.min(2000), ..new },
+                    Some(new) if self.rules.len() < RULES => self.rules.push(new),
+                    None if n < self.rules.len() => { self.rules.remove(n); }
+                    _ => return Err(Refused::Nothing),
+                }
+            }
             Command::Trade { good, order } => self.orders[good as usize] = Order { level: order.level.min(5000), ..order },
         }
         Ok(())
@@ -110,9 +171,20 @@ impl World {
         if kind == Kind::Heart || kind.spec().needs.is_some_and(|t| !self.knows(t)) {
             return Err(Refused::Unknown);
         }
+        if self.site == Site::Orbit && kind.earthly() {
+            return Err(Refused::NoAir);
+        }
+        if kind.spec().only.is_some_and(|s| s != self.site) && !self.anywhere {
+            return Err(Refused::Site);
+        }
         let b = super::world::Building::new(kind, x, y, turn % 4);
         for [x, y] in b.fields() {
             self.free(x, y)?;
+            match self.field(x, y).ground {
+                Ground::Water => return Err(Refused::Wet),
+                Ground::Deck if kind == Kind::Acre => return Err(Refused::Soil),
+                _ => {}
+            }
             if self.field(x, y).above != 0 {
                 return Err(Refused::Taken);
             }
@@ -120,9 +192,13 @@ impl World {
         if kind.spec().edge && !self.anywhere && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Sky) {
             return Err(Refused::Edge);
         }
+        if kind.spec().stream && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Water) {
+            return Err(Refused::Stream);
+        }
         let (tons, most) = self.weight();
-        if tons + kind.spec().tons > most && kind.spec().tons > 0 && !self.anywhere {
-            return Err(Refused::Weight);
+        let more = self.burden(kind);
+        if tons + more > most && more > 0 && !self.anywhere {
+            return Err(if self.site == Site::Orbit { Refused::Heat } else { Refused::Weight });
         }
         Ok(())
     }
@@ -204,7 +280,7 @@ impl World {
             return Err(Refused::Apart);
         }
         let (tons, most) = self.weight();
-        if tons + PIECE * PIECE / 2 > most { Err(Refused::Weight) } else { Ok(()) }
+        if self.site != Site::Orbit && tons + PIECE * PIECE / 2 > most { Err(Refused::Weight) } else { Ok(()) }
     }
 
     fn platform(&mut self, x: i32, y: i32) -> Result<(), Refused> {
@@ -242,7 +318,7 @@ impl World {
             if let Some(item) = f.item {
                 self.stock[item.good as usize] += 1;
             }
-            (self.fields[i].top, self.fields[i].item) = (Top::Free, None);
+            (self.fields[i].top, self.fields[i].item, self.fields[i].paved) = (Top::Free, None, false);
         } else if f.building > 0 {
             self.demolish(f.building - 1)?;
         } else {
@@ -259,13 +335,14 @@ impl World {
             return Err(Refused::Busy);
         }
         let s = b.kind.spec();
-        self.crowns += s.crowns + if b.level == 2 { 100 } else { 0 };
+        self.crowns += s.crowns;
         let mut back = |good: Good, n: u16| self.stock[good as usize] += i32::from(n);
         for (good, n) in s.goods {
             back(*good, *n);
         }
-        if b.level == 2 {
-            super::people::UPGRADE.iter().for_each(|t| back(t.0, t.1));
+        let lifts: alloc::vec::Vec<_> = (1..b.level).filter_map(super::people::upgrade).collect();
+        for (_, goods, _) in &lifts {
+            goods.iter().for_each(|t| back(t.0, t.1));
         }
         if let Some(r) = &s.recipe {
             r.takes.iter().zip(b.has).for_each(|(t, n)| back(t.0, n));
@@ -285,12 +362,14 @@ impl World {
                 }
             }
         }
+        self.crowns += lifts.iter().map(|l| l.0).sum::<i64>();
         for f in self.fields.iter_mut().filter(|f| f.building == n + 1) {
             f.building = 0;
         }
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
-        self.calendar.heap.retain(|e| !matches!(e.0 .2, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Trader(k) if k == n));
+        let here = self.here;
+        self.calendar.heap.retain(|e| e.0 .2 != here || !matches!(e.0 .3, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Trader(k) if k == n));
         Ok(())
     }
 

@@ -17,6 +17,8 @@ pub enum Ground {
     Sky,
     Rock,
     Deck,
+    /// A stream. Only roads, belts, track and lines cross it.
+    Water,
 }
 
 /// What lies on a field that no building covers.
@@ -65,6 +67,8 @@ pub struct Field {
     pub above: u8,
     /// Number of the building plus one.
     pub building: u16,
+    /// Flat and hard after the steam roller was here.
+    pub paved: bool,
     pub item: Option<Item>,
     /// Which way a splitter gives next.
     pub turn: u8,

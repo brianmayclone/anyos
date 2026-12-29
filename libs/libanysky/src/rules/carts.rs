@@ -9,12 +9,21 @@ use super::goods::Good;
 use super::island::{index, inside, place};
 use super::kinds::{holds, wants, Kind};
 use super::research::Topic;
+use super::space::Mission;
 use super::time::Event;
 use super::world::World;
 
 /// Milliseconds for one field and for loading.
 pub const PACE: u64 = 250;
 pub const LOADING: u64 = 1000;
+/// The same on a road that the steam roller has made flat.
+pub const PAVED: u64 = 140;
+/// Drones fly this fast, carry so much, and there are so many in a tower.
+pub const GLIDE: u64 = 110;
+const CLAW: u16 = 4;
+const SWARM: usize = 4;
+/// How far drones fly.
+pub const RANGE: i32 = 9;
 /// Nobody drives further.
 pub const FAR: u16 = 40;
 
@@ -41,10 +50,57 @@ impl World {
         if self.knows(Topic::BigCarts) { 16 } else { 8 }
     }
 
+    /// How far drones fly from their tower.
+    pub fn range(&self) -> i32 {
+        RANGE + if self.flew(Mission::Satellite) { 5 } else { 0 }
+    }
+    /// What lies around a tower, and the straight way there.
+    fn find_flights(&mut self, n: u16) {
+        let Some(t) = self.building(n) else { return };
+        let [cx, cy] = [t.x, t.y];
+        let far = self.range();
+        let mut reach: Vec<(u16, u16, Vec<[i32; 2]>)> = Vec::new();
+        for (k, b) in self.all().filter(|(_, b)| !matches!(b.kind, Kind::Drones | Kind::Depot)) {
+            let [w, h] = b.size();
+            let at = [b.x + (w - 1) / 2, b.y + (h - 1) / 2];
+            let away = (at[0] - cx).abs().max((at[1] - cy).abs());
+            if away <= far {
+                reach.push((k, away.max(1) as u16, vec![[cx, cy], at]));
+            }
+        }
+        let mut fresh = Vec::new();
+        if let Some(b) = self.building_mut(n) {
+            b.reach = reach;
+            while b.carts.len() < SWARM {
+                fresh.push(b.carts.len() as u8);
+                b.carts.push(Cart::default());
+            }
+        }
+        for c in fresh {
+            self.at(self.now + 200 * u64::from(c), Event::Cart(n, c));
+        }
+    }
+
+    /// Whether the drones of this tower may start.
+    pub fn flies(&self, n: u16) -> bool {
+        self.building(n).is_some_and(|b| b.on && b.rate >= 500) && self.storm < 2
+    }
+    /// Milliseconds for a way without loading.
+    fn time_for(&self, drones: bool, far: u16, way: &[[i32; 2]]) -> u64 {
+        if drones {
+            return u64::from(far) * GLIDE * if self.storm > 0 { 2 } else { 1 };
+        }
+        way.iter().map(|[x, y]| if self.field(*x, *y).paved { PAVED } else { PACE }).sum()
+    }
+
     /// Search the ways from every depot along the roads.
     pub(super) fn find_ways(&mut self) {
         let many = if self.knows(Topic::ThirdCart) { 3 } else { 2 };
         for n in 0..self.buildings.len() as u16 {
+            if self.building(n).is_some_and(|b| b.kind == Kind::Drones) {
+                self.find_flights(n);
+                continue;
+            }
             let Some(depot) = self.building(n).filter(|b| b.kind == Kind::Depot) else { continue };
             let mut from: Vec<Option<(u16, usize)>> = vec![None; self.fields.len()];
             let mut open = VecDeque::new();
@@ -100,14 +156,15 @@ impl World {
 
     /// Whether a depot can be reached from here, and how far it is.
     pub fn way_to_depot(&self, n: u16) -> Option<u16> {
-        self.all().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min().or_else(|| self.by_rail(n).then_some(1))
+        self.all().filter(|(_, b)| b.kind == Kind::Depot || (b.on && b.rate > 0)).flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min().or_else(|| self.by_rail(n).then_some(1))
     }
 
     pub(super) fn cart(&mut self, n: u16, c: u8) {
         let Some(mut cart) = self.building(n).and_then(|b| b.carts.get(c as usize)).copied() else { return };
+        let drone = self.building(n).is_some_and(|b| b.kind == Kind::Drones);
         match cart.trip {
             Trip::Out => {
-                self.drop_off(&mut cart);
+                self.drop_off(&mut cart, drone);
                 let far = cart.until - cart.since;
                 (cart.trip, cart.since, cart.until) = (Trip::Back, self.now, self.now + far);
             }
@@ -124,8 +181,8 @@ impl World {
         self.at(cart.until, Event::Cart(n, c));
     }
 
-    fn drop_off(&mut self, cart: &mut Cart) {
-        let (size, room) = (self.cart_size(), self.room());
+    fn drop_off(&mut self, cart: &mut Cart, drone: bool) {
+        let (size, room) = (if drone { CLAW } else { self.cart_size() }, self.room());
         let stock = self.stock;
         let Some(b) = self.building_mut(cart.other) else { return };
         let Some(r) = &b.kind.spec().recipe else { return };
@@ -151,8 +208,12 @@ impl World {
 
     /// The most urgent of all errands, if there is one.
     fn next_trip(&mut self, n: u16) -> Option<Cart> {
-        let (size, room) = (self.cart_size(), self.room());
         let depot = self.building(n)?;
+        let drones = depot.kind == Kind::Drones;
+        if drones && !self.flies(n) {
+            return None;
+        }
+        let (size, room) = (if drones { CLAW } else { self.cart_size() }, self.room());
         let mut best: Option<(i32, u16, u16, Option<(Good, u16)>)> = None;
         for (other, far, _) in &depot.reach {
             let Some(b) = self.building(*other) else { continue };
@@ -181,12 +242,13 @@ impl World {
             }
         }
         let (_, other, far, load) = best?;
+        let way = depot.reach.iter().find(|r| r.0 == other).map_or(0, |r| self.time_for(drones, far, &r.2));
         if let Some((good, count)) = load {
             self.stock[good as usize] -= i32::from(count);
             let b = self.building_mut(other)?;
             let i = b.kind.spec().recipe.as_ref()?.takes.iter().position(|t| t.0 == good)?;
             b.coming[i] += count;
         }
-        Some(Cart { trip: Trip::Out, other, load, since: self.now, until: self.now + LOADING + PACE * u64::from(far) })
+        Some(Cart { trip: Trip::Out, other, load, since: self.now, until: self.now + LOADING + way })
     }
 }

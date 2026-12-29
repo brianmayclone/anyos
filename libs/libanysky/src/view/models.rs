@@ -189,12 +189,13 @@ impl Models {
         // Ground and shadows need the most work, roads change neither.
         let mut rock = 17u32;
         for f in &world.fields {
-            rock = hash(rock ^ u32::from(f.ground == Ground::Rock));
+            rock = hash(rock ^ u32::from(matches!(f.ground, Ground::Rock | Ground::Water)));
         }
+        rock ^= world.site as u32;
         if self.land.is_none() || self.seen.1 != rock {
             self.land = Some(Land::new(world));
             let old = self.keel.take().map(|k| k.id);
-            self.keel = Some(load(gl, old, ground::keel(Models::detail(simple, 1))));
+            self.keel = Some(load(gl, old, ground::keel(world.site, Models::detail(simple, 1))));
         }
         self.seen = (world.changed, rock);
         let land = self.land.as_ref()?;
@@ -218,8 +219,8 @@ impl Models {
                         below = hash(below ^ u32::from(free));
                     }
                     let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Rail => 2, Top::Crossing => 3, Top::Belt(n) => 4 + u32::from(n), Top::Splitter(n) => 8 + u32::from(n) };
-                    let kind = f.building.checked_sub(1).and_then(|n| world.building(n)).map_or(0, |b| b.kind as u32 + 1 + u32::from(b.level) * 32 + u32::from(b.turn) * 128);
-                    above = hash(above ^ (top | kind << 4 | u32::from(f.above) << 16 | u32::from(f.ground == Ground::Sky) << 24));
+                    let kind = f.building.checked_sub(1).and_then(|n| world.building(n)).map_or(0, |b| b.kind as u32 + 1 + u32::from(b.level) * 64 + u32::from(b.turn) * 512);
+                    above = hash(above ^ (top | kind << 4 | u32::from(f.above) << 16 | (f.ground as u32) << 24 | u32::from(f.paved) << 28));
                 }
             }
             if tile.land.state != below {

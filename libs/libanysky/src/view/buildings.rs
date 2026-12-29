@@ -8,7 +8,7 @@ use crate::rules::Kind;
 
 const UP: M4 = ONE;
 
-fn plinth(s: &mut Shape, w: f32, d: f32) {
+pub(super) fn plinth(s: &mut Shape, w: f32, d: f32) {
     s.paint(STONE).taper([0.0, 0.0, 0.0], [w - 0.06, 0.12, d - 0.06], 0.97);
 }
 
@@ -99,14 +99,14 @@ pub(super) fn windows(s: &mut Shape, side: u8, at: V3, count: usize, gap: f32, [
         }
     });
 }
-fn door(s: &mut Shape, side: u8, at: V3) {
+pub(super) fn door(s: &mut Shape, side: u8, at: V3) {
     s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
         s.paint(BRASS).block([0.0, 0.0, 0.0], [0.34, 0.56, 0.05]);
         s.paint(DARK_WOOD).block([0.0, 0.0, 0.01], [0.27, 0.51, 0.06]);
         s.paint(LAMP).block([0.0, 0.62, 0.05], [0.07, 0.09, 0.07]);
     });
 }
-fn stack(s: &mut Shape, at: V3, h: f32, r: f32, paint: Paint) {
+pub(super) fn stack(s: &mut Shape, at: V3, h: f32, r: f32, paint: Paint) {
     if s.fine {
         // Wider at foot and mouth, with hoops and a black throat.
         s.paint(paint).lathe(at, &[[0.0, r * 1.28], [h * 0.05, r * 1.28], [h * 0.07, r * 1.04], [h * 0.86, r * 0.80], [h * 0.88, r * 0.95], [h * 0.95, r * 1.08], [h, r * 1.08], [h, r * 0.7]], 10, false);
@@ -131,7 +131,7 @@ pub(super) fn gauge(s: &mut Shape, side: u8, at: V3, r: f32) {
     });
 }
 /// A standing kettle with hoops and a round top.
-fn kettle(s: &mut Shape, at: V3, r: f32, h: f32, paint: Paint) {
+pub(super) fn kettle(s: &mut Shape, at: V3, r: f32, h: f32, paint: Paint) {
     s.paint(paint).post(at, h, r, 14).dome([at[0], at[1] + h, at[2]], [r, r * 0.55, r], 14);
     s.paint(BRASS);
     for k in [0.12, 0.88] {
@@ -139,7 +139,7 @@ fn kettle(s: &mut Shape, at: V3, r: f32, h: f32, paint: Paint) {
     }
     s.rivets([at[0], at[1] + h * 0.5, at[2]], r + 0.005, 0.035, 12);
 }
-fn saw_roof(s: &mut Shape, [x, y, z]: V3, [w, h, d]: V3, teeth: usize) {
+pub(super) fn saw_roof(s: &mut Shape, [x, y, z]: V3, [w, h, d]: V3, teeth: usize) {
     let step = w / teeth as f32;
     for i in 0..teeth {
         let a = x - w / 2.0 + i as f32 * step;
@@ -166,7 +166,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
     let mut shape = Shape::new(how);
     let s = &mut shape;
     let [w, d] = kind.spec().size.map(|v| v as f32);
-    if kind != Kind::Solar {
+    if !matches!(kind, Kind::Solar | Kind::Acre) {
         plinth(s, w, d);
     }
     match kind {
@@ -217,7 +217,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
                 if k > 0.0 { crate_box(s, [x, 0.18, z], k); }
             }
         }
-        Kind::House if level >= 2 => {
+        Kind::House if level == 2 => {
             let tall = 1.15 + unit(look) * 0.35;
             hall(s, [0.0, 0.1, 0.0], [1.5, tall, 1.3], if look & 1 == 0 { BRICK } else { SOOT_BRICK }, BRASS);
             s.paint(COPPER_ROOF).gable([0.0, 0.1 + tall, 0.0], [1.66, 0.66, 1.5]);
@@ -231,7 +231,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             stack(s, [0.52, 0.5 + tall, -0.3], 0.62, 0.09, BRICK);
             s.paint(BRASS).tube([-0.83, 0.1, 0.45], [-0.83, 0.2 + tall, 0.45], 0.04, 0.04, 6);
         }
-        Kind::House => {
+        Kind::House if level < 2 => {
             // A hut from an old kettle, a boat or boards.
             match look % 3 {
                 0 => {
@@ -468,6 +468,8 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             s.paint([0.55, 0.35, 0.85, 1.4]).ball([-0.45, 1.25, -0.3], [0.15; 3], 10);
         }
         Kind::Station => super::rail::station(s),
+        Kind::House if level >= 3 => super::works::home(s, level, look),
+        _ => super::works::model(s, kind),
     }
     shape
 }
@@ -488,7 +490,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
         Kind::Depot => {
             s.within(mul(&moved([1.36, 1.0, 0.35]), &turned(1, PI / 2.0)), |s| { s.within(turned(2, t * 0.5), |s| { s.paint(BRASS).gear(0.3, 0.07, 10); }); });
         }
-        Kind::House if level >= 2 => {
+        Kind::House if level == 2 => {
             s.within(mul(&moved([-0.83, 0.75, -0.1]), &turned(1, PI / 2.0)), |s| { s.within(turned(2, t * 0.8), |s| { s.paint(BRASS).gear(0.2, 0.05, 8); }); });
         }
         Kind::Condenser => {
@@ -622,7 +624,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
                 s.paint(BRASS).tube([0.1, 0.18, 0.0], [0.72, 0.62, 0.0], 0.11, 0.09, 10).tube([0.72, 0.62, 0.0], [0.8, 0.68, 0.0], 0.13, 0.13, 10);
             });
         }
-        _ => {}
+        _ => super::works::moving(s, kind, level, t, progress, light),
     }
 }
 
@@ -637,8 +639,9 @@ pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
         Kind::Boiler => &[([0.5, 2.5, 0.0], true), ([-0.25, 1.55, 0.0], false)],
         Kind::GlassWorks => &[([-0.1, 2.1, -0.1], true)],
         Kind::Turbine => &[([-0.7, 1.0, 0.0], false)],
-        Kind::House if level >= 2 => &[([0.52, 2.35, -0.3], false)],
+        Kind::House if level >= 3 => &[],
+        Kind::House if level == 2 => &[([0.52, 2.35, -0.3], false)],
         Kind::House => &[([0.48, 1.6, -0.3], false)],
-        _ => &[],
+        _ => super::works::vents(kind),
     }
 }

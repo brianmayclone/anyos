@@ -284,7 +284,8 @@ impl World {
         for (stock, n) in self.stock.iter_mut().zip(train.load) {
             *stock += i32::from(n);
         }
-        self.calendar.heap.retain(|e| e.0 .2 != Event::Train(n));
+        let here = self.here;
+        self.calendar.heap.retain(|e| (e.0 .2, e.0 .3) != (here, Event::Train(n)));
         self.lay_out();
         Ok(())
     }

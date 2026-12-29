@@ -8,7 +8,8 @@ use super::shape::*;
 use super::skin::*;
 use crate::math::*;
 use crate::rules::island::{Ground, Top, CABLE, PIPE, SIDE};
-use crate::rules::{Kind, World};
+use crate::rules::sites::Site;
+use crate::rules::World;
 
 pub const BELT_HEIGHT: f32 = 0.2;
 pub const PIPE_HEIGHT: f32 = 0.62;
@@ -36,7 +37,7 @@ impl Land {
 fn depth(world: &World) -> (Vec<f32>, Vec<u8>) {
     let n = SIDE as usize + 1;
     let mut far = vec![0u8; n * n];
-    let rock = |x: i32, y: i32| world.field(x, y).ground == Ground::Rock;
+    let rock = |x: i32, y: i32| matches!(world.field(x, y).ground, Ground::Rock | Ground::Water);
     let mut all: Vec<usize> = (0..n * n).filter(|i| { let (x, y) = ((i % n) as i32, (i / n) as i32); rock(x, y) && rock(x - 1, y) && rock(x, y - 1) && rock(x - 1, y - 1) }).collect();
     let mut step = 1;
     while !all.is_empty() && step < 30 {
@@ -74,7 +75,8 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
     let soil = |x: i32, y: i32| -> Paint {
         let g = noise(x as f32 * 0.31, y as f32 * 0.31, world.seed);
         let k = unit(hash2(x, y, 3)) * 0.05;
-        let c = mix3([0.24, 0.27, 0.17], [0.36, 0.33, 0.26], smooth(0.35, 0.75, g));
+        let [low, high] = turf(world.site);
+        let c = mix3(low, high, smooth(0.35, 0.75, g));
         [c[0] + k, c[1] + k, c[2] + k * 0.6, 0.0]
     };
     {
@@ -85,9 +87,20 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
                 continue;
             }
             let deck = f.ground == Ground::Deck;
+            if f.ground == Ground::Water {
+                stream(s, world, x, y);
+            }
             if deck {
-                s.paint(WOOD);
-                for i in 0..4 {
+                let plates = world.site == Site::Orbit;
+                if plates {
+                    // Riveted plates, nothing here may burn.
+                    let c = 0.40 + unit(hash2(x, y, 8)) * 0.07;
+                    s.paint([c, c, c * 0.97, 0.6]).of(PLATE).quad([[fx + 0.01, 0.0, fz + 0.99], [fx + 0.99, 0.0, fz + 0.99], [fx + 0.99, 0.0, fz + 0.01], [fx + 0.01, 0.0, fz + 0.01]]);
+                    if (x + y * 3) % 7 == 0 && f.building == 0 && f.top == Top::Free {
+                        s.paint([0.72, 0.58, 0.20, 0.2]).of(PLAIN).quad([[fx + 0.1, 0.004, fz + 0.52], [fx + 0.9, 0.004, fz + 0.52], [fx + 0.9, 0.004, fz + 0.48], [fx + 0.1, 0.004, fz + 0.48]]);
+                    }
+                }
+                for i in if plates { 0..0 } else { 0..4 } {
                     let k = unit(hash2(x * 4 + i, y, 8)) * 0.10;
                     s.paint([0.38 + k, 0.25 + k * 0.7, 0.15 + k * 0.4, 0.0]);
                     let a = fz + i as f32 * 0.25;
@@ -99,8 +112,8 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
             } else {
                 // Four paints meet in the corners, so no squares show.
                 let c = [[0, 1], [1, 1], [1, 0], [0, 0]].map(|[a, b]| ([fx + a as f32, 0.0, fz + b as f32], soil(x + a, y + b)));
-                for i in [0, 1, 2, 0, 2, 3] {
-                    let (p, paint) = c[i];
+                for i in if f.ground == Ground::Water { &[][..] } else { &[0, 1, 2, 0, 2, 3] } {
+                    let (p, paint) = c[*i];
                     s.paint(paint).of(GRASS).corner(p, [0.0, 1.0, 0.0], [p[0] / SIZES[11], -p[2] / SIZES[11]], [1.0, 0.0, 0.0]);
                 }
                 // Below the middle nobody can look.
@@ -119,7 +132,7 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
             for (side, a, b) in [(0u8, [1, 1], [1, 0]), (1, [0, 1], [1, 1]), (2, [0, 0], [0, 1]), (3, [1, 0], [0, 0])] {
                 let [nx, ny] = World::neighbour(x, y, side);
                 let other = world.field(nx, ny).ground;
-                if other != Ground::Sky && (deck || other == Ground::Rock) {
+                if other != Ground::Sky && (deck || other != Ground::Deck) {
                     continue;
                 }
                 let at = |c: [i32; 2], h: f32| [fx + c[0] as f32, h, fz + c[1] as f32];
@@ -140,11 +153,14 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
                     }
                 }
             }
-            if !deck && f.building == 0 && f.top == Top::Free && f.above == 0 {
+            if f.ground == Ground::Rock && f.building == 0 && f.top == Top::Free && f.above == 0 {
                 let h = hash2(x, y, world.seed);
                 let at = [fx + 0.2 + unit(h) * 0.6, 0.0, fz + 0.2 + unit(hash(h)) * 0.6];
                 if how.fine && !s.far() {
                     tufts(s, [fx, 0.0, fz], h, soil(x, y));
+                }
+                if remains(s, world.site, at, h) {
+                    continue;
                 }
                 match h % 23 {
                     0 | 1 => { s.paint([0.36, 0.34, 0.33, 0.0]).ball(at, [0.12, 0.08, 0.1], 5); }
@@ -167,16 +183,140 @@ pub fn island(world: &World, land: &Land, tile: [i32; 2], how: Detail) -> Shape 
     shape
 }
 
+/// Colours of the ground, for every isle its own.
+fn turf(site: Site) -> [V3; 2] {
+    match site {
+        Site::Home => [[0.24, 0.27, 0.17], [0.36, 0.33, 0.26]],
+        Site::Spring => [[0.17, 0.27, 0.14], [0.27, 0.34, 0.18]],
+        Site::Glass => [[0.50, 0.46, 0.38], [0.62, 0.58, 0.49]],
+        Site::Storm => [[0.20, 0.21, 0.22], [0.31, 0.29, 0.27]],
+        Site::Growth => [[0.13, 0.26, 0.16], [0.24, 0.30, 0.14]],
+        Site::Archive => [[0.21, 0.25, 0.23], [0.29, 0.30, 0.28]],
+        Site::Launch => [[0.36, 0.31, 0.24], [0.44, 0.38, 0.29]],
+        Site::Orbit => [[0.3; 3]; 2],
+    }
+}
+
+/// What grows or lies about only on this isle.
+fn remains(s: &mut Shape, site: Site, at: V3, h: u32) -> bool {
+    let pick = h % 23;
+    match site {
+        Site::Glass if pick < 5 => {
+            // Quartz grows out of the sand.
+            for k in 0..3 {
+                let (a, r) = (k as f32 * 2.1 + unit(h), 0.07 + unit(hash(h ^ k)) * 0.09);
+                s.paint([0.78, 0.84, 0.86, 0.45]).of(PLAIN).tube(at, [at[0] + cos(a) * r, 0.14 + r * 1.6, at[2] + sin(a) * r], 0.045, 0.0, 5);
+            }
+        }
+        Site::Storm if (4..7).contains(&pick) => {
+            // Needles of dark stone.
+            let tall = 0.25 + unit(hash(h)) * 0.6;
+            s.paint([0.17, 0.17, 0.19, 0.0]).of(ROCK).tube(at, [at[0] + 0.12, tall, at[2] + 0.05], 0.14, 0.03, 5);
+        }
+        Site::Growth if (8..13).contains(&pick) => {
+            // Large leaves around a stalk that glows at night.
+            s.paint([0.16, 0.34, 0.20, 0.0]).of(PLAIN);
+            for k in 0..5 {
+                let a = k as f32 * TAU / 5.0 + unit(h);
+                let tip = [at[0] + cos(a) * 0.24, 0.12, at[2] + sin(a) * 0.24];
+                s.tube(at, [mix(at[0], tip[0], 0.6), 0.20, mix(at[2], tip[2], 0.6)], 0.02, 0.045, 4).tube([mix(at[0], tip[0], 0.6), 0.20, mix(at[2], tip[2], 0.6)], tip, 0.045, 0.0, 4);
+            }
+            if pick == 8 {
+                s.paint([0.45, 0.95, 0.75, 2.5]).ball([at[0], 0.32, at[2]], [0.05, 0.07, 0.05], 6).paint([0.2, 0.36, 0.2, 0.0]).post(at, 0.28, 0.014, 4);
+            }
+        }
+        Site::Archive if pick < 3 => {
+            // Cabinets of the old computer, overgrown.
+            s.within(mul(&moved(at), &mul(&turned(1, unit(h) * TAU), &turned(2, (unit(hash(h)) - 0.5) * 0.4))), |s| {
+                s.paint([0.17, 0.20, 0.20, 0.4]).of(PLAIN).block([0.0, -0.05, 0.0], [0.26, 0.30 + unit(hash(h ^ 9)) * 0.35, 0.2]);
+                s.paint([0.10, 0.35, 0.20, 1.2]).block([0.0, 0.1, 0.10], [0.16, 0.03, 0.02]);
+            });
+        }
+        Site::Launch if pick < 2 => {
+            s.paint([0.40, 0.39, 0.37, 0.0]).of(ASHLAR).block([at[0], 0.0, at[2]], [0.5, 0.035, 0.4]);
+        }
+        // No trees in the dust and none in the storm.
+        Site::Glass | Site::Storm | Site::Launch if pick == 6 => {}
+        _ => return false,
+    }
+    true
+}
+
+/// How deep the stream lies below the grass.
+pub const STREAM: f32 = -0.13;
+
+/// Water between its banks, and where it falls over the edge.
+fn stream(s: &mut Shape, world: &World, x: i32, y: i32) {
+    let (fx, fz) = (x as f32, y as f32);
+    s.paint([0.10, 0.24, 0.25, 0.75]).of(PLAIN).quad([[fx, STREAM, fz + 1.0], [fx + 1.0, STREAM, fz + 1.0], [fx + 1.0, STREAM, fz], [fx, STREAM, fz]]);
+    for side in 0..4u8 {
+        let [nx, ny] = World::neighbour(x, y, side);
+        let ground = world.field(nx, ny).ground;
+        if ground == Ground::Water {
+            continue;
+        }
+        let [a, b] = [(nx - x) as f32, (ny - y) as f32];
+        if ground == Ground::Sky {
+            // It bends over the edge and gets thin.
+            let at = |out: f32, h: f32, along: f32| [fx + 0.5 + a * out + b.abs() * along, h, fz + 0.5 + b * out + a.abs() * along];
+            let turn = if a - b > 0.0 { 1.0 } else { -1.0 };
+            for (k, (o, h, c)) in [((0.5, 0.62), (STREAM, -0.35), 0.40), ((0.62, 0.70), (-0.35, -2.2), 0.55), ((0.70, 0.76), (-2.2, -5.5), 0.62)].into_iter().enumerate() {
+                let w = 0.5 - k as f32 * 0.05;
+                s.paint([c * 0.86, c, c, 0.25]).of(PLAIN);
+                let q = [at(o.1, h.1, w * 0.92 * turn), at(o.1, h.1, -w * 0.92 * turn), at(o.0, h.0, -w * turn), at(o.0, h.0, w * turn)];
+                s.quad(q).quad([q[3], q[2], q[1], q[0]]);
+            }
+            continue;
+        }
+        // Stones along the bank, no two alike.
+        for k in 0..3 {
+            let h = hash2(x * 3 + k, y * 7 + i32::from(side), 21);
+            let (along, r) = (k as f32 / 3.0 - 0.33, 0.10 + unit(h) * 0.08);
+            let c = 0.30 + unit(hash(h)) * 0.14;
+            s.paint([c, c * 0.97, c * 0.90, 0.0]).of(ROUGH).ball([fx + 0.5 + a * 0.47 + b.abs() * along, STREAM + 0.05, fz + 0.5 + b * 0.47 + a.abs() * along], [r + 0.06 * b.abs(), r, r + 0.06 * a.abs()], 6);
+        }
+        let earth = |along: f32, h: f32| [fx + 0.5 + a * 0.5 + b.abs() * along, h, fz + 0.5 + b * 0.5 + a.abs() * along];
+        let turn = if a - b > 0.0 { 1.0 } else { -1.0 };
+        s.paint([0.20, 0.16, 0.11, 0.0]).of(ROUGH).quad([earth(-0.5 * turn, STREAM), earth(0.5 * turn, STREAM), earth(0.5 * turn, 0.0), earth(-0.5 * turn, 0.0)]);
+    }
+}
+
 /// The machine that carries it all looks out below.
-pub fn keel(how: Detail) -> Shape {
+pub fn keel(site: Site, how: Detail) -> Shape {
     let mut s = Shape::new(how);
     let mid = SIDE as f32 / 2.0 + 0.5;
+    if site == Site::Orbit {
+        station(&mut s, mid - 0.5);
+        return s;
+    }
     s.within(moved([mid, 0.0, mid]), |s| {
         s.paint(IRON).tube([0.0, -7.0, 0.0], [0.0, -13.5, 0.0], 2.6, 1.5, 14);
         s.paint(BRASS).ring([0.0, -9.5, 0.0], 2.4, 0.22, 20).ring([0.0, -11.8, 0.0], 2.0, 0.18, 20).ring([0.0, -13.5, 0.0], 1.6, 0.2, 20);
         s.paint([0.35, 0.92, 0.85, 1.75]).cap([0.0, -13.6, 0.0], [1.2, 1.9, 1.2], 10, 3, -1.0, 0.0);
     });
     s
+}
+
+/// Below the plates of the station: its hub, tanks and wings of glass.
+fn station(s: &mut Shape, mid: f32) {
+    s.within(moved([mid, 0.0, mid]), |s| {
+        s.paint([0.66, 0.65, 0.60, 0.45]).tube([0.0, -0.3, 0.0], [0.0, -5.0, 0.0], 2.2, 2.2, 18).tube([0.0, -5.0, 0.0], [0.0, -6.4, 0.0], 2.2, 1.0, 18);
+        s.paint(BRASS).ring([0.0, -1.2, 0.0], 2.25, 0.14, 24).ring([0.0, -4.6, 0.0], 2.25, 0.14, 24);
+        s.paint([0.35, 0.92, 0.85, 1.75]).ball([0.0, -6.6, 0.0], [0.9, 1.1, 0.9], 12);
+        for k in 0..4 {
+            s.within(turned(1, k as f32 * PI / 2.0 + 0.4), |s| {
+                s.paint(COPPER).ball([3.1, -2.8, 0.0], [0.9, 1.3, 0.9], 12);
+                s.paint(IRON).tube([2.0, -3.6, 0.0], [15.0, -3.6, 0.0], 0.12, 0.09, 6);
+                for n in 0..5 {
+                    let x = 5.6 + n as f32 * 1.9;
+                    for z in [-1.35, 1.35] {
+                        s.paint([0.06, 0.12, 0.26, 0.8]).block([x, -3.64, z], [1.7, 0.05, 2.2]);
+                        s.paint(BRASS).block([x, -3.66, z], [1.78, 0.03, 0.07]);
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Blades of grass, a few in every place.
@@ -240,8 +380,7 @@ fn joins(world: &World, x: i32, y: i32, line: u8) -> bool {
     let f = world.field(x, y);
     f.above & line != 0
         || f.building.checked_sub(1).and_then(|n| world.building(n)).is_some_and(|b| {
-            let s = b.kind.spec();
-            if line == PIPE { s.steam > 0 || b.kind == Kind::Boiler } else { s.power > 0 || matches!(b.kind, Kind::Turbine | Kind::Wind | Kind::Solar) }
+            b.kind.joins(line == CABLE)
         })
 }
 
@@ -252,15 +391,25 @@ pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
     for [x, y] in fields(tile) {
         let f = world.field(x, y);
         let (cx, cz) = (x as f32 + 0.5, y as f32 + 0.5);
+        if f.ground == Ground::Water && f.top != Top::Free {
+            // A bridge of beams.
+            s.paint(DARK_WOOD).block([cx, -0.07, cz], [1.02, 0.07, 1.02]).block([cx - 0.47, 0.0, cz], [0.06, 0.07, 1.0]).block([cx + 0.47, 0.0, cz], [0.06, 0.07, 1.0]);
+        }
         match f.top {
             Top::Free | Top::Rail => {}
             Top::Road | Top::Crossing => {
                 let (fx, fz) = (x as f32, y as f32);
-                s.paint(if how.fine { [0.42, 0.42, 0.42, 0.0] } else { [0.17, 0.155, 0.145, 0.0] }).of(COBBLE);
+                if f.paved {
+                    // Rolled flat and dark, with bits of metal in it.
+                    let c = 0.21 + unit(hash2(x, y, 31)) * 0.02;
+                    s.paint([c, c * 0.97, c * 0.93, 0.25]).of(ROUGH);
+                } else {
+                    s.paint(if how.fine { [0.42, 0.42, 0.42, 0.0] } else { [0.17, 0.155, 0.145, 0.0] }).of(COBBLE);
+                }
                 for (px, pz) in [(fx, fz + 1.0), (fx + 1.0, fz + 1.0), (fx + 1.0, fz), (fx, fz + 1.0), (fx + 1.0, fz), (fx, fz)] {
                     s.corner([px, 0.02, pz], [0.0, 1.0, 0.0], [px / SIZES[13], -pz / SIZES[13]], [1.0, 0.0, 0.0]);
                 }
-                if !how.fine {
+                if !how.fine && !f.paved {
                     // No surfaces there, so the stones are laid one by one.
                     let n = if s.dot > 0.03 { 2 } else { 4 };
                     let one = 1.0 / n as f32;

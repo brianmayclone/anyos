@@ -25,3 +25,6 @@ pub mod tanks;
 pub mod tractor;
 pub mod traffic;
 pub mod vehicles;
+pub mod works;
+mod flights;
+pub mod yards;

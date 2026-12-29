@@ -20,24 +20,32 @@ pub enum Event {
     Studied,
     /// This train has arrived or has finished loading.
     Train(u16),
+    /// This airship has arrived or has finished loading.
+    Ship(u16),
+    /// Settlers reach this place.
+    Settle(u8),
+    /// This mission reaches its goal.
+    Flight(u8),
+    /// LOTSE looks at everything.
+    Think,
 }
 
 #[derive(Default)]
 pub struct Calendar {
-    pub(super) heap: BinaryHeap<Reverse<(u64, u64, Event)>>,
-    /// Events of the same moment happen in the order they were entered.
+    pub(super) heap: BinaryHeap<Reverse<(u64, u64, u8, Event)>>,
+    /// Time, order, isle and what happens. Events of the same moment happen in the order they were entered.
     pub(super) next: u64,
 }
 
 impl Calendar {
-    pub fn push(&mut self, at: u64, event: Event) {
-        self.heap.push(Reverse((at, self.next, event)));
+    pub fn push(&mut self, at: u64, isle: u8, event: Event) {
+        self.heap.push(Reverse((at, self.next, isle, event)));
         self.next += 1;
     }
-    pub fn pop_until(&mut self, end: u64) -> Option<(u64, Event)> {
+    pub fn pop_until(&mut self, end: u64) -> Option<(u64, u8, Event)> {
         if self.heap.peek()?.0 .0 > end {
             return None;
         }
-        self.heap.pop().map(|Reverse((at, _, event))| (at, event))
+        self.heap.pop().map(|Reverse((at, _, isle, event))| (at, isle, event))
     }
 }

@@ -10,8 +10,13 @@ use super::kinds::{holds, wants, Kind};
 use super::rails::{Line, Train};
 use super::research::Topic;
 use super::time::{Calendar, Event};
+use super::lotse::{Lotse, Rule};
+use super::people::NEED;
+use super::ships::{Class, Ship};
+use super::sites::{self, Isle, Site};
+use super::space::{self, Mission};
 use super::trade::Order;
-use super::{weather, Refused};
+use super::Refused;
 
 /// A round that has begun. `left` counts thousandths of milliseconds at full
 /// speed, `rate` is the speed in thousandths since `since`.
@@ -41,23 +46,28 @@ pub struct Building {
     /// Residents, only in houses.
     pub level: u8,
     pub people: u16,
-    pub hunger: [u32; 5],
-    pub content: u8,
+    pub hunger: [u32; NEED],
+    pub content: u16,
     /// Only in depots.
     pub carts: Vec<Cart>,
     /// Buildings along the roads: number, way in fields and the fields.
     pub reach: Vec<(u16, u16, Vec<[i32; 2]>)>,
-    /// What the crane of a station reaches. Not saved.
+    /// What the crane of a station reaches, the fields of a tractor and the
+    /// tractor of a field. Not saved.
     pub near: Vec<u16>,
     /// When the last trader came, only at docks.
     pub visit: Option<u64>,
+    /// Kilojoules in a store.
+    pub charge: u32,
+    /// Which task of LOTSE stopped it, plus one.
+    pub paused: u8,
 }
 
 impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
-            people: 0, hunger: [0; 5], content: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None,
+            people: 0, hunger: [0; NEED], content: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0,
         }
     }
     pub fn size(&self) -> [i32; 2] {
@@ -84,7 +94,8 @@ impl Building {
     }
     pub fn runs(&self) -> bool {
         match self.kind {
-            Kind::Heart | Kind::Depot | Kind::Dock | Kind::House | Kind::Lab | Kind::Station => true,
+            Kind::Heart | Kind::Depot | Kind::Dock | Kind::House | Kind::Lab | Kind::Station | Kind::Radiator => true,
+            Kind::SteamTank | Kind::Battery => self.charge > 0,
             _ if self.kind.spec().recipe.is_some() => self.work.is_some_and(|w| w.rate > 0),
             _ => self.rate > 0,
         }
@@ -99,6 +110,12 @@ pub enum Note {
     Storm(u8),
     Calm,
     Broke,
+    Settled(Site),
+    Launched(Class),
+    Flown(Mission),
+    Wish(u8),
+    /// LOTSE began something of its own, or has finished it.
+    Project(bool),
 }
 
 pub struct World {
@@ -124,12 +141,26 @@ pub struct World {
     /// Number of the line at each field plus one.
     pub(super) parts: Vec<u16>,
     /// Hands for each job of the two levels, in thousandths.
-    pub hands: [u16; 2],
+    pub hands: [u16; 4],
     /// What carts leave in the depot of the first goods in `NEEDS`, so that
     /// machines never drink the water of those who work them.
-    pub kept: [i32; 5],
+    pub kept: [i32; NEED],
     pub storm: u8,
     pub changed: u32,
+    /// The isle all of the above is about, its number and all the others.
+    pub site: Site,
+    pub here: u8,
+    pub isles: Vec<Isle>,
+    pub thinks: [i32; 2],
+    pub rules: Vec<Rule>,
+    pub ships: Vec<Option<Ship>>,
+    /// Settlers on their way: since when and until when.
+    pub settling: [Option<(u64, u64)>; sites::COUNT],
+    pub flights: [Option<(u64, u64)>; space::COUNT],
+    pub flown: [u32; space::COUNT],
+    pub lotse: Lotse,
+    /// How the story ended, 0 while it goes on.
+    pub ending: u8,
     /// For tests: build without regard to weight and edge.
     pub anywhere: bool,
 }
@@ -139,7 +170,9 @@ impl World {
         let mut w = World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
-            trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 2], kept: [0; 5], storm: 0, changed: 0, anywhere: false,
+            trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, anywhere: false,
+            site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
+            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), ending: 0,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
             w.stock[good as usize] = n;
@@ -155,12 +188,13 @@ impl World {
         }
         w.at(5000, Event::Weather);
         w.at(60_000, Event::Minute);
+        w.at(super::lotse::EVERY, Event::Think);
         w.lay_out();
         w
     }
 
     pub(super) fn at(&mut self, time: u64, event: Event) {
-        self.calendar.push(time.max(self.now), event);
+        self.calendar.push(time.max(self.now), self.here, event);
     }
     pub(super) fn say(&mut self, note: Note) {
         if self.notes.len() < 32 {
@@ -189,11 +223,21 @@ impl World {
     pub fn people(&self, level: u8) -> u32 {
         self.all().filter(|(_, b)| b.kind == Kind::House && b.level == level).map(|(_, b)| u32::from(b.people)).sum()
     }
-    pub fn jobs(&self, mechanics: bool) -> u32 {
-        self.all().filter(|(_, b)| b.on && b.kind.spec().mechanics == mechanics).map(|(_, b)| u32::from(b.kind.spec().workers)).sum()
+    /// Work for people who have learned this much.
+    pub fn jobs(&self, crew: u8) -> u32 {
+        self.all().filter(|(_, b)| b.on && b.kind.spec().crew == crew).map(|(_, b)| u32::from(b.kind.spec().workers)).sum()
     }
-    /// Tons on the island and tons it can carry.
+    /// What a building adds to `weight`.
+    pub fn burden(&self, kind: Kind) -> i32 {
+        if self.site == Site::Orbit { kind.spec().power } else { kind.spec().tons }
+    }
+    /// Tons on the island and tons it can carry. In orbit nothing weighs
+    /// anything, there it is the heat and what the radiators give away.
     pub fn weight(&self) -> (i32, i32) {
+        if self.site == Site::Orbit {
+            let heat = self.all().map(|(_, b)| b.kind.spec().power).sum();
+            return (heat, 100 + 150 * self.count(Kind::Radiator) as i32);
+        }
         let decks = self.fields.iter().filter(|f| f.ground == Ground::Deck).count() as i32;
         let tons: i32 = self.all().map(|(_, b)| b.kind.spec().tons).sum();
         let lifters: i32 = self.all().filter(|(_, b)| b.kind == Kind::Lifter).map(|(_, b)| 400 * i32::from(b.rate) / 1000).sum();
@@ -237,6 +281,7 @@ impl World {
     /// Something was built or removed: find out again what is connected.
     pub(super) fn lay_out(&mut self) {
         self.changed = self.changed.wrapping_add(1);
+        self.share_fields();
         self.find_ways();
         self.find_lines();
         self.find_nets();
@@ -253,8 +298,10 @@ impl World {
     pub fn advance(&mut self, ms: u64) -> u64 {
         let end = self.now + ms;
         let mut count = 0;
-        while let Some((at, event)) = self.calendar.pop_until(end) {
+        let here = self.here;
+        while let Some((at, isle, event)) = self.calendar.pop_until(end) {
             self.now = at;
+            self.enter(isle);
             count += 1;
             match event {
                 Event::Done(n, stamp) => self.finish(n, stamp),
@@ -266,8 +313,13 @@ impl World {
                 Event::Trader(n) => self.trader(n),
                 Event::Studied => self.studied(),
                 Event::Train(n) => self.train_event(n),
+                Event::Ship(n) => self.ship_event(n),
+                Event::Settle(n) => Site::from(n).into_iter().for_each(|s| self.settle(s)),
+                Event::Flight(n) => space::ALL.get(n as usize).into_iter().for_each(|m| self.landed(*m)),
+                Event::Think => self.think(),
             }
         }
+        self.enter(here);
         self.now = end;
         count
     }
@@ -281,16 +333,22 @@ impl World {
     }
 
     fn weather(&mut self) {
-        let storm = weather::storm(self.seed, self.now);
+        let storm = self.storm_at(self.now);
         if storm != self.storm {
             if storm == 0 {
                 self.say(Note::Calm);
             }
             self.storm = storm;
         }
-        let ahead = |t| weather::storm(self.seed, t);
-        if storm == 0 && ahead(self.now + 90_000) > 0 && ahead(self.now + 85_000) == 0 {
-            self.say(Note::Storm(ahead(self.now + 100_000).max(1)));
+        self.fill_stores();
+        if self.all().any(|(_, b)| b.kind == Kind::SynthHall) {
+            self.count_hands();
+        }
+        // The satellite sees them long before.
+        let early = if self.flew(Mission::Satellite) { 600_000 } else { 90_000 };
+        let ahead = |t| self.storm_at(t);
+        if storm == 0 && ahead(self.now + early) > 0 && ahead(self.now + early - 5000) == 0 {
+            self.say(Note::Storm(ahead(self.now + early + 10_000).max(1)));
         }
         self.share_energy();
         for n in 0..self.buildings.len() as u16 {
@@ -312,11 +370,11 @@ impl World {
 
     /// Start a round if material, room and speed are there.
     pub(super) fn begin(&mut self, n: u16) {
-        let hot = self.steam_wanted(n);
+        let wanted = self.building(n).is_some_and(|b| b.work.is_none()) && self.wanted(n);
         let now = self.now;
         let Some(b) = self.building_mut(n) else { return };
         let Some(r) = &b.kind.spec().recipe else { return };
-        if b.work.is_some() || !b.on || (b.kind == Kind::Boiler && !hot) {
+        if b.work.is_some() || !b.on || !wanted {
             return;
         }
         if r.takes.iter().enumerate().any(|(i, t)| b.has[i] < t.1) || r.gives.iter().enumerate().any(|(i, t)| b.done[i] + t.1 > holds(b.kind, t.0)) {
@@ -359,16 +417,19 @@ impl World {
             return;
         }
         b.work = None;
-        let boiler = b.kind == Kind::Boiler;
+        let kind = b.kind;
         for (i, t) in r.gives.iter().enumerate() {
             b.done[i] += t.1;
         }
         for t in r.gives {
             self.made[t.0 as usize] += u64::from(t.1);
         }
+        if kind == Kind::Paver {
+            self.pave(n);
+        }
         self.push_out(n);
         self.begin(n);
-        if boiler && self.building(n).is_some_and(|b| b.work.is_none()) {
+        if kind.fired() && self.building(n).is_some_and(|b| b.work.is_none()) {
             self.share_energy();
         }
     }
@@ -395,7 +456,7 @@ impl World {
     /// Material has arrived.
     pub(super) fn supplied(&mut self, n: u16) {
         self.begin(n);
-        if self.building(n).is_some_and(|b| b.kind == Kind::Boiler) {
+        if self.building(n).is_some_and(|b| b.kind.fired()) {
             self.share_energy();
         }
     }

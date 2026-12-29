@@ -104,3 +104,119 @@ fn railway(w: &mut World, m: i32) {
     }
     w.stock = [180; COUNT];
 }
+
+/// All isles with what is special about each, ships between them and rockets.
+pub fn sky() -> World {
+    use libanysky::rules::lotse::Mode;
+    use libanysky::rules::ships::Class;
+    use libanysky::rules::sites::Site;
+    use libanysky::rules::space::Mission;
+    use Kind::*;
+    let mut w = town();
+    let m = SIDE / 2;
+    let rich = |w: &mut World| {
+        w.crowns = 1_000_000;
+        w.stock = [500; COUNT];
+    };
+    let place = |w: &mut World, list: &[Kind], rows: &[i32]| {
+        for &kind in list {
+            rich(w);
+            let [_, h] = kind.spec().size;
+            let found = rows.iter().any(|row| (m - 20..m + 20).any(|x| [row - h, row + 1].into_iter().any(|y| w.run(Command::Build { kind, x, y, turn: if y > *row { 2 } else { 0 } }).is_ok())));
+            if !found {
+                println!("no room for {kind:?}");
+            }
+        }
+    };
+    let lines = |w: &mut World, rows: &[i32]| {
+        for &y in rows {
+            for x in m - 20..m + 20 {
+                w.crowns = 1_000_000;
+                let _ = w.run(Command::Road { x, y });
+                let _ = w.run(Command::Pipe { x, y });
+                let _ = w.run(Command::Cable { x, y });
+            }
+        }
+        for y in rows[0]..=rows[rows.len() - 1] {
+            let _ = w.run(Command::Road { x: m - 5, y });
+            let _ = w.run(Command::Pipe { x: m - 5, y });
+            let _ = w.run(Command::Cable { x: m - 5, y });
+        }
+    };
+    place(&mut w, &[Yard, Computer, Dock, Drones, Bakery, RadioShop, Paver], &[m - 10, m - 4, m + 2, m + 8]);
+    if w.count(Yard) == 0 {
+        for y in m - 16..m - 10 {
+            for x in m - 8..m + 8 {
+                w.fields[libanysky::rules::island::index(x, y)].ground = Ground::Deck;
+            }
+        }
+        place(&mut w, &[Yard, Computer, Drones, Paver], &[m - 10]);
+    }
+    w.advance(20_000);
+    for (site, list) in [
+        (Site::Spring, &[WaterWheel, WaterWheel, Pump, TractorYard, Acre, Acre, Acre, Bakery, House, House, Paver][..]),
+        (Site::Glass, &[DustTrap, DustTrap, GlassWorks, House, House, Boiler, Turbine]),
+        (Site::Storm, &[Wind, Wind, Catcher, Battery, SteamTank, House, Drones]),
+        (Site::Growth, &[Greenhouse, Pharmacy, House, Boiler, Turbine, Tank, House]),
+        (Site::Archive, &[Salvage, Computer, House, Boiler, Turbine, House]),
+        (Site::Launch, &[Pad, HullShop, FuelShop, SuitShop, House, House, House, Boiler, Boiler, Turbine, Turbine, Fusion]),
+    ] {
+        rich(&mut w);
+        if let Err(e) = w.run(Command::Found(site)) {
+            println!("{site:?}: {e:?}");
+        }
+        w.advance(500_000);
+        let Some(k) = w.isle_at(site) else { continue };
+        w.visit(k);
+        let rows = [m - 6, m + 2, m + 8];
+        lines(&mut w, &rows);
+        place(&mut w, list, &rows);
+        w.visit(0);
+    }
+    rich(&mut w);
+    let launch = w.isle_at(Site::Launch).unwrap_or(0);
+    for (class, to) in [(Class::Courier, 1), (Class::Freighter, 2), (Class::Liner, launch)] {
+        rich(&mut w);
+        if let Err(e) = w.run(Command::Ship { class, to }) {
+            println!("{class:?}: {e:?}");
+        }
+    }
+    let homes = |w: &mut World| {
+        for (n, b) in w.buildings.iter_mut().enumerate().filter_map(|(n, b)| Some((n, b.as_mut()?))) {
+            if b.kind == House {
+                b.level = 1 + (n % 4) as u8;
+                b.people = libanysky::rules::people::beds(b.level);
+            }
+            if matches!(b.kind, Boiler | TractorYard | Acre) {
+                b.has = [900, 900];
+            }
+        }
+    };
+    for k in 0..w.isles.len() as u8 {
+        w.visit(k);
+        homes(&mut w);
+        rich(&mut w);
+        let _ = w.run(Command::Road { x: 1, y: 1 });
+    }
+    w.visit(launch);
+    w.advance(20_000);
+    rich(&mut w);
+    if let Err(e) = w.run(Command::Launch(Mission::Station)) {
+        println!("station: {e:?}");
+    }
+    w.advance(310_000);
+    if let Some(k) = w.isle_at(Site::Orbit) {
+        w.visit(k);
+        let rows = [m - 6, m + 2];
+        lines(&mut w, &rows);
+        place(&mut w, &[Solar, Solar, Radiator, Radiator, SynthHall, CrystalOven, Computer, Battery], &rows);
+    }
+    w.visit(0);
+    for task in 0..3 {
+        let _ = w.run(Command::Allow { task, mode: Mode::Ask });
+    }
+    rich(&mut w);
+    w.advance(60_000);
+    w.notes.clear();
+    w
+}

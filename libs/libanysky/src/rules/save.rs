@@ -8,16 +8,24 @@ use super::goods::{self, Good};
 use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
 use super::people::beds;
+use super::lotse::{self, Mode, Rule};
+use super::people::NEED;
 use super::rails::Train;
 use super::research;
+use super::ships::{Ship, CLASSES, MOST as SHIPS};
+use super::sites::{self, Isle, Site};
+use super::space;
 use super::time::{Calendar, Event};
 use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 2;
-/// Without the railway.
+pub const VERSION: u16 = 3;
+/// Without the railway, and without other isles.
 const FIRST: u16 = 1;
+const SINGLE: u16 = 2;
+/// Goods, needs, kinds and topics there were at that time.
+const OLD: [usize; 4] = [15, 5, 25, 15];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -40,7 +48,8 @@ impl Out {
     }
 }
 
-struct In<'a>(&'a [u8]);
+/// The bytes and how many goods, needs, kinds and topics their game knew.
+struct In<'a>(&'a [u8], [usize; 4]);
 
 impl In<'_> {
     fn num(&mut self) -> Option<u64> {
@@ -63,7 +72,7 @@ impl In<'_> {
         self.upto(most.min(65535)).map(|v| v as u16)
     }
     fn load(&mut self) -> Option<Option<(Good, u16)>> {
-        let (g, n) = (self.upto(goods::COUNT as u64)?, self.small(1000)?);
+        let (g, n) = (self.upto(self.1[0] as u64)?, self.small(1000)?);
         Some(if g == 0 { None } else { Some((Good::from(g as u8 - 1)?, n)) })
     }
 }
@@ -72,24 +81,27 @@ fn checksum(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811C_9DC5, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193))
 }
 
-pub fn write(w: &World) -> Vec<u8> {
-    let mut o = Out(Vec::new());
-    o.0.extend_from_slice(MAGIC);
-    o.0.extend_from_slice(&VERSION.to_le_bytes());
-    for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, u64::from(w.known)] {
-        o.num(v);
-    }
-    w.stock.iter().for_each(|n| o.num((*n).max(0) as u64));
-    w.made.iter().for_each(|n| o.num(*n));
+fn write_orders(o: &mut Out, w: &World) {
     for t in &w.orders {
         o.num(match t.deal { Deal::None => 0, Deal::Sell => 1, Deal::Buy => 2 });
         o.num(u64::from(t.level));
     }
-    let (topic, since, until) = w.studying.map_or((0, 0, 0), |(t, a, b)| (t as u64 + 1, a, b));
-    [topic, since, until].iter().for_each(|v| o.num(*v));
+}
+
+fn write_isle(o: &mut Out, w: &World) {
+    o.num(w.site as u64);
+    w.stock.iter().for_each(|n| o.num((*n).max(0) as u64));
+    write_orders(o, w);
     for f in &w.fields {
-        let ground = match f.ground { Ground::Sky => 0, Ground::Rock => 1, Ground::Deck => 2 };
-        let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Belt(s) => 2 + s, Top::Splitter(s) => 6 + s, Top::Rail => 10, Top::Crossing => 11 };
+        let ground = match f.ground { Ground::Sky => 0, Ground::Rock => 1, Ground::Deck => 2, Ground::Water => 3 };
+        let top = match f.top {
+            Top::Free => 0,
+            Top::Road => if f.paved { 12 } else { 1 },
+            Top::Belt(s) => 2 + s,
+            Top::Splitter(s) => 6 + s,
+            Top::Rail => 10,
+            Top::Crossing => if f.paved { 13 } else { 11 },
+        };
         o.0.push(ground | top << 2 | f.above << 6);
         if (2..10).contains(&top) {
             o.good(f.item.map(|t| (t.good, u16::from(t.stuck) | u16::from(t.from) << 1)));
@@ -121,26 +133,9 @@ pub fn write(w: &World) -> Vec<u8> {
             o.num(c.since);
             o.num(c.until);
         }
+        o.num(u64::from(b.charge));
+        o.num(u64::from(b.paused));
     }
-    let mut events: Vec<_> = w.calendar.heap.iter().map(|e| e.0).collect();
-    events.sort_unstable();
-    o.num(events.len() as u64);
-    for (at, _, event) in events {
-        o.num(at);
-        let (kind, a, b) = match event {
-            Event::Done(n, s) => (0, n, s),
-            Event::Belt(n) => (1, n, 0),
-            Event::Cart(n, c) => (2, n, u32::from(c)),
-            Event::House(n) => (3, n, 0),
-            Event::Weather => (4, 0, 0),
-            Event::Minute => (5, 0, 0),
-            Event::Trader(n) => (6, n, 0),
-            Event::Studied => (7, 0, 0),
-            Event::Train(n) => (8, n, 0),
-        };
-        [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
-    }
-    // Last, so that older worlds only lack an end.
     o.num(w.trains.len() as u64);
     for t in &w.trains {
         let Some(t) = t else {
@@ -151,6 +146,74 @@ pub fn write(w: &World) -> Vec<u8> {
             o.num(v);
         }
         t.way.iter().chain(&t.load).for_each(|v| o.num(u64::from(*v)));
+    }
+    o.num(w.rules.len() as u64);
+    for r in &w.rules {
+        [r.good as u64, u64::from(r.above), u64::from(r.level), r.kind as u64, u64::from(r.on)].iter().for_each(|v| o.num(*v));
+    }
+}
+
+fn write_span(o: &mut Out, span: Option<(u64, u64)>) {
+    let (since, until) = span.map_or((0, 0), |s| (s.0, s.1 + 1));
+    o.num(until);
+    o.num(since);
+}
+
+/// The world is only borrowed as mutable to look at one isle after the other,
+/// it is the same afterwards.
+pub fn write(w: &mut World) -> Vec<u8> {
+    let mut o = Out(Vec::new());
+    o.0.extend_from_slice(MAGIC);
+    o.0.extend_from_slice(&VERSION.to_le_bytes());
+    for v in [u64::from(w.seed), w.now, w.crowns as u64, w.earned as u64, u64::from(w.known)] {
+        o.num(v);
+    }
+    w.made.iter().for_each(|n| o.num(*n));
+    let (topic, since, until) = w.studying.map_or((0, 0, 0), |(t, a, b)| (t as u64 + 1, a, b));
+    [topic, since, until].iter().for_each(|v| o.num(*v));
+    o.num(w.isles.len() as u64);
+    w.everywhere(|w| write_isle(&mut o, w));
+    o.num(u64::from(w.here));
+    w.settling.iter().chain(&w.flights).for_each(|s| write_span(&mut o, *s));
+    w.flown.iter().for_each(|n| o.num(u64::from(*n)));
+    o.num(u64::from(w.ending));
+    let l = &w.lotse;
+    l.modes.iter().for_each(|m| o.num(*m as u64));
+    l.rounds.iter().chain(&[l.count, l.free, l.own, l.deeds]).for_each(|n| o.num(u64::from(*n)));
+    o.num(w.ships.len() as u64);
+    for s in &w.ships {
+        let Some(s) = s else {
+            o.num(0);
+            continue;
+        };
+        for v in [1 + s.class as u64, u64::from(s.ends[0]), u64::from(s.ends[1]), u64::from(s.at), u64::from(s.stands), u64::from(s.new), s.since, s.until, u64::from(s.level), u64::from(s.trips)] {
+            o.num(v);
+        }
+        s.load.iter().for_each(|n| o.num(u64::from(*n)));
+        s.cargo.iter().for_each(|n| o.num(u64::from(*n)));
+    }
+    let mut events: Vec<_> = w.calendar.heap.iter().map(|e| e.0).collect();
+    events.sort_unstable();
+    o.num(events.len() as u64);
+    for (at, _, isle, event) in events {
+        o.num(at);
+        o.num(u64::from(isle));
+        let (kind, a, b) = match event {
+            Event::Done(n, s) => (0, n, s),
+            Event::Belt(n) => (1, n, 0),
+            Event::Cart(n, c) => (2, n, u32::from(c)),
+            Event::House(n) => (3, n, 0),
+            Event::Weather => (4, 0, 0),
+            Event::Minute => (5, 0, 0),
+            Event::Trader(n) => (6, n, 0),
+            Event::Studied => (7, 0, 0),
+            Event::Train(n) => (8, n, 0),
+            Event::Ship(n) => (9, n, 0),
+            Event::Settle(n) => (10, u16::from(n), 0),
+            Event::Flight(n) => (11, u16::from(n), 0),
+            Event::Think => (12, 0, 0),
+        };
+        [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
     }
     let sum = checksum(&o.0);
     o.0.extend_from_slice(&sum.to_le_bytes());
@@ -164,31 +227,105 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     if checksum(body).to_le_bytes() != sum || !(FIRST..=VERSION).contains(&version) {
         return None;
     }
-    let mut i = In(&rest[2..]);
+    let old = version <= SINGLE;
+    let mut i = In(&rest[2..], if old { OLD } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
-    w.known = i.upto((1 << research::COUNT) - 1)? as u32;
-    for n in w.stock.iter_mut() {
+    w.known = i.upto((1 << i.1[3]) - 1)? as u32;
+    w.calendar = Calendar::default();
+    if old {
+        read_stock(&mut i, &mut w)?;
+        read_made(&mut i, &mut w)?;
+        read_orders(&mut i, &mut w)?;
+        read_study(&mut i, &mut w)?;
+        read_fields(&mut i, &mut w)?;
+        read_buildings(&mut i, &mut w, true)?;
+        read_calendar(&mut i, &mut w, true)?;
+        read_trains(&mut i, &mut w, version == FIRST)?;
+        let next = w.now + lotse::EVERY;
+        w.calendar.push(next, 0, Event::Think);
+    } else {
+        read_made(&mut i, &mut w)?;
+        read_study(&mut i, &mut w)?;
+        let count = i.upto(sites::COUNT as u64).filter(|n| *n > 0)? as u8;
+        for k in 0..count {
+            let site = Site::from(i.upto(sites::COUNT as u64 - 1)? as u8)?;
+            if (site == Site::Home) != (k == 0) || (k > 0 && w.isle_at(site).is_some()) {
+                return None;
+            }
+            if k > 0 {
+                w.isles.push(Isle { site, fields: alloc::vec![island::Field::default(); (island::SIDE * island::SIDE) as usize], hands: [250; 4], ..Isle::default() });
+            }
+            w.enter(k);
+            read_stock(&mut i, &mut w)?;
+            read_orders(&mut i, &mut w)?;
+            read_fields(&mut i, &mut w)?;
+            read_buildings(&mut i, &mut w, false)?;
+            read_trains(&mut i, &mut w, false)?;
+            w.rules.clear();
+            for _ in 0..i.upto(lotse::RULES as u64)? {
+                let rule = Rule { good: Good::from(i.upto(goods::COUNT as u64 - 1)? as u8)?, above: i.upto(1)? == 1, level: i.small(2000)?, kind: Kind::from(i.upto(super::kinds::COUNT as u64 - 1)? as u8)?, on: i.upto(1)? == 1 };
+                w.rules.push(rule);
+            }
+        }
+        let here = i.upto(u64::from(count) - 1)? as u8;
+        w.enter(here);
+        read_travels(&mut i, &mut w)?;
+        read_calendar(&mut i, &mut w, false)?;
+    }
+    if !i.0.is_empty() {
+        return None;
+    }
+    w.everywhere(|w| w.storm = w.storm_at(w.now));
+    w.everywhere(World::lay_out);
+    Some(w)
+}
+
+fn read_stock(i: &mut In, w: &mut World) -> Option<()> {
+    w.stock = [0; goods::COUNT];
+    for n in w.stock.iter_mut().take(i.1[0]) {
         *n = i.upto(1_000_000)? as i32;
     }
-    for n in w.made.iter_mut() {
+    Some(())
+}
+fn read_made(i: &mut In, w: &mut World) -> Option<()> {
+    for n in w.made.iter_mut().take(i.1[0]) {
         *n = i.upto(MOST as u64)?;
     }
-    for t in w.orders.iter_mut() {
+    Some(())
+}
+fn read_orders(i: &mut In, w: &mut World) -> Option<()> {
+    for t in w.orders.iter_mut().take(i.1[0]) {
         let deal = [Deal::None, Deal::Sell, Deal::Buy][i.upto(2)? as usize];
         *t = Order { deal, level: i.small(5000)? };
     }
-    let (topic, since, until) = (i.upto(research::COUNT as u64)?, i.upto(w.now)?, i.upto(LATEST)?);
+    Some(())
+}
+fn read_study(i: &mut In, w: &mut World) -> Option<()> {
+    let (topic, since, until) = (i.upto(i.1[3] as u64)?, i.upto(w.now)?, i.upto(LATEST)?);
     w.studying = if topic == 0 { None } else { Some((research::topic(topic as u8 - 1)?, since, until)) };
+    Some(())
+}
+
+fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
     for f in w.fields.iter_mut() {
         let (&b, rest) = i.0.split_first()?;
         i.0 = rest;
         let top = b >> 2 & 15;
         *f = island::Field {
-            ground: [Ground::Sky, Ground::Rock, Ground::Deck, Ground::Sky][(b & 3) as usize],
-            top: match top { 0 => Top::Free, 1 => Top::Road, 2..=5 => Top::Belt(top - 2), 6..=9 => Top::Splitter(top - 6), 10 => Top::Rail, 11 => Top::Crossing, _ => return None },
+            ground: [Ground::Sky, Ground::Rock, Ground::Deck, Ground::Water][(b & 3) as usize],
+            top: match top {
+                0 => Top::Free,
+                1 | 12 => Top::Road,
+                2..=5 => Top::Belt(top - 2),
+                6..=9 => Top::Splitter(top - 6),
+                10 => Top::Rail,
+                11 | 13 => Top::Crossing,
+                _ => return None,
+            },
             above: b >> 6,
+            paved: top >= 12,
             ..island::Field::default()
         };
         if f.ground == Ground::Sky && (top != 0 || f.above != 0) {
@@ -201,10 +338,14 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             f.turn = i.upto(2)? as u8;
         }
     }
+    Some(())
+}
+
+fn read_buildings(i: &mut In, w: &mut World, old: bool) -> Option<()> {
     let count = i.upto(u64::from(u16::MAX) - 1)?;
     w.buildings.clear();
     for n in 0..count {
-        let kind = i.upto(super::kinds::COUNT as u64)?;
+        let kind = i.upto(i.1[2] as u64)?;
         if kind == 0 {
             w.buildings.push(None);
             continue;
@@ -216,25 +357,29 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             *n = i.small(1000)?;
         }
         b.stamp = i.upto(u64::from(u32::MAX))? as u32;
-        b.rate = i.small(1000)?;
-        let (some, left, since, rate) = (i.upto(1)?, i.upto(1_000_000_000)?, i.upto(w.now)?, i.small(1000)?);
+        b.rate = i.small(4000)?;
+        let (some, left, since, rate) = (i.upto(1)?, i.upto(1_000_000_000)?, i.upto(w.now)?, i.small(4000)?);
         b.work = (some == 1).then_some(Work { left, since, rate });
-        b.level = i.upto(2)?.max(1) as u8;
+        b.level = i.upto(4)?.max(1) as u8;
         b.people = i.small(u64::from(beds(b.level)))?;
-        b.content = i.upto(31)? as u8;
-        for n in b.hunger.iter_mut() {
+        b.content = i.upto((1 << i.1[1]) - 1)? as u16;
+        for n in b.hunger.iter_mut().take(i.1[1]) {
             *n = i.upto(20_000)? as u32;
         }
         b.visit = i.upto(w.now + 1)?.checked_sub(1);
-        for _ in 0..i.upto(3)? {
+        for _ in 0..i.upto(4)? {
             let trip = [Trip::Idle, Trip::Out, Trip::Back][i.upto(2)? as usize];
             let (other, load) = (i.small(65535)?, i.load()?);
             let (since, until) = (i.upto(w.now)?, i.upto(LATEST)?);
             b.carts.push(Cart { trip, other, load, since, until });
         }
+        if !old {
+            b.charge = i.upto(super::energy::store(b.kind).map_or(0, |s| u64::from(s.0)))? as u32;
+            b.paused = i.upto(9)? as u8;
+        }
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
-            if f.building != 0 || f.ground == Ground::Sky || f.top != Top::Free || f.above != 0 {
+            if f.building != 0 || matches!(f.ground, Ground::Sky | Ground::Water) || f.top != Top::Free || f.above != 0 {
                 return None;
             }
             f.building = n as u16 + 1;
@@ -253,33 +398,93 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             }
         }
     }
-    w.calendar = Calendar::default();
-    let (mut ticks, mut minutes) = (0, 0);
+    Some(())
+}
+
+fn read_calendar(i: &mut In, w: &mut World, old: bool) -> Option<()> {
+    let isles = w.isles.len();
+    let (mut ticks, mut minutes, mut thoughts) = ([0; sites::COUNT], [0; sites::COUNT], 0);
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
-        let (kind, a, b) = (i.upto(8)?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
-        w.calendar.push(at, match kind {
+        let isle = if old { 0 } else { i.upto(isles as u64 - 1)? as u8 };
+        let (kind, a, b) = (i.upto(if old { 8 } else { 12 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let small = u8::try_from(a).unwrap_or(u8::MAX);
+        w.calendar.push(at, isle, match kind {
             0 => Event::Done(a, b),
             1 => Event::Belt(a),
             2 => Event::Cart(a, u8::try_from(b).ok()?),
             3 => Event::House(a),
-            4 => { ticks += 1; Event::Weather }
-            5 => { minutes += 1; Event::Minute }
+            4 => { ticks[usize::from(isle)] += 1; Event::Weather }
+            5 => { minutes[usize::from(isle)] += 1; Event::Minute }
             6 => Event::Trader(a),
             7 => Event::Studied,
-            _ => Event::Train(a),
+            8 => Event::Train(a),
+            9 => Event::Ship(a),
+            10 => Event::Settle(small),
+            11 => Event::Flight(small),
+            _ => { thoughts += 1; Event::Think }
         });
     }
-    for _ in 0..if version > FIRST { i.upto(1000)? } else { 0 } {
+    let once = |list: &[i32; sites::COUNT]| list.iter().enumerate().all(|(k, n)| *n == i32::from(k < isles));
+    (once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
+}
+
+fn read_trains(i: &mut In, w: &mut World, none: bool) -> Option<()> {
+    w.trains.clear();
+    for _ in 0..if none { 0 } else { i.upto(1000)? } {
         let t = i.upto(2)?;
-        w.trains.push(if t == 0 { None } else { Some(train(&mut i, &w, t == 2)?) });
+        w.trains.push(if t == 0 { None } else { Some(train(i, w, t == 2)?) });
     }
-    if !i.0.is_empty() || ticks != 1 || minutes != 1 {
-        return None;
+    Some(())
+}
+
+fn read_span(i: &mut In, now: u64) -> Option<Option<(u64, u64)>> {
+    let (until, since) = (i.upto(LATEST)?, i.upto(now)?);
+    Some(until.checked_sub(1).map(|u| (since, u.max(since))))
+}
+
+/// Settlers, flights, LOTSE and ships.
+fn read_travels(i: &mut In, w: &mut World) -> Option<()> {
+    for k in 0..sites::COUNT {
+        w.settling[k] = read_span(i, w.now)?;
     }
-    w.storm = super::weather::storm(w.seed, w.now);
-    w.lay_out();
-    Some(w)
+    for k in 0..space::COUNT {
+        w.flights[k] = read_span(i, w.now)?;
+    }
+    for n in w.flown.iter_mut() {
+        *n = i.upto(u64::from(u32::MAX))? as u32;
+    }
+    w.ending = i.upto(3)? as u8;
+    for m in w.lotse.modes.iter_mut() {
+        *m = [Mode::Off, Mode::Ask, Mode::Act][i.upto(2)? as usize];
+    }
+    let l = &mut w.lotse;
+    for n in l.rounds.iter_mut().chain([&mut l.count, &mut l.free, &mut l.own, &mut l.deeds]) {
+        *n = i.upto(u64::from(u32::MAX) / 2)? as u32;
+    }
+    let isles = w.isles.len() as u64;
+    for _ in 0..i.upto(SHIPS as u64)? {
+        let class = i.upto(CLASSES.len() as u64)?;
+        if class == 0 {
+            w.ships.push(None);
+            continue;
+        }
+        let mut s = Ship {
+            class: CLASSES[class as usize - 1], ends: [i.upto(isles - 1)? as u8, i.upto(isles - 1)? as u8], at: i.upto(1)? as u8, stands: i.upto(1)? == 1, new: i.upto(1)? == 1,
+            since: i.upto(w.now)?, until: i.upto(LATEST)?, level: i.upto(3)? as u8, trips: i.upto(u64::from(u32::MAX))? as u32, load: [0; goods::COUNT], cargo: [0; goods::COUNT],
+        };
+        for n in s.load.iter_mut() {
+            *n = i.small(1000)?;
+        }
+        for n in s.cargo.iter_mut() {
+            *n = i.upto(2)? as u8;
+        }
+        if s.ends[0] == s.ends[1] || s.until < s.since || s.load.iter().map(|n| u32::from(*n)).sum::<u32>() > u32::from(s.space()) {
+            return None;
+        }
+        w.ships.push(Some(s));
+    }
+    Some(())
 }
 
 fn train(i: &mut In, w: &World, large: bool) -> Option<Train> {
@@ -301,7 +506,7 @@ fn train(i: &mut In, w: &World, large: bool) -> Option<Train> {
         }
         t.way.push(f);
     }
-    for n in t.load.iter_mut() {
+    for n in t.load.iter_mut().take(i.1[0]) {
         *n = i.small(1000)?;
     }
     (t.count() <= Train::space(large)).then_some(t)

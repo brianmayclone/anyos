@@ -12,22 +12,36 @@ pub struct Goal {
     pub reached: fn(&World) -> bool,
 }
 
-pub static GOALS: [Goal; 15] = [
+pub static GOALS: [Goal; 29] = [
     Goal { title: "Wasser fangen", text: "Baue einen Kondensator an die Straße. Karren holen das Wasser ins Lager.", reached: |w| w.made[Good::Water as usize] >= 1 },
     Goal { title: "Algen züchten", text: "Baue einen Algentank an die Straße. Er bekommt Wasser aus dem Lager.", reached: |w| w.made[Good::Algae as usize] >= 1 },
     Goal { title: "Nahrung kochen", text: "Eine Garküche macht aus Algen und Wasser Nahrung.", reached: |w| w.made[Good::Food as usize] >= 1 },
-    Goal { title: "Schrauber anwerben", text: "Baue drei Wohnhäuser an die Straße. Ohne Hände laufen Maschinen langsam.", reached: |w| w.people(1) + w.people(2) >= 20 },
+    Goal { title: "Schrauber anwerben", text: "Baue drei Wohnhäuser an die Straße. Ohne Hände laufen Maschinen langsam.", reached: |w| w.settlers(1) >= 20 },
     Goal { title: "Schrott fischen", text: "Schrottfänger brauchen den Inselrand. Verlängere die Straße dorthin.", reached: |w| w.made[Good::Scrap as usize] >= 5 },
     Goal { title: "Feuer machen", text: "Brikettpresse und Dampfkessel bauen, dann ein Rohr zu einem Sortierwerk legen.", reached: |w| w.made[Good::Steel as usize] >= 1 },
     Goal { title: "Messing schmelzen", text: "Die Messinghütte braucht Buntmetall und Dampf.", reached: |w| w.made[Good::Brass as usize] >= 5 },
     Goal { title: "Das erste Getriebe", text: "Stahl und Messing werden in der Getriebewerkstatt zu Getrieben.", reached: |w| w.made[Good::Gear as usize] >= 1 },
-    Goal { title: "Handel treiben", text: "Baue einen Lufthafen an den Rand und lege im Handel fest, was verkauft wird.", reached: |w| w.all().any(|(_, b)| b.visit.is_some()) },
+    Goal { title: "Handel treiben", text: "Baue einen Lufthafen an den Rand und lege im Handel fest, was verkauft wird.", reached: |w| w.everyone().any(|b| b.visit.is_some()) },
     Goal { title: "Forschen", text: "Baue ein Labor und erforsche die Werkstätten.", reached: |w| w.knows(Topic::Workshops) },
     Goal { title: "Mechaniker ausbilden", text: "Stelle Kleidung und Werkzeug her und erforsche die Mechaniker.", reached: |w| w.knows(Topic::Mechanics) },
-    Goal { title: "Ein besseres Haus", text: "Wähle ein volles, zufriedenes Haus und werte es auf.", reached: |w| w.people(2) > 0 },
+    Goal { title: "Ein besseres Haus", text: "Wähle ein volles, zufriedenes Haus und werte es auf.", reached: |w| w.settlers(2) > 0 },
     Goal { title: "Auf Schienen", text: "Erforsche die Eisenbahn. Ein Bahnhof beim Lager, einer bei fernen Maschinen, dazwischen Gleise und ein Zug.", reached: |w| w.trains.iter().flatten().any(|t| t.trips > 1) },
     Goal { title: "Unter Strom", text: "Erforsche Windkraft oder Turbinen und baue ein Röhrenwerk. Halte Dampf für Stürme bereit.", reached: |w| w.made[Good::Tube as usize] >= 1 },
+    Goal { title: "Feste Straßen", text: "Erforsche den Straßenbau. Ein Walzenschuppen mit Schrott macht alle Wege schneller.", reached: |w| w.fields.iter().filter(|f| f.paved).count() >= 10 },
+    Goal { title: "Das Feld bestellen", text: "Lege Äcker auf festen Boden und stelle einen Schlepperhof daneben.", reached: |w| w.made[Good::Grain as usize] >= 10 },
+    Goal { title: "Vorrat an Kraft", text: "Ein Druckkessel oder eine Batterie überbrückt Lücken. Fülle einen davon.", reached: |w| w.everyone().any(|b| b.charge >= 3000) },
+    Goal { title: "Zu neuen Inseln", text: "Baue eine Werft an den Rand und schicke über die Karte Siedler los.", reached: |w| w.isles.len() > 1 },
+    Goal { title: "Die erste Linie", text: "Baue auf der Karte ein Luftschiff und sage ihm, was es laden soll.", reached: |w| w.ships.iter().flatten().any(|s| s.trips >= 2) },
+    Goal { title: "Der Bach", text: "Baue auf der Quellinsel ein Wasserrad. Es läuft Tag und Nacht.", reached: |w| w.everyone().any(|b| b.kind == Kind::WaterWheel) },
     Goal { title: "Ein Kern für LOTSE", text: "Baue im Kernwerk den ersten Rechenkern.", reached: |w| w.made[Good::Core as usize] >= 1 },
+    Goal { title: "Signaltechniker", text: "Radios und Brot bringen Mechaniker auf die dritte Stufe.", reached: |w| w.settlers(3) > 0 },
+    Goal { title: "Ohne Straßen", text: "Ein Drohnenturm versorgt alles im Umkreis durch die Luft.", reached: |w| w.everyone().any(|b| b.kind == Kind::Drones) },
+    Goal { title: "LOTSE wecken", text: "Baue ein Rechenwerk und gib LOTSE eine Aufgabe.", reached: |w| w.lotse.deeds > 0 },
+    Goal { title: "Alte Heilkunst", text: "Auf der Gewächsinsel wachsen Kräuter. Die Apotheke macht daraus Medizin.", reached: |w| w.made[Good::Medicine as usize] >= 1 },
+    Goal { title: "Der erste Start", text: "Besiedle das Startfeld, baue den Startturm und starte den Satelliten.", reached: |w| w.flew(super::space::Mission::Satellite) },
+    Goal { title: "Über dem Wetter", text: "20 Orbitalisten bringen die Station in den Orbit.", reached: |w| w.flew(super::space::Mission::Station) },
+    Goal { title: "Steine vom Himmel", text: "Hole Iridium von den Asteroiden, bringe es mit der Fähre hoch und züchte Kristalle.", reached: |w| w.made[Good::Crystal as usize] >= 1 },
+    Goal { title: "Das Fernschiff", text: "30 Kristalle und alles, was wir können. Finde heraus, warum LOTSE verstummte.", reached: |w| w.ending > 0 },
 ];
 
 /// The first goal that is still open, with its number.
@@ -46,8 +60,27 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
     if !b.on {
         return Some(("Abgeschaltet", None));
     }
-    if matches!(b.kind, Kind::Heart | Kind::Depot) {
+    if matches!(b.kind, Kind::Heart | Kind::Depot | Kind::Radiator) {
         return None;
+    }
+    if matches!(b.kind, Kind::SteamTank | Kind::Battery) {
+        return match world.net_of(n, b.kind == Kind::Battery) {
+            None if b.kind == Kind::Battery => Some(("Kein Kabel angeschlossen", None)),
+            None => Some(("Kein Rohr angeschlossen", None)),
+            _ => (b.charge == 0).then_some(("Leer: Es bleibt nichts übrig", None)),
+        };
+    }
+    if b.kind == Kind::Drones && world.storm >= 2 {
+        return Some(("Sturm: Die Drohnen sind gelandet", None));
+    }
+    if b.kind == Kind::Acre && !world.tended(n) {
+        return Some((if b.near.is_empty() { "Kein Schlepperhof hat Zeit dafür" } else { "Der Schlepper hat kein Feuer" }, None));
+    }
+    if matches!(b.kind, Kind::Computer | Kind::SynthHall | Kind::Fusion) {
+        let (gives, asks) = world.thinking();
+        if b.kind != Kind::Computer && gives < asks {
+            return Some(("Zu wenig Rechenleistung", None));
+        }
     }
     if b.kind == Kind::Station {
         let Some(line) = world.line_of(n) else { return Some(("Kein Gleis am Bahnhof", None)) };
@@ -86,15 +119,19 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
                 let full = world.stock[t.0 as usize] >= world.room();
                 return Some(if full { ("Lager voll mit", Some(t.0)) } else { ("Abholung stockt: mehr Lager bauen", None) });
             }
-            if b.kind == Kind::Boiler {
-                return Some(("Niemand braucht Dampf", None));
+            match b.kind {
+                Kind::Boiler => return Some(("Niemand braucht Dampf", None)),
+                Kind::Fusion => return Some(("Kein Kabel oder kein Verbraucher", None)),
+                Kind::Paver => return Some(("Alle Straßen sind fest", None)),
+                Kind::TractorYard => return Some(("Kein Acker im Umkreis von 10 Feldern", None)),
+                _ => {}
             }
         }
     } else if b.kind == Kind::Dock && world.way_to_depot(n).is_none() {
         return Some(("Keine Straße zum Lager", None));
     }
-    if s.workers > 0 && world.hands[usize::from(s.mechanics)] < 900 {
-        return Some((if s.mechanics { "Zu wenig Mechaniker" } else { "Zu wenig Arbeiter" }, None));
+    if s.workers > 0 && world.hands[usize::from(s.crew)] < 900 {
+        return Some((["Zu wenig Arbeiter", "Zu wenig Mechaniker", "Zu wenig Signaltechniker", "Zu wenig Orbitalisten"][usize::from(s.crew & 3)], None));
     }
     None
 }

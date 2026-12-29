@@ -5,7 +5,8 @@
 //!   anysky-host --shots folder [script]      no window: do what the script says
 //!
 //! A script has one step a line:
-//!   size 1280 800      demo | new [seed] | load file | save file
+//!   size 1280 800      demo | sky | new [seed] | load file | save file
+//!   visit Spring       look at another isle (after sky)
 //!   wait 2.5           seconds of the game, drawn at 30 pictures a second
 //!   move x y           press left|right|middle     release left|right|middle
 //!   click x y          drag x y x y                wheel 1
@@ -14,6 +15,7 @@
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
+//!   noon               let time pass until it is bright and calm
 //!   storm 3            let time pass until a storm of this strength
 //!   show Tractor x y z turn roll    also LargeEngine, SmallEngine, Track, Ship: put it there
 //!   bare               without the plates in front
@@ -89,7 +91,7 @@ fn map(w: &World) {
 
 fn tell(w: &World) {
     let goal = goals::next(w).map_or(String::from("all goals reached"), |(n, g)| format!("goal {}: {}", n + 1, g.title));
-    println!("{} s, {} crowns, people {} / {} jobs, weight {:?}, {goal}", w.now / 1000, w.crowns, w.people(1) + w.people(2), w.jobs(false) + w.jobs(true), w.weight());
+    println!("{} s, {} crowns, people {} / {} jobs, weight {:?}, {goal}", w.now / 1000, w.crowns, (1..=4).map(|l| w.people(l)).sum::<u32>(), (0..4).map(|c| w.jobs(c)).sum::<u32>(), w.weight());
     println!("   stock: {}", goods::ALL.iter().filter(|g| w.stock[**g as usize] > 0).map(|g| format!("{} {}", g.name(), w.stock[*g as usize])).collect::<Vec<_>>().join(", "));
     for (n, b) in w.all() {
         if let Some((text, good)) = goals::trouble(w, n) {
@@ -115,9 +117,16 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.frame(0.0);
             }
             "demo" => stage.settle(demo::town()),
+            "sky" => stage.settle(demo::sky()),
+            "visit" => {
+                let w = &mut stage.session.world;
+                let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
+                let k = w.isle_at(site).expect("nobody lives there");
+                w.visit(k);
+            }
             "new" => stage.settle(World::new(words.get(1).and_then(|w| w.parse().ok()).unwrap_or(1))),
             "load" => stage.settle(save::read(&std::fs::read(word(1)).unwrap()).expect("damaged save")),
-            "save" => std::fs::write(folder.join(word(1)), save::write(&stage.session.world)).unwrap(),
+            "save" => std::fs::write(folder.join(word(1)), save::write(&mut stage.session.world)).unwrap(),
             "wait" => (0..(num(1) * 30.0).ceil() as usize).for_each(|_| stage.frame(1.0 / 30.0)),
             "move" => stage.session.input(Input::Move(num(1), num(2))),
             "field" => over(stage, num(1), num(2)),
@@ -154,6 +163,12 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");
                 stage.session.world.orders[good as usize] = Order { deal: Deal::Sell, level: num(2) as u16 };
             }
+            "noon" => {
+                let w = &mut stage.session.world;
+                while w.storm > 0 || w.now % libanysky::rules::weather::DAY < 60_000 || w.now % libanysky::rules::weather::DAY > 200_000 {
+                    w.advance(1000);
+                }
+            }
             "storm" => {
                 while stage.session.world.storm < num(1) as u8 {
                     stage.session.world.advance(1000);
@@ -168,6 +183,10 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Track" => Craft::Track,
                     "People" => Craft::People(1),
                     "Finer" => Craft::People(2),
+                    "Signallers" => Craft::People(3),
+                    "Divers" => Craft::People(4),
+                    "Rocket" => Craft::Rocket,
+                    "Farship" => Craft::Farship,
                     _ => Craft::Ship(0),
                 };
                 stage.session.show(craft, [num(2), num(3), num(4)], num(5), num(6));
@@ -219,8 +238,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "icons" => {
                 let pixels = libanysky::view::plates::icons();
-                let side = ((pixels.len() / 4) as f64).sqrt() as u32;
-                let mut out = png::Encoder::new(std::fs::File::create(folder.join("icons.png")).unwrap(), side, side);
+                let [w, h] = libanysky::view::plates::ICON_PAGE.map(|n| n as u32);
+                let mut out = png::Encoder::new(std::fs::File::create(folder.join("icons.png")).unwrap(), w, h);
                 out.set_color(png::ColorType::Rgba);
                 out.write_header().unwrap().write_image_data(&pixels).unwrap();
             }
@@ -276,9 +295,9 @@ fn play(path: &str) {
     let options = minifb::WindowOptions { resize: true, ..Default::default() };
     let mut window = minifb::Window::new("anySky", w, h, options).expect("no window");
     window.set_target_fps(60);
-    let keep = |s: &Session| {
+    let keep = |s: &mut Session| {
         let new = format!("{path}.new");
-        if let Err(e) = std::fs::write(&new, save::write(&s.world)).and_then(|()| std::fs::rename(&new, path)) {
+        if let Err(e) = std::fs::write(&new, save::write(&mut s.world)).and_then(|()| std::fs::rename(&new, path)) {
             eprintln!("{path}: {e}");
         }
     };
@@ -321,10 +340,10 @@ fn play(path: &str) {
         window.update_with_buffer(&picture, w, h).unwrap();
         if saved.elapsed().as_secs() >= 60 {
             saved = Instant::now();
-            keep(&stage.session);
+            keep(&mut stage.session);
         }
     }
-    keep(&stage.session);
+    keep(&mut stage.session);
 }
 
 fn key(k: minifb::Key) -> Option<Key> {

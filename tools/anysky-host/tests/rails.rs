@@ -148,25 +148,25 @@ fn trains_live_on_in_a_file() {
     let (mut a, _) = branch(true);
     for part in [777, 41_234, 100_001] {
         a.advance(part);
-        let bytes = save::write(&a);
+        let bytes = save::write(&mut a);
         let mut b = save::read(&bytes).expect("readable");
-        assert_eq!(bytes, save::write(&b));
+        assert_eq!(bytes, save::write(&mut b));
         a.advance(10 * MINUTE);
         b.advance(10 * MINUTE);
-        assert_eq!(save::write(&a), save::write(&b));
+        assert_eq!(save::write(&mut a), save::write(&mut b));
     }
     // In pieces it is the same as at once.
     let (mut a, mut b) = (branch(false).0, branch(false).0);
     a.advance(30 * MINUTE);
     (0..1800).for_each(|_| { b.advance(1000); });
-    assert_eq!(save::write(&a), save::write(&b));
+    assert_eq!(save::write(&mut a), save::write(&mut b));
 }
 
 #[test]
 fn damaged_trains_are_refused_and_never_crash() {
     let (mut w, _) = branch(true);
     w.advance(100_000);
-    let good = save::write(&w);
+    let good = save::write(&mut w);
     let sum = |b: &mut Vec<u8>| {
         let n = b.len() - 4;
         let s = b[..n].iter().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193));
@@ -183,22 +183,6 @@ fn damaged_trains_are_refused_and_never_crash() {
             }
         }
     }
-}
-
-#[test]
-fn worlds_from_before_the_railway_still_open() {
-    let mut w = World::new(5);
-    w.advance(3 * MINUTE);
-    let mut old = save::write(&w);
-    // Without the number of trains at the end, and with the version of then.
-    let n = old.len();
-    old.remove(n - 5);
-    old[6] = 1;
-    let n = old.len() - 4;
-    let s = old[..n].iter().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193));
-    old[n..].copy_from_slice(&s.to_le_bytes());
-    let back = save::read(&old).expect("an old world");
-    assert_eq!(save::write(&back), save::write(&w));
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! Everything that drives, walks and flies: carts, tractors, the roller,
-//! residents and airships.
+//! Everything that drives, walks and flies: carts, tractors, residents and
+//! airships.
 
 use alloc::vec::Vec;
 
@@ -17,7 +17,6 @@ use crate::rules::{trade, Kind, World};
 impl Painter {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn traffic(&self, world: &World, by: &Looker, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, night: f32, light: V3) {
-        let mut longest: Option<&[[i32; 2]]> = None;
         for (d, depot) in world.all().filter(|(_, b)| b.kind == Kind::Depot) {
             for (c, cart) in depot.carts.iter().enumerate() {
                 let way = depot.reach.iter().find(|r| r.0 == cart.other).map(|r| &r.2[..]);
@@ -56,28 +55,6 @@ impl Painter {
                     let pipe = point(&m, if c == 1 { [0.50, 0.70, 0.0] } else { [0.28, 0.48, 0.0] });
                     smoke.puffs(face, pipe, t * 1.7 + c as f32 * 0.4 + f32::from(d), c == 1, 0.3, light);
                 }
-            }
-            for r in &depot.reach {
-                if longest.is_none_or(|l| r.2.len() > l.len()) {
-                    longest = Some(&r.2);
-                }
-            }
-        }
-        // The roller has a long way and all the time in the world.
-        let roller = longest.filter(|w| w.len() > 5).and_then(|way| {
-            let whole = way.len() as f32 * 3.0;
-            let k = fract(t / (2.0 * whole)) * 2.0;
-            let (k, dir) = if k < 1.0 { (k, 1.0) } else { (2.0 - k, -1.0) };
-            let (p, turn) = along(way, k, dir, 0.22);
-            Some((way, k, dir, p, turn, by.dot(p, 1.4)?))
-        });
-        if let Some((way, k, dir, p, turn, dot)) = roller {
-            s.dot = dot;
-            let m = mul(&moved(p), &turned(1, turn));
-            s.within(m, |s| vehicles::roller(s, k * way.len() as f32 * dir));
-            below.below(p, turn, [1.2, 0.6], 0.7);
-            if !signs && !self.simple {
-                smoke.puffs(face, point(&m, [0.36, 0.72, 0.0]), t, true, 0.4, light);
             }
         }
         // People walk between home and depot. At night most stay in.
@@ -215,7 +192,7 @@ impl Painter {
 
 /// The place on a way from 0 to 1 and the direction there. Everybody keeps to
 /// the right by `lane`.
-fn along(way: &[[i32; 2]], k: f32, dir: f32, lane: f32) -> (V3, f32) {
+pub(super) fn along(way: &[[i32; 2]], k: f32, dir: f32, lane: f32) -> (V3, f32) {
     let last = way.len() - 1;
     let at = |k: f32| {
         let k = k.clamp(0.0, last as f32);

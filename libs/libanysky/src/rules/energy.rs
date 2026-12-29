@@ -8,11 +8,11 @@ use alloc::vec::Vec;
 use super::island::{index, inside, place, CABLE, PIPE};
 use super::kinds::Kind;
 use super::research::Topic;
-use super::weather;
 use super::world::World;
 
 pub const BOILER: i32 = 100;
 pub const TURBINE: i32 = 60;
+pub const FUSION: i32 = 1000;
 /// Pipes that lose one kilowatt together.
 const LOSS: i32 = 4;
 
@@ -25,14 +25,23 @@ pub struct Net {
     pub demand: i32,
     /// What everybody gets of what they need, in thousandths.
     pub share: u16,
+    /// What flows into the stores of the net, or out of them below zero.
+    pub flow: i32,
 }
+
+/// Kilojoules a store holds and the most it gives or takes at once.
+pub fn store(kind: Kind) -> Option<(u32, i32)> {
+    match kind {
+        Kind::SteamTank => Some((8000, 100)),
+        Kind::Battery => Some((6000, 100)),
+        _ => None,
+    }
+}
+/// Seconds between two looks at the stores.
+const BEAT: i32 = 5;
 
 fn uses(kind: Kind, power: bool) -> i32 {
     if power { kind.spec().power } else { kind.spec().steam }
-}
-fn joins(kind: Kind, power: bool) -> bool {
-    let source = if power { matches!(kind, Kind::Turbine | Kind::Wind | Kind::Solar) } else { kind == Kind::Boiler };
-    source || uses(kind, power) > 0
 }
 
 impl World {
@@ -64,7 +73,7 @@ impl World {
                             open.push(k);
                         }
                         let n = f.building.wrapping_sub(1);
-                        let Some(b) = self.building(n).filter(|b| f.building > 0 && joins(b.kind, power) && !taken[n as usize]) else { continue };
+                        let Some(b) = self.building(n).filter(|b| f.building > 0 && b.kind.joins(power) && !taken[n as usize]) else { continue };
                         taken[n as usize] = true;
                         net.members.push(n);
                         // A machine passes on what its other sides touch.
@@ -87,9 +96,30 @@ impl World {
         self.nets.iter().find(|t| t.power == power && t.members.binary_search(&n).is_ok())
     }
 
-    /// Whether anybody waits for the steam of this boiler.
-    pub(super) fn steam_wanted(&self, n: u16) -> bool {
-        self.net_of(n, false).is_some_and(|t| t.demand > 0)
+    /// Fill gaps from the stores of a net, or fill them with what is left.
+    fn balance(&self, net: &mut Net) {
+        let (mut gives, mut takes) = (0, 0);
+        for b in net.members.iter().filter_map(|n| self.building(*n)) {
+            let Some((most, limit)) = store(b.kind) else { continue };
+            gives += limit.min(b.charge as i32 / BEAT);
+            takes += limit.min((most - b.charge) as i32 / BEAT);
+        }
+        net.flow = if net.demand > net.supply { -gives.min(net.demand - net.supply) } else { takes.min(net.supply - net.demand) };
+        net.supply -= net.flow.min(0);
+    }
+    /// Five seconds have passed for the stores.
+    pub(super) fn fill_stores(&mut self) {
+        for k in 0..self.nets.len() {
+            let mut left = self.nets[k].flow * BEAT;
+            for i in 0..self.nets[k].members.len() {
+                let n = self.nets[k].members[i];
+                let Some(b) = self.building_mut(n) else { continue };
+                let Some((most, limit)) = store(b.kind) else { continue };
+                let step = left.clamp(-(b.charge as i32).min(limit * BEAT), ((most - b.charge) as i32).min(limit * BEAT));
+                b.charge = (b.charge as i32 + step) as u32;
+                left -= step;
+            }
+        }
     }
 
     /// Share steam and current anew and set the speed of every machine.
@@ -108,13 +138,15 @@ impl World {
             net.demand -= resting * Kind::Turbine.spec().steam;
             let hot = net.members.iter().filter(|&&n| self.building(n).is_some_and(|b| b.kind == Kind::Boiler && b.work.is_some())).count() as i32;
             net.supply = (hot * BOILER - net.lines / LOSS).max(0);
+            self.balance(net);
             net.share = share(net.supply, net.demand);
         }
         let hands = self.hands;
-        let level = |b: &super::world::Building| i32::from(if b.kind.spec().workers == 0 { 1000 } else { hands[usize::from(b.kind.spec().mechanics)] });
+        let level = |b: &super::world::Building| i32::from(if b.kind.spec().workers == 0 { 1000 } else { hands[usize::from(b.kind.spec().crew)] });
         let steam_for = |nets: &[Net], n: u16| nets.iter().find(|t| !t.power && t.members.binary_search(&n).is_ok()).map_or(0, |t| i32::from(t.share));
         let mut rates: Vec<(u16, u16)> = Vec::new();
-        let (wind, sun) = (weather::wind(self.seed, self.now), weather::sun(self.now));
+        let (wind, sun) = (self.wind(), self.sun());
+        let mind = { let (gives, asks) = self.thinking(); share(gives, asks) };
         let left = match self.storm {
             3 if self.knows(Topic::Shield) => 500,
             3 => 0,
@@ -131,6 +163,11 @@ impl World {
                     Kind::Turbine if nets[k].demand > 0 => TURBINE * steam_for(&nets, n) / 1000,
                     Kind::Wind => wind,
                     Kind::Solar => 40 * sun / 1000,
+                    Kind::WaterWheel => 50,
+                    Kind::Fusion if b.work.is_some() => {
+                        supply += FUSION * level(b) / 1000 * i32::from(mind) / 1000;
+                        continue;
+                    }
                     _ => continue,
                 };
                 let gives = gives * level(b) / 1000;
@@ -138,10 +175,15 @@ impl World {
                 rates.push((n, (gives * 1000 / 60).clamp(0, 1000) as u16));
             }
             nets[k].supply = supply * left / 1000;
+            if left > 0 {
+                self.balance(&mut nets[k]);
+            } else {
+                nets[k].flow = 0;
+            }
             nets[k].share = share(nets[k].supply, nets[k].demand);
         }
         for (n, b) in self.all() {
-            if matches!(b.kind, Kind::Turbine | Kind::Wind | Kind::Solar) {
+            if b.kind.dynamo() {
                 if !rates.iter().any(|r| r.0 == n) {
                     rates.push((n, 0));
                 }
@@ -157,17 +199,33 @@ impl World {
                     }
                 }
             }
+            rate = rate * self.site.bonus(b.kind) / 1000;
+            if b.kind == Kind::Acre && !self.tended(n) {
+                rate = 0;
+            }
+            if b.kind == Kind::SynthHall {
+                rate = rate * i32::from(mind) / 1000;
+            }
             rates.push((n, rate as u16));
         }
         self.nets = nets;
+        self.thinks = [0; 2];
+        for (n, rate) in &rates {
+            match self.building(*n).filter(|b| b.on).map(|b| b.kind) {
+                Some(Kind::Computer) => self.thinks[0] += 10 * i32::from(*rate) / 1000,
+                Some(Kind::SynthHall) => self.thinks[1] += 5,
+                Some(Kind::Fusion) => self.thinks[1] += 10,
+                _ => {}
+            }
+        }
         for (n, rate) in rates {
             if self.building(n).is_some_and(|b| b.rate != rate || b.work.is_some_and(|w| w.rate != rate)) {
                 self.set_rate(n, rate);
             }
         }
-        // Boilers that somebody needs again.
+        // Fires that somebody needs again.
         for n in 0..self.buildings.len() as u16 {
-            if self.building(n).is_some_and(|b| b.kind == Kind::Boiler && b.work.is_none()) {
+            if self.building(n).is_some_and(|b| b.kind.fired() && b.work.is_none()) {
                 self.begin(n);
                 if self.building(n).is_some_and(|b| b.work.is_some()) {
                     return self.share_energy();
