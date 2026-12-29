@@ -478,7 +478,8 @@ Open [radio-keys.html](radio-keys.html) offline and click the instructions.
 Press Tab twice, Right, Tab, Shift+Tab, Left and Space. Focus should visit
 First → B → D → Last → D → B. The two arrow presses should each cause one
 click, input and change. C is disabled. Space on the selected B should
-leave the selection unchanged.
+leave the selection unchanged. Reload, click B directly and press Right,
+Left and Tab. Focus should finish on Last.
 
 On [radio-owners.html](radio-owners.html), click the instructions and follow
 the key sequence shown. A, B and external E belong to the same group.
@@ -491,6 +492,20 @@ Chrome 159 passed both keyboard sequences. On anyOS 0.6.8375
 On the second page the selected controls stayed at A, C and F.
 Surf 0.6.8495 on the same guest followed both sequences and reported
 exactly two and five selection changes respectively.
+
+## Direct radio clicks in Surf (#2640)
+
+On [radio-owners.html](radio-owners.html), reload and click the radio
+circles E, G, D and B directly. Check that the outline follows the clicks.
+The expected selection is B, D and G. The page's PASS line tests the
+keyboard sequence above.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40), Surf 0.6.8268 changed selection but
+kept focus on the previous element. In Surf 0.6.8495 all four clicks
+moved focus before click. On the first page, starting on First and
+clicking B then A gave the same active element at click and 150 ms
+later. Right, Left and Tab after clicking B visited D, B and Last.
+Labels and checkboxes are tracked separately in #2644.
 
 ## Keyboard focus in Surf (#2575)
 

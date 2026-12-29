@@ -3446,6 +3446,12 @@ impl WebView {
         let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
         let mut changed = false;
         if let Some(id) = target {
+            if down && self.dom_val.as_ref().is_some_and(|dom| Self::is_radio(dom, id)) {
+                if self.dispatch_dom_event_and_apply(id, pointer_name, &at.pointer(true, None)) {
+                    self.radio_press(id, &at.mouse(None));
+                }
+                return true;
+            }
             changed |= self.dispatch_mouse_event_if_listened(id, pointer_name, &at.pointer(true, None));
         }
         if !down {

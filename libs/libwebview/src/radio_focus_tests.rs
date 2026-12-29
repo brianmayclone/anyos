@@ -166,6 +166,23 @@ fn explicit_form_owner_and_name_both_define_the_group() {
 }
 
 #[test]
+fn mouse_down_focuses_the_checked_radio_unless_cancelled() {
+    let mut page = radios(GROUP);
+    let b = page.find_node_by_id("b").unwrap();
+    let a = page.find_node_by_id("a").unwrap();
+    page.execute_js(&[
+        "document.getElementById('a').addEventListener('mousedown', e => e.preventDefault())"
+            .into(),
+    ]);
+    for id in [b, a] {
+        page.dispatch_mouse_input(Some(id), 1, 1, 0, Some(true));
+        page.dispatch_mouse_input(Some(id), 1, 1, 0, Some(false));
+    }
+    press(&mut page, "ArrowRight", "c");
+    report(&mut page, "0001|click-c,input-c,change-c");
+}
+
+#[test]
 fn tab_can_leave_a_negative_tabindex_radio_after_arrow_navigation() {
     for (key, expected) in [("Tab", "after"), ("Shift-Tab", "before")] {
         let mut page = radios(
@@ -176,4 +193,23 @@ fn tab_can_leave_a_negative_tabindex_radio_after_arrow_navigation() {
         press(&mut page, "ArrowRight", "b");
         press(&mut page, key, expected);
     }
+}
+
+#[test]
+fn cancelled_pointer_down_suppresses_radio_mouse_down_and_focus() {
+    let mut page = radios(GROUP);
+    press(&mut page, "Tab", "before");
+    page.execute_js(&[
+        "document.addEventListener('pointerdown', e => e.preventDefault());
+         document.addEventListener('mousedown', () => console.log('unexpected'))"
+            .into(),
+    ]);
+    let b = page.find_node_by_id("b").unwrap();
+    page.dispatch_mouse_input(Some(b), 1, 1, 0, Some(true));
+    page.dispatch_mouse_input(Some(b), 1, 1, 0, Some(false));
+    assert_eq!(
+        page.selector_state.focus_visible_node,
+        page.find_node_by_id("before")
+    );
+    report(&mut page, "0100|");
 }
