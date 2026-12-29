@@ -16,6 +16,18 @@ Der Treiber schaltete die Energieverwaltung zur Laufzeit ab.
 Diese Messung betrifft weder die Helligkeitsregelung noch das reale Gerät
 mit der abweichenden Kennung 8086:1912.
 
+Unter anyOS 0.6.8915 bestand dasselbe Modell alle neun Fälle von
+[`intel_boot.py`](../drivers/intel_boot.py). In [`desktop_copy.py`](../drivers/desktop_copy.py)
+mit `--sizes` wich ohne Fehler und nach jedem Wechsel der Auflösung kein
+Bildpunkt ab. Eine von Anfang an hängende Karte (`hang`) ersetzte der Prozessor.
+
+Fiel die Karte in der Sitzung aus (`lose`), scheiterte der Test zunächst: Der
+Desktop übernahm keine neue Auflösung, bei 1920 × 1200 blieben unten 120
+Zeilen schwarz. Er stand bei drei von vier Wechseln etwa eine Sekunde. Mit der
+Korrektur in Kernel und Compositor füllt er jede Größe aus und wartet nur
+einmal auf die Karte. Ob dabei jeder Bildpunkt stimmt, prüft der Test nach dem
+Wechsel nicht, weil das Modell den neuen Bildspeicher nicht kennt.
+
 ## AMD Navi 21 (1002:73BF, #2182)
 
 Die Gäste meldeten Sienna Cichlid. Aus der PCI-Kennung allein lässt sich

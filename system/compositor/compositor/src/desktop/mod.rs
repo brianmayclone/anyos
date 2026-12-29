@@ -787,10 +787,7 @@ impl Desktop {
         {
             return;
         }
-        if !self.compositor.resize_fb(new_w, new_h, fb.pitch, rotation) {
-            anyos_std::println!("compositor: could not release DMA backbuffer");
-            return;
-        }
+        self.compositor.resize_fb(new_w, new_h, fb.pitch, rotation);
         anyos_std::println!(
             "compositor: resolution changed {}x{} -> {}x{}",
             self.screen_width, self.screen_height, new_w, new_h

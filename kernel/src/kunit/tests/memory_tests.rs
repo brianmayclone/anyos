@@ -30,6 +30,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::drivers::gpu::service::test_plain_limit,
         },
         TestCase {
+            name: "card_that_keeps_the_frame_of_the_desktop",
+            run: crate::drivers::gpu::picture::test_card_keeps_frame,
+        },
+        TestCase {
             name: "heap_committed_nonzero",
             run: test_heap_committed_nonzero,
         },

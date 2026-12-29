@@ -15,6 +15,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
 - Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
 - Notifications are sharp at display scales above 100 %.
+- After a graphics card has stopped copying the desktop, changes of the resolution fill the whole screen again.
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
