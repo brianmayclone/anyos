@@ -16,7 +16,7 @@ from guest_files import entry_types
 from linux_gui import boot, parser
 from run import check
 from windows_nsis_probe import DRIVE, worker_path
-from windows_pending_moves import TASK
+from windows_pending_moves import SETUP, TASK
 
 FOLDER = "Program Files/Common Files/NsProbe"
 # System tasks may only start programs in a few folders.
@@ -63,6 +63,10 @@ def main():
             guest.offset = 0
             guest.wait(rb"wxe: offline runtime ready", 120)
             if start == 1:
+                # The probe notes its times there. Only root can make files in C:.
+                times = f"{DRIVE}ns-times.txt"
+                guest.command(f"touch {times}", expected_status=0)
+                guest.command(f"chown {SETUP}:{SETUP} {times}", expected_status=0)
                 run_step(guest, "setup")
                 guest.command(f"test -f '{DRIVE}{FOLDER}/sample.txt'", expected_status=0)
                 run_step(guest, "remove")
