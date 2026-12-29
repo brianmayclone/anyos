@@ -1179,8 +1179,11 @@ fn rule_flags_skip_empty_and_move_only_after_success() {
 pub(crate) mod storage {
     pub(crate) mod account {
         use alloc::string::String;
-        pub struct Account;
+        pub struct Account(pub bool);
         impl Account {
+            pub fn is_imap(&self) -> bool {
+                self.0
+            }
             pub fn remote_folder(&self, name: &str) -> String {
                 if name == "Archive" {
                     "Archiv 2026".into()
@@ -1200,7 +1203,7 @@ fn rule_folder_recognizes_mapped_destination_without_creation() {
         assert!(imap_update::ensure_folder(
             &mut client,
             Some(&mut list),
-            &storage::account::Account,
+            &storage::account::Account(true),
             "Archive",
             create
         ));
@@ -1215,7 +1218,7 @@ fn rule_folder_local_name_does_not_replace_server_name() {
     assert!(!imap_update::ensure_folder(
         &mut client,
         Some(&mut list),
-        &storage::account::Account,
+        &storage::account::Account(true),
         "Archive",
         false
     ));
@@ -1229,7 +1232,7 @@ fn rule_folder_creates_and_remembers_mapped_name_once() {
         assert!(imap_update::ensure_folder(
             &mut client,
             Some(&mut list),
-            &storage::account::Account,
+            &storage::account::Account(true),
             "Archive",
             true
         ));
@@ -1244,14 +1247,14 @@ fn rule_folder_does_not_cache_failure_or_create_without_list() {
     assert!(imap_update::ensure_folder(
         &mut client,
         None,
-        &storage::account::Account,
+        &storage::account::Account(true),
         "Projects",
         true
     ));
     assert!(!imap_update::ensure_folder(
         &mut client,
         Some(&mut list),
-        &storage::account::Account,
+        &storage::account::Account(true),
         "Projects",
         true
     ));
@@ -1276,5 +1279,26 @@ fn rule_flags_only_send_incremental_changes_for_the_requested_marks() {
             imap_update::update(&mut client, 42, unrelated, undo, None).unwrap();
             imap_update::update(&mut client, 42, marks | unrelated, undo, None).unwrap();
         }
+    }
+}
+
+#[test]
+fn rule_moves_ignore_aliases_only_for_imap() {
+    for imap in [true, false] {
+        let account = storage::account::Account(imap);
+        for (src, dst) in [("Archive", "Archiv 2026"), ("Archiv 2026", "Archive")] {
+            assert_eq!(imap_update::same_folder(&account, src, dst), imap);
+        }
+        assert!(imap_update::same_folder(&account, "Archive", "ARCHIVE"));
+        assert!(!imap_update::same_folder(
+            &account,
+            "Archive",
+            "Archiv 2025"
+        ));
+        assert!(!imap_update::same_folder(
+            &account,
+            "Archive",
+            "Archiv 2026/Sub"
+        ));
     }
 }

@@ -51,3 +51,9 @@ pub(super) fn ensure_folder(
     known.push(remote);
     true
 }
+
+/// A rule can name either the local standard folder or its server name.
+pub(super) fn same_folder(account: &Account, source: &str, target: &str) -> bool {
+    source.eq_ignore_ascii_case(target)
+        || (account.is_imap() && account.remote_folder(source) == account.remote_folder(target))
+}

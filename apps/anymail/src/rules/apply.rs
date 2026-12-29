@@ -239,9 +239,11 @@ pub(crate) fn plan(
                 .filter(|a| match a {
                     Action::MarkRead => !m.is_seen(),
                     Action::Star => !m.is_flagged(),
-                    Action::MoveTo(f) => !f.eq_ignore_ascii_case(folder),
-                    Action::MoveToAccount(acc, f) => !(*acc == account.id && f.eq_ignore_ascii_case(folder)),
-                    Action::Trash => !folder.eq_ignore_ascii_case("Trash"),
+                    Action::MoveTo(f) => !super::imap_update::same_folder(account, folder, f),
+                    Action::MoveToAccount(acc, f) => {
+                        *acc != account.id || !super::imap_update::same_folder(account, folder, f)
+                    }
+                    Action::Trash => !super::imap_update::same_folder(account, folder, "Trash"),
                     Action::CopyTo(f) => {
                         !m.message_id.is_empty()
                             && !log::already_redirected(base_dir, &copy_key(&m.message_id, &account.id, f))

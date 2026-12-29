@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail skips rule moves when two names refer to the same IMAP folder in one account (#2651).
+
 - In Surf, clicking a button gives it focus before the click handler runs. The focus outline follows a new target chosen by the handler (#2652).
 
 - Windows [input queue tests](docs/wxe/ui.md#input-queues-across-process-boundaries) confirmed that WXE permits attachment within one process and rejects it between processes in all four combinations of 32-bit and 64-bit programs (#1110).
