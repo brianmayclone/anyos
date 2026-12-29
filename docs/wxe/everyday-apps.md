@@ -97,6 +97,37 @@ different part of the corridor. Escape opened the menu and Alt+F4
 returned status 0. No sustained turn was visible at the sample times.
 We did not trace mouse delivery inside the game or motion between samples.
 
+#### Xonotic sound on Warfare
+
+On another fresh overlay we repeated the zero-bot run with the same
+25 files and WXE build. We replaced `-nosound` with `+bgmvolume 0` and
+captured AC97 output. Xonotic reported two channels at 48 kHz with
+16 bits per sample. After joining we stood still for five seconds,
+pressed the left mouse button twice for 250 ms each and waited three
+seconds after each release. After four more seconds at rest we held W
+for 1.3 seconds. The view moved forward, Escape opened the menu and
+Alt+F4 returned status 0.
+
+The recording contained 5,164,872 stereo frames. The channels differed
+in 1,108,573 frames. We decoded `sound/weapons/shotgun_fire.ogg` from
+the data package with FFmpeg at 48 kHz stereo. For each channel we slid
+the first 4,800 samples over each capture interval and took the maximum
+dot product divided by both vector lengths. We used the WAV file size
+at each screenshot to approximate the interval boundaries.
+
+| Interval | Best start frame on both channels (zero-based) | Left | Right |
+| --- | ---: | ---: | ---: |
+| First click | 4,269,722 | 0.999566 | 0.999335 |
+| Second click | 4,428,826 | 0.867109 | 0.805020 |
+
+The same search scored below 0.18 on both channels during each rest
+interval. The first 100 ms matched more strongly than the complete
+two-second effect, which scored 0.217–0.395 across the four comparisons.
+QEMU logged six rate-control resets and the guest reported four spin
+timeouts of 198–423 ms. We have no evidence linking these to the lower
+scores. This verifies the shot onsets in guest output. Uninterrupted
+playback, speaker output and repeatable frame times remain unverified.
+
 ### SuperTuxKart 1.5 on software VirGL
 
 For [#1452](https://github.com/brianmayclone/anyos/issues/1452) we used
