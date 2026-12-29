@@ -361,7 +361,7 @@ fn can_queue() -> bool {
 }
 
 fn enqueue(req: AsyncRequest) -> bool {
-    let wake_tid = {
+    {
         let mut queue = QUEUE.lock();
         if queue.try_merge_prefetch(&req) {
             return true;
@@ -371,13 +371,16 @@ fn enqueue(req: AsyncRequest) -> bool {
             return false;
         }
         queue.pending.push_back(req);
-        queue.take_sleeping_worker()
-    };
+        // Under the lock, so with interrupts off: a program can crash here,
+        // and a thread that ends between the two would take the only
+        // worker off the list without waking it.
+        let worker = queue.take_sleeping_worker();
+        if worker != 0 {
+            crate::task::scheduler::wake_thread(worker);
+        }
+    }
 
     SUBMITTED.fetch_add(1, Ordering::Relaxed);
-    if wake_tid != 0 {
-        crate::task::scheduler::wake_thread(wake_tid);
-    }
     true
 }
 
