@@ -234,6 +234,7 @@ fn run() -> Check<()> {
     if !one.as_array().is_some_and(|a| a.len() == 1)
         || one[0]["id"].as_str() != Some("1e7032a6:INBOX:3")
         || one[0]["body"].as_str() != Some(PREVIEW)
+        || rows[0]["id"].as_str() != one[0]["id"].as_str()
         || rows[0]["body"].as_str() != Some(PREVIEW)
     {
         return Err("limited preview mismatch");
@@ -242,7 +243,7 @@ fn run() -> Check<()> {
     let ack = call(
         &mut c,
         "mail_show_message",
-        object([("id", rows[2]["id"].clone())]),
+        object([("id", one[0]["id"].clone())]),
     )?;
     if ack["opened"].as_bool() != Some(true) {
         return Err("message open");
