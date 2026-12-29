@@ -109,6 +109,9 @@ fn index(x: usize, y: usize, z: usize) -> usize {
     (y * CHUNK_Z + z) * CHUNK_X + x
 }
 
+/// Blocks below the land from where on limestone and moss belong to a cave.
+const DEEP: i16 = 2;
+
 pub struct Chunk {
     /// Layer by layer from below, only as high as there is something.
     blocks: alloc::vec::Vec<block::Id>,
@@ -183,7 +186,12 @@ impl Chunk {
 
     #[inline]
     fn surface(&self, i: usize) -> u8 {
-        crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))))
+        let y = crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))));
+        // The floor of a cave that is open to the sky is no part of the hill
+        // around it, whose slopes would close the way in.
+        let cave = matches!(self.get(i % 16, y as usize, i / 16), block::LIMESTONE | block::MOSS);
+        let below = self.ground.as_ref().is_some_and(|land| (y as i16) + DEEP < land[i]);
+        if cave && below { 0 } else { y }
     }
 
     #[inline]
