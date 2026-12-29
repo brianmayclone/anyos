@@ -477,6 +477,81 @@ fn active_loader_requires_idle_function_even_after_staging() {
     }
 }
 
+/// An AX201 as some firmware leaves it. Like the hardware, it only takes
+/// what can be written, and clears events that are written as ones.
+struct Left {
+    pci: [u32; 64],
+    /// Milliseconds until its last request is answered
+    busy: u32,
+    writes: Vec<u8>,
+}
+impl preflight::Function for Left {
+    fn read(&self, at: u8) -> u32 {
+        self.pci[at as usize / 4] | if at == 0x88 && self.busy > 0 { 1 << 21 } else { 0 }
+    }
+    fn write(&mut self, at: u8, value: u32) {
+        self.writes.push(at);
+        let old = self.pci[at as usize / 4];
+        let (kept, cleared) = match at {
+            4 => (0xffff_0000, value & 0xf900_0000),
+            0xd0 => (0xff8e_ffff, 0),
+            0x90 => (0x3fff_ffff, 0),
+            _ => panic!("write to {at:#x}"),
+        };
+        self.pci[at as usize / 4] = (old & kept | value & !kept) & !cleared;
+    }
+    fn wait(&mut self) {
+        assert_eq!(self.pci[1] & 4, 0, "waits although new requests can begin");
+        self.busy = self.busy.saturating_sub(1);
+    }
+}
+fn left(command: u32, msi: bool, msix: bool, busy: u32) -> Left {
+    let mut pci = config(0x02f0);
+    pci[11] = 0x00748086;
+    // An event that nobody has looked at yet
+    pci[1] |= command | 1 << 29;
+    // Power, PCI Express, MSI, MSI-X
+    pci[0x34 / 4] = 0xc8;
+    pci[0xc0 / 4] = 0;
+    pci[0xc8 / 4] = 0xd001;
+    pci[0x80 / 4] = 0x0092_9010;
+    pci[0xd0 / 4] = 0x0080_8005 | u32::from(msi) << 16;
+    pci[0x90 / 4] = 0x000f_0011 | u32::from(msix) << 31;
+    pci[0xcc / 4] = 0;
+    Left { pci, busy, writes: Vec::new() }
+}
+
+#[test]
+fn what_the_firmware_left_on_is_ended() {
+    let known = |f: &Left| candidate(0x02f0, |at| f.pci[at as usize / 4]).unwrap();
+    let ready = |f: &Left| preflight::loader_candidate(0x02f0, |at| f.pci[at as usize / 4]);
+    for (command, msi, msix, busy, writes) in [
+        (0, false, true, 0, vec![0x90]),
+        (0, true, false, 0, vec![0xd0]),
+        (4, true, true, 30, vec![4, 0xd0, 0x90]),
+        (4, false, false, 0, vec![4]),
+    ] {
+        let mut f = left(command, msi, msix, busy);
+        assert!(ready(&f).is_err());
+        let (id, events) = (known(&f), f.pci[1] >> 16);
+        assert_eq!(preflight::quiet(0x02f0, id, &mut f), Ok(true));
+        assert_eq!(f.writes, writes);
+        assert_eq!(ready(&f), Ok(id));
+        assert_eq!(f.pci[1] >> 16, events, "events are not for us to clear");
+        // A second time there is nothing to do.
+        assert_eq!(preflight::quiet(0x02f0, id, &mut f), Ok(false));
+        assert_eq!(f.writes.len(), writes.len());
+    }
+    // Requests that never end, and another device
+    let mut f = left(4, true, false, 1000);
+    let id = known(&f);
+    assert_eq!(preflight::quiet(0x02f0, id, &mut f), Err("Intel WLAN DMA busy"));
+    let mut f = left(4, true, true, 0);
+    f.pci[4] = 0xc0500004;
+    assert!(preflight::quiet(0x02f0, id, &mut f).is_err());
+    assert!(f.writes.is_empty());
+}
+
 #[test]
 fn ax201_requires_explicit_unambiguous_scan_request() {
     for arg in [

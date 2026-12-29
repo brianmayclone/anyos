@@ -105,6 +105,62 @@ pub(super) fn loader_candidate(device: u16, config: impl FnMut(u8) -> u32) -> Re
     Ok(id)
 }
 
+/// The configuration space of the adapter
+pub(super) trait Function {
+    fn read(&self, at: u8) -> u32;
+    fn write(&mut self, at: u8, value: u32);
+    /// About a millisecond
+    fn wait(&mut self);
+}
+
+/// Some firmware uses the radio itself and leaves its interrupts or its
+/// memory access on. Only for a function that no driver serves, and that was
+/// identified as `known`. Memory access ends first, so that nothing is under
+/// way when the interrupts go. The loader resets the chip afterwards. Returns
+/// whether there was something to end.
+pub(super) fn quiet(device: u16, known: Candidate, function: &mut impl Function) -> Result<bool> {
+    if candidate(device, |at| function.read(at))? != known {
+        return Err("Intel WLAN PCI identity or loader changed");
+    }
+    // The upper half holds events that are cleared by writing ones.
+    let command = function.read(4) & 0xffff;
+    let mut found = command & 4 != 0;
+    if found {
+        function.write(4, command & !4);
+    }
+    // `candidate` has followed this list to its end already.
+    let mut at = function.read(0x34) as u8;
+    let mut messages = [None; 2];
+    while at != 0 {
+        let head = function.read(at);
+        match head as u8 {
+            // PCI Express: requests that have no answer yet
+            0x10 if at <= 0xf4 => {
+                let pending = |f: &_| Function::read(f, at + 8) & 1 << 21 != 0;
+                for _ in 0..100 {
+                    if !pending(&*function) {
+                        break;
+                    }
+                    function.wait();
+                }
+                if pending(&*function) {
+                    return Err("Intel WLAN DMA busy");
+                }
+            }
+            0x05 if head & 1 << 16 != 0 => messages[0] = Some((at, head & !(1 << 16))),
+            0x11 if head & 1 << 31 != 0 => messages[1] = Some((at, head & !(1 << 31))),
+            _ => {}
+        }
+        at = (head >> 8) as u8;
+    }
+    for (at, head) in messages.into_iter().flatten() {
+        function.write(at, head);
+        found = true;
+    }
+    loader_candidate(device, |at| function.read(at))?;
+    Ok(found)
+}
+
 fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Result<Candidate> {
     let family = pci_family(device).ok_or("unsupported PCI function")?;
     if config(0) != ((u32::from(device) << 16) | 0x8086) || config(12) & 0x007f0000 != 0 {

@@ -322,6 +322,27 @@ pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {
 fn working_or_queued() -> bool {
     working() || ax200_pci::queued()
 }
+impl preflight::Function for &PciDevice {
+    fn read(&self, at: u8) -> u32 {
+        pci::pci_config_read32(self.bus, self.device, self.function, at)
+    }
+    fn write(&mut self, at: u8, value: u32) {
+        pci::pci_config_write32(self.bus, self.device, self.function, at, value)
+    }
+    fn wait(&mut self) {
+        crate::arch::x86::pit::delay_ms(1)
+    }
+}
+/// End what the firmware of the computer left running.
+fn quiet(mut p: &PciDevice, radio: &Radio) -> preflight::Result<()> {
+    if crate::drivers::hal::pci_driver_name(p).is_some() {
+        return Err("Intel WLAN is served by another driver");
+    }
+    if preflight::quiet(radio.device, radio.candidate, &mut p)? {
+        crate::serial_println!("Intel WLAN: was still active at the start, made quiet");
+    }
+    Ok(())
+}
 /// Only offer a trial after PCI board and radio identification.
 pub(crate) fn can_try(p: &PciDevice) -> bool {
     RADIOS.lock().iter().any(|r| r.location == (p.bus, p.device, p.function)
@@ -348,7 +369,8 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         if scan {
             phase(radio.location, 1);
         }
-        let result = check_image(radio, scan, client, acpi, None);
+        let result = if scan { quiet(device, radio) } else { Ok(()) }
+            .and_then(|()| check_image(radio, scan, client, acpi, None));
         if scan && result.is_err() {
             phase(radio.location, 0);
         }
