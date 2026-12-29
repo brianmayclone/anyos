@@ -23,6 +23,9 @@ typedef NSString *NSAccessibilityRole, *NSAccessibilitySubrole;
 
 @interface NSResponder (NSAccessibility) <NSAccessibility>
 @end
+@interface NSView (MXEAccessibilityFocus)
+@property (getter=isAccessibilityFocused) BOOL accessibilityFocused;
+@end
 @interface NSCell (NSAccessibility) <NSAccessibility>
 @end
 @interface NSWorkspace (NSAccessibility)

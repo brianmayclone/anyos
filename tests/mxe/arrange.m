@@ -117,6 +117,23 @@ static void support(void) {
     f.accessibilityLabel = @"name";
     CHECK([f.accessibilityLabel isEqual:@"name"] && f.accessibilityEnabled && !f.accessibilityHidden);
     CHECK([NSAccessibilityRoleDescription(@"AXTextArea", nil) isEqual:@"text area"]);
+    NSTextField *typed = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)];
+    typed.accessibilityFocused = YES; // no window yet
+    CHECK(!typed.accessibilityFocused);
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)];
+    [w.contentView addSubview:text];
+    text.accessibilityFocused = YES;
+    CHECK(w.firstResponder == text && text.accessibilityFocused);
+    text.accessibilityFocused = NO;
+    CHECK(w.firstResponder != text);
+    text.needsDisplay = NO;
+    [(id)text setNeedsDisplay];
+    CHECK(text.needsDisplay);
+    NSView *plain = [NSView new];
+    plain.needsDisplay = NO;
+    CHECK([plain respondsToSelector:@selector(setNeedsDisplayInRect:)]);
+    [plain setNeedsDisplayInRect:NSMakeRect(0, 0, 1, 1)];
+    CHECK(plain.needsDisplay);
 
     NSFontDescriptor *d = [NSFont systemFontOfSize:12].fontDescriptor;
     CHECK([d fontDescriptorWithSize:20].pointSize == 20);

@@ -141,8 +141,8 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 // ---- Drawing
 - (void)drawRect:(NSRect)r { }
 - (BOOL)needsDisplay { return _dirty; } - (void)_display:(BOOL)y { _dirty = y; if (y) { if ([self _fillsLayer]) [_layer setNeedsDisplay]; redraw_later(); } }
-// Subclasses may call either one from the other.
-- (void)setNeedsDisplay:(BOOL)y { [self _display:y]; } - (void)setNeedsDisplayInRect:(NSRect)r { [self _display:YES]; }
+// Subclasses may call either one from the other. Views answer to the name of layers too.
+- (void)setNeedsDisplay:(BOOL)y { [self _display:y]; } - (void)setNeedsDisplay { [self setNeedsDisplay:YES]; } - (void)setNeedsDisplayInRect:(NSRect)r { [self _display:YES]; }
 - (void)display { _dirty = YES; [self displayIfNeeded]; } - (void)displayIfNeeded { [self layoutSubtreeIfNeeded]; [self _drawAll]; } // Drawing may change the views below.
 - (void)_drawAll { [self _draw]; for (NSView *v in [self subviews]) [v _drawAll]; }
 - (BOOL)_draws { return own(self, @selector(drawRect:), [NSView class]); }
