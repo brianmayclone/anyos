@@ -14,6 +14,18 @@ pub(super) fn source(last: u32, status: Option<[u32; 5]>) -> u32 {
     }
 }
 
+/// Speed of a processor that keeps the clock it is given. Each stands for a
+/// value that the processor itself states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub(super) enum Level {
+    /// The slowest clock
+    Low,
+    /// The highest one without turbo
+    Base,
+    Top,
+}
+
 #[derive(Default)]
 pub(super) struct Policy {
     pub(super) band: u32,
@@ -48,6 +60,30 @@ impl Policy {
             || (self.band == 2 && self.falling >= 5)
         {
             self.band = 0;
+        }
+    }
+
+    /// For processors that do not raise the clock by themselves. So only idle
+    /// computers get the lowest one, and the next sample with work ends it.
+    pub(super) fn level(&self, profile: PowerProfile, source: u32) -> Level {
+        use PowerProfile::*;
+        match (profile, self.band) {
+            (Performance, _) => Level::Top,
+            (PowerSaver, 1) => Level::Low,
+            (PowerSaver, _) => Level::Base,
+            (Balanced, 1) if source == 2 => Level::Low,
+            (Balanced, band) if self.hot || (source == 2 && band != 2) => Level::Base,
+            (Balanced, _) => Level::Top,
+        }
+    }
+
+    /// Does heat make a difference at the moment?
+    pub(super) fn limited(&self, profile: PowerProfile, source: u32, fixed: bool) -> bool {
+        let cool = Self { hot: false, band: self.band, ..Self::default() };
+        if fixed {
+            self.level(profile, source) != cool.level(profile, source)
+        } else {
+            self.effective(profile, source) != cool.effective(profile, source)
         }
     }
 

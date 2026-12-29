@@ -12,7 +12,7 @@ pub enum PowerProfile {
 #[path = "../../kernel/src/arch/x86/power/policy.rs"]
 mod policy;
 
-use policy::{source, Policy};
+use policy::{source, Level, Policy};
 use PowerProfile::*;
 
 fn samples(p: &mut Policy, count: usize, load: u32) {
@@ -125,6 +125,37 @@ fn battery_operation_survives_missing_readings_only() {
     // Charging without a reported adapter, and a confirmed adapter
     assert_eq!(source(2, Some([1, 50, 0, 2, 0])), 0);
     assert_eq!(source(2, Some([1, 50, 1, 0, 0])), 1);
+}
+
+#[test]
+fn a_fixed_clock_is_low_only_while_nothing_happens() {
+    let mut p = Policy::new();
+    let all = |p: &Policy| [PowerSaver, Balanced, Performance].map(|w| [0, 1, 2].map(|s| p.level(w, s)));
+    use Level::*;
+    assert_eq!(all(&p), [[Base; 3], [Top, Top, Base], [Top; 3]]);
+    samples(&mut p, 10, 0);
+    assert_eq!(all(&p), [[Low; 3], [Top, Top, Low], [Top; 3]]);
+    samples(&mut p, 1, 25);
+    assert_eq!(all(&p), [[Base; 3], [Top, Top, Base], [Top; 3]]);
+    samples(&mut p, 3, 100);
+    assert_eq!(all(&p), [[Base; 3], [Top; 3], [Top; 3]]);
+    p.update(Some(100), Some(900));
+    assert_eq!(all(&p), [[Base; 3], [Base; 3], [Top; 3]]);
+}
+
+#[test]
+fn heat_is_reported_only_where_it_makes_a_difference() {
+    let mut p = Policy::new();
+    p.update(Some(100), Some(950));
+    assert!(!p.limited(Balanced, 1, false));
+    assert!(p.limited(Balanced, 1, true));
+    assert!(!p.limited(Balanced, 2, true), "base clock anyway");
+    samples(&mut p, 2, 100);
+    assert!(p.limited(Balanced, 1, false) && p.limited(Balanced, 2, true));
+    assert!(!p.limited(Balanced, 2, false));
+    for profile in [PowerSaver, Performance] {
+        assert!(!p.limited(profile, 1, false) && !p.limited(profile, 1, true));
+    }
 }
 
 #[test]

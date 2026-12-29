@@ -1,10 +1,12 @@
 //! AMD CPU frequency control backend.
 
 use super::{
-    msr, set_active_control, set_driver_kind, set_frequency_limits, PowerProfile,
+    msr, policy::Level, set_active_control, set_driver_kind, set_frequency_limits, PowerProfile,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// Fastest state allowed now and slowest state there is
+const MSR_AMD_PSTATE_LIMIT: u32 = 0xC001_0061;
 const MSR_AMD_PSTATE_CTRL: u32 = 0xC001_0062;
 const MSR_AMD_PSTATE_STATUS: u32 = 0xC001_0063;
 const MSR_AMD_PSTATE_DEF_BASE: u32 = 0xC001_0064;
@@ -104,44 +106,54 @@ pub(super) fn apply_profile(profile: PowerProfile, on_battery: bool) -> bool {
     if !super::has_active_control() || UNAVAILABLE.load(Ordering::Relaxed) {
         return false;
     }
-    match apply(profile, on_battery) {
-        Some(applied) => applied,
-        None => {
-            unavailable();
-            false
-        }
+    let applied = apply(profile, on_battery).is_some();
+    if !applied {
+        unavailable();
     }
+    applied
 }
 
-fn apply(profile: PowerProfile, on_battery: bool) -> Option<bool> {
-    if cppc() {
-        if !has_cppc() {
-            return None;
-        }
-        let levels = cppc_levels()?;
-        unsafe {
-            let ok = msr::write(MSR_CPPC_ENABLE, 1)
-                && msr::write(MSR_CPPC_REQUEST, request(levels, profile, on_battery));
-            return ok.then_some(true);
-        }
+/// Number of the state for a speed. State 0 is the fastest and permits the
+/// boost. None if the statement is not plausible.
+fn state(limits: u64, level: Level) -> Option<u32> {
+    let (fastest, slowest) = (limits as u32 & 7, limits as u32 >> 4 & 7);
+    if fastest > slowest {
+        return None;
     }
-    // A fixed lower state also switches the boost off. Nothing here raises
-    // the state under load, so only saving energy may choose one.
-    let preferred = match profile {
-        PowerProfile::Performance | PowerProfile::Balanced => 0u32,
-        PowerProfile::PowerSaver => 2u32,
-    };
+    Some(match level {
+        Level::Top => fastest,
+        Level::Base => (fastest + 1).min(slowest),
+        Level::Low => slowest,
+    })
+}
 
-    unsafe {
-        for offset in 0..=preferred {
-            let idx = preferred - offset;
-            let pstate = msr::read(MSR_AMD_PSTATE_DEF_BASE + idx)?;
-            if pstate & (1 << 63) != 0 {
-                return msr::write(MSR_AMD_PSTATE_CTRL, idx as u64).then_some(true);
-            }
-        }
+/// Processors without CPPC keep the state they are given.
+pub(super) fn apply_level(level: Level) -> bool {
+    if !super::has_active_control() || UNAVAILABLE.load(Ordering::Relaxed) {
+        return false;
     }
-    Some(false)
+    let applied = unsafe {
+        msr::read(MSR_AMD_PSTATE_LIMIT)
+            .and_then(|limits| state(limits, level))
+            .filter(|n| msr::read(MSR_AMD_PSTATE_DEF_BASE + n).is_some_and(|s| s & 1 << 63 != 0))
+            .is_some_and(|n| msr::write(MSR_AMD_PSTATE_CTRL, n as u64))
+    };
+    if !applied {
+        unavailable();
+    }
+    applied
+}
+
+fn apply(profile: PowerProfile, on_battery: bool) -> Option<()> {
+    if !has_cppc() {
+        return None;
+    }
+    let levels = cppc_levels()?;
+    let ok = unsafe {
+        msr::write(MSR_CPPC_ENABLE, 1)
+            && msr::write(MSR_CPPC_REQUEST, request(levels, profile, on_battery))
+    };
+    ok.then_some(())
 }
 
 pub(super) fn current_frequency_mhz(base_mhz: u32) -> u32 {
@@ -188,6 +200,11 @@ pub(crate) fn test_request(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(request(levels, PowerProfile::Performance, false), 0x7cec, "fast");
     ctx.expect_eq(request(0, PowerProfile::Balanced, false), 0x8000_00ff, "no levels");
     ctx.expect_eq(request(0, PowerProfile::PowerSaver, false), 0xc000_00ff, "no levels, saving");
+    // Three states, the first one allowed, then not allowed for the moment
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x20, l)), [Some(0), Some(1), Some(2)], "states");
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x21, l)), [Some(1), Some(2), Some(2)], "limited");
+    ctx.expect_eq(state(0, Level::Low), Some(0), "one state");
+    ctx.expect_eq(state(0x12, Level::Top), None, "contradiction");
     ctx.expect_eq(request(0xec10_2812, PowerProfile::PowerSaver, false),
         0xc000_1212, "lowest level above nominal");
 }

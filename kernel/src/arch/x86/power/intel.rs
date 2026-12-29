@@ -3,7 +3,7 @@
 //! Handles Intel HWP and legacy PERF_CTL based P-state control.
 
 use super::{
-    msr, rdmsr, set_active_control, set_driver_kind, set_frequency_limits, wrmsr, PowerProfile,
+    msr, policy::Level, set_active_control, set_driver_kind, set_frequency_limits, PowerProfile,
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -11,6 +11,7 @@ const MSR_PLATFORM_INFO: u32 = 0xCE;
 const MSR_PERF_STATUS: u32 = 0x198;
 const MSR_PERF_CTL: u32 = 0x199;
 
+const MSR_MISC_ENABLE: u32 = 0x1A0;
 const MSR_TURBO_RATIO_LIMIT: u32 = 0x1AD;
 
 const MSR_PM_ENABLE: u32 = 0x770;
@@ -24,8 +25,9 @@ const DRIVER_INTEL_LEGACY: u32 = 2;
 
 static HWP_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
-/// Highest multiplier, with turbo where the processor states it
-static LEGACY_TOP_RATIO: AtomicU32 = AtomicU32::new(0);
+/// Multipliers that the processor states: lowest, highest without turbo, and
+/// highest, in one byte each
+static LEGACY_RATIOS: AtomicU32 = AtomicU32::new(0);
 
 /// Which of the multiplier registers exist: (base, turbo). Reading a missing
 /// one is a fatal exception.
@@ -44,13 +46,15 @@ fn ratio_registers(signature: u32) -> (bool, bool) {
     }
 }
 
-/// A fixed multiplier. Nothing raises it under load, so only saving energy
-/// may choose one below the highest.
-fn legacy_ratio(base: u32, top: u32, profile: PowerProfile) -> u32 {
-    match profile {
-        PowerProfile::PowerSaver => (base / 2).max(1),
-        PowerProfile::Balanced | PowerProfile::Performance => top.max(base),
+/// From the platform information and the turbo limit (0 without turbo). None
+/// if the statement is not plausible.
+fn legacy_ratios(platform: u64, turbo: u64) -> Option<[u8; 3]> {
+    let (base, lowest) = ((platform >> 8) as u8, (platform >> 40) as u8);
+    // The bus clock is 100 or 133 MHz, so no real multiplier is this low.
+    if base < 6 || lowest < 4 || lowest > base {
+        return None;
     }
+    Some([lowest, base, (turbo as u8).max(base)])
 }
 
 /// Performance levels of the current processor. Cores of one computer differ.
@@ -156,61 +160,61 @@ pub(super) fn apply_hwp_profile(profile: PowerProfile, on_battery: bool) -> bool
     applied
 }
 
-pub(super) fn init_legacy_pstate(hypervisor: bool) {
+fn legacy_unavailable() {
+    LEGACY_PSTATE_OK.store(false, Ordering::Relaxed);
+    set_active_control(false);
+    set_driver_kind(0);
+    let mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
+    set_frequency_limits(mhz, mhz);
+}
+
+/// SpeedStep, for processors without a clock of their own choice or with that
+/// switched off. Only where the register holds nothing but the multiplier: on
+/// the Atoms from Bay Trail it also sets the voltage.
+fn read_legacy_ratios() -> Option<[u8; 3]> {
+    let (signature, _, features, _) = crate::arch::x86::cpuid::cpuid(1, 0);
+    if ratio_registers(signature) != (true, true) || features & 1 << 7 == 0 {
+        return None;
+    }
     unsafe {
-        let (base, turbo) = ratio_registers(crate::arch::x86::cpuid::cpuid(1, 0).0);
-        let platform_info = if base { rdmsr(MSR_PLATFORM_INFO) } else { 0 };
-        let max_ratio = ((platform_info >> 8) & 0xFF) as u32;
-        let top_ratio = if turbo && super::has_turbo() {
-            (rdmsr(MSR_TURBO_RATIO_LIMIT) as u32 & 0xFF).max(max_ratio)
-        } else {
-            max_ratio
-        };
-
-        if max_ratio > 0 {
-            LEGACY_TOP_RATIO.store(top_ratio, Ordering::Relaxed);
-            set_frequency_limits(top_ratio * 100, max_ratio * 100);
-            LEGACY_PSTATE_OK.store(true, Ordering::Relaxed);
-            set_active_control(true);
-            if !hypervisor {
-                set_driver_kind(DRIVER_INTEL_LEGACY);
-            }
-
-            crate::serial_verbose_println!(
-                "  Legacy P-state: ratio={} turbo={}",
-                max_ratio,
-                top_ratio
-            );
-        } else {
-            let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
-            set_frequency_limits(tsc_mhz, tsc_mhz);
-            crate::serial_verbose_println!(
-                "  Legacy P-state: using TSC={}MHz (no PLATFORM_INFO)",
-                tsc_mhz
-            );
+        // The firmware may have switched SpeedStep off.
+        if msr::read(MSR_MISC_ENABLE)? & 1 << 16 == 0 {
+            return None;
         }
+        let turbo = if super::has_turbo() { msr::read(MSR_TURBO_RATIO_LIMIT)? } else { 0 };
+        legacy_ratios(msr::read(MSR_PLATFORM_INFO)?, turbo)
     }
 }
 
-pub(super) fn apply_legacy_profile(profile: PowerProfile, base_mhz: u32) {
+pub(super) fn init_legacy_pstate() {
+    let Some(ratios) = read_legacy_ratios() else { return legacy_unavailable() };
+    let [lowest, base, top] = ratios;
+    LEGACY_RATIOS.store(u32::from_le_bytes([lowest, base, top, 0]), Ordering::Relaxed);
+    set_frequency_limits(top as u32 * 100, base as u32 * 100);
+    LEGACY_PSTATE_OK.store(true, Ordering::Relaxed);
+    set_driver_kind(DRIVER_INTEL_LEGACY);
+    set_active_control(true);
+    crate::serial_verbose_println!("  SpeedStep: ratios {} to {}, turbo {}", lowest, base, top);
+}
+
+pub(super) fn apply_legacy_level(level: Level) -> bool {
     if !LEGACY_PSTATE_OK.load(Ordering::Relaxed) {
-        return;
+        return false;
     }
-    let ratio = legacy_ratio(base_mhz / 100, LEGACY_TOP_RATIO.load(Ordering::Relaxed), profile);
-    unsafe {
-        wrmsr(MSR_PERF_CTL, (ratio as u64) << 8);
+    let ratio = LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes()[level as usize];
+    let applied = unsafe { msr::write(MSR_PERF_CTL, (ratio as u64) << 8) };
+    if !applied {
+        legacy_unavailable();
     }
+    applied
 }
 
 pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
-    if LEGACY_PSTATE_OK.load(Ordering::Relaxed) {
-        let status = unsafe { rdmsr(MSR_PERF_STATUS) };
-        let ratio = ((status >> 8) & 0xFF) as u32;
-        if ratio > 0 {
-            return ratio * 100;
-        }
+    let status = unsafe { msr::read(MSR_PERF_STATUS) }.unwrap_or(0);
+    match (status >> 8) as u32 & 0xFF {
+        0 => base_mhz,
+        ratio => ratio * 100,
     }
-    base_mhz
 }
 
 #[cfg(feature = "kunit")]
@@ -220,9 +224,13 @@ pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(ratio_registers(0x00030678), (true, false), "Bay Trail");
     ctx.expect_eq(ratio_registers(0x0001067A), (false, false), "Core 2");
     ctx.expect_eq(ratio_registers(0x00000F41), (false, false), "Pentium 4");
-    ctx.expect_eq(legacy_ratio(34, 39, PowerProfile::PowerSaver), 17, "saving");
-    ctx.expect_eq(legacy_ratio(34, 39, PowerProfile::Balanced), 39, "balanced");
-    ctx.expect_eq(legacy_ratio(34, 0, PowerProfile::Performance), 34, "no turbo");
+    // Ivy Bridge notebook: 1.2 to 2.6 GHz, turbo 3.3 GHz
+    ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 0x1F20_2121), Some([12, 26, 33]), "SpeedStep");
+    ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 0), Some([12, 26, 26]), "no turbo");
+    ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 20), Some([12, 26, 26]), "turbo below base");
+    ctx.expect_eq(legacy_ratios(0, 0x21), None, "no statement");
+    ctx.expect_eq(legacy_ratios(0x1A00, 0x21), None, "no lowest");
+    ctx.expect_eq(legacy_ratios(0x1B00_0000_1A00, 0x21), None, "lowest above base");
 }
 
 #[cfg(feature = "kunit")]

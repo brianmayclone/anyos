@@ -331,14 +331,20 @@ fn apply_local() -> bool {
         return true;
     }
     if IS_AMD.load(Ordering::Relaxed) {
-        let applied = amd::apply_profile(profile, on_battery);
+        let applied = if amd::cppc() {
+            amd::apply_profile(profile, on_battery)
+        } else {
+            amd::apply_level(monitor::level(chosen))
+        };
         if applied {
             mark_current_cpu_profile_synced(generation);
         }
         return applied;
     }
     if intel::legacy_available() {
-        intel::apply_legacy_profile(profile, BASE_FREQ_MHZ.load(Ordering::Relaxed));
+        if !intel::apply_legacy_level(monitor::level(chosen)) {
+            return false;
+        }
         mark_current_cpu_profile_synced(generation);
         return true;
     }
@@ -416,7 +422,7 @@ pub fn init() {
     } else if HAS_HWP.load(Ordering::Relaxed) {
         intel::init_hwp(hypervisor);
     } else {
-        intel::init_legacy_pstate(hypervisor);
+        intel::init_legacy_pstate();
     }
     let _ = apply_profile_on_current_cpu();
 

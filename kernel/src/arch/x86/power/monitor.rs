@@ -54,15 +54,29 @@ fn ticks(cpu: usize) -> (u32, u32) {
 
 fn adaptive() -> bool {
     super::has_active_control() && !super::has_hypervisor()
-        && (super::driver_kind() == 1 || (super::driver_kind() == 3 && amd::cppc()))
+        && matches!(super::driver_kind(), 1..=3)
 }
 
-fn decision(profile: PowerProfile, input: u64) -> (PowerProfile, bool) {
+/// The processor keeps the clock it is given.
+fn fixed() -> bool {
+    super::driver_kind() == 2 || (super::driver_kind() == 3 && !amd::cppc())
+}
+
+fn state(input: u64) -> (policy::Policy, u32) {
     let mut policy = policy::Policy::new();
     policy.band = (input as u32 >> 2) & 3;
     policy.hot = input & 16 != 0;
-    let battery = input & 3 == 2;
-    (policy.effective(profile, input as u32 & 3), battery)
+    (policy, input as u32 & 3)
+}
+
+fn decision(profile: PowerProfile, input: u64) -> (PowerProfile, bool) {
+    let (policy, source) = state(input);
+    (policy.effective(profile, source), source == 2)
+}
+
+pub(super) fn level(profile: PowerProfile) -> policy::Level {
+    let (policy, source) = state(INPUT.load(Acquire));
+    policy.level(profile, source)
 }
 
 pub(super) fn request(profile: PowerProfile) -> (PowerProfile, bool) {
@@ -75,13 +89,18 @@ pub(crate) fn status() -> [u32; 10] {
     let profile = PowerProfile::from_u32(super::active_profile()).unwrap_or(PowerProfile::Balanced);
     let driver = super::driver_kind();
     let active = adaptive();
-    let requested = if active { decision(profile, input).0 as u32 } else { u32::MAX };
+    let (policy, source) = state(input);
+    let requested = match (active, fixed()) {
+        (false, _) => u32::MAX,
+        (_, true) => policy.level(profile, source) as u32,
+        _ => decision(profile, input).0 as u32,
+    };
     let capabilities = super::has_hwp() as u32 | (amd::cppc() as u32) << 1
         | (super::has_aperf() as u32) << 2 | (super::has_hypervisor() as u32) << 3;
     [
         profile as u32, if driver == 3 && amd::cppc() { 5 } else { driver },
         requested, input as u32 & 3, if load > 100 { u32::MAX } else { load as u32 },
-        (input >> 32) as u32, (active && input & 16 != 0) as u32, (input as u32 >> 2) & 3,
+        (input >> 32) as u32, (active && policy.limited(profile, source, fixed())) as u32, (input as u32 >> 2) & 3,
         if super::has_aperf() { super::CPU0_INTERVAL_MHZ.load(Relaxed) } else { 0 },
         capabilities,
     ]
