@@ -184,6 +184,8 @@ class Controller:
             return self.input.pop(0) if self.input else 0
         if at in (0x2C, 0x34):
             state = self.status()
+            if at == 0x34 and state & 0x40 and self.source == 1:
+                log("abort observed", hex(self.registers[0x04] & 0x3FF))
             return state & self.registers.get(0x30, 0) if at == 0x2C else state
         if at in (0x218, 0x21C):  # counters that a read clears
             name = "taken" if at == 0x218 else "given"
@@ -219,6 +221,7 @@ class Controller:
             self.source = 1
             return
         if self.pad.fail:
+            log("injected abort", hex(self.pad.ADDRESS))
             self.pad.fail -= 1
             self.raw |= 0x240
             self.source = 1
