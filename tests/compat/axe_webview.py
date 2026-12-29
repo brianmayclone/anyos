@@ -235,7 +235,7 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL|CLEAR)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL|CLEAR|POSITION)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
@@ -355,3 +355,21 @@ def exercise_page_clear(guest, qmp):
                 return
         time.sleep(.2)
     raise TimeoutError("page still visible after clearView")
+
+
+POSITION = [b"WEBVIEW_POSITION_OK %d %d" % (i, y)
+            for i, y in enumerate((217, 517, 900, 600, 0), 1)]
+
+
+def exercise_position(guest, qmp):
+    center = wait_button(guest, "position-0", RED)
+    with pointer(guest, qmp) as mouse:
+        for step, color in enumerate((GREEN, BLUE, YELLOW, BLUE, RED), 1):
+            mouse(center, "left-down", "left-up", (804, 410))
+            expected = POSITION[step - 1]
+            log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(expected in log, f"scrollTo/By offset mismatch at step {step}")
+            dy = 83 if step <= 2 else 0
+            actual = wait_button(guest, f"position-{step}", color, top=65 + dy)
+            check(actual == (401, 94 + dy), f"scrollTo/By picture mismatch at step {step}")
+    print("PASS AXE absolute and relative view scrolling")

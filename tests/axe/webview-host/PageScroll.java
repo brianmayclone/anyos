@@ -12,7 +12,10 @@ public class PageScroll extends Queued {
 
     static void move(WebPage page, boolean down, boolean edge, Integer target) throws Exception {
         expect(page.pageScroll(down, edge, 317) == (target != null), "unexpected scroll result for " + target);
-        if (target == null) return;
+        if (target != null) frame(target, edge);
+    }
+
+    static void frame(int target, boolean edge) throws Exception {
         byte[] sent = LocalSocket.sent.poll(3, TimeUnit.SECONDS);
         byte[] expected = report(7, 12).putInt(0).putInt(target).putInt(edge ? 0 : 1).array();
         expect(Arrays.equals(sent, expected), "expected scroll " + target + ", got " + Arrays.toString(sent));
@@ -28,6 +31,7 @@ public class PageScroll extends Queued {
             page.load("first", BASE, "text/html", true);
             request(4);
             expect(page.verticalOffset(317) == 0, "offset before first state");
+            expect(page.scrollTo(200, 317) == 0, "scroll before first state");
             move(page, true, false, null);
             position(0, 1200);
             move(page, false, false, null);
@@ -81,8 +85,23 @@ public class PageScroll extends Queued {
             page.resize(400, 317);
             request(5);
             position(125, 1200);
+            expect(page.scrollTo(125, 317) == 125, "state echo");
+            expect(page.scrollTo(451, 317) == 451, "absolute scroll");
+            frame(451, true);
+            expect(page.verticalOffset(317) == 451 && page.scrollTo(451, 317) == 451, "estimated echo");
+            expect(page.scrollTo(Integer.MAX_VALUE, 317) == 883, "absolute bottom");
+            frame(883, true);
+            position(883, 1200);
+            expect(page.scrollTo(999, 317) == 883, "clamped bottom echo");
+            expect(page.scrollTo(-10, 317) == 0, "absolute top");
+            frame(0, true);
+            expect(page.scrollTo(-1, 317) == 0, "clamped top echo");
+            page.resize(400, 317);
+            request(5);
+            position(125, 1200);
             expect(page.verticalOffset(317) == 125, "offset before close");
             page.close();
+            expect(page.scrollTo(200, 317) == 0, "scroll after close");
             expect(page.verticalOffset(317) == 0, "closed page offset");
             move(page, true, false, null);
             System.out.println("Page scroll steps, edges and limits OK");

@@ -309,6 +309,15 @@ to 0 and both scroll limits. The red and yellow buttons each contained
 11,813 pixels of the expected color. After clearing, all 120,000 pixels
 of the viewport were black. The service and window exited with status 0.
 
+For direct vertical scroll requests run `PagePosition` with
+`exercise_position` and `finish_offline(guest, POSITION)`. Android
+reports the resulting offset for both `scrollTo` and `scrollBy`. AXE
+sends an absolute position to Surf. The probe checks 217, 517, 900,
+600 and 0 after the calls, including requests beyond both ends. An
+Android listener can see the original out-of-range value before the
+provider clamps it. This probe checks the value after return and the
+next visible picture. It does not exercise horizontal scrolling.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate

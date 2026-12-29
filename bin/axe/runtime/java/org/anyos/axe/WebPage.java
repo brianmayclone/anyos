@@ -201,6 +201,18 @@ public final class WebPage {
         return Math.max(0, Math.min(document.scrollY, document.contentHeight - viewportHeight));
     }
 
+    // The delegate also receives Android's notification for a Surf STATE.
+    // In that case the document already holds this position.
+    public int scrollTo(int y, int viewportHeight) {
+        if (closed || viewportHeight <= 0) return 0;
+        int target = Math.max(0, Math.min(y, document.contentHeight - viewportHeight));
+        if (target != verticalOffset(viewportHeight)) {
+            send(frame(SCROLL, 0, 0, target, 0));
+            document.scrollY = target;
+        }
+        return target;
+    }
+
     // At scale 1000 a viewport step and the wire offset use the same units.
     public boolean pageScroll(boolean down, boolean edge, int viewportHeight) {
         if (closed || viewportHeight <= 0 || document.contentHeight <= viewportHeight) return false;

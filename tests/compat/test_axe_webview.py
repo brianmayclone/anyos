@@ -30,7 +30,7 @@ class WebViewTest(unittest.TestCase):
         ready = b"AXE_WINDOW_READY\n"
         close = b"AXE_WINDOW_CLOSED 0\n"
         exit_line = b"lxe exit: tid=42 parent=7 code=0 waiter=0\n"
-        for expected in (web.TITLES, web.ENCODED, web.PAGING, web.RESIZE, web.CLEAR):
+        for expected in (web.TITLES, web.ENCODED, web.PAGING, web.RESIZE, web.CLEAR, web.POSITION):
             callbacks = b"\n".join(expected) + b"\n"
             prefix = start + ready + callbacks
             for ending in (close + exit_line, exit_line + close):
