@@ -89,11 +89,11 @@ static U queued(H host, U key, U start, U end, int wide) {
             continue;
         }
         int navigation = (msg.message == 0x100 || msg.message == 0x101) &&
-                         (msg.w == 9 || (msg.w >= 0x25 && msg.w <= 0x28));
+                         (msg.w == 9 || msg.w == 0x20 || (msg.w >= 0x25 && msg.w <= 0x28));
         int press = navigation && msg.message == 0x100;
         if (navigation) {
             if (!down && !up) first = GetTickCount();
-            if (msg.w != key) failures |= 32;
+            if (msg.w != key || (key == 0x20 && msg.hwnd != radio[start])) failures |= 32;
             if (press) {
                 if (++down != 1 || up || count || (msg.hwnd != host && msg.hwnd != radio[start]))
                     failures |= 32;
@@ -257,6 +257,18 @@ void mainCRTStartup(void) {
             SendMessageW(radio[i], 0xf1, i == 0 || i == 1 || i == 4, 0);
         OutputDebugStringA("DIALOG_INITIAL\n");
         failures |= tab_return(host, 1, wide);
+#ifdef TEST_TAB_SPACE
+        SetFocus(radio[2]);
+        CHECK(GetFocus() == radio[2] && selected(1));
+        count = 0;
+        OutputDebugStringA("DIALOG_SPACE_BEGIN\n");
+        U space = queued(host, 0x20, 2, 2, wide);
+        CHECK(!(space & 32) && GetFocus() == radio[2] && selected(2));
+        CHECK(count == 1 && sender == radio[2] && command == ids[2]);
+        OutputDebugStringA("DIALOG_SPACE_SELECTED\n");
+        failures |= tab_return(host, 2, wide);
+        OutputDebugStringA("DIALOG_SPACE_END\n");
+#endif
 #endif
         failures |= offer(host, 0x27, 1, 2, wide); // Right
 #ifdef TEST_ARROW_TAB
