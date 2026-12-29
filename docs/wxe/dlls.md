@@ -1757,7 +1757,7 @@ On 29 December 2026 the stock clean 0.6.8375 guest (`6fe6ecbe7f40`) returned
 With WXE 0.6.8447 built from `729de85544` plus the clipping change in the
 same guest configuration, both probes returned 0 and all 14 host captures
 matched pixel for pixel. The existing windowless WebBrowser tests passed
-in both widths on both runs. The probe explicitly redraws the host. Live
+in both widths on both runs. The default probe explicitly redraws the host. Live
 WebView2 content and the launcher in #2437 remain untested here.
 
 #### Clipping a local notice
@@ -1777,6 +1777,13 @@ On the same WXE 0.6.8447 build, both widths returned 0 and matched the
 reference crops. Of the 1,366 nonwhite pixels on the page in stage 0,
 none remained in stage 1 and 1,030 remained in stage 3. Stage 7 was
 entirely black. Stage 8 restored the complete notice in both widths.
+
+Pass `auto` to repeat the nine text stages without the host calling
+`RedrawWindow`. The control still invalidates its own window and the host
+pumps messages. With the same WXE build, both widths returned 0. All 18
+captures of the 340×260 host matched the corresponding `text` captures
+pixel for pixel, including the areas uncovered by moving or hiding the
+child. The comparison covers the sampled frames only.
 
 ## Text services (`msctf.dll`, PE32 and PE32+)
 

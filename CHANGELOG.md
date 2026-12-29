@@ -6,7 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - In Surf, a timer can select text in an already focused single-line input. Typing replaces the selected characters (#2621).
 
-- Checked [WebBrowser text placement and explicit hiding](docs/wxe/dlls.md#clipping-a-local-notice) while changing the visible area (#2620).
+- Checked [WebBrowser text placement and explicit hiding](docs/wxe/dlls.md#clipping-a-local-notice) with and without an explicit host redraw (#2620).
 
 - anyMail now lists folders whose names an IMAP server sends as a separate block of bytes (#2624).
 

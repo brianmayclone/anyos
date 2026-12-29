@@ -84,7 +84,8 @@ static int notice(IOleObject *obj) {
 }
 
 int main(int argc, char **argv) {
-    int text = argc == 2 && !strcmp(argv[1], "text");
+    int automatic = argc == 2 && !strcmp(argv[1], "auto");
+    int text = automatic || (argc == 2 && !strcmp(argv[1], "text"));
     if (argc != 1 && !text) return 13;
     client.lpVtbl = &client_methods;
     site.lpVtbl = &site_methods;
@@ -125,7 +126,9 @@ int main(int argc, char **argv) {
             if (i == 4) clip = (RECT){310, 20, 330, 220};
             if (FAILED(IOleInPlaceObject_SetObjectRects(place, &bounds, &clip))) return 8;
         }
-        RedrawWindow(host, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        // In auto mode the host relies on normal invalidation and its message loop.
+        if (!automatic)
+            RedrawWindow(host, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         for (int j = 0; j < 80; ++j) {
             MSG m;
             while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
