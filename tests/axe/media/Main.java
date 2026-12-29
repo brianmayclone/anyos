@@ -58,6 +58,7 @@ public class Main extends Activity {
         v.put(MediaStore.Images.Media.IS_PENDING, 1);
         Uri u = r.insert(IMAGES, v);
         check("insert", u != null && ContentUris.parseId(u) > 0);
+        check("small numbers stay free for lists of the app", ContentUris.parseId(u) > 1000);
         Bitmap bitmap = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(Color.GREEN);
         try (OutputStream out = r.openOutputStream(u)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }

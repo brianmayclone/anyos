@@ -41,6 +41,11 @@ final class Gallery extends ContentProvider {
         try { return Folders.read(path.substring(USER.length())).detachFd(); } catch (FileNotFoundException e) { return -1; }
     }
     private static final int IMAGE = 1, AUDIO = 2, VIDEO = 3;
+    /**
+     * Numbers up to here belong to no file. Android gives the first ones to its
+     * folders, so players use small numbers for lists of their own.
+     */
+    private static final int RESERVED = 1000;
     private static final String[] NUMBERS = {"_size", "date_added", "date_modified", "datetaken", "bucket_id", "media_type",
             "is_pending", "is_trashed", "is_favorite", "is_download", "is_drm", "date_expires", "width", "height", "orientation",
             "duration", "bitrate", "artist_id", "album_id", "genre_id", "track", "year", "is_music", "is_ringtone", "is_alarm",
@@ -87,6 +92,7 @@ final class Gallery extends ContentProvider {
         try {
             table = SQLiteDatabase.openOrCreateDatabase(TABLE, null);
             table.execSQL(s + ")");
+            reserve(table);
             // Until the user agrees again, those of the last time are out of reach.
             table.execSQL("UPDATE files SET is_pending=1 WHERE _data LIKE '" + USER + "%'");
         } catch (android.database.sqlite.SQLiteException e) {
@@ -95,8 +101,27 @@ final class Gallery extends ContentProvider {
             SQLiteDatabase.deleteDatabase(TABLE);
             table = SQLiteDatabase.openOrCreateDatabase(TABLE, null);
             table.execSQL(s + ")");
+            reserve(table);
         }
         return table;
+    }
+    /** Move the files behind the reserved numbers, once for each table. */
+    private static void reserve(SQLiteDatabase t) {
+        t.beginTransaction();
+        try {
+            if (t.getVersion() == 0) {
+                // Over negative numbers, so that no two files ever share one.
+                t.execSQL("UPDATE files SET _id=-_id-" + RESERVED);
+                t.execSQL("UPDATE files SET _id=-_id");
+                t.execSQL("UPDATE sqlite_sequence SET seq=seq+" + RESERVED + " WHERE name='files'");
+                t.execSQL("INSERT INTO sqlite_sequence(name, seq) SELECT 'files', " + RESERVED
+                        + " WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='files')");
+                t.setVersion(1);
+            }
+            t.setTransactionSuccessful();
+        } finally {
+            t.endTransaction();
+        }
     }
 
     // --- Files to rows ------------------------------------------------------
@@ -481,7 +506,8 @@ final class Gallery extends ContentProvider {
         String first = u.getPathSegments().isEmpty() ? "" : u.getLastPathSegment();
         if (first.equals("version") || first.equals("fs_id")) {
             MatrixCursor c = new MatrixCursor(new String[] {first});
-            c.addRow(new Object[] {1});
+            // A new version tells apps to forget the numbers they know.
+            c.addRow(new Object[] {first.equals("version") ? 2 : 1});
             return c;
         }
         Place p = new Place(u);
