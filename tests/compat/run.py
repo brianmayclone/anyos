@@ -932,7 +932,8 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                 # An environment from before the service made the private folders.
                 if not args.pressure:
                     with guest.step("private home folders"):
-                        guest.command("lxe run /bin/rm -rf /home/lxe-0")
+                        # Linux programs cannot remove the folders of the user in it.
+                        guest.command("rm -rf /System/var/lxe/rootfs/home/lxe-0")
                         guest.command("lxe run /bin/chmod 755 /home")
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                     # Other programs ask for write access before they save.

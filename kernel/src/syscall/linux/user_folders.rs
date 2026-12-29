@@ -133,9 +133,9 @@ pub(super) fn one_name(root: &str, local: &str) -> Option<String> {
 }
 
 /// Where a Linux program starts that a native one starts in this folder. None
-/// if it does not find that folder.
-pub(crate) fn working_folder(cwd: &str) -> Option<String> {
-    let rest = below_users(cwd).filter(|rest| !rest.is_empty())?;
+/// if it does not find that folder. Android programs have a root of their own.
+pub(crate) fn working_folder(root: &str, cwd: &str) -> Option<String> {
+    let rest = below_users(cwd).filter(|rest| main_root(root) && !rest.is_empty())?;
     shown(cwd).or_else(|| visible(rest).then(|| cwd.into()))
 }
 
