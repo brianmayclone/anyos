@@ -260,6 +260,21 @@ static int snapshot(Handle id, Binding *out) {
     leave();
     return b != NULL;
 }
+static u32 add_binding(const Binding *from, Handle *out) {
+    enter();
+    for (u32 i = 0; i < MAX_BINDINGS; ++i) {
+        Handle id = 0x56000000u | ((++generation) & 0x00ffffff);
+        Binding *b = bindings + id % MAX_BINDINGS;
+        if (b->id)
+            continue;
+        *b = *from;
+        b->id = *out = id;
+        leave();
+        return 0;
+    }
+    leave();
+    return NOMEM;
+}
 u32 WIN(RpcBindingFromStringBindingW, 8) RpcBindingFromStringBindingW(const u16 *text, Handle *out) {
     if (!out)
         return INVALID;
@@ -269,21 +284,18 @@ u32 WIN(RpcBindingFromStringBindingW, 8) RpcBindingFromStringBindingW(const u16 
     u32 n = length(text + 9, 1);
     if (!n)
         return BAD_ENDPOINT;
-    enter();
-    for (u32 i = 0; i < MAX_BINDINGS; ++i) {
-        Handle id = 0x56000000u | ((++generation) & 0x00ffffff);
-        Binding *b = bindings + id % MAX_BINDINGS;
-        if (b->id)
-            continue;
-        __builtin_memcpy(b->name, text + 9, n * 2);
-        b->name[n] = 0;
-        b->service = b->timeout = 0;
-        b->id = *out = id;
-        leave();
-        return 0;
-    }
-    leave();
-    return NOMEM;
+    Binding b = {0};
+    __builtin_memcpy(b.name, text + 9, n * 2);
+    return add_binding(&b, out);
+}
+// Binding owns its endpoint inline. The new slot keeps the authentication
+// service and timeout even if the caller changes or frees the original.
+u32 WIN(RpcBindingCopy, 8) RpcBindingCopy(Handle id, Handle *out) {
+    if (!out)
+        return INVALID;
+    *out = 0;
+    Binding b;
+    return snapshot(id, &b) ? add_binding(&b, out) : BAD_HANDLE;
 }
 u32 WIN(RpcBindingFromStringBindingA, 8) RpcBindingFromStringBindingA(const char *text, Handle *out) {
     if (!out)

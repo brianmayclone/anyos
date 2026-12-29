@@ -15,6 +15,11 @@ API RpcBindingFromStringBindingW(const uint16_t *, uintptr_t *);
 API RpcBindingSetOption(uintptr_t, unsigned, uintptr_t);
 API RpcBindingInqOption(uintptr_t, unsigned, uintptr_t *);
 API RpcBindingFree(uintptr_t *);
+API RpcBindingCopy(uintptr_t, uintptr_t *);
+API RpcBindingToStringBindingW(uintptr_t, uint16_t **);
+API RpcStringFreeW(uint16_t **);
+API RpcBindingSetAuthInfoW(uintptr_t, const uint16_t *, unsigned, unsigned, void *, unsigned);
+API RpcBindingInqAuthClientW(uintptr_t, void **, uint16_t **, unsigned *, unsigned *, unsigned *);
 API RpcMgmtStopServerListening(uintptr_t);
 API RpcMgmtWaitServerListen(void);
 API RpcServerUnregisterIf(void *, const void *, int);
@@ -56,6 +61,13 @@ static unsigned exchange(unsigned arg, unsigned expected) {
 }
 static void __stdcall dispatch(RPC_MESSAGE *m) {
     unsigned arg = *(unsigned *)m->Buffer;
+    // Check the effective authentication on the receiving side of the local call.
+    if (arg == 50 || arg == 51) {
+        unsigned level = 0, service = 0, authz = 1;
+        unsigned status = RpcBindingInqAuthClientW(m->Handle, NULL, NULL, &level, &service, &authz);
+        if (arg == 50 ? (status || level != 6 || service != 10 || authz) : status != 1746)
+            return;
+    }
     if (arg == 7 && exchange(23, 0))
         return;
     if (arg == 13)
@@ -63,6 +75,17 @@ static void __stdcall dispatch(RPC_MESSAGE *m) {
     if (*(unsigned *)m->Buffer != arg || I_RpcGetBuffer(m))
         return;
     *(unsigned *)m->Buffer = arg + 1;
+}
+static int same_endpoint(uintptr_t id) {
+    static const uint16_t expected[] = L"ncalrpc:[WXE_deadline]";
+    uint16_t *text = NULL;
+    if (RpcBindingToStringBindingW(id, &text) || !text)
+        return 0;
+    unsigned i = 0;
+    while (expected[i] && text[i] == expected[i])
+        ++i;
+    int equal = text[i] == expected[i];
+    return !RpcStringFreeW(&text) && equal;
 }
 void mainCRTStartup(void) {
     uintptr_t timeout = 99;
@@ -111,6 +134,33 @@ void mainCRTStartup(void) {
     Sleep(200);
     if (RpcBindingSetOption(binding, 12, 0) || exchange(42, 0))
         ExitProcess(7);
+    // A copy keeps its options and works after the original is gone.
+    uintptr_t first = binding, copy = 1;
+    if (RpcBindingCopy(0, &copy) != 1702 || copy ||
+        RpcBindingSetAuthInfoW(first, NULL, 6, 10, NULL, 0) ||
+        RpcBindingSetOption(first, 12, 1000) || RpcBindingCopy(first, &copy) || !copy || copy == first ||
+        RpcBindingSetOption(first, 12, 5) || RpcBindingInqOption(copy, 12, &timeout) || timeout != 1000 ||
+        RpcBindingSetAuthInfoW(first, NULL, 0, 0, NULL, 0) || RpcBindingFree(&first) || first)
+        ExitProcess(16);
+    first = 1;
+    if (RpcBindingCopy(binding, &first) != 1702 || first || RpcBindingCopy(copy, NULL) != 87)
+        ExitProcess(17);
+    binding = copy;
+    if (!same_endpoint(binding) || exchange(50, 0))
+        ExitProcess(18);
+    // Reverse the order. Changing and freeing the new copy must leave its source intact.
+    if (RpcBindingCopy(binding, &copy) || !copy || copy == binding ||
+        RpcBindingSetOption(copy, 12, 2000) || RpcBindingInqOption(copy, 12, &timeout) ||
+        timeout != 2000 || RpcBindingSetAuthInfoW(copy, NULL, 0, 0, NULL, 0))
+        ExitProcess(19);
+    first = binding;
+    binding = copy;
+    if (exchange(51, 0) || RpcBindingFree(&copy) || copy)
+        ExitProcess(20);
+    binding = first;
+    if (!same_endpoint(binding) || RpcBindingInqOption(binding, 12, &timeout) ||
+        timeout != 1000 || exchange(50, 0))
+        ExitProcess(21);
     if (RpcBindingFree(&binding) || RpcMgmtStopServerListening(0) || RpcMgmtWaitServerListen() ||
         RpcServerUnregisterIf(&spec, NULL, 1))
         ExitProcess(8);
