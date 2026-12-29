@@ -1086,9 +1086,15 @@ def guest_diagnostics(data, swap_error_lba=None):
                           b"", bytes(data), count=1)
     # faults64.exe ends with a fault that nothing handles, on purpose.
     data = re.sub(rb'EXCEPTION:(?=(?:[^\n]*\n){1,30}[^\n]*Name: +"faults64\.exe")', b"", bytes(data))
-    return [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
+    errors = [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
             b"PANIC", b"vfs-writeerr", b"saved size mismatch", b"EXCEPTION:",
             b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT", b"SPIN TIMEOUT") if error in data]
+    # Serial output from another CPU can split the prefix of report_wait.
+    # Require its complete numeric suffix on one line as fallback evidence.
+    if b"SPIN TIMEOUT" not in errors and b"irq_on_entry=" in data and re.search(
+            rb"(?<!\S)wait_ms=[0-9]+ owner_changes=[0-9]+ irq_on_entry=[01](?!\S)", data):
+        errors.append(b"SPIN TIMEOUT")
+    return errors
 
 
 def verify_built_image(args, disk):
