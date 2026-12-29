@@ -57,6 +57,7 @@ pub const KIND_ANTI_ALIAS_FILTER_CONTAINER: u32 = 50;
 pub const KIND_RICH_TEXT_EDITOR: u32 = 51;
 pub const KIND_TIMELINE: u32 = 52;
 pub const KIND_TILE_GRID: u32 = 53;
+pub const KIND_SUGGESTION_LIST: u32 = 54;
 
 // ── DockStyle constants ─────────────────────────────────────────────
 

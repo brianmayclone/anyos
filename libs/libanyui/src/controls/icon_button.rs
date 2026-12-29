@@ -10,15 +10,17 @@ pub(crate) struct Symbol {
     pub size: u32,
 }
 
+/// A symbol from ico.pak in this size of the screen.
+pub(crate) fn symbol_pixels(name: &str, filled: bool, size: u32, color: u32) -> Option<Vec<u32>> {
+    let mut pixels = alloc::vec![0; (size * size) as usize];
+    let drawn = size != 0 && libimage_client::iconpack_render_cached(name, filled, size, color, &mut pixels).is_ok();
+    drawn.then_some(pixels)
+}
+
 /// Show the symbol, sharp at the current scale of the display.
 pub(crate) fn set_symbol(control: &mut alloc::boxed::Box<dyn Control>, symbol: Symbol) {
     let size = crate::theme::scale(symbol.size);
-    let mut pixels = alloc::vec![0; (size * size) as usize];
-    if size == 0 || libimage_client::iconpack_render_cached(
-        &symbol.name, symbol.filled, size, symbol.color, &mut pixels,
-    ).is_err() {
-        return;
-    }
+    let Some(pixels) = symbol_pixels(&symbol.name, symbol.filled, size, symbol.color) else { return };
     if let Some(b) = crate::control::cast_mut::<IconButton>(control, ControlKind::IconButton) {
         b.set_icon_pixels(&pixels, size, size);
         b.symbol = Some(symbol);

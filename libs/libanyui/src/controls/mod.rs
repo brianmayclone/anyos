@@ -40,6 +40,7 @@ pub mod radio_group;
 pub mod scroll_view;
 pub mod searchfield;
 pub mod segmented;
+pub mod suggestion_list;
 pub mod tile_grid;
 pub mod timeline;
 pub mod sidebar;
@@ -216,6 +217,9 @@ pub fn create_control(
             TextControlBase::new(base).with_text(text),
         )),
         ControlKind::DateTimePicker => Box::new(date_time_picker::DateTimePicker::new(
+            TextControlBase::new(base).with_text(text),
+        )),
+        ControlKind::SuggestionList => Box::new(suggestion_list::SuggestionList::new(
             TextControlBase::new(base).with_text(text),
         )),
         ControlKind::TileGrid => Box::new(tile_grid::TileGrid::new(

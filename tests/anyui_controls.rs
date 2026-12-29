@@ -92,6 +92,7 @@ mod caret_tests;
 #[path = "anyui/long_text.rs"]
 mod long_text_tests;
 mod icon_button {
+    pub fn symbol_pixels(_: &str, _: bool, _: u32, _: u32) -> Option<Vec<u32>> { None }
     pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
 }
 #[path = "../libs/libanyui/src/sort_key.rs"]
@@ -108,6 +109,10 @@ mod tab_tests;
 mod tile_grid;
 #[path = "anyui/tiles.rs"]
 mod tile_tests;
+#[path = "../libs/libanyui/src/controls/suggestion_list.rs"]
+mod suggestion_list;
+#[path = "anyui/suggestions.rs"]
+mod suggestion_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]
