@@ -3044,10 +3044,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Revision 20h or later. DHCP and link events in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/network/rtl8139cp/mod.rs",
     "evidence": [
-      "tests/drivers/pci_lan.py"
+      "tests/drivers/pci_lan.py",
+      "tests/network/download.py",
+      "tests/network/ended_receiver.py"
     ],
     "basis": "anyos",
     "shipped": true,

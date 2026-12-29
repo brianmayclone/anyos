@@ -2165,13 +2165,13 @@ Start sequence for eight chip versions, tested against a register model. Works w
 <a id="driver-net-rtl8139cp"></a>
 ### Realtek Fast Ethernet
 
-Revision 20h or later. DHCP and link events in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `RTL8139C+`
 - **Device IDs** `10EC:8139`
 - **License** MIT
 - **Source** [drivers/network/rtl8139cp/mod.rs](../drivers/network/rtl8139cp/mod.rs)
-- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py)
+- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py), [tests/network/download.py](../tests/network/download.py), [tests/network/ended_receiver.py](../tests/network/ended_receiver.py)
 
 <a id="driver-net-rtl8168"></a>
 ### Realtek Gigabit Ethernet
