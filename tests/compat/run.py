@@ -922,7 +922,7 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                 guest.passes(b"USER FOLDERS PASS", "lxe run --user /opt/linux_user_folders root",
                              "the folders of the account in the Linux home folder")
                 # The first account gets the number 1000.
-                for command in ("adduser brian", "mkdir /Users/brian", "chown 1000 /Users/brian", "chmod 700 /Users/brian"):
+                for command in ("adduser brian", "mkdir -p /Users/brian", "chown 1000 /Users/brian", "chmod 700 /Users/brian"):
                     guest.command(command)
                 for step in range(1, 5):
                     guest.passes(b"USER ACCOUNTS PASS",
