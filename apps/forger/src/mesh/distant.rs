@@ -1,7 +1,8 @@
 //! The same world seen from afar. Ground, trees and buildings come from the
 //! same blocks as nearby and carry the same materials, only their shape gets
-//! coarser in steps. Every step knows the next one: the shader moves the
-//! points there with the distance, so nothing is ever exchanged in view.
+//! coarser in steps. Every step of the ground knows the next one: the shader
+//! moves the points there with the distance, so it never jumps. Trees have one
+//! simple shape, see `oak` and `spruce`.
 
 use alloc::vec::Vec;
 
@@ -17,11 +18,6 @@ pub const SIDE: i32 = 8;
 const CHUNKS: usize = (SIDE * SIDE) as usize;
 /// Blocks between two points of the ground.
 const STEPS: [i32; 3] = [2, 4, 8];
-/// Leaves lie on the corners of cubes of this size. Any larger ones would tear
-/// a tree into sheets and spikes.
-pub const LEAVES: f32 = 2.0;
-/// Above this value of the last number a vertex belongs to leaves.
-const LEAF: f32 = 0.4;
 /// Blocks the ground may move on its way to the next level, up and down.
 const FALL: f32 = 28.0;
 
@@ -223,33 +219,6 @@ fn ground(out: &mut Vec<f32>, land: &Land, cx: i32, cz: i32, step: i32) {
     }
 }
 
-/// Where a point of the leaves lies in a coarser level. The shader computes
-/// the same.
-fn snap(v: f32, size: f32) -> f32 {
-    crate::math::floor(v / size + 0.5) as f32 * size
-}
-
-/// Things with their leaves on the corners of larger cubes. What has lost its
-/// extent on the way is gone.
-fn coarser(things: &[f32], size: f32) -> Vec<f32> {
-    let mut out = Vec::with_capacity(things.len() / 2);
-    for face in things.chunks_exact(3 * FLOATS_PER_VERTEX) {
-        if face[3] >= 0.0 || face[9] < LEAF {
-            out.extend_from_slice(face);
-            continue;
-        }
-        let p: [[f32; 3]; 3] = core::array::from_fn(|i| core::array::from_fn(|k| snap(face[i * FLOATS_PER_VERTEX + k], size)));
-        if p[0] == p[1] || p[1] == p[2] || p[2] == p[0] {
-            continue;
-        }
-        for (v, p) in face.chunks_exact(FLOATS_PER_VERTEX).zip(p) {
-            out.extend(p);
-            out.extend_from_slice(&v[3..]);
-        }
-    }
-    out
-}
-
 /// Build a region. Its chunks and those around it have to be there.
 pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
     let land = Land::new(world, [rx, rz]);
@@ -262,14 +231,13 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
             let (first, count) = mesh.ranges.all(kind);
             &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX]
         };
-        let things = coarser(of(Kind::Terrain), LEAVES);
         let begins = parts.each_ref().map(Vec::len);
         for ((part, out), spans) in PARTS.into_iter().zip(&mut parts).zip(&mut spans) {
             let first = (out.len() / FLOATS_PER_VERTEX) as u32;
             match part {
                 Part::Ground(0) if !fine => {}
                 Part::Ground(k) => ground(out, &land, cx, cz, STEPS[k]),
-                Part::Things => out.extend_from_slice(&things),
+                Part::Things => out.extend_from_slice(of(Kind::Terrain)),
                 Part::Water => out.extend_from_slice(of(Kind::Water)),
                 Part::Glass => out.extend_from_slice(of(Kind::Glass)),
             }

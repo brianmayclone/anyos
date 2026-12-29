@@ -12,7 +12,7 @@ uniform mat4 uMVP;
 uniform mat4 uLightMVP;
 uniform vec3 uWind;
 uniform vec3 uEye;
-uniform vec4 uMorph;
+uniform vec3 uMorph;
 uniform vec3 uSunDir;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
@@ -29,13 +29,11 @@ void main() {
     float ridge = (uSunDir.z > 0.0 ? south : code - south * 32.0) * 0.0241935;
     float sunny = clamp((uSunDir.y - ridge) * 14.0 + 1.0, 0.0, 1.0);
     // Towards the next level of detail its shapes are taken on step by step,
-    // see mesh::distant. Leaves gather on the corners of larger cubes, the
-    // ground sinks or rises by what stands behind the point of its tile.
-    if (aTexCoord.x < 0.0 && uMorph.z > 0.0) {
-        float turned = clamp((length(place.xz - uEye.xz) - uMorph.y) * uMorph.z, 0.0, 1.0);
-        float leaf = aTranslucency > 0.4 ? turned : 0.0;
-        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? turned * uMorph.w : 0.0;
-        place = mix(place, floor(place / uMorph.x + 0.5) * uMorph.x, leaf);
+    // see mesh::distant. The ground sinks or rises by what stands behind the
+    // point of its tile.
+    if (aTexCoord.x < 0.0 && uMorph.y > 0.0) {
+        float turned = clamp((length(place.xz - uEye.xz) - uMorph.x) * uMorph.y, 0.0, 1.0);
+        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? turned * uMorph.z : 0.0;
         place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land;
     }
     // Plants have their own texture coordinates, marked by a negative U.

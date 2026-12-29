@@ -65,6 +65,8 @@ impl<'a> Plants<'a> {
                 }
                 return None;
             }
+            block::NEEDLES if super::spruce::grown(world, [x, y, z]) => return None,
+            block::LEAVES if self.far && super::oak::grown(world, [x, y, z]) => return None,
             block::LEAVES | block::NEEDLES => {
                 crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
                 return None;
@@ -73,7 +75,7 @@ impl<'a> Plants<'a> {
                 if let Some((base, top)) = tree_column(world, x, y, z) {
                     if face == 2 && y == base {
                         let ground = world.get_block(x, base - 1, z);
-                        trunk(&mut self.trees, x, base, z, top, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
+                        trunk(&mut self.trees, [x, base, z], top, world.get_block(x, top, z) == block::NEEDLES, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
                     }
                     return None;
                 }
@@ -174,6 +176,9 @@ fn corner(world: &World, [x, y, z]: [i32; 3]) -> Option<Corner> {
     let (off, loose) = if sharp { ([0, 1, 2].map(|j| (last[j] - [x, y, z][j]) as f32 * 0.92 + 0.46), 0.06) } else { (to.map(|v| v * way), 0.16) };
     let h = hash(x, y, z);
     let mut point = [0, 1, 2].map(|j| [x, y, z][j] as f32 + off[j] + (unit(h, j as u32 * 8) - 0.5) * loose);
+    // Branches with leaves push out here and there and leave hollows between.
+    let lump = (unit(h, 24) - 0.5) * 0.62 * (1.0 - needles / dense.max(1e-4));
+    point = [0, 1, 2].map(|j| point[j] - to[j] * lump);
     // Branches of a spruce hang at their ends, some longer than others.
     if !sharp {
         let end = (1.0 - to[1] * to[1]).max(0.0) * needles / dense.max(1e-4);
@@ -222,28 +227,32 @@ pub(super) fn crown_corners(world: &World, known: &mut Corners, block_pos: [i32;
         let lattice =
             [0, 1, 2].map(|i| block_pos[i] + ((1.0 + n[i] + a * u[i] + b * v[i]) * 0.5) as i32);
         let (p, normal) = known.at(world, lattice, n);
-        let color = 0.9 + normal[1] * 0.14 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.16;
+        let h = hash(lattice[0], lattice[1], lattice[2]);
+        // Light from the sky falls on top, hollows and the underside are dark.
+        let color = 0.84 + normal[1] * 0.24 + (unit(h, 24) - 0.5) * 0.34 + unit(h, 9) * 0.1;
         (p, normal, color)
     })
 }
 
+/// More wood in a column is a pillar.
+const TALLEST: i32 = 16;
+
 // Only replace free-standing columns rooted in grass with a leafy crown.
 // Built structures, harvested trees and horizontal logs retain their faces.
-fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
+pub(super) fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
     let mut base = y;
-    while y - base < 10 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
+    while y - base < TALLEST && world.get_block(x, base - 1, z) == block::WOOD_LOG {
         base -= 1;
     }
-    if !matches!(world.get_block(x, base - 1, z), block::GRASS | block::SNOW) {
+    if !matches!(world.get_block(x, base - 1, z), block::GRASS | block::SNOW | block::DIRT | block::STONE | block::SAND) {
         return None;
     }
     let mut top = base;
-    while top - base < 10 && world.get_block(x, top, z) == block::WOOD_LOG {
+    while top - base < TALLEST && world.get_block(x, top, z) == block::WOOD_LOG {
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            if !matches!(
-                world.get_block(x + dx, top, z + dz),
-                block::AIR | block::LEAVES | block::NEEDLES
-            ) {
+            // On a slope the ground stands beside its foot.
+            let beside = world.get_block(x + dx, top, z + dz);
+            if !(matches!(beside, block::AIR | block::LEAVES | block::NEEDLES | block::GRASS | block::SNOW | block::DIRT | block::STONE | block::SAND) || block::is_flower(beside)) {
                 return None;
             }
         }
@@ -286,7 +295,7 @@ fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32,
     }
 }
 
-fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<block::Id>, far: bool) {
+fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, ground: Option<block::Id>, far: bool) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
@@ -300,7 +309,13 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
         ];
         // A young tree is slim.
         let age = (0.3 + 0.14 * height).min(1.0);
-        let radius = age * if y == base { 0.49 } else { 0.39 - 0.18 * scale };
+        let radius = age * match (spruce, y == base) {
+            // It ends in a point, between boughs that do not hide it.
+            (true, true) => 0.4,
+            (true, false) => 0.31 - 0.27 * scale,
+            (false, true) => 0.49,
+            (false, false) => 0.39 - 0.18 * scale,
+        };
         (center, radius)
     };
     if far {
@@ -313,7 +328,7 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
         let (b, r1) = stem(y + 1);
         limb(out, a, b, r0, r1);
     }
-    for i in 0..if height < 4.0 { 0 } else { 3 } {
+    for i in 0..if height < 4.0 || spruce { 0 } else { 3 } {
         let [dx, dz] = RING[((seed as usize & 7) + i * 3) % 8];
         let (a, _) = stem(top - 3);
         let b = [cx + dx * 1.35, top as f32 - 1.28, cz + dz * 1.35];

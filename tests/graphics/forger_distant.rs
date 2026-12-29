@@ -30,7 +30,7 @@ mod tokamak;
 #[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
-use mesh::distant::{self, Region, LEAVES, SIDE};
+use mesh::distant::{self, Region, SIDE};
 use mesh::{Kind, FLOATS_PER_VERTEX as F};
 
 const ALL: usize = (SIDE * SIDE) as usize;
@@ -121,13 +121,13 @@ fn ground_lies_where_the_exact_one_does_and_moves_onto_the_next_level() {
     assert!(moved > 2000, "{moved}");
 }
 
+/// A tree far away has fewer faces, but its leaves are where they are nearby,
+/// and no tree is missing.
 #[test]
-fn trees_have_the_same_leaves_in_every_level() {
+fn trees_stand_where_the_exact_ones_do() {
     let at = home(3);
     let w = shallow(3, at, &[]);
     let r = distant::region(&w, at, true);
-    let snap = |v: f32, size: f32| (v / size + 0.5).floor() * size;
-    let corners = |points: &mut dyn Iterator<Item = [f32; 3]>, size: f32| -> std::collections::BTreeSet<[i32; 3]> { points.map(|p| p.map(|c| snap(c, size) as i32)).collect() };
     let mut exact = Vec::new();
     for i in 0..SIDE * SIDE {
         let m = mesh::build_chunk_mesh(&w, at[0] * SIDE + i % SIDE, at[1] * SIDE + i / SIDE);
@@ -135,14 +135,12 @@ fn trees_have_the_same_leaves_in_every_level() {
         exact.extend(m.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(F).filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]));
     }
     assert!(exact.len() > 1000);
+    let near = |points: &[[f32; 3]], p: [f32; 3], far: f32| points.iter().any(|q| (0..3).all(|k| (p[k] - q[k]).abs() < far));
     for k in 0..3 {
         let coarse: Vec<[f32; 3]> = level(&r, k).into_iter().filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]).collect();
-        assert!(coarse.len() * 2 < exact.len());
-        // Whatever is drawn is where the shader has moved the exact leaves to.
-        // Corners all of whose faces have shrunk to nothing are missing.
-        let (drawn, moved) = (corners(&mut coarse.iter().copied(), 1.0), corners(&mut exact.iter().copied(), LEAVES));
-        assert!(drawn.is_subset(&moved), "level {k}");
-        assert!(drawn.len() * 10 >= moved.len() * 9, "level {k}: {} of {}", drawn.len(), moved.len());
+        assert!(coarse.len() * 2 < exact.len(), "level {k}: {} of {}", coarse.len(), exact.len());
+        assert!(coarse.iter().all(|p| near(&exact, *p, 1.6)), "level {k}: leaves without a tree");
+        assert!(exact.iter().step_by(7).all(|p| near(&coarse, *p, 2.6)), "level {k}: a tree is missing");
     }
 }
 

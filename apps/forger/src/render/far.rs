@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::math::{floor, length};
-use crate::mesh::distant::{Index, LEAVES, SIDE};
+use crate::mesh::distant::{Index, SIDE};
 use crate::mesh::{in_view, Kind};
 use crate::world::World;
 use libgl_client as gl;
@@ -55,17 +55,11 @@ pub struct Far {
 /// Where the shapes of a level lie on those of the next one: size of the cubes
 /// for leaves, begin, one by the length of the way, and whether the ground
 /// moves too.
-pub type Morph = [f32; 4];
+pub type Morph = [f32; 3];
 
-/// What the shader does to the exact blocks: leaves get coarser towards the
-/// end of the view.
-pub fn morph(exact: f32) -> Morph {
-    between(LEAVES, exact, 0.0)
-}
-
-fn between(size: f32, end: f32, ground: f32) -> Morph {
+fn between(end: f32) -> Morph {
     let end = end - CORNER;
-    [size, end * 0.7, 1.0 / (end * 0.3).max(1.0), ground]
+    [end * 0.7, 1.0 / (end * 0.3).max(1.0), 1.0]
 }
 
 /// The camera and what is drawn exactly.
@@ -97,7 +91,7 @@ impl View<'_> {
 
 impl Far {
     pub fn new() -> Self {
-        Self { regions: BTreeMap::new(), ordered: None, look: 0, of: (0, 0), reach: 0.0, seen: Vec::new(), ways: [[0.0; 4]; 3] }
+        Self { regions: BTreeMap::new(), ordered: None, look: 0, of: (0, 0), reach: 0.0, seen: Vec::new(), ways: [[0.0; 3]; 3] }
     }
 
     /// How far there is land all around.
@@ -162,7 +156,7 @@ impl Far {
     /// Find out once per picture which regions are in view, and the level of
     /// each of their chunks.
     pub fn look(&mut self, view: &View) {
-        self.ways = [between(LEAVES, view.fine(), 1.0), between(LEAVES, view.away(), 1.0), [LEAVES, 0.0, 0.0, 0.0]];
+        self.ways = [between(view.fine()), between(view.away()), [0.0; 3]];
         self.seen.clear();
         for (key, mesh) in &self.regions {
             let (x, z) = ((key.0 * REGION) as f32, (key.1 * REGION) as f32);
