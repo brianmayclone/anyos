@@ -67,6 +67,7 @@ impl Files for System {
         Ok(stat(path)?.map(|stat| Found {
             kind: if stat[2] & LINK != 0 { Kind::Link } else if stat[0] == 1 { Kind::Folder } else { Kind::File },
             owner: stat[3] as u16,
+            empty: stat[0] == 0 && stat[1] == 0,
         }))
     }
 

@@ -47,6 +47,8 @@ pub enum Kind {
 pub struct Found {
     pub kind: Kind,
     pub owner: u16,
+    /// A file without content
+    pub empty: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,6 +1,10 @@
 //! Every Android app had a storage of its own. Its files go into a folder with
 //! the name of the app, and a record tells where they are now, because the app
 //! goes on using the old names.
+//!
+//! Since then `axe` keeps an empty file under each old name, so that the app
+//! sees its folders as before. This runs again at every start and must not take
+//! them for files. The record tells: they are in it, and have no content.
 use crate::{names, Files, Kind, Mover, Person, Refusal};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libaxe::files as record;
@@ -81,11 +85,13 @@ impl<F: Files> Mover<'_, F> {
                 self.leave(&from);
                 continue;
             };
+            // The app made it so. It may count on it.
+            let bare = names.is_empty();
             let mut files = Vec::new();
             for name in names {
                 match self.files.look(&format!("{from}/{name}")) {
                     Ok(Some(found)) if found.kind == Kind::Folder => folders.push(format!("{inside}/{name}")),
-                    Ok(Some(found)) if found.kind == Kind::File => files.push(name),
+                    Ok(Some(found)) if found.kind == Kind::File => files.push((name, found.empty)),
                     // A link could lead out of the storage of the app.
                     Ok(_) => {}
                     Err(()) => self.leave(&format!("{from}/{name}")),
@@ -94,7 +100,7 @@ impl<F: Files> Mover<'_, F> {
             if !files.is_empty() {
                 self.app_files(app, &from, &format!("{old}{inside}"), to, &inside, files);
             }
-            if !inside.is_empty() {
+            if !inside.is_empty() && !bare {
                 empty.push(from);
             }
         }
@@ -105,24 +111,28 @@ impl<F: Files> Mover<'_, F> {
         }
     }
 
+    /// What the record says, read once. One that was cut off in the first line
+    /// says nothing, and nothing had moved yet.
+    fn known(&self, app: &mut App) {
+        if !app.began {
+            app.began = true;
+            app.known = app.record.as_ref().and_then(|path| self.files.read(path)).map(|text| record::read(&text)).unwrap_or_default();
+        }
+    }
+
     /// First all names in one folder are recorded, then the files move.
-    fn app_files(&mut self, app: &mut App, from: &str, old: &str, to: &str, inside: &str, files: Vec<String>) {
+    fn app_files(&mut self, app: &mut App, from: &str, old: &str, to: &str, inside: &str, files: Vec<(String, bool)>) {
         let account = &app.person.account;
+        self.known(app);
+        let files: Vec<_> = files.into_iter().filter(|(name, empty)| !empty || !app.known.contains_key(&format!("{old}/{name}"))).map(|(name, _)| name).collect();
+        if files.is_empty() {
+            return;
+        }
         let Some(folder) = self.folder(to, TAG, Some(app.person.heir()), inside) else {
             files.iter().for_each(|name| self.leave(&format!("{from}/{name}")));
             return;
         };
         let place = |target: &str| String::from(&target[account.home().len() + 1..]);
-        if !app.began {
-            app.began = true;
-            if let Some(text) = app.record.as_ref().and_then(|path| self.files.read(path)) {
-                app.known = record::read(&text);
-                if !text.starts_with(record::HEAD) {
-                    // Begun and cut off in the first line: nothing had moved yet.
-                    app.known.clear();
-                }
-            }
-        }
         if app.record.is_none() {
             // Nobody asks for the old names. Without a record only the refusal of
             // a name tells whether it means another file.

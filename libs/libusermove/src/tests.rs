@@ -128,7 +128,7 @@ impl Files for Disk {
         Ok(self.id(path).map(|id| {
             let node = &self.nodes.borrow()[id];
             let kind = if node.folder.is_some() { Kind::Folder } else if node.link.is_some() { Kind::Link } else { Kind::File };
-            Found { kind, owner: node.owner }
+            Found { kind, owner: node.owner, empty: kind == Kind::File && node.text.is_empty() }
         }))
     }
 
@@ -430,3 +430,23 @@ fn other_names_keep_their_ending_and_fit() {
 }
 
 mod everywhere;
+
+/// Since the update an app has an empty file for each of its files here, and
+/// empty folders. This runs at every start, and they are no files to move.
+#[test]
+fn what_stands_for_the_files_of_an_app_stays() {
+    let disk = Disk::new();
+    let media = "/lxe/home/axe-1000/org.app/media";
+    let text = |path: &str, text: &str| disk.add(path, Node { text: text.into(), owner: 1000, ..Node::default() });
+    text("/Users/anna/.axe-store/apps/org.app.conf", "title=App\n");
+    text("/Users/anna/.axe-store/apps/org.app.files", "AXE-FILES-1\n0/Pictures/a.jpg\tPictures/App/a.jpg\ndownloads/7-b\tDownloads/App/7-b\n");
+    text("/Users/anna/Pictures/App/a.jpg", "photo");
+    text("/Users/anna/Downloads/App/7-b", "file");
+    text(&format!("{media}/0/Pictures/a.jpg"), "");
+    text(&format!("{media}/downloads/7-b"), "");
+    disk.folder(&format!("{media}/0/Pictures/Camera"), 1000);
+    let before = disk.all();
+    let mut mover = Mover::new(&disk);
+    mover.android("/lxe", &person(1000, "anna"));
+    assert_eq!((mover.outcome.moved, mover.outcome.left, disk.all()), (0, vec![], before));
+}
