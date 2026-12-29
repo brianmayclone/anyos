@@ -106,6 +106,7 @@ RegCreateKeyW=forward:wxegdi.dll!RegCreateKeyW
 RegCreateKeyA=forward:wxegdi.dll!RegCreateKeyA
 RegConnectRegistryW=forward:wxegdi.dll!RegConnectRegistryW
 RegLoadKeyW=forward:wxegdi.dll!RegLoadKeyW
+RegUnLoadKeyW=forward:wxegdi.dll!RegUnLoadKeyW
 LookupAccountSidA=forward:wxegdi.dll!LookupAccountSidA
 AllocateLocallyUniqueId=forward:wxegdi.dll!AllocateLocallyUniqueId
 EncryptFileW=forward:wxegdi.dll!EncryptFileW

@@ -28,6 +28,7 @@ RegGetKeySecurity=forward:wxegdi.dll!RegGetKeySecurity
 RegGetValueA=forward:wxegdi.dll!RegGetValueA
 RegGetValueW=forward:wxegdi.dll!RegGetValueW
 RegLoadKeyW=forward:wxegdi.dll!RegLoadKeyW
+RegUnLoadKeyW=forward:wxegdi.dll!RegUnLoadKeyW
 RegNotifyChangeKeyValue=forward:wxegdi.dll!RegNotifyChangeKeyValue
 RegOpenCurrentUser=forward:wxegdi.dll!RegOpenCurrentUser
 RegOpenKeyExA=forward:wxegdi.dll!RegOpenKeyExA

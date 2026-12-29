@@ -71,10 +71,6 @@ EXPORT long RegConnectRegistryW(const u16 *machine, uintptr_t root, uintptr_t *o
     *out = root;
     return 0;
 }
-EXPORT long RegLoadKeyW(uintptr_t key, const u16 *name, const u16 *file) {
-    return (void)key, (void)name, (void)file, 1314; // ERROR_PRIVILEGE_NOT_HELD
-}
-
 // Files and volumes
 
 int GetDiskFreeSpaceExW(const u16 *, uint64_t *, uint64_t *, uint64_t *);
