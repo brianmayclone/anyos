@@ -6646,3 +6646,18 @@ fn vec_repeat_length_is_a_runtime_usize() {
     assert_type_error("fn f() { let v: Vec<u128> = vec![1; 2]; }", "unsupported element type");
     assert_type_error("fn f() { let v = vec![1u128; 2]; }", "unsupported element type");
 }
+
+#[test]
+fn nested_array_length_diagnostics_keep_distinct_source_positions() {
+    let src = "fn f(cap: usize, max: usize) {
+        let a = vec![[0u8; cap]];
+        let b = alloc::vec![[0u8; max]];
+        let c = vec![[0u8; cap * max]];
+    }";
+    let (result, _) = typecheck(src);
+    let lengths: Vec<_> = result.errors.iter()
+        .filter(|e| e.message.contains("the length of this array"))
+        .map(|e| &src[e.span.start() as usize..e.span.end() as usize])
+        .collect();
+    assert_eq!(lengths, ["cap", "max", "cap * max"]);
+}

@@ -1,3 +1,5 @@
+mod array;
+
 use crate::ast::*;
 use crate::diagnostics::Span;
 use crate::intern::{Interner, Symbol};
@@ -98,13 +100,6 @@ fn make_token_stream_new_expr(interner: &mut Interner, span: Span) -> Expr {
         vec![],
         span,
     )
-}
-
-fn parse_vec_macro_expr(tokens: &[TokenTree], interner: &mut Interner) -> Option<Expr> {
-    let src = token_trees_to_string(tokens, interner);
-    let wrapped = format!("[{}]", src);
-    let mut parser = Parser::new(&wrapped, interner);
-    Some(parser.parse_expr())
 }
 
 /// Expand all macros in a crate, modifying the AST in place.
@@ -624,27 +619,22 @@ fn expand_expr(expr: &mut Expr, defs: &[MacroDef], interner: &mut Interner, chan
                     return;
                 }
                 "vec" => {
-                    if let Some(parsed) = parse_vec_macro_expr(args, interner) {
-                        let to_vec_sym = interner.intern("to_vec");
-                        *expr = match parsed {
-                            Expr::ArrayRepeat(value, count, _) => Expr::Call(
-                                Box::new(Expr::Path(make_intrinsic_path(interner, "__anyrc_vec_repeat"))),
-                                vec![*value, *count],
-                                *span,
-                            ),
-                            Expr::Array(_, _) => Expr::MethodCall(
-                                Box::new(parsed),
-                                to_vec_sym,
-                                vec![],
-                                vec![],
-                                *span,
-                            ),
-                            _ => parsed,
-                        };
-                    } else {
-                        let fn_path = make_intrinsic_path(interner, "Vec::new");
-                        *expr = Expr::Call(Box::new(Expr::Path(fn_path)), vec![], *span);
-                    }
+                    let parsed = array::parse(args, *span, interner);
+                    *expr = match parsed {
+                        Expr::ArrayRepeat(value, count, _) => Expr::Call(
+                            Box::new(Expr::Path(make_intrinsic_path(interner, "__anyrc_vec_repeat"))),
+                            vec![*value, *count],
+                            *span,
+                        ),
+                        Expr::Array(_, _) => Expr::MethodCall(
+                            Box::new(parsed),
+                            interner.intern("to_vec"),
+                            vec![],
+                            vec![],
+                            *span,
+                        ),
+                        _ => parsed,
+                    };
                     *changed = true;
                     return;
                 }
