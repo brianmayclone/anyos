@@ -136,6 +136,20 @@ recorded nine and five audio lock timeouts in the video runs and eleven in
 the audio-only run. Their connection to
 the gaps is unknown. The earlier playlist-only run logged three lock timeouts.
 
+### Uncompressed audio control
+
+VLC and the native `play` command played the same 24-second WAV file in
+separate guests on the same NVMe image with AC97. The file contained a
+440 Hz tone in 16-bit stereo PCM at 44.1 kHz. The same silence test found
+no internal gap in the source or in the 25.782 s native recording. The
+18.066 s VLC recording contained eight internal gaps totalling 2.804 s,
+the longest 583 ms. Both VLC sessions exited normally.
+
+These gaps also occurred without AAC decoding. The native recording ran
+longer than the source, so its lack of gaps does not establish correct timing.
+QEMU logged one rate control reset in the native run and none in the VLC run.
+The VLC guest logged three audio lock timeouts.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
