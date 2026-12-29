@@ -50,6 +50,19 @@ def order(control, *lines):
             time.sleep(.5)
 
 
+def check_isolation(active, protected):
+    """The same register tracing must see traffic on the working bus."""
+    for trace in (active, protected):
+        check('controller attached' in trace and 'computer gone' not in trace, 'missing or detached model')
+    check(' r ' in active and ' w ' in active, 'missing AMDI0010 register traffic')
+    recovery = active.partition('abort observed 0x2c')[2]
+    if recovery:
+        before_motion = recovery.partition('order finger-cycle')[0]
+        check(' r ' in before_motion and ' w ' in before_motion, 'missing recovery traffic')
+    accesses = [line for line in protected.splitlines() if ' r ' in line or ' w ' in line]
+    check(not accesses, f'AMDI0019 MMIO without PSP: {accesses[:4]}')
+
+
 def check_elan(trace):
     """Check one initialization, without borrowing reports from a later reset."""
     check(trace.count('pad reset') == 1, 'expected one ELAN reset')
@@ -87,7 +100,7 @@ def run(args, work, stack):
         model = subprocess.Popen(
             [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
              '--socket', path, '--control-socket', control, *options],
-            env=dict(os.environ, PADLOG='1') if args.no_psp and i == 1 else None,
+            env=dict(os.environ, PADLOG='1') if args.no_psp else None,
             stdout=out,
         )
         stack.callback(stop, model)
@@ -196,10 +209,7 @@ def run(args, work, stack):
             check(not any(b'I2C-HID:' in line and b'polling' in line for line in trace),
                   'AMD touchpad fell back to polling')
             if args.no_psp:
-                model_log = log.with_name(f'{log.stem}-pad1.log').read_text()
-                check('controller attached' in model_log, 'missing AMDI0019 model')
-                accesses = [line for line in model_log.splitlines() if ' r ' in line or ' w ' in line]
-                check(not accesses, f'AMDI0019 MMIO without PSP: {accesses[:4]}')
+                check_isolation(*(log.with_name(f'{log.stem}-pad{i}.log').read_text() for i in range(2)))
                 print('PASS no AMDI0019 MMIO without PSP', flush=True)
             else:
                 print('PASS both AMD lines without polling fallback', flush=True)

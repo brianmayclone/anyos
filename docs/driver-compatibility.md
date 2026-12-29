@@ -1083,7 +1083,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 <a id="driver-input-amd-i2c-psp"></a>
 ### AMD FCH I2C bus requiring firmware permission
 
-Negative probe only (#22, #1858). Two emulated buses on VM 0.6.7900, without an AMD PSP. Kernel 0.6.7995 read 11 controller registers at 0xFEDC4000 before finding that permission was unavailable. Kernel 0.6.8007 made no register reads or writes there. The adjacent AMDI0010 at 0xFEDC3000 still served its 06CB:CE00 touchpad. Only the host model checks denial and a single restore for two clients after a simulated power loss. No successful AMDI0019 input, real PSP or hardware resume tested.
+Negative probe only (#22, #1858). Two emulated buses on VM 0.6.7900, without an AMD PSP. Kernel 0.6.7995 read 11 controller registers at 0xFEDC4000 before finding that permission was unavailable. Kernel 0.6.8007 made no register reads or writes there. The adjacent AMDI0010 at 0xFEDC3000 still served its 06CB:CE00 touchpad. On VM 0.6.8375 (--amd --no-psp --recover), register tracing was enabled on both models. AMDI0019 saw no reads or writes throughout the run. Between the injected abort at 0x2C and the finger movement command, the adjacent AMDI0010 recorded 1833 reads and 653 writes. Its pad passed palm rejection, motion and return. Only the host model checks denial and a single restore for two clients after a simulated power loss. No successful AMDI0019 input, real PSP or hardware resume tested.
 
 - **Models** `AMDI0019`
 - **License** MIT
