@@ -2462,6 +2462,7 @@
   "No temperature sensor found": "Kein Temperatursensor gefunden",
   "No fan reported by the firmware": "Die Firmware meldet keinen Lüfter",
   "Fan {}": "Lüfter {}",
+  "{} more": "{} weitere",
   "{} rpm": "{} U/min",
   "Board sensor": "Platinensensor",
   "Chipset": "Chipsatz",

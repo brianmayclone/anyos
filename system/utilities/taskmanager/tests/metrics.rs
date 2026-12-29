@@ -175,3 +175,12 @@ fn ring_history_preserves_samples_and_expires_peak() {
     assert_eq!(h.get(0), 0);
     assert_eq!(h.get(GRAPH_SAMPLES - 1), 1);
 }
+
+#[test]
+fn left_out_rows_are_counted() {
+    for (rows, lines, expected) in
+        [(0, 7, (0, 0)), (3, 3, (3, 0)), (4, 3, (2, 2)), (2, 1, (0, 2)), (2, -1, (0, 2))]
+    {
+        assert_eq!(format::fit(rows, lines), expected);
+    }
+}

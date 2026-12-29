@@ -7213,6 +7213,7 @@
   "No temperature sensor found": "Nessun sensore di temperatura trovato",
   "No fan reported by the firmware": "Nessuna ventola segnalata dal firmware",
   "Fan {}": "Ventola {}",
+  "{} more": "{} altri",
   "{} rpm": "{} giri/min",
   "Board sensor": "Sensore della scheda",
   "Chipset": "Chipset",

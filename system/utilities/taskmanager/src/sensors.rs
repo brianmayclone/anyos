@@ -1,6 +1,6 @@
 //! Temperatures and fans of this computer. Only values that a sensor states.
 
-use crate::{graph::*, types::ResourceView};
+use crate::{format::fit, graph::*, types::ResourceView};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::{decimal, t as tr, tf};
 use anyos_std::sys;
@@ -42,11 +42,13 @@ impl Sensors {
     }
 
     pub fn label(&self) -> String {
-        self.temperatures.first().map_or_else(|| tr("No sensors").into(), |(_, value)| value.clone())
+        self.temperatures.first().or(self.fans.first()).map_or_else(|| tr("No sensors").into(), |(_, value)| value.clone())
     }
 
     pub fn draw(&self, s: &Surface, b: Rect) {
-        let width = (b.w - 12) / 2;
+        // Beside each other, or below each other in a narrow window
+        let narrow = b.w < 440;
+        let half = if narrow { b.h } else { b.w } / 2 - 6;
         for (i, (title, rows, none)) in [
             ("Temperatures", &self.temperatures, "No temperature sensor found"),
             ("Fans", &self.fans, "No fan reported by the firmware"),
@@ -54,18 +56,28 @@ impl Sensors {
         .into_iter()
         .enumerate()
         {
-            let card = Rect { x: b.x + i as i32 * (width + 12), w: width, ..b };
+            let at = i as i32 * (half + 12);
+            let card = if narrow {
+                Rect { y: b.y + at, h: half, ..b }
+            } else {
+                Rect { x: b.x + at, w: half, ..b }
+            };
             s.card(card);
             let r = card.inset(14, 12);
-            s.symbol(r.x, r.y - 1, if i == 0 { "temperature" } else { "propeller" }, accent(ResourceView::Sensors));
+            let icon = if i == 0 { "temperature" } else { "propeller" };
+            s.symbol(r.x, r.y - 1, icon, accent(ResourceView::Sensors));
             s.title(r.x + 27, r.y, r.w - 27, 13, s.theme.text, tr(title));
             if rows.is_empty() {
                 s.text(r.x, r.y + 32, r.w, 12, s.theme.text_secondary, tr(none));
             }
-            for (row, (name, value)) in rows.iter().take(((r.h - 32) / ROW).max(0) as usize).enumerate() {
-                let y = r.y + 32 + row as i32 * ROW;
-                s.text(r.x, y, r.w - 84, 12, s.theme.text_secondary, name);
-                s.right(r.x + r.w - 84, y, 84, 12, s.theme.text, value);
+            let (shown, more) = fit(rows.len(), (r.h - 32) / ROW);
+            let line = |row: usize| r.y + 32 + row as i32 * ROW;
+            for (row, (name, value)) in rows.iter().take(shown).enumerate() {
+                s.text(r.x, line(row), r.w - 84, 12, s.theme.text_secondary, name);
+                s.right(r.x + r.w - 84, line(row), 84, 12, s.theme.text, value);
+            }
+            if more > 0 && r.h >= 32 + ROW {
+                s.text(r.x, line(shown), r.w, 12, s.theme.text_secondary, &tf("{} more", &[&more]));
             }
         }
     }

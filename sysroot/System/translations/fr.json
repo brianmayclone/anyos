@@ -7212,6 +7212,7 @@
   "No temperature sensor found": "Aucun capteur de température trouvé",
   "No fan reported by the firmware": "Aucun ventilateur signalé par le micrologiciel",
   "Fan {}": "Ventilateur {}",
+  "{} more": "{} de plus",
   "{} rpm": "{} tr/min",
   "Board sensor": "Capteur de la carte",
   "Chipset": "Jeu de puces",

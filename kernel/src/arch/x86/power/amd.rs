@@ -148,15 +148,31 @@ pub(super) fn apply_level(level: Level) -> bool {
     applied
 }
 
-/// A state chosen by the administrator, up to the slowest one
+/// A state chosen by the administrator, up to the slowest one. A wrong wish is
+/// refused; only a register that does not answer ends the control.
 pub(super) fn set_state(number: u8) -> bool {
-    super::has_active_control()
-        && !cppc()
-        && !UNAVAILABLE.load(Ordering::Relaxed)
-        && unsafe { msr::read(MSR_AMD_PSTATE_LIMIT) }
-            .and_then(|limits| state(limits, Level::Low))
-            .is_some_and(|slowest| number as u32 <= slowest)
-        && write_state(number as u32)
+    if !super::has_active_control() || cppc() || UNAVAILABLE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let number = number as u32;
+    let known = unsafe {
+        msr::read(MSR_AMD_PSTATE_LIMIT).and_then(|limits| match state(limits, Level::Low) {
+            Some(slowest) if number <= slowest => msr::read(MSR_AMD_PSTATE_DEF_BASE + number),
+            _ => Some(0),
+        })
+    };
+    let Some(definition) = known else {
+        unavailable();
+        return false;
+    };
+    if definition & 1 << 63 == 0 {
+        return false;
+    }
+    let applied = write_state(number);
+    if !applied {
+        unavailable();
+    }
+    applied
 }
 
 /// Only a state that the processor defines
