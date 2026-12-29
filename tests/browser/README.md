@@ -1244,3 +1244,31 @@ The player presented 179 frames. The AC97 tone check passed at 439.88 Hz
 over 5.988 s of active audio. The run failed the separate PCM count check.
 The audio write calls accepted 287,296 frames, 704 short of 288,000.
 The probe did not identify where that difference arose.
+
+### Accounting for late audio in two MP4 runs (#771)
+
+A local diagnostic build on 2641b02f48ef counted decoded PCM frames,
+frames accepted by audio writes, frames trimmed or discarded when
+replacing a track, pending frames and frames skipped by the late audio
+check. Surf skips the remaining frames in a packet when the start of
+its unwritten portion trails the player clock by more than 120 ms.
+The probe printed the counters at playback end. No diagnostic code
+was included in the release changes.
+
+Both runs used the same files and guest setup as the drop probe. Each
+decoded 288,000 PCM frames and reached audio EOF. Trimmed, discarded
+on track replacement and pending counts were all zero. In each row
+the accepted and late counts add up to the decoded count.
+
+| Forced hold | Accepted | Skipped as late | Dropped pictures | Largest gap in guest uptime (ms) | Desktop standstill report |
+| --- | --- | --- | --- | --- | --- |
+| Yes | 256,008 | 31,992 | 26 | 26523–28300 | 1,772 ms at 28297 ms |
+| No | 214,080 | 73,920 | 41 | 29281–30938 | 1,701 ms at 30920 ms |
+
+The late counts correspond to 666.5 ms and 1,540 ms of PCM at 48 kHz.
+In the first run both track releases had finished by 24512 ms. The
+internal clock advanced from 5,570 to 7,347 ms across the largest gap.
+The page reported 6 s for both the last timeupdate before ended and
+the final position. Both runs failed video and audio quality checks.
+The counters explain the PCM deficits in these two runs only. The
+desktop reports overlap the gaps but do not identify their cause.
