@@ -6537,3 +6537,38 @@ fn slice_rejects_multiple_rests() {
         }
     "#, "only one rest");
 }
+
+#[test]
+fn nested_short_array_rejects_two_fixed_elements() {
+    assert_type_error(r#"
+        fn part(values: &&[u8; 1]) -> usize {
+            match values { [_, ref rest @ .., _] => rest.len() }
+        }
+    "#, "array pattern requires at least 2 elements, found 1");
+}
+
+#[test]
+fn nested_slice_keeps_shared_access_at_either_level() {
+    for ty in ["&&mut [u8]", "&mut &[u8]"] {
+        assert_type_error(&format!(r#"
+            fn part(values: {ty}) {{
+                match values {{
+                    [_, rest @ ..] => {{ let p = &mut rest[0]; }}
+                    _ => {{}}
+                }}
+            }}
+        "#), "cannot borrow through a shared reference as mutable");
+    }
+}
+
+#[test]
+fn nested_mutable_slice_allows_reborrowing_the_rest() {
+    assert_type_ok(r#"
+        fn part(values: &mut &mut [u8]) {
+            match values {
+                [_, rest @ ..] => { let p = &mut rest[0]; }
+                _ => {}
+            }
+        }
+    "#);
+}

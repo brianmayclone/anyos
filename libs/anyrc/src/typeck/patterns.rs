@@ -88,12 +88,18 @@ impl<'a> TypeChecker<'a> {
                     self.error(*span, "a slice pattern can have only one rest");
                     return;
                 }
-                let sequence = match &resolved_ty {
-                    TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => {
-                        self.shallow_resolve(inner.as_ref().clone())
-                    }
-                    other => other.clone(),
-                };
+                let mut sequence = resolved_ty.clone();
+                let mut by_ref = None;
+                while let TyKind::Ref(inner, access) = sequence {
+                    by_ref = Some(access.through(by_ref));
+                    sequence = self.shallow_resolve(*inner);
+                }
+                let mut binding_ty = resolved_ty;
+                match &mut binding_ty {
+                    TyKind::Ref(_, access) => *access = by_ref.unwrap_or(*access),
+                    TyKind::RawPtr(inner, _) => sequence = self.shallow_resolve((**inner).clone()),
+                    _ => {}
+                }
                 let elem = match sequence {
                     TyKind::Array(elem, len) => {
                         let fixed = pats.len() - rests;
@@ -101,8 +107,9 @@ impl<'a> TypeChecker<'a> {
                             && (len < fixed || (rests == 0 && len != fixed))
                         {
                             let need = if rests == 0 { "exactly" } else { "at least" };
+                            let unit = if fixed == 1 { "element" } else { "elements" };
                             self.error(*span, &format!(
-                                "array pattern requires {need} {fixed} elements, found {len}"
+                                "array pattern requires {need} {fixed} {unit}, found {len}"
                             ));
                             return;
                         }
@@ -117,14 +124,11 @@ impl<'a> TypeChecker<'a> {
                         continue;
                     }
                     let (p, ty) = if let Some((binding, explicit)) = p.slice_rest() {
-                        let access = explicit.unwrap_or_else(|| match &resolved_ty {
-                            TyKind::Ref(_, access) => *access,
-                            _ => crate::ast::Mutability::Immutable,
-                        });
+                        let access = explicit.or(by_ref).unwrap_or(crate::ast::Mutability::Immutable);
                         let slice = TyKind::Slice(Box::new(elem.clone()));
                         (binding, TyKind::Ref(Box::new(slice), access))
                     } else {
-                        (p, self.referenced_pattern_field_ty(&resolved_ty, p, elem.clone()))
+                        (p, self.referenced_pattern_field_ty(&binding_ty, p, elem.clone()))
                     };
                     self.bind_pattern(p, ty);
                 }

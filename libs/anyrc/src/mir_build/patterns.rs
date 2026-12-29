@@ -122,10 +122,7 @@ impl<'a> MirBuilder<'a> {
         while let TyKind::Ref(inner, mutability) = subject.ty {
             subject.place.projections.push(Projection::Deref);
             subject.ty = *inner;
-            subject.by_ref = match (subject.by_ref, mutability) {
-                (Some(Mutability::Immutable), _) | (_, Mutability::Immutable) => Some(Mutability::Immutable),
-                _ => Some(Mutability::Mut),
-            };
+            subject.by_ref = Some(mutability.through(subject.by_ref));
         }
         subject
     }
