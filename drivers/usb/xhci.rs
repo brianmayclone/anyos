@@ -420,6 +420,8 @@ struct XhciController {
     /// Bit n: port n is the USB 3 half of a connector
     super_speed: u32,
     halted: bool,
+    /// When somebody last looked whether it still runs
+    looked: u64,
     asleep: bool,
     lost: recover::Lost,
     streams: bool,
@@ -484,6 +486,7 @@ impl XhciController {
             hello: "",
             super_speed: 0,
             halted: false,
+            looked: 0,
             asleep: false,
             lost: Default::default(),
             streams,

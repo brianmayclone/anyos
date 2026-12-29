@@ -261,7 +261,12 @@ impl XhciController {
     /// As `tend`, for all who wait without the lock. Nothing else would tell
     /// that the controller stopped, a keyboard would only fall silent.
     pub(super) fn attend(&mut self) -> ResultHC<()> {
-        if !self.halted && rd32(self.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+        // Reading a register takes much longer than a look at the reports, above
+        // all in a virtual machine. Once in a millisecond is enough. Early in the
+        // start the clock may stand still.
+        let now = crate::arch::x86::pit::get_ticks64();
+        let look = now == 0 || now != core::mem::replace(&mut self.looked, now);
+        if look && !self.halted && rd32(self.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
             self.switch_off("stopped by itself");
         }
         self.tend();
