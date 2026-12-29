@@ -685,6 +685,36 @@ The PE32 exit was 35 (1 and 2 for missing names, 32 for the failed load).
 PE32+ exited 0. The combined check failed. The Win64 search fixes in #2562
 and #2574 have separate functional tests.
 
+On a fresh overlay of the same image with WXE 0.6.8342, both executables
+loaded all three modules and resolved all nine names in each module.
+Both returned 0. The PE32 implementation uses the existing Win32 search
+cursor and the thread's CRT error cell. It shares the Win32 limit of 64
+open searches per process. The Win64 cursor and kernel are unchanged.
+
+Build the [PE32 functional test](../../tests/compat/windows_crt_search32.c)
+with `bash tests/compat/build-pe-crt-search32.sh search32.exe`. Put only
+`a.dat` (1 byte) and `b.dat` (513 bytes) in `C:\enum` and run
+`wxe run /System/bin/search32.exe` after placing the executable in
+`/System/bin`. The test returned 0 for all twelve
+combinations of the three module names and the narrow and wide variants of
+`64` and `64i32`. It checked both names, sizes, attribute bits and the guard
+after the name field. The name begins at byte 40 for a 64-bit size and
+byte 36 for a 32-bit size.
+
+| PE32 operation | `errno` | `GetLastError()` |
+| --- | --- | --- |
+| First or next match, successful close | unchanged | not asserted |
+| No matching file | 2 | 2 |
+| Missing directory | 2 | 3 |
+| End after a match | 2 | 18 |
+| Next on a closed handle or −2, second close | 22 | 6 |
+| Null pattern or output | 22 | 87 |
+
+The two-worker diagnostic below also passed in both widths, including
+the missing directory, invalid handle and 0, 1, 2, 80 and 900 matches.
+The run checked dynamic lookup. Static imports, timestamps, files over
+4 GiB and application behavior remain unverified.
+
 ### Two threads and directory search errors
 
 On 28 December 2026 two workers on the same offline 4 GiB guest

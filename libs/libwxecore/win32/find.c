@@ -103,6 +103,10 @@ int WIN(FindNextFileA, 8) FindNextFileA(uintptr_t h, FindDataA *data) {
     return FindNextFileW(h, &wide) && narrow_record(&wide, data);
 }
 
+#ifdef _M_IX86
+#include "crt_search32.h"
+#endif
+
 // FILETIME has DWORD alignment, even in a 64-bit process. Read all three
 // values from the same BY_HANDLE_FILE_INFORMATION snapshot.
 typedef struct { u32 lo, hi; } FileTicks;

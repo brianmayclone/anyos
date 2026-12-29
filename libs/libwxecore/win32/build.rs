@@ -34,6 +34,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
     println!("cargo:rerun-if-changed=win32/bcrypt_ecdsa.h");
     println!("cargo:rerun-if-changed=win32/cng_functions.c");
+    println!("cargo:rerun-if-changed=win32/crt_search32.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
     println!("cargo:rerun-if-changed=win32/http_pool.h");
