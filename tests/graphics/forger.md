@@ -72,6 +72,10 @@ per launch. The software renderer reported `hw=0` and 400 × 300.
 These scenes exercise keyboard input and layout. They skip campaign
 progression. Touch input remains untested.
 
+The two map starts used the same executable and library listed in the
+[software trench check](#software-trench-check). Both map starts reached
+the frame log.
+
 ## Rain in trenches
 
 [Forger #2537](https://github.com/brianmayclone/anyos/issues/2537) · Native app
@@ -105,6 +109,27 @@ Only newly excavated ground participates. The simulation visits up to four
 cells per step and considers up to 96 connected cells per layer. Larger
 open areas drain. Water rises in whole blocks up to four deep. Frost
 pauses the cycle. This does not add a walkable ice surface to a trench.
+
+### Software trench check
+
+On 29 December 2026 two fresh offline guests on `22acbee0c433`
+(anyOS 0.6.7900, four vCPUs, 4 GiB) ran Forger `0b56d483b1` with
+`scenes`. Use a 1024 × 768 desktop, `--software` and game options
+`--showcase --fps-log --trench --hour=11 --size=800x600`.
+
+| Input | SHA256 |
+| --- | --- |
+| Forger executable supplied to the overlay | `1eeccbc3c71d4412af09a6dd36dab6af017e5be71447a00eafedef0b8c119bf7` |
+| `/Libraries/libgl.so` read from the base image | `cdfe836af85e3d9a1ddc4812d44a84175a82e663f7f1fa13121f2a6a712e3e01` |
+
+Both runs regenerated materials, loaded libgl at `0x04ae5000` and
+reported zero water blocks in each trench at 0 s. After the first draw
+messages, two graphics workers in the first run and three in the second
+reported signal 139, as did Forger. All reports gave `0x104448000` as
+the instruction pointer. The first fault lines at 33,808 and 34,797 ms
+of guest uptime contain interleaved output. Neither run reached the
+first frame log. The cause and water levels beyond 0 s on this path
+remain unknown. The earlier VirGL result used a different game build.
 
 ## Host checks
 
