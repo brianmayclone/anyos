@@ -533,6 +533,28 @@ focus only once, and both boxes should finish unchecked. The guest showed
 click bbd and change bb. Host tests also cover cancelled pointerdown,
 disabled fieldsets and activation of a hidden checkbox through its label.
 
+## Mouse and keyboard focus on buttons (#2652)
+
+Open [button-focus.html](button-focus.html) offline. Click A, B, C and
+D in order. Wait two seconds and press Space. Check the focus outline
+and the recorded active element after each step.
+
+- A gains focus between mousedown and mouseup.
+- B cancels mousedown. Its click sees A still focused.
+- C cancels click and keeps focus.
+- D moves focus to B during click. The outline should stay on B through
+  the pause. Space should click B exactly once.
+
+Reload and use four pairs of Tab and Enter, then Space. Expect A, B, C
+and B, followed by one more click on B. In Surf 0.6.8496 on anyOS
+0.6.8375 (6fe6ecbe7f40), keyboard focus followed this order. With the
+mouse, all four clicks saw BODY and the outline was missing even after
+the handler focused B.
+In Surf 0.6.8499 on the same guest, the mouse sequence showed A, A, C
+and B. The outline stayed on B through the pause and the single extra
+click from Space. A separate local page redirected button clicks to two
+radio buttons in turn. Both outlines followed the script focus.
+
 ## Keyboard focus in Surf (#2575)
 
 Open [tab-focus.html](tab-focus.html) offline and click the introductory

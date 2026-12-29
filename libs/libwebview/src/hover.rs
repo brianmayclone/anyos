@@ -90,6 +90,33 @@ fn crossed(dom: &dom::Dom, old: Option<usize>, new: Option<usize>) -> [Vec<usize
 const GONE_AFTER_MS: u64 = 40;
 
 impl WebView {
+    pub(crate) fn dispatch_button_events(&mut self, target: Option<usize>, down: bool, at: MouseAt) -> bool {
+        let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
+        let mut changed = false;
+        if let Some(id) = target {
+            if let Some(control) = down.then(|| self.press_control(id)).flatten() {
+                if !self.dispatch_dom_event_and_apply(id, pointer_name, &at.pointer(true, None)) {
+                    let mut pointer = self.js_runtime.mouse_pointer.get();
+                    pointer.suppress_mouse = true;
+                    self.js_runtime.mouse_pointer.set(pointer);
+                } else if self.dispatch_dom_event_and_apply(id, mouse_name, &at.mouse(None)) {
+                    self.focus_pressed_control(control);
+                }
+                return true;
+            }
+            changed |= self.dispatch_mouse_event_if_listened(id, pointer_name, &at.pointer(true, None));
+        }
+        if !down {
+            let suppress_mouse = self.js_runtime.mouse_pointer.get().suppress_mouse;
+            self.js_runtime.mouse_pointer.set(js::MousePointer::default());
+            if suppress_mouse { return changed; }
+        }
+        if let Some(id) = target {
+            changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &at.mouse(None));
+        }
+        changed
+    }
+
     /// The mouse left the control it was over.
     pub fn mouse_left(&mut self) {
         self.mouse_gone = Some(0);

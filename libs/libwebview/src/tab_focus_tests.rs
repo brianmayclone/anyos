@@ -559,3 +559,75 @@ fn reset_forgets_a_pending_input_selection() {
         .reset_value(page.dom_val.as_mut().unwrap(), node);
     assert_eq!(page.js_runtime.take_input_selection(node), None);
 }
+
+#[test]
+fn button_press_focuses_before_click_then_follows_a_script_redirect() {
+    let mut page = WebView::new_headless(480, 240);
+    page.set_html_no_js("<button id=first><span id=child>First</span></button><input id=a type=radio>");
+    page.execute_js(&[r#"
+        const first = document.getElementById('first');
+        const a = document.getElementById('a');
+        const trace = [];
+        for (const type of ['mousedown', 'focus', 'blur', 'click']) {
+            first.addEventListener(type, () => trace.push(type));
+        }
+        first.addEventListener('click', e => { e.preventDefault(); a.focus(); });
+        a.addEventListener('focus', () => trace.push('radio'));
+    "#.into()]);
+    let hit = page.find_node_by_id("child");
+    page.dispatch_mouse_input(hit, 1, 1, 0, Some(true));
+    assert_eq!(page.dom_focus(), page.find_node_by_id("first"));
+    page.dispatch_mouse_input(hit, 1, 1, 0, Some(false));
+    assert!(!page.dispatch_click(hit, 1, 1, 0));
+    let radio = page.find_node_by_id("a");
+    assert_eq!(page.dom_focus(), radio);
+    assert_eq!(page.selector_state.focused_node, radio);
+    assert_eq!(page.selector_state.focus_visible_node, None);
+    page.execute_js(&["console.log(trace.join(','))".into()]);
+    assert_eq!(page.js_console().join(""), "mousedown,focus,click,blur,radio");
+}
+
+#[test]
+fn cancelled_mouse_down_does_not_focus_a_push_button() {
+    let mut page = WebView::new_headless(480, 240);
+    page.set_html_no_js("<button id=first>First</button><input type=button id=second>");
+    page.execute_js(&["document.getElementById('first').focus();
+        document.getElementById('second').addEventListener('mousedown', e => e.preventDefault());".into()]);
+    let hit = page.find_node_by_id("second");
+    page.dispatch_mouse_input(hit, 1, 1, 0, Some(true));
+    page.dispatch_mouse_input(hit, 1, 1, 0, Some(false));
+    page.dispatch_click(hit, 1, 1, 0);
+    assert_eq!(page.dom_focus(), page.find_node_by_id("first"));
+}
+
+#[test]
+fn button_mouse_sequence_and_space_use_the_final_focus() {
+    let mut page = WebView::new_headless(480, 240);
+    page.set_html_no_js("<button id=a>A</button><button id=b>B</button><button id=c>C</button><button id=d>D</button>");
+    page.execute_js(&[r#"
+        const trace = [];
+        for (const id of ['a','b','c','d']) {
+            const item = document.getElementById(id);
+            for (const name of ['mouseup','click']) {
+                item.addEventListener(name, () => trace.push(id + document.activeElement.id));
+            }
+        }
+        document.getElementById('b').addEventListener('mousedown', e => e.preventDefault());
+        document.getElementById('c').addEventListener('click', e => e.preventDefault());
+        document.getElementById('d').addEventListener('click', () => document.getElementById('b').focus());
+    "#.into()]);
+    for (id, expected) in [("a","a"), ("b","a"), ("c","c"), ("d","b")] {
+        let hit = page.find_node_by_id(id);
+        page.dispatch_mouse_input(hit, 1, 1, 0, Some(true));
+        page.dispatch_mouse_input(hit, 1, 1, 0, Some(false));
+        page.dispatch_click(hit, 1, 1, 0);
+        assert_eq!(page.dom_focus(), page.find_node_by_id(expected));
+        let focused = page.dom_focus();
+        assert_eq!(page.selector_state.focused_node, focused);
+    }
+    page.dispatch_canvas_key(true, space());
+    page.execute_js(&["console.log(trace.join(','))".into()]);
+    page.dispatch_canvas_key(false, space());
+    page.execute_js(&["console.log(trace.join(','))".into()]);
+    assert_eq!(page.js_console().join("|"), "aa,aa,ba,ba,cc,cc,dd,dd|aa,aa,ba,ba,cc,cc,dd,dd,bb");
+}

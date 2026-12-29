@@ -228,20 +228,43 @@ impl WebView {
         false
     }
 
-    /// Pointer presses focus a choice before click. A label forwards
-    /// focus only after its own click default action has been allowed.
-    pub(crate) fn focus_choice(&mut self, node: usize) {
-        if self.can_focus_choice(node) && !self.focused_key_target(node) {
-            self.dispatch_dom_event_and_apply(node, "focus", &EventData::MoveFocus { to: true });
-            let focused = self.dom_val.as_ref().and_then(|dom| self.js_runtime.focused_element(dom));
+    pub(crate) fn dom_focus(&mut self) -> Option<usize> {
+        self.dom_val.as_ref().and_then(|dom| self.js_runtime.focused_element(dom))
+    }
+
+    /// The handler may redirect or clear focus even if it cancels the click.
+    pub(crate) fn sync_click_focus(&mut self, previous: Option<usize>) {
+        let focused = self.dom_focus();
+        if previous != focused {
             self.set_focused_node(focused, false);
+            if let Some(node) = focused.filter(|_| !self.headless) {
+                self.focus_keyboard_control(node);
+            }
         }
     }
 
-    fn can_focus_choice(&self, node: usize) -> bool {
-        self.dom_val.as_ref().is_some_and(|dom| {
-            node < dom.nodes.len() && Self::is_choice(dom, node) && self.enabled_target(dom, node)
-        })
+    pub(crate) fn press_control(&self, mut node: usize) -> Option<usize> {
+        let dom = self.dom_val.as_ref()?;
+        loop {
+            let item = dom.nodes.get(node)?;
+            if Self::is_choice(dom, node) || Self::is_push_button(dom, node) {
+                return Some(node);
+            }
+            if matches!(dom.tag(node), Some(Tag::A | Tag::Input | Tag::Select | Tag::Textarea)) {
+                return None;
+            }
+            node = item.parent?;
+        }
+    }
+
+    /// Recheck the target after pointer and mouse listeners have run.
+    pub(crate) fn focus_pressed_control(&mut self, node: usize) {
+        if self.press_control(node) == Some(node)
+            && self.dom_val.as_ref().is_some_and(|dom| self.enabled_target(dom, node))
+            && !self.focused_key_target(node)
+        {
+            self.dispatch_dom_event_and_apply(node, "focus", &EventData::MoveFocus { to: true });
+        }
     }
 
     fn focused_key_target(&mut self, target: usize) -> bool {
@@ -321,14 +344,17 @@ impl WebView {
         if Self::is_radio(dom, target) && dom.attr(target, "checked").is_some() {
             return false;
         }
+        Self::is_push_button(dom, target) || (space && Self::is_choice(dom, target))
+    }
+
+    fn is_push_button(dom: &Dom, target: usize) -> bool {
         dom.tag(target) == Some(Tag::Button)
             || dom.tag(target) == Some(Tag::Input)
-                && (space && Self::is_choice(dom, target)
-                    || dom.attr(target, "type").is_some_and(|kind| {
-                        ["button", "submit", "reset", "image"]
-                            .iter()
-                            .any(|ty| kind.eq_ignore_ascii_case(ty))
-                    }))
+                && dom.attr(target, "type").is_some_and(|kind| {
+                    ["button", "submit", "reset", "image"]
+                        .iter()
+                        .any(|ty| kind.eq_ignore_ascii_case(ty))
+                })
     }
 
     fn enabled_target(&self, dom: &Dom, target: usize) -> bool {

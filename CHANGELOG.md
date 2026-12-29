@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Surf, clicking a button gives it focus before the click handler runs. The focus outline follows a new target chosen by the handler (#2652).
+
 - Windows [input queue tests](docs/wxe/ui.md#input-queues-across-process-boundaries) confirmed that WXE permits attachment within one process and rejects it between processes in all four combinations of 32-bit and 64-bit programs (#1110).
 
 - A [Windows clipboard test](tests/compat/windows_clipboard_data.md#opening-the-clipboard-from-a-second-process) showed that a child process could open the clipboard while its parent held it in all four combinations of 32-bit and 64-bit programs (#2656). Replacing text after the parent closed the clipboard passed all four cases.

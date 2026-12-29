@@ -3240,12 +3240,14 @@ impl WebView {
         let (_, px, py, count) = self.last_press;
         let clicks = if near((px, py), (x, y.saturating_add(scroll))) { count.max(1) } else { 1 };
         let at = hover::MouseAt { x, y, scroll, pressed: false, clicks };
+        let previous = self.dom_focus();
         let allowed = self.click_once(hit, at);
         if clicks % 2 == 0 {
             if let Some(id) = self.mouse_target(hit) {
                 self.dispatch_mouse_event_if_listened(id, "dblclick", &at.mouse(None));
             }
         }
+        self.sync_click_focus(previous);
         allowed
     }
 
@@ -3271,7 +3273,7 @@ impl WebView {
         self.set_video_click_activation(false);
         self.js_runtime.activate_popup(false);
         if let Some(choice) = choice.filter(|&node| allowed && self.choice_for(id) == Some(node)) {
-            self.focus_choice(choice);
+            self.focus_pressed_control(choice);
             if self.choice_for(id) == Some(choice) {
                 self.activate_choice(choice, &data);
             }
@@ -3447,28 +3449,9 @@ impl WebView {
         let clicks = if button_change.is_some() { self.last_press.3 } else { 0 };
         let at = hover::MouseAt { x, y, scroll, pressed: mouse.pressed, clicks };
         let Some(down) = button_change else { return self.move_mouse(target, at) };
-        let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
-        let mut changed = false;
-        if let Some(id) = target {
-            if down && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, id)) {
-                if !self.dispatch_dom_event_and_apply(id, pointer_name, &at.pointer(true, None)) {
-                    let mut pointer = self.js_runtime.mouse_pointer.get();
-                    pointer.suppress_mouse = true;
-                    self.js_runtime.mouse_pointer.set(pointer);
-                } else if self.dispatch_dom_event_and_apply(id, mouse_name, &at.mouse(None)) {
-                    self.focus_choice(id);
-                }
-                return true;
-            }
-            changed |= self.dispatch_mouse_event_if_listened(id, pointer_name, &at.pointer(true, None));
-        }
-        if !down {
-            self.js_runtime.mouse_pointer.set(js::MousePointer::default());
-            if mouse.suppress_mouse { return changed; }
-        }
-        if let Some(id) = target {
-            changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &at.mouse(None));
-        }
+        let previous = self.dom_focus();
+        let changed = self.dispatch_button_events(target, down, at);
+        self.sync_click_focus(previous);
         changed
     }
 
