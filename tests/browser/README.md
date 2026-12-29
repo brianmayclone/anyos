@@ -1711,3 +1711,14 @@ At 200% it reused the 2x image from the 150% reload. Switching back to
 100% fetched the orange 1x candidate and restored a ratio of 1. The
 test covers HTML srcset. CSS image-set, resolution media queries,
 child frames and independent page zoom remain outside this check.
+
+## Signing in at another site (#2523)
+
+```bash
+python3 tests/browser/guest_sign_in.py --surf build/Surf --output build/surf-sign-in
+```
+
+Two local servers play a service and a sign-in site, the web server of
+anyOS plays the program that waits at `http://localhost/`. Scripts make all
+forms. The test compares every request with its form data and checks that
+the service sees its cookie again.
