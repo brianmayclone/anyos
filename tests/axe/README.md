@@ -108,6 +108,13 @@ One 198 ms `PRIMARY_WIFI` timeout preceded package registration. This
 run stopped at the empty service list. It did not repeat the earlier
 [manual pairing test](../../docs/axe/2fas.md) or test persistence.
 
+After a cold boot without external networking, the same user ran
+`axe open com.twofasapp`. The app returned to “Add first service”
+without any input in the app. The 420×629 content area was identical
+in screenshots taken 20 and 30 seconds after `AXE_WINDOW_READY`.
+The window closed with `AXE_WINDOW_CLOSED 0`. The list was empty
+throughout, so this test covers only completion of the introduction.
+
 ### VLC 3.7.2 stream selection on 0.6.8350 (#2566)
 
 The two 30-second MP4 files both put `moov` before `mdat`. Their video
