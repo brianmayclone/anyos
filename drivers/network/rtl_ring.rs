@@ -1,11 +1,12 @@
-//! Descriptor format of the RTL8139C+, which the RTL8168 shares.
+//! Descriptor rings of the RTL8139C+.
 
 use super::dma::Ring;
 use crate::memory::physical::FrameAllocPolicy;
 use alloc::vec::Vec;
 use core::sync::atomic::{fence, Ordering};
 
-const COUNT: usize = 256;
+/// The chip starts over after 64, also without the mark for the end.
+const COUNT: usize = 64;
 pub(super) const RX_BUF_SIZE: usize = 2048;
 const OWN: u32 = 1 << 31;
 const EOR: u32 = 1 << 30;

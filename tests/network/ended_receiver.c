@@ -70,7 +70,7 @@ __attribute__((noreturn, used)) static void start(void) {
         }
         /* A second attempt: one frame may be lost with the ended program. */
         failed = !fetch('s') && !fetch('s');
-        if (failed || round % 100 == 99)
+        if (failed || round % 100 == 99 || round + 1 == ROUNDS)
             report(failed ? "dead" : "good", round + 1);
     }
     call(SYS_EXIT, failed, 0, 0);

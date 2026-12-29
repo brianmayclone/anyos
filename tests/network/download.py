@@ -36,6 +36,8 @@ class Local(BaseHTTPRequestHandler):
 def make_disk(args, work, port):
     root = work / "root"
     shutil.copytree(args.build / "sysroot", root, symlinks=True)
+    # A shared base is read-only.
+    subprocess.run(["chmod", "-R", "u+w", root], check=True)
     obj = work / "tcp.o"
     subprocess.run([
         "clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
@@ -106,7 +108,7 @@ def main():
     parser = guest_parser(__doc__)
     parser.add_argument("--max-gaps", type=int, help="fail if local TCP gap count exceeds this limit")
     args = parser.parse_args()
-    work = Path(tempfile.mkdtemp(prefix="tcp-download-", dir=args.build))
+    work = Path(tempfile.mkdtemp(prefix="tcp-download-", dir=REPO / "build"))
     print("Logs in", work, flush=True)
     payload = bytes((p * 37 ^ p >> 8 ^ p >> 16) & 255 for p in range(SIZE))
     with ThreadingHTTPServer(("127.0.0.1", 0), Local) as server:
