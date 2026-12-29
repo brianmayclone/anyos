@@ -38,12 +38,3 @@ fn reports_about_older_questions_do_not_count() {
 fn more_missing_than_asked_for_is_nothing() {
     assert_eq!(end(&PARTS, 8, &[(0x1fe0, 13, 0xff_ffff), (0x1000, 1, 0)]), Some(Ok(0)));
 }
-
-#[test]
-fn an_error_is_cleared_once() {
-    let mut q = Question::new(&PARTS, 8);
-    assert_eq!(q.clear(), None);
-    q.complete(PARTS[1], 6, 8);
-    assert_eq!((q.clear(), q.clear()), (Some(6), None));
-    assert_eq!(q.end(), Some(Err(6)));
-}

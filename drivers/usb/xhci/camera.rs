@@ -282,13 +282,11 @@ impl Camera {
         let dci = endpoint_dci(mode[3])?;
         let limit = if bulk { 4096 } else { 3 * 1024 };
         let frames = {
-            let mut guard = XHCI_CTRL.lock();
-            let ctrl = guard.owner_mut(addr).ok_or("xHCI not initialized")?;
-            let idx = ctrl.slot(addr)?;
-            if ctrl.slots[idx].attachment != attachment {
+            let found = super::talk::Device::find(addr)?;
+            if found.attachment != attachment {
                 return Err("UVC: device changed");
             }
-            if ctrl.slots[idx].endpoints[dci].is_some() != bulk {
+            if found.with(|ctrl, idx| Ok(ctrl.slots[idx].endpoints[dci].is_some()))? != bulk {
                 return Err("UVC: endpoint unavailable");
             }
             uvc::negotiate(&mode, limit, MAX_FRAME, |request, selector, data| {
@@ -300,13 +298,13 @@ impl Camera {
                     w_length: data.len() as u16,
                 };
                 if request == 1 {
-                    ctrl.control_out(idx, &setup, data).ok()
+                    found.ask(&setup, data).ok().map(|_| data.len())
                 } else {
-                    let received = ctrl.control(idx, &setup).ok()?;
+                    let received = found.ask(&setup, &[]).ok()?;
                     if received.len() != data.len() {
                         return None;
                     }
-                    data.copy_from_slice(received);
+                    data.copy_from_slice(&received);
                     Some(data.len())
                 }
             })

@@ -3,7 +3,9 @@
 //! cameras have their own rhythm. Buffer ownership stays with the endpoint
 //! until completion or a successful Disable Slot.
 use super::super::audio::format::PcmMode;
+use super::talk::{Device, Wait};
 use super::*;
+use crate::task::scheduler::current_tid;
 use alloc::boxed::Box;
 
 const PACKET: usize = 48 * 4;
@@ -82,7 +84,7 @@ pub(super) fn activate(
     high: bool,
     mode: PcmMode,
     rhythm: Rhythm,
-    ring: Ring,
+    mut ring: Ring,
     expected: Option<u64>,
 ) -> ResultHC<Stream> {
     let dci = endpoint_dci(mode.endpoint)?;
@@ -90,15 +92,12 @@ pub(super) fn activate(
     if input != expected.is_some() || input != (ring.capture.is_some() || ring.video.is_some()) {
         return Err("wrong transfer direction");
     }
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
-    let idx = ctrl.slot(addr)?;
-    if expected.is_some_and(|generation| generation != ctrl.slots[idx].attachment) {
+    let device = Device::find(addr)?;
+    if expected.is_some_and(|generation| generation != device.attachment) {
         return Err("USB audio device changed");
     }
-    if ctrl.slots[idx].endpoints[dci].is_some() {
-        return Err("endpoint busy");
-    }
+    let speed = if high { PSI_HIGH } else { PSI_FULL };
+    vacate(device, speed, mode.interface, dci)?;
     if let Some(clock) = mode.clock {
         clock.prepare(|request, selector, write, bytes| {
             let setup = SetupPacket {
@@ -109,46 +108,51 @@ pub(super) fn activate(
                 w_length: bytes.len() as u16,
             };
             if write {
-                if ctrl.control_out(idx, &setup, bytes)? != bytes.len() {
-                    return Err("UAC2: short clock write");
-                }
-            } else {
-                let data = ctrl.control(idx, &setup)?;
-                if data.len() != bytes.len() {
-                    return Err("UAC2: short clock reply");
-                }
-                bytes.copy_from_slice(data);
+                return device.ask(&setup, bytes).map(|_| ());
             }
+            let data = device.ask(&setup, &[])?;
+            if data.len() != bytes.len() {
+                return Err("UAC2: short clock reply");
+            }
+            bytes.copy_from_slice(&data);
             Ok(())
         })?;
     }
-    let id = ctrl.slots[idx].id;
-    let attachment = ctrl.slots[idx].attachment;
-    let highest = ctrl.slots[idx]
-        .endpoints
-        .iter()
-        .rposition(Option::is_some)
-        .unwrap_or(1);
-    let speed = if high { PSI_HIGH } else { PSI_FULL };
-    ctrl.slots[idx].endpoints[dci] = Some(ring);
-    ctrl.input.clear();
-    ctrl.slot_input(idx, speed, highest.max(dci), 1 << dci);
-    let kind = if input { 5 } else { 1 };
-    ctrl.endpoint_input(idx, dci, kind, mode.max_packet);
-    let offset = (dci + 1) * ctrl.ctx_size;
-    // Isochronous endpoints have no retries (CErr) and below SuperSpeed no Mult.
-    let bytes = mode.max_packet as u32 * (rhythm.burst + 1);
-    ctrl.input.put32(offset, rhythm.interval << 16);
-    ctrl.input.put32(
-        offset + 4,
-        (mode.max_packet as u32) << 16 | rhythm.burst << 8 | kind << 3,
-    );
-    ctrl.input
-        .put32(offset + 16, bytes << 16 | if input { bytes } else { PACKET as u32 });
-    if let Err(e) = ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0) {
-        // Not enough bandwidth, for example. Another attempt must stay possible.
+    let (id, command) = device.with(|ctrl, idx| {
+        // Somebody else may have been faster.
+        if ctrl.slots[idx].endpoints[dci].is_some() {
+            return Err("endpoint busy");
+        }
+        let next = Page::new()?;
+        let highest = ctrl.slots[idx].endpoints.iter().rposition(Option::is_some).unwrap_or(1);
+        ring.holder = Some(current_tid());
+        ctrl.slots[idx].endpoints[dci] = Some(ring);
+        ctrl.input.clear();
+        ctrl.slot_input(idx, speed, highest.max(dci), 1 << dci);
+        let kind = if input { 5 } else { 1 };
+        ctrl.endpoint_input(idx, dci, kind, mode.max_packet);
+        let offset = (dci + 1) * ctrl.ctx_size;
+        // Isochronous endpoints have no retries (CErr) and below SuperSpeed no Mult.
+        let bytes = mode.max_packet as u32 * (rhythm.burst + 1);
+        ctrl.input.put32(offset, rhythm.interval << 16);
+        ctrl.input.put32(
+            offset + 4,
+            (mode.max_packet as u32) << 16 | rhythm.burst << 8 | kind << 3,
+        );
+        ctrl.input
+            .put32(offset + 16, bytes << 16 | if input { bytes } else { PACKET as u32 });
+        Ok((ctrl.slots[idx].id, core::mem::replace(&mut ctrl.input, next)))
+    })?;
+    if let Err(e) = device.host.command(TRB_CONFIG_ENDPOINT, u32::from(id) << 24, Some(command)) {
         if e == COMMAND_REFUSED {
-            ctrl.slots[idx].endpoints[dci] = None;
+            // Not enough bandwidth, for example. Another attempt must stay possible.
+            let _ = device.with(|ctrl, idx| {
+                ctrl.slots[idx].endpoints[dci] = None;
+                Ok(())
+            });
+        } else {
+            // Nobody knows whether the controller uses the ring.
+            device.give_up();
         }
         return Err(e);
     }
@@ -159,63 +163,76 @@ pub(super) fn activate(
         w_index: mode.interface as u16,
         w_length: 0,
     };
-    let activate = (|| {
-        ctrl.control(idx, &interface)?;
-        if mode.set_rate {
-            let request = SetupPacket {
-                bm_request_type: 0x22,
-                b_request: 1,
-                w_value: 0x100,
-                w_index: mode.endpoint as u16,
-                w_length: 3,
-            };
-            if ctrl.control_out(idx, &request, &[0x80, 0xbb, 0])? != 3 {
-                return Err("USB audio rate rejected");
-            }
-        }
-        Ok(())
-    })();
-    if let Err(err) = activate {
-        // A control timeout can already have disabled and removed the slot.
-        // Never free a ring until the controller acknowledges dropping it.
-        if ctrl.slot(addr) == Ok(idx) {
-            let _ = ctrl.control(
-                idx,
-                &SetupPacket {
-                    w_value: 0,
-                    ..interface
-                },
-            );
-            if ctrl.slot(addr) == Ok(idx) {
-                ctrl.input.clear();
-                ctrl.input.put32(0, 1 << dci);
-                ctrl.slot_input(idx, speed, highest, 0);
-                if ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0).is_ok() {
-                    ctrl.slots[idx].endpoints[dci] = None;
-                }
-            }
-        }
+    let mut started = device.ask(&interface, &[]);
+    if started.is_ok() && mode.set_rate {
+        let request = SetupPacket {
+            bm_request_type: 0x22,
+            b_request: 1,
+            w_value: 0x100,
+            w_index: mode.endpoint as u16,
+            w_length: 3,
+        };
+        started = device.ask(&request, &[0x80, 0xbb, 0]);
+    }
+    if let Err(err) = started {
+        // After a timeout the device is gone already, and all this fails.
+        let _ = device.ask(&SetupPacket { w_value: 0, ..interface }, &[]);
+        release(device, speed, dci);
         return Err(err);
     }
-    Ok(Stream { attachment, dci })
+    hold(device, dci, None)?;
+    Ok(Stream { attachment: device.attachment, dci })
 }
 
 /// Stop an input stream, select the setting without bandwidth and release the
 /// endpoint. Its buffers are freed only once the controller let go of them.
 pub(super) fn close(addr: u8, attachment: u64, high: bool, interface: u8, dci: usize) {
-    let mut guard = XHCI_CTRL.lock();
-    let Some(ctrl) = guard.stream_owner(attachment) else {
+    let Ok(device) = Device::find(addr) else {
         return;
     };
-    let Some(idx) = ctrl
-        .slots
-        .iter()
-        .position(|s| s.attachment == attachment && s.addr != 0)
-    else {
+    if device.attachment != attachment {
+        return;
+    }
+    if hold(device, dci, Some(current_tid())).is_ok() {
+        shut(device, if high { PSI_HIGH } else { PSI_FULL }, interface, dci);
+    }
+}
+
+fn hold(device: Device, dci: usize, holder: Option<u32>) -> ResultHC<()> {
+    device.with(|ctrl, idx| {
+        ctrl.slots[idx].endpoints[dci].as_mut().ok_or(GONE)?.holder = holder;
+        Ok(())
+    })
+}
+
+/// The endpoint must be free. A program can be ended while it waits for the
+/// device in `activate` or `close`, then whoever comes next finishes that.
+fn vacate(device: Device, speed: u32, interface: u8, dci: usize) -> ResultHC<()> {
+    let holder = |ctrl: &XhciController, idx: usize| ctrl.slots[idx].endpoints[dci].as_ref().map(|ring| ring.holder);
+    let Some(before) = device.with(|ctrl, idx| Ok(holder(ctrl, idx)))? else {
+        return Ok(());
+    };
+    // Not under the lock of the controllers
+    if !before.is_some_and(|tid| Wait::new().left_by(tid)) {
+        return Err("endpoint busy");
+    }
+    device.with(|ctrl, idx| {
+        // Somebody else may have been faster.
+        if holder(ctrl, idx) != Some(before) {
+            return Err("endpoint busy");
+        }
+        ctrl.slots[idx].endpoints[dci].as_mut().ok_or(GONE)?.holder = Some(current_tid());
+        Ok(())
+    })?;
+    shut(device, speed, interface, dci);
+    Ok(())
+}
+
+fn shut(device: Device, speed: u32, interface: u8, dci: usize) {
+    let Ok(id) = device.with(|ctrl, idx| Ok(ctrl.slots[idx].id)) else {
         return;
     };
-    let id = ctrl.slots[idx].id;
-    let _ = ctrl.endpoint_command(STOP_ENDPOINT, id, dci, 0);
+    let _ = device.host.command(STOP_ENDPOINT, u32::from(id) << 24 | (dci as u32) << 16, None);
     let idle = SetupPacket {
         bm_request_type: 1,
         b_request: 11,
@@ -223,31 +240,37 @@ pub(super) fn close(addr: u8, attachment: u64, high: bool, interface: u8, dci: u
         w_index: interface as u16,
         w_length: 0,
     };
-    let reset = ctrl.control(idx, &idle);
-    // A timeout may already have disabled and removed this slot.
-    if reset.is_err() {
-        if ctrl.slot(addr) == Ok(idx) {
-            ctrl.disable(idx);
-        }
+    if device.ask(&idle, &[]).is_err() {
+        device.give_up();
         return;
     }
-    let highest = (1..32)
-        .rev()
-        .find(|&d| d != dci && ctrl.slots[idx].endpoints[d].is_some())
-        .unwrap_or(1);
-    ctrl.input.clear();
-    ctrl.input.put32(0, 1 << dci);
-    ctrl.slot_input(
-        idx,
-        if high { PSI_HIGH } else { PSI_FULL },
-        highest,
-        0,
-    );
-    if ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0).is_ok() {
-        ctrl.slots[idx].endpoints[dci] = None;
-    } else {
-        ctrl.disable(idx);
+    release(device, speed, dci);
+}
+
+/// The controller drops the endpoint, and only then its memory is free.
+fn release(device: Device, speed: u32, dci: usize) {
+    let prepared = device.with(|ctrl, idx| {
+        let next = Page::new()?;
+        let highest = (1..32)
+            .rev()
+            .find(|&d| d != dci && ctrl.slots[idx].endpoints[d].is_some())
+            .unwrap_or(1);
+        ctrl.input.clear();
+        ctrl.input.put32(0, 1 << dci);
+        ctrl.slot_input(idx, speed, highest, 0);
+        Ok((ctrl.slots[idx].id, core::mem::replace(&mut ctrl.input, next)))
+    });
+    let dropped = prepared.and_then(|(id, input)| {
+        device.host.command(TRB_CONFIG_ENDPOINT, u32::from(id) << 24, Some(input))
+    });
+    if dropped.is_err() {
+        device.give_up();
+        return;
     }
+    let _ = device.with(|ctrl, idx| {
+        ctrl.slots[idx].endpoints[dci] = None;
+        Ok(())
+    });
 }
 
 impl Stream {
