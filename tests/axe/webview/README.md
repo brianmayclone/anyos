@@ -423,6 +423,13 @@ Both images retained the 400×300 boundary. The log contained one progress
 callback and two title callbacks through shutdown. The service and window
 exited with status 0.
 
+With AXE `1af8533ff0` on offline 0.6.8685, the UI reported 100 percent,
+the initial title and one `onPageFinished` before `AXE_WINDOW_READY`.
+The button turned green, the title changed and the document grew from
+1200 to 1560 pixels without a second completion. The window and service
+both exited with status 0. The callback alone cannot establish that the
+first frame is visible.
+
 For both Titles and Encoded, use a fresh log with one app launch.
 Close with `Store(guest, mouse).close(marker=rb"AXE_WINDOW_CLOSED 0\s")`
 so the status has a delimiter even if the service exits first.
