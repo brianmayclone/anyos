@@ -18,6 +18,14 @@ pub fn is_google(host: &str) -> bool {
     host.eq_ignore_ascii_case(GOOGLE)
 }
 
+/// The name of the server in an address.
+pub fn server(url: &str) -> &str {
+    let rest = url.split_once("://").map_or("", |(_, rest)| rest);
+    let place = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let place = place.rsplit('@').next().unwrap_or_default();
+    place.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(place, |(name, _)| name)
+}
+
 /// Both addresses are on the same server.
 pub fn same_site(one: &str, other: &str) -> bool {
     let site = |url: &str| {

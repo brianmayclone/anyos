@@ -8825,7 +8825,7 @@
   "Unpin": "Sblocca",
   "Address:": "Indirizzo:",
   "Open in another browser": "Apri in un altro browser",
-  "Open in Firefox": "Apri in Firefox",
+  "Open in {}": "Apri in {}",
   "Install Firefox": "Installa Firefox",
   "Google does not allow signing in with Surf.": "Google non consente di accedere con Surf.",
   "No other browser is installed.": "Nessun altro browser è installato.",

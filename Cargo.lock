@@ -3938,6 +3938,7 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "libimage_client",
+ "libopen",
  "libpixel",
  "libprint",
  "libpublicsuffix",

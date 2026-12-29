@@ -2328,7 +2328,7 @@
   "Unpin": "Loslösen",
   "Address:": "Adresse:",
   "Open in another browser": "In anderem Browser öffnen",
-  "Open in Firefox": "In Firefox öffnen",
+  "Open in {}": "In {} öffnen",
   "Install Firefox": "Firefox installieren",
   "Google does not allow signing in with Surf.": "Google lässt die Anmeldung in Surf nicht zu.",
   "No other browser is installed.": "Kein anderer Browser ist installiert.",

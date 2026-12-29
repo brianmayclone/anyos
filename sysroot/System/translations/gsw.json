@@ -869,7 +869,7 @@
   "Unpin": "Löslöse",
   "Address:": "Adrässe:",
   "Open in another browser": "In anderem Browser uftue",
-  "Open in Firefox": "In Firefox uftue",
+  "Open in {}": "In {} uftue",
   "Install Firefox": "Firefox installiere",
   "Google does not allow signing in with Surf.": "Google laht s Aamälde i Surf nöd zue.",
   "No other browser is installed.": "Kei andere Browser isch installiert.",

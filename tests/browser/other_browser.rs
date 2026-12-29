@@ -36,3 +36,12 @@ fn an_address_stays_one_harmless_word() {
     }
     assert_eq!(handed_over(&format!("https://a.example/{}", "x".repeat(3000))), None);
 }
+
+#[test]
+fn the_server_of_an_address() {
+    for (url, name) in [("https://accounts.google.com/v3/signin?a=b", "accounts.google.com"), ("http://a.example:8080", "a.example"),
+        ("https://accounts.google.com@a.example/", "a.example"), ("http://[::1]:80/", "[::1]"), ("about:blank", "")]
+    {
+        assert_eq!(server(url), name);
+    }
+}

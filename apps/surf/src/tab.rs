@@ -675,6 +675,11 @@ impl TabState {
         self.history.current()
     }
 
+    /// The addresses before this page, the last one first.
+    pub(crate) fn earlier(&self) -> impl Iterator<Item = &str> {
+        (1..).map_while(|steps: isize| self.history.destination(-steps).map(|(_, url)| url))
+    }
+
     /// Remember where the reader is, before the view shows something else.
     pub(crate) fn leave_place(&mut self) {
         let own = !self.js_worker_busy && self.webview.js_runtime().restores_scrolling();

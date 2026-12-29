@@ -33,7 +33,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
 - Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
 - An empty tab in Surf now shows a search field and tiles of the sites you open most, with a small picture of each page. Tiles can be pinned, moved, renamed, removed and added. The pictures stay on this computer; pages with a password field get none.
-- When Google refuses a sign-in in Surf, a bar above the page offers to open it in Firefox or to install Firefox from the App Store. The menu has **Open in another browser** for every page. Firefox only gets the address.
+- When Google refuses a sign-in in Surf, a bar above the page offers to open it in another installed browser or to install Firefox from the App Store. The menu has **Open in another browser** for every page. The other browser only gets the address.
 - Surf suggests known pages and searches while you type. For the searches it sends the typed words to the chosen search engine, but no complete addresses, mail addresses or long numbers. A switch in the settings turns this off.
 - Surf no longer closes on temu.com, but the page still stays empty. Scripts on zoom.com and paypal.com that stopped with an error now run.
 - Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.

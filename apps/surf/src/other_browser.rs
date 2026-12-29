@@ -1,20 +1,19 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! Opens a page in Firefox. Google does not let people sign in with Surf, so a
-//! bar above the page offers this when Google has refused. Firefox only gets
-//! the address, no cookies and nothing that was typed.
+//! Opens a page in another browser. Google does not let people sign in with
+//! Surf, so a bar above the page offers this when Google has refused. The
+//! other browser only gets the address, no cookies and nothing that was typed.
 
 mod rules;
 
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{fs, i18n::t, process};
+use anyos_std::{i18n::{t, tf}, process};
+use libopen::{web, Opened};
 use libanyui_client as ui;
 use libstd::sync::Mutex;
-use ui::Widget;
 
-const DESKTOP_ENTRY: &str = "lxe_desktop=firefox-esr.desktop";
-const LINUX: &str = "/System/bin/lxe";
+const SURF: &str = "/Applications/Surf.app";
 const STORE: &str = "/Applications/App Store.app";
 
 /// What a tab knows about this. The number is that of the document.
@@ -35,11 +34,15 @@ enum Why {
 struct Bar {
     view: ui::View,
     why: Why,
-    installed: bool,
+    /// The name of the other browser.
+    name: Option<String>,
     light: bool,
 }
 
 static mut BAR: Option<Bar> = None;
+/// Pages on whose servers the user has closed the bar. Many only have a small
+/// window of Google that asks to sign in.
+static mut CLOSED: Vec<String> = Vec::new();
 
 /// Where a request came from that Google has refused.
 enum From {
@@ -94,6 +97,10 @@ pub(crate) fn arrived(index: usize, url: &crate::http::Url, status: u16) {
 }
 
 fn note(index: usize, why: Why) {
+    let closed = unsafe { &*core::ptr::addr_of!(CLOSED) };
+    if why == Why::Google && address(index).is_some_and(|page| closed.iter().any(|other| rules::same_site(other, &page))) {
+        return;
+    }
     let tab = &mut crate::state().tabs[index];
     tab.other_browser.shown = Some((tab.load_state.generation, why));
 }
@@ -107,18 +114,22 @@ fn address(index: usize) -> Option<String> {
 fn target(index: usize) -> Option<String> {
     let tab = crate::state().tabs.get(index)?;
     let google = tab.current_url.as_ref().is_some_and(|url| rules::is_google(&url.host));
-    let page = match &tab.other_browser.opened_by {
-        Some(opener) if google => opener.clone(),
-        _ => address(index)?,
+    // A sign-in that began here cannot go on there. Start at the page that
+    // asked for it.
+    let before = || {
+        let earlier = tab.earlier().find(|url| !rules::is_google(rules::server(url)));
+        earlier.map(String::from).or_else(|| tab.other_browser.opened_by.clone())
     };
+    let page = google.then(before).flatten().or_else(|| address(index))?;
     rules::handed_over(&libwebview::url_privacy::display_url(&page))
 }
 
-fn installed() -> bool {
-    anyos_std::icons::collect_app_bundles().iter().any(|bundle| {
-        fs::read_to_string(&format!("{bundle}/Info.conf"))
-            .is_ok_and(|info| info.lines().any(|line| line == DESKTOP_ENTRY))
-    })
+/// The default browser if that is not Surf, or else the first other one.
+fn other() -> Option<web::Browser> {
+    let mut others: Vec<_> = web::browsers().into_iter().filter(|browser| browser.app != SURF).collect();
+    let default = web::default_browser();
+    let index = others.iter().position(|browser| browser.app == default).unwrap_or(0);
+    (index < others.len()).then(|| others.swap_remove(index))
 }
 
 /// The command in the menu.
@@ -127,7 +138,7 @@ pub(crate) fn open_current() {
     if target(index).is_none() {
         return;
     }
-    if installed() {
+    if other().is_some() {
         open();
     } else {
         note(index, Why::Missing);
@@ -136,23 +147,32 @@ pub(crate) fn open_current() {
 }
 
 fn open() {
-    let Some(url) = target(crate::state().active_tab) else { return };
-    start(LINUX, &format!("gui firefox-esr {url}"));
+    let (Some(url), Some(browser)) = (target(crate::state().active_tab), other()) else { return };
+    if let Opened::Failed(reason) = web::open_in(&browser.app, &url) {
+        failed(reason);
+    }
 }
 
 fn install() {
-    start(STORE, "--show firefox-esr");
+    if matches!(process::launch_app(STORE, &format!("\"{STORE}\" --show firefox-esr")), 0 | u32::MAX) {
+        failed("The program could not be started.");
+    }
 }
 
-fn start(program: &str, args: &str) {
-    if matches!(process::launch_app(program, &format!("\"{program}\" {args}")), 0 | u32::MAX) {
-        ui::MessageBox::show(ui::MessageBoxType::Alert, t("The program could not be started."), None);
-    }
+fn failed(reason: &str) {
+    ui::MessageBox::show(ui::MessageBoxType::Alert, t(reason), None);
 }
 
 fn close() {
     let st = crate::state();
-    st.tabs[st.active_tab].other_browser.shown = None;
+    let shown = st.tabs[st.active_tab].other_browser.shown.take();
+    if let (Some((_, Why::Google)), Some(page)) = (shown, address(st.active_tab)) {
+        let closed = unsafe { &mut *core::ptr::addr_of_mut!(CLOSED) };
+        if closed.len() == 64 {
+            closed.remove(0);
+        }
+        closed.push(page);
+    }
     update();
 }
 
@@ -174,10 +194,10 @@ pub(crate) fn update() {
     }
     let place = &st.other_browser_place;
     if let Some(why) = why {
-        let installed = installed();
-        let view = build(why, installed);
+        let name = other().map(|browser| browser.name);
+        let view = build(why, name.as_deref());
         place.add(&view);
-        *bar = Some(Bar { view, why, installed, light });
+        *bar = Some(Bar { view, why, name, light });
     }
     place.set_visible(why.is_some());
     if before != why.is_some() {
@@ -185,10 +205,10 @@ pub(crate) fn update() {
     }
 }
 
-/// Firefox may have been installed while Surf was in the background.
+/// A browser may have been installed or removed while Surf was in the background.
 pub(crate) fn look_again() {
     let bar = unsafe { &mut *core::ptr::addr_of_mut!(BAR) };
-    if bar.as_ref().is_some_and(|bar| bar.installed != installed()) {
+    if bar.as_ref().is_some_and(|bar| bar.name != other().map(|browser| browser.name)) {
         if let Some(old) = bar.take() {
             old.view.remove();
         }
@@ -198,7 +218,7 @@ pub(crate) fn look_again() {
 
 pub(crate) const HEIGHT: u32 = 44;
 
-fn build(why: Why, installed: bool) -> ui::View {
+fn build(why: Why, name: Option<&str>) -> ui::View {
     let tc = ui::theme::colors();
     let bar = ui::View::new();
     bar.set_dock(ui::DOCK_FILL);
@@ -214,11 +234,13 @@ fn build(why: Why, installed: bool) -> ui::View {
     shut.on_click(|_| close());
     bar.add(&shut);
 
-    let (title, action): (_, fn()) =
-        if installed { (t("Open in Firefox"), open) } else { (t("Install Firefox"), install) };
-    let button = ui::Button::new(title);
+    let (title, action): (_, fn()) = match name {
+        Some(name) => (tf("Open in {}", &[&name]), open),
+        None => (t("Install Firefox").into(), install),
+    };
+    let button = ui::Button::new(&title);
     button.set_dock(ui::DOCK_RIGHT);
-    button.set_size(150, 28);
+    button.set_size(180, 28);
     button.set_margin(8, 8, 4, 8);
     ui::form::primary(&button);
     button.on_click(move |_| action());
