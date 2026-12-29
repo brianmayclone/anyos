@@ -505,6 +505,7 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
             content_type: content_type.media_type.clone(),
             data: decoded.clone(),
             size: decoded.len() as u64,
+            inline_resource: !content_id.is_empty() && !disposition.is_attachment(),
             content_id,
         });
     } else if content_type.is_html() {
@@ -533,6 +534,7 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
             content_type: content_type.media_type.clone(),
             data: decoded.clone(),
             size: decoded.len() as u64,
+            inline_resource: !content_id.is_empty() && !disposition.is_attachment(),
             content_id,
         });
     }

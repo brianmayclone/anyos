@@ -267,6 +267,11 @@ pub fn prepare_reply(
     (to, cc, subject, body, in_reply_to, references)
 }
 
+/// Keep files, including zero-byte attachments, separate from editor images.
+pub fn file_attachments(original: &FullMessage) -> Vec<Attachment> {
+    original.attachments.iter().filter(|a| !a.inline_resource).cloned().collect()
+}
+
 /// Prepare forward message.
 pub fn prepare_forward(original: &FullMessage) -> (String, String) {
     let subject = prefixed_subject(&original.summary.subject, "Fwd:");
@@ -404,7 +409,7 @@ fn write_attachment_part(msg: &mut String, att: &Attachment, inline: bool) {
             col = 0;
         }
     }
-    if col > 0 {
+    if col > 0 || encoded.is_empty() {
         msg.push_str("\r\n");
     }
 }

@@ -39,6 +39,7 @@ mod tests {
             data: vec![0, 1, 255],
             size: 3,
             content_id: String::new(),
+            inline_resource: false,
         };
         let from = rfc2822::EmailAddress::new("author@example.invalid");
         let raw = compose::build_message(&from, &[], &[], "Files", "Hello", "", &[file], "", "");
@@ -46,6 +47,67 @@ mod tests {
         assert_eq!(full.attachments.len(), 1);
         assert_eq!(full.attachments[0].filename, name);
         assert_eq!(full.attachments[0].data, [0, 1, 255]);
+    }
+
+    #[test]
+    fn copied_empty_attachment_stays_a_file() {
+        let full = mime::parse_message(b"Content-Type: application/octet-stream\r\n\
+            Content-Disposition: attachment; filename=empty.bin\r\n\r\n");
+        let files = compose::file_attachments(&full);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].filename, "empty.bin");
+        assert_eq!(files[0].size, 0);
+        assert!(files[0].data.is_empty());
+    }
+
+    #[test]
+    fn copied_attachment_with_id_is_not_an_editor_image() {
+        let full = mime::parse_message(b"Content-Type: image/png\r\nContent-ID: <photo>\r\n\
+            Content-Disposition: attachment; filename=photo.png\r\n\r\nxyz");
+        let files = compose::file_attachments(&full);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].content_id, "photo");
+        assert_eq!(files[0].data, b"xyz");
+        assert!(!files[0].inline_resource);
+    }
+
+    #[test]
+    fn copied_files_keep_empty_and_identified_attachments() {
+        let raw = b"Content-Type: multipart/mixed; boundary=part\r\n\r\n\
+            --part\r\nContent-Type: application/octet-stream\r\n\
+            Content-Disposition: attachment; filename=empty.bin\r\n\r\n\r\n\
+            --part\r\nContent-Type: image/png\r\nContent-ID: <photo>\r\n\
+            Content-Disposition: attachment; filename=photo.png\r\n\r\nxyz\r\n\
+            --part\r\nContent-Type: image/png; name=inline.png\r\nContent-ID: <logo>\r\n\
+            Content-Disposition: inline\r\n\r\nabc\r\n--part--\r\n";
+        let full = mime::parse_message(raw);
+        assert_eq!(full.attachments.len(), 3);
+        assert_eq!(full.attachments[1].content_id, "photo");
+        assert!(full.attachments[2].inline_resource);
+        let files = compose::file_attachments(&full);
+        assert_eq!(files.len(), 2);
+        let from = rfc2822::EmailAddress::new("author@example.invalid");
+        let inline: Vec<_> = full.attachments.iter()
+            .filter(|a| a.inline_resource && !a.data.is_empty())
+            .cloned()
+            .collect();
+        assert_eq!(inline.len(), 1);
+        let extras = compose::Extras { inline: &inline, ..Default::default() };
+        let bytes = compose::build_message_ex(
+            &from, &[], &[], "Files", "Hello", r#"<img src="cid:logo">"#,
+            &files, "", "", &extras,
+        );
+        let saved = mime::parse_message(&bytes);
+        assert_eq!(saved.attachments.len(), 3);
+        let logo = saved.attachments.iter().find(|a| a.inline_resource).unwrap();
+        assert_eq!(logo.content_id, "logo");
+        assert_eq!(logo.data, b"abc");
+        let saved_files = compose::file_attachments(&saved);
+        assert_eq!(saved_files.len(), 2);
+        assert_eq!(saved_files[0].filename, "empty.bin");
+        assert!(saved_files[0].data.is_empty());
+        assert_eq!(saved_files[1].filename, "photo.png");
+        assert_eq!(saved_files[1].data, b"xyz");
     }
 
     #[test]

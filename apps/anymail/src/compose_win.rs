@@ -216,6 +216,7 @@ fn add_attachment_path(ui: &Ui, state: &Shared, path: &str) {
         size: data.len() as u64,
         data,
         content_id: String::new(),
+        inline_resource: false,
     });
     st.dirty = true;
     drop(st);
@@ -287,6 +288,7 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
                     size: data.len() as u64,
                     data,
                     content_id: cid,
+                    inline_resource: true,
                 }
             })
             .collect()
@@ -1201,12 +1203,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             let (subj, body) = mime_compose::prepare_forward(&source);
             subject = subj;
             body_plain = body;
-            attachments = full
-                .attachments
-                .iter()
-                .filter(|x| x.content_id.is_empty() && !x.data.is_empty())
-                .cloned()
-                .collect();
+            attachments = mime_compose::file_attachments(full);
         }
         ComposeMode::Draft | ComposeMode::EditAsNew => {
             // Edit as New works on the message of a tab/window when given,
@@ -1229,16 +1226,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             } else {
                 body_plain = full.text_body.clone();
             }
-            attachments = full
-                .attachments
-                .iter()
-                .filter(|x| x.content_id.is_empty() && !x.data.is_empty())
-                .cloned()
-                .collect();
+            attachments = mime_compose::file_attachments(full);
             inline_res = full
                 .attachments
                 .iter()
-                .filter(|x| !x.content_id.is_empty() && !x.data.is_empty())
+                .filter(|x| x.inline_resource && !x.data.is_empty())
                 .map(|x| {
                     (
                         String::from(x.content_id.trim_matches(|c| c == '<' || c == '>')),

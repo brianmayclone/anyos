@@ -83,7 +83,9 @@ pub struct Attachment {
     pub content_type: String,
     pub data: Vec<u8>,
     pub size: u64,
-    pub content_id: String, // For inline images (cid:xxx)
+    pub content_id: String,
+    /// A Content-ID can also belong to a regular file attachment.
+    pub inline_resource: bool,
 }
 
 /// A fully parsed message with body parts.
