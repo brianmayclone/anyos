@@ -3473,7 +3473,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
     // redirected standard streams as they are.
     // Bits 16 and 17 request the idle (1), below-normal (2) or normal (3) class.
     // Bit 18 begins a new process group.
-    if mode & !0x7ffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
+    // Bit 19 adds the whole command line, which the program sees unchanged.
+    if mode & !0xfffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
         || restrict::spawn_forbidden()
     {
         return 0;
@@ -3499,7 +3500,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         return 0;
     }
     let wide = mode & 1 != 0;
-    let streams = if mode & (22 | 256) != 0 {
+    let streams = if mode & (22 | 256 | 0x80000) != 0 {
         let Some(streams) = read_user_u64(options) else { return 0 };
         streams
     } else {
@@ -3552,6 +3553,18 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
     } else {
         return 0;
     };
+    let exact = if mode & 0x80000 != 0 {
+        let Some(line) = options.checked_add(48).and_then(read_user_u64).and_then(|at| read_command_line(at, wide))
+            else { return 0 };
+        // The list of processes shows the arguments. They are the end of this
+        // line, so that nobody sees anything else than the program gets.
+        if !line.ends_with(args.as_str()) {
+            return 0;
+        }
+        Some(line)
+    } else {
+        None
+    };
     let name = path.rsplit('/').next().unwrap_or("windows");
     let stdio = if service.is_some() { loader::SpawnStdio::NONE } else { loader::SpawnStdio {
         stdout_pipe: scheduler::current_thread_stdout_pipe(),
@@ -3600,7 +3613,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             };
             Some((files, filtered.then_some(&selected[split..])))
         };
-        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment,
+        loader::load_windows_child(&path, name, loader::CommandLine { args: &args, exact: exact.as_deref() }, stdio, inherited, directory.as_deref(), environment,
             priority::of_child(mode, priority_boost(current_process_pd())),
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),

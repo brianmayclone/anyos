@@ -33,7 +33,7 @@ pub(crate) use windows::{
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
 #[cfg(target_arch = "x86_64")]
-pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
+pub(crate) use windows::{args::CommandLine, load_and_run_with_args_x86_64 as load_windows_child};
 #[cfg(target_arch = "x86_64")]
 /// A new process would exceed the process limit of a job.
 pub(crate) const JOB_FULL: &str = "wxe: job is full";

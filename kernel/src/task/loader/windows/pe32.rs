@@ -714,10 +714,11 @@ pub(super) fn load(
     pd: PhysAddr,
     mut info: PeImageInfo,
     path: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     place: crate::syscall::windows::background::Place,
 ) -> Result<super::super::LoadResult, &'static str> {
+    let args = line.args;
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
         .map_err(|_| "wxe: missing SysWOW64 runtime")?;
     let mut rt = inspect_pe(&runtime, true)?;
@@ -811,7 +812,7 @@ pub(super) fn load(
         modules.len()
     );
     let image = native_to_windows_image_path(path);
-    let command = build_windows_command_line(&image, args);
+    let command = line.text(&image);
     let nt_build = crate::syscall::windows::child_nt_build();
     let variables = variables::Block::new(VARIABLES, &env, 4).ok_or("wxe: environment too large")?;
     pages += allocate(pd, VARIABLES, (variables.bytes.len() as u64).div_ceil(PAGE_SIZE))?;

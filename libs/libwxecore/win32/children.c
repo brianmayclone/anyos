@@ -458,7 +458,7 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 }
 #endif
 
-static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+static int launch(const void *app, const void *tail, const void *exact, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show);
 static u32 priority_class(uintptr_t handle, u32 wanted);
@@ -570,9 +570,14 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const void *tail = NULL;
     if (!wxe_split_executable(line, wide, name, &tail))
         return 0;
+    // The new program sees this line as it is, except for a path with spaces
+    // that had no quotes. It gets them, as in Windows.
+    const void *exact = line && unit(line, 0, wide) ? line : NULL;
     if (!app) {
+        const void *rest = tail;
         if (tail)
             absolute_image(line, wide, name, &tail);
+        if (tail != rest) exact = NULL;
         find_image(name, wide);
         app = name;
     }
@@ -662,7 +667,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     }
     // Bit 14 asks for the console, bit 15 keeps the redirected streams.
     u32 console = flags & new_console ? startup->flags & use_std ? 0xc000 : 0x4000 : 0;
-    int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
+    int started = launch(app, tail, batch ? NULL : exact, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
                          console | (startup->flags & use_show ? 512 | (startup->show & 15u) << 10 : 0));
     if (batch) {
         u32 error = GetLastError();
@@ -699,7 +704,7 @@ static const void *redirect_system(const void *app, int wide, u16 *copy, u32 cap
     return attributes == UINT32_MAX || (attributes & 16) ? app : copy;
 }
 #endif
-static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+static int launch(const void *app, const void *tail, const void *exact, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show) {
     // Without a class the child gets NORMAL, or a lower one of its creator.
@@ -732,9 +737,10 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #else
     leave();
 #endif
-    uint64_t options[6] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
+    uint64_t options[7] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
-                           attributes ? attributes->count : 0, limits ? *limits : 0};
+                           attributes ? attributes->count : 0, limits ? *limits : 0,
+                           (uintptr_t)exact};
     u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | choice | show;
     if (options[3])
         mode |= 16;
@@ -749,12 +755,13 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #endif
     if (flags & 4) mode |= 128; // CREATE_SUSPENDED
     if (flags & 0x200) mode |= 0x40000; // CREATE_NEW_PROCESS_GROUP
+    if (exact) mode |= 0x80000;
 #ifdef _M_IX86
     u16 system[512];
     app = redirect_system(app, wide, system, 512);
 #endif
     SetLastError(0);
-    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256)) ? (const void *)options : streams);
+    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256 | 0x80000)) ? (const void *)options : streams);
     u32 tid = (u32)spawned, refused = GetLastError();
     enter();
     if (!tid) {
@@ -1062,7 +1069,7 @@ static int execute(ShellInfo *info, int wide) {
     if (n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
         return open_document(info, file, dir, wide);
     Result child;
-    if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
+    if (!launch(file, info->parameters, NULL, dir && unit(dir, 0, wide) ? dir : NULL,
                 NULL, NULL, &child, wide, 0, NULL, NULL, 512 | ((u32)info->show & 15) << 10)) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);

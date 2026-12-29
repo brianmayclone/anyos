@@ -1,6 +1,6 @@
 use super::*;
 
-mod args;
+pub(crate) mod args;
 mod variables;
 pub(crate) mod temp;
 #[cfg(target_arch = "x86_64")]
@@ -182,14 +182,14 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account, false)
+    load_and_run_with_args_x86_64(path, name, args::CommandLine::of(args), stdio, None, None, None, 0, None, false, None, None, None, account, false)
 }
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn load_and_run_with_args_x86_64(
     path: &str,
     name: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     stdio: super::SpawnStdio,
     inherited: Option<(crate::task::scheduler::InheritedFiles, Option<&[u64]>)>,
     working_directory: Option<&str>,
@@ -207,6 +207,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Begins a process group, see `console_events`.
     new_group: bool,
 ) -> Result<u32, &'static str> {
+    let args = line.args;
     // The program, its libraries and its identifier come from one place. A
     // link could lead elsewhere between two of them.
     let path = &*crate::task::app_id::real_path(path);
@@ -287,9 +288,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let loaded = if let Err(why) = crate::syscall::windows::shared_data::show(pd_phys) {
         Err(why)
     } else if info.i386 {
-        pe32::load(data, pd_phys, info, path, args, environment, place)
+        pe32::load(data, pd_phys, info, path, line, environment, place)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment, managed, place)
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, line, environment, managed, place)
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -457,7 +458,7 @@ fn load_pe_image_into_pd(
     info: &PeImageInfo,
     path: &str,
     name: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     managed: bool,
     place: crate::syscall::windows::background::Place,
@@ -554,7 +555,7 @@ fn load_pe_image_into_pd(
         &imports,
         path,
         name,
-        args,
+        line,
         environment,
         aslr_stack_top,
         stack_bottom,
@@ -617,7 +618,7 @@ fn install_wxe_process_block(
     imports: &WxeLoadContext,
     path: &str,
     name: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     stack_top: u64,
     stack_bottom: u64,
@@ -633,8 +634,8 @@ fn install_wxe_process_block(
 
     let mut block = alloc::vec![0u8; WXE_PROCESS_BLOCK_SIZE];
     let image_path = native_to_windows_image_path(path);
-    let command_line = build_windows_command_line(&image_path, args);
-    let arguments = args::Block::new(WXE_ARGUMENTS_BASE, &command_line, &image_path, args)
+    let command_line = line.text(&image_path);
+    let arguments = args::Block::new(WXE_ARGUMENTS_BASE, &command_line, &image_path, line.args)
         .ok_or("wxe: command line too long")?;
     let argument_pages = virtual_mem::map_pages_range_in_pd(
         pd_phys,
@@ -1012,31 +1013,6 @@ fn native_to_windows_image_path(path: &str) -> String {
         out
     } else {
         String::from(path)
-    }
-}
-
-fn build_windows_command_line(image_path: &str, args: &str) -> String {
-    let mut out = String::new();
-    quote_windows_arg(image_path, &mut out);
-    if !args.trim().is_empty() {
-        out.push(' ');
-        out.push_str(args.trim());
-    }
-    out
-}
-
-fn quote_windows_arg(arg: &str, out: &mut String) {
-    if arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"') {
-        out.push('"');
-        for ch in arg.chars() {
-            if ch == '"' {
-                out.push('\\');
-            }
-            out.push(ch);
-        }
-        out.push('"');
-    } else {
-        out.push_str(arg);
     }
 }
 
