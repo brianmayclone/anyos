@@ -36,7 +36,7 @@ The results below distinguish the two paths.
 
 | Application | Package | Tested interaction | Limits |
 |---|---|---|---|
-| [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Win64 ZIP with Minetest Game | Started with `--go --world C:/test/worlds/check --gameid minetest --name Tester`. Joined over loopback. F5 showed Z changing from −448.0 to −440.8 with W, then X from −192.0 to −188.8 with D. Exit 0. | A missing world directory returned 0 without starting the game. This run supplied `world.mt`. A [later menu test](#minetest-551-for-windows-x64) let Minetest create it. Mouse input caused abrupt camera turns. No sound test. |
+| [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Win64 ZIP with Minetest Game | Started with `--go --world C:/test/worlds/check --gameid minetest --name Tester`. Joined over loopback. F5 showed Z changing from −448.0 to −440.8 with W, then X from −192.0 to −188.8 with D. Exit 0. | A missing world directory returned 0 without starting the game. This run supplied `world.mt`. A [later menu test](#minetest-551-for-windows-x64) let Minetest create it. Mouse input caused abrupt camera turns. A [separate run with sound](#minetest-audio-on-windows-x64) captured output through WASAPI. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Setup reached the license. Used the x64 program from the ZIP. | Started a solo race with `--race-now --track=lighthouse --laps=1 --numkarts=1`. Pressed Up to cross the start line and Up with Right to steer. The road and map position changed and Esc paused the race. | AMD VirGL, OpenGL 4.3. No full lap, sound or multiplayer test. |
 | [OpenTTD 16.0](https://github.com/brianmayclone/anyos/issues/1991) | Win64 ZIP and OpenGFX 7.1 | Generated a 256 × 256 temperate world, zoomed out, selected railway construction and built track. With the default font, Nanford Transport spent £90 and the simulation advanced to 11 January 1950. A separate sprite-font run also completed the task. | The [save and reload test](#openttd-save-and-reload) used sprite fonts and the Win32 video driver. Audio disabled. Multiplayer and longer sessions untested. |
 | Godot 4.8 | Win64 portable editor | Opened the project manager and the import dialog. With the working directory set to the project, opened `main.tscn`, switched to 2D and selected the Label node. The Inspector displayed its text. | Missing toolbar icons, a blank alignment menu and shader compilation errors. Ctrl+S did not visibly clear the modified flag. Saving and reopening remain unverified. |
@@ -1222,6 +1222,34 @@ status 0. We sampled F5 two seconds after each absolute pointer event.
 Yaw returned to its starting value with the replacement. Pitch retained
 a −2.2° offset. This comparison covers small movements inside the window.
 Direct3D 9 and sustained turning at the screen edge remain untested here.
+
+#### Minetest audio on Windows x64
+
+We repeated the direct launch in a fresh offline 0.6.8685 overlay with
+the original WXE, the same ZIP, `world.mt` and `map_meta.txt` from
+`trial`. We set `enable_sound = true` and captured AC97 output with
+the QEMU WAV backend. OpenAL Soft selected WASAPI and reported stereo
+Float32 at 48 kHz. During device opening it warned twice about an
+unexpected `PROPVARIANT` type of 0. The game joined over loopback and
+exited with status 0.
+
+The WAV contains 4,649,749 stereo frames of 16-bit PCM at 48 kHz.
+The two channels match sample for sample. We used the file size at
+each screenshot to divide the capture into intervals. Output buffering
+limits the precision of these boundaries.
+
+| Interval ending at screenshot | F5 position (X, Y, Z) | Absolute peak per channel | Nonzero frames |
+|---|---|---:|---:|
+| World visible to F5 | 0, 3.5, 192 | 0 | 0 |
+| W held for 1.8 s, then 3 s rest | 0, 0.5, 199.2 | 1,619 | 196,284 |
+| D held for 1.55 s, then 3 s rest | 4, 0, 199.2 | 1,803 | 154,363 |
+| S held for 1.8 s, then 3 s rest | 4, −0.6, 194.5 | 1,627 | 165,976 |
+| Escape to pause | — | 0 | 0 |
+
+An earlier interval during loading also contained audio. The capture
+establishes guest output during movement. The player entered water,
+so these readings alone cannot identify footsteps or other effects.
+Spatial separation and physical speaker output remain untested.
 
 ### Endless Sky 0.11.4 for Windows x64
 
