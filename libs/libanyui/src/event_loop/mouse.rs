@@ -33,13 +33,13 @@ pub(crate) fn continue_scrolling(st: &mut AnyuiState, pending_cbs: &mut Vec<Pend
 fn update_pointer(
     st: &mut AnyuiState,
     win_id: ControlId,
-    ev: &[u32; 5],
+    (x, y): (u32, u32),
     pending_cbs: &mut Vec<PendingCallback>,
 ) -> (i32, i32) {
-    // arg1=local_x, arg2=local_y (physical pixels from compositor).
+    // The compositor reports physical pixels relative to the content.
     // Convert to logical pixels for the control tree.
-    let mx = crate::theme::unscale_pointer(ev[2] as i32);
-    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    let mx = crate::theme::unscale_pointer(x as i32);
+    let my = crate::theme::unscale_pointer(y as i32);
     st.last_mouse_x = mx;
     st.last_mouse_y = my;
 
@@ -62,7 +62,7 @@ pub(crate) fn pointer_moved(
     ev: &[u32; 5],
     pending_cbs: &mut Vec<PendingCallback>,
 ) {
-    let (mx, my) = update_pointer(st, win_id, ev, pending_cbs);
+    let (mx, my) = update_pointer(st, win_id, (ev[2], ev[3]), pending_cbs);
 
     // Update cursor shape (check SplitView dividers etc.).
     // Skip while a drag is in progress — the drag code owns
@@ -207,7 +207,7 @@ pub(crate) fn button_pressed(
 ) {
     st.caret.wake(crate::syscall::uptime_ms());
     dismiss_tooltip(st);
-    let (mx, my) = update_pointer(st, win_id, ev, pending_cbs);
+    let (mx, my) = update_pointer(st, win_id, (ev[2], ev[3]), pending_cbs);
     st.tooltip_pending_id = None; // A press cancels even a newly entered control's tooltip.
     let button = ev[4] & 0xFF;
     st.last_modifiers = (ev[4] >> 8) & 0xFF;
@@ -727,10 +727,14 @@ pub(crate) fn wheel_turned(
     ev: &[u32; 5],
     pending_cbs: &mut Vec<PendingCallback>,
 ) {
-    // arg1=dz (signed), arg2=modifiers, arg3=0
+    // arg1=dz (signed), arg2=modifiers, arg3=optional content position
     let dz = ev[2] as i32;
     let modifiers = ev[3];
     st.last_modifiers = modifiers;
+
+    if let Some(point) = libdesktop::wheel::decode(ev[4]) {
+        update_pointer(st, win_id, point, pending_cbs);
+    }
 
     // The control under a resting pointer may be gone, for
     // example after a page was built again.
