@@ -109,9 +109,22 @@ the four launches offline with the same ZIP. Empty startup and the file
 comparison exited 0. The comparison showed `fresh`, `old version` and
 one difference. Both folder launches ended with status 139 in that VM.
 Each reported `0xc0000005` at `winmergeu.exe+0x1cf34d` while reading
-address `0x40`, matching both earlier folder failures. The loader logged
-`propsys.dll` shortly beforehand in each case. The failing API and the
-cause of the read remain unknown.
+address `0x40`, matching both earlier folder failures.
+
+The folder view requests the list header before inserting its first
+column. In WXE, `LVM_GETHEADER` returned a null handle for that empty
+report view. The program then tried to read the header window handle
+before sending `HDM_GETITEMCOUNT`. WXE now creates the header on request
+and keeps it when columns are inserted.
+
+We repeated the test with `--base clean --wxe /path/to/wxe` on the same
+0.6.8685 base. Both folder comparisons showed `sample.txt` as different.
+The direct comparison still displayed one difference. All four launches
+closed with Alt+F4 and exited 0. No files were copied from the folder view.
+The [list view probes](../../tests/compat/windows_list_view.c) for both
+PE32 and PE32+ also checked the empty header, its identity after column
+insertion and switching from icon to report view. The test used the
+original property system.
 
 ## Repeat the SumatraPDF test
 

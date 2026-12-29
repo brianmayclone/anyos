@@ -28,6 +28,8 @@ def stage(args, work):
         with zipfile.ZipFile(stream) as archive:
             archive.extractall(work)
     files = [(work / "WinMerge", DRIVE + "/wm")]
+    if args.wxe:
+        files.append((args.wxe.resolve(strict=True), "/System/bin/wxe"))
     for name, value in (("left", b"fresh"), ("right", b"old version")):
         folder = work / name
         folder.mkdir()
@@ -76,6 +78,7 @@ def launch(guest, name, arguments):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zip", type=Path)
+    parser.add_argument("--wxe", type=Path, help="private /System/bin/wxe for this guest")
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--base", choices=("clean", "lxe", "current"), default="current")
     parser.add_argument("--qemu", default="qemu-system-x86_64")

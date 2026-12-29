@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- WinMerge 2.16.60.2 can now compare folders in WXE. It used to close before displaying the list of differences.
+
 - In the text console, Notepad and Windows programs that try to open a window now explain that they need a graphical desktop. Windows console programs can still run.
 
 - Native programs that wait for a child before it crashes can now collect its exit status by PID or with an any-child wait, even after a delay (#2683).
