@@ -160,7 +160,7 @@ this round. The other seven apps ran from staged APKs.
 |---|---|---|---|---|
 | 40C3 Schedule | 2.0.1 | x86-64 | ✓ | **✓** Loaded the timetable of the congress and opened a talk. |
 | 4MyTravels | 1.1.4 | ARM64 | ✓ | **✓** Created a trip, it is in the list. |
-| Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
+| Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** An earlier test created a password-protected vault and displayed a code for a test entry. On 0.6.8350 a standard user installed Aegis from the Store, reached Welcome, closed the window and removed the app through the Store. |
 | Agenda Tech | 1.6.0 | x86-64 | ✓ | **✓** Added an appointment, it was in the agenda. |
 | AgePony | 5.4.1 | x86-64 | ✓ | **?** Created a vault with a password. Nothing was encrypted with it. |
 | Agora | 2.4.1 | ARM64 | ✓ | **?** Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |

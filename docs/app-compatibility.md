@@ -585,7 +585,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Quick start in German: played a turn of a new game. |
 | [Unciv 5.0.9](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | On 0.6.8350 a standard user installed the game from the Store. Quickstart generated a map and opened the English tutorial as Persia. No turn was played. |
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
-| [Aegis Authenticator 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
+| [Aegis Authenticator 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ✓ | An earlier test created a password-protected vault and displayed a code for a test entry. On 0.6.8350 a standard user installed Aegis from the Store, reached Welcome, closed the window and removed the app through the Store. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
 | [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Added a card with a front and a back and learned it. |
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |

@@ -31,6 +31,19 @@ Unciv opened at 984×553 and the other three at 420×629.
   as Persia in 4000 BC. The map showed two idle units on turn zero.
   The test ended before the first move.
 
+### Store removal on 0.6.8350 (#2218)
+
+The [Aegis test](../compat/store_axe.py) uses Pillow on the English
+1024×768 desktop. Removal updates one search result. The test checks
+that installation changes the action for the same title and that removal
+restores the original title and Get button. It ignores the icon because
+the Store can replace a placeholder after the search.
+
+On `20e7df3e93` a standard user (UID 1000) installed Aegis Authenticator
+3.4.3, reached Welcome and closed the window with status 0. The Store
+reported successful removal. The log showed one 179 ms timeout on
+`PRIMARY_WIFI`. This run did not test vault setup or offline reinstallation.
+
 ## Free app catalogs
 
 `libs/libaxe/src/source.rs` lists the sources: F-Droid, IzzyOnDroid, Guardian
