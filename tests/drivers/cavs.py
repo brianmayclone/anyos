@@ -8,6 +8,7 @@ import socket
 import struct
 import sys
 import tempfile
+import time
 
 from dead_card import Card
 from i2c_pad import READ, WRITE, answer
@@ -66,7 +67,9 @@ class Controller(Card):
 
 
 def main():
-    args = parser().parse_args()
+    cli = parser()
+    cli.add_argument("--playback", action="store_true", help="play the AC97 controls from the test ISO")
+    args = cli.parse_args()
     base = args.build.resolve(strict=True)
     print("Baseline", json.loads((base / "manifest.json").read_text())["commit"])
     args.output = args.output.resolve()
@@ -74,6 +77,12 @@ def main():
     args.audio_capture = args.output / "ac97.wav"
     extra = ["-machine", "q35,memory-backend=ram", "-object",
              f"memory-backend-memfd,id=ram,size={MEMORY}M,share=on"]
+    if args.playback:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "audio"))
+        from playback import make_iso, analyze
+        make_iso(args.output)
+        extra += ["-drive", f"if=none,id=tones,media=cdrom,format=raw,readonly=on,file={args.output}/audio.iso",
+                  "-device", "ide-cd,drive=tones,bus=ahci0.1"]
     cards = [Controller(1), Controller(3)]
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(2) as pool, ExitStack() as stack:
         servers = []
@@ -87,8 +96,13 @@ def main():
             extra += ["-device", json.dumps({"driver": "vfio-user-pci", "addr": f"{14+i:x}.0",
                       "socket": {"type": "unix", "path": path}})]
         args.adjust_qemu = lambda cmd: cmd + extra
-        with boot(args, base / "anyos-uefi.img", fresh=True, cpus=4, standard_user=True):
-            pass
+        with boot(args, base / "anyos-uefi.img", fresh=True, cpus=4, standard_user=True) as guest:
+            if args.playback:
+                guest.open_terminal()
+                for name in ("a", "b"):
+                    result = guest.command(f"play /mnt/cdrom0/{name}.wav", 15)
+                    check(b"Done." in result, "playback failed")
+                    time.sleep(.7)
         for server in servers:
             server.result(timeout=5)
     log = (args.output / "verify.log").read_bytes()
@@ -101,6 +115,8 @@ def main():
     check(log.count(b"HDA: No codecs detected (STATESTS=0)") == 2, "wrong codec count")
     check(log.count(b"AC97: NAMBAR=") == 1 and b"Audio: registered 'Intel AC'97'" in log,
           "legacy AC97 selection")
+    if args.playback:
+        analyze(args.audio_capture)
     errors = guest_diagnostics(log)
     check(not errors, str(errors))
     print("PASS both HDA functions reset after missing codecs, legacy AC97 registered")

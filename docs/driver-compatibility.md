@@ -28,12 +28,12 @@ Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `-
 <a id="driver-audio-ac97"></a>
 ### AC’97 audio
 
-Legacy audio controller probe. Codec support depends on the controller. In QEMU on 0.6.8375 (8086:2415, NVMe), QEMU captured 24.003 s and 33.826 s for the same 24 s sweep played with native play. The second capture contained the opening 9.825 s followed by a full sweep. Neither had internal silence of 30 ms or longer at -60 dB. Both runs failed guest diagnostics with spin timeouts. Cause unknown. No physical hardware test. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Legacy audio controller probe. Codec support depends on the controller. In QEMU on 0.6.8375 (8086:2415, NVMe), QEMU captured 24.003 s and 33.826 s for the same 24 s sweep played with native play. The second capture contained the opening 9.825 s followed by a full sweep. Neither had internal silence of 30 ms or longer at -60 dB. Both runs failed guest diagnostics with spin timeouts. Cause unknown. In a separate QEMU run on the same baseline, AC97 registered before two simulated 8086:02C8 controllers (04:01 and 04:03) reset with no codecs. With tests/drivers/cavs.py --playback, the AC97 capture contained three ordered stereo pairs of 600 ms each and 390 ms of duplicated mono in 10 ms blocks. Guest diagnostics passed. This exercises only 8086:2415 playback. No physical hardware test. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `04:01`
 - **License** MIT
 - **Source** [kernel/src/drivers/audio/ac97.rs](../kernel/src/drivers/audio/ac97.rs)
-- **Evidence** [tests/audio/continuous.py](../tests/audio/continuous.py), [tests/audio/README.md](../tests/audio/README.md)
+- **Evidence** [tests/drivers/cavs.py](../tests/drivers/cavs.py), [tests/audio/playback.py](../tests/audio/playback.py), [tests/audio/continuous.py](../tests/audio/continuous.py), [tests/audio/README.md](../tests/audio/README.md)
 
 <a id="driver-free-azalia"></a>
 ### HD Audio codecs
