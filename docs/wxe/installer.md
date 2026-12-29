@@ -485,3 +485,32 @@ in-process server paths, AppID references, version-independent ProgIDs
 and removal under three feature selections. WXE stages these values
 alongside Registry rows. Remote activation, service identities, icons
 and custom handlers remain unsupported.
+
+### Timing the silent NSIS fixture (#2703)
+
+With makensis on PATH, run
+`python3 tests/compat/windows_nsis_probe.py --nvme --base build/common-base/clean --output build/nsis-first`
+from the repository root. Use a new output directory for each run. The test
+builds its own PE32 installer, starts an offline guest with four virtual CPUs
+and writes a private overlay. The installer copies its source as a sample
+file and creates an uninstaller. Removal requires the sample to exist.
+After shutdown the reader checks that both files are absent and reads back
+the six phase markers.
+
+Guest times in milliseconds on clean 5ba6077909d8 with NSIS 3.10, NVMe and
+serial logging enabled were as follows.
+
+| Measurement | First run | Repeat |
+| --- | ---: | ---: |
+| Setup process start to .onInit | 80 | 81 |
+| Installation section | 19 | 19 |
+| Setup process start to exit | 129 | 133 |
+| Uninstaller start to un.onInit in its child | 226 | 244 |
+| Removal section | 0 | 0 |
+| Uninstaller start to last process exit | 227 | 245 |
+
+The totals include startup. Section times include writing the opening marker.
+Zero means the two GetTickCount samples fell in the same tick. The launcher
+can exit before the temporary Un.exe begins deleting files. Check both exit
+codes and use the later exit for the total. These two observations cover a
+small silent fixture only. They exclude boot, WXE setup and shell input.
