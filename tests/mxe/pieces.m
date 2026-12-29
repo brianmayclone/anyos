@@ -1,4 +1,5 @@
 // Small parts that toolkits ask for: web views that report a failure, attachments, themed bars, text for numbers.
+#import <MediaAccessibility/MediaAccessibility.h>
 #import <AppKit/AppKit.h>
 #include <objc/runtime.h>
 #include <strings.h>
@@ -97,6 +98,14 @@ int main(void) {
             CHECK([spelling requestCheckingOfString:@"" range:NSMakeRange(0, 0) types:0 options:nil inSpellDocumentWithTag:1 completionHandler:nil] > b);
             NSInteger count = 0; id kind = @""; NSArray *none = [spelling checkString:@"two words" range:all types:2 options:nil inSpellDocumentWithTag:1 orthography:&kind wordCount:&count];
             CHECK(none && !none.count && !kind && count == -1 && !spelling.spellingPanel);
+        }
+        {
+            // Captions of films: a colour that belongs to the caller, and the film may choose its own.
+            MACaptionAppearanceBehavior b = -1; CGColorRef c = MACaptionAppearanceCopyForegroundColor(kMACaptionAppearanceDomainUser, &b), back = MACaptionAppearanceCopyBackgroundColor(kMACaptionAppearanceDomainUser, NULL);
+            CHECK(c && back && CGColorGetNumberOfComponents(c) == 4 && CGColorGetComponents(c)[0] == 1 && CGColorGetComponents(back)[0] == 0 && b == kMACaptionAppearanceBehaviorUseContentIfAvailable); CGColorRelease(c); CGColorRelease(back);
+            CTFontDescriptorRef d = MACaptionAppearanceCopyFontDescriptorForStyle(kMACaptionAppearanceDomainUser, &b, kMACaptionAppearanceFontStyleMonospacedWithSerif); CFTypeRef name = d ? CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) : NULL;
+            CHECK(name && MACaptionAppearanceGetForegroundOpacity(kMACaptionAppearanceDomainUser, NULL) == 1 && MACaptionAppearanceGetRelativeCharacterSize(kMACaptionAppearanceDomainUser, &b) == 1 && MACaptionAppearanceGetTextEdgeStyle(kMACaptionAppearanceDomainUser, &b) == kMACaptionAppearanceTextEdgeStyleNone);
+            if (name) CFRelease(name); if (d) CFRelease(d);
         }
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
