@@ -54,9 +54,14 @@ final class Gallery extends ContentProvider {
      */
     static String path(Documents.Entry e, android.system.StructStat stat) {
         holder();
-        synchronized (instance) { return instance.opened(e, stat); }
+        String[] fresh = new String[1];
+        String path;
+        synchronized (instance) { path = instance.opened(e, stat, fresh); }
+        // Reading the file takes time, and the collection must not wait for it.
+        if (fresh[0] != null) instance.add(new String[] {fresh[0], "0", "" + stat.st_size, "" + stat.st_mtime}, Documents.type(e.name).startsWith("audio/") ? AUDIO : VIDEO);
+        return path;
     }
-    private String opened(Documents.Entry e, android.system.StructStat stat) {
+    private String opened(Documents.Entry e, android.system.StructStat stat, String[] added) {
         for (Map.Entry<String, Documents.Entry> known : opened.entrySet()) if (known.getValue() == e) return known.getKey();
         if (e.name.indexOf('/') >= 0) return null;
         String path = null;
@@ -72,7 +77,7 @@ final class Gallery extends ContentProvider {
         lock(new File(USER));
         if (!f.isFile()) return null;
         opened.put(path, e);
-        if (fresh) add(new String[] {path.substring(USER.length()), "0", "" + stat.st_size, "" + stat.st_mtime}, Documents.type(e.name).startsWith("audio/") ? AUDIO : VIDEO);
+        if (fresh) added[0] = path.substring(USER.length());
         else table().execSQL("UPDATE files SET is_pending=0 WHERE _data=?", new Object[] {path});
         return path;
     }
@@ -84,8 +89,9 @@ final class Gallery extends ContentProvider {
         }
         return false;
     }
+    /** Delete a folder. A link goes, not what it leads to. */
     private static void clear(File f) {
-        File[] all = f.listFiles();
+        File[] all = java.nio.file.Files.isSymbolicLink(f.toPath()) ? null : f.listFiles();
         if (all != null) {
             f.setWritable(true);
             for (File one : all) clear(one);
@@ -150,7 +156,10 @@ final class Gallery extends ContentProvider {
             table.execSQL("UPDATE files SET is_pending=1 WHERE _data LIKE '" + USER + "%'");
             // Those the app was given are gone.
             table.execSQL("DELETE FROM files WHERE _data LIKE '" + OPENED + "%'");
-            clear(new File(OPENED));
+            if (new File(OPENED).exists()) {
+                clear(new File(OPENED));
+                lock(new File(USER));
+            }
         } catch (android.database.sqlite.SQLiteException e) {
             Log.w("AXE", "AXE_MEDIA " + e);
             if (table != null) table.close();
@@ -344,7 +353,7 @@ final class Gallery extends ContentProvider {
     private static void lock(File dir) {
         File[] all = dir.listFiles();
         if (all == null) return;
-        for (File f : all) if (f.isDirectory()) lock(f);
+        for (File f : all) if (f.isDirectory() && !java.nio.file.Files.isSymbolicLink(f.toPath())) lock(f);
         dir.setWritable(false);
     }
     private void announce(int kind) {

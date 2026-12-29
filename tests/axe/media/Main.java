@@ -60,6 +60,8 @@ public class Main extends Activity {
         v.put(MediaStore.Images.Media.IS_PENDING, 1);
         Uri u = r.insert(IMAGES, v);
         check("insert", u != null && ContentUris.parseId(u) > 0);
+        File user = new File("/data/media/0/anyOS");
+        if (user.exists()) check("the folder of the user stays closed after a restart", !user.canWrite());
         check("small numbers stay free for lists of the app", ContentUris.parseId(u) > 1000);
         Bitmap bitmap = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(Color.GREEN);
@@ -122,6 +124,17 @@ public class Main extends Activity {
             }
         }
         check("not deleted", !f.delete() && f.exists());
+        SynchronousQueue<Bundle> answer = new SynchronousQueue<>();
+        android.os.HandlerThread thread = new android.os.HandlerThread("answer");
+        thread.start();
+        android.os.Messenger back = new android.os.Messenger(new android.os.Handler(thread.getLooper(), m -> {
+            try { answer.offer(m.getData(), 5, TimeUnit.SECONDS); } catch (InterruptedException x) { }
+            return true;
+        }));
+        startService(new Intent(this, Other.class).putExtra("name", name).putExtra("back", back));
+        Bundle b = answer.poll(20, TimeUnit.SECONDS);
+        check("another process of the app", b != null && b.getInt("pid") != android.os.Process.myPid() && b.getInt("count") == 1);
+        check("still there after it", f.length() > 0 && count(SONGS, "_display_name=?", name) == 1 && path.equals(text(u, "_data")));
     }
     /** Songs of the user, if the tester allows it and there are any. */
     private void user() throws Exception {
