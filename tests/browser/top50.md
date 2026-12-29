@@ -250,3 +250,30 @@ missing glyphs for 日本語 and 中文, matching the Wikipedia replay. Each of 
 seven fonts in sysroot/System/fonts lacks those five characters according to
 fc-query. [Issue 2822](https://github.com/brianmayclone/anyos/issues/2822)
 tracks font coverage separately.
+
+## First block in quirks mode
+
+A five-pixel offset from a multiline sample also occurs with just three
+ASCII letters. To reproduce it offline, use the following document at
+1365 × 900. Repeat with `<!doctype html>` prepended for standards mode.
+
+```html
+<html><body id="body"><pre style="" id="test">abc</pre></body></html>
+```
+
+Replace both `pre` tags with the element in each row. Measure the top of
+`test` in CSS pixels, first with the empty style and then with the listed
+inline `margin-top`. Each pair gives Chrome 159 followed by Surf with the
+HTML newline fix from #2693.
+
+| Element | Quirks, default | Standards, default | Inline margin | Inline result in both modes |
+|---|---:|---:|---:|---:|
+| pre | 8 / 13 | 13 / 13 | 13px | 13 / 13 |
+| p | 8 / 16 | 16 / 16 | 16px | 16 / 16 |
+| h1 | 8 / 21 | 21 / 21 | 21px | 21 / 21 |
+
+A control `div` with `margin-top:20px` started at y = 20 in both engines
+and both modes. All 14 boxes started at x = 8 and measured 1349 px wide.
+The three top-edge differences occur only with default margins in quirks
+mode. Heights differed by 1–2 px even when the top edges agreed. These
+single-line cases isolate the position difference from newline handling.
