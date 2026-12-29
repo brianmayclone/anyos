@@ -31,6 +31,17 @@ static H radio_hwnd, next_hwnd;
 static U expected_mark = 1;
 #endif
 
+#ifdef TEST_GROUP
+// Each WS_GROUP starts a new group. Only the middle pair may change.
+static H left, peer, right;
+static void check_groups(U selected) {
+    CHECK(SendMessageW(left, BM_GETCHECK, 0, 0) == 1);
+    CHECK(SendMessageW(peer, BM_GETCHECK, 0, 0) == (L)!selected);
+    CHECK(SendMessageW(radio_hwnd, BM_GETCHECK, 0, 0) == (L)selected);
+    CHECK(SendMessageW(right, BM_GETCHECK, 0, 0) == 1);
+}
+#endif
+
 static L __stdcall proc(H h, U msg, H w, L l) {
     if (msg == DM_GETDEFID) return 0x534b0000u | NEXT;
     if (msg == WM_COMMAND) {
@@ -39,9 +50,12 @@ static L __stdcall proc(H h, U msg, H w, L l) {
         if (w == RADIO && (H)l == radio_hwnd)
             CHECK(SendMessageW(radio_hwnd, BM_GETCHECK, 0, 0) == (L)expected_mark);
 #endif
-        if (w == RADIO && (H)l == radio_hwnd)
+        if (w == RADIO && (H)l == radio_hwnd) {
+#ifdef TEST_GROUP
+            check_groups(1);
+#endif
             OutputDebugStringA("DIALOG_CLICK_RADIO\n");
-        else if (w == NEXT && (H)l == next_hwnd)
+        } else if (w == NEXT && (H)l == next_hwnd)
             OutputDebugStringA("DIALOG_CLICK_NEXT\n");
         else
             OutputDebugStringA("DIALOG_COMMAND_OTHER\n");
@@ -100,6 +114,10 @@ static U key(H host, H radio, H button, int wide) {
     int observed = 0;
     count = 0;
     CHECK(GetFocus() == radio && SendMessageW(radio, BM_GETCHECK, 0, 0) == (L)expected_mark);
+#ifdef TEST_GROUP
+    check_groups(0);
+    expected_mark = 1;
+#endif
     OutputDebugStringA(wide ? "DIALOG_READY_W\n" : "DIALOG_READY_A\n");
 #ifdef TEST_POST_RETURN
     // Exercise the same pump without native keyboard routing.
@@ -185,8 +203,19 @@ void mainCRTStartup(void) {
 #else
     const U style = 9; // BS_AUTORADIOBUTTON
 #endif
+#ifdef TEST_GROUP
+    const U group = 0x50030009;
+    left = CreateWindowExW(0, L"BUTTON", L"Left", group, 10, 44, 90, 24, host, 44, kind.module, 0);
+    peer = CreateWindowExW(0, L"BUTTON", L"Other", group, 150, 10, 90, 24, host, 45, kind.module, 0);
+#endif
     H radio = CreateWindowExW(0, L"BUTTON", L"Complete", 0x50010000 | style,
                               10, 10, 140, 24, host, RADIO, kind.module, 0);
+#ifdef TEST_GROUP
+    right = CreateWindowExW(0, L"BUTTON", L"Right", group, 150, 44, 90, 24, host, 46, kind.module, 0);
+    CHECK(left && peer && right);
+    SendMessageW(left, BM_SETCHECK, 1, 0);
+    SendMessageW(right, BM_SETCHECK, 1, 0);
+#endif
     H button = CreateWindowExW(0, L"BUTTON", L"Next", 0x50010001,
                                140, 80, 90, 28, host, NEXT, kind.module, 0);
     CHECK(radio && button);
@@ -207,6 +236,13 @@ void mainCRTStartup(void) {
             OutputDebugStringA(mark ? "DIALOG_CHECKED\n" : "DIALOG_UNCHECKED\n");
             failures |= key(host, radio, button, wide) << (wide * 4 + mark * 2);
         }
+#elif defined(TEST_GROUP)
+        SendMessageW(radio, BM_SETCHECK, 0, 0);
+        SendMessageW(peer, BM_SETCHECK, 1, 0);
+        expected_mark = 0;
+        failures |= key(host, radio, button, wide) << (wide * 2);
+        check_groups(1);
+        OutputDebugStringA("DIALOG_GROUP_OK\n");
 #else
         failures |= key(host, radio, button, wide) << (wide * 2);
 #endif

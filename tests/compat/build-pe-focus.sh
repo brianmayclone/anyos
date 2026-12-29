@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual]
+# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -15,7 +15,7 @@ case ${3:-focus} in
     --clip)
         flags=(-DTEST_CLIP)
         names[user32]+=' ClipCursor@4 GetClipCursor@4 ShowCursor@4 SetCursorPos@8 GetCursorPos@4' ;;
-    dialog|dialog-key|dialog-post|dialog-space|dialog-manual)
+    dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group)
         probe=windows_dialog_enter.c
         names[user32]+=' SendMessageW@16 EnableWindow@8 IsDialogMessageW@8 IsDialogMessageA@8'
         if [[ $3 != dialog ]]; then
@@ -25,6 +25,8 @@ case ${3:-focus} in
                 names[user32]+=' PostMessageW@16'
             elif [[ $3 == dialog-manual ]]; then
                 flags+=(-DTEST_SPACE -DTEST_MANUAL)
+            elif [[ $3 == dialog-group ]]; then
+                flags+=(-DTEST_SPACE -DTEST_GROUP)
             elif [[ $3 == dialog-space ]]; then
                 flags+=(-DTEST_SPACE)
             fi
