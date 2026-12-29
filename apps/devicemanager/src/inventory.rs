@@ -5,7 +5,7 @@ use crate::{
     t,
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use libdevices::names;
+use libdevices::{names, products};
 use anyos_std::{display, sys};
 
 pub struct Device {
@@ -54,16 +54,6 @@ impl Device {
             format!("{vendor:04X}:{product:04X}"),
         );
         self.add(class_label, format!("{a:02X}:{b:02X}:{c:02X}"));
-    }
-}
-
-/// What the device is and who made it, for one that nothing else names
-fn pci_name(p: &sys::PciDeviceInfo) -> String {
-    let (english, german) = names::role(p.class);
-    let role = t(english, german);
-    match names::maker(p.vendor) {
-        Some(maker) => format!("{maker} {role}"),
-        None => format!("{role} · {:04X}:{:04X}", p.vendor, p.product),
     }
 }
 
@@ -137,24 +127,18 @@ fn hardware(devices: &mut Vec<Device>) {
         let packaged = windows.as_ref().map(|w| &w[0]).filter(|n| !n.is_empty());
         let name = if let Some(name) = packaged {
             name.clone()
-        } else if let Some(product) = platform_details::product(p) {
+        } else if let Some(product) = products::product(p) {
             String::from(product)
         } else if matches!(p.driver.as_str(), "" | "Driver module") {
-            pci_name(p)
+            products::name(p)
         } else {
             p.driver.clone()
         };
         let mut d = Device::new(
             format!("pci-{address}"),
-            match (p.vendor, p.product) {
-                (0x8086, 0x02ef) => Class::System,
-                // Management Engine
-                (0x8086, _) if p.class[..2] == [7, 0x80] => Class::System,
-                (0x10ec, 0x522a) => Class::Storage,
-                _ => model::pci(p.class),
-            },
+            products::class(p),
             name,
-            p.binding.into(),
+            products::binding(p),
         );
         platform_details::add(&mut d, p);
         d.hardware = Some(model::Hardware::Pci {

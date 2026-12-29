@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
 - Symbols in folder lists and other trees now grow with the display scale.
 - System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
+- Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
 - Notifications are sharp at display scales above 100 %.
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
