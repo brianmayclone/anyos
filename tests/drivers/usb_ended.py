@@ -133,20 +133,28 @@ def boot(args, disk, log, tmp, extra):
 
 
 def permit(guest, log, mouse):
-    """Only a click can answer the question for a camera."""
-    path, blue = log.with_name("question.ppm"), bytes((0x15, 0x6d, 0xe1)) * 100
-    for _ in range(10):
+    """Only a click can answer the question for a camera, and none that comes
+    in the first moment. Click until the camera answers: a program that it
+    refuses asks again at once."""
+    path, blue, asked = log.with_name("question.ppm"), bytes((0x15, 0x6d, 0xe1)) * 100, False
+    begin = log.stat().st_size
+    for _ in range(12):
         time.sleep(1)
+        with log.open("rb") as f:
+            f.seek(begin)
+            if re.search(rb"USED it|NOT POSSIBLE", f.read()):
+                return
         guest.send(f'screendump "{path}"')
-        pixels = path.read_bytes().partition(b"\n255\n")[2]
-        at = pixels.find(blue)
-        if at >= 0 and at % 3 == 0:
+        at = path.read_bytes().partition(b"\n255\n")[2].find(blue)
+        if at < 0:
+            continue
+        if asked:
             y, x = divmod(at // 3, 1024)
             mouse((x + 50, y + 8), "left-down", "left-up")
             # Back to the Terminal
             mouse((500, 450), "left-down", "left-up")
-            return
-    raise TimeoutError("no question for the camera")
+        asked = True
+    raise TimeoutError("the question for the camera stays")
 
 
 def rounds(args, guest, log, name, mouse):
