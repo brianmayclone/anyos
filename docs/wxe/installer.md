@@ -681,9 +681,16 @@ with code zero. The installation directory was gone, but
 
 Seven earlier stopped overlays showed the same path pattern. The five
 silent runs retained a 133,387-byte executable and the two directory
-page runs retained a 135,032-byte executable. These checks cover one
-point in time. They establish neither a request for deferred deletion
-nor what happens after a reboot.
+page runs retained a 135,032-byte executable. Those seven checks ended at VM stop.
+
+For the 213 ms run, a private copy of the stopped overlay was booted
+once offline without rerunning setup. The guest copied the saved test
+program to a new control file before sync and VM stop. The new file
+matched all 2,560 bytes of the program. `C:\NsProbe` remained absent.
+The temporary directory and `Un.exe` remained present. The executable
+was byte-identical before and after the boot (SHA-256
+`5328ac8ab2caa3b17f156f75cbc0515b953ecf82dc9e7b57429346ae157f81ff`).
+Whether the uninstaller requested deferred deletion remains open.
 
 ### NSIS section times on a normal boot (#2703)
 
