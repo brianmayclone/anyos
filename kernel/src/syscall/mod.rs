@@ -354,6 +354,7 @@ pub(crate) fn dispatch_inner(
             7 => handlers::sys_embedded_placement(arg2 as u32, arg3),
             op => handlers::sys_desktop_session(op),
         },
+        SYS_RUN_AS_ADMIN => handlers::authorization::elevation::sys_run_as_admin(arg1 as u32, arg2, arg3 as u32),
         SYS_AUTHORIZE => handlers::authorization::dispatch(arg1 as u32, arg2 as u32, arg3),
 
         // Audio

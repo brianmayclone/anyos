@@ -1,7 +1,7 @@
 //! Scoped interactive authorization for maintenance of shared system files.
 //! The kernel decides whether the current thread may perform the action.
 //! Only the compositor can display and answer a pending prompt.
-use crate::raw::{syscall3, SYS_AUTHORIZE};
+use crate::raw::{syscall3, SYS_AUTHORIZE, SYS_RUN_AS_ADMIN};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -173,5 +173,50 @@ impl Prompt {
             unsafe { core::ptr::write_volatile(b, 0) };
         }
         state == WAIT
+    }
+}
+
+/// Why a program did not start as root
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// Nobody agreed, or this program may not ask.
+    Denied,
+    /// Too many other questions are open.
+    Busy,
+    /// After wrong passwords, try again later.
+    Later,
+    /// sudo runs only programs that others cannot change.
+    OpenPlace,
+    /// The program did not start.
+    Failed,
+}
+
+/// Start a program of the system as root, once somebody has agreed at this
+/// computer with the password of an administrator. The desktop shows the
+/// program with its arguments. It gets the streams of the caller and becomes
+/// its child. The caller itself gets no further rights. Which programs can
+/// start so is fixed in the kernel. Blocks until there is an answer.
+pub fn run_as_admin(program: &str, args: &str) -> Result<u32, Refused> {
+    let elevate = |op: u64, ptr: u64, len: u64| syscall3(SYS_RUN_AS_ADMIN, op, ptr, len);
+    let text = alloc::format!("{program}\0{args}");
+    let mut state = elevate(1, text.as_ptr() as u64, text.len() as u64);
+    let start = crate::sys::uptime_ms();
+    while state == WAIT {
+        if crate::sys::uptime_ms().wrapping_sub(start) > 91_000 {
+            elevate(4, 0, 0);
+            return Err(Refused::Denied);
+        }
+        crate::process::sleep(100);
+        state = elevate(2, 0, 0);
+    }
+    match state {
+        ALLOWED => match elevate(3, 0, 0) {
+            0 => Err(Refused::Failed),
+            tid => Ok(tid),
+        },
+        BUSY => Err(Refused::Busy),
+        5 => Err(Refused::Later),
+        6 => Err(Refused::OpenPlace),
+        _ => Err(Refused::Denied),
     }
 }

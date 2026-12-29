@@ -250,6 +250,12 @@ pub fn current_system_image() -> u32 {
     s.current_idx(get_cpu_id()).map(|i| s.threads[i].system_image).unwrap_or(0)
 }
 
+/// The sign-in at this computer that the running program comes from, or 0
+pub(crate) fn current_sign_in() -> u32 {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].sign_in)).unwrap_or(0)
+}
+
 /// Return kernel-owned application identity and UID for a live thread.
 pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16, crate::task::capabilities::CapSet, u32)> {
     let guard = SCHEDULER.lock();

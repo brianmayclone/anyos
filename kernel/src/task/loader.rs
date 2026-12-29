@@ -14,6 +14,9 @@ use crate::memory::user_vmap::{
 use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 
+mod root;
+pub(crate) use root::load_as_root;
+use root::{root_environment, Account};
 mod anyos;
 mod elf;
 mod flat;
@@ -1100,10 +1103,9 @@ pub fn load_and_run_with_args_stdio(
 /// The program of a visit, with the account that only the kernel gives.
 #[cfg(feature = "driver-visit")]
 pub(crate) fn load_for_visit(path: &str) -> Result<u32, &'static str> {
-    use crate::task::users::driver_visit::{begins, GID, UID};
-    begins();
+    crate::task::users::driver_visit::begins();
     load_and_run_with_args_abi_stdio(
-        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some((UID, GID)),
+        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some(Account::Visit),
     )
 }
 
@@ -1162,8 +1164,7 @@ fn load_and_run_with_args_abi_stdio(
     abi: crate::task::abi::AbiPersonality,
     stdio: SpawnStdio,
     files: Option<crate::task::scheduler::InheritedFiles>,
-    // Runs as this account and not as the one of the creator.
-    account: Option<(u16, u16)>,
+    account: Option<Account>,
 ) -> Result<u32, &'static str> {
     if abi.is_linux() {
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
@@ -1428,6 +1429,7 @@ fn load_and_run_with_args_abi_stdio(
     // non-.app binaries inherit parent's caps.
     // The permission boundary is at the .app bundle level — CLI tools and system services
     // inherit whatever their parent has (compositor children get CAP_ALL, etc.).
+    let mut root = false;
     let caps = if let Some(declared) = bundle_caps {
         use crate::task::capabilities::*;
         let system = crate::task::permissions::system_bundle(path);
@@ -1472,7 +1474,16 @@ fn load_and_run_with_args_abi_stdio(
             if crate::task::permissions::system_bundle(actual_path) { caps } else { crate::task::capabilities::of_user(caps) }
         }
     };
-    let caps = if account.is_some() { crate::task::users::driver_visit::capabilities(caps) } else { caps };
+    use crate::task::users::driver_visit;
+    let (caps, account) = match account {
+        None => (caps, None),
+        Some(Account::Visit) => (driver_visit::capabilities(caps), Some((driver_visit::UID, driver_visit::GID))),
+        Some(Account::Root { folder }) => {
+            crate::task::scheduler::set_thread_cwd(tid, folder);
+            root = true;
+            (crate::task::capabilities::CAP_ALL, Some((0, 0)))
+        }
+    };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     let immutable_app_id = bundle_app_id.unwrap_or_else(|| super::app_id::of(path, None));
     crate::task::scheduler::set_thread_app_id(tid, &immutable_app_id);
@@ -1501,7 +1512,7 @@ fn load_and_run_with_args_abi_stdio(
         files.install(tid);
     }
 
-    inherit_environment(pd_phys);
+    if root { root_environment(pd_phys) } else { inherit_environment(pd_phys) }
 
     // All setup complete (CR3, pending data, args, CWD, environment, caps). Now make the thread runnable.
     crate::task::scheduler::wake_thread(tid);

@@ -317,6 +317,8 @@ pub const SYS_SET_FILE_TIME: u32 = 729;
 pub const SYS_FILE_SIZE: u32 = 730;
 /// Rename to a free name, without following links.
 pub const SYS_RENAME_NEW: u32 = 747;
+/// Start a program of the system as root once an administrator agrees.
+pub const SYS_RUN_AS_ADMIN: u32 = 748;
 /// Wakes between the window host of a Windows program and the program.
 pub const SYS_WINDOW_NEWS: u32 = 732;
 pub const SYS_DEBUG_THREADS: u32 = 316;

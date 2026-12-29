@@ -1098,6 +1098,7 @@ Hardware-assisted virtualization syscalls for creating and managing virtual mach
 |---|------|------|--------|-------------|
 | 709 | `authorize` | operation, action, ptr | state | Ask an administrator for one fixed action. Use `anyos_std::authorization` |
 | 712 | `lxe_unix` | operation, fd, ptr, len | value or negative Linux error | Local sockets between native programs and Linux programs. Use `LxeStream` in `anyos_std::net`. Operation 21 sleeps until a connection has something to read or has ended, for at most `len` milliseconds (up to 1000): 1 for both, 0 after the time |
+| 748 | `run_as_admin` | operation, text_ptr, len | state or TID | Start one program of the system as root after a question on the desktop. 1 asks with "PROGRAM\0ARGUMENTS" (1 waiting, 2 allowed, 3 denied, 4 busy, 5 later, 6 sudo names a program that others can change), 2 tells the state, 3 starts it once and returns the TID, 4 withdraws. Only from a sign-in at this computer. The caller gets no rights. Use `anyos_std::authorization::run_as_admin` |
 | 714 | `account_rpc` | operation, key, ptr, len | length or 0xFFFFFFFF | Messages between fixed programs of the system for the accounts. Closed to all others |
 
 ## Scoped IPv6 diagnostics

@@ -462,6 +462,10 @@ pub struct Thread {
     pub origin: Option<alloc::sync::Arc<str>>,
     /// Loader-derived system image identity, independent of title and Info.conf.
     pub system_image: u32,
+    /// The sign-in at this computer that the program comes from, or 0. Only the
+    /// desktop gives it, and children keep it. Services and sign-ins over the
+    /// network have none.
+    pub sign_in: u32,
     /// User ID — 0 = root, >=1000 for regular users.
     /// For Linux ABI threads this is the effective UID.
     pub uid: u16,
@@ -790,6 +794,7 @@ impl Thread {
             app_id: [0; 64],
             origin: None,
             system_image: 0,
+            sign_in: 0,
             uid: 0,
             gid: 0,
             limits: crate::task::restriction::Limits::NONE,

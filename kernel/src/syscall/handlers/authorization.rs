@@ -10,6 +10,8 @@ use crate::{
     task::{scheduler, users},
 };
 
+pub(crate) mod elevation;
+
 // Do not let a 32-bit uptime wrap revive an expired approval.
 pub(super) fn monotonic_ms() -> u64 {
     #[cfg(target_arch = "x86_64")]
@@ -447,11 +449,25 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     if op == 7 {
         return copy_to_user_bytes(ptr, &request.subject, request.subject.len()) as u32;
     }
+    if op == 8 {
+        return if request.action == elevation::ELEVATE { elevation::shown(request.id, request.owner.uid, ptr) } else { 0 };
+    }
     if !matches!(op, 5 | 6) {
         return 0;
     }
+    // Other open questions do not offer further tries.
+    if op == 6 && request.action == elevation::ELEVATE && elevation::paused(request.owner.uid, now) {
+        return dialog(5, id, 0);
+    }
     // Never hold the queue lock over a user copy, password hash or scheduler request.
-    let verified = op == 6 && authenticate(ptr);
+    let answers = if op == 6 { authenticate(ptr) } else { None };
+    let verified = match answers {
+        Some(uid) if request.action == elevation::ELEVATE => elevation::accepted(request.owner.uid, uid),
+        found => found.is_some(),
+    };
+    if op == 6 && request.action == elevation::ELEVATE {
+        elevation::answered(request.owner.uid, verified);
+    }
     let now = monotonic_ms();
     let session = sys_desktop_session(0);
     let mut q = QUEUE.lock();
@@ -472,17 +488,17 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     r.state
 }
 
-fn authenticate(ptr: u64) -> bool {
-    let Some(mut buf) = copy_user_bytes(ptr, 160, 160) else {
-        return false;
-    };
+/// The administrator whose name and password these are
+fn authenticate(ptr: u64) -> Option<u16> {
+    let mut buf = copy_user_bytes(ptr, 160, 160)?;
     fn field(bytes: &[u8]) -> Option<&str> {
         core::str::from_utf8(&bytes[..bytes.iter().position(|&b| b == 0)?]).ok()
     }
     let ok = field(&buf[..32])
         .zip(field(&buf[32..]))
         .and_then(|(name, password)| users::authenticate(name, password))
-        .is_some_and(|(uid, gid)| administrator(uid, gid));
+        .filter(|&(uid, gid)| administrator(uid, gid))
+        .map(|(uid, _)| uid);
     for byte in &mut buf {
         unsafe { core::ptr::write_volatile(byte, 0) };
     }

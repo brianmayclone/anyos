@@ -141,6 +141,8 @@ fn spawn_blocked_with(
         if windows {
             thread.number_for_windows();
         }
+        // What the desktop starts belongs to whoever is signed in there now.
+        let given = crate::syscall::handlers::given_sign_in();
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SPAWN_BLOCKED);
         let mut sched = SCHEDULER.lock();
         let sched = match sched.as_mut() {
@@ -156,6 +158,7 @@ fn spawn_blocked_with(
             thread.linux_identity.devices = parent.linux_identity.devices.clone();
             // No new thread or process may escape a sandbox.
             thread.limits = parent.limits.inherited();
+            thread.sign_in = given.unwrap_or(parent.sign_in);
         }
         thread.worker_start = start;
         let new_tid = sched.add_thread_blocked(thread);
