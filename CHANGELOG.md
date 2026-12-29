@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Compared [window updates with and without GdiFlush](docs/wxe/dlls.md#retained-window-dc-and-bitblt) on 32-bit and 64-bit Windows programs (#2609).
+
 - anyMail shows an attachment indicator for mixed messages and explicit attachments when downloading only IMAP headers (#2606).
 
 - anyMail keeps reply links in the local draft list when you save a message (#2602).

@@ -4,6 +4,36 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## Retained window DC and BitBlt
+
+On 29 December 2026 an offline anyOS 0.6.8213 guest at `74d217130575`
+used the eleven WXE graphics files from `3c4ba1bc25` in a private overlay.
+We checked the source hashes before injection. The guest used four vCPUs,
+4 GiB RAM and a 1024 × 768 VGA display.
+
+Run `tests/compat/build-pe-dib-layouts.sh DIRECTORY pump` and repeat with
+`window` in a separate directory for the explicit `GdiFlush` control.
+Each program holds a display DC on a visible 640 × 400 popup with
+`CS_OWNDC`. It selects a top-down 32-bit DIB into a memory DC only during
+each `BitBlt` with `SRCCOPY` and restores the previous bitmap immediately.
+After each copy and after `ReleaseDC`, it pumps messages with `PeekMessageW`
+and `DispatchMessageW` for 1.5 seconds before the capture marker.
+
+The first pattern has 128,000 pixels each of RGB #D84028 above and #2068C0
+below. The second copy uses a solid #F0C030 source but replaces only the
+128 × 80 rectangle starting at (96, 48). We compared all 256,000 pixels at
+screen origin (80, 90) against the expected pattern at each marker.
+
+| Mode, both PE32 and PE32+ | DIB_FULL | DIB_PARTIAL | DIB_RELEASED |
+| --- | --- | --- | --- |
+| pump | solid RGB 30/30/30 | solid RGB 30/30/30 | exact second pattern |
+| window | exact first pattern | exact second pattern | exact second pattern |
+
+All four processes exited zero. The exit checks API results only.
+The four dark captures failed the visual comparison. Releasing the DC
+made the final pattern visible in both widths. The synthetic window does
+not establish which calls the ClassiCube launcher made (#1406).
+
 ## Layering
 
 ```text

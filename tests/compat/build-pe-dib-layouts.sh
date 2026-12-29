@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-dib-layouts.sh DIRECTORY: diblayouts32.exe and diblayouts64.exe
+# usage: build-pe-dib-layouts.sh DIRECTORY [window|pump]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -12,6 +12,14 @@ declare -A names=(
     [gdiplus]='GdiplusStartup@12 GdipCreateFromHDC@8 GdipCreateSolidFill@8 GdipFillRectangleI@24 GdipDeleteGraphics@4
         GdipDeleteBrush@4'
 )
+probe=layouts
+flags=()
+if [[ ${2:-} == pump ]]; then flags=(-DPUMP_ONLY); fi
+if [[ ${2:-} == window || ${2:-} == pump ]]; then
+    probe=window
+    names[kernel32]+=' OutputDebugStringA@4 Sleep@4 GetTickCount@0'
+    names[user32]+=' RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4 PeekMessageW@20 DispatchMessageW@4'
+fi
 for bits in 32 64; do
     if [[ $bits == 32 ]]; then machine=i386 target=i686 link=x86; else machine=i386:x86-64 target=x86_64 link=x64; fi
     for dll in "${!names[@]}"; do
@@ -21,7 +29,7 @@ for bits in 32 64; do
         llvm-dlltool -m $machine -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     done
     clang --target=$target-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -fno-builtin -fshort-wchar -Wall -Wextra -Werror \
-        -c "$(dirname "$0")/windows_dib_layouts.c" -o "$tmp/main.obj"
-    lld-link /machine:$link /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1/diblayouts$bits.exe" \
+        "${flags[@]}" -c "$(dirname "$0")/windows_dib_${probe}.c" -o "$tmp/main.obj"
+    lld-link /machine:$link /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1/dib${probe}$bits.exe" \
         "$tmp/main.obj" "$tmp"/*.lib
 done
