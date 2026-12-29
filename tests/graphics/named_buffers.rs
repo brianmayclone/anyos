@@ -7,6 +7,11 @@ anyos_std::entry!(main);
 
 fn main() {
     assert!(gl::init() && gl::gl_init_software(32, 32));
+    // Individual buffer entry points do not imply desktop GL support.
+    for name in ["GL_ARB_direct_state_access", "GL_ARB_compute_shader",
+                 "GL_ARB_shader_storage_buffer_object"] {
+        assert!(!gl::has_extension(name));
+    }
     let api = gl::NamedBuffers::load().expect("named buffers");
     let mut ids = [0; 2];
     api.create(&mut ids);

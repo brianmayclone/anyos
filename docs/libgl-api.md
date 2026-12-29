@@ -493,13 +493,30 @@ Unmap before drawing
 unless the range is persistent. A live writable mapping uses transient
 uploads so subsequent draws see current bytes. This path does not share
 a coherent allocation with a physical GPU. This subset does not change
-the reported GL version. [Native guest probe](../tests/graphics/named_buffers.rs)
-uses the software context and the installed shared library. With a built
-sysroot, run the probe in a temporary anyOS image with
+the reported GL version.
+
+The [native guest probe](../tests/graphics/named_buffers.rs) loads libgl
+in software mode and checks that it does not advertise full ARB direct
+state access, compute shaders or shader storage buffer objects. Run it
+on the [shared VM base](compat-vms.md) with a fresh output directory.
 
 ```sh
 python3 tests/graphics/named_buffers.py --output build/gl-buffer-check
 ```
+
+The runner uses `build/common-base/current` by default. To select a
+different published base, pass its directory with `--build`. If FATtools
+is installed outside the checkout, add its directory to `PYTHONPATH`. To try a
+local library, pass `--sysroot` pointing to a tree with `Libraries/libgl.so`.
+Only the probe and that optional file go into the private overlay.
+A successful run removes the overlay and keeps the serial log. A failed
+run keeps the overlay too. Use `--image` for a prepared disk that already
+contains `/System/bin/glprobe`.
+
+On 29 December 2026 the probe passed on `6fe6ecbe7f40` (0.6.8375)
+with the shader page fix from `01fb29d60260`. This checks CPU buffer
+operations and the three extension queries. Desktop GL conformance and
+physical GPU sharing remain untested.
 
 ### Texture Objects
 
