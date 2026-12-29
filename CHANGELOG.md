@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail preserves raw POP3 message bytes and long lines, and discards incomplete downloads before saving them or requesting deletion (#2692).
+
 - anyMail requests POP3 deletion only after saving the message and its inbox entry together. Reused server numbers no longer overwrite earlier downloads (#2689).
 
 - anyMail keeps the previous message list and flags if it cannot save all headers and metadata when replacing or extending a folder index (#2687).

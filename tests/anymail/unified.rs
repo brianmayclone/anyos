@@ -13,6 +13,7 @@ mod move_batch;
 mod pop3_delivery;
 #[path = "pop3_delivery.rs"]
 mod pop3_test;
+mod pop3_wire;
 #[path = "../../apps/anymail/src/ui/message_drag.rs"]
 mod message_drag;
 #[path = "../../apps/anymail/src/mail/message.rs"]
@@ -137,6 +138,8 @@ fn main() {
     check_body_write(&base);
     check_index_batches(&base);
     pop3_test::check(&base);
+    pop3_wire::check();
+    check_pop3_bytes(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -751,4 +754,22 @@ fn check_index_batches(base: &str) {
         assert!(matches(&other, &neighbor));
     }
     anyos_std::println!("MAIL_INDEX_BATCH_OK");
+}
+
+fn check_pop3_bytes(base: &str) {
+    let account = "00000021";
+    assert!(maildir::ensure_dirs(base, account));
+    let (received, expected) = pop3_wire::sample();
+    assert_eq!(received, expected);
+    let mut deleted = false;
+    let saved = pop3_delivery::deliver(base, account, 7, "wire", &received, false, |num| {
+        assert_eq!(num, 7);
+        let rows = maildir::load_index(&maildir::index_path(base, account, "INBOX"));
+        assert_eq!(rows.len(), 1);
+        let path = maildir::message_path(base, account, "INBOX", rows[0].uid);
+        assert_eq!(maildir::load_message(&path).unwrap(), expected);
+        deleted = true;
+    });
+    assert!(saved.is_some() && deleted);
+    anyos_std::println!("MAIL_POP3_WIRE_OK bytes={}", received.len());
 }

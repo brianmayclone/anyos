@@ -243,35 +243,34 @@ impl Pop3Client {
     }
 
     fn send_command(&mut self, cmd: &str) -> Result<String, Pop3Error> {
-        self.stream_mut()?.send_line(cmd)?;
-        let resp = self.stream_mut()?.recv_line()?;
-        Ok(resp)
+        let stream = self.stream_mut()?;
+        match stream.send_line(cmd).and_then(|_| stream.recv_line_with_end()) {
+            Ok((response, true)) => Ok(response),
+            result => {
+                self.stream = None;
+                Err(result.err().unwrap_or(ConnError::RecvFailed).into())
+            }
+        }
     }
 
-    /// Read a multi-line response terminated by a "." line.
-    /// Handles byte-stuffing (lines starting with ".." become ".").
+    /// Read dot-stuffed RETR and TOP data without passing MIME bytes through text.
     fn read_multiline_response(&mut self) -> Result<Vec<u8>, Pop3Error> {
         let mut data = Vec::new();
-
         loop {
-            let line = self.stream_mut()?.recv_line()?;
-
-            if line == "." {
-                break;
+            let start = data.len();
+            if let Err(error) = self.stream_mut()?.recv_raw_line(&mut data) {
+                // A later command must never consume the remainder of this response.
+                self.stream = None;
+                return Err(error.into());
             }
-
-            // Byte-stuffing: ".." at start becomes "."
-            let actual_line = if line.starts_with("..") {
-                &line[1..]
-            } else {
-                &line
-            };
-
-            data.extend_from_slice(actual_line.as_bytes());
-            data.push(b'\r');
-            data.push(b'\n');
+            let line = &data[start..];
+            if line == b".\r\n" || line == b".\n" {
+                data.truncate(start);
+                return Ok(data);
+            }
+            if line.starts_with(b"..") {
+                data.remove(start);
+            }
         }
-
-        Ok(data)
     }
 }

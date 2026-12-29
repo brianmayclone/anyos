@@ -789,6 +789,10 @@ fn downloaded_body_only_changes_its_own_attachment_bit() {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/anymail/pop3_wire.rs"]
+mod pop3_wire;
+
+#[cfg(test)]
 mod imap_fetch;
 #[cfg(test)]
 use imap_fetch as protocol;
