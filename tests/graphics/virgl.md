@@ -173,6 +173,15 @@ Puffer änderte sich Wort 98 von `dff7ffff` auf `5bf5bfff`. Die Probe prüft
 weder einen Mesa-Socket noch die GL-Version eines laufenden Kontexts oder
 die Bildausgabe auf einer physischen GPU.
 
+Die erweiterte Probe prüfte auf derselben Basis zwei Verbindungen im
+Speicher. Beide fragten zunächst die Fähigkeiten ohne Versionsaushandlung
+ab und boten dann nacheinander Version 2, 1 und 2 an. Ohne gemeldete
+Pufferunterstützung antwortete der Server mit 0, 0 und 0. Mit gemeldeter
+Unterstützung antwortete er mit 2, 0 und 2. Dabei wechselte Wort 98 von
+`dbf5bfff` auf `5bf5bfff` und wieder zurück. Alle acht Antwortpaare
+bestanden den Wortvergleich. Die Probe handelt die Unterstützung aus,
+ohne gemeinsame Speicherbereiche anzulegen.
+
 Im Gast zeigt `gpuinfo` Treiber- und Softwarepfade getrennt.
 `gpuinfo --test` prüft zusätzlich echte Renderziele und Rechenergebnisse.
 Bei `libgpu::rays::SphereRenderer` berechnet ein Fragmentprogramm Primärstrahlen,

@@ -7,13 +7,18 @@ use libvirpipe::{Session, Stream};
 anyos_std::entry!(main);
 
 // Feed CREATE_RENDERER, GET_CAPS2 and GET_CAPS across header boundaries.
-// No shared buffers are negotiated on this stream.
+// The transport advertises buffer support only. No allocations are requested.
 struct Pipe<'a> {
+    buffers: bool,
     input: Cell<&'a [u8]>,
     output: &'a RefCell<Vec<u8>>,
 }
 
 impl Stream for Pipe<'_> {
+    fn supports_buffers(&self) -> bool {
+        self.buffers
+    }
+
     fn read(&self, out: &mut [u8]) -> i32 {
         let input = self.input.get();
         let n = input.len().min(out.len());
@@ -34,12 +39,34 @@ fn main() {
     let mut v2 = [0; 512];
     let n = libsyscall::gpu_3d_virgl_caps2(&mut v2);
     assert!((99..=512).contains(&n) && v2[0] == 2);
-    let request: Vec<_> = [4u32, 8, 0x006c67, 0, 9, 0, 1]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect();
+    for buffers in [false, true] {
+        exchange(&v1, &v2[..n], buffers);
+    }
+    anyos_std::println!(
+        "VIRPIPE_CAPS_PASS raw={} sent={} legacy=77 glsl={} flags={:x}",
+        n,
+        n.min(344),
+        v2[66],
+        v2[98]
+    );
+}
+
+fn exchange(v1: &[u32; 77], v2: &[u32], buffers: bool) {
+    // First request both capsets without a version exchange. Then offer v2,
+    // downgrade to v1 and renegotiate v2, all on the same connection.
+    let mut request = Vec::new();
+    for word in [4u32, 8, 0x006c67, 0, 9, 0, 1] {
+        request.extend_from_slice(&word.to_le_bytes());
+    }
+    const OFFERS: [u32; 3] = [2, 1, 2];
+    for version in OFFERS {
+        for word in [1, 11, version, 0, 9, 0, 1] {
+            request.extend_from_slice(&word.to_le_bytes());
+        }
+    }
     let output = RefCell::new(Vec::new());
     let mut session = Session::new(Pipe {
+        buffers,
         input: Cell::new(&request),
         output: &output,
     })
@@ -51,12 +78,29 @@ fn main() {
     }
     drop(session);
     let bytes = output.into_inner();
-    let count = n.min(344);
-    assert_eq!(bytes.len(), (2 + count + 2 + 77) * 4);
+    let size = 2 + v2.len().min(344) + 2 + v1.len();
+    assert_eq!(bytes.len(), (size + OFFERS.len() * (3 + size)) * 4);
     let words: Vec<_> = bytes
         .chunks_exact(4)
         .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
         .collect();
+    check_caps(&words[..size], v1, v2, false);
+    for (offer, reply) in OFFERS.into_iter().zip(words[size..].chunks_exact(3 + size)) {
+        let shared = buffers && offer == 2;
+        assert_eq!(&reply[..3], &[1, 11, if shared { 2 } else { 0 }]);
+        check_caps(&reply[3..], v1, v2, shared);
+        anyos_std::println!(
+            "VIRPIPE buffers={} offer={} version={} flags={:x}",
+            buffers,
+            offer,
+            reply[2],
+            reply[3 + 2 + 98]
+        );
+    }
+}
+
+fn check_caps(words: &[u32], v1: &[u32; 77], v2: &[u32], shared: bool) {
+    let count = v2.len().min(344);
     assert_eq!(&words[..2], &[(count * 4 + 1) as u32, 2]);
     let (extended, legacy) = words[2..].split_at(count);
     assert_eq!(&legacy[..2], &[309, 1]);
@@ -74,8 +118,12 @@ fn main() {
         let expected = match i {
             67 | 122 => raw.min(2048),
             71 => raw.min(8),
-            // No host logging, encoded transfers or shared storage.
-            98 => raw & !((1 << 14) | (1 << 17) | (1 << 26) | (1 << 31)),
+            // Storage requires both transport negotiation and a capable renderer.
+            98 => {
+                let allowed = shared && v2.get(139).is_some_and(|&level| level >= 4);
+                let storage = if allowed { 0 } else { 1 << 31 };
+                raw & !((1 << 14) | (1 << 17) | (1 << 26) | storage)
+            }
             121 | 123 => raw.min(16384),
             172 => raw & 0x30615,
             189 => raw & 0x00ff_ffff,
@@ -84,13 +132,4 @@ fn main() {
         };
         assert_eq!(extended[i], expected, "capset 2 word {}", i);
     }
-    anyos_std::println!(
-        "VIRPIPE_CAPS_PASS raw={} sent={} legacy=77 glsl={} flags={:x}/{:x} polls={}",
-        n,
-        count,
-        extended[66],
-        v2[98],
-        extended[98],
-        polls
-    );
 }
