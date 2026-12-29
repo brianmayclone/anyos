@@ -23,7 +23,10 @@ including its connection to WXE. A native building block can exist independently
 ## XInput without a controller
 
 WXE provides Win64 libraries for XInput 1.1, 1.2, 1.3, 1.4 and 9.1.0.
-Setup leaves installed DirectX replacements in place. The state, vibration
+Setup leaves installed DirectX replacements in place. It also preserves
+unrecognized short files, which can still prevent a program from loading
+that DLL. Setup repairs a truncated WXE copy when the header still
+identifies the Win64 DLL and its `.wxexi` code section. The state, vibration
 and capability calls use the same slot check as PE32. Slots 0 through 3
 return `ERROR_DEVICE_NOT_CONNECTED` (1167). Index 4 returns
 `ERROR_BAD_ARGUMENTS` (160). Enabling input cannot connect a controller.

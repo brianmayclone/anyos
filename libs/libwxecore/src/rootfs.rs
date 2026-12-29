@@ -433,8 +433,12 @@ static XINPUT: [(&str, &[u8]); 5] = [
 // The linker names our code section .wxexi. Other DLLs can be installed
 // by DirectX and must survive setup, including a change of WXE version.
 fn own_xinput(bytes: &[u8]) -> bool {
-    bytes.len() < 512 || (bytes[..512].windows(8).any(|s| s == b".wxexi\0\0")
-        && crate::pe::inspect(bytes).is_ok_and(|pe| pe.is_dll && pe.machine == 0x8664 && pe.import_rva == 0))
+    let Ok(pe) = crate::pe::inspect(bytes) else { return false };
+    if !pe.is_dll || pe.machine != 0x8664 || pe.optional_magic != 0x20b || pe.import_rva != 0 {
+        return false;
+    }
+    let Some(table) = bytes.get(pe.section_table as usize..) else { return false };
+    table.chunks_exact(40).take(pe.sections as usize).any(|section| &section[..8] == b".wxexi\0\0")
 }
 
 pub(crate) fn xinput_image(name: &str) -> Option<&'static [u8]> {
@@ -518,7 +522,9 @@ fn rest_ready(config: &WxeConfig) -> bool {
                 let mut st = [0; 7];
                 fs::stat(&installed_dll_path(config, dll), &mut st) == 0
                     && st[0] == 0
-                    && st[1] >= 512
+                    // An unrecognized XInput replacement belongs to its installer.
+                    // A short file alone must never trigger replacement or repeated setup.
+                    && (st[1] >= 512 || xinput_image(dll).is_some())
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
         && FONTS.iter().all(|(font, name)| !path_exists(font) || path_exists(&join(&config.drive_c, name)))
