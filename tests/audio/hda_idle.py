@@ -8,6 +8,10 @@ Verbose kernels with the group power diagnostic must issue one query.
 Use --legacy-no-power-query only with an older unmodified baseline such
 as 5ba6077909d8. Injected kernels always require the query.
 
+For --numbered-pause --trace-discard apply tests/audio/hda_discard.patch
+in a disposable source tree and pass its verbose kernel via --power-kernel.
+The probe expects one stale read. Logging after unlocking may affect timing.
+
 For --gain-trace apply tests/audio/hda_gain.patch to a disposable source
 tree, build the kernel there and pass its flat image via --power-kernel.
 Use verbose boot. The patch records successful input gain reads under the
@@ -62,7 +66,10 @@ def parse_args():
     cli.add_argument("--gain-trace", action="store_true",
                      help="match idle commands against the test-only gain trace")
     cli.add_argument("--monitor", type=Path, help="check the sound menu on a 1024x768 gain-trace fixture")
+    cli.add_argument("--trace-discard", action="store_true", help="require hda_discard.patch for the numbered pause")
     args = cli.parse_args()
+    if args.trace_discard and not (args.numbered_pause and args.power_kernel):
+        cli.error("--trace-discard requires --numbered-pause and --power-kernel")
     args.pause_input = args.pause_input or args.numbered_pause
     args.brief_input = args.brief_input or args.numbered_input
     args.capture_only = args.input_only or args.brief_input or args.pause_input or args.exit_input or args.kill_input or bool(args.sequence)
@@ -161,7 +168,9 @@ def main():
                     mode = "gap" if args.numbered_pause else "numbered"
                 guest.enter("hdaprobe " + mode)
                 answer(guest, mouse, args.output, "synthetic", allow=not args.deny_only)
-                guest.wait(f"PASS HDA {mode} only".encode(), 30)
+                success = f"PASS HDA {mode} only".encode()
+                result = guest.wait(success + rb"|PANIC: panicked at [^\r\n]*hda_idle\.rs:", 30)
+                check(result.endswith(success), "HDA probe panicked during " + mode)
             elif args.rapid:
                 guest.enter("hdaprobe rapid")
                 guest.wait(rb"PASS HDA rapid reopen [0-9]+ [0-9]+ [0-9]+ ms", 30)
@@ -202,9 +211,12 @@ def main():
         print("PASS HDA denial without stream activity")
         return
     if args.capture_only:
-        verify_input_only(trace.splitlines(), runs=2 if args.sequence in ("reopen", "replace") else 1,
+        skipped = verify_input_only(trace.splitlines(), runs=2 if args.sequence in ("reopen", "replace") else 1,
                           guest_log=log, pause=args.pause_input, brief=args.brief_input,
                           numbered_pause=args.numbered_pause)
+        if args.trace_discard:
+            from hda_sequence import verify_discard
+            verify_discard(log, skipped)
         verify_input_release(tail, (args.output / "sound/played.raw").stat().st_size)
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA capture and stop without playback")

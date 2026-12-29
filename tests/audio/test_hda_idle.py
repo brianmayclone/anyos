@@ -22,6 +22,18 @@ class SequenceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_gap(bad, 6464)
 
+    def test_discard_matches_stale_read_across_wrap(self):
+        from hda_sequence import verify_discard
+        log = b"[123] HDA discard elapsed=301 tail=49152 head=4096\nHDA pause frames=12288 elapsed=310 empty\n"
+        verify_discard(log, 20480)
+        reversed_log = b"\n".join(reversed(log.splitlines())) + b"\n"
+        for bad in (log + log, reversed_log, log.replace(b"301", b"300"), log.replace(b"49152", b"49156"),
+                    log.replace(b"4096", b"4092"), log.replace(b"12288", b"12287"), b""):
+            with self.assertRaises(ValueError):
+                verify_discard(bad, 20480)
+        with self.assertRaises(ValueError):
+            verify_discard(log.replace(b"4096", b"45060"), 61444)
+
     def test_sign_and_counter_carries(self):
         import struct
         from hda_sequence import numbered_frames
@@ -138,6 +150,19 @@ class InputOnlyTest(unittest.TestCase):
                 verify_input_only(full + [ctl])
         with self.assertRaises(ValueError):
             verify_input_only(["read OUT4 CTL : 0x2"] + full)
+
+    def test_unread_bytes_survive_cursor_wrap_in_replay(self):
+        # A partial copy at ring end leaves 33972 bytes before the next advance.
+        log = b"HDA synthetic frames=60000 edges=1250\n"
+        positions = list(range(4096, 61441, 4096)) + [62040, 33972]
+        for backlog in (61440, 61444, 65532, 65536, 65540, 92744):
+            with self.subTest(backlog=backlog):
+                lines = [self.start] + [f"read IN0 LPIB: {n % 65536:#x}"
+                                        for n in positions + [backlog]] + [self.stop]
+                # The safe case reaches the separate short-recording check.
+                error = "input DMA bytes" if backlog == 61440 else f"input backlog {backlog} "
+                with self.assertRaisesRegex(ValueError, error):
+                    verify_input_only(lines, guest_log=log)
 
     def test_backlog_and_extra_read_are_distinct(self):
         log = b"HDA synthetic frames=60000 edges=1250\n"

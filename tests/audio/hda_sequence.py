@@ -30,3 +30,19 @@ def verify_gap(log, skipped):
     if not 0 < missing < 48000 * 60 or missing * 4 % 65536 != skipped:
         raise ValueError("source gap disagrees with cursor delta")
     print("HDA missing source frames", missing, "visible skipped bytes", skipped)
+
+
+def verify_discard(log, skipped):
+    """Match the isolated hda_discard.patch to a single stale read."""
+    samples = re.findall(rb"HDA discard elapsed=(\d+) tail=(\d+) head=(\d+)\r?$", log, re.M)
+    marks = re.findall(rb"^HDA pause frames=(\d+) elapsed=\d+ empty\r?$", log, re.M)
+    if len(samples) != 1 or len(marks) != 1 or log.count(b"HDA discard ") != 1:
+        raise ValueError("expected one discard and one pause")
+    if log.index(b"HDA discard ") > log.index(b"HDA pause frames="):
+        raise ValueError("discard logged after pause report")
+    elapsed, tail, head = map(int, samples[0])
+    if elapsed <= 300 or not 0 <= skipped <= 65536 - 4096:
+        raise ValueError("expected only the stale read condition")
+    if tail != int(marks[0]) * 4 % 65536 or head != (tail + skipped) % 65536 or head % 4:
+        raise ValueError("discard positions disagree with input replay")
+    print("HDA stale read elapsed", elapsed, "tail", tail, "head", head)
