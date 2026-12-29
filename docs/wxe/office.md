@@ -1290,12 +1290,25 @@ Run both clients in a single guest shell command to minimize the gap.
 wxe run --status /System/bin/open2679.exe && wxe run --status /System/bin/open2679.exe
 ```
 
-Once the first PowerPoint process has exited, run the single command again
-as a control. Each client should open the presentation read-only without a
-window, close it, quit and exit with 0. Check the three client exits and
+After the first PowerPoint process exits, run one client as a control.
+
+```sh
+wxe run --status /System/bin/open2679.exe
+```
+
+Each client should open the presentation read-only without a window,
+close it, quit and exit with 0. Check the three client exits and
 the separate `POWERPNT.EXE` launches in the serial log. Exit 17 alone is
 ambiguous. The failing Open call in #2679 produces both
 `ppt-open Open 80020009` and `ppt-open scode 80004005`.
+
+On anyOS 0.6.8685 the same independent-client sequence failed with
+German x64 Office 16.0.18025.20140 and 16.0.20326.20498. The comparison
+used the same earlier client binary on both guests and a one-slide file
+saved by each Office version. The first client succeeded. The second
+failed on Open without a recorded PowerPoint launch. The control started
+a new PowerPoint process and succeeded without rebooting. The log does
+not identify which COM server handled the failed call.
 
 ### Courier New in Word, Excel and PowerPoint
 
