@@ -3,6 +3,8 @@
 
 use crate::mail::message::{FLAG_FLAGGED, FLAG_SEEN};
 use crate::protocol::imap::{ImapClient, ImapError};
+use crate::storage::account::Account;
+use alloc::{string::String, vec::Vec};
 
 pub(super) fn update(
     client: &mut ImapClient,
@@ -27,4 +29,25 @@ pub(super) fn update(
         client.move_message(uid, folder)?;
     }
     Ok(())
+}
+
+/// Check rule destinations against the server's LIST names.
+pub(super) fn ensure_folder(
+    client: &mut ImapClient,
+    known: Option<&mut Vec<String>>,
+    account: &Account,
+    name: &str,
+    create: bool,
+) -> bool {
+    // If LIST failed, let the actual copy or move report the result.
+    let Some(known) = known else { return true };
+    let remote = account.remote_folder(name);
+    if known.iter().any(|f| f.eq_ignore_ascii_case(&remote)) {
+        return true;
+    }
+    if !create || client.create_folder(&remote).is_err() {
+        return false;
+    }
+    known.push(remote);
+    true
 }

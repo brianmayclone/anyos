@@ -524,26 +524,18 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
             }
             let mut folder_failed = false;
             for tf in &check {
-                let exists = match (&client, &remote_known) {
-                    (Some(_), Some(list)) => list.iter().any(|f| f.eq_ignore_ascii_case(tf)),
-                    (Some(_), None) => true, // folder list unavailable: just try
-                    (None, _) => local_folder_exists(base_dir, account, tf),
+                let ready = match client.as_mut() {
+                    Some(c) => super::imap_update::ensure_folder(
+                        c, remote_known.as_mut(), account, tf, it.create_folders,
+                    ),
+                    None => local_folder_exists(base_dir, account, tf)
+                        || (it.create_folders && create_local_folder(base_dir, account, tf)),
                 };
-                if !exists {
-                    let created = it.create_folders
-                        && match client.as_mut() {
-                            Some(c) => c.create_folder(tf).is_ok(),
-                            None => create_local_folder(base_dir, account, tf),
-                        };
-                    if !created {
-                        rep.errors += 1;
-                        rep.first_error.get_or_insert_with(|| format!("{} {}", anyos_std::i18n::t("Target folder missing:"), tf));
-                        folder_failed = true;
-                        break;
-                    }
-                    if let Some(list) = remote_known.as_mut() {
-                        list.push(tf.clone());
-                    }
+                if !ready {
+                    rep.errors += 1;
+                    rep.first_error.get_or_insert_with(|| format!("{} {}", anyos_std::i18n::t("Target folder missing:"), tf));
+                    folder_failed = true;
+                    break;
                 }
             }
             if folder_failed {

@@ -1175,3 +1175,85 @@ fn rule_flags_skip_empty_and_move_only_after_success() {
     )
     .unwrap();
 }
+
+pub(crate) mod storage {
+    pub(crate) mod account {
+        use alloc::string::String;
+        pub struct Account;
+        impl Account {
+            pub fn remote_folder(&self, name: &str) -> String {
+                if name == "Archive" {
+                    "Archiv 2026".into()
+                } else {
+                    name.into()
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_folder_recognizes_mapped_destination_without_creation() {
+    let mut client = mailbox("");
+    let mut list = Vec::from([String::from("Archiv 2026")]);
+    for create in [false, true] {
+        assert!(imap_update::ensure_folder(
+            &mut client,
+            Some(&mut list),
+            &storage::account::Account,
+            "Archive",
+            create
+        ));
+    }
+    assert_eq!(list.len(), 1);
+}
+
+#[test]
+fn rule_folder_local_name_does_not_replace_server_name() {
+    let mut client = mailbox("");
+    let mut list = Vec::from([String::from("Archive")]);
+    assert!(!imap_update::ensure_folder(
+        &mut client,
+        Some(&mut list),
+        &storage::account::Account,
+        "Archive",
+        false
+    ));
+}
+
+#[test]
+fn rule_folder_creates_and_remembers_mapped_name_once() {
+    let mut client = mailbox("> A0002 CREATE \"Archiv 2026\"\r\nA0002 OK created\r\n");
+    let mut list = Vec::new();
+    for _ in 0..2 {
+        assert!(imap_update::ensure_folder(
+            &mut client,
+            Some(&mut list),
+            &storage::account::Account,
+            "Archive",
+            true
+        ));
+    }
+    assert_eq!(list, ["Archiv 2026"]);
+}
+
+#[test]
+fn rule_folder_does_not_cache_failure_or_create_without_list() {
+    let mut client = mailbox("> A0002 CREATE \"Projects\"\r\nA0002 NO refused\r\n");
+    let mut list = Vec::new();
+    assert!(imap_update::ensure_folder(
+        &mut client,
+        None,
+        &storage::account::Account,
+        "Projects",
+        true
+    ));
+    assert!(!imap_update::ensure_folder(
+        &mut client,
+        Some(&mut list),
+        &storage::account::Account,
+        "Projects",
+        true
+    ));
+    assert!(list.is_empty());
+}

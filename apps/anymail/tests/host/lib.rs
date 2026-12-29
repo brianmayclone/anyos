@@ -737,4 +737,4 @@ mod imap_fetch;
 #[cfg(test)]
 use imap_fetch as protocol;
 #[cfg(test)]
-use imap_fetch::{applog, mail, oauth};
+use imap_fetch::{applog, mail, oauth, storage};
