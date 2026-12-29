@@ -43,6 +43,8 @@ pub extern "C" fn run() {
         if now.wrapping_sub(links) >= (timer_frequency_hz() / 10) as u32 {
             links = now;
             crate::drivers::network::refresh_links();
+            #[cfg(target_arch = "x86_64")]
+            crate::drivers::network::tend((u64::from(now) * 1000 / timer_frequency_hz()) as u32);
         }
         // Acknowledgements and repeated segments are due as well.
         super::maintain(&super::namespace::current());

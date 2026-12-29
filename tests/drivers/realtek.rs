@@ -91,6 +91,25 @@ mod network {
                 }
             }
             assert!(!r.transmit(&[]) && !r.transmit(&[0; 1537]));
+
+            // Started anew in the middle: all entries as at the beginning.
+            unsafe {
+                (0..128).for_each(|i| *word(tx, i * l.tx_size) &= !layout::OWN);
+                assert_eq!(r.oldest(), None);
+                let next = 300 % 128;
+                assert!(r.transmit(&[1; 60]) && r.transmit(&[2; 60]));
+                assert_eq!(r.oldest(), Some(next));
+                *word(tx, next * l.tx_size) &= !layout::OWN;
+                assert_eq!(r.oldest(), Some(next + 1));
+                *word(rx, l.rx_status) = 0;
+                r.clear();
+                assert_eq!(r.oldest(), None);
+                assert_eq!(*word(rx, l.rx_status), layout::OWN | 2048);
+                assert!(r.transmit(&[3; 60]) && r.oldest() == Some(0));
+                let mut got = Vec::new();
+                r.poll(&mut got);
+                assert!(got.is_empty());
+            }
         }
     }
 }

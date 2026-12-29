@@ -26,15 +26,22 @@ fn last(index: usize) -> u32 {
 
 impl Rings {
     pub fn allocate(layout: Layout) -> Option<Self> {
-        let rings = Self { layout, rx: Ring::allocate()?, tx: Ring::allocate()?, rx_next: 0, tx_next: 0 };
+        let mut rings = Self { layout, rx: Ring::allocate()?, tx: Ring::allocate()?, rx_next: 0, tx_next: 0 };
+        rings.clear();
+        Some(rings)
+    }
+
+    /// Begin at the first entry, without frames. The chip must be stopped.
+    pub fn clear(&mut self) {
+        (self.rx_next, self.tx_next) = (0, 0);
         for i in 0..COUNT {
             unsafe {
-                rings.arm(i);
-                rings.tx_field(i, TX_ADDRESS).cast::<u64>().write_volatile(rings.tx.buffer_address(i));
-                rings.tx_field(i, 0).write_volatile(last(i));
+                self.arm(i);
+                self.tx_field(i, TX_ADDRESS).cast::<u64>().write_volatile(self.tx.buffer_address(i));
+                self.tx_field(i, 0).write_volatile(last(i));
             }
         }
-        Some(rings)
+        fence(Ordering::SeqCst);
     }
 
     pub fn bases(&self) -> (u64, u64) {
@@ -71,6 +78,13 @@ impl Rings {
     pub fn unsent(&self) -> bool {
         let newest = (self.tx_next + COUNT - 1) % COUNT;
         unsafe { self.tx_field(newest, 0).read_volatile() & OWN != 0 }
+    }
+
+    /// Entry of the oldest frame that the chip has not sent yet
+    pub fn oldest(&self) -> Option<usize> {
+        (self.tx_next..self.tx_next + COUNT)
+            .map(|i| i % COUNT)
+            .find(|i| unsafe { self.tx_field(*i, 0).read_volatile() } & OWN != 0)
     }
 
     pub fn transmit(&mut self, data: &[u8]) -> bool {

@@ -11,6 +11,7 @@ mod tables;
 use super::{
     bus::{self, Bus},
     pcie::{self, Mmio},
+    watch::{Sign, Watch},
 };
 use crate::{
     drivers::{pci::{self, PciDevice}, pci_msi},
@@ -44,6 +45,7 @@ struct Device {
     irq: u8,
     /// Message instead of the shared line
     message: Option<(PciDevice, u8)>,
+    watch: Watch,
 }
 
 impl Device {
@@ -53,6 +55,31 @@ impl Device {
             Chip::Gigabit(_) => gigabit::Chip::send(&mut self.regs),
             Chip::Multigig(_) => multigig::Chip::send(&mut self.regs),
         }
+    }
+
+    fn sign(&self) -> Sign {
+        const WORKS: u8 = registers::TX_ON | registers::RX_ON;
+        match self.regs.read8(registers::COMMAND) {
+            // Pulled out, which others take care of
+            u8::MAX => Sign::Idle,
+            command if command & WORKS != WORKS => Sign::Off,
+            _ if self.regs.read8(registers::LINK) & 2 == 0 => Sign::Idle,
+            _ => self.rings.oldest().map_or(Sign::Idle, Sign::Sending),
+        }
+    }
+
+    /// Frames in the rings are lost.
+    fn restart(&mut self) -> bus::Result<()> {
+        // Until then the chip may still write into the rings.
+        self.stop()?;
+        self.rings.clear();
+        self.start()?;
+        // What came up before now would not be announced any more.
+        match self.chip {
+            Chip::Gigabit(_) => gigabit::Chip::events(&mut self.regs),
+            Chip::Multigig(_) => multigig::Chip::events(&mut self.regs),
+        };
+        Ok(())
     }
 
     fn start(&mut self) -> bus::Result<()> {
@@ -170,7 +197,7 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     };
     let rings = Rings::allocate(layout).ok_or("out of memory")?;
     let place = (p.bus, p.device, p.function);
-    let mut device = Device { place, chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None };
+    let mut device = Device { place, chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None, watch: Watch::default() };
     if matches!(chip, Chip::Gigabit(c) if c.messages) {
         device.message = use_messages(slot, p);
     }
@@ -251,6 +278,20 @@ impl super::NetworkDriver for Handle {
         };
         let registers = [state, allowed, d.regs.read8(registers::COMMAND).into()];
         Some(ChipHealth { interrupts: self.0.interrupts.load(Ordering::Relaxed), unread, unsent, registers })
+    }
+    fn tend(&mut self, now: u32) {
+        let mut device = self.0.device.lock();
+        let Some(d) = device.as_mut() else { return };
+        let sign = d.sign();
+        if !d.watch.look(sign, now) {
+            return;
+        }
+        let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
+        // The handler of the interrupt uses the registers without the lock.
+        let base = self.0.armed.swap(0, Ordering::SeqCst);
+        let result = d.restart();
+        self.0.armed.store(base, Ordering::SeqCst);
+        crate::serial_println!("[WARN] {}: the chip {}, started anew: {:?}", self.0.name, why, result);
     }
     fn place(&self) -> Option<(u8, u8, u8)> {
         self.0.device.lock().as_ref().map(|d| d.place)

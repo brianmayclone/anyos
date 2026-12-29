@@ -38,6 +38,8 @@ pub mod rtl8188eu;
 mod rtl_ring;
 pub mod rtw89;
 pub mod virtio_net;
+#[path = "../../../../drivers/network/watch.rs"]
+mod watch;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "../../../../drivers/network/wlan/mod.rs"]
 pub mod wlan;
@@ -87,6 +89,9 @@ pub trait NetworkDriver: Send {
     fn health(&self) -> Option<crate::net::health::ChipHealth> {
         None
     }
+    /// Look after the chip, such as when it has stopped. Called some times a
+    /// second with a time in milliseconds, which wraps.
+    fn tend(&mut self, _now: u32) {}
     /// Stop the device for good, so that another driver can take it over.
     /// `false` when this driver cannot do that.
     fn retire(&mut self) -> bool {
@@ -195,6 +200,12 @@ pub(crate) fn refresh_links() {
         if ADAPTERS.refresh(at) && ADAPTERS.preferred() == Some(at) {
             sample_link();
         }
+    }
+}
+/// Let the drivers look after their chips.
+pub(crate) fn tend(now: u32) {
+    for at in 0..places::PLACES {
+        ADAPTERS.with(at, |d| d.tend(now));
     }
 }
 /// The link of the preferred adapter, for those who follow the changes
