@@ -28,41 +28,56 @@ DISPLAY = next(f":{n}" for n in range(187, 287) if not Path(f"/tmp/.X{n}-lock").
 FPS = re.compile(rb"\[forger/fps\][^\r\n]*?fps=(\d+) hw=(\d) game=(\d) size=(\d+x\d+)[^\r\n]*")
 
 
-def fast_walk(guest, picture, offset):
-    """Measure the buffered reports only. Quiet starts after the first frame report."""
-    guest.wait(rb"forger: quiet for 20 s", 10)
-    for key in ("w", "s", "w", "s"):
-        # QEMU queues both the press and the release for the requested duration.
-        guest.send(f"sendkey {key} 2300")
-        time.sleep(5)
-    guest.wait(rb"forger: quiet is over", 45)
-    picture("walked")
+def fast_measurement(guest, picture, offset, tour):
+    """Quiet starts after the first frame report. Exclude that warm-up interval."""
+    samples = 40 if tour else 20
+    start = f"forger: quiet for {samples} s".encode()
+    end = b"forger: quiet is over"
+    guest.wait(start, 10)
+    if not tour:
+        for key in ("w", "s", "w", "s"):
+            # QEMU queues both the press and the release for the requested duration.
+            guest.send(f"sendkey {key} 2300")
+            time.sleep(5)
+    guest.wait(end, 90 if tour else 45)
+    picture("tour" if tour else "walked")
     log = guest.log.read_bytes()[offset:]
+    before, _, buffered = log.partition(start)
     check(b"fog_dist=26)" in log, "expected the Fast preset")
-    quiet = log.split(b"forger: quiet for 20 s", 1)[1].split(b"forger: quiet is over", 1)[0]
+    warmup = re.findall(rb"\[forger/fps\] t=(\d+)ms", before)
+    check(warmup and end in buffered, "incomplete measurement window")
+    quiet = buffered.partition(end)[0]
     rows = re.findall(rb"\[forger/fps\] t=(\d+)ms elapsed=(\d+) frames=(\d+) fps=(\d+) "
                       rb"hw=0 game=1 size=400x300 worst=(\d+).*? at=\(([^)]+)\)", quiet)
-    check(len(rows) == quiet.count(b"[forger/fps]") == 20, "expected 20 buffered software frame reports")
+    check(len(rows) == quiet.count(b"[forger/fps]") == samples, "missing or extra buffered software frame reports")
     ticks, elapsed, frames, rates, worst, positions = zip(*rows)
-    times = list(map(int, ticks))
+    times = [int(warmup[-1]), *map(int, ticks)]
     check(all(a < b for a, b in zip(times, times[1:])), "frame reports out of order")
     durations = list(map(int, elapsed))
-    check(min(durations) >= 1000 and all(b - a == dt for a, b, dt in zip(times, times[1:], durations[1:])),
+    check(min(durations) >= 1000 and all(b - a == dt for a, b, dt in zip(times, times[1:], durations)),
           "missing or invalid frame interval")
+    check(all(int(n) * 1000 // dt == int(rate) for n, dt, rate in zip(frames, durations, rates)),
+          "frame rate disagrees with frame count and duration")
     try:
         points = [tuple(map(float, pos.split(b","))) for pos in positions]
     except ValueError as exc:
         raise RuntimeError("invalid player position") from exc
     check(all(len(p) == 3 and all(map(math.isfinite, p)) for p in points), "invalid player position")
-    # Require a reversal along the horizontal axis with the largest range.
-    axis = max(tuple(zip(*points))[::2], key=lambda v: max(v) - min(v))
-    steps = [b - a for a, b in zip(axis, axis[1:])]
-    check(min(steps) < -0.5 and max(steps) > 0.5, "expected forward and backward movement")
-    moved = sum(abs(step) > 0.5 for step in steps)
+    if tour:
+        stops = set((x, z) for x, _, z in points)
+        check(len(stops) >= 3, "expected at least three different tour locations")
+        detail = f"{len(stops)} distinct horizontal positions"
+    else:
+        # Require a reversal along the horizontal axis with the largest range.
+        axis = max(tuple(zip(*points))[::2], key=lambda v: max(v) - min(v))
+        steps = [b - a for a, b in zip(axis, axis[1:])]
+        check(min(steps) < -0.5 and max(steps) > 0.5, "expected forward and backward movement")
+        moved = sum(abs(step) > 0.5 for step in steps)
+        detail = f"{moved}/{samples - 1} steps over half a block on the main axis"
     ms, count = sum(durations), sum(map(int, frames))
-    print(f"Fast walk: {count} frames in {ms} ms, {1000 * count / ms:.2f} FPS, "
-          f"{sum(int(r) < 30 for r in rates)}/20 below 30, worst {max(map(int, worst))} ms, "
-          f"{moved}/19 steps over half a block on the main axis", flush=True)
+    print(f"Fast {'tour' if tour else 'walk'}: {count} frames in {ms} ms, {1000 * count / ms:.2f} FPS, "
+          f"{sum(int(r) < 30 for r in rates)}/{samples} below 30, worst {max(map(int, worst))} ms, "
+          f"{detail}", flush=True)
 
 
 def software_gl():
@@ -94,6 +109,8 @@ def main():
                         help="check that --prints sets up before --train and the train runs (requires scenes)")
     launch.add_argument("--check-fast-walk", action="store_true",
                         help="walk on the CPU with buffered frame reports (requires scenes and --software)")
+    launch.add_argument("--check-fast-tour", action="store_true",
+                        help="measure 40 reports across open-world stops (requires scenes and --software)")
     launch.add_argument("--check-line", action="store_true",
                         help="check the railway tour without an explicit land generator (requires scenes)")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
@@ -103,10 +120,12 @@ def main():
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     cli.add_argument("--vulkan", action="store_true", help="offer Vulkan to the guest (Venus), needs --host-gpu")
     args = cli.parse_args()
-    if args.check_fast_walk:
+    measure = args.check_fast_walk or args.check_fast_tour
+    if measure:
         if not args.software or args.app or args.series or args.loading:
-            cli.error("--check-fast-walk requires --software without --app, --series or --loading")
-        args.options = "--showcase --fps-log --quality=fast --seed=164 --hour=11 --size=800x600 --quiet=20"
+            cli.error("Fast measurements require --software without --app, --series or --loading")
+        args.options = "--showcase --fps-log --quality=fast --seed=164 --hour=11 --size=800x600"
+        args.options += " --land=1 --tour --quiet=40" if args.check_fast_tour else " --quiet=20"
     if args.app and (args.check_line or args.check_scene_order):
         cli.error("scene checks require Forger and cannot be combined with --app")
     if args.check_line:
@@ -214,11 +233,11 @@ def main():
                         break
                 check(FPS.search(seen), f"Forger did not start, see {guest.log}")
             finally:
-                if not args.check_fast_walk:
+                if not measure:
                     picture("start")
             views = [("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))]
-            if args.check_fast_walk:
-                fast_walk(guest, picture, launch_offset)
+            if measure:
+                fast_measurement(guest, picture, launch_offset, args.check_fast_tour)
                 views = []
             elif args.series:
                 views = [(f"series{i}", ()) for i in range(args.series)]

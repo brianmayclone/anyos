@@ -248,6 +248,32 @@ short walk leaves sustained performance across other terrain open. The
 stationary runs above kept logging enabled, so the timings also differ in
 how the guest handled serial output.
 
+### Open-world tour
+
+With the same seven input files and LXE base, use
+`--software --check-fast-tour` instead of the walk. This selects Fast,
+seed 164, hour 11 and `--land=1 --tour --quiet=40`. The camera jumps to a
+stop every four seconds. The check requires at least three distinct X/Z
+positions. Both Fast checks verify elapsed times against consecutive
+timestamps starting with the warm-up report and check each integer FPS
+value against the frame count and duration.
+
+On 29 December 2026 the software path (`hw=0`, 400×300) recorded nine
+distinct horizontal positions. We compared the X/Z pair at the end of
+each interval with the preceding report, including the warm-up position
+for the first comparison. Only the 40 buffered intervals count toward FPS.
+
+| X/Z compared with previous report | Intervals | Frames | Elapsed (ms) | Mean FPS | Longest frame (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Changed | 10 | 578 | 10,068 | 57.41 | 44 |
+| Unchanged | 30 | 1,701 | 30,228 | 56.27 | 61 |
+| All | 40 | 2,279 | 40,296 | 56.56 | 61 |
+
+The lowest interval reported 39 FPS. Individual frames took up to 61 ms,
+so the interval rates alone cannot establish smooth frame pacing. The
+final screenshot shows a village. The coordinates do not identify the
+region at every stop or isolate the cost of loading terrain.
+
 ## Host checks
 
 Run these standalone tests from the repository root. They use the actual GLSL parser, lowering pass, software interpreter, TGSI emitter and game rules.
