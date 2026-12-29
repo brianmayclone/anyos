@@ -173,6 +173,22 @@ the probe checks the titles, messages and order of both warnings in the
 session history (newest first). Expect `PASS battery history 14%, 4%, charging 70%`.
 Check the actual appearance of the banners separately.
 
+To check repeat warnings, compile `iasl -p build/power/rearm tests/power/rearm.asl`
+and boot another fresh English session with `rearm.aml` in place of
+`desktop.aml`. Run `alertcheck rearm` during the initial 63% plateau
+(the first seven firmware samples). Allow 210 seconds. The probe checks
+all eleven changes in order and expects five entries in the history.
+
+| Charge sequence | Expected warnings |
+| --- | --- |
+| 15%, 19%, 14% | Low at 15% only |
+| 5%, 8%, 4% | Critical at 5% only |
+| 9%, 3% | Critical at 3% |
+| 20%, 13%, 5% | Low at 13%, then critical at 5% |
+
+After the adapter connects and the pack charges at 70%, look for
+`PASS battery history rearmed`.
+
 ## Battery changes in a running guest
 
 Compile the table with `iasl -p build/power/changing tests/power/changing.asl`.
