@@ -2,7 +2,7 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 2026.
+Current releases from F-Droid and IzzyOnDroid, tested from 23 to 29 December 2026.
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
@@ -278,7 +278,7 @@ this round. The other seven apps ran from staged APKs.
 | Obtainium | 1.7.4 | ARM64 | ✓ | **✓** Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
 | Office Break | 0.10.0 | x86-64 | ✓ | **✓** Chose the kind of breaks and started the timer. |
 | Offline Currency Converter | 0.8.4 | x86-64 | ✓ | **✓** Loaded current rates and converted 25 dollars into euros. |
-| OpenCalc | 3.2.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store, typed 12 + 30 and got 42. Reopened with an empty input field. The Store confirmed removal and showed Get again. |
+| OpenCalc | 3.2.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store, typed 12 + 30 and got 42. Reopened with an empty input field. The Store confirmed removal and showed Get again. On 0.6.8350 the administrator installed OpenCalc from the Store. The first launch timed out at the unanswered permission prompt. After a cold boot offline, the administrator opened it from the Store, allowed access, got 42 for 12 + 30 and closed the window normally. |
 | Open Camera | 1.57, 1.57.1 | none | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Version 1.57 recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM with the administrator account (#2218). Installed version 1.57.1 from a local APK and allowed the simulated camera. The preview opened. With both apps running, anyOS asked separately for Audio Recorder’s line input. Video recording was not tested on this build. The Linux host result covers 1.57 only. |
 | Open Keep | 6.6.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Wrote a note, it was still there after the second start. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
