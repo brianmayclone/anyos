@@ -1,13 +1,13 @@
 //! Native guest probe for both vtest capability replies, without a Mesa client.
 #![no_std]
 #![no_main]
+mod virpipe_pixels;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use libvirpipe::{Session, Stream};
 anyos_std::entry!(main);
 
-// Feed CREATE_RENDERER, GET_CAPS2 and GET_CAPS across header boundaries.
-// The transport advertises buffer support only. No allocations are requested.
+// Fragment headers and payloads. Buffer support is simulated for negotiation only.
 struct Pipe<'a> {
     buffers: bool,
     input: Cell<&'a [u8]>,
@@ -34,6 +34,23 @@ impl Stream for Pipe<'_> {
     }
 }
 
+fn transact(request: &[u8], buffers: bool) -> Vec<u8> {
+    let output = RefCell::new(Vec::new());
+    let mut session = Session::new(Pipe {
+        buffers,
+        input: Cell::new(request),
+        output: &output,
+    })
+    .expect("isolated VirGL session");
+    let mut polls = 0;
+    while session.poll(&mut [0; 3]).expect("vtest exchange") {
+        polls += 1;
+        assert!(polls < 16);
+    }
+    drop(session);
+    output.into_inner()
+}
+
 fn main() {
     let v1 = libsyscall::gpu_3d_virgl_caps().expect("legacy VirGL caps");
     let mut v2 = [0; 512];
@@ -42,6 +59,7 @@ fn main() {
     for buffers in [false, true] {
         exchange(&v1, &v2[..n], buffers);
     }
+    virpipe_pixels::check();
     anyos_std::println!(
         "VIRPIPE_CAPS_PASS raw={} sent={} legacy=77 glsl={} flags={:x}",
         n,
@@ -64,20 +82,7 @@ fn exchange(v1: &[u32; 77], v2: &[u32], buffers: bool) {
             request.extend_from_slice(&word.to_le_bytes());
         }
     }
-    let output = RefCell::new(Vec::new());
-    let mut session = Session::new(Pipe {
-        buffers,
-        input: Cell::new(&request),
-        output: &output,
-    })
-    .expect("isolated VirGL session");
-    let mut polls = 0;
-    while session.poll(&mut [0; 3]).expect("capability exchange") {
-        polls += 1;
-        assert!(polls < 16);
-    }
-    drop(session);
-    let bytes = output.into_inner();
+    let bytes = transact(&request, buffers);
     let size = 2 + v2.len().min(344) + 2 + v1.len();
     assert_eq!(bytes.len(), (size + OFFERS.len() * (3 + size)) * 4);
     let words: Vec<_> = bytes

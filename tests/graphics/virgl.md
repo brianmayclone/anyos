@@ -182,6 +182,16 @@ Unterstützung antwortete er mit 2, 0 und 2. Dabei wechselte Wort 98 von
 bestanden den Wortvergleich. Die Probe handelt die Unterstützung aus,
 ohne gemeinsame Speicherbereiche anzulegen.
 
+Eine dritte Sitzung prüft die [Texturübertragung](virpipe_pixels.rs)
+über vtest 0. Auf derselben Basis las `vcaps` eine RGBA8-Textur mit 7×5
+Pixeln nach `WAIT` und `GET` vollständig zurück. Dann ersetzte die Probe
+ab (2, 1) ein 3×2-Rechteck mit 16 Bytes je Quellzeile. Für die zweite
+Abfrage folgte `WAIT` auf `GET`. `VIRPIPE_PIXELS_PASS` bestätigt den
+Vergleich aller 324 Antwortbytes. Dazu gehören die beiden Antworten auf
+`WAIT` mit je 12 Bytes, das erste Bild mit 140 Bytes und das zweite mit
+160 Bytes. Die Nachbarpixel blieben unverändert und die vier Füllbytes
+jeder Zeile im zweiten Bild waren null. Die Probe prüft keine Fensterausgabe.
+
 Im Gast zeigt `gpuinfo` Treiber- und Softwarepfade getrennt.
 `gpuinfo --test` prüft zusätzlich echte Renderziele und Rechenergebnisse.
 Bei `libgpu::rays::SphereRenderer` berechnet ein Fragmentprogramm Primärstrahlen,
