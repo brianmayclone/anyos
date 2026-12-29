@@ -29,6 +29,17 @@ fn order(sites: &Sites) -> String {
 }
 
 #[test]
+fn only_public_starts_get_a_picture() {
+    for url in ["https://a.de", "https://a.de/", "https://a.de/de/", "https://a.de/en-us", "http://A.de:81/pt_BR/"] {
+        assert!(is_front(url), "{url}");
+    }
+    for url in ["https://a.de/inbox", "https://a.de/?user=1", "https://a.de/de/#me", "https://a.de?q", "https://a.de/de/me",
+        "https://a.de/a-b", "https://me@a.de/", "file:///"] {
+        assert!(!is_front(url), "{url}");
+    }
+}
+
+#[test]
 fn only_the_front_of_a_web_address_is_kept() {
     assert_eq!(front("HTTPS://News.Example/a/b?token=1#x").as_deref(), Some("https://news.example/"));
     assert_eq!(front("http://10.0.0.1:8080?x").as_deref(), Some("http://10.0.0.1:8080/"));

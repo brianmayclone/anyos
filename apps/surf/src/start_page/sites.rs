@@ -76,6 +76,19 @@ pub fn front(url: &str) -> Option<String> {
     Some(alloc::format!("{scheme}://{}/", host.to_ascii_lowercase()))
 }
 
+/// Whether a page is the public front of a site: its start or the start in a
+/// language, as `/de/` or `/en-us/`. A start that leads to an inbox is not.
+pub fn is_front(url: &str) -> bool {
+    let Some(front) = front(url) else { return false };
+    let path = url.get(front.len() - 1..).unwrap_or_default();
+    if path.contains(['?', '#']) {
+        return false;
+    }
+    let path = path.trim_matches('/');
+    let letters = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_alphabetic());
+    path.is_empty() || path.split(['-', '_']).count() <= 2 && path.split(['-', '_']).all(letters)
+}
+
 impl Sites {
     fn find(&mut self, url: &str) -> Option<&mut Site> {
         self.all.iter_mut().find(|site| site.url == url)
@@ -191,7 +204,6 @@ impl Sites {
         tiles
     }
 
-    /// Together with the history. What the user arranged stays.
     /// All sites but the removed ones, those opened most first.
     pub fn visited(&self, now: u64) -> Vec<&Site> {
         let mut sites: Vec<&Site> = self.all.iter().filter(|site| !site.removed).collect();
@@ -199,6 +211,7 @@ impl Sites {
         sites
     }
 
+    /// Together with the history. What the user arranged stays.
     pub fn forget_visits(&mut self) {
         self.all.retain(|site| site.pinned() || site.removed);
         for site in &mut self.all {

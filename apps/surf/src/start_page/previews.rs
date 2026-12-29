@@ -116,7 +116,10 @@ fn take(index: usize, generation: u32) {
         return take_soon(index);
     }
     let (Some(url), Some(dom)) = (tab.preview_of.take(), tab.webview.dom()) else { return };
-    if has_password(dom) {
+    // A script may have led on, to a page that is not for a picture.
+    let shown = tab.current_url.as_ref().map(crate::ui::format_url);
+    let front = shown.is_some_and(|url| super::sites::is_front(&url) && !libwebview::url_privacy::sign_in(&url));
+    if !front || has_password(dom) {
         return delete(&url);
     }
     if tab.favicon_w > 0 && tab.favicon_w <= 64 && tab.favicon_h <= 64 {

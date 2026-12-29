@@ -54,7 +54,15 @@ fn work() {
         };
         let Some((200, body)) = crate::http::script_get(&url) else { continue };
         let Ok(text) = String::from_utf8(body) else { continue };
-        *ANSWER.lock().unwrap() = Some((number, words(&text)));
+        let words = words(&text);
+        {
+            let mut answer = ANSWER.lock().unwrap();
+            // A slow answer must not replace that of a later question.
+            if answer.as_ref().is_some_and(|(other, _)| number.wrapping_sub(*other) as i32 <= 0) {
+                continue;
+            }
+            *answer = Some((number, words));
+        }
         libanyui_client::marshal_dispatch(super::answered, 0);
     }
 }

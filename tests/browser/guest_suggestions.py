@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Suggestions below the address bar of Surf in anyOS: keys, mouse and Esc.
+"""Suggestions below the address bar and below the search field of the start
+page of Surf in anyOS: keys, mouse and Esc.
 The searches come from the real engine and are only looked at in the picture."""
 from pathlib import Path
 import time
@@ -34,7 +35,7 @@ def exercise(args, disk, servers):
         opened("Meadow", lambda: guest.key("ret"))
         capture(guest, "opened")
         guest.key("ctrl-l")
-        time.sleep(.6)
+        # No pause: what is typed right after the shortcut belongs to the field.
         guest.text("lag")
         time.sleep(.4)
         # Beside the address field, below the toolbar.
@@ -55,6 +56,17 @@ def exercise(args, disk, servers):
         guest.key("esc")
         time.sleep(.5)
         capture(guest, "closed")
+        guest.key("ctrl-t")
+        time.sleep(1)
+        field = (args.field_x, args.field_y)
+        mouse(field, "left-down", "left-up")
+        time.sleep(.3)
+        guest.text("har")
+        time.sleep(.4)
+        capture(guest, "start-page")
+        guest.key("down")
+        time.sleep(.3)
+        opened("Harbour", lambda: guest.key("ret"))
 
 
 def main():
@@ -62,7 +74,9 @@ def main():
     cli.add_argument("--surf", type=Path, required=True)
     cli.add_argument("--anyui", type=Path, required=True)
     cli.add_argument("--row-x", type=int, default=500, help="a place in the first row")
-    cli.add_argument("--row-y", type=int, default=140)
+    cli.add_argument("--row-y", type=int, default=110)
+    cli.add_argument("--field-x", type=int, default=480, help="a place in the field of the start page")
+    cli.add_argument("--field-y", type=int, default=194)
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)

@@ -83,5 +83,10 @@ fn open(title: &str, action: &str, renamed: Option<String>) {
     }
     ok.on_click(move |_| done());
     cancel.on_click(move |_| ui::Window::from_id(window).destroy());
+    win.on_key_down(move |e| {
+        if e.keycode == ui::KEY_ESCAPE {
+            ui::Window::from_id(window).destroy();
+        }
+    });
     ui::Control::from_id(first).focus();
 }

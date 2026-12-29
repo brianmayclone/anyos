@@ -1,8 +1,9 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! Suggestions below the address bar while typing: known pages at once, then
-//! searches of the chosen engine. The bar keeps the keyboard all the time.
+//! Suggestions while typing in the address bar or in the search field of the
+//! start page: known pages at once, then searches of the chosen engine. The
+//! field keeps the keyboard all the time.
 
 use alloc::{string::String, vec::Vec};
 use libanyui_client as ui;
@@ -17,6 +18,8 @@ const PAUSE_MS: u32 = 160;
 
 struct Shown {
     list: ui::SuggestionList,
+    /// The field that was typed in last.
+    field: ui::TextField,
     typed: String,
     rows: Vec<Row>,
     searches: Vec<String>,
@@ -34,17 +37,23 @@ fn shown() -> &'static mut Option<Shown> {
     unsafe { &mut *core::ptr::addr_of_mut!(SHOWN) }
 }
 
-pub(crate) fn init(win: &ui::Window, field: &ui::TextField) {
+pub(crate) fn init(win: &ui::Window, bar: &ui::TextField) {
     let list = ui::SuggestionList::new();
     win.add(&list);
     list.on_open(|e| open(e.index as usize));
     list.on_mouse_enter(|_| pointed(true));
     list.on_mouse_leave(|_| pointed(false));
-    field.on_text_changed(|_| typed());
-    field.on_blur_raw(left, 0);
+    attach(bar);
     *shown() = Some(Shown {
-        list, typed: String::new(), rows: Vec::new(), searches: Vec::new(), question: 0, timer: 0, pointed: false,
+        list, field: bar.clone(), typed: String::new(), rows: Vec::new(), searches: Vec::new(), question: 0, timer: 0, pointed: false,
     });
+}
+
+/// Offer suggestions below this field.
+pub(crate) fn attach(field: &ui::TextField) {
+    let own = field.clone();
+    field.on_text_changed(move |_| typed(&own));
+    field.on_blur_raw(left, 0);
 }
 
 fn pointed(on: bool) {
@@ -71,11 +80,11 @@ pub(crate) fn close() {
     }
 }
 
-/// The user changed the text of the address bar.
-fn typed() {
-    let text = crate::ui::typed_address();
+/// The user changed the text of a field.
+fn typed(field: &ui::TextField) {
     let Some(shown) = shown() else { return };
-    shown.typed = text;
+    shown.field = field.clone();
+    shown.typed = crate::ui::text_of(&shown.field);
     // Until the answer comes, only those stay that still fit.
     let begin = shown.typed.trim().to_lowercase();
     shown.searches.retain(|words| words.to_lowercase().starts_with(&begin));
@@ -123,7 +132,7 @@ fn fill() {
     crate::start_page::known(|title, url| pages.push(Row { kind: Kind::Visited, text: title.into(), url: url.into() }));
     shown.rows = rows::rows(&shown.typed, pages.into_iter(), &shown.searches);
 
-    let field = &st.url_field;
+    let field = &shown.field;
     let ((x, y), (w, h)) = (field.get_abs_position(), field.get_size());
     let margin = ui::SuggestionList::MARGIN;
     shown.list.set_position(x - margin as i32, y + h as i32 + 4);
@@ -149,10 +158,10 @@ fn bookmarks(items: &[crate::config::BookmarkItem], pages: &mut Vec<Row>) {
     }
 }
 
-/// Keys that belong to the list while the address bar has the keyboard.
+/// Keys that belong to the list while its field has the keyboard.
 pub(crate) fn key(key: u32) -> bool {
     let Some(shown) = shown().as_mut().filter(|shown| !shown.rows.is_empty()) else { return false };
-    let field = &crate::state().url_field;
+    let field = &shown.field;
     if !field.has_focus() {
         return false;
     }
@@ -173,7 +182,7 @@ pub(crate) fn key(key: u32) -> bool {
     true
 }
 
-/// Enter in the address bar. `false` if no row was chosen.
+/// Enter in the field. `false` if no row was chosen.
 pub(crate) fn submit() -> bool {
     let chosen = shown().as_ref().filter(|shown| !shown.rows.is_empty() && !shown.pointed).and_then(|shown| shown.list.chosen());
     match chosen {

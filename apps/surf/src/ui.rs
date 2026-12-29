@@ -267,6 +267,7 @@ pub(crate) fn add_tab() {
     update_devtools();
     crate::resize_active_webview_now();
     show_address("");
+    crate::start_page::clear();
     crate::load_bar::switched();
     st.url_field.focus();
     update_status();
@@ -384,7 +385,12 @@ pub(crate) fn accept_address() {
 
 /// What the address bar holds now.
 pub(crate) fn typed_address() -> String {
+    text_of(&crate::state().url_field)
+}
+
+/// The text of a field with one line.
+pub(crate) fn text_of(field: &ui::Control) -> String {
     let mut buf = [0u8; 2048];
-    let len = (crate::state().url_field.get_text(&mut buf) as usize).min(buf.len());
+    let len = (field.get_text(&mut buf) as usize).min(buf.len());
     String::from(core::str::from_utf8(&buf[..len]).unwrap_or(""))
 }

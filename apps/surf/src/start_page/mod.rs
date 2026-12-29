@@ -19,7 +19,7 @@ const FIELD_WIDTH: u32 = 520;
 
 struct Page {
     view: ui::ScrollView,
-    field: ui::SearchField,
+    field: ui::TextField,
     tiles: ui::TileGrid,
     pinned_menu: ui::ContextMenu,
     light: bool,
@@ -76,6 +76,7 @@ pub(crate) fn update() {
     let wanted = tab.current_url.is_none() && tab.not_opened.is_none() && tab.media.is_none();
     let light = ui::theme::is_light();
     if let Some(old) = page().take_if(|old| !wanted || old.light != light) {
+        crate::suggestions::close();
         old.view.remove();
         if !wanted && tab.not_opened.is_none() && tab.media.is_none() {
             tab.webview.scroll_view().set_visible(true);
@@ -98,12 +99,14 @@ fn build(light: bool) -> Page {
     view.set_dock(ui::DOCK_FILL);
     view.set_color(tc.window_bg);
 
-    let field = ui::SearchField::new();
+    // Unlike a SearchField it takes all letters and reports its caret.
+    let field = ui::TextField::new();
     field.set_placeholder(t("Search or enter address"));
+    crate::suggestions::attach(&field);
     field.on_submit(|e| {
-        let mut buf = [0u8; 2048];
-        let len = ui::Control::from_id(e.id).get_text(&mut buf) as usize;
-        crate::tab::open_typed(core::str::from_utf8(&buf[..len.min(buf.len())]).unwrap_or_default());
+        if !crate::suggestions::submit() {
+            crate::tab::open_typed(&crate::ui::text_of(&ui::Control::from_id(e.id)));
+        }
     });
     view.add(&field);
 
@@ -175,6 +178,13 @@ fn fill() {
     resize();
 }
 
+/// The next empty tab begins without what was typed in this one.
+pub(crate) fn clear() {
+    if let Some(page) = page() {
+        page.field.set_text("");
+    }
+}
+
 /// The window or the number of tiles has changed.
 pub(crate) fn resize() {
     let Some(page) = page() else { return };
@@ -203,7 +213,7 @@ pub(crate) fn arrived(index: usize, asked: &str, url: &str, title: &str, headers
     }
     let Some(front) = sites::front(asked) else { return };
     // Deeper pages can show what is only meant for the visitor.
-    let is_front = asked.trim_end_matches('/') == front.trim_end_matches('/');
+    let is_front = [asked, url].into_iter().all(sites::is_front);
     sites().visit(asked, if is_front { title } else { "" }, now());
     save();
     let stored = crate::http::find_header_value(headers, "cache-control")
