@@ -197,11 +197,13 @@ Behavior:
   Core and Xeon models from Sandy Bridge to Raptor Lake. Nothing is written if
   SpeedStep is off, a value is implausible or the model is not listed. Atoms
   are left alone, because on some the register also sets the voltage.
-- The first Core i generation (Nehalem and Westmere) keeps the multiplier in
-  other bits. anyOS takes the values from the firmware's list (`_PSS`), and only
-  if all processors state the same list, it holds nothing but multipliers and
+- The first Core i generation keeps the multiplier in other bits. For its models
+  with two cores (Arrandale, Clarkdale) anyOS takes the values from the firmware's list (`_PSS`), and only
+  if every processor states the same list, it holds nothing but multipliers and
   its base clock fits `MSR_PLATFORM_INFO`. Otherwise the clock stays as the
-  firmware left it.
+  firmware left it. anyOS does not announce itself with `_PDC`, so firmware that
+  loads the list only afterwards has none. Models with four cores or more
+  (Nehalem, Gulftown) are not controlled.
 - AMD processors with CPPC (CPUID 8000_0008h EBX bit 27) get a minimum, a
   maximum and a speed/energy preference and select their clock themselves.
 - Other AMD processors get a state in `MSR_AMD_PSTATE_CTRL`, from state 0 to

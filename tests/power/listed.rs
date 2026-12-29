@@ -36,11 +36,11 @@ fn a_list_that_contradicts_the_processor_is_not() {
 }
 
 #[test]
-fn only_the_first_generation() {
-    for signature in [0x106A5, 0x106E5, 0x20655, 0x206C2] {
+fn only_the_model_with_proof() {
+    for signature in [0x20652, 0x20655] {
         assert!(needs_list(signature), "{signature:x}");
     }
-    for signature in [0x206A7, 0x306A9, 0x1067A, 0x30678, 0x106CA, 0xF41] {
+    for signature in [0x106A5, 0x106E5, 0x206C2, 0x206A7, 0x306A9, 0x1067A, 0x30678, 0x106CA, 0xF41] {
         assert!(!needs_list(signature), "{signature:x}");
     }
 }

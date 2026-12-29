@@ -12,7 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
-- The first Core i generation can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
+- Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 
 ## 0.6.8798 (2026-12-29)
 

@@ -4077,7 +4077,7 @@
     "classes": [],
     "models": [
       "Listed Intel Core and Xeon models from Sandy Bridge to Raptor Lake with SpeedStep switched on and without HWP",
-      "Nehalem and Westmere if the firmware lists fitting speeds (_PSS)"
+      "Arrandale and Clarkdale if the firmware lists fitting speeds (_PSS)"
     ],
     "present": true,
     "tested": "host",

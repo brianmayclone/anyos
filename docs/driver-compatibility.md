@@ -2688,7 +2688,7 @@ Per-CPU HWP requests use load, power source and temperature. Preference uses EPP
 
 Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. Host tests and KUnit check the decisions and limits only. Register programming and battery life on hardware are unverified.
 
-- **Models** `Listed Intel Core and Xeon models from Sandy Bridge to Raptor Lake with SpeedStep switched on and without HWP`, `Nehalem and Westmere if the firmware lists fitting speeds (_PSS)`
+- **Models** `Listed Intel Core and Xeon models from Sandy Bridge to Raptor Lake with SpeedStep switched on and without HWP`, `Arrandale and Clarkdale if the firmware lists fitting speeds (_PSS)`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/power/intel.rs](../kernel/src/arch/x86/power/intel.rs)
 - **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/policy.rs](../tests/power/policy.rs), [tests/power/listed.rs](../tests/power/listed.rs)

@@ -204,17 +204,17 @@ fn speedstep_on(known: fn(u32) -> bool) -> bool {
         && unsafe { msr::read(MSR_MISC_ENABLE) }.is_some_and(|value| value & 1 << 16 != 0)
 }
 
-/// For the first Core i generation, once the interpreter for the firmware
+/// For notebooks of the first Core i generation, once the interpreter for the firmware
 /// runs. Until then, and if its list does not fit, the clock stays as it is.
 pub(super) fn use_firmware_list() -> bool {
     extern "C" {
-        fn anyos_speed_states(out: *mut [listed::Speed; 32]) -> u32;
+        fn anyos_speed_states(out: *mut [listed::Speed; 32], running: u32) -> u32;
     }
     if !speedstep_on(listed::needs_list) {
         return false;
     }
     let mut list = [listed::Speed::default(); 32];
-    let count = unsafe { anyos_speed_states(&mut list) } as usize;
+    let count = unsafe { anyos_speed_states(&mut list, crate::arch::x86::smp::cpu_count() as u32) } as usize;
     let list = &list[..count.min(32)];
     let Some(platform) = (unsafe { msr::read(MSR_PLATFORM_INFO) }) else { return false };
     let Some(controls) = listed::controls(platform, list) else {
@@ -251,10 +251,13 @@ pub(super) fn apply_legacy_level(level: Level) -> bool {
     write_ratio(LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes()[level as usize])
 }
 
-/// A ratio chosen by the administrator, within what the processor states
+/// A ratio chosen by the administrator, within what the processor states. Not
+/// with a list of the firmware, which may leave out values in between.
 pub(super) fn set_ratio(ratio: u8) -> bool {
     let [lowest, _, top, _] = LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes();
-    LEGACY_PSTATE_OK.load(Ordering::Relaxed) && (lowest..=top).contains(&ratio) && write_ratio(ratio)
+    LEGACY_PSTATE_OK.load(Ordering::Relaxed)
+        && LEGACY_SHIFT.load(Ordering::Relaxed) != 0
+        && (lowest..=top).contains(&ratio) && write_ratio(ratio)
 }
 
 fn write_ratio(ratio: u8) -> bool {

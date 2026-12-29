@@ -1,11 +1,13 @@
-//! Speeds from the firmware's list (_PSS) for the first Core i generation.
+//! Speeds from the firmware's list (_PSS) for notebooks of the first Core i
+//! generation.
 //! Without kernel dependencies, so `tests/power/listed.rs` runs it on the host.
 
-/// Nehalem and Westmere. Their control register holds the multiplier in other
-/// bits than that of later models, so the list of the firmware decides.
+/// Westmere with two cores (Arrandale, Clarkdale). Its firmware lists the plain
+/// multiplier, not the shifted one of later models. For the other processors of
+/// that generation there is no proof, so they keep their clock.
 pub(crate) fn needs_list(signature: u32) -> bool {
     let model = signature >> 4 & 15 | signature >> 12 & 0xf0;
-    signature >> 8 & 15 == 6 && matches!(model, 0x1A | 0x1E | 0x1F | 0x25 | 0x2C | 0x2E | 0x2F)
+    signature >> 8 & 15 == 6 && model == 0x25
 }
 
 /// One state of the list

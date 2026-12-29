@@ -84,10 +84,20 @@ int main(int argc, char **argv)
     assert(!anyos_power_stalled() && packs[0].remaining == 1000 + POWER_INFO_SAMPLES - 1);
     // Speeds: used while all processors state the same.
     struct speed_state speeds[SPEED_STATES];
-    assert(anyos_speed_states(speeds) == 3);
+    assert(anyos_speed_states(speeds, 2) == 3);
     assert(speeds[0].mhz == 2667 && speeds[0].control == 21 && speeds[2].control == 9);
-    assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.NEXT") == UACPI_STATUS_OK);
-    assert(!anyos_speed_states(speeds)); // one processor differs
+    assert(!anyos_speed_states(speeds, 3)); // more run than the firmware names
+    static const char *broken[] = {"\\_SB.CPU1.NEXT", "\\_SB.CPU1.LESS", "\\_SB.CPU1.PORT"};
+    for (unsigned i = 0; i < 3; i++) { // other value, unreadable list, status in a port
+        assert(uacpi_execute_simple(NULL, broken[i]) == UACPI_STATUS_OK);
+        assert(!anyos_speed_states(speeds, 2));
+        assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.GOOD") == UACPI_STATUS_OK);
+        assert(anyos_speed_states(speeds, 2) == 3);
+    }
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU2.SHOW") == UACPI_STATUS_OK);
+    assert(!anyos_speed_states(speeds, 2)); // a processor without _PSS
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU2.HIDE") == UACPI_STATUS_OK);
+    assert(anyos_speed_states(speeds, 2) == 3);
     // Thermal zones: one answers, one always fails, one has no sensor.
     uacpi_u32 heat[THERMAL_ZONES];
     assert(anyos_thermal_init() == 3);

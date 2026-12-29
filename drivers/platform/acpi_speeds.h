@@ -9,21 +9,28 @@ struct speed_state {
 };
 struct speed_scan {
     struct speed_state states[SPEED_STATES];
-    uacpi_u32 count;
+    uacpi_u32 count, processors;
     uacpi_bool differs;
 };
 
-/* The first register of _PCT must be the processor's own (space 0x7F). */
+/* A generic register descriptor of the processor itself (space 0x7F) */
+static uacpi_bool own_register(uacpi_object *obj)
+{
+    uacpi_data_view view;
+    return uacpi_object_get_buffer(obj, &view) == UACPI_STATUS_OK && view.length >= 15 &&
+           view.const_bytes[0] == 0x82 && view.const_bytes[1] == 12 && !view.const_bytes[2] &&
+           view.const_bytes[3] == 0x7f;
+}
+
+/* _PCT: control and status register */
 static uacpi_bool speed_register(uacpi_namespace_node *node)
 {
     uacpi_object *obj;
     uacpi_object_array registers;
-    uacpi_data_view view;
     if (uacpi_eval_simple_package(node, "_PCT", &obj) != UACPI_STATUS_OK) return UACPI_FALSE;
     uacpi_bool own = uacpi_object_get_package(obj, &registers) == UACPI_STATUS_OK &&
-                     registers.count >= 2 &&
-                     uacpi_object_get_buffer(registers.objects[0], &view) == UACPI_STATUS_OK &&
-                     view.length >= 15 && view.const_bytes[0] == 0x82 && view.const_bytes[3] == 0x7f;
+                     registers.count == 2 && own_register(registers.objects[0]) &&
+                     own_register(registers.objects[1]);
     uacpi_object_unref(obj);
     return own;
 }
@@ -58,13 +65,14 @@ static uacpi_iteration_decision speed_processor(void *context, uacpi_namespace_n
 {
     static const char *ids[] = {"ACPI0007", UACPI_NULL};
     struct speed_scan *all = context, one = {0};
-    uacpi_namespace_node *method;
     uacpi_object_type type;
     (void)depth;
     if (uacpi_namespace_node_type(node, &type) != UACPI_STATUS_OK ||
         (type != UACPI_OBJECT_PROCESSOR && !uacpi_device_matches_pnp_id(node, ids)) ||
-        !usable(node) || uacpi_namespace_node_find(node, "_PSS", &method) != UACPI_STATUS_OK)
+        !usable(node))
         return UACPI_ITERATION_DECISION_CONTINUE;
+    /* A processor without a list must not get the values of another one. */
+    uacpi_u32 processors = all->processors + 1;
     if (!speed_register(node) || !speed_list(node, &one)) {
         all->differs = UACPI_TRUE;
     } else if (!all->count) {
@@ -75,18 +83,19 @@ static uacpi_iteration_decision speed_processor(void *context, uacpi_namespace_n
             all->differs = one.states[i].mhz != all->states[i].mhz ||
                            one.states[i].control != all->states[i].control;
     }
+    all->processors = processors;
     return all->differs ? UACPI_ITERATION_DECISION_BREAK : UACPI_ITERATION_DECISION_CONTINUE;
 }
 
 /* The list that all processors share. 0 if there is none, if one cannot be
- * read or if they differ. */
-uacpi_u32 anyos_speed_states(struct speed_state out[SPEED_STATES])
+ * read, if they differ or if the firmware names fewer processors than run. */
+uacpi_u32 anyos_speed_states(struct speed_state out[SPEED_STATES], uacpi_u32 running)
 {
     struct speed_scan all = {0};
     if (!power_bus.retained ||
         uacpi_namespace_for_each_child(uacpi_namespace_root(), speed_processor, UACPI_NULL,
             UACPI_OBJECT_PROCESSOR_BIT | UACPI_OBJECT_DEVICE_BIT, 64, &all) != UACPI_STATUS_OK ||
-        all.differs)
+        all.differs || all.processors < running)
         return 0;
     for (unsigned i = 0; i < all.count; ++i) out[i] = all.states[i];
     return all.count;

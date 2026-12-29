@@ -13,21 +13,40 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
             })
         }
         Processor (CPU1, 1, 0, 0) {
-            Name (_PCT, Package () {
+            Name (MODE, 0)
+            Method (GOOD, 0) { MODE = 0 }
+            Method (NEXT, 0) { MODE = 1 }
+            Method (LESS, 0) { MODE = 2 }
+            Method (PORT, 0) { MODE = 3 }
+            Name (OWN, Package () {
                 ResourceTemplate () { Register (FFixedHW, 0, 0, 0) },
                 ResourceTemplate () { Register (FFixedHW, 0, 0, 0) }
             })
-            Name (LAST, 9)
-            Method (NEXT, 0) { LAST = 10 }
+            Name (OTHR, Package () {
+                ResourceTemplate () { Register (FFixedHW, 0, 0, 0) },
+                ResourceTemplate () { Register (SystemIO, 8, 0, 0xB2) }
+            })
+            Method (_PCT, 0) {
+                If (MODE == 3) { Return (OTHR) }
+                Return (OWN)
+            }
             Method (_PSS, 0, Serialized) {
+                If (MODE == 2) { Return (Package () { Package () { 2666, 0, 0, 0, 0x10000, 0 } }) }
                 Local0 = Package () {
                     Package () { 2667, 35000, 10, 10, 21, 21 },
                     Package () { 2666, 34000, 10, 10, 20, 20 },
                     Package () { 1200, 12000, 10, 10, 9, 9 }
                 }
-                DerefOf (Local0[2])[4] = LAST
+                If (MODE == 1) { DerefOf (Local0[2])[4] = 10 }
                 Return (Local0)
             }
+        }
+        Device (CPU2) {
+            Name (_HID, "ACPI0007")
+            Name (HERE, 0)
+            Method (SHOW, 0) { HERE = 0x0f }
+            Method (HIDE, 0) { HERE = 0 }
+            Method (_STA, 0) { Return (HERE) }
         }
     }
     Scope (\_TZ) {
