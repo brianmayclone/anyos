@@ -488,6 +488,10 @@ fn secondary_click(
         }
         {
             dismiss_popup(st);
+            // Keys begin at the top, not at what was chosen the last time.
+            if let Some(menu) = control::find_idx(&st.controls, menu_id) {
+                st.controls[menu].base_mut().state = 0;
+            }
             let owner = dyn_text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
             popup::open(st, wi, menu_id, (mx, my, 0, 0), popup_layout::Kind::Pointer, owner);
         }
