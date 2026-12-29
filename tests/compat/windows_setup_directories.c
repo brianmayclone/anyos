@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Run as root in a fresh WXE guest. Only the machine service touches the
+// test directory at the root of C. Its parent installs it in Common Files.
+#include <stdint.h>
+typedef uint32_t U;
+typedef uintptr_t H;
+typedef uint16_t W;
+#define API __declspec(dllimport) __stdcall
+H API OpenSCManagerW(const W *, const W *, U);
+H API CreateServiceW(H, const W *, const W *, U, U, U, U, const W *, const W *, U *, const W *, const W *, const W *);
+int API QueryServiceStatus(H, U *);
+int API StartServiceW(H, U, const W **);
+int API DeleteService(H);
+int API StartServiceCtrlDispatcherW(const void *);
+H API RegisterServiceCtrlHandlerExW(const W *, U(__stdcall *)(U, U, void *, void *), void *);
+int API SetServiceStatus(H, const U *);
+H API CreateFileW(const W *, U, U, void *, U, U, H);
+int API WriteFile(H, const void *, U, U *, void *);
+int API CloseHandle(H);
+int API CopyFileW(const W *, const W *, int);
+int API DeleteFileW(const W *);
+int API CreateDirectoryW(const W *, void *);
+int API RemoveDirectoryW(const W *);
+U API GetModuleFileNameW(H, W *, U);
+U API GetLastError(void);
+void API Sleep(U);
+__declspec(noreturn) void API ExitProcess(U);
+
+#ifdef _WIN64
+#define NAME L"WXEDirs64"
+#else
+#define NAME L"WXEDirs32"
+#endif
+#define IMAGE L"C:\\Program Files\\Common Files\\" NAME L".exe"
+#define FOLDER L"C:\\" NAME
+#define FILE_PATH FOLDER L"\\sample.txt"
+enum { STOPPED = 1, RUNNING = 4, DONE = 200 };
+
+static U directories(void) {
+    if (!CreateDirectoryW(FOLDER, 0)) return 1000 + GetLastError();
+    if (CreateDirectoryW(FOLDER, 0) || GetLastError() != 183) return 11;
+    H file = CreateFileW(FILE_PATH, 0x40000000, 0, 0, 1, 0, 0);
+    if (file == (H)-1) return 2000 + GetLastError();
+    U written = 0;
+    int ok = WriteFile(file, "x", 1, &written, 0);
+    if (!CloseHandle(file) || !ok || written != 1) return 13;
+    if (RemoveDirectoryW(FOLDER) || GetLastError() != 145) return 14;
+    if (!DeleteFileW(FILE_PATH)) return 3000 + GetLastError();
+    if (!RemoveDirectoryW(FOLDER)) return 4000 + GetLastError();
+    return DONE;
+}
+
+static U __stdcall control(U code, U event, void *data, void *context) {
+    (void)event; (void)data; (void)context;
+    return code == 4 ? 0 : 1052;
+}
+
+static void __stdcall service_main(U count, W **args) {
+    if (!count) return;
+    H self = RegisterServiceCtrlHandlerExW(args[0], control, 0);
+    U status[7] = {16, RUNNING};
+    if (!self || !SetServiceStatus(self, status)) return;
+    status[3] = directories();
+    if (!SetServiceStatus(self, status)) return;
+    Sleep(1000); // Keep the result visible until the installer has read it.
+    status[1] = STOPPED;
+    SetServiceStatus(self, status);
+}
+
+static U run(H service) {
+    if (!StartServiceW(service, 0, 0)) return 4;
+    U status[7], result = 0;
+    for (U i = 0; i < 1200; ++i) {
+        if (!QueryServiceStatus(service, status)) return 5;
+        if (status[3]) result = status[3];
+        if (status[1] == STOPPED) return result == DONE ? 0 : result ? result : 6;
+        Sleep(10);
+    }
+    return 7;
+}
+
+void mainCRTStartup(void) {
+    const struct { const W *name; void(__stdcall *run)(U, W **); } table[] = {{NAME, service_main}, {0, 0}};
+    if (StartServiceCtrlDispatcherW(table)) ExitProcess(0);
+    W self[260];
+    U n = GetModuleFileNameW(0, self, 260);
+    if (!n || n >= 260 || !CopyFileW(self, IMAGE, 1)) ExitProcess(1);
+    H manager = OpenSCManagerW(0, 0, 3);
+    H service = manager ? CreateServiceW(manager, NAME, NAME, 0xf01ff, 16, 3, 1,
+                                         L"\"" IMAGE L"\"", 0, 0, 0, 0, 0) : 0;
+    U result = service ? run(service) : manager ? 3 : 2;
+    if (service && !DeleteService(service) && !result) result = 8;
+    if (!DeleteFileW(IMAGE) && !result) result = 9;
+    ExitProcess(result);
+}

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
+# Usage: build-pe-setup-service.sh DIRECTORY [directories]
 set -euo pipefail
+case ${2:-service} in
+    service) source=windows_setup_service.c; output=setupservice ;;
+    directories) source=windows_setup_directories.c; output=setupdirs ;;
+    *) echo "Expected service or directories" >&2; exit 2 ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$1"
@@ -32,7 +38,7 @@ for bits in 32 64; do
         RpcServerRegisterIf@12 RpcServerRegisterIf3@32 RpcBindingInqAuthClientW@24 RpcBindingSetAuthInfoW@24 RpcImpersonateClient@4 RpcRevertToSelf@0 I_RpcSendReceive@4 \
         I_RpcGetBuffer@4 I_RpcFreeBuffer@4
     clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
-        -Wall -Wextra -Werror -c "$(dirname "$0")/windows_setup_service.c" -o "$tmp/build.obj"
+        -Wall -Wextra -Werror -c "$(dirname "$0")/$source" -o "$tmp/build.obj"
     lld-link /machine:"$arch" /nodefaultlib /entry:mainCRTStartup /subsystem:console \
-        /out:"$1/setupservice$bits.exe" "$tmp/build.obj" "$tmp"/*.lib
+        /out:"$1/${output}$bits.exe" "$tmp/build.obj" "$tmp"/*.lib
 done
