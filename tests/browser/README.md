@@ -1514,17 +1514,6 @@ Opens visited sites from the list with the keyboard and the mouse, and takes a
 picture of the searches that the engine suggests. `address_suggestions.rs`
 checks on the host what may be asked for.
 
-## Signing in at another site (#2523)
-
-```bash
-python3 tests/browser/guest_sign_in.py --surf build/Surf --output build/surf-sign-in
-```
-
-Two local servers play a service and a sign-in site, the web server of
-anyOS plays the program that waits at `http://localhost/`. Scripts make all
-forms. The test compares every request with its form data and checks that
-the service sees its cookie again.
-
 ## Reloading a user-opened tab (#2523)
 
 Run with the callback test's image and overlay options.

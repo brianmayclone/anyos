@@ -22,6 +22,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
 - Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
+- An empty tab in Surf now shows a search field and tiles of the sites you open most, with a small picture of each page. Tiles can be pinned, moved, renamed, removed and added. The pictures stay on this computer; pages with a password field get none.
+- Surf suggests known pages and searches while you type. A switch in the settings turns the suggestions of the search engine off.
+- The address bar of Surf shows how far a page has loaded.
 - Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
 - Device Manager names the open graphics driver when the desktop runs on it, and says whether the Intel driver chosen for one start is active.
 - Linux programs can read the correct symbolic link when package entries differ only in letter case.
