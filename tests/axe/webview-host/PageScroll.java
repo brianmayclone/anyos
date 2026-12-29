@@ -27,17 +27,21 @@ public class PageScroll extends Queued {
             request(2); request(11);
             page.load("first", BASE, "text/html", true);
             request(4);
+            expect(page.verticalOffset(317) == 0, "offset before first state");
             move(page, true, false, null);
             position(0, 1200);
             move(page, false, false, null);
             expect(!page.pageScroll(true, true, 0), "empty viewport");
             move(page, true, false, 317);
+            expect(page.verticalOffset(317) == 317, "estimated step");
             // Reverse before the service has reported the first step.
             move(page, false, false, -317);
+            expect(page.verticalOffset(317) == 0, "estimated reversal");
             move(page, false, false, null);
             move(page, true, false, 317);
             position(317, 1200);
             move(page, true, true, 883);
+            expect(page.verticalOffset(317) == 883, "estimated bottom");
             position(883, 1200);
             move(page, true, true, null);
             move(page, false, false, -317);
@@ -50,11 +54,25 @@ public class PageScroll extends Queued {
             move(page, true, true, 883);
             move(page, true, false, null);
             position(12, 1200);
+            expect(page.verticalOffset(317) == 12, "state replaces estimate");
             move(page, false, false, -317);
+            expect(page.verticalOffset(317) == 0, "estimated top clamp");
             move(page, false, false, null);
             position(875, 1200);
             move(page, true, false, 317);
+            expect(page.verticalOffset(317) == 883, "estimated bottom clamp");
             move(page, true, false, null);
+            position(-1, 1200);
+            expect(page.verticalOffset(317) == 0, "negative state offset");
+            position(1100, 1200);
+            expect(page.verticalOffset(317) == 883 && page.verticalOffset(400) == 800,
+                    "state offset beyond viewport limit");
+            expect(page.verticalOffset(0) == 0 && page.verticalOffset(-1) == 0, "invalid viewport");
+            expect(page.verticalOffset(1200) == 0 && page.verticalOffset(1201) == 0, "content fits");
+            position(883, 1200);
+            expect(page.pageScroll(false, false, 400), "step after viewport grew");
+            request(7);
+            expect(page.verticalOffset(400) == 400, "step starts at resized bottom");
             position(0, 300);
             move(page, true, true, null);
             position(0, 317);
@@ -62,8 +80,10 @@ public class PageScroll extends Queued {
             // A no-op must not have queued a frame ahead of this resize.
             page.resize(400, 317);
             request(5);
-            position(0, 1200);
+            position(125, 1200);
+            expect(page.verticalOffset(317) == 125, "offset before close");
             page.close();
+            expect(page.verticalOffset(317) == 0, "closed page offset");
             move(page, true, false, null);
             System.out.println("Page scroll steps, edges and limits OK");
         } finally {

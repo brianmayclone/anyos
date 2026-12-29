@@ -181,6 +181,12 @@ public final class Provider {
                 case "getTitle": return page == null ? null : page.title();
                 case "getProgress": return page == null ? 0 : page.progress();
                 case "getContentHeight": return page == null ? 0 : page.contentHeight();
+                case "computeVerticalScrollExtent": return view.getHeight();
+                case "computeVerticalScrollRange":
+                    return page == null || page.isClosed() ? view.getHeight()
+                            : Math.max(view.getHeight(), page.contentHeight());
+                case "computeVerticalScrollOffset":
+                    return page == null ? 0 : page.verticalOffset(view.getHeight());
                 case "pageUp":
                 case "pageDown":
                     return page != null && page.pageScroll("pageDown".equals(method.getName()),

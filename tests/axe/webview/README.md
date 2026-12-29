@@ -230,6 +230,13 @@ to `exercise_paging`. The final section is 217 pixels tall. With a
 land at 517, 217 and 0. The button center moves 83 pixels below its
 usual position at the bottom and stays there for the first two steps up.
 
+The scroll metrics probe subclasses WebView to read the vertical range,
+extent and offset before and immediately after each tap sequence. It also
+calls Android's `canScrollVertically` in both directions. The offset
+immediately after a page call is an estimate until Surf reports the
+position. These checks cover the scroll delegate at scale 1000. They
+do not inspect the Android View's internal scroll coordinates.
+
 The offline 0.6.8685 run with AXE paging code from `291c3986c9` showed
 all five pictures in order. Each 200×60 button contained 11,813 pixels of
 its expected color. The four moves passed in order and the service and

@@ -9,7 +9,20 @@ import android.widget.FrameLayout;
 
 /** Each tap starts a sequence after the previous picture is visible. */
 public class Paging extends Activity {
-    private WebView page;
+    private class Probe extends WebView {
+        Probe() { super(Paging.this); }
+
+        boolean matches(int offset) {
+            int height = 900 + lastHeight();
+            return computeVerticalScrollRange() == height && computeVerticalScrollExtent() == 300
+                    && computeVerticalScrollOffset() == offset
+                    && canScrollVertically(-1) == (offset > 0)
+                    && canScrollVertically(1) == (offset < height - 300);
+        }
+    }
+
+    private Probe page;
+    private int[] offsets;
     private int step;
 
     protected int lastHeight() { return 300; }
@@ -18,7 +31,10 @@ public class Paging extends Activity {
         super.onCreate(state);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
-        page = new WebView(this);
+        page = new Probe();
+        int end = 600 + lastHeight();
+        offsets = new int[]{0, 300, end, end - 300, 0, end - 600, end, 600, 0,
+                300, 600, end, end - 300, end - 600, 0};
         root.addView(page, new FrameLayout.LayoutParams(400, 300));
         setContentView(root);
         String html = "<!doctype html><style>body{margin:0}div{height:300px}"
@@ -32,6 +48,11 @@ public class Paging extends Activity {
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+        if (step >= offsets.length - 1) return true;
+        if (!page.matches(offsets[step])) {
+            Log.e("WEBVIEW_TEST", "WEBVIEW_FAILED prior scroll metrics " + step);
+            return true;
+        }
         boolean ok;
         switch (++step) {
             case 1: ok = !page.pageUp(false) && page.pageDown(false); break;
@@ -56,7 +77,7 @@ public class Paging extends Activity {
             case 14: ok = page.pageUp(false); break;
             default: ok = false;
         }
-        if (ok && page.getContentHeight() == 900 + lastHeight() && page.getHeight() == 300)
+        if (ok && page.matches(offsets[step]) && page.getContentHeight() == 900 + lastHeight() && page.getHeight() == 300)
             Log.i("WEBVIEW_TEST", "WEBVIEW_PAGING_OK " + step);
         else Log.e("WEBVIEW_TEST", "WEBVIEW_FAILED paging " + step + " " + page.getContentHeight());
         return true;
