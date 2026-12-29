@@ -138,7 +138,17 @@ pub fn init() {
     crate::serial_verbose_println!("  Initializing user database...");
 
     // Parse passwd file
-    if let Ok(data) = crate::fs::vfs::read_file_to_vec("/System/users/passwd").or_else(|_| provision::recovery()) {
+    let stored = crate::fs::vfs::read_file_to_vec("/System/users/passwd");
+    let missing = matches!(stored, Err(crate::fs::vfs::FsError::NotFound));
+    let stored = stored.or_else(|_| provision::recovery()).ok();
+    let whole = stored.as_ref().is_some_and(|data| complete(data));
+    if !missing && !whole {
+        // Never a root without a password in place of a damaged list, and no
+        // change that would store what is left of it.
+        crate::serial_println!("  users: the list of accounts is damaged, it stays as it is");
+        provision::DAMAGED.store(true, core::sync::atomic::Ordering::Release);
+    }
+    if let Some(data) = stored.filter(|_| whole || !missing) {
         if let Ok(text) = core::str::from_utf8(&data) {
             let mut users = USERS.lock();
             let mut idx = 0;
@@ -157,7 +167,7 @@ pub fn init() {
             }
             crate::serial_verbose_println!("    Loaded {} user(s)", idx);
         }
-    } else {
+    } else if missing {
         // No passwd file — create default root user in memory
         crate::serial_verbose_println!("    No passwd file found, creating default root user");
         let mut users = USERS.lock();
@@ -208,6 +218,14 @@ pub fn init() {
     windows_setup::find_other_owner();
     driver_visit::find_other_owner();
     linux_admin::find_other_owner();
+}
+
+/// Whether every line of the list is an account and root is among them.
+pub(crate) fn complete(list: &[u8]) -> bool {
+    let Ok(text) = core::str::from_utf8(list) else { return false };
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(parse_passwd_line);
+    let mut root = false;
+    text.ends_with('\n') && lines.all(|user| user.inspect(|u| root |= u.uid == 0).is_some()) && root
 }
 
 /// Parse a passwd line: `username:password_record:uid:gid:fullname:homedir`
@@ -396,7 +414,12 @@ pub fn add_user(
     if windows_setup::reserved(username, uid, gid) || driver_visit::reserved(username, uid, gid)
         || linux_admin::reserved(username, uid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
-    let mut users = USERS.lock();
+    insert_user(username, password, uid, gid, fullname, homedir)
+}
+
+/// The caller has the guard of `provision`.
+fn insert_user(username: &str, password: &str, uid: u16, gid: u16, fullname: &str, homedir: &str) -> bool {
+    let users = USERS.lock();
 
     // Check for duplicate username or uid
     for user in users.iter() {
@@ -407,25 +430,19 @@ pub fn add_user(
         }
     }
 
-    // Find empty slot
-    let slot = match users.iter_mut().find(|u| !u.used) {
-        Some(s) => s,
-        None => return false,
-    };
-
-    let password_hash = crate::crypto::password::hash_password(password);
-    copy_str_to_buf(username, &mut slot.username);
-    copy_str_to_buf(&password_hash, &mut slot.password_hash);
-    slot.uid = uid;
-    slot.gid = gid;
-    copy_str_to_buf(fullname, &mut slot.fullname);
-    copy_str_to_buf(homedir, &mut slot.homedir);
-    slot.used = true;
-
-    // Persist to disk (drop lock first to avoid nested lock)
+    let Some(slot) = users.iter().position(|u| !u.used) else { return false };
     drop(users);
-    persist_passwd();
-    true
+
+    let mut user = UserEntry::empty();
+    let password_hash = crate::crypto::password::hash_password(password);
+    copy_str_to_buf(username, &mut user.username);
+    copy_str_to_buf(&password_hash, &mut user.password_hash);
+    user.uid = uid;
+    user.gid = gid;
+    copy_str_to_buf(fullname, &mut user.fullname);
+    copy_str_to_buf(homedir, &mut user.homedir);
+    user.used = true;
+    put_user(slot, user)
 }
 
 /// Remove a user by UID. Returns true on success.
@@ -434,21 +451,9 @@ pub fn remove_user(uid: u16) -> bool {
     if uid == 0 {
         return false; // Cannot remove root
     }
-    let removable = USERS.lock().iter().any(|u| u.used && u.uid == uid && !u.hash_str().starts_with("!directory"));
-    if !removable || !numbers::retire(uid) {
-        return false;
-    }
-    let mut users = USERS.lock();
-    for user in users.iter_mut() {
-        if user.used && user.uid == uid {
-            if user.hash_str().starts_with("!directory") { return false; }
-            *user = UserEntry::empty();
-            drop(users);
-            persist_passwd();
-            return true;
-        }
-    }
-    false
+    let slot = USERS.lock().iter().position(|u| u.used && u.uid == uid && !u.hash_str().starts_with("!directory"));
+    let Some(slot) = slot.filter(|_| numbers::retire(uid)) else { return false };
+    put_user(slot, UserEntry::empty())
 }
 
 /// Change a user's password. Returns true on success.
@@ -459,17 +464,12 @@ pub fn change_password(username: &str, new_password: &str) -> bool {
 
 fn update_password_hash(username: &str, new_hash: &str) -> bool {
     let Some(_guard) = provision::begin() else { return false; };
-    let mut users = USERS.lock();
-    for user in users.iter_mut() {
-        if user.used && user.username_str() == username {
-            if user.hash_str().starts_with("!directory") { return false; }
-            copy_str_to_buf(new_hash, &mut user.password_hash);
-            drop(users);
-            persist_passwd();
-            return true;
-        }
-    }
-    false
+    let found = USERS.lock().iter().enumerate().find(|(_, u)| u.used && u.username_str() == username)
+        .map(|(slot, u)| (slot, u.clone()));
+    let Some((slot, mut user)) = found else { return false };
+    if user.hash_str().starts_with("!directory") { return false; }
+    copy_str_to_buf(new_hash, &mut user.password_hash);
+    put_user(slot, user)
 }
 
 /// Add a new group. Returns true on success.
@@ -477,23 +477,19 @@ pub fn add_group(name: &str, gid: u16) -> bool {
     if windows_setup::reserved(name, gid, gid) || driver_visit::reserved(name, gid, gid)
         || linux_admin::reserved(name, gid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
-    let mut groups = GROUPS.lock();
+    let groups = GROUPS.lock();
     for group in groups.iter() {
         if group.used && (group.name_str() == name || group.gid == gid) {
             return false;
         }
     }
-    let slot = match groups.iter_mut().find(|g| !g.used) {
-        Some(s) => s,
-        None => return false,
-    };
-    copy_str_to_buf(name, &mut slot.name);
-    slot.gid = gid;
-    slot.member_count = 0;
-    slot.used = true;
+    let Some(slot) = groups.iter().position(|g| !g.used) else { return false };
     drop(groups);
-    persist_group();
-    true
+    let mut group = GroupEntry::empty();
+    copy_str_to_buf(name, &mut group.name);
+    group.gid = gid;
+    group.used = true;
+    put_group(slot, group)
 }
 
 /// Remove a group by GID. Returns true on success.
@@ -502,16 +498,8 @@ pub fn remove_group(gid: u16) -> bool {
     if gid == 0 {
         return false; // Cannot remove root group
     }
-    let mut groups = GROUPS.lock();
-    for group in groups.iter_mut() {
-        if group.used && group.gid == gid {
-            *group = GroupEntry::empty();
-            drop(groups);
-            persist_group();
-            return true;
-        }
-    }
-    false
+    let slot = GROUPS.lock().iter().position(|g| g.used && g.gid == gid);
+    slot.is_some_and(|slot| put_group(slot, GroupEntry::empty()))
 }
 
 /// Check if a user (by uid) is a member of a group (by gid).
@@ -619,11 +607,14 @@ pub fn get_username(uid: u16, buf: &mut [u8]) -> usize {
     0
 }
 
-/// Write the current user database to `/System/users/passwd`.
-fn persist_passwd() {
+/// Change one account. The new `/System/users/passwd` is complete on the disk
+/// before it takes the place of the old one, and only then the change counts.
+/// The caller has the guard of `provision`.
+fn put_user(slot: usize, new: UserEntry) -> bool {
     let users = USERS.lock();
     let mut content = alloc::string::String::new();
-    for user in users.iter() {
+    for (i, user) in users.iter().enumerate() {
+        let user = if i == slot { &new } else { user };
         if !user.used {
             continue;
         }
@@ -647,28 +638,21 @@ fn persist_passwd() {
     }
     drop(users);
 
-    // Write to VFS
-    if let Ok(fd) = crate::fs::vfs::open(
-        "/System/users/passwd",
-        crate::fs::file::FileFlags {
-            read: false,
-            write: true,
-            append: false,
-            create: true,
-            truncate: true,
-            sync: false,
-        },
-    ) {
-        let _ = crate::fs::vfs::write(fd, content.as_bytes());
-        let _ = crate::fs::vfs::close(fd);
+    let stored = provision::replace(provision::PASS, content.as_bytes(), 0xF00);
+    if stored {
+        USERS.lock()[slot] = new;
+    } else {
+        crate::serial_println!("  users: the accounts could not be saved, nothing was changed");
     }
+    stored
 }
 
-/// Write the current group database to `/System/users/group`.
-fn persist_group() {
+/// Change one group, in the same way as `put_user`.
+fn put_group(slot: usize, new: GroupEntry) -> bool {
     let groups = GROUPS.lock();
     let mut content = alloc::string::String::new();
-    for group in groups.iter() {
+    for (i, group) in groups.iter().enumerate() {
+        let group = if i == slot { &new } else { group };
         if !group.used {
             continue;
         }
@@ -691,20 +675,13 @@ fn persist_group() {
     }
     drop(groups);
 
-    if let Ok(fd) = crate::fs::vfs::open(
-        "/System/users/group",
-        crate::fs::file::FileFlags {
-            read: false,
-            write: true,
-            append: false,
-            create: true,
-            truncate: true,
-            sync: false,
-        },
-    ) {
-        let _ = crate::fs::vfs::write(fd, content.as_bytes());
-        let _ = crate::fs::vfs::close(fd);
+    let stored = provision::replace(provision::GROUP, content.as_bytes(), 0xF11);
+    if stored {
+        GROUPS.lock()[slot] = new;
+    } else {
+        crate::serial_println!("  users: the groups could not be saved, nothing was changed");
     }
+    stored
 }
 
 fn format_u16(val: u16, buf: &mut [u8; 8]) -> &str {

@@ -15,11 +15,14 @@ mod syntax {
 }
 
 const DIR: &str = "/System/users/directory";
-const PASS: &str = "/System/users/passwd";
+pub(super) const PASS: &str = "/System/users/passwd";
+pub(super) const GROUP: &str = "/System/users/group";
 const BACKUP: &str = "/System/users/directory/passwd.previous";
 const SECRET: &str = "/System/users/directory/wxe.secret";
 const OFF: &str = "!directory-off$";
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// The list of accounts could not be read completely when the system started.
+pub(super) static DAMAGED: AtomicBool = AtomicBool::new(false);
 pub(super) struct Guard(#[allow(dead_code)] vfs::enter::Internal);
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -27,6 +30,9 @@ impl Drop for Guard {
     }
 }
 pub(super) fn begin() -> Option<Guard> {
+    if DAMAGED.load(Ordering::Acquire) {
+        return None;
+    }
     BUSY.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .ok()
         .map(|_| Guard(vfs::enter::Internal::begin()))
@@ -53,9 +59,11 @@ fn protected(path: &str, kind: FileType) -> bool {
         .is_ok_and(|s| !s.is_symlink && s.uid == 0 && s.file_type == kind && s.mode & 0xEE == 0)
 }
 fn prepare() -> Option<()> {
-    if !protected("/System/users", FileType::Directory) || !protected(PASS, FileType::Regular) {
-        return None;
-    }
+    protected(PASS, FileType::Regular).then_some(())?;
+    folder()
+}
+fn folder() -> Option<()> {
+    protected("/System/users", FileType::Directory).then_some(())?;
     if missing(DIR) {
         vfs::mkdir_with_mode(DIR, Some(0xF00)).ok()?;
     }
@@ -100,6 +108,27 @@ fn stage(path: &str, data: &[u8], mode: u16) -> Option<()> {
 pub(super) fn store(path: &str, data: &[u8]) -> Option<()> {
     prepare()?;
     publish(path, data, 0xF00)
+}
+/// Put the file of accounts or groups in place of the old one, which keeps its
+/// rights. After a loss of power there is the old one or the new one. The caller
+/// has the guard.
+pub(super) fn replace(path: &str, data: &[u8], new: u16) -> bool {
+    if vfs::has_overlay() {
+        // The installation medium: changes are in memory only, without rights.
+        return overwrite(path, data);
+    }
+    let mode = match vfs::lstat(path) {
+        Ok(st) => st.mode,
+        Err(FsError::NotFound) => new,
+        Err(_) => return false,
+    };
+    folder().and_then(|_| publish(path, data, mode)).is_some()
+}
+fn overwrite(path: &str, data: &[u8]) -> bool {
+    let flags = FileFlags { read: false, write: true, append: false, create: true, truncate: true, sync: false };
+    let Ok(fd) = vfs::open(path, flags) else { return false };
+    let whole = vfs::write(fd, data).ok() == Some(data.len());
+    vfs::close(fd).is_ok() && whole
 }
 fn publish(path: &str, data: &[u8], mode: u16) -> Option<()> {
     if !missing(path) && !protected(path, FileType::Regular) {
@@ -288,7 +317,7 @@ pub(super) fn protect_database() {
     for (path, kind, mask) in [
         ("/System/users", FileType::Directory, 0xF11),
         (PASS, FileType::Regular, 0xF00),
-        ("/System/users/group", FileType::Regular, 0xF11),
+        (GROUP, FileType::Regular, 0xF11),
         (DIR, FileType::Directory, 0xF00),
         ("/Users", FileType::Directory, 0xF11),
     ] {
