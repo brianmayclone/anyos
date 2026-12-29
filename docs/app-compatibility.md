@@ -306,7 +306,9 @@ On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-
 In the [attached input test](wxe/ui.md#keyboard-focus-on-attached-threads)
 on 0.6.8375 the Win64 observer saw the active popup but read null focus
 twice. The owner received all three key pairs. PE32 and both edit
-controls failed before attachment (#1110).
+controls failed before attachment (#1110). A separate [single-thread test](wxe/ui.md#key-messages-with-a-focused-edit-control)
+read back a lowercase k in the edit on both widths. The only K message
+removed from each queue was key up for the popup.
 
 On 0.6.8375 the [sibling window probe](wxe/ui.md#independent-windows-after-a-thread-returns)
 passed in PE32 and PE32+. After one thread returned, its popup disappeared

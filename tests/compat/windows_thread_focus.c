@@ -54,6 +54,46 @@ static unsigned key(HWND h, const char *marker) {
     return parent;
 }
 
+#ifdef FOCUS_KEYS
+// Keep pumping after the first K even if the expected down message is absent.
+static unsigned keys(HWND edit) {
+    WCHAR text[16];
+    CHECK(GetActiveWindow() == popup && GetFocus() == edit);
+    CHECK(GetWindowTextW(edit, text, 16) == 0);
+    OutputDebugStringA("FOCUS_KEYS\n");
+    DWORD start = GetTickCount(), first = 0;
+    unsigned count = 0, mask = 0;
+    do {
+        MSG m;
+        CHECK(GetTickCount() - start < 12000);
+        if (!PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            Sleep(5);
+            continue;
+        }
+        if ((m.message == WM_KEYDOWN || m.message == WM_KEYUP) && m.wParam == 'K') {
+            if (!count) first = GetTickCount();
+            CHECK(m.hwnd == edit || m.hwnd == popup);
+            if (m.hwnd != edit) mask |= 1;
+            if (m.message == WM_KEYDOWN) {
+                OutputDebugStringA(m.hwnd == edit ? "DOWN_EDIT\n" : "DOWN_POPUP\n");
+                if (count != 0) mask |= 2;
+            } else {
+                OutputDebugStringA(m.hwnd == edit ? "UP_EDIT\n" : "UP_POPUP\n");
+                if (count != 1) mask |= 2;
+            }
+            ++count;
+        }
+        DispatchMessageW(&m);
+    } while (!count || GetTickCount() - first < 750);
+    CHECK(GetFocus() == edit);
+    int n = GetWindowTextW(edit, text, 16);
+    if (n == 1 && text[0] == 'k' && !text[1]) OutputDebugStringA("EDIT_LOWER_K\n");
+    else if (!n) OutputDebugStringA("EDIT_EMPTY\n");
+    else OutputDebugStringA("EDIT_OTHER\n");
+    return mask | (count != 2 ? 4 : 0);
+}
+#endif
+
 int main(void) {
     owner = GetCurrentThreadId();
     WNDCLASSW cls = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL),
@@ -79,6 +119,11 @@ int main(void) {
 #endif
     SetActiveWindow(h);
     SetFocus(target);
+#ifdef FOCUS_KEYS
+    unsigned result = keys(target);
+    CHECK(DestroyWindow(h));
+    return (int)result;
+#endif
     unsigned route = key(target, "FOCUS_BEFORE\n") << 2;
     ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     delivered = CreateEventW(NULL, FALSE, FALSE, NULL);

@@ -147,6 +147,25 @@ checks and an incomplete launch are excluded. This test covers one
 process, with only the owner polling for keys during delivery. It does
 not establish Word behavior or cross-process support.
 
+### Key messages with a focused edit control
+
+The single-thread control for #1110 isolates the first key from the
+attachment test. Build with
+`bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-keys`.
+Send one K without Shift after `FOCUS_KEYS`. The owner dispatches messages
+without calling `TranslateMessage` and continues polling for 750 ms after
+the first K down or up. Bit 0 records a popup target, bit 1 a sequence
+error and bit 2 a count other than two. The text readback is separate.
+
+On the same clean build, a fresh guest received a 50 ms key press per
+program. In PE32+ and PE32 the initially empty edit retained focus and
+`GetWindowTextW` returned one lowercase k followed by NUL. Both queues
+yielded only `WM_KEYUP` for K, addressed to the popup. Both programs
+exited 7. The earlier order failure is reproducible without a second
+thread. The trace covers messages removed by the program, leaving the
+internal handling of key down open. A 508 ms desktop stall preceded both
+launches.
+
 ## Independent windows after a thread returns
 
 The [sibling probe](../../tests/compat/windows_ui_sibling.c) creates two
