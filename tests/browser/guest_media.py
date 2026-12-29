@@ -367,6 +367,67 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
             thread.join()
 
 
+def check_fullscreen(args):
+    full, restored, resized = [
+        Image.open(args.output / f"verify-{name}.png").convert("RGB")
+        for name in ("fullscreen", "windowed", "resized")]
+    # The 16:9 test pattern fills the width of the 4:3 screen.
+    for y in (40, 720):
+        check(max(full.crop((0, y, 1024, y + 1)).convert("L").getextrema()) < 12,
+              "expected black fullscreen letterboxing")
+    for x in (24, 1000):
+        check(max(full.getpixel((x, 250))) > 180, "video did not reach screen edge")
+    check(restored.getpixel((888, 250))[1] > 170, "video missing after Escape")
+    check(ImageChops.difference(restored, resized).crop((878, 66, 951, 104)).getbbox(),
+          "resize after fullscreen did not move the browser border")
+
+
+def check_motion(args):
+    shots = ("fullscreen", "fullscreen-later") if args.fullscreen else (0, 1)
+    a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
+    diff = ImageChops.difference(a, b).convert("L").histogram()
+    check(sum(diff[30:]) > 2000, "no visible motion")
+
+
+def check_quality(args, match):
+    """Report independent failures together once the guest capture is complete."""
+    failures = []
+
+    def require(ok, message):
+        if not ok:
+            failures.append(message)
+
+    shown, dropped, duration, frames, gap = map(int, match.groups())
+    require(5900 <= duration <= 6100, "playback duration mismatch")
+    if args.seek:
+        require(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
+        require(dropped <= 2 and gap <= 100, "stutter outside seek")
+    else:
+        require(shown + dropped == (360 if args.loop else 180) and dropped <= 2, "video frame loss")
+        if args.stall:
+            # The page withholds the data for at least 300 ms.
+            require(300 <= gap <= 2200, "expected one buffering pause")
+        else:
+            require(gap <= 100, "video stutter")
+        require(frames == (576000 if args.loop else 288000), "audio frame count mismatch")
+
+    for name, verify in [
+        ("fullscreen", check_fullscreen if args.fullscreen else None),
+        ("motion", check_motion),
+        ("AC97", lambda opts: check_audio(opts.audio_capture, opts.seek, opts.stall,
+                                          opts.volume, opts.silent_autoplay, opts.loop)),
+    ]:
+        if verify is None:
+            continue
+        try:
+            verify(args)
+        except (RuntimeError, OSError, EOFError, wave.Error) as error:
+            failures.append(f"{name}: {error}")
+        else:
+            print(f"{name} passed")
+    check(not failures, "; ".join(failures))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", choices=["current", "clean", "lxe"], default="current")
@@ -537,37 +598,7 @@ def main():
                           "missing full buffered range before endOfStream")
             time.sleep(.5)
         print(match[0].decode().strip())
-        shown, dropped, duration, frames, gap = map(int, match.groups())
-        check(5900 <= duration <= 6100, "playback duration mismatch")
-        if args.seek:
-            check(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
-            check(dropped <= 2 and gap <= 100, "stutter outside seek")
-        else:
-            check(shown + dropped == (360 if args.loop else 180) and dropped <= 2, "video frame loss")
-            if args.stall:
-                # The page withholds the data for at least 300 ms.
-                check(300 <= gap <= 2200, "expected one buffering pause")
-            else:
-                check(gap <= 100, "video stutter")
-            check(frames == (576000 if args.loop else 288000), "audio frame count mismatch")
-        if args.fullscreen:
-            full, restored, resized = [
-                Image.open(args.output / f"verify-{name}.png").convert("RGB")
-                for name in ("fullscreen", "windowed", "resized")]
-            # The 16:9 test pattern fills the width of the 4:3 screen.
-            for y in (40, 720):
-                check(max(full.crop((0, y, 1024, y + 1)).convert("L").getextrema()) < 12,
-                      "expected black fullscreen letterboxing")
-            for x in (24, 1000):
-                check(max(full.getpixel((x, 250))) > 180, "video did not reach screen edge")
-            check(restored.getpixel((888, 250))[1] > 170, "video missing after Escape")
-            check(ImageChops.difference(restored, resized).crop((878, 66, 951, 104)).getbbox(),
-                  "resize after fullscreen did not move the browser border")
-        shots = ("fullscreen", "fullscreen-later") if args.fullscreen else (0, 1)
-        a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
-        diff = ImageChops.difference(a, b).convert("L").histogram()
-        check(sum(diff[30:]) > 2000, "no visible motion")
-        check_audio(args.audio_capture, args.seek, args.stall, args.volume, args.silent_autoplay, args.loop)
+        check_quality(args, match)
 
 
 if __name__ == "__main__":

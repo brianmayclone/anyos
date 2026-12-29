@@ -760,6 +760,28 @@ output stayed below the silence threshold. Playback resumed and reached
 the six-second mark with 123 frames presented, none dropped and a maximum
 gap of 71 ms. The capture contained 4.139 s of tone at 439.68 Hz.
 
+### Reading the playback quality results
+
+After playback ends and the guest closes, the test checks the player
+counters, screenshot motion and AC97 capture independently. A failed
+check still fails the run. Startup and event-order failures can stop
+the test before a complete capture exists.
+
+Rechecking the recorded progressive and seek controls above passed
+both motion and tone checks. Two recorded buffering runs with 47 and
+43 dropped frames showed motion but also had too few submitted PCM
+frames and too little captured tone. The 177-frame retry below showed
+motion and submitted all PCM frames, yet the capture had an audio gap.
+
+A fresh two-CPU `--stall` run on anyOS 0.6.8375 (6fe6ecbe7f40) with
+Surf 0.6.8268 and libanyui 14a76424cf9d held the clock at 3.666 s and
+reached 6 s. The screenshots showed frames 29 and 114. The motion check
+passed. The player presented 108 frames, dropped 72 and reported a
+maximum gap of 1,090 ms. It submitted 202,858 of 288,000 PCM frames.
+The captured active audio blocks covered 4.285 s. The test failed on
+frame loss, PCM count and tone duration together. These measurements
+do not establish the cause of the losses or audio/video synchronization.
+
 ## Retry after blocked audible autoplay (#2164, #771)
 
 Run `guest_media.py --retry-play` with the same guest setup as
