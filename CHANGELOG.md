@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- On x86-64, `core::ptr::read_volatile` now reads small integers at their declared width. Rust programs can use `to_le_bytes` on integers up to 64 bits wide.
+
 - anyMail updates the attachment indicator when it downloads a complete message during mailbox synchronization (#2612).
 
 - Surf keeps the first typed character when a keydown handler moves focus into a text field. Cancelling keydown, keypress or beforeinput prevents insertion (#2604).

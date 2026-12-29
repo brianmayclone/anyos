@@ -401,6 +401,26 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Volatile integer reads and little-endian bytes
+
+On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+used `ccargo` 0.2.0 and `anyrc` 0.1.0 with a separately built `core`
+for #2498. Three programs printed `OK` under `acargo run --format elf`.
+The [volatile read tests](../../tools/anyrc-hosttests/tests/volatile.rs)
+read local values of types `u8`, `i16`, `u32` and `u64` and split
+`0x67458312u32` into bytes 12, 83, 45 and 67 in hexadecimal order.
+The [integer test](../../tools/anyrc-hosttests/tests/number_methods.rs)
+checked `to_le_bytes` on an unsigned byte, a negative 16-bit value
+and a 64-bit value with its high bit set.
+
+With `acargo build`, the isolated [primary_work_area](../../libs/stdlib/src/display.rs)
+function compiled. The compiler rejected returning a volatile `u32` read
+as a boolean and matching its four bytes against a two-element pattern.
+Only the Linux host tested one-, two- and four-byte reads immediately
+before an inaccessible page. The guest did not read the compositor's
+shared page. These checks cover neither hardware registers nor aggregate
+or 128-bit reads.
+
 ### Selecting a function with an if expression
 
 On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
