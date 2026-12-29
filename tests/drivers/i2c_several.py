@@ -11,6 +11,7 @@ for two AMDI0010 controllers with dedicated interrupts. Add --elan to
 use the 04F3:313A HID fixture on the second bus. For an AMDI0019 bus
 without a PSP, use -D AMD -D NO_PSP and --amd --no-psp instead.
 Add --recover to refuse one transfer on each active pad before motion.
+Use --held with --recover to keep contact ID 1 down across the abort.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
 import json
@@ -180,8 +181,15 @@ def run(args, work, stack):
         order(controls[0], *back)
         home = corner(guest, 'home')
         for i, control in enumerate(controls):
-            # Keep ID 1 down throughout. Both jumps are away from the corner.
-            if args.recover:
+            if args.held:
+                order(control, 'touch 100 100', 'fail 1', 'touch 2100 2100')
+                check(corner(guest, 'held') == home, f'touchpad {i} jumped across an abort')
+                order(control, 'move 1200 1200', 'lift')
+                check(corner(guest, 'continued') != home, f'touchpad {i} lost motion after abort')
+                order(control, *back)
+                check(corner(guest, 'returned') == home, f'touchpad {i} failed to return after abort')
+                print(f'PASS touchpad {i} held contact across abort and subsequent motion', flush=True)
+            elif args.recover:
                 order(control, 'fail 1')
             order(control, 'palm-cycle')
             check(corner(guest, 'resume') == home, f'touchpad {i} jumped across a palm')
@@ -193,7 +201,7 @@ def run(args, work, stack):
                 trace = log.with_name(f'{log.stem}-pad{i}.log').read_text()
                 injection = trace.find('injected abort 0x2c')
                 observed = trace.find('abort observed 0x2c', injection)
-                motion = trace.find('order finger-cycle', observed)
+                motion = trace.find('order touch 2100 2100' if args.held else 'order finger-cycle', observed)
                 check(trace.count('injected abort 0x2c') == 1 and 0 <= injection < observed < motion,
                       f'touchpad {i} missing abort before motion')
                 if args.amd and args.elan and i == 1:
@@ -220,6 +228,7 @@ def run(args, work, stack):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--held', action='store_true', help='hold a contact across transfer failure')
     parser.add_argument('--recover', action='store_true', help='fail one transfer per active pad')
     parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the second bus')
     parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
@@ -232,6 +241,8 @@ if __name__ == '__main__':
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--firmware', default='/usr/share/OVMF/OVMF_CODE_4M.fd')
     args = parser.parse_args()
+    if args.held and not args.recover:
+        parser.error('--held requires --recover')
     if args.no_psp and (not args.amd or args.elan):
         parser.error('--no-psp requires --amd and excludes --elan')
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
