@@ -82,6 +82,24 @@ static U mode(const W *sddl, U grants) {
     return result;
 }
 
+#ifdef LEAVE_SAMPLES
+// On a disposable image only. Keep the samples for a separate account.
+static U sample(const W *path, const W *file, int private) {
+    Attributes attrs = {sizeof attrs, 0, 0};
+    if (private && !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 1, &attrs.descriptor, 0)) return 501;
+    int created = CreateDirectoryW(path, &attrs);
+    if (attrs.descriptor) LocalFree(attrs.descriptor);
+    if (!created) return 502;
+    H h = CreateFileW(file, 0x40000000, 0, 0, 1, 0, 0);
+    if (h == (H)-1) return 503;
+    U written = 0;
+    int ok = WriteFile(h, private ? "P" : "R", 1, &written, 0);
+    if (!CloseHandle(h) || !ok || written != 1) return 504;
+    return 0;
+}
+#endif
+
 static U directories(void) {
     if (!CreateDirectoryW(FOLDER, 0)) return 1000 + GetLastError();
     if (CreateDirectoryW(FOLDER, 0) || GetLastError() != 183) return 11;
@@ -112,6 +130,12 @@ static U directories(void) {
     if (created || code != 50) return 403;
     attrs.descriptor = 0;
     if (!CreateDirectoryW(FOLDER, &attrs) || !RemoveDirectoryW(FOLDER)) return 404;
+#ifdef LEAVE_SAMPLES
+    result = sample(FOLDER L"Read", FOLDER L"Read\\sample.txt", 0);
+    if (result) return result;
+    result = sample(FOLDER L"Private", FOLDER L"Private\\sample.txt", 1);
+    if (result) return 100 + result;
+#endif
     return DONE;
 }
 

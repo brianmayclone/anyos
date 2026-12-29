@@ -180,6 +180,21 @@ also checked an invalid structure size (87), a non-inheriting list (50)
 and an attributes structure without a descriptor (success). These were
 service probes. We did not repeat the Office installation with these changes.
 
+For a second-account check we used a disposable offline overlay of clean
+`6fe6ecbe7f40` with its original wxeui, the same patched kernel and WXE.
+This base offered a standard account. Build both `directory-access` and
+`directory-reader` with `tests/compat/build-pe-setup-service.sh`. Run
+`dirwrite32.exe` and `dirwrite64.exe` as root to start the setup services,
+then sync and reboot the same overlay. Both services left one default and
+one private directory with a one-byte file each. The directories and
+files retained UID/GID 900/900 and modes `0xf11` and `0xf00` respectively.
+
+With UID 1000, `dirread32.exe` and `dirread64.exe` each checked both
+services' files and exited 0. Each reader read `R` from the default file.
+Opening either file for writing or the private file for reading failed
+with access denied (5). This covers existing files only. Listing, creating
+and deleting entries as the standard user remain untested.
+
 The MSI worker keeps the last absolute assignment to each value in the
 shared machine SYSTEM branch. It uses that plan for publication, strict
 type and byte verification, rollback and removal. Key creation and relative

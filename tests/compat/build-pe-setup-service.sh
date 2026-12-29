@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Usage: build-pe-setup-service.sh DIRECTORY [directories]
+# Usage: build-pe-setup-service.sh DIRECTORY [directories|directory-access|directory-reader]
 set -euo pipefail
+flags=()
 case ${2:-service} in
     service) source=windows_setup_service.c; output=setupservice ;;
     directories) source=windows_setup_directories.c; output=setupdirs ;;
-    *) echo "Expected service or directories" >&2; exit 2 ;;
+    directory-access) source=windows_setup_directories.c; output=dirwrite; flags=(-DLEAVE_SAMPLES) ;;
+    directory-reader) source=windows_setup_reader.c; output=dirread ;;
+    *) echo "Unknown setup service probe" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -20,7 +23,7 @@ for bits in 32 64; do
         if [[ $bits == 64 ]]; then sed -i 's/@[0-9]*$//' "$tmp/$dll.def"; fi
         llvm-dlltool -m "$machine" -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     }
-    make_import kernel32 LocalFree@4 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 \
+    make_import kernel32 LocalFree@4 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 ReadFile@20 \
         CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12 \
         GetCommandLineW@0 WTSGetActiveConsoleSessionId@0 SetEnvironmentVariableW@8 GetEnvironmentVariableW@12 GetCurrentDirectoryW@8 TerminateProcess@8 GetExitCodeProcess@8 \
         OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 GetCurrentThreadId@0 DuplicateHandle@28 ReadProcessMemory@20 WriteProcessMemory@20 VirtualAllocEx@20 VirtualProtect@16 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
@@ -37,7 +40,7 @@ for bits in 32 64; do
         RpcBindingFree@4 RpcMgmtIsServerListening@4 \
         RpcServerRegisterIf@12 RpcServerRegisterIf3@32 RpcBindingInqAuthClientW@24 RpcBindingSetAuthInfoW@24 RpcImpersonateClient@4 RpcRevertToSelf@0 I_RpcSendReceive@4 \
         I_RpcGetBuffer@4 I_RpcFreeBuffer@4
-    clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
+    clang "${flags[@]}" --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/$source" -o "$tmp/build.obj"
     lld-link /machine:"$arch" /nodefaultlib /entry:mainCRTStartup /subsystem:console \
         /out:"$1/${output}$bits.exe" "$tmp/build.obj" "$tmp"/*.lib
