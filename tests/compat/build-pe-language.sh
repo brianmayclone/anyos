@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
 llvm-rc /no-preprocess /fo "$work/language.res" "$(dirname "$0")/windows_language.rc"
-exports=(GetUserDefaultLCID@0 GetUserDefaultLangID@0 GetUserDefaultUILanguage@0 GetLocaleInfoW@16 CompareStringW@24
+exports=(GetLastError@0 SetLastError@4 GetUserDefaultLCID@0 GetUserDefaultLangID@0 GetUserDefaultUILanguage@0 GetLocaleInfoW@16 CompareStringW@24
     FormatMessageW@28 FindResourceW@12 LoadResource@8 LockResource@4 GetCommandLineW@0 GetModuleFileNameW@12
     CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 ExitProcess@4)
 for bits in 32 64; do
