@@ -117,5 +117,51 @@ fn main() {
         assert_eq!(row.has_attachment(), !second);
     }
     anyos_std::println!("MAIL_ATTACHMENT_FLAGS_OK");
+    check_move_slots(&base, accounts[0]);
     anyos_std::println!("MAIL_UNIFIED_OK");
+}
+
+fn check_move_slots(base: &str, account: &str) {
+    let path = |folder, uid| maildir::message_path(base, account, folder, uid);
+    let index = |folder| maildir::index_path(base, account, folder);
+    let raw = |name: &str| alloc::format!(
+        "Message-ID: <{name}@example.invalid>\r\nSubject: {name}\r\n\r\n{}",
+        name.repeat(3000)
+    );
+    let first = raw("First");
+    let other = raw("Other");
+    for (folder, data, flags) in [("First", &first, FLAG_SEEN), ("Other", &other, FLAG_FLAGGED)] {
+        let mut row = mime::parse_headers_only(data.as_bytes());
+        row.uid = 42;
+        row.flags = flags;
+        maildir::save_message(&path(folder, 42), data.as_bytes());
+        maildir::save_index(&index(folder), &[row]);
+    }
+    for (source, dest) in [("First", "Other"), ("Other", "First")] {
+        let row = maildir::load_index(&index(source)).remove(0);
+        assert!(!maildir::move_target_free(base, account, source, dest, 42));
+        assert!(!maildir::move_to_free_slot(base, account, source, dest, &row));
+    }
+    for (folder, data, flags) in [("First", &first, FLAG_SEEN), ("Other", &other, FLAG_FLAGGED)] {
+        let rows = maildir::load_index(&index(folder));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].subject, folder);
+        assert_eq!(rows[0].flags, flags);
+        assert_eq!(maildir::load_message(&path(folder, 42)).unwrap(), data.as_bytes());
+    }
+    assert!(!maildir::move_target_free(base, account, "A/B", "A_B", 42));
+    maildir::save_message(&path("Partial", 42), other.as_bytes());
+    assert!(maildir::load_index(&index("Partial")).is_empty());
+    assert!(!maildir::move_target_free(base, account, "First", "Partial", 42));
+    assert_eq!(maildir::load_message(&path("Partial", 42)).unwrap(), other.as_bytes());
+    let mut row = maildir::load_index(&index("First")).remove(0);
+    row.uid = 43;
+    maildir::save_message(&path("First", 43), first.as_bytes());
+    assert!(maildir::move_target_free(base, account, "First", "Other", 43));
+    assert!(maildir::move_to_free_slot(base, account, "First", "Other", &row));
+    assert!(maildir::load_message(&path("First", 43)).is_none());
+    assert_eq!(maildir::load_index(&index("Other")).len(), 2);
+    assert_eq!(maildir::load_message(&path("Other", 43)).unwrap(), first.as_bytes());
+    assert_eq!(maildir::load_message(&path("Other", 42)).unwrap(), other.as_bytes());
+    anyos_std::println!("MAIL_MOVE_SLOTS_OK");
 }

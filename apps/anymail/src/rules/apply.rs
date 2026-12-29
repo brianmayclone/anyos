@@ -422,6 +422,10 @@ fn redirect_payload(account: &Account, to: &str, raw: &[u8]) -> Vec<u8> {
     out
 }
 
+fn move_error() -> String {
+    String::from(anyos_std::i18n::t("Cannot move message. Check the target folder for a conflicting message."))
+}
+
 pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) -> Report {
     let mut rep = Report::default();
     let mut entries: Vec<log::Entry> = Vec::new();
@@ -462,7 +466,7 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
             .map(|l| l.into_iter().map(|f| f.name).collect());
         let mut smtp: Option<Result<crate::protocol::smtp::SmtpClient, ()>> = None;
         let mut remote_targets: Vec<(String, crate::protocol::imap::ImapClient)> = Vec::new();
-        let mut moves: Vec<(u32, String, u32)> = Vec::new();
+        let mut index_changed = false;
 
         for it in group {
             let mut set_flags = 0u32;
@@ -506,6 +510,21 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
             }
             if bad_target {
                 rep.errors += 1;
+                continue;
+            }
+            // Reject collisions before creating folders, copying, redirecting
+            // or changing any server flags.
+            let blocked = |dest: &String| {
+                !maildir::move_target_free(base_dir, &account.id, &folder, dest, it.uid)
+            };
+            let mut sources = messages.iter().filter(|m| m.uid == it.uid);
+            if target.is_some()
+                && (!sources.next().is_some_and(|m| m.message_id == it.message_id)
+                    || sources.next().is_some()
+                    || target.as_ref().is_some_and(blocked))
+            {
+                rep.errors += 1;
+                rep.first_error.get_or_insert_with(move_error);
                 continue;
             }
             let mut entry = log::Entry {
@@ -565,6 +584,12 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
                     }
                 }
             }
+            // A local copy can consume a previously free UID.
+            if !copy_failed && !copies.is_empty() && target.as_ref().is_some_and(blocked) {
+                rep.errors += 1;
+                rep.first_error.get_or_insert_with(move_error);
+                copy_failed = true;
+            }
             if copy_failed {
                 if !entry.copied.is_empty() {
                     entries.push(entry);
@@ -603,6 +628,7 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
                 match cross_move(base_dir, account, &folder, it.uid, &accounts[tidx], &tfolder, set_flags, it.create_folders, true, &mut messages, client.as_mut(), &mut remote_targets) {
                     Ok(()) => {
                         rep.moved += 1;
+                        index_changed = true;
                         entry.moved_to = tfolder;
                         entry.moved_account = accounts[tidx].id.clone();
                         entry.flags = set_flags;
@@ -656,8 +682,29 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
                     continue;
                 }
             }
-            if let Some(m) = messages.iter_mut().find(|m| m.uid == it.uid) {
+            if let Some(t) = target {
+                let Some(pos) = messages.iter().position(|m| m.uid == it.uid) else {
+                    rep.errors += 1;
+                    continue;
+                };
+                let mut moved = messages[pos].clone();
+                moved.flags |= set_flags;
+                if !maildir::move_to_free_slot(base_dir, &account.id, &folder, &t, &moved) {
+                    rep.errors += 1;
+                    rep.first_error.get_or_insert_with(move_error);
+                    if !entry.copied.is_empty() || !entry.redirected.is_empty() {
+                        entries.push(entry);
+                    }
+                    continue;
+                }
+                messages.remove(pos);
+                index_changed = true;
+                entry.moved_to = t;
+                entry.flags = set_flags;
+                rep.moved += 1;
+            } else if let Some(m) = messages.iter_mut().find(|m| m.uid == it.uid) {
                 m.flags |= set_flags & !FLAG_DELETED;
+                index_changed |= set_flags != 0;
             }
             if set_flags & (FLAG_SEEN | FLAG_FLAGGED) != 0 {
                 rep.flagged += 1;
@@ -667,11 +714,6 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
                 tags::set(&it.message_id, Some(&c));
                 rep.tagged += 1;
                 entry.tag = c;
-            }
-            if let Some(t) = target {
-                entry.moved_to = t.clone();
-                entry.flags = set_flags;
-                moves.push((it.uid, t, set_flags));
             }
             entries.push(entry);
         }
@@ -685,20 +727,9 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
             c.logout();
         }
 
-        for (uid, target, flags) in &moves {
-            let Some(pos) = messages.iter().position(|m| m.uid == *uid) else { continue };
-            let mut moved = messages.remove(pos);
-            moved.flags |= *flags;
-            moved.category = maildir::classify_message(&moved, target);
-            let tpath = maildir::index_path(base_dir, &account.id, target);
-            let mut tmsgs = maildir::load_index(&tpath);
-            tmsgs.retain(|m| m.uid != *uid);
-            tmsgs.push(moved);
-            maildir::save_index(&tpath, &tmsgs);
-            maildir::move_message(base_dir, &account.id, &folder, target, *uid);
-            rep.moved += 1;
+        if index_changed {
+            maildir::save_index(&index, &messages);
         }
-        maildir::save_index(&index, &messages);
     }
     rep.matched = items.len();
     log::mark_redirected(base_dir, &sent_keys);
@@ -833,10 +864,27 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
     let moved = !e.moved_to.is_empty();
     let cur = if moved { e.moved_to.clone() } else { e.folder.clone() };
 
+    let cur_path = maildir::index_path(base_dir, &account.id, &cur);
+    let mut msgs = maildir::load_index(&cur_path);
+    let mut matches = msgs.iter().enumerate().filter(|(_, m)| m.message_id == e.message_id);
+    let pos = matches.next().map(|(i, _)| i);
+    if moved {
+        let Some(i) = pos else { return Err(move_error()) };
+        if matches.next().is_some()
+            || msgs.iter().filter(|m| m.uid == msgs[i].uid).count() != 1
+            || !maildir::move_target_free(base_dir, &account.id, &cur, &e.folder, msgs[i].uid)
+        {
+            return Err(move_error());
+        }
+    }
+
     if super::imap_update::remote_source(account, &cur) && (moved || e.flags != 0) {
         let mut c = crate::connect_imap_client(account)?;
         c.select(&account.remote_folder(&cur)).map_err(|x| format!("{:?}", x))?;
         let uids = c.search(&quote_id(&e.message_id)?).map_err(|x| format!("{:?}", x))?;
+        if moved && uids.len() > 1 {
+            return Err(move_error());
+        }
         let uid = *uids.first().ok_or_else(|| String::from(anyos_std::i18n::t("The message was not found on the server.")))?;
         let dest = moved.then(|| account.remote_folder(&e.folder));
         super::imap_update::update(&mut c, uid, e.flags, true, dest.as_deref())
@@ -844,25 +892,17 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
         c.logout();
     }
 
-    let cur_path = maildir::index_path(base_dir, &account.id, &cur);
-    let mut msgs = maildir::load_index(&cur_path);
-    if let Some(pos) = msgs.iter().position(|m| m.message_id == e.message_id) {
+    if let Some(pos) = pos {
         let mut m = msgs.remove(pos);
         m.flags &= !e.flags;
         if moved {
-            maildir::save_index(&cur_path, &msgs);
-            m.category = maildir::classify_message(&m, &e.folder);
-            let uid = m.uid;
-            let back = maildir::index_path(base_dir, &account.id, &e.folder);
-            let mut bm = maildir::load_index(&back);
-            bm.retain(|x| x.uid != uid);
-            bm.push(m);
-            maildir::save_index(&back, &bm);
-            maildir::move_message(base_dir, &account.id, &cur, &e.folder, uid);
+            if !maildir::move_to_free_slot(base_dir, &account.id, &cur, &e.folder, &m) {
+                return Err(move_error());
+            }
         } else {
             msgs.push(m);
-            maildir::save_index(&cur_path, &msgs);
         }
+        maildir::save_index(&cur_path, &msgs);
     }
     if !e.tag.is_empty() {
         tags::set(&e.message_id, None);

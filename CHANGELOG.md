@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Within the same account, anyMail stops a rule move or undo if the destination already contains a message with the same UID (#2654).
+
 - anyMail skips server moves between two names for the same IMAP folder. Rules can still move messages from local Sent and Drafts folders (#2651).
 
 - In Surf, clicking a button gives it focus before the click handler runs. The focus outline follows a new target chosen by the handler (#2652).

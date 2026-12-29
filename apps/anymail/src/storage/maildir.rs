@@ -174,7 +174,7 @@ pub fn load_index(path: &str) -> Vec<MessageSummary> {
 }
 
 /// Insert the head and meta rows of one message.
-fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
+fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) -> Result<(), String> {
     let category = if msg.category.is_empty() {
         classify_message(msg, folder)
     } else {
@@ -191,7 +191,7 @@ fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
         sql_text(&msg.date),
         msg.size as u64
     );
-    let _ = db.exec(&head_sql);
+    db.exec(&head_sql)?;
 
     let meta_sql = alloc::format!(
         "INSERT INTO msg_meta (folder, uid, flags, in_reply_to, references_hdr, preview, category, to_list) VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
@@ -204,7 +204,8 @@ fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
         sql_text(&category),
         sql_text(&serialize_addresses(&msg.to))
     );
-    let _ = db.exec(&meta_sql);
+    db.exec(&meta_sql)?;
+    Ok(())
 }
 
 /// Add messages to the index of a folder without rewriting the rest.
@@ -213,7 +214,7 @@ pub fn append_index(path: &str, messages: &[MessageSummary]) {
     let Some((base, account_id, folder)) = parse_index_path(path) else { return };
     let Some(db) = open_db(base, account_id) else { return };
     for msg in messages {
-        insert_summary(&db, folder, msg);
+        let _ = insert_summary(&db, folder, msg);
     }
     let _ = db.flush();
 }
@@ -297,7 +298,7 @@ pub fn save_index(path: &str, messages: &[MessageSummary]) {
     ));
 
     for msg in messages {
-        insert_summary(&db, folder, msg);
+        let _ = insert_summary(&db, folder, msg);
     }
     let _ = db.flush();
 }
@@ -480,21 +481,75 @@ pub fn date_minus_days(date: &str, days: u32) -> Option<String> {
     Some(alloc::format!("{:04}-{:02}-{:02}", yr, mm, dd))
 }
 
+/// UIDs are folder-local. Check all representations, including a partial
+/// download without a header. Never treat a failed lookup as an empty slot.
+pub fn move_target_free(base: &str, account: &str, from: &str, to: &str, uid: u32) -> bool {
+    let source = sanitize_folder(from);
+    let target = sanitize_folder(to);
+    if source.eq_ignore_ascii_case(&target) || sql_text(&source) == sql_text(&target) {
+        return false;
+    }
+    // A legacy index must be imported before we can safely append a row.
+    for path in [index_path(base, account, to), message_path(base, account, to, uid)] {
+        if !matches!(anyos_std::fs::lstat_result(&path, &mut [0; 7]), Err(anyos_std::error::Error::NotFound)) {
+            return false;
+        }
+    }
+    let Some(db) = open_db(base, account) else { return false };
+    for table in ["msg_head", "msg_meta", "msg_body", "msg_body_chunk"] {
+        let sql = alloc::format!(
+            "SELECT uid FROM {} WHERE folder = {} AND uid = {} LIMIT 1",
+            table, sql_text(&target), uid
+        );
+        if !db.query(&sql).is_ok_and(|rows| rows.row_count() == 0) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Recheck after remote work. Only the caller removes the source index row.
+pub fn move_to_free_slot(
+    base: &str, account: &str, from: &str, to: &str, msg: &MessageSummary,
+) -> bool {
+    if !move_target_free(base, account, from, to, msg.uid) {
+        return false;
+    }
+    let old_path = message_path(base, account, from, msg.uid);
+    let new_path = message_path(base, account, to, msg.uid);
+    let legacy = match anyos_std::fs::lstat_result(&old_path, &mut [0; 7]) {
+        Ok(_) => true,
+        Err(anyos_std::error::Error::NotFound) => false,
+        Err(_) => return false,
+    };
+    if legacy && !parent_dir(&new_path).is_some_and(mkdir_recursive) {
+        return false;
+    }
+    let Some(db) = open_db(base, account) else { return false };
+    let target = sanitize_folder(to);
+    let mut row = msg.clone();
+    row.category = classify_message(&row, to);
+    if insert_summary(&db, &target, &row).is_err()
+        || move_body_rows(&db, &sanitize_folder(from), &target, row.uid).is_err()
+    {
+        return false;
+    }
+    !legacy || anyos_std::fs::rename(&old_path, &new_path) == 0
+}
+
+fn move_body_rows(db: &Database, from: &str, to: &str, uid: u32) -> Result<(), String> {
+    for table in ["msg_body", "msg_body_chunk"] {
+        db.exec(&alloc::format!(
+            "UPDATE {} SET folder = {} WHERE folder = {} AND uid = {}",
+            table, sql_text(to), sql_text(from), uid
+        ))?;
+    }
+    db.flush()
+}
+
 pub fn move_message(base: &str, account_id: &str, from_folder: &str, to_folder: &str, uid: u32) {
     if let Some(db) = open_db(base, account_id) {
-        let _ = db.exec(&alloc::format!(
-            "UPDATE msg_body SET folder = {} WHERE folder = {} AND uid = {}",
-            sql_text(to_folder),
-            sql_text(from_folder),
-            uid
-        ));
-        let _ = db.exec(&alloc::format!(
-            "UPDATE msg_body_chunk SET folder = {} WHERE folder = {} AND uid = {}",
-            sql_text(to_folder),
-            sql_text(from_folder),
-            uid
-        ));
-        let _ = db.flush();
+        let _ = move_body_rows(&db, from_folder, to_folder, uid);
     }
 
     let old_path = message_path(base, account_id, from_folder, uid);
