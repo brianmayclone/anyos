@@ -28,12 +28,23 @@ public class Titles extends Queued {
     public static void main(String[] args) throws Exception {
         List<String> got = new ArrayList<>();
         List<Integer> progress = new ArrayList<>();
+        List<String> events = new ArrayList<>();
+        Thread ui = Thread.currentThread();
         boolean[] drained = {false};
         wire = new PipedOutputStream(LocalSocket.in);
         WebPage[] active = new WebPage[1];
-        WebPage page = new WebPage(view, link -> drained[0] = link.equals(BASE + "barrier"), got::add, value -> {
+        WebPage page = new WebPage(view, link -> drained[0] = link.equals(BASE + "barrier"), title -> {
+            events.add("title");
+            got.add(title);
+        }, value -> {
+            events.add("progress");
             progress.add(value);
             if (value == 77) active[0].load("replacement", BASE, "text/html", true);
+        }, offset -> {
+            expect(Thread.currentThread() == ui, "scroll outside UI thread");
+            expect(offset == active[0].verticalOffset(view.getHeight()), "scroll offset");
+            events.add("scroll " + offset);
+            if (offset == 900) active[0].load("from scroll", BASE, "text/html", true);
         });
         active[0] = page;
         try {
@@ -49,6 +60,7 @@ public class Titles extends Queued {
             expect(got.isEmpty() && page.title() == null, "title delivered before UI dispatch");
             expect(page.progress() == 0 && progress.isEmpty(), "progress before UI dispatch");
             expect(page.contentHeight() == 0, "height before UI dispatch");
+            expect(events.isEmpty(), "callback before UI dispatch");
             first.run();
             expect(page.contentHeight() == 1200, "first height");
             expect(page.progress() == 37, "round down");
@@ -57,7 +69,7 @@ public class Titles extends Queued {
             state(BASE, "Café", 100, 371);
             state(BASE, "Changed", 100, 371);
             state(BASE, "Changed", 100, 999);
-            // The reader may discard a duplicate before posting or on the UI thread.
+            // Every state reports the offset even if only title or progress changed.
             event("barrier").run();
             while (!drained[0]) next().run();
             expect("Changed".equals(page.title()) && got.equals(Arrays.asList("Café", "Changed")),
@@ -68,6 +80,9 @@ public class Titles extends Queued {
             next().run();
             expect(page.contentHeight() == 1560 && got.size() == 2 && progress.size() == 2,
                     "height-only change");
+            expect(events.equals(Arrays.asList("scroll 0", "progress", "title", "scroll 100",
+                    "scroll 100", "title", "scroll 100", "progress", "scroll 100")), "order " + events);
+            events.clear();
             state(BASE, "Stale", 100, 1000);
             Runnable stale = next();
             page.load("second", BASE, "text/html", true);
@@ -83,6 +98,7 @@ public class Titles extends Queued {
             expect(page.title() == null && got.size() == 2, "wrong address");
             expect(page.progress() == 0 && progress.size() == 2, "wrong address progress");
             expect(page.contentHeight() == 0, "wrong address height");
+            expect(events.isEmpty(), "scroll for stale state or wrong address");
             state(BASE, "Current", 0, 1000);
             next().run();
             expect("Current".equals(page.title()), "current title");
@@ -102,10 +118,18 @@ public class Titles extends Queued {
             expect(page.contentHeight() == 0, "height after callback replaced page");
             expect(page.title() == null && page.progress() == 0 && got.size() == 3,
                     "old title delivered after callback replaced page");
+            events.clear();
+            state(BASE, "Replaced during scroll", 1100, 660);
+            next().run();
+            request(4);
+            expect(page.title() == null && page.progress() == 0, "state after scroll replaced page");
+            expect(events.equals(Arrays.asList("scroll 900")), "stale callbacks after scroll " + events);
+            events.clear();
             state(BASE, "Closed", 0, 0);
             Runnable closed = next();
             page.close();
             closed.run();
+            expect(events.isEmpty(), "callbacks after close");
             expect(page.contentHeight() == 0, "height delivered after close");
             expect(!"Closed".equals(page.title()) && got.equals(Arrays.asList("Café", "Changed", "Current")),
                     "wrong title callbacks " + got);

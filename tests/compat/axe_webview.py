@@ -235,7 +235,7 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
@@ -306,8 +306,10 @@ def exercise_paging(guest, qmp, *, short=False):
     print("PASS AXE page steps, edge jumps and immediate reversals", center)
 
 
-RESIZE = [b"WEBVIEW_RESIZE_OK 1 317 883", b"WEBVIEW_RESIZE_OK 2 400 800",
-          b"WEBVIEW_RESIZE_OK 3 400 400", b"WEBVIEW_RESIZE_OK 4 400 0"]
+RESIZE = [b"WEBVIEW_RESIZE_OK 1 317 883", b"WEBVIEW_SCROLL_OK 0 883",
+          b"WEBVIEW_RESIZE_OK 2 400 800", b"WEBVIEW_SCROLL_OK 883 800",
+          b"WEBVIEW_RESIZE_OK 3 400 400", b"WEBVIEW_SCROLL_OK 800 400",
+          b"WEBVIEW_RESIZE_OK 4 400 0", b"WEBVIEW_SCROLL_OK 400 0"]
 
 
 def exercise_page_resize(guest, qmp):
@@ -317,7 +319,7 @@ def exercise_page_resize(guest, qmp):
     with pointer(guest, qmp) as mouse:
         for step, (color, height, dy) in enumerate(pictures, 1):
             mouse(center, "left-down", "left-up", (804, 410))
-            expected = RESIZE[step - 1]
+            expected = RESIZE[2 * step - 1]
             log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
             check(expected in log, f"wrong scroll metrics at step {step}")
             actual = wait_button(guest, f"extent-{step}", color, height=height, top=65 + dy)

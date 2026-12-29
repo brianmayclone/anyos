@@ -35,6 +35,7 @@ public final class WebPage {
     private final ValueCallback<String> navigation;
     private final ValueCallback<String> titleChanged;
     private final ValueCallback<Integer> progressChanged;
+    private final ValueCallback<Integer> scrollChanged;
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<Integer, ValueCallback<String>> pending = new ConcurrentHashMap<>();
     private volatile LocalSocket socket;
@@ -70,10 +71,11 @@ public final class WebPage {
     }
 
     public WebPage(WebView view, ValueCallback<String> navigation, ValueCallback<String> titleChanged,
-                   ValueCallback<Integer> progressChanged) {
+                   ValueCallback<Integer> progressChanged, ValueCallback<Integer> scrollChanged) {
         this.navigation = navigation;
         this.titleChanged = titleChanged;
         this.progressChanged = progressChanged;
+        this.scrollChanged = scrollChanged;
         this.view = view;
         writer.execute(() -> {
             try {
@@ -190,7 +192,8 @@ public final class WebPage {
         send(request);
     }
     public void draw(Canvas canvas) {
-        if (image != null) canvas.drawBitmap(image, 0, 0, null);
+        // Surf has already scrolled this viewport. Cancel Android's canvas offset.
+        if (image != null) canvas.drawBitmap(image, 0, view.getScrollY(), null);
     }
 
     public int verticalOffset(int viewportHeight) {
@@ -331,6 +334,9 @@ public final class WebPage {
                     if (closed || owner != document || !address.equals(owner.url)) return;
                     owner.contentHeight = height;
                     owner.scrollY = scrollY;
+                    scrollChanged.onReceiveValue(verticalOffset(view.getHeight()));
+                    // An app scroll listener can replace the document synchronously.
+                    if (closed || owner != document) return;
                     boolean changed = !title.equals(owner.title);
                     owner.title = title;
                     // Report completion only at 1000 thousandths.

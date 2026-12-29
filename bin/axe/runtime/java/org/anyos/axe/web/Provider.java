@@ -98,6 +98,7 @@ public final class Provider {
         private void clear() {
             if (page != null) page.close();
             page = null;
+            parent.setScrollYRaw(0);
             view.invalidate();
         }
 
@@ -135,7 +136,7 @@ public final class Provider {
                     if (chrome != null) chrome.onReceivedTitle(view, title);
                 }, progress -> {
                     if (chrome != null) chrome.onProgressChanged(view, progress);
-                });
+                }, y -> parent.super_scrollTo(view.getScrollX(), y));
                 if (view.getWidth() > 0 && view.getHeight() > 0)
                     page.resize(view.getWidth(), view.getHeight());
             }

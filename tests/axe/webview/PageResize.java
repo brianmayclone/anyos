@@ -7,6 +7,21 @@ import android.widget.FrameLayout;
 /** Grow a bottom-aligned viewport, then take a single step back. */
 public class PageResize extends Paging {
     private int step;
+    private int reported;
+
+    @Override public void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        int[] positions = {0, 883, 800, 400, 0};
+        page.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+            if (++reported >= positions.length || reported != step || view != page
+                    || oldY != positions[reported - 1] || y != positions[reported]
+                    || y != view.getScrollY() || !page.matches(y)) {
+                Log.e("WEBVIEW_TEST", "WEBVIEW_FAILED scroll " + oldY + " " + y);
+                return;
+            }
+            Log.i("WEBVIEW_TEST", "WEBVIEW_SCROLL_OK " + oldY + " " + y);
+        });
+    }
 
     @Override protected int viewportHeight() { return 317; }
 

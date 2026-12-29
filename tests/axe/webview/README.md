@@ -284,6 +284,14 @@ the first step back both saw 800. The button centers in the five pictures
 were at screen y coordinates 94, 111, 194, 294 and 94. Each button had
 11,813 pixels of the expected color. Both exits were zero.
 
+The extended PageResize probe also checks Android scroll listener calls
+and `getScrollY()` against each old and new position. The Android offset
+tracks Surf's asynchronous STATE reports. A page step can therefore
+change the scroll delegate's estimate before the listener fires. Android
+translates the canvas by the negative offset, so AXE draws the already
+scrolled viewport at the corresponding positive offset. Direct Android
+`scrollTo` calls are outside this test.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate

@@ -27,7 +27,7 @@ public class Rejected extends Pictures {
         boolean late = mode.equals("late") || mode.equals("static");
         wire = new PipedOutputStream(LocalSocket.in);
         boolean[] drained = {false};
-        WebPage page = new WebPage(view, link -> drained[0] = link.equals(BASE + "barrier"), title -> {}, progress -> {});
+        WebPage page = new WebPage(view, link -> drained[0] = link.equals(BASE + "barrier"), title -> {}, progress -> {}, scroll -> {});
         try {
             request(1);
             inject(report(0x10001,4).putInt(1));

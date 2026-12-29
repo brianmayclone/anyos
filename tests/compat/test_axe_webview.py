@@ -50,7 +50,7 @@ class WebViewTest(unittest.TestCase):
         guest = Mock()
         centers = [(401, 94), (401, 111), (401, 194), (401, 294), (401, 94)]
         with patch.object(web, "pointer"), patch.object(web, "wait_button") as button:
-            guest.wait.side_effect = web.RESIZE
+            guest.wait.side_effect = web.RESIZE[1::2]
             button.side_effect = centers
             web.exercise_page_resize(guest, None)
             self.assertEqual([c.kwargs["height"] for c in button.call_args_list],
@@ -58,7 +58,7 @@ class WebViewTest(unittest.TestCase):
             for index in (2, 3):
                 stale = centers.copy()
                 stale[index] = (401, stale[index][1] - 83)
-                guest.wait.side_effect = web.RESIZE
+                guest.wait.side_effect = web.RESIZE[1::2]
                 button.side_effect = stale
                 with self.assertRaisesRegex(RuntimeError, f"resize step {index}"):
                     web.exercise_page_resize(guest, None)
