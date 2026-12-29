@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 //! Opens a page in another browser. Google does not let people sign in with
-//! Surf, so a bar above the page offers this when Google has refused. The
-//! other browser only gets the address, no cookies and nothing that was typed.
+//! Surf, so a bar above the page offers this when Google has refused, or when
+//! another program opens such a sign-in. The other browser only gets the
+//! address, no cookies and nothing that was typed.
 
 mod rules;
 
@@ -21,7 +22,10 @@ const STORE: &str = "/Applications/App Store.app";
 pub(crate) struct Notice {
     shown: Option<(u32, Why)>,
     /// The page that opened this tab for a sign-in.
-    pub(crate) opened_by: Option<String>,
+    opened_by: Option<String>,
+    /// The address with which another program started Surf. It can hold
+    /// secrets of a sign-in and must not be shown or logged.
+    given: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,9 +93,36 @@ extern "C" fn collect(_: u64) {
     update();
 }
 
+/// Another program wants this address opened in the tab.
+pub(crate) fn given(index: usize, url: &str) {
+    crate::state().tabs[index].other_browser.given = Some(url.into());
+}
+
+/// What a tab that a page opens has to know about that page.
+pub(crate) fn for_popup(index: usize) -> Notice {
+    let given = asked_by_program(index).map(String::from);
+    Notice { shown: None, opened_by: address(index), given }
+}
+
+/// The address from another program, as long as the tab shows its page or is
+/// at Google because of it.
+fn asked_by_program(index: usize) -> Option<&'static str> {
+    let tab = crate::state().tabs.get(index)?;
+    let given = tab.other_browser.given.as_deref()?;
+    let url = address(index)?;
+    let page = if rules::is_google(rules::server(&url)) {
+        let Some(earlier) = tab.earlier().find(|url| !rules::is_google(rules::server(url))) else { return Some(given) };
+        earlier.into()
+    } else {
+        url
+    };
+    rules::same_page(&page, given).then_some(given)
+}
+
 /// A page has arrived in this tab.
 pub(crate) fn arrived(index: usize, url: &crate::http::Url, status: u16) {
-    if rules::refused(&url.host, &url.path, status) {
+    let sign_in = || asked_by_program(index).is_some() && address(index).is_some_and(|page| rules::signs_in(&page));
+    if rules::refused(&url.host, &url.path, status) || sign_in() {
         note(index, Why::Google);
     }
 }
@@ -112,6 +143,10 @@ fn address(index: usize) -> Option<String> {
 /// The page to open elsewhere. While signing in, an address can hold secrets
 /// or be of use only once. Then it is the start page of the server.
 fn target(index: usize) -> Option<String> {
+    // The program waits for exactly this sign-in, which has not begun here.
+    if let Some(given) = asked_by_program(index) {
+        return rules::handed_over(given);
+    }
     let tab = crate::state().tabs.get(index)?;
     let google = tab.current_url.as_ref().is_some_and(|url| rules::is_google(&url.host));
     // A sign-in that began here cannot go on there. Start at the page that

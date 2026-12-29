@@ -305,6 +305,8 @@ struct AppState {
     /// Startup URL delayed until the first dock layout has produced a real
     /// content viewport.
     pending_start_url: Option<String>,
+    /// That address comes from the command line and not from the settings.
+    start_url_given: bool,
 }
 
 static mut STATE: Option<AppState> = None;
@@ -838,6 +840,9 @@ fn run_pending_start_navigation() {
         st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
         let text = st.tabs[st.active_tab].url_text.clone();
         ui::show_address(&text);
+        if st.start_url_given {
+            other_browser::given(st.active_tab, &url);
+        }
         crate::surf_log!("[surf] startup navigation after initial viewport resize");
         tab::navigate(&url);
     } else {
@@ -1175,6 +1180,7 @@ fn main() {
             config: surf_config,
             bookmarks: surf_bookmarks,
             pending_start_url,
+            start_url_given: !arg_url.is_empty(),
         });
     }
 

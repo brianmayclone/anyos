@@ -4,7 +4,7 @@
 //! When Google has refused to sign in with Surf, and which address another
 //! browser gets.
 
-use alloc::{format, string::String};
+use alloc::{format, string::{String, ToString}};
 
 const GOOGLE: &str = "accounts.google.com";
 
@@ -12,6 +12,34 @@ const GOOGLE: &str = "accounts.google.com";
 pub fn refused(host: &str, path: &str, status: u16) -> bool {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     is_google(host) && (status == 403 && path == "/gsi/client" || path.split('/').any(|part| part == "rejected"))
+}
+
+/// This page signs in with Google or leads there. Many programs open a page of
+/// their own service first, such as `/login/google`, which only then goes on.
+pub fn signs_in(url: &str) -> bool {
+    const SIGN: [&str; 9] = ["login", "signin", "logon", "auth", "oauth", "oauth2", "authorize", "sso", "connect"];
+    const PROVIDER: [&str; 6] = ["provider", "connection", "idp", "identity_provider", "kc_idp_hint", "strategy"];
+    let server = server(url);
+    if is_google(server) {
+        return true;
+    }
+    let lower = url.to_ascii_lowercase();
+    let lower = lower.split('#').next().unwrap_or_default();
+    let (page, query) = lower.split_once('?').unwrap_or((lower, ""));
+    let path = page.split('/').skip(3);
+    let is_sign = |word: &str| SIGN.contains(&word);
+    // A longer name is the title of an article.
+    let mut named = path.clone().map(|part| part.split(['-', '_', '.'])).filter(|words| words.clone().count() <= 3);
+    let google = named.any(|mut words| words.any(|word| word == "google"))
+        || query.split('&').filter_map(|field| field.split_once('=')).any(|(name, value)| PROVIDER.contains(&name) && value.starts_with("google"));
+    google && (path.flat_map(|part| part.split(['-', '_', '.'])).any(is_sign)
+        || server.to_ascii_lowercase().split('.').any(|part| is_sign(part) || part == "accounts"))
+}
+
+/// Both addresses name the same page, whatever follows it.
+pub fn same_page(one: &str, other: &str) -> bool {
+    let path = |url: &str| url.split(['?', '#']).next().map(|page| page.splitn(4, '/').nth(3).unwrap_or_default().to_string());
+    same_site(one, other) && path(one) == path(other)
 }
 
 pub fn is_google(host: &str) -> bool {
@@ -53,5 +81,5 @@ pub fn handed_over(url: &str) -> Option<String> {
             word.push_str(&format!("%{byte:02X}"));
         }
     }
-    (word.len() <= 2048).then_some(word)
+    (word.len() <= 3000).then_some(word)
 }

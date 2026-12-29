@@ -45,3 +45,25 @@ fn the_server_of_an_address() {
         assert_eq!(server(url), name);
     }
 }
+
+#[test]
+fn a_sign_in_with_google_is_known_by_its_address() {
+    for url in ["https://accounts.google.com/o/oauth2/v2/auth?client_id=1", "https://a.example/login/app-google-auth?x=1",
+        "https://a.example/auth/google", "https://a.example/users/auth/google_oauth2", "https://auth.a.example/google/start",
+        "https://a.example/authorize?client_id=1&connection=google-oauth2", "https://a.example/oauth/start?Provider=Google"]
+    {
+        assert!(signs_in(url), "{url}");
+    }
+    for url in ["https://a.example/login", "https://a.example/auth/github", "https://a.example/news/google", "https://www.google.com/login",
+        "https://a.example/blog/how-to-login-with-google", "https://a.example/login?next=/google", "https://a.example/search?q=google+login",
+        "https://a.example/login#google", "https://google.a.example/login", "https://a.example/author/googled", ""]
+    {
+        assert!(!signs_in(url), "{url}");
+    }
+}
+
+#[test]
+fn a_page_stays_the_same_with_another_query() {
+    assert!(same_page("https://a.example/x?state=1", "https://A.example/x#y") && same_page("https://a.example", "https://a.example/?q"));
+    assert!(!same_page("https://a.example/x", "https://a.example/y") && !same_page("https://a.example/x", "https://b.example/x"));
+}

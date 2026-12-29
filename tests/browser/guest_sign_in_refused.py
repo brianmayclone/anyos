@@ -3,7 +3,11 @@
 
 Two local sites load the script of Google's button, one in its document and
 one with a script. The answer comes from Google itself, once for each site.
-Nothing is typed there and nobody signs in."""
+Nothing is typed there and nobody signs in.
+
+Then another program opens addresses, as programs do for a sign-in: a page of
+its own service that names Google, one that leads on to Google, and one that
+has nothing to do with Google."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
@@ -21,6 +25,7 @@ PAGES = {
     "script": f'<script>const s=document.createElement("script");s.src="{BUTTON}";document.head.append(s)</script>',
     "none": "",
 }
+SECRET = "fdc1b7e2"
 TOP = (300, 128, 700, 158)
 
 
@@ -30,7 +35,10 @@ class Site(BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = f"<!doctype html><title>{self.server.page}</title><style>body{{background:#1c9957}}</style>{PAGES[self.server.page]}"
-        self.send_response(200 if self.path == "/" else 404)
+        path = self.path.split("?")[0]
+        self.send_response(302 if path == "/start" else 200 if path in ("/", "/login", "/login/app-google-auth") else 404)
+        if path == "/start":
+            self.send_header("Location", "https://accounts.google.com/")
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         self.wfile.write(body.encode())
@@ -91,6 +99,18 @@ def main():
             check(not covered("6-again"), "The bar came back on a site where it was closed")
             go("document")
             check(covered("7-other"), "Closing the bar on one site closed it on another")
+            for tag, path, wanted in [("8-plain", "/login", False), ("9-between", "/login/app-google-auth", True),
+                                      ("10-leads", "/start", True)]:
+                guest.key("alt-f4")
+                time.sleep(3)
+                guest.enter(f"/Applications/Surf.app http://10.0.2.2:{servers['none'].server_port}{path}?state={SECRET}")
+                time.sleep(12)
+                check(covered(tag) == wanted, f"Wrong bar for a program that opens {path}")
+                if tag == "9-between":
+                    go("none")
+                    check(not covered("9-left"), "The bar stayed after the sign-in was left")
+        for log in args.output.glob("*.log"):
+            check(SECRET.encode() not in log.read_bytes(), "An address of a sign-in is in the system log")
     finally:
         for server in servers.values():
             server.shutdown()
