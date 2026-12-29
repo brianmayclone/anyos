@@ -42,6 +42,12 @@ von Forger. Ein Test prüft, dass `anysky` und `libanysky` nichts davon einbinde
 
 ## Optik: zwei Ansichten derselben Fabrik
 
+![Vorlage: Luftschiff im Gewitter](../images/anysky-vorlage.png)
+
+**Vorlage für die Werkansicht** ist dieses Bild: realistisch statt gezeichnet, patiniertes Kupfer, Messing
+und genietetes Eisen, ein grünblauer Gewitterhimmel, Regen, warmes Licht auf Metall und grün leuchtende
+Zeichen, Lampen und Kabel. Daran wird jedes Gebäude und jedes Fahrzeug gemessen.
+
 | | Werkansicht | Signalansicht |
 | --- | --- | --- |
 | Richtung | Steampunk und Makerwerkstatt | Matrix |
