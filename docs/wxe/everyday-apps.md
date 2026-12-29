@@ -1132,6 +1132,39 @@ caption runs also passed wraparound, disabled peer, singleton and
 reserved arrow checks. These results cover a static caption only.
 Other mixed groups and installer behavior remain untested.
 
+#### Returning to the selected radio with Tab (#2784)
+
+The `dialog-arrows-tab` probe checks the five `WS_TABSTOP` bits and
+calls `GetNextDlgTabItem` from the two neighboring groups, forward
+from the first and backward from the last. It also offers a forward
+Tab directly to `IsDialogMessageA/W`. Each arrow case sets up its own
+starting selection and focus.
+
+On a private 0.6.8685 overlay with #2780 the initial checks passed.
+After Right moved selection to the second radio, both searches, the
+style check and the combined Tab check failed. The separate Left case
+passed. PE32+ and PE32 both exited 224.
+
+Updating the automatic radio's tab stop on `BM_SETCHECK` in the PE
+window data and WXEUI fixed both direct probes. With queued input,
+PE32 still handled all twelve Tab presses without reaching the
+selected radio. Marks and command counts were correct. PE32 now
+uses the focused child as the starting point for Tab addressed to
+the dialog, as it already does for arrows.
+
+For `dialog-arrows-tab-key`, send Tab from the first group and
+Shift+Tab from the last, initially and after each of Right and Left.
+Then send Down, Up, Right, Left and Right as in the arrow probe.
+Repeat for W. The host recorded the QEMU key combinations. The guest
+checked the resulting focus, selection and command count.
+
+The final run passed all 24 returns, twelve in each direction across
+both widths and both API variants. All six programs exited 0, including
+the two direct probes and the manual radio arrow controls. The queued
+programs also verified arrow delivery to subclasses requesting it.
+The test did not sample Shift state independently or check tab stops
+after mouse, Space or mnemonic activation.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above

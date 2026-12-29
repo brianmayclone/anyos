@@ -1337,6 +1337,10 @@ impl Controls {
                     return Some(0);
                 }
                 0xf1 if child.transparent() && b < 2 + matches!(child.button_type, 5 | 6) as u32 => {
+                    // NEXT_DLG_TAB must follow the checked automatic radio.
+                    if child.kind == BUTTON && child.button_type == 9 {
+                        child.tab_stop = b != 0;
+                    }
                     child.mark.set(b);
                     ctrl.set_state((b != 0) as u32);
                     return Some(0);

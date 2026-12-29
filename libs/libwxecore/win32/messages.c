@@ -588,6 +588,15 @@ enum {
     DWL_DLGPROC = 4,
     DWL_USER = 8
 };
+// GetNextDlgTabItem reads this style from the PE32 owner table.
+void wxe_radio_tab_stop(u32 h, u32 checked) {
+    enter();
+    Owner *o = find_window(h);
+    if (o && o->tid == me() && o->info.button && (o->info.style & 15) == 9)
+        o->info.style = (o->info.style & ~0x10000u) | (checked << 16);
+    leave();
+}
+
 // Copy the current procedure under the queue lock, then invoke it with
 // the lock released. The kernel knows only the original class procedure.
 u32 wxe_button_dialog_code(u32 hwnd) {

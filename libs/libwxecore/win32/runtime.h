@@ -40,6 +40,7 @@ void wxe_end_button(const u32 *pixels);
 int wxe_drawn_control(u32 h, u32 **pixels, u32 *width, u32 *height);
 void unbind_window(u32 h);
 void wxe_finish_input(u32 h, u32 token);
+void wxe_radio_tab_stop(u32 h, u32 checked);
 u32 wxe_button_dialog_code(u32 hwnd);
 int wxe_dialog_target(u32 dialog, u32 target);
 u32 __stdcall GetNextDlgTabItem(u32 dialog, u32 current, int back);

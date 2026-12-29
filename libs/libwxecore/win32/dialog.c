@@ -693,6 +693,7 @@ int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
     if (msg == 0x81 || msg == 1) return msg == 0x81;
     if (msg == 0x46) return 0;
     if (msg == 0x47) return placed(hwnd, PTR(l));
+    if (msg == 0xf1 && w <= 1) wxe_radio_tab_stop(hwnd, w); // BM_SETCHECK
     if (msg == 0x87) return wxe_button_dialog_code(hwnd); // WM_GETDLGCODE
     if (msg == 0x449 && wxe_richedit_target(hwnd)) return edit_stream_in(hwnd, w, PTR(l)); // EM_STREAMIN
     if (msg == 0x170 || msg == 0x171)
@@ -811,7 +812,7 @@ static int dialog_key(u32 window, const u32 *msg) {
     Session *s = dialog_for(window);
     if (s && target == window && s->focus && wxe_dialog_target(window, s->focus))
         target = s->focus;
-    if (key >= 0x25 && target == window) {
+    if ((key == 9 || key >= 0x25) && target == window) {
         u32 focus = GetFocus();
         if (focus && wxe_dialog_target(window, focus)) target = focus;
     }
