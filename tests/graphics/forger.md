@@ -414,6 +414,28 @@ and that a read error after writing prevented conversion. The guest cases
 used prepared files and directories. They did not simulate a power loss
 or concurrent writers.
 
+For a keyboard check, list two copies of the legacy world in
+`worlds/index.json`. Block the backup path of the first with a directory
+and leave the second free. On the same guest and build, starting with
+`--fps-log --size=800x600`, Enter opened **Worlds** and three Tab presses
+selected the first world. Two presses of Enter each produced a backup
+error in the log. The list stayed open with “The world could not be
+loaded.” Down selected the second world. The message remained visible
+until Enter opened that world and the **Look around** tutorial appeared.
+This checks recovery by choosing another world in the same process.
+
+The separate Forger port at `ef848931c532` imported the complete anyOS
+source selection from `5439f8562811` with `tools/fetch_anyos.py --from`.
+The port's file adapter returns `std::io::Result`, so its missing-file
+check uses `ErrorKind::NotFound`. Both offline checks passed with warnings.
+
+```sh
+cargo check --offline --locked --target x86_64-unknown-linux-gnu -p forger -p forger_server
+cargo check --offline --locked --target wasm32-wasip1-threads -p forger --no-default-features --features native
+```
+
+These checks cover compilation only. The keyboard test ran on anyOS.
+
 #### Terrain, trees and ground cover
 
 The showcase generates two 512×512 atlases at startup, with tiles
