@@ -233,14 +233,14 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
 
 
 def finish_offline(guest, expected):
-    """Call after closing the Titles or Encoded window in a fresh guest."""
+    """Call after closing the test window in a fresh guest."""
     wait_service_exit(guest)
     return verify_offline(guest.log.read_bytes(), expected)
 
@@ -280,3 +280,19 @@ def exercise_titles(guest, qmp):
     check(re.findall(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS)_OK [^\r\n]*", log) == TITLES
           and b"WEBVIEW_FAILED" not in log, "wrong title sequence")
     print("PASS AXE titles and document growth at fixed viewport height", center)
+
+
+PAGING = [f"WEBVIEW_PAGING_OK {step}".encode() for step in range(1, 5)]
+
+
+def exercise_paging(guest, qmp):
+    """Check page steps, both edge jumps and the return values at both ends."""
+    center = wait_button(guest, "paging-0", RED)
+    with pointer(guest, qmp) as mouse:
+        for step, color in enumerate((GREEN, YELLOW, (0, 0, 255), RED), 1):
+            mouse(center, "left-down", "left-up", (804, 410))
+            expected = PAGING[step - 1]
+            log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(expected in log, f"page move {step} failed")
+            check(wait_button(guest, f"paging-{step}", color) == center, "wrong page offset")
+    print("PASS AXE page steps and edge jumps", center)

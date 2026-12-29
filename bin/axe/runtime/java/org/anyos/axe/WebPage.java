@@ -47,6 +47,7 @@ public final class WebPage {
         String title;
         int progress;
         int contentHeight;
+        int scrollY;
         Document(String url) { this.url = url; }
     }
     private volatile Document document = new Document(null);
@@ -192,6 +193,16 @@ public final class WebPage {
         if (image != null) canvas.drawBitmap(image, 0, 0, null);
     }
 
+    // Surf owns the scroll position. Use the last reported offset for edge checks.
+    public boolean pageScroll(boolean down, boolean edge, int viewportHeight) {
+        if (closed || viewportHeight <= 0 || document.contentHeight <= viewportHeight) return false;
+        int bottom = document.contentHeight - viewportHeight;
+        if (down ? document.scrollY >= bottom : document.scrollY <= 0) return false;
+        int y = edge ? (down ? bottom : 0) : (down ? viewportHeight : -viewportHeight);
+        send(frame(SCROLL, 0, 0, y, edge ? 0 : 1));
+        return true;
+    }
+
     public boolean scroll(MotionEvent event) {
         if (closed || event.getActionMasked() != MotionEvent.ACTION_SCROLL) return false;
         float factor = ViewConfiguration.get(view.getContext()).getScaledVerticalScrollFactor();
@@ -286,6 +297,7 @@ public final class WebPage {
                     document.title = previous.title;
                     document.progress = previous.progress;
                     document.contentHeight = previous.contentHeight;
+                    document.scrollY = previous.scrollY;
                     previous = null;
                     if (deferred != null) {
                         image = deferred;
@@ -302,11 +314,13 @@ public final class WebPage {
                 if (progress < 0 || progress > 1000 || (b.getInt() & ~1) != 0 || (b.getInt() & ~1) != 0)
                     throw new IOException("Invalid web state");
                 // At the supported scale (1000), Surf's document height is in CSS pixels.
+                int scrollY = b.getInt(b.limit() - 12);
                 int height = b.getInt(b.limit() - 4);
                 if (height < 0) throw new IOException("Invalid web content height");
                 view.post(() -> {
                     if (closed || owner != document || !address.equals(owner.url)) return;
                     owner.contentHeight = height;
+                    owner.scrollY = scrollY;
                     boolean changed = !title.equals(owner.title);
                     owner.title = title;
                     // Report completion only at 1000 thousandths.

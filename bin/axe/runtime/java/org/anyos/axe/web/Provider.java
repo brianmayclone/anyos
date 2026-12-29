@@ -181,6 +181,10 @@ public final class Provider {
                 case "getTitle": return page == null ? null : page.title();
                 case "getProgress": return page == null ? 0 : page.progress();
                 case "getContentHeight": return page == null ? 0 : page.contentHeight();
+                case "pageUp":
+                case "pageDown":
+                    return page != null && page.pageScroll("pageDown".equals(method.getName()),
+                            (boolean) args[0], view.getHeight());
                 case "getScale": return 1f;
                 case "destroy": destroyed = true; clear(); break;
                 case "clearView": clear(); break;
