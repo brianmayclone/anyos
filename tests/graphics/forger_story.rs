@@ -262,11 +262,11 @@ fn villages_along_the_line_are_supplied() {
     assert_eq!(s.business(Taker::Stop(5), |_| 0).map(|t| t.number), Some(97), "nothing but the errand");
     assert_eq!(s.business(Taker::Stop(9), |_| 0).map(|t| t.number), None);
     assert_eq!(s.business(Who::Kasper, |_| 0).map(|t| t.number), Some(20));
-    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Ok((block::COAL_ORE, 120)));
-    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Err(Refused::Lacks(block::GLASS, 24)));
+    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Ok((block::COAL_ORE, 60)));
+    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Err(Refused::Lacks(block::GLASS, 12)));
     assert_eq!(s.hand(Taker::Stop(4), |id| if id == block::COAL_ORE { 50 } else { 0 }), Ok((block::COAL_ORE, 50)));
     let kept = Story::unpack(&s.pack()).unwrap();
-    assert_eq!((kept.handed(20, 0), kept.handed(20, 6)), (120, 50));
+    assert_eq!((kept.handed(20, 0), kept.handed(20, 6)), (60, 50));
 }
 
 /// Water and a storm are over once they were seen, also after a save.
@@ -300,7 +300,7 @@ fn the_first_light_comes_goes_and_comes_back() {
     assert_eq!(only(&mut s, block::SWITCH, 1), 1);
     assert!(s.decide(POWER, 1));
     assert_eq!(s.check(&NOTHING)[0].number, 35);
-    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 200)));
+    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 96)));
     assert_eq!(s.check(&Facts { works: &|_| 9, power: 199.0, ..NOTHING }).len(), 0);
     assert_eq!(s.check(&Facts { power: 240.0, ..NOTHING })[0].number, 37);
     let light = |s: &mut Story, lit: u16| s.check(&Facts { lit, ..NOTHING }).iter().map(|t| t.number).collect::<Vec<_>>();
@@ -374,7 +374,7 @@ fn the_old_core_is_shut_in_and_the_leaks_are_closed() {
     let mut s = Story::unpack(&b).unwrap();
     assert_eq!((s.chapter(), s.open().filter(|t| !t.side).map(|t| t.number).collect::<Vec<_>>()), (6, vec![54, 55]));
     // The mine and the store may be done in any order.
-    assert_eq!(s.hand(Who::Runa, |_| 99), Ok((block::PITCH, 12)));
+    assert_eq!(s.hand(Who::Runa, |_| 99), Ok((block::PITCH, 8)));
     assert_eq!(s.check(&Facts { depth: 61.0, ..NOTHING })[0].number, 54);
     assert!(s.check(&Facts { carries: &|_| 99, stands: &|_| 200, ..NOTHING }).is_empty(), "nobody knows how to mix it");
     assert_eq!(s.check(&Facts { carries: &|_| 99, stands: &|_| 200, known: 1 << 4, ..NOTHING })[0].number, 55);

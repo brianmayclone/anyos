@@ -2,6 +2,8 @@
 //! talks and races of their own, and guests only see what the server tells.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "campaign/opening.rs"]
+mod opening;
 #[path = "../../libs/libforger/src/tokamak.rs"]
 mod tokamak;
 #[path = "../../libs/libforger/src/reactor.rs"]
