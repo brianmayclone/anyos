@@ -386,11 +386,26 @@ fn update_lights() {
     let _ = super::class_control_out(address, controller, speed, max, &setup, &[lights]);
 }
 
+/// The detailed log tells when keys and movements had to wait. A key that is
+/// pressed and released meanwhile may get lost.
+fn note_pause(devices: usize) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    /// When they were asked last, 0 without any
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let now = crate::arch::x86::pit::get_ticks();
+    let last = LAST.swap(if devices == 0 { 0 } else { now.max(1) }, Ordering::Relaxed);
+    let pause = now.wrapping_sub(last);
+    if last != 0 && pause >= 50 {
+        crate::serial_verbose_println!("[USB-HID] nobody asked for {} ms", pause);
+    }
+}
+
 /// Poll all registered HID devices via interrupt IN transfers.
 /// Called from the USB poll thread at ~10ms intervals.
 pub fn poll_all() {
     update_lights();
     let mut devs = HID_DEVICES.lock();
+    note_pause(devs.len());
     for idx in 0..devs.len() {
         let dev = &mut devs[idx];
         let mut buf = [0u8; 1024];

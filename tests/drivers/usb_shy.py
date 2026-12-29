@@ -179,6 +179,8 @@ def main():
         found = False
     held = max((int(ms) for ms in re.findall(r"xHCI: lock held (\d+) ms", log)), default=0)
     print(f"All USB devices waited for up to {held} ms")
+    pause = max((int(ms) for ms in re.findall(r"USB-HID\] nobody asked for (\d+) ms", log)), default=0)
+    print(f"Keyboards and mice waited for up to {pause} ms")
     print(f"{'PASS' if found else 'FAIL'} {args.kind}: {device.resets} resets, {device.refused} questions without an answer")
     return not found
 
