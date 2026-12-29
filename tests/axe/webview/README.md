@@ -292,6 +292,12 @@ translates the canvas by the negative offset, so AXE draws the already
 scrolled viewport at the corresponding positive offset. Direct Android
 `scrollTo` calls are outside this test.
 
+On 0.6.8685 the extended probe received four listener calls in order.
+The old and new positions formed the sequence 0 → 883 → 800 → 400 → 0.
+Each callback saw its new value in `getScrollY()`. The five button
+centers and pixel counts matched the earlier PageResize run. Window
+and service both exited with status 0.
+
 Launch `PageClear` with `exercise_page_clear` and
 `finish_offline(guest, CLEAR)`. The first tap jumps to the last section.
 After its yellow button appears, the second tap checks the Android offset
