@@ -1459,3 +1459,47 @@ The guest log must show the two message exchanges per connected tab
 in order, followed by four null-opener observations. The servers must
 see one parent request and eight child requests, excluding favicons.
 All messages and pages are synthetic.
+
+## Returning to an application (#2523)
+
+The [loopback exercise](live-sites.md#local-callback-chain-2026-12-29-2523)
+checks HTTP delivery to a listener. The popup test checks two browser
+tabs. Neither identifies the installed application that should receive
+a custom URI.
+
+### Interface still needed
+
+* [Surf's URL filter](../../libs/libwebview/src/url_privacy.rs) decides
+  what to display and record. A match supplies no recipient identity.
+* [File associations](../../libs/libopen/src/registry.rs) select programs
+  by file extension or MIME type. [Opening a file](../../libs/libopen/src/start.rs)
+  expects a filesystem path. A file association cannot establish who
+  owns a callback scheme.
+* [Session launch](../../system/compositor/sessionhost/src/launch.rs)
+  receives an application path and arguments from its caller. The caller
+  has already selected the path by then.
+
+Before connecting Surf, agree with the session and application teams on
+how the system verifies an installed recipient and remembers the user's
+choice for this return. The page must never supply an executable path.
+Keep the callback out of command arguments and file associations.
+
+### Acceptance test for that interface
+
+Use two local test applications and a synthetic return value. Record
+only counts and equality checks. Keep the issue open until these cases
+have run in a guest.
+
+| Action | Expected result |
+| --- | --- |
+| Select the verified first app and complete one return | It receives the exact test value once. The second app receives nothing. |
+| Cancel the choice or remove the selected app before returning | Neither app receives the value. No alternate app starts. |
+| Repeat an already completed return | No second delivery. |
+| Inspect an unrelated tab, serial output and saved history after restart | No synthetic return marker appears. |
+
+Record browser navigation, recipient selection, application launch and
+receipt separately so a launch failure can be distinguished from a
+missing callback.
+
+See the [application return proposal](app-return.md) for callers, ownership
+and additional guest checks.
