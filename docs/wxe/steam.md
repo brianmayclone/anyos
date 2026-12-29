@@ -310,9 +310,9 @@ write time as a substitute for creation time in direct queries. The directory
 entry supplies only the last write time, and `write_find_entry` leaves the
 other two fields at zero. Zero represents 1 January 1601 in FILETIME.
 The probe does not establish which field or query the game uses.
-The separate PE32 CRT probe in `windows_crt_search32.c` (#2578) checks
-the current zero fields in its optional `times` mode. Review those expectations
-when changing directory timestamps.
+The optional `times` mode of `windows_crt_search32.c` (#2578) expects zero
+for both missing Win32 FILETIME fields and −1 for each corresponding CRT
+timestamp. Review those expectations when changing directory timestamps.
 
 ## Back to the Future offline
 
