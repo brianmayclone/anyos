@@ -286,49 +286,34 @@ impl TcpStream {
     /// Read a single line (terminated by \r\n or \n).
     /// Returns the line without the trailing newline.
     pub fn recv_line(&mut self) -> Result<String, ConnError> {
+        self.recv_line_with_end().map(|(line, _)| line)
+    }
+
+    /// The second result is true only when the line feed was consumed.
+    /// IMAP must distinguish a complete response from a prefix at EOF or
+    /// at the buffer limit, even if the prefix already contains a status.
+    pub(super) fn recv_line_with_end(&mut self) -> Result<(String, bool), ConnError> {
         let mut line = Vec::with_capacity(512);
 
         loop {
-            // Check buffered data for newline
             while self.read_pos < self.read_len {
                 let b = self.read_buf[self.read_pos];
                 self.read_pos += 1;
-
                 if b == b'\n' {
-                    // Strip trailing \r
                     if line.last() == Some(&b'\r') {
                         line.pop();
                     }
-                    // Try UTF-8 first, fall back to Latin-1
-                    return Ok(match core::str::from_utf8(&line) {
-                        Ok(s) => String::from(s),
-                        Err(_) => {
-                            // Latin-1 fallback: decode each byte as Unicode code point
-                            let mut s = String::with_capacity(line.len());
-                            for &b in &line {
-                                s.push(b as char);
-                            }
-                            s
-                        }
-                    });
+                } else {
+                    line.push(b);
+                    if line.len() <= 65536 {
+                        continue;
+                    }
                 }
-
-                line.push(b);
-
-                // Safety limit
-                if line.len() > 65536 {
-                    return Ok(match core::str::from_utf8(&line) {
-                        Ok(s) => String::from(s),
-                        Err(_) => {
-                            // Latin-1 fallback
-                            let mut s = String::with_capacity(line.len());
-                            for &b in &line {
-                                s.push(b as char);
-                            }
-                            s
-                        }
-                    });
-                }
+                // Try UTF-8 first, fall back to Latin-1.
+                let text = String::from_utf8(line).unwrap_or_else(|err| {
+                    err.into_bytes().into_iter().map(char::from).collect()
+                });
+                return Ok((text, b == b'\n'));
             }
 
             // Need more data
@@ -366,7 +351,7 @@ impl TcpStream {
             if n == 0 {
                 // Connection closed - return what we have
                 if !line.is_empty() {
-                    return Ok(String::from(core::str::from_utf8(&line).unwrap_or("")));
+                    return Ok((String::from(core::str::from_utf8(&line).unwrap_or("")), false));
                 }
                 return Err(ConnError::Closed);
             }

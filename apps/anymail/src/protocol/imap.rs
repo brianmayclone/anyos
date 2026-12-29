@@ -309,7 +309,7 @@ impl ImapClient {
             }
             // Consume the whole literal even for unrelated responses. A UID
             // may precede the body or follow it on the closing line.
-            let tail = stream.recv_line()?;
+            let tail = literal_line(stream)?;
             if !complete_fetch_tail(&tail) {
                 return Err(ImapError::ParseError(String::from("Incomplete FETCH response")));
             }
@@ -657,7 +657,7 @@ impl ImapClient {
 
     /// Send a command and return (untagged_lines, tagged_response).
     fn command_full(&mut self, cmd: &str) -> Result<(Vec<String>, String), ImapError> {
-        self.command_map(cmd, |_, line| Ok(Some(line)))
+        self.command_map(cmd, |stream| Ok(stream.recv_line()?), |_, line| Ok(Some(line)))
     }
 
     /// Never reuse a stream with unread literal data. A completed NO or
@@ -667,7 +667,7 @@ impl ImapClient {
         cmd: &str,
         read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
     ) -> Result<Vec<T>, ImapError> {
-        let (items, tagged) = self.command_map(cmd, read).inspect_err(|_| {
+        let (items, tagged) = self.command_map(cmd, literal_line, read).inspect_err(|_| {
             self.stream = None;
             self.selected_folder = None;
         })?;
@@ -680,6 +680,7 @@ impl ImapClient {
     fn command_map<T>(
         &mut self,
         cmd: &str,
+        read_line: fn(&mut TcpStream) -> Result<String, ImapError>,
         read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
     ) -> Result<(Vec<T>, String), ImapError> {
         let tag = self.next_tag();
@@ -690,7 +691,7 @@ impl ImapClient {
         let mut untagged = Vec::new();
 
         loop {
-            let line = self.stream_mut()?.recv_line()?;
+            let line = read_line(self.stream_mut()?)?;
 
             if line.split_ascii_whitespace().next() == Some(tag_str.as_str()) {
                 crate::applog::trace(&alloc::format!("IMAP S: {} [{} results]", line, untagged.len()));
@@ -717,6 +718,14 @@ impl ImapClient {
 // ---------------------------------------------------------------------------
 // Parsing helpers
 // ---------------------------------------------------------------------------
+
+fn literal_line(stream: &mut TcpStream) -> Result<String, ImapError> {
+    let (line, complete) = stream.recv_line_with_end()?;
+    if !complete {
+        return Err(ImapError::ParseError(String::from("Incomplete IMAP line")));
+    }
+    Ok(line)
+}
 
 fn require_ok(tagged: String) -> Result<(), ImapError> {
     if tagged.split_ascii_whitespace().nth(1).is_some_and(|s| s.eq_ignore_ascii_case("OK")) {
@@ -827,7 +836,7 @@ fn parse_list_response(stream: &mut TcpStream, line: String) -> Result<Option<Im
             return Err(ImapError::ParseError(String::from("Incomplete LIST name")));
         }
         // The remainder may contain LIST extensions such as OLDNAME.
-        let tail = stream.recv_line()?;
+        let tail = literal_line(stream)?;
         let complete = tail.is_empty() || tail.strip_prefix(" (")
             .and_then(after_list).is_some_and(|rest| rest.trim().is_empty());
         if !complete || bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {

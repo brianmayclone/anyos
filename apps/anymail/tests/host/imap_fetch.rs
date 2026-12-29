@@ -46,13 +46,25 @@ mod tcp_stream {
             Ok(())
         }
         pub fn recv_line(&mut self) -> Result<String, ConnError> {
+            self.recv_line_with_end().map(|(line, _)| line)
+        }
+        pub fn recv_line_with_end(&mut self) -> Result<(String, bool), ConnError> {
+            // Match the socket adapter: a TLS EOF or the length limit
+            // can return bytes without a terminating line feed.
+            if self.0.is_empty() {
+                return Err(ConnError::Eof);
+            }
             let end = self
                 .0
                 .iter()
                 .position(|&b| b == b'\n')
-                .ok_or(ConnError::Eof)?;
-            let line = String::from_utf8(self.0.drain(..=end).collect()).unwrap();
-            Ok(line.trim_end_matches(['\r', '\n']).into())
+                .map_or(self.0.len(), |i| i + 1)
+                .min(65537);
+            let line = String::from_utf8(self.0.drain(..end).collect()).unwrap();
+            Ok((
+                line.trim_end_matches(['\r', '\n']).into(),
+                line.ends_with('\n'),
+            ))
         }
         pub fn recv_exact(&mut self, n: usize) -> Result<Vec<u8>, ConnError> {
             // As in the socket adapter, EOF can return a short successful read.
@@ -500,4 +512,36 @@ fn fetch_with_trailing_flags_and_uid_stays_connected() {
         mailbox("* 1 FETCH (BODY[] {1}\r\nx FLAGS (\\Seen) UID 42)\r\nA0002 OK done\r\n");
     assert_eq!(client.fetch_body(42).unwrap(), b"x");
     assert!(client.is_connected());
+}
+
+#[test]
+fn fetch_rejects_unterminated_completion_at_eof() {
+    for suffix in ["", "\r"] {
+        let wire = format!("* 1 FETCH (UID 42 BODY[] {{1}}\r\nx)\r\nA0002 OK done{suffix}");
+        let mut client = mailbox(&wire);
+        client.selected_folder = Some("INBOX".into());
+        assert!(client.fetch_body(42).is_err());
+        assert!(!client.is_connected());
+        assert!(client.selected_folder.is_none());
+    }
+}
+
+#[test]
+fn fetch_rejects_a_completion_cut_at_the_line_limit() {
+    let wire = format!(
+        "* 1 FETCH (UID 42 BODY[] {{1}}\r\nx)\r\nA0002 OK {}\r\n",
+        "z".repeat(65537)
+    );
+    let mut client = mailbox(&wire);
+    assert!(client.fetch_body(42).is_err());
+    assert!(!client.is_connected());
+}
+
+#[test]
+fn fetch_accepts_a_complete_line_at_the_limit() {
+    let wire = format!(
+        "* 1 FETCH (UID 42 BODY[] {{1}}\r\nx)\r\nA0002 OK {}\r\n",
+        "z".repeat(65536 - 10)
+    );
+    assert_eq!(fetch(&wire).unwrap(), b"x");
 }
