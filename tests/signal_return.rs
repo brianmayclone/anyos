@@ -155,6 +155,7 @@ struct Thread {
     priority: u8,
     sleep_remaining: u32,
     parent_tid: u32,
+    parent_poll_tid: u32,
     wake_at_tick: Option<u32>,
     exit_waiter_tid: Option<u32>,
     signal_wait: u64,
