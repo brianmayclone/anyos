@@ -832,9 +832,11 @@ file checks passed in each run. Other temporary files and the contents of the pa
 directory were outside the check.
 
 The additional directory check passed on the three saved title-test
-overlays and on a fresh offline 7.1.1 PE32 run (clean 5ba6077909d8,
-NVMe, verbose boot). In the fresh run the child started after 438 guest
-ms. All three cancellation statuses were 2 and sync returned 0.
+overlays and on two fresh offline 7.1.1 runs (clean 5ba6077909d8,
+NVMe, verbose boot). The temporary setup started after 438 guest ms
+for PE32 and 425 guest ms for PE32+. At child exit the recorded parent
+was the launcher for PE32 and 0 for PE32+. In both runs the child,
+launcher and WXE wrapper returned 2 and the subsequent sync returned 0.
 The check covers the working directory derived from the recorded
 executable path. It makes no claim about unrelated Temp entries.
 
