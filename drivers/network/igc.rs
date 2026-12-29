@@ -10,7 +10,7 @@ use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::sync::atomic::{fence, AtomicU64, Ordering};
+use core::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 
 #[path = "igc/chip.rs"]
 mod chip;
@@ -55,6 +55,8 @@ const OLD: u16 = 0x10c9;
 
 const DRIVER_NAME: &str = "Intel I225";
 static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
+/// Set before `IRQ_MMIO`
+static IRQ_OLD: AtomicBool = AtomicBool::new(false);
 /// Registers stay mapped for the next start.
 static MAPPED: Spinlock<Option<(u64, u64)>> = Spinlock::new(None);
 static IGC_STATE: Spinlock<Option<IgcState>> = Spinlock::new(None);
@@ -89,11 +91,12 @@ fn attach(p: &PciDevice) -> super::bus::Result<()> {
     let mut regs = Mmio(base);
     // The I210, the I211 and the 82576 have their port at 1, the later ones at 0.
     let port = u32::from(matches!(p.device_id, 0x1533 | 0x1539 | 0x15f6 | OLD));
-    let mac = match chip::start(&mut regs, p.device_id == OLD, port, rx.dma_base(), tx.dma_base(), ENTRIES as u32) {
+    let old = p.device_id == OLD;
+    let mac = match chip::start(&mut regs, old, port, rx.dma_base(), tx.dma_base(), ENTRIES as u32) {
         Ok(mac) => mac,
         Err(why) => {
             // The rings go back to the system, so the chip must let go of them.
-            chip::stop(&mut regs);
+            chip::stop(&mut regs, chip::interrupts(old));
             return Err(why);
         }
     };
@@ -109,6 +112,7 @@ fn attach(p: &PciDevice) -> super::bus::Result<()> {
         rx_next: 0,
         tx_next: 0,
     });
+    IRQ_OLD.store(old, Ordering::SeqCst);
     IRQ_MMIO.store(base, Ordering::SeqCst);
     // Without any interrupt `net::worker` fetches the frames, a little later.
     if let Some(vector) = vector {
@@ -121,7 +125,7 @@ fn attach(p: &PciDevice) -> super::bus::Result<()> {
             crate::arch::x86::ioapic::unmask_irq(irq);
         }
     }
-    chip::listen(&mut regs);
+    chip::listen(&mut regs, chip::interrupts(old));
     match vector {
         Some(vector) => crate::serial_println!("[OK] Intel network 8086:{:04x} (MSI {})", p.device_id, vector),
         None => crate::serial_println!("[OK] Intel network 8086:{:04x} (IRQ {})", p.device_id, irq),
@@ -185,10 +189,11 @@ fn igc_irq_handler(_: u8) {
         return;
     }
     // Acknowledged even if another adapter carries the traffic.
-    let frames = chip::events(&mut Mmio(base)) == Some(true);
+    let at = chip::interrupts(IRQ_OLD.load(Ordering::SeqCst));
+    let frames = chip::events(&mut Mmio(base), at) == Some(true);
     // Given up in the meantime: it must stay silent.
     if IRQ_MMIO.load(Ordering::SeqCst) == 0 {
-        chip::silence(&mut Mmio(base));
+        chip::silence(&mut Mmio(base), at);
     } else if frames && super::serves(DRIVER_NAME) {
         crate::net::poll_primary_rx();
     }
@@ -221,7 +226,7 @@ impl super::NetworkDriver for IgcDriver {
     fn retire(&mut self) -> bool {
         let Some(mut old) = IGC_STATE.lock().take() else { return false };
         IRQ_MMIO.store(0, Ordering::SeqCst);
-        chip::stop(&mut old.regs);
+        chip::stop(&mut old.regs, chip::interrupts(IRQ_OLD.load(Ordering::SeqCst)));
         match &old.message {
             Some((p, vector)) => pci_msi::disable_msi(p, *vector),
             None => crate::arch::x86::irq::unregister_handler(old.irq, igc_irq_handler),
