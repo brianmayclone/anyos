@@ -47,7 +47,45 @@ fn forget_caches(fs: &ExFatFs, dirs: [u32; 2]) {
     dirs.iter().for_each(|&dir| fs.dir_cache_clear_dir(dir));
 }
 
-fn round(seed: u64, failed: &mut u32) -> Result<(), String> {
+/// Try again after an interruption, without replacing anything. Returns whether
+/// both names were there.
+fn again(fs: &mut ExFatFs, from: u32, old: &str, to: u32, new: &str) -> Result<bool, String> {
+    let both = file_at(fs, from, old)? == Some(1) && file_at(fs, to, new)? == Some(1);
+    // Names of a shared file are counted, so one more of them harms nothing.
+    if !both || fs.place(from, old).is_ok_and(|place| place.found.link().is_some()) { return Ok(false); }
+    fs.rename_to_free(from, old, to, new).map_err(|e| format!("again {e:?}"))?;
+    // Its clusters must not be free now.
+    fs.create_file(to, "later").and_then(|_| fs.write_file(0, 0, &content(2), 0)).ok();
+    forget_caches(fs, [from, to]);
+    if file_at(fs, from, old)?.is_some() || file_at(fs, to, new)? != Some(1) || !fs.index_agrees(from) {
+        return Err(String::from("the second attempt lost something"));
+    }
+    Ok(true)
+}
+
+/// The same with a folder that has both names
+fn folder_twice() -> Result<bool, FsError> {
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let root = fs.root_cluster;
+    let (from, to) = (fs.create_dir(root, "from")?, fs.create_dir(root, "to")?);
+    let moved = fs.create_dir(from, "folder")?;
+    fs.create_file(moved, "inside")?;
+    fs.create_dir(to, "other")?;
+    let source = fs.place(from, "folder")?;
+    let (set, entry) = fs.renamed_set(&source, &ExFatFs::encode_name_utf16("folder"))?;
+    fs.insert_entry_set(to, "folder", &set, entry)?;
+    let other = matches!(fs.rename_to_free(from, "folder", to, "other"), Err(FsError::AlreadyExists));
+    fs.rename_to_free(from, "folder", to, "folder")?;
+    forget_caches(&fs, [from, to]);
+    let gone = matches!(fs.lookup_in_dir(from, "folder"), Err(FsError::NotFound));
+    let there = matches!(fs.lookup_in_dir(to, "folder"), Ok((inode, FileType::Directory, ..)) if decode_inode(inode).0 == moved);
+    // A cluster that was given back would be the next one here.
+    let fresh = (0..8).all(|i| fs.create_dir(root, &format!("n{i}")).is_ok_and(|cluster| cluster != moved));
+    Ok(other && gone && there && fresh && fs.lookup_in_dir(moved, "inside").is_ok())
+}
+
+fn round(seed: u64, failed: &mut u32, twice: &mut u32) -> Result<(), String> {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let fail = |e: FsError| format!("setup {e:?}");
     format();
@@ -129,25 +167,30 @@ fn round(seed: u64, failed: &mut u32) -> Result<(), String> {
     }
     drop(fs);
     crate::fs::blockcache::invalidate_disk(DISK);
-    let fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
-    check(&fs, crash).map_err(context)
+    let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
+    check(&fs, crash).map_err(context)?;
+    if !case_only && again(&mut fs, from, &old, to, &new).map_err(context)? { *twice += 1; }
+    Ok(())
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, failing_read, failing_write);
     let first = option_env!("ANYOS_KUNIT_SEED").and_then(|s| s.parse().ok()).unwrap_or(1u64);
-    let (mut wrong, mut failed) = (0, 0);
+    let (mut wrong, mut failed, mut twice) = (0, 0, 0);
     for seed in first..first + 1500 {
-        if let Err(e) = round(seed, &mut failed) {
+        if let Err(e) = round(seed, &mut failed, &mut twice) {
             crate::serial_println!("    rename, seed {}: {}", seed, e);
             wrong += 1;
             if wrong == 12 { break; }
         }
     }
-    crate::serial_println!("    rename: {} calls reported an error", failed);
+    crate::serial_println!("    rename: {} calls reported an error, {} left both names", failed, twice);
+    let folder = folder_twice();
     crate::drivers::storage::unregister_device_io(DISK);
     *MEDIUM.lock() = Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 };
     ctx.expect_eq(wrong, 0, "a failed or interrupted rename loses nothing");
     ctx.expect_true(failed > 100, "the test covers failures");
+    ctx.expect_true(twice > 10, "and files with both names, which a second attempt finishes");
+    ctx.expect_true(folder.unwrap_or(false), "a folder with both names keeps its files");
 }

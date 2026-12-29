@@ -104,6 +104,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::home_links_test::test,
         },
         TestCase {
+            name: "vfs_rename_to_free_name",
+            run: crate::fs::vfs::rename_new_test::test,
+        },
+        TestCase {
             name: "spawn_output_files",
             run: crate::task::scheduler::outputs_test::test,
         },

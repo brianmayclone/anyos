@@ -84,6 +84,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_READLINK, "readlink"),
     (SYS_LSTAT, "lstat"),
     (SYS_RENAME, "rename"),
+    (SYS_RENAME_NEW, "rename_new"),
     (SYS_LSEEK64, "lseek64"),
     (SYS_FTRUNCATE, "ftruncate"),
     (SYS_TASK_LIMIT, "task_limit"),

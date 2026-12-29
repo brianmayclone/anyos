@@ -43,6 +43,8 @@ pub(crate) use links::shown_owner;
 pub(crate) mod follow_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod home_links_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod rename_new_test;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
@@ -1755,10 +1757,10 @@ fn prepare_detached_rename(
     }
 }
 
-fn execute_detached_rename(plan: DetachedRename) -> Result<(), FsError> {
+fn execute_detached_rename(plan: DetachedRename, replace: bool) -> Result<(), FsError> {
     match plan.backend {
         DetachedRenameBackend::ExFat(driver) => {
-            Filesystem::rename(driver.as_ref(), &plan.old_path, &plan.new_path)
+            driver.rename_entry_of(&plan.old_path, &plan.new_path, replace)
         }
     }
 }
@@ -2117,7 +2119,7 @@ impl ResolvedEntry {
     /// volume, so nobody can put something else in its place. This counts only
     /// on the volume of the `system`: a removable drive can name any owner.
     pub(crate) fn owner_of_new(&self, system: bool) -> (u16, u16) {
-        use crate::task::{scheduler, users::windows_setup};
+        use crate::task::{abi::AbiPersonality, scheduler, users::{linux_admin, windows_setup}};
         if self.maintained && !scheduler::current_thread_abi().is_linux() {
             return (0, 0);
         }
@@ -2125,6 +2127,14 @@ impl ResolvedEntry {
             && windows_setup::available()
         {
             return (windows_setup::UID, windows_setup::GID);
+        }
+        // The files of an administrator are for the Linux programs as well,
+        // which do not run as root. A Linux program of root keeps its own.
+        if system && linux_admin::keeps(self.uid, self.mode) && scheduler::current_thread_is_root()
+            && linux_admin::available()
+            && !matches!(scheduler::current_thread_abi(), AbiPersonality::LinuxX86_64 | AbiPersonality::LinuxI386)
+        {
+            return (linux_admin::UID, linux_admin::GID);
         }
         (scheduler::current_thread_uid(), scheduler::current_thread_gid())
     }
@@ -5673,14 +5683,28 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
-    rename_file(None, old_path, new_path)
+    rename_file(None, old_path, new_path, true)
+}
+
+/// Move a file, folder or link to a name that is still free, and follow no link
+/// on the way. Only on one exFAT volume: `NotSupported` means that the caller
+/// has to copy.
+pub(crate) fn rename_new(old_path: &str, new_path: &str) -> Result<(), FsError> {
+    let volume = |path: &str| match tmpfs::route(path) {
+        tmpfs::Route::Native => vfs_lock().as_ref().and_then(|vfs| links::volume(vfs, path)),
+        _ => None,
+    };
+    match (volume(old_path), volume(new_path)) {
+        (Some((_, a)), Some((_, b))) if Arc::ptr_eq(&a, &b) => rename_file(None, old_path, new_path, false),
+        _ => Err(FsError::NotSupported),
+    }
 }
 
 /// Rename the file behind an open description, on exFAT only. The check of its
 /// name and the rename happen under the same gates, as every rename and
 /// removal of a name takes them.
 fn rename_description(id: FileDescriptor, old_path: &str, new_path: &str) -> Result<(), FsError> {
-    rename_file(Some(id), old_path, new_path)
+    rename_file(Some(id), old_path, new_path, true)
 }
 
 fn still_named(id: FileDescriptor, path: &str) -> bool {
@@ -5688,7 +5712,7 @@ fn still_named(id: FileDescriptor, path: &str) -> bool {
         .is_some_and(|file| !file.name_gone() && file.name().eq_ignore_ascii_case(path))
 }
 
-fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> Result<(), FsError> {
+fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str, replace: bool) -> Result<(), FsError> {
     confined::change(old_path)?;
     confined::change(new_path)?;
     confinement::rename(old_path, new_path)?;
@@ -5717,7 +5741,8 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
         return Err(FsError::PermissionDenied);
     }
     if let Some(result) = links::rename(old_path, new_path) {
-        return if open.is_some() { Err(FsError::NotSupported) } else { result };
+        // Two names of one file: the new one is not free.
+        return if open.is_some() { Err(FsError::NotSupported) } else if replace { result } else { result.and(Err(FsError::AlreadyExists)) };
     }
     sync_open_exfat_path(old_path, Reach::Disk)?;
     sync_open_exfat_path(new_path, Reach::Disk)?;
@@ -5727,17 +5752,16 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
             return Err(FsError::PermissionDenied);
         }
         #[cfg(target_arch = "x86_64")]
-        let _leaving = (!old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
-        execute_detached_rename(plan)?;
+        let _leaving = (replace && !old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
+        execute_detached_rename(plan, replace)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());
     }
-    if open.is_some() {
+    if open.is_some() || !replace {
         return Err(FsError::NotSupported);
     }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
-
 
     // --- FUSE rename (same-mount only) -----------------------------------
     let fuse_old = enter_submount(old_path, &state.mount_points)

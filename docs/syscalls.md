@@ -203,6 +203,7 @@ status layout as the adapter descriptor.
 | 97 | `readlink` | path_ptr, buf_ptr, buf_size | bytes_read or error | Copy up to `buf_size` bytes of the symlink target. The kernel adds a NUL only if space remains. The count excludes it. |
 | 98 | `lstat` | path_ptr, buf_ptr | 0 or error | Use the same 28-byte layout as `stat`. Leave the final symlink unresolved. Bit 0 of flags identifies a symlink. |
 | 99 | `rename` | old_path_ptr, new_path_ptr | 0 or error | Rename/move file or directory |
+| 747 | `rename_new` | old_path_ptr, new_path_ptr | 0 or error | Like `rename`, but the new name has to be free (EEXIST), and no link is followed, also none on the way. A link itself can be moved. Only on one exFAT volume, else EXDEV: the caller copies |
 | 109 | `statfs` | path_ptr, unused, buf_ptr | 0 or error | Pass a NUL-terminated path. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
 | 224 | `chmod` | path_ptr, mode (u16) | 0 or error | Change file permission mode (owner or root only) |
 | 225 | `chown` | path_ptr, uid, gid | 0 or error | Change file owner/group (root only) |

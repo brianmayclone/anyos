@@ -418,6 +418,7 @@ Combine with `|`: `fs::open("file.txt", fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC
 | `umount` | `fn umount(mount_path: &str) -> u32` | Unmount filesystem. 0 on success. |
 | `list_mounts` | `fn list_mounts(buf: &mut [u8]) -> u32` | List mounted filesystems. |
 | `rename` | `fn rename(old_path: &str, new_path: &str) -> u32` | Rename (move) a file or directory. 0 on success. |
+| `rename_new` | `fn rename_new(old_path: &str, new_path: &str) -> Result<(), i32>` | The same to a free name, without following links. Replaces nothing. |
 | `sync` | `fn sync()` | Flush all filesystem metadata and storage write caches to disk. |
 | `fsync` | `fn fsync(fd: i32) -> bool` | Flush deferred metadata for a specific open file to disk (like POSIX fsync). |
 | `chmod` | `fn chmod(path: &str, mode: u16) -> u32` | Set a stored mode: anyOS bits (`0xF11`) or the result of `posix::encode`. 0 on success. |
