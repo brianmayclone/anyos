@@ -203,6 +203,22 @@ discharges at 60% and 40%, reports unknown charge, disappears with the
 adapter connected, then returns charging at 50%. The slot count must stay
 at one. Look for `PASS battery cycle`. Desktop warnings need a separate test.
 
+## Average power from two batteries
+
+Run from the repository root with a fresh output directory and the shared
+LXE image. Allow at least five minutes of guest time.
+
+```sh
+python3 tests/power/meter.py --build build/common-base/current --output build/power/meter-run
+```
+
+The two simulated batteries report no instantaneous power. Each sample
+reduces their remaining energy by 10 and 15 mWh respectively. The test
+reads the six pairs of serial measurements up to the first average. It
+compares that average with the combined energy loss divided by the elapsed
+time in hours, allowing 0.1% for the timestamps. The result depends on the
+sampling interval and says nothing about the power drawn by a real computer.
+
 ## Firmware tables that fail in part
 
 [partial.asl](partial.asl) stops loading at a region in system memory.
