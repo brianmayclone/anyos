@@ -424,3 +424,30 @@ measurement cannot be made there. The Surf source initializes
 `window.devicePixelRatio` to 1 in `libs/libwebview/src/js/window.rs`.
 Desktop scale and the value reported to script need separate measurements
 before attributing the difference to scaling.
+
+### Signed-out playback on 29 December 2026 (#771)
+
+The public Stanford commencement address (UF8uR6Z6KLc) started in
+both browsers after choosing “Alle ablehnen” in fresh profiles. Both
+players then displayed the same German playback error. Neither run
+demonstrated 40 seconds of continuous playback.
+
+* In the clean anyOS 0.6.8685 guest (5ba6077909), Surf showed 0:02 on
+  the player before the timed series. At 12 and 22 seconds into that
+  series, two different camera views showed the speaker. At 32, 41
+  and 46 seconds the error panel was unchanged. The AC97 capture held
+  1,607,816 stereo frames at 48 kHz (33.50 seconds of samples). The
+  recording length alone cannot establish uninterrupted sound or sync.
+* On the host, headless Chrome 159.0.8154.112 reported 5.478 seconds
+  of media time at the first sample. After 30 seconds it reported
+  35.481 seconds, 1,068 video frames and increasing decoded audio
+  bytes. Five seconds later the video element reported zero time,
+  paused and no data. At 60 seconds the error panel remained visible.
+  Chrome reported HTTP 200 on all 14 observed media responses. The
+  last ten transfers each measured 145 encoded bytes.
+
+The guest logged 17 media request starts without response status.
+Its last nine starts were 3.049 to 3.104 seconds apart. No comparison
+of response bodies was made. This failure also occurred outside Surf.
+These two signed-out runs do not establish a fixed viewing limit, a
+requirement to sign in or the cause of the interruption.
