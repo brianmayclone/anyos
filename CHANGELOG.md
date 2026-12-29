@@ -4,7 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- The Win64 [Open dialog test](docs/wxe/everyday-apps.md#win64-multiple-selection-and-file-contents) checks the path and contents of both selected files (#1219, #1243).
+- The Win64 [Open dialog test](docs/wxe/everyday-apps.md#win64-multiple-selection-and-file-contents) checks the path and contents of both selected files and [independent streams after dialog reuse](docs/wxe/everyday-apps.md#win64-streams-after-dialog-reuse) (#1219, #1243).
 
 - In Forger, lava cut off from its source flows downhill without creating extra blocks (#2653).
 

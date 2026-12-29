@@ -726,6 +726,25 @@ from `zza.txt` (still 11 bytes). The guest recorded exit 40 for the byte
 mismatch. The private harness then timed out because it required a zero
 shell exit. Both the probe and its shell command had already exited.
 
+### Win64 streams after dialog reuse
+
+A separate run on the same clean build kept both results of the single
+selection of `zzx.txt` (#1219, #1243). The probe reused the dialog for
+multiple selection and released it before binding two input streams.
+One came from `GetResult`, the other from the original `GetResults` array.
+The probe released both shell items before reading.
+
+The first stream returned 5 bytes and then 8. At EOF a one-byte read
+returned `S_FALSE`, reported zero bytes and left the destination byte
+untouched. The second stream still returned all 13 bytes from the start.
+Both streams and a separate `ReadFile` returned `original text` in
+independent buffers.
+
+The [Save probe](../../tests/compat/windows_save_dialog.h) ran first
+in that guest. It cancelled once and accepted the suggested name on the
+second attempt. The destination remained absent. Both probes exited 0.
+The Save check covers destination selection only.
+
 ### Win64 adapter check with and without a gateway (#1306)
 
 In an isolated anyOS 0.6.7900 VM (`22acbee0c433`, QEMU user networking

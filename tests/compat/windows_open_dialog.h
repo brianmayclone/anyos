@@ -102,7 +102,7 @@ static void check_several(OpenDialog **d, H owner) {
         seen |= which;
         H f = CreateFileW(names[i], 0x80000000, 1, 0, 3, 0, 0);
         CoTaskMemFree(names[i]);
-        char data[16];
+        char data[16] = {0};
         if (f == (H)-1 || !ReadFile(f, data, sizeof data, &n, 0) || !CloseHandle(f)) ExitProcess(36);
         const char *expected = which == 1 ? "second file" : "original text";
         if (n != (which == 1 ? 11u : 13u)) ExitProcess(39);
@@ -150,7 +150,8 @@ static void check_open(H owner) {
     static const B array_iid[] = {0x6d,0xa7,0x3e,0xb6,0x85,0x1f,0x6f,0x45,
                                   0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b};
     if ((*d)->results(d, (void **)&array) || !array) ExitProcess(21);
-    (*selected)->release(selected);
+    Item **direct = selected;
+    if (!direct) ExitProcess(41);
     if ((*d)->set_options(d, flags | 0x240)) ExitProcess(38); // FORCEFILESYSTEM | ALLOWMULTISELECT
     check_several(d, owner);
     (*d)->release(d);
@@ -167,6 +168,16 @@ static void check_open(H owner) {
     static const B stream_handler[] = {0xab,0xb3,0xeb,0x1c,0x10,0x7c,0x9a,0x49,
                                        0xa4,0x17,0x92,0xca,0x16,0xc4,0xcb,0x83};
     static const B stream_iid[16] = {0x0c, [8] = 0xc0, [15] = 0x46};
+    // GetResult must survive reuse and release of the dialog, just like GetResults.
+    W *original;
+    if ((*direct)->name(direct, 0x80058000, &original) || !original) ExitProcess(42);
+    for (U i = 0; i < sizeof L"/Desktop/zzx.txt" / sizeof(W); ++i)
+        if (original[i] != L"/Desktop/zzx.txt"[i]) ExitProcess(43);
+    CoTaskMemFree(original);
+    ItemStream **first = 0;
+    if ((*direct)->bind(direct, 0, stream_handler, stream_iid, (void **)&first) || !first)
+        ExitProcess(44);
+    (*direct)->release(direct);
     // A real IBindCtx is unsupported even for an otherwise valid file.
     typedef struct { void *unknown[2]; U (*release)(void *); } Binding;
     Binding **context = 0;
@@ -188,15 +199,23 @@ static void check_open(H owner) {
     CoTaskMemFree(dir);
     H f = CreateFileW(path, 0x80000000, 1, 0, 3, 0, 0);
     CoTaskMemFree(path);
-    char data[16];
+    char data[16] = {0}, from_array[13] = {0}, from_file[16] = {0};
     U count;
-    if ((*stream)->read(stream, data, 13, &count) || count != 13 ||
+    // Reading the direct result must not advance the array item's stream.
+    if ((*first)->read(first, data, 5, &count) || count != 5 ||
+        (*first)->read(first, data + 5, 8, &count) || count != 8) ExitProcess(45);
+    for (U i = 0; i < 13; ++i)
+        if (data[i] != "original text"[i]) ExitProcess(46);
+    data[13] = '!';
+    if ((*first)->read(first, data + 13, 1, &count) != 1 || count || data[13] != '!' ||
+        (*first)->release(first)) ExitProcess(47);
+    if ((*stream)->read(stream, from_array, sizeof from_array, &count) || count != 13 ||
         (*stream)->release(stream)) ExitProcess(25);
     for (U i = 0; i < count; ++i)
-        if (data[i] != "original text"[i]) ExitProcess(26);
-    if (f == (H)-1 || !ReadFile(f, data, sizeof data, &count, 0) || count != 13 ||
+        if (from_array[i] != "original text"[i]) ExitProcess(26);
+    if (f == (H)-1 || !ReadFile(f, from_file, sizeof from_file, &count, 0) || count != 13 ||
         !CloseHandle(f)) ExitProcess(19);
     for (U i = 0; i < count; ++i)
-        if (data[i] != "original text"[i]) ExitProcess(20);
+        if (from_file[i] != "original text"[i]) ExitProcess(20);
     CoUninitialize();
 }
