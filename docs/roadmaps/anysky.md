@@ -361,7 +361,23 @@ Ton, Musik und Übersetzungen fehlen ebenfalls.
   eines Scripts stehen in `tools/anysky-host/src/main.rs`.
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
+- **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
+  `Tractor`, `Ship` und `Track`; `bare` blendet die Tafeln aus.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.
+
+### Stand der Darstellung
+
+Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
+Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
+Beide Loks und das Gleis sind als Modelle fertig, im Spiel fahren sie erst mit den Regeln der Eisenbahn.
+
+| Rechner | Bilder je Sekunde |
+| --- | --- |
+| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 70, mit Zurücklesen |
+| anyOS in QEMU ohne 3D, leere Insel | 8, Ziel 30 |
+| anyOS in QEMU, VirGL auf dem Prozessor gerechnet | 12 |
+
+Die beiden Werte aus QEMU sind gleichzeitig gemessen, einzeln sind sie eher höher.
 
 ## Risiken
 
