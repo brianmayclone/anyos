@@ -166,6 +166,18 @@ impl AsyncQueue {
         }
     }
 
+    fn next_for_worker(&mut self, tid: u32) -> Option<AsyncRequest> {
+        let request = self.pop_best();
+        if request.is_none() {
+            self.remember_sleeping_worker(tid);
+        } else if let Some(slot) = self.sleeping_workers.iter_mut().find(|w| **w == tid) {
+            // Deferred wake overflow can wake a worker without taking its
+            // queue slot. Don't direct the next wake to a busy worker.
+            *slot = 0;
+        }
+        request
+    }
+
     fn remember_sleeping_worker(&mut self, tid: u32) {
         if tid == 0 || self.sleeping_workers.iter().any(|&w| w == tid) {
             return;
@@ -525,10 +537,9 @@ extern "C" fn async_io_worker() {
         let req = loop {
             {
                 let mut queue = QUEUE.lock();
-                if let Some(req) = queue.pop_best() {
+                if let Some(req) = queue.next_for_worker(crate::task::scheduler::current_tid()) {
                     break req;
                 }
-                queue.remember_sleeping_worker(crate::task::scheduler::current_tid());
                 crate::task::scheduler::prepare_to_block_current();
             }
             crate::task::scheduler::schedule();
@@ -681,6 +692,22 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
         WORKER_COUNT,
         "parallel controllers retain concurrency",
     );
+    // Two workers. A scheduler overflow wakes 41 while it waits for 42's
+    // write. With just one request pending, finish needs no extra wake.
+    let mut overlap = AsyncQueue::new();
+    overlap.pending.push_back(request(1, AsyncOp::Write, 8));
+    ctx.expect_eq(overlap.next_for_worker(42).map(|r| r.id), Some(1), "first writer");
+    overlap.pending.push_back(request(2, AsyncOp::Write, 8));
+    ctx.expect_true(overlap.next_for_worker(41).is_none(), "blocked on writer");
+    ctx.expect_eq(overlap.sleeping_workers, [41, 0], "waiting worker registered");
+    overlap.finish(1);
+    ctx.expect_eq(overlap.next_for_worker(41).map(|r| r.id), Some(2), "independent wake");
+    ctx.expect_true(overlap.next_for_worker(42).is_none(), "first writer now idle");
+    overlap.pending.push_back(request(3, AsyncOp::Read, 32));
+    ctx.expect_eq(overlap.take_sleeping_worker(), 42, "wake the idle worker");
+    ctx.expect_eq(overlap.take_sleeping_worker(), 0, "busy worker no longer listed");
+    ctx.expect_eq(overlap.next_for_worker(42).map(|r| r.id), Some(3), "parallel read");
+
     let mut q = AsyncQueue::new();
     q.pending.push_back(request(1, AsyncOp::Prefetch, 64));
     let adjacent = request(2, AsyncOp::Prefetch, 72);
