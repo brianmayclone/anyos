@@ -224,7 +224,7 @@ ENCODED = [b'WEBVIEW_ENCODED_OK ' + step + b' ["Pressed",233,8364]'
            for step in (b"clicked", b"base64", b"utf8", b"mime")]
 TITLES = [b"WEBVIEW_PROGRESS_OK 100", b"WEBVIEW_TITLE_OK 1 Page of a program",
           b"WEBVIEW_HEIGHT_OK before 1200 300", b"WEBVIEW_HEIGHT_OK after 1200 300",
-          b"WEBVIEW_TITLE_OK 2 Changed"]
+          b"WEBVIEW_TITLE_OK 2 Changed", b"WEBVIEW_HEIGHT_OK grown 1560 300"]
 
 
 def verify_offline(log, expected):
@@ -262,7 +262,7 @@ def exercise_encoded(guest, qmp):
 
 def exercise_titles(guest, qmp):
     """Match both UI title callbacks to the page and its click."""
-    first, second = TITLES[1], TITLES[-1]
+    first, grown = TITLES[1], TITLES[-1]
     failure = rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED"
     log = guest.log.read_bytes()
     if first not in log:
@@ -274,9 +274,9 @@ def exercise_titles(guest, qmp):
           "title changed before click")
     with pointer(guest, qmp) as mouse:
         mouse(center, "left-down", "left-up", (804, 410))
-    guest.wait(second + failure, 30)
+    guest.wait(grown + failure, 30)
     check(wait_button(guest, "title-after", GREEN) == center, "title button moved")
     log = guest.log.read_bytes()
     check(re.findall(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS)_OK [^\r\n]*", log) == TITLES
           and b"WEBVIEW_FAILED" not in log, "wrong title sequence")
-    print("PASS AXE initial and changed titles on UI thread", center)
+    print("PASS AXE titles and document growth at fixed viewport height", center)

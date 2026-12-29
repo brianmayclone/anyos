@@ -235,6 +235,13 @@ at pointer down and again during the second title callback. The host
 reader test also changes only the reported height from 1200 to 1560
 and checks that neither callback repeats.
 
+The extended Titles test then sets the body height to 1560 CSS pixels
+through `evaluateJavascript`. After checking the style value it allows
+up to 100 delayed UI checks for the next layout report. Expect
+`WEBVIEW_HEIGHT_OK grown 1560 300` with the title still `Changed` and
+progress still 100. The complete callback sequence must contain no
+additional title or progress reports.
+
 AXE reads the existing State report from Surf. It ignores repeated titles,
 reports for a different URL and queued work from an earlier document.
 The host test also covers restoring the title after a rejected static load.
