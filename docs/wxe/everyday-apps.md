@@ -1201,6 +1201,36 @@ programs also verified arrow delivery to subclasses requesting it.
 The test did not sample Shift state independently or check tab stops
 after mouse, Space or mnemonic activation.
 
+#### Returning to an automatic radio selected with Space (#2787)
+
+The `dialog-arrows-tab-space` probe adds a step after the initial
+Tab and Shift+Tab checks in each A/W pass. Move focus to the second
+radio in the middle group while the first is still checked. Send
+Space, Tab and Shift+Tab, then continue with the arrow cases above.
+The two outside groups keep their own selected radios and tab stops.
+
+With #2784 on the private 0.6.8685 overlay, all four Space presses
+selected the requested radio and sent one command each with its ID
+and handle. The five-style check and both tab searches failed after
+each Space. All eight subsequent Tab presses were handled and kept
+the selection without a new command, but focus missed the selection.
+The other 24 Tab checks passed. Both programs exited 224.
+
+WXEUI now updates tab stops together with automatic radio selection.
+When WXE receives the native click, it updates the cached styles for
+automatic radios between the same group boundaries before delivering
+the command. This step uses sibling creation order within the thread
+and direct parent. It sends no additional notification.
+
+The original PE32+ and PE32 programs both passed on the same base
+with the same kernel and libanyui. Two more builds also checked all
+five style bits inside the Space command handler. All four handler
+checks passed between key down and key up. Each of the eight Space
+cases received exactly one command with the expected sender and ID.
+All 64 Tab returns passed, including 16 after Space. All four programs
+exited 0. Mouse clicks, mnemonics and reuse of destroyed window slots
+were outside this run.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above

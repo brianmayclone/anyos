@@ -359,14 +359,15 @@ impl Controls {
         }
     }
 
-    fn check_radio(&self, index: usize) {
+    fn check_radio(&mut self, index: usize) {
         let parent = self.children[index].parent;
         let first = self.children[..=index].iter()
             .rposition(|c| c.parent == parent && c.group).unwrap_or(0);
-        for (i, ch) in self.children.iter().enumerate().skip(first) {
+        for (i, ch) in self.children.iter_mut().enumerate().skip(first) {
             if ch.parent != parent { continue; }
             if i != first && ch.group { break; }
             if ch.kind == BUTTON && ch.button_type == 9 {
+                ch.tab_stop = i == index;
                 ch.ctrl.set_state((i == index) as u32);
             }
         }
@@ -401,12 +402,13 @@ impl Controls {
         if label {
             return true;
         }
+        let (id, hwnd) = (child.id, child.hwnd);
         match child.button_type {
             3 | 6 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
             9 => self.check_radio(target),
             _ => {}
         }
-        surface.push(WM_COMMAND, child.id & 0xffff, child.hwnd);
+        surface.push(WM_COMMAND, id & 0xffff, hwnd);
         true
     }
 

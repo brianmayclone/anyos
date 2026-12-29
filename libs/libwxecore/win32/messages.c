@@ -1572,6 +1572,7 @@ enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT, POLL_MAIL = 4 };
 #include "double_click.h"
 void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #include "key_target.h"
+#include "radio_click.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
@@ -1728,6 +1729,8 @@ static int poll_native(uintptr_t painting, int mail) {
         capture_mouse(event);
     }
 #endif
+    if (status == 1 && event[1] == 0x111 && event[2] <= 0xffff && event[3])
+        radio_click(event[0], event[3]);
     if (status == 1) close_command(event);
     if (status == 1 && event[1] == 7) {
         enter();

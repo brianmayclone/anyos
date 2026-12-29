@@ -28,6 +28,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/clipboard_files.h");
     println!("cargo:rerun-if-changed=win32/double_click.h");
     println!("cargo:rerun-if-changed=win32/key_target.h");
+    println!("cargo:rerun-if-changed=win32/radio_click.h");
     println!("cargo:rerun-if-changed=win32/control_kit.h");
     println!("cargo:rerun-if-changed=win32/header_control.h");
     println!("cargo:rerun-if-changed=win32/combo_ex.h");
@@ -240,7 +241,6 @@ fn main() {
     for header in ["shapes", "objects", "brush", "graphics", "image", "emfplus"] {
         println!("cargo:rerun-if-changed=win32/gdiplus/{header}.h");
     }
-    println!("cargo:rerun-if-changed=win32/gdiplus_types.h");
     println!("cargo:rerun-if-changed=win32/storage/storage_com.h");
     println!("cargo:rerun-if-changed=open_dialog.h");
     println!("cargo:rerun-if-changed=win32/item_array.h");
