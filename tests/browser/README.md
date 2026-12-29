@@ -1003,3 +1003,12 @@ inputs during a separate host check. Both decoded to the same 576,000
 bytes of mono 16-bit PCM. The guest log gives no timestamp for the largest
 gap. These two runs do not explain the earlier losses or establish
 audio/video alignment.
+
+For both audio files, FFprobe 8.0.1 with `-show_packets -read_intervals
+'%+#300'` emitted no header error. Increasing the limit to 301 reproduced
+the message. With `-fflags +noparse+nofillin` the message disappeared
+and all 301 packet sizes and payload hashes matched the default probe.
+A separate libopus decoder accepted every packet and returned 960 mono
+samples per packet at 48 kHz. Removing 312 initial samples and 648 final
+samples leaves 288,000 samples per file. This isolates the diagnostic to
+the host analysis path in these runs. It does not identify its cause.
