@@ -201,7 +201,8 @@ fn cancelled_pointer_down_suppresses_radio_mouse_down_and_focus() {
     press(&mut page, "Tab", "before");
     page.execute_js(&[
         "document.addEventListener('pointerdown', e => e.preventDefault());
-         document.addEventListener('mousedown', () => console.log('unexpected'))"
+         document.addEventListener('mousedown', () => console.log('unexpected'));
+         document.addEventListener('mouseup', () => console.log('unexpected up'))"
             .into(),
     ]);
     let b = page.find_node_by_id("b").unwrap();
@@ -212,4 +213,73 @@ fn cancelled_pointer_down_suppresses_radio_mouse_down_and_focus() {
         page.find_node_by_id("before")
     );
     report(&mut page, "0100|");
+}
+
+#[test]
+fn label_focus_precedes_forwarded_click_and_respects_cancellation_and_disabled() {
+    let mut page = radios(
+        "<label id=l for=b>Check</label><input id=b type=checkbox>\
+         <label id=no for=c>Cancel</label><input id=c type=radio>\
+         <label id=off for=d>Disabled</label><input id=d type=radio disabled>",
+    );
+    press(&mut page, "Tab", "before");
+    page.execute_js(&[
+        "document.getElementById('no').addEventListener('click', e => e.preventDefault());
+         document.getElementById('b').addEventListener('click', () => events.push('active-' + document.activeElement.id))".into(),
+    ]);
+    for id in ["l", "no", "off"] {
+        let label = page.find_node_by_id(id).unwrap();
+        page.dispatch_click(Some(label), 1, 1, 0);
+        let b = page.find_node_by_id("b");
+        assert_eq!(
+            page.js_runtime
+                .focused_element(page.dom_val.as_ref().unwrap()),
+            b
+        );
+        assert_eq!(page.selector_state.focused_node, b);
+    }
+    report(
+        &mut page,
+        "100|click-l,active-b,click-b,input-b,change-b,click-no,click-off",
+    );
+}
+
+#[test]
+fn label_cannot_activate_a_disabled_group_but_can_toggle_hidden_checkbox() {
+    let mut page = radios(
+        "<label id=l for=b>Check</label><fieldset disabled><input id=b type=checkbox></fieldset>\
+         <label id=h for=c>Hidden</label><input id=c type=checkbox hidden>",
+    );
+    press(&mut page, "Tab", "before");
+    for id in ["l", "h"] {
+        let label = page.find_node_by_id(id).unwrap();
+        page.dispatch_click(Some(label), 1, 1, 0);
+        assert_eq!(
+            page.selector_state.focused_node,
+            page.find_node_by_id("before")
+        );
+    }
+    report(&mut page, "01|click-l,click-h,click-c,input-c,change-c");
+}
+
+#[test]
+fn cancelling_mouse_down_blocks_focus_while_cancelling_click_blocks_change() {
+    let mut page = radios("<input id=c type=radio><input id=d type=checkbox>");
+    press(&mut page, "Tab", "before");
+    page.execute_js(&[
+        "document.getElementById('c').addEventListener('mousedown', e => e.preventDefault());
+         document.getElementById('d').addEventListener('click', e => e.preventDefault())"
+            .into(),
+    ]);
+    for (id, expected) in [("c", "before"), ("d", "d")] {
+        let hit = page.find_node_by_id(id);
+        page.dispatch_mouse_input(hit, 1, 1, 0, Some(true));
+        page.dispatch_mouse_input(hit, 1, 1, 0, Some(false));
+        page.dispatch_click(hit, 1, 1, 0);
+        assert_eq!(
+            page.selector_state.focused_node,
+            page.find_node_by_id(expected)
+        );
+    }
+    report(&mut page, "10|click-c,input-c,change-c,click-d");
 }

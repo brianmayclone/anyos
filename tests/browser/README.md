@@ -497,8 +497,8 @@ exactly two and five selection changes respectively.
 
 On [radio-owners.html](radio-owners.html), reload and click the radio
 circles E, G, D and B directly. Check that the outline follows the clicks.
-The expected selection is B, D and G. The page's PASS line tests the
-keyboard sequence above.
+The expected selection is B, D and G. The page also checks focus and the active
+element (egdb) and blur (egd) for this mouse sequence.
 
 On anyOS 0.6.8375 (6fe6ecbe7f40), Surf 0.6.8268 changed selection but
 kept focus on the previous element. In Surf 0.6.8495 all four clicks
@@ -506,6 +506,23 @@ moved focus before click. On the first page, starting on First and
 clicking B then A gave the same active element at click and 150 ms
 later. Right, Left and Tab after clicking B visited D, B and Last.
 Labels and checkboxes are tracked separately in #2644.
+
+## Labels and checkbox focus in Surf (#2644)
+
+Open [choice-focus.html](choice-focus.html) offline. Click the instructions
+and press Tab to focus First. Click the labels Radio and Checkbox, then
+the circles or boxes beside Prevent mouse down and Prevent click.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40), Surf 0.6.8495 kept focus on First.
+Surf 0.6.8496 matched Chrome 159. The labels focused A and B. Cancelling
+mousedown on C kept focus on B while selecting C. Cancelling click on D
+left D focused and unchecked. The page reported focus firstabd, blur
+firstab, click abcd, change abc, checked bc and active d.
+
+On a fresh page, click checkbox B twice directly, then D. B should get
+focus only once, and both boxes should finish unchecked. The guest showed
+click bbd and change bb. Host tests also cover cancelled pointerdown,
+disabled fieldsets and activation of a hidden checkbox through its label.
 
 ## Keyboard focus in Surf (#2575)
 

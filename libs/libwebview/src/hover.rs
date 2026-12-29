@@ -128,7 +128,7 @@ impl WebView {
         if old != new {
             changed |= self.cross_borders(old, new, "mouse", |related| at.mouse(related));
         }
-        if let Some(id) = new {
+        if let Some(id) = new.filter(|_| !self.js_runtime.mouse_pointer.get().suppress_mouse) {
             changed |= self.dispatch_mouse_event_if_listened(id, "mousemove", &at.mouse(None));
         }
         changed

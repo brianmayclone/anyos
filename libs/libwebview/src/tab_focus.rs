@@ -227,6 +227,22 @@ impl WebView {
         false
     }
 
+    /// Pointer presses focus a choice before click. A label forwards
+    /// focus only after its own click default action has been allowed.
+    pub(crate) fn focus_choice(&mut self, node: usize) {
+        if self.can_focus_choice(node) && !self.focused_key_target(node) {
+            self.dispatch_dom_event_and_apply(node, "focus", &EventData::MoveFocus { to: true });
+            let focused = self.dom_val.as_ref().and_then(|dom| self.js_runtime.focused_element(dom));
+            self.set_focused_node(focused, false);
+        }
+    }
+
+    fn can_focus_choice(&self, node: usize) -> bool {
+        self.dom_val.as_ref().is_some_and(|dom| {
+            node < dom.nodes.len() && Self::is_choice(dom, node) && self.enabled_target(dom, node)
+        })
+    }
+
     fn focused_key_target(&mut self, target: usize) -> bool {
         let Some(dom) = self.dom_val.as_ref() else {
             return false;
@@ -315,13 +331,18 @@ impl WebView {
     }
 
     fn enabled_target(&self, dom: &Dom, target: usize) -> bool {
+        self.enabled_control(dom, target, true)
+    }
+
+    // Labels can toggle a hidden control without giving it focus.
+    pub(crate) fn enabled_control(&self, dom: &Dom, target: usize, require_visible: bool) -> bool {
         let field = matches!(dom.tag(target), Some(Tag::Input | Tag::Button));
         if !self.interactive_target(target) || (field && dom.attr(target, "disabled").is_some()) {
             return false;
         }
         let mut id = target;
         loop {
-            if dom.attr(id, "hidden").is_some() || dom.attr(id, "inert").is_some() {
+            if (require_visible && dom.attr(id, "hidden").is_some()) || dom.attr(id, "inert").is_some() {
                 return false;
             }
             let Some(parent) = dom.get(id).parent else {

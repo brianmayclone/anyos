@@ -69,21 +69,4 @@ impl WebView {
             self.activate_key_target(next);
         }
     }
-
-    pub(crate) fn radio_press(&mut self, node: usize, data: &EventData) {
-        if self.dispatch_dom_event_and_apply(node, "mousedown", data)
-            && self
-                .dom_val
-                .as_ref()
-                .is_some_and(|dom| Self::is_radio(dom, node) && self.enabled_target(dom, node))
-            && !self.focused_key_target(node)
-        {
-            self.dispatch_dom_event_and_apply(node, "focus", &EventData::MoveFocus { to: true });
-            let focused = self
-                .dom_val
-                .as_ref()
-                .and_then(|dom| self.js_runtime.focused_element(dom));
-            self.set_focused_node(focused, false);
-        }
-    }
 }

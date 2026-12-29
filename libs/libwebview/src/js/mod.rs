@@ -702,6 +702,7 @@ pub(super) fn motion_final_style_value(node_id: i64, property: &str) -> Option<S
 /// captured element cannot keep its JS wrapper or a previous document alive.
 #[derive(Clone, Copy, Default)]
 pub(super) struct MousePointer {
+    pub suppress_mouse: bool,
     pub pressed: bool,
     pub capture: Option<usize>,
 }

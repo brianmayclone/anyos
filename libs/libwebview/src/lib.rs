@@ -3270,8 +3270,11 @@ impl WebView {
         let allowed = self.dispatch_dom_event_and_apply(id, "click", &data);
         self.set_video_click_activation(false);
         self.js_runtime.activate_popup(false);
-        if let Some(choice) = choice.filter(|_| allowed) {
-            self.activate_choice(choice, &data);
+        if let Some(choice) = choice.filter(|&node| allowed && self.choice_for(id) == Some(node)) {
+            self.focus_choice(choice);
+            if self.choice_for(id) == Some(choice) {
+                self.activate_choice(choice, &data);
+            }
             return false;
         }
         if allowed && (self.toggle_details(id) || self.click_wants_files(id)) {
@@ -3427,6 +3430,7 @@ impl WebView {
             mouse.pressed = down;
             if down {
                 mouse.capture = None;
+                mouse.suppress_mouse = false;
             }
         }
         if let Some(mut id) = mouse.capture {
@@ -3446,9 +3450,13 @@ impl WebView {
         let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
         let mut changed = false;
         if let Some(id) = target {
-            if down && self.dom_val.as_ref().is_some_and(|dom| Self::is_radio(dom, id)) {
-                if self.dispatch_dom_event_and_apply(id, pointer_name, &at.pointer(true, None)) {
-                    self.radio_press(id, &at.mouse(None));
+            if down && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, id)) {
+                if !self.dispatch_dom_event_and_apply(id, pointer_name, &at.pointer(true, None)) {
+                    let mut pointer = self.js_runtime.mouse_pointer.get();
+                    pointer.suppress_mouse = true;
+                    self.js_runtime.mouse_pointer.set(pointer);
+                } else if self.dispatch_dom_event_and_apply(id, mouse_name, &at.mouse(None)) {
+                    self.focus_choice(id);
                 }
                 return true;
             }
@@ -3456,6 +3464,7 @@ impl WebView {
         }
         if !down {
             self.js_runtime.mouse_pointer.set(js::MousePointer::default());
+            if mouse.suppress_mouse { return changed; }
         }
         if let Some(id) = target {
             changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &at.mouse(None));

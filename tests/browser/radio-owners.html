@@ -16,16 +16,19 @@ External <input type="radio" form="one" name="size" id="e">E
 <pre id="report">Ready</pre>
 <script>
 const ids=["a","b","c","d","f","g","e"];
-let focus="",click="",input="",change="";
+let active="",blur="",focus="",click="",input="",change="";
 function report(){
  let state="";
  for(const id of ids)if(document.getElementById(id).checked)state+=id;
- const ok=focus==="abeacdfglastgda" && state==="adg" && click==="beadg" && input===click && change===click;
- document.getElementById("report").textContent=["focus "+focus,"checked "+state,"click "+click,"input "+input,"change "+change,ok?"PASS":"Expected abeacdfglastgda / adg / beadg"].join("\n");
+ const keys=focus==="abeacdfglastgda" && state==="adg" && click==="beadg" && input===click && change===click;
+ const mouse=focus==="egdb" && active==="egdb" && blur==="egd" && state==="bdg" && click==="egdb" && input===click && change===click;
+ const ok=keys || mouse;
+ document.getElementById("report").textContent=["focus "+focus,"active "+active,"blur "+blur,"checked "+state,"click "+click,"input "+input,"change "+change,ok?"PASS":"Expected keyboard abeacdfglastgda / adg / beadg or mouse egdb / bdg / egdb"].join("\n");
 }
 for(const id of ids.concat(["last"])){
  const item=document.getElementById(id);
- item.addEventListener("focus",()=>{focus+=id;report()});
+ item.addEventListener("focus",()=>{focus+=id;active+=document.activeElement.id;report()});
+ item.addEventListener("blur",()=>{blur+=id;report()});
  item.addEventListener("click",()=>{click+=id;report()});
  item.addEventListener("input",()=>{input+=id;report()});
  item.addEventListener("change",()=>{change+=id;report()});

@@ -158,10 +158,10 @@ impl WebView {
     /// Click a check box or radio button. It changes before the page hears
     /// of the click and changes back if the page cancels it (HTML 4.10.5.4).
     pub(crate) fn activate_choice(&mut self, node: usize, data: &js::EventData) {
-        let Some(dom) = self.dom_val.as_mut() else { return };
-        if dom.attr(node, "disabled").is_some() {
+        if !self.dom_val.as_ref().is_some_and(|dom| self.enabled_control(dom, node, false)) {
             return;
         }
+        let Some(dom) = self.dom_val.as_mut() else { return };
         let radio = Self::is_radio(dom, node);
         let was_checked = dom.attr(node, "checked").is_some();
         let mut before = None;
