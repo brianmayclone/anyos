@@ -318,6 +318,12 @@ Android listener can see the original out-of-range value before the
 provider clamps it. This probe checks the value after return and the
 next visible picture. It does not exercise horizontal scrolling.
 
+The offline 0.6.8685 PagePosition run reported 217, 517, 900, 600 and 0
+in order. The requests for 1300 and −50 stopped at 900 and 0. The button
+centers in the six pictures were at y coordinates 94, 177, 177, 94, 94
+and 94, each with 11,813 pixels of the expected color. The window and
+service exited with status 0. Each tap made one request.
+
 Run `PageListener` with `exercise_nested` and `finish_offline(guest, NESTED)`
 to exercise a one-shot listener at offset 217. It scrolls to 517 and back
 to 217 before returning. The next tap checks that position and pages up.
