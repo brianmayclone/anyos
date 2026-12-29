@@ -263,6 +263,9 @@ void mainCRTStartup(void) {
     if (!SwapBuffers(dc)) ExitProcess(11);
     U pixel = GetPixel(dc, 8, 8);
     if (pixel != 0xff8000 && pixel != 0xff7f00) ExitProcess(13);
+#ifdef TEST_SCANOUT
+    OutputDebugStringA("WGLScan blue");
+#endif
     Sleep(4000);
 
     // SDL enters desktop fullscreen by replacing its top-level frame,
@@ -284,6 +287,17 @@ void mainCRTStartup(void) {
     clear(0x4000);
     if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff)
         ExitProcess(27);
+#ifdef TEST_SCANOUT
+    OutputDebugStringA("WGLScan red");
+    Sleep(4000);
+    // Compare the first swap after resizing with another at the same size.
+    color(1.0f, 0.0f, 1.0f, 1.0f);
+    clear(0x4000);
+    if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00ff)
+        ExitProcess(51);
+    OutputDebugStringA("WGLScan magenta");
+    Sleep(4000);
+#endif
     if ((U)SetWindowLongW(h, -16, style) != popup ||
         !SetWindowPos(h, 0, 50, 60, w, height, 0x114))
         ExitProcess(23);
@@ -295,6 +309,10 @@ void mainCRTStartup(void) {
     clear(0x4000);
     if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00)
         ExitProcess(28);
+#ifdef TEST_SCANOUT
+    OutputDebugStringA("WGLScan green");
+    Sleep(4000);
+#endif
     // A clipped popup can also request monitor coverage by maximizing.
     const U clipped = popup | 0x06000000;
     if ((U)SetWindowLongW(h, -16, clipped) != style ||

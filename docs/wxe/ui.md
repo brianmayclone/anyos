@@ -410,6 +410,35 @@ error has the same number by coincidence. PE32+ exited 0 after resolving
 `wglDeleteContext` and `glGetString`. The combined check failed.
 The probe creates no context and makes no rendering or client claim.
 
+### First WGL swap after entering fullscreen
+
+Build the standard Win64 probe with `bash tests/compat/build-pe-wgl.sh plain.exe`.
+For a second executable, run
+`WXE_WGL_SCANOUT=1 bash tests/compat/build-pe-wgl.sh color.exe`.
+After `wxe setup`, run both without application-local DLLs. Capture the guest
+screen during the four-second hold after each `WGLScan` marker. Compare
+the area covered by each clear color separately from the exit status.
+
+On 29 December 2026 both programs printed `softpipe` and exited 0 on the
+offline clean VGA guest 0.6.8375 (`6fe6ecbe7f40`). The color probe kept
+the DC and context current. The client and window rectangles covered
+1024×768 in fullscreen. Its checks at (8, 8) passed after each swap.
+
+| Marker | Expected extent | Bounds of exact color in guest screen | Matching pixels |
+| --- | --- | --- | ---: |
+| blue | 320×200 | 320×200 at (50, 88) | 63,942 |
+| red | 1024×768 | 320×200 at (0, 0) | 63,890 |
+| magenta | 1024×768 | 1024×768 at (0, 0) | 786,322 |
+| green | 320×200 | 320×200 at (50, 88) | 63,942 |
+
+The strict full-area color comparison failed in all four captures. Blue
+and green differed only in the bottom nine rows of the client. Magenta
+differed only within 11×18 pixels at the top left. The first fullscreen
+swap left (800, 600) white. The second reached it with magenta. A prior
+run without the magenta swap produced the same red screen hash. These
+samples do not distinguish a timing effect from a second-swap effect or
+establish behavior on VirGL or in an SDL game (#1330).
+
 ### Native VirGL
 
 To work on the library itself, build the [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on
