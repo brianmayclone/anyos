@@ -945,8 +945,20 @@ The other builds imported all ten names from the selected CRT DLL.
 None imported `GetProcAddress`. All six programs returned 0 under `wxe run`.
 Each exercised the four first/next pairs and close. Each next call reported
 `errno` 2 and Windows error 18 at normal end, then 22 and 6 for the closed
-handle and for −2. Timestamps, files over 4 GiB and application behavior
-remain unverified.
+handle and for −2.
+
+On 29 December 2026 both PE32 functional builds returned 0 on a clean
+offline anyOS 0.6.8375 overlay (`6fe6ecbe7f40`, 4 GiB, four vCPUs).
+Build the second with
+`bash tests/compat/build-pe-crt-search32.sh time32.exe times` and use the
+same two disposable files as above. This mode changes their write times
+to 2000-01-01 00:00:00 UTC and 2024-02-29 23:59:58 UTC respectively.
+It checks each timestamp with a Win32 wildcard search before running
+the twelve CRT cases. Each first and next record matched the file name
+and write time in Unix seconds (946684800 or 1709251198). Both Win32
+creation and access fields were zero and both CRT fields were −1.
+Nonzero creation and access times, files over 4 GiB and application
+behavior remain unverified.
 
 ### Two threads and directory search errors
 

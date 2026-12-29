@@ -18,7 +18,35 @@ static const char *firsts[] = {"_findfirst64", "_wfindfirst64", "_findfirst64i32
 static const char *nexts[] = {"_findnext64", "_wfindnext64", "_findnext64i32", "_wfindnext64i32"};
 static unsigned char record[568];
 static unsigned route;
-#define CHECK(test) do { if (!(test)) ExitProcess(route * 100 + __LINE__); } while (0)
+#define CHECK(test) do { if (!(test)) ExitProcess(route * 200 + __LINE__); } while (0)
+
+#ifdef CHECK_TIMES
+uintptr_t K CreateFileW(const W *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t);
+int K SetFileTime(uintptr_t, const uint64_t *, const uint64_t *, const uint64_t *);
+int K CloseHandle(uintptr_t);
+uintptr_t K FindFirstFileW(const W *, void *);
+int K FindClose(uintptr_t);
+
+static const int64_t seconds[] = {946684800, 1709251198};
+
+static void set_times(void) {
+    for (unsigned i = 0; i < 2; ++i) {
+        const W *path = i ? L"C:\\enum\\b.dat" : L"C:\\enum\\a.dat";
+        uint64_t ticks = (seconds[i] + 11644473600LL) * 10000000ULL;
+        uintptr_t h = CreateFileW(path, 0x40000000, 0, 0, 3, 0, 0);
+        CHECK(h != UINTPTR_MAX);
+        CHECK(SetFileTime(h, 0, 0, &ticks));
+        CHECK(CloseHandle(h));
+        // A wildcard reads directory entries, unlike stat on an exact path.
+        unsigned data[148];
+        h = FindFirstFileW(i ? L"C:\\enum\\b.*" : L"C:\\enum\\a.*", data);
+        CHECK(h != UINTPTR_MAX);
+        CHECK(!(data[1] | data[2] | data[3] | data[4]));
+        CHECK((((uint64_t)data[6] << 32) | data[5]) == ticks);
+        CHECK(FindClose(h));
+    }
+}
+#endif
 
 static void prepare(void) {
     for (unsigned i = 0; i < sizeof record; ++i) record[i] = 0xa5;
@@ -34,6 +62,12 @@ static unsigned inspect(int wide, int small) {
         CHECK(name[i * (wide + 1)] == expected[i]);
         if (wide) CHECK(name[2 * i + 1] == 0);
     }
+#ifdef CHECK_TIMES
+    int64_t times[3];
+    __builtin_memcpy(times, record + 8, sizeof times);
+    CHECK(times[0] == -1 && times[1] == -1);
+    CHECK(times[2] == seconds[index]);
+#endif
     uint64_t size = 0;
     if (small) __builtin_memcpy(&size, record + 32, 4);
     else __builtin_memcpy(&size, record + 32, 8);
@@ -118,6 +152,9 @@ static void capacity(Module *modules, int *err) {
 
 void mainCRTStartup(void) {
     Module modules[3];
+#ifdef CHECK_TIMES
+    set_times();
+#endif
     for (unsigned d = 0; d < 3; ++d) {
         route = 4 * d;
         Module dll = LoadLibraryW(dlls[d]);

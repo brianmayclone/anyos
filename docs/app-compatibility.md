@@ -322,6 +322,8 @@ the same base, both resolved all 27 addresses. PE32 passed all twelve
 functional cases and both widths passed the two-worker check. All six
 direct import tests passed across the API sets, UCRT and MSVCRT. PE32
 also passed two rounds of filling and reusing all 64 search slots (#2578).
+On 0.6.8375 all twelve PE32 cases also returned the expected write times
+for both files and −1 for unavailable creation and access times.
 
 A [Win64 search handle probe](wxe/dlls.md#win64-search-handles-after-close) on 0.6.8213 returned 252 (#2574). All four functions reported normal search end correctly. Only `_wfindnext64` distinguished invalid handles from normal end through `errno`. All four distinguished them through the Windows error code. With WXE 0.6.8224 on the same kernel, the identical probe returned 0. All four Win64 functions distinguished both invalid handles from normal search end through both error codes (#2574). Separate builds using the CRT API sets, direct UCRT imports and direct MSVCRT imports all returned 0.
 
