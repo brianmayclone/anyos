@@ -957,6 +957,21 @@ the console. The page was unchanged four seconds after the first
 post-click screenshot. No bytes were appended, so the test checks
 event order only. The play promise remained pending.
 
+### Playing with MediaSource still open
+
+Run `guest_media.py --late-end` to append separate local audio and video
+tracks. Once both appends finish, the page waits for a positive playback
+position with MediaSource still open before calling endOfStream().
+
+On anyOS 0.6.8375 (6fe6ecbe7f40, two virtual CPUs), Surf 0.6.8499 with
+libanyui 14a76424cf9d resolved the play promise before the first
+timeupdate. Immediately before endOfStream(), the position was 0.269 s
+and the buffered range ended at 6 s. The next update reported 0.535 s.
+The player reached 6 s with all 180 frames presented, a maximum gap of
+60 ms and 288,000 PCM frames submitted. AC97 measured 439.83 Hz over
+6.000 s. The full clip was already buffered at the first update, so
+this run does not exercise a network stall.
+
 ## Local MediaSource buffering pause (#771)
 
 Run [guest_media.py](guest_media.py) with `--stall`. The test appends
