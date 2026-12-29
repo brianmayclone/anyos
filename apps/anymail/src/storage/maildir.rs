@@ -569,7 +569,21 @@ pub fn copy_to_new_slot(
 /// Exchange assigns local IDs across folders. Other accounts allocate a
 /// folder-local ID. In both cases an existing body owns its slot.
 pub fn save_new_message(
-    base: &str, account: &str, to: &str, mut msg: MessageSummary, raw: &[u8], assigned: Option<u32>,
+    base: &str, account: &str, to: &str, msg: MessageSummary, raw: &[u8], assigned: Option<u32>,
+) -> Option<MessageSummary> {
+    insert_new_message(base, account, to, msg, raw, assigned, false)
+}
+
+/// The POP3 inbox stores a stable server UIDL in the message ID field.
+pub fn save_inbox_once(
+    base: &str, account: &str, msg: MessageSummary, raw: &[u8],
+) -> Option<MessageSummary> {
+    insert_new_message(base, account, "INBOX", msg, raw, None, true)
+}
+
+fn insert_new_message(
+    base: &str, account: &str, to: &str, mut msg: MessageSummary, raw: &[u8],
+    assigned: Option<u32>, unique_id: bool,
 ) -> Option<MessageSummary> {
     let index = index_path(base, account, to);
     if path_exists(&index) {
@@ -594,7 +608,21 @@ pub fn save_new_message(
         return None;
     }
     msg.category = classify_message(&msg, to);
-    message_transaction(&db, || stage_message(&db, &folder, &msg, raw)).then_some(msg)
+    message_transaction(&db, || {
+        if unique_id {
+            let sql = alloc::format!(
+                "SELECT message_id FROM msg_head WHERE folder = {} AND message_id = {}",
+                sql_text(&folder), sql_text(&msg.message_id)
+            );
+            // libdb matches text without ASCII case. POP3 UIDLs are case-sensitive.
+            let Ok(rows) = db.query(&sql) else { return false };
+            for i in 0..rows.row_count() {
+                let Some(id) = rows.get_text_small(i, 0) else { return false };
+                if id == msg.message_id { return false; }
+            }
+        }
+        stage_message(&db, &folder, &msg, raw)
+    }).then_some(msg)
 }
 
 /// Recheck after remote work. Only the caller removes the source index row.

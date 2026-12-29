@@ -1004,13 +1004,14 @@ fn sync_pop3_async(
 
     // Load existing INBOX index
     let idx_path = maildir::index_path(base_dir, &account.id, "INBOX");
-    let mut existing = maildir::load_index(&idx_path);
-    let existing_ids: Vec<String> = existing.iter().map(|m| m.message_id.clone()).collect();
+    let existing_ids: Vec<String> = maildir::load_index(&idx_path)
+        .into_iter().map(|m| m.message_id).collect();
 
     // Filter new messages
     let new_uidls: Vec<&(u32, String)> = uidls
         .iter()
-        .filter(|(_, uidl)| !existing_ids.iter().any(|id| id == uidl))
+        .filter(|(num, uidl)| crate::pop3_delivery::valid_id(*num, uidl)
+            && !existing_ids.iter().any(|id| id == uidl))
         .collect();
 
     // Lazy loading: only fetch most recent N
@@ -1049,29 +1050,19 @@ fn sync_pop3_async(
 
         match client.retr(*msg_num) {
             Ok(data) => {
-                // Parse headers for summary
-                let mut summary = crate::mail::mime::parse_headers_only(&data);
-                summary.uid = *msg_num;
-                summary.message_id = uidl.clone();
-                summary.size = data.len() as u64;
-
-                crate::mail::mime::parse_message(&data).update_summary(&mut summary);
-                summary.category = maildir::classify_message(&summary, "INBOX");
-
-                // Save .eml
-                let msg_path = maildir::message_path(base_dir, &account.id, "INBOX", *msg_num);
-                maildir::save_message(&msg_path, &data);
-
-                // Learn contacts
+                let Some(summary) = crate::pop3_delivery::deliver(
+                    base_dir, &account.id, *msg_num, uidl, &data, account.leave_on_server,
+                    |number| {
+                        if client.dele(number).is_err() {
+                            crate::applog::warn("", "POP3: server deletion failed");
+                        }
+                    },
+                ) else {
+                    crate::applog::warn("", "POP3: message not added to local inbox");
+                    continue;
+                };
                 crate::app().address_book.learn_from_addresses(&summary.to);
-
-                batch.push(summary.clone());
-                existing.push(summary);
-
-                // Delete from server if configured
-                if !account.leave_on_server {
-                    let _ = client.dele(*msg_num);
-                }
+                batch.push(summary);
 
                 // Deliver batch
                 if batch.len() >= DELIVERY_BATCH {
@@ -1084,9 +1075,6 @@ fn sync_pop3_async(
 
     // Deliver remaining
     deliver_message_batch(&account.id, "INBOX", &mut batch, true, total_on_server);
-
-    // Save index
-    maildir::save_index(&idx_path, &existing);
 
     client.quit();
 }

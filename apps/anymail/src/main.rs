@@ -35,6 +35,7 @@ mod mail;
 mod layout;
 mod message_source;
 mod move_batch;
+mod pop3_delivery;
 mod msgview;
 mod search;
 mod secure;

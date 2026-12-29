@@ -9,12 +9,16 @@ pub mod base64;
 mod maildir;
 #[path = "../../apps/anymail/src/move_batch.rs"]
 mod move_batch;
+#[path = "../../apps/anymail/src/pop3_delivery.rs"]
+mod pop3_delivery;
+#[path = "pop3_delivery.rs"]
+mod pop3_test;
 #[path = "../../apps/anymail/src/ui/message_drag.rs"]
 mod message_drag;
 #[path = "../../apps/anymail/src/mail/message.rs"]
 pub mod message;
 #[path = "../../apps/anymail/src/mail/mime.rs"]
-mod mime;
+pub mod mime;
 #[path = "../../apps/anymail/src/mail/quoted_printable.rs"]
 mod quoted_printable;
 #[path = "../../apps/anymail/src/mail/rfc2047.rs"]
@@ -25,7 +29,7 @@ pub mod rfc2822;
 mod unified;
 
 mod mail {
-    pub use crate::{base64, message, rfc2822};
+    pub use crate::{base64, message, mime, rfc2822};
 }
 
 mod applog {
@@ -132,6 +136,7 @@ fn main() {
     check_db_body_import(&base);
     check_body_write(&base);
     check_index_batches(&base);
+    pop3_test::check(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
