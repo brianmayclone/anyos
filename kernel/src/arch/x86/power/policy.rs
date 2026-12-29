@@ -51,9 +51,10 @@ impl Policy {
     pub(super) fn effective(&self, profile: PowerProfile, source: u32) -> PowerProfile {
         use PowerProfile::*;
         match (profile, self.band) {
-            _ if self.hot => PowerSaver,
             (Balanced, 1) => PowerSaver,
-            (Balanced, 2) if source == 1 => Performance,
+            // Many processors run at 90 to 95 °C by design. Heat only takes
+            // back the extra speed, never what the user chose.
+            (Balanced, 2) if source == 1 && !self.hot => Performance,
             _ => profile,
         }
     }

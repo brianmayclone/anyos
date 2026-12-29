@@ -88,18 +88,14 @@ fn missing_load_breaks_streaks_but_preserves_the_current_state() {
 }
 
 #[test]
-fn heat_overrides_all_profiles_until_a_confirmed_cool_sample() {
+fn heat_only_takes_back_the_extra_speed_until_a_confirmed_cool_sample() {
     let mut p = Policy::new();
     samples(&mut p, 3, 100);
     p.update(None, Some(899));
     profiles(&p, Performance, Balanced);
     for temp in [Some(900), None, Some(801)] {
         p.update(None, temp);
-        for requested in [PowerSaver, Balanced, Performance] {
-            for battery in 0..=2 {
-                assert_eq!(p.effective(requested, battery), PowerSaver);
-            }
-        }
+        profiles(&p, Balanced, Balanced);
     }
     p.update(None, Some(800));
     profiles(&p, Performance, Balanced);
