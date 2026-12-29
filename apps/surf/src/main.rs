@@ -96,6 +96,7 @@ mod results;
 mod svg_sprites;
 mod settings;
 mod start_page;
+mod suggestions;
 mod script_order;
 mod printing;
 mod script_run;
@@ -1275,7 +1276,11 @@ fn main() {
     address_field::select_on_first_click(&st.url_field);
 
     // URL field: navigate on Enter.
+    suggestions::init(&st.win, &st.url_field);
     st.url_field.on_submit(|e| {
+        if suggestions::submit() {
+            return;
+        }
         let mut buf = [0u8; 2048];
         let len = ui_lib::Control::from_id(e.id).get_text(&mut buf);
         if len > 0 {
@@ -1342,7 +1347,7 @@ fn main() {
         let shift = e.shift();
         let key = keyboard::shortcut(&e);
 
-        if devtools::debug_key(key) {
+        if !ctrl && suggestions::key(key) || devtools::debug_key(key) {
             return;
         } else if keyboard::history_shortcut(&e) {
             if key == ui_lib::KEY_LEFT {

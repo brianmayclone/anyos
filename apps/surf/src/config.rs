@@ -13,6 +13,7 @@ const SURF_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/homepage", ""),
     default_string("config/search_engine", crate::address::DEFAULT_ENGINE),
     default_string("config/search_url", ""),
+    default_bool("config/search_suggestions", true),
     default_string("config/bookmarks_json", "[]"),
     default_bool("config/js_enabled", true),
 ];
@@ -38,6 +39,8 @@ pub struct SurfConfig {
     pub search_engine: String,
     /// Address of the custom engine with `%s` for the words.
     pub search_url: String,
+    /// Whether the engine sees what is typed, to suggest searches.
+    pub search_suggestions: bool,
 }
 
 impl SurfConfig {
@@ -47,6 +50,7 @@ impl SurfConfig {
             js_enabled: true,
             search_engine: String::from(crate::address::DEFAULT_ENGINE),
             search_url: String::new(),
+            search_suggestions: true,
         }
     }
 }
@@ -161,6 +165,7 @@ pub fn load() -> (SurfConfig, BookmarkStore) {
             search_engine: SURF_SCHEMA.read_string("config/search_engine")
                 .unwrap_or_else(|| String::from(crate::address::DEFAULT_ENGINE)),
             search_url: SURF_SCHEMA.read_string("config/search_url").unwrap_or_default(),
+            search_suggestions: SURF_SCHEMA.read_bool("config/search_suggestions").unwrap_or(true),
         },
         store,
     )
@@ -177,6 +182,7 @@ pub fn save(config: &SurfConfig, store: &BookmarkStore) {
     let _ = SURF_SCHEMA.write_bool("config/js_enabled", config.js_enabled);
     let _ = SURF_SCHEMA.write_string("config/search_engine", &config.search_engine);
     let _ = SURF_SCHEMA.write_string("config/search_url", &config.search_url);
+    let _ = SURF_SCHEMA.write_bool("config/search_suggestions", config.search_suggestions);
 }
 
 // ═══════════════════════════════════════════════════════════

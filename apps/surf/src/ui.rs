@@ -174,6 +174,7 @@ pub(crate) fn apply_theme() {
     st.devtools.console_output.set_color(tc.input_bg);
     st.devtools.console_output.set_text_color(tc.text);
     update_navigation();
+    crate::start_page::update();
 }
 
 /// Native IconButtons dim disabled pixels. Avoid a second tint or repeated
@@ -366,22 +367,23 @@ pub(crate) fn show_address(text: &str) {
     let st = crate::state();
     st.url_field.set_text(text);
     // The field may hold less than a very long address.
-    st.url_shown = address();
+    st.url_shown = typed_address();
 }
 
 /// Show where the page went, unless the user is typing another address.
 pub(crate) fn follow_address(text: &str) {
-    if address() == crate::state().url_shown {
+    if typed_address() == crate::state().url_shown {
         show_address(text);
     }
 }
 
 /// A new page is on its way. What was typed until now is no longer needed.
 pub(crate) fn accept_address() {
-    crate::state().url_shown = address();
+    crate::state().url_shown = typed_address();
 }
 
-fn address() -> String {
+/// What the address bar holds now.
+pub(crate) fn typed_address() -> String {
     let mut buf = [0u8; 2048];
     let len = (crate::state().url_field.get_text(&mut buf) as usize).min(buf.len());
     String::from(core::str::from_utf8(&buf[..len]).unwrap_or(""))

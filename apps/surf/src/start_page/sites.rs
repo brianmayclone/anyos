@@ -192,6 +192,13 @@ impl Sites {
     }
 
     /// Together with the history. What the user arranged stays.
+    /// All sites but the removed ones, those opened most first.
+    pub fn visited(&self, now: u64) -> Vec<&Site> {
+        let mut sites: Vec<&Site> = self.all.iter().filter(|site| !site.removed).collect();
+        sites.sort_by_key(|site| core::cmp::Reverse(site.weight_at(now)));
+        sites
+    }
+
     pub fn forget_visits(&mut self) {
         self.all.retain(|site| site.pinned() || site.removed);
         for site in &mut self.all {

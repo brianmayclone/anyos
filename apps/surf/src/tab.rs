@@ -760,8 +760,21 @@ pub(crate) fn open_typed(text: &str) {
             return;
         }
     };
-    st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
-    navigate(&url);
+    open_from_bar(&url, instead);
+}
+
+/// Search for these words, even if they look like an address.
+pub(crate) fn search(words: &str) {
+    let config = &crate::state().config;
+    if let Some(template) = crate::address::template(&config.search_engine, &config.search_url) {
+        open_from_bar(&crate::address::search_url(template, words), None);
+    }
+}
+
+fn open_from_bar(url: &str, instead: Option<String>) {
+    let st = crate::state();
+    st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(url);
+    navigate(url);
     st.tabs[st.active_tab].search_instead = instead;
     // The keys now belong to the page, and the next click into the address
     // field selects the address again.

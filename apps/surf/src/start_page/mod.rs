@@ -220,6 +220,11 @@ pub(crate) fn loaded(index: usize) {
     }
 }
 
+/// Visited sites, those opened most first.
+pub(crate) fn known(mut each: impl FnMut(&str, &str)) {
+    sites().visited(now()).into_iter().for_each(|site| each(site.name(), &site.url));
+}
+
 /// Together with the data of websites.
 pub(crate) fn forget_visits() {
     sites().forget_visits();

@@ -64,8 +64,16 @@ pub fn open_settings() {
     search_field.set_text(&st.config.search_url);
     search_field.set_visible(selected == address::ENGINES.len());
     panel.add(&search_field);
+    let chk_suggest = ui_lib::Checkbox::new(i18n::t("Show suggestions of the search engine while typing"));
+    chk_suggest.set_position(134, 139);
+    chk_suggest.set_size(350, 22);
+    chk_suggest.set_state(st.config.search_suggestions as u32);
+    let suggests = |engine: usize| address::ENGINES.get(engine).is_some_and(|e| address::suggestions(e.0).is_some());
+    chk_suggest.set_visible(suggests(selected));
+    panel.add(&chk_suggest);
     engines.on_selection_changed(move |e| {
         let custom = e.index as usize == address::ENGINES.len();
+        chk_suggest.set_visible(suggests(e.index as usize));
         search_field.set_visible(custom);
         if custom {
             search_field.focus();
@@ -142,6 +150,7 @@ pub fn open_settings() {
             Some(0) => address::CUSTOM,
             Some(_) => address::OFF,
         });
+        st.config.search_suggestions = chk_suggest.get_state() != 0;
         st.config.search_url = config::get_field_text(&search_field);
         config::save(&st.config, &st.bookmarks);
 

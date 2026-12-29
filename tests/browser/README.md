@@ -1504,6 +1504,16 @@ Five local sites of one colour each are visited. The new tab must show the
 colours of three, but none of the page with a password field and the one with
 `no-store`. The test then drags, removes and opens tiles and starts Surf anew.
 
+## Suggestions of the address bar (#2170)
+
+```bash
+python3 tests/browser/guest_suggestions.py --surf build/Surf --anyui build/libanyui.so --output build/surf-suggestions
+```
+
+Opens visited sites from the list with the keyboard and the mouse, and takes a
+picture of the searches that the engine suggests. `address_suggestions.rs`
+checks on the host what may be asked for.
+
 ## Signing in at another site (#2523)
 
 ```bash
