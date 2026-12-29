@@ -29,6 +29,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
 - Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
 
+### Windows programs
+
+- Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
+- A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
+- A setup package may contain an empty archive.
+
 ## 0.6.9171 (2026-12-29)
 
 Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).
