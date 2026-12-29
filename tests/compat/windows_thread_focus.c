@@ -5,7 +5,7 @@
 
 static HANDLE ready, delivered;
 static DWORD owner;
-static HWND popup;
+static HWND popup, second;
 
 static DWORD WINAPI observe(void *arg) {
     HWND h = arg;
@@ -22,13 +22,15 @@ static DWORD WINAPI observe(void *arg) {
     CHECK(WaitForSingleObject(delivered, 15000) == WAIT_OBJECT_0);
     CHECK(GetActiveWindow() == popup);
     focus = GetFocus();
-    CHECK(!focus || focus == h);
+    CHECK(!focus || focus == second || focus == h);
     if (!focus) mask |= 2;
+    else if (focus != second) mask |= 4;
     CHECK(AttachThreadInput(owner, self, FALSE));
     CHECK(!GetActiveWindow() && !GetFocus());
     return mask;
 }
 
+#ifndef FOCUS_SWITCH
 static unsigned key(HWND h, const char *marker) {
     CHECK(GetActiveWindow() == popup);
     CHECK(GetFocus() == h);
@@ -53,6 +55,7 @@ static unsigned key(HWND h, const char *marker) {
     CHECK(GetFocus() == h);
     return parent;
 }
+#endif
 
 #ifdef FOCUS_KEYS
 // Keep pumping after the first K even if the expected down message is absent.
@@ -117,6 +120,13 @@ int main(void) {
 #else
     HWND target = h;
 #endif
+#ifdef FOCUS_SWITCH
+    second = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE,
+                             10, 60, 200, 30, h, NULL, cls.hInstance, NULL);
+    CHECK(second && second != target && GetParent(second) == h);
+#else
+    second = target;
+#endif
     SetActiveWindow(h);
     SetFocus(target);
 #ifdef FOCUS_KEYS
@@ -124,18 +134,33 @@ int main(void) {
     CHECK(DestroyWindow(h));
     return (int)result;
 #endif
+#ifdef FOCUS_SWITCH
+    CHECK(GetActiveWindow() == h && GetFocus() == target);
+    unsigned route = 0;
+#else
     unsigned route = key(target, "FOCUS_BEFORE\n") << 2;
+#endif
     ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     delivered = CreateEventW(NULL, FALSE, FALSE, NULL);
     CHECK(ready && delivered);
     HANDLE thread = CreateThread(NULL, 0, observe, target, 0, NULL);
     CHECK(thread && WaitForSingleObject(ready, 15000) == WAIT_OBJECT_0);
+#ifdef FOCUS_SWITCH
+    CHECK(GetActiveWindow() == h && GetFocus() == target);
+    SetFocus(second);
+    CHECK(GetActiveWindow() == h && GetFocus() == second);
+#else
     route |= key(target, "FOCUS_ATTACHED\n") << 4;
+#endif
     CHECK(SetEvent(delivered));
     CHECK(WaitForSingleObject(thread, 15000) == WAIT_OBJECT_0);
     DWORD mask;
-    CHECK(GetExitCodeThread(thread, &mask) && mask <= 3);
+    CHECK(GetExitCodeThread(thread, &mask) && mask <= (second == target ? 3u : 5u));
+#ifdef FOCUS_SWITCH
+    CHECK(GetActiveWindow() == h && GetFocus() == second);
+#else
     route |= key(target, "FOCUS_AFTER\n") << 6;
+#endif
     CHECK(CloseHandle(thread) && CloseHandle(ready) && CloseHandle(delivered));
     CHECK(DestroyWindow(h));
     return (int)(mask | route);

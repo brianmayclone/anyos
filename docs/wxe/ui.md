@@ -131,6 +131,8 @@ observer, an unexpected message target or another failed check exits with
 On 29 December 2026 a clean offline guest at `6fe6ecbe7f40` (0.6.8375,
 four vCPUs, 4 GiB) received a 50 ms K press from the VM monitor after
 each reached marker. All four programs failed their zero-exit target.
+The line-based codes in this table refer to the original probe in
+`fc39f4ca56`.
 
 | Program | Exit | Observation |
 | --- | ---: | --- |
@@ -165,6 +167,28 @@ exited 7. The earlier order failure is reproducible without a second
 thread. The trace covers messages removed by the program, leaving the
 internal handling of key down open. A 508 ms desktop stall preceded both
 launches.
+
+### Moving focus without keyboard input
+
+Build with
+`bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-switch`.
+Run each executable without sending any keys. The owner creates two
+visible edit controls under one popup. Two events order the observer’s
+reads around the owner's call to `SetFocus` on the second control.
+The observer checks the active popup at both reads. Bits 0 and 1 mark
+null focus on the first and second read respectively. Bit 2 marks a
+stale first control on the second read. Other unexpected handles fail
+a separate check. After detachment the observer must see neither an
+active window nor focus and the owner must still see the second control.
+
+Both builds exited 3 in a fresh offline guest on clean `6fe6ecbe7f40`
+(0.6.8375, four vCPUs, 4 GiB). The owner saw the first control before
+and during attachment, then the second during and after attachment.
+Both observers saw the active popup but reported null focus twice.
+The checks before attachment and after detachment passed. The guest
+logged a 497 ms desktop stall before the first launch. This reproduces
+the focus discrepancy in both executable formats independently of the
+K message order in the single-thread test.
 
 ## Independent windows after a thread returns
 
