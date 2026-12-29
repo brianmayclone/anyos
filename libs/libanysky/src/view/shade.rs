@@ -50,6 +50,15 @@ impl Shade {
         }
     }
 
+    /// Light and shadow of the ground in one grey, for `SWIFT_FS`. Its first
+    /// corner lies in the sky and is white.
+    pub fn grey(&self) -> Vec<u8> {
+        let (mut cast, mut near) = (self.tall.iter().map(|h| if *h > 0.0 { 105 } else { 255 }).collect::<Vec<u8>>(), self.near.clone());
+        blur(&mut cast, self.side, 1);
+        blur(&mut near, self.side, self.side / 170);
+        cast.iter().zip(&near).flat_map(|(a, b)| { let v = (u16::from(*a) * u16::from(*b) / 255) as u8; [v, v, v, 255] }).collect()
+    }
+
     /// As a texture. Red and green hold the height, blue the light of the sky.
     /// The simple one holds light of the sun in red, of the sky in green.
     pub fn finish(mut self) -> Vec<u8> {

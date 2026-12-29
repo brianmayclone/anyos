@@ -11,7 +11,7 @@ pub enum Blend {
 }
 
 /// Uniforms that name a texture unit.
-pub const SAMPLERS: [&str; 5] = ["uShade", "uSigns", "uCloud", "uMask", "uSkin"];
+pub const SAMPLERS: [&str; 6] = ["uShade", "uSigns", "uCloud", "uMask", "uSkin", "uPicture"];
 
 pub trait Gl {
     /// Start a picture of this size, everything cleared.

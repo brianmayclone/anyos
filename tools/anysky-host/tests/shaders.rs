@@ -10,7 +10,7 @@ const KNOWN: [&str; 26] = [
 
 #[test]
 fn shaders_use_known_functions_only() {
-    for text in [SOLID_VS, WORKS_VS, WORKS_FS, PUFF_FS, SIGNAL_FS, PLAIN_VS, PLAIN_FS, HAZE_FS, SKY_VS, SKY_FS, SPRITE_VS, PLATE_VS, MASK_FS, PICTURE_FS] {
+    for text in [SOLID_VS, WORKS_VS, WORKS_FS, PUFF_FS, SIGNAL_FS, PLAIN_VS, PLAIN_FS, HAZE_FS, SKY_VS, SKY_FS, SPRITE_VS, PLATE_VS, MASK_FS, PICTURE_FS, SWIFT_FS, SWIFT_VS, SWIFT_SKY_VS] {
         for (i, _) in text.match_indices('(') {
             let name = text[..i].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
             assert!(name.is_empty() || KNOWN.contains(&name), "{name} in\n{text}");

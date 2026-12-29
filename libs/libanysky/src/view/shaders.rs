@@ -377,3 +377,52 @@ void main() {
     gl_FragColor = vec4(vColor.rgb * (1.0 + (cloud * 1.5 - 0.95) * vColor.a), 1.0);
 }
 ";
+
+/// Light times a picture. The renderer of anyOS without a graphics card knows
+/// this one by the names of its varyings and draws it many times faster than
+/// any other, so ground, buildings and clouds are all made to fit it.
+pub const SWIFT_FS: &str = "varying vec3 vLighting;
+varying vec2 vTexCoord;
+uniform sampler2D uPicture;
+void main() {
+    gl_FragColor = vec4(vLighting * texture2D(uPicture, vTexCoord).rgb, 1.0);
+}
+";
+/// Only what lies on the ground (`uLie`) takes its shadows from the picture,
+/// everything else gets darker towards its foot.
+pub const SWIFT_VS: &str = "attribute vec3 aPos;
+attribute vec3 aNormal;
+attribute vec4 aPaint;
+uniform mat4 uView;
+uniform vec4 uPlace;
+uniform vec2 uTurn;
+uniform vec3 uSun;
+uniform vec3 uSunColor;
+uniform vec3 uSky;
+uniform float uNight;
+uniform float uDim;
+uniform float uLie;
+varying vec3 vLighting;
+varying vec2 vTexCoord;
+void main() {
+    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, aPos.y * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
+    vec3 n = vec3(aNormal.x * uTurn.x - aNormal.z * uTurn.y, aNormal.y, aNormal.x * uTurn.y + aNormal.z * uTurn.x);
+    float glow = aPaint.a <= 1.0 ? 0.0 : (aPaint.a <= 2.0 ? aPaint.a - 1.0 : (aPaint.a - 2.0) * uNight * uDim);
+    float foot = mix(clamp(0.62 + p.y * 0.9, 0.0, 1.0), 1.0, max(uLie, glow));
+    vec3 light = uSky * (0.675 + 0.325 * n.y) + uSunColor * max(dot(n, uSun), 0.0);
+    vLighting = aPaint.rgb * mix(light, vec3(1.25, 1.25, 1.25), glow) * foot;
+    vTexCoord = uLie * vec2(clamp(p.x * 0.015625, 0.0, 0.999), clamp(p.z * 0.015625, 0.0, 0.999));
+    gl_Position = uView * vec4(p, 1.0);
+}
+";
+pub const SWIFT_SKY_VS: &str = "attribute vec2 aPos;
+attribute vec2 aUv;
+attribute vec4 aColor;
+varying vec3 vLighting;
+varying vec2 vTexCoord;
+void main() {
+    vLighting = aColor.rgb;
+    vTexCoord = aUv;
+    gl_Position = vec4(aPos, 0.9999, 1.0);
+}
+";

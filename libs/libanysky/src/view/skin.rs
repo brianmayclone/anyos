@@ -285,6 +285,31 @@ pub fn puffs() -> Vec<u8> {
     out
 }
 
+/// How bright `swift_clouds` is where there is neither cloud nor gap.
+pub const CALM: f32 = 1.0 / 1.55;
+pub const SWIFT_CLOUDS: usize = 2048;
+/// The heaps of `clouds` larger, for a renderer that reads single pixels.
+/// Its first pixel is calm.
+pub fn swift_clouds(from: &[u8]) -> Vec<u8> {
+    const K: usize = SWIFT_CLOUDS / CLOUDS;
+    let at = |x: usize, y: usize| u32::from(from[(y % CLOUDS * CLOUDS + x % CLOUDS) * 4]);
+    let mut out = Vec::with_capacity(SWIFT_CLOUDS * SWIFT_CLOUDS * 4);
+    for y in 0..SWIFT_CLOUDS {
+        let (iy, fy) = (y / K, (y % K) as u32);
+        for x in 0..SWIFT_CLOUDS {
+            let (ix, fx) = (x / K, (x % K) as u32);
+            let k = K as u32;
+            let sum = (at(ix, iy) * (k - fx) + at(ix + 1, iy) * fx) * (k - fy) + (at(ix, iy + 1) * (k - fx) + at(ix + 1, iy + 1) * fx) * fy;
+            // As dark or light as `HAZE_FS` makes them.
+            let v = ((13 + sum * 3 / (k * k * 2)) * 100 / 155) as u8;
+            out.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let calm = (CALM * 255.0 + 0.5) as u8;
+    out[..3].copy_from_slice(&[calm; 3]);
+    out
+}
+
 pub const CLOUDS: usize = 512;
 /// Red: heaps like cauliflower, green: soft veils. Both repeat.
 pub fn clouds() -> Vec<u8> {
