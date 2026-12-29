@@ -694,6 +694,18 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             crate::drivers::awake::touch(buf_ptr as u32);
             0
         }
+        #[cfg(target_arch = "x86_64")]
+        25 => {
+            if buf_ptr == 0 || buf_size < 40 {
+                return u32::MAX;
+            }
+            let mut out = [0u8; 40];
+            let words = crate::arch::x86::power::monitor::status();
+            for (dst, word) in out.chunks_exact_mut(4).zip(words) {
+                dst.copy_from_slice(&word.to_le_bytes());
+            }
+            if copy_to_user_bytes(buf_ptr, &out, 40) { 40 } else { u32::MAX }
+        }
         _ => u32::MAX,
     }
 }

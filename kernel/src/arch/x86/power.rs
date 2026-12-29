@@ -18,6 +18,8 @@ pub(crate) use intel::{test_levels as test_intel_levels, test_ratios as test_int
 mod intel;
 pub(crate) mod idle;
 mod kvm;
+pub(crate) mod monitor;
+mod policy;
 pub(crate) mod msr;
 pub(crate) mod quiet;
 
@@ -69,8 +71,7 @@ static MAX_FREQ_MHZ: AtomicU32 = AtomicU32::new(0);
 static BASE_FREQ_MHZ: AtomicU32 = AtomicU32::new(0);
 static MAX_CSTATE: AtomicU32 = AtomicU32::new(1); // default C1
 static ACTIVE_PROFILE: AtomicU32 = AtomicU32::new(PowerProfile::Balanced as u32);
-/// The computer runs on its battery.
-static ON_BATTERY: AtomicBool = AtomicBool::new(false);
+static CPU0_INTERVAL_MHZ: AtomicU32 = AtomicU32::new(0);
 static DRIVER_KIND: AtomicU32 = AtomicU32::new(0);
 static PROFILE_GENERATION: AtomicU32 = AtomicU32::new(1);
 static PER_CPU_PROFILE_GENERATION: [AtomicU32; MAX_CPUS] = {
@@ -218,11 +219,14 @@ pub fn total_frequency_mhz() -> u32 {
 
 /// Sample the executing CPU and publish its current MHz for sysinfo consumers.
 pub fn sample_current_cpu_frequency_mhz() -> u32 {
+    // CPU selection, both counters and their baselines form one sample.
+    let saved = crate::arch::hal::save_and_disable_interrupts();
     let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
     let freq = measure_current_cpu_frequency_mhz(cpu);
     if cpu < MAX_CPUS && freq > 0 {
         PER_CPU_FREQ_MHZ[cpu].store(freq, Ordering::Relaxed);
     }
+    crate::arch::hal::restore_interrupt_state(saved);
     freq
 }
 
@@ -292,13 +296,6 @@ pub fn set_profile_id(profile_id: u32) -> bool {
     apply_profile_on_current_cpu()
 }
 
-/// The power adapter was connected or disconnected. Unknown counts as connected.
-pub(super) fn set_on_battery(on: bool) {
-    if ON_BATTERY.swap(on, Ordering::Relaxed) != on {
-        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
-    }
-}
-
 /// How much a processor that chooses its own clock leans towards energy (255)
 /// instead of speed (0). On battery, the balanced profile still reaches the
 /// highest clock, but only for work that lasts.
@@ -312,18 +309,28 @@ fn preference(profile: PowerProfile, on_battery: bool) -> u64 {
 }
 
 pub fn apply_profile_on_current_cpu() -> bool {
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    let applied = apply_local();
+    crate::arch::hal::restore_interrupt_state(saved);
+    applied
+}
+
+fn apply_local() -> bool {
     // Before the settings: a change meanwhile is applied with the next look.
     let generation = PROFILE_GENERATION.load(Ordering::Acquire);
-    let on_battery = ON_BATTERY.load(Ordering::Relaxed);
-    let profile = PowerProfile::from_u32(ACTIVE_PROFILE.load(Ordering::Relaxed))
-        .unwrap_or(PowerProfile::Balanced);
-
-    if HAS_HWP.load(Ordering::Relaxed) && ACTIVE_CONTROL_OK.load(Ordering::Relaxed) {
-        intel::apply_hwp_profile(profile, on_battery);
+    if !has_active_control() || has_hypervisor() {
+        return false;
+    }
+    let chosen = PowerProfile::from_u32(active_profile()).unwrap_or(PowerProfile::Balanced);
+    let (profile, on_battery) = monitor::request(chosen);
+    if driver_kind() == 1 {
+        if !intel::apply_hwp_profile(profile, on_battery) {
+            return false;
+        }
         mark_current_cpu_profile_synced(generation);
         return true;
     }
-    if IS_AMD.load(Ordering::Relaxed) && !IS_HYPERVISOR.load(Ordering::Relaxed) {
+    if IS_AMD.load(Ordering::Relaxed) {
         let applied = amd::apply_profile(profile, on_battery);
         if applied {
             mark_current_cpu_profile_synced(generation);
@@ -460,6 +467,9 @@ fn counters() -> Option<(u64, u64)> {
 }
 
 fn aperf_mperf_frequency(cpu: usize) -> u32 {
+    if cpu == 0 {
+        CPU0_INTERVAL_MHZ.store(0, Ordering::Relaxed);
+    }
     let base = BASE_FREQ_MHZ.load(Ordering::Relaxed) as u64;
     if base == 0 {
         return MAX_FREQ_MHZ.load(Ordering::Relaxed);
@@ -481,6 +491,10 @@ fn aperf_mperf_frequency(cpu: usize) -> u32 {
     }
 
     // actual_freq = base_freq * (aperf_delta / mperf_delta)
-    let freq = base * da / dm;
-    freq as u32
+    let freq = (base as u128 * da as u128) / dm as u128;
+    let Ok(mhz) = u32::try_from(freq) else { return base as u32 };
+    if cpu == 0 {
+        CPU0_INTERVAL_MHZ.store(mhz, Ordering::Relaxed);
+    }
+    mhz
 }

@@ -286,26 +286,10 @@ fn read_lm75(addr: u8) -> Option<i32> {
     Some(temp_x10)
 }
 
-/// Read a Model Specific Register.
-///
-/// # Safety
-/// RDMSR with an invalid MSR causes a General Protection Fault.
-/// Callers guard this with CPUID checks before invoking.
+/// The DTS decoder treats all ones as an unavailable register.
 #[inline]
 pub(crate) fn read_msr(msr: u32) -> u64 {
-    let lo: u32;
-    let hi: u32;
-    // Safety: caller is responsible for checking the MSR exists via CPUID.
-    unsafe {
-        core::arch::asm!(
-            "rdmsr",
-            in("ecx") msr,
-            out("eax") lo,
-            out("edx") hi,
-            options(nostack, preserves_flags),
-        );
-    }
-    ((hi as u64) << 32) | (lo as u64)
+    unsafe { crate::arch::x86::power::msr::read(msr) }.unwrap_or(u64::MAX)
 }
 
 pub(crate) use crate::arch::x86::cpuid::cpuid;

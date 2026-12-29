@@ -325,3 +325,23 @@ continues. The guest test does not establish active clock control by
 firmware, physical CPU frequency, or energy savings. The KUnit case
 `power_msr_fault_recovery` checks the two exception sites and rejects
 unrelated faults. It reads the TSC and never writes an MSR.
+
+### CPU performance policy
+
+Run `rustc --edition 2021 --test tests/power/policy.rs -o build/policy-test`
+and `build/policy-test`. The host model covers policy transitions. KUnit
+checks the layout of the Intel and AMD requests.
+
+On HWP or CPPC hardware, record `sysinfo --power` while idle, under a
+sustained load on one core and after removing the load. Repeat on battery.
+The monitor uses the busiest CPU every 100 ms. Ten samples at or below 10%
+select saving in balanced mode. A sample at 25% or more ends idle. Three
+samples at 75% or more select performance on confirmed mains power. Five
+samples at or below 50% end sustained mode. The monitor samples temperature
+every tenth round. At 90 °C it requests saving for all profiles until a
+valid reading at or below 80 °C. These are policy thresholds. Firmware
+remains responsible for cooling and hardware limits.
+
+In a VM check that the hypervisor driver reports no adaptive request.
+A missing reading must stay unavailable. Compare responsiveness and
+energy use on the same laptop before drawing conclusions about battery life.

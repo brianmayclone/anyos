@@ -19,6 +19,10 @@ const DRIVER_AMD_PSTATE: u32 = 3;
 // Keep this capability stable for CPUs already applying a profile during fallback.
 static CPPC: AtomicBool = AtomicBool::new(false);
 
+pub(super) fn cppc() -> bool {
+    CPPC.load(Ordering::Relaxed)
+}
+
 /// Value of the request register: maximum, minimum, no fixed level, and the
 /// preference between speed (0) and energy (255). Cores of one computer
 /// differ in their capabilities.
@@ -28,11 +32,12 @@ fn request(capabilities: u64, profile: PowerProfile, on_battery: bool) -> u64 {
         0 => 0xff,
         known => known,
     };
-    let nominal = level(16).min(highest);
+    let lowest = level(0).min(highest);
+    let nominal = level(16).clamp(lowest, highest);
     // Below this level a slower clock no longer saves energy.
-    let efficient = level(8).min(highest);
+    let efficient = level(8).clamp(lowest, highest);
     let (min, max) = match profile {
-        PowerProfile::PowerSaver => (level(0).min(highest), nominal),
+        PowerProfile::PowerSaver => (lowest, nominal),
         PowerProfile::Balanced => (efficient, highest),
         PowerProfile::Performance => (nominal, highest),
     };
@@ -44,6 +49,12 @@ fn request(capabilities: u64, profile: PowerProfile, on_battery: bool) -> u64 {
 fn has_cppc() -> bool {
     use crate::arch::x86::cpuid::cpuid;
     cpuid(0x8000_0000, 0).0 >= 0x8000_0008 && cpuid(0x8000_0008, 0).1 & 1 << 27 != 0
+}
+
+fn cppc_levels() -> Option<u64> {
+    let levels = unsafe { msr::read(MSR_CPPC_CAPABILITIES)? };
+    let highest = levels >> 24 & 0xff;
+    (highest != 0 && (levels & 0xff) <= highest).then_some(levels)
 }
 
 // A second early init after ACPI timer calibration must not retry a failed MSR.
@@ -73,7 +84,7 @@ pub(super) fn init_pstates() {
         return passive();
     }
     if has_cppc() {
-        let Some(levels) = (unsafe { msr::read(MSR_CPPC_CAPABILITIES) }) else {
+        let Some(levels) = cppc_levels() else {
             return unavailable();
         };
         CPPC.store(true, Ordering::Relaxed);
@@ -103,9 +114,12 @@ pub(super) fn apply_profile(profile: PowerProfile, on_battery: bool) -> bool {
 }
 
 fn apply(profile: PowerProfile, on_battery: bool) -> Option<bool> {
-    if CPPC.load(Ordering::Relaxed) {
+    if cppc() {
+        if !has_cppc() {
+            return None;
+        }
+        let levels = cppc_levels()?;
         unsafe {
-            let levels = msr::read(MSR_CPPC_CAPABILITIES)?;
             let ok = msr::write(MSR_CPPC_ENABLE, 1)
                 && msr::write(MSR_CPPC_REQUEST, request(levels, profile, on_battery));
             return ok.then_some(true);
@@ -174,6 +188,8 @@ pub(crate) fn test_request(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(request(levels, PowerProfile::Performance, false), 0x7cec, "fast");
     ctx.expect_eq(request(0, PowerProfile::Balanced, false), 0x8000_00ff, "no levels");
     ctx.expect_eq(request(0, PowerProfile::PowerSaver, false), 0xc000_00ff, "no levels, saving");
+    ctx.expect_eq(request(0xec10_2812, PowerProfile::PowerSaver, false),
+        0xc000_1212, "lowest level above nominal");
 }
 
 #[cfg(feature = "kunit")]

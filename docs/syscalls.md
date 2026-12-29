@@ -461,6 +461,31 @@ exceeds one second. On AArch64, `time` currently returns 1970-01-01
 00:00:00 UTC with zero offset. A successful `set_time` on that platform
 validates the input but leaves the clock unchanged.
 
+### CPU power information
+
+`sysinfo(25, buf, 40)` returns 40 bytes on success. The `sysinfo --power`
+command requires that exact return value and exits with status 1 if the
+record is unavailable. Commands 5 and 6 retain their existing formats.
+The record contains ten little-endian 32-bit words, unsigned except for
+the temperature.
+
+| Word | Meaning | Values |
+|------|---------|--------|
+| 0 | User profile | 0 saver, 1 balanced, 2 performance |
+| 1 | Active driver | 0 passive, 1 Intel HWP, 2 Intel legacy, 3 AMD P-state, 4 hypervisor, 5 AMD CPPC |
+| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without adaptive HWP or CPPC |
+| 3 | Power source | 0 unknown, 1 mains, 2 battery |
+| 4 | Busiest CPU load | 0–100 percent, or `u32::MAX` when unavailable |
+| 5 | CPU temperature | Signed tenths of a degree Celsius, or `i32::MIN` when unavailable |
+| 6 | Software thermal limit | 0 inactive, 1 active |
+| 7 | Load band | 0 normal, 1 idle, 2 sustained |
+| 8 | CPU 0 frequency | MHz over the last APERF/MPERF interval, or 0 when unavailable |
+| 9 | Capabilities | Bit 0 HWP, bit 1 CPPC, bit 2 APERF/MPERF, bit 3 hypervisor |
+
+Word 2 describes the policy requested from the processor. Only word 8
+reports a frequency measurement. The capability bits alone cannot establish
+whether a valid interval was sampled.
+
 ## Swap Control
 
 | # | Name | Args | Return | Description |

@@ -3989,7 +3989,7 @@
   },
   {
     "id": "power.amd-pstate",
-    "name": "AMD P-state boot fallback",
+    "name": "AMD processor frequency control",
     "category": "power",
     "bus": "cpu",
     "devices": [],
@@ -4002,11 +4002,39 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware.",
+    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature.",
     "source": "kernel/src/arch/x86/power/amd.rs",
     "evidence": [
       "tests/power/README.md",
-      "kernel/src/kunit/tests/datetime_tests.rs"
+      "kernel/src/kunit/tests/datetime_tests.rs",
+      "tests/power/policy.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "power.intel-hwp",
+    "name": "Intel Hardware P-states",
+    "category": "power",
+    "bus": "cpu",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "GenuineIntel x86-64 with CPUID.06H:EAX[7] and accessible HWP registers"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified.",
+    "source": "kernel/src/arch/x86/power/intel.rs",
+    "evidence": [
+      "tests/power/README.md",
+      "kernel/src/kunit/tests/datetime_tests.rs",
+      "tests/power/policy.rs"
     ],
     "basis": "anyos",
     "shipped": true,

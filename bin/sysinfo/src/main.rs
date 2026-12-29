@@ -3,12 +3,86 @@
 
 anyos_std::entry!(main);
 
+fn profile(id: u32) -> &'static str {
+    match id {
+        0 => "saver",
+        1 => "balanced",
+        2 => "performance",
+        _ => "unknown",
+    }
+}
+
+fn power() {
+    use anyos_std::println;
+
+    let mut data = [0u8; 40];
+    if anyos_std::sys::sysinfo(25, &mut data) != data.len() as u32 {
+        println!("CPU power information unavailable");
+        anyos_std::process::exit(1);
+    }
+    let mut words = [0u32; 10];
+    for (word, bytes) in words.iter_mut().zip(data.chunks_exact(4)) {
+        *word = u32::from_le_bytes(bytes.try_into().unwrap());
+    }
+    let [user, driver, request, source, load, temp, limited, band, mhz, caps] = words;
+    let driver = match driver {
+        0 => "passive",
+        1 => "Intel HWP",
+        2 => "Intel legacy",
+        3 => "AMD P-state",
+        4 => "hypervisor",
+        5 => "AMD CPPC",
+        _ => "unknown",
+    };
+    let source = match source {
+        1 => "mains",
+        2 => "battery",
+        _ => "unknown",
+    };
+    let band = match band {
+        0 => "normal",
+        1 => "idle",
+        2 => "sustained",
+        _ => "unknown",
+    };
+    let requested = if request == u32::MAX { "none" } else { profile(request) };
+    println!("CPU driver={driver} source={source}");
+    println!("User profile={} requested profile={requested}", profile(user));
+    println!("Load band={band} software thermal limit={}", limited == 1);
+    if load <= 100 {
+        println!("Busiest CPU load={load}%");
+    } else {
+        println!("Busiest CPU load=unavailable");
+    }
+    let temp = temp as i32;
+    if temp == i32::MIN {
+        println!("CPU temperature=unavailable");
+    } else {
+        let sign = if temp < 0 { "-" } else { "" };
+        let value = temp.unsigned_abs();
+        println!("CPU temperature={sign}{}.{} C", value / 10, value % 10);
+    }
+    if mhz == 0 {
+        println!("CPU 0 APERF/MPERF interval=unavailable");
+    } else {
+        println!("CPU 0 APERF/MPERF interval={mhz} MHz");
+    }
+    println!(
+        "Capabilities HWP={} CPPC={} APERF/MPERF={} hypervisor={}",
+        caps & 1 != 0, caps & 2 != 0, caps & 4 != 0, caps & 8 != 0
+    );
+}
+
 fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
-        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa]");
+        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa | --power]");
         return;
+    }
+
+    if raw.split_ascii_whitespace().any(|arg| arg == "--power") {
+        return power();
     }
 
     if raw.contains("--numa") {

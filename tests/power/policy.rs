@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+//! rustc --edition 2021 --test tests/power/policy.rs
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PowerProfile {
+    PowerSaver,
+    Balanced,
+    Performance,
+}
+
+#[path = "../../kernel/src/arch/x86/power/policy.rs"]
+mod policy;
+
+use policy::{source, Policy};
+use PowerProfile::*;
+
+fn samples(p: &mut Policy, count: usize, load: u32) {
+    for _ in 0..count {
+        p.update(Some(load), None);
+    }
+}
+
+fn profiles(p: &Policy, mains: PowerProfile, battery: PowerProfile) {
+    assert_eq!(p.effective(Balanced, 1), mains);
+    assert_eq!(p.effective(Balanced, 2), battery);
+    for on_battery in 0..=2 {
+        assert_eq!(p.effective(PowerSaver, on_battery), PowerSaver);
+        assert_eq!(p.effective(Performance, on_battery), Performance);
+    }
+}
+
+#[test]
+fn idle_requires_ten_consecutive_samples_and_ends_immediately_at_25_percent() {
+    let mut p = Policy::new();
+    profiles(&p, Balanced, Balanced);
+    samples(&mut p, 9, 0);
+    samples(&mut p, 1, 11);
+    samples(&mut p, 9, 10);
+    profiles(&p, Balanced, Balanced);
+    samples(&mut p, 1, 10);
+    profiles(&p, PowerSaver, PowerSaver);
+    samples(&mut p, 1, 24);
+    profiles(&p, PowerSaver, PowerSaver);
+    samples(&mut p, 1, 25);
+    profiles(&p, Balanced, Balanced);
+}
+
+#[test]
+fn sustained_load_boosts_only_on_mains_and_releases_after_five_low_samples() {
+    let mut p = Policy::new();
+    samples(&mut p, 2, 100);
+    samples(&mut p, 1, 74);
+    samples(&mut p, 2, 75);
+    profiles(&p, Balanced, Balanced);
+    samples(&mut p, 1, 75);
+    profiles(&p, Performance, Balanced);
+    samples(&mut p, 4, 50);
+    samples(&mut p, 1, 51);
+    samples(&mut p, 4, 50);
+    profiles(&p, Performance, Balanced);
+    samples(&mut p, 1, 50);
+    profiles(&p, Balanced, Balanced);
+}
+
+#[test]
+fn missing_load_breaks_streaks_but_preserves_the_current_state() {
+    let mut p = Policy::new();
+    samples(&mut p, 9, 10);
+    p.update(None, None);
+    samples(&mut p, 1, 10);
+    profiles(&p, Balanced, Balanced);
+    samples(&mut p, 9, 10);
+    p.update(None, None);
+    profiles(&p, PowerSaver, PowerSaver);
+    samples(&mut p, 2, 75);
+    p.update(None, None);
+    samples(&mut p, 1, 75);
+    profiles(&p, Balanced, Balanced);
+    samples(&mut p, 2, 75);
+    profiles(&p, Performance, Balanced);
+    samples(&mut p, 4, 50);
+    p.update(None, None);
+    samples(&mut p, 1, 50);
+    profiles(&p, Performance, Balanced);
+    samples(&mut p, 4, 50);
+    profiles(&p, Balanced, Balanced);
+}
+
+#[test]
+fn heat_overrides_all_profiles_until_a_confirmed_cool_sample() {
+    let mut p = Policy::new();
+    samples(&mut p, 3, 100);
+    p.update(None, Some(899));
+    profiles(&p, Performance, Balanced);
+    for temp in [Some(900), None, Some(801)] {
+        p.update(None, temp);
+        for requested in [PowerSaver, Balanced, Performance] {
+            for battery in 0..=2 {
+                assert_eq!(p.effective(requested, battery), PowerSaver);
+            }
+        }
+    }
+    p.update(None, Some(800));
+    profiles(&p, Performance, Balanced);
+}
+
+#[test]
+fn source_needs_confirmed_mains_or_a_valid_discharging_battery() {
+    assert_eq!(source(None), 0);
+    for state in 0..=7 {
+        assert_eq!(source(Some([1, 50, 0, state, 0])), if state & 1 == 1 { 2 } else { 0 });
+        assert_eq!(source(Some([1, 50, 1, state, 0])), 1);
+        assert_eq!(source(Some([1, 50, u32::MAX, state, 0])), 0);
+    }
+    for invalid in [8, 9, u32::MAX] {
+        assert_eq!(source(Some([1, 50, 0, invalid, 0])), 0);
+        assert_eq!(source(Some([1, 50, 1, invalid, 0])), 1);
+    }
+}
+
+
+#[test]
+fn unknown_supply_never_requests_a_boost() {
+    let mut p = Policy::new();
+    samples(&mut p, 3, 100);
+    assert_eq!(p.effective(Balanced, 0), Balanced);
+    assert_eq!(p.effective(Balanced, 1), Performance);
+    assert_eq!(p.effective(Balanced, 2), Balanced);
+}
+
+#[test]
+fn choose_the_busiest_valid_cpu_across_wrap() {
+    use policy::usage;
+    let base = (u32::MAX - 49, u32::MAX - 19);
+    assert_eq!(usage(base, (50, 5), 100), Some(75));
+    assert_eq!(usage(base, base, 100), None);
+    assert_eq!(usage((0, 0), (49, 0), 100), None);
+    assert_eq!(usage((0, 0), (100, 101), 100), None);
+    let mut load = None;
+    for sample in [(100, 90), (100, 18), (0, 0), (100, 74)] {
+        load = load.max(usage((0, 0), sample, 100));
+    }
+    assert_eq!(load, Some(82));
+}

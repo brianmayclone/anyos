@@ -3,7 +3,7 @@
 //! Handles Intel HWP and legacy PERF_CTL based P-state control.
 
 use super::{
-    rdmsr, set_active_control, set_driver_kind, set_frequency_limits, wrmsr, PowerProfile,
+    msr, rdmsr, set_active_control, set_driver_kind, set_frequency_limits, wrmsr, PowerProfile,
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -22,6 +22,7 @@ const MSR_ENERGY_PERF_BIAS: u32 = 0x1B0;
 const DRIVER_INTEL_HWP: u32 = 1;
 const DRIVER_INTEL_LEGACY: u32 = 2;
 
+static HWP_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
 /// Highest multiplier, with turbo where the processor states it
 static LEGACY_TOP_RATIO: AtomicU32 = AtomicU32::new(0);
@@ -98,40 +99,61 @@ pub(super) fn legacy_available() -> bool {
     LEGACY_PSTATE_OK.load(Ordering::Relaxed)
 }
 
-pub(super) fn init_hwp(hypervisor: bool) {
-    unsafe {
-        wrmsr(MSR_PM_ENABLE, 1);
-
-        let levels = Levels::new(rdmsr(MSR_HWP_CAPABILITIES));
-        // The clock counters run against the rate of the time stamp counter.
-        let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
-        set_frequency_limits(levels.highest as u32 * 100, tsc_mhz);
-        set_active_control(true);
-        if !hypervisor {
-            set_driver_kind(DRIVER_INTEL_HWP);
-        }
-
-        crate::serial_verbose_println!(
-            "  HWP: lowest={} efficient={} guaranteed={} highest={}",
-            levels.lowest,
-            levels.efficient,
-            levels.guaranteed,
-            levels.highest
-        );
-    }
+// A failed access must stay disabled across profile changes and early re-init.
+fn hwp_unavailable() {
+    HWP_UNAVAILABLE.store(true, Ordering::Relaxed);
+    set_active_control(false);
+    set_driver_kind(0);
+    let mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
+    set_frequency_limits(mhz, mhz);
 }
 
-pub(super) fn apply_hwp_profile(profile: PowerProfile, on_battery: bool) {
-    unsafe {
-        wrmsr(MSR_PM_ENABLE, 1);
-        let levels = Levels::new(rdmsr(MSR_HWP_CAPABILITIES));
-        let (features, _, more, _) = crate::arch::x86::cpuid::cpuid(6, 0);
-        let (request, bias) = supported(levels.request(profile, on_battery), features, more);
-        wrmsr(MSR_HWP_REQUEST, request);
-        if let Some(bias) = bias {
-            wrmsr(MSR_ENERGY_PERF_BIAS, bias);
-        }
+fn hwp_levels() -> Option<(Levels, u32, u32)> {
+    use crate::arch::x86::cpuid::cpuid;
+    if HWP_UNAVAILABLE.load(Ordering::Relaxed) || cpuid(0, 0).0 < 6 {
+        return None;
     }
+    let (features, _, more, _) = cpuid(6, 0);
+    if features & (1 << 7) == 0 || !unsafe { msr::write(MSR_PM_ENABLE, 1) } {
+        return None;
+    }
+    let caps = unsafe { msr::read(MSR_HWP_CAPABILITIES)? };
+    let highest = caps & 0xff;
+    if highest == 0 || (caps >> 24 & 0xff) > highest {
+        return None;
+    }
+    Some((Levels::new(caps), features, more))
+}
+
+pub(super) fn init_hwp(hypervisor: bool) {
+    if hypervisor {
+        return;
+    }
+    let Some((levels, _, _)) = hwp_levels() else { return hwp_unavailable() };
+    let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
+    set_frequency_limits(levels.highest as u32 * 100, tsc_mhz);
+    set_driver_kind(DRIVER_INTEL_HWP);
+    set_active_control(true);
+    crate::serial_verbose_println!(
+        "  HWP: lowest={} efficient={} guaranteed={} highest={}",
+        levels.lowest, levels.efficient, levels.guaranteed, levels.highest
+    );
+}
+
+pub(super) fn apply_hwp_profile(profile: PowerProfile, on_battery: bool) -> bool {
+    let Some((levels, features, more)) = hwp_levels() else {
+        hwp_unavailable();
+        return false;
+    };
+    let (request, bias) = supported(levels.request(profile, on_battery), features, more);
+    let applied = unsafe {
+        msr::write(MSR_HWP_REQUEST, request)
+            && bias.is_none_or(|value| msr::write(MSR_ENERGY_PERF_BIAS, value))
+    };
+    if !applied {
+        hwp_unavailable();
+    }
+    applied
 }
 
 pub(super) fn init_legacy_pstate(hypervisor: bool) {
@@ -216,4 +238,6 @@ pub(crate) fn test_levels(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(supported(0xc000_3104, 0, 1 << 3), (0x3104, Some(12)), "register of its own");
     ctx.expect_eq(supported(0xc000_3104, 0, 0), (0x3104, None), "no preference");
     ctx.expect_eq(Levels::new(0).request(PowerProfile::Balanced, false), 0x8000_0101, "no levels");
+    ctx.expect_eq(Levels::new(0x04ff_0031).request(PowerProfile::Performance, false),
+        0x3131, "efficient level above maximum");
 }
