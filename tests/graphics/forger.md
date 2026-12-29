@@ -228,6 +228,26 @@ Balanced intervals. Fast averaged above the 30 FPS target but dropped to
 camera leaves sustained performance during movement and the effect of
 host load open.
 
+### Walking at the river
+
+Use the same overlays and inputs as above with `--software --check-fast-walk`
+in place of the series and options arguments. This check selects Fast and
+sets `--quiet=20`. After the first frame report it sends W, S, W and S for
+2.3 seconds each at five-second intervals. It uses only the 20 buffered
+game reports between the quiet markers and takes the picture afterwards.
+The check requires movement of more than half a block in both directions
+on the same horizontal axis. It reports slow intervals without imposing a
+frame rate threshold on shared hosts.
+
+On 29 December 2026 the player reached Z −9.20, returned to 0.45, reached
+−9.32 and returned to 0.29. Of 19 consecutive position changes, 11 exceeded
+half a block along Z. The guest rendered 900 frames in 20,159 ms, averaging
+44.65 FPS including pauses between keys. The longest frame took 67 ms.
+One interval fell just below 30 FPS with 30 frames in 1,002 ms. This
+short walk leaves sustained performance across other terrain open. The
+stationary runs above kept logging enabled, so the timings also differ in
+how the guest handled serial output.
+
 ## Host checks
 
 Run these standalone tests from the repository root. They use the actual GLSL parser, lowering pass, software interpreter, TGSI emitter and game rules.
