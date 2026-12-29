@@ -972,6 +972,20 @@ The player reached 6 s with all 180 frames presented, a maximum gap of
 6.000 s. The full clip was already buffered at the first update, so
 this run does not exercise a network stall.
 
+With `--stall --late-end` on the same setup, the page read both local
+responses in full but initially appended only 80% of each track by byte
+count. At 0.272 s the individual buffered ranges ended at 4.266 s and
+4.881 s. Both the shared buffered range and seekable range ended at
+4.266 s. Both callbacks recorded 3.739 s at the start and end of their
+300 ms hold checks.
+
+After the page released the remaining bytes, the position advanced to
+4.007 s with 6 s buffered before endOfStream(). The next update reported
+4.271 s. Playback ended at 6 s with all 180 frames presented, 288,000
+PCM frames submitted and a largest frame gap of 488 ms. AC97 measured
+439.78 Hz over 6.005 s of active audio. The log does not locate the
+largest gap or establish what was audible during the hold.
+
 ## Local MediaSource buffering pause (#771)
 
 Run [guest_media.py](guest_media.py) with `--stall`. The test appends
