@@ -160,6 +160,28 @@ crossing unreliable as a phase reference. The count alone cannot show where
 audio went missing. VLC exited normally twice. The guest logged thirteen
 audio lock timeouts. QEMU reported no rate control reset in this run.
 
+### Where silence first appeared
+
+Two private builds of `lxe-sound` added counters to the 440 Hz VLC test.
+In the first run the device accepted all 1,116,000 frames offered at 48 kHz.
+After each of two playback flushes, the count of quiet 10 ms blocks rose
+by 67. The counter checked the left buffer after `device_play` returned
+(absolute sample value at most 32). These snapshots do not locate the exact
+edges of the two gaps in the recording (687 and 684 ms).
+
+The second build also counted left samples with absolute value below 32
+in incoming 16-bit PulseAudio packets, before writing the stream buffer.
+The longest quiet run was one frame in the source and 30,155 frames in
+packet arrival order (684 ms at 44.1 kHz). The same maximum occurred at
+the resampler input. There were 16 playback flushes and no padding for
+forward seeks. The device accepted all 664,320 frames offered. The 13.883 s
+recording had eight internal gaps totalling 3.203 s, the longest 684 ms.
+
+Packet order can differ from playback order across flushes. Quiet samples
+already reached the server, but the counters cannot explain why the client
+sent them or match each gap to a packet. Both runs also logged audio lock
+timeouts, four and seven respectively. The cause remains open.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
