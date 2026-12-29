@@ -34,6 +34,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - AMD systems can finish starting when the processor blocks access to its clock controls.
 - On Intel HWP and AMD CPPC systems, the balanced profile adjusts CPU speed requests to workload, battery use and temperature. Run `sysinfo --power` to see the current settings.
+- On supported Intel and AMD processors without HWP or CPPC, anyOS can use SpeedStep or AMD P-states to adjust CPU speed.
+- `sysinfo --sensors` shows available CPU, chipset and NVMe temperatures and fan readings.
 - Removing a battery no longer appears as a sudden rise in power use.
 
 ## 0.6.8685 (2026-12-29)
