@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Dragging a message in anyMail moves it to the folder under the pointer on release. Dropping on empty space leaves it in place (#2663).
+
 - anyMail cancels a drag if the source account, folder or selected messages change before the drop (#2660).
 
 - Shell keeps room for 40 columns and eight rows at the default font size when you drag the window edge.

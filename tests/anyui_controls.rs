@@ -36,6 +36,10 @@ mod date_time_picker;
 mod split_view;
 #[path = "../libs/libanyui/src/controls/list_box.rs"]
 mod list_box;
+#[path = "../libs/libanyui/src/controls/tree_view.rs"]
+mod tree_view;
+#[path = "anyui/tree_drop.rs"]
+mod tree_drop_tests;
 #[path = "../libs/libanyui/src/controls/timeline/mod.rs"]
 mod timeline;
 #[path = "../libs/libanyui/src/controls/text_columns.rs"]

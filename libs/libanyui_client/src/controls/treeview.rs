@@ -93,6 +93,13 @@ impl TreeView {
         (lib().treeview_get_hovered)(self.ctrl.id)
     }
 
+    /// Visible node at the incoming drag position, including the final drop point.
+    /// Returns None outside a row or when the runtime lacks this query.
+    pub fn drop_node(&self) -> Option<u32> {
+        let node = (lib().treeview_drop_node?)(self.ctrl.id);
+        (node != u32::MAX).then_some(node)
+    }
+
     /// Set the selected node (u32::MAX to deselect).
     pub fn set_selected(&self, index: u32) {
         (lib().treeview_set_selected)(self.ctrl.id, index);

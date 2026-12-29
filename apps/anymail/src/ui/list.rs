@@ -155,7 +155,7 @@ pub(crate) fn bind_grid(
         if format != anyui::DND_FORMAT_CUSTOM || !drag.borrow_mut().accept(&payload, drag_selection()) {
             return;
         }
-        let node = app().folder_tree.hovered();
+        let Some(node) = app().folder_tree.drop_node() else { return };
         let target = app().folders.iter().find(|f| f.node_id == node).map(|f| (f.account_idx, f.folder_name.clone()));
         let Some((target_account, folder)) = target else { return };
         if target_account != app().current_account { return; }

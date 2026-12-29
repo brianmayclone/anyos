@@ -238,6 +238,7 @@ anyui_marshal_set_text
     anyui_treeview_get_expanded
     anyui_treeview_get_selected
     anyui_treeview_get_hovered
+    anyui_treeview_drop_node
     anyui_treeview_set_selected
     anyui_treeview_clear
     anyui_treeview_get_scroll
