@@ -99,6 +99,9 @@ pub(crate) fn key_pressed(
             st.controls[idx].base_mut().mark_dirty();
 
             handled = resp.consumed;
+            if handled && keycode == control::KEY_TAB && modifiers & !control::MOD_SHIFT == 0 {
+                super::deferred::arm(st, win_id, focus_id);
+            }
             if resp.consumed || st.controls[idx].kind() == ControlKind::Canvas {
                 fire_key_callback(
                     &st.controls,

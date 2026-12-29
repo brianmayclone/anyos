@@ -265,6 +265,7 @@ pub(crate) struct AnyuiState {
     // ── Event tracking ──────────────────────────────────────────────
     /// Currently focused control (receives keyboard events).
     pub focused: Option<ControlId>,
+    pub deferred: crate::event_loop::deferred::Deferred,
     /// Currently pressed control (mouse button held down).
     pub pressed: Option<ControlId>,
     /// Currently hovered control (mouse cursor is over).

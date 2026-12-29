@@ -84,6 +84,7 @@ pub extern "C" fn anyui_init() -> u32 {
             last_char_code: 0,
             last_modifiers: 0,
             tracked_modifiers: 0,
+            deferred: Default::default(),
             current_cursor: 0,
             on_window_opened: None,
             on_window_closed: None,

@@ -586,6 +586,7 @@ pub extern "C" fn anyui_set_focus(id: ControlId) {
     }
     // Focus the new control
     if let Some(idx) = control::find_idx(&st.controls, id) {
+        crate::event_loop::deferred::focus_changed(st, id);
         st.controls[idx].handle_focus();
         st.focused = Some(id);
     }

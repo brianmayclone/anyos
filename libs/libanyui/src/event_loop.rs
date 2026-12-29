@@ -19,6 +19,7 @@
 
 mod broadcasts;
 mod callbacks;
+pub(crate) mod deferred;
 pub(crate) mod damage;
 pub(crate) mod drag;
 mod drawing;
@@ -79,7 +80,7 @@ pub fn run() {
         }
 
         // libcompositor may already hold the next key outside the IPC queue.
-        if resume {
+        if resume || crate::state().deferred.ready() {
             continue;
         }
 
@@ -165,9 +166,17 @@ fn run_frame(resume: &mut bool) -> u32 {
 
     // Drain the pending and live events once, then dispatch per window.
     let mut all_events: Vec<[u32; 5]> = Vec::new();
-    {
+    deferred::start_frame(st);
+    if let Some(key) = deferred::take(st) {
+        all_events.push(key);
+        *resume = true;
+    } else {
         let mut tmp = [0u32; 5];
         while compositor::poll_any_event(st.channel_id, st.sub_id, &mut tmp) {
+            if deferred::hold(st, &tmp) {
+                tmp = [0; 5];
+                continue;
+            }
             // The compositor acknowledges an explicit exit with a reply.
             // Route it through the same window and surface restore as Alt+Enter.
             if tmp[0] == compositor::RESP_FULLSCREEN_EXITED {

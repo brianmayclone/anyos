@@ -106,6 +106,14 @@ pub(crate) fn run_callbacks(pending_cbs: Vec<PendingCallback>) {
                 st.last_keycode = key;
                 st.last_char_code = ch;
                 st.last_modifiers = mods;
+                if pcb.event_type == control::EVENT_KEY && key == control::KEY_TAB
+                    && mods & !control::MOD_SHIFT == 0
+                {
+                    st.deferred.callback = Some(pcb.id);
+                    (pcb.cb)(pcb.id, pcb.event_type, pcb.userdata);
+                    super::deferred::finish(crate::state());
+                    continue;
+                }
             }
             Some(sample) => {
                 let Some(canvas) = callback_canvas(crate::state(), pcb.id) else { continue };

@@ -356,3 +356,4 @@ anyui_marshal_set_text
     anyui_clipboard_set_uri_list
     anyui_clipboard_get_uri_list
     anyui_textfield_set_capture_tab
+    anyui_deferred_tab

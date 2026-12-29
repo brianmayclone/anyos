@@ -150,6 +150,7 @@ pub(crate) fn move_focus(st: &mut crate::AnyuiState, next_id: ControlId, pending
         st.controls[idx].handle_focus();
         st.controls[idx].base_mut().mark_dirty();
         st.focused = Some(next_id);
+        st.deferred.keyboard_focus(next_id);
         fire_event_callback(&st.controls, next_id, control::EVENT_FOCUS, pending);
     }
     crate::window_fit::reveal(st, next_id);
