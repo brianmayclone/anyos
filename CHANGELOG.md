@@ -20,6 +20,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - A USB 3 controller asks a new device up to three times how it is set up, and then the way Windows asks. If a device still does not answer, the log names it. Tested with emulated devices.
 
+### Android apps
+
+- Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
+
 ## 0.6.9171 (2026-12-29)
 
 Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).
