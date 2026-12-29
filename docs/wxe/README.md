@@ -135,9 +135,17 @@ Two single runs covered an unchanged stack pointer and restoration from
 the legacy x87 image alone. Each returned 7. The test printed
 `RAISE32 PASS` and exited with 0.
 
-The matching exit code alone does not establish why Visual Studio setup
-failed. The table above covers the earlier installer runs. The separate
-ten-run workload selection check with the corrected WXE is still in progress.
+### Workload selection after the PE32 change
+
+In ten fresh guests on the same clean base, WXE `c8b42b7dbd2e` and
+wxeui `b8fe1620bae3` reached workload selection ten times. Both the .NET
+installer and `vs_community.exe` exited with 0 in every run. Three regions
+of each selection screen matched the reference image exactly. Neither
+`0xc0000028` nor `0xc00000fd` appeared in the ten serial logs.
+
+Guests 3 and 9 separately reported `SPIN TIMEOUT` (188 and 175 ms).
+The series stopped at selection. It did not repeat the full installation
+or establish the cause of the earlier intermittent failure.
 
 ## Windows Installer packages
 
