@@ -125,7 +125,7 @@ impl Control for SegmentedControl {
                     aw,
                     ah,
                     ar,
-                    crate::controls::chrome::accent_palette(tc.accent, false, false, ctx.disabled),
+                    crate::controls::chrome::accent_palette(if b.style.active_bg != 0 { b.style.active_bg } else { tc.accent }, false, false, ctx.disabled),
                 );
             }
 
@@ -134,7 +134,7 @@ impl Control for SegmentedControl {
             let text_color = if ctx.disabled {
                 tc.text_disabled
             } else if i == active {
-                0xFFFFFFFF
+                if b.style.active_text != 0 { b.style.active_text } else { 0xFFFFFFFF }
             } else {
                 tc.text_secondary
             };

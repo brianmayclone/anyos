@@ -93,6 +93,10 @@ pub const STYLE_PLAIN_LIST: u32 = 13;
 pub const STYLE_FLAT: u32 = 14;
 /// Symbol in front of a caption, a `Mark`.
 pub const STYLE_MARK: u32 = 15;
+/// Put the icon after an IconButton caption.
+pub const STYLE_TRAILING_ICON: u32 = 16;
+/// View inset reserved for a soft shadow, in logical pixels.
+pub const STYLE_SHADOW_INSET: u32 = 17;
 
 // ── Orientation constants ───────────────────────────────────────────
 
