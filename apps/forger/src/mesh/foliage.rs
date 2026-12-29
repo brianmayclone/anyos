@@ -1,7 +1,7 @@
 //! Single leaves and twigs of spruce that stand out of the crowns. There are
 //! far too many of them for the whole land, see `render/foliage.rs`.
 
-use super::vegetation::{crown_corners, hash, unit};
+use super::vegetation::{crown_corners, Corners, hash, unit};
 use super::{block, push_vertex, textures, Vec, World, FACE_DIRS};
 use crate::math::*;
 
@@ -28,8 +28,9 @@ pub fn leaves(world: &World, cx: i32, cz: i32) -> Vec<f32> {
             }
         }
     }
+    let mut known = Corners::new();
     faces.sort_unstable_by_key(|f| f.0);
-    let faces: Vec<_> = faces.into_iter().map(|(seed, at, face, id)| (seed, crown_corners(world, at, face), id)).collect();
+    let faces: Vec<_> = faces.into_iter().map(|(seed, at, face, id)| (seed, crown_corners(world, &mut known, at, face), id)).collect();
     let mut out = Vec::with_capacity(faces.len() * EACH * CORNERS * super::FLOATS_PER_VERTEX);
     for round in 0..EACH as i32 {
         for (seed, corners, id) in &faces {
