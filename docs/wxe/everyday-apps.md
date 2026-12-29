@@ -288,6 +288,42 @@ which calls the engine starter after reset. The fast path skips that
 phase. This order fits the captures. We did not trace individual
 OpenAL calls in the Windows executable.
 
+#### SuperTuxKart loop timing
+
+We ran two separate processes in one fresh offline guest on the same
+0.6.8685 base with WXE `da3eccdccc04`, four virtual CPUs, 4 GiB and
+software VirGL. We used the 13-effect directory with sound disabled.
+Both processes drove Tux automatically and exited with status 0.
+
+```sh
+wxe run --status /System/var/wxe/drive_c/stk/build-x86_64/bin/supertuxkart.exe --windowed --screensize=800x600 --disable-polling --render-driver=gl --no-sound --track=lighthouse --numkarts=1 --seed=1452 --profile-time=18 --fps-debug --log=0
+```
+
+After syncing and stopping the guest we read `stdout.log.1` and
+`stdout.log` from the game's `config-0.10` directory under the roaming
+profile. They contained 467 and 492 complete timing records. Kernel
+output interrupted some serial lines, so we used only the files.
+For race times from 1 second inclusive to 17 seconds exclusive, we
+converted each logged `dt` to milliseconds and took the median and
+nearest-rank 95th percentile. We divided the sample count by the sum
+of the intervals in seconds to get the loop rate.
+
+| Run | Samples | Median (ms) | P95 (ms) | Maximum (ms) | Over 50 ms | Loops/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 322 | 61.258 | 122.340 | 185.815 | 281 | 14.34 |
+| 2 | 337 | 52.966 | 98.694 | 345.449 | 195 | 16.51 |
+
+The [main loop](https://github.com/supertuxkart/stk-code/blob/1fb491f507216c5d181ccd85f29ff08eca003827/src/main_loop.cpp#L279-L311)
+logs elapsed time before limiting the offline simulation step. The
+[profile counter](https://github.com/supertuxkart/stk-code/blob/1fb491f507216c5d181ccd85f29ff08eca003827/src/modes/profile_world.cpp#L151-L160)
+advances on physics updates and reached 2,765 in both runs. Neither
+measurement counts images presented by the compositor. The guest
+reported three spin timeouts and eight desktop stalls across both
+processes and startup. Logging and host load may affect timings.
+
+Two prior attempts yielded no race samples. One failed during terminal
+setup and the other reached the harness timeout while reading tracks.
+
 ### ClassiCube launcher on anyOS 0.6.8375
 
 On 29 December 2026 we repeated the [ClassiCube 1.4.0](#classicube-140)
