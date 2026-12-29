@@ -522,6 +522,10 @@ ws.onopen = function() { ws.send("Hello"); };
 ws.onmessage = function(e) { console.log(e.data); };
 ```
 
+### Web Locks
+
+`navigator.locks` implements [Web Locks](https://w3c.github.io/web-locks/) in secure contexts: exclusive and shared locks, `ifAvailable`, `steal`, `signal` and `query()`. The list of requests in [locks.rs](../libs/libwebview/src/js/webapi/locks.rs) belongs to the program, so all tabs, frames and workers of an origin inside one Surf process share it. Closing or leaving a page frees its locks. A page looks for a lock that another page has freed every 50 to 500 ms, and once a second whether one of its own was stolen.
+
 ### localStorage / sessionStorage
 
 For a nonempty origin, [localStorage](../libs/libwebview/src/js/storage.rs) uses `/tmp/surf_ls_<sanitized-origin>.dat`. Its lifetime depends on the temporary filesystem. `sessionStorage` is in-memory only. Both implement the standard Storage interface: `getItem()`, `setItem()`, `removeItem()`, `clear()`, `key()`, `length`.

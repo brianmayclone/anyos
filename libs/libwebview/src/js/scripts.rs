@@ -259,7 +259,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), locks: self.locks.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
             printing: self.printing.clone(),

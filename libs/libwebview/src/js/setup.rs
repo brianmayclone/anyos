@@ -42,6 +42,7 @@ impl JsRuntime {
         if let Some(page) = &self.popup { page.install(&win); }
         self.storages.open(&win, &origin);
         super::webapi::journal::install(&win, &origin);
+        super::webapi::locks::install(&win, &origin);
         // Keep the original realm prototype even if the page replaces
         // window.DOMException before play() or before an output reply.
         self.media.borrow_mut().exception_proto = Some(

@@ -746,6 +746,7 @@ struct DomBridge {
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     workers: Rc<RefCell<workers::Workers>>,
+    locks: Rc<webapi::locks::Client>,
     pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -1785,6 +1786,7 @@ pub struct JsRuntime {
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     workers: Rc<RefCell<workers::Workers>>,
+    locks: Rc<webapi::locks::Client>,
     pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -2320,6 +2322,7 @@ impl JsRuntime {
             observers: Rc::default(),
             canvases: Rc::default(),
             workers: Rc::default(),
+            locks: Rc::default(),
             fonts: Rc::default(),
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
@@ -2537,7 +2540,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), locks: self.locks.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
             printing: self.printing.clone(),
@@ -2624,6 +2627,7 @@ impl JsRuntime {
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
         self.workers = Rc::default();
+        self.locks = Rc::default();
         self.fonts = Rc::default();
         self.element_wrappers.clear();
         self.live_frames.clear();
