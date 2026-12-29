@@ -83,7 +83,9 @@ def timings(log, records, entry=None):
               "inconsistent launch times")
         launch = {"launch_to_entry": tick - program.start, "launch_total": program.end - program.start}
     return {"start_to_init": init - setup.start, "install_section": end - begin,
-            "setup_total": setup.end - setup.start, **launch, "uninstall_to_init": uninit - remove.start,
+            "setup_total": setup.end - setup.start, **launch,
+            "uninstall_to_worker": child.start - remove.start,
+            "worker_to_init": uninit - child.start, "uninstall_to_init": uninit - remove.start,
             "delete_section": deleted - delete, "uninstall_total": max(child.end, remove.end) - remove.start}
 
 

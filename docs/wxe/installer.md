@@ -665,6 +665,27 @@ All four PE32 processes exited with code zero in each run. The installed
 executable and 1 MiB sample matched their inputs and all three installed
 paths were absent after removal.
 
+### NSIS uninstaller startup intervals (#2703)
+
+The probe splits `uninstall_to_init` at the recorded spawn of
+`Un.exe`. The two intervals add up to that existing measurement.
+Total removal ends at the later of the two process exits.
+
+Three fresh offline runs used the byte-identical silent installer
+described below on clean 5ba6077909d8 with NVMe and verbose boot.
+All times are guest milliseconds.
+
+| Interval | First | Second | Third |
+| --- | ---: | ---: | ---: |
+| Launcher to worker spawn (`uninstall_to_worker`) | 207 | 204 | 13 |
+| Worker spawn to un.onInit (`worker_to_init`) | 6 | 5 | 2 |
+| Launcher to un.onInit | 213 | 209 | 15 |
+| Total removal | 213 | 210 | 16 |
+
+Of the 197 ms difference in total removal between the first and
+third runs, 194 ms occurred before worker spawn. The measurements
+do not establish why that interval varied.
+
 ### Checking NSIS removal paths (#2703)
 
 After sync and VM stop the probe requires the installation directory

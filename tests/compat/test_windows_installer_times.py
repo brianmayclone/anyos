@@ -170,6 +170,19 @@ class InstallerTimes(unittest.TestCase):
             with self.subTest(program=bad), self.assertRaises(RuntimeError):
                 nsis.timings(setup + bad + remove, phases, entry)
 
+    def test_nsis_worker_timing_is_independent_of_launcher_exit(self):
+        phases = b"init 1\ninstall 2\ninstalled 3\nuninit 35\nremove 36\nremoved 37\n"
+        start = spawn(1, nsis.SETUP, 1) + ended(4, 1) + spawn(10, nsis.REMOVE, 2)
+        worker = spawn(30, "Un.exe", 3) + ended(40, 3)
+        for tail, total in ((ended(12, 2) + worker, 30), (worker + ended(45, 2), 35)):
+            times = nsis.timings(start + tail, phases)
+            self.assertEqual(times["uninstall_to_worker"], 20)
+            self.assertEqual(times["worker_to_init"], 5)
+            self.assertEqual(times["uninstall_to_init"], 25)
+            self.assertEqual(times["uninstall_total"], total)
+        with self.assertRaises(RuntimeError):
+            nsis.timings(start + ended(12, 2) + worker, phases.replace(b"35", b"29"))
+
     def test_nsis_process_order_within_one_tick(self):
         phases = b"init 1\ninstall 1\ninstalled 1\nuninit 1\nremove 1\nremoved 1\n"
         entry = (1).to_bytes(4, "little")
