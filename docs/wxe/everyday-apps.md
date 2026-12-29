@@ -324,6 +324,20 @@ and **PAUSED** after a further 15 seconds. The track and balance areas
 matched the saved view both before and after pausing. Both game processes
 and both shutdowns returned 0. This test covers a clean shutdown only.
 
+### OpenTTD cold boot on the 0.6.8685 release candidate
+
+On the clean candidate image (`5ba6077909d8`) we kept the supplied WXE
+and window helper. The game, OpenGFX, small font and configuration
+matched the previous cold boot check (#1991). An initial attempt ended
+after WXE setup, before the game started. The cause remains unknown.
+
+On a fresh offline overlay we built track, saved 79,172 bytes and quit.
+After `sync` and a clean shutdown we booted the same overlay and reopened
+the save. The track and £99,370 balance matched the saved image before
+and after pausing. The final capture still showed **PAUSED** and
+27 January 1950 after another 15 seconds. Both game processes and both
+shutdowns returned 0. Audio was disabled. Power loss was not tested.
+
 ### Loading a puzzle with the keyboard
 
 In separate offline runs of Fifteen and Mines 20261129.8291b01 on
