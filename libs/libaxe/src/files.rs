@@ -41,6 +41,81 @@ pub fn read(text: &str) -> BTreeMap<String, String> {
     files
 }
 
+/// The files of one app. Every change comes back as the text to add to the
+/// record, which has to be stored before the file itself is touched.
+#[derive(Default)]
+pub struct Files(BTreeMap<String, String>);
+
+impl Files {
+    pub fn of(text: &str) -> Self {
+        Self(read(text))
+    }
+
+    /// Name and place of each file.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(name, place)| (name.as_str(), place.as_str()))
+    }
+
+    /// Where the file with this name is. `None` if it is not one of the app.
+    pub fn place(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
+    /// Whether the app may change what is there. Capital letters do not
+    /// matter on the drive.
+    pub fn owns(&self, place: &str) -> bool {
+        self.0.values().any(|known| known.to_lowercase() == place.to_lowercase())
+    }
+
+    /// A new file. `None` if the name is taken or not allowed.
+    pub fn add(&mut self, name: &str, place: &str) -> Option<String> {
+        if place.is_empty() || self.0.contains_key(name) || self.owns(place) {
+            return None;
+        }
+        let line = line(name, place)?;
+        self.0.insert(name.into(), place.into());
+        Some(line)
+    }
+
+    /// The app calls a file differently, and it moves to `place`. A file of
+    /// the app that had the new name before is replaced, as `rename` does.
+    pub fn rename(&mut self, from: &str, to: &str, place: &str) -> Option<String> {
+        let own = [self.place(from)?, self.place(to).unwrap_or("")];
+        if place.is_empty() || self.owns(place) && !own.iter().any(|known| known.to_lowercase() == place.to_lowercase()) {
+            return None;
+        }
+        // The new name first: a computer that goes off in between must not
+        // leave the file without any.
+        let mut lines = line(to, place)?;
+        if from != to {
+            lines.push_str(&line(from, "")?);
+            self.0.remove(from);
+        }
+        self.0.insert(to.into(), place.into());
+        Some(lines)
+    }
+
+    /// The file is gone, or no longer one of the app.
+    pub fn remove(&mut self, name: &str) -> Option<String> {
+        self.0.remove(name)?;
+        line(name, "")
+    }
+
+    /// The whole record without outdated lines.
+    pub fn text(&self) -> String {
+        let lines = self.all().filter_map(|(name, place)| line(name, place));
+        core::iter::once(String::from(HEAD)).chain(lines).collect()
+    }
+}
+
+/// What to call the file in attempt `n` if a name is taken: "a.jpg",
+/// "a (1).jpg".
+pub fn numbered(place: &str, n: u32) -> String {
+    let start = place.rfind('/').map_or(0, |slash| slash + 1);
+    let end = place[start..].rfind('.').filter(|dot| *dot > 0).map_or(place.len(), |dot| start + dot);
+    if n == 0 { place.into() } else { format!("{} ({n}){}", &place[..end], &place[end..]) }
+}
+
 /// Below a folder, never out of it.
 fn good(path: &str) -> bool {
     !path.contains('\0') && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
@@ -122,6 +197,65 @@ mod tests {
         assert_eq!(joined["0/a"], "Pictures/a");
         for line in ["", "0/b", "0/b\t%4", "0/b\t%zz", "0/b\t%\u{e4}"] {
             assert_eq!(read(&format!("{HEAD}{line}\n{good}")).len(), 1, "{line:?}");
+        }
+    }
+
+    /// The changes as they would be stored give the same files again.
+    fn stored(files: &Files, text: &str) {
+        assert_eq!(read(text), files.0);
+        assert_eq!(read(&files.text()), files.0);
+    }
+
+    #[test]
+    fn an_app_only_has_its_own_files() {
+        let mut files = Files::default();
+        let mut text = String::from(HEAD);
+        text += &files.add("0/Pictures/a.jpg", "Pictures/a.jpg").unwrap();
+        assert!(files.owns("pictures/A.JPG") && !files.owns("Pictures/b.jpg"));
+        assert_eq!(files.place("0/Pictures/b.jpg"), None);
+        // Neither a second file nor a second name for the same one
+        assert_eq!(files.add("0/Pictures/a.jpg", "Pictures/c.jpg"), None);
+        assert_eq!(files.add("0/Pictures/c.jpg", "Pictures/A.jpg"), None);
+        assert_eq!(files.add("0/Pictures/c.jpg", ""), None);
+        assert_eq!(files.remove("0/Pictures/c.jpg"), None);
+        text += &files.remove("0/Pictures/a.jpg").unwrap();
+        assert!(!files.owns("Pictures/a.jpg"));
+        stored(&files, &text);
+    }
+
+    #[test]
+    fn a_file_gets_another_name() {
+        let mut files = Files::default();
+        let mut text = String::from(HEAD);
+        for name in ["a.part", "a.pdf", "b.pdf"] {
+            text += &files.add(&format!("0/Download/{name}"), &format!("Downloads/{name}")).unwrap();
+        }
+        assert_eq!(files.rename("0/x", "0/y", "Downloads/y"), None, "not one of the app");
+        assert_eq!(files.rename("0/Download/a.part", "0/Download/c.pdf", "Downloads/b.pdf"), None, "another file is there");
+        assert_eq!(files.rename("0/Download/a.part", "0/../c.pdf", "Downloads/c.pdf"), None, "no such name");
+        assert_eq!(files.all().count(), 3);
+        let lines = files.rename("0/Download/a.part", "0/Download/a.pdf", "Downloads/a.pdf").unwrap();
+        // Off after the first line: the file still has its new name.
+        let half = format!("{text}{}", lines.split_inclusive('\n').next().unwrap());
+        assert_eq!(read(&half)["0/Download/a.pdf"], "Downloads/a.pdf");
+        text += &lines;
+        assert_eq!(files.place("0/Download/a.part"), None);
+        assert_eq!(files.all().count(), 2);
+        text += &files.rename("0/Download/b.pdf", "0/Download/b.pdf", "Downloads/B.pdf").unwrap();
+        assert_eq!(files.place("0/Download/b.pdf"), Some("Downloads/B.pdf"));
+        stored(&files, &text);
+    }
+
+    #[test]
+    fn a_taken_name_gets_a_number() {
+        for (place, second) in [
+            ("Pictures/a.jpg", "Pictures/a (1).jpg"),
+            ("Pictures/v1.2/a", "Pictures/v1.2/a (1)"),
+            ("Pictures/.a", "Pictures/.a (1)"),
+            ("a.tar.gz", "a.tar (1).gz"),
+        ] {
+            assert_eq!(numbered(place, 0), place);
+            assert_eq!(numbered(place, 1), second);
         }
     }
 }
