@@ -122,39 +122,54 @@ pub(super) fn quiet(device: u16, known: Candidate, function: &mut impl Function)
     if candidate(device, |at| function.read(at))? != known {
         return Err("Intel WLAN PCI identity or loader changed");
     }
-    // The upper half holds events that are cleared by writing ones.
-    let command = function.read(4) & 0xffff;
-    let mut found = command & 4 != 0;
-    if found {
-        function.write(4, command & !4);
-    }
-    // `candidate` has followed this list to its end already.
+    // The list is read before anything changes, and once more only at places
+    // that were found here: the device can vanish at any time.
+    let (mut express, mut messages) = (None, [None; 2]);
     let mut at = function.read(0x34) as u8;
-    let mut messages = [None; 2];
-    while at != 0 {
+    for _ in 0..48 {
+        if at < 0x40 || at & 3 != 0 {
+            break;
+        }
         let head = function.read(at);
         match head as u8 {
-            // PCI Express: requests that have no answer yet
-            0x10 if at <= 0xf4 => {
-                let pending = |f: &_| Function::read(f, at + 8) & 1 << 21 != 0;
-                for _ in 0..100 {
-                    if !pending(&*function) {
-                        break;
-                    }
-                    function.wait();
-                }
-                if pending(&*function) {
-                    return Err("Intel WLAN DMA busy");
-                }
-            }
-            0x05 if head & 1 << 16 != 0 => messages[0] = Some((at, head & !(1 << 16))),
-            0x11 if head & 1 << 31 != 0 => messages[1] = Some((at, head & !(1 << 31))),
+            0xff => return Err("Intel WLAN does not answer"),
+            0x10 if at <= 0xf4 => express = Some(at + 8),
+            0x05 if head & 1 << 16 != 0 => messages[0] = Some((at, 1 << 16)),
+            0x11 if head & 1 << 31 != 0 => messages[1] = Some((at, 1 << 31)),
             _ => {}
         }
         at = (head >> 8) as u8;
     }
-    for (at, head) in messages.into_iter().flatten() {
-        function.write(at, head);
+    // The upper half holds events that are cleared by writing ones.
+    let command = function.read(4);
+    if command == u32::MAX {
+        return Err("Intel WLAN does not answer");
+    }
+    let mut found = command & 4 != 0;
+    if found {
+        // Without this list nobody can tell when the last request is answered.
+        let express = express.ok_or("Intel WLAN DMA busy")?;
+        function.write(4, command & 0xffff & !4);
+        let ended = |f: &_| {
+            let (command, status) = (Function::read(f, 4), Function::read(f, express));
+            command != u32::MAX && status != u32::MAX && command & 4 == 0 && status & 1 << 21 == 0
+        };
+        for _ in 0..100 {
+            if ended(&*function) {
+                break;
+            }
+            function.wait();
+        }
+        if !ended(&*function) {
+            return Err("Intel WLAN DMA busy");
+        }
+    }
+    for (at, on) in messages.into_iter().flatten() {
+        let head = function.read(at);
+        if head == u32::MAX || head & on == 0 {
+            return Err("Intel WLAN PCI identity or loader changed");
+        }
+        function.write(at, head & !on);
         found = true;
     }
     loader_candidate(device, |at| function.read(at))?;

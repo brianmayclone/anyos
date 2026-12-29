@@ -484,15 +484,26 @@ struct Left {
     /// Milliseconds until its last request is answered
     busy: u32,
     writes: Vec<u8>,
+    /// Memory access cannot be switched off.
+    stuck: bool,
+    /// Reads until the device is gone, or its list runs in a circle
+    lasts: std::cell::Cell<u32>,
+    circle: bool,
 }
 impl preflight::Function for Left {
     fn read(&self, at: u8) -> u32 {
+        let left = self.lasts.get();
+        self.lasts.set(left.saturating_sub(1));
+        if left == 0 {
+            return if self.circle && at >= 0x40 { 0xc809 } else { u32::MAX };
+        }
         self.pci[at as usize / 4] | if at == 0x88 && self.busy > 0 { 1 << 21 } else { 0 }
     }
     fn write(&mut self, at: u8, value: u32) {
         self.writes.push(at);
         let old = self.pci[at as usize / 4];
         let (kept, cleared) = match at {
+            4 if self.stuck => (u32::MAX, 0),
             4 => (0xffff_0000, value & 0xf900_0000),
             0xd0 => (0xff8e_ffff, 0),
             0x90 => (0x3fff_ffff, 0),
@@ -501,7 +512,7 @@ impl preflight::Function for Left {
         self.pci[at as usize / 4] = (old & kept | value & !kept) & !cleared;
     }
     fn wait(&mut self) {
-        assert_eq!(self.pci[1] & 4, 0, "waits although new requests can begin");
+        assert!(self.stuck || self.pci[1] & 4 == 0, "waits although new requests can begin");
         self.busy = self.busy.saturating_sub(1);
     }
 }
@@ -518,7 +529,14 @@ fn left(command: u32, msi: bool, msix: bool, busy: u32) -> Left {
     pci[0xd0 / 4] = 0x0080_8005 | u32::from(msi) << 16;
     pci[0x90 / 4] = 0x000f_0011 | u32::from(msix) << 31;
     pci[0xcc / 4] = 0;
-    Left { pci, busy, writes: Vec::new() }
+    Left {
+        pci,
+        busy,
+        writes: Vec::new(),
+        stuck: false,
+        lasts: std::cell::Cell::new(u32::MAX),
+        circle: false,
+    }
 }
 
 #[test]
@@ -546,6 +564,25 @@ fn what_the_firmware_left_on_is_ended() {
     let mut f = left(4, true, false, 1000);
     let id = known(&f);
     assert_eq!(preflight::quiet(0x02f0, id, &mut f), Err("Intel WLAN DMA busy"));
+    assert_eq!(f.writes, [4], "the interrupts are left alone");
+    let mut f = left(4, true, true, 0);
+    f.stuck = true;
+    assert_eq!(preflight::quiet(0x02f0, id, &mut f), Err("Intel WLAN DMA busy"));
+    assert_eq!(f.writes, [4]);
+    // It vanishes at any moment, or its list changes to a circle.
+    let mut f = left(4, true, true, 0);
+    assert!(preflight::quiet(0x02f0, id, &mut f).is_ok());
+    let all = u32::MAX - f.lasts.get();
+    for (circle, lasts) in [false, true].into_iter().flat_map(|c| (0..all).map(move |n| (c, n))) {
+        let mut f = left(4, true, true, 0);
+        (f.circle, f.lasts) = (circle, std::cell::Cell::new(lasts));
+        assert!(preflight::quiet(0x02f0, id, &mut f).is_err(), "{lasts} of {all} reads");
+    }
+    // Nothing tells when the last request is answered.
+    let mut f = left(4, true, false, 0);
+    f.pci[0x80 / 4] = 0x9009;
+    assert_eq!(preflight::quiet(0x02f0, id, &mut f), Err("Intel WLAN DMA busy"));
+    assert!(f.writes.is_empty());
     let mut f = left(4, true, true, 0);
     f.pci[4] = 0xc0500004;
     assert!(preflight::quiet(0x02f0, id, &mut f).is_err());
