@@ -72,8 +72,11 @@ pub const ALL: &[Workload] = &[
         title: "anyOS Apps",
         detail: "Rust, debugger and the matching libraries",
         icon: "app-window",
-        // Programs for anyOS are linked by Rust alone.
+        // Rust alone links programs for anyOS. The build also makes Rust's own
+        // library, and the build script in it is a Linux program.
         packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("libc6-dev", "/usr/include/stdio.h"),
             ("make", "/usr/bin/make"),
             ("gdb", "/usr/bin/gdb"),
             ("git", "/usr/bin/git"),
@@ -491,6 +494,15 @@ mod tests {
         let all: Vec<usize> = (0..ALL.len()).collect();
         for command in collect(&all, |_| false, |_| false).commands("install") {
             assert!(command.len() <= MAX_ARGS, "{command}");
+        }
+    }
+
+    #[test]
+    fn rust_has_a_linker_for_build_scripts() {
+        for workload in ALL.iter().filter(|w| w.toolchains == ["rust"]) {
+            for package in ["gcc", "libc6-dev"] {
+                assert!(workload.packages.iter().any(|(name, _)| *name == package), "{}: {package}", workload.title);
+            }
         }
     }
 

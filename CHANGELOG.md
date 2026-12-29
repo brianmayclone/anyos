@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyOS Studio installs all tools that the first build of a new anyOS app needs.
 - Removing one of two Windows programs with 32 and 64 bits keeps a system setting that both installed.
 - Windows programs look up the functions of a DLL in about a third of the time, and get and return memory in about half.
 - Intel and virtual network adapters work again after they were pulled out and plugged back in. A slow adapter or a flood of packets no longer holds up the rest of the computer.
