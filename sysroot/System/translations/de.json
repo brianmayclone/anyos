@@ -8035,7 +8035,7 @@
   "Policy refresh failed.": "Die Richtlinien konnten nicht abgerufen werden.",
   "The password does not fit this network.": "Das Passwort passt nicht zu diesem Netzwerk.",
   "Not connected. Check the password.": "Nicht verbunden. Prüfe das Passwort.",
-  "The sign-in did not finish. Try again.": "Die Anmeldung wurde nicht fertig. Versuche es erneut.",
+  "The sign-in did not finish. Try again.": "Nicht verbunden. Versuche es erneut.",
   "No answer. Move closer to the router.": "Keine Antwort. Geh näher an den Router.",
   "The network has changed. Search again.": "Das Netzwerk hat sich geändert. Suche erneut.",
   "The encryption of this network is not supported yet.": "Die Verschlüsselung dieses Netzwerks wird noch nicht unterstützt.",
