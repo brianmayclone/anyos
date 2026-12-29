@@ -9,16 +9,20 @@ public class PagePosition extends Paging {
     private static final int[] OFFSETS = {0, 217, 517, 900, 600, 0};
 
     private boolean at(int offset) {
-        return page.getScrollY() == offset && page.matches(offset);
+        return page.fixedWidth() && page.getScrollY() == offset && page.matches(offset);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() != MotionEvent.ACTION_DOWN || step == OFFSETS.length - 1) return true;
         boolean before = at(OFFSETS[step]);
         switch (++step) {
-            case 1: page.scrollTo(0, 217); break;
-            case 2: page.scrollBy(0, 300); break;
-            case 3: page.scrollTo(0, 1300); break;
+            case 1: page.scrollTo(45, 217); break;
+            case 2: page.scrollBy(-37, 300); break;
+            case 3:
+                page.scrollBy(80, 0);
+                before &= at(517);
+                page.scrollTo(0, 1300);
+                break;
             case 4: page.scrollBy(0, -300); break;
             case 5: page.scrollTo(0, -50); break;
         }

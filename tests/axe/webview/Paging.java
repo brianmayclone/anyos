@@ -12,6 +12,13 @@ public class Paging extends Activity {
     protected class Probe extends WebView {
         Probe() { super(Paging.this); }
 
+        boolean fixedWidth() {
+            return getScrollX() == 0 && computeHorizontalScrollOffset() == 0
+                    && computeHorizontalScrollRange() == getWidth()
+                    && computeHorizontalScrollExtent() == getWidth()
+                    && !canScrollHorizontally(-1) && !canScrollHorizontally(1);
+        }
+
         boolean matches(int offset) {
             int height = 900 + lastHeight();
             return computeVerticalScrollRange() == height && computeVerticalScrollExtent() == getHeight()

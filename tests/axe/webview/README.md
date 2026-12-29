@@ -324,6 +324,14 @@ centers in the six pictures were at y coordinates 94, 177, 177, 94, 94
 and 94, each with 11,813 pixels of the expected color. The window and
 service exited with status 0. Each tap made one request.
 
+The extended PagePosition probe adds horizontal requests of 45, −37
+and 80 pixels. Surf reports a document width equal to the viewport
+width and only scrolls vertically. Check that the Android X offset stays
+at zero after each call, both horizontal directions are unavailable and
+the horizontal-only request preserves Y at 517. The image check requires
+the entire 200-pixel button width. The horizontal-only request is checked
+in the activity before the next vertical request, without a separate image.
+
 Run `PageListener` with `exercise_nested` and `finish_offline(guest, NESTED)`
 to exercise a one-shot listener at offset 217. It scrolls to 517 and back
 to 217 before returning. The next tap checks that position and pages up.

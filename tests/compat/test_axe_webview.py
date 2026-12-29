@@ -164,6 +164,21 @@ class WebViewTest(unittest.TestCase):
         self.assertEqual(web.button(image, web.RED), (401, 94))
         self.assertIsNone(web.button(image, web.GREEN))
 
+    def test_horizontal_button_offset(self):
+        for delta in (-1, 0, 1):
+            with self.subTest(delta=delta):
+                image = Image.new("RGB", (1024, 768))
+                x = 302 + delta
+                image.paste(web.GREEN, (x, 148, x + 200, 208))
+                self.assertEqual(web.button(image, web.GREEN, top=148), (401 + delta, 177))
+
+        # Android can clip the first column at the viewport boundary.
+        image = Image.new("RGB", (1024, 768))
+        image.paste(web.GREEN, (302, 148, 501, 208))
+        self.assertIsNone(web.button(image, web.GREEN, top=148, exact_width=True))
+        image.paste(web.GREEN, (501, 148, 502, 208))
+        self.assertEqual(web.button(image, web.GREEN, top=148, exact_width=True), (401, 177))
+
     def test_short_page_button_offset(self):
         for delta in (-1, 0, 1):
             with self.subTest(delta=delta):

@@ -136,7 +136,7 @@ public final class Provider {
                     if (chrome != null) chrome.onReceivedTitle(view, title);
                 }, progress -> {
                     if (chrome != null) chrome.onProgressChanged(view, progress);
-                }, y -> parent.super_scrollTo(view.getScrollX(), y));
+                }, y -> parent.super_scrollTo(0, y));
                 if (view.getWidth() > 0 && view.getHeight() > 0)
                     page.resize(view.getWidth(), view.getHeight());
             }
@@ -182,6 +182,9 @@ public final class Provider {
                 case "getTitle": return page == null ? null : page.title();
                 case "getProgress": return page == null ? 0 : page.progress();
                 case "getContentHeight": return page == null ? 0 : page.contentHeight();
+                // Surf currently reports the viewport width and a zero X offset.
+                case "computeHorizontalScrollRange": return view.getWidth();
+                case "computeHorizontalScrollOffset": return 0;
                 case "computeVerticalScrollExtent": return view.getHeight();
                 case "computeVerticalScrollRange":
                     return page == null || page.isClosed() ? view.getHeight()
@@ -212,6 +215,8 @@ public final class Provider {
                     if (page != null) page.draw((Canvas) args[0]);
                     break;
                 case "onScrollChanged":
+                    // Keep the viewport bitmap aligned even for mixed-axis requests.
+                    if (view.getScrollX() != 0) parent.setScrollXRaw(0);
                     // A listener can issue another scroll before this delegate runs.
                     int y = (int) args[1];
                     if (y != (int) args[3] && y == view.getScrollY()) {

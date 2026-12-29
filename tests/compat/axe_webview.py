@@ -17,11 +17,11 @@ RED, GREEN = (255, 0, 0), (0, 255, 0)
 RESULT = b'WEBVIEW_OK ["Pressed","https://example.test/app/",42]'
 
 
-def button(image, color, top=65):
+def button(image, color, top=65, *, exact_width=False):
     # At scale 1000 the button covers 200×60 pixels, apart from the
     # label and cursor. Ignore isolated patches of color in the window.
-    left = 302
-    # Include the upper edge even when a button is a few pixels too high.
+    left = 302 - 3
+    # Include the leading edges even when a button shifts up or left.
     top -= 3
     area = image.crop((left, top, left + 240, top + 160))
     rows = [0] * area.height
@@ -36,6 +36,8 @@ def button(image, color, top=65):
     if len(xs) < 180 or len(ys) < 54:
         return None
     width, height = xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1
+    if exact_width and width != 200:
+        return None
     if 198 <= width <= 202 and 58 <= height <= 62:
         return left + (xs[0] + xs[-1]) // 2, top + (ys[0] + ys[-1]) // 2
     return None
@@ -57,14 +59,14 @@ def resized(image):
             and image.getpixel((x, y + 1)) == (0, 0, 0))
 
 
-def wait_button(guest, name, color, *, after_resize=False, top=65, height=300):
+def wait_button(guest, name, color, *, after_resize=False, top=65, height=300, exact_width=False):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         guest.screenshot(name)
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
             check(image.size == (1024, 768), "requires the standard test desktop")
             rgb = image.convert("RGB")
-            center = button(rgb, color, top)
+            center = button(rgb, color, top, exact_width=exact_width)
             if not (resized(rgb) if after_resize else initial_size(rgb, height)):
                 center = None
         if center is not None:
@@ -370,7 +372,7 @@ def exercise_position(guest, qmp):
             log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
             check(expected in log, f"scrollTo/By offset mismatch at step {step}")
             dy = 83 if step <= 2 else 0
-            actual = wait_button(guest, f"position-{step}", color, top=65 + dy)
+            actual = wait_button(guest, f"position-{step}", color, top=65 + dy, exact_width=True)
             check(actual == (401, 94 + dy), f"scrollTo/By picture mismatch at step {step}")
     print("PASS AXE absolute and relative view scrolling")
 
