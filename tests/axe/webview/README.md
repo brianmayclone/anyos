@@ -217,10 +217,14 @@ subsequent clicks loaded the lower document and produced Pressed with
 Run the Paging activity with `exercise_paging` and `finish_offline(guest, PAGING)`.
 The probe waits for each new picture before tapping again. The expected
 button colors are red, green, yellow, blue and red. Each section is one
-300-pixel viewport tall.
+300-pixel viewport tall. The extended probe repeats the color sequence
+from red. Taps five and seven jump to the opposite edge and immediately
+move back two steps in the same UI callback. The final section differs
+from both intermediate sections. The probe checks the return values of
+all three calls and the final picture for each tap.
 
 The offline 0.6.8685 run with AXE paging code from `291c3986c9` showed
-all five colors in order. Each 200×60 button contained 11,813 pixels of
+all five pictures in order. Each 200×60 button contained 11,813 pixels of
 its expected color. The four moves passed in order and the service and
 window exited with status 0. This run predates the immediate reversal fix.
 

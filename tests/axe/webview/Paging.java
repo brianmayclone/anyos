@@ -7,7 +7,7 @@ import android.view.MotionEvent;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
-/** Each tap requests the next move after the previous picture is visible. */
+/** Each tap starts a sequence after the previous picture is visible. */
 public class Paging extends Activity {
     private WebView page;
     private int step;
@@ -35,6 +35,16 @@ public class Paging extends Activity {
             case 2: ok = page.pageDown(true); break;
             case 3: ok = !page.pageDown(false) && page.pageUp(false); break;
             case 4: ok = page.pageUp(true); break;
+            // All three calls run before the UI thread can apply another STATE.
+            // End on a different section from either intermediate picture.
+            case 5:
+                ok = page.pageDown(true) && page.pageUp(false) && page.pageUp(false);
+                break;
+            case 6: ok = page.pageDown(true); break;
+            case 7:
+                ok = page.pageUp(true) && page.pageDown(false) && page.pageDown(false);
+                break;
+            case 8: ok = page.pageUp(true); break;
             default: ok = false;
         }
         if (ok && page.getContentHeight() == 1200 && page.getHeight() == 300)
