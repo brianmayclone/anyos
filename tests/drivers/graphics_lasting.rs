@@ -9,13 +9,22 @@ use lasting::{begin, proved, sound, Lasting, State};
 use trial::{Card, Request};
 
 const REQUEST: Request = Request {
-    card: Card { at: [0, 2, 0], revision: 1, ids: [0x8086, 0x9b41, 0x8086, 0x1234] },
+    card: Card {
+        at: [0, 2, 0],
+        revision: 1,
+        ids: [0x8086, 0x9b41, 0x8086, 0x1234],
+    },
     number: 42,
     module: [7; 32],
 };
 
 fn record(state: State) -> Vec<u8> {
-    Lasting { request: REQUEST, state }.record().to_vec()
+    Lasting {
+        request: REQUEST,
+        state,
+    }
+    .record()
+    .to_vec()
 }
 
 /// One start on this disk. Whether the driver runs.
@@ -37,7 +46,13 @@ fn state(disk: &[u8]) -> State {
 #[test]
 fn records() {
     for s in [State::Ready, State::Trying, State::Failed, State::Changed] {
-        assert_eq!(Lasting::parse(&record(s)), Some(Lasting { request: REQUEST, state: s }));
+        assert_eq!(
+            Lasting::parse(&record(s)),
+            Some(Lasting {
+                request: REQUEST,
+                state: s
+            })
+        );
     }
     let good = record(State::Ready);
     for length in 0..good.len() {
@@ -78,7 +93,13 @@ fn a_proved_start_repeats() {
 #[test]
 fn nothing_starts_without_the_note() {
     let bytes = record(State::Ready);
-    let run = begin(&bytes, true, || Some(REQUEST.card), || Some(((), REQUEST.module)), |_| false);
+    let run = begin(
+        &bytes,
+        true,
+        || Some(REQUEST.card),
+        || Some(((), REQUEST.module)),
+        |_| false,
+    );
     assert!(run.is_none());
 }
 
@@ -86,14 +107,22 @@ fn nothing_starts_without_the_note() {
 fn another_choice_spends_nothing() {
     for s in [State::Ready, State::Trying, State::Failed] {
         let mut disk = record(s);
-        assert!(!start(&mut disk, false, Some(REQUEST.card), Some(REQUEST.module)));
+        assert!(!start(
+            &mut disk,
+            false,
+            Some(REQUEST.card),
+            Some(REQUEST.module)
+        ));
         assert_eq!(disk, record(s));
     }
 }
 
 #[test]
 fn another_card_or_module_switches_it_off() {
-    let other = Card { revision: 2, ..REQUEST.card };
+    let other = Card {
+        revision: 2,
+        ..REQUEST.card
+    };
     for (card, module) in [
         (None, Some(REQUEST.module)),
         (Some(other), Some(REQUEST.module)),

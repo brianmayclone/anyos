@@ -89,8 +89,13 @@ pub fn begin<T>(
 /// switched off or requested anew in the meantime.
 pub fn proved(bytes: &[u8], number: u64) -> Option<[u8; BYTES]> {
     let kept = Lasting::parse(bytes)?;
-    (kept.state == State::Trying && kept.request.number == number)
-        .then(|| Lasting { state: State::Ready, ..kept }.record())
+    (kept.state == State::Trying && kept.request.number == number).then(|| {
+        Lasting {
+            state: State::Ready,
+            ..kept
+        }
+        .record()
+    })
 }
 
 /// A dark screen must not count as working. Somebody has to have signed in at
