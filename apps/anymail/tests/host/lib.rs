@@ -184,6 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn header_only_attachment_hints_match_media_type_and_disposition() {
+        for (fields, expected) in [
+            ("Content-Type: MultiPart/Mixed;\r\n boundary=abc", true),
+            ("Content-Type: text/plain\r\nContent-Disposition: attachment;\r\n filename=test", true),
+            ("Content-Type: text/plain\r\nContent-Disposition: inline", false),
+            ("Content-Type: text/plain; name=\"multipart/mixed\"", false),
+            ("Content-Type: multipart/alternative", false),
+        ] {
+            assert_eq!(mime::parse_headers_only(fields.as_bytes()).has_attachment(), expected, "{fields}");
+        }
+    }
+
+    #[test]
     fn draft_index_matches_serialized_headers() {
         let from = rfc2822::EmailAddress::with_name("Müller, Jo", "jo@example.invalid");
         let to = [rfc2822::EmailAddress::new("reader@example.invalid")];

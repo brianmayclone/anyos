@@ -236,7 +236,7 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
             }
             "content-type" => {
                 // Check for multipart/mixed (likely has attachments)
-                if find_ci(value, "multipart/mixed").is_some() {
+                if value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("multipart/mixed") {
                     has_attachment = true;
                 }
             }
@@ -723,10 +723,4 @@ fn eq_ci(a: &str, b: &str) -> bool {
         return false;
     }
     to_lower(a) == to_lower(b)
-}
-
-fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
-    let h = to_lower(haystack);
-    let n = to_lower(needle);
-    h.find(&n)
 }

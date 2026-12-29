@@ -6,8 +6,7 @@ use super::tcp_stream::{ConnError, TcpStream};
 use crate::mail::message::{
     MessageSummary, FLAG_ANSWERED, FLAG_DELETED, FLAG_DRAFT, FLAG_FLAGGED, FLAG_SEEN,
 };
-use crate::mail::{mime, rfc2047};
-use crate::mail::rfc2822;
+use crate::mail::mime;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -242,7 +241,7 @@ impl ImapClient {
     /// Fetch message headers for a range (e.g., "1:*" or "1:50").
     pub fn fetch_headers(&mut self, range: &str) -> Result<Vec<MessageSummary>, ImapError> {
         let cmd = alloc::format!(
-            "UID FETCH {} (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE)])",
+            "UID FETCH {} (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)])",
             range
         );
         let (untagged, _) = self.command_full(&cmd)?;
@@ -253,23 +252,6 @@ impl ImapClient {
         while i < untagged.len() {
             let line = &untagged[i];
             if line.contains("FETCH") {
-                let mut msg = MessageSummary::new();
-
-                // Extract UID
-                if let Some(uid) = extract_fetch_field(line, "UID") {
-                    msg.uid = uid.trim().parse().unwrap_or(0);
-                }
-
-                // Extract FLAGS
-                if let Some(flags_str) = extract_flags(line) {
-                    msg.flags = parse_flags(&flags_str);
-                }
-
-                // Extract the real message size
-                if let Some(sz) = extract_fetch_field(line, "RFC822.SIZE") {
-                    msg.size = sz.trim().parse().unwrap_or(0);
-                }
-
                 // Read literal header data (may span multiple untagged lines)
                 let mut header_text = String::new();
                 i += 1;
@@ -284,8 +266,13 @@ impl ImapClient {
                     i += 1;
                 }
 
-                // Parse headers
-                parse_header_fields(&header_text, &mut msg);
+                // The literal contains only headers. Size and server flags come from FETCH.
+                let mut msg = mime::parse_headers_only(header_text.as_bytes());
+                msg.uid = extract_fetch_field(line, "UID").and_then(|v| v.parse().ok()).unwrap_or(0);
+                msg.size = extract_fetch_field(line, "RFC822.SIZE").and_then(|v| v.parse().ok()).unwrap_or(0);
+                if let Some(flags) = extract_flags(line) {
+                    msg.flags |= parse_flags(&flags);
+                }
                 messages.push(msg);
             }
             i += 1;
@@ -851,69 +838,6 @@ fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
     }
 
     SpecialUse::None
-}
-
-fn parse_header_fields(header_text: &str, msg: &mut MessageSummary) {
-    let mut current_name = String::new();
-    let mut current_value = String::new();
-
-    for line in header_text.split('\n') {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-
-        // Continuation line
-        if line.starts_with(' ') || line.starts_with('\t') {
-            current_value.push(' ');
-            current_value.push_str(line.trim());
-            continue;
-        }
-
-        // Process previous header
-        if !current_name.is_empty() {
-            apply_header(msg, &current_name, &current_value);
-        }
-
-        // Parse new header
-        if let Some(colon) = line.find(':') {
-            current_name = String::from(&line[..colon]);
-            current_value = String::from(line[colon + 1..].trim());
-        }
-    }
-
-    // Process last header
-    if !current_name.is_empty() {
-        apply_header(msg, &current_name, &current_value);
-    }
-}
-
-fn apply_header(msg: &mut MessageSummary, name: &str, value: &str) {
-    let lower = to_lower(name);
-    match lower.as_str() {
-        "from" => {
-            msg.from = mime::header_address(value);
-        }
-        "to" => {
-            msg.to = mime::header_addresses(value);
-        }
-        "subject" => {
-            msg.subject = rfc2047::decode_header(value);
-        }
-        "date" => {
-            msg.date = rfc2822::parse_date(value);
-        }
-        "message-id" => {
-            msg.message_id = String::from(value.trim());
-        }
-        "in-reply-to" => {
-            msg.in_reply_to = String::from(value.trim());
-        }
-        "references" => {
-            msg.references = String::from(value.trim());
-        }
-        _ => {}
-    }
 }
 
 fn extract_fetch_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail shows an attachment indicator for mixed messages and explicit attachments when downloading only IMAP headers (#2606).
+
 - anyMail keeps reply links in the local draft list when you save a message (#2602).
 
 - anyMail generates fresh message IDs after a restart so unrelated emails are less likely to share a conversation (#2601).
