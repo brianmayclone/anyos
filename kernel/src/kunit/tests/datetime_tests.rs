@@ -39,6 +39,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "graphics_card_temperatures",
+            run: crate::drivers::thermal::cards::test_cards,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "stated_time_stamp_rate",
             run: crate::arch::x86::pit::test_stated_rate,
         },

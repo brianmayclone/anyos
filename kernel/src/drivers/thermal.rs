@@ -14,6 +14,8 @@
 //!
 //! 5. **ACPI thermal zones** via `acpi_pm::zones`, as of their last reading.
 //!
+//! 6. **Graphics cards**, as reported by their drivers (`thermal/cards.rs`).
+//!
 //! All temperatures are reported in units of 0.1 °C (e.g. 450 = 45.0 °C).
 
 use crate::drivers::{pci::PciDevice, storage::nvme};
@@ -21,6 +23,8 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 // ── MSR Addresses ─────────────────────────────────────────────────────────────
+
+pub(crate) mod cards;
 
 #[path = "../../../drivers/platform/intel_dts.rs"]
 mod intel_dts;
@@ -61,6 +65,8 @@ pub enum ThermalSource {
     Nvme(u8),
     /// Thermal zone of the firmware
     AcpiZone(u8),
+    /// Graphics card by the order in which their drivers reported
+    GraphicsCard(u8),
 }
 
 /// A single temperature measurement.
@@ -160,6 +166,9 @@ pub fn read_all() -> Vec<ThermalReading> {
     readings.extend(crate::arch::x86::acpi_pm::zones::temperatures().map(|(zone, temp_c_x10)| {
         ThermalReading { source: ThermalSource::AcpiZone(zone), temp_c_x10 }
     }));
+    readings.extend(cards::temperatures().map(|(card, temp_c_x10)| {
+        ThermalReading { source: ThermalSource::GraphicsCard(card), temp_c_x10 }
+    }));
     readings
 }
 
@@ -216,6 +225,8 @@ fn read_source(source: &ThermalSource) -> Option<i32> {
         ThermalSource::Nvme(disk) => nvme::temperature(*disk),
         ThermalSource::AcpiZone(zone) => crate::arch::x86::acpi_pm::zones::temperatures()
             .find_map(|(number, temp)| (number == *zone).then_some(temp)),
+        ThermalSource::GraphicsCard(card) => cards::temperatures()
+            .find_map(|(number, temp)| (number == *card).then_some(temp)),
         ThermalSource::IntelPch => crate::drivers::comet::temperature(),
         ThermalSource::IntelCpu(_core) => read_intel_cpu(),
         ThermalSource::AmdCpu(_core) => read_amd_cpu(),

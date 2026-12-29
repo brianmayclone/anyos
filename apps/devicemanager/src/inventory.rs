@@ -558,6 +558,7 @@ pub(super) fn temperature(sensor: sys::ThermalEntry) -> Option<Device> {
         5 => "Intel Processor Thermal (PCI)",
         6 => "NVMe",
         7 => t("Firmware sensor", "Firmware-Sensor"),
+        8 => t("Graphics card", "Grafikkarte"),
         _ => return None,
     };
     let name = format!("{} {}", source, sensor.label().1.unwrap_or(sensor.src_id));

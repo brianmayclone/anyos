@@ -301,8 +301,8 @@ Key code prefixes: `KEY_ARROW_PREFIX` (0x10_0000), `KEY_NAV_PREFIX` (0x20_0000),
 
 ```rust
 pub struct ThermalEntry {
-    pub src_type: u8,   // 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus
-    pub src_id: u8,     // core index or SMBus address
+    pub src_type: u8,   // see `thermal_read` in syscalls.md
+    pub src_id: u8,     // core index, SMBus address or number
     pub temp_x10: i32,  // temperature in 0.1 C units
 }
 ```
