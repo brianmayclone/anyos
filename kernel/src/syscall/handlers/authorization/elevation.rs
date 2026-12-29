@@ -53,18 +53,16 @@ fn target(args: &str) -> Option<&str> {
     plain.then_some(path)
 }
 
-/// No link on the way, and nobody but root can write to the file. A tool that
-/// an account runs for itself may also add to `/Applications`.
+/// No link on the way, and a file of root in a place that only administrators
+/// change. The modes do not count there: files of the system are writable for
+/// all by their mode, and the place alone protects them. WXE adds the start
+/// menu of an account to `/Applications`. Those files belong to the account.
 fn target_fixed(args: &str) -> bool {
     use crate::fs::vfs;
     target(args).is_some_and(|path| {
         vfs::fixed_place(path) && &*crate::task::app_id::real_path(path) == path
-            && vfs::stat(path).is_ok_and(|file| only_root(file.uid, file.mode))
+            && vfs::stat(path).is_ok_and(|file| file.uid == 0)
     })
-}
-
-fn only_root(owner: u16, mode: u16) -> bool {
-    owner == 0 && mode & 0o022 == 0
 }
 
 /// Whose password counts. An administrator confirms as itself, anybody else
@@ -295,7 +293,6 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         ctx.expect_true(target(args).is_none(), args);
     }
     // The tests of this group run without the files of the system.
-    ctx.expect_true(only_root(0, 0o755) && !only_root(0, 0o775) && !only_root(0, 0o757) && !only_root(1000, 0o755), "only root writes to it");
     ctx.expect_true(!target_fixed("sudo /System/bin/missing") && !target_fixed("sudo /Users/a/rm") && !target_fixed("sudo /System/bin/../../Users/a/rm"),
         "only programs that administrators change");
     ctx.expect_true(accepts(1000, true, 1000) && !accepts(1000, true, 1001) && !accepts(1000, true, 0),
