@@ -4315,10 +4315,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. Intel controllers that the firmware leaves without an address or switched off are set up: checked on the host only, not confirmed on a notebook. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.",
+    "scope": "Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. In a QEMU guest running anyOS 0.6.8375 (6fe6ecbe7f40), a third controller (8086:2668) registered after two simulated 8086:02C8 functions reported no codecs. It also registered when one could not enter reset and the other could not leave reset. In both runs without AC97, the 2668 capture contained three ordered 600 ms stereo pairs with no nonperiodic stereo frames and 390 ms of duplicated mono in 10 ms blocks. Playback on 02C8 remains unverified. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. Intel controllers that the firmware leaves without an address or switched off are set up: checked on the host only, not confirmed on a notebook. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.",
     "source": "kernel/src/drivers/audio/hda.rs",
     "evidence": [
       "tests/audio/README.md",
+      "tests/audio/playback.py",
+      "tests/drivers/cavs.py",
       "tests/drivers/hda_route.rs",
       "tests/power/README.md"
     ],

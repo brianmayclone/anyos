@@ -1,4 +1,4 @@
-"""Probe Comet Lake-LP in both PCI classes without codecs, next to legacy AC97."""
+"""Probe Comet Lake-LP in both PCI classes beside AC97 or a working HDA device."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
@@ -89,17 +89,20 @@ def main():
     cli = parser()
     cli.add_argument("--playback", action="store_true", help="play the AC97 controls from the test ISO")
     cli.add_argument("--stuck-reset", action="store_true", help="hold CRST high on 04:01 and low on 04:03")
+    cli.add_argument("--later-hda", action="store_true", help="play through a third HDA device instead of AC97")
     args = cli.parse_args()
     base = args.build.resolve(strict=True)
     print("Baseline", json.loads((base / "manifest.json").read_text())["commit"])
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
-    args.audio_capture = args.output / "ac97.wav"
+    capture = args.output / ("hda.wav" if args.later_hda else "ac97.wav")
+    args.audio_capture = None if args.later_hda else capture
+    play = args.playback or args.later_hda
     extra = ["-machine", "q35,memory-backend=ram", "-object",
              f"memory-backend-memfd,id=ram,size={MEMORY}M,share=on"]
-    if args.playback:
+    if play:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "audio"))
-        from playback import make_iso, analyze
+        from playback import make_iso, analyze, card_options
         make_iso(args.output)
         extra += ["-drive", f"if=none,id=tones,media=cdrom,format=raw,readonly=on,file={args.output}/audio.iso",
                   "-device", "ide-cd,drive=tones,bus=ahci0.1"]
@@ -115,9 +118,13 @@ def main():
             servers.append(pool.submit(card.serve, listener))
             extra += ["-device", json.dumps({"driver": "vfio-user-pci", "addr": f"{14+i:x}.0",
                       "socket": {"type": "unix", "path": path}})]
+        if args.later_hda:
+            devices = card_options("hda")
+            devices[1] += ",addr=10.0"
+            extra += ["-audiodev", f"wav,id=wav0,path={capture},out.frequency=48000", *devices]
         args.adjust_qemu = lambda cmd: cmd + extra
         with boot(args, base / "anyos-uefi.img", fresh=True, cpus=4, standard_user=True) as guest:
-            if args.playback:
+            if play:
                 guest.open_terminal()
                 for name in ("a", "b"):
                     result = guest.command(f"play /mnt/cdrom0/{name}.wav", 15)
@@ -130,20 +137,27 @@ def main():
         card.verify()
         ident = f"8086:02c8 class=04:{card.config[10]:02x}".encode()
         check(log.count(ident) == 1, f"guest did not enumerate {ident!r}")
-    check(b"8086:2415 class=04:01" in log, "missing AC97 control")
     check(log.count(b"HDA: 8086:02c8 ") == 2, "wrong HDA selection")
     for action in (b"enter", b"leave"):
         check(log.count(b"HDA: Controller did not " + action + b" reset") == int(args.stuck_reset),
               "unexpected reset diagnostic")
     check(log.count(b"HDA: No codecs detected (STATESTS=0)") == (0 if args.stuck_reset else 2),
           "wrong codec count")
-    check(log.count(b"AC97: NAMBAR=") == 1 and b"Audio: registered 'Intel AC'97'" in log,
-          "legacy AC97 selection")
-    if args.playback:
-        analyze(args.audio_capture)
+    if args.later_hda:
+        last_failure = b"HDA: Controller did not leave reset" if args.stuck_reset else b"HDA: No codecs detected"
+        check(b"AC97: NAMBAR=" not in log and log.count(b"Audio: registered ") == 1,
+              "unexpected audio device")
+        check(0 <= log.rfind(last_failure) < log.find(b"HDA: 8086:2668 ") <
+              log.find(b"Audio: registered 'Intel HDA'"), "missing subsequent HDA registration")
+    else:
+        check(b"8086:2415 class=04:01" in log, "missing AC97 control")
+        check(log.count(b"AC97: NAMBAR=") == 1 and b"Audio: registered 'Intel AC'97'" in log,
+              "legacy AC97 selection")
+    if play:
+        analyze(capture, trace_hda=args.later_hda)
     errors = guest_diagnostics(log)
     check(not errors, str(errors))
-    print("PASS both HDA cleanup sequences, legacy AC97 registered")
+    print("PASS both HDA cleanup sequences,", "later HDA" if args.later_hda else "legacy AC97")
 
 
 if __name__ == "__main__":
