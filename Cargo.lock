@@ -3941,6 +3941,7 @@ dependencies = [
  "libpixel",
  "libprint",
  "libpublicsuffix",
+ "libstd",
  "libsvg_client",
  "libtls",
  "libvideo",

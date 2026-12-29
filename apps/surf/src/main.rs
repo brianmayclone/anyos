@@ -89,6 +89,7 @@ mod file_input;
 mod net_worker;
 mod page_numbers;
 mod places;
+mod problems;
 mod rendering;
 mod resources;
 mod results;
@@ -242,8 +243,6 @@ struct AppState {
     /// What Surf itself put into the address field. Any other text there is
     /// an address that is being typed.
     url_shown: String,
-    /// Line below the toolbar, coloured while a page loads. It always keeps
-    /// its place, so that nothing below it moves.
     tab_bar_view: ui_lib::TabBar,
     content_view: ui_lib::View,
     status_label: ui_lib::Label,
@@ -976,6 +975,7 @@ fn main() {
         return;
     }
     i18n::init();
+    problems::init();
 
     if !libsvg_client::init() {
         crate::surf_log!("[surf] WARN: libsvg.so not available — SVG images disabled");

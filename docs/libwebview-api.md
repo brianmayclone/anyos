@@ -522,6 +522,10 @@ ws.onopen = function() { ws.send("Hello"); };
 ws.onmessage = function(e) { console.log(e.data); };
 ```
 
+### Errors for the log
+
+`js::problems::on_problem(sink)` passes one line for each uncaught error of all pages, such as `site.test: TypeError: Cannot read properties of null (reading 'form')`. It names the server and the kind of error. The message is included only for `TypeError`, `ReferenceError` and `RangeError`, without words that could be addresses, numbers or tokens. `JsRuntime::get_console` keeps the full text for the developer tools.
+
 ### Pictures on a canvas
 
 `drawImage` and `createPattern` take `img` and `canvas` elements. A picture is painted in its natural size, corrected for the density of the chosen candidate. One that is still loading, or that the image cache had to drop, paints nothing. After a picture of another origin was painted, `getImageData`, `toDataURL` and `toBlob` raise a `SecurityError`, also through patterns, other canvases and redirects. The browser tells with `image_finished_from` that a picture and all its redirects came from the origin of the document. Without that, as after `image_finished`, scripts may show it but not read it. Not supported yet: `crossorigin` pictures stay unreadable, and `video` elements paint nothing.

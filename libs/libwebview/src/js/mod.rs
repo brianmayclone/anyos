@@ -48,6 +48,7 @@ mod late;
 mod local;
 mod transport;
 mod errors;
+pub mod problems;
 mod edits;
 mod events;
 mod motion;
