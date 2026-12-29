@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [Windows clipboard test](tests/compat/windows_clipboard_data.md#clipboard-ownership-after-a-thread-returns) found that a PE32 worker can leave the clipboard locked in its process after returning (#1115).
+
 - anyMail checks and creates the assigned IMAP folder when a rule copies or moves mail within an account (#520).
 
 - Added a [Win64 WGL screen check](docs/wxe/ui.md#first-wgl-swap-after-entering-fullscreen) that shows the first fullscreen swap at the old window size with softpipe (#1330).

@@ -189,3 +189,42 @@ and timed out before copying. Both completed runs matched the actual
 
 The Windows readers checked paths. Finder performed the file copies.
 Cut and paste and bitmap transfer were outside this test.
+
+## Clipboard ownership after a thread returns
+
+Build with MinGW headers in `MINGW_INCLUDE` and run each program without
+arguments in a disposable guest. Both programs empty the clipboard.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh owner32.exe owner64.exe clipboard
+```
+
+Each worker opens the clipboard for a hidden popup and empties it.
+While the worker holds it, the main thread must see the same owner and
+opening window. Opening with NULL must fail with error 5. Closing and
+emptying must each fail with 1418. Two events order these checks before
+the worker returns 37. The first worker closes the clipboard, verifies
+that it still owns the contents, and destroys its window. The second
+returns with both still open.
+
+After each thread exits, the main thread queries the opening window,
+owner and window validity before attempting to open with NULL. The low
+four bits cover explicit cleanup and the high four cover implicit cleanup.
+Within each group, 1 means the old opening window remains, 2 the old
+owner remains, 4 the window still passes `IsWindow` and 8 reopening fails
+with access denied. Other failed checks exit with 256 plus the line number.
+
+On 29 December 2026 both programs ran offline on clean 0.6.8375
+(`6fe6ecbe7f40`, four vCPUs, 4 GiB). All four workers returned 37.
+
+| Program | Explicit cleanup | Implicit cleanup | Exit |
+| --- | --- | --- | ---: |
+| PE32+ | Cleared, reopened | Cleared, reopened | 0 |
+| PE32 | Stale owner, reopened | Stale opening window and owner, access denied | 178 (0xB2) |
+
+All four former windows failed `IsWindow`. The PE32 paths in
+`win32/messages.c` release the window record and queue without the
+clipboard cleanup present in the PE32+ paths in `window64.h` and
+`messages.c`. The guest logged desktop stalls of 629 ms before launch
+and 937 ms during PE32+. This covers process-local ownership (#1115).
+External writes, data transfer and Word were outside the test.

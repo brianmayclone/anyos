@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|focus|focus-edit|focus-keys|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|clipboard|focus|focus-edit|focus-keys|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
 case ${3:-destruction} in
     destruction) probe=windows_child_thread.c ;;
     creation) probe=windows_child_thread_create.c ;;
+    clipboard) probe=windows_clipboard_thread.c ;;
     focus-switch) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_SWITCH) ;;
     focus-keys) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_KEYS) ;;
     focus-edit) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT) ;;
@@ -33,6 +34,10 @@ if [[ ${3:-} == *divide ]]; then
 fi
 if [[ ${3:-} == raise ]]; then
     printf '%s\n' RaiseException@16 >>"$tmp/kernel32.def"
+fi
+if [[ $probe == windows_clipboard_thread.c ]]; then
+    printf "%s\n" WaitForSingleObject@8 GetExitCodeThread@8 SetLastError@4 >>"$tmp/kernel32.def"
+    printf "%s\n" OpenClipboard@4 EmptyClipboard@0 CloseClipboard@0 GetOpenClipboardWindow@0 GetClipboardOwner@0 >>"$tmp/user32.def"
 fi
 if [[ $probe == windows_thread_focus.c ]]; then
     printf "%s\n" Sleep@4 WaitForSingleObject@8 GetExitCodeThread@8 OutputDebugStringA@4 >>"$tmp/kernel32.def"
