@@ -119,12 +119,21 @@ The capture durations do not measure elapsed video time.
 |---|---:|---:|---:|---:|
 | Stop requested during playback | 19.375 s | 7 | 3.900 s | 711 ms |
 | Playback left to finish | 18.883 s | 11 | 3.599 s | 739 ms |
+| Audio only, playback left to finish | 16.516 s | 7 | 3.447 s | 757 ms |
+
+The audio-only MP4 contained the same 1,035 AAC packets as the video, with
+matching SHA-256 digests, presentation times and durations. The gaps therefore
+also occurred without video decoding. VLC quit normally twice in this test.
+QEMU reported six rate control resets during the audio-only run, two in the
+first video run and none in the second. It reported “No medium found” when
+the audio-only guest shut down.
 
 The first run timed out on quit. In the second, the video reached at least
 22.72 s. After playback, VLC quit, reopened and quit again with status 0.
 QEMU reported “No medium found” during shutdown of the second guest.
 The separate [lock timeout investigation](https://github.com/brianmayclone/anyos/issues/2563)
-recorded nine and five audio lock timeouts respectively. Their connection to
+recorded nine and five audio lock timeouts in the video runs and eleven in
+the audio-only run. Their connection to
 the gaps is unknown. The earlier playlist-only run logged three lock timeouts.
 
 ## Start check with more applications
