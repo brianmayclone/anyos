@@ -241,6 +241,13 @@ each showed 11,813 pixels of the expected button color. Tap five ended
 on green and tap seven on blue. Both the service and window exited with
 status 0. Only the final picture of each tap was sampled.
 
+The offline 0.6.8685 ShortPage run with probe `01589df29c` passed all
+14 taps in order. Rechecking the 15 pictures with `e76322557e` placed
+the button on screen rows 148–207 after taps 2, 3, 5, 6, 11, 12 and 13.
+All other pictures showed rows 65–124. Each button had 11,813 pixels
+of its expected color. The window and service both exited with status 0.
+The 83-pixel shift was measured from the pictures at scale 1000.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
