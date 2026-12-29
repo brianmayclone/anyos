@@ -11,6 +11,12 @@ in a folder outside the repository. They run in the unpacked Android tree of a b
 python3 tests/compat/axe_guest.py --image build/anyos-uefi.img --output build/axe/orbit
 ```
 
+To test Dock restore as well, pass `--dock-x 722` if Orbit's icon is
+centered at (722, 726) on the 1024×768 desktop. Adjust the x coordinate
+for a different set of pinned apps. The test minimizes the window after
+the first hit, clicks the icon and checks the score bar and planet motion
+in two screenshots after restoration.
+
 ### Games on 0.6.8350 (#2218)
 
 Separate guests based on the installation from `20e7df3e93` used a
