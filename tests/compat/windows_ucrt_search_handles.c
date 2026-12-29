@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Compare an exhausted search with an invalid handle in four Win64 APIs.
+// Compare an exhausted search with an invalid handle in four CRT APIs.
 // Provide C:\enum\item.dat. Only the exact file name is used.
-typedef long long Handle;
+#include <stdint.h>
+typedef intptr_t Handle;
 typedef unsigned short W;
 #define I __declspec(dllimport)
 #define CHECK(x) do { if (!(x)) ExitProcess(256 + __LINE__); } while (0)
-I void ExitProcess(unsigned);
-I void SetLastError(unsigned);
-I unsigned GetLastError(void);
+I void __stdcall ExitProcess(unsigned);
+I void __stdcall SetLastError(unsigned);
+I unsigned __stdcall GetLastError(void);
 I int *_errno(void);
 I int _findclose(Handle);
 I Handle _wfindfirst64(const W *, void *);

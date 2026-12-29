@@ -42,7 +42,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - 32-bit Windows programs can now use [GetDateFormatEx and GetTimeFormatEx](docs/wxe/dlls.md#date-and-time-formatting-by-architecture) to format dates and times by locale name (#2579).
 
-- 32-bit Windows programs can now [search directories](docs/wxe/dlls.md#crt-search-exports-by-architecture) with the narrow and wide CRT `64` and `64i32` functions (#2578).
+- 32-bit Windows programs can now [search directories](docs/wxe/dlls.md#crt-search-exports-by-architecture) with the narrow and wide CRT `64` and `64i32` functions through direct imports or dynamic lookup (#2578).
 
 - [Win64 file searches](docs/wxe/dlls.md#win64-search-handles-after-close) now preserve `EINVAL` when advancing a closed or invalid search handle. Normal search end still reports `ENOENT`. Tests cover the CRT API sets and direct UCRT and MSVCRT imports (#2574).
 

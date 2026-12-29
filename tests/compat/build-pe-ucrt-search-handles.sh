@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-ucrt-search-handles.sh OUT64 [api|ucrtbase|msvcrt]
+# build-pe-ucrt-search-handles.sh OUT [api|ucrtbase|msvcrt] [64|32]
 set -euo pipefail
 out=${1:?output executable}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess SetLastError GetLastError >"$work/k.def"
+case ${3:-64} in
+    64) cpu=x86_64; machine=i386:x86-64; link=x64
+        kernel=(ExitProcess SetLastError GetLastError) ;;
+    32) cpu=i686; machine=i386; link=x86
+        kernel=(ExitProcess@4 SetLastError@4 GetLastError@0) ;;
+    *) echo "Expected 64 or 32" >&2; exit 2 ;;
+esac
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${kernel[@]}" >"$work/k.def"
 search=(_wfindfirst64 _wfindnext64 _findfirst64 _findnext64
         _wfindfirst64i32 _wfindnext64i32 _findfirst64i32 _findnext64i32 _findclose)
 case ${2:-api} in
@@ -19,9 +26,9 @@ case ${2:-api} in
     *) echo "Expected api, ucrtbase or msvcrt" >&2; exit 2 ;;
 esac
 for def in "$work/"*.def; do
-    llvm-dlltool -m i386:x86-64 -d "$def" -l "${def%.def}.lib"
+    llvm-dlltool -m "$machine" -k -d "$def" -l "${def%.def}.lib"
 done
-clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
+clang --target="$cpu-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_ucrt_search_handles.c" -o "$work/client.obj"
-lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console \
+lld-link /machine:"$link" /nodefaultlib /entry:mainCRTStartup /subsystem:console \
     /out:"$out" "$work/client.obj" "$work/"*.lib

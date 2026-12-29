@@ -712,8 +712,29 @@ byte 36 for a 32-bit size.
 
 The two-worker diagnostic below also passed in both widths, including
 the missing directory, invalid handle and 0, 1, 2, 80 and 900 matches.
-The run checked dynamic lookup. Static imports, timestamps, files over
-4 GiB and application behavior remain unverified.
+That run used dynamic lookup.
+
+A second offline overlay used the same kernel and WXE 0.6.8342 with
+`C:\enum\item.dat` as a single exact match. We built the
+[handle probe](../../tests/compat/windows_ucrt_search_handles.c) for both
+architectures. The optional third argument defaults to 64.
+
+```sh
+for route in api ucrtbase msvcrt; do
+    for bits in 32 64; do
+        bash tests/compat/build-pe-ucrt-search-handles.sh "$route$bits.exe" "$route" "$bits"
+    done
+done
+```
+
+All six import tables contained the nine search functions and `_errno`.
+The API builds used the filesystem and runtime API sets respectively.
+The other builds imported all ten names from the selected CRT DLL.
+None imported `GetProcAddress`. All six programs returned 0 under `wxe run`.
+Each exercised the four first/next pairs and close. Each next call reported
+`errno` 2 and Windows error 18 at normal end, then 22 and 6 for the closed
+handle and for −2. Timestamps, files over 4 GiB and application behavior
+remain unverified.
 
 ### Two threads and directory search errors
 
