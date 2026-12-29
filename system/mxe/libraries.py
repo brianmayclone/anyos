@@ -378,6 +378,13 @@ class Builder:
         write(self.root / "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(
             {"ProductName": "macOS", "ProductVersion": product, "ProductUserVisibleVersion": product, "ProductBuildVersion": number}).decode())
 
+        # Readers of TZif files do not use Foundation's ICU time zones.
+        # UTC has no transitions and one local time type with offset zero.
+        utc = self.root / "usr/share/zoneinfo/UTC"
+        utc.parent.mkdir(parents=True, exist_ok=True)
+        header = struct.pack(">4s16x6I", b"TZif", 0, 0, 0, 0, 1, 4)
+        utc.write_bytes(header + struct.pack(">iBB", 0, 0, 0) + b"UTC\0")
+
         # Programs that others start.
         dash = party / "dash"
         parts = self.objects("dash", [*sorted(dash.glob("*.c")), *sorted((dash / "bltin").glob("*.c"))],

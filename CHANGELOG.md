@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- MXE supplies UTC time zone data when the system file is missing. calibre 9.21.0 reached its setup wizard in an offline ARM64 test.
+
 - MXE now stores the image visibility preference of macOS menu items. Thunderbird 162.0 reached account setup in an offline ARM64 test.
 
 - A [Windows scatter read test](docs/wxe/steam.md#scatter-reads-into-a-large-section) verified writes to previously untouched pages at the end of a 1,663 MiB shared section on PE32 and PE32+ (#2454).

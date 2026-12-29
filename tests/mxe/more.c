@@ -115,6 +115,12 @@ static void others(void) {
   struct statfs *all, one; int n = getmntinfo(&all, MNT_NOWAIT); CHECK(n > 0 && getfsstat(NULL, 0, MNT_NOWAIT) == n && getfsstat(&one, sizeof one, MNT_NOWAIT) == 1 && !strcmp(one.f_mntonname, all->f_mntonname));
   struct if_nameindex *names = if_nameindex(); int lo = 0; for (int i = 0; names && names[i].if_name; i++) lo += !strcmp(names[i].if_name, "lo") || !strcmp(names[i].if_name, "lo0"); CHECK(lo == 1); if_freenameindex(names);
   const NXArchInfo *x = NXGetArchInfoFromName("arm64"); CHECK(x && x->cputype == CPU_TYPE_ARM64 && NXGetArchInfoFromCpuType(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E) != x && !NXGetArchInfoFromName("z80"));
+  const char *utc = "/usr/share/zoneinfo/UTC";
+  CHECK(access(utc, R_OK) == 0);
+  FILE *zone = fopen(utc, "rb");
+  char magic[4];
+  CHECK(zone && fread(magic, 1, sizeof magic, zone) == sizeof magic && !memcmp(magic, "TZif", 4));
+  if (zone) fclose(zone);
   int st = -1; pid_t c = fork(); if (!c) { execl("/bin/sh", "sh", "-c", "exit $1", "x", "7", (char *)NULL); _exit(1); } waitpid(c, &st, 0); CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 7);
 }
 
