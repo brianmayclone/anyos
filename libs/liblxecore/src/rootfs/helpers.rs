@@ -39,6 +39,21 @@ pub(crate) fn refresh(rootfs: &str) {
     for (name, folder, mode) in FILES {
         bring(rootfs, SHIPPED, name, folder, mode);
     }
+    link_which(rootfs);
+}
+
+/// The `xdg-open` of Debian finds programs with `which`. Debian makes this link
+/// in a setup script of debianutils that the image has never run.
+fn link_which(rootfs: &str) {
+    const LINKS: [(&str, &str); 2] =
+        [("/etc/alternatives/which", "/usr/bin/which.debianutils"), ("/usr/bin/which", "/etc/alternatives/which")];
+    if !path_exists(&linux_path_in_rootfs(rootfs, LINKS[0].1)) {
+        return;
+    }
+    for (link, target) in LINKS {
+        // Fails if there is one, which stays as it is.
+        let _ = fs::symlink(target, &linux_path_in_rootfs(rootfs, link));
+    }
 }
 
 fn bring(rootfs: &str, from: &str, name: &str, folder: &str, mode: u16) {
