@@ -33,9 +33,20 @@ pub struct Row {
     /// Index into the input slice.
     pub index: usize,
     /// Nesting level inside the conversation (0 = first message).
-    pub depth: usize,
+    pub depth: u8,
     /// Number of messages in the conversation (same for all its rows).
     pub size: usize,
+}
+
+/// Render the indentation from the same visible rows used for sorting.
+pub fn subject(text: &str, depth: u8) -> String {
+    if depth == 0 {
+        return String::from(text);
+    }
+    let mut label = "  ".repeat(depth as usize);
+    label.push_str("↳ ");
+    label.push_str(text);
+    label
 }
 
 /// Record prefix removal separately, since case folding can change byte length.
@@ -196,7 +207,7 @@ fn emit(
         return;
     }
     emitted[pos] = true;
-    rows.push(Row { index: c[pos], depth: depth.min(6), size });
+    rows.push(Row { index: c[pos], depth: depth.min(6) as u8, size });
     for child in 0..c.len() {
         if parent[child] == Some(pos) {
             emit(c, parent, child, depth + 1, size, emitted, rows);
@@ -272,6 +283,21 @@ mod tests {
             Row { index: 0, depth: 0, size: 2 },
             Row { index: 1, depth: 1, size: 2 },
         ]);
+    }
+
+    #[test]
+    fn subjects_follow_visible_ancestors_even_with_only_references() {
+        let keys = [
+            k("<c>", "", "<a> <b>", "Last", "03"),
+            k("<b>", "<a>", "", "Middle", "02"),
+            k("<a>", "", "", "First", "01"),
+        ];
+        let labels = |visible: &[Key]| group(visible).into_iter()
+            .map(|r| subject(visible[r.index].subject, r.depth))
+            .collect::<Vec<_>>();
+        assert_eq!(labels(&keys), ["First", "  ↳ Middle", "    ↳ Last"]);
+        assert_eq!(labels(&keys[..2]), ["Middle", "  ↳ Last"]);
+        assert_eq!(labels(&keys[..1]), ["Last"]);
     }
 
     #[test]

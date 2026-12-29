@@ -254,44 +254,6 @@ fn message_category(summary: &MessageSummary) -> String {
     }
 }
 
-fn thread_depth(msg: &MessageSummary, all: &[MessageSummary]) -> usize {
-    let mut depth = 0usize;
-    let mut parent_id = if !msg.in_reply_to.is_empty() {
-        msg.in_reply_to.as_str()
-    } else {
-        ""
-    };
-
-    while !parent_id.is_empty() && depth < 6 {
-        if let Some(parent) = all.iter().find(|m| m.message_id == parent_id) {
-            depth += 1;
-            if !parent.in_reply_to.is_empty() {
-                parent_id = parent.in_reply_to.as_str();
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-    depth
-}
-
-fn threaded_subject(msg: &MessageSummary, all: &[MessageSummary]) -> String {
-    let depth = thread_depth(msg, all);
-    if depth == 0 {
-        return msg.subject.clone();
-    }
-    let mut out = String::new();
-    for _ in 0..depth {
-        out.push(' ');
-        out.push(' ');
-    }
-    out.push_str("↳ ");
-    out.push_str(&msg.subject);
-    out
-}
-
 fn category_matches(summary: &MessageSummary, filter: CategoryFilter) -> bool {
     let category = message_category(summary);
     match filter {
@@ -427,13 +389,17 @@ pub(crate) fn apply_filters() {
                 date: &m.date,
             })
             .collect();
-        let order: Vec<usize> = conversation::group(&keys).iter().map(|r| r.index).collect();
+        let rows = conversation::group(&keys);
         drop(keys);
         let mut slots: Vec<Option<MessageSummary>> = core::mem::take(&mut a.messages)
             .into_iter()
             .map(Some)
             .collect();
-        a.messages = order.into_iter().filter_map(|i| slots[i].take()).collect();
+        a.messages = rows.into_iter().filter_map(|row| {
+            let mut msg = slots[row.index].take()?;
+            msg.thread_depth = row.depth;
+            Some(msg)
+        }).collect();
     }
 
     // Optionally look into the message texts of everything the header
@@ -491,7 +457,7 @@ pub(crate) fn refresh_grid() {
         let mut ink = Vec::with_capacity(count);
         for (row,msg) in a.messages.iter().enumerate() {
             let from = msg.from.display_short();
-            let subject = threaded_subject(msg, &a.all_messages);
+            let subject = conversation::subject(&msg.subject, msg.thread_depth);
             let flags = if msg.is_flagged() { "★ " } else if !msg.is_seen() { "•  " } else { "" };
             let date = if msg.date.is_ascii() && msg.date.as_bytes().get(4) == Some(&b'-') {
                 let formatted = crate::dates::shown(&msg.date);
@@ -534,7 +500,7 @@ pub(crate) fn refresh_grid() {
                 }
                 columns::Col::From => String::from(msg.from.display_short()),
                 columns::Col::To => format_to_list(&msg.to),
-                columns::Col::Subject => threaded_subject(msg, &a.all_messages),
+                columns::Col::Subject => conversation::subject(&msg.subject, msg.thread_depth),
                 columns::Col::Category => category.clone(),
                 columns::Col::Date => crate::dates::shown(&msg.date),
                 columns::Col::Size => anyos_std::i18n::size(msg.size),

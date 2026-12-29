@@ -20,6 +20,8 @@ pub const FLAG_HAS_ATTACHMENT: u32 = 64;
 pub struct MessageSummary {
     /// Source account of a unified inbox row. Never serialized in folder indexes.
     pub inbox_account: Option<String>,
+    /// Display depth in the filtered conversation list. Never stored in the index.
+    pub thread_depth: u8,
     pub uid: u32,
     pub message_id: String,
     pub from: EmailAddress,
@@ -38,6 +40,7 @@ impl MessageSummary {
     pub fn new() -> Self {
         Self {
             inbox_account: None,
+            thread_depth: 0,
             uid: 0,
             message_id: String::new(),
             from: EmailAddress::new(""),
