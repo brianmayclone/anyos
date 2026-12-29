@@ -216,6 +216,21 @@ files contained AAC-LC and strictly increasing packet timestamps. The tests
 used generated samples and the local administrator account. They do not
 exercise microphone permission or physical recording hardware.
 
+On a fresh 0.6.8350 installation from `20e7df3e93`, the administrator
+installed Sound test locally. Its window showed “Passed”. The first
+run's final log check failed because the default boot log lacked
+`AXE_UNPACKED`. On a verbose cold boot the installed Android identifier,
+both Codec2 libraries and the eight markers matched the build. The guest
+reported zero failures and all five exported AAC-LC files passed the
+timestamp checks. In 100 ms windows the emulated output had 440 Hz on
+the left and 880 Hz on the right for a total of 6.0 s on the first run
+and 6.4 s after the cold boot. Both runs used synthetic audio.
+
+The first boot logged one `SPIN TIMEOUT` (178 ms) and the cold boot
+logged two (189 and 187 ms). The lock address mapped to
+`drivers::network::NET` in this kernel. Both tests continued. The cause
+remains open.
+
 For the build without AMR, AVC and HEVC, compare the installed
 `libcodec2_vndk.so` in both `system/lib64` and
 `apex/com.android.media.swcodec/lib64` with the packaged copies. The latter
@@ -584,7 +599,8 @@ and insufficient space, see [the separate recovery tests](../compat/axe_unpack.p
 We also upgraded 0.6.7867 to the 0.6.8350 ISO built from `20e7df3e93`
 with Android part `16739345d7c59ed3eca95400`. On the first cold boot
 in a 4 GiB VM with an NVMe disk, AXE unpacked 670 MB in 32,660 ms.
-The installed version matched the full Android manifest header. Both
+The upgrade log showed one unpack and no `SPIN TIMEOUT`. The installed
+version matched the full Android manifest header. Both
 synthetic files retained their contents. This checks file preservation
 only. We did not open either app or migrate an account.
 
