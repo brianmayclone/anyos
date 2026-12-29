@@ -186,14 +186,20 @@ This base offered a standard account. Build both `directory-access` and
 `directory-reader` with `tests/compat/build-pe-setup-service.sh`. Run
 `dirwrite32.exe` and `dirwrite64.exe` as root to start the setup services,
 then sync and reboot the same overlay. Both services left one default and
-one private directory with a one-byte file each. The directories and
-files retained UID/GID 900/900 and modes `0xf11` and `0xf00` respectively.
+one private directory with a one-byte file each. The default
+directory and its file had mode `0xf11`. The private directory and its
+file had mode `0xf00`. All retained UID/GID 900/900.
 
 With UID 1000, `dirread32.exe` and `dirread64.exe` each checked both
 services' files and exited 0. Each reader read `R` from the default file.
 Opening either file for writing or the private file for reading failed
-with access denied (5). This covers existing files only. Listing, creating
-and deleting entries as the standard user remain untested.
+with access denied (5). In a second run both readers also tried to
+create a new file with `CREATE_NEW` and delete the sample with
+`DeleteFileW` in each directory. Every attempt returned error 5.
+Offline checks before and after the standard login found only
+`sample.txt` in each directory with the original byte (`R` or `P`).
+Both readers again exited 0. Directory listing as UID 1000 remains
+untested.
 
 The MSI worker keeps the last absolute assignment to each value in the
 shared machine SYSTEM branch. It uses that plan for publication, strict
