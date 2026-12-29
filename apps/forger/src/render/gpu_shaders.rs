@@ -788,9 +788,25 @@ void main() {
 "
 );
 
+macro_rules! gather_tap {
+    ($way:literal) => {
+        concat!(
+            "    spot = vUv + uTexel * ", $way, ";
+    far = texture2D(uDepth, spot).r;
+    motion = texture2D(uMotion, spot);
+    alive = max(alive, (1.0 - texture2D(uMoves, spot).a) * (1.0 - motion.a));
+    if (far < raw) {
+        raw = far;
+        way = motion;
+    }
+"
+        )
+    };
+}
+
 /// Mix the picture with the ones before, each taken a part of a point aside.
-/// What was hidden or moves on its own is cut to the colours around it.
-pub const FS_GATHER: &str = "varying vec2 vUv;
+/// What was hidden is cut to the colours around it.
+pub const FS_GATHER: &str = concat!("varying vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBefore;
 uniform sampler2D uDepth;
@@ -805,6 +821,7 @@ uniform vec3 uOldUp;
 uniform vec3 uOldForward;
 uniform float uFresh;
 uniform sampler2D uMoves;
+uniform sampler2D uMotion;
 uniform vec2 uAside;
 void main() {
     vec2 dx = vec2(uTexel.x, 0.0);
@@ -817,24 +834,28 @@ void main() {
     vec4 low = min(middle, min(min(a, b), min(c, d)));
     vec4 high = max(middle, max(max(a, b), max(c, d)));
     // Edges move with what is in front.
-    float raw = min(texture2D(uDepth, vUv).r, min(texture2D(uDepth, vUv - dx - dy).r, texture2D(uDepth, vUv + dx + dy).r));
-    raw = min(raw, min(texture2D(uDepth, vUv + dx - dy).r, texture2D(uDepth, vUv - dx + dy).r));
-    float z = uLens.z / (uLens.w - raw);
+    float raw = 2.0;
+    float alive = 0.0;
+    vec4 way = vec4(0.0);
+    vec2 spot = vUv;
+    float far = 1.0;
+    vec4 motion = vec4(0.0);
+", gather_tap!("vec2(0.0, 0.0)"), gather_tap!("vec2(-1.0, -1.0)"), gather_tap!("vec2(1.0, 1.0)"), gather_tap!("vec2(1.0, -1.0)"), gather_tap!("vec2(-1.0, 1.0)"),
+"    float z = uLens.z / (uLens.w - raw);
     vec3 place = (uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y)) * z + uWay;
     float deep = max(dot(place, uOldForward), 0.01);
     vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
+    was = way.a > 0.5 ? vUv + way.xy : was;
     vec4 old = clamp(texture2D(uBefore, was), low, high);
     vec2 rim = abs(was - 0.5);
     float part = max(rim.x, rim.y) > 0.5 ? 1.0 : 0.1;
-    // Nobody knows where a moving thing was, so it has only this picture, read
-    // where it would be if the camera had not gone aside.
-    float still = min(texture2D(uMoves, vUv).a, min(texture2D(uMoves, vUv - dx - dy).a, texture2D(uMoves, vUv + dx + dy).a));
-    still = min(still, min(texture2D(uMoves, vUv + dx - dy).a, texture2D(uMoves, vUv - dx + dy).a));
-    float moves = clamp((1.0 - still) * 3.0, 0.0, 1.0);
+    // A few things have no place in the last picture. They have only this one,
+    // read where it would be if the camera had not gone aside.
+    float moves = clamp(alive * 3.0, 0.0, 1.0);
     middle = mix(middle, texture2D(uScene, vUv + uAside), moves);
     gl_FragColor = mix(old, middle, max(max(part, moves), uFresh));
 }
-";
+");
 
 /// What the graphics card has to know to make a picture larger: where each
 /// point was in the last one, in points to the right and down, how near it
@@ -842,6 +863,7 @@ void main() {
 pub const FS_MOVES: &str = "varying vec2 vUv;
 uniform sampler2D uDepth;
 uniform sampler2D uMoves;
+uniform sampler2D uMotion;
 uniform vec2 uTexel;
 uniform vec4 uLens;
 uniform vec3 uRight;
@@ -857,7 +879,9 @@ void main() {
     vec3 place = (uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y)) * z + uWay;
     float deep = max(dot(place, uOldForward), 0.01);
     vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
-    float alive = clamp((1.0 - texture2D(uMoves, vUv).a) * 3.0, 0.0, 1.0);
+    vec4 motion = texture2D(uMotion, vUv);
+    was = motion.a > 0.5 ? vUv + motion.xy : was;
+    float alive = clamp((1.0 - texture2D(uMoves, vUv).a) * (1.0 - motion.a) * 3.0, 0.0, 1.0);
     gl_FragColor = vec4((was - vUv) / uTexel, clamp(uNear / z, 0.0, 1.0), alive);
 }
 ";

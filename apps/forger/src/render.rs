@@ -55,6 +55,10 @@ pub mod lighthouse;
 mod trains;
 #[path = "render/overall.rs"]
 mod overall;
+#[path = "render/past.rs"]
+mod past;
+#[path = "render/motion.rs"]
+pub mod motion;
 #[path = "render/movers.rs"]
 pub mod movers;
 #[path = "render/insects.rs"]
@@ -236,6 +240,9 @@ pub struct Renderer {
     /// Everything that moves, filled before each picture.
     pub movers: movers::Movers,
     movers_vbo: u32,
+    /// Where it all was, and that for the graphics card.
+    past: motion::Past,
+    past_vbo: u32,
     // Camera
     /// Upright field of view in degrees.
     pub fov: f32,

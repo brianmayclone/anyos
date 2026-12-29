@@ -90,6 +90,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     }
     crate::menu::look_for_games(s, now);
     s.renderer.movers.vertices.clear();
+    s.renderer.movers.marks.clear();
     s.renderer.smoke.clear();
     s.renderer.fires.clear();
     // Around the village next to where players begin.
@@ -476,6 +477,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         let covered = world.is_solid(x, y + 1, z);
         let id = world.get_block(x, y, z);
         if block::is_solid(id) && !block::is_shaped(id) && !block::is_leaves(id) && id != block::GRASS {
+            s.renderer.movers.mark(crate::render::motion::Whose::Still);
             mesh::furniture::charring(&mut s.renderer.movers.vertices, [x, y, z], flame.charred(), crate::math::length(crate::math::sub([x as f32, y as f32, z as f32], eye)));
         }
         let foot = [x as f32 + 0.5, y as f32 + if covered { 0.35 } else { 0.85 }, z as f32 + 0.5];
@@ -511,6 +513,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (&cell, v) in s.sim.labs.vessels.iter().filter(|v| crate::math::length(crate::math::sub(v.0.map(|k| k as f32), eye)) < 40.0) {
         use crate::render::glassware::{BURNER, FLASK};
         let at = |p: [f32; 3], up: f32| [cell[0] as f32 + p[0], cell[1] as f32 + p[1] + up, cell[2] as f32 + p[2]];
+        s.renderer.movers.mark(crate::render::motion::Whose::Cell(1, cell));
         s.renderer.movers.flask(cell, v, now);
         if v.burner > 0 {
             fires.push((at(BURNER, 0.0), 0.02, 0.1 + v.burner as f32 * 0.06));
@@ -565,6 +568,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     s.renderer.smoke.burn(&fires, eye, wind);
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
         let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
+        s.renderer.movers.mark(crate::render::motion::Whose::Cell(2, cell));
         mesh::furniture::roasting(&mut s.renderer.movers.vertices, cell, id, (now % 6283) as f32 * 0.001);
     }
 }

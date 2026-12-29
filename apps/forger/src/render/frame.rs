@@ -7,6 +7,7 @@ use crate::mesh::Kind;
 use super::chunks::STRIDE;
 use super::matrix::{Mat4, look_matrix, mat4_identity, mat4_mul, perspective};
 use super::sun::{DIM, GLARE, MIST, SunState, compute_sun_state, dive, lerp3, overcast, shroud, sink, smoothstep};
+use super::motion;
 use super::{Renderer, air, fall, far, ice, post, shade, shore, smoke, tint, traced};
 
 /// The same camera, weather and light for every pass over the main target.
@@ -98,6 +99,13 @@ impl Renderer {
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
         }
         self.traced.movers(self.movers_vbo, &self.movers.vertices);
+        if self.post.is_some() && self.smoothing.mixes() {
+            self.past.follow(&self.movers.vertices, &self.movers.marks);
+            if !self.past.was.is_empty() {
+                gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.past_vbo);
+                gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.past.was, gl::GL_STATIC_DRAW);
+            }
+        }
     }
 
     fn daylight(&mut self, eye: [f32; 3], day_progress: f32) -> (SunState, [f32; 2]) {
@@ -557,6 +565,8 @@ impl Renderer {
                 pattern: self.clouds,
                 now: frame.now,
             };
+            let movers = motion::Movers { vbo: self.movers_vbo, was: self.past_vbo, count: (self.past.was.len() / motion::EACH) as i32 };
+            post.follow(&movers, &terrain.mvp, eye, lens);
             // Traced light knows its corners, and how dark it is.
             let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
             post.end(lens, sun, &haze, &depths, terrain.traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);

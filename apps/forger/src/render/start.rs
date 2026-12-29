@@ -244,6 +244,8 @@ impl Renderer {
             bright: 1.0,
             tint,
             movers: Default::default(),
+            past: Default::default(),
+            past_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
             movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
         }
     }

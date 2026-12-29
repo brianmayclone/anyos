@@ -2,7 +2,7 @@
 //! Only used on graphics cards, see `gpu_shaders.rs`.
 
 use super::gpu_shaders::*;
-use super::{compile_program, enlarge, focus::Ramp, SunState};
+use super::{compile_program, enlarge, focus::Ramp, motion, SunState};
 use crate::settings::Smoothing;
 use core::cell::Cell;
 use libgl_client as gl;
@@ -85,6 +85,13 @@ impl Target {
         Self { framebuffer: framebuffer[0], color: ids[0], depth: ids[1], width, height }
     }
 
+    /// Another picture behind the same depth, which stays with its owner.
+    fn sharing(&self) -> Self {
+        let own = Self::new(self.width, self.height, true, false);
+        gl::framebuffer_texture_2d(gl::GL_FRAMEBUFFER, gl::GL_DEPTH_ATTACHMENT, gl::GL_TEXTURE_2D, self.depth, 0);
+        own
+    }
+
     pub fn complete(&self) -> bool {
         gl::bind_framebuffer(gl::GL_FRAMEBUFFER, self.framebuffer);
         gl::check_framebuffer_status(gl::GL_FRAMEBUFFER) == gl::GL_FRAMEBUFFER_COMPLETE
@@ -114,13 +121,17 @@ struct Targets {
     mixed: Option<[Target; 2]>,
     /// Where each point was, if the card makes the picture larger.
     moves: Option<Target>,
+    /// The ways of what moves by itself, for both.
+    motion: Option<Target>,
 }
 
 impl Targets {
     fn new(w: u32, h: u32, way: Smoothing) -> Self {
         let part = |n: u32, hdr| Target::new((w / n).max(1), (h / n).max(1), hdr, false);
+        let scene = Target::new(w, h, true, true);
         Self {
-            scene: Target::new(w, h, true, true),
+            motion: way.mixes().then(|| scene.sharing()),
+            scene,
             behind: part(1, true),
             occlusion: part(2, false),
             rays: part(4, false),
@@ -135,7 +146,7 @@ impl Targets {
 
     fn all(&self) -> impl Iterator<Item = &Target> {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten()).chain(&self.moves)
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten()).chain(&self.moves).chain(&self.motion)
     }
 }
 
@@ -151,6 +162,7 @@ pub struct Post {
     smooth: Pass,
     gather: Pass,
     moves: Pass,
+    motion: motion::Pass,
     sharp: Pass,
     copy: Pass,
     smoothing: Smoothing,
@@ -225,6 +237,7 @@ impl Post {
             smooth: Pass::new(FS_SMOOTH),
             gather: Pass::new(FS_GATHER),
             moves: Pass::new(FS_MOVES),
+            motion: motion::Pass::new(),
             sharp: Pass::new(FS_SHARP),
             smoothing: Smoothing::Fast,
             number: 0,
@@ -234,7 +247,7 @@ impl Post {
         };
         let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.focus, &post.picture, &post.smooth, &post.gather, &post.moves, &post.sharp, &post.copy]
             .iter()
-            .all(|p| gl::get_program_link_status(p.program));
+            .all(|p| gl::get_program_link_status(p.program)) && post.motion.ready();
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
         linked.then_some(post)
     }
@@ -304,6 +317,19 @@ impl Post {
         gl::viewport(0, 0, t.scene.width as i32, t.scene.height as i32);
         gl::enable(gl::GL_DEPTH_TEST);
         t.behind.color
+    }
+
+    /// Note where everything that moves was in the last picture.
+    pub(super) fn follow(&self, movers: &motion::Movers, mvp: &[f32; 16], place: [f32; 3], lens: &Lens) {
+        let Some(motion) = self.targets.as_ref().and_then(|t| t.motion.as_ref()) else { return };
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, motion.framebuffer);
+        gl::viewport(0, 0, motion.width as i32, motion.height as i32);
+        gl::disable(gl::GL_BLEND);
+        gl::clear_color(0.0, 0.0, 0.0, 0.0);
+        gl::clear(gl::GL_COLOR_BUFFER_BIT);
+        if let Some((before, was, _)) = self.last.get().filter(|_| movers.count > 0) {
+            self.motion.draw(movers, mvp, [(place, lens), (before, &was)]);
+        }
     }
 
     /// Finish the picture and leave it in the window. `traced` has what
@@ -417,7 +443,7 @@ impl Post {
         };
         if let Some(moves) = &t.moves {
             let old = self.last.replace(Some((haze.place, *lens, haze.now)));
-            self.moves.draw(moves, &[("uDepth", t.scene.depth), ("uMoves", t.scene.color)], |p| {
+            self.moves.draw(moves, &[("uDepth", t.scene.depth), ("uMoves", t.scene.color), ("uMotion", t.motion.as_ref().map_or(0, |m| m.color))], |p| {
                 camera(p, old);
                 gl::uniform1f(p.at("uNear"), NEAR);
             });
@@ -441,7 +467,7 @@ impl Post {
             let turn = (self.number & 1) as usize;
             let (now, before) = (&mixed[turn], &mixed[1 - turn]);
             let old = self.last.replace(Some((haze.place, *lens, haze.now)));
-            self.gather.draw(now, &[("uScene", t.picture.color), ("uBefore", before.color), ("uDepth", t.scene.depth), ("uMoves", t.scene.color)], |p| {
+            self.gather.draw(now, &[("uScene", t.picture.color), ("uBefore", before.color), ("uDepth", t.scene.depth), ("uMoves", t.scene.color), ("uMotion", t.motion.as_ref().map_or(0, |m| m.color))], |p| {
                 camera(p, old);
                 let aside = self.aside(t.scene.width, t.scene.height);
                 gl::uniform2f(p.at("uAside"), aside[0] * -0.5, aside[1] * 0.5);

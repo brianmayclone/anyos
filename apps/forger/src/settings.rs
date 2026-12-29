@@ -38,6 +38,11 @@ impl Smoothing {
     pub const ALL: [Self; 6] = [Self::Off, Self::Fast, Self::Pictures, Self::Card, Self::CardFine, Self::CardFast];
     const KEYS: [&'static str; 6] = ["off", "fast", "pictures", "dlaa", "dlss", "dlss-fast"];
 
+    /// Whether it needs to know where each point was before.
+    pub fn mixes(self) -> bool {
+        self as u8 >= Self::Pictures as u8
+    }
+
     /// How much smaller the picture is drawn, 0 for not at all. `None` if
     /// the graphics card does not make it larger.
     pub fn quality(self) -> Option<u8> {
