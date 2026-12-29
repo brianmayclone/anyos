@@ -88,6 +88,33 @@ the launcher. We did not record an exit status for that launcher.
 No account or resource download was needed. This comparison did not
 test multiplayer, audio or saved games.
 
+#### Single-player audio and exit checks
+
+A further offline run used the same 21 file hashes and Inter. The
+launcher could not find `audio/default.zip`. After we declined the
+download and selected **Singleplayer**, the game opened
+`audio/classicube.zip`. The in-game `/client gpuinfo` command showed
+64-bit Direct3D 9, softpipe and a 24-bit depth buffer. Alt+F4 returned
+to the launcher and a second Alt+F4 returned to the terminal. The game
+and launcher both exited with status 0.
+
+The launcher-only run above recorded zero audio frames. The full run
+recorded 25,703 stereo frames at 48 kHz with a peak absolute sample of
+2,529 in signed 16-bit PCM. We sampled the size of the VM's WAV file
+after each action, before the recorder closed.
+
+| Observation | Bytes on disk |
+| --- | ---: |
+| Launcher menu | 0 |
+| World open and after eight seconds idle | 28,672 |
+| After holding W for 1.55 seconds | 77,824 |
+| After seven seconds idle, S for 1.55 seconds and another seven seconds idle | 77,824 |
+| After pressing Space and again after closing the launcher | 102,400 |
+
+Each increase contained nonzero samples. The recording covers the whole
+guest and writes may be buffered. These observations cannot identify
+individual effects, establish exact playback timing or verify speaker output.
+
 ### Offline Win64 games on anyOS 0.6.8213
 
 On 29 December 2026 we used separate offline VM overlays with four
