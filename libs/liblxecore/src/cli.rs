@@ -671,6 +671,7 @@ fn script_name(rootfs: &str, program: &str, path: &str) -> Option<String> {
 
 /// Programs run settings from their home folder. lxed has just prepared it.
 fn own_home(config: &LxeConfig) -> bool {
+    anyos_std::user_dirs::ensure(); // The home folder leads to them.
     let uid = process::getuid();
     let usable = crate::homes::usable(config, uid);
     if !usable {
