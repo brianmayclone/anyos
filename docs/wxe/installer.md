@@ -564,7 +564,7 @@ python3 tests/compat/windows_inno_start.py --nvme --base build/common-base/clean
 The offline guest starts the supplied EXE under the name startprobe.exe.
 The test records its SHA-256, the baseline commit and the interval in guest
 milliseconds from the launcher spawn to the extracted startprobe.tmp spawn.
-It sends no input to the wizard. Inspect verify-later.png separately for the
+By default it sends no input to the wizard. Inspect verify-later.png for the
 page shown. Screenshot delays and desktop readiness are outside the interval.
 
 On clean 5ba6077909d8 the three synthetic setups reached their license
@@ -572,6 +572,22 @@ pages with acceptance unselected. The observed child launch times were
 234 ms for the 6.7.0 format (PE32), 241 ms for 7.1.1 (PE32) and 432 ms
 for 7.1.1 (PE32+). Each package ran once in a separate guest. The packages
 differ in size. Installation and removal remain untested for these fixtures.
+
+For the English test fixtures, append `--cancel` to check cancellation.
+This requires Pillow and the default 1024 by 768 desktop. After the launch
+screenshots the probe sends Escape and checks the RGB pixels of the
+Exit Setup prompt, including both buttons, against the inspected dialog.
+It clicks Yes to exit only on an exact match. An unfamiliar dialog stops
+the test. Check verify-escape.png and verify-cancelled.png. The probe identifies the temporary
+setup by its unique image path and process ID. Its exit record may name
+the launcher or list parent 0. The probe requires exit status 2
+from both processes and the corresponding WXE status line. The WXE and
+kernel records can arrive in either order.
+
+On clean 5ba6077909d8 all three fixtures above returned 2 after cancellation.
+Both PE32 temporary processes reported the launcher as parent. The PE32+
+temporary process reported parent 0 in two runs. The test did not accept
+a license or proceed with installation.
 
 ### InstallShield 10.50 startup on demo media (#2703)
 

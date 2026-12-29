@@ -27,12 +27,45 @@ def report(log):
           "setup ended during observation")
     print("Launcher", parent.decode(), outer.decode(), "temporary setup", child.decode(), inner.decode(),
           "guest ms to child", int(child_start) - int(start))
+    return parent, child
+
+
+def cancel(guest, out, parent, child):
+    from PIL import Image
+    from qmp_mouse import SCREEN, pointer
+
+    check(SCREEN == (1024, 768), "cancel probe requires the default desktop")
+    guest.key("esc")
+    time.sleep(2)
+    guest.screenshot("escape")
+    with Image.open(out / "verify-escape.png") as frame:
+        check(frame.size == SCREEN, "unexpected screen dimensions")
+        # Only click on the inspected English Exit Setup dialog, including both buttons.
+        dialog = frame.crop((298, 254, 726, 538)).convert("RGB")
+        expected = "90f71fbb9ad1aa68c50d2d978fba69e692995a0c9378410803599692c62830e7"
+        check(hashlib.sha256(dialog.tobytes()).hexdigest() == expected, "unrecognized exit prompt")
+    with pointer(guest, str(out / "qmp")) as mouse:
+        mouse((556, 509), "left-down", "left-up")
+    # The PE32+ temporary process can report parent=0 on exit. Identify it
+    # by its unique temporary image spawn and retain the observed parent.
+    child_exit = rb"lxe exit: tid=" + child + rb" parent=(0|" + parent + rb") code=2 "
+    launcher_exit = rb"lxe exit: tid=" + parent + rb" parent=\d+ code=2 "
+    # The WXE status line can precede the kernel exit record of the launcher.
+    status = rb"wxe run: process " + parent + rb" exited with 2\b"
+    data = b""
+    for pattern in (child_exit, launcher_exit, status):
+        if not re.search(pattern, data):
+            data += guest.wait(pattern, timeout=30)
+    guest.screenshot("cancelled")
+    print("Temporary process exit parent", re.search(child_exit, data)[1].decode(),
+          "both processes cancelled with status 2")
 
 
 def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--fixture", type=Path, required=True, help="trusted interactive test setup EXE")
+    cli.add_argument("--cancel", action="store_true", help="cancel at the English Exit Setup prompt")
     add_reference(cli)
     args = cli.parse_args()
     base = args.base.resolve(strict=True)
@@ -51,11 +84,13 @@ def main():
         guest.command("wxe setup", timeout=120)
         launch(guest, "wxe run " + DRIVE + "startprobe.exe", args.reference)
         guest.wait(CHILD, timeout=45)
-        # No keyboard or mouse input to the wizard. Inspect the screenshots separately.
+        # Record the wizard before any optional cancellation.
         guest.screenshot("first")
         time.sleep(4)
         guest.screenshot("later")
-        report(guest.log.read_bytes())
+        parent, child = report(guest.log.read_bytes())
+        if args.cancel:
+            cancel(guest, out, parent, child)
 
 
 if __name__ == "__main__":
