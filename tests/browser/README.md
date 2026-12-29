@@ -1012,3 +1012,16 @@ A separate libopus decoder accepted every packet and returned 960 mono
 samples per packet at 48 kHz. Removing 312 initial samples and 648 final
 samples leaves 288,000 samples per file. This isolates the diagnostic to
 the host analysis path in these runs. It does not identify its cause.
+
+### Pause and seek on Surf 0.6.8499
+
+On the same guest and library, one local `--seek` run paused at 1.077 s
+and moved to 3 s while paused. The clock stayed at 3 s and AC97 was
+silent during the 300 ms check. After resume, the screenshots showed
+frames 142 and 179. The last timeupdate before ended was 5.934 s.
+At ended, position and duration were both 6 s.
+
+The player presented 123 frames, dropped none and reported a maximum
+gap of 45 ms and 199,392 PCM frames. AC97 measured 439.75 Hz over
+4.159 s. This run passed. The earlier pause and frame loss failures
+remain unexplained.
