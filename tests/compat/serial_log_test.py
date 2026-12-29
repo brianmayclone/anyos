@@ -24,6 +24,21 @@ def machine(target, lines):
     return longest
 
 
+def check_marker_times():
+    log = b"start\r\nend\n"
+    blocks = [(6, 9), (7, 12), (11, 20)]
+    assert serial_log.elapsed_ns(log, blocks, 7, 11) == 8
+    for start, finish in [(0, 7), (7, 6), (7, 12), (8, 11)]:
+        try:
+            serial_log.elapsed_ns(log, blocks, start, finish)
+        except ValueError as error:
+            if start == 8:
+                assert "same read" in str(error)
+        else:
+            raise AssertionError("invalid or indistinguishable markers")
+
+
+check_marker_times()
 with tempfile.TemporaryDirectory() as folder:
     log = Path(folder) / "machine.log"
     log.write_bytes(b"left over from the last start")

@@ -23,6 +23,31 @@ from pathlib import Path
 PIPE_BYTES = 1 << 20
 
 
+def elapsed_ns(log: bytes, timings: list[tuple[int, int]], start_end: int, finish_end: int) -> int:
+    """Map two exclusive marker ends in the original byte log to host elapsed time.
+
+    Use match.end() including the line delimiter for complete lines. Two
+    markers received in the same read cannot resolve a duration.
+    """
+    if not 0 < start_end < finish_end <= len(log):
+        raise ValueError("invalid serial marker offsets")
+    end = last = 0
+    begin = finish = None
+    for position, stamp in timings:
+        if position <= end or stamp < last:
+            raise ValueError("invalid serial timing order")
+        if end < start_end <= position:
+            begin = stamp
+        if end < finish_end <= position:
+            if end < start_end:
+                raise ValueError("serial markers in same read")
+            finish = stamp
+        end, last = position, stamp
+    if end != len(log) or begin is None or finish is None or finish <= begin:
+        raise ValueError("missing or indistinguishable serial timestamps")
+    return finish - begin
+
+
 def _receive(pipe, blocks, stop, timings):
     position = 0
     while True:

@@ -1,6 +1,8 @@
 """Measure one AXE launch from serial receive times, independent of disk flushes."""
 import re
 
+from serial_log import elapsed_ns
+
 
 def startup_ns(log: bytes, timings: list[tuple[int, int]], *, offset=0) -> int:
     """Return elapsed host nanoseconds between the complete spawn and ready markers."""
@@ -22,16 +24,4 @@ def startup_ns(log: bytes, timings: list[tuple[int, int]], *, offset=0) -> int:
             or closed[0].rstrip(b"\r\n") != b"AXE_WINDOW_CLOSED 0"):
         raise ValueError("unexpected AXE lifecycle")
 
-    end = last = 0
-    begin = finish = None
-    for position, stamp in timings:
-        if position <= end or stamp < last:
-            raise ValueError("invalid serial timing order")
-        if end < start.end() <= position:
-            begin = stamp
-        if end < ready.end() <= position:
-            finish = stamp
-        end, last = position, stamp
-    if end != len(log) or begin is None or finish is None or finish <= begin:
-        raise ValueError("missing or indistinguishable serial timestamps")
-    return finish - begin
+    return elapsed_ns(log, timings, start.end(), ready.end())
