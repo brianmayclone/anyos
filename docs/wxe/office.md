@@ -2,6 +2,23 @@
 
 [Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
 
+## German x64 deployment checks on 29 December 2026
+
+Two fresh NVMe guests used anyOS 0.6.8375 with WXE from b7edaf3f12.
+Neither run established a complete installation at the time of this check.
+
+- **Online, 16.0.20326.20498.** The original deployment tool previously
+  stopped with 0xc06d007f while loading RpcBindingCopy. After the
+  [local RPC fix](https://github.com/brianmayclone/anyos/issues/2662),
+  a second Click-to-Run process and OfficeC2RClient started. Setup wrote
+  FileSystemMetadata.xml and displayed the download screen.
+- **Offline, 16.0.18025.20140.** All 14 media checksums matched and CDN
+  fallback was disabled. The integrator reported error 1603 for
+  [C2RInt.16.msi](https://github.com/brianmayclone/anyos/issues/2673)
+  through attempt 20. The guest reported 6,981 MiB free at one check.
+  We stopped this run after about 16 minutes. The failed operation
+  and the reason for the retries remain unknown.
+
 ## Current desktop results
 
 **Word reaches the document window.** The German x64 build displays a blank page,
@@ -14,8 +31,8 @@ failed to open. Editing and saving a document remain unverified.
 
 [![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
 
-The original installer installs Word, Excel, PowerPoint and Outlook with
-Click-to-Run. All four start in German and show their complete windows in the
+In an earlier deployment, the original installer installed Word, Excel,
+PowerPoint and Outlook with Click-to-Run. All four start in German and show their complete windows in the
 test VM. Word opens an empty document, Excel and PowerPoint reach their start
 pages, and Outlook shows the folders of a profile without an account. **Without
 a license Office does not edit**: it says so in a red bar, and Excel and

@@ -396,7 +396,7 @@ In the [clipboard tests](../tests/compat/windows_clipboard_data.md#guest-results
 
 On [anyOS 0.6.8108](../tests/compat/windows_clipboard_data.md#file-lists-on-anyos-068108), PE32 and PE32+ exchanged file lists with the native clipboard and each other after the writer exited. Job restrictions blocked reads and writes in both widths. When a writer offered both formats, the desktop kept the file list in either order. In the [Finder test](../tests/compat/windows_clipboard_data.md#finder-and-windows-file-lists), both widths read the selected paths in order. Finder pasted both files from each width with identical names and contents (#2557). Bitmap transfer between processes still failed (#2522).
 
-The Office marks refer to the **German x64 offline deployment** with the original installer. [Click-to-Run](wxe/office.md) installs the programs and reports that everything is ready. All Office results come from a system without a signed-in account, so activation is untested. Without a license the programs lock editing by hand. Teams uses a separate MSIX package.
+The Office marks reflect an earlier successful **German x64 offline deployment**. In [two later checks](wxe/office.md#german-x64-deployment-checks-on-29-december-2026), offline setup retried MSI integration with error 1603 and online setup reached the download screen. All Office results come from a system without a signed-in account, so activation is untested. Without a license the programs lock editing by hand. Teams uses a separate MSIX package.
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
