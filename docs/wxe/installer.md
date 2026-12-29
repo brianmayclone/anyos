@@ -796,24 +796,26 @@ do not establish continuous file presence. `wininit.ini` grew from
 copy of the same two `NUL=` lines, with the directory first. The
 test checked the recorded paths only.
 
-A second comparison repeated the installation on a copy of a guest
-that had used the optimized WXE for its first run. Both guests used
-the same installer on 5ba6077909d8. The optimized guest had also run
-the language probes before the copy. Service counts cover the interval
-from the launch of `remove.exe` to the launch of `Un.exe`.
+Three separate offline overlays on 5ba6077909d8 repeated the same
+installation and removal after boot. The first baseline above had
+only run the NSIS fixture. The other two guests also ran identical
+PE32 and PE32+ language probes after their first removal and before
+the overlays were copied. Service counts cover the interval between
+the starts of `remove.exe` and `Un.exe`.
 
-| Second removal | Baseline | Optimized WXE |
-| --- | ---: | ---: |
-| Registry store records | 244 | 0 |
-| Desktop language records | 252 | 0 |
-| Other service records | 25 | 25 |
-| Guest ms to worker spawn | 625 | 105 |
-| Guest ms to last exit | 631 | 165 |
+| Second removal | Original, NSIS only | Original, with probes | Optimized, with probes |
+| --- | ---: | ---: | ---: |
+| Registry store records | 244 | 244 | 0 |
+| Desktop language records | 252 | 252 | 0 |
+| Other service records | 25 | 25 | 25 |
+| Guest ms to worker spawn | 625 | 159 | 105 |
+| Guest ms to last exit | 631 | 187 | 165 |
 
-These single runs used separate overlays. Their time difference
-cannot be attributed solely to the change. The two 119-byte INI files
-matched before the repeat, and the two 228-byte files matched after it.
-Both runs left duplicate deletion requests.
+The two original runs had identical service counts but differed by
+444 ms in total removal time. The 22 ms difference between the two
+runs with language probes does not establish a general speedup.
+All three INI files matched before the repeat (119 bytes) and again
+after it (228 bytes). All three contained duplicate deletion requests.
 
 The probe counts exact `NUL=` lines under `[Rename]` in
 `C:\Windows\wininit.ini` for the worker and directory identified by
