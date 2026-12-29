@@ -13,6 +13,9 @@ pub mod sys {
 #[path = "../../src/mail/compose.rs"]
 mod compose;
 
+#[cfg(test)]
+#[path = "../../src/ui/attachment_names.rs"]
+mod attachment_names;
 #[path = "../../src/mail/attach_check.rs"]
 pub mod attach_check;
 #[path = "../../src/mail/base64.rs"]

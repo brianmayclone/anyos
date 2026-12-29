@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 use libanyui_client as anyui;
 use libanyui_client::Widget;
 
+use super::attachment_names::unique_name;
 use crate::html_view;
 use crate::mail::ical::{self, Answer, Invite};
 use crate::mail::message::{Attachment, FullMessage};
@@ -843,21 +844,6 @@ fn selected(id: usize, fallback_all: bool) -> Vec<usize> {
     }
 }
 
-/// File name that does not collide with `used`.
-fn unique_name(used: &mut Vec<String>, name: &str) -> String {
-    let mut candidate = String::from(name);
-    let mut n = 2;
-    while used.iter().any(|u| u.eq_ignore_ascii_case(&candidate)) {
-        candidate = match name.rfind('.') {
-            Some(dot) if dot > 0 => format!("{} ({}){}", &name[..dot], n, &name[dot..]),
-            _ => format!("{} ({})", name, n),
-        };
-        n += 1;
-    }
-    used.push(candidate.clone());
-    candidate
-}
-
 fn attachment_action(id: usize, act: AttAction) {
     let Some(p) = pane(id) else { return };
     let t = anyos_std::i18n::t;
@@ -918,7 +904,8 @@ fn attachment_action(id: usize, act: AttAction) {
             };
             let mut used = Vec::new();
             for &i in &sel {
-                let name = unique_name(&mut used, &safe_name(&display_name(&all_attachments[i], i)));
+                let wanted = safe_name(&display_name(&all_attachments[i], i));
+                let Some(name) = unique_name(&mut used, &wanted, |_| Some(false)) else { return };
                 zip.add_file(&name, &all_attachments[i].data, true);
             }
             let ok = zip.write_to_file(&dest);
@@ -942,18 +929,29 @@ fn save_into_folder(all: &[Attachment], sel: &[usize]) {
     let t = anyos_std::i18n::t;
     let Some(&first) = sel.first() else { return };
     let Some(dest) = anyui::FileDialog::save_file(&safe_name(&display_name(&all[first], first))) else { return };
-    let (dir, first_name) = match dest.rfind('/') {
-        Some(0) => ("/", &dest[1..]),
-        Some(p) => (&dest[..p], &dest[p + 1..]),
-        None => ("", dest.as_str()),
-    };
-    let dir = dir.trim_end_matches('/');
-    let mut used = Vec::new();
-    let mut saved = 0;
-    for &i in sel {
-        let wanted = if i == first { safe_name(first_name) } else { safe_name(&display_name(&all[i], i)) };
-        let name = unique_name(&mut used, &wanted);
-        if anyos_std::fs::write_bytes(&format!("{}/{}", dir, name), &all[i].data).is_ok() {
+    let split = dest.rfind('/').map_or(0, |i| i + 1);
+    let (prefix, first_name) = dest.split_at(split);
+    let dir = prefix.trim_end_matches('/');
+    if first_name.is_empty() {
+        return;
+    }
+    // Only the first destination was chosen in the file dialog.
+    let mut used = alloc::vec![String::from(first_name)];
+    let mut saved = usize::from(anyos_std::fs::write_bytes(&dest, &all[first].data).is_ok());
+    for &i in &sel[1..] {
+        let wanted = safe_name(&display_name(&all[i], i));
+        let Some(name) = unique_name(&mut used, &wanted, |candidate| {
+            let path = format!("{}{}", prefix, candidate);
+            if path.len() > anyos_std::fs::PATH_MAX {
+                return None;
+            }
+            match anyos_std::fs::lstat_result(&path, &mut [0; 7]) {
+                Ok(_) => Some(true),
+                Err(anyos_std::error::Error::NotFound) => Some(false),
+                Err(_) => None,
+            }
+        }) else { continue };
+        if anyos_std::fs::write_bytes(&format!("{}{}", prefix, name), &all[i].data).is_ok() {
             saved += 1;
         }
     }

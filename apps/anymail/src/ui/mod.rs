@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 Mike Strathmann
 // SPDX-License-Identifier: MIT
 
+mod attachment_names;
 pub(crate) mod compose;
 pub(crate) mod events;
 pub(crate) mod format_bar;

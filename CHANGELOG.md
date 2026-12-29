@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- When saving several attachments, anyMail numbers the remaining files if their names are already taken (#2598).
+
 - anyMail keeps empty attachments and files with a Content-ID when you forward a message, reopen a draft or choose Edit as New (#2597).
 
 - A [WinMM probe](docs/wxe/dlls.md#winmm-output-error-messages) found missing ANSI and Unicode output error text functions in both Windows architectures (#2594).
