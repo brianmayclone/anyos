@@ -14,6 +14,21 @@ use super::{base64, quoted_printable, rfc2047, rfc2822};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub(crate) fn header_address(value: &str) -> EmailAddress {
+    let mut addr = rfc2822::parse_address(value);
+    addr.name = rfc2047::decode_header(&addr.name);
+    addr
+}
+
+/// Split before decoding names. An encoded comma is text.
+pub(crate) fn header_addresses(value: &str) -> Vec<EmailAddress> {
+    let mut addresses = rfc2822::parse_address_list(value);
+    for addr in &mut addresses {
+        addr.name = rfc2047::decode_header(&addr.name);
+    }
+    addresses
+}
+
 /// Parsed Content-Type header.
 struct ContentType {
     media_type: String, // e.g., "text/plain", "multipart/mixed"
@@ -97,24 +112,19 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         let name_lower = to_lower(name);
         match name_lower.as_str() {
             "from" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.summary.from = rfc2822::parse_address(&decoded);
+                msg.summary.from = header_address(value);
             }
             "to" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.summary.to = rfc2822::parse_address_list(&decoded);
+                msg.summary.to = header_addresses(value);
             }
             "cc" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.cc = rfc2822::parse_address_list(&decoded);
+                msg.cc = header_addresses(value);
             }
             "bcc" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.bcc = rfc2822::parse_address_list(&decoded);
+                msg.bcc = header_addresses(value);
             }
             "reply-to" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.reply_to = rfc2822::parse_address_list(&decoded);
+                msg.reply_to = header_addresses(value);
             }
             "subject" => {
                 msg.summary.subject = rfc2047::decode_header(value);
@@ -204,10 +214,10 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
         let name_lower = to_lower(name);
         match name_lower.as_str() {
             "from" => {
-                summary.from = rfc2822::parse_address(&rfc2047::decode_header(value));
+                summary.from = header_address(value);
             }
             "to" => {
-                summary.to = rfc2822::parse_address_list(&rfc2047::decode_header(value));
+                summary.to = header_addresses(value);
             }
             "subject" => {
                 summary.subject = rfc2047::decode_header(value);

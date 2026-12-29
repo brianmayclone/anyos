@@ -105,11 +105,7 @@ fn field_text(c: &anyui::Control) -> String {
 }
 
 fn address_list(c: &anyui::Control) -> Vec<EmailAddress> {
-    let text = field_text(c).replace(';', ",");
-    rfc2822::parse_address_list(&text)
-        .into_iter()
-        .filter(|a| !a.address.is_empty())
-        .collect()
+    rfc2822::parse_address_field(&field_text(c))
 }
 
 fn join_addresses(list: &[EmailAddress]) -> String {

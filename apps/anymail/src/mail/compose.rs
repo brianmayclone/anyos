@@ -381,24 +381,10 @@ fn write_attachment_part(msg: &mut String, att: &Attachment, inline: bool) {
 
 /// `Name <addr>` with the display name quoted / RFC 2047 encoded as needed.
 pub(crate) fn header_address(a: &EmailAddress) -> String {
-    if a.name.is_empty() {
-        return a.address.clone();
+    if a.name.is_ascii() {
+        return a.to_header_string();
     }
-    let name = if a.name.is_ascii() {
-        let mut q = String::from("\"");
-        for c in a.name.chars() {
-            if c == '"' || c == '\\' {
-                q.push('\\');
-            }
-            if !c.is_control() {
-                q.push(c);
-            }
-        }
-        q.push('"');
-        q
-    } else {
-        super::rfc2047::encode_header(&a.name)
-    };
+    let name = super::rfc2047::encode_header(&a.name);
     alloc::format!("{} <{}>", name, a.address)
 }
 

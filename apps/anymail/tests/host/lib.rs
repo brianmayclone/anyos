@@ -79,6 +79,48 @@ mod tests {
         assert_eq!(filename("filename=\"=?UTF-8?Q?=C3=9C.pdf?=\""), "Ü.pdf");
     }
 
+    fn check_recipient_name(name: &str) {
+        use rfc2822::EmailAddress;
+        let from = EmailAddress::with_name("Müller <Team>, Anna", "author@example.invalid");
+        let to = [
+            EmailAddress::with_name(name, "first@example.invalid"),
+            EmailAddress::new("second@example.invalid"),
+        ];
+        let raw = compose::build_message(&from, &to, &[], "Subject", "Hello", "", &[], "", "");
+        for summary in [mime::parse_headers_only(&raw), mime::parse_message(&raw).summary] {
+            assert_eq!(summary.to.len(), 2);
+            assert_eq!(summary.from.address, from.address);
+            assert_eq!(summary.from.name, from.name);
+            assert_eq!(summary.to[0].name, name);
+            assert_eq!(summary.to[0].address, to[0].address);
+            assert_eq!(summary.to[1].address, to[1].address);
+        }
+    }
+
+    #[test]
+    fn recipient_name_field_preserves_quoted_separators() {
+        let first = rfc2822::EmailAddress::with_name(
+            r#"Team <West>; "Sales, UK" \ Europe"#, "first@example.invalid",
+        );
+        let field = format!("{}; second@example.invalid, third@example.invalid", first.to_header_string());
+        let list = rfc2822::parse_address_field(&field);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].name, first.name);
+        assert_eq!(list[0].address, first.address);
+        assert_eq!(list[1].address, "second@example.invalid");
+        assert_eq!(list[2].address, "third@example.invalid");
+    }
+
+    #[test]
+    fn recipient_name_quoted_comma() {
+        check_recipient_name(r#"Smith, "Jo" \ Team"#);
+    }
+
+    #[test]
+    fn recipient_name_encoded_comma() {
+        check_recipient_name("Müller, Anna");
+    }
+
     #[test]
     fn reply_all_keeps_each_address_once_in_header_order() {
         let full = mime::parse_message(b"From: author@example.invalid\r\n\

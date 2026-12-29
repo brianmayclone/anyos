@@ -6,7 +6,7 @@ use super::tcp_stream::{ConnError, TcpStream};
 use crate::mail::message::{
     MessageSummary, FLAG_ANSWERED, FLAG_DELETED, FLAG_DRAFT, FLAG_FLAGGED, FLAG_SEEN,
 };
-use crate::mail::rfc2047;
+use crate::mail::{mime, rfc2047};
 use crate::mail::rfc2822;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -892,10 +892,10 @@ fn apply_header(msg: &mut MessageSummary, name: &str, value: &str) {
     let lower = to_lower(name);
     match lower.as_str() {
         "from" => {
-            msg.from = rfc2822::parse_address(&rfc2047::decode_header(value));
+            msg.from = mime::header_address(value);
         }
         "to" => {
-            msg.to = rfc2822::parse_address_list(&rfc2047::decode_header(value));
+            msg.to = mime::header_addresses(value);
         }
         "subject" => {
             msg.subject = rfc2047::decode_header(value);
