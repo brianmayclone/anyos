@@ -29,13 +29,18 @@ pub fn show() {
     println!("  delivery   busy {}, waiting {}, taken back {}", yes(h.delivering), h.waiting, h.taken_back);
     println!("  router     last answer {}, neighbours {}", ago(h.router_ago), h.neighbors);
     println!("  DHCP       last lease {}, failed {}", ago(h.lease_ago), h.lease_failures);
-    for (i, a) in net::adapters().iter().enumerate() {
+    for a in net::adapters() {
         println!(
             "  {}  {}, link {}, on {}, preferred {}, address {}, router {}",
             a.name, a.driver, yes(a.link), yes(a.enabled), yes(a.preferred), yes(a.ip != [0; 4]), yes(a.gateway != [0; 4]),
         );
-        let (Some(Some(c)), Some(Some(b))) = (h.chips.get(i), before.chips.get(i)) else {
+        let find = |h: &'_ net::Health| h.chips.iter().position(|c| c.generation == a.generation as u32);
+        let Some(c) = find(&h).map(|i| &h.chips[i]) else {
             println!("        no numbers from this driver");
+            continue;
+        };
+        let Some(b) = find(&before).map(|i| &before.chips[i]) else {
+            println!("        became another adapter during the measurement, please try again");
             continue;
         };
         println!(
