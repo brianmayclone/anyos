@@ -107,6 +107,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-o", opt / "linux_sysv_pie"], check=True)
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", HERE / "linux_program_pages.c",
                     "-o", opt / "linux_program_pages_pie"], check=True)
+    subprocess.run(["cc", "-static", "-no-pie", "-O2", HERE / "linux_large_heap.c",
+                    "-o", opt / "linux_large_heap"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
@@ -931,6 +933,8 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                 guest.passes(b"NET WAKEUPS PASS", "lxe run /opt/linux_net_wakeups",
                              "waiting threads wake for sockets, files and signals")
                 guest.passes(b"PASS", "lxe run /opt/linux_proc_counters", "what system monitors read")
+                if not args.pressure:
+                    guest.passes(b"LARGE HEAP PASS", "lxe run /opt/linux_large_heap", "a large heap in one piece")
                 guest.passes(b"linux_thread_name OK", "lxe run /opt/linux_thread_name", "names of threads")
                 # An environment from before the service made the private folders.
                 if not args.pressure:
