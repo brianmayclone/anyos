@@ -220,6 +220,27 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
+def history_sizes(out, done):
+    """Match direct writes and the shell's temporary file during replacement."""
+    shell = re.search(rb"parent=(\d+) ", done)
+    sizes = []
+    directory = None
+    for folder, name, pid, raw, read in re.findall(
+            rb"path=(/[^\r\n]*?/|/)(\.anysh_history|\.copy-(\d+)-\d+) "
+            rb"size=(\d+) (entry_dirty=false)?", out):
+        size = int(raw)
+        if name == b".anysh_history":
+            # A replacement reads the old history before writing a sibling.
+            directory = folder if read else None
+        elif not shell or pid != shell[1] or folder != directory:
+            continue
+        elif size:
+            directory = None
+        if size:
+            sizes.append(size)
+    return sizes
+
+
 class GuestLost(RuntimeError):
     """The guest ended or its kernel stopped, so nothing more can be checked."""
 
@@ -433,16 +454,16 @@ class Guest:
             status = int(re.search(finished, out)[1])
         # The shell saves what it was given. A longer history than expected
         # proves that a key arrived twice.
-        sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)]
+        sizes = history_sizes(out, self.done)
         before = sizes[-2] if len(sizes) > 1 else self.history
-        extra = sizes[-1] - before - len(command) - 1 if sizes and before else 0
+        extra = sizes[-1] - before - len(command.encode()) - 1 if sizes and before else 0
         if status != (expected_status or 0) and extra > 0 and not (windows and b"exited with" in out):
             print(f"typed again ({extra} keys too many):", command, flush=True)
             time.sleep(1)
             self.enter(command)
             out = self.wait(finished, timeout)
             status = int(re.search(finished, out)[1])
-            sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)] or sizes
+            sizes = history_sizes(out, self.done) or sizes
         self.history = sizes[-1] if sizes else 0
         # A Windows program names its result, and the shell has to get the
         # same one. The caller checks whether it is the right result.
