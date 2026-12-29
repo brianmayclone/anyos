@@ -430,17 +430,17 @@ pub fn tread(world: &World, from: V3, to: V3) -> Tread {
 }
 
 /// Whether somebody with half this width and this height has room there.
-fn room(world: &World, feet: V3, [half, height]: [f32; 2]) -> bool {
+pub fn room(world: &World, feet: V3, [half, height]: [f32; 2]) -> bool {
     let low = cell([feet[0] - half, feet[1] + 0.001, feet[2] - half]);
     let high = cell([feet[0] + half, feet[1] + height, feet[2] + half]);
     !(low[1]..=high[1]).any(|y| (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| blocks(world, x, y, z))))
 }
 
 /// The way out for feet that stand deeper in the ground than a step, because
-/// it was lower when their world was saved: the closest place with room, at
+/// it was lower when their world was saved: the closest place that `fits`, at
 /// best right above. `None` where they are fine, and in caves.
-pub fn way_out(world: &World, at: V3, size: [f32; 2]) -> Option<V3> {
-    depth(world, at).filter(|deep| *deep > STEP && *deep <= REACH as f32 + 1.0)?;
+pub fn way_out(world: &World, at: V3, fits: impl Fn(V3) -> bool) -> Option<V3> {
+    let deep = depth(world, at).filter(|deep| *deep > STEP)?;
     let [x, y, z] = cell(at);
     if y <= world.natural(x, z) && !world.is_solid(x, y, z) {
         return None;
@@ -454,7 +454,7 @@ pub fn way_out(world: &World, at: V3, size: [f32; 2]) -> Option<V3> {
         let ground = height(world, px, pz).unwrap_or(world.natural(cx, cz) as f32 + 1.0);
         let feet = [px, ground, pz];
         let far = dx * dx + dz * dz + (ground - at[1]) * (ground - at[1]);
-        if (ground - at[1]).abs() < 2.5 && best.is_none_or(|(b, _)| far < b) && room(world, feet, size) {
+        if (ground - at[1]).abs() < deep.max(2.0) + 0.5 && best.is_none_or(|(b, _)| far < b) && fits(feet) {
             best = Some((far, feet));
         }
     }

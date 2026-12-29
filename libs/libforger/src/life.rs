@@ -688,6 +688,11 @@ impl Creature {
         if wish.jump && (self.grounded || wet) {
             self.vel[1] = JUMP;
         }
+        if let Some(place) = relief::way_out(world, self.pos, |feet| self.fits(world, feet)) {
+            self.pos = place;
+            self.vel = [0.0; 3];
+            self.grounded = true;
+        }
         let before = self.pos;
         let stood = core::mem::replace(&mut self.grounded, false);
         let mut bumped = false;
@@ -700,14 +705,6 @@ impl Creature {
                     Tread::Wall if axis != 1 => {
                         self.vel[axis] = 0.0;
                         continue;
-                    }
-                    Tread::Wall => {
-                        let (half, height) = self.size();
-                        if let Some(place) = relief::way_out(world, self.pos, [half.min(0.36), height]) {
-                            next = place;
-                            self.vel[1] = 0.0;
-                            self.grounded = true;
-                        }
                     }
                     Tread::Ground(ground) if next[1] < ground || stood && self.vel[1] <= 0.0 && next[1] - ground < 0.3 => {
                         next[1] = ground;

@@ -443,6 +443,35 @@ fn feet_of_an_old_world_come_out_of_the_ground() {
     assert_eq!(way_out(&w, [at[0], y as f32 - 1.0, at[2]]), None);
 }
 
+#[test]
+fn broad_animals_come_out_beside_a_wall() {
+    for species in [Species::Shaggy, Species::Deer, Species::Boar] {
+        let (mut w, [x, y, z]) = moss_in_a_hill();
+        // Right above is less room than a broad animal needs.
+        for i in 0..5 * 4 {
+            w.set_block(x - 1, y + 3 + i / 5, z + i % 5 - 2, block::BRICK);
+        }
+        let mut life = Life::new(1);
+        let at = [x as f32 + 0.2, y as f32 + 1.0, z as f32 + 0.5];
+        assert_eq!(relief::tread(&w, at, at), Tread::Wall);
+        let id = life.add(species, at).id;
+        let who = Person { id: 1, pos: add(at, [12.0, 0.0, 0.0]), ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true };
+        let mut top = 0.0f32;
+        for _ in 0..90 {
+            life.step(&w, &[who], false, 1.0 / 60.0);
+            let pos = life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+            assert!(relief::depth(&w, pos).is_none_or(|deep| deep < 0.62), "{species:?} in the ground at {pos:?}");
+            let (half, height) = species.size();
+            let half = half.min(0.36) - 0.01;
+            let (low, high) = (cell(sub(pos, [half, 0.0, half])), cell(add(pos, [half, height, half])));
+            let brick = |[a, b, c]: [i32; 3]| w.get_block(a, b, c) == block::BRICK;
+            assert!(!(low[0]..=high[0]).any(|a| (low[1]..=high[1]).any(|b| (low[2]..=high[2]).any(|c| brick([a, b, c])))), "{species:?} in a wall at {pos:?}");
+            top = top.max(pos[1]);
+        }
+        assert!(top < y as f32 + 3.2, "{species:?} climbs to {top}");
+    }
+}
+
 /// The hill around a shaft does not run together over the floor of the cave.
 #[test]
 fn a_cave_that_is_open_to_the_sky_stays_open() {

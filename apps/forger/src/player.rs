@@ -271,7 +271,7 @@ impl Player {
             way = relief::tread(world, at, next(vx, vz));
         }
         if way == Tread::Wall {
-            if let Some([x, y, z]) = relief::way_out(world, at, [PLAYER_WIDTH * 0.5, PLAYER_HEIGHT]) {
+            if let Some([x, y, z]) = relief::way_out(world, at, |feet| relief::room(world, feet, [PLAYER_WIDTH * 0.5, PLAYER_HEIGHT])) {
                 return self.move_to(x, y, z);
             }
         }
