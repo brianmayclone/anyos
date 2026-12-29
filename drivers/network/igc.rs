@@ -30,6 +30,8 @@ struct Entry {
 }
 
 struct IgcState {
+    /// On the PCI bus
+    place: (u8, u8, u8),
     irq: u8,
     /// Message instead of the shared line
     message: Option<(PciDevice, u8)>,
@@ -103,6 +105,7 @@ fn attach(p: &PciDevice) -> super::bus::Result<()> {
     let irq = p.interrupt_line;
     let vector = pci_msi::enable_msi(p);
     *IGC_STATE.lock() = Some(IgcState {
+        place: (p.bus, p.device, p.function),
         irq,
         message: vector.map(|v| (p.clone(), v)),
         regs,
@@ -222,6 +225,9 @@ impl super::NetworkDriver for IgcDriver {
             .lock()
             .as_ref()
             .is_some_and(|s| s.regs.read32(chip::STATUS) & 2 != 0)
+    }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        IGC_STATE.lock().as_ref().map(|s| s.place)
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = IGC_STATE.lock().take() else { return false };

@@ -50,6 +50,8 @@ const VIRTIO_NET_S_LINK_UP: u16 = 1;
 // ── Driver State ─────────────────────────────────────────────────────────────
 
 struct VirtioNet {
+    /// On the PCI bus
+    place: (u8, u8, u8),
     features: u64,
     vdev: VirtioDevice,
     receiveq: VirtQueue,
@@ -422,11 +424,14 @@ impl super::NetworkDriver for VirtioNetDriver {
     fn driver_name(&self) -> &str {
         "virtio-net"
     }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        STATE.lock().as_ref().map(|net| net.place)
+    }
     fn retire(&mut self) -> bool {
         // After the reset the device no longer reads or writes memory.
-        ISR_ADDR.store(0, core::sync::atomic::Ordering::Relaxed);
         let old = STATE.lock().take();
         let Some(net) = old else { return false };
+        ISR_ADDR.store(0, core::sync::atomic::Ordering::Relaxed);
         net.vdev.reset();
         crate::arch::x86::irq::unregister_handler(IRQ.load(core::sync::atomic::Ordering::Relaxed), virtio_net_irq_handler);
         for page in net.rx_bufs_phys.iter().chain(&net.tx_bufs_phys) {
@@ -527,6 +532,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
 
     // 11. Initialize state.
     let mut net = VirtioNet {
+        place: (pci.bus, pci.device, pci.function),
         features: negotiated,
         vdev,
         receiveq,

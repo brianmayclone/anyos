@@ -216,9 +216,7 @@ fn removed(slot: &Slot) {
     for p in pci::devices().into_iter().filter(|p| p.bus == slot.bus) {
         crate::serial_println!("PCI: {:04x}:{:04x} removed", p.vendor_id, p.device_id);
         if !nt::unplugged(&p) {
-            if let Some(name) = hal::pci_driver_name(&p) {
-                crate::drivers::network::remove_wired(&name);
-            }
+            crate::drivers::network::unplug_wired((p.bus, p.device, p.function));
             drop(hal::take_pci_driver(&p));
         }
         pci::remove(&p);

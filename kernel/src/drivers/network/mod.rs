@@ -153,11 +153,14 @@ fn link_of(seen: &Seen) -> crate::net::changes::Link {
 /// Remove wired adapters. `goes` may stop one for good before it goes.
 fn drop_wired(goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> bool {
     let Some(changed) = ADAPTERS.remove(goes) else { return false };
+    takes_over(&changed);
+    true
+}
+fn takes_over(changed: &Changed) {
     if let Some(next) = &changed.preferred {
         crate::serial_println!("  Network: '{}' takes over", next.name);
     }
-    follow(&changed);
-    true
+    follow(changed);
 }
 /// Stop the wired driver of this name and free its place.
 pub(crate) fn retire_wired(name: &str) -> bool {
@@ -166,13 +169,20 @@ pub(crate) fn retire_wired(name: &str) -> bool {
 /// Take the wired adapter of this name out of use, but keep its driver.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn take_wired(name: &str) -> Slot {
-    let (driver, changed) = ADAPTERS.take(name)?;
+    let (driver, changed) = ADAPTERS.take(|s| s.name == name)?;
     follow(&changed);
     Some(driver)
 }
-/// The wired adapter of this name was unplugged.
-pub(crate) fn remove_wired(name: &str) {
-    drop_wired(|d| d.name() == name);
+/// The wired adapter in this place of the PCI bus was unplugged. Its driver
+/// is stopped, so that it can serve the next one. That can take a while and
+/// happens when nobody can reach the driver any more.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn unplug_wired(place: (u8, u8, u8)) {
+    let Some((mut driver, changed)) = ADAPTERS.take(|s| s.place == Some(place)) else { return };
+    takes_over(&changed);
+    if !driver.retire() {
+        crate::serial_println!("  Network: '{}' was not stopped", driver.name());
+    }
 }
 /// The wired adapter in this place of the PCI bus is gone.
 pub(crate) fn remove_wired_at(place: (u8, u8, u8)) {

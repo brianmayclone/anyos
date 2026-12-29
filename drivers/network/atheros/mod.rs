@@ -27,6 +27,8 @@ const LOOK: u64 = 5_000_000;
 const RESTARTS: u32 = 8;
 
 struct Device {
+    /// On the PCI bus
+    place: (u8, u8, u8),
     chip: Chip,
     regs: Mmio,
     rings: Rings,
@@ -136,7 +138,8 @@ fn attach(p: &PciDevice) -> bus::Result<()> {
     };
     let irq = p.interrupt_line;
     FAULT.store(false, Ordering::Release);
-    *DEVICE.lock() = Some(Device { chip, regs, rings, mac, irq, link: None, looked: None, restarts: 0 });
+    let place = (p.bus, p.device, p.function);
+    *DEVICE.lock() = Some(Device { place, chip, regs, rings, mac, irq, link: None, looked: None, restarts: 0 });
     ARMED.store(base, Ordering::Release);
     if irq > 0 && irq < 32 {
         crate::arch::x86::irq::register_irq(irq, interrupt);
@@ -185,6 +188,9 @@ impl super::NetworkDriver for Handle {
             d.look();
             d.link.is_some()
         })
+    }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        DEVICE.lock().as_ref().map(|d| d.place)
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = DEVICE.lock().take() else { return false };

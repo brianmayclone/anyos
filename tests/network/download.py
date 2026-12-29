@@ -61,17 +61,21 @@ def pack_disk(args, work, root):
     return disk
 
 
-def measure(args, disk, command="tcpbench", timeout=150, during=None, network="user"):
+def measure(args, disk, command="tcpbench", timeout=150, during=None, network="user", slot=False):
+    """`slot` puts the adapter into a PCI Express slot, where it can be pulled."""
     log = disk.parent / "guest.serial"
+    machine = ["-M", "q35", "-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
+               "-device", "pcie-root-port,id=slot,chassis=1,slot=1,mem-reserve=8M"] if slot else []
+    place = ",id=nic,bus=slot" if slot else ""
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "monitor")
         cmd = [
-            args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1024M", "-smp", str(args.smp),
+            args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1024M", "-smp", str(args.smp), *machine,
             "-display", "none", "-vga", "std",
             "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
             "-drive", f"id=disk0,if=none,format={'qcow2' if disk.suffix == '.qcow2' else 'raw'},file={disk},snapshot=on,cache=unsafe",
             "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
-            "-netdev", f"{network},id=n0", "-device", f"{args.nic},netdev=n0",
+            "-netdev", f"{network},id=n0", "-device", f"{args.nic},netdev=n0{place}",
             "-no-reboot", "-serial", f"file:{log}",
             "-monitor", f"unix:{path},server=on,wait=off",
         ]

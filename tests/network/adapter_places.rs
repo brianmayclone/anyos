@@ -18,6 +18,7 @@ pub trait NetworkDriver: Send {
     fn get_mac(&self) -> [u8; 6];
     fn link_up(&self) -> bool;
     fn is_enabled(&self) -> bool { true }
+    fn place(&self) -> Option<(u8, u8, u8)> { None }
     fn retire(&mut self) -> bool;
     fn transmit(&mut self, data: &[u8]) -> bool;
 }
@@ -40,6 +41,7 @@ struct Card { mac: u8, name: &'static str, stops: bool, watch: Watch }
 impl NetworkDriver for Card {
     fn name(&self) -> &str { self.name }
     fn get_mac(&self) -> [u8; 6] { [2, 0, 0, 0, 0, self.mac] }
+    fn place(&self) -> Option<(u8, u8, u8)> { Some((self.mac, 0, 0)) }
     fn link_up(&self) -> bool { self.watch.asked.fetch_add(1, SeqCst); self.watch.link.load(SeqCst) }
     fn retire(&mut self) -> bool { self.watch.stopped.store(self.stops, SeqCst); self.stops }
     fn transmit(&mut self, _: &[u8]) -> bool {
@@ -189,6 +191,31 @@ fn radio_and_cable_change_places() {
     t.choose(false, |_| {});
     assert_eq!(preferred(&t), Some(1));
     assert!(t.remove_radio("even") && !t.remove_radio("even"));
-    let (driver, changed) = t.take("odd").unwrap();
+    let (driver, changed) = t.take(|s| s.place == Some((1, 0, 0))).unwrap();
     assert_eq!((driver.get_mac()[5], changed.preferred.unwrap().mac[5]), (1, 2));
+}
+
+/// Like the driver of the USB adapters: one address for all its objects, the
+/// one of whatever is plugged in.
+struct Shared(Arc<AtomicUsize>);
+impl NetworkDriver for Shared {
+    fn name(&self) -> &str { "shared" }
+    fn get_mac(&self) -> [u8; 6] { [0, 0, 0, 0, 0, self.0.load(SeqCst) as u8] }
+    fn link_up(&self) -> bool { self.0.load(SeqCst) != 0 }
+    fn retire(&mut self) -> bool { false }
+    fn transmit(&mut self, _: &[u8]) -> bool { true }
+}
+#[test]
+fn an_adapter_that_comes_back_replaces_its_old_driver() {
+    let t = table();
+    let plugged = Arc::new(AtomicUsize::new(7));
+    for _ in 0..3 * PLACES {
+        plugged.store(7, SeqCst);
+        assert!(t.add(Box::new(Shared(plugged.clone())), |_, _| {}).is_ok());
+        assert_eq!((1..PLACES).filter(|at| t.mac(*at).is_some()).count(), 1, "in the table twice");
+        assert_eq!(preferred(&t), Some(7));
+        // Pulled out, and noticed.
+        plugged.store(0, SeqCst);
+        (1..PLACES).for_each(|at| { t.refresh(at); });
+    }
 }

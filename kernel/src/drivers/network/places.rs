@@ -26,13 +26,15 @@ pub struct Seen {
     /// Of the driver, for its own calls, and for display
     pub name: String,
     pub shown: String,
+    /// On the PCI bus, if the driver tells
+    pub place: Option<(u8, u8, u8)>,
     /// Another number for each adapter that was ever put into a place
     instance: u64,
 }
 impl Seen {
     fn of(d: &dyn NetworkDriver, enabled: bool) -> Self {
         let (name, shown) = (String::from(d.name()), String::from(d.driver_name()));
-        Self { mac: d.get_mac(), link: d.link_up(), enabled, name, shown, instance: 0 }
+        Self { mac: d.get_mac(), link: d.link_up(), enabled, name, shown, place: d.place(), instance: 0 }
     }
 }
 
@@ -167,6 +169,11 @@ impl Places {
     /// there is one. The first one with a link is the preferred one. Without
     /// room it comes back.
     pub fn add(&self, driver: Driver, named: impl FnOnce(&[[u8; 6]], [u8; 6])) -> Result<Changed, Driver> {
+        // The driver of a USB adapter stays when that is pulled out. Its address
+        // is the one of the adapter that was plugged in now.
+        for at in RADIO + 1..PLACES {
+            self.refresh(at);
+        }
         let seen = Seen::of(driver.as_ref(), (self.on)(driver.as_ref()));
         let mac = seen.mac;
         let mut roles = self.roles.lock();
@@ -217,9 +224,9 @@ impl Places {
         found.then_some(Changed { preferred })
     }
     /// Take a cable out of use, but keep its driver.
-    pub fn take(&self, name: &str) -> Option<(Driver, Changed)> {
+    pub fn take(&self, goes: impl Fn(&Seen) -> bool) -> Option<(Driver, Changed)> {
         let mut roles = self.roles.lock();
-        let at = (RADIO + 1..PLACES).find(|at| self.seen(*at).is_some_and(|s| s.name == name))?;
+        let at = (RADIO + 1..PLACES).find(|at| self.seen(*at).is_some_and(|s| goes(&s)))?;
         let driver = self.clear(at)?;
         let preferred = if roles.cable == Some(at) { self.promote(&mut roles) } else { None };
         Some((driver, Changed { preferred }))

@@ -35,6 +35,8 @@ enum Chip {
 }
 
 struct Device {
+    /// On the PCI bus
+    place: (u8, u8, u8),
     chip: Chip,
     regs: Mmio,
     rings: Rings,
@@ -167,7 +169,8 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
         (Chip::Gigabit(gigabit::Chip::identify(version)), layout::GIGABIT, GIGABIT_NAME)
     };
     let rings = Rings::allocate(layout).ok_or("out of memory")?;
-    let mut device = Device { chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None };
+    let place = (p.bus, p.device, p.function);
+    let mut device = Device { place, chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None };
     if matches!(chip, Chip::Gigabit(c) if c.messages) {
         device.message = use_messages(slot, p);
     }
@@ -248,6 +251,9 @@ impl super::NetworkDriver for Handle {
         };
         let registers = [state, allowed, d.regs.read8(registers::COMMAND).into()];
         Some(ChipHealth { interrupts: self.0.interrupts.load(Ordering::Relaxed), unread, unsent, registers })
+    }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        self.0.device.lock().as_ref().map(|d| d.place)
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = self.0.device.lock().take() else { return false };
