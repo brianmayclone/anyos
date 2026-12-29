@@ -57,6 +57,7 @@ set(ANYOS_LICENSES_ELSEWHERE
   "third_party/ntfs-3g/COPYING.LIB|cmake/UserPrograms.cmake installs it with the source"
   "third_party/openh264/LICENSE|scripts/build_mxe_video.py installs it"
   "third_party/virtio-win/LICENSE|cmake/UserPrograms.cmake installs it beside the drivers"
+  "tools/forger-voices/LICENSE-voices.txt|tools/forger-voices/make.py packs it as LICENSE.txt with the voices"
 )
 
 foreach(_entry IN LISTS ANYOS_LICENSES)
