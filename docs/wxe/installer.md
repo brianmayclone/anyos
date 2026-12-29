@@ -665,6 +665,26 @@ All four PE32 processes exited with code zero in each run. The installed
 executable and 1 MiB sample matched their inputs and all three installed
 paths were absent after removal.
 
+### Checking NSIS removal paths (#2703)
+
+After sync and VM stop the probe requires the installation directory
+`C:\NsProbe` to be absent and the Temp directory to exist. It derives
+the temporary uninstaller path from the unique WXE spawn record and
+reports the state of that file and its working directory separately.
+
+A fresh offline run of `--binary --launch` on clean 5ba6077909d8 (NVMe,
+verbose boot, NSIS 3.10, installer SHA-256
+`bf2c434b452d810a8c12d2869de6d2c6e43912b50ca6b417d9f63893bff970d2`)
+completed removal in 213 guest ms. Both uninstaller processes exited
+with code zero. The installation directory was gone, but
+`Temp\~nsu1.tmp\Un.exe` was still readable (133,387 bytes).
+
+Seven earlier stopped overlays showed the same path pattern. The five
+silent runs retained a 133,387-byte executable and the two directory
+page runs retained a 135,032-byte executable. These checks cover one
+point in time. They establish neither a request for deferred deletion
+nor what happens after a reboot.
+
 ### NSIS section times on a normal boot (#2703)
 
 Use the saved guest file from the same fresh run. The following command

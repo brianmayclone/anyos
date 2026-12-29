@@ -9,7 +9,7 @@ import time
 from typing import NamedTuple
 
 from common_base import ROOT, overlay
-from guest_files import read
+from guest_files import entry_types, read
 from linux_gui import boot, parser
 from run import check
 from windows_setup_frame import add_reference, launch, region
@@ -85,6 +85,21 @@ def timings(log, records, entry=None):
     return {"start_to_init": init - setup.start, "install_section": end - begin,
             "setup_total": setup.end - setup.start, **launch, "uninstall_to_init": uninit - remove.start,
             "delete_section": deleted - delete, "uninstall_total": max(child.end, remove.end) - remove.start}
+
+
+def removal_paths(disk, log):
+    """Report the temporary worker separately from the installed files."""
+    workers = re.findall(rb"wxe spawn: '([^'\r\n]+/Temp/~nsu[^/']+\.tmp/Un\.exe)' -> T\d+ ", log)
+    check(len(workers) == 1, "expected a unique temporary uninstaller path")
+    worker = workers[0].decode()
+    check(worker.startswith(DRIVE), "temporary uninstaller outside the test drive")
+    work = worker.rsplit("/", 1)[0]
+    temp = work.rsplit("/", 1)[0]
+    install = DRIVE + "NsProbe"
+    kinds = entry_types(disk, [install, temp, work, worker])
+    check(kinds[install] is None, "installation directory remains after removal")
+    check(kinds[temp] == "directory", "missing Temp directory after removal")
+    return kinds
 
 
 def show_dialog(guest, command, reference, out, *, box, button):
@@ -199,7 +214,9 @@ def main():
     print("Verified payload", len(payload), hashlib.sha256(payload).hexdigest())
     check(set(files) == {marker}, f"missing timing file or incomplete removal: {list(files)}")
     (out / "times.txt").write_bytes(files[marker])
-    print("Guest milliseconds", timings(guest.log.read_bytes(), files[marker], entry))
+    log = guest.log.read_bytes()
+    print("Guest milliseconds", timings(log, files[marker], entry))
+    print("Paths after sync and VM stop", removal_paths(disk, log))
 
 
 if __name__ == "__main__":

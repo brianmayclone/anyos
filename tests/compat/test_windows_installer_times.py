@@ -86,6 +86,27 @@ class InstallerTimes(unittest.TestCase):
                     inno.check_cleanup("disk", bad, digest)
             read.assert_not_called()
 
+    def test_nsis_removal_reports_temporary_worker_separately(self):
+        temp = nsis.DRIVE + "Users/Default/AppData/Local/Temp"
+        work = temp + "/~nsu2.tmp"
+        worker = work + "/Un.exe"
+        install = nsis.DRIVE + "NsProbe"
+        log = spawn(1, worker[len(nsis.DRIVE):], 2)
+        with patch.object(nsis, "entry_types") as lookup:
+            for directory, exe in (("directory", "file"), ("directory", None), (None, None)):
+                lookup.return_value = {install: None, temp: "directory", work: directory, worker: exe}
+                self.assertEqual(nsis.removal_paths("disk", log)[worker], exe)
+                lookup.assert_called_with("disk", [install, temp, work, worker])
+            for installed, parent in (("directory", "directory"), ("file", "directory"), (None, None)):
+                lookup.return_value = {install: installed, temp: parent, work: None, worker: None}
+                with self.assertRaises(RuntimeError):
+                    nsis.removal_paths("disk", log)
+            lookup.reset_mock()
+            for bad in (b"", log + log, log.replace(nsis.DRIVE.encode(), b"/other/")):
+                with self.assertRaises(RuntimeError):
+                    nsis.removal_paths("disk", bad)
+            lookup.assert_not_called()
+
     def test_nsis_markers_without_serial_output(self):
         phases = b"init 1\r\ninstall 2\r\ninstalled 5\r\nuninit 9\r\nremove 10\r\nremoved 10\r\n"
         self.assertEqual(nsis.section_times(phases), {"install_section": 3, "delete_section": 0})
