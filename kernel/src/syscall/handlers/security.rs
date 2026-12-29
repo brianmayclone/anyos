@@ -26,6 +26,14 @@ pub fn sys_getgid() -> u32 {
     crate::task::scheduler::current_thread_gid() as u32
 }
 
+/// After a sign-in: tells the graphics driver if it was at the screen.
+fn signed_in_at_screen() {
+    #[cfg(target_arch = "x86_64")]
+    if crate::task::scheduler::current_system_image() == crate::fs::vfs::protected::LOGIN {
+        crate::drivers::module::graphics_trial::signed_in();
+    }
+}
+
 /// SYS_AUTHENTICATE: Verify credentials and set uid/gid on the calling process.
 /// arg1 = username_ptr (null-terminated), arg2 = password_ptr (null-terminated).
 /// Returns 0 on success, u32::MAX on failure.
@@ -47,12 +55,8 @@ pub fn sys_authenticate(username_ptr: u64, password_ptr: u64) -> u32 {
             let tid = crate::task::scheduler::current_tid();
             crate::task::scheduler::set_process_identity(tid, uid, gid);
             #[cfg(target_arch = "x86_64")]
-            {
-                crate::drivers::module::own::signed_in();
-                if crate::task::scheduler::current_system_image() == crate::fs::vfs::protected::LOGIN {
-                    crate::drivers::module::graphics_trial::signed_in();
-                }
-            }
+            crate::drivers::module::own::signed_in();
+            signed_in_at_screen();
             crate::serial_verbose_println!(
                 "  AUTH: T{} authenticated as {}(uid={}, gid={})",
                 tid,
@@ -471,6 +475,8 @@ pub fn sys_set_identity(uid: u32) -> u32 {
     // Get current thread's TID to find all threads in this process
     let tid = crate::task::scheduler::current_tid();
     crate::task::scheduler::set_process_identity(tid, uid16, gid);
+    // The login has checked the account of a directory itself.
+    signed_in_at_screen();
     0
 }
 
