@@ -18,6 +18,22 @@ fn main() {
     assert!(!audio::audio_is_playing());
     assert!(audio::read_capture(&mut buffer).is_none());
     let volume = audio::audio_get_volume();
+    if process::args(&mut [0; 128]) == "rapid" {
+        let mut elapsed = [0; 3];
+        for (i, period) in [96, 64, 48].into_iter().enumerate() {
+            let start = anyos_std::sys::uptime_ms();
+            burst(period);
+            while audio::audio_is_playing() {
+                assert!(anyos_std::sys::uptime_ms().wrapping_sub(start) < 5000);
+                process::sleep(1);
+            }
+            elapsed[i] = anyos_std::sys::uptime_ms().wrapping_sub(start);
+        }
+        assert_eq!(audio::audio_get_volume(), volume);
+        assert!(audio::read_capture(&mut buffer).is_none());
+        println!("PASS HDA rapid reopen {} {} {} ms", elapsed[0], elapsed[1], elapsed[2]);
+        return;
+    }
     burst(96);
     process::sleep(800);
     assert!(!audio::audio_is_playing());

@@ -8,6 +8,35 @@ VERB = re.compile(r"\[rp " + HEX + r"\] verb " + HEX)
 REPLY = re.compile(r"\[wp " + HEX + r"\] response " + HEX + ", extra " + HEX)
 
 
+def check_power(lines, *, queried):
+    """After ring validation, check the single-codec fixture's power verbs.
+
+    The controller may post the reply even when the fault-injection kernel
+    deliberately leaves it unread. Check that reply independently of the
+    guest's own log. This fixture advertises no group power states.
+    """
+    pending = None
+    replies = 0
+    for line in lines:
+        verb = VERB.search(line)
+        if verb:
+            if pending is not None:
+                raise ValueError("missing power reply before next verb")
+            value = int(verb[2], 16)
+            if value == 0x001f000f:
+                pending = int(verb[1], 16)
+            if (value >> 8) & 0xfff == 0x705 and value & 0xff:
+                raise ValueError(f"unexpected power request {value:#010x}")
+        elif pending is not None and "[wp " in line:
+            reply = REPLY.search(line)
+            if not reply or tuple(int(x, 16) for x in reply.groups()) != (pending, 0, 0):
+                raise ValueError("unexpected power reply")
+            replies += 1
+            pending = None
+    if pending is not None or replies != int(queried):
+        raise ValueError("wrong number of power exchanges")
+
+
 def completed(lines):
     """Count complete command exchanges and verbs after the last output stop.
 

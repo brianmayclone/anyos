@@ -2,7 +2,7 @@
 """Check QEMU intel-hda command and response ring traces."""
 import unittest
 
-from hda_commands import completed, recovered
+from hda_commands import check_power, completed, recovered
 
 
 ENABLE = "intel-hda: write RIRBCTL         : 0x3 (ff)"
@@ -17,6 +17,29 @@ def command(pointer, verb=0x000f0000, extra=0):
         f"intel-hda: read  RIRBWP          : {pointer:#x} (ffff)",
         "intel-hda: write RIRBSTS         : 0x5 (ff)",
     ]
+
+
+class PowerTest(unittest.TestCase):
+    def test_only_d0_allowed_on_any_node(self):
+        for node in (1, 4, 127):
+            verb = (node << 20) | 0x70500
+            check_power(command(1, verb), queried=False)
+            for state in (1, 2, 3, 4, 0x83):
+                with self.subTest(node=node, state=state), self.assertRaises(ValueError):
+                    check_power(command(1, verb | state), queried=False)
+
+    def test_require_the_matching_empty_capability_reply(self):
+        query = command(2, 0x001f000f)
+        valid = query.copy()
+        valid[2] = valid[2].replace("0x1af40022", "0x0")
+        check_power(valid, queried=True)
+        for bad in ([], query, valid[:2], valid[:2] + command(3), valid * 2,
+                    valid[:2] + [valid[2].replace("wp 0x2", "wp 0x3")],
+                    valid[:2] + [valid[2].replace("extra 0x0", "extra 0x1")]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check_power(bad, queried=True)
+        with self.assertRaises(ValueError):
+            check_power(valid, queried=False)
 
 
 class CommandTest(unittest.TestCase):
