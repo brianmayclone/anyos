@@ -81,17 +81,26 @@ int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *writ
 // enters through the i386 gate. Synchronous Win32 counts are DWORDs.
 // Common statuses emitted by the WXE NT file, memory and wait services.
 #include "nt_status.h"
-u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
-                                     u32 *io, const void *buf, u32 len,
-                                     const int64_t *offset, const u32 *key) {
+static u32 nt_transfer(u32 service, u32 fd, u32 event, const void *apc, const void *context, u32 *io,
+                       const void *buf, u32 len, const int64_t *offset, const u32 *key) {
     if (!io || (!buf && len)) return 0xc000000d;
     if (event || apc || context || key)
         return 0xc00000bb; // No APC completion in this gate.
     uint64_t native[2] = {0};
-    u32 status = wxe_call8(5, fd, 0, 0, 0, U(native), U(buf), len, U(offset));
+    u32 status = wxe_call8(service, fd, 0, 0, 0, U(native), U(buf), len, U(offset));
     io[0] = status;
     io[1] = (u32)native[1];
     return status;
+}
+u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
+                                     u32 *io, const void *buf, u32 len,
+                                     const int64_t *offset, const u32 *key) {
+    return nt_transfer(5, fd, event, apc, context, io, buf, len, offset, key);
+}
+u32 WIN(NtReadFile, 36) NtReadFile(u32 fd, u32 event, void *apc, void *context,
+                                   u32 *io, void *buf, u32 len,
+                                   const int64_t *offset, const u32 *key) {
+    return nt_transfer(4, fd, event, apc, context, io, buf, len, offset, key);
 }
 int wxe_overlapped(u32, const void *, u32, u32 *, void *, int);
 int wxe_pipe_transfer(u32, void *, u32, u32 *, void *, int);

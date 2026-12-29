@@ -268,9 +268,6 @@ pub(super) fn native(regs: &SyscallRegs, handle: u64, event: u64, write: bool) -
         return STATUS_ACCESS_VIOLATION;
     };
     let len = len as u32;
-    if len > MAX_NT_IO_COPY {
-        return STATUS_INVALID_PARAMETER;
-    }
     let Some(fd) = map_fd_handle(handle) else {
         return STATUS_INVALID_HANDLE;
     };
@@ -279,6 +276,16 @@ pub(super) fn native(regs: &SyscallRegs, handle: u64, event: u64, write: bool) -
         || state.as_ref().is_some_and(|s| if write { !s.can_write } else { !s.can_read })
     {
         return STATUS_ACCESS_DENIED;
+    }
+    // A file takes any size, in parts. The whole buffer is checked first, so
+    // that no part of a bad request reaches the file.
+    if len > MAX_NT_IO_COPY {
+        if state.is_none() || files::regular_file(fd).is_none() {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if !helpers::is_valid_user_ptr(buffer, u64::from(len)) {
+            return STATUS_ACCESS_VIOLATION;
+        }
     }
     let offset = match offset {
         0 => None,
