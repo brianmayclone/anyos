@@ -250,3 +250,30 @@ including both Vulkan device names and the two invalid LUIDs. Across
 the two final overlays, six processes completed enumeration and two
 returned the expected card lookup rejection on VGA. The probes did
 not test physical GPUs or Steam.
+
+## Published WXE packages on software Venus, 29 December 2026
+
+A separate private overlay used the same base `22acbee0c433` (0.6.7900)
+and the [published WXE packages](wxe-venus-wakeup.md) from `3c4ba1bc25`.
+All four processes exited with zero. Reading the stopped overlay back
+confirmed the staged hashes of eight DLLs, three package IDs and four
+test executables. This run retained the links created by WXE.
+
+- PE32 Direct3D 11 passed the shader and allocation tests. Each process
+  reported error 126 looking for `SysWOW64/wxe-vulkan-card.dll`, then
+  loaded `wxe-vulkan.dll`. The latter linked to `/System/share/wxe/vulkan_32.dll`.
+  Each of three allocation rounds reached 1,600 MiB before returning
+  `0x8007000e`. No unresolved `WxeVenusAdapter` was logged.
+- Both PE32+ Direct3D 12 processes loaded `System32/wxe-vulkan-card.dll`,
+  linked to `/System/share/wxe/vulkan_card.dll`. The loader recorded no
+  System32 lavapipe fallback. The window test passed pixel and resize
+  checks. The explicit adapter test reported `0000:0000`, LUID
+  `57584500:00000002`, and zero remaining device and adapter references.
+  Both still warned that no Vulkan physical device matched the DXGI adapter.
+
+The Direct3D 12 DLLs after staging had these SHA-256 hashes.
+
+| File | SHA-256 |
+| --- | --- |
+| d3d12.dll | `89d42642687c80158287949dd6fe064718df157eaff8d07b704f0d0cda07e178` |
+| d3d12core.dll | `7969e86cc9a7a9ac9d0ed919f7c2c1f419246d241f7055196a3dfaf3d037acbe` |
