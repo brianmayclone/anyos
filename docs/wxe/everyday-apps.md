@@ -285,6 +285,15 @@ still visible, with 200 pixels changed in a 19×42 area around a tree.
 The two runs produced identical RGB hashes at each corresponding step
 before construction, at save and at both reload observations.
 
+In a separate cold boot check with the same 0.6.8610 pair and default
+font settings, we built track, saved 78,252 bytes and quit. We ran
+`sync`, shut down the guest and booted the same overlay again. The game
+opened the save and showed the track and £99,370 balance. We clicked
+Pause after the first capture. The game still showed 27 January 1950
+and **PAUSED** after a further 15 seconds. The track and balance areas
+matched the saved view both before and after pausing. Both game processes
+and both shutdowns returned 0. This test covers a clean shutdown only.
+
 ### Loading a puzzle with the keyboard
 
 In separate offline runs of Fifteen and Mines 20261129.8291b01 on
