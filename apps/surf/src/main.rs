@@ -677,6 +677,7 @@ pub(crate) fn refresh_active_viewport_tiles() {
 /// A worker temporarily owns the DOM. Check the actual scroll offset as
 /// soon as it returns, before the next timer or script takes it away again.
 fn resume_viewport_after_js(tab_index: usize) {
+    refresh_density_images(tab_index);
     callbacks::drain_pointer(tab_index);
     keyboard::drain(tab_index);
     callbacks::drain_submit(tab_index);

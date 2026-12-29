@@ -566,6 +566,8 @@ pub(crate) struct TabState {
     /// External CSS has completed and background images should be discovered
     /// after the next layout refreshes the computed-style cache.
     pub(crate) css_background_scan_pending: bool,
+    /// The current document changed scale before image requests could resume.
+    pub(crate) density_images_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
     /// Inline drawings were made before their styles were known, or have text,
     /// whose fonts may still arrive: look again after the next layout.
@@ -637,6 +639,7 @@ impl TabState {
             early_images_inflight: Vec::new(),
             stylesheet_links: Default::default(),
             css_background_scan_pending: false,
+            density_images_pending: false,
             inline_svgs_wait: false,
             inline_svg_cache: alloc::collections::BTreeMap::new(),
             svg_sprites: Default::default(),
@@ -680,6 +683,7 @@ impl TabState {
 
     /// A new document starts at its top.
     pub(crate) fn start_at_top(&mut self) {
+        self.density_images_pending = false;
         self.leave_place();
         self.webview.scroll_view().set_scroll_offsets(0, 0);
     }
@@ -779,7 +783,11 @@ pub(crate) fn stay_with_status(index: usize, message: String) {
         if let Some(dom) = tab.webview.dom() {
             crate::resources::queue_favicon(dom, &url, index);
         }
-        crate::pump_deferred_images_for_tab(index);
+        if tab.density_images_pending {
+            crate::rendering::refresh_density_images(index);
+        } else {
+            crate::pump_deferred_images_for_tab(index);
+        }
     } else {
         tab.load_state.mark_failed();
         tab.url_text.clear();
