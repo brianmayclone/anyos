@@ -30,7 +30,7 @@ class WebViewTest(unittest.TestCase):
         ready = b"AXE_WINDOW_READY\n"
         close = b"AXE_WINDOW_CLOSED 0\n"
         exit_line = b"lxe exit: tid=42 parent=7 code=0 waiter=0\n"
-        for expected in (web.TITLES, web.ENCODED, web.PAGING):
+        for expected in (web.TITLES, web.ENCODED, web.PAGING, web.RESIZE):
             callbacks = b"\n".join(expected) + b"\n"
             prefix = start + ready + callbacks
             for ending in (close + exit_line, exit_line + close):
@@ -45,6 +45,30 @@ class WebViewTest(unittest.TestCase):
                         callbacks + start + ready + close + exit_line):
                 with self.assertRaises(RuntimeError):
                     web.verify_offline(bad, expected)
+
+    def test_page_resize(self):
+        guest = Mock()
+        centers = [(401, 94), (401, 111), (401, 194), (401, 294), (401, 94)]
+        with patch.object(web, "pointer"), patch.object(web, "wait_button") as button:
+            guest.wait.side_effect = web.RESIZE
+            button.side_effect = centers
+            web.exercise_page_resize(guest, None)
+            self.assertEqual([c.kwargs["height"] for c in button.call_args_list],
+                             [317, 317, 400, 400, 400])
+            for index in (2, 3):
+                stale = centers.copy()
+                stale[index] = (401, stale[index][1] - 83)
+                guest.wait.side_effect = web.RESIZE
+                button.side_effect = stale
+                with self.assertRaisesRegex(RuntimeError, f"resize step {index}"):
+                    web.exercise_page_resize(guest, None)
+
+    def test_viewport_height(self):
+        for height in (317, 400):
+            image = Image.new("RGB", (1024, 768))
+            image.paste("white", (302, 65, 702, 65 + height))
+            for delta in (-1, 0, 1):
+                self.assertEqual(web.initial_size(image, height + delta), delta == 0)
 
     def test_short_page(self):
         # Expected absolute scroll positions, including the last six single steps.

@@ -271,6 +271,13 @@ matched the same row ranges and color counts. Both exits were zero.
 This run used a fixed 300-pixel viewport. The step after a viewport
 change from 317 to 400 pixels was checked separately on the host.
 
+Launch `PageResize` with `exercise_page_resize` and
+`finish_offline(guest, RESIZE)` to check a 1200-pixel document. At the
+bottom, growing the viewport from 317 to 400 should reduce the offset
+from 883 to 800. The activity checks it in the layout callback and again
+on the next tap. The last two taps should step back to 400 and then 0.
+The image check uses the viewport boundary and the section buttons.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
