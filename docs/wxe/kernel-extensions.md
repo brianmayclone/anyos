@@ -295,8 +295,28 @@ When OSXSAVE is absent, the printed zero for XCR0 is the initial value.
 Each advertised path doubles a separate set of values and checks every
 result. AVX uses `vaddps` on eight floats. AVX2 and AVX-512F use
 `vpaddd` on eight and sixteen 32-bit integers respectively. An incorrect
-result gives exit 6, 7 or 8 in that order. The test does not check register
-preservation across thread switches or a particular application.
+result gives exit 6, 7 or 8 in that order. The default run checks arithmetic only.
+
+### Vector registers across thread switches
+
+Pass `switch` to the same executable in a guest with one vCPU and AVX.
+After the arithmetic checks two threads each load a distinct pattern
+into register 0 and increment a shared counter. Neither can finish a
+round before both have loaded the register. One vCPU forces a switch
+between the first load and its readback. The assembly block contains
+no calls. The test checks each lane after every round.
+
+Two additional offline boots on the same clean base used identical
+executables. Both PE32 and PE32+ completed eight rounds with ZMM0
+on `host` and eight with YMM0 on `host,-avx512f`. All four exited 0.
+Desktop pauses of 697 and 482 ms respectively preceded the first
+program in each guest.
+
+Exit 9 indicates an unsuitable CPU count and 15 means AVX is absent.
+Exit 12 reports a pattern mismatch. Codes 10, 11 and 13 cover thread
+creation, synchronization and completion failures. The probe does not
+measure the number of switches or test migration between CPUs, mask
+registers or application behavior.
 
 ## Memory Layout
 

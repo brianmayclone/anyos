@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cpuid.h>
 #include <stdio.h>
+#include <string.h>
 
 static int agrees(unsigned id, int expected) {
     const volatile unsigned char *features = (const volatile unsigned char *)0x7ffe0274;
@@ -45,7 +46,56 @@ static int add_wide(void) {
     return 1;
 }
 
-int main(void) {
+// On a single vCPU the first arrival must be descheduled before the
+// other thread can overwrite the same physical register. No calls between
+// load and store. The counter is monotonic across successive rounds.
+static unsigned arrivals;
+static int wide;
+#define RENDEZVOUS(load, reg) \
+    __asm__ volatile (load " %1, %%" reg "\n\t" \
+                      "lock incl %2\n\t" \
+                      "1: pause\n\t" \
+                      "cmpl %3, %2\n\t" \
+                      "jae 2f\n\t" \
+                      "decl %0\n\t" \
+                      "jnz 1b\n\t" \
+                      "2: " load " %%" reg ", %1" \
+                      : "+&r"(budget), "+m"(values), "+m"(arrivals) \
+                      : "r"(goal) : "xmm0", "memory", "cc")
+
+__attribute__((target("avx"), noinline))
+static DWORD WINAPI hold_register(void *arg) {
+    for (unsigned round = 1; round <= 8; ++round) {
+        unsigned values[16], goal = 2 * round, budget = 20000000;
+        unsigned seed = (arg ? 0x10000 : 0x20000) + 32 * round;
+        for (unsigned i = 0; i < 16; ++i) values[i] = seed + i;
+        if (wide) RENDEZVOUS("vmovdqu32", "zmm0");
+        else RENDEZVOUS("vmovups", "ymm0");
+        if (!budget) return 11;
+        for (unsigned i = 0; i < (wide ? 16u : 8u); ++i)
+            if (values[i] != seed + i) return 12;
+    }
+    return 0;
+}
+
+static int switch_test(int avx512) {
+    SYSTEM_INFO info = {0};
+    GetSystemInfo(&info);
+    if (info.dwNumberOfProcessors != 1) return 9;
+    wide = avx512;
+    HANDLE peer = CreateThread(NULL, 0, hold_register, &info, 0, NULL);
+    if (!peer) return 10;
+    DWORD local = hold_register(NULL), other;
+    if (WaitForSingleObject(peer, 15000) != WAIT_OBJECT_0 ||
+        !GetExitCodeThread(peer, &other) || !CloseHandle(peer)) return 13;
+    if (local == 12 || other == 12) return 12;
+    if (local || other || arrivals != 16) return 11;
+    OutputDebugStringA(wide ? "Vector ZMM0 rounds=8 OK\n" : "Vector YMM0 rounds=8 OK\n");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "switch"))) return 14;
     unsigned a, b, c, d, xcr0 = 0, extended = 0;
     if (!__get_cpuid(1, &a, &b, &c, &d)) return 1;
     int osxsave = !!(c & bit_OSXSAVE);
@@ -69,5 +119,6 @@ int main(void) {
     OutputDebugStringA(avx2 ? "Vector AVX2 eight integers OK\n" : "Vector AVX2 skipped\n");
     if (avx512 && !add_wide()) return 8;
     OutputDebugStringA(avx512 ? "Vector AVX512F sixteen integers OK\n" : "Vector AVX512F skipped\n");
+    if (argc == 2) return avx ? switch_test(avx512) : 15;
     return 0;
 }
