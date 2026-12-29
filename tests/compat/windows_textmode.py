@@ -87,6 +87,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--native", type=Path, help="also check Notepad and libanyui.so from this sysroot")
+    parser.add_argument("--init-probe", type=Path,
+                        help="direct DLL probe built by build-native-anyui-init.sh")
     parser.add_argument("--desktop", action="store_true", help="run the graphical control instead")
     parser.add_argument("--host", type=Path, help="replacement /System/bin/wxeui")
     parser.add_argument("--kernel", type=Path, help="private flat kernel.bin")
@@ -112,6 +114,8 @@ def main():
     if args.native:
         for path in ("/Applications/Notepad.app/Notepad", "/Libraries/libanyui.so"):
             files.append(((args.native / path.lstrip("/")).resolve(strict=True), path))
+    if args.init_probe:
+        files.append((args.init_probe.resolve(strict=True), "/System/bin/uiinit"))
     if args.host:
         files.append((args.host.resolve(strict=True), "/System/bin/wxeui"))
     with tempfile.TemporaryDirectory(dir=out) as work:
@@ -125,6 +129,12 @@ def main():
             guest.command("wxe setup", timeout=60)
             for name in ("console", "window", "window32"):
                 probe(guest, name, args.desktop)
+            if args.init_probe:
+                block = guest.command("uiinit", timeout=20)
+                expected = b"1 1" if args.desktop else b"0 0"
+                check(re.findall(rb"ANYUI_INIT ([^\r\n]+)", block) == [expected],
+                      "unexpected anyui_init results")
+                print("anyui_init", expected.decode(), flush=True)
             if args.native:
                 notepad(guest, args.desktop)
 
