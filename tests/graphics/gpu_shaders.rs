@@ -93,6 +93,8 @@ fn samplers_follow_linked_uniform_slots_independently_of_names() {
 
 #[path = "../../apps/forger/src/render/gpu_shaders.rs"]
 mod rich;
+#[path = "../../apps/forger/src/render/fsr.rs"]
+mod fsr;
 #[path = "../../apps/forger/src/render/traced_shader.rs"]
 mod traced;
 
@@ -198,6 +200,8 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("gather", rich::VS_SCREEN, rich::FS_GATHER),
         ("moves", rich::VS_SCREEN, rich::FS_MOVES),
         ("sharp", rich::VS_SCREEN, rich::FS_SHARP),
+        ("easu", rich::VS_SCREEN, fsr::FS_EASU),
+        ("rcas", rich::VS_SCREEN, fsr::FS_RCAS),
         ("shore", rich::VS_SHORE, rich::FS_SHORE),
         ("ice", rich::VS_ICE, rich::FS_ICE),
         ("fall", forger::VS_FALL, forger::FS_FALL),

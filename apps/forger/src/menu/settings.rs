@@ -1,5 +1,6 @@
 //! The settings for the picture, the game and sound.
 
+use alloc::vec::Vec;
 use anyos_std::i18n::t;
 
 use super::view::{View, ROW};
@@ -8,7 +9,7 @@ use crate::settings::{DayLength, DepthBlur, Sight, Smoothing};
 use crate::state::{AppMode, GameState};
 
 /// Rows of the larger part, so the page keeps its size.
-const ROWS: i32 = 9;
+const ROWS: i32 = 10;
 const TABS: i32 = 46;
 
 pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
@@ -49,13 +50,21 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
                 c.sight = Sight::ALL[sight as usize % 4];
                 changed = true;
             }
-            // DLSS is only offered where it works.
-            let (names, many) = if s.renderer.enlarges() { (t("Off|Fast|Smooth|DLAA|DLSS Quality|DLSS Performance"), 6) } else { (t("Off|Fast|Smooth"), 3) };
-            let mut smoothing = (c.smoothing as u32).min(many - 1);
-            if v.choice(x, next(), w, t("Antialiasing"), names, &mut smoothing) {
-                c.smoothing = Smoothing::ALL[(smoothing % many) as usize];
+            // Only what this card can do.
+            let ways: Vec<_> = Smoothing::ALL.into_iter().filter(|way| s.renderer.can(*way)).collect();
+            let mut at = ways.iter().position(|way| *way == c.smoothing).unwrap_or(0);
+            let names: Vec<_> = ways
+                .iter()
+                .map(|way| match way {
+                    Smoothing::Auto => alloc::format!("{} ({})", t("Auto"), t(s.renderer.suits(*way).name())),
+                    _ => t(way.name()).into(),
+                })
+                .collect();
+            if v.pick(x, next(), w, t("Antialiasing"), &names, &mut at) {
+                c.smoothing = ways[at];
                 changed = true;
             }
+            v.p.text(x + 24, next() + 1, 12, crate::paint::QUIET, t(ways[at].effect()));
             let mut depth = c.depth as u32;
             if v.choice(x, next(), w, t("Depth of field"), t("Off|Light|Strong"), &mut depth) {
                 c.depth = DepthBlur::ALL[depth as usize % 3];

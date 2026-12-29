@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::settings::Smoothing;
 use crate::materials::Reader;
 use crate::weather::Weather;
 use crate::world::World;
@@ -55,6 +56,10 @@ pub mod lighthouse;
 mod trains;
 #[path = "render/overall.rs"]
 mod overall;
+#[path = "render/fsr.rs"]
+mod fsr;
+#[path = "render/edges.rs"]
+mod edges;
 #[path = "render/past.rs"]
 mod past;
 #[path = "render/motion.rs"]
@@ -149,7 +154,7 @@ pub const FOV: f32 = 70.0;
 pub struct Renderer {
     raytrace_enabled: bool,
     pub traced: traced::Traced,
-    pub smoothing: crate::settings::Smoothing,
+    pub smoothing: Smoothing,
     pub focus: focus::Focus,
     /// How blurred things out of focus are, in parts of the height.
     pub blur: f32,
@@ -314,6 +319,28 @@ impl Renderer {
     /// Whether this card makes large pictures out of small ones.
     pub fn enlarges(&self) -> bool {
         self.post.is_some() && enlarge::size([1920, 1080], 1).is_some()
+    }
+
+    /// Whether a way to smooth edges works on this card.
+    pub fn can(&self, way: Smoothing) -> bool {
+        match way {
+            _ if way.quality().is_some() => self.enlarges(),
+            Smoothing::Shapes => edges::smaa_ready(),
+            _ => way.samples() == 1 || way.samples() <= edges::most(),
+        }
+    }
+
+    /// The way that is used: the one for this card, or the next best if it
+    /// does not have the wished one.
+    pub fn suits(&self, wish: Smoothing) -> Smoothing {
+        match wish {
+            Smoothing::Auto if self.post.is_none() => Smoothing::Fast,
+            Smoothing::Auto if self.enlarges() => Smoothing::CardFine,
+            Smoothing::Auto => Smoothing::Pictures,
+            _ if self.can(wish) => wish,
+            _ if wish.quality().is_some() => Smoothing::Pictures,
+            _ => Smoothing::Fast,
+        }
     }
 
     pub fn set_rays(&mut self, enabled: bool) {

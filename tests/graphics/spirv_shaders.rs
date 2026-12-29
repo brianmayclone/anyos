@@ -21,6 +21,8 @@ mod parser;
 mod types;
 #[path = "../../apps/forger/src/render/gpu_shaders.rs"]
 mod rich;
+#[path = "../../apps/forger/src/render/fsr.rs"]
+mod fsr;
 #[path = "../../apps/forger/src/render/shaders.rs"]
 mod plain;
 #[path = "../../apps/forger/src/render/traced_shader.rs"]
@@ -77,7 +79,7 @@ fn every_shader_of_forger_is_valid() {
         ("terrain", rich::FS_TERRAIN), ("layered", &land), ("traced", &lit), ("tint", rich::FS_TINT), ("copy", rich::FS_COPY),
         ("occlusion", rich::FS_OCCLUSION), ("bright", rich::FS_BRIGHT), ("blur", rich::FS_BLUR), ("rays", rich::FS_RAYS),
         ("mist", rich::FS_MIST), ("beams", rich::FS_BEAMS), ("focus", rich::FS_FOCUS), ("picture", rich::FS_PICTURE),
-        ("gather", rich::FS_GATHER), ("moves", rich::FS_MOVES), ("sharp", rich::FS_SHARP), ("smooth", rich::FS_SMOOTH),
+        ("gather", rich::FS_GATHER), ("moves", rich::FS_MOVES), ("sharp", rich::FS_SHARP), ("easu", fsr::FS_EASU), ("rcas", fsr::FS_RCAS), ("smooth", rich::FS_SMOOTH),
         ("shore", rich::FS_SHORE), ("ice", rich::FS_ICE), ("block", plain::FS_BLOCK), ("shadow", plain::FS_SHADOW), ("sky", plain::FS_SKY),
         ("glass", plain::FS_GLASS), ("refract", plain::FS_GLASS_REFRACT), ("water", plain::FS_WATER),
         ("reflect", plain::FS_REFLECT), ("mirror", plain::FS_MIRROR), ("fall", plain::FS_FALL), ("bubble", plain::FS_BUBBLE), ("smoke", plain::FS_SMOKE),
