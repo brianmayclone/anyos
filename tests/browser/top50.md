@@ -27,7 +27,10 @@ For faster diagnosis, pass the same repeated `--rank` arguments to each
 command. The default runs every row serially. To compare two engine builds,
 repeat only the final command on the same captured directory with
 `--binary /path/to/surf-frame` and save a separate JSONL. Compare rows with
-matching HTML hashes. The latest replay overwrites the local Surf image.
+matching HTML hashes. Regenerate older Chrome references for documents
+with CR or CRLF line endings. Earlier runs converted these to LF before
+rendering but recorded the hash of the original file. The latest replay
+overwrites the local Surf image.
 Build both variants with the same host font support and timing hooks.
 
 ## Interpretation
