@@ -195,6 +195,9 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
 }
 
 pub(super) fn later_chapters(s: &mut GameState, opts: &str) {
+    if has(opts, "--story=coal") || has(opts, "--story=complete") {
+        s.demo = Some(demo::lastrail::map_check(s, has(opts, "--story=complete")));
+    }
     if has(opts, "--story=light") {
         s.demo = Some(demo::light::fourth_chapter(s));
     }

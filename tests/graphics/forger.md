@@ -48,8 +48,29 @@ the right of the map at all six settings. Esc restored the story panel.
 These checks cover the game content inside the window.
 
 The host test in `forger_places.rs` checks widths from 384 to 1600.
-It also checks centring without a task panel. Neither guest run covered
-an empty task list, a numbered choice or touch input.
+It also checks centring without a task panel.
+
+### Map over a choice and with no open tasks
+
+On 29 December 2026 we tested two synthetic starting positions in the
+same guest version on a 1024 × 768 desktop. Build with `--features scenes`.
+Use `--showcase --fps-log --size=800x600` and one of the following options
+per launch. The software renderer reported `hw=0` and 400 × 300.
+
+- `--story=coal` gives Mara the coal and leaves her question unanswered.
+  Press M, then 1 while the map covers the question. Esc brought back
+  both choices. Pressing 2 then selected the engine (“Die Lok”) and
+  opened the empty house task (“Ein leeres Haus”).
+- `--story=complete` marks all tasks done. Press M. The 384-pixel map
+  started at x=208 in the 800-pixel window, leaving equal margins.
+  With the task panel visible it started at x=136. The same 360 × 226
+  area inside the map matched pixel for pixel in all three captures.
+  In desktop coordinates, compare (198, 217) to (558, 443) before and
+  after pressing 1 with (270, 217) to (630, 443) in the second launch.
+  The right and bottom edges are exclusive.
+
+These scenes exercise keyboard input and layout. They skip campaign
+progression. Touch input remains untested.
 
 ## Rain in trenches
 

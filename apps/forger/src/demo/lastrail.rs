@@ -36,6 +36,34 @@ pub fn first_chapter(s: &mut GameState) -> Demo {
     Demo::of(Scene::steps(tell))
 }
 
+/// Let the tester open the map without the tour answering on their behalf.
+#[cfg(feature = "scenes")]
+pub fn map_check(s: &mut GameState, complete: bool) -> Demo {
+    use crate::campaign::{Speaker, Tale};
+    use crate::story::{Story, Who::Mara};
+
+    let mut demo = first_chapter(s);
+    demo.scene = Scene::Look;
+    let from = crate::session::place(s);
+    if let Some(c) = &mut s.campaign {
+        let mut told = c.story.pack();
+        if complete {
+            told[..16].fill(0xff);
+        } else {
+            // The first four tasks are done. Mara has the coal, but no answer.
+            told[0] = 0b1111;
+        }
+        c.story = Story::unpack(&told).unwrap_or_default();
+        c.tale = None;
+        if !complete {
+            let _ = c.story.hand(Mara, |_| 120);
+            let task = c.story.business(Mara, |_| 0);
+            c.tale = Some(Tale { who: Speaker::Cast(Mara), task, since: crate::outside::uptime(), from });
+        }
+    }
+    demo
+}
+
 /// The second chapter, after the coal went to the village, or only its last
 /// task.
 pub fn second_chapter(s: &mut GameState, last: bool) -> Demo {
