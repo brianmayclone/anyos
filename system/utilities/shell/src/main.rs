@@ -800,6 +800,10 @@ fn main() {
     let mut font_size_idx = DEFAULT_FONT_SIZE_IDX;
     let mut font = FontMetrics::measure(mono_font_id, FONT_SIZES[font_size_idx]);
 
+    // Keep 40 columns and eight rows at the default font size.
+    let margin = 2 * u32::from(TEXT_PAD);
+    window::set_min_size(win_id, 40 * u32::from(font.cell_w) + margin, 8 * u32::from(font.cell_h) + margin);
+
     let (mut win_w, mut win_h) = window::get_size(win_id).unwrap_or((720, 450));
     let cols = (win_w.saturating_sub(TEXT_PAD as u32 * 2) / font.cell_w as u32) as usize;
     let rows = (win_h.saturating_sub(TEXT_PAD as u32 * 2) / font.cell_h as u32) as usize;

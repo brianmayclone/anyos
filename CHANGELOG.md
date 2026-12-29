@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Shell keeps room for 40 columns and eight rows at the default font size when you drag the window edge.
+
 ## 0.6.8685 (2026-12-29)
 
 Focus: Extend. Android from its free sources, more games, and new drivers to try ([how releases follow each other](docs/releases.md)).
