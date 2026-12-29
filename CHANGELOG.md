@@ -52,7 +52,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Surf updates inline SVG strokes and opacity during CSS animations on the main page and inside frames (#2524).
 
-- The [Arma 2 report](docs/wxe/steam.md#arma-2-offline) now distinguishes a repeated offline launch failure from the earlier memory error. The game read address zero at the same instruction with both Direct3D 9 settings (#2454).
+- The [Arma 2 report](docs/wxe/steam.md#arma-2-offline) now distinguishes a repeated offline launch failure from the earlier memory error. The game read address zero at the same instruction with both Direct3D 9 settings (#2454). The fault recurred after updating the Direct3D 11, Direct3D 12 and Vulkan packages.
 
 - The [Age of Empires II HD test report](docs/wxe/steam.md#age-of-empires-ii-hd-offline) distinguishes the earlier Steam library match from offline launches without a confirmed menu. A corrected count recovered Direct3D 9 measurements without process IDs (#2392).
 

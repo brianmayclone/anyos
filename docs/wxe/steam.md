@@ -173,6 +173,16 @@ The samples show that the default run executed code in the DLL. They do
 not establish that the game created a graphics device or displayed a frame.
 The cause of the read and any link to the earlier memory error remain unknown.
 
+We repeated both settings with the WXE Direct3D 11, Direct3D 12 and Vulkan
+packages from `3c4ba1bc25`. The kernel and WXE stayed at `6bd942b9b97b`.
+Before each boot, we read back the eight replacement DLLs, three package
+IDs and unchanged `d3d9.dll` from the guest filesystem and checked their
+SHA-256 hashes. Both runs again read address zero at `arma2.exe+0x2090d4`
+and exited with `0xc0000005`. The default run recorded two samples in
+`wxe-d3d9.dll` out of 5,148. The built-in run's 4,150-sample summary
+did not list that DLL. Neither run tested the later date and time changes
+in [#2579](https://github.com/brianmayclone/anyos/issues/2579).
+
 ## Library and games
 
 Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
