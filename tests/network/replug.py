@@ -39,7 +39,7 @@ def main():
             guest.send("device_del nic")
             guest.wait(rb"PCI: [0-9a-f]{4}:[0-9a-f]{4} removed", 60)
             time.sleep(3)
-            guest.send(f"device_add {args.nic},netdev=n0,id=nic,bus=slot")
+            guest.send(f"device_add {args.nic},netdev=n0,id=nic,bus=socket0")
             guest.wait(rb"PCI: [0-9a-f]{4}:[0-9a-f]{4} plugged in", 60)
             works(guest, f"after replug {n}")
 
