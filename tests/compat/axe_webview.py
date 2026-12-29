@@ -331,6 +331,8 @@ CLEAR = [b"WEBVIEW_CLEAR_OK down", b"WEBVIEW_CLEAR_OK 900 0"]
 
 
 def cleared_page(image):
+    if image.size != (1024, 768):
+        return False
     colors = image.crop((302, 65, 702, 365)).getcolors(1)
     return colors in ([(120000, (0, 0, 0))], [(120000, (255, 255, 255))])
 

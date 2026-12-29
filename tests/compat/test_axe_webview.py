@@ -46,6 +46,11 @@ class WebViewTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     web.verify_offline(bad, expected)
 
+    def test_cleared_page_requires_full_desktop(self):
+        for size in ((1, 1), (1023, 768), (1024, 767), (1025, 768)):
+            with self.subTest(size=size):
+                self.assertFalse(web.cleared_page(Image.new("RGB", size)))
+
     def test_cleared_page(self):
         image = Image.new("RGB", (1024, 768), "blue")
         for color in ("black", "white"):
