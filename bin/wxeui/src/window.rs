@@ -94,7 +94,7 @@ fn key_sender(surface: &'static Surface) -> KeySender {
         if down {
             surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
         } else {
-            surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
+            surface.push_to(target, WM_KEYUP, vk | (flags << 16), 0xc0000001);
         }
     })
 }
@@ -205,6 +205,9 @@ pub fn run(args: &str) {
         flags,
     );
     news::placed();
+    // Windows sends F10 to the program, which may use it, as debuggers do.
+    // The request for a new window has no room for this bit.
+    ipc::evt_chan_emit(ui::get_compositor_channel(), &[0x103d, anyos_std::process::getpid(), 0, 0, ui::WIN_FLAG_OWN_F10]);
     if !visible {
         win.minimize();
     }

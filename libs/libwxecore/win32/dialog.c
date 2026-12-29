@@ -1257,7 +1257,7 @@ int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     return result;
 }
 int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
-    if (!msg || msg[1] != 0x100)
+    if (!msg || (msg[1] != 0x100 && msg[1] != 0x104))
         return 0;
     uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
     return wxe_call(0x12e, U(wide), 0, 0, 0);

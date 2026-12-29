@@ -268,7 +268,7 @@ static void raw_removed(uintptr_t token) {
 }
 // `motion` is set while the pointer reports relative motion.
 static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
-    int key = msg == 0x100 || msg == 0x101;
+    int key = msg == 0x100 || msg == 0x101 || msg == 0x104 || msg == 0x105;
     int wheel = msg == 0x20a;
     if (!key && !wheel && (msg < 0x200 || msg > 0x208 || msg == 0x203 || msg == 0x206))
         return;
@@ -286,7 +286,7 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
         input.key.scan = (l >> 16) & 255;
         input.key.vk = w;
         input.key.message = msg;
-        input.key.flags = (msg == 0x101) | (((l >> 24) & 1) << 1);
+        input.key.flags = (msg & 1) | (((l >> 24) & 1) << 1);
     } else {
         static const u32 button[] = {0, 1, 2, 0, 4, 8, 0, 16, 32};
         // RI_MOUSE_WHEEL carries the signed delta in the high word.
