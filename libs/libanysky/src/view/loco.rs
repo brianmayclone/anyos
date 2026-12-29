@@ -14,8 +14,8 @@ const GREEN_LAMP: Paint = [0.35, 1.0, 0.55, 1.95];
 const OLD: Paint = [0.34, 0.40, 0.38, 0.75];
 const LYING: f32 = -PI / 2.0;
 
-/// Glass is not see-through here: a dark ball that mirrors, with a light in it.
-const GLASS: Paint = [0.10, 0.42, 0.24, 1.12];
+/// Green glass over the works.
+const GLASS: Paint = [0.35, 0.95, 0.60, 3.34];
 
 fn chimney(s: &mut Shape, at: V3, h: f32, r: f32) {
     s.lathe(at, &[[0.0, r * 1.5], [h * 0.06, r * 1.5], [h * 0.1, r * 1.05], [h * 0.82, r], [h * 0.86, r * 1.3], [h * 0.97, r * 1.45], [h, r * 1.45], [h, r * 0.8]], 10, false);
@@ -23,6 +23,18 @@ fn chimney(s: &mut Shape, at: V3, h: f32, r: f32) {
 fn hoop(s: &mut Shape, x: f32, r: f32, wide: f32) {
     s.paint(BRASS).lathe([0.0; 3], &[[x - wide, r], [x - wide, r + 0.010], [x + wide, r + 0.010], [x + wide, r]], 14, false);
     s.rivets([0.0, x, 0.0], r + 0.010, 0.012, 20);
+}
+
+/// Gears around a light, to be seen below a dome of glass.
+fn works(s: &mut Shape, at: V3, r: f32) {
+    s.within(moved(at), |s| {
+        s.paint(IRON).post([0.0, -0.01, 0.0], 0.02, r * 1.15, 14);
+        s.paint(GREEN_LIGHT).post([0.0, 0.0, 0.0], r * 0.75, r * 0.13, 8);
+        for (a, h, q, n) in [(0.3f32, 0.30f32, 0.50f32, 10), (2.2, 0.18, 0.42, 9), (4.2, 0.42, 0.44, 9)] {
+            s.within(mul(&moved([cos(a) * r * 0.5, h * r, sin(a) * r * 0.5]), &turned(0, PI / 2.0 + 0.25 * cos(a))), |s| { s.paint(BRASS).gear(r * q, r * 0.13, n); });
+        }
+        s.paint(BRASS).post([0.0, r * 0.75, 0.0], r * 0.12, r * 0.2, 8);
+    });
 }
 
 /// Engine and tender as one piece, to look at.
@@ -43,7 +55,8 @@ pub fn tender(fine: bool) -> Shape {
         let (a, b, c) = (unit(hash(i)), unit(hash(i + 100)), unit(hash(i + 200)));
         s.ball([-1.40 + a * 0.55 - 0.18, 0.62 + c * 0.05, (b - 0.5) * 0.44], [0.06 + c * 0.03, 0.05, 0.06], 5);
     }
-    s.paint([0.12, 0.60, 0.32, 1.22]).cap([-1.82, 0.62, 0.0], [0.15, 0.17, 0.15], 12, 4, 0.0, 1.0);
+    works(s, [-1.82, 0.63, 0.0], 0.12);
+    s.paint(GLASS).cap([-1.82, 0.62, 0.0], [0.15, 0.17, 0.15], 12, 4, 0.0, 1.0);
     s.paint(COPPER).ring([-1.82, 0.63, 0.0], 0.155, 0.014, 14);
     for k in 0..4 {
         s.within(mul(&moved([-1.82, 0.62, 0.0]), &turned(1, k as f32 * PI / 4.0)), |s| {
@@ -67,6 +80,10 @@ pub fn engine(fine: bool) -> Shape {
             hoop(s, x, R + if x < -0.2 { 0.02 } else { 0.0 }, 0.014);
         }
         // The eye: a glass dome over gears with a lamp in the middle.
+        s.paint(IRON).lathe([0.0; 3], &[[1.095, R], [1.095, 0.0]], 16, false);
+        for k in 0..3 {
+            s.within(turned(1, k as f32 * TAU / 3.0), |s| { s.paint(GREEN_LIGHT).post([0.17, 1.10, 0.0], 0.05, 0.022, 8); });
+        }
         s.paint(COPPER).lathe([0.0; 3], &[[1.02, R + 0.012], [1.02, R + 0.035], [1.10, R + 0.035], [1.12, R + 0.01], [1.12, R - 0.02]], 16, false).paint(BRASS).rivets([0.0, 1.06, 0.0], R + 0.035, 0.016, 24);
         s.paint(GLASS).cap([0.0, 1.10, 0.0], [R - 0.01, 0.15, R - 0.01], 14, 4, 0.0, 0.82);
         s.paint(COPPER);
@@ -89,7 +106,8 @@ pub fn engine(fine: bool) -> Shape {
     lamp(s, [1.0, Y + R + 0.13, 0.0], 0.055, GREEN_LAMP);
     s.paint(IRON).of(BRUSHED).block([0.98, Y + R, 0.0], [0.07, 0.09, 0.07]);
     s.paint(COPPER).lathe([0.40, Y + R - 0.05, 0.0], &[[0.0, 0.20], [0.08, 0.20], [0.085, 0.185], [0.10, 0.18]], 14, false).paint(BRASS).rivets([0.40, Y + R, 0.0], 0.20, 0.012, 18);
-    s.paint([0.12, 0.60, 0.32, 1.22]).cap([0.40, Y + R + 0.05, 0.0], [0.17, 0.16, 0.17], 14, 4, 0.0, 1.0);
+    works(s, [0.40, Y + R + 0.06, 0.0], 0.135);
+    s.paint(GLASS).cap([0.40, Y + R + 0.05, 0.0], [0.17, 0.16, 0.17], 14, 4, 0.0, 1.0);
     s.paint(COPPER);
     for k in 0..5 {
         s.within(mul(&moved([0.40, Y + R + 0.05, 0.0]), &turned(1, k as f32 * TAU / 10.0)), |s| {

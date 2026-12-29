@@ -188,7 +188,7 @@ pub fn icons() -> Vec<u8> {
         n += 1;
     };
     for good in goods::ALL {
-        let mut s = Shape::default();
+        let mut s = Shape { fine: true, ..Shape::default() };
         vehicles::piece(&mut s, good);
         add(&s);
     }
@@ -205,7 +205,7 @@ pub fn icons() -> Vec<u8> {
 
 fn tool_shape(tool: usize) -> Shape {
     use super::shape::*;
-    let mut shape = Shape::default();
+    let mut shape = Shape { fine: true, ..Shape::default() };
     let s = &mut shape;
     match tool {
         0 => {
@@ -263,12 +263,14 @@ fn photograph(s: &Shape, page: &mut [u8], n: usize) {
             (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]));
         }
     }
+    let clear = |v: &[f32]| v[9] >= 3.0;
     let k = (W as f32 * 0.94) / (hi[0] - lo[0]).max(hi[1] - lo[1]);
     let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
     let mut depth = vec![f32::MIN; W * W];
     let mut fine = vec![[0f32; 4]; W * W];
     let sun = normalize([-0.5, 0.75, 0.65]);
-    for (t, v) in corners.chunks_exact(3).zip(s.v.chunks_exact(3 * FLOATS)) {
+    let all = || corners.chunks_exact(3).zip(s.v.chunks_exact(3 * FLOATS));
+    for (t, v) in all().filter(|t| !clear(t.1)).chain(all().filter(|t| clear(t.1))) {
         let p = [t[0], t[1], t[2]].map(|p| [(p[0] - mid[0]) * k + W as f32 / 2.0, W as f32 / 2.0 - (p[1] - mid[1]) * k, p[2]]);
         let edge = |a: V3, b: V3, x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
         let area = edge(p[0], p[1], p[2][0], p[2][1]);
@@ -289,7 +291,9 @@ fn photograph(s: &Shape, page: &mut [u8], n: usize) {
                 if z <= depth[y * W + x] {
                     continue;
                 }
-                depth[y * W + x] = z;
+                if !clear(v) {
+                    depth[y * W + x] = z;
+                }
                 let normal: V3 = core::array::from_fn(|i| (0..3).map(|c| v[c * FLOATS + 3 + i] * w[c]).sum());
                 let normal = normalize(direction(&m, normal));
                 let light = 0.45 + 0.85 * dot(normal, sun).max(0.0);
@@ -299,6 +303,12 @@ fn photograph(s: &Shape, page: &mut [u8], n: usize) {
                 let d = d * d * d * d;
                 let shine = d * d * d * metal * 0.7;
                 let light = if v[9] > 1.0 { 1.15 } else { light };
+                if clear(v) {
+                    let k = v[9] - 3.0;
+                    let old = fine[y * W + x];
+                    fine[y * W + x] = core::array::from_fn(|i| if i < 3 { old[i] * (1.0 - k) + v[6 + i] * k * (0.6 + light * 0.4) } else { old[3].max(k) });
+                    continue;
+                }
                 // Coal must not vanish on a dark plate.
                 fine[y * W + x] = [v[6] * light + shine + 0.05, v[7] * light + shine + 0.05, v[8] * light + shine + 0.05, 1.0];
             }

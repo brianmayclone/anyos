@@ -2,6 +2,7 @@
 //! `moving` everything that turns, strikes or bubbles while it works.
 
 use super::shape::*;
+use super::tanks;
 use crate::math::*;
 use crate::rules::Kind;
 
@@ -261,29 +262,8 @@ pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
             s.within(mul(&moved([0.42, 0.8, -0.3]), &turned(2, -0.08)), |s| stack(s, [0.0; 3], 0.75, 0.075, IRON));
             crate_box(s, [0.75, 0.12, 0.72], 0.2);
         }
-        Kind::Condenser => {
-            kettle(s, [0.0, 0.1, 0.0], 0.5, 0.7, VERDIGRIS);
-            s.paint(IRON);
-            for k in 0..3 {
-                s.within(turned(1, k as f32 * TAU / 3.0 + 0.5), |s| { s.tube([0.85, 0.1, 0.0], [0.45, 1.75, 0.0], 0.04, 0.03, 5); });
-            }
-            for (y, r) in [(1.25, 0.62), (1.45, 0.72), (1.65, 0.82)] {
-                s.paint(COPPER).ring([0.0, y, 0.0], r, 0.045, 20);
-            }
-            s.paint(CANVAS).tube([0.0, 1.0, 0.0], [0.0, 1.85, 0.0], 0.14, 0.9, 14);
-            s.paint(COPPER).tube([0.45, 0.3, 0.2], [0.8, 0.3, 0.6], 0.07, 0.07, 6).post([0.8, 0.1, 0.6], 0.24, 0.12, 8);
-            gauge(s, 0, [0.0, 0.5, 0.49], 0.13);
-        }
-        Kind::Tank => {
-            for (x, z) in [(-0.45, -0.45), (0.45, -0.45), (-0.45, 0.45), (0.45, 0.45)] {
-                s.paint(BRASS).post([x, 0.1, z], 0.16, 0.3, 12).post([x, 1.38, z], 0.12, 0.3, 12);
-                s.paint(GREEN_TUBE).post([x, 0.26, z], 1.12, 0.235, 12);
-                s.paint(BRASS).ring([x, 0.82, z], 0.245, 0.025, 12);
-            }
-            s.paint(COPPER).tube([-0.45, 1.56, -0.45], [0.45, 1.56, 0.45], 0.06, 0.06, 6).tube([0.45, 1.56, -0.45], [-0.45, 1.56, 0.45], 0.06, 0.06, 6);
-            s.paint(IRON).post([0.0, 0.1, 0.0], 1.6, 0.09, 8);
-            gauge(s, 0, [0.0, 0.7, 0.3], 0.13);
-        }
+        Kind::Condenser => tanks::condenser(s),
+        Kind::Tank => tanks::algae(s),
         Kind::Kitchen => {
             hall(s, [-0.1, 0.1, 0.0], [1.4, 0.8, 1.45], PLASTER, DARK_WOOD);
             s.paint(CLAY).gable([-0.1, 0.9, 0.0], [1.6, 0.62, 1.7]);
@@ -440,8 +420,8 @@ pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
             s.paint(IRON).ring([-0.1, 0.45, -0.1], 0.72, 0.04, 16);
             s.paint(FIRE).block([-0.1, 0.16, 0.6], [0.3, 0.28, 0.14]);
             s.paint(DARK_WOOD).block([0.72, 0.1, 0.35], [0.36, 0.34, 0.9]);
-            for (z, c) in [(0.05, BLUE_GLASS), (0.32, GREEN_TUBE), (0.6, [0.86, 0.52, 0.24, 1.2])] {
-                s.paint(c).ball([0.72, 0.56, z], [0.1, 0.13, 0.1], 8).post([0.72, 0.62, z], 0.16, 0.03, 6);
+            for (z, c) in [(0.05, [0.30, 0.55, 0.75, 3.45]), (0.32, [0.25, 0.75, 0.40, 3.45]), (0.6, [0.95, 0.55, 0.20, 3.45])] {
+                s.paint(c).of(super::skin::PLAIN).ball([0.72, 0.56, z], [0.1, 0.13, 0.1], 8).post([0.72, 0.66, z], 0.12, 0.03, 6);
             }
         }
         Kind::TubeShop => {
@@ -451,7 +431,7 @@ pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
             door(s, 0, [-0.6, 0.1, 0.68]);
             for x in [-0.45, 0.1, 0.62] {
                 s.paint(BRASS).post([x, 0.98, -0.1], 0.1, 0.19, 10);
-                s.paint([1.0, 0.62, 0.28, 1.5]).post([x, 1.08, -0.1], 0.3, 0.05, 6);
+                s.paint([1.0, 0.62, 0.28, 1.9]).post([x, 1.08, -0.1], 0.26, 0.022, 6).paint(BRASS).post([x, 1.36, -0.1], 0.06, 0.13, 10);
             }
         }
         Kind::CoreShop => {
@@ -464,7 +444,7 @@ pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
             }
             for (x, z) in [(-1.05, -1.05), (1.05, -1.05), (-1.05, 1.05), (1.05, 1.05)] {
                 s.paint(IRON).post([x, 1.0, z], 0.55, 0.06, 6);
-                s.paint(GREEN_TUBE).ball([x, 1.62, z], [0.13, 0.17, 0.13], 10);
+                s.paint(GREEN_LIGHT).post([x, 1.52, z], 0.18, 0.02, 6).paint(tanks::ALGAE).of(super::skin::PLAIN).ball([x, 1.62, z], [0.13, 0.17, 0.13], 10);
             }
         }
         Kind::Lifter => {
@@ -485,7 +465,7 @@ pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
             door(s, 0, [-1.1, 0.1, 0.75]);
             s.paint(BRICK).post([1.0, 0.1, 0.0], 1.25, 0.42, 14);
             s.paint(BRASS).ring([1.0, 1.35, 0.0], 0.44, 0.05, 16);
-            s.paint(GREEN_TUBE).post([-0.9, 1.1, -0.3], 0.35, 0.1, 8);
+            tanks::flask(s, [-0.9, 1.1, -0.3], 0.10, 0.32, tanks::ALGAE);
             s.paint([0.55, 0.35, 0.85, 1.4]).ball([-0.45, 1.25, -0.3], [0.15; 3], 10);
         }
         Kind::Station => super::rail::station(s),
@@ -521,13 +501,8 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
             });
         }
         Kind::Tank => {
-            for (i, (x, z)) in [(-0.45, -0.45), (0.45, -0.45), (-0.45, 0.45), (0.45, 0.45)].into_iter().enumerate() {
-                for k in 0..3 {
-                    let h = fract(t * 0.35 + i as f32 * 0.27 + k as f32 * 0.33);
-                    let a = i as f32 + k as f32 * 2.1;
-                    s.paint([0.75, 1.0, 0.80, 1.8]).ball([x + 0.2 * cos(a), 0.3 + h * 1.05, z + 0.2 * sin(a)], [0.05; 3], 5);
-                }
-            }
+            let (at, r, high) = tanks::TANK;
+            tanks::bubbles(s, at, r, high * 0.78, t, if s.far { 10 } else { 34 }, [0.80, 1.0, 0.55, 1.75]);
         }
         Kind::Kitchen => {
             s.within(mul(&moved([0.78, 0.74, 0.35]), &turned(1, t * 2.0)), |s| { s.paint(WOOD).tube([0.05, 0.0, 0.0], [0.14, 0.34, 0.0], 0.025, 0.025, 5); });

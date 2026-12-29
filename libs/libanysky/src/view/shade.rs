@@ -35,7 +35,7 @@ impl Shade {
             let (x, z) = (v[0] * c - v[2] * s + at[0], v[0] * s + v[2] * c + at[1]);
             [(x - v[1] * kx) * self.per, (z - v[1] * kz) * self.per, v[1]]
         };
-        for t in shape.v.chunks_exact(3 * FLOATS).filter(|t| t[1].max(t[FLOATS + 1]).max(t[2 * FLOATS + 1]) > 0.03) {
+        for t in shape.v.chunks_exact(3 * FLOATS).filter(|t| t[9] < 3.0 && t[1].max(t[FLOATS + 1]).max(t[2 * FLOATS + 1]) > 0.03) {
             let p = [flat(&t[..3]), flat(&t[FLOATS..]), flat(&t[2 * FLOATS..])];
             fill(&mut self.tall, self.side, [p[0], p[2], p[1]]);
         }

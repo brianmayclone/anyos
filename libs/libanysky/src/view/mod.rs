@@ -18,6 +18,7 @@ pub mod shape;
 pub mod ship;
 pub mod skin;
 pub mod sprites;
+pub mod tanks;
 pub mod tractor;
 pub mod traffic;
 pub mod vehicles;

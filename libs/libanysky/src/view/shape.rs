@@ -8,7 +8,8 @@ use super::skin::*;
 use crate::math::*;
 
 /// Red, green, blue and what it is made of: 0 dull to 1 polished metal,
-/// 1 to 2 glows by itself, 2 to 3 glows at night.
+/// 1 to 2 glows by itself, 2 to 3 glows at night. From 3 on it is clear glass,
+/// up to 4 for something nobody can look through.
 pub type Paint = [f32; 4];
 
 /// Place 3, direction 3, paint 4, surface 4: across, along, which one, and the
@@ -60,6 +61,7 @@ fn skin_of(p: Paint) -> f32 {
         CANVAS => CLOTH,
         HULL_SKIN => HULL,
         COAL | LEAVES => ROUGH,
+        _ if p[3] >= 3.0 => PLAIN,
         _ if p[3] >= 0.5 && p[3] <= 1.0 => BRUSHED,
         _ => PLAIN,
     }
@@ -401,6 +403,21 @@ impl Shape {
             if self.fine { self.ball(at, [size * 0.55; 3], 5) } else { self.block([at[0], at[1] - size / 2.0, at[2]], [size; 3]) };
         }
         self
+    }
+    /// Put clear glass behind everything else, as it is drawn later. Returns
+    /// how many corners are not glass.
+    pub fn sort_glass(&mut self) -> i32 {
+        let (solid, clear): (Vec<_>, Vec<_>) = self.v.chunks_exact(3 * FLOATS).partition(|t| t[9] < 3.0);
+        let count = solid.len() * 3;
+        self.v = solid.into_iter().chain(clear).flatten().copied().collect();
+        count as i32
+    }
+    /// For computers without a graphics card: what is in a glass hides it.
+    pub fn no_glass(&mut self) {
+        self.v = self.v.chunks_exact(3 * FLOATS).filter(|t| t[9] < 3.0 || t[9] > 3.4).flatten().copied().collect();
+        for c in self.v.chunks_exact_mut(FLOATS).filter(|c| c[9] >= 3.0) {
+            c[9] = 1.18;
+        }
     }
     pub fn append(&mut self, other: &Shape) {
         for v in other.v.chunks_exact(FLOATS) {

@@ -31,7 +31,9 @@ pub struct Ghost {
 
 struct Mesh {
     id: u32,
+    /// Corners of everything but clear glass, and of the glass behind them.
     count: i32,
+    clear: i32,
     /// Place and colour of its lamps.
     glows: Vec<(V3, V3)>,
 }
@@ -130,7 +132,7 @@ pub(super) fn quarter_matrix(turn: u8) -> M4 {
 /// Lamps, windows and fires, one point for each little neighbourhood.
 fn glowing(s: &Shape) -> Vec<(V3, V3)> {
     let mut seen: BTreeMap<[i32; 3], (V3, V3)> = BTreeMap::new();
-    for t in s.v.chunks_exact(3 * FLOATS).filter(|t| t[9] > 1.7) {
+    for t in s.v.chunks_exact(3 * FLOATS).filter(|t| t[9] > 1.7 && t[9] < 3.0) {
         let c: V3 = core::array::from_fn(|k| (t[k] + t[FLOATS + k] + t[2 * FLOATS + k]) / 3.0);
         seen.entry(c.map(|v| floor(v * 2.2) as i32)).or_insert((c, [t[6], t[7], t[8]]));
     }
@@ -179,8 +181,12 @@ impl Painter {
         }
     }
 
-    fn load(gl: &mut dyn Gl, old: Option<u32>, s: &Shape) -> Mesh {
-        Mesh { id: gl.mesh(old, &s.v, false), count: s.count(), glows: glowing(s) }
+    fn load(gl: &mut dyn Gl, old: Option<u32>, mut s: Shape) -> Mesh {
+        if !s.fine {
+            s.no_glass();
+        }
+        let count = s.sort_glass();
+        Mesh { id: gl.mesh(old, &s.v, false), count, clear: s.count() - count, glows: glowing(&s) }
     }
 
     /// Whatever was built since the last picture.
@@ -202,13 +208,11 @@ impl Painter {
         }
         for (_, b) in world.all() {
             let key = (b.kind, b.level, look_of(b));
-            self.models.entry(key).or_insert_with(|| Painter::load(gl, None, &buildings::model(key.0, key.1, key.2, fine)));
+            self.models.entry(key).or_insert_with(|| Painter::load(gl, None, buildings::model(key.0, key.1, key.2, fine)));
         }
         let lines = ground::lines(world, fine);
-        self.lines = Some(Painter::load(gl, self.lines.as_ref().map(|m| m.id), &lines));
-        if self.seen.1 != stand || self.island.is_none() {
+                if self.seen.1 != stand || self.island.is_none() {
             let island = ground::island(world, fine);
-            self.island = Some(Painter::load(gl, self.island.as_ref().map(|m| m.id), &island));
             let mut shade = Shade::new(self.simple);
             shade.cast(&island, [0.0; 2], [1.0, 0.0], SUN);
             let mut known: BTreeMap<(Kind, u8, u32), Shape> = BTreeMap::new();
@@ -220,8 +224,10 @@ impl Painter {
                 shade.stand([b.x, b.y], b.size());
             }
             shade.cast(&lines, [0.0; 2], [1.0, 0.0], SUN);
+            self.island = Some(Painter::load(gl, self.island.as_ref().map(|m| m.id), island));
             self.shade_page = Some(gl.texture(self.shade_page, [shade.side as i32; 2], &shade.finish(), false));
         }
+        self.lines = Some(Painter::load(gl, self.lines.as_ref().map(|m| m.id), lines));
         self.seen = (world.changed, stand);
     }
 
@@ -292,6 +298,8 @@ impl Painter {
             gl.draw(program, mesh.id, 0, mesh.count);
         }
         let mut glows: Vec<(V3, V3, f32)> = Vec::new();
+        // Clear glass is drawn later: which mesh, where and turned how.
+        let mut panes: Vec<(u32, i32, i32, V3, [f32; 2])> = Vec::new();
         for (n, b) in world.all() {
             let Some(mesh) = self.models.get(&(b.kind, b.level, look_of(b))) else { continue };
             let m = middle(b);
@@ -311,6 +319,9 @@ impl Painter {
                 }
             }
             gl.draw(program, mesh.id, 0, mesh.count);
+            if mesh.clear > 0 {
+                panes.push((mesh.id, mesh.count, mesh.clear, m, [c, s]));
+            }
         }
 
         let mut s = Shape { far: self.simple || cam.far > 24.0, ..Shape::default() };
@@ -372,20 +383,35 @@ impl Painter {
         gl.draw(program, id, 0, s.count());
         for (craft, at, turn) in crafts {
             let fine = !self.simple;
-            let mesh = self.crafts.entry(craft).or_insert_with(|| Painter::load(gl, None, &craft.shape(fine)));
+            let mesh = self.crafts.entry(craft).or_insert_with(|| Painter::load(gl, None, craft.shape(fine)));
             let (c, s) = (cos(turn), -sin(turn));
             gl.set(program, "uPlace", &[at[0], at[1], at[2], 1.0]);
             gl.set(program, "uTurn", &[c, s]);
             gl.draw(program, mesh.id, 0, mesh.count);
+            if mesh.clear > 0 {
+                panes.push((mesh.id, mesh.count, mesh.clear, at, [c, s]));
+            }
             if fine && !signs {
                 glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + at[0], g[1] + at[1], g[0] * s + g[2] * c + at[2]], *color, 1.0)));
+            }
+        }
+
+        if !panes.is_empty() {
+            // The farthest first, each one covers those behind it.
+            let far = |p: V3| dot(sub(p, eye), sub(p, eye));
+            panes.sort_by(|a, b| far(b.3).total_cmp(&far(a.3)));
+            gl.state(if signs { Blend::Glow } else { Blend::Over }, true, false, true);
+            for (id, first, count, at, turn) in panes {
+                gl.set(program, "uPlace", &[at[0], at[1], at[2], 1.0]);
+                gl.set(program, "uTurn", &turn);
+                gl.draw(program, id, first, count);
             }
         }
 
         if let Some((kind, g)) = ghost.and_then(|g| Some((g.kind?, g))) {
             // The building to come, as light.
             let (key, fine) = ((kind, 1, 0), !self.simple);
-            let mesh = self.models.entry(key).or_insert_with(|| Painter::load(gl, None, &buildings::model(kind, 1, 0, fine)));
+            let mesh = self.models.entry(key).or_insert_with(|| Painter::load(gl, None, buildings::model(kind, 1, 0, fine)));
             let program = self.signal;
             gl.state(Blend::Glow, true, false, true);
             gl.bind(0, self.signs_page);

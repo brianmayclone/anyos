@@ -122,6 +122,7 @@ void main() {
     n = normalize(n + across * slope.x + cross(n, across) * slope.y);
 
     float glass = vPaint.a >= 2.0 ? 1.0 : 0.0;
+    float clear = vPaint.a >= 3.0 ? 1.0 : 0.0;
     float metal = vPaint.a <= 1.0 ? vPaint.a : 0.0;
     float old = s.a * (kind >= 1.0 ? 1.0 : 0.0);
     float broad = texture2D(uCloud, vPos.xz * 0.041 + vPos.y * 0.03).g;
@@ -175,7 +176,10 @@ void main() {
     vec3 light = vPaint.rgb * vPaint.rgb;
     float always = vPaint.a <= 2.0 ? clamp(vPaint.a - 1.0, 0.0, 1.0) : 0.0;
     color = color + light * always * (0.35 + always * 1.6) * (0.35 + 0.65 * ndv) * (0.9 + uNight * 0.6);
-    color = color + light * glass * clamp(vPaint.a - 2.0, 0.0, 1.0) * uDim * (0.035 + 1.6 * uNight);
+    color = color + light * glass * clamp(vPaint.a - 2.0, 0.0, 1.0) * (1.0 - clear) * uDim * (0.035 + 1.6 * uNight);
+    float cover = mix(1.0, vPaint.a - 3.0, clear);
+    color = color + light * clear * cover * (0.10 + 0.75 * ndv * ndv) * (0.55 + 0.45 * dome + uSunColor * 0.12);
+    cover = clamp(cover + clear * (edge * 0.5 + spot2 * ndl * 0.05), 0.0, 1.0);
     float skinned = kind >= 13.5 && kind <= 14.5 ? 1.0 : 0.0;
     vec2 text = vec2(vSkin.x * 21.0, 0.0 - vSkin.y * 21.0);
     float luck = fract(sin(floor(text.x) * 12.9898) * 437.58);
@@ -187,7 +191,7 @@ void main() {
     color = mix(color, uFog, haze * haze);
     color = mix(vec3(0.94, 1.0, 1.0) * dot(color, vec3(0.30, 0.59, 0.11)), color, 0.86);
     color = color * (color * 2.51 + 0.03) / (color * (color * 2.43 + 0.59) + 0.14);
-    gl_FragColor = vec4(pow(clamp(color, 0.0, 1.0), vec3(0.4545, 0.4545, 0.4545)), 1.0);
+    gl_FragColor = vec4(pow(clamp(color, 0.0, 1.0), vec3(0.4545, 0.4545, 0.4545)), cover);
 }
 ");
 
