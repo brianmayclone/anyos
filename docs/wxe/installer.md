@@ -572,3 +572,27 @@ pages with acceptance unselected. The observed child launch times were
 234 ms for the 6.7.0 format (PE32), 241 ms for 7.1.1 (PE32) and 432 ms
 for 7.1.1 (PE32+). Each package ran once in a separate guest. The packages
 differ in size. Installation and removal remain untested for these fixtures.
+
+### InstallShield 10.50 startup on demo media (#2703)
+
+Use an existing, trusted copy of the Battlefield 2 demo installer from
+June 2005. Point `--media` at the directory containing setup.exe.
+
+```sh
+python3 tests/compat/windows_installshield_start.py --nvme --base build/common-base/clean \
+    --media /path/to/setup --output build/shield-first
+```
+
+The test puts nine setup files on a fresh offline overlay. It omits the
+game payload in data2.cab. It runs setup.exe directly and sends no input
+to the wizard. Both intervals start at the first PE32 setup.exe spawn.
+The first ends at the second setup.exe spawn, the other at the first
+successful open of the source setup.inx after that spawn. Review
+verify-later.png separately to identify the visible page.
+
+Three fresh guests on clean 5ba6077909d8 showed the wizard's Windows XP
+compatibility notice without interaction. The second setup process started
+after 155, 64 and 96 ms. The corresponding script opens occurred after
+1770, 1009 and 1191 ms. The open record has no process ID. These intervals
+measure event order only. Visibility time, installation and removal are
+outside the scope of this startup test.
