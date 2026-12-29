@@ -25,7 +25,11 @@ fn check_profile() {
     assert_eq!(shading, "GLSL ES 1.00");
     assert_eq!(renderer, "anyOS Software Rasterizer");
     // A null extension string would make all client-side negative checks pass.
-    let _ = query(GL_EXTENSIONS);
+    let extensions = query(GL_EXTENSIONS);
+    let empty_name = gl::has_extension("");
+    anyos_std::println!("GL extension bytes {} empty name {}", extensions.len(), empty_name);
+    assert!(!empty_name);
+    assert!(!gl::has_extension("GL_EXT_texture_array"));
     assert_eq!(gl::get_error(), 0);
 }
 
