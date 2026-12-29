@@ -200,6 +200,27 @@ capture contained eleven internal gaps totalling 3.633 s, the longest
 not establish which timing information prompted a flush or which gaps
 correspond to pauses.
 
+### VLC's response to timing drift
+
+A repeat with the same timing counters and verbose VLC logging identified
+two silence insertions by the player. VLC first reported late playback and
+flushed its buffers. After restarting output, it reported early playback
+and played silence. The table pairs events in order. The capture used
+48 kHz stereo with identical channels.
+
+| Late by | Early by | Internal silence in capture |
+|---:|---:|---:|
+| 183.660 ms | 665.002 ms | 31,920 frames (665.000 ms) |
+| 184.423 ms | 682.341 ms | 32,752 frames (682.333 ms) |
+
+Both durations match within one capture frame. The 23.278 s recording
+also ended with 58.750 ms of silence, excluded above. The server logged
+two flushes discarding 93,680 buffered frames in total at 44.1 kHz.
+The device accepted all 1,116,960 frames offered at 48 kHz. Neither the
+client log nor the three audio lock timeout messages establish why the
+timing drift began. The two insertions explain this run's internal gaps.
+Other runs need their own client traces.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
