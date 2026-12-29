@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail rolls back incomplete message writes so that a partial copy cannot hide the original message or the complete fallback file (#2686).
+
 - anyMail keeps the original message readable if converting its contents from an older database format fails (#2672).
 
 - In anyMail, Ctrl+Enter sends the message while you write in the message body. Enter starts a new paragraph.

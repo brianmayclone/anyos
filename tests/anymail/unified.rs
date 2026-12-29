@@ -130,6 +130,7 @@ fn main() {
     check_legacy_index(&base);
     check_body_import(&base);
     check_db_body_import(&base);
+    check_body_write(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -593,6 +594,12 @@ fn check_body_import(base: &str) {
     anyos_std::println!("MAIL_BODY_IMPORT_OK");
 }
 
+// In this disposable database only, reject the second chunk after the first succeeds.
+fn block_second_chunk(db: &libdb_client::Database) {
+    db.exec("CREATE UNIQUE INDEX one_per_part ON msg_body_chunk (chunk_idx)").unwrap();
+    db.exec("INSERT INTO msg_body_chunk (folder, uid, chunk_idx, raw_chunk) VALUES ('Other', 15, 1, 'reserved')").unwrap();
+}
+
 fn check_db_body_import(base: &str) {
     let account = "00000010";
     assert!(maildir::ensure_dirs(base, account));
@@ -606,9 +613,7 @@ fn check_db_body_import(base: &str) {
     {
         let db = open();
         db.exec(&alloc::format!("INSERT INTO msg_body (folder, uid, raw_message) VALUES ('Drafts', 14, '{encoded}')")).unwrap();
-        // In this disposable database only, reject the second chunk after the first succeeds.
-        db.exec("CREATE UNIQUE INDEX one_per_part ON msg_body_chunk (chunk_idx)").unwrap();
-        db.exec("INSERT INTO msg_body_chunk (folder, uid, chunk_idx, raw_chunk) VALUES ('Other', 15, 1, 'reserved')").unwrap();
+        block_second_chunk(&db);
         db.flush().unwrap();
     }
     for _ in 0..2 {
@@ -634,4 +639,45 @@ fn check_db_body_import(base: &str) {
         assert_eq!(db.query(chunks).unwrap().row_count(), 2);
     }
     anyos_std::println!("MAIL_DB_BODY_IMPORT_OK");
+}
+
+fn check_body_write(base: &str) {
+    for (account, replace) in [("00000011", false), ("00000012", true)] {
+        assert!(maildir::ensure_dirs(base, account));
+        let path = maildir::message_path(base, account, "INBOX", 16);
+        let db_path = alloc::format!("{base}/accounts/{account}/mailindex.db");
+        let open = || libdb_client::Database::open(&db_path).unwrap();
+        let raw: alloc::vec::Vec<u8> = (0..2401).map(|i| i as u8).collect();
+        if replace {
+            maildir::save_message(&path, b"old");
+            assert_eq!(maildir::load_message(&path).unwrap(), b"old");
+        }
+        {
+            let db = open();
+            block_second_chunk(&db);
+            db.flush().unwrap();
+        }
+        maildir::save_message(&path, &raw);
+        // A failed replacement leaves the old body visible. For a new UID
+        // the complete fallback file must remain readable instead.
+        let expected = if replace { &b"old"[..] } else { raw.as_slice() };
+        for _ in 0..2 {
+            let loaded = maildir::load_message(&path).unwrap();
+            let file = anyos_std::fs::read_to_vec(&path).unwrap();
+            anyos_std::println!("MAIL_BODY_WRITE replace={} loaded={} file={}", replace, loaded.len(), file.len());
+            assert_eq!(loaded.len(), expected.len());
+            assert_eq!(loaded, expected);
+            assert_eq!(file, raw);
+        }
+        {
+            let db = open();
+            assert_eq!(db.exec("DELETE FROM msg_body_chunk WHERE uid = 15").unwrap(), 1);
+            db.flush().unwrap();
+        }
+        maildir::save_message(&path, &raw);
+        assert!(anyos_std::fs::read_to_vec(&path).is_err());
+        assert_eq!(maildir::load_message(&path).unwrap(), raw);
+        anyos_std::println!("MAIL_BODY_WRITE_RETRY_OK replace={}", replace);
+    }
+    anyos_std::println!("MAIL_BODY_WRITE_OK");
 }

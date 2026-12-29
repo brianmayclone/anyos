@@ -1117,18 +1117,13 @@ fn sql_text_impl(text: &str, truncate: bool) -> String {
 }
 
 fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
-    let _ = db.exec(&alloc::format!(
-        "DELETE FROM msg_body WHERE folder = {} AND uid = {}",
-        sql_text(folder),
-        uid
-    ));
-    let _ = db.exec(&alloc::format!(
-        "DELETE FROM msg_body_chunk WHERE folder = {} AND uid = {}",
-        sql_text(folder),
-        uid
-    ));
-
-    stage_message_chunks(db, folder, uid, encoded) && db.flush().is_ok()
+    // A partial write would take precedence over the complete file fallback.
+    let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), uid);
+    message_transaction(db, || {
+        db.exec(&alloc::format!("DELETE FROM msg_body WHERE {key}")).is_ok()
+            && db.exec(&alloc::format!("DELETE FROM msg_body_chunk WHERE {key}")).is_ok()
+            && stage_verified_chunks(db, folder, uid, encoded)
+    })
 }
 
 fn stage_verified_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
@@ -1187,7 +1182,7 @@ fn load_message_chunks(db: &Database, folder: &str, uid: u32) -> Option<String> 
 
     let mut encoded = String::new();
     for row in 0..rows.row_count() {
-        encoded.push_str(&rows.get_text(row, 1)?);
+        encoded.push_str(&rows.get_text_small(row, 1)?);
     }
     Some(encoded)
 }
