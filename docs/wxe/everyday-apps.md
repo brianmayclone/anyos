@@ -1043,6 +1043,32 @@ the press, inside the single command from radio 43 and after the
 750 ms observation window. Both group programs and the ten controls
 exited 0. No mouse or arrow-key input was exercised.
 
+#### Arrow keys in automatic radio groups (#2780)
+
+The `dialog-arrows` probe offers `WM_KEYDOWN` directly to
+`IsDialogMessageA/W` on PE32 and PE32+. Three automatic radio buttons
+form the middle group, with a checked radio on either side in separate
+groups. Right and Left move between adjacent buttons. Down wraps from
+last to first and Up from first to last.
+
+On the private 0.6.8685 overlay with the focus changes through #2767,
+`GetNextDlgGroupItem` returned the expected target in all 16 cases.
+The dialog left focus and selection off target and sent no command.
+PE32+ reported the messages handled (exit 28), while PE32 returned
+unhandled (exit 30).
+
+With only WXE replaced, the same binaries exited 0. The extended probe
+repeated these moves with nonconsecutive IDs and skipped a disabled
+middle button. Across both probes all 36 moves reached the expected
+focus and selection, preserved the outer marks and produced exactly one
+`BN_CLICKED` with the target handle and ID. Four singleton cases and
+four controls requesting `DLGC_WANTARROWS` kept focus and selection
+without a command. All twelve Enter and Space controls also passed.
+
+This checks direct dialog processing in radio-only groups. Delivery
+from the keyboard queue, mixed control groups and installer behavior
+remain untested for arrows.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above

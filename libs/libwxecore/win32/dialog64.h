@@ -271,9 +271,11 @@ static int dialog_contains(uintptr_t dialog, uintptr_t h) {
     return 0;
 }
 
+#include "dialog_arrows.h"
+
 static int process_dialog_key(uintptr_t dialog, const WinMessage *msg) {
     uintptr_t key = msg->w;
-    if (msg->msg != 0x100 || (key != 9 && key != 13 && key != 27))
+    if (msg->msg != 0x100 || (key != 9 && key != 13 && key != 27 && (key < 0x25 || key > 0x28)))
         return 0;
     uintptr_t target = msg->h;
     if (target == dialog) {
@@ -282,6 +284,7 @@ static int process_dialog_key(uintptr_t dialog, const WinMessage *msg) {
             target = focus;
     }
     uintptr_t code = SendMessageW(target, 0x87, key, (uintptr_t)msg); // WM_GETDLGCODE
+    if (key >= 0x25) return radio_arrow(dialog, target, key, code);
     if ((code & 4) || (key == 9 && (code & 2)))
         return 0; // DLGC_WANTALLKEYS / DLGC_WANTTAB
     if (key == 9) {
