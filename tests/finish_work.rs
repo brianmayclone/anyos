@@ -1,6 +1,8 @@
 //! Work that was begun comes to its end, and nothing stays behind of callers
 //! that are gone.
 extern crate alloc;
+#[macro_export]
+macro_rules! serial_println { ($($a:tt)*) => { println!($($a)*) } }
 #[path = "../kernel/src/sync/finish.rs"]
 mod finish;
 use finish::finish;

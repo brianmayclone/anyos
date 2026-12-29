@@ -282,7 +282,15 @@ pub(crate) fn unmount(target: &str) -> Option<Result<(), FsError>> {
     if !ACTIVE.load(Ordering::Acquire) {
         return None;
     }
-    let uid = scheduler::current_thread_uid();
+    if !NATIVE.lock().iter().any(|(path, _)| path == target) {
+        return None;
+    }
+    let (target, uid) = (String::from(target), scheduler::current_thread_uid());
+    // As for discs: all of it is freed, also if the program ends meanwhile.
+    finish(move |_| remove(&target, uid)).unwrap_or(Some(Err(FsError::Busy)))
+}
+
+fn remove(target: &str, uid: u16) -> Option<Result<(), FsError>> {
     let mut table = NATIVE.lock();
     let i = table.iter().position(|(path, _)| path == target)?;
     if uid != 0 {

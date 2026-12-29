@@ -28,11 +28,12 @@ def image(work):
 def main():
     parser = probe_parser(__doc__)
     parser.add_argument("--rounds", type=int, default=200)
+    parser.add_argument("--wait", type=int, default=60, help="seconds until the first start has settled")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="ended-mount-", dir=args.work))
     print("Logs in", work, flush=True)
     disk = make_disk(args, work, Path(__file__).with_suffix(".c"), "endedmount",
-                     files=[(image(work), "/ended.iso")], ROUNDS=args.rounds)
+                     files=[(image(work), "/ended.iso")], ROUNDS=args.rounds, WAIT=args.wait)
     try:
         measure(args, disk, "endedmount", timeout=args.rounds * 3 + 300)
     finally:

@@ -67,13 +67,18 @@ pub fn finish<R: Send + 'static>(work: impl FnOnce(Caller) -> R + Send + 'static
         }
     };
     if refused.is_some() {
+        crate::serial_println!("Started work: too much to do, refused");
         return None;
     }
     let mut attempts = 0;
     loop {
         let begun = {
             let mut tasks = TASKS.lock();
-            let at = tasks.iter().position(|t| t.id == id)?;
+            let Some(at) = tasks.iter().position(|t| t.id == id) else {
+                // Only callers that are gone lose their work.
+                crate::serial_println!("Started work: lost, thread {} counts as ended", caller.0);
+                return None;
+            };
             match tasks[at].state {
                 State::Done(_) => {
                     let State::Done(result) = tasks.swap_remove(at).state else { return None };

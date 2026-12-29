@@ -327,7 +327,16 @@ pub(crate) fn unmount(target: &str) -> Option<Result<(), FsError>> {
     if !ACTIVE.load(Ordering::Acquire) {
         return None;
     }
-    let uid = scheduler::current_thread_uid();
+    if !MOUNTED.lock().iter().any(|image| image.path == target) {
+        return None;
+    }
+    let (target, uid) = (String::from(target), scheduler::current_thread_uid());
+    // Freeing thousands of names takes a while. A program that ends in the
+    // middle would leave the rest in memory.
+    finish(move |_| remove(&target, uid)).unwrap_or(Some(Err(FsError::Busy)))
+}
+
+fn remove(target: &str, uid: u16) -> Option<Result<(), FsError>> {
     let mut mounted = MOUNTED.lock();
     let at = mounted.iter().position(|image| image.path == target)?;
     if !mounts::releases(mounted[at].owner, uid) {

@@ -97,7 +97,7 @@ static uint32_t rounds(int mount) {
 
 __attribute__((noreturn, used)) static void start(void) {
     /* The first start still unpacks things, which moves the numbers. */
-    call(SYS_SLEEP, 60000, 0, 0);
+    call(SYS_SLEEP, WAIT * 1000, 0, 0);
     open_image("/Volumes/mine");
     close_image("/Volumes/mine");
     /* Without images first, to compare */
