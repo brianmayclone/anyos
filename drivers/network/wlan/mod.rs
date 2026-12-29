@@ -502,10 +502,11 @@ pub(crate) fn uses(p: &pci::PciDevice) -> bool {
 fn same_device(l: &pci::PciDevice, p: &pci::PciDevice) -> bool {
     (l.bus, l.device, l.function) == (p.bus, p.device, p.function)
 }
-/// It has the radio under control.
+/// It has the radio under control, connected or not.
 pub(crate) fn runs(p: &pci::PciDevice) -> bool {
-    uses(p) && matches!(STATUS.lock().1, "ready" | "connecting" | "connected")
+    uses(p) && RUNS.load(Ordering::Acquire)
 }
+static RUNS: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 pub(crate) use binding::stop;
 type SleepState = (pci::PciDevice, Remappers<'static>);
@@ -605,6 +606,7 @@ fn serve(mac: [u8; 6]) -> &'static str {
     if !wifi::attach(&RADIO) {
         return "another radio is in use";
     }
+    RUNS.store(true, Ordering::Release);
     status("ready");
     crate::serial_println!("WLAN: ready");
     // Latest beacon of each network from the last scan.
@@ -650,6 +652,7 @@ fn serve(mac: [u8; 6]) -> &'static str {
             pause(10);
         }
     };
+    RUNS.store(false, Ordering::Release);
     wifi::detach(&RADIO);
     let mut q = RADIO.0.lock();
     q.scan = None;

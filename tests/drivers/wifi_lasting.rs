@@ -48,6 +48,19 @@ fn a_driver_that_works_is_used_every_time() {
 }
 
 #[test]
+fn sleep_is_no_failure() {
+    let mut watch = Watch::new();
+    let mut looks = (0..=60).map(|s| watch.look(true, s * 1000, false));
+    assert!(looks.any(|new| new == Some(Ready)));
+    // The radio goes first, and needs a while after an hour of sleep.
+    assert_eq!(watch.look(false, 61_000, false), None);
+    for s in 0..30 {
+        assert_eq!(watch.look(false, 3_661_000 + s * 1000, false), None);
+    }
+    assert_eq!(watch.look(true, 3_691_000, false), None);
+}
+
+#[test]
 fn every_kind_of_failure_brings_the_usual_driver_back() {
     // Refused, stuck early, and gone after it had worked
     for (runs, seconds, orderly) in [

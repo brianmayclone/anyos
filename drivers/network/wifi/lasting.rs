@@ -57,17 +57,21 @@ pub struct Watch {
     proved: bool,
     /// Since when the radio has been in the present state
     since: Option<(bool, u32)>,
+    looked: u32,
 }
+/// Nobody looks while the computer sleeps, and that time does not count.
+const ASLEEP: u32 = 10_000;
 
 impl Watch {
     pub const fn new() -> Self {
-        Self { proved: false, since: None }
+        Self { proved: false, since: None, looked: 0 }
     }
     /// `now` in milliseconds, which may wrap. The state to note, if there is
     /// something new. An orderly shutdown need not wait.
     pub fn look(&mut self, runs: bool, now: u32, leaving: bool) -> Option<State> {
+        let awake = now.wrapping_sub(core::mem::replace(&mut self.looked, now)) < ASLEEP;
         let since = match self.since {
-            Some((before, since)) if before == runs => since,
+            Some((before, since)) if before == runs && awake => since,
             _ => now,
         };
         self.since = Some((runs, since));
