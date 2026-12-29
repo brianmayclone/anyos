@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [window creation test](docs/wxe/dlls.md#child-windows-across-threads) isolates two PE32 failures when the parent belongs to another thread. All four PE32+ cases passed (#2452).
 - anyMail keeps message text and attachments intact when parts use different encodings or a separator ends with spaces or tabs (#2586).
 
 - anyMail now offers the file for saving when a message consists of a single attachment (#2585).

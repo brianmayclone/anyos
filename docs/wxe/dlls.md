@@ -1046,6 +1046,35 @@ original full run, from 732 to 37 with `WXE_OK`. The runner exited
 with status 1 because `childt32.exe` again returned 37 instead of 0.
 Service `0x0112` reported error 1400 before the line 37 diagnostic.
 
+## Child windows across threads
+
+The [creation probe](../../tests/compat/windows_child_thread_create.c)
+isolates the first failing call in the destruction test (#2452).
+Build with `bash tests/compat/build-pe-child-thread.sh create32.exe create64.exe creation`.
+Omit `creation` to build the original destruction test.
+Run each executable with `wxe run` in a separate process.
+
+On anyOS 0.6.8213 (clean `74d217130575`, offline, four vCPUs, 4 GiB),
+both executables used one registered class for every window. The main
+thread pumped messages while the worker ran. Each successful case
+checked the creating thread and requested parent before the creator
+destroyed the child.
+
+| Bit | Creator | Parent belongs to | PE32 | PE32+ |
+| --- | --- | --- | --- | --- |
+| 0 | Main | Main | Pass | Pass |
+| 1 | Worker without a top-level window | Main | Error 1400 | Pass |
+| 2 | Worker | Worker | Pass | Pass |
+| 3 | Worker with its own top-level window | Main | Error 1407 | Pass |
+
+PE32 exited with 10 (bits 1 and 3). The guest recorded both errors
+at service `0x0112`. With a host, the worker can reach the
+[control creation path](../../kernel/src/syscall/windows/ui.rs),
+which reports 1407 for any missing or zero control handle. That code
+alone does not establish a class registration failure. PE32+ exited
+with 0. This separate run leaves the 126/127 result unchanged and
+does not exercise destruction of a child by another thread.
+
 ## Api-Set DLLs
 
 Modern Windows binaries import api-set DLL names rather than concrete DLLs.
