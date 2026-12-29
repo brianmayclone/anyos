@@ -6572,3 +6572,28 @@ fn nested_mutable_slice_allows_reborrowing_the_rest() {
         }
     "#);
 }
+
+#[test]
+fn later_qualified_alias_wins_over_local_short_name() {
+    assert_type_ok(r#"
+        mod consumer {
+            use crate::provider as api;
+            type Word = bool;
+            fn direct() -> crate::provider::Word { 12u32 }
+            fn imported() -> api::Word { 34u32 }
+            fn local() -> Word { true }
+        }
+        mod provider { pub type Word = u32; }
+    "#);
+}
+
+#[test]
+fn later_qualified_alias_rejects_the_local_type() {
+    assert_type_error(r#"
+        mod consumer {
+            type Word = bool;
+            fn wrong() -> crate::provider::Word { true }
+        }
+        mod provider { pub type Word = u32; }
+    "#, "type mismatch");
+}

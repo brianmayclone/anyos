@@ -598,6 +598,7 @@ impl<'a> TypeChecker<'a> {
         }
         self.collect_qualified_const_names(&krate.items, &mut Vec::new());
         self.collect_all_const_values(&krate.items);
+        self.collect_module_type_aliases(&krate.items);
 
         // Pass 1: collect signatures
         for item in &krate.items {
