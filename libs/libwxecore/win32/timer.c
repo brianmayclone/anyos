@@ -63,6 +63,16 @@ DispatchHandle WIN(CreateWaitableTimerA, 12)
     CreateWaitableTimerA(const SecurityAttributes *attrs, int manual, const char *name) {
     return create(attrs, manual, name);
 }
+// Timers have no names yet, so none of any program can be opened by one.
+static DispatchHandle open_named(const void *name) { return fail(name ? 2 : 87); }
+DispatchHandle WIN(OpenWaitableTimerW, 12) OpenWaitableTimerW(u32 access, int inherit, const u16 *name) {
+    (void)access, (void)inherit;
+    return open_named(name);
+}
+DispatchHandle WIN(OpenWaitableTimerA, 12) OpenWaitableTimerA(u32 access, int inherit, const char *name) {
+    (void)access, (void)inherit;
+    return open_named(name);
+}
 
 int WIN(SetWaitableTimerEx, 28)
     SetWaitableTimerEx(DispatchHandle h, const int64_t *due, int period, void *callback,

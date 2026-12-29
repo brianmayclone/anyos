@@ -35,7 +35,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
 - 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
-- Windows games can take keys and mouse as raw input only. Arma 2 no longer stops with "Cannot initialize DirectInput", but does not reach its menu yet.
+- Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card, but the scene is too bright.
 
 ## 0.6.9171 (2026-12-29)
 
