@@ -908,9 +908,17 @@ all three references. Including the title preserved the three correct
 matches and rejected all six swapped references. This distinguishes the
 tested window titles. Keep checking the package hash for build identity.
 
-A fresh offline run of the same 7.1.1 PE32 fixture on clean 5ba6077909d8
-(NVMe, verbose boot) used the new rectangle. The last differing capture
-began 2,791 host ms after Return and the first matching capture finished
-at 3,112 ms. Both later captures matched. The child started 245 guest ms
-after the launcher. Cancellation returned 2 from all three processes,
-sync returned 0 and both file checks passed. No license was accepted.
+Both 7.1.1 fixtures ran with the new rectangle on separate fresh offline
+overlays of clean 5ba6077909d8 (NVMe, verbose boot). Host cache state
+was uncontrolled.
+
+| Fixture | Host ms from Return to last differing capture start | Host ms to first matching capture end | Guest ms from launcher to child |
+| --- | ---: | ---: | ---: |
+| 7.1.1 PE32 | 2,791 | 3,112 | 245 |
+| 7.1.1 PE32+ | 5,462 | 5,917 | 639 |
+
+For each fixture the matching frame and both later captures matched only
+the intended reference. Cancellation returned 2 from the child, launcher
+and WXE wrapper. Sync returned 0 and both file checks passed in each run.
+No license was accepted. These single runs cannot establish whether the
+change in sampling area affected timing.
