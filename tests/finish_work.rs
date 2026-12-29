@@ -30,14 +30,14 @@ mod arch {
 mod task {
     pub mod scheduler {
         use crate::*;
-        pub fn pinned_current_tid() -> u32 { ME.with(|me| *me) }
+        pub fn current_tid() -> u32 { ME.with(|me| *me) }
         pub fn has_ended(tid: u32) -> bool { ENDED.lock().unwrap().contains(&tid) }
         pub fn exit_current(_: u32) -> ! { loop { std::thread::park() } }
         pub fn sleep_until(_: u32) { std::thread::sleep(Duration::from_millis(3)); }
         pub fn wake_thread(_: u32) {}
         /// An ended thread never comes back from here.
         pub fn contention_backoff(_: &mut u32) {
-            while has_ended(pinned_current_tid()) {
+            while has_ended(current_tid()) {
                 std::thread::park();
             }
             std::thread::sleep(Duration::from_millis(1));

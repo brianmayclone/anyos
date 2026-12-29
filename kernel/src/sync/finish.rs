@@ -12,7 +12,7 @@
 //! not hold a lock.
 use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
 use crate::sync::spinlock::Spinlock;
-use crate::task::scheduler::{contention_backoff, has_ended, pinned_current_tid, sleep_until, wake_thread};
+use crate::task::scheduler::{contention_backoff, current_tid, has_ended, sleep_until, wake_thread};
 use alloc::{boxed::Box, vec::Vec};
 use core::any::Any;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -50,7 +50,7 @@ static WORKERS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 /// What nobody waits for any more is not begun.
 pub fn finish<R: Send + 'static>(work: impl FnOnce(Caller) -> R + Send + 'static) -> Option<R> {
     static ID: AtomicU64 = AtomicU64::new(0);
-    let caller = Caller(pinned_current_tid());
+    let caller = Caller(current_tid());
     if WORKERS.iter().all(|w| w.load(Ordering::Acquire) == 0) {
         // Early in the start nobody ends a program.
         return Some(work(caller));
@@ -122,7 +122,7 @@ fn step() -> bool {
 }
 
 pub extern "C" fn worker() {
-    let me = pinned_current_tid();
+    let me = current_tid();
     let free = |w: &&AtomicU32| w.compare_exchange(0, me, Ordering::AcqRel, Ordering::Relaxed).is_ok();
     if WORKERS.iter().find(free).is_none() {
         crate::task::scheduler::exit_current(0);
