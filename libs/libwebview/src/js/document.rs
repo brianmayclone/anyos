@@ -750,7 +750,12 @@ pub(super) fn base_uri(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let argument = arg_string(vm, args, 0);
-    Query::Id(&argument).document(vm, false)
+    find_id(vm, &argument)
+}
+
+/// The first element of the document with this ID, or null.
+pub(super) fn find_id(vm: &mut Vm, id: &str) -> JsValue {
+    Query::Id(id).document(vm, false)
 }
 
 /// The collections of HTML, 3.1.5.

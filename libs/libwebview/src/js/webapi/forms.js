@@ -166,7 +166,7 @@
   property(option, 'form', function () { return this.closest('form'); });
   property(option, 'label', function () { var l = this.getAttribute('label'); return l === null ? this.textContent.trim().replace(/\s+/g, ' ') : l; }, function (v) { this.setAttribute('label', v); });
   property(P('Label'), 'control', function () { var id = this.getAttribute('for'); if (id !== null) { var n = id && document.getElementById(id); return n && n.matches('button,input:not([type=hidden]),meter,output,progress,select,textarea') ? n : null; } return this.querySelector('button,input:not([type=hidden]),meter,output,progress,select,textarea'); });
-  property(P('Label'), 'form', function () { return this.control ? this.control.closest('form') : null; });
+  property(P('Label'), 'form', function () { return this.control ? this.control.form || null : null; });
 
   // Tables (HTML 4.9).
   var table = P('Table'), section = P('TableSection'), row = P('TableRow');

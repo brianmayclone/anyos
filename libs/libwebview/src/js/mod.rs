@@ -954,7 +954,9 @@ pub enum DomMutation {
         value: i32,
         smooth: Option<bool>,
     },
-    /// JS `form.submit()` — programmatic form submission.
+    /// JS `form.submit()` — programmatic form submission. Until the changes
+    /// are applied, the numbers of the form, its button or a field may be
+    /// those of nodes the script has just made (`form_owner::queued`).
     FormSubmit {
         form_node_id: usize,
     },
