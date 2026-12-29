@@ -3790,6 +3790,14 @@ fn read_user_export_directory(module_base: u64) -> Option<UserExportDirectory> {
     })
 }
 
+/// Names are sorted by their bytes. A program start compares thousands of them.
+fn compare_export_name(at: u64, name: &str) -> Option<core::cmp::Ordering> {
+    if name.is_ascii() {
+        return crate::syscall::handlers::helpers::compare_user_cstr(at, name.as_bytes(), MAX_WXE_SYMBOL_BYTES);
+    }
+    Some(read_user_cstr_owned(at, MAX_WXE_SYMBOL_BYTES)?.as_str().cmp(name))
+}
+
 pub(crate) fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u32) -> Option<u64> {
     if depth > MAX_WXE_FORWARD_DEPTH {
         return None;
@@ -3803,21 +3811,14 @@ pub(crate) fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u
         let idx = lo + (hi - lo) / 2;
         let name_rva =
             read_user_u32(module_base + export.address_of_names as u64 + idx as u64 * 4)?;
-        let export_name = read_user_cstr_owned(module_base + name_rva as u64, MAX_WXE_SYMBOL_BYTES)?;
-        if export_name.as_str() < name {
-            lo = idx + 1;
-        } else if export_name.as_str() > name {
-            hi = idx;
-        } else {
-            let ordinal_index =
-                read_user_u16(module_base + export.address_of_ordinals as u64 + idx as u64 * 2)?
-                    as u32;
-            return resolve_user_export_by_ordinal_index(
-                module_base,
-                &export,
-                ordinal_index,
-                depth,
-            );
+        match compare_export_name(module_base + name_rva as u64, name)? {
+            core::cmp::Ordering::Less => lo = idx + 1,
+            core::cmp::Ordering::Greater => hi = idx,
+            core::cmp::Ordering::Equal => {
+                let at = module_base + export.address_of_ordinals as u64 + idx as u64 * 2;
+                let ordinal_index = read_user_u16(at)? as u32;
+                return resolve_user_export_by_ordinal_index(module_base, &export, ordinal_index, depth);
+            }
         }
     }
     None
@@ -3965,20 +3966,15 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
 }
 
 fn read_user_u16(ptr: u64) -> Option<u16> {
-    let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, 2, 2)?;
-    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+    crate::syscall::handlers::helpers::read_user_array(ptr).map(u16::from_le_bytes)
 }
 
 fn read_user_u32(ptr: u64) -> Option<u32> {
-    let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, 4, 4)?;
-    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    crate::syscall::handlers::helpers::read_user_array(ptr).map(u32::from_le_bytes)
 }
 
 fn read_user_u64(ptr: u64) -> Option<u64> {
-    let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, 8, 8)?;
-    Some(u64::from_le_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-    ]))
+    crate::syscall::handlers::helpers::read_user_array(ptr).map(u64::from_le_bytes)
 }
 
 fn read_user_i64(ptr: u64) -> Option<i64> {
