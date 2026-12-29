@@ -13,6 +13,7 @@ use crate::view::plates::{GREEN, INK, RED};
 
 impl Session {
     pub fn act(&mut self, act: Act) {
+        self.heard(act);
         match act {
             Act::Nothing => {}
             Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },
@@ -219,6 +220,7 @@ impl Session {
                 let name = super::shelf::clean(self.field.trim());
                 self.name = if name.is_empty() { self.shelf.name() } else { name };
                 self.turn_to(World::new(self.sky));
+                self.sound.seed(self.sky);
                 (self.title, self.game) = (false, None);
                 self.group = Some(1);
                 self.keep();

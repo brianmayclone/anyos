@@ -17,6 +17,7 @@ use crate::rules::island::{Ground, Top, CABLE, PIPE};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
 use crate::rules::world::Note;
+use crate::sound::{Effect, Sound};
 use crate::rules::{Command, Refused, World};
 use crate::view::camera::Camera;
 use crate::view::gl::Gl;
@@ -88,6 +89,12 @@ pub struct Session {
     pub sky: u32,
     /// Seconds since the start, for lights and gears.
     pub clock: f32,
+
+    /// Whoever shows the pictures fetches the sound here.
+    pub sound: Sound,
+    pub(super) heard_at: f32,
+    /// A train was already rolling nearby.
+    pub(super) rolled: bool,
 }
 
 /// How large plates and letters are in a window of this size.
@@ -128,6 +135,7 @@ impl Session {
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
             page: 0, place: Site::Home, ship: None, entry: 0, row: None, field: String::new(), sky: 1, clock: 0.0,
+            sound: Sound::default(), heard_at: 0.0, rolled: true,
         }
     }
 
@@ -178,6 +186,7 @@ impl Session {
     }
 
     pub(super) fn refuse(&mut self, why: Refused) {
+        self.sound.play(Effect::Refuse);
         let text = match why {
             Refused::Missing(good) => format!("Es fehlt {}", good.name()),
             _ => String::from(why.text()),
@@ -384,7 +393,10 @@ impl Session {
 
     pub(super) fn run(&mut self, command: Command) -> bool {
         match self.world.run(command) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.done(command);
+                true
+            }
             Err(why) => {
                 self.refuse(why);
                 false
@@ -420,7 +432,7 @@ impl Session {
         match self.world.run(command) {
             Err(Refused::Taken | Refused::Nothing | Refused::Sky) if to.is_some() || tool == Tool::Clear => {}
             Err(why) => self.refuse(why),
-            Ok(()) => {}
+            Ok(()) => self.done(command),
         }
         if tool == Tool::Clear && self.chosen.is_some_and(|n| self.world.building(n).is_none()) {
             self.chosen = None;
@@ -449,6 +461,7 @@ impl Session {
 
     fn read_notes(&mut self) {
         for note in core::mem::take(&mut self.world.notes) {
+            self.told(note);
             match note {
                 Note::Studied(t) => self.toast(format!("Erforscht: {}", TOPICS[t as usize].name), GREEN),
                 Note::Traded(n) => self.toast(format!("Handel: {n:+} Kronen"), GOLD),
@@ -462,6 +475,13 @@ impl Session {
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
             }
         }
+    }
+
+    /// Only the time and the sound of a picture.
+    pub fn hear(&mut self, dt: f32) {
+        self.world.advance((dt * 1000.0) as u64);
+        self.read_notes();
+        self.listen(dt);
     }
 
     /// One picture, `dt` seconds after the last one.
@@ -488,6 +508,7 @@ impl Session {
             super::title::look(&mut self.cam, self.clock);
         }
         self.read_notes();
+        self.listen(dt);
         self.unsaved += real.max(0.0);
         if !self.title && self.settings.keep().is_some_and(|t| self.unsaved >= t) {
             self.keep();

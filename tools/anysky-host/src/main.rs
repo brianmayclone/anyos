@@ -21,6 +21,7 @@
 //!   title              the start screen, with some saved games
 //!   open Settings      a window             act Continue: some of the buttons
 //!   type text          into a name plate
+//!   record name 10     writes name.wav
 //!   bare               without the plates in front
 //!   simple             as on computers without a graphics card
 //!   icons              all icons as one picture
@@ -31,6 +32,7 @@ mod demo;
 mod gl;
 mod pen;
 mod play;
+mod sound;
 
 use std::path::Path;
 use std::time::Instant;
@@ -220,6 +222,19 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 name => panic!("line {}: no such button: {name}", n + 1),
             }),
             "type" => line.trim_start()[5..].chars().for_each(|c| stage.session.input(Input::Text(c))),
+            // What is to be heard for some seconds, as a file.
+            "record" => {
+                let seconds = num(2);
+                let mut sound = Vec::new();
+                for _ in 0..(seconds * 30.0) as usize {
+                    stage.session.hear(1.0 / 30.0);
+                    let mut part = [0i16; 3200];
+                    stage.session.sound.fill(&mut part);
+                    sound.extend_from_slice(&part);
+                }
+                std::fs::write(folder.join(format!("{}.wav", word(1))), sound::wav(&sound)).unwrap();
+                println!("{}: {}", word(1), sound::about(&sound));
+            }
             "bare" => stage.session.bare = true,
             "simple" => stage.session.weak = true,
             "map" => map(&stage.session.world),

@@ -1,0 +1,109 @@
+//! What is to be heard from where the camera is.
+
+use super::act::Act;
+use super::session::Session;
+use super::settings::Setting;
+use crate::rules::island::{place, Ground};
+use crate::rules::sites::Site;
+use crate::rules::world::Note;
+use crate::rules::{Command, Kind};
+use crate::sound::{Effect, Scene};
+
+/// Seconds between two looks around.
+const EVERY: f32 = 0.3;
+
+impl Session {
+    /// The sound of a button, if it has one of its own.
+    pub(super) fn heard(&mut self, act: Act) {
+        if !matches!(act, Act::Nothing | Act::Do(_) | Act::Remove | Act::Upgrade) {
+            self.sound.play(Effect::Click);
+        }
+    }
+    /// The sound of something that was done to the world.
+    pub(super) fn done(&mut self, command: Command) {
+        self.sound.play(match command {
+            Command::Build { .. } | Command::Upgrade { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
+            Command::Road { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
+            Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
+            Command::Launch(_) => Effect::Rocket,
+            Command::Found(_) | Command::Ship { .. } => Effect::Horn,
+            _ => Effect::Click,
+        });
+    }
+    pub(super) fn told(&mut self, note: Note) {
+        self.sound.play(match note {
+            Note::Studied(_) | Note::Flown(_) => Effect::Study,
+            Note::Traded(_) => Effect::Coin,
+            Note::Storm(_) => Effect::Storm,
+            Note::Settled(_) | Note::Launched(_) => Effect::Horn,
+            Note::Wish(_) | Note::Project(_) => Effect::Wish,
+            Note::Calm => return,
+            Note::Broke => Effect::Refuse,
+        });
+    }
+
+    pub(super) fn listen(&mut self, dt: f32) {
+        self.sound.volume(self.settings.volume(Setting::Sound), self.settings.volume(Setting::Music));
+        self.heard_at -= dt;
+        if self.heard_at > 0.0 {
+            return;
+        }
+        self.heard_at = EVERY;
+        let w = &self.world;
+        let runs = self.title || (self.speed > 0 && !self.window.is_some_and(|w| w.halts()));
+        let at = self.cam.at;
+        // From high above only the wind is left.
+        let high = 1.0 / (1.0 + (self.cam.far / 26.0) * (self.cam.far / 26.0));
+        let near = |x: f32, y: f32| {
+            let d = [x - at[0], y - at[2]];
+            high / (1.0 + (d[0] * d[0] + d[1] * d[1]) / 36.0)
+        };
+        let some = |v: f32| v / (0.6 + v);
+        let mut s = Scene { signal: if self.title { false } else { self.signal }, space: w.site == Site::Orbit, ..Scene::default() };
+        for (_, b) in w.all().filter(|(_, b)| b.on && b.runs()) {
+            let [bw, bh] = b.size();
+            let n = near(b.x as f32 + bw as f32 / 2.0, b.y as f32 + bh as f32 / 2.0);
+            let spec = b.kind.spec();
+            match b.kind {
+                Kind::Boiler | Kind::Lifter | Kind::Turbine | Kind::Press => s.steam += n,
+                Kind::WaterWheel | Kind::Pump => (s.wheels, s.stream) = (s.wheels + n, s.stream + n),
+                _ if spec.power > 0 => s.hum += n,
+                _ if spec.recipe.is_some() || b.kind == Kind::Wind => s.wheels += 0.7 * n,
+                _ => {}
+            }
+            if spec.steam > 0 {
+                s.steam += 0.4 * n;
+            }
+        }
+        if w.site == Site::Spring {
+            let water = w.fields.iter().enumerate().filter(|(_, f)| f.ground == Ground::Water);
+            s.stream += water.map(|(i, _)| { let [x, y] = place(i); near(x as f32, y as f32) * 0.12 }).sum::<f32>();
+        }
+        let mut pace = 0.0;
+        for t in w.trains.iter().flatten().filter(|t| !t.stands && t.until > t.since) {
+            let part = crate::view::rail::parts(t, w.now);
+            let Some(p) = part.first() else { continue };
+            let n = near(p.at[0], p.at[2]) * 2.0;
+            if n > s.train {
+                (s.train, pace) = (n, if t.large { 1.3 } else { 1.0 });
+            }
+        }
+        s.pace = pace;
+        let leaves = s.train > 0.25 && !self.rolled;
+        self.rolled = s.train > 0.05;
+        for v in [&mut s.steam, &mut s.wheels, &mut s.hum, &mut s.stream, &mut s.train] {
+            *v = if runs { some(*v) } else { 0.0 };
+        }
+        if !s.space {
+            s.wind = (0.10 + 0.25 * (1.0 - high)) * (0.6 + w.wind() as f32 / 90.0);
+            s.storm = [0.0, 0.45, 0.75, 1.0][usize::from(w.storm & 3)];
+        }
+        if !runs {
+            (s.wind, s.storm) = (s.wind * 0.5, s.storm * 0.4);
+        }
+        self.sound.place(s);
+        if leaves && runs && !self.title {
+            self.sound.play(Effect::Whistle);
+        }
+    }
+}

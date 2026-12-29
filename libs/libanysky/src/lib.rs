@@ -10,4 +10,5 @@ extern crate alloc;
 pub mod math;
 pub mod play;
 pub mod rules;
+pub mod sound;
 pub mod view;

@@ -8,6 +8,7 @@ use std::time::{Instant, SystemTime};
 use libanysky::play::shelf::Folder;
 use libanysky::play::{Button, Input, Key, Session};
 
+use crate::sound::Speaker;
 use crate::{gl, pen};
 
 struct Disk {
@@ -63,6 +64,7 @@ pub fn play(folder: &Path, first: &Path) {
     let typed = Typed::default();
     window.set_input_callback(Box::new(typed.clone()));
     let mut last = Instant::now();
+    let mut speaker = Speaker::new();
     let mut held = [false; 3];
     let mut keys: Vec<minifb::Key> = Vec::new();
     while window.is_open() && !s.quit {
@@ -98,6 +100,7 @@ pub fn play(folder: &Path, first: &Path) {
         let dt = last.elapsed().as_secs_f32();
         last = Instant::now();
         s.frame(&mut host, &mut pen, dt);
+        speaker.feed(&mut s.sound);
         let picture: Vec<u32> = host.picture().chunks_exact(4).map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
         window.update_with_buffer(&picture, w, h).unwrap();
     }

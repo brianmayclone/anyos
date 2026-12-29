@@ -5,6 +5,7 @@
 #![no_main]
 
 mod gl;
+mod speaker;
 mod store;
 
 use alloc::rc::Rc;
@@ -116,6 +117,7 @@ fn main() {
     let session = Rc::new(RefCell::new(session));
     let last_session = session.clone();
     let mut last = uptime_ms();
+    let mut speaker = speaker::Speaker::new();
     ui::set_timer(16, move || {
         let mut s = session.borrow_mut();
         let new = [canvas.get_stride().max(320), canvas.get_height().max(240)];
@@ -142,6 +144,7 @@ fn main() {
         let dt = now.wrapping_sub(last) as f32 / 1000.0;
         last = now;
         s.frame(&mut screen, &mut pen, dt);
+        speaker.feed(&mut s.sound, dt);
         let picture = libgl_client::swap_buffers();
         if libgl_client::picture_stays() {
             canvas.clear(0);
@@ -154,6 +157,7 @@ fn main() {
         }
     });
     ui::run();
+    anyos_std::audio::audio_stop();
     // The window may have been closed in the middle of a game.
     let mut s = last_session.borrow_mut();
     if !s.quit && !s.keep() {
