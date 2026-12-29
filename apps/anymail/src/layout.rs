@@ -200,3 +200,26 @@ pub(crate) fn apply(layout: Layout, persist: bool) {
         save(&crate::app().base_dir, layout);
     }
 }
+
+/// Wrap the search options below the categories before the last checkbox clips.
+pub(crate) fn fit_filters(
+    width: u32,
+    bar: &anyui::View,
+    categories: &anyui::SegmentedControl,
+    body: &anyui::Checkbox,
+    attachments: &anyui::Checkbox,
+) {
+    // Five equal segments leave 110 pixels each for labels such as
+    // "Transaktionen". Share the remaining space between the checkboxes.
+    let (height, text_pos, file_pos) = match width {
+        864.. => (48, (574, 12), (730, 12)),
+        384.. => (78, (12, 45), (202, 45)),
+        _ => (108, (12, 45), (12, 75)),
+    };
+    bar.set_size(width, height);
+    categories.set_size(width.saturating_sub(24).clamp(1, 550), 30);
+    body.set_size(if height == 48 { 144 } else { 170 }, 24);
+    attachments.set_size(width.saturating_sub(file_pos.0 as u32 + 12).min(170), 24);
+    body.set_position(text_pos.0, text_pos.1);
+    attachments.set_position(file_pos.0, file_pos.1);
+}

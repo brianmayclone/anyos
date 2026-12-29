@@ -5,7 +5,7 @@
 //! The list search (`apply_filters`) matches sender, subject and preview.
 //! When "search message text" is on, the remaining messages of the folder
 //! are scanned in small slices from a timer, so the window stays responsive;
-//! matches are appended to the list as they are found.
+//! matching batches are grouped with the existing header results.
 
 use alloc::format;
 use alloc::string::String;
@@ -135,7 +135,7 @@ pub(crate) fn tick() {
         cancel();
         return;
     }
-    let mut added = false;
+    let previous = a.messages.len();
     for _ in 0..SLICE {
         let Some(msg) = s.queue.pop() else { break };
         if !crate::passes_flag_filters(&msg) {
@@ -150,12 +150,11 @@ pub(crate) fn tick() {
         if body_matches(&raw, &s.needle) {
             s.found += 1;
             a.messages.push(msg);
-            added = true;
         }
     }
     let (done, total, found) = (s.total - s.queue.len(), s.total, s.found);
-    if added {
-        crate::refresh_grid();
+    if a.messages.len() != previous {
+        crate::ui::list::regroup_body_hits(previous);
     }
     if s.queue.is_empty() {
         if found != 0 {

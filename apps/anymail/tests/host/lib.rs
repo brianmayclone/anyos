@@ -58,6 +58,15 @@ pub mod message;
 pub mod mime;
 
 #[cfg(test)]
+use message::MessageSummary;
+#[cfg(test)]
+#[path = "../../src/conversation.rs"]
+mod conversation;
+#[cfg(test)]
+#[path = "../../src/ui/thread_rows.rs"]
+mod thread_rows;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -910,3 +919,42 @@ extern crate self as libprint;
 mod link;
 #[cfg(test)]
 mod dropped_files;
+
+#[cfg(test)]
+mod folder_search {
+    use super::{message::*, rfc2822::EmailAddress};
+
+    #[test]
+    fn metadata_matches_without_a_matching_subject() {
+        let mut row = MessageSummary::new();
+        row.from = EmailAddress::with_name("Alice", "sender@example.invalid");
+        row.to.push(EmailAddress::with_name("Bob", "dest@example.invalid"));
+        row.preview = "Heute 50%_Rabatt".into();
+        row.references = "<parent@example.invalid>".into();
+        for word in ["", "alice", "sender@", "BOB", "dest@", "50%_", "PARENT@"] {
+            assert!(row.matches_summary(word), "{word}");
+        }
+        assert!(!row.matches_summary("50abc"));
+        assert!(!row.matches_summary("unknown"));
+    }
+
+    #[test]
+    fn same_uid_in_another_folder_does_not_supply_attachment_flags() {
+        let mut row = MessageSummary::new();
+        row.uid = 1;
+        row.subject = "Meeting".into();
+        let sent = [row.clone()];
+        row.flags = FLAG_HAS_ATTACHMENT;
+        row.in_reply_to = "<previous>".into();
+        let inbox = [row];
+        let attachments = |folder: &[MessageSummary]| folder.iter()
+            .filter(|m| m.matches_summary("meeting") && m.has_attachment())
+            .map(|m| (m.uid, m.in_reply_to.clone())).collect::<Vec<_>>();
+        assert_eq!(attachments(&inbox), [(1, String::from("<previous>"))]);
+        assert!(attachments(&sent).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../bin/anymail-mcp/src/search.rs"]
+mod mcp_search;

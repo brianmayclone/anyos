@@ -4,6 +4,7 @@
 mod attachment_names;
 mod header;
 mod message_drag;
+mod thread_rows;
 pub(crate) mod compose;
 pub(crate) mod events;
 pub(crate) mod format_bar;

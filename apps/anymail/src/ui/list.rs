@@ -4,9 +4,9 @@
 
 use crate::{
     app, columns, conversation, create_filter_from_selected, export_selected_message, extras,
-    layout, maildir, mark_messages_flag, move_selected_message_to, on_archive,
+    layout, mark_messages_flag, move_selected_message_to, on_archive,
     on_delete, on_mark_junk, on_message_selected, rules, search, snooze, tc,
-    to_lower, CategoryFilter, ComposeMode, MessageSummary, FLAG_FLAGGED, FLAG_SEEN,
+    CategoryFilter, ComposeMode, MessageSummary, FLAG_FLAGGED, FLAG_SEEN,
 };
 use super::{compose::open_compose, header::format_to_list, preview::{open_selected, OpenKind}};
 use anyos_std::{format, vec, String, Vec};
@@ -31,6 +31,11 @@ pub(crate) fn build(background: u32, text: u32, tr: fn(&str) -> &str) -> anyui::
 
 pub(crate) fn bind_filters(body_check: &anyui::Checkbox) {
     body_check.on_checked_changed(|e| {
+        // Removing text-only matches can put another message under the
+        // old selection. Clear the preview before rebuilding the shorter list.
+        if !e.checked && !app().filter_text.is_empty() {
+            clear_selection(app());
+        }
         search::BODY.store(e.checked, core::sync::atomic::Ordering::Relaxed);
         apply_filters();
     });
@@ -39,6 +44,7 @@ pub(crate) fn bind_filters(body_check: &anyui::Checkbox) {
         let mut buf = [0u8; 256];
         let len = app().search_field.get_text(&mut buf);
         app().filter_text = String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or(""));
+        clear_selection(app());
         apply_filters();
     });
 
@@ -77,8 +83,9 @@ pub(crate) fn bind_filters(body_check: &anyui::Checkbox) {
         apply_filters();
     });
 
-    app().filter_attach.on_click(|_| {
-        app().filter_attach_on = !app().filter_attach_on;
+    app().filter_attach.on_checked_changed(|e| {
+        app().filter_attach_on = e.checked;
+        clear_selection(app());
         apply_filters();
     });
 }
@@ -323,19 +330,10 @@ pub(crate) fn apply_filters() {
         clear_selection(a);
     }
     let query = a.filter_text.clone();
-    let query_lower = to_lower(&query);
     let category_filter = a.category_filter;
     let show_unread = a.filter_unread_on;
     let show_starred = a.filter_starred_on;
     let show_attach = a.filter_attach_on;
-    let source: Vec<MessageSummary> =
-        if !query_lower.is_empty() && a.current_account < a.config.accounts.len() {
-            let account = &a.config.accounts[a.current_account];
-            maildir::search_messages(&a.base_dir, &account.id, Some(&a.current_folder), &query)
-        } else {
-            a.all_messages.clone()
-        };
-
     let any_snoozed = !extras::get().snoozed.is_empty();
     let snooze_account = a.config.accounts.get(a.current_account).map(|x| x.id.clone()).unwrap_or_default();
     let snooze_folder = a.current_folder.clone();
@@ -346,18 +344,14 @@ pub(crate) fn apply_filters() {
         };
         any_snoozed && extras::get().is_snoozed(account, folder, m.uid)
     };
-    a.messages = source
-        .into_iter()
+    // Keep flags, reply headers and preview together even when only the
+    // subject matched. The folder already owns the complete summaries.
+    a.messages = a.all_messages
+        .iter()
         .filter(|m| !snoozed(m))
         .filter(|m| {
-            if !query_lower.is_empty() {
-                let from_match = to_lower(m.from.display_short()).contains(&query_lower);
-                let subj_match = to_lower(&m.subject).contains(&query_lower);
-                let prev_match = to_lower(&m.preview).contains(&query_lower);
-                let ref_match = to_lower(&m.references).contains(&query_lower);
-                if !from_match && !subj_match && !prev_match && !ref_match {
-                    return false;
-                }
+            if !m.matches_summary(&query) {
+                return false;
             }
             if !category_matches(m, category_filter) {
                 return false;
@@ -373,38 +367,14 @@ pub(crate) fn apply_filters() {
             }
             true
         })
+        .cloned()
         .collect();
 
-    // Group into conversations: newest conversation first, replies below
-    // their parent message.
-    {
-        let keys: Vec<conversation::Key> = a
-            .messages
-            .iter()
-            .map(|m| conversation::Key {
-                message_id: &m.message_id,
-                in_reply_to: &m.in_reply_to,
-                references: &m.references,
-                subject: &m.subject,
-                date: &m.date,
-            })
-            .collect();
-        let rows = conversation::group(&keys);
-        drop(keys);
-        let mut slots: Vec<Option<MessageSummary>> = core::mem::take(&mut a.messages)
-            .into_iter()
-            .map(Some)
-            .collect();
-        a.messages = rows.into_iter().filter_map(|row| {
-            let mut msg = slots[row.index].take()?;
-            msg.thread_depth = row.depth;
-            Some(msg)
-        }).collect();
-    }
+    super::thread_rows::group(&mut a.messages);
 
     // Optionally look into the message texts of everything the header
     // search did not match.
-    if search::BODY.load(core::sync::atomic::Ordering::Relaxed) && !query_lower.is_empty() {
+    if search::BODY.load(core::sync::atomic::Ordering::Relaxed) && !query.is_empty() {
         let rest: Vec<MessageSummary> = a
             .all_messages
             .iter()
@@ -419,6 +389,41 @@ pub(crate) fn apply_filters() {
 
     update_filter_summary();
     refresh_grid();
+}
+
+/// A body hit may be an ancestor of an already selected header hit.
+/// Remap the original rows, including equal UIDs from different accounts.
+pub(crate) fn regroup_body_hits(previous: usize) {
+    let a = app();
+    let positions = super::thread_rows::group(&mut a.messages);
+    let active = a.selected_msg_idx.filter(|&i| i < previous).map(|i| positions[i]);
+    a.selected_msg_idx = active;
+    refresh_grid();
+    if positions[..previous].iter().copied().eq(0..previous) {
+        return;
+    }
+    let grid = &app().msg_grid;
+    let targets: Vec<u32> = positions[..previous].iter().map(|&i| i as u32).collect();
+    if grid.remap_selection(&targets) {
+        return;
+    }
+
+    // Older libraries cannot restore a separate range anchor.
+    let marked: Vec<u32> = (0..previous)
+        .filter(|&i| grid.is_row_selected(i as u32))
+        .map(|i| targets[i])
+        .collect();
+    grid.set_selected_row(active.map_or(u32::MAX, |i| i as u32));
+    if let Some(row) = active {
+        if !marked.contains(&(row as u32)) {
+            grid.set_row_selected(row as u32, false);
+        }
+    }
+    for row in marked {
+        if Some(row as usize) != active {
+            grid.set_row_selected(row, true);
+        }
+    }
 }
 
 /// Body matches arrive after the initial header search and change the visible count.

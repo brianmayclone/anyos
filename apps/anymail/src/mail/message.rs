@@ -56,6 +56,19 @@ impl MessageSummary {
         }
     }
 
+    /// Match the visible folder's complete row without querying header and
+    /// metadata tables independently. Keep the existing ASCII case folding.
+    pub fn matches_summary(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let matches = |s: &str| s.as_bytes().windows(query.len())
+            .any(|w| w.eq_ignore_ascii_case(query.as_bytes()));
+        let address = |a: &EmailAddress| matches(&a.name) || matches(&a.address);
+        matches(&self.subject) || address(&self.from) || matches(&self.preview)
+            || matches(&self.references) || self.to.iter().any(address)
+    }
+
     pub fn is_seen(&self) -> bool {
         self.flags & FLAG_SEEN != 0
     }

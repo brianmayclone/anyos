@@ -159,3 +159,21 @@ changes to keep keyboard focus traversal out of this check.
    UID 3 again, keeping its star.
 3. Focus the search field and type `sujk`. Verify the four characters
    appear as text and all three messages keep their flags.
+
+### Conversation depth in search results
+
+Use three offline messages with increasing dates and distinct subjects.
+Link the second to the first via In-Reply-To. Give the third only a
+References header containing the first and second IDs in that order.
+Include a word from each of the first two subjects near the end of the
+other message's body, outside its preview.
+
+1. In Wide and Classic layouts, check that the messages appear in order
+   at depths 0, 1 and 2. Search for the third subject alone. Its row
+   should have no reply prefix.
+2. Enable Message text and search for each of the two shared words in
+   turn. In both cases the first message should end up above the second,
+   with only the second indented.
+3. For a search spanning several timer ticks, select a header match
+   before its parent arrives. After grouping, check that the marked row
+   and preview still refer to the same account and UID.

@@ -670,78 +670,6 @@ fn move_body_rows(db: &Database, from: &str, to: &str, uid: u32) -> Result<(), S
     db.flush()
 }
 
-pub fn search_messages(
-    base: &str,
-    account_id: &str,
-    folder: Option<&str>,
-    query: &str,
-) -> Vec<MessageSummary> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-
-    let Some(db) = open_db(base, account_id) else {
-        return Vec::new();
-    };
-
-    let needle = sql_like_pattern(trimmed);
-    let folder_filter = if let Some(folder) = folder {
-        alloc::format!(" AND folder = {}", sql_text(folder))
-    } else {
-        String::new()
-    };
-
-    let head_sql = alloc::format!(
-        "SELECT uid, folder, message_id, from_name, from_addr, subject, date, size FROM msg_head WHERE (subject LIKE {} OR from_name LIKE {} OR from_addr LIKE {}){}",
-        needle, needle, needle, folder_filter
-    );
-    let meta_sql = alloc::format!(
-        "SELECT uid, folder, flags, in_reply_to, references_hdr, preview, category, to_list FROM msg_meta WHERE (preview LIKE {} OR references_hdr LIKE {} OR to_list LIKE {}){}",
-        needle, needle, needle, folder_filter
-    );
-
-    let mut messages = Vec::new();
-    if let Ok(head_rows) = db.query(&head_sql) {
-        for row in 0..head_rows.row_count() {
-            let mut msg = MessageSummary::new();
-            let folder_name = head_rows.get_text(row, 1).unwrap_or_default();
-            msg.uid = head_rows.get_int(row, 0).unwrap_or(0).max(0) as u32;
-            msg.message_id = head_rows.get_text(row, 2).unwrap_or_default();
-            msg.from = EmailAddress::with_name(
-                &head_rows.get_text(row, 3).unwrap_or_default(),
-                &head_rows.get_text(row, 4).unwrap_or_default(),
-            );
-            msg.subject = head_rows.get_text(row, 5).unwrap_or_default();
-            msg.date = head_rows.get_text(row, 6).unwrap_or_default();
-            msg.size = head_rows.get_int(row, 7).unwrap_or(0).max(0) as u64;
-            msg.category = classify_message(&msg, &folder_name);
-            messages.push(msg);
-        }
-    }
-
-    if let Ok(meta_rows) = db.query(&meta_sql) {
-        for row in 0..meta_rows.row_count() {
-            let uid = meta_rows.get_int(row, 0).unwrap_or(0).max(0) as u32;
-            let folder_name = meta_rows.get_text(row, 1).unwrap_or_default();
-            if let Some(msg) = messages.iter_mut().find(|m| m.uid == uid) {
-                msg.flags = meta_rows.get_int(row, 2).unwrap_or(0).max(0) as u32;
-                msg.in_reply_to = meta_rows.get_text(row, 3).unwrap_or_default();
-                msg.references = meta_rows.get_text(row, 4).unwrap_or_default();
-                msg.preview = meta_rows.get_text(row, 5).unwrap_or_default();
-                msg.category = meta_rows
-                    .get_text(row, 6)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| classify_message(msg, &folder_name));
-                msg.to = deserialize_addresses(&meta_rows.get_text(row, 7).unwrap_or_default());
-            }
-        }
-    }
-
-    messages.sort_by_cached_key(|m| (core::cmp::Reverse(crate::mail::rfc2822::sort_key(&m.date)), core::cmp::Reverse(m.uid)));
-    messages
-}
-
 pub fn classify_message(message: &MessageSummary, folder: &str) -> String {
     let folder_upper = to_upper(folder);
     if folder_upper == "SPAM" || message.is_junk() {
@@ -1226,28 +1154,6 @@ fn load_legacy_db_message(db: &Database, folder: &str, uid: u32) -> Option<Strin
         return None;
     }
     rows.get_text(0, 0)
-}
-
-fn sql_like_pattern(text: &str) -> String {
-    let mut escaped = String::new();
-    for c in truncate_text(text).chars() {
-        match c {
-            '\'' => {
-                escaped.push('\'');
-                escaped.push('\'');
-            }
-            '%' => {
-                escaped.push('\\');
-                escaped.push('%');
-            }
-            '_' => {
-                escaped.push('\\');
-                escaped.push('_');
-            }
-            _ => escaped.push(c),
-        }
-    }
-    alloc::format!("'%{}%'", escaped)
 }
 
 fn truncate_text(text: &str) -> String {

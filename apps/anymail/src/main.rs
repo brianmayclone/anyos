@@ -915,7 +915,6 @@ fn main() {
     // ── Filter Bar (DOCK_TOP) ──────────────────────────────────────────
     let filter_bar = anyui::View::new();
     filter_bar.set_dock(anyui::DOCK_TOP);
-    filter_bar.set_size(1100, 48);
     filter_bar.set_color(colors.window_bg);
     filter_bar.set_padding(8, 6, 8, 6);
 
@@ -957,10 +956,7 @@ fn main() {
     filter_starred.set_visible(false);
     filter_bar.add(&filter_starred);
 
-    let filter_attach = anyui::Button::new(t("Attach"));
-    filter_attach.set_position(798, 30);
-    filter_attach.set_size(74, 22);
-    filter_attach.set_visible(false);
+    let filter_attach = anyui::Checkbox::new(t("Attachments"));
     filter_bar.add(&filter_attach);
 
     // Category filter as a segmented control; the old buttons stay as state
@@ -970,14 +966,13 @@ fn main() {
     }
     let category_seg = anyui::SegmentedControl::new(&format!(
         "{}|{}|{}|{}|{}",
-        t("All Mail"),
+        t("All"),
         t("Primary"),
         t("Transactions"),
         t("Updates"),
         t("Promotions")
     ));
     category_seg.set_position(12, 9);
-    category_seg.set_size(466, 30);
     filter_bar.add(&category_seg);
     category_seg.on_active_changed(|e| {
         app().category_filter = match e.index {
@@ -993,8 +988,6 @@ fn main() {
     // Search: list search (sender, subject, preview) plus optional scan of
     // the message texts.
     let body_check = anyui::Checkbox::new(t("Message text"));
-    body_check.set_position(492, 12);
-    body_check.set_size(170, 24);
     filter_bar.add(&body_check);
 
     filter_bar.set_visible(false);
@@ -1150,8 +1143,13 @@ fn main() {
     app().sync_poll_timer_id = sync_poll_timer;
     anyui::set_timer(500, oauth_tick);
     anyui::set_timer(1000, || columns::tick(&app().base_dir));
-    app().win.on_resize(|_| layout::fit(app().win.get_size().0));
-    layout::fit(app().win.get_size().0);
+    let fit_window = move || {
+        let width = app().win.get_size().0;
+        layout::fit_filters(width, &filter_bar, &category_seg, &body_check, &filter_attach);
+        layout::fit(width);
+    };
+    fit_window();
+    app().win.on_resize(move |_| fit_window());
     anyui::set_timer(40, search::tick);
     anyui::set_timer(1000, outbox::tick);
     anyui::set_timer(3000, vacation::tick);
