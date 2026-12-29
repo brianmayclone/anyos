@@ -916,7 +916,7 @@ Supply links and time left before hardening are local to the running
 simulation. Saves retain block changes.
 
 On anyOS 0.6.8375 (6fe6ecbe7f40, software rendering with libgl from
-01fb29d60260), all 26 samples from 2 through 80 seconds accounted for
+01fb29d60260), all 25 samples from 2 through 80 seconds accounted for
 three blocks. The first basalt appeared next to water at 7 seconds.
 The furthest drop advanced eight blocks by 8 seconds. The first reports
 with two and three basalt blocks came at 35 and 50 seconds respectively.
