@@ -165,12 +165,27 @@ fn cobbles(u: f32, v: f32) -> Point {
 }
 
 fn gravel(u: f32, v: f32) -> Point {
-    let (gap, number) = stones(u, v, 11, 11, 200);
-    let body = smooth(0.03, 0.2, gap);
-    let own = (number % 64) as f32 / 64.0;
-    let grain = noise(u, v, 80, 80, 203) * 9.0 + noise(u, v, 24, 24, 204) * 8.0;
-    let stone = tint(blend([112.0, 104.0, 102.0], [172.0, 162.0, 154.0], own), grain);
-    (blend([70.0, 63.0, 60.0], stone, body), smooth(0.03, 0.55, gap) * 7.0)
+    // Pebbles of three sizes, loose in coarse sand. The large ones are few.
+    let grain = noise(u, v, 90, 90, 203) * 10.0 + noise(u, v, 34, 34, 204) * 9.0;
+    let mut color = tint([116.0, 106.0, 97.0], grain * 1.5);
+    let mut height = grain * 0.06;
+    for (many, seed, of) in [(27, 200, 1), (15, 207, 2), (8, 211, 4)] {
+        let (du, dv) = (noise(u, v, 13, 13, seed + 1) * 0.01, noise(u, v, 13, 13, seed + 2) * 0.01);
+        let (gap, number) = stones(turn(u + du), turn(v + dv), many, many, seed);
+        if number / 64 % of != 0 {
+            continue;
+        }
+        let rim = 0.1 + (number >> 12 & 7) as f32 * 0.025;
+        let body = smooth(rim, rim + 0.09, gap);
+        let dome = smooth(rim, 0.62, gap);
+        let own = (number % 64) as f32 / 64.0;
+        let warm = blend([112.0, 104.0, 100.0], [170.0, 160.0, 148.0], own);
+        let stone = tint(if number >> 9 & 3 == 0 { blend(warm, [126.0, 134.0, 142.0], 0.7) } else { warm }, grain * 0.6 + dome * 16.0 - 10.0);
+        // Its own shade lies around it.
+        color = blend(tint(color, -22.0 * smooth(rim - 0.09, rim, gap)), stone, body);
+        height += (height * -0.6 + dome * 34.0 / many as f32 + 1.0) * body;
+    }
+    (color, height)
 }
 
 fn ore(id: block::Id, u: f32, v: f32) -> Point {

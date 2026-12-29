@@ -61,6 +61,8 @@ mod cells;
 pub mod caves;
 #[path = "mesh/foliage.rs"]
 pub mod foliage;
+#[path = "mesh/turf.rs"]
+pub mod turf;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/shelter.rs"]
