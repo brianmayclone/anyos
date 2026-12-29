@@ -1,0 +1,27 @@
+{
+  "model": "eleven_v4_turbo",
+  "ways": {},
+  "names": {
+    "en": {
+      "Eikdal": "Ike-doll",
+      "Jorin": "Yorin",
+      "Levin": "Leveen",
+      "Veit": "Vite"
+    },
+    "de": {},
+    "fr": {
+      "Eikdal": "Aïk-dal",
+      "Jorin": "Yorinne",
+      "Levin": "Lévine",
+      "Veit": "Faïte"
+    },
+    "it": {
+      "Eikdal": "Aik-dal",
+      "Jorin": "Yorin",
+      "Levin": "Levin",
+      "Veit": "Fait"
+    }
+  },
+  "again": {},
+  "silent": []
+}

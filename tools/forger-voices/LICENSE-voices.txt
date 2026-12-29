@@ -1,0 +1,10 @@
+Voices of Forger
+
+The voices were made with artificial intelligence (ElevenLabs, model Eleven v4
+Turbo) from the texts of the game. The speakers were designed from
+descriptions, none of them is a copy of a real person.
+
+These recordings are not covered by the MIT license of the source code. They
+may be used and passed on, unchanged, together with Forger. The terms of
+ElevenLabs apply to every other use, above all its Prohibited Use Policy
+(https://elevenlabs.io/use-policy).

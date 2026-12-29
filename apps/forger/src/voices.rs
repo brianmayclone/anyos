@@ -1,0 +1,146 @@
+//! Reads aloud what people of the story say, in the language of the player.
+//! The recordings are a part of the game that may be missing: then everything
+//! goes on without them, the words always stand on the picture.
+
+use alloc::format;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use anyos_std::i18n::{self, t};
+use libvideo::AudioDecoder;
+
+use crate::campaign::{Campaign, Speaker};
+use crate::state::{AppMode, GameState};
+use crate::story::curtain::{self, Part};
+use crate::story::prologue::TELLER;
+use crate::story::voices::{key, lasts, villager};
+
+const FOLDER: &str = "/Applications/Forger.app/voices";
+/// Samples that are ready before they are heard, a third of a second.
+const AHEAD: usize = 16_000;
+/// Milliseconds between two lines.
+const PAUSE: u32 = 1200;
+
+type Words = (&'static str, &'static str);
+
+/// What the sound of the game remembers of a voice.
+#[derive(Default)]
+pub struct Talk {
+    decoder: Option<AudioDecoder>,
+    pcm: Vec<i16>,
+    /// The words of the story on the picture that had their turn.
+    told: Option<Words>,
+    /// Somebody else has asked for what is heard now.
+    apart: bool,
+}
+
+fn path(who: &str, english: &str) -> alloc::string::String {
+    format!("{}/{}/{:016x}.ogg", FOLDER, i18n::lang(), key(who, t(english)))
+}
+
+/// Read a text of the game aloud. What was said before ends. Gives back how
+/// many milliseconds it takes, None if nobody can be heard.
+pub fn speak(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
+    let long = begin(s, who, english);
+    if let Some(a) = &mut s.sound {
+        a.talk.apart = long.is_some();
+    }
+    long
+}
+
+fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
+    hush(s);
+    if !s.settings.speech {
+        return None;
+    }
+    let a = s.sound.as_mut()?;
+    let file = anyos_std::fs::read_to_vec(&path(who, english)).ok()?;
+    let long = lasts(&file)?;
+    a.talk.decoder = Some(AudioDecoder::from_bytes(Arc::new(file))?);
+    a.mixer.speech.begin();
+    Some(long)
+}
+
+/// Fall silent.
+pub fn hush(s: &mut GameState) {
+    if let Some(a) = &mut s.sound {
+        a.talk.decoder = None;
+        a.talk.apart = false;
+        a.mixer.speech.hush();
+    }
+}
+
+/// Whose words of the story are on the picture.
+fn shown(c: &Campaign) -> Option<Words> {
+    if let Some(end) = &c.sun.finale {
+        let Some((Part::Line(i), _)) = end.part() else { return None };
+        return end.lines.get(i).map(|line| (TELLER, *line));
+    }
+    let tale = c.tale.as_ref()?;
+    let who = match tale.who {
+        Speaker::Letter => TELLER,
+        Speaker::Cast(who) => who.name(),
+        Speaker::Local(name, _) => villager(name),
+        Speaker::Page(_) | Speaker::Sheet(_) => return None,
+    };
+    crate::ui::tale::said(tale).map(|words| (who, words))
+}
+
+/// Whether what is on the picture now has a voice.
+pub fn reads(s: &GameState) -> bool {
+    s.settings.speech && s.campaign.as_ref().and_then(shown).is_some_and(|(who, words)| {
+        anyos_std::fs::stat(&path(who, words), &mut [0; 7]) == 0
+    })
+}
+
+/// The end waits until each of its lines was read.
+fn stretch(s: &mut GameState) {
+    let on = s.settings.speech && s.sound.is_some();
+    let Some(end) = s.campaign.as_mut().and_then(|c| c.sun.finale.as_mut()) else { return };
+    if !on || end.times.iter().any(|t| *t != curtain::LINE) || end.age() > 2000 {
+        return;
+    }
+    for (line, time) in end.lines.iter().zip(&mut end.times) {
+        let long = anyos_std::fs::read_to_vec(&path(TELLER, line)).ok().and_then(|f| lasts(&f)).unwrap_or(0);
+        // One more than before, so this is done once.
+        *time = (long + PAUSE).max(curtain::LINE + 1);
+    }
+}
+
+/// Once for every picture: begin and end with the words, and decode ahead.
+pub fn tick(s: &mut GameState) {
+    stretch(s);
+    let words = s.campaign.as_ref().filter(|_| s.in_world).and_then(shown);
+    let Some(a) = &mut s.sound else { return };
+    if a.talk.told != words {
+        a.talk.told = words;
+        let apart = a.talk.apart;
+        match words {
+            Some((who, text)) => _ = begin(s, who, text),
+            None if !apart => hush(s),
+            None => {}
+        }
+    }
+    let on = s.settings.speech && s.in_world;
+    if !on && s.sound.as_ref().is_some_and(|a| a.mixer.speech.speaks()) {
+        hush(s);
+    }
+    let loud = s.settings.speech_volume as f32 / 100.0 * (s.settings.volume as f32 / 100.0) * 1.2;
+    let held = s.app_mode != AppMode::InGame && !s.session.online();
+    let Some(a) = &mut s.sound else { return };
+    let speech = &mut a.mixer.speech;
+    speech.volume = loud;
+    let Some(decoder) = &mut a.talk.decoder else { return };
+    speech.held = held;
+    a.talk.pcm.resize(8192, 0);
+    while speech.left() < AHEAD {
+        match decoder.next_pcm(&mut a.talk.pcm) {
+            // Both sides are the same.
+            Ok(Some((frames, _))) => speech.add(a.talk.pcm[..frames * 2].iter().step_by(2).copied()),
+            _ => {
+                speech.more = false;
+                a.talk.decoder = None;
+                return;
+            }
+        }
+    }
+}

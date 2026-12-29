@@ -10,7 +10,7 @@ use anyos_std::i18n::{t, tf};
 use super::ACCENT;
 use crate::block::name;
 use crate::paint::{wrap, Painter};
-use crate::campaign::Speaker;
+use crate::campaign::{Speaker, Tale};
 use crate::state::GameState;
 use crate::story::choices::{CHOICES, NORTH};
 use crate::story::pages::PAGES;
@@ -30,6 +30,17 @@ const LOCALS: [&str; 3] = [
     "Set it down there. My children have never seen a wagon this full.",
     "You are the one with the engine. We have made a list, it is not a short one.",
 ];
+/// Words somebody says themselves. What is only a note about a task, or
+/// written on a page, is not among them.
+pub fn said(tale: &Tale) -> Option<&'static str> {
+    match tale.who {
+        Speaker::Letter => Some(LETTER),
+        Speaker::Local(_, stop) => Some(LOCALS[stop as usize % LOCALS.len()]),
+        Speaker::Cast(who) => tale.task?.told.filter(|(by, _)| *by == who).map(|t| t.1),
+        Speaker::Page(_) | Speaker::Sheet(_) => None,
+    }
+}
+
 /// Rows a list has at most.
 const ROWS: usize = 6;
 
@@ -228,14 +239,13 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let tale = c.tale.as_ref().filter(|_| !s.orders)?;
     let w = W.min(s.canvas_w as i32 - 28);
     let inner = w - 40;
-    let words = tale.task.and_then(|t| t.told).filter(|(by, _)| tale.who == Speaker::Cast(*by)).map(|t| t.1);
-    let words = if let Speaker::Local(_, stop) = tale.who { Some(LOCALS[stop as usize % LOCALS.len()]) } else { words };
     let shown = tale.task.map_or(Vec::new(), |t| rows(&c.story, t, if matches!(tale.who, Speaker::Local(..)) { tale.who.taker() } else { None }));
-    let words = wrap(t(match tale.task { None => match tale.who {
+    let words = said(tale).unwrap_or_else(|| match tale.who {
         Speaker::Page(n) => PAGES[n as usize % PAGES.len()],
         Speaker::Sheet(n) => SHEETS[n as usize % SHEETS.len()],
-        _ => LETTER,
-    }, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
+        _ => tale.task.map_or(LETTER, |t| t.hint),
+    });
+    let words = wrap(t(words), 14, inner);
     let asked = crate::theatre::asks(s).map(|c| &crate::story::choices::CHOICES[c as usize]);
     let ways: Vec<(&str, Vec<String>)> = asked.map_or(Vec::new(), |c| c.ways.iter().map(|w| (t(w.name), wrap(t(w.means), 12, inner - 44))).collect());
     let count = shown.len() as i32;

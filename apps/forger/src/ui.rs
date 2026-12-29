@@ -33,7 +33,7 @@ pub mod diary;
 #[path = "ui/chart.rs"]
 pub mod chart;
 #[path = "ui/tale.rs"]
-mod tale;
+pub mod tale;
 #[path = "ui/deal.rs"]
 mod deal;
 #[path = "ui/death.rs"]

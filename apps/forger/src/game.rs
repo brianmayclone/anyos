@@ -20,6 +20,7 @@ pub fn game_tick() {
         _ if s.in_world => run_paused_tick(s),
         _ => run_menu_preview_tick(s),
     }
+    crate::voices::tick(s);
     crate::audio::tick(s);
 }
 

@@ -18,6 +18,7 @@ pub fn lines() -> Vec<Line> {
     let mut all = Vec::new();
     for (head, text) in [
         ("Game", "Made by the anyOS contributors. Free software with the MIT license."),
+        ("Voices", "Made with artificial intelligence by ElevenLabs. None of them belongs to a real person."),
         ("Typeface", "Inter by The Inter Project Authors, with the SIL Open Font License."),
     ] {
         all.push(Line::Head(t(head)));

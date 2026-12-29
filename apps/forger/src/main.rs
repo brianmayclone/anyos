@@ -58,6 +58,7 @@ mod theatre;
 mod touch;
 mod ui;
 mod update;
+mod voices;
 
 use render::Renderer;
 use settings::GameSettings;

@@ -21,7 +21,8 @@ const AHEAD: usize = 4800;
 const PACE: f32 = 2.1;
 
 pub struct Sound {
-    mixer: Mixer,
+    pub(crate) mixer: Mixer,
+    pub(crate) talk: crate::voices::Talk,
     ready: Vec<i16>,
     pub random: Random,
     available: bool,
@@ -81,6 +82,7 @@ impl Sound {
         let now = anyos_std::sys::uptime_ms();
         Self {
             mixer: Mixer::new(now),
+            talk: Default::default(),
             ready: Vec::new(),
             random: Random(now | 1),
             available: audio::audio_is_available(),

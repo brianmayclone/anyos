@@ -1551,6 +1551,7 @@ dependencies = [
  "libnoise",
  "libphysics_client",
  "libsynth",
+ "libvideo",
 ]
 
 [[package]]
