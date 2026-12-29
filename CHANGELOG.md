@@ -24,6 +24,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - In the text console, Notepad and graphical Windows apps now explain that they require a desktop.
 - AXE updates remove obsolete package files and keep locally modified copies.
 
+### Network
+
+- Network reception resumes if a program is stopped while receiving packets.
+
 ### Startup and battery
 
 - AMD systems can finish starting when the processor blocks access to its clock controls.
