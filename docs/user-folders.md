@@ -70,3 +70,4 @@ after a power failure or a return to an older version.
 - Files of an Android app go to a folder with its name. `apps/PACKAGE.files` in the store
   of the account tells the app where they are.
 - What cannot be moved stays and is named in `/System/logs/user-files.log`.
+  The desktop of an administrator tells about it once; a click opens the folder.

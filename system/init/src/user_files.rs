@@ -190,5 +190,8 @@ fn report(outcome: &libusermove::Outcome, took: u32) {
     let _ = fs::mkdir("/System/logs");
     if !System.write(REPORT, &text, 0) {
         println!("init: cannot write {}", REPORT);
+        return;
     }
+    // The desktop of every administrator tells about it.
+    fs::chmod(REPORT, posix::encode(0o640, false));
 }
