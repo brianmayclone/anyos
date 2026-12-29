@@ -155,9 +155,7 @@ pub fn show_over(parent: &ui::Window, title: &str, rows: Vec<Row>, many: bool, d
 fn mark(tree: &ui::TreeView, node: u32, picked: bool) {
     let tc = ui::theme::colors();
     let (name, tint) = if picked { ("square-check", tc.accent) } else { ("square", tc.text_secondary) };
-    if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, tint, 16) {
-        tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-    }
+    tree.set_node_symbol(node, name, tint);
 }
 
 fn fill(state: &RefCell<State>, tree: u32, words: &str, width: u32) {

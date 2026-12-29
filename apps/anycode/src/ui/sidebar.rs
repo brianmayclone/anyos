@@ -35,21 +35,6 @@ impl IconCache {
         }
     }
 
-    fn symbol(&mut self, name: &str, color: u32) -> Option<(&[u32], u32, u32)> {
-        let key = format!("{}-{}", name, color);
-        let idx = match self.entries.iter().position(|e| e.0 == key) {
-            Some(idx) => idx,
-            None => {
-                let icon = ui::Icon::system(name, ui::IconType::Outline, color, 16)?;
-                self.entries
-                    .push((key, icon.pixels, icon.width, icon.height));
-                self.entries.len() - 1
-            }
-        };
-        let item = &self.entries[idx];
-        Some((&item.1, item.2, item.3))
-    }
-
     /// Get or load an icon from an ICO file. Returns (pixels, w, h) or None.
     fn get_or_load(&mut self, icon_path: &str) -> Option<(&[u32], u32, u32)> {
         // Check cache first
@@ -622,25 +607,18 @@ impl Sidebar {
 
     /// Set a folder icon on a tree node.
     fn set_folder_icon(&mut self, node: u32) {
-        if let Some((pixels, w, h)) = self.icon_cache.symbol("folder", ui::theme::colors().accent) {
-            self.tree.set_node_icon(node, pixels, w, h);
-        }
+        self.tree.set_node_symbol(node, "folder", ui::theme::colors().accent);
     }
 
     fn set_system_icon(&self, node: u32, name: &str, color: u32) {
-        if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, 16) {
-            self.tree
-                .set_node_icon(node, &icon.pixels, icon.width, icon.height);
-        }
+        self.tree.set_node_symbol(node, name, color);
     }
 
     /// Set a file icon on a tree node based on its filename extension.
     fn set_file_icon(&mut self, node: u32, filename: &str) {
         if let Some((glyph, tint)) = file_symbol(filename) {
-            if let Some((pixels, w, h)) = self.icon_cache.symbol(glyph, tint) {
-                self.tree.set_node_icon(node, pixels, w, h);
-                return;
-            }
+            self.tree.set_node_symbol(node, glyph, tint);
+            return;
         }
         let ext = match filename.rsplit('.').next() {
             Some(e) if e != filename => e,

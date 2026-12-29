@@ -511,9 +511,7 @@ impl CommandPalette {
                     let node = self.list.add_root(&format!("{}    {}", symbol.name, place));
                     self.list.set_node_text_color(node, tc.text);
                     let (icon, color) = crate::logic::suggest::symbol_icon(symbol.kind);
-                    if let Some(icon) = ui::Icon::system(icon, ui::IconType::Outline, color, 16) {
-                        self.list.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-                    }
+                    self.list.set_node_symbol(node, icon, color);
                     self.filtered.push(i);
                 }
             }

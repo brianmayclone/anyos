@@ -231,10 +231,7 @@ impl ProblemsPanel {
         self.tree
             .set_node_text_color(node, ui::theme::colors().text);
         let color = severity.icon_color();
-        if let Some(icon) = ui::Icon::system(severity.icon(), ui::IconType::Outline, color, 16) {
-            self.tree
-                .set_node_icon(node, &icon.pixels, icon.width, icon.height);
-        }
+        self.tree.set_node_symbol(node, severity.icon(), color);
     }
 
     fn filter_accepts(&self, severity: Severity, file_path: &str) -> bool {

@@ -356,8 +356,9 @@ fn recoloured_symbol(pixels: &[u32], color: u32) -> Option<Vec<u32>> {
 
 /// Programs hand over a symbol for 100 % or one that already has the size of
 /// the display. The first grows with the text, the second stays as it is.
+/// Neither covers the text, also when the display changes its scale later.
 fn drawn_icon_side(given: u32, scaled: u32, room: u32) -> u32 {
-    given.max(scaled.min(room))
+    given.max(scaled).min(room)
 }
 
 impl Control for TreeView {

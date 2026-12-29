@@ -208,9 +208,7 @@ fn fill(tree: &ui::TreeView, rows: &Rows, groups: &[&'static str], items: &[Item
         for (kind, name, icon, _) in found {
             let node = tree.add_child(group, t(name));
             tree.set_node_text_color(node, tc.text);
-            if let Some(icon) = ui::Icon::system(icon, IconType::Outline, tc.accent, 16) {
-                tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-            }
+            tree.set_node_symbol(node, icon, tc.accent);
             rows.push((node, kind));
         }
         tree.set_expanded(group, index < 2 || !filter.is_empty());

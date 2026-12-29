@@ -254,9 +254,7 @@ pub fn differences_arrived(output: &str, bad: bool) {
         let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
         let node = w.tree.add_root(&format!("{name}   {folder}"));
         let (icon, color) = super::git_panel::status_icon(file.status);
-        if let Some(icon) = ui::Icon::system(icon, ui::IconType::Outline, color, 16) {
-            w.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-        }
+        w.tree.set_node_symbol(node, icon, color);
     }
     if w.files.is_empty() {
         let node = w.tree.add_root(t(if bad { "Git could not do this." } else { "No differences" }));

@@ -1167,6 +1167,8 @@ fn add_child(&self, parent: u32, text: &str) -> u32
 fn remove_node(&self, index: u32)                   // Removes descendants too
 fn set_node_text(&self, index: u32, text: &str)
 fn set_node_icon(&self, index: u32, pixels: &[u32], w: u32, h: u32)
+/// A symbol of the system, drawn for the scale of the display
+fn set_node_symbol(&self, index: u32, name: &str, color: u32)
 fn set_node_icon_from_file(&self, index: u32, path: &str, size: u32)
 fn set_node_style(&self, index: u32, style: u32)    // STYLE_NORMAL or STYLE_BOLD
 fn set_node_text_color(&self, index: u32, color: u32)  // 0=default

@@ -402,9 +402,7 @@ impl InspectorPanel {
                     }
                     None => self.tree.add_root(&element.label),
                 };
-                if let Some(icon) = ui::Icon::system(element.icon, IconType::Outline, tc.accent, 16) {
-                    self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-                }
+                self.tree.set_node_symbol(node, element.icon, tc.accent);
                 nodes.push((node, element.key.clone()));
             }
             drop(nodes);
