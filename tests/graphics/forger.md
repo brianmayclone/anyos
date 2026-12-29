@@ -200,6 +200,34 @@ frame log. Replacing only libgl with the same updated build produced
 71 software frame logs. The open trench reached 24 water blocks at 21 s
 and held 48 from 42 s through 72 s. All 25 covered samples were zero.
 
+## Fast and Balanced on the CPU (#2303)
+
+On 29 December 2026 we ran the same riverside view in two fresh overlays
+of LXE guest 0.6.8375 (`6fe6ecbe7f40`, VirtIO GPU `1af4:1050`). Both
+used the five base textures, libgl from #2611 (SHA256
+`b6507dfb0c5ea32e5781f5b9a389b60a83ad0bef5dde60e423be5f6a7335e13c`)
+and the same Forger build with the `scenes` feature (SHA256
+`3cd987a8eec74783acecb10d7f906e5a0f75de7826fd3b882190fccdb0ecb58c`).
+
+Run `tests/graphics/forger_guest.py` with `--software --series 5 --seconds 7`
+and `--options "--showcase --fps-log --seed=164 --hour=11 --size=800x600"`.
+For the second run add `--quality=fast` inside the options string. Check
+`fog_dist` in the first draw report to distinguish the presets. Both
+used software rendering (`hw=0`) at 400×300 in the 800×600 window.
+
+| Preset | fog_dist | Frames | Elapsed (ms) | Mean FPS | Intervals below 30 FPS | Longest frame (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Balanced (default) | 38 | 1,662 | 43,481 | 38.22 | 6 of 40 | 2,115 |
+| Fast | 26 | 2,022 | 40,431 | 50.01 | 1 of 40 | 392 |
+
+Each mean divides total frames by total elapsed seconds across all 40
+game reports. Balanced includes one frame in 2,004 ms logged as 0 FPS.
+The desktop reported stalls of 2,032 and 1,950 ms during the two longest
+Balanced intervals. Fast averaged above the 30 FPS target but dropped to
+28 frames in 1,062 ms in one interval. One run per preset with a stationary
+camera leaves sustained performance during movement and the effect of
+host load open.
+
 ## Host checks
 
 Run these standalone tests from the repository root. They use the actual GLSL parser, lowering pass, software interpreter, TGSI emitter and game rules.

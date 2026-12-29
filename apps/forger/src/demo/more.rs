@@ -48,6 +48,10 @@ pub fn beside(opts: &str) -> bool {
 }
 
 pub(super) fn outdoor(s: &mut GameState, opts: &str) {
+    // Fast and Balanced share the CPU framebuffer size. Select the actual preset.
+    if value(opts, "--quality=") == Some("fast") {
+        s.settings.graphics_quality = crate::settings::GraphicsQuality::Fast;
+    }
     if has(opts, "--ruin") {
         s.demo = Some(demo::Demo::build(s));
     }
