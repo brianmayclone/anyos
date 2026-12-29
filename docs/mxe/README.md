@@ -150,6 +150,20 @@ installer fix from `280dc7786a`. In the second run, pressing Escape at the
 administrator prompt left a single period at the end of the message.
 Neither run tested launching the downloaded app.
 
+A separate anyOS 0.6.8685 VM (`5ba6077909d8`) used the MXE version in the
+image. After creating a standard account with `adduser` and rebooting,
+the test verified UID 1000 and write access to the home folder. Finder
+opened the installer for `Äpfel Test.app`. Both Surf's download list and
+Finder opened the installer for `Mac Übung.dmg` and `Mac Übung.pkg`.
+The DMG showed Alacritty 0.17.0 for Intel and Apple Silicon. The complete
+test package showed Opener 1.0 for Apple Silicon and identified it as
+unsigned. All five dialogs were dismissed before installation.
+
+To repeat the complete package case, use [mac_package.package](../../tests/compat/mac_package.py)
+with the name `Opener`, the ARM64 opener executable as bytes and an empty
+list of shared files. In the following steps substitute this package for
+the damaged one and cancel at the first installer dialog for both files.
+
 1. Put the test bundle `Äpfel Test.app` in Downloads. Use the ARM64 build of
    [opener](../../tests/mxe/opener.m) as its executable. Double-click it in
    Finder. Check that the installer shows the full name and Apple Silicon,
