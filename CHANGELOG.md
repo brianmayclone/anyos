@@ -4,6 +4,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- AXE updates remove obsolete files from older packages when their checksums match. Locally modified files stay in place (#2676).
+
+- WXE applies requested private directory permissions for both 32-bit and 64-bit installers (#2673, #2680). Verbose startup logs now omit individual WXE service calls unless explicitly requested (#2699).
+
+- With a virtual absolute mouse, moving and scrolling in the same input packet now scrolls at the new pointer position (#2695).
+
+- Win64 programs can recenter a hidden cursor without clipping it while still reading raw mouse movement (#1495, #1512).
+
+- Surf handles carriage returns in HTML source and keeps a usable download name when the extended filename is empty (#2693, #2701).
+
 - [Visual Studio 2026 compatibility test](docs/wxe/README.md#visual-studio-on-the-068685-candidate) on 0.6.8685 confirmed installation, build and execution of a C# project before and after reopening it. The IDE exit error remains open ([#2671](https://github.com/brianmayclone/anyos/issues/2671)).
 
 - anyMail rejects malformed POP3 listings and repeated message numbers before downloading messages. Different numbers can still share a POP3 identifier (#2697).
