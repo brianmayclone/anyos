@@ -12,6 +12,7 @@ build/ci-tests/linux_base
 failed=()
 # Tests inside the sources. Those in tests/ are found by themselves.
 for file in \
+    apps/anymail/tests/host/lib.rs \
     libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
     kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs \
