@@ -245,8 +245,15 @@ fn refresh_position_labels() {
     if let Some(scr) = containing {
         let lx = dx - scr.virtual_x;
         let ly = dy - scr.virtual_y;
-        let primary = if scr.primary { " primary" } else { "" };
-        s.lbl_monitor.set_text(&anyos_std::i18n::tf("Monitor: M{} ({}x{}{})", &[&(scr.id), &(scr.width), &(scr.height), &(primary)]));
+        let monitor = if scr.primary {
+            "Primary monitor: M{} ({}x{})"
+        } else {
+            "Monitor: M{} ({}x{})"
+        };
+        s.lbl_monitor.set_text(&anyos_std::i18n::tf(
+            monitor,
+            &[&scr.id, &scr.width, &scr.height],
+        ));
         s.lbl_monitor_local
             .set_text(&anyos_std::i18n::tf("Monitor-local: ({}, {})", &[&(lx), &(ly)]));
     } else {
@@ -255,9 +262,9 @@ fn refresh_position_labels() {
         // Surface this clearly instead of silently reporting the
         // primary monitor's coords (which would be misleading).
         s.lbl_monitor
-            .set_text(anyos_std::i18n::t("Monitor: (outside any output — window past screen edge?)"));
+            .set_text(anyos_std::i18n::t("Outside all monitors"));
         s.lbl_monitor_local
-            .set_text(&anyos_std::i18n::tf("Monitor-local: n/a (desktop=({}, {}))", &[&(dx), &(dy)]));
+            .set_text(anyos_std::i18n::t("Monitor-local: unavailable"));
     }
 }
 

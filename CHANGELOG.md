@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Mouse Test shows the primary monitor and off-screen positions in the selected language (#2183).
+
 - Windows programs can [copy a local RPC binding](docs/wxe/office.md#local-rpc-checks) and change or free either handle independently (#2662).
 
 - anyMail protects existing local mail when saving a new draft or a sent copy. If the first draft save fails, the message stays open (#2664).
