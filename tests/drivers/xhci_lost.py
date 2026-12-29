@@ -6,7 +6,8 @@
 
 QEMU's debugger resets the controller behind the back of the driver. From then on
 it answers nothing, like one that hung itself up. This shows that the driver
-notices and recovers, not that a real controller fails in this way.
+notices and recovers, not that a real controller fails in this way. The second
+time a slow USB stick is being read, which has to come back as well.
 """
 import argparse
 import re
@@ -50,7 +51,7 @@ def main():
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--firmware", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
-    parser.add_argument("--times", type=int, default=2)
+    parser.add_argument("--times", type=int, default=3)
     args = parser.parse_args()
     log = args.log.absolute()
     log.write_text("")
@@ -66,6 +67,7 @@ def main():
             "-drive", f"if=pflash,readonly=on,format=raw,file={args.firmware}",
             "-drive", f"if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}",
             "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
+            "-drive", "if=none,id=slow,driver=null-co,size=64M,read-zeroes=on,throttling.iops-total=4",
             "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0"])
         try:
             with socket.socket(socket.AF_UNIX) as sock:
@@ -91,12 +93,26 @@ def main():
 
                 if not types(20):
                     raise RuntimeError("the keyboard did not work before the test")
+                def sticks():
+                    return len(re.findall(rb"USB Storage: registered as disk", log.read_bytes()))
+
                 for attempt in range(args.times):
+                    if attempt == 1:
+                        guest.send("device_add usb-storage,bus=usb.0,id=stick,drive=slow")
+                        guest.wait(rb"USB Storage: bulk IN", 15)
+                        time.sleep(.6)
+                    before = sticks()
                     write_physical(debugger, bar + USBCMD, RESET)
                     start = time.monotonic()
                     if not types(25):
                         raise RuntimeError(f"attempt {attempt + 1}: the keyboard stays silent")
                     print(f"PASS attempt {attempt + 1}: the keyboard works again after {time.monotonic() - start:.1f} s")
+                    while attempt and sticks() == before:
+                        if time.monotonic() - start > 40:
+                            raise RuntimeError(f"attempt {attempt + 1}: the stick does not come back")
+                        time.sleep(.2)
+                    if attempt:
+                        print(f"PASS attempt {attempt + 1}: the stick is back after {time.monotonic() - start:.1f} s")
         except (RuntimeError, OSError) as error:
             print("FAIL", error)
             return 1

@@ -1056,10 +1056,7 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
     let limit = if wait.sleeps { limit } else { limit.min(5000) };
     loop {
         let got = device.with(|ctrl, idx| {
-            ctrl.tend();
-            if ctrl.halted {
-                return Err(HALTED);
-            }
+            ctrl.attend()?;
             let id = ctrl.slots[idx].id;
             let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
             match ring.receive {
@@ -1572,15 +1569,9 @@ fn poll_controller(index: usize, boot: bool) {
         }
         let host = talk::Host::of(&guard, index);
         let ctrl = &mut guard.hosts[index];
-        if ctrl.halted {
+        if ctrl.attend().is_err() {
             return;
         }
-        // Nothing else would tell, a keyboard would only fall silent.
-        if rd32(ctrl.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
-            ctrl.switch_off("stopped by itself");
-            return;
-        }
-        ctrl.tend();
         (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed)
     };
     for port in 0..ports {

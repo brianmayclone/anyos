@@ -41,10 +41,7 @@ impl Host {
         let mut wait = Wait::new();
         loop {
             let answer = self.with(|c| {
-                c.tend();
-                if c.halted {
-                    return Err(HALTED);
-                }
+                c.attend()?;
                 if c.commands.answered(ticket) {
                     return c.answer(ticket, kind, ctrl >> 24).map(Some);
                 }
@@ -136,10 +133,7 @@ impl Device {
         wait = Wait::new();
         loop {
             let end = self.with(|ctrl, idx| {
-                ctrl.tend();
-                if ctrl.halted {
-                    return Err(HALTED);
-                }
+                ctrl.attend()?;
                 ctrl.end(idx)
             });
             match end {
@@ -241,6 +235,16 @@ impl XhciController {
             }
         }
         done(self)
+    }
+
+    /// As `tend`, for all who wait without the lock. Nothing else would tell
+    /// that the controller stopped, a keyboard would only fall silent.
+    pub(super) fn attend(&mut self) -> ResultHC<()> {
+        if !self.halted && rd32(self.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+            self.switch_off("stopped by itself");
+        }
+        self.tend();
+        if self.halted { Err(HALTED) } else { Ok(()) }
     }
 
     /// Hand out what the controller reported, and end an abort.
