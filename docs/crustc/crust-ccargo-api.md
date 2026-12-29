@@ -401,6 +401,19 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Array length diagnostics inside vector macros
+
+On 29 December 2026 the anyOS 0.6.8375 x86-64 VM (6fe6ecbe7f40)
+ran `acargo build` on three nested fixed arrays for #2618. The
+[host test](../../libs/anyrc_tests/tests/05_typeck.rs)
+checks the same expressions in `vec!` and `alloc::vec!`. A fixed array
+inside a vector still needs a constant length. The guest marked
+`cap` at line 2, column 24, `max` at line 3, column 31 and the full
+`cap * max` at line 4, column 24. Replacing the lengths with 2, 3 and 4
+allowed the build to finish. These checks cover source tokens in a
+single file. The parser reconstructs nested delimiters without their
+original positions. The guest did not run the resulting program.
+
 ### Repeating a vector element at run time
 
 On 29 December 2026 the anyOS 0.6.8375 x86-64 VM (6fe6ecbe7f40)
