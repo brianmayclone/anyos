@@ -123,8 +123,24 @@ pub mod windows {
         })
     }
 
+    /// What is neither on drive C nor in the six folders appears below this
+    /// folder of the drive: `C:\anyOS\Volumes\STICK`. It exists only as a name.
+    pub const OUTSIDE: &str = "/anyOS";
+
+    /// The real path behind a name below [`OUTSIDE`].
+    pub fn outside(path: &str) -> Option<&str> {
+        let rest = below(path, OUTSIDE, true).filter(|_| normal(path))?;
+        Some(if rest.is_empty() { "/" } else { rest })
+    }
+
+    /// The one name on drive C of a real path that is not on this drive.
+    pub fn named(path: &str, account: Option<&Account>) -> String {
+        account.and_then(|account| shown(path, account))
+            .unwrap_or_else(|| format!("{OUTSIDE}{}", path.trim_end_matches('/')))
+    }
+
     /// The path on drive C of a real path in the six folders. Everything else
-    /// in `/Users/NAME` has no name there: `C:\Users\NAME` is the profile.
+    /// in `/Users/NAME` is outside: `C:\Users\NAME` is the profile.
     pub fn shown(path: &str, account: &Account) -> Option<String> {
         let rest = below(path, account.home(), true).filter(|_| normal(path))?;
         Some(format!("{}/{}", account.home(), change(rest, true, back(SAME))?))

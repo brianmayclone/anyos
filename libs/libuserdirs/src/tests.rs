@@ -67,6 +67,17 @@ fn windows_names() {
         assert_eq!(windows::real(path, &a), None, "{path}");
     }
     assert_eq!(windows::shown("/Users/anna/Projects/a", &a), None);
+    // Every other place has one name as well, and it leads back.
+    for (real, name) in [("/Users/anna/Projects/a", "/anyOS/Users/anna/Projects/a"), ("/Users/anna", "/anyOS/Users/anna"),
+        ("/Volumes/STICK/a.txt", "/anyOS/Volumes/STICK/a.txt"), ("/Users/bernd/Music", "/anyOS/Users/bernd/Music")] {
+        assert_eq!(windows::named(real, Some(&a)), name);
+        assert_eq!(windows::outside(name), Some(real));
+    }
+    assert_eq!(windows::named("/Users/anna/music/b", Some(&a)), "/Users/anna/Music/b");
+    assert_eq!((windows::named("/", None).as_str(), windows::outside("/ANYOS")), ("/anyOS", Some("/")));
+    for path in ["/anyOSx/a", "/anyOS/../Windows", "/Windows", ""] {
+        assert_eq!(windows::outside(path), None, "{path}");
+    }
 }
 
 #[test]
