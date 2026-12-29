@@ -40,7 +40,7 @@ __attribute__((noreturn, used)) static void start(void) {
         for (uint32_t i = 0; i < sizeof block; i++)
             block[i] = n;
         uint32_t sent = call(SYS_PRINT_RPC, 8, PRINTER, (uintptr_t)block, sizeof block);
-        say(sent == sizeof block ? "USED it\n" : "REFUSED it\n");
+        say(sent == sizeof block ? "USED it\n" : "NOT POSSIBLE\n");
         call(SYS_SLEEP, 20, 0, 0, 0);
     }
 #else
@@ -57,7 +57,7 @@ __attribute__((noreturn, used)) static void start(void) {
             if (n == sizeof block)
                 say(even(block, n) ? "USED it\n" : "DAMAGED\n");
         }
-        say("REFUSED it\n");
+        say("NOT POSSIBLE\n");
     }
 #endif
 }

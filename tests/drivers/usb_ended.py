@@ -23,6 +23,7 @@ from probe_disk import make_disk
 sys.path.append(str(REPO / "tests/drivers"))
 from bt_radio import (BULK, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, SET_CONFIG)
 from fat_files import add
+from qmp_mouse import pointer
 import usb_camera
 
 DEVICE = struct.pack("<BBHBBBBHHHBBBB", 18, 1, 0x200, 0, 0, 0, 64, 0x1209, 0x0002, 0x100, 0, 0, 0, 1)
@@ -122,7 +123,8 @@ def boot(args, disk, log, tmp, extra):
         "-drive", f"id=os,if=none,format=raw,file={disk},snapshot=on,cache=unsafe",
         "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-nic", "none", "-no-reboot",
         "-device", "qemu-xhci,id=usb", *extra,
-        "-serial", f"file:{log}", "-monitor", f"unix:{tmp}/monitor,server=on,wait=off"])
+        "-serial", f"file:{log}", "-monitor", f"unix:{tmp}/monitor,server=on,wait=off",
+        "-qmp", f"unix:{tmp}/qmp,server=on,wait=off"])
     for _ in range(100):
         if Path(f"{tmp}/monitor").exists():
             break
@@ -130,20 +132,37 @@ def boot(args, disk, log, tmp, extra):
     return vm
 
 
-def rounds(args, guest, log, name, ask):
+def permit(guest, log, mouse):
+    """Only a click can answer the question for a camera."""
+    path, blue = log.with_name("question.ppm"), bytes((0x15, 0x6d, 0xe1)) * 100
+    for _ in range(10):
+        time.sleep(1)
+        guest.send(f'screendump "{path}"')
+        pixels = path.read_bytes().partition(b"\n255\n")[2]
+        at = pixels.find(blue)
+        if at >= 0 and at % 3 == 0:
+            y, x = divmod(at // 3, 1024)
+            mouse((x + 50, y + 8), "left-down", "left-up")
+            # Back to the Terminal
+            mouse((500, 450), "left-down", "left-up")
+            return
+    raise TimeoutError("no question for the camera")
+
+
+def rounds(args, guest, log, name, mouse):
     for n in range(args.rounds + 1):
         if n:
             guest.command(f"killall {name}")
         if n or name != "spoold":
             guest.enter(f"/System/bin/{name} &")
-        if ask:
+        if mouse:
             guest.wait(rb"ASKED for it", 20)
-            guest.allow()
+            permit(guest, log, mouse)
         begin = time.monotonic()
         try:
             guest.wait(rb"USED it", 15)
         except TimeoutError:
-            print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'REFUSED it')} times")
+            print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
             return False
         print(f"round {n}: used after {time.monotonic() - begin:.1f} s", flush=True)
         # So that it is in the middle of the next one
@@ -202,7 +221,11 @@ def main():
             guest = Guest(vm, monitor, log, False)
             guest.start_preview()
             guest.login(False)
-            good = stick(args, guest, log) if not wire else rounds(args, guest, log, name, args.device == "camera")
+            if args.device == "camera":
+                with pointer(guest, f"{tmp}/qmp") as mouse:
+                    good = rounds(args, guest, log, name, mouse)
+            else:
+                good = rounds(args, guest, log, name, None) if wire else stick(args, guest, log)
         finally:
             vm.terminate()
             vm.wait(10)
