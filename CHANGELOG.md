@@ -6,13 +6,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - A [Windows clipboard test](tests/compat/windows_clipboard_data.md#clipboard-ownership-after-a-thread-returns) found that a PE32 worker can leave the clipboard locked in its process after returning (#1115).
 
-- anyMail checks and creates the assigned IMAP folder when a rule copies or moves mail within an account (#520).
+- anyMail checks and creates the assigned IMAP folder when a rule copies or moves mail within an account (#2649).
 
 - Added a [Win64 WGL screen check](docs/wxe/ui.md#first-wgl-swap-after-entering-fullscreen) that shows the first fullscreen swap at the old window size with softpipe (#1330).
 
 - A [Windows input test](docs/wxe/ui.md#keyboard-focus-on-attached-threads) found that a second thread on both PE32 and PE32+ can see the active window but read null keyboard focus after attaching its input queue (#1110). A separate test found that typing K into an edit control updated its text while the program saw only key up for the parent window.
 
-- anyMail applies read and star changes together for IMAP rules and stops undoing a rule if the server rejects those changes (#520).
+- anyMail applies read and star changes together for IMAP rules and stops undoing a rule if the server rejects those changes (#2648).
 
 - anyMail rules retry an IMAP copy only when the server reports a missing folder and the rule allows creating it (#2647).
 

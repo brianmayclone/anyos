@@ -1257,3 +1257,24 @@ fn rule_folder_does_not_cache_failure_or_create_without_list() {
     ));
     assert!(list.is_empty());
 }
+
+#[test]
+fn rule_flags_only_send_incremental_changes_for_the_requested_marks() {
+    use crate::message::*;
+    let unrelated = FLAG_ANSWERED | FLAG_DELETED | FLAG_DRAFT | FLAG_JUNK | FLAG_HAS_ATTACHMENT;
+    for (marks, names) in [
+        (FLAG_SEEN, r"\Seen"),
+        (FLAG_FLAGGED, r"\Flagged"),
+        (FLAG_SEEN | FLAG_FLAGGED, r"\Seen \Flagged"),
+    ] {
+        // A bare FLAGS would replace even server keywords unknown to anyMail.
+        let mut client = mailbox(&format!(
+            "> A0002 UID STORE 42 +FLAGS ({names})\r\n* 1 FETCH (UID 42 FLAGS (\\Answered $Work {names}))\r\nA0002 OK set\r\n\
+             > A0003 UID STORE 42 -FLAGS ({names})\r\n* 1 FETCH (UID 42 FLAGS (\\Answered $Work))\r\nA0003 OK unset\r\n"
+        ));
+        for undo in [false, true] {
+            imap_update::update(&mut client, 42, unrelated, undo, None).unwrap();
+            imap_update::update(&mut client, 42, marks | unrelated, undo, None).unwrap();
+        }
+    }
+}
