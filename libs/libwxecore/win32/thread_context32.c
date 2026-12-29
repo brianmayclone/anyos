@@ -64,6 +64,25 @@ static void from_old_layout(u8 *fx, const u32 *in) {
         for (u32 k = 0; k < 10; ++k) fx[32 + 16 * i + k] = ((const u8 *)(in + 7))[10 * i + k];
 }
 
+void wxe_read_fp(Context *out, const u8 *fx) {
+    if (out->flags & FLOATING) {
+        to_old_layout(out->fp, fx);
+        out->fp[27] = 0;
+    }
+    if (out->flags & EXTENDED) __builtin_memcpy(out->extended, fx, sizeof out->extended);
+}
+
+void wxe_write_fp(u8 *fx, const Context *in) {
+    if (in->flags & EXTENDED) {
+        // Use the processor's mask, never the one supplied by the handler.
+        u32 mask = *(u32 *)(fx + 28);
+        __builtin_memcpy(fx, in->extended, sizeof in->extended);
+        *(u32 *)(fx + 24) &= mask ? mask & 0xffff : 0xffbf;
+    } else if (in->flags & FLOATING) {
+        from_old_layout(fx, in->fp);
+    }
+}
+
 int WIN(GetThreadContext, 8) GetThreadContext(u32 thread, Context *out) {
     if (!out) return fail(BAD_POINTER);
     const u32 flags = out->flags;
@@ -81,8 +100,7 @@ int WIN(GetThreadContext, 8) GetThreadContext(u32 thread, Context *out) {
         out->edx = (u32)k.rdx, out->esi = (u32)k.rsi, out->edi = (u32)k.rdi;
     }
     if (flags & SEGMENTS) out->ds = out->es = out->gs = 0x2b, out->fs = 0x53;
-    if (flags & FLOATING) to_old_layout(out->fp, k.fx), out->fp[27] = 0;
-    if (flags & EXTENDED) __builtin_memcpy(out->extended, k.fx, sizeof k.fx);
+    wxe_read_fp(out, k.fx);
     if (flags & DEBUGGING) __builtin_memset(out->debug, 0, sizeof out->debug);
     return 1;
 }
@@ -107,8 +125,7 @@ int WIN(SetThreadContext, 8) SetThreadContext(u32 thread, const Context *in) {
         k.rax = in->eax, k.rbx = in->ebx, k.rcx = in->ecx;
         k.rdx = in->edx, k.rsi = in->esi, k.rdi = in->edi;
     }
-    if (flags & EXTENDED) __builtin_memcpy(k.fx, in->extended, sizeof k.fx);
-    else if (flags & FLOATING) from_old_layout(k.fx, in->fp);
+    wxe_write_fp(k.fx, in);
     return !!wxe_call(SUSPEND, thread, WRITE_CONTEXT, U(&k), 0);
 }
 

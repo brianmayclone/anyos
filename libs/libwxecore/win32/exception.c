@@ -171,6 +171,10 @@ static void dispatch(Saved *s, int fault) {
             r.args[i] = s->args[i];
     }
     Context c = capture(s);
+    // capture_fx aligns the saved register block down before FXSAVE.
+    u8 *fx = PTR((U(s) & ~15u) - 512);
+    c.flags |= 0x28; // FLOATING_POINT and EXTENDED_REGISTERS
+    wxe_read_fp(&c, fx);
     u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4);
     Pointers info = {&r, &c};
     int resume = dispatch_vectors(&vectors, &info);
@@ -222,11 +226,14 @@ static void dispatch(Saved *s, int fault) {
         report(0xc0000025);
         ExitProcess(0xc0000025);
     }
-    // Runtimes continue at another frame. The entry has saved the
-    // floating-point state below its aligned register block.
-    if (c.esp != U(s + 1) && fault)
-        wxe_continue(&c, PTR((U(s) & ~15u) - 512));
+    wxe_write_fp(fx, &c);
     if (c.esp != U(s + 1)) {
+        // IRETD and two saved registers need five words below ESP.
+        // Re-read StackLimit because the frame walk advanced low.
+        u32 limit = DWORD(teb() + 8);
+        if (c.esp >= 20 && c.esp - 20 >= limit && c.esp <= high &&
+            (c.esp <= U(&c) || c.esp - 20 >= U(&c + 1)))
+            wxe_continue(&c, fx);
         report(0xc0000028);
         ExitProcess(0xc0000028);
     }

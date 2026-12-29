@@ -16,6 +16,9 @@ typedef struct {
     Context *context;
 } Pointers;
 
+void wxe_read_fp(Context *out, const u8 *fx);
+void wxe_write_fp(u8 *fx, const Context *in);
+
 typedef struct Frame Frame;
 typedef int(__cdecl *Handler)(Record *, Frame *, Context *, void *);
 struct Frame {

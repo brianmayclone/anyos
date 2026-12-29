@@ -83,30 +83,38 @@ extern %2
     popfd
     ret 16
 %endmacro
-capture _RaiseException@16, _dispatch_raised
 capture _RtlUnwind@16, _dispatch_unwind
 
-; A PE32 data fault interrupts arbitrary user code, unlike a stdcall.
-; Keep floating-point/SIMD state intact if a handler resumes execution.
-; The kernel has installed five DWORDs in the RaiseException stack layout.
-global _Wxe32AccessViolation
-extern _dispatch_access
-_Wxe32AccessViolation:
+; Both a software exception and a fault can resume an interrupted thread.
+; The kernel supplies the same five DWORDs as a RaiseException call.
+%macro capture_fx 2
+global %1
+extern %2
+%1:
     pushfd
     pushad
     cld
     mov ebp, esp
     and esp, -16
     sub esp, 512
+    ; FXSAVE leaves reserved and software-owned bytes untouched.
+    mov edi, esp
+    xor eax, eax
+    mov ecx, 128
+    rep stosd
     fxsave [esp]
     push ebp
-    call _dispatch_access
+    call %2
     add esp, 4
     fxrstor [esp]
     mov esp, ebp
     popad
     popfd
     ret 16
+
+%endmacro
+capture_fx _RaiseException@16, _dispatch_raised
+capture_fx _Wxe32AccessViolation, _dispatch_access
 
 ; Continue at an arbitrary i386 CONTEXT. The frame for IRETD lies directly
 ; below the new stack pointer, so EFLAGS and EIP change together.
