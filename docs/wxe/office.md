@@ -1276,6 +1276,27 @@ OLE Automation.
 
 Test: `tests/compat/windows_automation_strings.c`.
 
+### Reopen a presentation from independent clients (#2679)
+
+Use a disposable offline guest with PowerPoint installed and no open Office
+sessions. Each client calls `Application.Quit`. Build the PE32+ client on
+the host with `tests/compat/build-pe-powerpoint-open.sh build/open2679.exe`.
+Place it at `/System/bin/open2679.exe` in the guest and put a known good
+one-slide presentation at `C:\Windows\Temp\reopen.pptx`.
+
+Run both clients in a single guest shell command to minimize the gap.
+
+```sh
+wxe run --status /System/bin/open2679.exe && wxe run --status /System/bin/open2679.exe
+```
+
+Once the first PowerPoint process has exited, run the single command again
+as a control. Each client should open the presentation read-only without a
+window, close it, quit and exit with 0. Check the three client exits and
+the separate `POWERPNT.EXE` launches in the serial log. Exit 17 alone is
+ambiguous. The failing Open call in #2679 produces both
+`ppt-open Open 80020009` and `ppt-open scode 80004005`.
+
 ### Courier New in Word, Excel and PowerPoint
 
 On 28 December 2026 the following scripted tests used Office 16.0.18025.20030
