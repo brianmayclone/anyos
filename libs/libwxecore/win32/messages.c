@@ -1637,6 +1637,7 @@ static int poll_native(uintptr_t painting, int mail) {
     leave();
     uint64_t event[6];
     int relative = 0, motion[2] = {0, 0};
+    uint64_t held = 0; // What the clip took from the position of a mouse event
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), mail, 0, 0);
     if (status == POLL_MAIL) peer_look(), status = 0;
@@ -1651,7 +1652,8 @@ static int poll_native(uintptr_t painting, int mail) {
     }
     if (status == 1) {
         relative = wxe_relative_mouse(event, motion);
-        wxe_confine_mouse(event);
+        if (!relative) wxe_capture_clipped(event);
+        held = wxe_confine_mouse(event);
         target_mouse(event);
         target_key(event);
         u32 message = event[1];
@@ -1725,7 +1727,8 @@ static int poll_native(uintptr_t painting, int mail) {
         }
         lent_mouse(event);
         relative = wxe_relative_mouse(event, motion);
-        wxe_confine_mouse(event);
+        if (!relative) wxe_capture_clipped(event);
+        held = wxe_confine_mouse(event);
         capture_mouse(event);
     }
 #endif
@@ -1749,9 +1752,11 @@ static int poll_native(uintptr_t painting, int mail) {
     }
     // Mouse lParam is client relative, but MSG.pt and GetMessagePos use
     // screen coordinates. Convert before taking the queue lock.
-    // A logical warp affects legacy messages, never the physical
+    // A logical warp or a clip affects legacy messages, never the physical
     // positions used to compute raw input deltas.
     uintptr_t raw_position = status == 1 ? event[3] : 0;
+    if (held)
+        raw_position = (u16)(raw_position + held) | ((u32)(u16)((raw_position >> 16) + (held >> 16)) << 16);
     int point[2] = {0, 0};
     int mouse = status == 1 && event[1] >= 0x200 && event[1] <= 0x20e;
     if (mouse) {

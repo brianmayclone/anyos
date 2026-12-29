@@ -31,6 +31,7 @@ static RawPointer raw_pointers[WINDOWS];
 // two slots for the mouse and keyboard so dispatch stays constant-time.
 enum { RAW_REGISTRATIONS = 128, RAW_SINKS = 0x1100 };
 static RawDevice registration[RAW_REGISTRATIONS];
+int wxe_raw_mouse(void) { return registration[0].usage != 0; }
 
 #ifdef _M_X64
 // WINDOW_CURSOR selects a native surface of the calling thread.

@@ -5,10 +5,15 @@
 
 // Native mouse events: apply the clip rectangle, or turn relative motion into
 // the position that the program expects and report whether it was relative.
-void wxe_confine_mouse(uint64_t *event);
+// The clip returns what it took away, packed like the position itself.
+uint32_t wxe_confine_mouse(uint64_t *event);
+// After an absolute move: ask for relative motion if the program needs it.
+void wxe_capture_clipped(const uint64_t *event);
 int wxe_relative_mouse(uint64_t *event, int *motion);
 // Under the window lock.
 int wxe_pointer_limited(void);
+// Whether the program reads the mouse as raw input.
+int wxe_raw_mouse(void);
 #ifdef _M_X64
 void wxe_reset_raw_request(void);
 int wxe_raw_mouse_for(uintptr_t window);

@@ -4,6 +4,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Windows games that hide the pointer, hold it in place and read raw mouse input now receive the full motion.
+- Windows of 32-bit Windows programs get the keyboard when they are activated, and programs can ask for it.
+- 32-bit Windows programs can find the DirectDraw adapter that belongs to a monitor. Arma 2 gets past its crash at startup but stops at DirectInput.
 - Steam no longer stays black on a virtual machine whose graphics card offers Vulkan.
 - anyOS Studio includes the C compiler in the tools it installs for a new anyOS app.
 - Removing one of two Windows programs with 32 and 64 bits keeps a system setting that both installed.
