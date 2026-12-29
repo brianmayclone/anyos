@@ -255,6 +255,12 @@ All other pictures showed rows 65–124. Each button had 11,813 pixels
 of its expected color. The window and service both exited with status 0.
 The 83-pixel shift was measured from the pictures at scale 1000.
 
+A separate offline 0.6.8685 run with the scroll delegate and ShortPage
+passed all 14 checks before and after the tap sequences. The 15 pictures
+matched the same row ranges and color counts. Both exits were zero.
+This run used a fixed 300-pixel viewport. The step after a viewport
+change from 317 to 400 pixels was checked separately on the host.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
