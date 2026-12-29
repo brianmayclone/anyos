@@ -304,6 +304,11 @@ After its yellow button appears, the second tap checks the Android offset
 of 900 and calls `clearView()`. Expect zero offset and content height,
 no scrolling in either direction and a blank 400×300 viewport.
 
+The offline 0.6.8685 run with PageClear confirmed the change from 900
+to 0 and both scroll limits. The red and yellow buttons each contained
+11,813 pixels of the expected color. After clearing, all 120,000 pixels
+of the viewport were black. The service and window exited with status 0.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
