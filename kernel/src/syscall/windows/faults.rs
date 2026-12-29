@@ -29,6 +29,11 @@ pub(super) fn close_page(page: u64) -> bool {
     helpers::is_user_range_writable(page, 8) && vm::protect_user_pages(page, page + PAGE_SIZE, 0)
 }
 
+/// The same for a stack that no thread runs on yet.
+pub(super) fn close_new_page(page: u64) -> bool {
+    helpers::is_user_range_writable(page, 8) && vm::protect_untouched_pages(page, page + PAGE_SIZE, 0)
+}
+
 pub(super) struct StackGuard {
     teb: u64,
     low: u64,

@@ -2472,6 +2472,16 @@ pub(crate) fn protect_user_pages(addr: u64, end: u64, prot: u64) -> bool {
     apply_user_protection(addr, end, prot, false)
 }
 
+/// The same for pages that the program has never touched, because it does not
+/// know their address yet. The kernel fills new pages through its own window,
+/// so a processor can only have guessed a translation from the pages beside
+/// them, and then the change counts there a little later. Asking all processors
+/// that run the program would take longer than everything else in the start of
+/// a thread.
+pub(crate) fn protect_untouched_pages(addr: u64, end: u64, prot: u64) -> bool {
+    change_user_protection(addr, end, prot, false).1
+}
+
 /// Let read-only pages of a shared object be copied on write. Each entry keeps
 /// its reference to the frame, which the fault handler drops with the copy.
 pub(crate) fn privatize_shared_pages(addr: u64, end: u64) {
