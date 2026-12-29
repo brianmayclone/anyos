@@ -253,6 +253,27 @@ We captured the private virtual display directly for the menu and play
 runs. This check covers a short round. It does not retest installation,
 audio, hardware rendering, frame rate or multiplayer (#2285).
 
+### Battlefield 2 demo on the 0.6.8685 release candidate
+
+We repeated the offline check on `5ba6077909d8` with the supplied WXE
+and window helper (#2285). The demo executable, renderer and both D3DX
+libraries matched the earlier test. We used software VirGL at 1024×768.
+
+Two preliminary host jobs ended with status 143. One stopped after the
+first game launch. In the other, the first game exited with status 0
+after a team kill and the host job stopped during relaunch. In a separate
+attempt, pressing Escape after **Map loaded** left **Instant Battle**
+and **Disconnect** visible at the last capture. The script timed out
+without confirming spawn selection.
+
+In a fresh guest we clicked **Join Game** on both launches, using the
+local **defaultPlayer** profile on relaunch. We entered **Gulf of Oman**
+twice. In each round, walking reduced the distance marker from 162 to
+153 metres. Firing reduced the magazine from 30 to 27. Reloading restored
+30 and reduced the reserve from six to five. Both game processes exited
+with status 0 after **Quit → Yes**. This covered two starts in the same
+guest session. We did not retest installation, audio or hardware rendering.
+
 ### OpenTTD save and reload
 
 On 29 December 2026 we tested the portable Windows x64 build of OpenTTD
