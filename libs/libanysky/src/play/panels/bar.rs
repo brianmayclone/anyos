@@ -3,9 +3,9 @@
 use super::*;
 
 /// From the right to the left.
-const SWITCHES: [(&str, Act); 12] = [
+const SWITCHES: [(&str, Act); 13] = [
     ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View), ("Logbuch", Act::Open(Window::Log)), ("LOTSE", Act::Open(Window::Lotse)),
-    ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Forschung", Act::Open(Window::Research)),
+    ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Gebäude", Act::Open(Window::Plants)), ("Forschung", Act::Open(Window::Research)),
     ("×4", Act::Speed(4)), ("×2", Act::Speed(2)), ("×1", Act::Speed(1)), ("II", Act::Speed(0)),
 ];
 
@@ -83,9 +83,6 @@ impl Draw<'_> {
             self.button(Area::new(x, by, w, bh), act, on, text);
             x -= 5.0 * k;
         }
-        if narrow {
-            self.text(Font::Text, 14.0 * k, by + 5.0 * k, GOLD, w.site.place().name);
-        }
         self.weather();
     }
 
@@ -102,7 +99,7 @@ impl Draw<'_> {
             Some((begin, _, n)) if begin - now.min(begin) < early => (format!("{} in {}", name(n), clock(begin - now.min(begin))), GOLD),
             _ => (format!("Tag {}, {}, Wind {} kW", now / weather::DAY + 1, if w.sun() > 0 { "hell" } else { "Nacht" }, w.wind()), INK),
         };
-        let text = if self.narrow() { text } else { format!("{}: {text}", w.site.place().name) };
+        let text = format!("{}: {text}", w.site.place().name);
         let wide = self.l.width(Font::Small, &text) + 20.0 * k;
         let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 6.0 * k, wide, self.high(Font::Small) + 10.0 * k);
         self.plate(a);

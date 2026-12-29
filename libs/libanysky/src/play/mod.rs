@@ -4,6 +4,7 @@
 pub mod act;
 mod control;
 pub mod panels;
+pub mod plants;
 pub mod session;
 pub mod settings;
 pub mod shelf;

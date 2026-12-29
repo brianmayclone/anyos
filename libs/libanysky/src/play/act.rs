@@ -39,6 +39,8 @@ pub enum Window {
     Trade,
     Report,
     Help,
+    /// All buildings of the isle.
+    Plants,
     /// The isles, the ships between them and the way to the stars.
     Isles,
     Ships,
@@ -75,6 +77,11 @@ pub enum Act {
     Do(Command),
     /// The chosen building.
     Switch,
+    /// In the list of buildings: what is shown, how far down, and one of them.
+    Filter(usize),
+    Rows(i32),
+    GoTo(u16),
+    SwitchListed(bool),
     Upgrade,
     Remove,
     /// A train for the chosen station.

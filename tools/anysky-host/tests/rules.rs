@@ -426,3 +426,22 @@ fn machines_leave_water_to_the_residents() {
     assert_eq!(w.people(1), 30);
     assert!(w.all().filter(|(_, b)| b.kind == Kind::House).all(|(_, b)| b.content & 1 == 1));
 }
+
+/// What the list of buildings tells must be what really happens.
+#[test]
+fn figures_are_true() {
+    let mut w = World::new(1);
+    w.anywhere = true;
+    let m = SIDE / 2;
+    w.run(Command::Build { kind: Kind::Condenser, x: m, y: m + 6, turn: 0 }).unwrap();
+    let n = w.all().find(|(_, b)| b.kind == Kind::Condenser).unwrap().0;
+    let b = w.building(n).unwrap();
+    // One drop in 3 seconds, as fast as there are hands.
+    assert_eq!((b.a_minute(Good::Water), w.busy(n)), (200 * u32::from(b.rate) / 1000, Some(b.rate)));
+    let (made, told) = (w.made[Good::Water as usize], b.a_minute(Good::Water));
+    w.advance(MINUTE);
+    let made = (w.made[Good::Water as usize] - made) as u32 * 10;
+    assert!(told > 0 && made.abs_diff(told) <= 10, "{made} made, {told} told");
+    w.run(Command::Switch { building: n }).unwrap();
+    assert_eq!((w.building(n).unwrap().a_minute(Good::Water), w.busy(n)), (0, Some(0)));
+}

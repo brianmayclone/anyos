@@ -147,8 +147,8 @@ fn every_building_has_its_button() {
     }
 }
 
-const WINDOWS: [Window; 17] = [
-    Window::Research, Window::Trade, Window::Help, Window::Isles, Window::Ships, Window::Space, Window::Lotse, Window::Rules, Window::Log,
+const WINDOWS: [Window; 18] = [
+    Window::Research, Window::Trade, Window::Help, Window::Plants, Window::Isles, Window::Ships, Window::Space, Window::Lotse, Window::Rules, Window::Log,
     Window::Menu, Window::New, Window::Saves, Window::Name, Window::Settings, Window::Sure(Sure::Delete(1)), Window::Sure(Sure::Leave(Leave::Quit)), Window::Report,
 ];
 
@@ -384,6 +384,51 @@ fn settings_stay_and_strange_ones_do_no_harm() {
     assert_eq!(open(&d).s.settings, t.s.settings);
     let odd = Settings::read("sound=3\nmusic=99\nsize=-1\n=\nfuture=7\nspeed\nkeep=2=2");
     assert_eq!((odd.get(Setting::Sound), odd.get(Setting::Music), odd.get(Setting::Size)), (3, 4, 0));
+}
+
+#[test]
+fn all_buildings_in_one_list() {
+    use libanysky::play::plants::{ALL, OFF, ROWS, TROUBLE};
+    use libanysky::rules::Command;
+    let mut t = Table::new([800.0, 600.0]);
+    t.s.world.anywhere = true;
+    for i in 0..12 {
+        t.s.world.stock = [100; libanysky::rules::goods::COUNT];
+        let _ = t.s.world.run(Command::Build { kind: Kind::Condenser, x: 22 + i % 6 * 3, y: 22 + i / 6 * 3, turn: 0 });
+    }
+    let count = t.s.world.all().count();
+    assert!(count > ROWS + 2);
+    t.s.input(Input::Key(Key::Char('g'), true));
+    t.frame();
+    assert_eq!(t.s.listed(ALL).len(), count);
+    let shown = |t: &Table| t.s.spots.iter().filter_map(|s| if let Act::GoTo(n) = s.1 { Some(n) } else { None }).collect::<Vec<_>>();
+    assert_eq!(shown(&t).len(), ROWS);
+
+    // The wheel moves the list to its end and not the camera.
+    let far = t.s.cam.goal.3;
+    let row = t.s.spots.iter().find(|s| matches!(s.1, Act::GoTo(_))).unwrap().0;
+    t.s.input(Input::Move(row.x + 5.0, row.y + 5.0));
+    (0..50).for_each(|_| t.s.input(Input::Wheel(-1.0)));
+    t.frame();
+    assert_eq!((t.s.cam.goal.3, shown(&t)), (far, t.s.listed(ALL)[count - ROWS..].to_vec()));
+
+    let on = |t: &Table, n: u16| t.s.world.building(n).unwrap().on;
+    let n = t.s.spots.iter().find_map(|s| if let Act::Do(Command::Switch { building: n }) = s.1 { Some(n) } else { None }).unwrap();
+    t.press(Act::Do(Command::Switch { building: n }));
+    assert!(!on(&t, n) && t.s.window == Some(Window::Plants));
+    assert_eq!(t.s.listed(OFF), [n]);
+    assert!(!t.s.listed(TROUBLE).contains(&n), "what is off on purpose is no trouble");
+
+    // Supply holds the condensers.
+    t.press(Act::Do(Command::Switch { building: n }));
+    t.press(Act::Filter(4));
+    t.press(Act::SwitchListed(false));
+    assert!(t.s.listed(4).iter().all(|n| !on(&t, *n)) && on(&t, 1), "only what is in the list");
+    t.press(Act::SwitchListed(true));
+    assert!(t.s.listed(OFF).is_empty());
+    let n = shown(&t)[0];
+    t.press(Act::GoTo(n));
+    assert_eq!((t.s.chosen, t.s.window), (Some(n), None));
 }
 
 #[test]

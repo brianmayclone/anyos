@@ -38,6 +38,9 @@ pub struct Session {
     pub turn: u8,
     pub group: Option<usize>,
     pub window: Option<Window>,
+    /// Which buildings the list shows, and from which row on.
+    pub filter: usize,
+    pub(super) row_at: usize,
     pub chosen: Option<u16>,
     pub speed: u32,
     pub signal: bool,
@@ -120,7 +123,7 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, chosen: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, filter: 0, row_at: 0, chosen: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
@@ -154,6 +157,7 @@ impl Session {
         (self.tool, self.chosen, self.window, self.report, self.pulled) = (None, None, None, None, None);
         (self.speed, self.signal, self.rest, self.unsaved) = (1, false, 0.0, 0.0);
         (self.page, self.place, self.ship, self.entry) = (0, Site::Home, None, 0);
+        (self.filter, self.row_at) = (0, 0);
         self.toasts.clear();
         self.look_home();
     }
@@ -267,6 +271,7 @@ impl Session {
                     self.pulled = None;
                 }
             }
+            Input::Wheel(d) if self.scrolls() => self.scroll(if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { -2 } else { 2 }),
             Input::Wheel(d) if !self.title => self.cam.goal.3 *= if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 0.87 } else { 1.15 },
             Input::Wheel(_) => {}
             Input::Text(c) => {
@@ -322,6 +327,7 @@ impl Session {
                 'r' => self.turn = (self.turn + 1) % 4,
                 'x' => self.act(Act::Pick(Tool::Clear)),
                 'f' => self.act(Act::Open(Window::Research)),
+                'g' => self.act(Act::Open(Window::Plants)),
                 'h' => self.act(Act::Open(Window::Trade)),
                 'k' => self.act(Act::Open(Window::Isles)),
                 'l' => self.act(Act::Open(Window::Lotse)),

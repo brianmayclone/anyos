@@ -37,6 +37,10 @@ impl Session {
                 self.run(command);
             }
             Act::Switch | Act::Upgrade | Act::Train(_) | Act::SellTrain | Act::Remove => self.at_chosen(act),
+            Act::Filter(n) => self.show_filter(n),
+            Act::Rows(by) => self.scroll(by),
+            Act::GoTo(n) => self.go_to(n),
+            Act::SwitchListed(on) => self.switch_listed(on),
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
             Act::Place(site) => self.place = site,
             Act::Ship(n) => self.ship = Some(n),

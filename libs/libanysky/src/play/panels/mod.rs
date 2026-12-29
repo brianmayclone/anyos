@@ -21,7 +21,7 @@ use crate::rules::ships::{self, Class};
 use crate::rules::sites::{self, Site};
 use crate::rules::space::{self, Mission};
 use crate::rules::trade::Order;
-use crate::rules::{goals, story, weather, Command, Refused, World};
+use crate::rules::{goals, story, weather, Command, Refused};
 use crate::math::{cos, floor, mix, sin};
 use crate::view::dress::Part;
 use crate::view::letters::{Font, Letters};
@@ -32,6 +32,7 @@ mod books;
 mod chosen;
 mod isles;
 mod mind;
+mod plants;
 mod start;
 mod tools;
 
@@ -67,6 +68,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Trade) => d.trade(),
         Some(Window::Report) => d.report(),
         Some(Window::Help) => d.help(),
+        Some(Window::Plants) => d.plants(),
         Some(Window::Isles) => d.isles(),
         Some(Window::Ships) => d.ships(),
         Some(Window::Space) => d.space(),

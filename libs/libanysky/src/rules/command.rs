@@ -114,7 +114,7 @@ impl World {
             Command::Platform { x, y } => self.platform(x, y)?,
             Command::Clear { x, y } => self.clear(x, y)?,
             Command::Switch { building } => {
-                let b = self.building_mut(building).filter(|b| b.kind.spec().workers > 0 || b.kind == Kind::SynthHall).ok_or(Refused::Nothing)?;
+                let b = self.building_mut(building).filter(|b| b.kind.switched()).ok_or(Refused::Nothing)?;
                 b.on = !b.on;
                 b.paused = 0;
                 self.lay_out();

@@ -7,6 +7,7 @@ pub mod carts;
 pub mod command;
 pub mod energy;
 pub mod farms;
+pub mod figures;
 pub mod goals;
 pub mod goods;
 pub mod island;

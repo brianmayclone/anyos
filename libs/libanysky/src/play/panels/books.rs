@@ -124,7 +124,7 @@ impl Draw<'_> {
             ("R", "Gebäude drehen"),
             ("Tab", "Signalansicht: Grün läuft, Bernstein wartet, Rot steht"),
             ("X", "abreißen"),
-            ("F, H, K", "Forschung, Handel, Karte der Inseln"),
+            ("F, H, G, K", "Forschung, Handel, alle Gebäude, Karte der Inseln"),
             ("L und B", "LOTSE und das Logbuch"),
             ("1 bis 6", "Gruppen der Werkzeuge"),
             ("Leertaste", "Zeit anhalten"),
