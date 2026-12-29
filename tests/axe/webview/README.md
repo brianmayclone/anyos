@@ -330,6 +330,13 @@ to 217 before returning. The next tap checks that position and pages up.
 The host probe also checks the two absolute frames and a following
 relative step before the outer Android notification returns.
 
+The offline 0.6.8685 PageListener run confirmed 217 → 517 → 217 in
+the callback. The next tap verified 217 again before paging up. The
+three pictures showed red, green and red at y centers 94, 177 and 94,
+each with 11,813 pixels of the expected color. The intermediate offset
+517 was checked in the callback only. Window and service exited with
+status 0.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
