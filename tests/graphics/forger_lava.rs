@@ -125,14 +125,61 @@ fn a_lake_stays_as_it_is_until_somebody_opens_it() {
     assert_eq!(s.world.get_block(0, Y - 1, 0), LAVA, "the lake has not lost anything");
 }
 
+fn spread(s: &Sim) -> Option<i32> {
+    s.world.modifications.iter().filter(|(_, id)| matches!(**id, LAVA | BASALT)).map(|((x, _, z), _)| x.abs() + z.abs()).max()
+}
+
 #[test]
 fn it_creeps_only_a_few_blocks_over_level_ground() {
     let mut s = floor();
     s.world.set_block(0, Y, 0, LAVA);
     s.world.modifications.remove(&(0, Y, 0));
     run(&mut s, 25.0);
-    let far = s.world.modifications.iter().filter(|(_, id)| matches!(**id, LAVA | BASALT)).map(|((x, _, z), _)| x.abs() + z.abs()).max();
-    assert_eq!(far, Some(lava::REACH as i32));
+    assert_eq!(spread(&s), Some(lava::REACH as i32));
+}
+
+#[test]
+fn a_stream_loses_its_extra_reach_when_the_eruption_ends() {
+    let mut s = floor();
+    let mut lava = lava::Lava::new(s.world.seed);
+    let mut v = Volcano { pos: [0, 0, 0], way: [1.0, 0.0], seed: 164 };
+    v.pos[1] = Y + 1 - v.brim();
+    // Let the lava fall into a closed well, then open it after the eruption.
+    for &[x, _, z] in &physics::SIDES[2..] {
+        s.world.set_block(x, Y, z, STONE);
+    }
+    s.world.set_block(0, Y + 1, 0, LAVA);
+    s.world.modifications.remove(&(0, Y + 1, 0));
+    lava.step(&mut s.world, &[v], 0.0, DT);
+    assert_eq!(s.world.get_block(0, Y, 0), LAVA);
+    s.world.set_block(1, Y, 0, AIR);
+    for _ in 0..(10.0 / DT) as usize {
+        lava.step(&mut s.world, &[], 0.0, DT);
+    }
+    assert_eq!(spread(&s), Some(lava::REACH as i32));
+}
+
+#[test]
+fn a_fed_column_spills_onto_a_ledge_but_not_into_thin_air() {
+    let mut s = floor();
+    let mut lava = lava::Lava::new(s.world.seed);
+    let v = Volcano { pos: [30, Y - 20, 0], way: [-1.0, 0.0], seed: 164 };
+    // Two flowing blocks on the slope, outside the natural crater.
+    s.world.set_block(0, Y, 0, LAVA);
+    s.world.set_block(0, Y + 1, 0, LAVA);
+    s.world.set_block(1, Y, 0, STONE);
+    s.world.set_block(1, Y + 1, 0, STONE);
+    let mut advance = |w: &mut World| {
+        for _ in 0..(2.0 / DT) as usize {
+            lava.step(w, &[v], 0.0, DT);
+        }
+    };
+    advance(&mut s.world);
+    assert_eq!(s.world.get_block(-1, Y + 1, 0), AIR);
+    s.world.set_block(1, Y + 1, 0, AIR);
+    advance(&mut s.world);
+    assert_eq!(s.world.get_block(1, Y + 1, 0), LAVA);
+    assert_eq!(s.world.get_block(-1, Y + 1, 0), AIR);
 }
 
 #[test]
@@ -220,6 +267,22 @@ fn every_volcano_wakes_up_several_times_a_year() {
     }
 }
 
+/// Only the stream connected to the crater counts, not the lumps that fly out.
+fn runout(w: &World, v: &Volcano) -> (f32, i32) {
+    let mut seen = std::collections::HashSet::new();
+    let mut front = vec![[v.pos[0], v.brim(), v.pos[2]]];
+    let (mut far, mut low) = (0.0f32, v.brim());
+    while let Some(cell @ [x, y, z]) = front.pop() {
+        if !seen.insert(cell) || w.modifications.get(&(x, y, z)) != Some(&LAVA) {
+            continue;
+        }
+        far = far.max(v.far(x, z));
+        low = low.min(y);
+        front.extend(physics::SIDES.map(|side| physics::step(cell, side)));
+    }
+    (far, low)
+}
+
 #[test]
 fn an_eruption_from_the_first_smoke_to_cold_stone() {
     for seed in [42, 164] {
@@ -228,23 +291,27 @@ fn an_eruption_from_the_first_smoke_to_cold_stone() {
         with(&mut s, &me, 3.0);
         assert!(s.volcanoes.awake.is_empty() && count(&s, LAVA) == 0);
         assert_eq!(s.volcanoes.call(&s.world, me[0].pos).map(|w| w.pos), Some(v.pos));
-        with(&mut s, &me, RUMBLES - 2.0);
+        let lead = 2;
+        with(&mut s, &me, RUMBLES - lead as f32);
         assert_eq!(s.volcanoes.awake[0].stage(), Stage::Rumbles);
         assert_eq!(count(&s, LAVA), 0, "only smoke so far");
         let begin = std::time::Instant::now();
-        let (mut most, mut lumps, mut far) = (0, 0, 0.0f32);
-        for _ in 0..SPITS as usize {
+        let (mut most, mut lumps) = (0, 0);
+        for second in 1..=SPITS as usize {
             with(&mut s, &me, 1.0);
+            if second == lead + 60 {
+                let (far, _) = runout(&s.world, &v);
+                println!("{seed}: stream after 60 seconds reaches {far} blocks");
+                assert!(far > 50.0, "{seed}: only {far} blocks after 60 seconds");
+            }
             most = most.max(s.volcanoes.flowing());
             lumps = lumps.max(s.bodies.cubes.iter().filter(|c| c.id == LAVA && c.half > 0.4).count());
         }
         println!("{seed}: a step takes {:?}", begin.elapsed() / (SPITS / DT) as u32);
-        let hot: Vec<Cell> = s.world.modifications.iter().filter(|(_, id)| **id == LAVA).map(|(c, _)| [c.0, c.1, c.2]).collect();
-        let low = hot.iter().map(|c| c[1]).min().unwrap();
-        hot.iter().for_each(|c| far = far.max(v.far(c[0], c[2])));
-        println!("{seed}: {} cells of lava, {most} flowing, down to {low} of {}, {far} blocks out, {lumps} lumps in the air", hot.len(), v.pos[1]);
-        assert!((120..=lava::MOST + 80).contains(&most) && lumps > 1);
-        assert!(low < v.edge() - 25 && far > 40.0, "the streams come down the slope");
+        let (far, low) = runout(&s.world, &v);
+        println!("{seed}: {most} flowing, down to {low} of {}, {far} blocks out, {lumps} lumps in the air", v.pos[1]);
+        assert!((120..=lava::ERUPTION_MOST + 80).contains(&most) && lumps > 1);
+        assert!(low < v.pos[1] + 10 && far > 65.0, "{seed}: down to {low} and {far} blocks out");
         assert_eq!(s.world.get_block(v.pos[0], v.brim(), v.pos[2]), LAVA, "the crater is full");
         let stay = s.world.lines.volcano(v.pos[0], v.pos[2]);
         assert_eq!(stay, Some(v));
@@ -325,4 +392,63 @@ fn above(w: &World, v: &Volcano, path: &str) {
         out.extend([r, g, b].map(|c| (c * light * 255.0).clamp(0.0, 255.0) as u8));
     }
     std::fs::write(path, out).unwrap();
+}
+
+/// A player exposes the side of the lava lake, with more lava below the opening.
+#[test]
+fn digging_into_the_crater_opens_a_stream() {
+    // Here the wall and the lava are on opposite sides of a chunk boundary.
+    let (mut s, v) = volcano(6);
+    let [x, _, z] = v.pos;
+    let y = v.rests() - 1;
+    let lip = x + 8;
+    assert_eq!(lip.rem_euclid(16), 0);
+    assert_eq!(s.world.get_block(lip - 1, y - 1, z), LAVA);
+    let open = |sim: &mut Sim| {
+        let by = [lip as f32 + 6.5, y as f32, z as f32 + 0.5];
+        for dx in (0..4).rev() {
+            sim.dig([lip + dx, y, z], by);
+            assert_eq!(sim.world.get_block(lip + dx, y, z), AIR);
+        }
+    };
+    open(&mut s);
+    let edits = s.world.modifications.clone();
+    let check = |sim: &mut Sim| {
+        run(sim, 3.0);
+        for dx in 0..4 {
+            assert_eq!(sim.world.get_block(lip + dx, y, z), LAVA, "outlet at {dx}");
+        }
+    };
+    check(&mut s);
+    // Save before the first flow step, then load either side first.
+    for first in [lip, lip - 1] {
+        let mut w = World::with_land(s.world.seed, land::NEWEST);
+        w.modifications = edits.clone();
+        w.generate_chunk(first >> 4, z >> 4);
+        let mut saved = Sim::new(w);
+        run(&mut saved, 1.0);
+        saved.world.ensure_chunks_around(x, z, 2);
+        check(&mut saved);
+    }
+
+    // When the lake rose, the source itself was saved too, before or
+    // after the opening in the ordered list of edits.
+    for dx in [-1, 1] {
+        let mut w = World::with_land(s.world.seed, land::NEWEST);
+        w.modifications.insert((x + dx, v.rests() + 1, z), LAVA);
+        w.modifications.insert((x, v.rests() + 1, z), AIR);
+        w.ensure_chunks_around(x, z, 1);
+        let mut sim = Sim::new(w);
+        run(&mut sim, 1.0);
+        assert_eq!(sim.world.get_block(x, v.rests() + 1, z), LAVA);
+    }
+
+    let (mut active, _) = volcano(6);
+    let me = [below(&v, 40.0)];
+    active.volcanoes.call(&active.world, me[0].pos);
+    with(&mut active, &me, RUMBLES + 80.0);
+    assert!(active.volcanoes.flowing() >= lava::MOST);
+    open(&mut active);
+    with(&mut active, &me, 3.0);
+    assert_eq!(active.world.get_block(lip + 3, y, z), LAVA, "the full crater also drains");
 }
