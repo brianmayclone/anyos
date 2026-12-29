@@ -953,8 +953,7 @@ pub(super) fn uas_streams_ready(addr: u8, pipes: super::uas::Pipes) -> bool {
     })
 }
 
-/// xHCI tracks data toggles in its endpoint contexts. A bulk request
-/// crossing a 64 KiB DMA boundary must use two chained Normal TRBs.
+/// xHCI tracks data toggles in its endpoint contexts.
 pub fn bulk_transfer(
     dev_addr: u8,
     _speed: UsbSpeed,
@@ -964,51 +963,10 @@ pub fn bulk_transfer(
     data_phys: u64,
     len: usize,
 ) -> ResultHC<usize> {
-    bulk_for_slot(
-        None, dev_addr, _speed, endpoint, max_packet, _toggle, data_phys, len,
-    )
-}
-
-fn bulk_for_slot(
-    expected: Option<u64>,
-    dev_addr: u8,
-    _speed: UsbSpeed,
-    endpoint: u8,
-    max_packet: u16,
-    _toggle: &mut u8,
-    data_phys: u64,
-    len: usize,
-) -> ResultHC<usize> {
-    let dci = endpoint_dci(endpoint)?;
-    if len == 0 {
-        return Ok(0);
-    }
     if max_packet == 0 || len > 65536 || data_phys.checked_add(len as u64).is_none() {
         return Err("xHCI: invalid bulk transfer size");
     }
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.owner_mut(dev_addr).ok_or("xHCI not initialized")?;
-    let idx = ctrl.slot(dev_addr)?;
-    if expected.is_some_and(|s| s != ctrl.slots[idx].attachment) {
-        return Err("xHCI: attachment changed");
-    }
-    let first = len.min(65536 - (data_phys & 0xffff) as usize);
-    let common = TRB_NORMAL << 10 | if endpoint & 0x80 != 0 { TRB_ISP } else { 0 };
-    let mut td = [Trb {
-        param: data_phys,
-        status: first as u32,
-        ctrl: common | TRB_IOC,
-    }; 2];
-    let mut count = 1;
-    if first < len {
-        let packets = len.div_ceil(max_packet as usize) - first / max_packet as usize;
-        td[0].status |= (packets.min(31) as u32) << 17;
-        td[0].ctrl = common | TRB_CH;
-        td[1].param += first as u64;
-        td[1].status = (len - first) as u32;
-        count = 2;
-    }
-    ctrl.transfer(idx, dci, &td[..count], len)
+    patient_transfer(dev_addr, endpoint, data_phys, len, 1000)
 }
 
 /// Transfer between physical memory and a bulk endpoint without holding the
@@ -1016,78 +974,86 @@ fn bulk_for_slot(
 /// need seconds, and the lock keeps interrupts of this processor off.
 /// After `limit` milliseconds without an end the device is given up.
 pub(crate) fn patient_transfer(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
-    let mut done = 0;
-    while done < len {
-        // One request must not cross 64 KiB.
-        let at = phys + done as u64;
-        let part = (len - done).min(65536 - (at & 0xffff) as usize);
-        let got = patient_part(addr, ep, at, part, limit)?;
-        done += got;
-        if got < part {
-            break;
-        }
+    if len == 0 {
+        return Ok(0);
     }
-    Ok(done)
+    talk::Device::find(addr)?.bulk(ep, phys, len, limit)
 }
 
-fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
-    let dci = endpoint_dci(ep)?;
-    let device = talk::Device::find(addr)?;
-    device.with(|ctrl, idx| {
-        let slot = &mut ctrl.slots[idx];
-        let id = slot.id;
-        let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some()
-            || !matches!(ring.receive, Receive::Idle)
-        {
-            return Err("bulk endpoint unavailable");
-        }
-        let stream = u32::from(ring.stream_contexts.is_some());
-        let trb = ring.submit(&[Trb {
-            param: phys,
-            status: len as u32,
-            ctrl: TRB_NORMAL << 10 | TRB_IOC | if ep & 0x80 != 0 { TRB_ISP } else { 0 },
-        }]);
-        ring.receive = Receive::Waiting { trb, bytes: len };
-        ctrl.doorbell(id, dci as u32 | stream << 16);
-        Ok(())
-    })?;
-    let wait = talk::Wait::new();
-    let limit = if wait.sleeps { limit } else { limit.min(5000) };
-    loop {
-        let got = device.with(|ctrl, idx| {
-            ctrl.attend()?;
-            let id = ctrl.slots[idx].id;
-            let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
-            match ring.receive {
-                Receive::Ready(n) => {
-                    ring.receive = Receive::Idle;
-                    return Ok(Some(n));
-                }
-                Receive::Failed => {
-                    // The endpoint stands still. Skip the request, so that the
-                    // next one runs once the device is ready again.
-                    ring.receive = Receive::Idle;
-                    let dequeue = ring.next_ptr() | ring.cycle as u64;
-                    if ring.stream_contexts.is_none() {
-                        ctrl.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
-                        ctrl.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
-                    }
-                    return Err("xHCI: bulk transfer failed");
-                }
-                _ => Ok(None),
+impl talk::Device {
+    fn bulk(self, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
+        let mut done = 0;
+        while done < len {
+            // One request must not cross 64 KiB.
+            let at = phys + done as u64;
+            let part = (len - done).min(65536 - (at & 0xffff) as usize);
+            let got = self.part(ep, at, part, limit)?;
+            done += got;
+            if got < part {
+                break;
             }
+        }
+        Ok(done)
+    }
+
+    fn part(self, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
+        let dci = endpoint_dci(ep)?;
+        self.with(|ctrl, idx| {
+            let slot = &mut ctrl.slots[idx];
+            let id = slot.id;
+            let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+            if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some()
+                || ring.lent.is_some() || !matches!(ring.receive, Receive::Idle)
+            {
+                return Err("bulk endpoint unavailable");
+            }
+            let stream = u32::from(ring.stream_contexts.is_some());
+            let trb = ring.submit(&[Trb {
+                param: phys,
+                status: len as u32,
+                ctrl: TRB_NORMAL << 10 | TRB_IOC | if ep & 0x80 != 0 { TRB_ISP } else { 0 },
+            }]);
+            ring.receive = Receive::Waiting { trb, bytes: len };
+            ctrl.doorbell(id, dci as u32 | stream << 16);
+            Ok(())
         })?;
-        if let Some(n) = got {
-            return Ok(n);
+        let wait = talk::Wait::new();
+        let limit = if wait.sleeps { limit } else { limit.min(5000) };
+        loop {
+            let got = self.with(|ctrl, idx| {
+                ctrl.attend()?;
+                let id = ctrl.slots[idx].id;
+                let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+                match ring.receive {
+                    Receive::Ready(n) => {
+                        ring.receive = Receive::Idle;
+                        return Ok(Some(n));
+                    }
+                    Receive::Failed => {
+                        // The endpoint stands still. Skip the request, so that the
+                        // next one runs once the device is ready again.
+                        ring.receive = Receive::Idle;
+                        let dequeue = ring.next_ptr() | ring.cycle as u64;
+                        if ring.stream_contexts.is_none() {
+                            ctrl.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
+                            ctrl.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
+                        }
+                        return Err("xHCI: bulk transfer failed");
+                    }
+                    _ => Ok(None),
+                }
+            })?;
+            if let Some(n) = got {
+                return Ok(n);
+            }
+            // The controller may still use the memory. Take the device away.
+            if wait.passed(limit) {
+                crate::serial_println!("  xHCI: no answer from device {} for {} ms, given up", self.attachment, limit);
+                self.give_up();
+                return Err("xHCI: completion timeout");
+            }
+            wait.rest();
         }
-        // The controller may still use the memory. Take the device away.
-        if wait.passed(limit) {
-            crate::serial_println!("  xHCI: no answer from device {} for {} ms, given up", addr, limit);
-            device.give_up();
-            return Err("xHCI: completion timeout");
-        }
-        wait.rest();
     }
 }
 

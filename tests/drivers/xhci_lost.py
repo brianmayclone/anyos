@@ -67,7 +67,8 @@ def main():
             "-drive", f"if=pflash,readonly=on,format=raw,file={args.firmware}",
             "-drive", f"if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}",
             "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
-            "-drive", "if=none,id=slow,driver=null-co,size=64M,read-zeroes=on,throttling.iops-total=4",
+            # Not by throttling, whose clock stands still while the debugger is there.
+            "-drive", "if=none,id=slow,driver=null-co,size=64M,read-zeroes=on,latency-ns=250000000",
             "-device", "qemu-xhci,id=usb", "-device", "usb-kbd,bus=usb.0"])
         try:
             with socket.socket(socket.AF_UNIX) as sock:
