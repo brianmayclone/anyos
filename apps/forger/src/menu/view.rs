@@ -182,6 +182,7 @@ impl View<'_> {
     #[allow(clippy::too_many_arguments)]
     fn line(&mut self, x: i32, y: i32, w: i32, hint: &str, text: &mut String, most: usize, hidden: bool) -> bool {
         let (chosen, _) = self.control(x, y, w, 34);
+        crate::touch::field([x, y, w, 34], chosen);
         if chosen {
             self.writing = true;
             if self.input.erase {

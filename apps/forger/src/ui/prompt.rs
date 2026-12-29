@@ -32,6 +32,7 @@ pub fn draw(s: &GameState) {
     let (w, h) = (s.canvas_w as i32, s.canvas_h as i32);
     let p = Painter::new(&s.canvas);
     let wide = if line.starts_with('/') { (w - 16).min(620) } else { w / 2 };
+    crate::touch::field([8, h - base(s), wide, 24], true);
     p.fill(8, h - base(s), wide, 24, 6, 0xB0101418);
     p.text(14, h - base(s) + 5, SIZE, 0xFFFFFFFF, &format!("{}_", line));
     let hints = console::hints(s);

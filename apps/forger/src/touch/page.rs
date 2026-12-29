@@ -74,3 +74,12 @@ pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
     }
     0
 }
+
+/// Left, top, width, height, selected. A zero width marks the end.
+#[no_mangle]
+pub extern "C" fn forger_field(index: usize, part: usize) -> i32 {
+    if index >= super::COUNT.load(Relaxed) {
+        return 0;
+    }
+    super::FIELDS[index].get(part).map_or(0, |v| v.load(Relaxed))
+}

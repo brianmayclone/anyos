@@ -715,6 +715,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
 }
 
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
+    crate::touch::clear_fields();
     if let Some(intro) = &s.intro {
         return crate::intro::draw(&crate::paint::Painter::new(&s.canvas), intro);
     }

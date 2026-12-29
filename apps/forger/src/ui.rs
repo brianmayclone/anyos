@@ -274,6 +274,7 @@ pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek
 fn draw_seek(p: &Painter, table: &Table, page: u8, seek: &Seek, age: u32) -> i32 {
     let [(x, wide), shows @ ..] = seek_places(table, page);
     let y = table.y + SEEK.0;
+    crate::touch::field([x, y, wide, SEEK.1], seek.writes);
     p.fill(x, y, wide, SEEK.1, 7, 0x70000000);
     p.frame(x, y, wide, SEEK.1, 7, 1.0, if seek.writes { ACCENT } else { 0x48FFFFFF });
     // The end of what is written stays in view.
