@@ -4,7 +4,8 @@
 // caller and is sent here, outside the queue lock.
 DISPATCH_IMPORT uintptr_t WxeSetFocus(uintptr_t);
 // The focus in the top-level window of the given window. 0 stands for the
-// newest one of the thread, which can be a hidden helper.
+// thread's foreground surface, or its only visible one during activation.
+// Ambiguous requests fall back to the newest surface.
 DISPATCH_IMPORT uintptr_t WxeGetFocus(uintptr_t);
 typedef struct {
     u32 tid;
@@ -66,7 +67,7 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     leave();
     if (!current) return old;
     if (h && !IsWindow(h)) return fail(1400);
-    // NULL addresses the newest surface on this thread. Release native
+    // NULL selects the same surface as an unaddressed query. Release native
     // focus only if that surface still reports the control we just left.
     if (h || (old && WxeGetFocus(0) == old)) WxeSetFocus(h);
     uintptr_t host = WxeGetFocus(h);

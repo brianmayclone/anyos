@@ -898,12 +898,11 @@ after `SetFocus(NULL)`. With NULL, PE32+ reported no focus but still
 sent command 43 between the parent's key down and key up. It exited
 32. PE32 exited 0. Both parent controls passed.
 
-The PE32+ wrapper now forwards the release when the thread's newest
-surface still reports the control being left. This avoids clearing
+The PE32+ wrapper forwards the release when the default surface for
+the thread still reports the control being left. This avoids clearing
 another surface just because it was created more recently. The host
-must support clearing focus as in #2726. We tested one top-level
-window per thread. Releasing a control on an older surface while a
-newer helper window exists remains unverified.
+must support clearing focus as in #2726. This first test used one top-level
+window per thread.
 
 Changing only WXE for the same pair of tests gave two exits of 0.
 Two more tests repeated the NULL call and restored focus to the radio.
@@ -912,6 +911,38 @@ presses produced one command from radio 43. All eight parent or NULL
 passes showed both key transitions on the parent and no command in
 three seconds. The NULL check permits no key messages at all, so the
 observed pairs were also checked in the log.
+
+#### Focus with a newer hidden helper (#2767)
+
+On the #2766 overlay we created a second, hidden top-level window on
+the same thread before focusing the original radio. PE32 reported
+NULL before the first Space press even though the radio was checked
+(exit 91). PE32+ initially reported the radio and its checked state,
+but Space still activated it after two NULL calls (exit 32). Both
+single-window controls passed.
+
+For focus queries and releases with a zero target the kernel now
+prefers the calling thread's visible foreground window. During
+activation it can use the sole visible window. If neither identifies
+a window, the previous creation-order fallback remains. An explicit
+handle still selects its own surface. Pointer history does not decide
+keyboard focus.
+
+We repeated the four programs with the same WXE, WXEUI and libanyui
+on clean 0.6.8685, changing the private kernel with #2726 to include
+this selection rule. All four exited 0. Both helper cases started
+with the radio focused and checked. Across the four programs the
+twelve focused presses each produced one radio command between down
+and up. All eight parent or cleared-focus presses reached the host
+without a command. Each program also restored focus after clearing
+it twice.
+
+Two additional programs activated the second visible window, then
+the first, then the second again. Both widths verified the foreground
+handle at each step. After clearing focus in the first window, the
+second still reported its own radio on return. Both exited 0. These
+tests used one GUI thread. Multiple visible windows without a reported
+foreground window and cross-thread focus changes remain untested.
 
 ### OpenTTD save and reload
 

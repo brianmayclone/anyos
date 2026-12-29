@@ -207,18 +207,28 @@ fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u
     })
 }
 
-/// The window of the calling thread that has the keyboard, otherwise the one
-/// that last saw the pointer.
-fn input_window(pd: u64) -> Option<WindowState> {
+/// Prefer the calling thread's foreground window. Pointer history is
+/// useful for key state and cursors but cannot identify keyboard focus.
+fn input_window(pd: u64, for_focus: bool) -> Option<WindowState> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| {
         let own = || d.windows.iter().rev().filter(|w| {
             w.owner == owner && w.host != 0 && !w.close_sent && w.quit.is_none()
         });
-        own().find(|w| {
-            helpers::is_user_range_accessible(w.address, PIXELS as u64)
-                && unsafe { &*(w.address as *const Surface) }.foreground.load(Ordering::Acquire) != 0
-        }).or_else(|| own().filter(|w| w.pointer.is_some()).max_by_key(|w| w.pointer.map(|p| p.2))).copied()
+        let mut visible = None;
+        let mut several = false;
+        for w in own() {
+            if !helpers::is_user_range_accessible(w.address, PIXELS as u64) { continue; }
+            let surface = unsafe { &*(w.address as *const Surface) };
+            if for_focus && (!surface_shown(surface) || surface.closed.load(Ordering::Acquire) != 0) {
+                continue;
+            }
+            if surface.foreground.load(Ordering::Acquire) != 0 { return Some(*w); }
+            if for_focus { several |= visible.replace(*w).is_some(); }
+        }
+        // Activation may still be in flight when the first child gets focus.
+        if for_focus { return if several { None } else { visible }; }
+        own().filter(|w| w.pointer.is_some()).max_by_key(|w| w.pointer.map(|p| p.2)).copied()
     })?
 }
 
@@ -648,7 +658,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, WINDOW_CURSOR | KEY_STATE) {
         // These calls name no window. The newest one may be a hidden helper
         // that sees neither the pointer nor a key.
-        s = input_window(pd).unwrap_or(s);
+        s = input_window(pd, false).unwrap_or(s);
+    } else if target == 0 && matches!(nr, GET_FOCUS | SET_FOCUS) {
+        // A newer hidden helper must not take the visible window's focus query or release.
+        s = input_window(pd, true).unwrap_or(s);
     }
     if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS | CHILD_LAYER) {
         if let Some(result) = renderer_child(pd, nr, regs) { return result; }
