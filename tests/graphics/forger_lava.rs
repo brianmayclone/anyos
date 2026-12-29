@@ -229,6 +229,26 @@ fn it_burns_people_things_and_wood() {
 }
 
 #[test]
+fn lava_ignited_wood_drops_ash_only_after_burning_out() {
+    for (fuel, douse, ash) in [(WOOD_LOG, false, 1), (WOOD_PLANKS, false, 1), (WOOD_LOG, true, 0), (HAY, false, 0)] {
+        let mut s = floor();
+        s.world.set_block(1, Y - 1, 0, LAVA);
+        s.world.set_block(0, Y - 1, 0, fuel);
+        run(&mut s, 1.0);
+        assert!(s.fire.flames.contains_key(&[0, Y - 1, 0]));
+        assert!(!s.bodies.cubes.iter().any(|c| c.id == ASH));
+        // Close the lava pocket so the drop lands on dry ground.
+        s.world.set_block(1, Y - 1, 0, STONE);
+        if douse {
+            s.world.set_block(0, Y, 0, WATER);
+        }
+        run(&mut s, 65.0);
+        assert_eq!(s.world.get_block(0, Y - 1, 0), if douse { fuel } else { AIR });
+        assert_eq!(s.bodies.lying().filter(|(id, _)| *id == ASH).count(), ash);
+    }
+}
+
+#[test]
 fn a_saved_stream_goes_on_cooling() {
     let mut s = floor();
     s.world.set_block(0, Y, 0, LAVA);
