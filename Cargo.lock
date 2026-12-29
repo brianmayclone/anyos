@@ -3076,6 +3076,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libpixel",
+ "libupdate",
 ]
 
 [[package]]
