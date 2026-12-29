@@ -146,7 +146,8 @@ impl Session {
             _ => {
                 let f = w.field(x, y);
                 let free = f.ground != Ground::Sky && f.building == 0;
-                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == Top::Free);
+                let crosses = matches!((tool, f.top), (Tool::Rail, Top::Road) | (Tool::Road, Top::Rail));
+                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == Top::Free || crosses);
                 Ghost { kind: None, at, size: [1, 1], turn: 0, fits }
             }
         })
@@ -283,12 +284,14 @@ impl Session {
             Tool::Cable => Command::Cable { x, y },
             Tool::Platform => Command::Platform { x, y },
             Tool::Clear => Command::Clear { x, y },
+            Tool::Rail => Command::Rail { x, y },
             Tool::Build(_) | Tool::Splitter => return,
         };
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);
         let there = match tool {
-            Tool::Road => f.top == Top::Road,
+            Tool::Road => f.top.road(),
+            Tool::Rail => f.top.rail(),
             Tool::Pipe => f.above & PIPE != 0,
             Tool::Cable => f.above & CABLE != 0,
             _ => false,
@@ -367,6 +370,16 @@ impl Session {
             Act::Upgrade => {
                 if let Some(building) = self.chosen {
                     self.run(Command::Upgrade { building });
+                }
+            }
+            Act::Train(large) => {
+                if let Some(station) = self.chosen {
+                    self.run(Command::Train { station, large });
+                }
+            }
+            Act::SellTrain => {
+                if let Some(station) = self.chosen {
+                    self.run(Command::SellTrain { station });
                 }
             }
             Act::Remove => {

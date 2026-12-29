@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::people::NEEDS;
 use super::goods::Good;
-use super::island::{index, inside, place, Top};
+use super::island::{index, inside, place};
 use super::kinds::{holds, wants, Kind};
 use super::research::Topic;
 use super::time::Event;
@@ -52,7 +52,7 @@ impl World {
             for ([x, y], _) in depot.around() {
                 let i = index(x, y);
                 let f = &self.fields[i];
-                if f.top == Top::Road {
+                if f.top.road() {
                     from[i] = Some((1, i));
                     open.push_back(i);
                 } else if f.building > 0 && !reach.iter().any(|r| r.0 == f.building - 1) {
@@ -78,7 +78,7 @@ impl World {
                         }
                         way.reverse();
                         reach.push((f.building - 1, far + 1, way));
-                    } else if f.top == Top::Road && from[k].is_none() && far < FAR {
+                    } else if f.top.road() && from[k].is_none() && far < FAR {
                         from[k] = Some((far + 1, i));
                         open.push_back(k);
                     }
@@ -100,14 +100,14 @@ impl World {
 
     /// Whether a depot can be reached from here, and how far it is.
     pub fn way_to_depot(&self, n: u16) -> Option<u16> {
-        self.all().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min()
+        self.all().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).map(|r| r.1).min().or_else(|| self.by_rail(n).then_some(1))
     }
 
     pub(super) fn cart(&mut self, n: u16, c: u8) {
         let Some(mut cart) = self.building(n).and_then(|b| b.carts.get(c as usize)).copied() else { return };
         match cart.trip {
             Trip::Out => {
-                self.unload(&mut cart);
+                self.drop_off(&mut cart);
                 let far = cart.until - cart.since;
                 (cart.trip, cart.since, cart.until) = (Trip::Back, self.now, self.now + far);
             }
@@ -124,7 +124,7 @@ impl World {
         self.at(cart.until, Event::Cart(n, c));
     }
 
-    fn unload(&mut self, cart: &mut Cart) {
+    fn drop_off(&mut self, cart: &mut Cart) {
         let (size, room) = (self.cart_size(), self.room());
         let stock = self.stock;
         let Some(b) = self.building_mut(cart.other) else { return };

@@ -14,7 +14,7 @@ use super::shade::Shade;
 use super::shaders::*;
 use super::shape::{Paint, Shape, FLOATS};
 use super::sprites::{Face, Sprites};
-use super::{buildings, loco, ship, skin, tractor, vehicles};
+use super::{buildings, loco, rail, ship, skin, tractor, vehicles};
 use crate::math::*;
 use crate::rules::island::{place, Ground, Top, CABLE, PIPE, SIDE};
 use crate::rules::world::Building;
@@ -45,6 +45,12 @@ pub enum Craft {
     SmallEngine,
     /// One field of track, for engines on show.
     Track,
+    /// The parts of trains in the game, a little smaller.
+    Engine,
+    Tender,
+    Tram,
+    /// 0 open, 1 a tank.
+    Wagon(u8),
 }
 
 impl Craft {
@@ -54,6 +60,8 @@ impl Craft {
             Craft::Tractor => tractor::tractor(fine),
             Craft::LargeEngine => loco::large(fine),
             Craft::SmallEngine => loco::small(fine),
+            Craft::Engine | Craft::Tender | Craft::Tram => rail::shape(self, fine),
+            Craft::Wagon(kind) => rail::wagon(kind, fine),
             Craft::Track => {
                 let mut s = Shape { fine, ..Shape::default() };
                 loco::track(&mut s, 1);
@@ -321,6 +329,10 @@ impl Painter {
             let light = if b.runs() { 1.0 } else { 0.0 };
             let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
             s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
+            if b.kind == Kind::Station {
+                let busy = world.line_of(n).and_then(|l| world.train(l.train?)).is_some_and(|t| t.stands && t.shunts == 0 && t.to == n);
+                s.within(m, |s| rail::crane(s, t, if busy { 1.0 } else { 0.0 }));
+            }
             let warm = b.runs() && (b.kind != Kind::House || b.people > 0);
             if warm && !signs && !self.simple {
                 for (v, dark) in buildings::vents(b.kind, b.level) {
@@ -342,6 +354,7 @@ impl Painter {
             self.currents(world, &mut signals, face, t);
         }
         self.traffic(world, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, night, steam);
+        self.trains(world, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.show(&mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         if let Some(b) = chosen.and_then(|n| world.building(n)) {

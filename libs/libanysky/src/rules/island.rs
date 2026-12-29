@@ -29,6 +29,19 @@ pub enum Top {
     Belt(u8),
     /// Takes from its back, gives to the other three sides in turn.
     Splitter(u8),
+    /// Leads to every neighbour with track.
+    Rail,
+    /// Track in a road.
+    Crossing,
+}
+
+impl Top {
+    pub fn road(self) -> bool {
+        matches!(self, Top::Road | Top::Crossing)
+    }
+    pub fn rail(self) -> bool {
+        matches!(self, Top::Rail | Top::Crossing)
+    }
 }
 
 pub const PIPE: u8 = 1;

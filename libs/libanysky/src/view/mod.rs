@@ -10,6 +10,7 @@ pub mod light;
 pub mod loco;
 pub mod letters;
 pub mod plates;
+pub mod rail;
 pub mod scene;
 pub mod shaders;
 pub mod shade;

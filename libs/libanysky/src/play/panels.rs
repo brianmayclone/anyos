@@ -10,6 +10,7 @@ use super::session::Session;
 use crate::rules::goods::{self, Good};
 use crate::rules::kinds::{holds, wants, Kind};
 use crate::rules::people::{beds, needs, UPGRADE};
+use crate::rules::rails::Train;
 use crate::rules::research::{topic, TOPICS};
 use crate::rules::trade::{asks, Deal};
 use crate::rules::{goals, weather};
@@ -355,6 +356,7 @@ impl Draw<'_> {
             + spec.recipe.as_ref().map_or(0.0, |r| (r.takes.len() + r.gives.len()) as f32 + 1.0)
             + if house { needs(b.level).len() as f32 + 1.0 } else { 0.0 }
             + f32::from(u8::from(b.kind == Kind::Depot))
+            + if b.kind == Kind::Station { 7.0 } else { 0.0 }
             + f32::from(u8::from(spec.steam > 0 || spec.power > 0));
         let upgrade = house && b.level == 1;
         let h = self.high(Font::Title) + rows * line + 62.0 * k + if upgrade { line * 2.0 } else { 0.0 };
@@ -395,6 +397,9 @@ impl Draw<'_> {
             self.text(Font::Text, x, y, INK, &format!("{busy} von {} Karren unterwegs", b.carts.len()));
             y += line;
         }
+        if b.kind == Kind::Station {
+            self.station(x, y, wide - 28.0 * k, line, n);
+        }
         if house {
             self.text(Font::Text, x, y, INK, &format!("{} von {} Bewohnern", b.people, beds(b.level)));
             y += line;
@@ -421,6 +426,40 @@ impl Draw<'_> {
         }
         if b.kind != Kind::Heart {
             self.button(Area::new(x + half + 6.0 * k, by, half, 26.0 * k), Act::Remove, false, "Abreißen");
+        }
+    }
+
+    /// The train on the line of this station, or those that can be bought.
+    fn station(&mut self, x: f32, y: f32, wide: f32, line: f32, n: u16) {
+        let k = self.k;
+        let w = &self.s.world;
+        let mut y = y;
+        if let Some(t) = w.line_of(n).and_then(|l| w.train(l.train?)) {
+            let name = if t.large { "Große Lok" } else { "Kleine Lok" };
+            let what = if !t.stands { "fährt" } else if t.shunts > 0 { "rangiert" } else { "hält" };
+            self.text(Font::Text, x, y, GOLD, &format!("{name} {what}"));
+            y += line;
+            self.text(Font::Text, x, y, INK, &format!("Ladung: {} von {}", t.count(), Train::space(t.large)));
+            y += line;
+            let mut list: Vec<(u16, Good)> = goods::ALL.into_iter().map(|g| (t.load[g as usize], g)).filter(|l| l.0 > 0).collect();
+            list.sort_unstable_by(|a, b| b.cmp(a));
+            for (i, (n, good)) in list.into_iter().take(6).enumerate() {
+                self.good(x + (i % 2) as f32 * wide / 2.0, y + (i / 2) as f32 * line, good, n.max(2), INK, true);
+            }
+            y += 3.0 * line;
+            self.button(Area::new(x, y, wide, 24.0 * k), Act::SellTrain, false, "Zug verkaufen");
+            return;
+        }
+        for (large, name) in [(false, "Kleine Lok"), (true, "Große Lok")] {
+            let (crowns, list) = Train::price(large);
+            let why = w.can_buy_train(n, large).err();
+            self.button(Area::new(x, y, wide, 24.0 * k), Act::Train(large), why.is_none(), &format!("{name}, {} Waren", Train::space(large)));
+            y += line + 6.0 * k;
+            match why {
+                Some(why) => { self.p.block(self.l, Font::Small, [x, y], wide, PALE, why.text()); }
+                None => self.cost(x, y, crowns, list, false),
+            }
+            y += line;
         }
     }
 

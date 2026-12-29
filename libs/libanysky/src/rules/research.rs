@@ -5,12 +5,12 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 13;
+pub const COUNT: usize = 15;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Topic {
-    Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores,
+    Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine,
 }
 
 pub struct Entry {
@@ -40,11 +40,13 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Abschirmung", "Strom läuft im starken Sturm halb weiter", 1500, &[(Brass, 40)], 180, Some(Topic::Turbines)),
     entry("Lange Schicht", "Fabrik läuft 24 statt 8 Stunden ohne dich", 1500, &[(Tool, 20)], 240, Some(Topic::Mechanics)),
     entry("Rechenkerne", "Das Kernwerk für LOTSE", 2500, &[(Tube, 16)], 300, Some(Topic::Tubes)),
+    entry("Eisenbahn", "Gleise, Bahnhöfe und die kleine Lok", 500, &[(Steel, 20), (Gear, 6)], 120, Some(Topic::Belts)),
+    entry("Große Lok", "Schneller, mit 120 statt 40 Waren", 1200, &[(Brass, 30), (Tool, 10)], 180, Some(Topic::Rails)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine].get(n as usize).copied()
 }
 
 impl World {

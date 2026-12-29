@@ -143,6 +143,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Cable" => Tool::Cable,
                     "Platform" => Tool::Platform,
                     "Clear" => Tool::Clear,
+                    "Rail" => Tool::Rail,
                     name => Tool::Build(kinds::ALL.into_iter().find(|k| format!("{k:?}") == name).unwrap_or_else(|| panic!("line {}: no such tool: {name}", n + 1))),
                 };
                 stage.session.tool = None;
@@ -195,6 +196,14 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "look" => {
                 let c = &mut stage.session.cam;
                 c.goal = ([num(1), 0.0, num(2)], num(3), num(4), num(5));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            // Look at the first train: turn, tilt, distance.
+            "train" => {
+                let w = &stage.session.world;
+                let p = libanysky::view::rail::parts(w.trains.iter().flatten().next().expect("no train"), w.now)[1].at;
+                let c = &mut stage.session.cam;
+                c.goal = ([p[0], 0.2, p[2]], num(1), num(2), num(3));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
             "pass" => {

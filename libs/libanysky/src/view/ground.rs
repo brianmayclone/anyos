@@ -219,8 +219,8 @@ pub fn lines(world: &World, fine: bool) -> Shape {
         let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
         let (cx, cz) = (x as f32 + 0.5, y as f32 + 0.5);
         match f.top {
-            Top::Free => {}
-            Top::Road => {
+            Top::Free | Top::Rail => {}
+            Top::Road | Top::Crossing => {
                 let (fx, fz) = (x as f32, y as f32);
                 s.paint(if fine { [0.42, 0.42, 0.42, 0.0] } else { [0.17, 0.155, 0.145, 0.0] }).of(COBBLE);
                 for (px, pz) in [(fx, fz + 1.0), (fx + 1.0, fz + 1.0), (fx + 1.0, fz), (fx, fz + 1.0), (fx + 1.0, fz), (fx, fz)] {
@@ -241,7 +241,7 @@ pub fn lines(world: &World, fine: bool) -> Shape {
                 for side in if fine { 0..4 } else { 0..0 } {
                     let [a, b] = World::neighbour(x, y, side);
                     let g = world.field(a, b);
-                    if g.top == Top::Road || g.building != 0 {
+                    if g.top.road() || g.building != 0 {
                         continue;
                     }
                     let [a, b] = World::neighbour(0, 0, side).map(|v| v as f32);
@@ -276,6 +276,9 @@ pub fn lines(world: &World, fine: bool) -> Shape {
                     }
                 });
             }
+        }
+        if f.top.rail() {
+            super::rail::field(s, world, x, y);
         }
         for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
             if f.above & line == 0 {

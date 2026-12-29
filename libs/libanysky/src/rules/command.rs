@@ -24,11 +24,15 @@ pub enum Command {
     Upgrade { building: u16 },
     Study(Topic),
     Trade { good: Good, order: Order },
+    Rail { x: i32, y: i32 },
+    /// A train for the line of this station.
+    Train { station: u16, large: bool },
+    SellTrain { station: u16 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Refused {
-    Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing,
+    Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
 }
 
 impl Refused {
@@ -46,6 +50,10 @@ impl Refused {
             Refused::Unhappy => "Erst muss das Haus voll und zufrieden sein",
             Refused::Apart => "Plattformen müssen an die Insel anschließen",
             Refused::Nothing => "Hier ist nichts",
+            Refused::NoTrack => "Hier liegt kein Gleis",
+            Refused::Short => "Das Gleis ist zu kurz für diesen Zug",
+            Refused::Trains => "Auf jedem Gleis fährt nur ein Zug",
+            Refused::Rolling => "Hier fährt gerade der Zug",
         }
     }
 }
@@ -61,9 +69,12 @@ impl World {
                 self.found(kind, x, y, turn % 4);
                 self.lay_out();
             }
-            Command::Road { x, y } => self.lay(x, y, Top::Road, 1, None)?,
-            Command::Belt { x, y, to } => self.lay(x, y, Top::Belt(to % 4), 2, Some(Topic::Belts))?,
-            Command::Splitter { x, y, to } => self.lay(x, y, Top::Splitter(to % 4), 10, Some(Topic::Belts))?,
+            Command::Road { x, y } => self.lay(x, y, Top::Road, 1, &[], None)?,
+            Command::Belt { x, y, to } => self.lay(x, y, Top::Belt(to % 4), 2, &[], Some(Topic::Belts))?,
+            Command::Splitter { x, y, to } => self.lay(x, y, Top::Splitter(to % 4), 10, &[], Some(Topic::Belts))?,
+            Command::Rail { x, y } => self.lay(x, y, Top::Rail, 3, &[(Good::Steel, 1)], Some(Topic::Rails))?,
+            Command::Train { station, large } => self.buy_train(station, large)?,
+            Command::SellTrain { station } => self.sell_train(station)?,
             Command::Pipe { x, y } => self.line(x, y, PIPE, None)?,
             Command::Cable { x, y } => {
                 let known = self.knows(Topic::Turbines) || self.knows(Topic::Wind);
@@ -116,17 +127,25 @@ impl World {
         Ok(())
     }
 
-    fn lay(&mut self, x: i32, y: i32, top: Top, crowns: i64, needs: Option<Topic>) -> Result<(), Refused> {
+    fn lay(&mut self, x: i32, y: i32, top: Top, crowns: i64, goods: &[(Good, u16)], needs: Option<Topic>) -> Result<(), Refused> {
         if needs.is_some_and(|t| !self.knows(t)) {
             return Err(Refused::Unknown);
         }
         let old = self.field(x, y).top;
         // A belt may be turned by laying it again.
         let turns = matches!((old, top), (Top::Belt(_), Top::Belt(_))) && old != top;
-        if !turns {
+        // Roads and track may cross.
+        let crosses = matches!((old, top), (Top::Road, Top::Rail) | (Top::Rail, Top::Road));
+        if !turns && !crosses {
             self.free(x, y)?;
-            self.pay(crowns, &[])?;
         }
+        if top == Top::Rail && self.joins_trains(x, y) {
+            return Err(Refused::Trains);
+        }
+        if !turns {
+            self.pay(crowns, goods)?;
+        }
+        let top = if crosses { Top::Crossing } else { top };
         self.fields[index(x, y)].top = top;
         if self.fields[index(x, y)].item.is_some() {
             self.at(self.now, Event::Belt(index(x, y) as u16));
@@ -211,6 +230,13 @@ impl World {
         if f.above != 0 {
             self.crowns += 2 * i64::from(f.above.count_ones());
             self.fields[i].above = 0;
+        } else if f.top.rail() {
+            if self.under_train(i) {
+                return Err(Refused::Rolling);
+            }
+            self.crowns += 3;
+            self.stock[Good::Steel as usize] += 1;
+            self.fields[i].top = if f.top == Top::Crossing { Top::Road } else { Top::Free };
         } else if f.top != Top::Free {
             self.crowns += match f.top { Top::Road => 1, Top::Belt(_) => 2, _ => 10 };
             if let Some(item) = f.item {

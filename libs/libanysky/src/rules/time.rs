@@ -18,6 +18,8 @@ pub enum Event {
     Minute,
     Trader(u16),
     Studied,
+    /// This train has arrived or has finished loading.
+    Train(u16),
 }
 
 #[derive(Default)]

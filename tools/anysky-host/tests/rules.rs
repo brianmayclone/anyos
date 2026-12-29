@@ -137,6 +137,7 @@ fn total(w: &World, good: Good) -> i64 {
         }
         n += b.carts.iter().filter_map(|c| c.load).filter(|l| l.0 == good).map(|l| i64::from(l.1)).sum::<i64>();
     }
+    n += w.trains.iter().flatten().map(|t| i64::from(t.load[good as usize])).sum::<i64>();
     n + w.fields.iter().filter(|f| f.item.is_some_and(|t| t.good == good)).count() as i64
 }
 

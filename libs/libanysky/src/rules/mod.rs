@@ -11,6 +11,7 @@ pub mod goods;
 pub mod island;
 pub mod kinds;
 pub mod people;
+pub mod rails;
 pub mod research;
 pub mod save;
 pub mod time;

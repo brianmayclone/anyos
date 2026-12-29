@@ -6,10 +6,11 @@ use alloc::vec::Vec;
 use super::scene::{middle, quarter_matrix, Craft, Painter};
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
-use super::{actors, loco, ship, tractor, vehicles};
+use super::{actors, loco, rail, ship, tractor, vehicles};
 use crate::math::*;
 use crate::rules::carts::{Trip, LOADING};
 use crate::rules::island::{Ground, SIDE};
+use crate::rules::rails::Train;
 use crate::rules::{trade, Kind, World};
 
 impl Painter {
@@ -103,6 +104,34 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(super) fn trains(&self, world: &World, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
+        for train in world.trains.iter().flatten() {
+            let full = f32::from(train.count()) / f32::from(Train::space(train.large));
+            let way = train.front(world.now) * if train.pulls { 1.0 } else { -1.0 };
+            for p in rail::parts(train, world.now) {
+                crafts.push((p.craft, p.at, p.turn));
+                let m = mul(&moved(p.at), &turned(1, p.turn));
+                s.within(m, |s| rail::moving(s, &p, way, full));
+                let (long, vents): (f32, &[(V3, bool, f32)]) = match p.craft {
+                    Craft::Engine => (2.4, &loco::LARGE_VENTS),
+                    Craft::Tram => (1.5, &loco::SMALL_VENTS),
+                    _ => (1.1, &[]),
+                };
+                if signs {
+                    for (k, good) in p.good.iter().flat_map(|g| (0..3).map(move |k| (k, *g))) {
+                        signals.sign(face, [p.at[0], 0.7 + k as f32 * 0.28, p.at[2]], 0.30, good as u32 * 31 + k, [0.45, 1.0, 0.6, 1.0 - k as f32 * 0.28]);
+                    }
+                } else if !self.simple {
+                    below.below(point(&m, [0.0, 0.02, 0.0]), p.turn, [long, 0.62], 0.7);
+                    for (v, dark, k) in vents {
+                        smoke.puffs(face, point(&m, scale(*v, rail::SIZE)), t * if train.stands { 1.0 } else { 2.2 } + v[0], *dark, k * 0.8, light);
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn ships(&self, world: &World, s: &mut Shape, smoke: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         let mut ship = |p: V3, turn: f32, look: u32| {
             let m = mul(&moved(p), &turned(1, turn));
@@ -155,7 +184,7 @@ impl Painter {
                 Craft::SmallEngine => loco::small_moving(s, *roll),
                 Craft::Tractor => tractor::moving(s, None, *roll),
                 Craft::Ship(_) => ship::propellers(s, t),
-                Craft::Track => {}
+                _ => {}
             });
             if !signs && !self.simple {
                 if matches!(craft, Craft::LargeEngine | Craft::SmallEngine | Craft::Tractor) {

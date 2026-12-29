@@ -197,7 +197,7 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..7 {
+    for tool in 0..8 {
         add(&tool_shape(tool));
     }
     page
@@ -236,6 +236,14 @@ fn tool_shape(tool: usize) -> Shape {
                 s.paint([0.44, 0.29 + i as f32 * 0.01, 0.17, 0.0]).block([0.0, 0.1, i as f32 * 0.24 - 0.48], [1.2, 0.08, 0.22]);
             }
             s.paint(IRON).block([-0.4, -0.05, 0.0], [0.12, 0.15, 1.2]).block([0.4, -0.05, 0.0], [0.12, 0.15, 1.2]);
+        }
+        7 => {
+            for i in 0..5 {
+                s.paint(DARK_WOOD).block([i as f32 * 0.26 - 0.52, 0.0, 0.0], [0.13, 0.07, 0.95]);
+            }
+            for z in [-0.28, 0.28] {
+                s.paint(STEEL).block([0.0, 0.07, z], [1.3, 0.05, 0.05]).block([0.0, 0.12, z], [1.3, 0.04, 0.10]);
+            }
         }
         _ => {
             s.within(turned(2, 0.7), |s| { s.paint(WOOD).block([0.0, -0.5, 0.0], [0.1, 0.95, 0.1]).paint(IRON).block([0.0, 0.4, 0.0], [0.6, 0.22, 0.2]); });

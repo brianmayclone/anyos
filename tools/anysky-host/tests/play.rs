@@ -68,7 +68,7 @@ impl Table {
     fn new(size: [f32; 2]) -> Table {
         let mut gl = Blind::default();
         let mut w = World::new(1);
-        w.known = u32::MAX >> 19;
+        w.known = u32::MAX >> 17;
         w.crowns = 100_000;
         let s = Session::new(w, &mut gl, &mut Blank, size);
         let mut t = Table { gl, s };

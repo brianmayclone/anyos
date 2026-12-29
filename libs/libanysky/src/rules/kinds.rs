@@ -4,13 +4,13 @@
 use super::goods::Good::{self, *};
 use super::research::Topic;
 
-pub const COUNT: usize = 24;
+pub const COUNT: usize = 25;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
 pub enum Kind {
     Heart, Depot, Dock, House, Condenser, Tank, Kitchen, Press, Catcher, Sorter, Foundry, GearShop, Weaver, Smith,
-    Boiler, Turbine, Wind, Solar, DustTrap, GlassWorks, TubeShop, CoreShop, Lifter, Lab,
+    Boiler, Turbine, Wind, Solar, DustTrap, GlassWorks, TubeShop, CoreShop, Lifter, Lab, Station,
 }
 
 /// What a machine does over and over again.
@@ -73,12 +73,14 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(16000, &[(Tube, 2), (Gear, 1)], &[(Core, 1)]), power: 40, workers: 8, mechanics: true, upkeep: 12, needs: Some(Topic::Cores), ..spec("Kernwerk", "Setzt Rechenkerne für LOTSE zusammen.", [3, 3], 36, 1200, &[(Brass, 20), (Gear, 10), (Tube, 6)]) },
     Spec { steam: 50, workers: 2, upkeep: 4, needs: Some(Topic::Lift), ..spec("Auftriebskessel", "Trägt 400 t, solange er 50 kW Dampf bekommt.", [2, 2], 0, 400, &[(Steel, 12), (Brass, 10)]) },
     Spec { workers: 4, upkeep: 5, ..spec("Labor", "Hier wird geforscht. Mehr Labore forschen schneller.", [3, 2], 20, 250, &[(Steel, 8)]) },
+    Spec { workers: 2, upkeep: 2, needs: Some(Topic::Rails), ..spec("Bahnhof", "Sein Kran versorgt alles im Umkreis von 3 Feldern per Zug. Gehört an ein Gleis.", [4, 2], 18, 200, &[(Steel, 10), (Gear, 2)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
     Kind::Heart, Kind::Depot, Kind::Dock, Kind::House, Kind::Condenser, Kind::Tank, Kind::Kitchen, Kind::Press,
     Kind::Catcher, Kind::Sorter, Kind::Foundry, Kind::GearShop, Kind::Weaver, Kind::Smith, Kind::Boiler, Kind::Turbine,
     Kind::Wind, Kind::Solar, Kind::DustTrap, Kind::GlassWorks, Kind::TubeShop, Kind::CoreShop, Kind::Lifter, Kind::Lab,
+    Kind::Station,
 ];
 
 impl Kind {

@@ -8,13 +8,16 @@ use super::goods::{self, Good};
 use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
 use super::people::beds;
+use super::rails::Train;
 use super::research;
 use super::time::{Calendar, Event};
 use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
+/// Without the railway.
+const FIRST: u16 = 1;
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -86,9 +89,9 @@ pub fn write(w: &World) -> Vec<u8> {
     [topic, since, until].iter().for_each(|v| o.num(*v));
     for f in &w.fields {
         let ground = match f.ground { Ground::Sky => 0, Ground::Rock => 1, Ground::Deck => 2 };
-        let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Belt(s) => 2 + s, Top::Splitter(s) => 6 + s };
+        let top = match f.top { Top::Free => 0, Top::Road => 1, Top::Belt(s) => 2 + s, Top::Splitter(s) => 6 + s, Top::Rail => 10, Top::Crossing => 11 };
         o.0.push(ground | top << 2 | f.above << 6);
-        if top >= 2 {
+        if (2..10).contains(&top) {
             o.good(f.item.map(|t| (t.good, u16::from(t.stuck) | u16::from(t.from) << 1)));
             o.num(f.item.map_or(0, |t| t.since));
             o.num(u64::from(f.turn));
@@ -133,8 +136,21 @@ pub fn write(w: &World) -> Vec<u8> {
             Event::Minute => (5, 0, 0),
             Event::Trader(n) => (6, n, 0),
             Event::Studied => (7, 0, 0),
+            Event::Train(n) => (8, n, 0),
         };
         [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
+    }
+    // Last, so that older worlds only lack an end.
+    o.num(w.trains.len() as u64);
+    for t in &w.trains {
+        let Some(t) = t else {
+            o.num(0);
+            continue;
+        };
+        for v in [1 + u64::from(t.large), u64::from(t.to), t.since, t.until, u64::from(t.stands), u64::from(t.shunts), u64::from(t.pulls), u64::from(t.fuel), u64::from(t.trips), t.way.len() as u64] {
+            o.num(v);
+        }
+        t.way.iter().chain(&t.load).for_each(|v| o.num(u64::from(*v)));
     }
     let sum = checksum(&o.0);
     o.0.extend_from_slice(&sum.to_le_bytes());
@@ -144,7 +160,8 @@ pub fn write(w: &World) -> Vec<u8> {
 pub fn read(bytes: &[u8]) -> Option<World> {
     let (body, sum) = bytes.split_at(bytes.len().checked_sub(4)?);
     let rest = body.strip_prefix(MAGIC)?;
-    if checksum(body).to_le_bytes() != sum || rest.get(..2)? != VERSION.to_le_bytes() {
+    let version = u16::from_le_bytes(rest.get(..2)?.try_into().ok()?);
+    if checksum(body).to_le_bytes() != sum || !(FIRST..=VERSION).contains(&version) {
         return None;
     }
     let mut i = In(&rest[2..]);
@@ -170,14 +187,14 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         let top = b >> 2 & 15;
         *f = island::Field {
             ground: [Ground::Sky, Ground::Rock, Ground::Deck, Ground::Sky][(b & 3) as usize],
-            top: match top { 0 => Top::Free, 1 => Top::Road, 2..=5 => Top::Belt(top - 2), 6..=9 => Top::Splitter(top - 6), _ => return None },
+            top: match top { 0 => Top::Free, 1 => Top::Road, 2..=5 => Top::Belt(top - 2), 6..=9 => Top::Splitter(top - 6), 10 => Top::Rail, 11 => Top::Crossing, _ => return None },
             above: b >> 6,
             ..island::Field::default()
         };
         if f.ground == Ground::Sky && (top != 0 || f.above != 0) {
             return None;
         }
-        if top >= 2 {
+        if (2..10).contains(&top) {
             let item = i.load()?;
             let since = i.upto(w.now)?;
             f.item = item.map(|(good, m)| Item { good, since, stuck: m & 1 != 0, from: (m >> 1 & 3) as u8 });
@@ -240,7 +257,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     let (mut ticks, mut minutes) = (0, 0);
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
-        let (kind, a, b) = (i.upto(7)?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let (kind, a, b) = (i.upto(8)?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
         w.calendar.push(at, match kind {
             0 => Event::Done(a, b),
             1 => Event::Belt(a),
@@ -249,8 +266,13 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             4 => { ticks += 1; Event::Weather }
             5 => { minutes += 1; Event::Minute }
             6 => Event::Trader(a),
-            _ => Event::Studied,
+            7 => Event::Studied,
+            _ => Event::Train(a),
         });
+    }
+    for _ in 0..if version > FIRST { i.upto(1000)? } else { 0 } {
+        let t = i.upto(2)?;
+        w.trains.push(if t == 0 { None } else { Some(train(&mut i, &w, t == 2)?) });
     }
     if !i.0.is_empty() || ticks != 1 || minutes != 1 {
         return None;
@@ -258,4 +280,29 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     w.storm = super::weather::storm(w.seed, w.now);
     w.lay_out();
     Some(w)
+}
+
+fn train(i: &mut In, w: &World, large: bool) -> Option<Train> {
+    let mut t = Train {
+        large, to: i.small(65535)?, since: i.upto(w.now)?, until: i.upto(LATEST)?, stands: i.upto(1)? == 1, shunts: i.upto(9)? as u8, pulls: i.upto(1)? == 1,
+        fuel: i.small(1000)?, trips: i.upto(u64::from(u32::MAX))? as u32, way: Vec::new(), load: [0; goods::COUNT],
+    };
+    let length = Train::length(large);
+    let count = i.upto(w.fields.len() as u64 * 2)? as usize;
+    if count < length || (t.stands && count != length) || t.until < t.since {
+        return None;
+    }
+    for _ in 0..count {
+        let f = i.small(w.fields.len() as u64 - 1)?;
+        let [x, y] = island::place(f as usize);
+        let near = t.way.last().is_none_or(|l| { let [a, b] = island::place(*l as usize); (a - x).abs() + (b - y).abs() == 1 });
+        if !near || !w.fields[f as usize].top.rail() {
+            return None;
+        }
+        t.way.push(f);
+    }
+    for n in t.load.iter_mut() {
+        *n = i.small(1000)?;
+    }
+    (t.count() <= Train::space(large)).then_some(t)
 }

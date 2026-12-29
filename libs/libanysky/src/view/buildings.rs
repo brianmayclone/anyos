@@ -12,7 +12,7 @@ fn plinth(s: &mut Shape, w: f32, d: f32) {
 }
 
 /// Walls with posts at the corners, a plinth, pillars and a cornice.
-fn hall(s: &mut Shape, at: V3, [w, h, d]: V3, wall: Paint, beam: Paint) {
+pub(super) fn hall(s: &mut Shape, at: V3, [w, h, d]: V3, wall: Paint, beam: Paint) {
     s.paint(wall).block(at, [w, h, d]);
     for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         s.paint(beam).block([at[0] + sx * w / 2.0, at[1], at[2] + sz * d / 2.0], [0.09, h + 0.02, 0.09]);
@@ -55,7 +55,7 @@ fn hall(s: &mut Shape, at: V3, [w, h, d]: V3, wall: Paint, beam: Paint) {
 }
 /// Windows along a wall that looks to +z or, turned, to another side. Real
 /// cards show an arch of bricks, a keystone, a sill and many small panes.
-fn windows(s: &mut Shape, side: u8, at: V3, count: usize, gap: f32, [w, h]: [f32; 2]) {
+pub(super) fn windows(s: &mut Shape, side: u8, at: V3, count: usize, gap: f32, [w, h]: [f32; 2]) {
     s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
         for i in 0..count {
             let x = (i as f32 - (count - 1) as f32 / 2.0) * gap;
@@ -122,10 +122,10 @@ fn stack(s: &mut Shape, at: V3, h: f32, r: f32, paint: Paint) {
     s.paint(BRASS).ring(top, r * 0.86, r * 0.2, 10).ring([at[0], at[1] + h * 0.45, at[2]], r * 0.92, r * 0.12, 10);
 }
 /// A dial on a wall that looks to +z.
-fn gauge(s: &mut Shape, side: u8, at: V3, r: f32) {
+pub(super) fn gauge(s: &mut Shape, side: u8, at: V3, r: f32) {
     s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
         s.paint(BRASS).tube([0.0, 0.0, 0.0], [0.0, 0.0, 0.06], r, r, 10);
-        s.paint([0.93, 0.88, 0.72, 2.35]).tube([0.0, 0.0, 0.06], [0.0, 0.0, 0.065], r * 0.8, r * 0.8, 10);
+        s.paint([0.80, 0.75, 0.60, 1.10]).tube([0.0, 0.0, 0.06], [0.0, 0.0, 0.065], r * 0.8, r * 0.8, 10);
         s.paint(IRON).within(turned(2, 0.7), |s| { s.block([0.0, 0.0, 0.07], [r * 0.12, r * 0.66, 0.01]); });
     });
 }
@@ -156,7 +156,7 @@ pub fn lantern(s: &mut Shape, at: V3) {
     s.paint(LAMP).block([at[0], at[1] + 0.72, at[2]], [0.09, 0.12, 0.09]);
     s.paint(BRASS).taper([at[0], at[1] + 0.84, at[2]], [0.13, 0.06, 0.13], 0.2);
 }
-fn crate_box(s: &mut Shape, at: V3, k: f32) {
+pub(super) fn crate_box(s: &mut Shape, at: V3, k: f32) {
     s.paint(WOOD).block(at, [k, k, k]);
     s.paint(BRASS).block([at[0], at[1] + k * 0.42, at[2]], [k * 1.04, k * 0.14, k * 1.04]);
 }
@@ -488,6 +488,7 @@ pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
             s.paint(GREEN_TUBE).post([-0.9, 1.1, -0.3], 0.35, 0.1, 8);
             s.paint([0.55, 0.35, 0.85, 1.4]).ball([-0.45, 1.25, -0.3], [0.15; 3], 10);
         }
+        Kind::Station => super::rail::station(s),
     }
     shape
 }

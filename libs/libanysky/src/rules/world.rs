@@ -7,6 +7,7 @@ use super::energy::Net;
 use super::goods::{self, Good};
 use super::island::{self, Field, Ground, AROUND};
 use super::kinds::{holds, wants, Kind};
+use super::rails::{Line, Train};
 use super::research::Topic;
 use super::time::{Calendar, Event};
 use super::trade::Order;
@@ -46,6 +47,8 @@ pub struct Building {
     pub carts: Vec<Cart>,
     /// Buildings along the roads: number, way in fields and the fields.
     pub reach: Vec<(u16, u16, Vec<[i32; 2]>)>,
+    /// What the crane of a station reaches. Not saved.
+    pub near: Vec<u16>,
     /// When the last trader came, only at docks.
     pub visit: Option<u64>,
 }
@@ -54,7 +57,7 @@ impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
-            people: 0, hunger: [0; 5], content: 0, carts: Vec::new(), reach: Vec::new(), visit: None,
+            people: 0, hunger: [0; 5], content: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None,
         }
     }
     pub fn size(&self) -> [i32; 2] {
@@ -81,7 +84,7 @@ impl Building {
     }
     pub fn runs(&self) -> bool {
         match self.kind {
-            Kind::Heart | Kind::Depot | Kind::Dock | Kind::House | Kind::Lab => true,
+            Kind::Heart | Kind::Depot | Kind::Dock | Kind::House | Kind::Lab | Kind::Station => true,
             _ if self.kind.spec().recipe.is_some() => self.work.is_some_and(|w| w.rate > 0),
             _ => self.rate > 0,
         }
@@ -112,10 +115,14 @@ pub struct World {
     /// All that was ever made, for reports and goals.
     pub made: [u64; goods::COUNT],
     pub earned: i64,
+    pub trains: Vec<Option<Train>>,
     pub calendar: Calendar,
     pub notes: Vec<Note>,
     // What follows from the rest is not saved.
     pub nets: Vec<Net>,
+    pub lines: Vec<Line>,
+    /// Number of the line at each field plus one.
+    pub(super) parts: Vec<u16>,
     /// Hands for each job of the two levels, in thousandths.
     pub hands: [u16; 2],
     /// What carts leave in the depot of the first goods in `NEEDS`, so that
@@ -132,7 +139,7 @@ impl World {
         let mut w = World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
-            calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 2], kept: [0; 5], storm: 0, changed: 0, anywhere: false,
+            trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 2], kept: [0; 5], storm: 0, changed: 0, anywhere: false,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
             w.stock[good as usize] = n;
@@ -231,6 +238,7 @@ impl World {
     pub(super) fn lay_out(&mut self) {
         self.changed = self.changed.wrapping_add(1);
         self.find_ways();
+        self.find_lines();
         self.find_nets();
         self.count_hands();
         self.share_energy();
@@ -257,6 +265,7 @@ impl World {
                 Event::Minute => self.minute(),
                 Event::Trader(n) => self.trader(n),
                 Event::Studied => self.studied(),
+                Event::Train(n) => self.train_event(n),
             }
         }
         self.now = end;

@@ -12,7 +12,7 @@ pub struct Goal {
     pub reached: fn(&World) -> bool,
 }
 
-pub static GOALS: [Goal; 14] = [
+pub static GOALS: [Goal; 15] = [
     Goal { title: "Wasser fangen", text: "Baue einen Kondensator an die Straße. Karren holen das Wasser ins Lager.", reached: |w| w.made[Good::Water as usize] >= 1 },
     Goal { title: "Algen züchten", text: "Baue einen Algentank an die Straße. Er bekommt Wasser aus dem Lager.", reached: |w| w.made[Good::Algae as usize] >= 1 },
     Goal { title: "Nahrung kochen", text: "Eine Garküche macht aus Algen und Wasser Nahrung.", reached: |w| w.made[Good::Food as usize] >= 1 },
@@ -25,6 +25,7 @@ pub static GOALS: [Goal; 14] = [
     Goal { title: "Forschen", text: "Baue ein Labor und erforsche die Werkstätten.", reached: |w| w.knows(Topic::Workshops) },
     Goal { title: "Mechaniker ausbilden", text: "Stelle Kleidung und Werkzeug her und erforsche die Mechaniker.", reached: |w| w.knows(Topic::Mechanics) },
     Goal { title: "Ein besseres Haus", text: "Wähle ein volles, zufriedenes Haus und werte es auf.", reached: |w| w.people(2) > 0 },
+    Goal { title: "Auf Schienen", text: "Erforsche die Eisenbahn. Ein Bahnhof beim Lager, einer bei fernen Maschinen, dazwischen Gleise und ein Zug.", reached: |w| w.trains.iter().flatten().any(|t| t.trips > 1) },
     Goal { title: "Unter Strom", text: "Erforsche Windkraft oder Turbinen und baue ein Röhrenwerk. Halte Dampf für Stürme bereit.", reached: |w| w.made[Good::Tube as usize] >= 1 },
     Goal { title: "Ein Kern für LOTSE", text: "Baue im Kernwerk den ersten Rechenkern.", reached: |w| w.made[Good::Core as usize] >= 1 },
 ];
@@ -47,6 +48,17 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
     }
     if matches!(b.kind, Kind::Heart | Kind::Depot) {
         return None;
+    }
+    if b.kind == Kind::Station {
+        let Some(line) = world.line_of(n) else { return Some(("Kein Gleis am Bahnhof", None)) };
+        let Some(train) = line.train.and_then(|t| world.train(t)) else { return Some(("Kein Zug auf diesem Gleis", None)) };
+        if line.stations.len() < 2 {
+            return Some(("Das Gleis braucht einen zweiten Bahnhof", None));
+        }
+        if !line.depot {
+            return Some(("Kein Bahnhof steht beim Lager", None));
+        }
+        return (train.fuel == 0).then_some(("Dem Zug fehlen", Some(Good::Briquette)));
     }
     if b.kind == Kind::House {
         if world.way_to_depot(n).is_none() {

@@ -65,7 +65,42 @@ pub fn town() -> World {
         let _ = w.run(Command::Pipe { x: m + 9, y });
         let _ = w.run(Command::Cable { x: m + 9, y });
     }
+    railway(&mut w, m);
     w.advance(200_000);
     w.notes.clear();
     w
+}
+
+/// A round of track in front of the large depot with three stations, a branch
+/// and a train.
+fn railway(w: &mut World, m: i32) {
+    let mut lay = |x: i32, y: i32| {
+        w.stock = [180; COUNT];
+        let _ = w.run(Command::Rail { x, y });
+    };
+    for x in m - 15..m + 15 {
+        lay(x, m + 6);
+        lay(x, m + 11);
+    }
+    for y in m + 6..m + 12 {
+        lay(m - 15, y);
+        lay(m + 14, y);
+    }
+    for x in m + 14..m + 18 {
+        lay(x, m + 6);
+    }
+    use Kind::*;
+    let list = [(Station, m - 6, m + 4), (Station, m + 3, m + 9), (Station, m - 12, m + 9), (Tank, m + 4, m + 12), (Condenser, m + 6, m + 12), (Tank, m - 11, m + 12), (Press, m - 9, m + 12), (House, m - 13, m + 12), (House, m + 1, m + 12)];
+    for (kind, x, y) in list {
+        w.stock = [180; COUNT];
+        if let Err(e) = w.run(Command::Build { kind, x, y, turn: 0 }) {
+            println!("{kind:?} at {x},{y}: {e:?}");
+        }
+    }
+    w.stock = [180; COUNT];
+    let station = w.field(m - 6, m + 4).building - 1;
+    if let Err(e) = w.run(Command::Train { station, large: true }) {
+        println!("no train: {e:?}");
+    }
+    w.stock = [180; COUNT];
 }

@@ -25,7 +25,37 @@ fn hoop(s: &mut Shape, x: f32, r: f32, wide: f32) {
     s.rivets([0.0, x, 0.0], r + 0.010, 0.012, 20);
 }
 
+/// Engine and tender as one piece, to look at.
 pub fn large(fine: bool) -> Shape {
+    let mut s = engine(fine);
+    s.append(&tender(fine));
+    s
+}
+
+pub fn tender(fine: bool) -> Shape {
+    let mut shape = Shape { fine, ..Shape::default() };
+    let s = &mut shape;
+    s.paint(IRON).block([-1.55, 0.18, 0.0], [0.92, 0.08, 0.50]);
+    s.paint(OLD).block([-1.55, 0.26, 0.0], [0.88, 0.36, 0.56]);
+    s.paint(BRASS).block([-1.55, 0.60, 0.0], [0.91, 0.025, 0.59]).block([-1.55, 0.27, 0.0], [0.91, 0.02, 0.59]);
+    s.paint(COAL);
+    for i in 0..26 {
+        let (a, b, c) = (unit(hash(i)), unit(hash(i + 100)), unit(hash(i + 200)));
+        s.ball([-1.40 + a * 0.55 - 0.18, 0.62 + c * 0.05, (b - 0.5) * 0.44], [0.06 + c * 0.03, 0.05, 0.06], 5);
+    }
+    s.paint([0.12, 0.60, 0.32, 1.22]).cap([-1.82, 0.62, 0.0], [0.15, 0.17, 0.15], 12, 4, 0.0, 1.0);
+    s.paint(COPPER).ring([-1.82, 0.63, 0.0], 0.155, 0.014, 14);
+    for k in 0..4 {
+        s.within(mul(&moved([-1.82, 0.62, 0.0]), &turned(1, k as f32 * PI / 4.0)), |s| {
+            let way: alloc::vec::Vec<V3> = (0..=8).map(|i| { let a = i as f32 / 8.0 * PI; [cos(a) * 0.154, sin(a) * 0.174, 0.0] }).collect();
+            cable(s, &way, 0.006, 4);
+        });
+    }
+    s.paint(IRON).tube([-1.05, 0.22, 0.0], [-1.12, 0.22, 0.0], 0.02, 0.02, 5);
+    shape
+}
+
+pub fn engine(fine: bool) -> Shape {
     let mut shape = Shape { fine, ..Shape::default() };
     let s = &mut shape;
     const Y: f32 = 0.60;
@@ -137,29 +167,28 @@ pub fn large(fine: bool) -> Shape {
         s.paint([0.55, 1.0, 0.65, 2.95]).block([x, 0.595, 0.0], [0.09, 0.155, 0.620]);
     }
     s.paint(BRASS).tube([-0.78, 0.48, -0.31], [-0.78, 0.48, 0.31], 0.04, 0.04, 10);
-    // Tender.
-    s.paint(IRON).block([-1.55, 0.18, 0.0], [0.92, 0.08, 0.50]);
-    s.paint(OLD).block([-1.55, 0.26, 0.0], [0.88, 0.36, 0.56]);
-    s.paint(BRASS).block([-1.55, 0.60, 0.0], [0.91, 0.025, 0.59]).block([-1.55, 0.27, 0.0], [0.91, 0.02, 0.59]);
-    s.paint(COAL);
-    for i in 0..26 {
-        let (a, b, c) = (unit(hash(i)), unit(hash(i + 100)), unit(hash(i + 200)));
-        s.ball([-1.40 + a * 0.55 - 0.18, 0.62 + c * 0.05, (b - 0.5) * 0.44], [0.06 + c * 0.03, 0.05, 0.06], 5);
-    }
-    s.paint([0.12, 0.60, 0.32, 1.22]).cap([-1.82, 0.62, 0.0], [0.15, 0.17, 0.15], 12, 4, 0.0, 1.0);
-    s.paint(COPPER).ring([-1.82, 0.63, 0.0], 0.155, 0.014, 14);
-    for k in 0..4 {
-        s.within(mul(&moved([-1.82, 0.62, 0.0]), &turned(1, k as f32 * PI / 4.0)), |s| {
-            let way: alloc::vec::Vec<V3> = (0..=8).map(|i| { let a = i as f32 / 8.0 * PI; [cos(a) * 0.154, sin(a) * 0.174, 0.0] }).collect();
-            cable(s, &way, 0.006, 4);
-        });
-    }
-    s.paint(IRON).tube([-1.05, 0.22, 0.0], [-1.12, 0.22, 0.0], 0.02, 0.02, 5);
     shape
 }
 
-/// Wheels and rods of the large engine.
 pub fn large_moving(s: &mut Shape, roll: f32) {
+    engine_moving(s, roll);
+    tender_moving(s, roll);
+}
+
+pub fn tender_moving(s: &mut Shape, roll: f32) {
+    small_wheels(s, roll, &[(-1.28, 0.08), (-1.48, 0.08), (-1.68, 0.08), (-1.86, 0.08)]);
+}
+fn small_wheels(s: &mut Shape, roll: f32, list: &[(f32, f32)]) {
+    for z in [-0.20, 0.20] {
+        for &(x, r) in list {
+            s.within(mul(&moved([x, r, z]), &turned(2, -roll / r)), |s| { s.paint(COPPER).of(BRUSHED).wheel(r, 0.035, 8); });
+        }
+    }
+}
+
+/// Wheels and rods of the large engine.
+pub fn engine_moving(s: &mut Shape, roll: f32) {
+    small_wheels(s, roll, &[(0.94, 0.10), (-0.80, 0.09)]);
     const R: f32 = 0.155;
     let turn = roll / R;
     for z in [-1.0f32, 1.0] {
@@ -168,9 +197,6 @@ pub fn large_moving(s: &mut Shape, roll: f32) {
                 s.paint(COPPER).of(BRUSHED).wheel(R, 0.045, 12);
                 s.paint(IRON).of(BRUSHED).block([0.0, -R * 0.78, 0.0], [R * 0.9, R * 0.34, 0.03]);
             });
-        }
-        for (x, r) in [(0.94, 0.10), (-0.80, 0.09), (-1.28, 0.08), (-1.48, 0.08), (-1.68, 0.08), (-1.86, 0.08)] {
-            s.within(mul(&moved([x, r, 0.20 * z]), &turned(2, -roll / r)), |s| { s.paint(COPPER).of(BRUSHED).wheel(r, 0.035, 8); });
         }
         // Rods that join the wheels, half a turn apart on both sides.
         let a = -turn + if z > 0.0 { 0.0 } else { PI / 2.0 };

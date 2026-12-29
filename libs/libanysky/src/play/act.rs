@@ -14,6 +14,7 @@ pub enum Tool {
     Cable,
     Platform,
     Clear,
+    Rail,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,6 +41,9 @@ pub enum Act {
     Switch,
     Upgrade,
     Remove,
+    /// A train for the chosen station.
+    Train(bool),
+    SellTrain,
 }
 
 pub struct Group {
@@ -53,7 +57,7 @@ use crate::view::plates::TOOL_ICONS;
 use Tool::*;
 
 pub static GROUPS: [Group; 5] = [
-    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Platform, Build(Kind::Depot), Build(Kind::Dock), Clear] },
+    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::House as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::Weaver), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith)] },
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Pipe, Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Cable] },
@@ -75,6 +79,7 @@ impl Tool {
             Cable => TOOL_ICONS + 4,
             Platform => TOOL_ICONS + 5,
             Clear => TOOL_ICONS + 6,
+            Rail => TOOL_ICONS + 7,
         }
     }
     pub fn name(self) -> &'static str {
@@ -87,6 +92,7 @@ impl Tool {
             Cable => "Stromkabel",
             Platform => "Plattform",
             Clear => "Abreißen",
+            Rail => "Gleis",
         }
     }
     pub fn text(self) -> &'static str {
@@ -99,6 +105,7 @@ impl Tool {
             Cable => "Verbindet Stromquellen und Verbraucher. 2 Kronen je Feld.",
             Platform => "Vergrößert die Insel um 4 × 4 Felder. 20 Kronen und 4 Stahl.",
             Clear => "Nimmt zuerst Leitungen, dann den Rest. Alles wird erstattet.",
+            Rail => "Hier fahren Züge, auch quer über Straßen. Ein Zug je Gleis. 3 Kronen und 1 Stahl je Feld.",
         }
     }
     pub fn topic(self) -> Option<Topic> {
@@ -106,6 +113,7 @@ impl Tool {
             Build(k) => k.spec().needs,
             Belt | Splitter => Some(Topic::Belts),
             Cable => Some(Topic::Wind),
+            Rail => Some(Topic::Rails),
             _ => None,
         }
     }
