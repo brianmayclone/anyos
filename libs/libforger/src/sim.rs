@@ -758,11 +758,15 @@ impl Sim {
         }
         for sign in self.fire.step(&self.world, air, dt) {
             match sign {
-                fire::Sign::Burnt([x, y, z], id) => {
+                fire::Sign::Burnt(at @ [x, y, z], id) => {
+                    let burnt = self.world.get_block(x, y, z);
                     self.world.set_block(x, y, z, id);
+                    if matches!(block::item(burnt), block::WOOD_LOG | block::WOOD_PLANKS) {
+                        self.bodies.drop_item(block::ASH, middle(at));
+                    }
                     // What rested on it comes down.
                     if id == block::AIR {
-                        self.changed([x, y, z], add(middle([x, y, z]), [0.3, 0.0, 0.2]));
+                        self.changed(at, add(middle(at), [0.3, 0.0, 0.2]));
                     }
                 }
                 fire::Sign::Out(_) => {}
