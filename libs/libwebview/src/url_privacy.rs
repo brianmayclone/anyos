@@ -81,7 +81,10 @@ pub fn without_addresses(message: &str) -> String {
     let word = |word: &str| {
         let named = word.bytes().any(|b| b.is_ascii_alphabetic() || !b.is_ascii());
         let dotted = word.split('.').skip(1).any(|part| part.starts_with(|c: char| c.is_alphabetic()));
-        if !(dotted || named && word.contains('/')) {
+        // An IPv4 address, or a server and its port
+        let numbers = word.bytes().filter(|b| *b == b'.').count() >= 3;
+        let port = named && word.split(':').skip(1).any(|part| part.starts_with(|c: char| c.is_ascii_digit()));
+        if !(dotted || numbers || port || named && word.contains('/')) {
             return String::from(word);
         }
         // `src=` in front says what was left out.
@@ -105,6 +108,7 @@ mod tests {
             ("applied CSS: style.css", "applied CSS: [address]"),
             ("fetching iframe: node=8 //a.example", "fetching iframe: node=8 [address]"),
             ("worker thread started (1/4, stack=8388608 bytes)", "worker thread started (1/4, stack=8388608 bytes)"),
+            ("page request: 192.168.1.5/ nas:8080", "page request: [address] [address]"),
             ("nav done: tab=0 status=403 bytes=5559 in 0.5 s", "nav done: tab=0 status=403 bytes=5559 in 0.5 s"),
         ] {
             assert_eq!(without_addresses(line), expected);
