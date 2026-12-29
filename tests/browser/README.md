@@ -764,3 +764,31 @@ Surf 0.6.8262 (d22bd170e7) with libanyui ad78617fa20d on anyOS
 the console. The page was unchanged four seconds after the first
 post-click screenshot. No bytes were appended, so the test checks
 event order only. The play promise remained pending.
+
+## Local MediaSource buffering pause (#771)
+
+Run [guest_media.py](guest_media.py) with `--stall`. The test appends
+80% of each generated WebM track, samples the media clock twice at least
+300 ms apart, then supplies the remaining bytes. The second run below
+delayed the play click by 25 seconds after the ready screenshot. Both
+used Surf 0.6.8263 (8561306427), libanyui 14a76424cf9d and two virtual
+CPUs on anyOS 0.6.7900 (22acbee0c433).
+
+| Click | Clock samples (s) | Shown / dropped | Largest frame gap | PCM frames submitted | Active AC97 audio |
+| --- | --- | --- | --- | --- | --- |
+| At ready | 3.990 / 3.990 | 133 / 47 | 1,056 ms | 209,983 | 4.444 s |
+| 25 s later | 3.716 / 3.716 | 137 / 43 | 1,025 ms | 223,680 | 4.730 s |
+
+Both runs resumed and reached 6.000 s. Both failed the limit of two
+dropped frames and fell short of 288,000 PCM frames. The test stopped
+at frame loss. A separate count of active 10 ms blocks in the WAV files
+used the same amplitude threshold as `check_audio`, counting the final
+partial block by its actual sample count. Screenshots show frames 45
+and 89 in the first run and 19 and 100 in the second.
+
+Both guests reported desktop stalls before the intentional pause. In the
+delayed run an 833 ms desktop stall fell between media time reports of
+0.539 and 1.725 s. The two runs cannot isolate the cause of the losses
+or establish audio/video synchronization. A useful next comparison is
+to measure frame drops and late audio packets per playback tick alongside
+guest timer gaps, with and without withholding the tail of each track.
