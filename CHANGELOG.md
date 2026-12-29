@@ -9,6 +9,14 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
 - An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
 
+### Your own account
+
+- After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
+- **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
+- Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
+- The hint appears after a wrong password.
+- A loss of power while an account or a password changes no longer damages the list of accounts.
+
 ### Surf
 
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.

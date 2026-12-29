@@ -26,9 +26,9 @@ Your adapter needs a driver that anyOS may not include, for example many from In
 
 **With a network cable or a phone connected by USB**, if anyOS recognizes it:
 
-1. Sign in as root and open **Settings → Software Update**.
+1. Open **Settings → Software Update**.
 2. anyOS looks for new versions and for drivers of your devices.
-3. Install the driver. It starts right away.
+3. Install the driver and agree with your password. It starts right away.
 
 **Without any connection:** use another computer and
 [Install-Preparation](Prepare-a-USB-drive.md#with-install-preparation), which adds the

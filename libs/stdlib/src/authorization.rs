@@ -23,6 +23,8 @@ pub enum Action {
     DriverVisit = 10,
     /// Set up LXE and install the program that needs it.
     LinuxSetup = 11,
+    /// Run one program as root, see `run_as_admin`. Never asked for with `request`.
+    RunAsAdmin = 12,
 }
 
 const WAIT: u32 = 1;
@@ -78,6 +80,30 @@ impl Drop for Approval {
     }
 }
 
+/// A command that is to run as root
+#[derive(PartialEq, Eq)]
+pub struct Command {
+    pub program: alloc::string::String,
+    /// With the name of the program in front
+    pub args: alloc::string::String,
+    pub folder: alloc::string::String,
+    /// The administrator who has to agree. Empty: any, with the name.
+    pub account: alloc::string::String,
+}
+
+/// What to start so that a program of the system runs as root: the program
+/// itself for root, otherwise sudo, which asks. `args` starts with a name.
+/// sudo ends with `NOT_ALLOWED` if nobody agreed.
+pub fn as_admin(program: &str, args: &str) -> (alloc::string::String, alloc::string::String) {
+    if crate::process::getuid() == 0 {
+        return (program.into(), args.into());
+    }
+    let rest = args.split_once(' ').map_or("", |(_, rest)| rest);
+    ("/System/bin/sudo".into(), alloc::format!("sudo {program} {rest}").trim_end().into())
+}
+
+pub const NOT_ALLOWED: u32 = 126;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Prompt {
     id: u32,
@@ -105,6 +131,7 @@ impl Prompt {
             9 => Action::Applications,
             10 => Action::DriverVisit,
             11 => Action::LinuxSetup,
+            12 => Action::RunAsAdmin,
             _ => return None,
         };
         let mut subject = [0u8; 64];
@@ -122,6 +149,16 @@ impl Prompt {
     pub fn subject(&self) -> &str {
         let end = self.subject.iter().position(|&b| b == 0).unwrap_or(64);
         core::str::from_utf8(&self.subject[..end]).unwrap_or("")
+    }
+
+    /// What is to run as root, as the kernel will start it. `None` if that is
+    /// not known: then nobody can agree.
+    pub fn command(&self) -> Option<Command> {
+        let mut data = alloc::vec![0u8; 5120];
+        let len = call(8, self.id, data.as_mut_ptr() as u64) as usize;
+        let text = core::str::from_utf8(data.get(..len).filter(|d| !d.is_empty())?).ok()?;
+        let mut parts = text.split('\0').map(alloc::string::String::from);
+        Some(Command { program: parts.next()?, args: parts.next()?, folder: parts.next()?, account: parts.next()? })
     }
 
     pub fn cancel(self) {

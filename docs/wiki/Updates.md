@@ -4,7 +4,7 @@ Save your work and back up important files first.
 
 ## In Settings
 
-1. Sign in as **root**.
+1. Sign in. During the installation anyOS asks for the password of an administrator.
 2. Open **Settings → Software Update** and choose **Check for Updates**.
 3. Choose **Install all**. Do not switch the computer off.
 4. Restart when anyOS asks for it. Drivers work without a restart.

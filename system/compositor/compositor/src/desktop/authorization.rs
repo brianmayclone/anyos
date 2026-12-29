@@ -1,11 +1,14 @@
 //! Trusted system prompt. It has no client window, IPC input, accessibility
 //! text, clipboard or command line. Credential bytes stay in the compositor.
+mod command;
+mod visible_text;
+
 use super::{
     theme::{is_light, scale_factor, FONT_ID, FONT_ID_BOLD},
     Desktop,
 };
 use crate::compositor::alpha_blend;
-use crate::keys::{encode_scancode, KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::keys::{encode_scancode, KEY_BACKSPACE, KEY_ENTER, KEY_DOWN, KEY_ESCAPE, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_TAB, KEY_UP};
 use alloc::{string::String, vec, vec::Vec};
 use anyos_std::{
     authorization::{Action, Prompt},
@@ -16,6 +19,10 @@ use libpixel::marks;
 
 const W: u32 = 456;
 const H: u32 = 326;
+/// Room for the command and its caption
+const COMMAND: i32 = 104;
+/// An account field with its caption
+const FIELD: i32 = 66;
 const ICON: u32 = 68;
 const MANAGER: &[u8] = include_bytes!("../../../../../apps/lxemanager/Icon.ico");
 const STORE: &[u8] = include_bytes!("../../../../../apps/store/Icon.ico");
@@ -25,6 +32,8 @@ const SETTINGS: &[u8] = include_bytes!("../../../settings/Icon.ico");
 const STUDIO: &[u8] = include_bytes!("../../../../../apps/anycode/Icon.ico");
 pub(super) struct Dialog {
     prompt: Prompt,
+    /// What runs as root, if that is the question
+    command: Option<command::Command>,
     /// Percent, as the display had it when the question came up
     scale: u32,
     layer: u32,
@@ -59,12 +68,21 @@ impl Desktop {
             self.compositor.damage_all();
         }
         if let Some(prompt) = pending {
+            let asked = (prompt.action == Action::RunAsAdmin).then(|| prompt.command());
+            if asked == Some(None) {
+                // Never a question without what it is about
+                prompt.cancel();
+                return true;
+            }
+            let asked = asked.flatten();
+            let fixed = asked.as_ref().is_some_and(|c| !c.account.is_empty());
+            let height = H as i32 + if asked.is_some() { COMMAND } else { 0 } - if fixed { FIELD } else { 0 };
             let output = self.compositor.output_at(self.mouse_x, self.mouse_y);
             // All of it has to be on the screen.
             let scale = scale_factor()
                 .min(output.fb_width * 100 / W)
-                .min(output.fb_height * 100 / H);
-            let (w, h) = (px(W as i32, scale) as u32, px(H as i32, scale) as u32);
+                .min(output.fb_height * 100 / height as u32);
+            let (w, h) = (px(W as i32, scale) as u32, px(height, scale) as u32);
             let x = output.virtual_x + (output.fb_width as i32 - w as i32) / 2;
             let y = output.virtual_y + (output.fb_height as i32 - h as i32) / 2;
             let mut shades = Vec::new();
@@ -88,10 +106,14 @@ impl Desktop {
             }
             let icon = icon(prompt.system_image, scale);
             let mut fields = [0; 160];
+            let command = asked.map(|asked| command::Command::new(&asked, scale));
             fields[..4].copy_from_slice(b"root");
             // An administrator knows the own password, maybe not that of root.
             let uid = anyos_std::process::getuid();
-            if uid != 0 && anyos_std::process::getgid() == 0 {
+            if let Some(name) = command.as_ref().map(|c| c.account.as_bytes()).filter(|n| (1..32).contains(&n.len())) {
+                fields[..32].fill(0);
+                fields[..name.len()].copy_from_slice(name);
+            } else if uid != 0 && anyos_std::users::is_administrator() {
                 let mut name = [0; 32];
                 let n = anyos_std::process::getusername(uid, &mut name) as usize;
                 if (1..32).contains(&n) {
@@ -101,6 +123,7 @@ impl Desktop {
             }
             self.approval = Some(Dialog {
                 prompt,
+                command,
                 scale,
                 layer,
                 shades,
@@ -144,6 +167,18 @@ impl Desktop {
         if let Some((scan, ch)) = key {
             match encode_scancode(scan) {
                 KEY_ESCAPE => d.cancel(),
+                KEY_UP | KEY_DOWN | KEY_PAGE_UP | KEY_PAGE_DOWN if d.command.is_some() => {
+                    let step = match encode_scancode(scan) {
+                        KEY_UP => -1,
+                        KEY_DOWN => 1,
+                        KEY_PAGE_UP => 1 - command::LINES as i32,
+                        _ => command::LINES as i32 - 1,
+                    };
+                    if let Some(command) = &mut d.command {
+                        command.scroll(step);
+                    }
+                }
+                KEY_TAB if d.fixed() => {}
                 KEY_TAB => d.password = !d.password,
                 KEY_ENTER if !d.password => d.password = true,
                 KEY_ENTER => d.attempt(),
@@ -156,15 +191,24 @@ impl Desktop {
             }
         } else {
             let at = |distance: i32| distance * 100 / d.scale as i32;
-            match (at(self.mouse_x - d.x), at(self.mouse_y - d.y)) {
-                (28..=427, 135..=173) => d.password = false,
-                (28..=427, 201..=239) => d.password = true,
-                (28..=221, 264..=301) => d.cancel(),
-                (234..=427, 264..=301) => d.attempt(),
+            let (x, y) = (at(self.mouse_x - d.x), at(self.mouse_y - d.y));
+            let (name, password) = (d.name_y(), d.password_y());
+            match (x, y - password) {
+                (28..=427, 0..=37) => d.password = true,
+                (28..=221, 62..=99) => d.cancel(),
+                (234..=427, 62..=99) => d.attempt(),
+                (28..=427, _) if !d.fixed() && (0..=37).contains(&(y - name)) => d.password = false,
                 _ => {}
             }
         }
         self.paint_authorization();
+    }
+
+    pub(super) fn approval_scroll(&mut self, step: i32) {
+        if let Some(command) = self.approval.as_mut().and_then(|d| d.command.as_mut()) {
+            command.scroll(step.signum());
+            self.paint_authorization();
+        }
     }
 
     fn paint_authorization(&mut self) {
@@ -181,6 +225,39 @@ impl Desktop {
 }
 
 impl Dialog {
+    /// Whether the kernel accepts only the account that asks
+    fn fixed(&self) -> bool {
+        self.command.as_ref().is_some_and(|c| !c.account.is_empty())
+    }
+
+    /// Top of the field for the name of the account
+    fn name_y(&self) -> i32 {
+        136 + if self.command.is_some() { COMMAND } else { 0 }
+    }
+
+    fn password_y(&self) -> i32 {
+        self.name_y() + if self.fixed() { 0 } else { FIELD }
+    }
+
+    fn height(&self) -> u32 {
+        (self.password_y() + 124) as u32
+    }
+
+    fn draw_command(&self, p: &mut Page, command: &command::Command, fg: u32, secondary: u32, field: u32, border: u32) {
+        let tr = anyos_std::i18n::either;
+        text(p, 28, 118, 13, secondary, tr("This runs as root:", "Das wird als root ausgeführt:"));
+        if let Some(place) = command.place() {
+            let end = width(13, &place, self.scale) * 100 / self.scale as i32;
+            text(p, 428 - end, 118, 13, secondary, &place);
+        }
+        panel(p, 28, 138, 400, 74, 9, border);
+        panel(p, 29, 139, 398, 72, 8, field);
+        let shown = command.lines.iter().skip(command.first).take(command::LINES);
+        for (y, line) in (143..).step_by(16).zip(shown) {
+            text(p, 42, y, 13, fg, line);
+        }
+    }
+
     fn cancel(&mut self) {
         self.prompt.cancel();
         self.done = true;
@@ -303,6 +380,11 @@ impl Dialog {
                 ),
                 tr("Authorize", "Erlauben"),
             ),
+            Action::RunAsAdmin => ("", ""),
+        };
+        let (message, verb, own) = match &self.command {
+            Some(command) => (command.purpose.as_str(), command.verb, Some(command.app)),
+            None => (message, verb, None),
         };
         // LXE puts what it does before the names.
         let (deed, packages) = self.prompt.subject().split_once(' ').unwrap_or_default();
@@ -323,7 +405,7 @@ impl Dialog {
             (Action::InstallDriver, _) if self.prompt.system_image == 30 => tr("Keep", "Behalten"),
             _ => verb,
         };
-        let app = match self.prompt.system_image {
+        let app = own.unwrap_or(match self.prompt.system_image {
             1 => "LXE Manager",
             2 => "App Store",
             3 => "Terminal",
@@ -336,12 +418,13 @@ impl Dialog {
             30 => "Remote Driver Assistance",
             20 => tr("App Installer", "App-Installation"),
             _ => tr("Unknown application", "Unbekanntes Programm"),
-        };
+        });
+        let (name_y, password_y, h) = (self.name_y(), self.password_y(), self.height());
         pixels.fill(0);
-        let p = &mut Page { pixels, w: W, h: H, scale: self.scale };
+        let p = &mut Page { pixels, w: W, h, scale: self.scale };
         let scale = self.scale;
-        panel(p, 0, 0, W, H, 21, rim);
-        panel(p, 1, 1, W - 2, H - 2, 20, bg);
+        panel(p, 0, 0, W, h, 21, rim);
+        panel(p, 1, 1, W - 2, h - 2, 20, bg);
         for (i, &pixel) in self.icon.iter().enumerate() {
             let side = px(ICON as i32, scale) as usize;
             let (x, y) = (px(28, scale) as usize, px(21, scale) as usize);
@@ -374,14 +457,17 @@ impl Dialog {
             }
         }
         panel(p, 28, 106, 400, 1, 0, border);
+        if let Some(command) = &self.command {
+            self.draw_command(p, command, fg, secondary, field, border);
+        }
+        let own = match &self.command {
+            Some(command) if self.fixed() => tr("Password of {}", "Passwort von {}").replace("{}", &command.account),
+            _ => String::from(tr("Password", "Passwort")),
+        };
         for (y, label, active) in [
-            (
-                136,
-                tr("Administrator account", "Administratorkonto"),
-                !self.password,
-            ),
-            (202, tr("Password", "Passwort"), self.password),
-        ] {
+            (name_y, tr("Administrator account", "Administratorkonto"), !self.password),
+            (password_y, own.as_str(), self.password),
+        ].into_iter().skip(usize::from(self.fixed())) {
             text(p, 28, y - 21, 13, secondary, label);
             if active {
                 panel(p, 26, y - 2, 404, 42, 11, alpha_blend(0x414891ff, bg));
@@ -398,7 +484,9 @@ impl Dialog {
         while width(15, shown, scale) > px(360, scale) {
             shown = &shown[shown.chars().next().unwrap().len_utf8()..];
         }
-        text(p, 42, 146, 15, fg, shown);
+        if !self.fixed() {
+            text(p, 42, name_y + 10, 15, fg, shown);
+        }
         let n = self.fields[32..].iter().take_while(|&&b| b != 0).count();
         let dots = core::str::from_utf8(&self.fields[32..32 + n])
             .unwrap_or("")
@@ -406,20 +494,20 @@ impl Dialog {
             .count()
             .min(39);
         for i in 0..dots {
-            panel(p, 43 + i as i32 * 9, 218, 6, 6, 3, fg);
+            panel(p, 43 + i as i32 * 9, password_y + 16, 6, 6, 3, fg);
         }
         let caret = if self.password {
-            (43 + dots as i32 * 9, 212)
+            (43 + dots as i32 * 9, password_y + 10)
         } else {
-            (43 + width(15, shown, scale) * 100 / scale as i32, 146)
+            (43 + width(15, shown, scale) * 100 / scale as i32, name_y + 10)
         };
         panel(p, caret.0, caret.1, 2, 18, 1, focus);
         if self.failed {
-            mark(p, 35, 251);
+            mark(p, 35, password_y + 49);
             text(
                 p,
                 48,
-                244,
+                password_y + 42,
                 12,
                 fg,
                 tr(
@@ -428,20 +516,20 @@ impl Dialog {
                 ),
             );
         }
-        panel(p, 28, 264, 194, 38, 10, button);
+        panel(p, 28, password_y + 62, 194, 38, 10, button);
         let accent = if self.prompt.action == Action::LinuxRemoval {
             0xffcc3434
         } else {
             0xff0879ee
         };
-        panel(p, 234, 264, 194, 38, 10, accent);
+        panel(p, 234, password_y + 62, 194, 38, 10, accent);
         for (cx, label, color) in [
             (125, tr("Cancel", "Abbrechen"), fg),
             (331, verb, 0xffffffff),
         ] {
             let (w, h) = font_measure(FONT_ID, px(15, scale) as u16, label);
             let half = |length: u32| length as i32 * 50 / scale as i32;
-            text(p, cx - half(w), 283 - half(h), 15, color, label);
+            text(p, cx - half(w), password_y + 81 - half(h), 15, color, label);
         }
     }
 }

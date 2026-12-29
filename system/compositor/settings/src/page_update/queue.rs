@@ -2,7 +2,7 @@
 //! about new devices. Drivers and releases of anyOS are items of one list.
 use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply};
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::{ipc, process};
+use anyos_std::{authorization, ipc, process};
 use libanyui_client as ui;
 
 const UPDATER: &str = "/System/bin/sysupdate";
@@ -135,7 +135,7 @@ impl Queue {
     /// Install one item or all of them. The system comes last, as it needs a
     /// restart.
     pub fn install(&mut self, only: Option<usize>) {
-        if process::getuid() != 0 || self.checking() {
+        if self.checking() {
             return;
         }
         for system in [false, true] {
@@ -181,7 +181,12 @@ impl Queue {
         };
         let pipe = ipc::pipe_create(&format!("settings-update-{}", process::getpid()));
         if pipe != 0 && pipe != u32::MAX {
-            let tid = process::spawn_piped(UPDATER, &args, pipe);
+            // Only an installation needs root. It asks an administrator.
+            let (program, args) = match task {
+                Task::Install(_) => authorization::as_admin(UPDATER, &args),
+                _ => (UPDATER.into(), args),
+            };
+            let tid = process::spawn_piped(&program, &args, pipe);
             if tid > 0 && tid < process::STOPPED {
                 if matches!(task, Task::Install(_)) {
                     // Closing the window must not break off an installation.
@@ -254,6 +259,14 @@ impl Queue {
         }
     }
     fn finish(&mut self, task: Task, reader: Reader, exit: u32) {
+        if matches!(task, Task::Install(_)) && exit == authorization::NOT_ALLOWED {
+            // The next one would ask again.
+            for item in self.items.iter_mut().filter(|i| i.state == State::Waiting) {
+                item.state = State::Offered;
+            }
+            self.todo.clear();
+            return self.fail(task, "admin".into());
+        }
         match (reader, task) {
             (Reader::System(d, version), _) => match (d.finish(version.as_deref(), exit), task) {
                 (Reply::Available(plan), _) => {
