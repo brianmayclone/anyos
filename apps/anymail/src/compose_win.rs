@@ -1384,24 +1384,14 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         let state = state.clone();
         win.on_drop(move |_| {
             let (bytes, format) = anyui::drag_get_payload();
-            let paths: Vec<String> = if format == anyui::DND_FORMAT_FILES {
-                bytes
-                    .split(|b| *b == 0)
-                    .filter(|p| !p.is_empty())
-                    .map(|p| String::from_utf8_lossy(p).into_owned())
-                    .collect()
+            if format == anyui::DND_FORMAT_FILES {
+                for path in link::dropped_paths(&bytes) {
+                    add_attachment_path(&ui, &state, path);
+                }
             } else if format == anyui::DND_FORMAT_URI_LIST {
-                String::from_utf8_lossy(&bytes)
-                    .lines()
-                    .filter(|line| !line.starts_with('#'))
-                    .filter_map(|line| line.trim().strip_prefix("file://"))
-                    .map(String::from)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            for path in paths {
-                add_attachment_path(&ui, &state, &path);
+                for path in link::dropped_file_uris(&bytes) {
+                    add_attachment_path(&ui, &state, &path);
+                }
             }
         });
     }

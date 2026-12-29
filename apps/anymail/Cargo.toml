@@ -8,6 +8,7 @@ default = ["internet-accounts"]
 internet-accounts = []
 
 [dependencies]
+libprint = { path = "../../libs/libprint" }
 libaccounts = { path = "../../libs/libaccounts" }
 libentra = { path = "../../libs/libentra" }
 anyos_std = { path = "../../libs/stdlib" }

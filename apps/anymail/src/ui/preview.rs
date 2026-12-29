@@ -4,6 +4,7 @@
 
 use crate::{app, html_view, load_selected_full, msgview, set_status};
 use super::msgpane;
+pub(crate) mod zoom;
 use anyos_std::format;
 use libanyui_client as anyui;
 use libanyui_client::Widget;
@@ -60,10 +61,18 @@ pub(super) fn open_selected(kind: OpenKind) {
     }
 }
 
-pub(super) fn zoom_preview(delta: i16) {
-    let current = html_view::zoom(0) as i16;
-    let next = if delta == 0 { 100 } else { (current + delta).clamp(50, 200) } as u16;
-    html_view::set_zoom(0, next);
-    msgpane::set_font_size(app().preview_pane, (13u32 * next as u32 / 100).clamp(8, 26));
+pub(super) fn print_active() {
+    let owner = app().win.clone();
+    if let Some(full) = msgview::active_full() {
+        super::printing::show(&owner, full);
+    } else if let Some(full) = load_selected_full() {
+        super::printing::show(&owner, &full);
+    } else {
+        set_status(anyos_std::i18n::t("Select a message first."));
+    }
+}
+
+pub(super) fn zoom_active(delta: i16) {
+    let next = zoom::active(delta);
     set_status(&format!("{}: {}%", anyos_std::i18n::t("Message zoom"), next));
 }

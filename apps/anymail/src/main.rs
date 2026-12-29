@@ -65,7 +65,6 @@ use libanyui_client::IconType;
 use libanyui_client::Widget;
 
 use crate::mail::message::*;
-use crate::mail::rfc2822::EmailAddress;
 use crate::protocol::imap::{ImapClient, ImapFolder, SpecialUse};
 use crate::protocol::pop3::Pop3Client;
 use crate::protocol::smtp::SmtpClient;
@@ -1516,6 +1515,9 @@ fn on_archive() {
 
 /// Save the selected message as an `.eml` file.
 fn export_selected_message() {
+    if let Some(id) = msgview::active_pane() {
+        return ui::msgpane::export_eml(id);
+    }
     let a = app();
     let Some(idx) = a.selected_msg_idx else { return };
     let raw = message_source::bytes(a, idx);
@@ -1523,7 +1525,10 @@ fn export_selected_message() {
         set_status(anyos_std::i18n::t("Message body is not available."));
         return;
     };
-    let name = export_file_name(&a.messages[idx].subject);
+    save_eml(export_file_name(&a.messages[idx].subject), raw);
+}
+
+fn save_eml(name: String, raw: Vec<u8>) {
     if let Some(dest) = anyui::FileDialog::save_file(&name) {
         match anyos_std::fs::write_bytes(&dest, &raw) {
             Ok(_) => set_status(&format!("{} {}", anyos_std::i18n::t("Message exported to"), dest)),
@@ -1533,7 +1538,8 @@ fn export_selected_message() {
 }
 
 fn save_selected_attachment() {
-    ui::msgpane::save_selected_attachment(app().preview_pane);
+    let pane = msgview::active_pane().unwrap_or_else(|| app().preview_pane);
+    ui::msgpane::save_selected_attachment(pane);
 }
 
 /// `<subject>.eml` with characters that are unsafe in file names replaced.
@@ -3494,20 +3500,6 @@ fn get_field_text(field: &anyui::Control) -> String {
     let mut buf = [0u8; 1024];
     let len = field.get_text(&mut buf);
     String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or(""))
-}
-
-fn format_to_list(addrs: &[EmailAddress]) -> String {
-    let mut s = String::new();
-    for (i, a) in addrs.iter().enumerate() {
-        if i > 0 {
-            s.push_str(", ");
-        }
-        s.push_str(a.display_short());
-    }
-    if s.is_empty() {
-        s.push_str(anyos_std::i18n::t("(none)"));
-    }
-    s
 }
 
 fn to_lower(s: &str) -> String {

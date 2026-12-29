@@ -86,38 +86,6 @@ pub(crate) fn init(tab_bar: &anyui::TabBar, right: &anyui::View, main_page: &imp
 
 // ── Message text ────────────────────────────────────────────────────────────
 
-/// Header block shown above the body.
-pub(crate) fn header_text(full: &FullMessage) -> String {
-    let t = anyos_std::i18n::t;
-    let s = &full.summary;
-    let mut h = format!(
-        "{}: {}\n{}: {}\n",
-        t("From"),
-        s.from.to_header_string(),
-        t("To"),
-        crate::format_to_list(&s.to)
-    );
-    if !full.cc.is_empty() {
-        h.push_str(&format!("{}: {}\n", t("Cc"), crate::format_to_list(&full.cc)));
-    }
-    h.push_str(&format!(
-        "{}: {}\n{}: {}",
-        t("Subject"),
-        s.subject,
-        t("Date"),
-        crate::dates::shown(&s.date)
-    ));
-    if !full.attachments.is_empty() {
-        h.push_str(&format!(
-            "\n{}: {} {}",
-            t("Attachments"),
-            full.attachments.len(),
-            t("attachment(s)")
-        ));
-    }
-    h
-}
-
 fn fill(pane: usize, full: &FullMessage) {
     crate::ui::msgpane::show(pane, full);
 }
@@ -162,15 +130,7 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
                     open_source(&e.full);
                 }
             }
-            (None, 2) => {
-                if let Some(e) = entry(key) {
-                    // Move the parsed message, including its local account and
-                    // attachment metadata which are absent from the raw mail.
-                    let full = core::mem::replace(&mut e.full, FullMessage::new());
-                    close_key(key);
-                    open_window(full);
-                }
-            }
+            (None, 2) => detach_tab(key),
             _ => {}
         });
         x += 38;
@@ -290,15 +250,23 @@ pub(crate) fn pane_message(id: usize) -> Option<&'static FullMessage> {
     entries().iter().find(|e| e.html_id == id).map(|e| &e.full)
 }
 
-/// Message of the active tab, if a message tab is in front.
-pub(crate) fn active_full() -> Option<&'static FullMessage> {
+fn active_entry() -> Option<&'static Entry> {
     let h = host()?;
     let active = h.tab_bar.get_state() as usize;
     if active == 0 || active > h.tabs.len() {
         return None;
     }
     let key = h.tabs[active - 1];
-    entry(key).map(|e| &e.full)
+    entry(key).map(|e| &*e)
+}
+
+pub(crate) fn active_pane() -> Option<usize> {
+    active_entry().map(|e| e.html_id)
+}
+
+/// Message of the active tab, if a message tab is in front.
+pub(crate) fn active_full() -> Option<&'static FullMessage> {
+    active_entry().map(|e| &e.full)
 }
 
 /// True while a message tab (not the mailbox) is in front.
@@ -321,6 +289,22 @@ pub(crate) fn cycle_tab(delta: i32) {
 
 // ── Windows ─────────────────────────────────────────────────────────────────
 
+fn detach_tab(key: u32) {
+    let Some(e) = entry(key) else { return };
+    // Move the parsed message, including local account and attachment
+    // metadata which are absent from the raw mail.
+    let full = core::mem::replace(&mut e.full, FullMessage::new());
+    close_key(key);
+    open_window(full);
+}
+
+/// Leave opening a mailbox selection to the caller when no tab is active.
+pub(crate) fn detach_active_tab() -> bool {
+    let Some(key) = active_entry().map(|e| e.key) else { return false };
+    detach_tab(key);
+    true
+}
+
 /// Open `full` in its own window.
 pub(crate) fn open_window(full: FullMessage) {
     let key = next_key();
@@ -341,8 +325,15 @@ pub(crate) fn open_window(full: FullMessage) {
     }));
     win.on_close(move |_| destroy_entry(key));
     win.on_key_down(move |e| {
-        if e.ctrl() && (e.char_code == b'w' as u32 || e.char_code == b'W' as u32) {
+        if !e.ctrl() { return; }
+        if e.char_code == b'w' as u32 || e.char_code == b'W' as u32 {
             close_key(key);
+        } else if e.char_code == b'p' as u32 || e.char_code == b'P' as u32 {
+            let Some(message) = entry(key) else { return };
+            let Some(owner) = message.win.clone() else { return };
+            crate::ui::printing::show(&owner, &message.full);
+        } else if let Some(delta) = crate::ui::preview::zoom::key(e.char_code) {
+            crate::ui::preview::zoom::adjust(content.html_id, delta);
         }
     });
 }

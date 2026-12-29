@@ -8,7 +8,7 @@ pub(crate) mod imap;
 mod imap_update;
 
 pub(crate) mod mail {
-    pub use crate::{message, mime};
+    pub use crate::{message, mime, rfc2822};
 }
 pub(crate) mod applog {
     pub fn trace(_: &str) {}

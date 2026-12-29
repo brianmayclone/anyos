@@ -627,21 +627,13 @@ fn compose_from_pane(id: usize, mode: crate::ComposeMode) {
     }
 }
 
-fn export_eml(id: usize) {
+pub(crate) fn export_eml(id: usize) {
     let Some(p) = pane(id) else { return };
     if p.raw.is_empty() {
         crate::set_status(anyos_std::i18n::t("Message body is not available."));
         return;
     }
-    let name = crate::export_file_name(&p.subject);
-    if let Some(dest) = anyui::FileDialog::save_file(&name) {
-        let ok = anyos_std::fs::write_bytes(&dest, &p.raw).is_ok();
-        crate::set_status(&if ok {
-            format!("{} {}", anyos_std::i18n::t("Message exported to"), dest)
-        } else {
-            String::from(anyos_std::i18n::t("Export failed."))
-        });
-    }
+    crate::save_eml(crate::export_file_name(&p.subject), p.raw.clone());
 }
 
 // ── Attachments ─────────────────────────────────────────────────────────────

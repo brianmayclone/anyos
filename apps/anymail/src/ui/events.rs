@@ -10,7 +10,7 @@ use crate::{
 };
 use super::{
     compose::open_compose, list::{open_column_chooser, select_relative_message},
-    logview, preview::{open_selected, zoom_preview, OpenKind},
+    logview, preview::{open_selected, print_active, zoom, zoom_active, OpenKind},
 };
 use libanyui_client as anyui;
 use libanyui_client::Widget;
@@ -20,6 +20,8 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(t("File"))
         .item_with_icon(1, t("Check Mail"), 0, "refresh")
+        .separator()
+        .item_with_keys(34, t("Print…"), &alloc::format!("{}+P", t("Ctrl")), 0)
         .separator()
         .item(30, t("Settings..."), 0)
         .separator()
@@ -77,6 +79,7 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
     menu_bar.on_item(|e| match e.item_id {
         1 => on_get_mail(),
         2 => anyui::quit(),
+        34 => print_active(),
         10 => open_compose(ComposeMode::New),
         11 => open_compose(ComposeMode::Reply),
         12 => open_compose(ComposeMode::Forward),
@@ -84,7 +87,11 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         33 => on_archive(),
         13 => on_delete(),
         14 => open_selected(OpenKind::Tab),
-        15 => open_selected(OpenKind::Window),
+        15 => {
+            if !msgview::detach_active_tab() {
+                open_selected(OpenKind::Window);
+            }
+        }
         16 => open_selected(OpenKind::Source),
         17 => {
             msgview::close_active_tab();
@@ -94,9 +101,9 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         31 => save_selected_attachment(),
         40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
         44 => open_column_chooser(),
-        45 => zoom_preview(10),
-        46 => zoom_preview(-10),
-        47 => zoom_preview(0),
+        45 => zoom_active(10),
+        46 => zoom_active(-10),
+        47 => zoom_active(0),
         20 => open_account_setup(false),
         30 => settings::open(settings::Page::Accounts),
         28 => open_account_add(),
@@ -156,6 +163,8 @@ pub(crate) fn bind_window(win: &anyui::Window) {
             let c = e.char_code;
             if (c == b'c' as u32 || c == b'C' as u32) && !e.shift() {
                 html_view::copy_any_selection();
+            } else if c == b'p' as u32 || c == b'P' as u32 {
+                print_active();
             } else if c == b'n' as u32 || c == b'N' as u32 {
                 open_compose(ComposeMode::New);
             } else if c == b'r' as u32 || c == b'R' as u32 {
@@ -174,12 +183,8 @@ pub(crate) fn bind_window(win: &anyui::Window) {
                 msgview::cycle_tab(if e.shift() { -1 } else { 1 });
             } else if c == b'u' as u32 || c == b'U' as u32 {
                 open_selected(OpenKind::Source);
-            } else if c == b'+' as u32 || c == b'=' as u32 {
-                zoom_preview(10);
-            } else if c == b'-' as u32 {
-                zoom_preview(-10);
-            } else if c == b'0' as u32 {
-                zoom_preview(0);
+            } else if let Some(delta) = zoom::key(c) {
+                zoom_active(delta);
             }
         } else {
             let k = e.keycode;

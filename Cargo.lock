@@ -224,6 +224,7 @@ dependencies = [
  "libjs",
  "libkeyring",
  "libmailcrypt",
+ "libprint",
  "libtls",
  "libwebview",
  "libzip_client",

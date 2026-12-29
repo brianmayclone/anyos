@@ -12,6 +12,12 @@ Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen
 
 Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
 
+## Drucken
+
+**Datei → Drucken…** oder **Strg+P** öffnet den Druckdialog für die ausgewählte Nachricht oder den aktiven Tab. In einem eigenen Nachrichtenfenster druckt **Strg+P** dessen Inhalt. Du kannst im Dialog auch eine PDF-Datei speichern.
+
+Die Ausgabe enthält die Kopfzeilen und den Nachrichtentext. Bei reinen HTML-Nachrichten wird der Text aus dem HTML übernommen. Anhänge werden gezählt und bleiben separate Dateien.
+
 ## Tastaturkürzel
 
 Die Kürzel sind in [main.rs](../apps/anymail/src/main.rs) (Hauptfenster),
@@ -32,9 +38,9 @@ Buchstaben wirken unabhängig von Groß- und Kleinschreibung.
 | `Strg+U` | Quelltext der gewählten Nachricht öffnen |
 | `Strg+W` | Aktiven Nachrichten-Tab schließen |
 | `Strg+Tab` / `Strg+Umschalt+Tab` | Nächster / vorheriger Tab |
-| `Strg++` / `Strg+=` | Vorschau vergrößern (10 Schritte) |
-| `Strg+-` | Vorschau verkleinern |
-| `Strg+0` | Zoom der Vorschau zurücksetzen |
+| `Strg++` / `Strg+=` | Schrift in der Vorschau oder im aktiven Tab vergrößern |
+| `Strg+-` | Schrift in der Vorschau oder im aktiven Tab verkleinern |
+| `Strg+0` | Zoom der Vorschau oder des aktiven Tabs zurücksetzen |
 | `J` / `↓` | Nächste Nachricht wählen |
 | `K` / `↑` | Vorherige Nachricht wählen |
 | `Enter` | Gewählte Nachricht in einem Tab öffnen |
@@ -54,6 +60,13 @@ und Thunderbird. `S` setzt nur den Stern und entfernt ihn nicht wieder.
 | Kürzel | Aktion |
 |---|---|
 | `Strg+W` | Fenster schließen |
+| `Strg++` / `Strg+=` | Schrift vergrößern |
+| `Strg+-` | Schrift verkleinern |
+| `Strg+0` | Zoom zurücksetzen |
+
+Die Vorschau, jeder Tab und jedes Nachrichtenfenster haben einen eigenen
+Zoomwert. Jeder Schritt ändert ihn um zehn Prozentpunkte zwischen 50 und
+200 Prozent. `Strg+0` stellt 100 Prozent ein.
 
 ### Verfassen
 

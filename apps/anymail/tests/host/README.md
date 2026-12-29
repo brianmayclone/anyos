@@ -17,6 +17,18 @@ read and star flags. The separate offline guest test in
 a mailbox, and unchanged stored flags
 using the anyOS mail database on a disposable disk.
 
+### Optional PDF round trip
+
+```sh
+cargo +stable test --manifest-path apps/anymail/tests/host/Cargo.toml --features pdf printing::pdf
+```
+
+These tests pass a synthetic message through the anyMail print callback,
+the system PDF writer and the PDF reader. Triangle widths identify individual
+characters on each page. The tests check the original text after a selection
+change, a page break, a single-page range and an empty range. The dialog,
+font outlines and print service are simulated. No printer is contacted.
+
 ### Offline checks in the application
 
 Use a disposable guest with two local accounts in order A, B. Give each
@@ -65,3 +77,66 @@ outgoing MIME representations without opening a connection.
 5. Check the Format toolbar and the Message menu at small window sizes.
    Repeat with a long German subject in both themes and at 100%, 150%
    and 200% scale.
+
+### Reader zoom and PDF output in an offline guest
+
+Use the local test mailbox with two messages that have visibly different
+subjects and bodies. Keep the display scale and window size fixed.
+
+1. Open the welcome message in a tab. Capture the body at its original
+   size. Choose View → Zoom In and check that the text grows. Choose
+   Actual Size and compare the body with the original capture.
+2. Choose Zoom Out four times. Switch to the mailbox and back. The
+   preview should retain its own zoom and the tab should still be at
+   60%. Compare with four Ctrl+- steps from 100%. Reset with Ctrl+0.
+3. Choose File → Print… in the welcome tab and save a PDF. Close the
+   tab and repeat with the Klingon message. Check the subject and body
+   on each rendered page to catch printing the previous selection.
+4. Print the welcome message from a separate reader window with Ctrl+P.
+   Print the Klingon message from its tab with Ctrl+P. Use fresh output
+   names and the same page settings. Compare each rendered page with
+   the menu output for that message. The two messages must differ.
+
+### Save an attachment from the active tab
+
+In a fresh offline test mailbox, preview the welcome message without
+selecting any attachments. Press Enter to open it in a tab. Select only
+`anyos-kurzanleitung.txt` in the tab and choose Message → Save Attachment.
+The dialog must suggest the selected name even though the preview has
+no selection. Save to an empty folder. Compare the file byte for byte
+with the welcome message's `attach_text` in testmaild, including CRLF
+and UTF-8 characters. Neither inline PNG should have been written.
+
+### Export the message visible in the reader
+
+Use the offline test mailbox. Keep the welcome message open in a tab.
+Switch back to Mailbox with Ctrl+Tab, select the Klingon message and
+wait for its preview. Switch to the welcome tab without changing the
+mailbox selection. Choose Message → Export Message and check that the
+suggested name comes from the welcome subject. Save as `active.eml`.
+Return to Mailbox and repeat with the Klingon preview as `mailbox.eml`.
+
+After closing anyMail and syncing the guest, compare each export with
+the corresponding stored INBOX message. For the chunked store, join
+the Base64 chunks in numeric order for that UID and decode the result.
+Compare the complete byte sequences, including headers, CRLF, MIME
+boundaries and attachments. A comparison of displayed text alone can
+miss a change to the original message. The two exports must differ.
+
+### Open the visible tab in a window
+
+Open the welcome message in a tab, switch to Mailbox and preview the
+Klingon message. Return to the welcome tab. Choose Message → Open in
+New Window. The welcome tab should close and a separate window should
+show the welcome message with its three attachments. Close that window.
+The mailbox should still show the Klingon message. Repeat the command
+from Mailbox and check that the new window shows the Klingon message
+with its emblem. Open the welcome message in a tab again and repeat
+the switch to the Klingon preview and back. Use the tab's window button
+this time. Compare both the window content and the remaining mailbox
+selection with the menu result.
+
+With the welcome message selected in the mailbox, right-click the
+unselected Klingon row and choose Open in New Window. Check the emblem
+and subject in that window. Closing it must leave the Klingon row
+selected in the mailbox without creating a tab.

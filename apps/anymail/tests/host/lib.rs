@@ -62,6 +62,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn draft_identity_uses_the_stored_message_even_when_display_changes() {
+        let original = b"Message-ID: <outer@example.invalid>\r\n\r\nStored";
+        let shown = b"Message-ID: <inner@example.invalid>\r\n\r\nVisible";
+        let mut row = mime::parse_headers_only(original);
+        row.uid = 42;
+        let msg = mime::parse_for_display(original, shown);
+        assert_ne!(msg.summary.message_id, row.message_id);
+        let id = compose::DraftId::new("local", row.uid, &msg.raw);
+        let rows = [row];
+        assert_eq!(id.position("local", &rows, Some(original)), Some(0));
+        assert_eq!(id.position("local", &rows, Some(shown)), None);
+    }
+
+    #[test]
+    fn display_parts_keep_the_original_source_for_export() {
+        let original = b"Subject: Outer\r\nX-Trace: keep\r\nContent-Type: application/octet-stream\r\n\r\n\0\xff";
+        let shown = b"Subject: Inner\r\nContent-Type: text/plain\r\n\r\nVisible";
+        let msg = mime::parse_for_display(original, shown);
+        assert_eq!(msg.raw, original);
+        assert_eq!(msg.summary.size, original.len() as u64);
+        assert_eq!(msg.summary.subject, "Inner");
+        assert_eq!(msg.text_body, "Visible");
+
+        let file = b"Content-Disposition: attachment; filename=inner.bin\r\n\
+                     Content-Transfer-Encoding: base64\r\n\r\nAAH/";
+        let msg = mime::parse_for_display(original, file);
+        assert_eq!(msg.raw, original);
+        assert_eq!(msg.attachments.len(), 1);
+        assert_eq!(msg.attachments[0].data, [0, 1, 255]);
+        assert!(msg.attachment_scan_complete);
+
+        let truncated = mime::parse_for_display(original, b"Subject: No body");
+        assert!(!truncated.attachment_scan_complete);
+    }
+
+    #[test]
     fn message_ids_use_fresh_input_and_a_concurrent_counter() {
         let workers: Vec<_> = (0..4).map(|_| std::thread::spawn(|| {
             (0..32).map(|_| compose::generate_message_id("author@example.invalid"))
@@ -855,3 +891,22 @@ mod drag_tests {
         assert!(drag.begin(None).is_none());
     }
 }
+
+#[cfg(test)]
+mod message_zoom;
+
+#[cfg(test)]
+mod printing;
+#[cfg(test)]
+use printing::{dates, i18n, print, text, Window};
+#[cfg(test)]
+extern crate self as libanyui_client;
+#[cfg(test)]
+extern crate self as libprint;
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../src/link.rs"]
+mod link;
+#[cfg(test)]
+mod dropped_files;

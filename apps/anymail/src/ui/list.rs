@@ -4,11 +4,11 @@
 
 use crate::{
     app, columns, conversation, create_filter_from_selected, export_selected_message, extras,
-    format_to_list, layout, maildir, mark_messages_flag, move_selected_message_to, on_archive,
+    layout, maildir, mark_messages_flag, move_selected_message_to, on_archive,
     on_delete, on_mark_junk, on_message_selected, rules, search, snooze, tc,
     to_lower, CategoryFilter, ComposeMode, MessageSummary, FLAG_FLAGGED, FLAG_SEEN,
 };
-use super::{compose::open_compose, preview::{open_selected, OpenKind}};
+use super::{compose::open_compose, header::format_to_list, preview::{open_selected, OpenKind}};
 use anyos_std::{format, vec, String, Vec};
 use libanyui_client as anyui;
 

@@ -98,11 +98,16 @@ struct MimePart {
 
 /// Parse a raw RFC 2822 message into a FullMessage.
 pub fn parse_message(raw: &[u8]) -> FullMessage {
+    parse_for_display(raw, raw)
+}
+
+/// Read the visible MIME parts while retaining the original bytes for source and export.
+pub(crate) fn parse_for_display(original: &[u8], shown: &[u8]) -> FullMessage {
     let mut msg = FullMessage::new();
-    msg.raw = Vec::from(raw);
+    msg.raw = Vec::from(original);
 
     // Split headers and body
-    let (headers_bytes, body_bytes) = split_headers_body(raw);
+    let (headers_bytes, body_bytes) = split_headers_body(shown);
     let headers_str = lossy_utf8(headers_bytes);
 
     // Parse headers
@@ -162,10 +167,10 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         }
     }
 
-    msg.summary.size = raw.len() as u64;
+    msg.summary.size = original.len() as u64;
 
     // A truncated message cannot disprove the attachment hint from its headers.
-    msg.attachment_scan_complete = headers_bytes.len() < raw.len();
+    msg.attachment_scan_complete = headers_bytes.len() < shown.len();
     // Parse body based on content type
     if content_type.is_multipart() {
         let (parts, complete) = split_multipart(body_bytes, &content_type.boundary);
@@ -175,7 +180,7 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         }
     } else if attachment {
         // A message can consist of a single attachment without a multipart wrapper.
-        process_part(raw, &mut msg);
+        process_part(shown, &mut msg);
     } else {
         // Single-part message
         let decoded_body = decode_body(body_bytes, &transfer_encoding);
