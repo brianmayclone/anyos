@@ -1199,3 +1199,28 @@ to endOfStream() at 17490 ms, before the gap began. Both runs reached
 6 s and passed motion detection, but failed frame loss, submitted audio
 count and captured tone duration checks. The measurements do not locate
 each dropped frame or explain the earlier uninstrumented runs.
+
+### Comparing screen capture timing with presentation gaps (#771)
+
+Two further local runs used the diagnostic build above, the same MP4
+and WebM files and no forced hold. The host timed the two screenshot
+commands during playback and noted the latest logged timeupdate before
+and after each command. The first wait before requesting a screenshot
+was 1.2 s in the first run and 0.6 s in the second. Both runs retained
+the screenshot helper's additional 0.65 s delay and all quality checks.
+
+| Initial wait | Host command durations | Largest gap in guest uptime (ms) | Presented / dropped |
+| --- | --- | --- | --- |
+| 1.2 s | 36 / 46 ms | 18057–18998 | 158 / 22 |
+| 0.6 s | 38 / 496 ms | 20734–21373 | 163 / 17 |
+
+In the first run the desktop reported a 922 ms standstill at guest
+time 18983 ms. The host had already seen the 19010 ms update before
+issuing the first screenshot command during playback. The largest
+gap therefore preceded both commands.
+
+In the second run the latest logged update before and after the second
+command was at 20676 ms. The next update was at 21384 ms. These two
+updates bracket the largest gap, but do not place the command precisely
+on the guest clock. Both runs failed video and audio quality checks.
+The results do not establish the cause of the losses.
