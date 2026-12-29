@@ -76,12 +76,18 @@ impl SpeedStep {
     fn may_set(&self, ratio: u8) -> bool {
         self.shift != 0 && (self.ratios[0]..=self.highest()).contains(&ratio)
     }
-    /// The multiplier in a control value of the firmware's list. None if it
-    /// holds anything else or does not fit the processor.
-    fn limit_of(&self, control: u32) -> Option<u8> {
+    /// With the limit from the control value of the fastest state that the
+    /// firmware allows, 0 for all. Less than the lowest multiplier means that
+    /// one. None if the firmware gave no answer (`u32::MAX`) or the value holds
+    /// anything else.
+    fn limited(self, control: u32) -> Option<Self> {
         let ratio = control >> self.shift;
-        (ratio << self.shift == control && ratio >= self.ratios[0] as u32 && ratio <= 0xff)
-            .then_some(ratio as u8)
+        let limit = match control {
+            0 => 0,
+            _ if ratio << self.shift != control || ratio > 0xff => return None,
+            _ => (ratio as u8).max(self.ratios[0]),
+        };
+        Some(Self { limit, ..self })
     }
 }
 
@@ -267,12 +273,13 @@ pub(super) fn use_firmware_list() -> bool {
     let list = &list[..count.min(32)];
     let Some(platform) = (unsafe { msr::read(MSR_PLATFORM_INFO) }) else { return false };
     // The limit comes first, so that no processor starts above it.
-    let (Some(controls), Some(control)) = (listed::controls(platform, list), firmware_limit()) else {
+    let new = listed::controls(platform, list)
+        .and_then(|ratios| SpeedStep { ratios, limit: 0, shift: 0 }.limited(firmware_limit()));
+    let Some(new) = new else {
         crate::serial_println!("[POWER] {} speeds from the firmware, not used", count);
         return false;
     };
-    let new = SpeedStep { ratios: controls, limit: 0, shift: 0 };
-    start_legacy(SpeedStep { limit: new.limit_of(control).unwrap_or(0), ..new }, list[0].mhz, controls[1] as u32 * 400 / 3);
+    start_legacy(new, list[0].mhz, new.ratios[1] as u32 * 400 / 3);
     true
 }
 
@@ -293,13 +300,13 @@ fn start_legacy(new: SpeedStep, top_mhz: u32, base_mhz: u32) {
     crate::serial_verbose_println!("  SpeedStep: ratios {} to {}, turbo {}", lowest, base, top);
 }
 
-/// Control value of the fastest state that the firmware allows, 0 for all.
-/// None if it has a limit that cannot be read.
-fn firmware_limit() -> Option<u32> {
+/// Control value of the fastest state that the firmware allows, 0 for all and
+/// `u32::MAX` if it has a limit that cannot be read
+fn firmware_limit() -> u32 {
     extern "C" {
         fn anyos_speed_limit() -> u32;
     }
-    Some(unsafe { anyos_speed_limit() }).filter(|&control| control != u32::MAX)
+    unsafe { anyos_speed_limit() }
 }
 
 /// Read which speeds the firmware allows for now, for example fewer with a weak
@@ -307,15 +314,11 @@ fn firmware_limit() -> Option<u32> {
 /// that changed. Without an answer, the last limit stays.
 pub(super) fn read_firmware_limit() -> bool {
     let Some(now) = SpeedStep::now() else { return false };
-    let Some(control) = firmware_limit() else { return false };
-    let limit = now.limit_of(control).unwrap_or(0);
-    if limit == now.limit {
-        return false;
-    }
-    crate::serial_println!("[POWER] the firmware allows multipliers up to {} (0: all)", limit);
+    let Some(new) = now.limited(firmware_limit()).filter(|new| new.limit != now.limit) else { return false };
+    crate::serial_println!("[POWER] the firmware allows multipliers up to {} (0: all)", new.limit);
     // Not if the control ended meanwhile
     LEGACY
-        .compare_exchange(now.word(), SpeedStep { limit, ..now }.word(), Ordering::AcqRel, Ordering::Relaxed)
+        .compare_exchange(now.word(), new.word(), Ordering::AcqRel, Ordering::Relaxed)
         .is_ok()
 }
 
@@ -378,8 +381,10 @@ pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq([18, 19].map(|r| held.may_set(r)), [true, false], "by hand, limited");
     ctx.expect_eq(SpeedStep { limit: 28, ..free }.ratio(Level::Top, 30), 28, "limited turbo");
     ctx.expect_eq(SpeedStep { limit: 5, ..free }.ratio(Level::Top, 0), 12, "limit below the lowest");
-    ctx.expect_eq([0x1200, 0x1234, 0x0500, 0x1_0000].map(|c| free.limit_of(c)), [Some(18), None, None, None], "from the list");
-    ctx.expect_eq([20, 0x1400].map(|c| list.limit_of(c)), [Some(20), None], "from a plain list");
+    let limit = |of: SpeedStep, control| of.limited(control).map(|new| new.limit);
+    ctx.expect_eq([0, 0x1200, 0x0500].map(|c| limit(held, c)), [Some(0), Some(18), Some(12)], "from the firmware");
+    ctx.expect_eq([0x1234, 0x1_0000, u32::MAX].map(|c| limit(held, c)), [None; 3], "no usable answer");
+    ctx.expect_eq([20, 5, 0x1400, u32::MAX].map(|c| limit(list, c)), [Some(20), Some(9), None, None], "with a list");
     ctx.expect_eq([free, list, held].map(|s| SpeedStep::of(s.word())), [Some(free), Some(list), Some(held)], "one word");
     ctx.expect_eq(SpeedStep::of(0), None, "not in use");
     ctx.expect_eq(legacy_ratios(0x1A00, 0x21), None, "no lowest");

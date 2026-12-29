@@ -100,8 +100,11 @@ int main(int argc, char **argv)
     assert(anyos_speed_states(speeds, 2) == 3);
     // CPU0 has no limit, the other one names none, or it cannot be read.
     assert(!anyos_speed_limit());
-    assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.FAIL") == UACPI_STATUS_OK);
-    assert(anyos_speed_limit() == SPEEDS_UNREADABLE);
+    static const char *unknown[] = {"\\_SB.CPU1.FAIL", "\\_SB.CPU1.LESS", "\\_SB.CPU1.PORT"};
+    for (unsigned i = 0; i < 3; i++) { // no number, a number without a list, status in a port
+        assert(uacpi_execute_simple(NULL, unknown[i]) == UACPI_STATUS_OK);
+        assert(anyos_speed_limit() == SPEEDS_UNREADABLE);
+    }
     assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.GOOD") == UACPI_STATUS_OK);
     assert(!anyos_speed_limit());
     // Thermal zones: one answers, one always fails, one has no sensor.

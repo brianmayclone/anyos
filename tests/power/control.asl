@@ -21,7 +21,7 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
             Method (FAIL, 0) { MODE = 4 }
             Method (_PPC, 0) {
                 If (MODE == 4) { Return (\_SB.NONE) }
-                Return (0)
+                Return (MODE == 2 || MODE == 3)
             }
             Name (OWN, Package () {
                 ResourceTemplate () { Register (FFixedHW, 0, 0, 0) },

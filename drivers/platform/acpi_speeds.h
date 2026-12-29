@@ -117,12 +117,13 @@ static uacpi_iteration_decision speed_allowed(void *context, uacpi_namespace_nod
     (void)depth;
     if (!speed_node(node) || !usable(node)) return UACPI_ITERATION_DECISION_CONTINUE;
     uacpi_status read = uacpi_eval_simple_integer(node, "_PPC", &state);
-    if (read != UACPI_STATUS_OK && read != UACPI_STATUS_NOT_FOUND) {
+    if (read == UACPI_STATUS_NOT_FOUND || (read == UACPI_STATUS_OK && !state))
+        return UACPI_ITERATION_DECISION_CONTINUE;
+    if (read != UACPI_STATUS_OK || !speed_register(node) || !speed_list(node, &one)) {
         *lowest = SPEEDS_UNREADABLE;
         return UACPI_ITERATION_DECISION_BREAK;
     }
-    if (read == UACPI_STATUS_OK && state && speed_register(node) && speed_list(node, &one) &&
-        state < one.count && (!*lowest || one.states[state].control < *lowest))
+    if (state < one.count && (!*lowest || one.states[state].control < *lowest))
         *lowest = one.states[state].control;
     return UACPI_ITERATION_DECISION_CONTINUE;
 }
