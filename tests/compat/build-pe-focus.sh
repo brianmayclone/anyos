@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows|dialog-arrows-key|dialog-arrows-manual|dialog-arrows-label|dialog-arrows-tab]
+# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows|dialog-arrows-key|dialog-arrows-manual|dialog-arrows-label|dialog-arrows-tab|dialog-arrows-tab-key]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -12,13 +12,14 @@ flags=()
 probe=windows_focus.c
 case ${3:-focus} in
     focus) ;;
-    dialog-arrows|dialog-arrows-key|dialog-arrows-manual|dialog-arrows-label|dialog-arrows-tab)
+    dialog-arrows|dialog-arrows-key|dialog-arrows-manual|dialog-arrows-label|dialog-arrows-tab|dialog-arrows-tab-key)
         probe=windows_dialog_arrows.c
-        if [[ $3 == dialog-arrows-tab ]]; then
+        if [[ $3 == dialog-arrows-tab* ]]; then
             flags=(-DTEST_ARROW_TAB)
             names[user32]+=' GetWindowLongW@8 GetNextDlgTabItem@12'
-        elif [[ $3 != dialog-arrows ]]; then
-            flags=(-DTEST_ARROW_KEYS)
+        fi
+        if [[ $3 != dialog-arrows && $3 != dialog-arrows-tab ]]; then
+            flags+=(-DTEST_ARROW_KEYS)
             if [[ $3 == dialog-arrows-manual ]]; then flags+=(-DTEST_MANUAL); fi
             if [[ $3 == dialog-arrows-label ]]; then
                 flags+=(-DTEST_LABEL)

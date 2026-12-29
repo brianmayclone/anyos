@@ -79,7 +79,8 @@ API(L) DispatchMessageW(const Message *);
 // supplied by the queue, including when WXE delivers arrows to the host.
 static U queued(H host, U key, U start, U end, int wide) {
     U begin = GetTickCount(), first = 0, down = 0, up = 0, failures = 0;
-    OutputDebugStringA(wide ? "DIALOG_READY_W\n" : "DIALOG_READY_A\n");
+    if (key == 9) OutputDebugStringA(start == 0 ? "DIALOG_TAB_FORWARD\n" : "DIALOG_TAB_BACKWARD\n");
+    else OutputDebugStringA(wide ? "DIALOG_READY_W\n" : "DIALOG_READY_A\n");
     do {
         CHECK(GetTickCount() - begin < 15000);
         Message msg;
@@ -87,10 +88,10 @@ static U queued(H host, U key, U start, U end, int wide) {
             Sleep(5);
             continue;
         }
-        int arrow = (msg.message == 0x100 || msg.message == 0x101) &&
-                    msg.w >= 0x25 && msg.w <= 0x28;
-        int press = arrow && msg.message == 0x100;
-        if (arrow) {
+        int navigation = (msg.message == 0x100 || msg.message == 0x101) &&
+                         (msg.w == 9 || (msg.w >= 0x25 && msg.w <= 0x28));
+        int press = navigation && msg.message == 0x100;
+        if (navigation) {
             if (!down && !up) first = GetTickCount();
             if (msg.w != key) failures |= 32;
             if (press) {
@@ -155,6 +156,17 @@ static U offer(H host, U key, U start, U end, int wide) {
 API(int) GetWindowLongW(H, int);
 API(H) GetNextDlgTabItem(H, H, int);
 
+static int returned_to_selection(U index, U errors) {
+    H focus = GetFocus();
+    int marks = selected(index);
+    OutputDebugStringA(errors & 2 ? "DIALOG_TAB_UNUSED\n" : "DIALOG_TAB_USED\n");
+    if (errors & 32) OutputDebugStringA("DIALOG_TAB_TRANSITION_BAD\n");
+    OutputDebugStringA(focus == radio[index] ? "DIALOG_TAB_FOCUS_OK\n" : "DIALOG_TAB_FOCUS_BAD\n");
+    OutputDebugStringA(marks ? "DIALOG_TAB_MARK_OK\n" : "DIALOG_TAB_MARK_BAD\n");
+    OutputDebugStringA(count ? "DIALOG_TAB_COMMAND_BAD\n" : "DIALOG_TAB_COMMAND_OK\n");
+    return !errors && focus == radio[index] && marks && !count;
+}
+
 // The outside groups provide stable anchors on both sides of the selection.
 static U tab_return(H host, U index, int wide) {
     U failures = 0;
@@ -168,9 +180,25 @@ static U tab_return(H host, U index, int wide) {
     SetFocus(radio[0]);
     CHECK(GetFocus() == radio[0] && selected(index));
     count = 0;
+#ifdef TEST_ARROW_KEYS
+    U next = queued(host, 9, 0, index, wide);
+    if (!returned_to_selection(index, next)) {
+        OutputDebugStringA("DIALOG_FORWARD_RETURN_BAD\n");
+        failures |= 128;
+    } else OutputDebugStringA("DIALOG_FORWARD_RETURN_OK\n");
+    SetFocus(radio[4]);
+    CHECK(GetFocus() == radio[4] && selected(index));
+    count = 0;
+    U previous = queued(host, 9, 4, index, wide);
+    if (!returned_to_selection(index, previous)) {
+        OutputDebugStringA("DIALOG_BACK_RETURN_BAD\n");
+        failures |= 128;
+    } else OutputDebugStringA("DIALOG_BACK_RETURN_OK\n");
+#else
     Message msg = {radio[0], 0x100, 9, 1};
     int used = wide ? IsDialogMessageW(host, &msg) : IsDialogMessageA(host, &msg);
-    if (!used || GetFocus() != radio[index] || !selected(index) || count) failures |= 128;
+    if (!returned_to_selection(index, used ? 0 : 2)) failures |= 128;
+#endif
     OutputDebugStringA(failures & 32 ? "DIALOG_STYLE_BAD\n" : "DIALOG_STYLE_OK\n");
     OutputDebugStringA(forward == radio[index] ? "DIALOG_FORWARD_OK\n" : "DIALOG_FORWARD_BAD\n");
     OutputDebugStringA(backward == radio[index] ? "DIALOG_BACK_OK\n" : "DIALOG_BACK_BAD\n");
