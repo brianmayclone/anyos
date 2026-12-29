@@ -81,6 +81,9 @@ impl Draw<'_> {
         self.spots.push((a, Act::Nothing));
         let text = self.s.field.clone();
         let y = a.y + (a.h - self.high(Font::Text)) / 2.0;
+        if self.s.fresh {
+            self.p.fill(Area::new(a.x + 10.0 * k, y - 2.0 * k, self.l.width(Font::Text, &text) + 4.0 * k, self.high(Font::Text) + 4.0 * k), [0.12, 0.38, 0.22, 1.0]);
+        }
         let wide = self.text(Font::Text, a.x + 12.0 * k, y, GREEN, &text);
         if (self.s.clock * 2.0) as i32 % 2 == 0 {
             self.p.fill(Area::new(a.x + 13.0 * k + wide, y, 2.0 * k, self.high(Font::Text)), GREEN);

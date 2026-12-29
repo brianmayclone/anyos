@@ -73,7 +73,7 @@ impl Session {
             }
             Act::Rename => {
                 if let Some(c) = self.shelf.cards.iter().find(|c| Some(c.id) == self.row && !c.broken) {
-                    self.field = c.name.clone();
+                    (self.field, self.fresh) = (c.name.clone(), true);
                     self.window = Some(Window::Name);
                 }
             }
@@ -137,7 +137,7 @@ impl Session {
         (self.window, self.tool, self.page) = (Some(w), None, 0);
         match w {
             Window::New => {
-                self.field = self.shelf.name();
+                (self.field, self.fresh) = (self.shelf.name(), true);
                 self.other_sky();
             }
             Window::Saves => {

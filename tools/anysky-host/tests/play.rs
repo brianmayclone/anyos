@@ -262,7 +262,7 @@ fn from_the_start_screen_into_a_game_and_back() {
     let mut t = open(&d);
     assert!(t.s.title && t.s.world.count(Kind::House) > 3, "a town lies behind the start screen");
     t.press(Act::Open(Window::New));
-    t.s.field.clear();
+    // The proposal makes room for the first letter.
     "Zum Öl§fass€".chars().for_each(|c| t.s.input(Input::Text(c)));
     t.s.input(Input::Key(Key::Back, true));
     // Letters are no orders while a name is written.

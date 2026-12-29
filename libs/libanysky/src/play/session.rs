@@ -86,6 +86,8 @@ pub struct Session {
     pub row: Option<u32>,
     /// What is typed into a name plate, and the sky of a new game.
     pub field: String,
+    /// The name is only a proposal, the first letter takes its place.
+    pub fresh: bool,
     pub sky: u32,
     /// Seconds since the start, for lights and gears.
     pub clock: f32,
@@ -134,7 +136,7 @@ impl Session {
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
-            page: 0, place: Site::Home, ship: None, entry: 0, row: None, field: String::new(), sky: 1, clock: 0.0,
+            page: 0, place: Site::Home, ship: None, entry: 0, row: None, field: String::new(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, rolled: true,
         }
     }
@@ -284,6 +286,9 @@ impl Session {
             Input::Wheel(d) if !self.title => self.cam.goal.3 *= if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 0.87 } else { 1.15 },
             Input::Wheel(_) => {}
             Input::Text(c) => {
+                if self.types() && super::shelf::fits(c) && core::mem::take(&mut self.fresh) {
+                    self.field.clear();
+                }
                 if self.types() && super::shelf::fits(c) && self.field.chars().count() < super::shelf::LONGEST {
                     self.field.push(c);
                 }
@@ -313,6 +318,9 @@ impl Session {
             Key::Rate => return self.act(Act::Set(Setting::Rate, 1)),
             Key::Escape => return self.back(),
             Key::Back => {
+                if core::mem::take(&mut self.fresh) {
+                    self.field.clear();
+                }
                 self.field.pop();
                 return;
             }
