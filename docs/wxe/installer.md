@@ -818,6 +818,9 @@ The list is carried out with the account `windows-setup`, not as root:
 
 `tests/compat/windows_pending_moves.py --wxe WXE --output NEW` checks this in
 both widths across a restart, `tests/compat/pending_moves_host.c` damaged lists.
+On clean 0.6.8685 both widths failed at the first delayed deletion. The same
+image with only the `wxe` program replaced passed both starts, also with a link
+and a file of another user in the folder.
 
 ### Repeating the NSIS installation and removal (#2778, #2703)
 
