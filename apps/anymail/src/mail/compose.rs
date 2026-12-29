@@ -167,6 +167,14 @@ pub fn build_message_ex(
     msg.into_bytes()
 }
 
+fn prefixed_subject(subject: &str, prefix: &str) -> String {
+    if subject.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix)) {
+        String::from(subject)
+    } else {
+        alloc::format!("{prefix} {subject}")
+    }
+}
+
 /// Prepare reply headers and quoted body.
 pub fn prepare_reply(
     original: &FullMessage,
@@ -199,13 +207,7 @@ pub fn prepare_reply(
     }
 
     // Subject
-    let subject = if original.summary.subject.starts_with("Re:")
-        || original.summary.subject.starts_with("RE:")
-    {
-        original.summary.subject.clone()
-    } else {
-        alloc::format!("Re: {}", original.summary.subject)
-    };
+    let subject = prefixed_subject(&original.summary.subject, "Re:");
 
     // In-Reply-To
     let in_reply_to = original.summary.message_id.clone();
@@ -233,13 +235,7 @@ pub fn prepare_reply(
 
 /// Prepare forward message.
 pub fn prepare_forward(original: &FullMessage) -> (String, String) {
-    let subject = if original.summary.subject.starts_with("Fwd:")
-        || original.summary.subject.starts_with("FWD:")
-    {
-        original.summary.subject.clone()
-    } else {
-        alloc::format!("Fwd: {}", original.summary.subject)
-    };
+    let subject = prefixed_subject(&original.summary.subject, "Fwd:");
 
     let mut body = String::from("\r\n\r\n---------- Forwarded message ----------\r\n");
     body.push_str("From: ");

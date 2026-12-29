@@ -79,6 +79,34 @@ mod tests {
         assert_eq!(filename("filename=\"=?UTF-8?Q?=C3=9C.pdf?=\""), "Ü.pdf");
     }
 
+    #[test]
+    fn reply_subject_keeps_existing_prefix() {
+        let mut full = message::FullMessage::new();
+        for subject in ["re: Plan", "rE: Übersicht", "Re:", "RE: Test"] {
+            full.summary.subject = subject.into();
+            for all in [false, true] {
+                assert_eq!(compose::prepare_reply(&full, all).2, subject);
+            }
+        }
+        for subject in ["Report", "Fwd: Plan", "你好", ""] {
+            full.summary.subject = subject.into();
+            assert_eq!(compose::prepare_reply(&full, false).2, format!("Re: {subject}"));
+        }
+    }
+
+    #[test]
+    fn forward_subject_keeps_existing_prefix() {
+        let mut full = message::FullMessage::new();
+        for subject in ["fwd: Plan", "FwD: Übersicht", "Fwd:", "FWD: Test"] {
+            full.summary.subject = subject.into();
+            assert_eq!(compose::prepare_forward(&full).0, subject);
+        }
+        for subject in ["Fwd plan", "Re: Plan", "你好", ""] {
+            full.summary.subject = subject.into();
+            assert_eq!(compose::prepare_forward(&full).0, format!("Fwd: {subject}"));
+        }
+    }
+
     fn check_recipient_name(name: &str) {
         use rfc2822::EmailAddress;
         let from = EmailAddress::with_name("Müller <Team>, Anna", "author@example.invalid");

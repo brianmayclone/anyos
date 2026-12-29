@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail avoids repeating Re: and Fwd: when the original subject uses different capitalization (#2590).
+
 - anyMail keeps names such as “Müller, Anna” together as one recipient when reopening a message (#2589).
 
 - In Surf, Tab and Shift+Tab move between page links, buttons and text fields. At either end, focus returns to the address bar (#2575).
