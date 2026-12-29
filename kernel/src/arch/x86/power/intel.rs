@@ -266,11 +266,13 @@ pub(super) fn use_firmware_list() -> bool {
     let count = unsafe { anyos_speed_states(&mut list, crate::arch::x86::smp::cpu_count() as u32) } as usize;
     let list = &list[..count.min(32)];
     let Some(platform) = (unsafe { msr::read(MSR_PLATFORM_INFO) }) else { return false };
-    let Some(controls) = listed::controls(platform, list) else {
+    // The limit comes first, so that no processor starts above it.
+    let (Some(controls), Some(control)) = (listed::controls(platform, list), firmware_limit()) else {
         crate::serial_println!("[POWER] {} speeds from the firmware, not used", count);
         return false;
     };
-    start_legacy(controls, 0, list[0].mhz, controls[1] as u32 * 400 / 3);
+    let new = SpeedStep { ratios: controls, limit: 0, shift: 0 };
+    start_legacy(SpeedStep { limit: new.limit_of(control).unwrap_or(0), ..new }, list[0].mhz, controls[1] as u32 * 400 / 3);
     true
 }
 
@@ -279,28 +281,34 @@ pub(super) fn init_legacy_pstate() {
         return keep_clock();
     }
     let Some(ratios) = read_legacy_ratios() else { return legacy_unavailable() };
-    start_legacy(ratios, 8, ratios[2] as u32 * 100, ratios[1] as u32 * 100);
+    start_legacy(SpeedStep { ratios, limit: 0, shift: 8 }, ratios[2] as u32 * 100, ratios[1] as u32 * 100);
 }
 
-fn start_legacy(ratios: [u8; 3], shift: u8, top_mhz: u32, base_mhz: u32) {
-    let [lowest, base, top] = ratios;
+fn start_legacy(new: SpeedStep, top_mhz: u32, base_mhz: u32) {
+    let [lowest, base, top] = new.ratios;
     set_frequency_limits(top_mhz, base_mhz);
-    LEGACY.store(SpeedStep { ratios, limit: 0, shift }.word(), Ordering::Release);
+    LEGACY.store(new.word(), Ordering::Release);
     set_driver_kind(DRIVER_INTEL_LEGACY);
     set_active_control(true);
     crate::serial_verbose_println!("  SpeedStep: ratios {} to {}, turbo {}", lowest, base, top);
 }
 
-/// Read which speeds the firmware allows for now, for example fewer with a weak
-/// power adapter. Only on the thread that owns the ACPI interpreter. True if
-/// that changed.
-pub(super) fn read_firmware_limit() -> bool {
+/// Control value of the fastest state that the firmware allows, 0 for all.
+/// None if it has a limit that cannot be read.
+fn firmware_limit() -> Option<u32> {
     extern "C" {
         fn anyos_speed_limit() -> u32;
     }
+    Some(unsafe { anyos_speed_limit() }).filter(|&control| control != u32::MAX)
+}
+
+/// Read which speeds the firmware allows for now, for example fewer with a weak
+/// power adapter. Only on the thread that owns the ACPI interpreter. True if
+/// that changed. Without an answer, the last limit stays.
+pub(super) fn read_firmware_limit() -> bool {
     let Some(now) = SpeedStep::now() else { return false };
-    let control = unsafe { anyos_speed_limit() };
-    let limit = if control == 0 { 0 } else { now.limit_of(control).unwrap_or(0) };
+    let Some(control) = firmware_limit() else { return false };
+    let limit = now.limit_of(control).unwrap_or(0);
     if limit == now.limit {
         return false;
     }

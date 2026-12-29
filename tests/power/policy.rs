@@ -141,6 +141,7 @@ fn a_desktop_without_a_battery_runs_on_mains() {
         assert_eq!(source(0, unread, desktop), 0);
         assert_eq!(source(2, unread, desktop), 2);
         assert_eq!(source(1, Some([1, 1, 0, 1, 90]), desktop), 2);
+        assert_eq!(source(1, Some([1, 0, 0, u32::MAX, u32::MAX]), desktop), 0, "an adapter without power");
     }
     let kinds: Vec<u8> = (0..=u8::MAX).filter(|p| policy::desktop(*p)).collect();
     assert_eq!(kinds, [1, 3, 4, 5, 7]);
@@ -184,6 +185,9 @@ fn unknown_supply_never_requests_a_boost() {
     assert_eq!(p.effective(Balanced, 0), Balanced);
     assert_eq!(p.effective(Balanced, 1), Performance);
     assert_eq!(p.effective(Balanced, 2), Balanced);
+    // At rest, only certain mains keep the full speed.
+    samples(&mut p, 10, 5);
+    assert_eq!([0, 1, 2].map(|source| p.effective(Balanced, source)), [PowerSaver, Balanced, PowerSaver]);
 }
 
 #[test]

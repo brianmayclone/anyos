@@ -104,8 +104,10 @@ uacpi_u32 anyos_speed_states(struct speed_state out[SPEED_STATES], uacpi_u32 run
     return all.count;
 }
 
-/* _PPC: number of the fastest state that is allowed for now. 0 allows all, and
- * a number behind the end of the list means nothing. */
+#define SPEEDS_UNREADABLE 0xffffffff
+
+/* _PPC: number of the fastest state that is allowed for now. Without it or
+ * with 0 all are, and a number behind the end of the list means nothing. */
 static uacpi_iteration_decision speed_allowed(void *context, uacpi_namespace_node *node,
                                               uacpi_u32 depth)
 {
@@ -113,16 +115,20 @@ static uacpi_iteration_decision speed_allowed(void *context, uacpi_namespace_nod
     struct speed_scan one = {0};
     uacpi_u64 state;
     (void)depth;
-    if (speed_node(node) && usable(node) &&
-        uacpi_eval_simple_integer(node, "_PPC", &state) == UACPI_STATUS_OK && state &&
-        speed_register(node) && speed_list(node, &one) && state < one.count &&
-        (!*lowest || one.states[state].control < *lowest))
+    if (!speed_node(node) || !usable(node)) return UACPI_ITERATION_DECISION_CONTINUE;
+    uacpi_status read = uacpi_eval_simple_integer(node, "_PPC", &state);
+    if (read != UACPI_STATUS_OK && read != UACPI_STATUS_NOT_FOUND) {
+        *lowest = SPEEDS_UNREADABLE;
+        return UACPI_ITERATION_DECISION_BREAK;
+    }
+    if (read == UACPI_STATUS_OK && state && speed_register(node) && speed_list(node, &one) &&
+        state < one.count && (!*lowest || one.states[state].control < *lowest))
         *lowest = one.states[state].control;
     return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
 /* Control value of the fastest state that every processor may use, 0 without
- * a limit */
+ * a limit, SPEEDS_UNREADABLE if a processor has one that cannot be read */
 uacpi_u32 anyos_speed_limit(void)
 {
     uacpi_u32 lowest = 0;

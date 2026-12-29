@@ -98,6 +98,12 @@ int main(int argc, char **argv)
     assert(!anyos_speed_states(speeds, 2)); // a processor without _PSS
     assert(uacpi_execute_simple(NULL, "\\_SB.CPU2.HIDE") == UACPI_STATUS_OK);
     assert(anyos_speed_states(speeds, 2) == 3);
+    // CPU0 has no limit, the other one names none, or it cannot be read.
+    assert(!anyos_speed_limit());
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.FAIL") == UACPI_STATUS_OK);
+    assert(anyos_speed_limit() == SPEEDS_UNREADABLE);
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.GOOD") == UACPI_STATUS_OK);
+    assert(!anyos_speed_limit());
     // Thermal zones: one answers, one always fails, one has no sensor.
     uacpi_u32 heat[THERMAL_ZONES];
     assert(anyos_thermal_init() == 3);
