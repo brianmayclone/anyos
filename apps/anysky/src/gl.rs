@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use libanysky::view::gl::{Blend, Gl};
+use libanysky::view::gl::{Blend, Gl, SAMPLERS};
 use libgl_client as gl;
 
 const STREAM_DRAW: u32 = 0x88E0;
@@ -78,7 +78,7 @@ impl Gl for Screen {
         gl::use_program(p);
         let place = *self.places.entry((p, name)).or_insert_with(|| gl::get_uniform_location(p, name));
         match value {
-            [a] if matches!(name, "uShade" | "uSigns" | "uCloud" | "uMask") => gl::uniform1i(place, *a as i32),
+            [a] if SAMPLERS.contains(&name) => gl::uniform1i(place, *a as i32),
             [a] => gl::uniform1f(place, *a),
             [a, b] => gl::uniform2f(place, *a, *b),
             [a, b, c] => gl::uniform3f(place, *a, *b, *c),

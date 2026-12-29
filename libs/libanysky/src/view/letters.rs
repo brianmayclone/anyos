@@ -122,32 +122,3 @@ pub fn signs() -> Vec<u8> {
     }
     out
 }
-
-/// Clouds that fit together at every edge.
-pub fn clouds() -> Vec<u8> {
-    let n = 256usize;
-    let value = |x: f32, y: f32, cells: i32, seed: u32| {
-        let (ix, iy) = (x as i32, y as i32);
-        let (tx, ty) = (smooth(0.0, 1.0, x - ix as f32), smooth(0.0, 1.0, y - iy as f32));
-        let at = |a: i32, b: i32| crate::math::unit(crate::math::hash2((ix + a) % cells, (iy + b) % cells, seed));
-        let (p, q) = (at(0, 0) + (at(1, 0) - at(0, 0)) * tx, at(0, 1) + (at(1, 1) - at(0, 1)) * tx);
-        p + (q - p) * ty
-    };
-    let mut out = Vec::with_capacity(n * n * 4);
-    for y in 0..n {
-        for x in 0..n {
-            let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
-            let (mut sum, mut part, mut cells) = (0.0, 0.5, 5);
-            for k in 0..5 {
-                // Folded noise looks like heaps, not like fog.
-                let a = value(u * cells as f32, v * cells as f32, cells, k);
-                sum += (1.0 - (2.0 * a - 1.0).abs()) * part;
-                part *= 0.5;
-                cells *= 2;
-            }
-            let c = (sum.clamp(0.0, 1.0) * 255.0) as u8;
-            out.extend_from_slice(&[c, c, c, 255]);
-        }
-    }
-    out
-}

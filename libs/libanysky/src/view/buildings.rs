@@ -11,22 +11,90 @@ fn plinth(s: &mut Shape, w: f32, d: f32) {
     s.paint(STONE).taper([0.0, 0.0, 0.0], [w - 0.06, 0.12, d - 0.06], 0.97);
 }
 
-/// Walls with posts at the corners, a door and lit windows.
+/// Walls with posts at the corners, a plinth, pillars and a cornice.
 fn hall(s: &mut Shape, at: V3, [w, h, d]: V3, wall: Paint, beam: Paint) {
     s.paint(wall).block(at, [w, h, d]);
     for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         s.paint(beam).block([at[0] + sx * w / 2.0, at[1], at[2] + sz * d / 2.0], [0.09, h + 0.02, 0.09]);
     }
     s.block([at[0], at[1] + h - 0.05, at[2]], [w + 0.1, 0.08, d + 0.1]);
+    if !s.fine {
+        return;
+    }
+    s.paint(STONE).taper([at[0], at[1], at[2]], [w + 0.07, 0.09, d + 0.07], 0.985);
+    if wall == BRICK || wall == SOOT_BRICK {
+        // Rows of standing bricks below the eaves.
+        for (y, k) in [(0.17, 0.035), (0.125, 0.055), (0.08, 0.075)] {
+            s.paint(wall).block([at[0], at[1] + h - y, at[2]], [w + k, 0.045, d + k]);
+        }
+        let teeth = |s: &mut Shape, long: f32, out: f32, side: f32| {
+            let n = (long / 0.085) as usize;
+            s.within(mul(&moved([at[0], at[1] + h - 0.215, at[2]]), &turned(1, side)), |s| {
+                for i in 0..n {
+                    s.block([(i as f32 + 0.5) / n as f32 * long - long / 2.0, 0.0, out], [0.04, 0.045, 0.045]);
+                }
+            });
+        };
+        for side in [0.0, PI] {
+            teeth(s, w - 0.1, d / 2.0, side);
+            teeth(s, d - 0.1, w / 2.0, side + PI / 2.0);
+        }
+    } else if wall == IRON || wall == BOILER {
+        s.paint(BRASS);
+        for (long, out, side) in [(w, d / 2.0, 0.0), (w, d / 2.0, PI), (d, w / 2.0, PI / 2.0), (d, w / 2.0, -PI / 2.0)] {
+            s.within(mul(&moved(at), &turned(1, side)), |s| {
+                let n = (long / 0.12) as usize;
+                for i in 0..n {
+                    for y in [0.13, h - 0.09] {
+                        s.ball([(i as f32 + 0.5) / n as f32 * long - long / 2.0, y, out], [0.014; 3], 5);
+                    }
+                }
+            });
+        }
+    }
 }
-/// Windows along a wall that looks to +z or, turned, to another side.
+/// Windows along a wall that looks to +z or, turned, to another side. Real
+/// cards show an arch of bricks, a keystone, a sill and many small panes.
 fn windows(s: &mut Shape, side: u8, at: V3, count: usize, gap: f32, [w, h]: [f32; 2]) {
     s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
         for i in 0..count {
             let x = (i as f32 - (count - 1) as f32 / 2.0) * gap;
-            s.paint(BRASS).block([x, -0.03, 0.0], [w + 0.06, h + 0.06, 0.05]);
-            s.paint(WINDOW).block([x, 0.0, 0.01], [w, h, 0.06]);
-            s.paint(IRON).block([x, 0.0, 0.02], [0.018, h, 0.06]).block([x, h * 0.55, 0.02], [w, 0.018, 0.06]);
+            if !s.fine {
+                s.paint(BRASS).block([x, -0.03, 0.0], [w + 0.06, h + 0.06, 0.05]);
+                s.paint(WINDOW).block([x, 0.0, 0.01], [w, h, 0.06]);
+                s.paint(IRON).block([x, 0.0, 0.02], [0.018, h, 0.06]).block([x, h * 0.55, 0.02], [w, 0.018, 0.06]);
+                continue;
+            }
+            const N: usize = 8;
+            let (r, rise) = (w / 2.0, w * 0.34);
+            let arch = |k: usize, more: f32| { let a = PI * (1.0 - k as f32 / N as f32); [x + cos(a) * (r + more), h - rise + sin(a) * (rise + more)] };
+            let z = 0.022;
+            // Glass, below square, above round.
+            s.paint(WINDOW).quad([[x - r, 0.0, z], [x + r, 0.0, z], [x + r, h - rise, z], [x - r, h - rise, z]]);
+            for k in 0..N {
+                let (p, q) = (arch(k, 0.0), arch(k + 1, 0.0));
+                s.paint(WINDOW).tri([[x, h - rise, z], [q[0], q[1], z], [p[0], p[1], z]], [[0.0, 0.0, 1.0]; 3]);
+                // The arch, brick by brick.
+                let (a, b) = (arch(k, 0.012), arch(k + 1, 0.012));
+                let (c, d) = (arch(k, 0.058), arch(k + 1, 0.058));
+                s.paint(SOOT_BRICK).of(super::skin::LIME);
+                let f = 0.042;
+                s.quad([[a[0], a[1], f], [b[0], b[1], f], [d[0], d[1], f], [c[0], c[1], f]]);
+                s.quad([[c[0], c[1], f], [d[0], d[1], f], [d[0], d[1], 0.0], [c[0], c[1], 0.0]]);
+                s.quad([[p[0], p[1], 0.0], [q[0], q[1], 0.0], [b[0], b[1], f], [a[0], a[1], f]]);
+            }
+            s.paint(STONE).block([x, h - 0.012, 0.028], [0.042, 0.085, 0.05]).block([x, -0.045, 0.03], [w + 0.09, 0.035, 0.075]);
+            s.paint(IRON).of(super::skin::BRUSHED);
+            for side in [-1.0, 1.0] {
+                s.block([x + side * r, 0.0, 0.02], [0.018, h - rise, 0.04]);
+            }
+            for k in 1..3 {
+                s.block([x - r + w * k as f32 / 3.0, 0.0, 0.022], [0.009, h - rise * 0.18, 0.018]);
+            }
+            let rows = ((h / 0.085) as usize).max(3);
+            for k in 1..rows {
+                s.block([x, (h - rise * 0.6) * k as f32 / (rows - 1) as f32, 0.022], [w, 0.009, 0.018]);
+            }
         }
     });
 }
@@ -38,6 +106,17 @@ fn door(s: &mut Shape, side: u8, at: V3) {
     });
 }
 fn stack(s: &mut Shape, at: V3, h: f32, r: f32, paint: Paint) {
+    if s.fine {
+        // Wider at foot and mouth, with hoops and a black throat.
+        s.paint(paint).lathe(at, &[[0.0, r * 1.28], [h * 0.05, r * 1.28], [h * 0.07, r * 1.04], [h * 0.86, r * 0.80], [h * 0.88, r * 0.95], [h * 0.95, r * 1.08], [h, r * 1.08], [h, r * 0.7]], 10, false);
+        s.paint(COAL).of(super::skin::PLAIN).lathe([at[0], at[1] + h - 0.02, at[2]], &[[0.0, r * 0.72], [0.0, 0.0]], 10, false);
+        s.paint(IRON).of(super::skin::BRUSHED);
+        for k in [0.22, 0.45, 0.68] {
+            let q = r * mix(1.04, 0.80, (k - 0.07) / 0.79);
+            s.lathe([at[0], at[1] + h * k, at[2]], &[[0.0, q], [0.0, q + 0.008], [0.022, q + 0.008], [0.022, q]], 10, false);
+        }
+        return;
+    }
     s.paint(paint).tube(at, [at[0], at[1] + h, at[2]], r, r * 0.8, 10);
     let top = [at[0], at[1] + h - 0.04, at[2]];
     s.paint(BRASS).ring(top, r * 0.86, r * 0.2, 10).ring([at[0], at[1] + h * 0.45, at[2]], r * 0.92, r * 0.12, 10);
@@ -65,7 +144,7 @@ fn saw_roof(s: &mut Shape, [x, y, z]: V3, [w, h, d]: V3, teeth: usize) {
         let a = x - w / 2.0 + i as f32 * step;
         let b = a + step;
         let (f, k) = (z + d / 2.0, z - d / 2.0);
-        s.paint(IRON).quad([[a, y, f], [b, y + h, f], [b, y + h, k], [a, y, k]]);
+        s.paint(SHEET_ROOF).quad([[a, y, f], [b, y + h, f], [b, y + h, k], [a, y, k]]);
         s.paint([1.0, 0.75, 0.38, 2.7]).quad([[b, y, k], [b, y + h, k], [b, y + h, f], [b, y, f]]);
         s.paint(IRON).tri([[a, y, f], [b, y, f], [b, y + h, f]], [[0.0, 0.0, 1.0]; 3]);
         s.tri([[b, y, k], [a, y, k], [b, y + h, k]], [[0.0, 0.0, -1.0]; 3]);
@@ -82,8 +161,9 @@ fn crate_box(s: &mut Shape, at: V3, k: f32) {
     s.paint(BRASS).block([at[0], at[1] + k * 0.42, at[2]], [k * 1.04, k * 0.14, k * 1.04]);
 }
 
-pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
-    let mut shape = Shape::default();
+/// `fine`: rounder, for real graphics cards.
+pub fn model(kind: Kind, level: u8, look: u32, fine: bool) -> Shape {
+    let mut shape = Shape { fine, ..Shape::default() };
     let s = &mut shape;
     let [w, d] = kind.spec().size.map(|v| v as f32);
     if kind != Kind::Solar {
@@ -139,8 +219,8 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
         }
         Kind::House if level >= 2 => {
             let tall = 1.15 + unit(look) * 0.35;
-            hall(s, [0.0, 0.1, 0.0], [1.5, tall, 1.3], if look & 1 == 0 { BRICK } else { [0.44, 0.30, 0.26, 0.0] }, BRASS);
-            s.paint(COPPER).gable([0.0, 0.1 + tall, 0.0], [1.66, 0.66, 1.5]);
+            hall(s, [0.0, 0.1, 0.0], [1.5, tall, 1.3], if look & 1 == 0 { BRICK } else { SOOT_BRICK }, BRASS);
+            s.paint(COPPER_ROOF).gable([0.0, 0.1 + tall, 0.0], [1.66, 0.66, 1.5]);
             windows(s, 0, [0.28, 0.35, 0.65], 2, 0.42, [0.2, 0.3]);
             windows(s, 0, [0.0, 0.88, 0.65], 3, 0.42, [0.2, 0.28]);
             windows(s, 2, [0.0, 0.5, -0.65], 3, 0.44, [0.2, 0.36]);
@@ -155,7 +235,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
             // A hut from an old kettle, a boat or boards.
             match look % 3 {
                 0 => {
-                    s.paint([0.42, 0.30, 0.22, 0.45]).within(mul(&moved([0.0, 0.62, 0.0]), &turned(2, PI / 2.0)), |s| { s.post([0.0, -0.72, 0.0], 1.44, 0.6, 14); });
+                    s.paint(BOILER).within(mul(&moved([0.0, 0.62, 0.0]), &turned(2, PI / 2.0)), |s| { s.post([0.0, -0.72, 0.0], 1.44, 0.6, 14); });
                     s.paint(BRASS);
                     for x in [-0.72, 0.0, 0.72] {
                         s.within(mul(&moved([x, 0.62, 0.0]), &turned(2, PI / 2.0)), |s| { s.ring([0.0; 3], 0.6, 0.035, 14); });
@@ -165,7 +245,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
                 }
                 1 => {
                     hall(s, [0.0, 0.1, 0.0], [1.35, 0.72, 1.15], WOOD, DARK_WOOD);
-                    s.paint([0.36, 0.33, 0.32, 0.4]).gable([0.0, 0.82, 0.0], [1.55, 0.52, 1.4]);
+                    s.paint(SHEET_ROOF).gable([0.0, 0.82, 0.0], [1.55, 0.52, 1.4]);
                     windows(s, 1, [0.68, 0.36, 0.0], 2, 0.45, [0.2, 0.26]);
                 }
                 _ => {
@@ -206,7 +286,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
         }
         Kind::Kitchen => {
             hall(s, [-0.1, 0.1, 0.0], [1.4, 0.8, 1.45], PLASTER, DARK_WOOD);
-            s.paint([0.46, 0.24, 0.18, 0.0]).gable([-0.1, 0.9, 0.0], [1.6, 0.62, 1.7]);
+            s.paint(CLAY).gable([-0.1, 0.9, 0.0], [1.6, 0.62, 1.7]);
             windows(s, 0, [0.05, 0.38, 0.73], 2, 0.5, [0.26, 0.3]);
             windows(s, 3, [-0.8, 0.38, 0.0], 2, 0.55, [0.26, 0.3]);
             door(s, 0, [-0.55, 0.1, 0.73]);
@@ -259,8 +339,8 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
             }
         }
         Kind::GearShop => {
-            hall(s, [0.0, 0.1, -0.1], [1.65, 1.0, 1.35], [0.38, 0.31, 0.27, 0.0], BRASS);
-            s.paint(IRON).gable([0.0, 1.1, -0.1], [1.8, 0.5, 1.55]);
+            hall(s, [0.0, 0.1, -0.1], [1.65, 1.0, 1.35], SOOT_BRICK, BRASS);
+            s.paint(SHEET_ROOF).gable([0.0, 1.1, -0.1], [1.8, 0.5, 1.55]);
             windows(s, 1, [0.83, 0.42, -0.1], 2, 0.5, [0.26, 0.4]);
             windows(s, 3, [-0.83, 0.42, -0.1], 2, 0.5, [0.26, 0.4]);
             door(s, 0, [-0.55, 0.1, 0.58]);
@@ -281,7 +361,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
             for (x, z) in [(-0.8, -0.7), (0.8, -0.7), (-0.8, 0.7), (0.8, 0.7)] {
                 s.block([x, 0.1, z], [0.11, 1.0, 0.11]);
             }
-            s.paint([0.30, 0.27, 0.28, 0.3]).gable([0.0, 1.1, 0.0], [1.85, 0.5, 1.65]);
+            s.paint(SHEET_ROOF).gable([0.0, 1.1, 0.0], [1.85, 0.5, 1.65]);
             s.paint(BRICK).block([-0.5, 0.1, -0.35], [0.6, 0.45, 0.6]);
             s.paint(FIRE).block([-0.5, 0.55, -0.35], [0.4, 0.05, 0.4]);
             stack(s, [-0.5, 1.2, -0.35], 0.85, 0.12, BRICK);
@@ -365,7 +445,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
             }
         }
         Kind::TubeShop => {
-            hall(s, [0.0, 0.1, 0.0], [1.6, 0.8, 1.35], [0.30, 0.34, 0.36, 0.0], BRASS);
+            hall(s, [0.0, 0.1, 0.0], [1.6, 0.8, 1.35], IRON, BRASS);
             s.paint(COPPER).block([0.0, 0.92, 0.0], [1.7, 0.07, 1.45]);
             windows(s, 0, [0.22, 0.36, 0.68], 3, 0.36, [0.24, 0.34]);
             door(s, 0, [-0.6, 0.1, 0.68]);
@@ -375,7 +455,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
             }
         }
         Kind::CoreShop => {
-            hall(s, [0.0, 0.1, 0.0], [2.5, 0.9, 2.5], [0.22, 0.24, 0.27, 0.3], BRASS);
+            hall(s, [0.0, 0.1, 0.0], [2.5, 0.9, 2.5], IRON, BRASS);
             s.paint(COPPER).post([0.0, 1.0, 0.0], 0.25, 1.05, 18).dome([0.0, 1.25, 0.0], [1.0, 0.85, 1.0], 18);
             s.paint(BRASS).ring([0.0, 1.25, 0.0], 1.02, 0.06, 20).post([0.0, 2.05, 0.0], 0.5, 0.05, 8);
             for side in 0..4 {
@@ -393,7 +473,7 @@ pub fn model(kind: Kind, level: u8, look: u32) -> Shape {
             for k in 0..6 {
                 s.within(turned(1, k as f32 * TAU / 6.0), |s| { s.paint(IRON).tube([0.55, 0.45, 0.0], [0.62, 1.5, 0.0], 0.02, 0.02, 4); });
             }
-            s.paint([0.62, 0.24, 0.17, 0.05]).ball([0.0, 2.1, 0.0], [0.86, 0.8, 0.86], 16);
+            s.paint([0.55, 0.25, 0.19, 0.05]).of(super::skin::CLOTH).ball([0.0, 2.1, 0.0], [0.86, 0.8, 0.86], 16);
             s.paint(BRASS).ring([0.0, 2.1, 0.0], 0.87, 0.035, 20).ring([0.0, 1.5, 0.0], 0.6, 0.03, 16);
             gauge(s, 0, [0.0, 0.3, 0.6], 0.13);
         }

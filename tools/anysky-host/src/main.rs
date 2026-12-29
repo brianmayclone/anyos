@@ -15,6 +15,8 @@
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
 //!   storm 3            let time pass until a storm of this strength
+//!   show Tractor x y z turn roll    also LargeEngine, SmallEngine, Track, Ship: put it there
+//!   bare               without the plates in front
 //!   simple             as on computers without a graphics card
 //!   icons              all icons as one picture
 //!   map | tell         the island as text
@@ -156,6 +158,18 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     stage.session.world.advance(1000);
                 }
             }
+            "show" => {
+                use libanysky::view::scene::Craft;
+                let craft = match word(1) {
+                    "Tractor" => Craft::Tractor,
+                    "LargeEngine" => Craft::LargeEngine,
+                    "SmallEngine" => Craft::SmallEngine,
+                    "Track" => Craft::Track,
+                    _ => Craft::Ship(0),
+                };
+                stage.session.show(craft, [num(2), num(3), num(4)], num(5), num(6));
+            }
+            "bare" => stage.session.bare = true,
             "simple" => stage.session.set_simple(true),
             "map" => map(&stage.session.world),
             "tell" => tell(&stage.session.world),

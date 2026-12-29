@@ -48,6 +48,18 @@ von Forger. Ein Test prüft, dass `anysky` und `libanysky` nichts davon einbinde
 und genietetes Eisen, ein grünblauer Gewitterhimmel, Regen, warmes Licht auf Metall und grün leuchtende
 Zeichen, Lampen und Kabel. Daran wird jedes Gebäude und jedes Fahrzeug gemessen.
 
+![Vorlage: Dampfschlepper vor einer Backsteinfabrik](../images/anysky-vorlage-traktor.png)
+
+Die Vorlage für Schlepper, Straßen und Fabriken: genieteter Kessel, Kupferrohre, offene Zahnräder,
+Schwungrad, Messingfelgen mit Stollenreifen, Backstein mit Bogenfenstern und nasses Kopfsteinpflaster.
+
+![Vorlage: große Dampflok mit grünem Licht](../images/anysky-vorlage-lok.png)
+
+Die große Lok zieht lange Züge: genieteter Kessel mit Grünspan, vorn eine Glaskuppel voller Zahnräder,
+grüne Scheinwerfer, leuchtende Röhren am Umlauf, mehrere Schornsteine, Tender. Die **kleine Lok** ist
+gedrungen und ein einziger Wagen auf vier großen Speichenrädern: Tonnendach aus Grünspankupfer,
+Messingspanten, rundes Kabinenfenster mit Manometern, grüne Röhren in den Seiten, eine Lampe am Bug.
+
 | | Werkansicht | Signalansicht |
 | --- | --- | --- |
 | Richtung | Steampunk und Makerwerkstatt | Matrix |

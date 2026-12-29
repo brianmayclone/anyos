@@ -6,7 +6,7 @@ use std::ffi::c_void;
 
 use glow::HasContext;
 use khronos_egl as egl;
-use libanysky::view::gl::{Blend, Gl};
+use libanysky::view::gl::{Blend, Gl, SAMPLERS};
 
 pub struct Host {
     gl: glow::Context,
@@ -15,6 +15,8 @@ pub struct Host {
     textures: Vec<glow::Texture>,
     places: HashMap<(u32, &'static str), Option<glow::UniformLocation>>,
     target: Option<(glow::Framebuffer, glow::Renderbuffer, glow::Renderbuffer)>,
+    /// The smooth picture, to be read.
+    plain: Option<(glow::Framebuffer, glow::Renderbuffer)>,
     size: [i32; 2],
     pub draws: usize,
     pub triangles: usize,
@@ -30,12 +32,12 @@ impl Host {
         lib.initialize(display).expect("EGL does not start");
         lib.bind_api(egl::OPENGL_ES_API).unwrap();
         let config = lib.choose_first_config(display, &[egl::RENDERABLE_TYPE, egl::OPENGL_ES2_BIT, egl::SURFACE_TYPE, 0, egl::NONE]).unwrap().expect("no EGL config");
-        let context = lib.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, 2, egl::NONE]).expect("no context");
+        let context = lib.create_context(display, config, None, &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE]).expect("no context");
         lib.make_current(display, None, None, Some(context)).expect("no surfaceless context");
         let gl = unsafe { glow::Context::from_loader_function(|name| lib.get_proc_address(name).map_or(std::ptr::null(), |p| p as *const c_void)) };
         // The library stays loaded as long as the program runs.
         std::mem::forget(lib);
-        Host { gl, inputs: Vec::new(), meshes: Vec::new(), textures: Vec::new(), places: HashMap::new(), target: None, size: [0; 2], draws: 0, triangles: 0 }
+        Host { gl, inputs: Vec::new(), meshes: Vec::new(), textures: Vec::new(), places: HashMap::new(), target: None, plain: None, size: [0; 2], draws: 0, triangles: 0 }
     }
     pub fn about(&self) -> String {
         unsafe { self.gl.get_parameter_string(glow::RENDERER) }
@@ -45,9 +47,15 @@ impl Host {
         let [w, h] = self.size;
         let mut raw = vec![0u8; (w * h * 4) as usize];
         unsafe {
+            self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, self.target.map(|t| t.0));
+            self.gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, self.plain.map(|t| t.0));
+            self.gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, self.plain.map(|t| t.0));
             self.gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(&mut raw));
             assert_eq!(self.gl.get_error(), glow::NO_ERROR, "OpenGL complains");
         }
+        // Smoke leaves its own alpha behind, a picture has none.
+        raw.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
         raw.chunks_exact((w * 4) as usize).rev().flatten().copied().collect()
     }
 }
@@ -67,12 +75,23 @@ impl Gl for Host {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
                 for (buffer, format, place) in [(color, glow::RGBA8, glow::COLOR_ATTACHMENT0), (depth, glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT)] {
                     gl.bind_renderbuffer(glow::RENDERBUFFER, Some(buffer));
-                    gl.renderbuffer_storage(glow::RENDERBUFFER, format, width, height);
+                    gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, 4, format, width, height);
                     gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, place, glow::RENDERBUFFER, Some(buffer));
                 }
                 assert_eq!(gl.check_framebuffer_status(glow::FRAMEBUFFER), glow::FRAMEBUFFER_COMPLETE);
                 (self.target, self.size) = (Some((f, color, depth)), [width, height]);
+                if let Some((f, a)) = self.plain.take() {
+                    gl.delete_framebuffer(f);
+                    gl.delete_renderbuffer(a);
+                }
+                let (f, color) = (gl.create_framebuffer().unwrap(), gl.create_renderbuffer().unwrap());
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(f));
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(color));
+                gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, width, height);
+                gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::RENDERBUFFER, Some(color));
+                self.plain = Some((f, color));
             }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, self.target.map(|t| t.0));
             gl.viewport(0, 0, width, height);
             gl.depth_mask(true);
             gl.clear_color(0.0, 0.0, 0.0, 1.0);
@@ -105,10 +124,11 @@ impl Gl for Host {
             self.meshes.push(unsafe { self.gl.create_buffer() }.unwrap());
             self.meshes.len() as u32
         });
-        let bytes: Vec<u8> = data.iter().flat_map(|f| f.to_ne_bytes()).collect();
+        // SAFETY: any float is four bytes that may be read as such.
+        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), size_of_val(data)) };
         unsafe {
             self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.meshes[id as usize - 1]));
-            self.gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, if often { glow::STREAM_DRAW } else { glow::STATIC_DRAW });
+            self.gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, if often { glow::STREAM_DRAW } else { glow::STATIC_DRAW });
         }
         id
     }
@@ -142,7 +162,7 @@ impl Gl for Host {
             gl.use_program(Some(p));
             let place = self.places.entry((program, name)).or_insert_with(|| gl.get_uniform_location(p, name)).as_ref();
             match value {
-                [a] if matches!(name, "uShade" | "uSigns" | "uCloud" | "uMask") => gl.uniform_1_i32(place, *a as i32),
+                [a] if SAMPLERS.contains(&name) => gl.uniform_1_i32(place, *a as i32),
                 [a] => gl.uniform_1_f32(place, *a),
                 [a, b] => gl.uniform_2_f32(place, *a, *b),
                 [a, b, c] => gl.uniform_3_f32(place, *a, *b, *c),
@@ -175,7 +195,7 @@ impl Gl for Host {
             gl.use_program(Some(p));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.meshes[mesh as usize - 1]));
             let mut at = 0;
-            for i in 0..3 {
+            for i in 0..4 {
                 match inputs.get(i as usize) {
                     Some((_, n)) => {
                         gl.enable_vertex_attrib_array(i);

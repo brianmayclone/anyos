@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::shape::*;
+use super::skin::*;
 use crate::math::*;
 use crate::rules::island::{Ground, Top, CABLE, PIPE, SIDE};
 use crate::rules::{Kind, World};
@@ -35,8 +36,8 @@ fn depth(world: &World) -> Vec<f32> {
         .collect()
 }
 
-pub fn island(world: &World) -> Shape {
-    let mut shape = Shape::default();
+pub fn island(world: &World, fine: bool) -> Shape {
+    let mut shape = Shape { fine, ..Shape::default() };
     let s = &mut shape;
     let n = SIDE as usize + 1;
     let deep = depth(world);
@@ -48,7 +49,7 @@ pub fn island(world: &World) -> Shape {
     let soil = |x: i32, y: i32| -> Paint {
         let g = noise(x as f32 * 0.31, y as f32 * 0.31, world.seed);
         let k = unit(hash2(x, y, 3)) * 0.05;
-        let c = mix3([0.24, 0.27, 0.14], [0.40, 0.35, 0.24], smooth(0.35, 0.75, g));
+        let c = mix3([0.24, 0.27, 0.17], [0.36, 0.33, 0.26], smooth(0.35, 0.75, g));
         [c[0] + k, c[1] + k, c[2] + k * 0.6, 0.0]
     };
     for y in 0..SIDE {
@@ -73,18 +74,20 @@ pub fn island(world: &World) -> Shape {
             } else {
                 // Four paints meet in the corners, so no squares show.
                 let c = [[0, 1], [1, 1], [1, 0], [0, 0]].map(|[a, b]| ([fx + a as f32, 0.0, fz + b as f32], soil(x + a, y + b)));
-                for t in [[0, 1, 2], [0, 2, 3]] {
-                    for i in t {
-                        s.paint(c[i].1);
-                        let p = c[i].0;
-                        s.v.extend_from_slice(&[p[0], p[1], p[2], 0.0, 1.0, 0.0]);
-                        let paint = s.paint;
-                        s.v.extend_from_slice(&paint);
-                    }
+                for i in [0, 1, 2, 0, 2, 3] {
+                    let (p, paint) = c[i];
+                    s.paint(paint).of(GRASS).corner(p, [0.0, 1.0, 0.0], [p[0] / SIZES[11], -p[2] / SIZES[11]], [1.0, 0.0, 0.0]);
                 }
                 let k = unit(hash2(x, y, 4)) * 0.07;
-                s.paint([0.30 + k, 0.25 + k, 0.22 + k, 0.0]);
-                s.quad([low(x, y), low(x + 1, y), low(x + 1, y + 1), low(x, y + 1)]);
+                s.paint([0.42 + k, 0.38 + k, 0.35 + k, 0.0]).of(ROCK);
+                let q = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(|[a, b]| {
+                    let d = |a: i32, b: i32| deep[b.clamp(0, SIDE) as usize * n + a.clamp(0, SIDE) as usize];
+                    (low(a, b), normalize([d(a - 1, b) - d(a + 1, b), -1.6, d(a, b - 1) - d(a, b + 1)]))
+                });
+                for i in [0, 1, 2, 0, 2, 3] {
+                    let (p, dir) = q[i];
+                    s.corner(p, dir, [p[0] / SIZES[12], p[2] / SIZES[12]], [1.0, 0.0, 0.0]);
+                }
             }
             for (side, a, b) in [(0u8, [1, 1], [1, 0]), (1, [0, 1], [1, 1]), (2, [0, 0], [0, 1]), (3, [1, 0], [0, 0])] {
                 let [nx, ny] = World::neighbour(x, y, side);
@@ -100,19 +103,28 @@ pub fn island(world: &World) -> Shape {
                     let (la, lb) = (low(x + a[0], y + a[1]), low(x + b[0], y + b[1]));
                     let k = unit(hash2(x + side as i32 * 99, y, 6)) * 0.08;
                     let (ma, mb) = (at(a, -0.16), at(b, -0.16));
-                    s.paint([0.24, 0.24, 0.13, 0.0]).quad([ma, mb, at(b, 0.0), at(a, 0.0)]);
-                    s.paint([0.36 + k, 0.30 + k, 0.26 + k, 0.0]).quad([la, lb, mb, ma]);
+                    s.paint([0.30, 0.29, 0.17, 0.0]).of(GRASS).quad([ma, mb, at(b, 0.0), at(a, 0.0)]);
+                    s.paint([0.44 + k, 0.40 + k, 0.36 + k, 0.0]).of(ROCK);
+                    let out = [nx as f32 - fx, -0.35, ny as f32 - fz];
+                    let run = if nx == x { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+                    for i in [0, 1, 2, 0, 2, 3] {
+                        let p = [la, lb, mb, ma][i];
+                        s.corner(p, out, [(p[0] + p[2]) / SIZES[12], p[1] / SIZES[12]], run);
+                    }
                 }
             }
             if !deck && f.building == 0 && f.top == Top::Free && f.above == 0 {
                 let h = hash2(x, y, world.seed);
                 let at = [fx + 0.2 + unit(h) * 0.6, 0.0, fz + 0.2 + unit(hash(h)) * 0.6];
+                if fine {
+                    tufts(s, [fx, 0.0, fz], h, soil(x, y));
+                }
                 match h % 23 {
                     0 | 1 => { s.paint([0.36, 0.34, 0.33, 0.0]).ball(at, [0.12, 0.08, 0.1], 5); }
                     2..=5 => {
                         for k in 0..4 {
                             let a = k as f32 * 1.9 + unit(h);
-                            s.paint([0.26, 0.36, 0.14, 0.0]).tube(at, [at[0] + cos(a) * 0.09, 0.14, at[2] + sin(a) * 0.09], 0.02, 0.0, 3);
+                            s.paint([0.33, 0.38, 0.18, 0.0]).tube(at, [at[0] + cos(a) * 0.07, 0.11, at[2] + sin(a) * 0.07], 0.012, 0.0, 3);
                         }
                     }
                     6 => tree(s, at, h),
@@ -135,13 +147,57 @@ pub fn island(world: &World) -> Shape {
     shape
 }
 
+/// Blades of grass, a few in every place.
+fn tufts(s: &mut Shape, at: V3, seed: u32, soil: Paint) {
+    let mut h = seed;
+    let mut next = || { h = hash(h); unit(h) };
+    for _ in 0..5 {
+        let (cx, cz) = (at[0] + next(), at[2] + next());
+        for _ in 0..4 {
+            let (x, z, a, tall) = (cx + next() * 0.10 - 0.05, cz + next() * 0.10 - 0.05, next() * TAU, 0.04 + next() * 0.07);
+            let (dx, dz) = (cos(a) * 0.007, sin(a) * 0.007);
+            let tip = [x + (next() - 0.5) * 0.06, tall, z + (next() - 0.5) * 0.06];
+            let k = 0.9 + next() * 0.4;
+            s.paint([soil[0] * k, soil[1] * k * 1.08, soil[2] * k, 0.0]).of(PLAIN);
+            let up = [0.0, 1.0, 0.0];
+            s.tri([[x - dx, 0.0, z - dz], [x + dx, 0.0, z + dz], tip], [up; 3]);
+            s.tri([[x + dx, 0.0, z + dz], [x - dx, 0.0, z - dz], tip], [up; 3]);
+        }
+    }
+}
+
 fn tree(s: &mut Shape, at: V3, look: u32) {
     let k = 0.8 + unit(hash(look)) * 0.5;
     s.within(mul(&moved(at), &sized([k; 3])), |s| {
-        s.paint(DARK_WOOD).tube([0.0; 3], [0.03, 0.42, 0.0], 0.05, 0.03, 5);
-        for (i, (x, y, z, r)) in [(0.0, 0.62, 0.0, 0.26), (0.16, 0.5, 0.08, 0.18), (-0.12, 0.52, -0.1, 0.19), (0.02, 0.8, -0.02, 0.17)].into_iter().enumerate() {
-            let c = i as f32 * 0.025;
-            s.paint([0.42 + c, 0.36 - c, 0.13, 0.0]).ball([x, y, z], [r, r * 0.85, r], 7);
+        s.paint(DARK_WOOD).tube([0.0; 3], [0.03, 0.42, 0.0], 0.05, 0.03, 6);
+        s.tube([0.02, 0.32, 0.0], [0.17, 0.55, 0.08], 0.022, 0.012, 5).tube([0.02, 0.30, 0.0], [-0.13, 0.55, -0.10], 0.022, 0.012, 5).tube([0.03, 0.4, 0.0], [0.02, 0.78, -0.02], 0.028, 0.010, 5);
+        let mut h = look;
+        for (i, (x, y, z, r)) in [(0.0f32, 0.62f32, 0.0f32, 0.26f32), (0.16, 0.5, 0.08, 0.18), (-0.12, 0.52, -0.1, 0.19), (0.02, 0.8, -0.02, 0.17)].into_iter().enumerate() {
+            let c = i as f32 * 0.02;
+            if !s.fine {
+                s.paint([0.42 + c, 0.36 - c, 0.13, 0.0]).ball([x, y, z], [r, r * 0.85, r], 7);
+                continue;
+            }
+            // Dark inside, leaves all around.
+            s.paint([0.13, 0.14, 0.07, 0.0]).of(ROUGH).ball([x, y, z], [r * 0.72, r * 0.60, r * 0.72], 5);
+            for _ in 0..(r * 2100.0) as u32 {
+                let mut next = || { h = hash(h); unit(h) };
+                let (a, up) = (next() * TAU, next() * 2.0 - 1.0);
+                let flat = sqrt(1.0 - up * up);
+                let n = [cos(a) * flat, up, sin(a) * flat];
+                let out = r * (0.70 + next() * 0.38);
+                let p = [x + n[0] * out, y + n[1] * out * 0.85, z + n[2] * out];
+                let (b, d) = (next() * TAU, 0.015 + next() * 0.013);
+                let u = normalize([cos(b), next() - 0.5, sin(b)]);
+                let v = scale(normalize(cross(n, u)), d * 0.6);
+                let u = scale(u, d);
+                let (k, warm) = (0.75 + next() * 0.5, next() * 0.10);
+                s.paint([(0.27 + warm + c) * k, (0.29 - warm * 0.3) * k, 0.13 * k, 0.0]).of(PLAIN);
+                // Leaves take the light of the whole crown.
+                let n = normalize(add(n, [0.0, 0.35, 0.0]));
+                let q = [sub(p, u), sub(p, v), add(p, u), add(p, v)];
+                s.quad_n(q, [n; 4]).quad_n([q[3], q[2], q[1], q[0]], [n; 4]);
+            }
         }
     });
 }
@@ -156,8 +212,8 @@ fn joins(world: &World, x: i32, y: i32, line: u8) -> bool {
 }
 
 /// Roads, belts, pipes and cables. Rebuilt whenever something is laid.
-pub fn lines(world: &World) -> Shape {
-    let mut shape = Shape::default();
+pub fn lines(world: &World, fine: bool) -> Shape {
+    let mut shape = Shape { fine, ..Shape::default() };
     let s = &mut shape;
     for (i, f) in world.fields.iter().enumerate() {
         let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
@@ -166,14 +222,34 @@ pub fn lines(world: &World) -> Shape {
             Top::Free => {}
             Top::Road => {
                 let (fx, fz) = (x as f32, y as f32);
-                s.paint([0.17, 0.155, 0.145, 0.0]).quad([[fx, 0.012, fz + 1.0], [fx + 1.0, 0.012, fz + 1.0], [fx + 1.0, 0.012, fz], [fx, 0.012, fz]]);
-                for k in 0..16 {
-                    let (a, b) = (k % 4, k / 4);
-                    let shift = if b % 2 == 0 { 0.0 } else { 0.06 };
-                    let c = 0.30 + unit(hash2(x * 4 + a, y * 4 + b, 2)) * 0.12;
-                    let (px, pz) = (fx + 0.02 + a as f32 * 0.245 + shift, fz + 0.02 + b as f32 * 0.25);
-                    let w = if a == 3 { 0.21 - shift } else { 0.21 };
-                    s.paint([c, c * 0.95, c * 0.9, 0.0]).quad([[px, 0.022, pz + 0.21], [px + w, 0.022, pz + 0.21], [px + w, 0.022, pz], [px, 0.022, pz]]);
+                s.paint(if fine { [0.42, 0.42, 0.42, 0.0] } else { [0.17, 0.155, 0.145, 0.0] }).of(COBBLE);
+                for (px, pz) in [(fx, fz + 1.0), (fx + 1.0, fz + 1.0), (fx + 1.0, fz), (fx, fz + 1.0), (fx + 1.0, fz), (fx, fz)] {
+                    s.corner([px, 0.02, pz], [0.0, 1.0, 0.0], [px / SIZES[13], -pz / SIZES[13]], [1.0, 0.0, 0.0]);
+                }
+                if !fine {
+                    // No surfaces there, so the stones are laid one by one.
+                    for k in 0..16 {
+                        let (a, b) = (k % 4, k / 4);
+                        let shift = if b % 2 == 0 { 0.0 } else { 0.06 };
+                        let c = 0.30 + unit(hash2(x * 4 + a, y * 4 + b, 2)) * 0.12;
+                        let (px, pz) = (fx + 0.02 + a as f32 * 0.245 + shift, fz + 0.02 + b as f32 * 0.25);
+                        let w = if a == 3 { 0.21 - shift } else { 0.21 };
+                        s.paint([c, c * 0.95, c * 0.9, 0.0]).quad([[px, 0.03, pz + 0.21], [px + w, 0.03, pz + 0.21], [px + w, 0.03, pz], [px, 0.03, pz]]);
+                    }
+                }
+                // Kerbs where the road ends.
+                for side in if fine { 0..4 } else { 0..0 } {
+                    let [a, b] = World::neighbour(x, y, side);
+                    let g = world.field(a, b);
+                    if g.top == Top::Road || g.building != 0 {
+                        continue;
+                    }
+                    let [a, b] = World::neighbour(0, 0, side).map(|v| v as f32);
+                    for k in 0..3 {
+                        let (along, tone) = (k as f32 / 3.0 - 0.333, unit(hash2(x * 3 + k, y * 5 + i32::from(side), 12)) * 0.08);
+                        s.paint([0.46 + tone, 0.45 + tone, 0.43 + tone, 0.0]).of(ASHLAR);
+                        s.block([cx + a * 0.47 + b.abs() * along, 0.0, cz + b * 0.47 + a.abs() * along], [0.055 + b.abs() * 0.27, 0.045, 0.055 + a.abs() * 0.27]);
+                    }
                 }
                 if hash2(x, y, 77) % 9 == 0 && f.above == 0 {
                     let open = (0..4).find(|&n| { let [a, b] = World::neighbour(x, y, n); let g = world.field(a, b); g.top == Top::Free && g.building == 0 && g.ground != Ground::Sky });

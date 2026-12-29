@@ -10,6 +10,9 @@ pub enum Blend {
     Glow,
 }
 
+/// Uniforms that name a texture unit.
+pub const SAMPLERS: [&str; 5] = ["uShade", "uSigns", "uCloud", "uMask", "uSkin"];
+
 pub trait Gl {
     /// Start a picture of this size, everything cleared.
     fn begin(&mut self, width: i32, height: i32);

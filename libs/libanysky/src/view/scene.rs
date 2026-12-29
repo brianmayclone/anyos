@@ -7,19 +7,19 @@ use alloc::vec::Vec;
 use super::camera::Camera;
 use super::gl::{Blend, Gl};
 use super::ground::{self, BELT_HEIGHT, CABLE_HEIGHT, PIPE_HEIGHT};
-use super::letters::{self, Letters, DOT};
+use super::letters::{self, Letters, WHITE};
+use super::light::{Light, SUN};
 use super::plates::{self, Plates, FLAT};
-use super::shade::{self, Shade};
+use super::shade::Shade;
 use super::shaders::*;
 use super::shape::{Paint, Shape, FLOATS};
-use super::{actors, buildings, vehicles};
+use super::sprites::{Face, Sprites};
+use super::{actors, buildings, loco, ship, skin, tractor, vehicles};
 use crate::math::*;
 use crate::rules::carts::{Trip, LOADING};
 use crate::rules::island::{place, Ground, Top, CABLE, PIPE, SIDE};
 use crate::rules::world::Building;
-use crate::rules::{belts, goals, trade, weather, Kind, World};
-
-const SUN: V3 = [0.48, 0.74, 0.47];
+use crate::rules::{belts, goals, trade, Kind, World};
 
 /// What the player is about to build.
 pub struct Ghost {
@@ -33,12 +33,36 @@ pub struct Ghost {
 struct Mesh {
     id: u32,
     count: i32,
-    glows: Vec<V3>,
+    /// Place and colour of its lamps.
+    glows: Vec<(V3, V3)>,
 }
 
-/// Corners of flat pictures that always look at the camera.
-#[derive(Default)]
-struct Sprites(Vec<f32>);
+/// What moves as a whole. Its body is built once, only wheels are built anew.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Craft {
+    Ship(u32),
+    Tractor,
+    LargeEngine,
+    SmallEngine,
+    /// One field of track, for engines on show.
+    Track,
+}
+
+impl Craft {
+    fn shape(self, fine: bool) -> Shape {
+        match self {
+            Craft::Ship(look) => ship::airship(look, fine),
+            Craft::Tractor => tractor::tractor(fine),
+            Craft::LargeEngine => loco::large(fine),
+            Craft::SmallEngine => loco::small(fine),
+            Craft::Track => {
+                let mut s = Shape { fine, ..Shape::default() };
+                loco::track(&mut s, 1);
+                s
+            }
+        }
+    }
+}
 
 pub struct Painter {
     solid: u32,
@@ -47,14 +71,21 @@ pub struct Painter {
     sky: u32,
     haze: u32,
     mask: u32,
+    puff: u32,
     flat: u32,
     picture: u32,
     letters_page: u32,
     icons_page: u32,
     signs_page: u32,
     clouds_page: u32,
+    skin_page: Option<u32>,
+    puffs_page: u32,
     shade_page: Option<u32>,
     models: BTreeMap<(Kind, u8, u32), Mesh>,
+    crafts: BTreeMap<Craft, Mesh>,
+    /// Engines and ships put somewhere by hand: which, where, turned how far, way rolled.
+    pub shown: Vec<(Craft, V3, f32, f32)>,
+    wet: f32,
     island: Option<Mesh>,
     lines: Option<Mesh>,
     seen: (u32, u32),
@@ -66,7 +97,7 @@ pub struct Painter {
     back: Option<u32>,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
-    pub simple: bool,
+    simple: bool,
 }
 
 fn look_of(b: &Building) -> u32 {
@@ -90,11 +121,11 @@ fn quarter_matrix(turn: u8) -> M4 {
 }
 
 /// Lamps, windows and fires, one point for each little neighbourhood.
-fn glowing(s: &Shape) -> Vec<V3> {
-    let mut seen: BTreeMap<[i32; 3], V3> = BTreeMap::new();
+fn glowing(s: &Shape) -> Vec<(V3, V3)> {
+    let mut seen: BTreeMap<[i32; 3], (V3, V3)> = BTreeMap::new();
     for t in s.v.chunks_exact(3 * FLOATS).filter(|t| t[9] > 1.7) {
         let c: V3 = core::array::from_fn(|k| (t[k] + t[FLOATS + k] + t[2 * FLOATS + k]) / 3.0);
-        seen.entry(c.map(|v| floor(v * 2.2) as i32)).or_insert(c);
+        seen.entry(c.map(|v| floor(v * 2.2) as i32)).or_insert((c, [t[6], t[7], t[8]]));
     }
     seen.into_values().collect()
 }
@@ -105,19 +136,22 @@ impl Painter {
         let icons = plates::ICON_PAGE as i32;
         let signs = letters::SIGN_PAGE as i32;
         Painter {
-            solid: gl.program(SOLID_VS, WORKS_FS, SOLID),
+            solid: gl.program(WORKS_VS, WORKS_FS, SOLID),
             plain: gl.program(PLAIN_VS, PLAIN_FS, SOLID),
             signal: gl.program(SOLID_VS, SIGNAL_FS, SOLID),
             sky: gl.program(SKY_VS, SKY_FS, PLATE),
             haze: gl.program(SKY_VS, HAZE_FS, PLATE),
             mask: gl.program(SPRITE_VS, MASK_FS, SPRITE),
+            puff: gl.program(SPRITE_VS, PUFF_FS, SPRITE),
             flat: gl.program(PLATE_VS, MASK_FS, PLATE),
             picture: gl.program(PLATE_VS, PICTURE_FS, PLATE),
             letters_page: gl.texture(None, [page; 2], &letters.pixels, false),
             icons_page: gl.texture(None, [icons; 2], &plates::icons(), false),
             signs_page: gl.texture(None, [signs; 2], &letters::signs(), true),
-            clouds_page: gl.texture(None, [256; 2], &letters::clouds(), true),
-            shade_page: None, models: BTreeMap::new(), island: None, lines: None, seen: (u32::MAX, u32::MAX),
+            clouds_page: gl.texture(None, [skin::CLOUDS as i32; 2], &skin::clouds(), true),
+            puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
+            skin_page: None,
+            shade_page: None, models: BTreeMap::new(), crafts: BTreeMap::new(), shown: Vec::new(), wet: 0.0, island: None, lines: None, seen: (u32::MAX, u32::MAX),
             phases: Vec::new(), moving: None, smoke: None, front: None, back: None, letters, simple: false,
         }
     }
@@ -128,15 +162,29 @@ impl Painter {
         self.letters = letters;
     }
 
+    /// Other shapes and another map of shadows belong to the plain light.
+    pub fn set_simple(&mut self, simple: bool) {
+        if self.simple != simple {
+            self.simple = simple;
+            self.seen = (u32::MAX, u32::MAX);
+            self.models.clear();
+            self.crafts.clear();
+        }
+    }
+
     fn load(gl: &mut dyn Gl, old: Option<u32>, s: &Shape) -> Mesh {
         Mesh { id: gl.mesh(old, &s.v, false), count: s.count(), glows: glowing(s) }
     }
 
     /// Whatever was built since the last picture.
     fn refresh(&mut self, gl: &mut dyn Gl, world: &World) {
+        if self.skin_page.is_none() && !self.simple {
+            self.skin_page = Some(gl.texture(None, [skin::WIDE as i32, skin::HIGH as i32], &skin::page(), false));
+        }
         if self.seen.0 == world.changed {
             return;
         }
+        let fine = !self.simple;
         // Ground and shadows need the most work, roads change neither.
         let mut stand = 17u32;
         for (n, b) in world.all() {
@@ -147,23 +195,25 @@ impl Painter {
         }
         for (_, b) in world.all() {
             let key = (b.kind, b.level, look_of(b));
-            self.models.entry(key).or_insert_with(|| Painter::load(gl, None, &buildings::model(key.0, key.1, key.2)));
+            self.models.entry(key).or_insert_with(|| Painter::load(gl, None, &buildings::model(key.0, key.1, key.2, fine)));
         }
-        let lines = ground::lines(world);
+        let lines = ground::lines(world, fine);
         self.lines = Some(Painter::load(gl, self.lines.as_ref().map(|m| m.id), &lines));
         if self.seen.1 != stand || self.island.is_none() {
-            self.island = Some(Painter::load(gl, self.island.as_ref().map(|m| m.id), &ground::island(world)));
-            let mut shade = Shade::new();
+            let island = ground::island(world, fine);
+            self.island = Some(Painter::load(gl, self.island.as_ref().map(|m| m.id), &island));
+            let mut shade = Shade::new(self.simple);
+            shade.cast(&island, [0.0; 2], [1.0, 0.0], SUN);
             let mut known: BTreeMap<(Kind, u8, u32), Shape> = BTreeMap::new();
             for (_, b) in world.all() {
                 let key = (b.kind, b.level, look_of(b));
-                let model = known.entry(key).or_insert_with(|| buildings::model(key.0, key.1, key.2));
+                let model = known.entry(key).or_insert_with(|| buildings::model(key.0, key.1, key.2, fine));
                 let m = middle(b);
                 shade.cast(model, [m[0], m[2]], quarter(b.turn), SUN);
                 shade.stand([b.x, b.y], b.size());
             }
             shade.cast(&lines, [0.0; 2], [1.0, 0.0], SUN);
-            self.shade_page = Some(gl.texture(self.shade_page, [shade::PIXELS as i32; 2], &shade.finish(), false));
+            self.shade_page = Some(gl.texture(self.shade_page, [shade.side as i32; 2], &shade.finish(), false));
         }
         self.seen = (world.changed, stand);
     }
@@ -183,22 +233,16 @@ impl Painter {
         let view = cam.view();
         let eye = cam.eye();
 
-        // Light of the hour.
-        let p = (world.now % weather::DAY) as f32 / 1000.0;
-        let half = weather::DAY as f32 / 2000.0;
-        let day = smooth(-12.0, 25.0, p) * (1.0 - smooth(half - 25.0, half + 8.0, p)) + smooth(2.0 * half - 12.0, 2.0 * half + 25.0, p);
-        let dusk = 4.0 * day * (1.0 - day);
-        let night = 1.0 - day;
-        let bolt = if world.storm > 0 && hash((world.now / 90) as u32) % 29 < u32::from(world.storm) { 0.9 } else { 0.0 };
-        let grim = 1.0 - 0.14 * f32::from(world.storm);
-        let sun_color = scale(add(mix3([0.20, 0.25, 0.42], [1.05, 0.93, 0.74], day), scale([0.40, 0.08, -0.10], dusk)), grim);
-        let sky = add(scale(add(mix3([0.27, 0.30, 0.43], [0.44, 0.50, 0.60], day), scale([0.10, 0.02, 0.0], dusk)), grim), [bolt * 0.5, bolt * 0.55, bolt * 0.7]);
-        let fog = scale(add(mix3([0.09, 0.11, 0.20], [0.60, 0.50, 0.42], day), scale([0.22, 0.02, -0.12], dusk)), grim);
-        let top = scale(mix3([0.02, 0.03, 0.09], [0.24, 0.40, 0.58], day), grim);
+        let light = Light::now(world, self.simple);
+        let (sun_color, sky, fog, top, night) = (light.sun, light.sky, light.fog, light.top, light.night);
+        let steam = light.steam(self.simple);
+        // Stones dry slower than the rain ends.
+        let goal = smooth(0.05, 0.5, light.rain);
+        self.wet += (goal - self.wet) * if dt <= 0.0 { 1.0 } else { (dt * if goal > self.wet { 0.5 } else { 0.05 }).min(1.0) };
 
         gl.begin(cam.size[0] as i32, cam.size[1] as i32);
         if !self.simple {
-            self.sky(gl, cam, [top, fog, sun_color], night, t, if signs { 1.0 } else { 0.0 });
+            self.sky(gl, cam, [top, fog, sun_color], t, if signs { 1.0 } else { 0.0 });
         } else if !signs {
             self.haze(gl, cam, [top, fog], t);
         }
@@ -220,6 +264,17 @@ impl Painter {
             gl.set(program, "uFog", &fog);
             gl.set(program, "uNight", &[smooth(0.25, 0.8, night)]);
             gl.set(program, "uDim", &[1.0]);
+            if !self.simple {
+                for (unit, name, page) in [(1, "uSkin", self.skin_page.unwrap_or(self.signs_page)), (2, "uCloud", self.clouds_page), (3, "uSigns", self.signs_page)] {
+                    gl.bind(unit, page);
+                    gl.set(program, name, &[unit as f32]);
+                }
+                gl.set(program, "uTop", &top);
+                gl.set(program, "uWet", &[self.wet]);
+                gl.set(program, "uTime", &[t]);
+                // Texels of a surface below one pixel, one field away.
+                gl.set(program, "uFine", &[105.0 / cam.size[1]]);
+            }
         }
         let still = [0.0, 0.0, 0.0, 1.0];
         gl.set(program, "uPlace", &still);
@@ -229,7 +284,7 @@ impl Painter {
             gl.set(program, "uTint", &CALM);
             gl.draw(program, mesh.id, 0, mesh.count);
         }
-        let mut glows: Vec<(V3, f32)> = Vec::new();
+        let mut glows: Vec<(V3, V3, f32)> = Vec::new();
         for (n, b) in world.all() {
             let Some(mesh) = self.models.get(&(b.kind, b.level, look_of(b))) else { continue };
             let m = middle(b);
@@ -245,18 +300,23 @@ impl Painter {
             } else {
                 gl.set(program, "uDim", &[bright]);
                 if !self.simple {
-                    glows.extend(mesh.glows.iter().map(|g| ([g[0] * c - g[2] * s + m[0], g[1], g[0] * s + g[2] * c + m[2]], bright)));
+                    glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + m[0], g[1], g[0] * s + g[2] * c + m[2]], *color, bright)));
                 }
             }
             gl.draw(program, mesh.id, 0, mesh.count);
         }
 
-        let mut s = Shape::default();
+        let mut s = Shape { far: self.simple || cam.far > 24.0, ..Shape::default() };
+        let mut below = Sprites::default();
         let mut smoke = Sprites::default();
+        let mut crafts: Vec<(Craft, V3, f32)> = Vec::new();
         let mut signals = Sprites::default();
         let right = normalize(cross(sub(cam.at, eye), [0.0, 1.0, 0.0]));
         let up = cross(right, normalize(sub(cam.at, eye)));
         let face = (right, up);
+        if !signs && !self.simple {
+            smoke.banks(face, eye, SIDE as f32 / 2.0, t, scale(light.steam(false), 0.80));
+        }
         for (n, b) in world.all() {
             let phase = self.phases[n as usize];
             let light = if b.runs() { 1.0 } else { 0.0 };
@@ -266,7 +326,7 @@ impl Painter {
             if warm && !signs && !self.simple {
                 for (v, dark) in buildings::vents(b.kind, b.level) {
                     let k = if b.kind == Kind::House { 0.55 } else { 1.0 };
-                    smoke.puffs(face, point(&m, *v), t + f32::from(n) * 0.37, *dark, k, add(sky, scale(sun_color, 0.55)));
+                    smoke.puffs(face, point(&m, *v), t + f32::from(n) * 0.37, *dark, k, steam);
                 }
             }
             if signs && b.kind != Kind::House && light > 0.0 {
@@ -282,8 +342,9 @@ impl Painter {
         if signs {
             self.currents(world, &mut signals, face, t);
         }
-        self.traffic(world, &mut s, &mut smoke, &mut signals, face, t, signs, night, add(sky, scale(sun_color, 0.5)));
-        self.ships(world, &mut s, &mut smoke, face, t, signs, add(sky, scale(sun_color, 0.5)));
+        self.traffic(world, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, night, steam);
+        self.ships(world, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
+        self.show(&mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         if let Some(b) = chosen.and_then(|n| world.building(n)) {
             frame(&mut s, [b.x, b.y], b.size(), if signs { [0.4, 1.0, 0.6, 1.9] } else { [1.0, 0.78, 0.35, 1.9] });
         }
@@ -297,11 +358,22 @@ impl Painter {
         let id = gl.mesh(self.moving, &s.v, true);
         self.moving = Some(id);
         gl.draw(program, id, 0, s.count());
+        for (craft, at, turn) in crafts {
+            let fine = !self.simple;
+            let mesh = self.crafts.entry(craft).or_insert_with(|| Painter::load(gl, None, &craft.shape(fine)));
+            let (c, s) = (cos(turn), -sin(turn));
+            gl.set(program, "uPlace", &[at[0], at[1], at[2], 1.0]);
+            gl.set(program, "uTurn", &[c, s]);
+            gl.draw(program, mesh.id, 0, mesh.count);
+            if fine && !signs {
+                glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + at[0], g[1] + at[1], g[0] * s + g[2] * c + at[2]], *color, 1.0)));
+            }
+        }
 
         if let Some((kind, g)) = ghost.and_then(|g| Some((g.kind?, g))) {
             // The building to come, as light.
-            let key = (kind, 1, 0);
-            let mesh = self.models.entry(key).or_insert_with(|| Painter::load(gl, None, &buildings::model(kind, 1, 0)));
+            let (key, fine) = ((kind, 1, 0), !self.simple);
+            let mesh = self.models.entry(key).or_insert_with(|| Painter::load(gl, None, &buildings::model(kind, 1, 0, fine)));
             let program = self.signal;
             gl.state(Blend::Glow, true, false, true);
             gl.bind(0, self.signs_page);
@@ -316,31 +388,39 @@ impl Painter {
             gl.draw(program, mesh.id, 0, mesh.count);
         }
 
-        let covers = smoke.count();
+        // In front of it all: shadows, smoke, light, rain, signs, one after the other.
+        let mut shine = Sprites::default();
+        let mut drops = Sprites::default();
         if !signs {
-            let warm = smooth(0.25, 0.8, night);
-            if let Some(lines) = &self.lines {
-                glows.extend(lines.glows.iter().map(|g| (*g, 1.0)));
+            let warm = 0.18 + 0.82 * smooth(0.25, 0.8, night);
+            if let Some(lines) = self.lines.as_ref().filter(|_| !self.simple) {
+                glows.extend(lines.glows.iter().map(|(g, c)| (*g, *c, 1.0)));
             }
-            for (g, k) in glows.into_iter().filter(|g| g.1 * warm > 0.05) {
+            for (g, c, k) in glows.into_iter().filter(|g| g.2 * warm > 0.05) {
                 // A little nearer to the eye, or the wall cuts through it.
                 let near = add(g, scale(normalize(sub(eye, g)), 0.25));
-                smoke.dot(face, near, 0.62, [1.0, 0.62, 0.25, 0.30 * k * warm]);
+                shine.dot(face, near, 0.34, [c[0], c[1], c[2], 0.34 * k * warm]);
+                shine.dot(face, near, 1.15, [c[0], c[1] * 0.9, c[2] * 0.8, 0.20 * k * warm]);
+            }
+            if !self.simple && light.rain > 0.02 {
+                drops.rain(face, eye, cam.at, cam.far, t, light.rain);
+                signals.runes(face, eye, cam.at, cam.far, t, light.rain);
             }
         }
-        let id = gl.mesh(self.smoke, &smoke.0, true);
-        self.smoke = Some(id);
-        gl.set(self.mask, "uView", &view);
-        gl.set(self.mask, "uMask", &[0.0]);
-        gl.bind(0, self.letters_page);
-        gl.state(Blend::Over, true, false, false);
-        gl.draw(self.mask, id, 0, covers);
-        gl.state(Blend::Glow, true, false, false);
-        gl.draw(self.mask, id, covers, smoke.count() - covers);
-        if signs {
-            let id = gl.mesh(self.smoke, &signals.0, true);
-            gl.bind(0, self.signs_page);
-            gl.draw(self.mask, id, 0, signals.count());
+        for (sprites, program, page, blend) in [(&below, self.mask, self.letters_page, Blend::Over), (&smoke, self.puff, self.puffs_page, Blend::Over), (&shine, self.mask, self.letters_page, Blend::Glow), (&drops, self.mask, self.letters_page, Blend::Over), (&signals, self.mask, self.signs_page, Blend::Glow)] {
+            if sprites.count() == 0 {
+                continue;
+            }
+            let id = gl.mesh(self.smoke, &sprites.0, true);
+            self.smoke = Some(id);
+            gl.bind(0, page);
+            gl.set(program, "uView", &view);
+            gl.set(program, "uMask", &[0.0]);
+            gl.state(blend, true, false, false);
+            gl.draw(program, id, 0, sprites.count());
+        }
+        if !self.simple {
+            self.corners(gl);
         }
         self.front(gl, front);
     }
@@ -373,7 +453,7 @@ impl Painter {
         gl.draw(self.haze, id, 0, (v.len() / 8) as i32);
     }
 
-    fn sky(&mut self, gl: &mut dyn Gl, cam: &Camera, [top, fog, sun]: [V3; 3], night: f32, t: f32, signal: f32) {
+    fn sky(&mut self, gl: &mut dyn Gl, cam: &Camera, [top, fog, sun]: [V3; 3], t: f32, signal: f32) {
         let mut v = Vec::new();
         for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let r = cam.ray(x, y);
@@ -391,9 +471,56 @@ impl Painter {
         gl.set(p, "uSunColor", &sun);
         gl.set(p, "uEye", &cam.eye());
         gl.set(p, "uTime", &[t]);
-        gl.set(p, "uNight", &[night]);
         gl.set(p, "uSignal", &[signal]);
         gl.draw(p, id, 0, 6);
+    }
+
+    /// The picture gets darker towards its corners.
+    fn corners(&mut self, gl: &mut dyn Gl) {
+        const N: usize = 24;
+        let mut v = Vec::with_capacity(N * 9 * 8);
+        let at = |i: usize, r: f32, dark: f32| { let a = i as f32 * TAU / N as f32; [cos(a) * r, sin(a) * r, WHITE[0], WHITE[1], 0.0, 0.015, 0.015, dark] };
+        for i in 0..N {
+            for (k, r, d) in [(i, 0.75, 0.0), (i + 1, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 1.5, 0.62)] {
+                v.extend_from_slice(&at(k, r, d));
+            }
+        }
+        let id = gl.mesh(self.back, &v, true);
+        self.back = Some(id);
+        gl.state(Blend::Over, false, false, false);
+        gl.bind(0, self.letters_page);
+        gl.set(self.flat, "uMask", &[0.0]);
+        gl.draw(self.flat, id, 0, (v.len() / 8) as i32);
+    }
+
+    /// Engines and ships that were put somewhere by hand.
+    #[allow(clippy::too_many_arguments)]
+    fn show(&self, s: &mut Shape, smoke: &mut Sprites, below: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, steam: V3) {
+        for (craft, at, turn, roll) in &self.shown {
+            crafts.push((*craft, *at, *turn));
+            let m = mul(&moved(*at), &turned(1, *turn));
+            let vents: &[(V3, bool, f32)] = match craft {
+                Craft::LargeEngine => &loco::LARGE_VENTS,
+                Craft::SmallEngine => &loco::SMALL_VENTS,
+                Craft::Tractor => &[([0.50, 0.70, 0.0], true, 0.35), ([0.32, 0.52, 0.03], false, 0.22)],
+                _ => &[],
+            };
+            s.within(m, |s| match craft {
+                Craft::LargeEngine => loco::large_moving(s, *roll),
+                Craft::SmallEngine => loco::small_moving(s, *roll),
+                Craft::Tractor => tractor::moving(s, None, *roll),
+                Craft::Ship(_) => ship::propellers(s, t),
+                Craft::Track => {}
+            });
+            if !signs && !self.simple {
+                if matches!(craft, Craft::LargeEngine | Craft::SmallEngine | Craft::Tractor) {
+                    below.below(*at, *turn, if *craft == Craft::LargeEngine { [4.4, 1.0] } else { [1.8, 0.9] }, 0.75);
+                }
+                for (v, dark, k) in vents {
+                    smoke.puffs(face, point(&m, *v), t + v[0], *dark, *k, steam);
+                }
+            }
+        }
     }
 
     fn front(&mut self, gl: &mut dyn Gl, front: &Plates) {
@@ -411,7 +538,7 @@ impl Painter {
         debug_assert_eq!(first as usize * FLAT, front.v.len());
     }
 
-    fn goods_on_belts(&self, world: &World, s: &mut Shape, signals: &mut Sprites, face: (V3, V3), signs: bool) {
+    fn goods_on_belts(&self, world: &World, s: &mut Shape, signals: &mut Sprites, face: Face, signs: bool) {
         for (i, f) in world.fields.iter().enumerate() {
             let Some(item) = f.item else { continue };
             let (Top::Belt(to) | Top::Splitter(to)) = f.top else { continue };
@@ -432,7 +559,7 @@ impl Painter {
     }
 
     /// Signs that run along pipes and cables, as fast as there is energy.
-    fn currents(&self, world: &World, signals: &mut Sprites, face: (V3, V3), t: f32) {
+    fn currents(&self, world: &World, signals: &mut Sprites, face: Face, t: f32) {
         for (i, f) in world.fields.iter().enumerate() {
             for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
                 if f.above & line == 0 {
@@ -449,7 +576,7 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn traffic(&self, world: &World, s: &mut Shape, smoke: &mut Sprites, signals: &mut Sprites, face: (V3, V3), t: f32, signs: bool, night: f32, light: V3) {
+    fn traffic(&self, world: &World, s: &mut Shape, [smoke, signals, below]: [&mut Sprites; 3], crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, night: f32, light: V3) {
         let mut longest: Option<&[[i32; 2]]> = None;
         for (d, depot) in world.all().filter(|(_, b)| b.kind == Kind::Depot) {
             for (c, cart) in depot.carts.iter().enumerate() {
@@ -469,7 +596,14 @@ impl Painter {
                     }
                 };
                 let m = mul(&moved(at), &turned(1, turn));
-                s.within(m, |s| if c == 1 { vehicles::tractor(s, load, roll) } else { vehicles::cart(s, load, roll) });
+                if c == 1 {
+                    crafts.push((Craft::Tractor, at, turn));
+                    s.within(m, |s| tractor::moving(s, load, roll));
+                    below.below(at, turn, [1.7, 0.7], 0.7);
+                } else {
+                    s.within(m, |s| vehicles::cart(s, load, roll));
+                    below.below(at, turn, [0.95, 0.5], 0.65);
+                }
                 if signs {
                     if let Some(good) = load {
                         for k in 0..4 {
@@ -477,7 +611,7 @@ impl Painter {
                         }
                     }
                 } else if !self.simple {
-                    let pipe = point(&m, if c == 1 { [0.38, 0.58, 0.0] } else { [0.28, 0.48, 0.0] });
+                    let pipe = point(&m, if c == 1 { [0.50, 0.70, 0.0] } else { [0.28, 0.48, 0.0] });
                     smoke.puffs(face, pipe, t * 1.7 + c as f32 * 0.4 + f32::from(d), c == 1, 0.3, light);
                 }
             }
@@ -495,6 +629,7 @@ impl Painter {
             let (p, turn) = along(way, k, dir, 0.22);
             let m = mul(&moved(p), &turned(1, turn));
             s.within(m, |s| vehicles::roller(s, k * way.len() as f32 * dir));
+            below.below(p, turn, [1.2, 0.6], 0.7);
             if !signs && !self.simple {
                 smoke.puffs(face, point(&m, [0.36, 0.72, 0.0]), t, true, 0.4, light);
             }
@@ -517,6 +652,9 @@ impl Painter {
                     p = add(p, [cos(h as f32) * 0.3, 0.0, 0.0]);
                 }
                 let step = t * 7.0 + unit(h) * 6.0;
+                if !self.simple {
+                    below.below(p, 0.0, [0.26, 0.26], 0.6);
+                }
                 s.within(mul(&moved(p), &turned(1, turn)), |s| actors::person(s, house.level, h, step));
                 if signs {
                     let need = house.content.count_ones() < crate::rules::people::needs(house.level).len() as u32;
@@ -527,14 +665,13 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn ships(&self, world: &World, s: &mut Shape, smoke: &mut Sprites, face: (V3, V3), t: f32, signs: bool, light: V3) {
+    fn ships(&self, world: &World, s: &mut Shape, smoke: &mut Sprites, crafts: &mut Vec<(Craft, V3, f32)>, face: Face, t: f32, signs: bool, light: V3) {
         let mut ship = |p: V3, turn: f32, look: u32| {
             let m = mul(&moved(p), &turned(1, turn));
-            s.within(m, |s| vehicles::airship(s, look, t));
+            crafts.push((Craft::Ship(look % 4), p, turn));
+            s.within(m, |s| ship::propellers(s, t));
             if !signs && !self.simple {
-                for z in [-0.55, 0.55] {
-                    smoke.puffs(face, point(&m, [0.35, 0.74, z]), t + z, false, 0.6, light);
-                }
+                smoke.puffs(face, point(&m, [-0.25, 0.88, 0.0]), t, true, 0.45, light);
             }
         };
         let mid = SIDE as f32 / 2.0;
@@ -602,42 +739,5 @@ fn frame(s: &mut Shape, [x, y]: [i32; 2], [w, h]: [i32; 2], paint: Paint) {
     s.paint(paint);
     for (px, pz, lx, lz) in [(x + w / 2.0, y, w, 0.06), (x + w / 2.0, y + h, w, 0.06), (x, y + h / 2.0, 0.06, h), (x + w, y + h / 2.0, 0.06, h)] {
         s.block([px, 0.02, pz], [lx + 0.06, 0.05, lz]);
-    }
-}
-
-impl Sprites {
-    fn count(&self) -> i32 {
-        (self.0.len() / 9) as i32
-    }
-    fn card(&mut self, (right, up): (V3, V3), p: V3, size: f32, uv: [f32; 4], c: [f32; 4]) {
-        let (r, u) = (scale(right, size / 2.0), scale(up, size / 2.0));
-        let q = [(sub(sub(p, r), u), uv[0], uv[3]), (sub(add(p, r), u), uv[2], uv[3]), (add(add(p, r), u), uv[2], uv[1]), (add(sub(p, r), u), uv[0], uv[1])];
-        for i in [0, 1, 2, 0, 2, 3] {
-            let (p, a, b) = q[i];
-            self.0.extend_from_slice(&[p[0], p[1], p[2], a, b, c[0], c[1], c[2], c[3]]);
-        }
-    }
-    fn dot(&mut self, face: (V3, V3), p: V3, size: f32, c: [f32; 4]) {
-        self.card(face, p, size, DOT, c);
-    }
-    /// One of the signs, always the same for the same number.
-    fn sign(&mut self, face: (V3, V3), p: V3, size: f32, which: u32, c: [f32; 4]) {
-        let (x, y) = ((which % 16) as f32 / 16.0, (which / 16 % 16) as f32 / 16.0);
-        self.card(face, p, size, [x, y, x + 0.0547, y + 0.0547], c);
-    }
-    /// A plume that needs no memory: every puff follows from the time.
-    fn puffs(&mut self, face: (V3, V3), from: V3, t: f32, dark: bool, size: f32, light: V3) {
-        const COUNT: usize = 7;
-        let tone = if dark { 0.30 } else { 0.92 };
-        for i in 0..COUNT {
-            let run = t * 0.28 + i as f32 / COUNT as f32;
-            let age = fract(run);
-            let h = hash(floor(run) as i32 as u32 ^ (i as u32) << 20 ^ (from[0] * 8.0) as u32);
-            let (a, b) = (unit(h) - 0.5, unit(hash(h)) - 0.5);
-            let p = [from[0] + (age * 1.3 + a * age * 0.5) * size, from[1] + age * 1.9 * size, from[2] + (age * 0.5 + b * age * 0.5) * size];
-            let fade = (1.0 - age) * smooth(0.0, 0.12, age);
-            let c = scale(light, tone);
-            self.dot(face, p, (0.28 + 1.0 * age) * size, [c[0], c[1], c[2], fade * if dark { 0.55 } else { 0.42 }]);
-        }
     }
 }

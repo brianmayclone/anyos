@@ -18,7 +18,7 @@ use crate::view::camera::Camera;
 use crate::view::gl::Gl;
 use crate::view::letters::{Letters, Pen};
 use crate::view::plates::{Area, Color, Plates, GOLD, GREEN, INK, RED};
-use crate::view::scene::{Ghost, Painter};
+use crate::view::scene::{Craft, Ghost, Painter};
 
 pub struct Report {
     pub away: u64,
@@ -37,6 +37,8 @@ pub struct Session {
     pub chosen: Option<u16>,
     pub speed: u32,
     pub signal: bool,
+    /// Without the plates in front, for pictures.
+    pub bare: bool,
     /// 1 is the works, 0 the signal view; in between one fades into the other.
     fade: f32,
     pub mouse: [f32; 2],
@@ -66,14 +68,18 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, chosen: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, chosen: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0, show_fps: false,
         }
     }
 
+    /// Put an engine or a ship somewhere, to look at it.
+    pub fn show(&mut self, craft: Craft, at: [f32; 3], turn: f32, roll: f32) {
+        self.painter.shown.push((craft, at, turn, roll));
+    }
     pub fn set_simple(&mut self, simple: bool) {
-        self.painter.simple = simple;
+        self.painter.set_simple(simple);
     }
 
     /// Let the time pass that the game was closed, and tell about it.
@@ -434,7 +440,9 @@ impl Session {
             plates.fill(Area::new(0.0, 0.0, self.cam.size[0], self.cam.size[1]), [0.25, 1.0, 0.5, flash * 0.75]);
         }
         let mut spots = Vec::new();
-        super::panels::draw(self, &self.painter.letters, &mut plates, &mut spots);
+        if !self.bare {
+            super::panels::draw(self, &self.painter.letters, &mut plates, &mut spots);
+        }
         self.spots = spots;
         self.painter.draw(gl, &self.world, &self.cam, dt * self.speed as f32, 1.0 - self.fade, self.chosen, ghost.as_ref(), &plates);
     }

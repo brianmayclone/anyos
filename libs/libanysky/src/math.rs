@@ -7,6 +7,14 @@ pub type M4 = [f32; 16];
 pub const PI: f32 = core::f32::consts::PI;
 pub const TAU: f32 = 2.0 * PI;
 
+/// The processor knows this one, and it is exact everywhere.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+pub fn sqrt(x: f32) -> f32 {
+    use core::arch::x86_64::{_mm_cvtss_f32, _mm_set_ss, _mm_sqrt_ss};
+    // SAFETY: only compiled where the processor has these instructions.
+    unsafe { _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x.max(0.0)))) }
+}
+#[cfg(not(all(target_arch = "x86_64", target_feature = "sse")))]
 pub fn sqrt(x: f32) -> f32 {
     if x <= 0.0 {
         return 0.0;

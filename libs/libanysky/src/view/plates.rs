@@ -193,7 +193,7 @@ pub fn icons() -> Vec<u8> {
         add(&s);
     }
     for kind in kinds::ALL {
-        let mut s = buildings::model(kind, 1, 1);
+        let mut s = buildings::model(kind, 1, 1, false);
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
