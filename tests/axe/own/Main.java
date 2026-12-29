@@ -1,13 +1,21 @@
 package org.anyos.test.own;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.view.View;
 import java.io.*;
+import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.Arrays;
@@ -111,10 +119,77 @@ public class Main extends Activity {
         check("any name", has(folder, "Ä 100%\u00a0\uD83D\uDE00.txt"));
         check("empty file", new File(folder, "empty.txt").createNewFile() && new File(folder, "empty.txt").length() == 0);
         check("not out of the folder", refused(() -> write(new File("/data/media/0/Pictures/../../../../Users/root/x"), "x", false)));
+        // Files from before the update, as it leaves them: moved, and in the record.
+        File before = new File(PICTURES, "Before/of-before.png");
+        check("from before", before.length() > 0 && count(before) == 1 && read(new File("/data/media/downloads/7-before.txt")).startsWith("before"));
+        media();
+        download();
         for (int round = 0; round < 3; round++) speed();
         System.loadLibrary("own");
         int n = calls(folder.getPath());
         check("native code " + n, n == 127);
+    }
+
+    private static final Uri IMAGES = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+    /** How often pictures with this name are in the collection. */
+    private int count(String name) {
+        try (Cursor c = getContentResolver().query(IMAGES, new String[] {"_id", "_data", "_size"}, "_display_name=?", new String[] {name}, null)) {
+            while (c.moveToNext()) Log.i("OWN_TEST", "picture " + c.getLong(0) + " " + c.getString(1) + " " + c.getLong(2));
+            return c.getCount();
+        }
+    }
+    /** The same for a file, without a question to the user. */
+    private int count(File f) {
+        int n = 0;
+        try (Cursor c = getContentResolver().query(MediaStore.Files.getContentUri("external"), new String[] {"_size"}, "_data=?", new String[] {f.getPath()}, null)) {
+            while (c.moveToNext()) if (c.getLong(0) == f.length()) n++;
+        }
+        return n;
+    }
+    private void picture(OutputStream to) throws IOException {
+        try (OutputStream out = to) { Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, out); }
+    }
+    /** The collection has what the app puts there, and what it writes itself. */
+    private void media() throws Exception {
+        ContentValues v = new ContentValues();
+        v.put("_display_name", "own-collection.png");
+        v.put("mime_type", "image/png");
+        v.put("relative_path", "Pictures/Own");
+        v.put("is_pending", 1);
+        Uri u = getContentResolver().insert(IMAGES, v);
+        picture(getContentResolver().openOutputStream(u));
+        v.clear();
+        v.put("is_pending", 0);
+        check("shown at last", getContentResolver().update(u, v, null, null) == 1);
+        picture(new FileOutputStream(new File(CAMERA, "own-camera.png")));
+        getPreferences(0).edit().putLong("id", ContentUris.parseId(u)).commit();
+        try (Cursor c = getContentResolver().query(u, new String[] {"width", "_size", "_data"}, null, null, null)) {
+            check("in the collection", c.moveToFirst() && c.getInt(0) == 60 && c.getLong(1) == new File(c.getString(2)).length() && c.getLong(1) > 0);
+        }
+    }
+    /** The app is the server, too. */
+    private void download() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            Thread t = new Thread(() -> {
+                try {
+                    while (true) try (Socket s = server.accept()) {
+                        BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
+                        for (String line; (line = in.readLine()) != null && !line.isEmpty();) ;
+                        s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nloaded".getBytes());
+                    }
+                } catch (IOException e) { /* the end */ }
+            });
+            t.start();
+            DownloadManager m = getSystemService(DownloadManager.class);
+            long id = m.enqueue(new DownloadManager.Request(Uri.parse("http://127.0.0.1:" + server.getLocalPort() + "/x"))
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "loaded.txt"));
+            int state = 0;
+            for (int i = 0; i < 100 && state != DownloadManager.STATUS_SUCCESSFUL && state != DownloadManager.STATUS_FAILED; i++) {
+                Thread.sleep(100);
+                try (Cursor c = m.query(new DownloadManager.Query().setFilterById(id))) { if (c.moveToFirst()) state = c.getInt(c.getColumnIndexOrThrow("status")); }
+            }
+            check("download " + state, state == DownloadManager.STATUS_SUCCESSFUL && read(new File(DOWNLOAD, "loaded.txt")).equals("loaded"));
+        }
     }
 
     private void speed() throws Exception {
@@ -145,6 +220,13 @@ public class Main extends Activity {
         check("the other one, too", read(new File(folder, "other.txt")).equals("other"));
         check("deleted by the user", !new File(folder, "user deletes this.txt").exists() && !has(folder, "user deletes this.txt"));
         check("changed by the user", read(new File(folder, "old.txt")).startsWith("new"));
+        // The runner allows it. There, of-user.png is one of the user.
+        Log.i("OWN_TEST", "OWN_ASK");
+        check("of the user, once", count("of-user.png") == 1);
+        check("of the app, once", count("own-collection.png") == 1 && count("own-camera.png") == 1);
+        try (Cursor c = getContentResolver().query(ContentUris.withAppendedId(IMAGES, getPreferences(0).getLong("id", -1)), new String[] {"_display_name"}, null, null, null)) {
+            check("same number as before", c.moveToFirst() && c.getString(0).equals("own-collection.png"));
+        }
     }
     static native int calls(String folder);
 }

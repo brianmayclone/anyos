@@ -4,6 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Android apps
+
+- What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
+- An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
+
 ### Surf
 
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.

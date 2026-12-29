@@ -8,7 +8,7 @@
 use crate::folders::info;
 use anyos_std::net::LxeStream;
 use anyos_std::process::Thread;
-use anyos_std::{format, fs, println, process, String, Vec};
+use anyos_std::{format, fs, println, process, user_dirs, String, Vec};
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -103,11 +103,8 @@ impl Drop for Guard {
 
 /// Get ready for an app. Without it nothing of the user is reachable.
 pub fn prepare(package: &str) {
-    let uid = process::getuid();
-    let mut home = [0; 256];
-    let len = process::gethomedir(uid, &mut home) as usize;
-    let account = home.get(..len).and_then(|home| Account::new(uid, core::str::from_utf8(home).ok()?));
-    let (Some(account), Some(store)) = (account, libaxe::store_dir()) else { return };
+    user_dirs::ensure();
+    let (Some(account), Some(store)) = (user_dirs::account(), libaxe::store_dir()) else { return };
     for folder in [store.clone(), format!("{store}/apps")] {
         let _ = crate::apps::folder(&folder, crate::apps::PRIVATE);
     }
@@ -125,6 +122,11 @@ pub fn prepare(package: &str) {
     if file != u32::MAX {
         *OWN.lock() = Some(Own { account, files, record, file, fresh: false, waiting: Vec::new(), threads: 0 });
     }
+}
+
+/// Whether the file at this place below the folder of the user is one of the app.
+pub fn owns(place: &str) -> bool {
+    OWN.lock().as_ref().is_some_and(|o| o.files.owns(place))
 }
 
 /// Serve one more process of the app. Takes the descriptor in any case.

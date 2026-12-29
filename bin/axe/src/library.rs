@@ -3,7 +3,8 @@
 //! these files, no others, and can read them. It can never change them.
 use crate::folders::{info, proper, row};
 use anyos_std::i18n::t;
-use anyos_std::{fs, process, String, Vec};
+use anyos_std::user_dirs::home;
+use anyos_std::{fs, String, Vec};
 use libanyui_client as ui;
 
 const MAX_FILES: usize = 5_000;
@@ -34,13 +35,6 @@ pub struct Library {
     waiting: Vec<(i32, usize)>,
 }
 
-fn home() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    let len = process::gethomedir(process::getuid(), &mut buffer) as usize;
-    let path = core::str::from_utf8(buffer.get(..len)?).ok()?.trim_end_matches('/');
-    (path.len() > 1 && path.starts_with('/')).then(|| path.into())
-}
-
 fn is_of(kind: usize, name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, end)| KINDS[kind].1.iter().any(|known| end.eq_ignore_ascii_case(known)))
 }
@@ -51,6 +45,7 @@ fn passable(name: &str) -> bool {
 }
 
 /// Every file of this kind as path below the home folder, size and time.
+/// Not those the app made itself, it has them in its own storage.
 fn list(kind: usize) -> String {
     let Some(home) = home() else { return String::new() };
     let (mut out, mut files, mut visited) = (String::new(), 0, 0);
@@ -65,7 +60,7 @@ fn list(kind: usize) -> String {
             let path = anyos_std::format!("{folder}{}", entry.name);
             match info(&anyos_std::format!("{home}/{path}")) {
                 Some((1, ..)) if visited + folders.len() < MAX_FOLDERS => folders.push(path + "/"),
-                Some(found) if found.0 == 0 && is_of(kind, &path) => {
+                Some(found) if found.0 == 0 && is_of(kind, &path) && !crate::own::owns(&path) => {
                     out.push_str(&row(&path, found));
                     files += 1;
                 }

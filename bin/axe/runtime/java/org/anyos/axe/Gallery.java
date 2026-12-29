@@ -473,9 +473,14 @@ final class Gallery extends ContentProvider {
     }
     @Override public Cursor query(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
         // Before the lock: others go on while the user thinks about it.
-        if (u.getPathSegments().size() > 1 && u.getPathSegments().get(0).startsWith(MediaStore.VOLUME_EXTERNAL))
+        if (u.getPathSegments().size() > 1 && u.getPathSegments().get(0).startsWith(MediaStore.VOLUME_EXTERNAL) && !own(u))
             library(u.getPathSegments().get(1), q == null ? "" : q.getString(ContentResolver.QUERY_ARG_SQL_SELECTION, "") + Arrays.toString(q.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)));
         return find(u, columns, q == null ? Bundle.EMPTY : q, signal);
+    }
+    /** The address of one file which the app has itself. That is no reason to ask for those of the user. */
+    private synchronized boolean own(Uri u) {
+        Place p = new Place(u);
+        return !p.nothing && p.id >= 0 && p.files() && !found(p, null, null).isEmpty();
     }
     private synchronized Cursor find(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
         String first = u.getPathSegments().isEmpty() ? "" : u.getLastPathSegment();

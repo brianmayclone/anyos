@@ -44,36 +44,62 @@ pub fn read(text: &str) -> BTreeMap<String, String> {
 /// The files of one app. Every change comes back as the text to add to the
 /// record, which has to be stored before the file itself is touched.
 #[derive(Default)]
-pub struct Files(BTreeMap<String, String>);
+pub struct Files {
+    names: BTreeMap<String, String>,
+    /// The places in small letters, and how many names each has. A computer
+    /// that went off while a file got another name leaves two.
+    places: BTreeMap<String, usize>,
+}
 
 impl Files {
     pub fn of(text: &str) -> Self {
-        Self(read(text))
+        let mut files = Self::default();
+        for (name, place) in read(text) {
+            files.put(name, place);
+        }
+        files
+    }
+
+    fn put(&mut self, name: String, place: String) {
+        self.take(&name);
+        *self.places.entry(place.to_lowercase()).or_default() += 1;
+        self.names.insert(name, place);
+    }
+
+    fn take(&mut self, name: &str) -> Option<()> {
+        let place = self.names.remove(name)?.to_lowercase();
+        if let Some(count) = self.places.get_mut(&place) {
+            *count -= 1;
+            if *count == 0 {
+                self.places.remove(&place);
+            }
+        }
+        Some(())
     }
 
     /// Name and place of each file.
     pub fn all(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(name, place)| (name.as_str(), place.as_str()))
+        self.names.iter().map(|(name, place)| (name.as_str(), place.as_str()))
     }
 
     /// Where the file with this name is. `None` if it is not one of the app.
     pub fn place(&self, name: &str) -> Option<&str> {
-        self.0.get(name).map(String::as_str)
+        self.names.get(name).map(String::as_str)
     }
 
     /// Whether the app may change what is there. Capital letters do not
     /// matter on the drive.
     pub fn owns(&self, place: &str) -> bool {
-        self.0.values().any(|known| known.to_lowercase() == place.to_lowercase())
+        self.places.contains_key(&place.to_lowercase())
     }
 
     /// A new file. `None` if the name is taken or not allowed.
     pub fn add(&mut self, name: &str, place: &str) -> Option<String> {
-        if place.is_empty() || self.0.contains_key(name) || self.owns(place) {
+        if place.is_empty() || self.names.contains_key(name) || self.owns(place) {
             return None;
         }
         let line = line(name, place)?;
-        self.0.insert(name.into(), place.into());
+        self.put(name.into(), place.into());
         Some(line)
     }
 
@@ -89,15 +115,15 @@ impl Files {
         let mut lines = line(to, place)?;
         if from != to {
             lines.push_str(&line(from, "")?);
-            self.0.remove(from);
+            self.take(from);
         }
-        self.0.insert(to.into(), place.into());
+        self.put(to.into(), place.into());
         Some(lines)
     }
 
     /// The file is gone, or no longer one of the app.
     pub fn remove(&mut self, name: &str) -> Option<String> {
-        self.0.remove(name)?;
+        self.take(name)?;
         line(name, "")
     }
 
@@ -202,8 +228,8 @@ mod tests {
 
     /// The changes as they would be stored give the same files again.
     fn stored(files: &Files, text: &str) {
-        assert_eq!(read(text), files.0);
-        assert_eq!(read(&files.text()), files.0);
+        assert_eq!(read(text), files.names);
+        assert_eq!(read(&files.text()), files.names);
     }
 
     #[test]
@@ -257,5 +283,19 @@ mod tests {
             assert_eq!(numbered(place, 0), place);
             assert_eq!(numbered(place, 1), second);
         }
+    }
+
+    #[test]
+    fn a_place_belongs_to_the_app_until_its_last_name_ends() {
+        // The computer went off after the first line of a new name.
+        let mut files = Files::of("AXE-FILES-1\n0/Music/a\tMusic/A\n0/Music/b\tMusic/A\n");
+        assert!(files.owns("Music/a"));
+        files.remove("0/Music/a");
+        assert!(files.owns("Music/a"));
+        files.remove("0/Music/b");
+        assert!(!files.owns("Music/a"));
+        files.add("0/Music/c", "Music/C").unwrap();
+        files.rename("0/Music/c", "0/Music/d", "Music/D").unwrap();
+        assert!(files.owns("music/d") && !files.owns("music/c"));
     }
 }
