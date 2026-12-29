@@ -28,7 +28,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Linux windows that ask twice to be maximized fill the screen again.
 - Linux programs can use the newer system calls `recvmmsg`, `epoll_pwait2`, `fchmodat2` and `personality`.
 - Once a one-boot test of the Intel graphics driver shows the desktop, Device Manager can use it at every start (8086:9B41, for example ThinkPad P15s Gen 1). If a start fails, the next one leaves it out. Tried in a virtual machine, not yet on a real device.
-- Surf no longer writes addresses of pages or what they print to their console to the log of the system, which all users can read.
 - Surf writes no page texts or addresses into the system log.
 - Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
