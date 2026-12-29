@@ -205,6 +205,18 @@ int WIN(SetMapMode, 8) SetMapMode(u32 dc, int mode) {
     return GetMapMode(dc);
 }
 
+static int client_size(u32 window, u32 *w, u32 *h);
+// A window can be valid without pixels: hidden, empty, or between the start of
+// DestroyWindow and its return, which other threads see. Drawing then has no
+// effect and still succeeds, as with an empty visible region.
+static int draws_nothing(const Context *d) {
+    u32 w, h;
+    if (d->local_pixels || (d->surface != UINT32_MAX && client_size(d->surface, &w, &h))) return 0;
+    if (!d->owner || wxe_own_window(d->owner)) return 1;
+    SetLastError(6);
+    return 0;
+}
+
 #include "blit32.h"
 
 // Owner drawing has local coordinates and independent clipping. Retain the
@@ -1275,7 +1287,7 @@ static int paint_part(Context *d, Rect area, u32 handle, u32 op) {
     if ((op == PATCOPY || op == PATINVERT) && handle == STOCK + 5) return 1;
     int w, h;
     u32 *pixels = wxe_dc_pixels(d->handle, &w, &h);
-    if (!pixels) return 0;
+    if (!pixels) return draws_nothing(d);
     Image im = {pixels, w, h, 0};
     if (!brush_rect(d, &im, overlap(area, dc_bounds(d, w, h)), handle, op)) return 0;
     wxe_dc_dirty(d->handle);

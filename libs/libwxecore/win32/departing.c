@@ -90,11 +90,16 @@ static int screen_rect(int *r) {
     r[3] = GetSystemMetrics(1);
     return 1;
 }
+static int no_window(void) {
+    SetLastError(1400); // ERROR_INVALID_WINDOW_HANDLE
+    return 0;
+}
 int API(WxeClientRect, 8)(Window h, int *r) {
     Departing d;
     if (h == DESKTOP_WINDOW) return screen_rect(r);
     if (client_rect(h, r)) return 1;
-    if (!r || !find(h, &d)) return 0;
+    if (!r) return 0;
+    if (!find(h, &d)) return no_window();
     __builtin_memcpy(r, d.client, 16);
     return 1;
 }
@@ -102,14 +107,16 @@ int API(WxeWindowRect, 8)(Window h, int *r) {
     Departing d;
     if (h == DESKTOP_WINDOW) return screen_rect(r);
     if (window_rect(h, r)) return 1;
-    if (!r || !find(h, &d)) return 0;
+    if (!r) return 0;
+    if (!find(h, &d)) return no_window();
     __builtin_memcpy(r, d.frame, 16);
     return 1;
 }
 int API(WxeClientToScreen, 8)(Window h, int *p) {
     Departing d;
     if (to_screen(h, p)) return 1;
-    if (!p || !find(h, &d)) return 0;
+    if (!p) return 0;
+    if (!find(h, &d)) return no_window();
     p[0] += d.origin[0];
     p[1] += d.origin[1];
     return 1;
@@ -117,7 +124,8 @@ int API(WxeClientToScreen, 8)(Window h, int *p) {
 int API(WxeScreenToClient, 8)(Window h, int *p) {
     Departing d;
     if (to_client(h, p)) return 1;
-    if (!p || !find(h, &d)) return 0;
+    if (!p) return 0;
+    if (!find(h, &d)) return no_window();
     p[0] -= d.origin[0];
     p[1] -= d.origin[1];
     return 1;

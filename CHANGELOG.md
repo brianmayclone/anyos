@@ -67,6 +67,7 @@ Focus: Extend. Android from its free sources, more games, and new drivers to try
 
 ### Windows and Android apps
 
+- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
 - WinMerge 2.16.60.2 now opens the list of differences when comparing folders.
 - Win64 games can resume mouse capture after Alt+Tab. Minetest 5.5.1 now starts with a level view.
 - Win64 programs that use XInput can now detect when no controller is connected.

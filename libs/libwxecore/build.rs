@@ -126,11 +126,13 @@ fn main() {
     println!("cargo:rerun-if-changed=path_names.h");
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
-    println!("cargo:rerun-if-changed=gdi_pending.h");
-    println!("cargo:rerun-if-changed=gdi_mapping.h");
-    println!("cargo:rerun-if-changed=gdi_shapes.h");
-    println!("cargo:rerun-if-changed=gdi_curves.h");
-    println!("cargo:rerun-if-changed=gdi_frames.h");
+    for part in [
+        "pending", "mapping", "shapes", "curves", "frames", "raster", "wgl", "text", "large_text",
+        "draw_ex", "ellipsis", "selected", "font_files", "mono_metrics", "ext_text", "record",
+        "dib_brush", "record_text", "extra", "rop", "layered", "unseen",
+    ] {
+        println!("cargo:rerun-if-changed=gdi_{part}.h");
+    }
     println!("cargo:rerun-if-changed=win32/shell_link.h");
     println!("cargo:rerun-if-changed=win32/shell_shortcut.h");
     println!("cargo:rerun-if-changed=win32/shell_document.h");
@@ -138,10 +140,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/propvariant.h");
     println!("cargo:rerun-if-changed=win32/property_keys.h");
     println!("cargo:rerun-if-changed=win32/package_menu.h");
-    println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=monitor.h");
     println!("cargo:rerun-if-changed=display_config.h");
-    println!("cargo:rerun-if-changed=gdi_wgl.h");
     println!("cargo:rerun-if-changed=display_name.h");
     println!("cargo:rerun-if-changed=d2d_effects.h");
     println!("cargo:rerun-if-changed=d2d_graph.h");
@@ -197,25 +197,14 @@ fn main() {
     println!("cargo:rerun-if-changed=dcomp");
     println!("cargo:rerun-if-env-changed=WXE_GRAPHICS_STATS");
     println!("cargo:rerun-if-changed=graphics_stats.h");
-    println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=text_fallback.h");
     println!("cargo:rerun-if-changed=fixed_font.h");
     println!("cargo:rerun-if-changed=clip_hole.h");
     println!("cargo:rerun-if-changed=win32/list_ansi64.h");
-    println!("cargo:rerun-if-changed=gdi_large_text.h");
     println!("cargo:rerun-if-changed=glyph_coverage.h");
     println!("cargo:rerun-if-changed=layer_pixels.h");
-    println!("cargo:rerun-if-changed=gdi_draw_ex.h");
-    println!("cargo:rerun-if-changed=gdi_ellipsis.h");
     println!("cargo:rerun-if-changed=win32/currency_format.h");
     println!("cargo:rerun-if-changed=win32/common_dialog.h");
-    println!("cargo:rerun-if-changed=gdi_selected.h");
-    println!("cargo:rerun-if-changed=gdi_font_files.h");
-    println!("cargo:rerun-if-changed=gdi_mono_metrics.h");
-    println!("cargo:rerun-if-changed=gdi_ext_text.h");
-    println!("cargo:rerun-if-changed=gdi_record.h");
-    println!("cargo:rerun-if-changed=gdi_dib_brush.h");
-    println!("cargo:rerun-if-changed=gdi_record_text.h");
     println!("cargo:rerun-if-changed=win32/metafile/hooks.h");
     println!("cargo:rerun-if-changed=win32/metafile/metafile.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
@@ -358,9 +347,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/process_state.h");
     println!("cargo:rerun-if-changed=win32/oem_text.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
-    println!("cargo:rerun-if-changed=gdi_extra.h");
     println!("cargo:rerun-if-changed=win32/erase64.h");
-    println!("cargo:rerun-if-changed=gdi_rop.h");
     println!("cargo:rerun-if-changed=shell_drop.h");
     println!("cargo:rerun-if-changed=win32/locale_regions.h");
     println!("cargo:rerun-if-changed=win32/safearray.h");

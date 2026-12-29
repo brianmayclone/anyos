@@ -213,7 +213,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     }
     int dw, dh, sw, sh;
     u32 *to = wxe_dc_pixels(dst, &dw, &dh);
-    if (!to) return 0;
+    if (!to && !draws_nothing(d)) return 0;
     // A worker can render a cached bitmap prepared on the UI thread.
     // Pin the selection against SelectObject, RestoreDC and DeleteDC
     // through the copy. Never borrow another thread's window canvas.
@@ -240,6 +240,10 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         leave_dc();
         from = wxe_dc_pixels(src, &sw, &sh);
         if (!from) return 0;
+    }
+    if (!to) {
+        if (foreign) leave_dc();
+        return 1;
     }
     // Clip in copy-relative coordinates to preserve source alignment.
     Rect bounds = dc_bounds(d, dw, dh);

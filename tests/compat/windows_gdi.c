@@ -93,7 +93,10 @@ static Handle visible = 42;
 static Handle sibling;
 // A message-only window is valid but never owns a surface.
 static Handle message_only = 0x7ffe0004;
-int IsWindow(Handle hwnd) { return hwnd && (hwnd == visible || hwnd == sibling || hwnd == message_only); }
+enum { LAYERED = 0x4c };
+int IsWindow(Handle hwnd) {
+  return hwnd && (hwnd == visible || hwnd == sibling || hwnd == message_only || hwnd == LAYERED);
+}
 int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
   if (hwnd != visible)
     return 0;
@@ -123,7 +126,6 @@ int WxeControlPixels(Handle id, unsigned w, unsigned h, const Color *data) {
   return 1;
 }
 // A layered window at 5, 6 that is 2 by 1 pixels large.
-enum { LAYERED = 0x4c };
 static Rect layer_place = {5, 6, 7, 7};
 static Color layer_pixels[2];
 intptr_t GetWindowLongPtrW(Handle id, int index) {
