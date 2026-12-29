@@ -217,8 +217,10 @@ impl Esp {
         let loaders = own.files(&boot_raw, LOADERS, false)?;
         let kernels = own.files(&system_raw, KERNELS, true)?;
         // Windows and the firmware put their own files next to ours. They stay
-        // as they are, and nobody sees them here. But a damaged one must not
-        // share clusters with a file that an update replaces.
+        // as they are, and nobody sees them here. But none next to ours may
+        // share clusters with a file that an update replaces. Deeper folders
+        // of others are not read: a damaged entry in there, or one that points
+        // to a free cluster, stays unnoticed.
         own.apart_from(&root, &[efi_at, system_at])?;
         own.apart_from(&efi_raw, &[boot_at])?;
         own.apart_from(&boot_raw, &loaders)?;
