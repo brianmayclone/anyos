@@ -11,6 +11,7 @@ build tries again. A file with another checksum is an error.
 """
 import argparse
 import hashlib
+import http.client
 from pathlib import Path
 import shutil
 import sys
@@ -30,7 +31,7 @@ def fetch(name, wanted):
         try:
             with urllib.request.urlopen(mirror % name, timeout=30) as answer:
                 data = answer.read()
-        except OSError as why:
+        except (OSError, http.client.HTTPException) as why:
             print(f"No {name} from {mirror.split('/')[2]}: {why}", file=sys.stderr)
             continue
         if hashlib.sha256(data).hexdigest() != wanted:
