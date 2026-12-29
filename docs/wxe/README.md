@@ -101,6 +101,23 @@ The serial log contained 51 lines with `SPIN TIMEOUT`. Of the 48 intact
 reports, 34 concerned PRIMARY_WIFI, 13 VMA_REGISTRY and one NET. The
 test does not establish a link to the IDE exits.
 
+### Repeated workload selection checks
+
+Ten additional guests on 6fe6ecbe7f40 used the same two installer files
+listed above. These checks stopped at workload selection. They did not
+repeat the full installation.
+
+| WXE SHA-256 prefix | wxeui SHA-256 prefix | Workload selection and exit 0 |
+| --- | --- | --- |
+| 2b7682686022 | 6fbcbcaadc59 | 4 of 4 |
+| b7f8f7e7080c | b8fe1620bae3 | 3 of 4 |
+| 62b9fecb2123 | 18f6f2d6bfa2 | 2 of 2 |
+
+The fourth attempt with the pair used for the successful installation
+ended with 0xc0000028 before selection. Its log contained neither a stack
+overflow nor a SPIN TIMEOUT. Six other guests logged SPIN TIMEOUT.
+The cause of the intermittent failure remains open.
+
 ## Windows Installer packages
 
 [![Finder opens the two-file anyOS MSI Demo package in the native Windows Installer dialog](../../assets/screenshots/anyos-wxe-msi.png)](../../assets/screenshots/anyos-wxe-msi.png)
