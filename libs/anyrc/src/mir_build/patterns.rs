@@ -384,7 +384,7 @@ impl<'a> MirBuilder<'a> {
 
     fn fit_elements(&mut self, pats: &[HirPattern], subject: Subject, fail: BlockId, names: &mut Names, span: Span) {
         let (TyKind::Slice(elem) | TyKind::Array(elem, _)) = subject.ty.clone() else { return };
-        let rest = pats.iter().position(HirPattern::is_slice_rest);
+        let rest = pats.iter().position(|p| p.slice_rest().is_some());
         let fixed = pats.len() - rest.is_some() as usize;
         let Some((start, len)) = self.parts_of_place(subject.place, &subject.ty, span) else { return };
         if let TyKind::Slice(_) = subject.ty {
@@ -402,11 +402,11 @@ impl<'a> MirBuilder<'a> {
             };
             let address = self.element_address(start.clone(), index, &elem, span);
             if rest == Some(position) {
-                if let HirPattern::Ident(id, name, ..) = pat {
+                if let Some((HirPattern::Ident(id, name, ..), explicit)) = pat.slice_rest() {
                     let left = self.lower_usize_binop(BinOp::Sub, len.clone(), self.const_usize(fixed as u128), span);
                     let ty = TyKind::Ref(
                         Box::new(TyKind::Slice(elem.clone())),
-                        subject.by_ref.unwrap_or(Mutability::Immutable),
+                        explicit.or(subject.by_ref).unwrap_or(Mutability::Immutable),
                     );
                     let part = Rvalue::Aggregate(AggregateKind::Tuple, vec![address, left]);
                     let definition = self.resolve.resolutions.get(id).copied();

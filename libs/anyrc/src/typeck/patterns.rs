@@ -98,14 +98,15 @@ impl<'a> TypeChecker<'a> {
                     if matches!(p, HirPattern::Rest(_)) {
                         continue;
                     }
-                    let ty = if p.is_slice_rest() {
-                        let access = match &resolved_ty {
+                    let (p, ty) = if let Some((binding, explicit)) = p.slice_rest() {
+                        let access = explicit.unwrap_or_else(|| match &resolved_ty {
                             TyKind::Ref(_, access) => *access,
                             _ => crate::ast::Mutability::Immutable,
-                        };
-                        TyKind::Ref(Box::new(TyKind::Slice(Box::new(elem.clone()))), access)
+                        });
+                        let slice = TyKind::Slice(Box::new(elem.clone()));
+                        (binding, TyKind::Ref(Box::new(slice), access))
                     } else {
-                        self.referenced_pattern_field_ty(&resolved_ty, p, elem.clone())
+                        (p, self.referenced_pattern_field_ty(&resolved_ty, p, elem.clone()))
                     };
                     self.bind_pattern(p, ty);
                 }

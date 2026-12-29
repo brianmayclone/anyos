@@ -6476,3 +6476,28 @@ fn match_ref_enum_box_field_coerces_to_inner_ref_arg() {
     "#,
     );
 }
+
+#[test]
+fn explicit_ref_rest_keeps_a_slice_of_strings() {
+    assert_type_ok(r#"
+        fn single(words: &[&str]) -> bool {
+            match *words {
+                ["!", ref rest @ ..] => !single(rest),
+                [word] => !word.is_empty(),
+                _ => false,
+            }
+        }
+    "#);
+}
+
+#[test]
+fn implicit_rest_keeps_a_slice_of_strings() {
+    assert_type_ok(r#"
+        fn single(words: &[&str]) -> bool {
+            match words {
+                [_, rest @ ..] => single(rest),
+                _ => false,
+            }
+        }
+    "#);
+}

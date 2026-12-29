@@ -74,6 +74,30 @@ common::runs! {
     tuples = 35, r#"
         fn pick(p: (u32, bool, u32)) -> u32 { match p { (_, false, n) => n, (a, true, 0) => a, (first, ..) => first * 10 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { pick((1, false, 2)) + pick((3, true, 0)) + pick((3, true, 1)) }"#;
+    recursive_string_rest = 1, r#"
+        fn single(words: &[&str]) -> bool {
+            match *words {
+                ["!", ref rest @ ..] => !single(rest),
+                [word] => !word.is_empty(),
+                _ => false,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            (single(&["yes"]) && !single(&["!", "yes"]) && single(&["!", "!", "yes"])
+                && single(&["!"]) && !single(&[""]) && !single(&["a", "b"])) as u32
+        }"#;
+    explicit_rest = 1, r#"
+        fn tail(s: &[u32]) -> u32 {
+            match *s {
+                [_, ref part @ .., _] => {
+                    if part.len() == 0 { 0 } else { part[0] * 10 + part.len() as u32 }
+                }
+                _ => 99,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            (tail(&[1, 5, 6, 8]) == 52 && tail(&[1, 2]) == 0 && tail(&[1]) == 99) as u32
+        }"#;
     middle_slice = 20, r#"
         fn middle(s: &[u32]) -> u32 {
             match s { [_, part @ .., _] => part.len() as u32, _ => 99 }
