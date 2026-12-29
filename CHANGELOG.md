@@ -32,7 +32,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - anyMail updates the original local draft when you reopen it. Switching accounts keeps drafts with the same number separate (#2592).
 
-- A [private font test](docs/wxe/dlls.md#private-font-files-by-architecture) confirmed that 32-bit Windows programs can register and remove a TrueType file on anyOS 0.6.7900. Registration failed for the 64-bit test (#2588).
+- Win64 programs can register and remove [private font files](docs/wxe/dlls.md#private-font-files-by-architecture) and read the selected family with `GetFontData` (#2588).
 
 - anyMail avoids repeating Re: and Fwd: when the original subject uses different capitalization (#2590).
 

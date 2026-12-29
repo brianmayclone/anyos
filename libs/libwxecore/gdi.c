@@ -2057,12 +2057,35 @@ int wxe_font_height(Handle id) {
   return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
 }
 static int fixed_object(const Object *);
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
 #ifndef WXE_HOST_TEST
+IMPORT void *malloc(size_t);
+IMPORT void free(void *);
 IMPORT Handle CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
 IMPORT int GetFileSizeEx(Handle, uint64_t *);
 IMPORT int SetFilePointerEx(Handle, int64_t, uint64_t *, unsigned);
 IMPORT int ReadFile(Handle, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(Handle);
+
+#include "win32/private_font_store.h"
+#include "win32/private_font_files.h"
+
+EXPORT int AddFontResourceExW(const u16 *path, u32 flags, void *reserved) {
+  if (!(flags & 0x10)) {
+    SetLastError(87);
+    return 0;
+  }
+  return add_file_font(path, flags, reserved);
+}
+EXPORT int RemoveFontResourceExW(const u16 *path, u32 flags, void *reserved) {
+  if (!(flags & 0x10)) {
+    SetLastError(87);
+    return 0;
+  }
+  return remove_file_font(path, flags, reserved);
+}
 
 #include "font_file.h"
 unsigned wxe_fixed_data(uint32_t, uint32_t, void *, unsigned);
@@ -2070,7 +2093,13 @@ EXPORT unsigned GetFontData(Handle dc, uint32_t tag, uint32_t offset,
                             void *out, unsigned count) {
   Context *d = context(dc);
   if (!d) return UINT32_MAX;
-  if (fixed_object(d->selected[FONT])) return wxe_fixed_data(tag, offset, out, count);
+  Object *font = d->selected[FONT];
+  if (font && font->face[0]) {
+    int matched;
+    unsigned size = private_data(font->face, tag, offset, out, count, &matched);
+    if (matched) return out && !count && size != UINT32_MAX ? 0 : size;
+  }
+  if (fixed_object(font)) return wxe_fixed_data(tag, offset, out, count);
   return wxe_font_data(tag, offset, out, count);
 }
 #endif
@@ -2908,9 +2937,6 @@ static int get_object(Handle id, int size, void *out, int wide) {
 }
 EXPORT int GetObjectW(Handle id, int size, void *out) { return get_object(id, size, out, 1); }
 EXPORT int GetObjectA(Handle id, int size, void *out) { return get_object(id, size, out, 0); }
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
 int wxe_text_cached(uintptr_t surface, const u16 *, int, void *, int *hit);
 int wxe_large_text(const u16 *, int, void *);
@@ -2928,8 +2954,6 @@ int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
   return ok;
 }
 #ifndef WXE_HOST_TEST
-IMPORT void *malloc(size_t);
-IMPORT void free(void *);
 #define request_text wxe_text_request
 #include "gdi_text.h"
 #undef request_text

@@ -118,7 +118,7 @@ EXPORT int AddFontResourceW(const u16 *file) { return (void)file, fail_with(50);
 EXPORT int AddFontResourceA(const char *file) { return (void)file, fail_with(50); }
 EXPORT int RemoveFontResourceW(const u16 *file) { return (void)file, fail_with(2); }
 EXPORT int RemoveFontResourceA(const char *file) { return (void)file, fail_with(2); }
-// GDI of PE32+ has no fonts of a single program yet.
+// PE32+ supports private files but still lacks memory font registration.
 EXPORT Handle AddFontMemResourceEx(const void *data, u32 size, void *reserved, u32 *count) {
     (void)data, (void)size, (void)reserved;
     if (count) *count = 0;

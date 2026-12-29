@@ -687,19 +687,36 @@ of a missing file and rejected removal before registration.
 | Second removal | Rejected | Skipped |
 | Process exit | 0 | 5 |
 
-The combined test failed. The PE32 implementation in `win32/private_fonts.h`
-keeps a process-local list. The PE32+ routes for both ExW calls in
-`libs/libwxecore/routes/ui/gdi32.dll.txt` return zero. The test does not
-check font enumeration, selection or drawing.
+The combined test failed. In that version the two PE32+ ExW routes
+returned zero without registering or removing the file.
+
+In a separate test on the same guest base with WXE 0.6.8355, both original
+executables returned 0. The expanded probe also passed on both architectures.
+It selected the requested family, compared all file bytes through
+`GetFontData`, checked the `head` signature, rejected an unknown table
+and an invalid offset, and recovered the original data length after
+removal. On Win64 it also rejected non-private registration and mismatched
+removal flags and checked that a zero-length buffer stayed untouched.
+The separate PE32 memory-font test passed.
+
+Win64 now uses the same process-local file store as PE32 for private
+single-face fonts. It requires `FR_PRIVATE` and accepts `FR_NOT_ENUM`
+alongside it. Only font data lookup uses the private family. Drawing,
+enumeration and Win64 memory-font registration are outside this change.
 
 Build with `bash tests/compat/build-pe-font-file.sh font32.exe font64.exe`.
 Place both programs in `/System/bin` on a fresh guest and a single-face
 TrueType font at `C:\testfont.ttf`. Leave `C:\missing-font.ttf` absent.
-Run `wxe setup`, then `wxe run /System/bin/font32.exe` and
-`wxe run /System/bin/font64.exe`. We used the 143,352-byte
-`baseset/OpenTTD-Small.ttf` from the OpenTTD 16.0 Win64 ZIP. The game
-imports the registration function. The isolated test does not establish
-the cause of its font warning.
+Run `wxe setup`, then pass the font's family name after each executable,
+for example `wxe run /System/bin/font32.exe OpenTTD Small` and
+`wxe run /System/bin/font64.exe OpenTTD Small`. We used the 143,352-byte
+`baseset/OpenTTD-Small.ttf` from the OpenTTD 16.0 Win64 ZIP. In a separate OpenTTD 16.0 Win64
+startup check with OpenGFX 7.1 and this WXE build, we left the sprite
+font preference unset. WXE opened the Sans, Small and Serif files.
+At 45 seconds the 800×600 map was visible without a warning. This
+does not identify the font used to draw text or isolate the cause of
+the earlier warning. Sound was disabled and we stopped the VM after
+the startup check.
 
 ### Date and time formatting by architecture
 

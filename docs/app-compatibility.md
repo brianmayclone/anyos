@@ -303,7 +303,10 @@ A [Win64 math and file search probe](wxe/dlls.md#math-errors-during-a-win64-file
 
 The [private font file probe](wxe/dlls.md#private-font-files-by-architecture)
 on anyOS 0.6.7900 registered and removed a TrueType file on PE32 (exit 0).
-PE32+ read the file but registration returned zero (exit 5, #2588).
+PE32+ read the file but registration returned zero (exit 5). With WXE
+0.6.8355 on the same base, both widths registered the private file,
+read the selected family byte for byte and removed it. Drawing with
+that family remains unverified (#2588).
 
 The [date and time probe](wxe/dlls.md#date-and-time-formatting-by-architecture) on anyOS 0.6.8213
 found both Ex functions missing on PE32 (exit 3). The W controls passed on

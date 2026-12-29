@@ -19,12 +19,8 @@ u32 WIN(GetFontData, 20) GetFontData(u32 dc, u32 table, u32 offset, void *dst, u
 
 extern u32 __stdcall CreateFileW(const u16 *, u32, u32, void *, u32, u32, u32);
 extern int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
-extern u32 __stdcall GetFileSize(u32, u32 *);
+extern int __stdcall GetFileSizeEx(u32, int64_t *);
 extern int __stdcall CloseHandle(u32);
-static u32 private_file_size(uintptr_t file) {
-    u32 high = 0, size = GetFileSize(file, &high);
-    return high ? 0 : size;
-}
 #include "private_font_files.h"
 
 int WIN(AddFontResourceExW, 12) AddFontResourceExW(const u16 *path, u32 flags, void *reserved) {
@@ -32,5 +28,5 @@ int WIN(AddFontResourceExW, 12) AddFontResourceExW(const u16 *path, u32 flags, v
 }
 int WIN(RemoveFontResourceExW, 12) RemoveFontResourceExW(const u16 *path, u32 flags, void *reserved) {
     (void)flags;
-    return remove_file_font(path, reserved);
+    return remove_file_font(path, 0, reserved);
 }
