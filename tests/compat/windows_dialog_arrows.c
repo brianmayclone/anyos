@@ -28,6 +28,12 @@ API(int) IsDialogMessageA(H, void *);
 API(int) IsDialogMessageW(H, void *);
 
 typedef struct { H hwnd; U message; H w; L l; U time; int x, y; } Message;
+#ifdef TEST_LABEL
+API(int) IsWindowVisible(H);
+API(int) IsWindowEnabled(H);
+API(int) ShowWindow(H, int);
+static H label;
+#endif
 static H radio[5], sender, command;
 static U count;
 static const U ids[] = {51, 120, 27, 85, 90};
@@ -115,7 +121,11 @@ static U offer(H host, U key, U start, U end, int wide) {
     SetFocus(radio[start]);
     CHECK(GetFocus() == radio[start] && selected(start));
     U failures = 0;
-    if (GetNextDlgGroupItem(host, radio[start], key == 0x25 || key == 0x26) != radio[end])
+    H neighbor = radio[end];
+#ifdef TEST_LABEL
+    if (IsWindowVisible(label) && IsWindowEnabled(label)) neighbor = label;
+#endif
+    if (GetNextDlgGroupItem(host, radio[start], key == 0x25 || key == 0x26) != neighbor)
         failures |= 1;
     count = 0;
 #ifdef TEST_ARROW_KEYS
@@ -155,6 +165,13 @@ void mainCRTStartup(void) {
         const U kind_bits = 9;
 #endif
         U style = 0x50000000 | kind_bits | ((i == 0 || i == 1 || i == 4) ? 0x30000 : 0);
+#ifdef TEST_LABEL
+        if (i == 2) {
+            label = CreateWindowExW(0, L"STATIC", L"Caption", 0x50000000,
+                                    195, 59, 80, 20, host, 74, kind.module, 0);
+            CHECK(label);
+        }
+#endif
         radio[i] = CreateWindowExW(0, L"BUTTON", L"Choice", style, 10, 10 + i * 32,
                                    180, 24, host, ids[i], kind.module, 0);
         CHECK(radio[i]);
@@ -162,6 +179,23 @@ void mainCRTStartup(void) {
     U failures = 0;
     for (int wide = 0; wide < 2; ++wide) {
         OutputDebugStringA(wide ? "DIALOG_W\n" : "DIALOG_A\n");
+#ifdef TEST_LABEL
+        ShowWindow(label, 5);
+        EnableWindow(label, 1);
+        CHECK(IsWindowVisible(label) && IsWindowEnabled(label));
+        OutputDebugStringA("DIALOG_LABEL_VISIBLE\n");
+        failures |= offer(host, 0x27, 1, 1, wide);
+        failures |= offer(host, 0x25, 2, 2, wide);
+        EnableWindow(label, 0);
+        CHECK(IsWindowVisible(label) && !IsWindowEnabled(label));
+        OutputDebugStringA("DIALOG_LABEL_DISABLED\n");
+        failures |= offer(host, 0x27, 1, 2, wide);
+        failures |= offer(host, 0x25, 2, 1, wide);
+        ShowWindow(label, 0);
+        EnableWindow(label, 1);
+        CHECK(!IsWindowVisible(label) && IsWindowEnabled(label));
+        OutputDebugStringA("DIALOG_LABEL_HIDDEN\n");
+#endif
         failures |= offer(host, 0x27, 1, 2, wide); // Right
         failures |= offer(host, 0x25, 2, 1, wide); // Left
         failures |= offer(host, 0x28, 3, 1, wide); // Down wraps

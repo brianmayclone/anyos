@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows|dialog-arrows-key|dialog-arrows-manual]
+# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows|dialog-arrows-key|dialog-arrows-manual|dialog-arrows-label]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -12,11 +12,15 @@ flags=()
 probe=windows_focus.c
 case ${3:-focus} in
     focus) ;;
-    dialog-arrows|dialog-arrows-key|dialog-arrows-manual)
+    dialog-arrows|dialog-arrows-key|dialog-arrows-manual|dialog-arrows-label)
         probe=windows_dialog_arrows.c
         if [[ $3 != dialog-arrows ]]; then
             flags=(-DTEST_ARROW_KEYS)
             if [[ $3 == dialog-arrows-manual ]]; then flags+=(-DTEST_MANUAL); fi
+            if [[ $3 == dialog-arrows-label ]]; then
+                flags+=(-DTEST_LABEL)
+                names[user32]+=' IsWindowVisible@4 IsWindowEnabled@4 ShowWindow@8'
+            fi
             names[kernel32]+=' Sleep@4 GetTickCount@0'
             names[user32]+=' PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4'
         fi
