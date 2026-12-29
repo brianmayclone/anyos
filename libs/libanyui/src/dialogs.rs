@@ -222,6 +222,9 @@ fn place_title(path: &str) -> Option<&str> {
 }
 
 fn copy_path_to_dialog(path: &[u8]) {
+    let place = core::str::from_utf8(path).ok()
+        .and_then(|path| panel()?.place(path, anyos_std::user_dirs::account().as_ref()));
+    let path = place.as_ref().map_or(path, |place| place.as_bytes());
     let len = path.len().min(256);
     unsafe {
         DIALOG_CURRENT_DIR[..len].copy_from_slice(&path[..len]);

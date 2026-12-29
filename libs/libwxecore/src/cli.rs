@@ -31,6 +31,7 @@ macro_rules! log_fatal {
 
 pub fn run_cli(raw: &str) {
     if raw == "--msi-pipe" {
+        crate::msi::use_profile(&crate::profile::folder());
         crate::msi::worker::run();
         return;
     }

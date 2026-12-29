@@ -8,6 +8,7 @@ mod deferred;
 mod duplicate;
 mod environment;
 mod folders;
+pub use folders::use_profile;
 mod font;
 mod installshield;
 mod lifecycle;

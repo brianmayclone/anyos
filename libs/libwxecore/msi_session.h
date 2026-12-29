@@ -300,8 +300,8 @@ static const struct {
     {L"ProgramFilesFolder", 42}, {L"ProgramFiles64Folder", 38},
     {L"CommonFilesFolder", 44}, {L"CommonFiles64Folder", 43},
     {L"CommonAppDataFolder", 35}, {L"AppDataFolder", 26}, {L"LocalAppDataFolder", 28},
-    {L"DesktopFolder", 16}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
-    {L"ProgramMenuFolder", 2}, {L"StartMenuFolder", 11}
+    {L"DesktopFolder", 25}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
+    {L"ProgramMenuFolder", 23}, {L"StartMenuFolder", 22}
 };
 // The family of the processor in decimal digits.
 static const Unit *processor_level(Unit *text) {

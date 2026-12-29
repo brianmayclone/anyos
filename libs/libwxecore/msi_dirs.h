@@ -92,7 +92,7 @@ static const Unit *dir_standard(const Unit *key, Unit *buf) {
     static const struct { const Unit *name, *path; } more[] = {
         {L"System16Folder", L"C:\\Windows\\System"},
         {L"TempFolder", L"C:\\Users\\Default\\AppData\\Local\\Temp"},
-        {L"AdminToolsFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"},
+        {L"AdminToolsFolder", L"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"},
         {L"StartupFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"},
         {L"SendToFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\SendTo"},
         {L"TemplateFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Templates"},
