@@ -164,7 +164,15 @@ We entered `quit` and started a new process with
 `-g c:/ttd/save/railcheck.sav` in the same VM. It opened the file and
 showed the same terrain. The simulation advanced from 29 January to
 17 February 1950 after loading. Both game processes exited with status 0.
-We did not test persistence across a VM reboot or diagnose the font warning.
+
+We repeated the test on a fresh persistent overlay with the same settings.
+OpenTTD saved 78,644 bytes and exited with status 0. We ran `sync` and
+shut down the guest. The next boot stopped at a mistyped terminal command
+before launching OpenTTD. On the following boot, without copying files
+back into the overlay, the game opened `railcheck.sav` and displayed the
+same landscape. The date advanced from 26 January to 13 February 1950.
+The game and guest both exited with status 0. This run covers a synced
+shutdown. Power loss and the font warning remain untested here.
 
 ### Loading a puzzle with the keyboard
 
