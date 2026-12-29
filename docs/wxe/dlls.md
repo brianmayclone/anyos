@@ -709,6 +709,16 @@ byte 36 for a 32-bit size.
 | End after a match | 2 | 18 |
 | Next on a closed handle or −2, second close | 22 | 6 |
 | Null pattern or output | 22 | 87 |
+| All 64 PE32 search slots occupied | 24 | 4 |
+
+A separate PE32 run on the same base with WXE 0.6.8342 passed two
+rounds of the capacity check (exit 0). Each round opened 64 simultaneous
+`_wfindfirst64` searches across the three modules in rotation. All three
+rejected an additional search. Closing one handle allowed exactly one
+replacement and preserved the preset `errno` on success. Each of the 64
+live cursors then returned the other file with its expected size and
+closed successfully. This checks reuse in one process. It leaves concurrent
+allocation and the Win64 limit untested.
 
 The two-worker diagnostic below also passed in both widths, including
 the missing directory, invalid handle and 0, 1, 2, 80 and 900 matches.

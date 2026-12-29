@@ -74,11 +74,55 @@ static void probe(Module dll, unsigned variant, int *err) {
     CHECK(next(-2, record) == -1 && *err == 22 && GetLastError() == 6);
 }
 
+// WXE shares 64 Win32 cursors across the three PE32 import routes.
+// Exhaust them twice, checking that a single close releases just one slot.
+static void capacity(Module *modules, int *err) {
+    First first[3];
+    Next next[3];
+    Close close[3];
+    intptr_t handles[64];
+    unsigned seen[64];
+    const W *pattern = L"C:\\enum\\*.dat";
+    for (unsigned d = 0; d < 3; ++d) {
+        first[d] = (First)GetProcAddress(modules[d], "_wfindfirst64");
+        next[d] = (Next)GetProcAddress(modules[d], "_wfindnext64");
+        close[d] = (Close)GetProcAddress(modules[d], "_findclose");
+        CHECK(first[d] && next[d] && close[d]);
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+        prepare();
+        handles[i] = first[i % 3](pattern, record);
+        CHECK(handles[i] != -1);
+        seen[i] = inspect(1, 0);
+    }
+    for (unsigned d = 0; d < 3; ++d) {
+        *err = 71;
+        SetLastError(701);
+        CHECK(first[d](pattern, record) == -1 && *err == 24 && GetLastError() == 4);
+    }
+    CHECK(close[1](handles[31]) == 0);
+    prepare();
+    *err = 72;
+    handles[31] = first[1](pattern, record);
+    CHECK(handles[31] != -1 && *err == 72);
+    seen[31] = inspect(1, 0);
+    SetLastError(702);
+    CHECK(first[0](pattern, record) == -1 && *err == 24 && GetLastError() == 4);
+    for (unsigned i = 0; i < 64; ++i) {
+        prepare();
+        CHECK(next[i % 3](handles[i], record) == 0);
+        CHECK((seen[i] | inspect(1, 0)) == 3);
+        CHECK(close[i % 3](handles[i]) == 0);
+    }
+}
+
 void mainCRTStartup(void) {
+    Module modules[3];
     for (unsigned d = 0; d < 3; ++d) {
         route = 4 * d;
         Module dll = LoadLibraryW(dlls[d]);
         CHECK(dll);
+        modules[d] = dll;
         Errno get = (Errno)GetProcAddress(d == 2 ? LoadLibraryW(dlls[0]) : dll, "_errno");
         CHECK(get && get());
         for (unsigned v = 0; v < 4; ++v) {
@@ -86,5 +130,8 @@ void mainCRTStartup(void) {
             probe(dll, v, get());
         }
     }
+    Errno get = (Errno)GetProcAddress(modules[0], "_errno");
+    CHECK(get && get());
+    for (route = 12; route < 14; ++route) capacity(modules, get());
     ExitProcess(0);
 }
