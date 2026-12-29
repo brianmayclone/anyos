@@ -4,6 +4,19 @@ use crate::{events, lib, Control, Widget, KIND_TEXTFIELD};
 leaf_control!(TextField, KIND_TEXTFIELD);
 
 impl Control {
+    /// Ordered UTF-8 byte offsets, equal at the caret for an empty selection.
+    /// Returns None if the control is missing or is not a text field.
+    pub fn textfield_selection(&self) -> Option<(u32, u32)> {
+        let mut start = 0;
+        let mut end = 0;
+        let ok = (lib().textfield_get_selection)(self.id, &mut start, &mut end);
+        if ok != 0 {
+            Some((start, end))
+        } else {
+            None
+        }
+    }
+
     /// Insert one printable character into the focused text field at its
     /// caret or selection. Does not dispatch key or change callbacks.
     /// Returns false if unavailable or if the field rejects the edit.
@@ -53,14 +66,7 @@ impl TextField {
     }
 
     pub fn selection(&self) -> Option<(u32, u32)> {
-        let mut start = 0;
-        let mut end = 0;
-        let ok = (lib().textfield_get_selection)(self.ctrl.id, &mut start, &mut end);
-        if ok != 0 {
-            Some((start, end))
-        } else {
-            None
-        }
+        self.ctrl.textfield_selection()
     }
 
     /// Reserve Tab and Shift+Tab for this field's key handler. Off by default.

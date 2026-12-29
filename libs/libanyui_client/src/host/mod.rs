@@ -194,6 +194,7 @@ impl Control {
     pub fn set_textfield_read_only(&self, _enabled: bool) {}
     pub fn textfield_select_all(&self) {}
     pub fn set_textfield_cursor(&self, _pos: u32) {}
+    pub fn textfield_selection(&self) -> Option<(u32, u32)> { None }
     pub fn set_textfield_selection(&self, _start: u32, _end: u32) {}
     pub fn set_textfield_max_length(&self, _max_len: u32) {}
     pub fn set_textarea_read_only(&self, _enabled: bool) {}
