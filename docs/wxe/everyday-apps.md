@@ -189,11 +189,11 @@ both vector lengths at each offset below.
 
 This confirms collision sounds. The recording was silent through
 initial acceleration. The game's option help says that `--race-now`
-skips the countdown and music, so this run cannot test start signals. The game reported missing files for omitted
+skips the countdown and music, so this run cannot test start signals.
+The game reported missing files for omitted
 effects and music, warned about positional playback of stereo `car_revup`
 and logged five throttling warnings at a queue size of 44. The guest
 reported five spin timeouts and a desktop stall of 5.168 seconds.
-The cause of the silent initial acceleration remains open.
 
 #### SuperTuxKart effect loading control
 
@@ -250,10 +250,43 @@ resumed race. Peak magnitudes were 1,947, 0 and 2,167 respectively.
 
 The same partial effects set therefore supported countdown and driving
 audio. The skipped countdown explains the missing start cues in the
-earlier runs. We have not isolated why initial acceleration was silent
-with `--race-now`. The guest logged 13 spin timeouts and seven desktop
+earlier runs. The guest logged 13 spin timeouts and seven desktop
 stalls of up to 4.189 seconds. This test does not establish smooth
 playback, music support or performance.
+
+#### SuperTuxKart engine startup order
+
+For a direct audio test use `--no-start-screen`. We launched Lighthouse
+three times in one fresh offline guest with the 13 original effects
+and no placeholders. We skipped the separate menu process and changed
+only the start flag between races. In each process we sampled five
+seconds at rest and then held Up for 2.5 seconds, sampling again six
+seconds after key-down. The table counts nonzero 48 kHz samples per
+channel. Both channels gave the same counts in these intervals.
+
+| Start flag | At rest | After Up | Marker x | Exit |
+| --- | ---: | ---: | --- | ---: |
+| `--race-now` | 0 | 0 | 448 → 492 | 0 |
+| `--no-start-screen` | 245,684 | 292,832 | 448 → 509 | 0 |
+| `--race-now` | 0 | 0 | 448 → 495 | 0 |
+
+All three processes opened stereo float output at 48 kHz and each
+logged two OpenAL Soft `WaitForSingleObjectEx` timeouts (0x102).
+The guest logged seven spin timeouts and eight desktop stalls of up
+to 4.056 seconds. The middle kart reached the fence after accelerating.
+Audio was already present while it stood on the grid.
+
+The SuperTuxKart 1.5 source suggests a game-side explanation.
+[World reset](https://github.com/supertuxkart/stk-code/blob/1fb491f507216c5d181ccd85f29ff08eca003827/src/modes/world.cpp#L369-L377)
+resets the race state before resetting each kart. The
+[fast path](https://github.com/supertuxkart/stk-code/blob/1fb491f507216c5d181ccd85f29ff08eca003827/src/modes/world_status.cpp#L90-L102)
+requests engine playback during the first step and enters the music
+phase. [Kart reset](https://github.com/supertuxkart/stk-code/blob/1fb491f507216c5d181ccd85f29ff08eca003827/src/karts/kart.cpp#L421-L422)
+then stops the engine sound. Normal starts reach the
+[ready phase](https://github.com/supertuxkart/stk-code/blob/1fb491f507216c5d181ccd85f29ff08eca003827/src/modes/world_status.cpp#L319-L326)
+which calls the engine starter after reset. The fast path skips that
+phase. This order fits the captures. We did not trace individual
+OpenAL calls in the Windows executable.
 
 ### ClassiCube launcher on anyOS 0.6.8375
 
