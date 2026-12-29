@@ -32,6 +32,14 @@ Unciv opened at 984×553 and the other three at 420×629.
   of the Tome of Dungeon Mastery and highlighted the journal
   button. This happened on the first tap. The log recorded one 177 ms
   timeout on `PRIMARY_WIFI`.
+  After an offline cold boot from the second run, the same user opened
+  the game with `axe open com.shatteredpixel.shatteredpixeldungeon`.
+  Enter the Dungeon led to Choose Your Hero. The test stopped before
+  selecting a hero. An offline comparison of the two disk images found
+  matching SHA-256 hashes for each of `game1/game.dat` (3214 bytes),
+  `game1/depth1.dat` (1911 bytes) and `journal.dat` (363 bytes).
+  All three files decoded as JSON on both disks. Whether the game can
+  resume the saved room remains unverified.
 * The Store installed Unciv 5.0.9. Quickstart opened the English tutorial
   as Persia in 4000 BC. The map showed two idle units on turn zero.
   The test ended before the first move.
