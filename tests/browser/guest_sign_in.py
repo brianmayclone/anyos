@@ -35,7 +35,8 @@ form.method = "post"; form.action = "/choose"; field.type = "hidden"; field.name
 form.append(field); document.body.append(form); form.submit();
 </script>"""
 ARRIVED = """<!doctype html><title>Arrived</title><body style="background:#189955"><script>
-console.log("sign-in arrived " + location.href + " " + document.referrer);
+// Surf leaves lines with addresses out of its log.
+console.log("sign-in arrived " + (location.host === "localhost" && location.search === "?done=1"));
 </script>"""
 
 
@@ -120,7 +121,7 @@ def main():
     ], "Unexpected requests")
     check("session=s1" in steps[-1][4], "The service did not recognize its visitor")
     check(b'sign-in form true [["intent","other-site"]]' in log, "Unexpected entries of the form")
-    check(b"sign-in arrived http://localhost/?done=1" in log, "The program did not get the answer")
+    check(b"sign-in arrived true" in log, "The program did not get the answer")
     print("PASS", flush=True)
 
 
