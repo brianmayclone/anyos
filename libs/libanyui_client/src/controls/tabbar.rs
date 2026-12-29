@@ -13,6 +13,14 @@ impl TabBar {
         }
     }
 
+    /// Update a docked strip whose new-tab command lives outside the strip.
+    /// A single page leaves the whole client area to the fill control.
+    pub fn set_compact_tabs(&self, captions: &[&str], active: usize) {
+        self.set_visible(captions.len() > 1);
+        self.set_text(&captions.join("|"));
+        self.set_state(active as u32);
+    }
+
     pub fn on_active_changed(&self, mut f: impl FnMut(&SelectionChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| {
             let index = Control::from_id(id).get_state();

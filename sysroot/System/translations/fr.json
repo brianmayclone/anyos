@@ -7458,6 +7458,7 @@
   "    exit     Quit the terminal\n": "    exit     Quitter le terminal\n",
   "  Shortcuts:\n": "  Raccourcis :\n",
   "    Ctrl+Z        Suspend the process\n": "    Ctrl+Z        Suspendre le processus\n",
+  "    Ctrl+Shift+T  New tab\n": "    Ctrl+Maj+T    Nouvel onglet\n",
   "    Ctrl+Shift+W  Close tab\n": "    Ctrl+Maj+W    Fermer l’onglet\n",
   "    Ctrl+Shift+R  Rename tab\n": "    Ctrl+Maj+R    Renommer l’onglet\n",
   "    Ctrl+Shift+F  Find\n": "    Ctrl+Maj+F    Rechercher\n",

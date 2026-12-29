@@ -141,6 +141,11 @@ pub(crate) fn pressed(ke: &anyui::KeyEvent) {
 
     if ctrl_shift {
         match key_code {
+            0x14 if a.console.is_none() => {
+                // Ctrl+Shift+T: New tab
+                crate::open_tab();
+                return;
+            }
             0x11 => {
                 // Ctrl+Shift+W: Close tab
                 if a.tabs.len() > 1 {

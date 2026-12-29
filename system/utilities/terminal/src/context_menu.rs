@@ -59,14 +59,7 @@ pub(crate) fn chosen(e: &anyui::SelectionChangedEvent) {
             a.update_pane_sizes();
             redraw();
         }
-        7 => {
-            // New tab
-            a.new_tab();
-            a.update_pane_sizes();
-            update_tab_labels();
-            redraw();
-            get_canvas().focus();
-        }
+        7 => crate::open_tab(),
         8 => {
             // Close tab
             if a.tabs.len() > 1 {

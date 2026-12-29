@@ -3160,6 +3160,7 @@
   "    exit     Quit the terminal\n": "    exit     Terminal beenden\n",
   "  Shortcuts:\n": "  Tastenkürzel:\n",
   "    Ctrl+Z        Suspend the process\n": "    Strg+Z        Prozess anhalten\n",
+  "    Ctrl+Shift+T  New tab\n": "    Strg+Umsch+T  Neuer Tab\n",
   "    Ctrl+Shift+W  Close tab\n": "    Strg+Umsch+W  Tab schließen\n",
   "    Ctrl+Shift+R  Rename tab\n": "    Strg+Umsch+R  Tab umbenennen\n",
   "    Ctrl+Shift+F  Find\n": "    Strg+Umsch+F  Suchen\n",

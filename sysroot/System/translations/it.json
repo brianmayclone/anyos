@@ -7459,6 +7459,7 @@
   "    exit     Quit the terminal\n": "    exit     Chiude il terminale\n",
   "  Shortcuts:\n": "  Scorciatoie:\n",
   "    Ctrl+Z        Suspend the process\n": "    Ctrl+Z        Sospende il processo\n",
+  "    Ctrl+Shift+T  New tab\n": "    Ctrl+Maiusc+T Nuova scheda\n",
   "    Ctrl+Shift+W  Close tab\n": "    Ctrl+Maiusc+W Chiude la scheda\n",
   "    Ctrl+Shift+R  Rename tab\n": "    Ctrl+Maiusc+R Rinomina la scheda\n",
   "    Ctrl+Shift+F  Find\n": "    Ctrl+Maiusc+F Cerca\n",
