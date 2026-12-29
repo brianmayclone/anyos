@@ -1001,7 +1001,7 @@ the final bytes to the source buffers. The initial ranges ended at 4 s
 and 4.881 s, with a shared end of 4 s.
 
 On the same setup both callbacks measured 3.468 s twice. The page
-released the remaining video bytes first, then the audio bytes. Before
+entered releaseTail() for video first, then for audio. Before
 endOfStream() the position was 3.740 s with 6 s buffered. Playback
 reached 6 s with all 180 frames presented, 288,000 PCM frames submitted
 and a maximum frame gap of 747 ms. The AC97 check measured 439.85 Hz
@@ -1192,9 +1192,10 @@ sizes and payload hashes for all 301 Opus packets.
 | `--stall` | 20276–21025 | 3538–3572 | 749 | 168 / 12 | 274560 |
 | None | 18547–18880 | 1604–1937 | 333 | 173 / 7 | 280320 |
 
-With the hold, the page released the remaining audio and video bytes
+The page logs `clip-prefix` inside releaseTail() before it attempts to
+append more bytes. With the hold, the audio and video markers appeared
 at guest times 21012 and 21014 ms, inside the gap. Without the hold,
-both releases had occurred by 17237 ms and the page logged its call
+both markers appeared by 17237 ms and the page logged its call
 to endOfStream() at 17490 ms, before the gap began. Both runs reached
 6 s and passed motion detection, but failed frame loss, submitted audio
 count and captured tone duration checks. The measurements do not locate
@@ -1234,12 +1235,13 @@ used in both runs. The diagnostic changes are absent from the release.
 
 With the forced hold, the two drops occurred at 18,121 and 18,186 ms
 of guest uptime. Both preceded the largest gap, from 19,307 to 20,054 ms.
-The remaining bytes were released at 20,050 and 20,052 ms. The player
+The `clip-prefix` markers appeared at 20,050 and 20,052 ms. The player
 presented 178 frames and submitted 288,000 PCM frames. The run passed
 at the limit of two drops.
 
 Without the forced hold, one drop occurred at 17,107 ms, at the end of
-the largest gap of 80 ms. Both releases followed at 17,329 and 17,331 ms.
+the largest gap of 80 ms. The two `clip-prefix` markers followed at
+17,329 and 17,331 ms.
 The player presented 179 frames. The AC97 tone check passed at 439.88 Hz
 over 5.988 s of active audio. The run failed the separate PCM count check.
 The audio write calls accepted 287,296 frames, 704 short of 288,000.
@@ -1266,8 +1268,10 @@ the accepted and late counts add up to the decoded count.
 | No | 214,080 | 73,920 | 41 | 29281–30938 | 1,701 ms at 30920 ms |
 
 The late counts correspond to 666.5 ms and 1,540 ms of PCM at 48 kHz.
-In the first run both track releases had finished by 24512 ms. The
-internal clock advanced from 5,570 to 7,347 ms across the largest gap.
+The desktop reported timer silence of up to 1,761 ms with the forced
+hold and 1,693 ms without it. In the first run both `clip-prefix` markers
+had appeared by 24512 ms. The internal clock advanced from 5,570 to
+7,347 ms across the largest gap.
 The page reported 6 s for both the last timeupdate before ended and
 the final position. Both runs failed video and audio quality checks.
 The counters explain the PCM deficits in these two runs only. The
