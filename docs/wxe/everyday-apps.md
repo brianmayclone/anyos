@@ -115,6 +115,18 @@ Each increase contained nonzero samples. The recording covers the whole
 guest and writes may be buffered. These observations cannot identify
 individual effects, establish exact playback timing or verify speaker output.
 
+### ClassiCube on the 0.6.8685 release candidate
+
+We launched ClassiCube 1.4.0 with Inter on the clean offline image
+(`5ba6077909d8`) using its supplied WXE and window helper (#1406).
+We declined the download and selected **Singleplayer**. The game
+opened a textured world. Holding W for 1.55 seconds moved the player
+underwater and the last position coordinate changed from 64 to 58.
+Escape opened the game menu. Alt+F4 returned to the launcher, which
+showed **Check failed** for the offline update check. The game process
+exited with status 0. We did not measure the launcher's exit status,
+audio or frame rate in this run.
+
 ### Offline Win64 games on anyOS 0.6.8213
 
 On 29 December 2026 we used separate offline VM overlays with four
