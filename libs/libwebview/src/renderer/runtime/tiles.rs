@@ -265,6 +265,9 @@ impl Renderer {
             c.on_event_raw(ui::EVENT_MOUSE_UP, cb, self.link_cb_ud);
             #[cfg(not(feature = "host"))]
             {
+                if self.tab_navigation {
+                    c.set_console_input();
+                }
                 c.on_event_raw(ui::EVENT_BLUR, cb, self.link_cb_ud);
                 c.on_event_raw(ui::EVENT_KEY, cb, self.link_cb_ud);
                 c.on_event_raw(ui::EVENT_KEY_UP, cb, self.link_cb_ud);

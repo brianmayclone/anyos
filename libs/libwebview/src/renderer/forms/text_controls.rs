@@ -46,6 +46,7 @@ impl Renderer {
             return;
         }
 
+        let mut captures_tab = false;
         let id = if let Some(ref suggestions) = bx.form.datalist {
             let atf = ui::AutoCompleteTextField::new();
             atf.set_position(x, y);
@@ -68,6 +69,7 @@ impl Renderer {
             atf.id()
         } else {
             let tf = ui::TextField::new();
+            captures_tab = self.tab_navigation && tf.set_capture_tab(true);
             if kind == FormFieldKind::Password {
                 tf.set_password_mode(true);
             }
@@ -92,6 +94,7 @@ impl Renderer {
         self.watch_text(id);
 
         self.form_controls.push(FormControl {
+            captures_tab,
             control_id: id,
             node_id,
             kind,
@@ -157,6 +160,7 @@ impl Renderer {
         self.watch_text(id);
 
         self.form_controls.push(FormControl {
+            captures_tab: false,
             control_id: id,
             node_id,
             kind,
@@ -219,6 +223,7 @@ impl Renderer {
         }
 
         let tf = ui::TextField::new();
+        let captures_tab = self.tab_navigation && tf.set_capture_tab(true);
         tf.set_position(x, y);
         tf.set_size(w as u32, h as u32);
         tf.set_color(bg);
@@ -239,6 +244,7 @@ impl Renderer {
         self.watch_text(id);
 
         self.form_controls.push(FormControl {
+            captures_tab,
             control_id: id,
             node_id,
             kind,
@@ -328,6 +334,7 @@ impl Renderer {
         };
 
         self.form_controls.push(FormControl {
+            captures_tab: false,
             control_id,
             node_id,
             kind,

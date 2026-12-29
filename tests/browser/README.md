@@ -472,6 +472,66 @@ cargo test --release -p libwebview --features host --lib projected_reads_match_f
 cargo test --release -p libwebview --features host --lib projected_geometry_timing -- --ignored --nocapture
 ```
 
+## Keyboard focus in Surf (#2575)
+
+Open [tab-focus.html](tab-focus.html) offline and click the introductory
+text. Press Tab to reach First and type x. The next five Tab presses
+should reach Second, stay there once, then reach Third, Last and the
+address bar. Click the introductory text again and use Shift+Tab to
+visit Last, Third, Second, First and the address bar. Expect one
+cancellation and zero clicks on the page controls.
+
+For [tab-busy.html](tab-busy.html), start each numbered run with End.
+Send the listed keys about 160 ms later, during the 650 ms script.
+Let the script finish before checking each result.
+
+1. Click the introductory text before starting. Two Tabs reach Second.
+2. Tab reaches Last.
+3. Tab followed by x leaves the page. The page must not receive x.
+4. Click the introductory text and Tab to First before starting. Tab
+   followed by Space must leave the field value at x.
+5. Return to First with Shift+Tab before starting. Two Tabs reach Last.
+6. Return to First with two Shift+Tabs and replace the text with a.
+   During the run, Tab followed by x must leave ax in First.
+7. During the run, press Ctrl+A, Shift+Tab and b. Expect b in First.
+   Both cancelled moves must preserve focus without blur or change.
+   A subsequent ordinary Tab should commit the edit once.
+
+Use [tab-choice.html](tab-choice.html) to check keyboard and mouse order.
+Click the text and Tab to the first field. Use the same End timing as
+above for each of the following sequences.
+
+1. Press Tab twice while the script runs. Type x once it finishes.
+   Only the second field should contain x. Tab to checkbox A.
+   Press Space twice as a control. Expect two clicks and A unchecked.
+2. Press and release Space on A, then click B before the script returns.
+   Expect one click on each checkbox in order. Click the first field.
+3. Press Tab and hold Space. Click A before the script returns and
+   release Space after focus changes. Only the pointer click should
+   change A. Check both the click history and the checkbox states.
+4. Click the first field again and record the Tab and edit counts.
+   During this longer task (1800 ms), send Tab and x, open a new tab
+   with the mouse and immediately return to the original tab. Compare
+   the counters before and after run 4. Neither the old Tab nor x
+   should reach the page after switching away.
+
+The native Tab reservation applies to plain single-line fields.
+Multiline editors and autocomplete widgets retain their own Tab behavior.
+
+Offline check on guest 22acbee0c433 with Surf 0.6.8261 and libanyui
+ad78617fa20d. Traversal in both directions caused no clicks. In the
+busy field, the two cancelled moves produced ax and then b. The b was
+visible before any further input and stayed after Left. Only the next
+Tab committed the edit (change 0 to 1, blur 3 to 4). The choice sequence
+produced aa, aaab and aaaba. The first tab was visible again at run 3.
+After run 4 the Tab count was still 4 and the edit count still 6.
+
+The decision must finish within one second. Up to 32 following events
+can be held. A previous build sometimes lost input under load. A desktop
+stall can also delay the tab switch beyond the task, so a first return
+image already showing run 4 cannot establish the order. These checks
+use local documents only.
+
 ## Wheel and button events (#2568)
 
 Open [wheel.html](wheel.html) locally in a fresh offline guest. Press

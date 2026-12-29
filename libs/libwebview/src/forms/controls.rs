@@ -636,7 +636,7 @@ impl WebView {
     }
 
     /// Announce a completed change of a text control once.
-    fn finish_edit(&mut self, node: usize) {
+    pub(crate) fn finish_edit(&mut self, node: usize) {
         if self.edited_node == Some(node) {
             self.edited_node = None;
             self.dispatch_dom_event_and_apply(node, "change", &js::EventData::None);

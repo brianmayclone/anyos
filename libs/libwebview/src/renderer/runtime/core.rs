@@ -93,6 +93,7 @@ impl Renderer {
             hit_regions: Vec::new(),
             form_controls: Vec::new(),
             link_map: Vec::new(),
+            tab_navigation: false,
             link_cb: None,
             link_cb_ud: 0,
             submit_cb: None,

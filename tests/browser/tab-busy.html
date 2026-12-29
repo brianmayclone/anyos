@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Buffered navigation</title>
+<style>
+  body { margin: 24px; font: 20px sans-serif }
+  button, input { font: inherit; margin: 10px; padding: 8px }
+  :focus-visible { background: gold; color: black }
+</style>
+<p>Click this text to focus the page.</p>
+<input id="first" value="x"><button id="second">Second</button><button id="last">Last</button>
+<p id="status"></p>
+<p id="edits"></p>
+<p>End starts a 650 ms task. The field cancels Tab on runs 6 and 7.</p>
+<script>
+  const field = document.getElementById('first');
+  let blurs = 0, changes = 0, inputs = 0, cancelled = 0;
+  let clicks = 0, letters = 0, active = 'none', round = 0;
+  function report() {
+    document.getElementById('edits').textContent =
+      'Value [' + field.value + '] / input ' + inputs + ' / change ' + changes +
+      ' / blur ' + blurs + ' / cancelled ' + cancelled;
+    document.getElementById('status').textContent =
+      'Focus ' + active + ' / clicks ' + clicks + ' / field length ' + field.value.length +
+      ' / keys ' + letters + ' / run ' + round;
+  }
+  for (const id of ['first', 'second', 'last']) {
+    const el = document.getElementById(id);
+    el.addEventListener('focus', () => { active = id; report(); });
+    el.addEventListener('blur', () => { active = 'none'; report(); });
+    el.addEventListener('click', () => { clicks++; report(); });
+  }
+  field.addEventListener('input', () => { inputs++; report(); });
+  field.addEventListener('blur', () => { blurs++; report(); });
+  field.addEventListener('change', () => { changes++; report(); });
+  field.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && (round === 6 || round === 7) && cancelled < round - 5) {
+      e.preventDefault();
+      cancelled++;
+      report();
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'End') {
+      setTimeout(() => {
+        const start = Date.now();
+        while (Date.now() - start < 650) {}
+        round++;
+        report();
+      }, 60);
+    } else if (e.key === 'x' || e.key === ' ') {
+      letters++;
+      report();
+    }
+  });
+  report();
+</script>

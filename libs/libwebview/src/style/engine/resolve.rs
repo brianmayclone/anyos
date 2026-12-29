@@ -367,6 +367,12 @@ fn resolve_styles_prepared_impl(
             }
         };
 
+        if selector_state.focus_visible_node == Some(id) {
+            set_rare!(style, effects, outline_width, 2);
+            set_rare!(style, effects, outline_style, BorderStyleVal::Solid);
+            set_rare!(style, effects, outline_color, 0xff2869db);
+        }
+
         if dom.tag(id) == Some(Tag::Table) && dom.quirks() {
             // Text settings end at a table (HTML, 15.3.8).
             set_flags |= SET_FONT_SIZE | SET_FONT_WEIGHT | SET_FONT_STYLE | SET_FONT_VARIANT | SET_LINE_HEIGHT

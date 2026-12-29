@@ -4,12 +4,17 @@ use super::*;
 impl JsRuntime {
     /// Resolve script focus after any virtual node ids have been committed.
     pub fn keyboard_target(&mut self, dom: &Dom) -> Option<usize> {
+        self.focused_element(dom).or_else(|| dom.active_modal()).or_else(|| dom.find_body())
+    }
+
+    /// The actual focus, excluding the keyboard fallback to the body or modal.
+    pub(crate) fn focused_element(&mut self, dom: &Dom) -> Option<usize> {
         let doc = self.engine.get_global("document");
         let active = doc.get_property("__activeElement");
         let id = element::extract_node_id_pub(&active);
         let resolved = usize::try_from(id).ok().or_else(|| self.real_node_ids.get(id));
         if let Some(dialog) = dom.active_modal() {
-            return Some(resolved.filter(|&target| dom.within(target, dialog)).unwrap_or(dialog));
+            return resolved.filter(|&target| dom.within(target, dialog));
         }
         if let Some(target) = resolved {
             let mut cursor = Some(target);
@@ -22,7 +27,7 @@ impl JsRuntime {
             }
             doc.set_hidden_property("__activeElement".into(), JsValue::Null);
         }
-        dom.find_body()
+        None
     }
 
     /// Dispatch an event per the W3C DOM Events Level 3 algorithm (§10.3).
@@ -161,6 +166,13 @@ impl JsRuntime {
         };
         if let EventData::MoveFocus { to } = data {
             element::move_focus(self.engine.vm(), entries[0].node.clone(), *to);
+            {
+                let active = self.engine.get_global("document").get_property("__activeElement");
+                if active.is_object() {
+                    let id = element::extract_node_id_pub(&active);
+                    box_scroll::reveal(self.engine.vm(), id, "nearest", "nearest", Some(false));
+                }
+            }
         } else if entries.iter().skip(1).rev().all(|entry| deliver(entry, 1))
             && deliver(&entries[0], 2) && bubbles
         {

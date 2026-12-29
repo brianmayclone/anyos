@@ -61,6 +61,7 @@ mod pointer;
 mod image_priority;
 mod image_size;
 mod keyboard;
+mod key_batch;
 mod local_address;
 mod config;
 mod deflate {

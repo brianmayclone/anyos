@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Keyboard and pointer order</title>
+<style>
+  body { margin: 24px; font: 20px sans-serif }
+  a, input { font: inherit; margin: 10px; padding: 8px }
+  :focus-visible { background: gold; color: black }
+  #a, #b { width: 24px; height: 24px }
+</style>
+<p>Click this text to focus the page.</p>
+<input id="first"><a id="link" href="#local">Link</a><input id="second">
+<p><input id="a" type="checkbox">A <input id="b" type="checkbox">B</p>
+<p id="result"></p>
+<p id="events"></p>
+<p id="fields"></p>
+<script>
+  let clicks = '', focus = '-', run = 0;
+  let inputs = 0, blurs = 0, tabs = 0;
+  function show() {
+    document.getElementById('fields').textContent =
+      'First [' + document.getElementById('first').value + '] second [' +
+      document.getElementById('second').value + '] / edits ' + inputs +
+      ' / blur ' + blurs + ' / Tab ' + tabs;
+    document.getElementById('result').textContent =
+      'Focus ' + focus + ' / run ' + run + ' / clicks [' + clicks + ']';
+  }
+  for (const id of ['first', 'link', 'second', 'a', 'b']) {
+    const item = document.getElementById(id);
+    item.addEventListener('focus', () => { focus = id; show(); });
+    item.addEventListener('blur', () => { focus = '-'; blurs++; show(); });
+    item.addEventListener('input', () => { inputs++; show(); });
+    item.addEventListener('click', () => { clicks += id; show(); });
+  }
+  for (const type of ['keydown', 'keyup']) {
+    document.addEventListener(type, e => {
+      if (e.key === ' ') {
+        const log = document.getElementById('events');
+        log.textContent += type + ' ' + e.target.id + ' ';
+      }
+    });
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Tab') { tabs++; show(); }
+    if (e.key === 'End') {
+      setTimeout(() => {
+        const start = Date.now();
+        // Leave time to switch away and back during the final task.
+        const duration = run === 3 ? 1800 : 650;
+        while (Date.now() - start < duration) {}
+        run++;
+        show();
+      }, 60);
+    }
+  });
+  show();
+</script>

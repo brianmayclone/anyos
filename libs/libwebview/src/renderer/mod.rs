@@ -140,6 +140,7 @@ pub(crate) struct Renderer {
     pub hit_regions: Vec<HitRegion>,
     pub form_controls: Vec<FormControl>,
     pub link_map: Vec<(u32, String)>,
+    pub(crate) tab_navigation: bool,
     link_cb: Option<ui::Callback>,
     link_cb_ud: u64,
     submit_cb: Option<ui::Callback>,

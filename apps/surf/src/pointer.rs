@@ -16,6 +16,7 @@ pub(crate) struct CanvasInput {
     pub action: Action,
     pub time: u32,
     pub mark: i32,
+    pub keys_before: usize,
 }
 
 #[derive(Default)]
@@ -39,9 +40,22 @@ impl PointerQueue {
         if let Some(input) = last {
             self.pending.push_back(CanvasInput {
                 action: Action::Cancel,
+                keys_before: 0,
                 ..input
             });
         }
+    }
+
+    /// Deliver keys that came before this press while the previous DOM
+    /// target still has focus. Leave the press queued if a key navigates.
+    pub fn take_key_prefix(&mut self) -> usize {
+        let count = self.pending.front().map_or(0, |event| event.keys_before);
+        if count != 0 {
+            for event in &mut self.pending {
+                event.keys_before = event.keys_before.saturating_sub(count);
+            }
+        }
+        count
     }
 
     pub fn pop_front(&mut self) -> Option<CanvasInput> {
@@ -54,6 +68,7 @@ impl PointerQueue {
         };
         self.enqueue(CanvasInput {
             action: Action::Cancel,
+            keys_before: 0,
             ..press
         });
         true
@@ -73,6 +88,7 @@ impl PointerQueue {
             self.clear();
             self.pending.push_back(CanvasInput {
                 action: Action::Cancel,
+                keys_before: 0,
                 ..input
             });
         }
@@ -90,6 +106,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn completed_keys_stay_before_the_next_press() {
+        let mut queue = PointerQueue::default();
+        for keys_before in [2, 2, 5] {
+            queue.enqueue(CanvasInput {
+                ctrl_id: 1,
+                point: (0, 0, 0),
+                action: Action::Button(1),
+                time: 0,
+                mark: 0,
+                keys_before,
+            });
+        }
+        for expected in [2, 0, 3] {
+            assert_eq!(queue.take_key_prefix(), expected);
+            assert_eq!(queue.take_key_prefix(), 0);
+            queue.pop_front();
+        }
+    }
+
+    #[test]
     fn overflow_cancels_before_a_buffered_release() {
         let mut queue = PointerQueue::default();
         let event = CanvasInput {
@@ -98,6 +134,7 @@ mod tests {
             action: Action::Button(3),
             time: 1,
             mark: 0,
+            keys_before: 0,
         };
         queue.enqueue(event);
         for time in 2..=128 {
@@ -126,6 +163,7 @@ mod tests {
                 action: Action::Button(1),
                 time: 4,
                 mark: 5,
+                keys_before: 0,
             };
             queue.enqueue(press);
             if !busy {
@@ -154,6 +192,7 @@ mod tests {
             action: Action::Button(1),
             time: 4,
             mark: 5,
+            keys_before: 0,
         };
         for tail in [None, Some(Action::Cancel), Some(Action::Button(0))] {
             let mut queue = PointerQueue::default();

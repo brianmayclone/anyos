@@ -573,6 +573,7 @@ impl TabState {
     pub(crate) fn new() -> Self {
         let mut webview = libwebview::WebView::new(900, 606);
         register_builtin_web_fonts(&mut webview);
+        webview.enable_tab_navigation();
         webview.set_av1_decoder_probe(libvideo::supports_av1);
         webview.require_video_activation(crate::media::VIDEO_ACTIVATION_MS);
         webview.enable_video_playback(

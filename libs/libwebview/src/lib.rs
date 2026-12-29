@@ -83,6 +83,9 @@ pub mod sandbox;
 mod scroll_anchor;
 mod scrolling;
 mod selection;
+mod tab_focus;
+#[cfg(all(test, feature = "host"))]
+mod tab_focus_tests;
 mod sheet_nodes;
 mod doctype;
 pub mod dom;
@@ -746,6 +749,7 @@ pub struct WebView {
     edited_node: Option<usize>,
     /// Key that led to the next change of a text control.
     last_key: String,
+    space_target: Option<usize>,
     /// JavaScript runtime for executing <script> tags.
     js_runtime: js::JsRuntime,
     /// Current page URL — exposed as `window.location` inside JS.
@@ -959,6 +963,7 @@ impl WebView {
             submit_cb_ud: 0,
             edited_node: None,
             last_key: String::new(),
+            space_target: None,
             js_runtime: js::JsRuntime::new(),
             current_url: String::new(),
             referrer_policy: Default::default(),
@@ -1316,6 +1321,7 @@ impl WebView {
         self.pending_tiles = false;
         self.invalidate_image_usage_cache();
         self.clear_deferred_layout_state();
+        self.space_target = None;
         self.selector_state = style::SelectorState::default();
         if !self.headless {
             self.content_view
@@ -3459,31 +3465,6 @@ impl WebView {
         true
     }
 
-    /// Route input from a focused rendering canvas to the page's active
-    /// element. Native form widgets handle their own keyboard events.
-    pub fn dispatch_canvas_key(&mut self, down: bool, mut data: js::EventData) {
-        let Some(dom) = self.dom_val.as_ref() else { return };
-        let Some(target) = self.js_runtime.keyboard_target(dom) else { return };
-        let js::EventData::Keyboard { ref mut char_code, .. } = data else { return };
-        let printable = core::mem::take(char_code);
-        let event = if down { "keydown" } else { "keyup" };
-        let allowed = self.dispatch_dom_event_and_apply(target, event, &data);
-        // The space bar clicks when it is released.
-        if !down && allowed && matches!(&data, js::EventData::Keyboard { key_code: 32, .. })
-            && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, target))
-        {
-            self.activate_choice(target, &hover::MouseAt { x: 0, y: 0, scroll: 0, pressed: false, clicks: 0 }.mouse(None));
-        }
-        if down && allowed && printable != 0 {
-            if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
-                *char_code = printable;
-                *which = printable;
-                *key_code = printable;
-            }
-            self.dispatch_dom_event_and_apply(target, "keypress", &data);
-        }
-    }
-
     fn dispatch_dom_event_and_apply(
         &mut self,
         node_id: usize,
@@ -3538,6 +3519,7 @@ impl WebView {
     }
 
     pub fn set_focused_node(&mut self, node_id: Option<usize>, focus_visible: bool) -> bool {
+        if self.space_target != node_id { self.space_target = None; }
         let focus_visible_node = if focus_visible { node_id } else { None };
         if self.selector_state.focused_node == node_id
             && self.selector_state.focus_visible_node == focus_visible_node
@@ -3554,6 +3536,7 @@ impl WebView {
         if self.selector_state == style::SelectorState::default() {
             return false;
         }
+        self.space_target = None;
         self.selector_state = style::SelectorState::default();
         self.relayout();
         true

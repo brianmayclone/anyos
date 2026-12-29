@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Keyboard focus</title>
+<style>
+  body { margin: 24px; font: 20px sans-serif }
+  button, input, a { margin: 8px; padding: 8px; font: inherit }
+  :focus-visible { background: gold; color: black }
+  #result { margin-top: 20px }
+</style>
+<p>Click this text to start. Use Tab or Shift+Tab.</p>
+<button id="third">Third</button>
+<button disabled tabindex="1">Disabled</button>
+<a id="second" href="#local" tabindex="2">Second</a>
+<p><input id="first" tabindex="1" placeholder="First">
+<button tabindex="-1">Skipped</button></p>
+<button id="last">Last</button>
+<p id="result">No focus yet</p>
+<p>The first forward Tab from Second is cancelled once.</p>
+<script>
+  let clicks = 0, stopped = 0, active = 'none';
+  function report() {
+    document.getElementById('result').textContent =
+      'Focus ' + active + ' / Clicks ' + clicks + ' / Cancelled ' + stopped;
+  }
+  for (const id of ['first', 'second', 'third', 'last']) {
+    const item = document.getElementById(id);
+    item.addEventListener('focus', () => { active = id; report(); });
+    item.addEventListener('blur', () => { active = 'none'; report(); });
+    item.addEventListener('click', event => { event.preventDefault(); clicks++; report(); });
+  }
+  document.getElementById('second').addEventListener('keydown', event => {
+    if (event.key === 'Tab' && !event.shiftKey && !stopped) {
+      event.preventDefault();
+      stopped++;
+      report();
+    }
+  });
+  report();
+</script>

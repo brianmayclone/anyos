@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Surf, Tab and Shift+Tab move between page links, buttons and text fields. At either end, focus returns to the address bar (#2575).
+
 - [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-save-and-reload) saved and reopened a map after a game restart with sprite fonts on anyOS 0.6.7900 (#1991).
 
 - anyMail lists each address once when you choose Reply All (#2587).
