@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- `anyrc` preserves Unicode in ordinary and raw string literals. Programs can iterate over a borrowed string with `for c in text.chars()` or call `next()` directly (#2564).
 - Checked [AVX feature reporting](docs/wxe/kernel-extensions.md#avx-feature-reporting) in 32-bit and 64-bit Windows programs with and without guest AVX support (#1948).
 
 - A [Windows clipboard test](tests/compat/windows_clipboard_data.md#clipboard-ownership-after-a-thread-returns) found that a PE32 worker can leave the clipboard locked in its process after returning (#1115).

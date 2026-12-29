@@ -549,6 +549,22 @@ printing the expected `aouss`. The command timed out. A separate host
 probe of `"Ab".chars().flat_map(twice)` returned a sum of 0 instead of
 326. Iteration through this chain remains open.
 
+### Iterating over borrowed strings
+
+On 29 December 2026 the anyOS 0.6.8375 x86-64 VM (6fe6ecbe7f40)
+ran four [host test cases](../../tools/anyrc-hosttests/tests/chars.rs)
+with `acargo run --format elf` and separately compiled `core` and `alloc`
+([#2564](https://github.com/brianmayclone/anyos/issues/2564)).
+All four printed `OK`. The loop over `"Ab".chars()` summed to 163.
+The borrowed string `"Aä中🦀"` summed to 149714. Direct `next()` calls
+returned each scalar in order and returned `None` on empty input and
+repeatedly after exhaustion. A separate countdown iterator summed to 6.
+
+The loop checks cover a concrete iterator passed by value with a
+`next(&mut self)` method returning `Option<T>`. The host lexer tests
+also check Unicode in ordinary and raw strings. The adapter and complete
+sort key described above remain separate checks.
+
 ### Version Requirements (Cargo-compatible)
 
 | Syntax | Meaning |
