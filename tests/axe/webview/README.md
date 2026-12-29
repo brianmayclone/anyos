@@ -254,6 +254,12 @@ The click changed the title to `Changed` without another progress callback.
 Both title callbacks read 100 from `getProgress()`. The service and window
 exited with status 0.
 
+In the offline 0.6.8685 guest with AXE `cda677b822`, both height checks
+returned 1200 for the document and 300 for the view. Both screenshots
+showed the page color at the bottom right of the 400×300 view and black
+one pixel below and to the right. Only the host test varied the height.
+The service and window exited with status 0.
+
 For both Titles and Encoded, use a fresh log with one app launch.
 Close with `Store(guest, mouse).close(marker=rb"AXE_WINDOW_CLOSED 0\s")`
 so the status has a delimiter even if the service exits first.
