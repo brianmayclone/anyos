@@ -3321,12 +3321,12 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. Intel 8086:A12F started with PCI passthrough on 0.5.7515 and directly on 0.5.7796. No USB device was attached in either test (#1966).
+USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. A controller that stops while the system runs is started anew: in a VM its keyboard worked again within 4 seconds, twice. Taking back a single command that hangs was checked with a model only. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. Intel 8086:A12F started with PCI passthrough on 0.5.7515 and directly on 0.5.7796. No USB device was attached in either test (#1966).
 
 - **Class codes** `0C:03:30`
 - **License** MIT
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
-- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)
+- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/drivers/xhci_commands.rs](../tests/drivers/xhci_commands.rs), [tests/drivers/xhci_lost.py](../tests/drivers/xhci_lost.py), [tests/drivers/xhci_pause.rs](../tests/drivers/xhci_pause.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)
 
 ## Virtualization
 

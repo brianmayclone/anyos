@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A USB device that hangs while it is set up no longer switches off all other devices on the same USB 3 controller. A controller that stops is started again by itself.
 - Steam shows its picture while it loads. Windows programs that keep drawing after their window grew stay visible.
 - Linux programs use the fonts of anyOS unless the program or the document names another one.
 - Links in Linux programs open in the browser of the user. Settings → File Types → Web browser offers Surf and installed browsers such as Firefox ESR. An open Firefox shows the page in a new tab.
