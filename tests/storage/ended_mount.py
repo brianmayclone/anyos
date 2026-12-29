@@ -39,6 +39,10 @@ def main():
         disk.unlink()
         log = (work / "guest.serial").read_text(errors="replace")
         print(*[line for line in log.splitlines() if line.startswith("MOUNT")] or ["no result"], sep="\n", flush=True)
+        taken = log.count("ISO: a program ended while it opened an image")
+        print("taken over", taken, "times", flush=True)
+    if not taken or "chld" in log:
+        raise SystemExit("No program ended while it opened an image, or one could not open it")
 
 
 if __name__ == "__main__":

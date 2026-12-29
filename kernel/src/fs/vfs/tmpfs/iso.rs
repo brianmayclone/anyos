@@ -5,7 +5,7 @@
 use super::*;
 #[cfg(target_arch = "x86_64")]
 use crate::drivers::storage::optical::Drive;
-use crate::sync::role::Role;
+use crate::sync::role::{Held, Role};
 use core::sync::atomic::AtomicBool;
 use libiso::{Kind, Part};
 
@@ -185,6 +185,14 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// A volume is added only when it is complete, so nothing is left to repair.
 static OPENING: Role = Role::new();
 
+fn opening() -> Result<Held<'static>, FsError> {
+    let held = OPENING.try_enter().ok_or(FsError::Busy)?;
+    if held.taken_over {
+        crate::serial_println!("ISO: a program ended while it opened an image");
+    }
+    Ok(held)
+}
+
 /// An ISO file is named by its path, a drive by its name in /dev.
 pub(crate) fn is_file(device: &str) -> bool {
     device.starts_with('/') && !device.starts_with("//") && !device.starts_with("/dev/")
@@ -242,7 +250,7 @@ pub(crate) fn mount(target: &str, path: &str) -> Result<(), FsError> {
         return Err(FsError::InvalidPath);
     }
     let owner = scheduler::current_thread_uid();
-    let _opening = OPENING.try_enter().ok_or(FsError::Busy)?;
+    let _opening = opening()?;
     let source = Arc::new(Source::open(path)?);
     let volume = build(&source)?;
     add(Mounted { path: String::from(target), volume, owner, source })
@@ -255,7 +263,7 @@ pub(crate) fn mount_disc(target: &str, drive: Drive, blocks: u32, found: bool) -
         return Err(FsError::InvalidPath);
     }
     let owner = if found { mounts::SEAT } else { scheduler::current_thread_uid() };
-    let _opening = OPENING.try_enter().ok_or(FsError::Busy)?;
+    let _opening = opening()?;
     let known = MOUNTED.lock().iter()
         .find(|image| image.source.drive() == Some(drive))
         .map(|image| (image.volume.clone(), image.source.clone()));

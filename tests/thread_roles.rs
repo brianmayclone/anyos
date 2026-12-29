@@ -6,6 +6,7 @@ use std::sync::{atomic::{AtomicUsize, Ordering}, Barrier, Mutex};
 
 static ENDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 std::thread_local!(static ME: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+std::thread_local!(static MEANWHILE: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) });
 
 mod task {
     pub mod scheduler {
@@ -13,7 +14,11 @@ mod task {
             crate::ME.get()
         }
         pub fn has_ended(tid: u32) -> bool {
-            crate::ENDED.lock().unwrap().contains(&tid)
+            let ended = crate::ENDED.lock().unwrap().contains(&tid);
+            if let Some(run) = crate::MEANWHILE.take() {
+                run();
+            }
+            ended
         }
     }
 }
@@ -59,6 +64,23 @@ fn a_number_that_is_in_use_again_keeps_it() {
     end(ROLE.try_enter().unwrap(), 30);
     ENDED.lock().unwrap().retain(|tid| *tid != 30);
     ME.set(31);
+    assert!(ROLE.try_enter().is_none());
+}
+
+#[test]
+fn a_new_owner_with_the_same_number_keeps_it() {
+    static ROLE: Role = Role::new();
+    ME.set(40);
+    end(ROLE.try_enter().unwrap(), 40);
+    ME.set(41);
+    // Between the check and the takeover
+    MEANWHILE.set(Some(|| {
+        ME.set(42);
+        drop(ROLE.try_enter().unwrap());
+        ME.set(40);
+        std::mem::forget(ROLE.try_enter().unwrap());
+        ME.set(41);
+    }));
     assert!(ROLE.try_enter().is_none());
 }
 

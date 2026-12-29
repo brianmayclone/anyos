@@ -41,13 +41,20 @@ __attribute__((noreturn, used)) static void start(void) {
         }
         if (!child) {
             for (;;) {
-                open_image("/Volumes/ended");
+                uint32_t failed = -open_image("/Volumes/ended");
+                if (failed) {
+                    report("chld", round, failed);
+                    for (;;)
+                        call(SYS_SLEEP, 1000, 0, 0);
+                }
                 close_image("/Volumes/ended");
             }
         }
         call(SYS_SLEEP, 5 + round * 7 % 31, 0, 0);
-        call(SYS_KILL, child, 9, 0);
-        call(SYS_WAITPID, child, 0, 0);
+        if (call(SYS_KILL, child, 9, 0) || call(SYS_WAITPID, child, 0, 0) == UINT32_MAX) {
+            error = 2;
+            break;
+        }
         close_image("/Volumes/ended");
         error = -open_image("/Volumes/mine");
         close_image("/Volumes/mine");
