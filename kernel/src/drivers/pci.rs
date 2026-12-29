@@ -592,6 +592,11 @@ fn report_aspm(devices: &[PciDevice]) {
                     "  PCIe ASPM pair {:02x}:{:02x}.{} -> {:02x}:{:02x}.{}",
                     port.bus, port.device, port.function, end.bus, end.device, end.function
                 );
+            } else if aspm::unavailable(&nodes, i) {
+                crate::serial_verbose_println!(
+                    "  PCIe ASPM {:02x}:{:02x}.{} unavailable",
+                    end.bus, end.device, end.function
+                );
             }
         }
     }
