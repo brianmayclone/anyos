@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <util.h>
 #include <wchar.h>
 
 static int checks, failures;
@@ -314,9 +315,17 @@ static void *error_number(void *unused) {
   close(p[0]); close(p[1]); errno = 0; CHECK(!*place && __error() == place); return NULL;
 }
 static void error_numbers(void) { pthread_t t; error_number(NULL); pthread_create(&t, NULL, error_number, NULL); pthread_join(t, NULL); }
+// Terminal emulators make both sides of a terminal in one call.
+static void terminals(void) {
+  extern char *ptsname(int);
+  int one = -1, other = -1; char name[128] = "", byte = 0;
+  CHECK(!openpty(&one, &other, name, NULL, NULL) && isatty(other) && !strcmp(name, ptsname(one)));
+  CHECK(write(other, "x", 1) == 1 && read(one, &byte, 1) == 1 && byte == 'x');
+  close(one); close(other);
+}
 
 int main(void) {
-  counters(); error_numbers();
+  counters(); error_numbers(); terminals();
   CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide(); ports();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);

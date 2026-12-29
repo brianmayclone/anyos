@@ -67,10 +67,19 @@ static int check(void) {
     CHECK(fcntl(m, 1) == 1 && (fcntl(m, 3) & (RDWR|NONBLOCK)) == (RDWR|NONBLOCK));
     int value;
     CHECK(!ioctl(m, 0x80045439UL, &value) && value == 1);
+    // musl's openpty passes the request as a signed int. The kernel reads 32 bits
+    // of it, and still tells an unknown request and the wrong side apart.
+    if (sizeof(long) == 8) {
+        int number = -1, extended = -2;
+        CHECK(!ioctl(m, 0x80045430UL, &number) && number >= 0);
+        CHECK(!ioctl(m, ~0UL << 32 | 0x80045430UL, &extended) && extended == number);
+        CHECK(ERROR(ioctl(m, ~0UL << 32 | 0x800454ffUL, &extended), 25));
+    }
     CHECK(ERROR(open(path, FLAGS), 5));
     CHECK(!unlockpt(m) && !ioctl(m, 0x80045439UL, &value) && !value);
     int s = open(path, FLAGS);
     CHECK(s >= 0 && isatty(s));
+    if (sizeof(long) == 8) CHECK(ERROR(ioctl(s, ~0UL << 32 | 0x80045430UL, &value), 25));
     CHECK(ERROR(read(s, buf, sizeof(buf)), 11));
     CHECK(ERROR(read(m, buf, sizeof(buf)), 11));
     // VTE requests packet mode before unlocking. Verify control and data

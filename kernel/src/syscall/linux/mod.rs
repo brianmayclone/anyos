@@ -637,7 +637,9 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_RT_SIGACTION => linux_rt_sigaction(a1, a2, a3, a4),
         LINUX_SYS_RT_SIGPROCMASK => linux_rt_sigprocmask(a1, a2, a3, a4),
         LINUX_SYS_RT_SIGRETURN => handlers::linux_rt_sigreturn(regs),
-        LINUX_SYS_IOCTL => linux_ioctl(a1 as u32, a2, a3),
+        // The Linux request is an unsigned int. musl passes it as a signed int,
+        // so requests with the top bit set arrive sign-extended.
+        LINUX_SYS_IOCTL => linux_ioctl(a1 as u32, a2 as u32 as u64, a3),
         LINUX_SYS_PREAD64 => linux_pread64(a1 as u32, a2, a3, a4),
         LINUX_SYS_PWRITE64 => linux_pwrite64(a1 as u32, a2, a3, a4),
         LINUX_SYS_READV => linux_readv(a1 as u32, a2, a3),
