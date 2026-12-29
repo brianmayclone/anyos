@@ -224,6 +224,13 @@ impl WebView {
         if redirected || after != before {
             self.cancel_space_press();
             self.sync_tab_focus();
+        } else if down && allowed && printable == 0 {
+            if let EventData::Keyboard {
+                key_code: code @ (35 | 36), ctrl_key: false, alt_key: false,
+                shift_key: false, meta_key: false, is_composing: false, ..
+            } = data {
+                self.scroll_to_edge(target, code == 35);
+            }
         }
         false
     }

@@ -192,6 +192,126 @@ fn enter() -> EventData {
     activation_key("Enter", 13)
 }
 
+fn edge_key(end: bool) -> EventData {
+    let mut key = if end { activation_key("End", 35) } else { activation_key("Home", 36) };
+    if let EventData::Keyboard { char_code, .. } = &mut key {
+        *char_code = 0;
+    }
+    key
+}
+
+fn long_page(content: &str) -> WebView {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js(&format!("<!doctype html><body>{content}<div style='height:1000px'></div></body>"));
+    page.relayout();
+    assert!(page.total_height() > 240);
+    page
+}
+
+#[test]
+fn end_and_home_request_the_document_edges_once_on_keydown() {
+    let mut page = long_page("");
+    let bottom = page.total_height() - page.viewport_height() as i32;
+    for (end, expected) in [(true, bottom), (false, 0)] {
+        assert!(!page.dispatch_canvas_key(true, edge_key(end)));
+        assert_eq!(page.take_page_scroll_request(), Some(expected));
+        assert_eq!(page.take_page_scroll_request(), None);
+        page.render_viewport_at(expected);
+    }
+}
+
+#[test]
+fn modified_composing_and_released_edge_keys_leave_the_page_in_place() {
+    let mut page = long_page("");
+    page.render_viewport_at(100);
+    for end in [true, false] {
+        page.dispatch_canvas_key(false, edge_key(end));
+        assert_eq!(page.take_page_scroll_request(), None);
+        for flag in 0..5 {
+            let mut key = edge_key(end);
+            if let EventData::Keyboard { ctrl_key, shift_key, alt_key, meta_key, is_composing, .. } = &mut key {
+                *[ctrl_key, shift_key, alt_key, meta_key, is_composing][flag] = true;
+            }
+            page.dispatch_canvas_key(true, key);
+            assert_eq!(page.take_page_scroll_request(), None, "end={end}, flag={flag}");
+        }
+    }
+}
+
+#[test]
+fn cancelling_or_redirecting_end_prevents_the_default_scroll() {
+    let mut page = long_page("<button id='next'>Next</button>");
+    page.execute_js(&["let first=true; document.addEventListener('keydown', e => {
+        console.log(e.key);
+        if (first) { first=false; e.preventDefault() }
+        else document.getElementById('next').focus()
+    })".into()]);
+    page.dispatch_canvas_key(true, edge_key(true));
+    assert_eq!(page.take_page_scroll_request(), None);
+    page.dispatch_canvas_key(true, edge_key(true));
+    focused(&mut page, "next");
+    assert_eq!(page.take_page_scroll_request(), None);
+    assert_eq!(page.js_console().join("|"), "End|End");
+}
+
+#[test]
+fn short_pages_and_focused_text_fields_do_not_request_page_scrolls() {
+    let mut short = WebView::new_headless(400, 240);
+    short.set_html_no_js("<!doctype html><body>Short</body>");
+    short.relayout();
+    assert!(short.total_height() <= 240);
+    let mut form = long_page("<input id='edit' value='Text'>");
+    form.dispatch_canvas_key(true, tab(false));
+    focused(&mut form, "edit");
+    for end in [true, false] {
+        for page in [&mut short, &mut form] {
+            page.dispatch_canvas_key(true, edge_key(end));
+            assert_eq!(page.take_page_scroll_request(), None);
+        }
+    }
+}
+
+#[test]
+fn punctuation_with_the_same_character_codes_does_not_scroll() {
+    let mut page = long_page("");
+    for (name, value) in [("#", 35), ("$", 36)] {
+        page.dispatch_canvas_key(true, activation_key(name, value));
+        assert_eq!(page.take_page_scroll_request(), None);
+    }
+}
+
+#[test]
+fn end_in_a_noneditable_child_scrolls_the_document() {
+    let mut page = long_page("<div contenteditable><button id='b' contenteditable='false'>B</button></div>");
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "b");
+    page.dispatch_canvas_key(true, edge_key(true));
+    assert_eq!(page.take_page_scroll_request(), Some(page.total_height() - 240));
+}
+
+#[test]
+fn end_in_editable_content_does_not_scroll_the_document() {
+    let mut page = long_page("<div id='edit' contenteditable='true' tabindex='0'>Text</div>");
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "edit");
+    page.dispatch_canvas_key(true, edge_key(true));
+    assert_eq!(page.take_page_scroll_request(), None);
+}
+
+#[test]
+fn end_and_home_scroll_the_focused_buttons_container_first() {
+    let mut page = long_page("<div id='pane' style='height:80px;overflow:auto'>
+        <div style='height:400px'><button id='inside'>Inside</button></div></div>");
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "inside");
+    for end in [true, false] {
+        page.dispatch_canvas_key(true, edge_key(end));
+        assert_eq!(page.take_page_scroll_request(), None);
+        page.execute_js(&["console.log(document.getElementById('pane').scrollTop)".into()]);
+    }
+    assert_eq!(page.js_console().join("|"), "320|0");
+}
+
 fn buttons() -> WebView {
     let mut page = WebView::new_headless(400, 240);
     page.set_html_no_js(

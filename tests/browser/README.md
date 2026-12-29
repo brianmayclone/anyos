@@ -555,6 +555,34 @@ and B. The outline stayed on B through the pause and the single extra
 click from Space. A separate local page redirected button clicks to two
 radio buttons in turn. Both outlines followed the script focus.
 
+## Home and End in Surf (#2714)
+
+These checks used separate clean anyOS 0.6.8685 overlays (`5ba6077909d8`,
+1024 × 768) with the same patched Surf executable (SHA-256 prefix
+`75b4abcad633`). The local pages used three stacked 400 px blocks with
+no body margin and a 544 px content viewport.
+
+1. Click the page background. Cancel the second End keydown with
+   `preventDefault()`. Press End, Home, End. The first End moved
+   `scrollY` from 0 to 656, Home restored 0 and the cancelled End left
+   it at 0. The bundled Surf had stayed at 0 on the first End.
+2. Scroll down one wheel step, click the background again and press
+   Home, then End. The trace showed 178 → 0 → 656. The last screenshot
+   showed the bottom block. The trace ended before the last keyup.
+3. On a fresh page put a single-line input containing `middle` at the
+   top of the first block. Click inside the word, press Home, type
+   `a`, press End and type `b`. The two input reports showed `amiddle`
+   and `amiddleb`, each with the field focused and `scrollY` at 0.
+
+For the public Turnstile test widget (#2524), set the dark desktop to
+200% and click the blank area beside the heading. Compare the 800 × 322
+screen pixels starting at (0, 251) after End, Home, wheel down and wheel
+up. End matched wheel down and Home matched both the initial view and
+wheel up. The top of the widget moved from row 449 to 419, exposing the
+bottom border at row 548. The test notice still overlapped the green
+circle. The ready and success callbacks fired with the public test key.
+This check covers rendering and scrolling only.
+
 ## Keyboard focus in Surf (#2575)
 
 Open [tab-focus.html](tab-focus.html) offline and click the introductory
