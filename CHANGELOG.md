@@ -24,7 +24,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Device Manager explains why a Wi-Fi test did not start, and shows Wi-Fi adapters with their own icon.
 - Surf shows how far a page has come behind its address, and a turning ring in tabs that are loading. The address stays readable.
 - The Google sign-in of ChatGPT now reaches the form of Google in Surf. Nothing after that form has been tested.
-- Surf no longer stops when objects of a page would inherit from themselves, which happened on the sign-in page of claude.ai. Signing in there with Google does not work yet, as Google refuses its script to Surf.
+- Surf no longer stops when objects of a page would inherit from themselves, which happened on the sign-in page of claude.ai. Google refuses its sign-in script to Surf, so sign in there with Firefox.
 - Surf draws pictures of pages on canvases, and scripts can no longer read pictures of other sites from them.
 - The Event Viewer lists failed requests and uncaught errors of pages in Surf, without addresses, server names or words of the page.
 - LibreOffice Impress starts its slide shows. Escape now reaches Linux programs in full screen, Alt+Enter still leaves it.
