@@ -273,7 +273,45 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    pub(super) fn volatile_read_type(&mut self, callee: &HirExpr, args: &[HirExpr]) -> TyKind {
+    pub(super) fn check_builtin_call(
+        &mut self,
+        path: &HirPath,
+        callee: &HirExpr,
+        args: &[HirExpr],
+    ) -> Option<TyKind> {
+        match self.path_to_string(path).as_str() {
+            "core::cmp::min" | "core::cmp::max" | "cmp::min" | "cmp::max"
+                if args.len() == 2 =>
+            {
+                let lhs_ty = self.check_expr(&args[0]);
+                let rhs_ty = self.check_expr(&args[1]);
+                self.unify(&lhs_ty, &rhs_ty, args[1].span);
+                return Some(lhs_ty);
+            }
+            "core::ptr::read_volatile" | "std::ptr::read_volatile" => {
+                self.check_expr(callee);
+                return Some(self.volatile_read_type(callee, args));
+            }
+            "core::str::from_utf8" if args.len() == 1 => {
+                let arg_ty = self.check_expr(&args[0]);
+                let expected = TyKind::Ref(
+                    Box::new(TyKind::Slice(Box::new(TyKind::Uint(UintTy::U8)))),
+                    Mutability::Immutable,
+                );
+                self.unify(&expected, &arg_ty, args[0].span);
+                if let Some(result_ty) = self.result_of(TyKind::Ref(
+                    Box::new(TyKind::Str),
+                    Mutability::Immutable,
+                )) {
+                    return Some(result_ty);
+                }
+                return Some(self.fresh_infer(InferKind::General));
+            }
+            _ => None
+        }
+    }
+
+    fn volatile_read_type(&mut self, callee: &HirExpr, args: &[HirExpr]) -> TyKind {
         let [arg] = args else {
             self.error(callee.span, "read_volatile requires one pointer");
             return TyKind::Error;
