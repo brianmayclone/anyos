@@ -1013,7 +1013,7 @@ excludes `WindowsI386` from allocating a separate host for a child on
 another thread. Without a host the worker gets error 1400. This branch
 is identical on `22acbee0c433`, `f70c638795eb` and `74d217130575`.
 The [probe build script](../../tests/compat/build-pe-child-thread.sh)
-also records this PE32 limitation (#1956). The failure occurs before
+also records this PE32 limitation (#2452). The failure occurs before
 the test can check destruction order.
 
 A separate five-launch comparison on the same guest isolated the
