@@ -15,6 +15,7 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl retry NAME         Load a driver of a visit again that was switched off
        driverctl wifi-test BUS SLOT FUNCTION   Test once on the next boot (decimal)
        driverctl wifi-cancel BUS SLOT FUNCTION Cancel a pending test
+       driverctl wifi-always on|off|status BUS SLOT FUNCTION   Use it at every start, while it is connected
        driverctl i915-status        Show the one-boot selection and request number
        driverctl i915-test BUS SLOT FUNCTION   Test the supplied i915 module once
        driverctl i915-cancel BUS SLOT FUNCTION NUMBER   Cancel that request (decimal)
@@ -67,6 +68,12 @@ fn main() {
                 }
                 Err(code) => fail("Could not change the Wi-Fi driver choice.", code),
             }
+        }
+        ["wifi-always", word @ ("on" | "off" | "status"), bus, slot, function] => {
+            let (Ok(bus), Ok(slot), Ok(function)) = (bus.parse(), slot.parse(), function.parse()) else {
+                process::exit(1)
+            };
+            wifi_always([bus, slot, function], word)
         }
         // The same for programs.
         ["states"] => sys::own_drivers().map(|list| anyos_std::print!("{}", list)).is_ok(),
@@ -317,6 +324,27 @@ fn graphics_always(word: &str) -> bool {
         Ok(()) => true,
         Err(-16 | -19) if on => {
             println!("error: The i915 driver does not show the desktop now. Test it first with driverctl i915-test.");
+            false
+        }
+        Err(code) => fail("Could not change the setting.", code),
+    }
+}
+
+fn wifi_always(at: [u8; 3], word: &str) -> bool {
+    use anyos_std::wifi_trial::{always, set_always, Always};
+    if word == "status" {
+        println!("{}", match always(at) {
+            None => "off",
+            Some(Always::On) => "on",
+            Some(Always::Trying) => "on, this start is not confirmed yet",
+            Some(Always::Failed) => "off, the driver did not work at a start",
+        });
+        return true;
+    }
+    match set_always(at, word == "on") {
+        Ok(()) => true,
+        Err(-16) => {
+            println!("error: The built-in Wi-Fi driver is not connected now. Test it first and connect to a network.");
             false
         }
         Err(code) => fail("Could not change the setting.", code),

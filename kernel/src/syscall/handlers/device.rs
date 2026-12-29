@@ -184,12 +184,19 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 let action = match req[3] {
                     0 => return selection::change(at, None) as u32,
                     1 => authorization::INSTALL_DRIVER,
-                    2 => authorization::REMOVE_DRIVER,
+                    2 | 4 => authorization::REMOVE_DRIVER,
+                    // At every start: on, off, and what the next one does
+                    3 => authorization::INSTALL_DRIVER,
+                    5 => return selection::always(at, None) as u32,
                     _ => return (-22i32) as u32,
                 };
-                let name = alloc::format!("WiFi-Test-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
+                let what = if req[3] > 2 { "Always" } else { "Test" };
+                let name = alloc::format!("WiFi-{what}-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
                 if !authorization::driver_change(action, &name) { return (-13i32) as u32; }
-                let result = selection::change(at, Some(req[3] == 1));
+                let result = match req[3] {
+                    3 | 4 => selection::always(at, Some(req[3] == 3)),
+                    _ => selection::change(at, Some(req[3] == 1)),
+                };
                 authorization::spend(action);
                 result as u32
             }

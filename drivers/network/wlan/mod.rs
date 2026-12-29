@@ -502,6 +502,10 @@ pub(crate) fn uses(p: &pci::PciDevice) -> bool {
 fn same_device(l: &pci::PciDevice, p: &pci::PciDevice) -> bool {
     (l.bus, l.device, l.function) == (p.bus, p.device, p.function)
 }
+/// It has the radio under control.
+pub(crate) fn runs(p: &pci::PciDevice) -> bool {
+    uses(p) && matches!(STATUS.lock().1, "ready" | "connecting" | "connected")
+}
 static STOP: AtomicBool = AtomicBool::new(false);
 pub(crate) use binding::stop;
 type SleepState = (pci::PciDevice, Remappers<'static>);

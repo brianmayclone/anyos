@@ -329,9 +329,12 @@ impl Manager {
                     fields.push((t("Added driver", "Zusatztreiber"), driver.about()));
                 }
                 trial = wireless::choice(self);
-                if let Some((_, mode)) = trial {
-                    fields.push(wireless::describe(self.wireless, mode));
-                    if mode == anyos_std::wifi_trial::State::Selected {
+                if let Some(choice) = trial {
+                    fields.push(wireless::describe(self.wireless, choice));
+                    // A test that did not start cannot become the lasting choice.
+                    let idle = choice.mode == anyos_std::wifi_trial::State::Selected && d.idle.is_some();
+                    self.wireless.set_enabled(choice.lasts() || !idle);
+                    if choice.mode == anyos_std::wifi_trial::State::Selected {
                         wireless::not_started(d, &mut fields);
                     }
                 }

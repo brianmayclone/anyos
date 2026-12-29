@@ -505,6 +505,11 @@ pub(crate) fn refresh_primary_identity() {
     }
 }
 
+/// Whether the radio is connected to a network
+pub(crate) fn wifi_linked() -> bool {
+    ADAPTERS.seen(places::RADIO).is_some_and(|s| s.enabled && s.link)
+}
+
 /// Access the registered WiFi driver within a closure.
 pub fn with_wifi<F, R>(f: F) -> Option<R>
 where

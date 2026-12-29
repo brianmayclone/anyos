@@ -290,6 +290,11 @@ pub(crate) fn uses(p: &PciDevice) -> bool {
     let at = (p.bus, p.device, p.function);
     RADIOS.lock().iter().any(|r| r.location == at && r.phase != 0)
 }
+/// Its radio runs and has looked for networks.
+pub(crate) fn runs(p: &PciDevice) -> bool {
+    let at = (p.bus, p.device, p.function);
+    working() && RADIOS.lock().iter().any(|r| r.location == at && r.phase == 6)
+}
 /// The Windows package of this adapter ended with an error. Serve the adapter
 /// as a client. The device was reset and has no memory access.
 pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {

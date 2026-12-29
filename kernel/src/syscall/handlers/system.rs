@@ -1136,6 +1136,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     {
         crate::drivers::module::own::leaving();
         crate::drivers::module::graphics_trial::leaving();
+        crate::drivers::network::selection::leaving();
         orderly_end();
     }
 
