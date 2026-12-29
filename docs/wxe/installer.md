@@ -908,17 +908,19 @@ all three references. Including the title preserved the three correct
 matches and rejected all six swapped references. This distinguishes the
 tested window titles. Keep checking the package hash for build identity.
 
-Both 7.1.1 fixtures ran with the new rectangle on separate fresh offline
+All three fixtures ran with the new rectangle on separate fresh offline
 overlays of clean 5ba6077909d8 (NVMe, verbose boot). Host cache state
 was uncontrolled.
 
 | Fixture | Host ms from Return to last differing capture start | Host ms to first matching capture end | Guest ms from launcher to child |
 | --- | ---: | ---: | ---: |
+| 6.7.0 PE32 | 2,231 | 2,557 | 318 |
 | 7.1.1 PE32 | 2,791 | 3,112 | 245 |
 | 7.1.1 PE32+ | 5,462 | 5,917 | 639 |
 
-For each fixture the matching frame and both later captures matched only
-the intended reference. Cancellation returned 2 from the child, launcher
+Each preceding frame differed from all three references. The first match
+and both later captures matched only the intended reference in each run.
+Cancellation returned 2 from the child, launcher
 and WXE wrapper. Sync returned 0 and both file checks passed in each run.
 No license was accepted. These single runs cannot establish whether the
 change in sampling area affected timing.
