@@ -25,6 +25,32 @@ The program calls `GdiFlush` explicitly. The screen check is separate from
 the exit status. All routes share text drawing code, so agreement alone
 cannot establish correct font metrics or explain the launcher in #2392.
 
+### GDI+ image text
+
+Run the same two programs with the argument `image` (#2632). They use
+`GdipCreateBitmapFromScan0` and `GdipGetImageGraphicsContext` to draw
+directly into a 320×60 ARGB bitmap. The caller supplies no device context.
+Each process tries strides of +1296 and −1296 bytes, starting at opposite
+ends of the buffer. After releasing the graphics object and bitmap, the
+test checks the original storage, including 16 padding bytes per row.
+It compares the second image with the first in logical row order.
+
+On clean 0.6.8375 (`6fe6ecbe7f40`) both strides gave the following results
+per image on 29 December 2026.
+
+| Program | GdipDrawString status | Changed pixels | Opaque red pixels above 128 | Process exit |
+| --- | ---: | ---: | ---: | ---: |
+| PE32 | 6 | 0 | 0 | 3 |
+| PE32+ | 0 | 1,416 | 919 | 0 |
+
+Neither process changed any padding or pixels outside the layout rectangle.
+The two Win64 images matched exactly. Exit bits 1 and 2 flag failures for
+positive and negative stride respectively. In PE32, `gdiplus_text.c` returns
+`UNSUPPORTED` when the graphics object has no DC. Both images stayed black.
+The window and memory DC controls passed again in both widths. Their RGB
+screen measurements use a different color threshold. This test does not
+establish which drawing route the launcher uses.
+
 ## Truncated executable paths
 
 On 29 December 2026 the offline anyOS 0.6.8213 guest at `74d217130575`

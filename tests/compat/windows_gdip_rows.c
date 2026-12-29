@@ -2,6 +2,8 @@
 // MinGW, either width: -Os -static -lgdiplus -lgdi32 -luser32
 // Compare three 320 x 60 rows at (100,100) in a desktop screenshot.
 #include <windows.h>
+#include <stdio.h>
+#include <string.h>
 
 typedef struct { float x, y, w, h; } Area;
 typedef struct { UINT version; void *debug; BOOL thread, codecs; } Startup;
@@ -18,6 +20,10 @@ int WINAPI GdipCreateSolidFill(UINT, void **);
 int WINAPI GdipDeleteBrush(void *);
 int WINAPI GdipDrawString(void *, const WCHAR *, int, void *, const Area *, void *, void *);
 
+int WINAPI GdipCreateBitmapFromScan0(int, int, int, int, BYTE *, void **);
+int WINAPI GdipGetImageGraphicsContext(void *, void **);
+int WINAPI GdipDisposeImage(void *);
+
 #define CHECK(expr) do { if (!(expr)) ExitProcess(__LINE__); } while (0)
 enum { WIDTH = 320, ROW = 60 };
 
@@ -29,10 +35,61 @@ static void pump(int count) {
     }
 }
 
-int main(void) {
+// Unlike the DIB row, this target is a GDI+ image with no caller-supplied DC.
+static int image_row(void *font, void *brush, int reverse) {
+    enum { STRIDE = WIDTH + 4 };
+    static UINT pixels[ROW][STRIDE], reference[ROW][WIDTH];
+    for (int y = 0; y < ROW; ++y)
+        for (int x = 0; x < STRIDE; ++x)
+            pixels[y][x] = x < WIDTH ? 0xff000000 : 0x12345678;
+    void *image, *g;
+    int pitch = (reverse ? -1 : 1) * STRIDE * 4;
+    BYTE *start = (BYTE *)pixels[reverse ? ROW - 1 : 0];
+    CHECK(!GdipCreateBitmapFromScan0(WIDTH, ROW, pitch, 0x26200a, start, &image));
+    CHECK(!GdipGetImageGraphicsContext(image, &g));
+    Area area = {12, 8, WIDTH - 24, ROW - 16};
+    int status = GdipDrawString(g, L"Play again  jgyp", -1, font, &area, NULL, brush);
+    CHECK(!GdipDeleteGraphics(g));
+    CHECK(!GdipDisposeImage(image));
+    unsigned ink = 0, guards = 0, different = 0, changed = 0;
+    for (int y = 0; y < ROW; ++y) {
+        UINT *line = pixels[reverse ? ROW - 1 - y : y];
+        for (int x = 0; x < STRIDE; ++x) {
+            if (x >= WIDTH) guards += line[x] != 0x12345678;
+            else {
+                if (!reverse) reference[y][x] = line[x];
+                else different += line[x] != reference[y][x];
+                if (line[x] == 0xff000000) continue;
+                ++changed;
+                guards += y < 8 || y >= ROW - 8 || x < 12 || x >= WIDTH - 12;
+                ink += (line[x] >> 16) > 0xff80 && !(line[x] & 0xffff); // opaque red above 128
+            }
+        }
+    }
+    char msg[160];
+    sprintf(msg, "GdipImage pitch=%d status=%d red=%u guards=%u changed=%u different=%u\n",
+            pitch, status, ink, guards, changed, different);
+    OutputDebugStringA(msg);
+    return status || ink < 100 || guards || different;
+}
+
+int main(int argc, char **argv) {
+    int image_only = argc == 2 && !strcmp(argv[1], "image");
+    if (argc != 1 && !image_only) return 2;
     ULONG_PTR token;
     Startup input = {.version = 1};
     CHECK(!GdiplusStartup(&token, &input, NULL));
+    void *family, *font, *brush;
+    CHECK(!GdipGetGenericFontFamilySansSerif(&family));
+    CHECK(!GdipCreateFont(family, 24, 0, 2, &font));
+    CHECK(!GdipCreateSolidFill(0xffff0000, &brush));
+    if (image_only) {
+        int failed = image_row(font, brush, 0);
+        failed |= image_row(font, brush, 1) << 1;
+        CHECK(!GdipDeleteBrush(brush) && !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
+        GdiplusShutdown(token);
+        return failed;
+    }
     WNDCLASSW wc = {.hInstance = GetModuleHandleW(NULL), .lpfnWndProc = DefWindowProcW,
                     .lpszClassName = L"TextRows", .hbrBackground = GetStockObject(BLACK_BRUSH)};
     CHECK(RegisterClassW(&wc));
@@ -40,10 +97,6 @@ int main(void) {
                               100, 100, WIDTH, 3 * ROW, NULL, NULL, wc.hInstance, NULL);
     CHECK(host);
     pump(20);
-    void *family, *font, *brush;
-    CHECK(!GdipGetGenericFontFamilySansSerif(&family));
-    CHECK(!GdipCreateFont(family, 24, 0, 2, &font));
-    CHECK(!GdipCreateSolidFill(0xffff0000, &brush));
     HDC dc = GetDC(host), mem = CreateCompatibleDC(dc);
     CHECK(dc && mem);
     BITMAPINFO info = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = WIDTH,

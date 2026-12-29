@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Reproduced [missing GDI+ text on 32-bit bitmap targets](docs/wxe/dlls.md#gdi-image-text) with both row directions (#2632).
+
 - anyMail now reads every match in long IMAP search results, including message numbers split across buffers (#2633).
 
 - Surf keeps the playback position reported to a page within the known video duration when the last frame arrives late (#2630).
