@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail now offers the file for saving when a message consists of a single attachment (#2585).
+
 - anyMail keeps accented letters and semicolons in attachment names when reopening a message (#2583).
 
 - Device Manager offers a one-boot Wi-Fi test for two Intel 7F70 boards with a matching SO-GF radio. The test has only run in a model (#1898).

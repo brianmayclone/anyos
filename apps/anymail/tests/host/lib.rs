@@ -125,6 +125,34 @@ mod tests {
     }
 
     #[test]
+    fn single_part_attachment_keeps_binary_data_and_name() {
+        let raw = b"Subject: Report\r\nContent-Type: application/octet-stream\r\n\
+                    Content-Disposition: Attachment; filename=report.bin\r\n\
+                    Content-Transfer-Encoding: base64\r\n\r\nAAEC/w==";
+        let full = mime::parse_message(raw);
+        assert_eq!(full.attachments.len(), 1);
+        assert_eq!(full.attachments[0].filename, "report.bin");
+        assert_eq!(full.attachments[0].data, [0, 1, 2, 255]);
+        assert_eq!(full.attachments[0].size, 4);
+        assert!(full.text_body.is_empty() && full.summary.preview.is_empty());
+        assert!(full.summary.has_attachment());
+        assert!(mime::parse_headers_only(raw).has_attachment());
+    }
+
+    #[test]
+    fn single_part_attachment_distinguishes_text_from_inline_body() {
+        let raw = b"Content-Disposition: attachment; filename=notes.txt\r\n\r\nNotes";
+        let full = mime::parse_message(raw);
+        assert!(full.text_body.is_empty());
+        assert_eq!(full.attachments[0].data, b"Notes");
+        let inline = b"Content-Disposition: inline; filename=notes.txt\r\n\r\nNotes";
+        let full = mime::parse_message(inline);
+        assert_eq!(full.text_body, "Notes");
+        assert!(full.attachments.is_empty());
+        assert!(!mime::parse_headers_only(inline).has_attachment());
+    }
+
+    #[test]
     fn decodes_multipart_body_and_binary_attachment() {
         let raw = b"From: Alice <alice@example.invalid>\r\nSubject: =?UTF-8?Q?Gr=C3=BCsse?=\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n--test\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BCsse\r\n--test\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=sample.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n--test--\r\n";
         let full = mime::parse_message(raw);

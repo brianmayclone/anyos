@@ -91,6 +91,7 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
     let headers = unfold_headers(&headers_str);
     let mut content_type = ContentType::new();
     let mut transfer_encoding = String::from("7bit");
+    let mut attachment = false;
 
     for (name, value) in &headers {
         let name_lower = to_lower(name);
@@ -141,6 +142,9 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
             "content-transfer-encoding" => {
                 transfer_encoding = String::from(value.trim());
             }
+            "content-disposition" => {
+                attachment = parse_content_disposition(value).is_attachment();
+            }
             _ => {}
         }
     }
@@ -153,6 +157,9 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         for part_bytes in &parts {
             process_part(part_bytes, &mut msg);
         }
+    } else if attachment {
+        // A message can consist of a single attachment without a multipart wrapper.
+        process_part(raw, &mut msg);
     } else {
         // Single-part message
         let decoded_body = decode_body(body_bytes, &transfer_encoding);
@@ -222,6 +229,9 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
                 if find_ci(value, "multipart/mixed").is_some() {
                     has_attachment = true;
                 }
+            }
+            "content-disposition" => {
+                has_attachment |= parse_content_disposition(value).is_attachment();
             }
             _ => {}
         }
