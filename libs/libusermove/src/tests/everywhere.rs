@@ -132,7 +132,7 @@ fn programs() -> Disk {
         ("AppData/Local/Programs/Tool/tool.exe", 900), ("AppData/Local/Programs/Tool/data/x", 1001),
         ("AppData/Local/Programs/Lone/lone.exe", 900), ("AppData/Roaming/Microsoft/Office/a", 1000), ("AppData/Roaming/Microsoft/Word/b", 1001),
         ("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Tool.lnk", 900), ("AppData/Roaming/Microsoft/Windows/Start Menu/desktop.ini", 0),
-        ("AppData/Local/Temp/t", 1000), (".vscode/set", 1000), ("Saved Games/Game/1.sav", 1000), ("Saved Games/Game/2.sav", 1001),
+        ("AppData/Local/Temp/t", 1000), ("Desktop/Game.LNK", 900), ("Desktop/Mine.lnk", 1001), (".vscode/set", 1000), ("Saved Games/Game/1.sav", 1000), ("Saved Games/Game/2.sav", 1001),
     ] {
         disk.file(&format!("{PROFILE}/{path}"), owner);
     }
@@ -147,7 +147,8 @@ fn places(disk: &Disk, people: &[Person]) -> BTreeMap<String, String> {
         let (path, rest) = line.split_once(": ").unwrap();
         let (content, owner) = rest.rsplit_once(' ').unwrap();
         let (home, inside) = path["/wxe/Users/".len()..].split_once('/').unwrap();
-        assert_eq!(content, format!("{PROFILE}/{inside}"));
+        let shortcut = inside.strip_prefix("AppData/Roaming/Microsoft/Windows/Desktop/").map(|name| format!("Desktop/{name}"));
+        assert_eq!(content, format!("{PROFILE}/{}", shortcut.as_deref().unwrap_or(inside)));
         (inside.rsplit('/').next().unwrap().into(), if home == "Default" { "-".into() } else { format!("{home} {owner}") })
     }).collect()
 }
@@ -161,15 +162,17 @@ fn programs_go_to_the_account_that_uses_them() {
     let common = [("set.ini", "anna 1000"), ("run", "root 0"), ("a", "anna 1000"), ("t", "-"), ("desktop.ini", "-"), ("set", "anna 1000"), ("1.sav", "anna 1000")];
     let mut two = expected(&common);
     two.extend(expected(&[("template.ini", "root 0"), ("tool.exe", "bernd 1001"), ("x", "bernd 1001"), ("b", "bernd 1001"),
-        ("lone.exe", "root 0"), ("Tool.lnk", "root 0"), ("2.sav", "bernd 1001")]));
+        ("lone.exe", "root 0"), ("Tool.lnk", "root 0"), ("2.sav", "bernd 1001"),
+        ("Game.LNK", "root 0"), ("Mine.lnk", "bernd 1001")]));
     assert_eq!(places(&programs(), &people()), two);
     // The only account besides the administrator gets what setup programs made.
     let mut one = expected(&common);
     one.extend(expected(&[("template.ini", "anna 1000"), ("tool.exe", "anna 1000"), ("x", "anna 1000"), ("b", "anna 1000"),
-        ("lone.exe", "anna 1000"), ("Tool.lnk", "anna 1000"), ("2.sav", "anna 1000")]));
+        ("lone.exe", "anna 1000"), ("Tool.lnk", "anna 1000"), ("2.sav", "anna 1000"),
+        ("Game.LNK", "anna 1000"), ("Mine.lnk", "anna 1000")]));
     assert_eq!(places(&programs(), &people()[..2]), one);
     // Nobody but the administrator: nothing is lost either.
-    assert_eq!(places(&programs(), &people()[..1]).values().filter(|who| *who == "root 0").count(), 12);
+    assert_eq!(places(&programs(), &people()[..1]).values().filter(|who| *who == "root 0").count(), 14);
 }
 
 #[test]

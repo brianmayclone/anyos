@@ -13,6 +13,9 @@ const SORTING: [&str; 17] = [
     "/AppData/Roaming/Microsoft/Windows/SendTo", "/AppData/Roaming/Microsoft/Windows/Start Menu",
     "/AppData/Roaming/Microsoft/Windows/Start Menu/Programs", "/Saved Games",
 ];
+/// Shortcuts that setup programs put on the desktop, see `libwxecore::profile`.
+/// The desktop itself is the one of anyOS and shows them as applications.
+const SHORTCUTS: &str = "/AppData/Roaming/Microsoft/Windows/Desktop";
 /// Of the account for setup programs and services, which goes on using it.
 const STAYS: &str = "/AppData/Local/Temp";
 
@@ -34,6 +37,14 @@ impl<F: Files> Mover<'_, F> {
         let Some(rest) = (if let [one] = normal[..] { Some(one) } else { heirs.iter().find(|heir| heir.owner == 0) }) else { return };
         let owners = Owners::Programs { heirs: &heirs, rest: *rest };
 
+        let source = Source { path: &old, to: "", tag: "Windows", owners };
+        let desktop = format!("{old}/Desktop");
+        for name in self.files.list(&desktop).unwrap_or_default() {
+            let ending = name.len().checked_sub(4).and_then(|at| name.get(at..));
+            if ending.is_some_and(|ending| ending.eq_ignore_ascii_case(".lnk")) {
+                self.program(&source, &desktop, SHORTCUTS, &name);
+            }
+        }
         let mut folders = Vec::from([String::new()]);
         while let Some(inside) = folders.pop() {
             let folder = format!("{old}{inside}");
@@ -53,7 +64,7 @@ impl<F: Files> Mover<'_, F> {
                     Ok(Some(found)) if found.kind == Kind::Folder && sorting(&path) => folders.push(path),
                     // Part of every profile as well, and nobody misses it.
                     Ok(Some(found)) if found.kind == Kind::Folder && self.unused(&full) => {}
-                    Ok(Some(_)) => self.program(&Source { path: &old, to: "", tag: "Windows", owners }, &old, &inside, &name),
+                    Ok(Some(_)) => self.program(&source, &folder, &inside, &name),
                     _ => self.leave(&full),
                 }
             }
@@ -79,7 +90,7 @@ impl<F: Files> Mover<'_, F> {
         true
     }
 
-    fn program(&mut self, source: &Source, old: &str, inside: &str, name: &str) {
+    fn program(&mut self, source: &Source, from: &str, inside: &str, name: &str) {
         if let Owners::Programs { heirs, .. } = source.owners {
             for heir in heirs {
                 // A folder that somebody else has made is refused later on.
@@ -88,11 +99,11 @@ impl<F: Files> Mover<'_, F> {
                 }
             }
         }
-        let path = format!("{old}{inside}/{name}");
+        let path = format!("{from}/{name}");
         if source.owners.of_tree(self.files, &path) == Ok(Belongs::Several) && !self.settle(source.owners, &path) {
             return self.leave(&path);
         }
-        self.single(source, &format!("{old}{inside}"), inside, name);
+        self.single(source, from, inside, name);
     }
 
     /// Several accounts share the folder. What belongs to nobody gets its owner

@@ -52,3 +52,21 @@ or live in a sandbox. The rest of `/Users/NAME` keeps its name.
 - Nothing in these folders goes into the caches of Linux names, because other programs
   change them.
 - `A.txt` and `a.txt` are one file there, as everywhere on the volume.
+
+## Files of older versions
+
+Older versions had separate folders for each kind of program. `init` moves what is in
+them before services and login, see [`libs/libusermove`](../libs/libusermove). There is
+no mark that this was done: what lies at an old place is moved at the next start, also
+after a power failure or a return to an older version.
+
+- Nothing is replaced. A taken name becomes `Name (Linux).txt`, or `(Windows)`,
+  `(Android)`, `(Mac)`, `(System)`.
+- The one Windows profile of all accounts is divided by the owner of each file. The
+  folder of a program goes as a whole to the only account that has files in it. What
+  setup programs made goes with it, or to the only account besides the administrator.
+- Documents of deleted accounts and of setup programs go to
+  `/Users/root/From other accounts`.
+- Files of an Android app go to a folder with its name. `apps/PACKAGE.files` in the store
+  of the account tells the app where they are.
+- What cannot be moved stays and is named in `/System/logs/user-files.log`.

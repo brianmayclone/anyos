@@ -81,7 +81,7 @@ cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_
 build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
-cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libaxe -p libuserdirs -p libusermove --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm -p libwebwire --features libmachine/host,libwasm/host
 cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path libs/libphysics/Cargo.toml --target-dir build/ci-tests/libphysics --features host --lib

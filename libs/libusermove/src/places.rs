@@ -22,6 +22,8 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
         mover.android(places.linux, person);
     }
     let all = Owners::Each(people);
+    // First, because it knows what to do with shortcuts on the desktop.
+    mover.profile(places.windows, people);
     let profiles = people.iter().map(|person| person.account.home()).chain([windows::FORMER]);
     for profile in profiles {
         for to in FOLDERS {
@@ -29,7 +31,6 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
             mover.take(&Source { path: &path, to, tag: "Windows", owners: all });
         }
     }
-    mover.profile(places.windows, people);
     mover.root(all);
     mover.outcome
 }

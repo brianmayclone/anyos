@@ -80,6 +80,7 @@ file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libstd/*"
   "${CMAKE_SOURCE_DIR}/libs/libheap/*"
   "${CMAKE_SOURCE_DIR}/libs/libuserdirs/*"
+  "${CMAKE_SOURCE_DIR}/libs/libusermove/*"
   "${CMAKE_SOURCE_DIR}/libs/dynlink/*"
   "${CMAKE_SOURCE_DIR}/libs/libcorevm_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/*"
