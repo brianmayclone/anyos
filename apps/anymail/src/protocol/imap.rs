@@ -180,14 +180,7 @@ impl ImapClient {
 
     /// List folders.
     pub fn list_folders(&mut self) -> Result<Vec<ImapFolder>, ImapError> {
-        let (mut folders, tagged) = self.command_map(r#"LIST "" "*""#, parse_list_response)
-            .inspect_err(|_| {
-                // A failed literal read can leave part of the LIST reply unread.
-                // Drop the stream before another command can consume those bytes.
-                self.stream = None;
-                self.selected_folder = None;
-            })?;
-        require_ok(tagged)?;
+        let mut folders = self.literal_command(r#"LIST "" "*""#, parse_list_response)?;
         folders.sort_by(|a, b| {
             (a.special_use != SpecialUse::Inbox, &a.name)
                 .cmp(&(b.special_use != SpecialUse::Inbox, &b.name))
@@ -295,39 +288,33 @@ impl ImapClient {
         cmd: &str,
         decode: impl Fn(&str, &str, Vec<u8>) -> Option<T>,
     ) -> Result<Vec<T>, ImapError> {
-        let tag_str = alloc::format!("A{:04}", self.next_tag());
-        self.send_tagged(&tag_str, cmd)?;
-        let mut out = Vec::new();
-        loop {
-            let line = self.stream_mut()?.recv_line()?;
-            let mut fields = line.split_ascii_whitespace();
-            if fields.next() == Some(tag_str.as_str()) {
-                crate::applog::trace(&alloc::format!("IMAP S: {} [{} literals]", line, out.len()));
-                if !fields.next().is_some_and(|status| status.eq_ignore_ascii_case("OK")) {
-                    return Err(ImapError::ServerError(line));
-                }
-                return Ok(out);
-            }
+        self.literal_command(cmd, |stream, line| {
             // Status text can also end in braces. It never frames message bytes.
             let mut fields = line.split_ascii_whitespace();
             if fields.next() != Some("*")
                 || !fields.next().is_some_and(|s| s.parse::<u32>().is_ok())
                 || !fields.next().is_some_and(|s| s.eq_ignore_ascii_case("FETCH"))
             {
-                continue;
+                return Ok(None);
             }
-            let Some(size) = extract_literal_size(&line) else { continue };
-            let data = self.stream_mut()?.recv_exact(size)?;
+            // An unsolicited flags-only FETCH has no literal.
+            if line.trim_end().ends_with(')') {
+                return Ok(None);
+            }
+            let size = fields.next_back().and_then(literal_size)
+                .ok_or_else(|| ImapError::ParseError(String::from("Invalid FETCH literal length")))?;
+            let data = stream.recv_exact(size)?;
             if data.len() != size {
                 return Err(ImapError::ParseError(String::from("Incomplete IMAP body")));
             }
             // Consume the whole literal even for unrelated responses. A UID
             // may precede the body or follow it on the closing line.
-            let tail = self.stream_mut()?.recv_line()?;
-            if let Some(item) = decode(&line.to_ascii_uppercase(), &tail.to_ascii_uppercase(), data) {
-                out.push(item);
+            let tail = stream.recv_line()?;
+            if !complete_fetch_tail(&tail) {
+                return Err(ImapError::ParseError(String::from("Incomplete FETCH response")));
             }
-        }
+            Ok(decode(&line.to_ascii_uppercase(), &tail.to_ascii_uppercase(), data))
+        })
     }
 
     /// Search for messages matching criteria.
@@ -673,12 +660,27 @@ impl ImapClient {
         self.command_map(cmd, |_, line| Ok(Some(line)))
     }
 
+    /// Never reuse a stream with unread literal data. A completed NO or
+    /// BAD is a command failure but leaves the stream at a response boundary.
+    fn literal_command<T>(
+        &mut self,
+        cmd: &str,
+        read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
+    ) -> Result<Vec<T>, ImapError> {
+        let (items, tagged) = self.command_map(cmd, read).inspect_err(|_| {
+            self.stream = None;
+            self.selected_folder = None;
+        })?;
+        require_ok(tagged)?;
+        Ok(items)
+    }
+
     /// A response may continue with literal bytes. Let the command reader
     /// consume them before checking the next line for the completion tag.
     fn command_map<T>(
         &mut self,
         cmd: &str,
-        read: fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
+        read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
     ) -> Result<(Vec<T>, String), ImapError> {
         let tag = self.next_tag();
         let tag_str = alloc::format!("A{:04}", tag);
@@ -769,17 +771,13 @@ fn list_fields(line: &str) -> Option<(Vec<String>, char, &str)> {
     Some((flags, delimiter, name_field.trim_start()))
 }
 
-/// A LIST extension is a parenthesized list. Parentheses inside quoted
-/// strings (for instance an old folder name) do not affect nesting.
-fn complete_list_tail(tail: &str) -> bool {
-    if tail.is_empty() {
-        return true;
-    }
-    let Some(mut rest) = tail.strip_prefix(" (") else { return false };
+/// Check the rest of an open FETCH list or LIST extension. Parentheses
+/// inside quoted strings (for instance an old name) do not affect nesting.
+fn after_list(mut rest: &str) -> Option<&str> {
     let mut depth = 1;
     while let Some(c) = rest.chars().next() {
         if c == '"' {
-            let Some((_, next)) = quoted_field(rest) else { return false };
+            let (_, next) = quoted_field(rest)?;
             rest = next;
             continue;
         }
@@ -789,20 +787,40 @@ fn complete_list_tail(tail: &str) -> bool {
         } else if c == ')' {
             depth -= 1;
             if depth == 0 {
-                return rest.trim().is_empty();
+                return Some(rest);
             }
         }
     }
-    false
+    None
+}
+
+// Any attributes following a literal must be name/value pairs. A value
+// may itself contain spaces, as in FLAGS (\Seen \Flagged).
+fn complete_fetch_tail(mut rest: &str) -> bool {
+    while let Some(field) = rest.strip_prefix(' ') {
+        let Some((name, value)) = field.split_once(' ') else { return false };
+        if name.is_empty() || name.contains(['(', ')']) {
+            return false;
+        }
+        let next = if let Some(list) = value.strip_prefix('(') {
+            after_list(list)
+        } else if value.starts_with('"') {
+            quoted_field(value).map(|(_, next)| next)
+        } else {
+            value.find([' ', ')']).filter(|&i| i > 0 && !value[..i].contains('('))
+                .map(|i| &value[i..])
+        };
+        let Some(next) = next else { return false };
+        rest = next;
+    }
+    rest.trim_end() == ")"
 }
 
 fn parse_list_response(stream: &mut TcpStream, line: String) -> Result<Option<ImapFolder>, ImapError> {
     let Some((flags, delimiter, field)) = list_fields(&line) else { return Ok(None) };
     let name = if field.starts_with('{') {
         // Keep the same size bound as the line reader for quoted names.
-        let size = field.strip_prefix('{').and_then(|v| v.strip_suffix('}'))
-            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|v| v.parse::<usize>().ok()).filter(|&n| n <= 65536)
+        let size = literal_size(field).filter(|&n| n <= 65536)
             .ok_or_else(|| ImapError::ParseError(String::from("Invalid LIST name length")))?;
         let bytes = stream.recv_exact(size)?;
         if bytes.len() != size {
@@ -810,7 +828,9 @@ fn parse_list_response(stream: &mut TcpStream, line: String) -> Result<Option<Im
         }
         // The remainder may contain LIST extensions such as OLDNAME.
         let tail = stream.recv_line()?;
-        if !complete_list_tail(&tail) || bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+        let complete = tail.is_empty() || tail.strip_prefix(" (")
+            .and_then(after_list).is_some_and(|rest| rest.trim().is_empty());
+        if !complete || bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
             return Err(ImapError::ParseError(String::from("Unexpected data after LIST name")));
         }
         String::from_utf8(bytes)
@@ -926,8 +946,12 @@ fn uid_requested(set: &str, uid: u32) -> bool {
     })
 }
 
-fn extract_literal_size(line: &str) -> Option<usize> {
-    line.split_ascii_whitespace().next_back()?.strip_prefix('{')?.strip_suffix('}')?.parse().ok()
+fn literal_size(field: &str) -> Option<usize> {
+    let digits = field.strip_prefix('{')?.strip_suffix('}')?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn escape_imap(s: &str) -> String {

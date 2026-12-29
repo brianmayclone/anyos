@@ -425,3 +425,79 @@ fn list_drops_unfinished_stream_but_keeps_completed_rejection() {
     assert!(rejected.is_connected());
     assert_eq!(rejected.selected_folder.as_deref(), Some("INBOX"));
 }
+
+#[test]
+fn interrupted_fetch_drops_connection_and_folder() {
+    for wire in [
+        "* 1 FETCH (UID 42 BODY[] {4}\r\na",
+        "* 1 FETCH (UID 42 BODY[] {1}\r\na",
+        "* 1 FETCH (UID 42 BODY[] {1}\r\na)\r\n",
+    ] {
+        let mut client = mailbox(wire);
+        client.selected_folder = Some("INBOX".into());
+        assert!(client.fetch_body(42).is_err());
+        assert!(!client.is_connected(), "{wire:?}");
+        assert!(client.selected_folder.is_none());
+    }
+}
+
+#[test]
+fn interrupted_fetch_headers_discards_earlier_rows() {
+    let first = header_reply("UID 42 ", "", "OK");
+    let wire = format!(
+        "{}* 2 FETCH (UID 43 BODY[HEADER.FIELDS (SUBJECT)] {{9}}\r\nSub",
+        first.split_once("A0002").unwrap().0
+    );
+    let mut client = mailbox(&wire);
+    client.selected_folder = Some("INBOX".into());
+    assert!(client.fetch_headers("42,43").is_err());
+    assert!(!client.is_connected());
+    assert!(client.selected_folder.is_none());
+}
+
+#[test]
+fn broken_fetch_tail_cannot_turn_partial_bytes_into_success() {
+    for tail in ["", "more)", " more)", " UID)", " X a(b)", " FLAGS (\\Seen)"] {
+        let mut client = mailbox(&format!(
+            "* 1 FETCH (UID 42 BODY[] {{1}}\r\na{tail}\r\nA0002 OK done\r\n"
+        ));
+        assert!(client.fetch_body(42).is_err(), "{tail:?}");
+        assert!(!client.is_connected());
+    }
+}
+
+#[test]
+fn completed_fetch_rejection_keeps_the_selected_folder() {
+    for status in ["NO", "BAD"] {
+        let wire = header_reply("UID 42 ", "", status);
+        let mut client = mailbox(&wire);
+        client.selected_folder = Some("INBOX".into());
+        assert!(matches!(
+            client.fetch_headers("42"),
+            Err(imap::ImapError::ServerError(_))
+        ));
+        assert!(client.is_connected());
+        assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
+    }
+}
+
+#[test]
+fn invalid_fetch_length_cannot_hide_a_later_result() {
+    for length in ["{4", "{+1}", "{x}"] {
+        let wire = format!("* 1 FETCH (UID 42 BODY[] {length}\r\n* 2 FETCH (UID 42 BODY[] {{1}}\r\nx)\r\nA0002 OK done\r\n");
+        let mut client = mailbox(&wire);
+        assert!(matches!(
+            client.fetch_body(42),
+            Err(imap::ImapError::ParseError(_))
+        ));
+        assert!(!client.is_connected());
+    }
+}
+
+#[test]
+fn fetch_with_trailing_flags_and_uid_stays_connected() {
+    let mut client =
+        mailbox("* 1 FETCH (BODY[] {1}\r\nx FLAGS (\\Seen) UID 42)\r\nA0002 OK done\r\n");
+    assert_eq!(client.fetch_body(42).unwrap(), b"x");
+    assert!(client.is_connected());
+}
