@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 49 · Host 77 · Unknown 168
+Hardware 11 · VM 50 · Host 77 · Unknown 167
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -3109,7 +3109,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [USB Video Class](#driver-usb-uvc) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB hub](#driver-usb-hub) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [USB media mode inventory](#driver-usb-media) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
-| [USB printer inventory](#driver-usb-printer) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
+| [USB printer inventory](#driver-usb-printer) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB-C connector inventory](#driver-usb-type-c) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
 | [USB4 DisplayPort tunnel programming](#driver-usb-usb4-displayport) | anyOS | USB4 | Yes | Yes | Yes | host | Unknown |
 | [USB4 control transport](#driver-usb-usb4-nhi) | anyOS | USB4 | Yes | Yes | Yes | host | Unknown |
@@ -3258,7 +3258,7 @@ On-demand capture on xHCI from bulk cameras and from isochronous high-speed came
 - **Class codes** `0E`
 - **License** MIT
 - **Source** [drivers/usb/xhci/camera.rs](../drivers/usb/xhci/camera.rs)
-- **Evidence** [tests/drivers/usb_camera.py](../tests/drivers/usb_camera.py), [tests/media/usb.rs](../tests/media/usb.rs)
+- **Evidence** [tests/drivers/usb_camera.py](../tests/drivers/usb_camera.py), [tests/drivers/usb_ended.py](../tests/drivers/usb_ended.py), [tests/media/usb.rs](../tests/media/usb.rs)
 
 <a id="driver-usb-hub"></a>
 ### USB hub
@@ -3282,11 +3282,12 @@ Passive video and audio streaming mode discovery. Does not open capture endpoint
 <a id="driver-usb-printer"></a>
 ### USB printer inventory
 
-Interface identification only in the USB class dispatcher.
+Identifies printers and carries the data of the print service to them. Checked with an imitated printer at xHCI. One that takes no data for a second is given up until it is plugged in again.
 
 - **Class codes** `07:01:01`, `07:01:02`
 - **License** MIT
-- **Source** [drivers/usb/class.rs](../drivers/usb/class.rs)
+- **Source** [kernel/src/syscall/handlers/print_usb.rs](../kernel/src/syscall/handlers/print_usb.rs)
+- **Evidence** [tests/drivers/usb_ended.py](../tests/drivers/usb_ended.py), [tests/printing/transport.rs](../tests/printing/transport.rs)
 
 <a id="driver-usb-type-c"></a>
 ### USB-C connector inventory
@@ -3326,7 +3327,7 @@ USB host controller probe and enumeration. Legacy SMIs are disabled after confir
 - **Class codes** `0C:03:30`
 - **License** MIT
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
-- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/drivers/xhci_commands.rs](../tests/drivers/xhci_commands.rs), [tests/drivers/xhci_lost.py](../tests/drivers/xhci_lost.py), [tests/drivers/xhci_pause.rs](../tests/drivers/xhci_pause.rs), [tests/drivers/xhci_question.rs](../tests/drivers/xhci_question.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)
+- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/drivers/xhci_commands.rs](../tests/drivers/xhci_commands.rs), [tests/drivers/xhci_lost.py](../tests/drivers/xhci_lost.py), [tests/drivers/usb_ended.py](../tests/drivers/usb_ended.py), [tests/drivers/xhci_pause.rs](../tests/drivers/xhci_pause.rs), [tests/drivers/xhci_question.rs](../tests/drivers/xhci_question.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)
 
 ## Virtualization
 

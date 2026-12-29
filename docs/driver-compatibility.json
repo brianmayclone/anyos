@@ -4611,6 +4611,7 @@
       "tests/drivers/xhci_legacy.rs",
       "tests/drivers/xhci_commands.rs",
       "tests/drivers/xhci_lost.py",
+      "tests/drivers/usb_ended.py",
       "tests/drivers/xhci_pause.rs",
       "tests/drivers/xhci_question.rs",
       "tests/power/README.md",
@@ -4791,6 +4792,7 @@
     "source": "drivers/usb/xhci/camera.rs",
     "evidence": [
       "tests/drivers/usb_camera.py",
+      "tests/drivers/usb_ended.py",
       "tests/media/usb.rs"
     ],
     "basis": "anyos",
@@ -5326,11 +5328,14 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "Interface identification only in the USB class dispatcher.",
-    "source": "drivers/usb/class.rs",
-    "evidence": [],
+    "scope": "Identifies printers and carries the data of the print service to them. Checked with an imitated printer at xHCI. One that takes no data for a second is given up until it is plugged in again.",
+    "source": "kernel/src/syscall/handlers/print_usb.rs",
+    "evidence": [
+      "tests/drivers/usb_ended.py",
+      "tests/printing/transport.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
