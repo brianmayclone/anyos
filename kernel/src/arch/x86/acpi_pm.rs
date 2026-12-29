@@ -913,6 +913,8 @@ pub fn keyboard_port_only() -> bool {
 
 use core::sync::atomic::{AtomicBool, Ordering};
 static POWER_HINT: AtomicBool = AtomicBool::new(false);
+/// The search is complete, and there is neither a battery nor an adapter.
+static NO_SUPPLY: AtomicBool = AtomicBool::new(false);
 static POWER: Spinlock<Option<(u64, [u32; 5])>> = Spinlock::new(None);
 
 pub(crate) fn has_power_methods() -> bool {
@@ -984,6 +986,7 @@ extern "C" {
         write: extern "C" fn(u8, u8) -> u32,
     ) -> u32;
     fn anyos_power_stalled() -> u32;
+    fn anyos_power_none() -> u32;
     fn anyos_power_read(packs: *mut [u32; 5], online: *mut u32) -> u32;
     /// Rate, voltage and capacity when new, as of the last reading
     fn anyos_power_details(battery: u32, out: *mut [u32; 3]);
@@ -1083,9 +1086,11 @@ pub(crate) extern "C" fn power_worker() {
     let events = events::start();
     super::power::read_firmware_speeds();
     let fallback = SUPPLIES.lock().static_power();
+    let empty = fallback.sample(|_| None).is_none();
+    NO_SUPPLY.store(empty && unsafe { anyos_power_none() } != 0, Ordering::Release);
     // Only a permanently empty inventory can terminate this worker. A
     // missing runtime sample expires the snapshot, never the polling loop.
-    if !events && !dynamic && !zones && fallback.sample(|_| None).is_none() {
+    if !events && !dynamic && !zones && empty {
         return crate::task::scheduler::exit_current(0);
     }
     let mut pause = POLL_MS;
@@ -1118,6 +1123,11 @@ pub(crate) extern "C" fn power_worker() {
         events::wait(pause);
         events::settled();
     }
+}
+
+/// True only after the firmware was searched to the end.
+pub(super) fn no_supply() -> bool {
+    NO_SUPPLY.load(Ordering::Acquire)
 }
 
 /// Sysinfo reads a snapshot. Slow or stuck firmware cannot block callers

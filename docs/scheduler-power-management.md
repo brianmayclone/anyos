@@ -193,12 +193,14 @@ Behavior:
 - On mains, `Balanced` keeps the turbo at rest too, so that short work after a
   pause is not slowed down.
 - A computer without a battery whose firmware calls it a desktop, workstation
-  or server counts as running on mains.
+  or server counts as running on mains, once the firmware was searched for
+  batteries. Until then, the source is unknown.
 - Intel HWP writes `MSR_HWP_REQUEST` with min/max ratio and EPP-style profile
   hints.
 - Intel processors without HWP, or with HWP switched off by the firmware, use
   SpeedStep. `MSR_PERF_CTL` only gets the lowest ratio, the base ratio or the
-  highest turbo ratio that the processor states, read on each core. This applies to the listed
+  highest turbo ratio that the processor states, read on each
+  core. If a core does not state its own, it gets that of the first one. This applies to the listed
   Core and Xeon models from Sandy Bridge to Raptor Lake. Nothing is written if
   SpeedStep is off, a value is implausible or the model is not listed. Atoms
   are left alone, because on some the register also sets the voltage.

@@ -12,7 +12,7 @@ struct power_pack {
 static struct {
     uacpi_namespace_node *battery[8], *adapter[8], *ec;
     unsigned batteries, adapters;
-    uacpi_bool requested, retained, ambiguous_ec, ec_failed, ec_ready;
+    uacpi_bool requested, retained, ambiguous_ec, ec_failed, ec_ready, searched;
     uacpi_u32 (*read)(uacpi_u8);
     uacpi_u32 (*write)(uacpi_u8, uacpi_u8);
     /* Unit and full capacity change rarely, but reading them can take
@@ -128,6 +128,7 @@ uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8), uacpi_u32 (*write)(uacpi
         power_bus.retained = UACPI_FALSE;
         return 0;
     }
+    power_bus.searched = UACPI_TRUE;
     power_bus.read = read;
     power_bus.write = write;
     if (power_bus.ec && !power_bus.ambiguous_ec && power_ec_ports(power_bus.ec) &&
@@ -177,6 +178,13 @@ static uacpi_bool power_pair(uacpi_namespace_node *node, const char *method,
     }
     uacpi_object_unref(obj);
     return valid;
+}
+
+/* The firmware was searched to the end and names neither a battery nor an
+ * adapter. */
+uacpi_u32 anyos_power_none(void)
+{
+    return power_bus.searched && !power_bus.batteries && !power_bus.adapters;
 }
 
 /* _BIX fields 1/3 and _BIF fields 0/2 are power unit and last full

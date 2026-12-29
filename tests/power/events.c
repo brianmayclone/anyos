@@ -214,7 +214,9 @@ int main(int argc, char **argv)
     anyos_request_power();
     assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
     assert(!(pm[4] & 1)); /* looking alone takes nothing over */
+    assert(!anyos_power_none()); /* not searched yet */
     assert(anyos_power_init(read_ec, write_ec));
+    assert(!anyos_power_none());
     assert(anyos_events_start() == 1);
     assert(pm[4] & 1);
     assert(anyos_lid_state() == 2);
@@ -256,6 +258,8 @@ int main(int argc, char **argv)
     assert(anyos_panel_set(80) && anyos_panel_level() == 75);
     assert(anyos_panel_set(0) && anyos_panel_level() == 10);
     assert(anyos_panel_set(100) && anyos_panel_level() == 100);
+    power_bus.batteries = power_bus.adapters = 0;
+    assert(anyos_power_none());
     uacpi_state_reset();
     puts("PASS power button, controller queries, lid, adapter, ThinkPad keys and brightness");
     return 0;

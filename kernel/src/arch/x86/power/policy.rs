@@ -4,18 +4,22 @@ use super::PowerProfile;
 
 /// 1 mains, 2 battery, 0 unknown. Slow firmware can leave both readings out
 /// for a while. A computer that ran on battery keeps saving meanwhile.
-/// `computer` is what the firmware calls it. A desktop or server that has no
-/// battery runs on mains, although it does not say so.
-pub(super) fn source(last: u32, status: Option<[u32; 5]>, computer: u8) -> u32 {
-    let desktop = matches!(computer, 1 | 3 | 4 | 5 | 7);
+/// `desktop`: the firmware calls it a desktop or server. Without a battery it
+/// runs on mains, although it does not say so. None: nothing was read yet.
+pub(super) fn source(last: u32, status: Option<[u32; 5]>, desktop: bool) -> u32 {
     match status {
-        None | Some([_, 0, ..]) if desktop => 1,
+        Some([_, 0, ..]) if desktop => 1,
         Some([_, _, u32::MAX, u32::MAX, _]) if last == 2 => 2,
         Some([_, _, 1, _, _]) => 1,
         // Firmware can report only one of several adapters. Require discharge.
         Some([_, _, 0, state, _]) if state <= 7 && state & 1 != 0 => 2,
         _ => 0,
     }
+}
+
+/// Preferred_PM_Profile of the FADT: desktop, workstation or a server
+pub(super) fn desktop(profile: u8) -> bool {
+    matches!(profile, 1 | 3 | 4 | 5 | 7)
 }
 
 /// Speed of a processor that keeps the clock it is given. Each stands for a

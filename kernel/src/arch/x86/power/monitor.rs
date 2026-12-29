@@ -14,14 +14,13 @@ pub(crate) struct Monitor {
     prev: [(u32, u32); MAX_CPUS],
     temp: Option<i32>,
     rounds: u8,
-    /// Kind of computer, as the firmware states it
-    computer: u8,
+    desktop: bool,
 }
 
 impl Monitor {
     pub(crate) fn new() -> Self {
-        let computer = acpi_pm::get_fadt().map_or(0, |table| table.preferred_pm_profile);
-        Self { policy: policy::Policy::new(), prev: core::array::from_fn(ticks), temp: None, rounds: 0, computer }
+        let desktop = acpi_pm::get_fadt().is_some_and(|table| policy::desktop(table.preferred_pm_profile));
+        Self { policy: policy::Policy::new(), prev: core::array::from_fn(ticks), temp: None, rounds: 0, desktop }
     }
 
     pub(crate) fn sample(&mut self, interval: u32) {
@@ -39,7 +38,9 @@ impl Monitor {
             };
         }
         self.rounds = (self.rounds + 1) % 10;
-        let source = policy::source(INPUT.load(Relaxed) as u32 & 3, acpi_pm::power_sources(), self.computer);
+        let supply = acpi_pm::power_sources()
+            .or_else(|| acpi_pm::no_supply().then_some([0, 0, u32::MAX, u32::MAX, u32::MAX]));
+        let source = policy::source(INPUT.load(Relaxed) as u32 & 3, supply, self.desktop);
         self.policy.update(load, self.temp);
         let value = source as u64 | (self.policy.band as u64) << 2
             | (self.policy.hot as u64) << 4 | (load.unwrap_or(255) as u64) << 8
