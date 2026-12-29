@@ -781,6 +781,25 @@ do not establish continuous file presence. `wininit.ini` grew from
 copy of the same two `NUL=` lines, with the directory first. The
 test checked the recorded paths only.
 
+A second comparison repeated the installation on a copy of a guest
+that had used the optimized WXE for its first run. Both guests used
+the same installer on 5ba6077909d8. The optimized guest had also run
+the language probes before the copy. Service counts cover the interval
+from the launch of `remove.exe` to the launch of `Un.exe`.
+
+| Second removal | Baseline | Optimized WXE |
+| --- | ---: | ---: |
+| Registry store records | 244 | 0 |
+| Desktop language records | 252 | 0 |
+| Other service records | 25 | 25 |
+| Guest ms to worker spawn | 625 | 105 |
+| Guest ms to last exit | 631 | 165 |
+
+These single runs used separate overlays. Their time difference
+cannot be attributed solely to the change. The two 119-byte INI files
+matched before the repeat, and the two 228-byte files matched after it.
+Both runs left duplicate deletion requests.
+
 The probe counts exact `NUL=` lines under `[Rename]` in
 `C:\Windows\wininit.ini` for the worker and directory identified by
 the spawn record. It never follows paths from the INI. A missing file
