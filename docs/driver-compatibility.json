@@ -3239,12 +3239,14 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads and checks files over the emulated 82576 in a VM. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
+    "scope": "Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
     "source": "drivers/network/igc.rs",
     "evidence": [
       "tests/drivers/igc.rs",
       "tests/drivers/ethernet.rs",
       "tests/network/download.py",
+      "tests/network/soak.py",
+      "tests/network/ended_receiver.py",
       "tests/network/ethernet_dma.rs"
     ],
     "basis": "anyos",
