@@ -86,6 +86,68 @@ fn what_somebody_digs_or_builds_has_edges() {
     assert_eq!(Column::of(&w, x, z), Column::Cut);
 }
 
+/// Both sites have sand or gravel on an open cave floor under solid rock.
+/// A change above the roof must not pull the surface down to that floor.
+#[test]
+fn digging_sand_or_cutting_a_trunk_keeps_the_cave_below_the_ground() {
+    let mut w = World::with_land(42, land::karst::SINCE);
+    // Beside the trunk a wild bees' nest hangs above the grass.
+    for ([x, y, z], id, [fx, fy, fz], floor) in [
+        ([202, 64, 297], block::SAND, [202, 63, 297], block::SANDSTONE),
+        ([177, 79, 117], block::WOOD_LOG, [178, 78, 117], block::GRASS),
+    ] {
+        w.ensure_chunks_around(x, z, 1);
+        assert_eq!(w.get_block(x, y, z), id);
+        if id == block::WOOD_LOG {
+            assert_eq!(block::item(w.get_block(fx, fy + 4, fz)), block::NEST);
+        }
+        w.set_block(x, y, z, block::AIR);
+        let mut bodies = physics::bodies::Bodies::new(7);
+        bodies.collapse(&mut w, &mut physics::flow::Flow::default(), &[[x, y, z]], [1.0, 0.0, 0.0]);
+        let check = |w: &World| {
+            assert_eq!(w.get_block(fx, fy, fz), floor);
+            if id == block::WOOD_LOG {
+                assert_eq!(w.get_block(fx, fy + 4, fz), block::AIR);
+            }
+            assert!(!w.is_poured(fx, fz), "buried heap at {fx},{fz}: {:?}", Column::of(w, fx, fz));
+            assert!(Slope::of(w, fx, fz).is_none());
+            assert!(relief::blocks(w, fx, fy, fz));
+        };
+        check(&w);
+        w.chunks.clear();
+        w.generate_chunk(x >> 4, z >> 4);
+        check(&w);
+    }
+}
+
+#[test]
+fn a_heap_at_the_bottom_of_a_shaft_stays_below_its_rim() {
+    let mut w = World::new(42);
+    let mut chunk = world::Chunk::new();
+    for x in 6..=8 {
+        for z in 6..=8 {
+            for y in 19..=70 {
+                chunk.set(x, y, z, block::STONE);
+            }
+        }
+    }
+    chunk.survey();
+    w.chunks.insert((0, 0), chunk);
+    for y in (20..=70).rev() {
+        w.set_block(7, y, 7, block::AIR);
+    }
+    w.set_block(7, 20, 7, block::GRAVEL);
+    // Water and torches follow their own rules for joining corners.
+    for (above, kind) in [(block::AIR, Column::Heap(20)), (block::TORCH, Column::Held(20)), (block::WATER, Column::Wet(20))] {
+        w.set_block(7, 21, 7, above);
+        assert_eq!(Column::of(&w, 7, 7), kind);
+        assert!(Slope::of(&w, 7, 7).is_none(), "floor under {above}");
+        assert!(Slope::of(&w, 8, 7).is_none(), "rim over {above}");
+        assert!(relief::blocks(&w, 7, 20, 7));
+        assert!(relief::blocks(&w, 8, 70, 7));
+    }
+}
+
 /// A pit in a hillside has a smooth rim. Teeth stood there when each column
 /// kept its own height.
 #[test]

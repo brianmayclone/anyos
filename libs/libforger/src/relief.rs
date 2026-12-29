@@ -207,6 +207,9 @@ impl Corner {
     }
 }
 
+/// A heap can climb one cell per side, two across the diagonal.
+const REACH: i32 = 2;
+
 /// Lets a heap run out into what lies around it. A floor counts for the height
 /// of the corner, but the heap never sinks below it. `None` at walls and where
 /// it goes down steeply.
@@ -216,7 +219,7 @@ fn spread(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corne
     let mut held = None;
     for (i, c) in columns.iter().enumerate() {
         let (x, z) = (x - 1 + i as i32 % 2, z - 1 + i as i32 / 2);
-        let own = match c.cell().filter(|&y| y >= foot - 2) {
+        let own = match c.cell().filter(|&y| y >= foot - REACH) {
             Some(y) => {
                 low = low.min(y);
                 if let Column::Held(y) | Column::Railed(y) = c {
@@ -293,11 +296,6 @@ fn shore(world: &World, x: i32, z: i32) -> f32 {
 /// front of it begins below. Both sides keep heights of their own.
 #[inline]
 fn walled(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
-    const TALL: i32 = 3;
-    let cells = || columns.iter().filter_map(|c| c.cell());
-    if cells().max()? - cells().min()? < TALL {
-        return None;
-    }
     let inside = world.lines.face(x, z)?;
     let side = |within: bool| {
         let own = || (0..4).filter(|&i| inside[i] == within).filter_map(|i| columns[i].cell());
@@ -311,8 +309,20 @@ fn walled(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corne
 
 /// The corner at the low end of cell `x`, `z`, between the four columns there.
 pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
-    if let Some(corner) = walled(world, columns, [x, z]) {
-        return Some(corner);
+    let cells = || columns.iter().filter_map(|c| c.cell());
+    let high = cells().max()?;
+    if high - cells().min()? > REACH {
+        if let Some(corner) = walled(world, columns, [x, z]) {
+            return Some(corner);
+        }
+        // Sand at the bottom of a shaft stays separate from its rim even
+        // when water or a torch covers it and the column changes kind.
+        for (i, c) in columns.into_iter().enumerate() {
+            let (x, z) = (x - 1 + i as i32 % 2, z - 1 + i as i32 / 2);
+            if c.cell().is_some_and(|y| high - y > REACH) && (matches!(c, Column::Heap(_)) || world.is_poured(x, z)) {
+                return None;
+            }
+        }
     }
     let wet = columns.iter().any(|c| matches!(c, Column::Wet(_)));
     if !wet && columns.iter().any(|c| matches!(c, Column::Heap(_))) {
