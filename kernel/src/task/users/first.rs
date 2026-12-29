@@ -46,7 +46,7 @@ pub fn create(username: &str, password: &str, fullname: &str) -> Option<u16> {
     let home = format!("/Users/{username}");
     clear_rest(&home)?;
     let uid = next_uid();
-    if uid == 0 || GROUPS.lock().iter().any(|g| g.used && (g.gid == uid || g.name_str() == username)) {
+    if uid == 0 || GROUPS.lock().iter().any(|g| g.used && g.name_str() == username) {
         return None;
     }
     // Without an owner until it is closed, see `provision::claim_home`

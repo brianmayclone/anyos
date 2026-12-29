@@ -90,6 +90,8 @@ fn create(ctx: &mut TestContext) {
     folders(ctx);
     // Every system has the group of administrators.
     let _ = users::add_group("root", 0);
+    // As in every image. Its number is that of the first account.
+    let common = users::add_group("users", 1000);
     write(PASSWD, b"root::0:0:Administrator:/\n");
     let _ = vfs::set_mode(PASSWD, 0xF00);
     ctx.expect_true(!first::needed() && first::create("eva", "secret", "Eva").is_none(), "not without the installer");
@@ -136,6 +138,9 @@ fn create(ctx: &mut TestContext) {
     ctx.expect_true(!text(GROUP).contains("eva") && text(GROUP).contains("adam"), "the old name is out of the group");
     if let Some(uid) = next {
         let _ = users::remove_user(uid);
+    }
+    if common {
+        let _ = users::remove_group(1000);
     }
     let _ = users::remove_group(1777);
 }
