@@ -55,3 +55,41 @@ covered the two working providers only.
 The counts measure successful `vkGetPipelineCacheData` calls. They do
 not count ring wake-ups or establish long-term game stability. Testing
 a release build in a long game session remains open.
+
+## Measured intervals between queries, 29 December 2026
+
+The probe now times the gap from the counter reading after a successful
+query to the reading just before the next successful query. This includes
+guest scheduling delays. For N answers, the two counts must sum to N − 1.
+The initial call and the pause after the last answer contribute no gap.
+
+Use the same commands with argument `120` for each width. With no
+argument the duration is 60 seconds. Exit 97 rejects an invalid duration
+(allowed range 1–86,400 seconds), 98 means one side of the threshold
+was missed, and 99 means the watchdog observed no progress between
+checks. A stalled guest can also delay the watchdog.
+
+On a private overlay of the same 0.6.7900 base with the published
+packages above, both zero-duration controls exited with 97 before loading
+the provider. Both 120-second processes reported software Venus.
+
+| Probe | Answers | Gap < 1 ms | Gap ≥ 1 ms | Exit |
+| --- | ---: | ---: | ---: | ---: |
+| PE32+ | 113,894 | 75,613 | 38,280 | 0 |
+| PE32 | 118,161 | 78,416 | 39,744 | 0 |
+
+Readback verified all eleven package files and the two executables.
+The System32 card link pointed to `/System/share/wxe/vulkan_card.dll`
+and the SysWOW64 link to `/System/share/wxe/vulkan_32.dll`.
+
+| Executable | SHA-256 |
+| --- | --- |
+| wake64.exe | `6d672ca7ff430ea0bd700257afdf3c2e8b7fcebaf37282cb55d503cf1797e842` |
+| wake32.exe | `c87dc80686c7046433255df9bdd4e5d2bec72eb792a37f2fb89087ada1538c3e` |
+
+**The overall guest check failed.** A 223 ms spin timeout on
+`PRIMARY_WIFI` appeared between log entries at 6,593 and 6,957 ms.
+The first probe process started at 19,733 ms. The flattened kernel ELF
+used for symbol lookup matched the ESP kernel byte for byte. The timing
+does not identify the cause of the timeout (#2563). The query counts do
+not show whether the renderer slept or how often a ring was woken.
