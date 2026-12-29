@@ -1597,6 +1597,15 @@ uses fixed English descriptions. The test checks the prefix against the
 full response from the same function and does not compare the wording
 to a particular Windows language pack.
 
+For direct imports, build with
+`bash tests/compat/build-pe-waveout.sh direct64.exe direct32.exe direct`.
+Both PE import tables listed the two names under `winmm.dll` and contained
+neither `LoadLibraryW` nor `GetProcAddress`. The direct mode runs the same
+text and buffer checks as the dynamic mode. The three adjacent export
+lookups apply only to the dynamic mode. On a fresh overlay with the same
+WXE 0.6.8354, both direct builds and both rebuilt dynamic probes exited
+with 0. These synthetic clients do not test a game's startup.
+
 ### Playback after adding error descriptions
 
 We also built the unchanged [playback test](../../tests/compat/windows_waveout.c)

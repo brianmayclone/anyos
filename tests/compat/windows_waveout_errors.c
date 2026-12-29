@@ -9,10 +9,7 @@ void API SetLastError(unsigned);
 void API ExitProcess(unsigned);
 typedef unsigned (__stdcall *ErrorText)(unsigned, void *, unsigned);
 
-static unsigned check(uintptr_t dll, int wide) {
-    SetLastError(701);
-    ErrorText text = (ErrorText)GetProcAddress(dll, wide ? "waveOutGetErrorTextW" : "waveOutGetErrorTextA");
-    if (!text) return GetLastError() == 127 ? 1 : 4;
+static unsigned check(ErrorText text, int wide) {
     unsigned short storage[257];
     unsigned char *bytes = (unsigned char *)storage;
     for (unsigned code = 0; code <= 36; ++code) {
@@ -45,13 +42,31 @@ static unsigned check(uintptr_t dll, int wide) {
     return text(UINT32_MAX, storage, 256) == 9 ? 0 : 16;
 }
 
+#ifdef DIRECT_IMPORT
+unsigned API waveOutGetErrorTextA(unsigned, void *, unsigned);
+unsigned API waveOutGetErrorTextW(unsigned, void *, unsigned);
+
+void mainCRTStartup(void) {
+    unsigned ansi = check(waveOutGetErrorTextA, 0);
+    unsigned wide = check(waveOutGetErrorTextW, 1);
+    ExitProcess(ansi | (wide << 1));
+}
+#else
+static unsigned lookup(uintptr_t dll, int wide) {
+    SetLastError(701);
+    ErrorText text = (ErrorText)GetProcAddress(dll, wide ? "waveOutGetErrorTextW" : "waveOutGetErrorTextA");
+    if (!text) return GetLastError() == 127 ? 1 : 4;
+    return check(text, wide);
+}
+
 void mainCRTStartup(void) {
     uintptr_t dll = LoadLibraryW(L"winmm.dll");
     if (!dll) ExitProcess(256);
     if (!GetProcAddress(dll, "waveOutGetNumDevs") ||
         !GetProcAddress(dll, "waveOutGetDevCapsW") ||
         !GetProcAddress(dll, "waveOutGetDevCapsA")) ExitProcess(257);
-    unsigned ansi = check(dll, 0);
-    unsigned wide = check(dll, 1);
+    unsigned ansi = lookup(dll, 0);
+    unsigned wide = lookup(dll, 1);
     ExitProcess(ansi | (wide << 1));
 }
+#endif
