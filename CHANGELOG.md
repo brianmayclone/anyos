@@ -7,7 +7,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Intel and virtual network adapters work again after they were pulled out and plugged back in. A slow adapter or a flood of packets no longer holds up the rest of the computer.
 - The address of the computer is renewed in time. Before, the network could stop when it ran out.
 - An Intel 82576 network card no longer stops receiving under load.
-- A Realtek network chip that has stopped is started again. This has not been seen on a real computer yet.
+- A Realtek gigabit network chip that has stopped is started again. This has not been seen on a real computer yet.
 - The built-in Wi-Fi driver for Intel AX201 and Realtek RTL8852BE can be used at every start, once a one-time test has connected. If a start fails, the next one uses the previous driver. It has not been fully tested on these adapters.
 - Device Manager explains why a Wi-Fi test did not start, and shows Wi-Fi adapters with their own icon.
 - Surf shows how far a page has come behind its address, and a turning ring in tabs that are loading. The address stays readable.

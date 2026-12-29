@@ -63,7 +63,10 @@ RTL8852CE. The kernel notes each attempt on disk before it begins. The attempt
 counts as successful when the radio has run for a minute, or until an orderly
 shutdown before that. Otherwise the next start uses the previous driver until
 somebody switches it on again. A radio that is gone for a minute later on counts
-as a failure, too. The driver has not been fully tested on these adapters.
+as a failure, too, and so may a radio switch on the computer. A computer that
+always crashes later than a minute after its start tries the driver again each
+time. Switch it off with `driverctl wifi-always off BUS SLOT FUNCTION`, or start
+with `nodrivers`. The driver has not been fully tested on these adapters.
 
 `driverctl wifi-always status BUS SLOT FUNCTION` shows the present state. The
 model is in [wifi_lasting.rs](../tests/drivers/wifi_lasting.rs).

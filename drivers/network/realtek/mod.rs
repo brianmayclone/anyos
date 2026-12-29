@@ -73,13 +73,7 @@ impl Device {
         // Until then the chip may still write into the rings.
         self.stop()?;
         self.rings.clear();
-        self.start()?;
-        // What came up before now would not be announced any more.
-        match self.chip {
-            Chip::Gigabit(_) => gigabit::Chip::events(&mut self.regs),
-            Chip::Multigig(_) => multigig::Chip::events(&mut self.regs),
-        };
-        Ok(())
+        self.start()
     }
 
     fn start(&mut self) -> bus::Result<()> {
@@ -287,10 +281,17 @@ impl super::NetworkDriver for Handle {
             return;
         }
         let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
+        if matches!(d.chip, Chip::Multigig(_)) {
+            // Its start can take seconds, too long with interrupts off.
+            crate::serial_println!("[WARN] {}: the chip {}", self.0.name, why);
+            return;
+        }
         // The handler of the interrupt uses the registers without the lock.
         let base = self.0.armed.swap(0, Ordering::SeqCst);
         let result = d.restart();
         self.0.armed.store(base, Ordering::SeqCst);
+        // What came up before that would not be announced any more.
+        gigabit::Chip::events(&mut d.regs);
         crate::serial_println!("[WARN] {}: the chip {}, started anew: {:?}", self.0.name, why, result);
     }
     fn place(&self) -> Option<(u8, u8, u8)> {
