@@ -64,11 +64,13 @@ Hr dx_adapter_desc1(DxBackend *backend, AdapterDesc1 *out) {
     return dx_adapter_desc(backend, &out->desc);
 }
 static Hr dx_driver_support(Object *o, const Guid *id, uint64_t *version) {
-    (void)o;
     if (version) *version = 0;
     // Programs ask with IDXGIDevice for the version of the display driver.
     if (!id || !guid_equal(id, &dx_device_id)) return UNSUPPORTED;
-    if (version) *version = 1ull << 48;
+    // A card shows its maker's name, and programs keep lists of old drivers per
+    // maker. The Vulkan driver has no version in the numbers of Windows, so a
+    // card reports the highest one. 1.0.0.0 would count as an outdated driver.
+    if (version) *version = ((DxBackend *)o)->venus ? ~0ull : 1ull << 48;
     return 0;
 }
 static Hr dx_adapter_output(Object *f, unsigned index, void **out) {

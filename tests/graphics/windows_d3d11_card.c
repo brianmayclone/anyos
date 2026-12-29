@@ -68,6 +68,12 @@ int main(int count, char **words) {
         NEED(IDXGIAdapter1_GetDesc1(adapter, &desc));
         printf("D3D11CARD adapter %u \"%ls\" %04x:%04x, %llu MiB, flags %u\n", i, desc.Description, desc.VendorId, desc.DeviceId,
                (unsigned long long)desc.DedicatedVideoMemory >> 20, desc.Flags);
+        // Chromium and others refuse a card of a known maker with an old driver.
+        LARGE_INTEGER driver;
+        NEED(IDXGIAdapter1_CheckInterfaceSupport(adapter, &IID_IDXGIDevice, &driver));
+        printf("D3D11CARD driver %u.%u.%u.%u\n", HIWORD(driver.HighPart), LOWORD(driver.HighPart),
+               HIWORD(driver.LowPart), LOWORD(driver.LowPart));
+        if (desc.VendorId && HIWORD(driver.HighPart) < 32) return puts("D3D11CARD outdated driver"), 1;
         if (draw((IDXGIAdapter *)adapter, "adapter")) return 1;
         IDXGIAdapter1_Release(adapter);
     }

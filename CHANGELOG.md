@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Steam no longer stays black on a virtual machine whose graphics card offers Vulkan.
 - anyOS Studio includes the C compiler in the tools it installs for a new anyOS app.
 - Removing one of two Windows programs with 32 and 64 bits keeps a system setting that both installed.
 - Windows programs look up the functions of a DLL in about a third of the time, and get and return memory in about half.

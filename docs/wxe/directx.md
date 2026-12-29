@@ -199,6 +199,9 @@ DirectComposition stay with WXE and work on the textures of the provider, so
 windows, swap chains and composition behave the same with either device.
 `tests/graphics/windows_d3d11_card.c` lists the adapters, draws on each of them and tests a
 card that cannot be used.
+It also checks the driver version. `CheckInterfaceSupport` reports the highest one for a
+card, because its Vulkan driver has no version in the numbers of Windows. Chromium refuses
+a card of a known maker with an old driver.
 `tests/graphics/windows_card_query.c` checks that asking only for a card does not start the graphics service.
 
 Without the provider, and for programs that ask for level 9_1 before all other
