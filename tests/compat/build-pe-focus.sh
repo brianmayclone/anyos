@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows]
+# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space|dialog-manual|dialog-group|dialog-arrows|dialog-arrows-key|dialog-arrows-manual]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -12,8 +12,14 @@ flags=()
 probe=windows_focus.c
 case ${3:-focus} in
     focus) ;;
-    dialog-arrows)
+    dialog-arrows|dialog-arrows-key|dialog-arrows-manual)
         probe=windows_dialog_arrows.c
+        if [[ $3 != dialog-arrows ]]; then
+            flags=(-DTEST_ARROW_KEYS)
+            if [[ $3 == dialog-arrows-manual ]]; then flags+=(-DTEST_MANUAL); fi
+            names[kernel32]+=' Sleep@4 GetTickCount@0'
+            names[user32]+=' PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4'
+        fi
         names[kernel32]+=" OutputDebugStringA@4"
         names[user32]+=" CallWindowProcW@20 EnableWindow@8 SendMessageW@16 GetNextDlgGroupItem@12 IsDialogMessageW@8 IsDialogMessageA@8" ;;
     --clip)
@@ -43,7 +49,7 @@ for bits in 32 64; do
     if [[ $bits == 32 ]]; then machine=i386 target=i686 link=x86 out=$1; else machine=i386:x86-64 target=x86_64 link=x64 out=$2; fi
     for dll in "${!names[@]}"; do
         list=${names[$dll]}
-        if [[ ${3:-focus} == dialog-arrows && $dll == user32 ]]; then
+        if [[ ${3:-focus} == dialog-arrows* && $dll == user32 ]]; then
             if [[ $bits == 64 ]]; then list+=" SetWindowLongPtrW"; else list+=" SetWindowLongW@12"; fi
         fi
         if [[ $bits == 64 ]]; then list=$(sed 's/@[0-9]*//g' <<<"$list"); fi

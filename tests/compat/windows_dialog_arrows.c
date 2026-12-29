@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Direct WM_KEYDOWN offers to IsDialogMessage, independent of host keyboard delivery.
+// Compare direct WM_KEYDOWN offers with keys removed from the guest queue.
 #include <stddef.h>
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type __stdcall
@@ -45,12 +45,13 @@ static L __stdcall proc(H h, U msg, H w, L l) {
 typedef L (__stdcall *Proc)(H, U, H, L);
 API(L) CallWindowProcW(Proc, H, U, H, L);
 static Proc original;
-static U requested;
+static U requested, received;
 static L __stdcall wants_arrows(H h, U msg, H w, L l) {
     if (msg == 0x87 && w == 0x27) {
         ++requested;
         return 0x2041; // DLGC_BUTTON | DLGC_RADIOBUTTON | DLGC_WANTARROWS
     }
+    if (msg == 0x100 && w == 0x27) ++received;
     return CallWindowProcW(original, h, msg, w, l);
 }
 
@@ -61,6 +62,53 @@ static int selected(U index) {
     return 1;
 }
 
+#ifdef TEST_ARROW_KEYS
+API(void) Sleep(U);
+API(U) GetTickCount(void);
+API(int) PeekMessageW(Message *, H, U, U, U);
+API(int) TranslateMessage(const Message *);
+API(L) DispatchMessageW(const Message *);
+
+// Check both transitions and any delayed commands. Keep the actual HWND
+// supplied by the queue, including when WXE delivers arrows to the host.
+static U queued(H host, U key, U start, U end, int wide) {
+    U begin = GetTickCount(), first = 0, down = 0, up = 0, failures = 0;
+    OutputDebugStringA(wide ? "DIALOG_READY_W\n" : "DIALOG_READY_A\n");
+    do {
+        CHECK(GetTickCount() - begin < 15000);
+        Message msg;
+        if (!PeekMessageW(&msg, 0, 0, 0, 1)) {
+            Sleep(5);
+            continue;
+        }
+        int arrow = (msg.message == 0x100 || msg.message == 0x101) &&
+                    msg.w >= 0x25 && msg.w <= 0x28;
+        int press = arrow && msg.message == 0x100;
+        if (arrow) {
+            if (!down && !up) first = GetTickCount();
+            if (msg.w != key) failures |= 32;
+            if (press) {
+                if (++down != 1 || up || count || (msg.hwnd != host && msg.hwnd != radio[start]))
+                    failures |= 32;
+                OutputDebugStringA(msg.hwnd == host ? "DOWN_HOST\n" : "DOWN_RADIO\n");
+            } else {
+                if (++up != 1 || down != 1 ||
+                    (msg.hwnd != host && msg.hwnd != radio[start] && msg.hwnd != radio[end]))
+                    failures |= 32;
+                OutputDebugStringA(msg.hwnd == host ? "UP_HOST\n" : "UP_RADIO\n");
+            }
+        }
+        int used = wide ? IsDialogMessageW(host, &msg) : IsDialogMessageA(host, &msg);
+        if (!used) {
+            if (press) failures |= 2;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    } while ((!down && !up) || GetTickCount() - first < 750);
+    return failures | (down == 1 && up == 1 ? 0 : 32);
+}
+#endif
+
 static U offer(H host, U key, U start, U end, int wide) {
     for (U i = 0; i < 5; ++i)
         SendMessageW(radio[i], 0xf1, i == 0 || i == 4 || i == start, 0);
@@ -70,12 +118,21 @@ static U offer(H host, U key, U start, U end, int wide) {
     if (GetNextDlgGroupItem(host, radio[start], key == 0x25 || key == 0x26) != radio[end])
         failures |= 1;
     count = 0;
+#ifdef TEST_ARROW_KEYS
+    failures |= queued(host, key, start, end, wide);
+#else
     Message msg = {radio[start], 0x100, key, 1};
     if (!(wide ? IsDialogMessageW(host, &msg) : IsDialogMessageA(host, &msg))) failures |= 2;
+#endif
     if (GetFocus() != radio[end]) failures |= 4;
+#ifdef TEST_MANUAL
+    if (!selected(start)) failures |= 8;
+    if (count) failures |= 16;
+#else
     if (!selected(end)) failures |= 8;
     if (start == end ? count != 0 : (count != 1 || command != ids[end] || sender != radio[end]))
         failures |= 16;
+#endif
     OutputDebugStringA(failures & 1 ? "DIALOG_ROUTE_BAD\n" : "DIALOG_ROUTE_OK\n");
     OutputDebugStringA(failures & 2 ? "DIALOG_UNUSED\n" : "DIALOG_USED\n");
     OutputDebugStringA(failures & 4 ? "DIALOG_FOCUS_BAD\n" : "DIALOG_FOCUS_OK\n");
@@ -92,7 +149,12 @@ void mainCRTStartup(void) {
                               60, 60, 300, 240, 0, 0, kind.module, 0);
     CHECK(host);
     for (U i = 0; i < 5; ++i) {
-        U style = 0x50000009 | ((i == 0 || i == 1 || i == 4) ? 0x30000 : 0);
+#ifdef TEST_MANUAL
+        const U kind_bits = 4;
+#else
+        const U kind_bits = 9;
+#endif
+        U style = 0x50000000 | kind_bits | ((i == 0 || i == 1 || i == 4) ? 0x30000 : 0);
         radio[i] = CreateWindowExW(0, L"BUTTON", L"Choice", style, 10, 10 + i * 32,
                                    180, 24, host, ids[i], kind.module, 0);
         CHECK(radio[i]);
@@ -116,10 +178,17 @@ void mainCRTStartup(void) {
         CHECK(GetFocus() == radio[1] && selected(1));
         original = (Proc)SetWindowLongPtrW(radio[1], -4, (H)wants_arrows);
         CHECK(original);
-        requested = count = 0;
+        requested = received = count = 0;
+#ifdef TEST_ARROW_KEYS
+        U reserved = queued(host, 0x27, 1, 1, wide);
+        OutputDebugStringA(reserved & 2 ? "DIALOG_CALLER_DISPATCH\n" : "DIALOG_INTERNAL_DISPATCH\n");
+        failures |= reserved & ~2u; // Either dispatch path must deliver the key exactly once.
+        CHECK(received == 1);
+#else
         Message msg = {radio[1], 0x100, 0x27, 1};
         if (wide) IsDialogMessageW(host, &msg);
         else IsDialogMessageA(host, &msg);
+#endif
         CHECK(SetWindowLongPtrW(radio[1], -4, (H)original) == (H)wants_arrows);
         CHECK(requested && !count && GetFocus() == radio[1] && selected(1));
         OutputDebugStringA("DIALOG_WANTARROWS_OK\n");
