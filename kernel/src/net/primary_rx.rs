@@ -74,6 +74,11 @@ pub(super) fn announced() -> bool {
     ANNOUNCED.load(Ordering::Relaxed)
 }
 
+/// Another adapter has to show first that it tells.
+pub(crate) fn other_adapter() {
+    ANNOUNCED.store(false, Ordering::Relaxed);
+}
+
 pub(super) fn become_worker() {
     WORKER.store(current_tid(), Ordering::Release);
 }

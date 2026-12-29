@@ -25,8 +25,9 @@ fn here(address: IpAddr) -> bool {
     }
 }
 
-/// None if the thread has to look by itself.
-pub(in crate::syscall::linux) fn wakes(socket_id: u32) -> Option<Wakes> {
+/// None if the thread has to look by itself. `announced` gets whether adapters
+/// tell of frames now, if the answer depends on it.
+pub(in crate::syscall::linux) fn wakes(socket_id: u32, announced: &mut Option<bool>) -> Option<Wakes> {
     use LinuxSocketState::*;
     let entry = socket_entry(socket_id)?;
     let v4 = |ip| here(IpAddr::V4(Ipv4Addr(ip)));
@@ -48,6 +49,7 @@ pub(in crate::syscall::linux) fn wakes(socket_id: u32) -> Option<Wakes> {
         _ => return Some(Wakes::Inet(None, true)),
     };
     // Nobody but the programs repeats segments in a network of their own.
-    let rings = netns::current_id() == 0 && (local || crate::net::worker::wakes());
+    let rings = netns::current_id() == 0
+        && (local || *announced.get_or_insert_with(crate::net::worker::wakes));
     rings.then_some(Wakes::Inet(Some(source), becomes))
 }

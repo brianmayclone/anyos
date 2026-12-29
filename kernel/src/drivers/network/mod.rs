@@ -495,6 +495,7 @@ pub(crate) fn refresh_primary_identity() {
     let mac = at.and_then(|at| ADAPTERS.mac(at)).unwrap_or([0; 6]);
     if crate::net::config().mac.0 != mac {
         crate::net::select_physical_link(mac, at == Some(places::RADIO));
+        crate::net::other_adapter();
     }
     if CHANGED.swap(false, Ordering::AcqRel) {
         let others: Vec<_> = (0..places::PLACES)

@@ -33,8 +33,11 @@ pub(super) struct DataWait {
     /// The sources have to be found again after a wake: another thread can
     /// change the content of an epoll instance or connect a socket.
     changes: bool,
-    /// Signals that a signalfd of the list reports
-    signals: u64,
+    /// The signalfds of the list. Each can get other signals at any time.
+    signals: Vec<u32>,
+    /// Whether adapters announced their frames, if the list has a socket for
+    /// which that matters
+    announced: Option<bool>,
     /// The last sleep ended at once because of a signal.
     signalled: bool,
     /// Every descriptor of the list can wake the thread.
@@ -56,7 +59,8 @@ impl DataWait {
         self.list.clear();
         self.instance = None;
         self.changes = false;
-        self.signals = 0;
+        self.signals.clear();
+        self.announced = None;
         self.all_wake = true;
         self.fresh = true;
     }
@@ -119,9 +123,12 @@ impl DataWait {
             }
             FdKind::LinuxEvent { id } => self.waiter.add(Source::Event(id)) && match event::kind(id) {
                 event::Kind::Notifies => true,
-                event::Kind::Signals(set) => {
-                    self.signals |= set;
-                    true
+                event::Kind::Signals(_) => {
+                    let room = self.signals.try_reserve(1).is_ok();
+                    if room {
+                        self.signals.push(id);
+                    }
+                    room
                 }
                 event::Kind::Timer => {
                     let room = self.timers.len() < MOST_TIMERS && self.timers.try_reserve(1).is_ok();
@@ -136,7 +143,7 @@ impl DataWait {
                 }
                 event::Kind::Gone => false,
             },
-            FdKind::LinuxSocket { socket_id } => match socket::wakes(socket_id) {
+            FdKind::LinuxSocket { socket_id } => match socket::wakes(socket_id, &mut self.announced) {
                 // The end of the other side always counts, room only on demand.
                 Some(socket::Wakes::Pair { rx, tx }) => {
                     self.waiter.add(Source::Data(rx))
@@ -167,7 +174,7 @@ impl DataWait {
         if self.all_wake && crate::arch::hal::interrupts_enabled() {
             if !core::mem::take(&mut self.fresh) {
                 let until = timer_current_ticks().wrapping_add(self.longest(left));
-                let slept = self.waiter.sleep_with_signals(until, self.signals);
+                let slept = self.waiter.sleep_with_signals(until, self.signals());
                 // The caller has seen this signal and does not want it now,
                 // such as an edge-triggered one that nobody has read.
                 if !slept && core::mem::replace(&mut self.signalled, true) {
@@ -175,7 +182,7 @@ impl DataWait {
                 } else if slept {
                     self.signalled = false;
                 }
-                if self.changes {
+                if self.outdated() {
                     self.refresh();
                 }
             }
@@ -183,7 +190,7 @@ impl DataWait {
         }
         // Those that can wake the thread do so during the tick too.
         if self.waiter.changed() {
-            if self.changes {
+            if self.outdated() {
                 self.refresh();
             }
             return;
@@ -208,6 +215,18 @@ impl DataWait {
         if ids.is_empty() || core::mem::replace(&mut self.raced, true) {
             crate::net::wait_for_poll_progress();
         }
+    }
+
+    fn signals(&self) -> u64 {
+        self.signals.iter().fold(0, |set, &id| set | match event::kind(id) {
+            event::Kind::Signals(more) => more,
+            _ => 0,
+        })
+    }
+
+    /// Whether the sources have to be found again.
+    fn outdated(&self) -> bool {
+        self.changes || self.announced.is_some_and(|then| then != crate::net::worker::wakes())
     }
 
     fn longest(&self, left: Option<u32>) -> u32 {
