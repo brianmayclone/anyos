@@ -880,3 +880,22 @@ at 2833 to 3131 ms for the Inno 6.7.0 PE32 test license page and 5687 to
 5897 ms for the InstallShield demo compatibility notice. Each later frame
 still matched its reference region. Each range covers one launch only.
 These samples do not establish when the controls became responsive.
+
+Two further runs combined `--reference` and `--cancel` for the Inno 7.1.1
+fixtures identified by SHA-256 in the cancellation table. Each used a
+fresh offline overlay of clean 5ba6077909d8 with NVMe and verbose boot (V).
+Host cache state was uncontrolled.
+
+| Fixture | Host ms from Return to last differing capture start | Host ms to first matching capture end | Guest ms from launcher to child |
+| --- | ---: | ---: | ---: |
+| 7.1.1 PE32 | 3,088 | 3,406 | 302 |
+| 7.1.1 PE32+ | 4,153 | 4,509 | 672 |
+
+The sampled license page regions were identical across both fixtures.
+Use the installer hash and WXE spawn records to identify the build.
+In each run the previous capture differed and both subsequent captures
+matched. Cancellation returned 2 from the child, launcher and WXE wrapper.
+After sync returned 0 and the VM stopped, the installer hash still matched
+and the temporary executable was absent at its recorded path. Neither run
+accepted the license. A single sample per package cannot isolate the effect
+of executable architecture.
