@@ -16,6 +16,75 @@ class ReturnCatalogTests(unittest.TestCase):
         return Dialog(Session(uid, generation), browser, lifetime=10,
                       clock=lambda: 0, catalog=self.catalog)
 
+    def test_sibling_cannot_start_twice_or_adopt_a_new_instance(self):
+        first = self.login(1000, 1, 10)
+        sibling = self.login(1000, 1, 11)
+        launch = first.confirm(B, TARGET, True)
+        competing = sibling.confirm(B, TARGET, True)
+        stale = sibling.confirm(B, TARGET, True)
+        self.assertEqual(first.complete(10, launch, TARGET, FIRST), ("start", B))
+        self.assertIsNone(sibling.complete(11, competing, TARGET, SECOND))
+        self.assertTrue(first.started(launch, 22))
+        self.assertEqual(sibling.running["B"], (B, 22))
+        self.assertIsNone(sibling.complete(11, stale, TARGET, SECOND))
+        fresh = sibling.confirm(B, TARGET, True)
+        self.assertEqual(sibling.complete(11, fresh, TARGET, SECOND), ("activate", B))
+
+    def test_sibling_can_start_after_cancel_or_expiry(self):
+        for reason in ("cancel", "expiry"):
+            with self.subTest(reason=reason):
+                catalog = Installations()
+                catalog.installed[B.app] = B
+                tick = 0
+
+                def browser(number):
+                    return Dialog(Session(1000, 1), number, catalog=catalog,
+                                  lifetime=10, clock=lambda: tick)
+
+                first, sibling = browser(10), browser(11)
+                old = first.confirm(B, TARGET, True)
+                self.assertEqual(first.complete(10, old, TARGET, FIRST), ("start", B))
+                tick = 5
+                new = sibling.confirm(B, TARGET, True)
+                if reason == "cancel":
+                    first.cancel(old)
+                else:
+                    tick = 10
+                self.assertEqual(sibling.complete(11, new, TARGET, SECOND), ("start", B))
+                self.assertFalse(first.started(old, 22))
+                self.assertTrue(sibling.started(new, 23))
+                self.assertTrue(sibling.ready(new, 23))
+                self.assertEqual(sibling.take(new, 23), SECOND)
+
+    def test_same_receiver_keeps_each_dialogs_result_separate(self):
+        first = self.login(1000, 1, 10)
+        sibling = self.login(1000, 1, 11)
+        first.running["B"] = (B, 22)
+        one = first.confirm(B, TARGET, True)
+        two = sibling.confirm(B, TARGET, True)
+        self.assertEqual(first.complete(10, one, TARGET, FIRST), ("activate", B))
+        self.assertEqual(sibling.complete(11, two, TARGET, SECOND), ("activate", B))
+        self.assertTrue(first.ready(one, 22))
+        self.assertTrue(sibling.ready(two, 22))
+        self.assertIsNone(first.take(two, 22))
+        self.assertIsNone(sibling.take(one, 22))
+        self.assertEqual(sibling.take(two, 22), SECOND)
+        self.assertIsNone(sibling.take(two, 22))
+        self.assertEqual(first.take(one, 22), FIRST)
+        self.assertIsNone(first.take(one, 22))
+
+    def test_different_users_can_start_b_independently(self):
+        first = self.login(1000, 1, 10)
+        other = self.login(1001, 1, 11)
+        one = first.confirm(B, TARGET, True)
+        two = other.confirm(B, TARGET, True)
+        self.assertEqual(first.complete(10, one, TARGET, FIRST), ("start", B))
+        self.assertEqual(other.complete(11, two, TARGET, SECOND), ("start", B))
+        self.assertTrue(first.started(one, 22))
+        self.assertTrue(other.started(two, 23))
+        self.assertEqual(first.running["B"], (B, 22))
+        self.assertEqual(other.running["B"], (B, 23))
+
     def test_block_revokes_ready_and_starting_across_logins(self):
         warm = self.login(1000, 1, 10)
         cold = self.login(1001, 1, 11)
@@ -54,6 +123,7 @@ class ReturnCatalogTests(unittest.TestCase):
         current_op = current.confirm(B, TARGET, True)
         first.logout()
         self.assertFalse(sibling.bindings())
+        self.assertFalse(sibling.running)
         self.assertIsNone(sibling.take(op, 21))
         self.assertIsNone(sibling.confirm(B, TARGET, True))
         self.assertEqual(other.complete(12, other_op, TARGET, SECOND), ("start", A))

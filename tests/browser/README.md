@@ -1590,6 +1590,13 @@ the shared installation catalog.
 This models a login change within one running system. Recovery after
 a reboot still requires durable installer state.
 
+The model assumes single-instance apps and serial execution. Browsers
+of one login share the running receiver and check all pending starts
+before requesting a launch. A competing cold request fails. It cannot
+inherit a process created after confirmation. A new confirmation can
+activate that instance. Cancellation or expiry frees the start slot.
+Each dialog still owns its operation references and result bytes.
+
 The synthetic installer serializes changes to each package. Call
 `block_package` before the first file replacement. A failed save leaves
 the package blocked even if the old database entry remains. Only call

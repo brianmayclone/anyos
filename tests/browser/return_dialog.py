@@ -34,20 +34,38 @@ class _Operation:
     data: bytes = field(default=b"", repr=False)
 
 
+class _Login:
+    """One running instance per app. Each browser retains its own operations."""
+
+    def __init__(self):
+        self.running: dict[str, tuple[Install, int]] = {}
+        self.dialogs = WeakSet()
+
+    def starting(self, install, caller):
+        for dialog in self.dialogs:
+            if dialog is not caller:  # _current already checked its clock.
+                dialog.expire()
+            if any(op.phase == "starting" and op.install == install
+                   for op in dialog._pending.values()):
+                return True
+        return False
+
+
 class Installations:
     """Shared installer facts, independent of user and browser lifetimes."""
 
     def __init__(self):
         self.installed: dict[str, Install] = {}
-        self._dialogs = WeakSet()
+        self._logins: dict[Session, _Login] = {}
         self._blocked: set[str] = set()
         self._retired: set[tuple[str, str]] = set()
 
     def block_package(self, package):
         """Before replacing any files, revoke all choices for this package."""
         self._blocked.add(package)
-        for dialog in self._dialogs:
-            dialog.revoke(package)
+        for login in self._logins.values():
+            for dialog in login.dialogs:
+                dialog.revoke(package)
         for item in self.installed.values():
             if item.package == package:
                 self._retired.add((package, item.generation))
@@ -89,9 +107,10 @@ class Dialog:
         self._session = session
         self._browser = browser
         self.catalog = catalog
-        self.running: dict[str, tuple[Install, int]] = {}
+        self._login = catalog._logins.setdefault(session, _Login())
+        self._login.dialogs.add(self)
+        self.running = self._login.running
         self._pending: dict[int, _Operation] = {}
-        catalog._dialogs.add(self)
 
     def revoke(self, package):
         for op, pending in list(self._pending.items()):
@@ -128,7 +147,6 @@ class Dialog:
         return len(expired)
 
     def _current(self, op, phase):
-        # Also sweep other operations before checking competing cold starts.
         self.expire()
         pending = self._pending.get(op)
         if not pending or pending.phase != phase:
@@ -149,9 +167,7 @@ class Dialog:
         if pending.install.target != target or not isinstance(data, bytes):
             self.cancel(op)
             return None
-        if pending.instance is None and any(
-                other.phase == "starting" and other.install == pending.install
-                for other in self._pending.values()):
+        if pending.instance is None and self._login.starting(pending.install, self):
             self.cancel(op)
             return None
         pending.data = data
@@ -188,12 +204,11 @@ class Dialog:
         self._pending.pop(op, None)
 
     def logout(self):
-        login = self._session
-        if login is None:
+        if self._session is None:
             return
-        for dialog in list(self.catalog._dialogs):
-            if dialog._session == login:
-                dialog._pending.clear()
-                dialog.running.clear()
-                dialog._session = None
-                self.catalog._dialogs.discard(dialog)
+        login = self.catalog._logins.pop(self._session)
+        login.running.clear()
+        for dialog in login.dialogs:
+            dialog._pending.clear()
+            dialog._session = None
+        login.dialogs.clear()
