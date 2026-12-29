@@ -3119,7 +3119,7 @@ fn drawing_requests_name_their_graphics_contexts() {
     put32(&mut b, 4, 0x200001);
     put32(&mut b, 8, 0x400002);
     put32(&mut b, 12, 0x600003);
-    for (op, wanted) in [(72, [0x400002, 0]), (62, [0x600003, 0]), (57, [0x200001, 0x400002]), (60, [0x200001, 0]), (73, [0, 0]), (55, [0, 0])] {
+    for (op, wanted) in [(72, [0x400002, 0]), (62, [0x600003, 0]), (57, [0x200001, 0x400002]), (58, [0x200001, 0]), (60, [0x200001, 0]), (73, [0, 0]), (55, [0, 0])] {
         b[0] = op;
         assert_eq!(protocol::contexts(&b), wanted);
     }
@@ -3487,3 +3487,6 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
     assert_eq!(place((3, 25)), (3, 53));
     assert_eq!(place((0, 0)), (0, 53));
 }
+
+#[path = "x11_dashes.rs"]
+mod dashes;

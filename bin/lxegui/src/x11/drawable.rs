@@ -6,6 +6,8 @@ use alloc::{collections::BTreeMap, rc::Rc, vec, vec::Vec};
 use core::cell::RefCell;
 #[path = "angle.rs"]
 mod angle;
+#[path = "dashes.rs"]
+mod dashes;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -47,6 +49,7 @@ impl Rect {
 
 /// GTK double-buffers into pixmaps and copies only damaged rectangles.
 pub(super) struct GraphicsContext {
+    dashes: dashes::Dashes,
     pub color: u32,
     background: u32,
     alpha_mask: u32,
@@ -86,6 +89,7 @@ fn alpha_mask(depth: u8) -> u32 {
 impl GraphicsContext {
     pub fn for_depth(depth: u8) -> Self {
         Self {
+            dashes: Default::default(),
             color: alpha_mask(depth),
             background: 1 | alpha_mask(depth),
             alpha_mask: alpha_mask(depth),
@@ -105,61 +109,67 @@ impl GraphicsContext {
         }
     }
 
-    pub fn change(&mut self, mask: u32, values: &[u8]) -> Result<()> {
-        if let Some(function) = value(mask, values, 1)? {
-            if function > 15 {
-                return Err("invalid raster function");
+    pub fn change(&mut self, mask: u32, values: &[u8]) -> core::result::Result<(), (u8, u32)> {
+        if values.len() != 4 * mask.count_ones() as usize {
+            return Err((16, 0)); // BadLength
+        }
+        let field = |bit| value(mask, values, bit).ok().flatten();
+        for (bit, max) in [(1, 15), (1 << 8, 3), (1 << 22, 1)] {
+            if let Some(bad) = field(bit).filter(|v| *v > max) {
+                return Err((2, bad)); // BadValue
             }
+        }
+        self.dashes.change(field).map_err(|bad| (2, bad))?;
+        if let Some(function) = field(1) {
             self.function = function as u8;
         }
-        if let Some(planes) = value(mask, values, 2)? {
+        if let Some(planes) = field(2) {
             self.planes = planes;
         }
-        if let Some(color) = value(mask, values, 4)? {
+        if let Some(color) = field(4) {
             self.color = color | self.alpha_mask;
         }
-        if let Some(bg) = value(mask, values, 8)? {
+        if let Some(bg) = field(8) {
             self.background = bg | self.alpha_mask;
         }
-        if let Some(rule) = value(mask, values, 1 << 9)? {
+        if let Some(rule) = field(1 << 9) {
             self.winding = rule != 0;
         }
-        if let Some(mode) = value(mask, values, 1 << 22)? {
-            if mode > 1 { return Err("invalid arc mode"); }
+        if let Some(mode) = field(1 << 22) {
             self.chord = mode == 0;
         }
-        if let Some(exposures) = value(mask, values, 1 << 16)? {
+        if let Some(exposures) = field(1 << 16) {
             self.exposures = exposures != 0;
         }
-        if let Some(style) = value(mask, values, 1 << 8)? {
-            if style > 3 { return Err("invalid fill style"); }
+        if let Some(style) = field(1 << 8) {
             self.fill_style = style as u8;
         }
-        if let Some(tile) = value(mask, values, 1 << 10)? {
+        if let Some(tile) = field(1 << 10) {
             self.tile = tile;
         }
-        if let Some(stipple) = value(mask, values, 1 << 11)? {
+        if let Some(stipple) = field(1 << 11) {
             self.stipple = stipple;
         }
-        if let Some(x) = value(mask, values, 1 << 12)? {
+        if let Some(x) = field(1 << 12) {
             self.pattern_origin.0 = x as i16 as i32;
         }
-        if let Some(y) = value(mask, values, 1 << 13)? {
+        if let Some(y) = field(1 << 13) {
             self.pattern_origin.1 = y as i16 as i32;
         }
-        if let Some(x) = value(mask, values, 1 << 17)? {
+        if let Some(x) = field(1 << 17) {
             self.origin.0 = x as i16 as i32;
         }
-        if let Some(y) = value(mask, values, 1 << 18)? {
+        if let Some(y) = field(1 << 18) {
             self.origin.1 = y as i16 as i32;
         }
-        if value(mask, values, 1 << 19)? == Some(0) {
+        if field(1 << 19) == Some(0) {
             self.clips = None;
         }
         Ok(())
     }
 
     pub fn copy_from(&mut self, other: &Self, mask: u32) {
+        self.dashes.copy_from(&other.dashes, mask);
         if mask & 1 != 0 {
             self.function = other.function;
         }
@@ -423,16 +433,24 @@ impl Surface {
             }
         }
     }
-    /// Zero-width solid PolySegment (including the last pixel).
+    fn point(&mut self, x: i32, y: i32, color: u32, gc: &GraphicsContext) {
+        gc.clipped(Rect::new(x, y, 1, 1), |_| {
+            let pixel = &mut self.pixels[y as usize * self.w as usize + x as usize];
+            *pixel = if gc.plain_copy() { color } else { gc.pixel(color, *pixel) };
+        });
+    }
+
+    /// Zero-width PolySegment (including the last pixel).
     pub fn segment(&mut self, seg: &[u8], gc: &GraphicsContext) {
         self.line(
             (coord(seg, 0), coord(seg, 2)),
             (coord(seg, 4), coord(seg, 6)),
-            gc,
+            gc, 0, true,
         );
     }
 
-    fn line(&mut self, (mut x, mut y): (i32, i32), (tx, ty): (i32, i32), gc: &GraphicsContext) {
+    fn line(&mut self, (mut x, mut y): (i32, i32), (tx, ty): (i32, i32),
+            gc: &GraphicsContext, mut distance: u64, last: bool) {
         if x.max(tx) < 0
             || y.max(ty) < 0
             || x.min(tx) >= self.w as i32
@@ -444,15 +462,15 @@ impl Surface {
         let (sx, sy) = ((tx - x).signum(), (ty - y).signum());
         let mut err = dx + dy;
         loop {
+            let end = (x, y) == (tx, ty);
+            if end && !last { break; }
             if x >= 0 && y >= 0 && x < self.w as i32 && y < self.h as i32 {
-                gc.clipped(Rect::new(x, y, 1, 1), |_| {
-                    let pixel = &mut self.pixels[y as usize * self.w as usize + x as usize];
-                    *pixel = if gc.plain_copy() { gc.color } else { gc.pixel(gc.color, *pixel) };
-                });
+                if let Some(color) = gc.dashes.color(distance, gc) {
+                    self.point(x, y, color, gc);
+                }
             }
-            if (x, y) == (tx, ty) {
-                break;
-            }
+            if end { break; }
+            distance += 1;
             let twice = err * 2;
             if twice >= dy {
                 err += dy;
@@ -527,14 +545,15 @@ impl Surface {
                     let (x, y) = (coord(r, 0), coord(r, 2));
                     let right = x + i32::from(word(r, 4));
                     let bottom = y + i32::from(word(r, 6));
+                    let (w, h) = (u64::from(x.abs_diff(right)), u64::from(y.abs_diff(bottom)));
                     // Shared vertices must only be combined once for XOR.
                     if x == right || y == bottom {
-                        self.line((x, y), (right, bottom), gc);
+                        self.line((x, y), (right, bottom), gc, 0, true);
                     } else {
-                        self.line((x, y), (right - 1, y), gc);
-                        self.line((right, y), (right, bottom - 1), gc);
-                        self.line((right, bottom), (x + 1, bottom), gc);
-                        self.line((x, bottom), (x, y + 1), gc);
+                        self.line((x, y), (right - 1, y), gc, 0, true);
+                        self.line((right, y), (right, bottom - 1), gc, w, true);
+                        self.line((right, bottom), (x + 1, bottom), gc, w + h, true);
+                        self.line((x, bottom), (x, y + 1), gc, 2 * w + h, true);
                     }
                 }
                 return Ok(());
@@ -551,6 +570,7 @@ impl Surface {
         if mode > 1 || (b.len() - start) % 4 != 0 {
             return Err("invalid coordinate mode or point count");
         }
+        let mut distance = 0;
         let mut previous = (0, 0);
         let mut points = Vec::new();
         for (i, p) in b[start..].chunks_exact(4).enumerate() {
@@ -561,8 +581,15 @@ impl Surface {
                 point.1 = (point.1 + previous.1) as i16 as i32;
             }
             match b[0] {
-                64 => self.line(point, point, gc),
-                65 if i != 0 => self.line(previous, point, gc),
+                64 if (point.0 as u32) < self.w as u32 && (point.1 as u32) < self.h as u32 => {
+                    self.point(point.0, point.1, gc.color, gc);
+                }
+                65 if i != 0 => {
+                    let last = start + (i + 1) * 4 == b.len()
+                        && (i == 1 || point != (coord(b, start), coord(b, start + 2)));
+                    self.line(previous, point, gc, distance, last);
+                    distance += u64::from(previous.0.abs_diff(point.0).max(previous.1.abs_diff(point.1)));
+                }
                 69 => points.push(point),
                 _ => {}
             }
@@ -728,7 +755,7 @@ impl Drawables {
             peer(base).unwrap_or(self).get(drawable).map_err(|_| error(seq, 9, 55, drawable))?.depth
         };
         let mut gc = GraphicsContext::for_depth(depth);
-        gc.change(id(b, 12), &b[16..]).map_err(|_| error(seq, 16, 55, 0))?;
+        gc.change(id(b, 12), &b[16..]).map_err(|(code, bad)| error(seq, code, 55, bad))?;
         Ok(gc)
     }
 

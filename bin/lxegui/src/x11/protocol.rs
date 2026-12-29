@@ -642,7 +642,7 @@ pub(super) fn reparent(
 pub(super) fn contexts(b: &[u8]) -> [u32; 2] {
     let at = |offset: usize| if b.len() >= offset + 4 { id(b, offset) } else { 0 };
     match b[0] {
-        56 | 59 | 60 => [at(4), 0],
+        56 | 58..=60 => [at(4), 0],
         57 => [at(4), at(8)],
         62 | 63 => [at(12), 0],
         64..=72 | 74..=77 => [at(8), 0],

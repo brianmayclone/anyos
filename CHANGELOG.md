@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- LXE supports X11 SetDashes and draws dashed zero-width lines, segments and rectangles (#2608).
+
 - Added [executable path truncation checks](docs/wxe/dlls.md#truncated-executable-paths) for both Windows program widths (#2605).
 
 - Compared GetPixel results with [window updates with and without GdiFlush](docs/wxe/dlls.md#retained-window-dc-and-bitblt) on 32-bit and 64-bit Windows programs (#2609).
