@@ -151,6 +151,34 @@ static U offer(H host, U key, U start, U end, int wide) {
     return failures;
 }
 
+#ifdef TEST_ARROW_TAB
+API(int) GetWindowLongW(H, int);
+API(H) GetNextDlgTabItem(H, H, int);
+
+// The outside groups provide stable anchors on both sides of the selection.
+static U tab_return(H host, U index, int wide) {
+    U failures = 0;
+    for (U i = 0; i < 5; ++i) {
+        int stop = !!(GetWindowLongW(radio[i], -16) & 0x10000);
+        if (stop != (i == 0 || i == 4 || i == index)) failures |= 32;
+    }
+    H forward = GetNextDlgTabItem(host, radio[0], 0);
+    H backward = GetNextDlgTabItem(host, radio[4], 1);
+    if (forward != radio[index] || backward != radio[index]) failures |= 64;
+    SetFocus(radio[0]);
+    CHECK(GetFocus() == radio[0] && selected(index));
+    count = 0;
+    Message msg = {radio[0], 0x100, 9, 1};
+    int used = wide ? IsDialogMessageW(host, &msg) : IsDialogMessageA(host, &msg);
+    if (!used || GetFocus() != radio[index] || !selected(index) || count) failures |= 128;
+    OutputDebugStringA(failures & 32 ? "DIALOG_STYLE_BAD\n" : "DIALOG_STYLE_OK\n");
+    OutputDebugStringA(forward == radio[index] ? "DIALOG_FORWARD_OK\n" : "DIALOG_FORWARD_BAD\n");
+    OutputDebugStringA(backward == radio[index] ? "DIALOG_BACK_OK\n" : "DIALOG_BACK_BAD\n");
+    OutputDebugStringA(failures & 128 ? "DIALOG_TAB_BAD\n" : "DIALOG_TAB_OK\n");
+    return failures;
+}
+#endif
+
 void mainCRTStartup(void) {
     const struct { U style; void *proc; int a, b; H module, icon, cursor, brush; const W *menu, *name; }
         kind = {.proc = proc, .module = GetModuleHandleW(0), .name = L"ArrowGroup"};
@@ -196,8 +224,20 @@ void mainCRTStartup(void) {
         CHECK(!IsWindowVisible(label) && IsWindowEnabled(label));
         OutputDebugStringA("DIALOG_LABEL_HIDDEN\n");
 #endif
+#ifdef TEST_ARROW_TAB
+        for (U i = 0; i < 5; ++i)
+            SendMessageW(radio[i], 0xf1, i == 0 || i == 1 || i == 4, 0);
+        OutputDebugStringA("DIALOG_INITIAL\n");
+        failures |= tab_return(host, 1, wide);
+#endif
         failures |= offer(host, 0x27, 1, 2, wide); // Right
+#ifdef TEST_ARROW_TAB
+        failures |= tab_return(host, 2, wide);
+#endif
         failures |= offer(host, 0x25, 2, 1, wide); // Left
+#ifdef TEST_ARROW_TAB
+        failures |= tab_return(host, 1, wide);
+#endif
         failures |= offer(host, 0x28, 3, 1, wide); // Down wraps
         failures |= offer(host, 0x26, 1, 3, wide); // Up wraps
         OutputDebugStringA("DIALOG_DISABLED_PEER\n");
