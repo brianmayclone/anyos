@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps IMAP response lines out of downloaded messages and rejects failed or missing downloads (#2615).
+
 - anyMail corrects attachment indicators when opening a message or running filters downloads its full content over IMAP (#2613).
 
 - MXE supplies UTC time zone data when the system file is missing. calibre 9.21.0 reached its setup wizard in an offline ARM64 test.

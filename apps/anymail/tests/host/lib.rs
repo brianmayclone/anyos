@@ -731,3 +731,8 @@ fn downloaded_body_only_changes_its_own_attachment_bit() {
     unified::apply_attachment(&mut rows, source.inbox_account.as_deref(), source.uid, plain.body_flags(source.flags));
     assert_eq!(rows[1].flags, FLAG_SEEN | FLAG_FLAGGED);
 }
+
+#[cfg(test)]
+mod imap_fetch;
+#[cfg(test)]
+use imap_fetch::{applog, mail, oauth};

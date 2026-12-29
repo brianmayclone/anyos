@@ -283,50 +283,10 @@ impl ImapClient {
 
     /// Fetch the full body of a message by UID.
     pub fn fetch_body(&mut self, uid: u32) -> Result<Vec<u8>, ImapError> {
-        let cmd = alloc::format!("UID FETCH {} (BODY.PEEK[])", uid);
-        let tag = self.next_tag();
-        let tag_str = alloc::format!("A{:04}", tag);
-
-        self.send_tagged(&tag_str, &cmd)?;
-
-        // Read until we find the tagged response
-        let mut body_data = Vec::new();
-        let mut reading_literal = false;
-        let mut literal_remaining: usize = 0;
-
-        loop {
-            if reading_literal && literal_remaining > 0 {
-                // Read literal data
-                let chunk = self.stream_mut()?.recv_exact(literal_remaining)?;
-                body_data.extend_from_slice(&chunk);
-                literal_remaining = 0;
-                reading_literal = false;
-                continue;
-            }
-
-            let line = self.stream_mut()?.recv_line()?;
-
-            // Check if this is the tagged response
-            if line.starts_with(&tag_str) {
-                crate::applog::trace(&alloc::format!("IMAP S: {} [body {} bytes]", line, body_data.len()));
-                break;
-            }
-
-            // Check for literal size indicator {NNN}
-            if let Some(lit_size) = extract_literal_size(&line) {
-                reading_literal = true;
-                literal_remaining = lit_size;
-                continue;
-            }
-
-            // Accumulate header lines as body data too
-            if !line.starts_with("*") || body_data.is_empty() {
-                body_data.extend_from_slice(line.as_bytes());
-                body_data.push(b'\n');
-            }
-        }
-
-        Ok(body_data)
+        self.fetch_bodies(&alloc::format!("{}", uid))?
+            .into_iter()
+            .find_map(|(id, body)| (id == uid).then_some(body))
+            .ok_or_else(|| ImapError::ParseError(String::from("Missing body for requested UID")))
     }
 
     /// Fetch the full bodies of several messages with one command.
@@ -342,21 +302,30 @@ impl ImapClient {
         let mut out: Vec<(u32, Vec<u8>)> = Vec::new();
         loop {
             let line = self.stream_mut()?.recv_line()?;
-            if line.starts_with(&tag_str) {
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() == Some(tag_str.as_str()) {
                 crate::applog::trace(&alloc::format!("IMAP S: {} [{} bodies]", line, out.len()));
+                if !fields.next().is_some_and(|status| status.eq_ignore_ascii_case("OK")) {
+                    return Err(ImapError::ServerError(line));
+                }
                 return Ok(out);
             }
             // `* n FETCH (UID u BODY[] {size}` followed by the message.
             let Some(size) = extract_literal_size(&line) else { continue };
-            let mut uid = extract_fetch_field(&line, "UID").and_then(|u| u.trim().parse::<u32>().ok());
             let data = self.stream_mut()?.recv_exact(size)?;
-            // Rest of the response line; some servers put the UID here.
+            // Consume the whole literal even for unrelated responses. A UID
+            // may precede the body or follow it on the closing line.
             let tail = self.stream_mut()?.recv_line()?;
-            if uid.is_none() {
-                uid = extract_fetch_field(&tail, "UID").and_then(|u| u.trim().parse::<u32>().ok());
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() != Some("*") || !fields.nth(1).is_some_and(|s| s.eq_ignore_ascii_case("FETCH")) {
+                continue;
             }
-            if let Some(u) = uid {
-                out.push((u, data));
+            if !line.split_ascii_whitespace().rev().nth(1)
+                .is_some_and(|s| s.trim_start_matches('(').eq_ignore_ascii_case("BODY[]")) {
+                continue;
+            }
+            if let Some(uid) = body_uid(&line).or_else(|| body_uid(&tail)) {
+                out.push((uid, data));
             }
         }
     }
@@ -838,6 +807,12 @@ fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
     }
 
     SpecialUse::None
+}
+
+fn body_uid(line: &str) -> Option<u32> {
+    let mut fields = line.split_ascii_whitespace();
+    fields.find(|s| s.trim_start_matches('(').eq_ignore_ascii_case("UID"))?;
+    fields.next()?.trim_end_matches(')').parse().ok()
 }
 
 fn extract_fetch_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
