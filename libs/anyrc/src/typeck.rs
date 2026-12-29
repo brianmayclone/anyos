@@ -211,6 +211,8 @@ pub struct TypeChecker<'a> {
     immutable_bindings: HashSet<DefId>,
     shared_slice_conversions: Vec<(TyKind, Span)>,
     fn_sigs: HashMap<DefId, (Vec<TyKind>, TyKind)>,
+    // FnPtr stores only parameters and return type, without ABI or safety.
+    plain_rust_fns: HashSet<DefId>,
     struct_defs: HashMap<DefId, Vec<(Symbol, TyKind)>>,
     /// Inherent impl methods keyed by the concrete self type DefId.
     impl_methods_by_type: HashMap<DefId, Vec<(Symbol, DefId)>>,
@@ -340,6 +342,7 @@ impl<'a> TypeChecker<'a> {
             immutable_bindings: HashSet::new(),
             shared_slice_conversions: Vec::new(),
             fn_sigs: HashMap::new(),
+            plain_rust_fns: HashSet::new(),
             struct_defs: HashMap::new(),
             impl_methods_by_type: HashMap::new(),
             impl_self_ty_by_method: HashMap::new(),
@@ -1683,13 +1686,17 @@ impl<'a> TypeChecker<'a> {
                 let then_ty = self.check_block(then_block);
                 if let Some(else_e) = else_expr {
                     let else_ty = self.check_expr(else_e);
-                    self.unify_with_context(
-                        &then_ty,
-                        &else_ty,
-                        expr.span,
-                        "checking if branch types",
-                    );
-                    then_ty
+                    if let Some(pointer) = self.branch_fn_pointer(&then_ty, &else_ty) {
+                        pointer
+                    } else {
+                        self.unify_with_context(
+                            &then_ty,
+                            &else_ty,
+                            expr.span,
+                            "checking if branch types",
+                        );
+                        then_ty
+                    }
                 } else {
                     TyKind::Unit
                 }

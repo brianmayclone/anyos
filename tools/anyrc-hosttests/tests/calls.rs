@@ -2,6 +2,14 @@
 mod common;
 
 common::runs! {
+    choose_function = 1234, r#"
+        fn first(a: &str, b: &str, x: u32, y: u32) -> u32 { a.len() as u32 * 10 + x }
+        fn second(a: &str, b: &str, x: u32, y: u32) -> u32 { b.len() as u32 * 10 + y }
+        fn choose(flag: bool) -> u32 {
+            let call = if flag { first } else { second };
+            call("a", "bbb", 2, 4)
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 { choose(true) * 100 + choose(false) }"#;
     pair = 2345, r#"
         fn halves(v: u32) -> (u32, u32) { (v / 100, v % 100) }
         #[no_mangle] pub extern "C" fn probe() -> u32 { let (a, b) = halves(2345); a * 100 + b }"#;

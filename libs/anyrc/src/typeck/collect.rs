@@ -486,6 +486,11 @@ impl<'a> TypeChecker<'a> {
                     .as_ref()
                     .map(|t| self.hir_ty_to_ty(t))
                     .unwrap_or(TyKind::Unit);
+                if !f.is_unsafe && f.abi.is_none() && f.generics.params.is_empty()
+                    && self.current_self_ty.is_none()
+                {
+                    self.plain_rust_fns.insert(f.def_id);
+                }
                 self.fn_sigs.insert(f.def_id, (params, ret));
                 if !self.current_fn_bounds.is_empty() {
                     let bounds = self.current_fn_bounds.iter().map(|(index, bound)| (*index, bound.clone()));

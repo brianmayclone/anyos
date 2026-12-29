@@ -6597,3 +6597,19 @@ fn later_qualified_alias_rejects_the_local_type() {
         mod provider { pub type Word = u32; }
     "#, "type mismatch");
 }
+
+#[test]
+fn if_function_items_require_matching_signatures() {
+    for other in [
+        "fn b(x: bool) -> u32 { 0 }",
+        "fn b(x: u32) -> bool { true }",
+        "fn b() -> u32 { 0 }",
+        r#"extern "C" fn b(x: u32) -> u32 { x }"#,
+    ] {
+        assert_type_error(&format!(r#"
+            fn a(x: u32) -> u32 {{ x }}
+            {other}
+            fn choose(flag: bool) {{ let f = if flag {{ a }} else {{ b }}; }}
+        "#), "type mismatch");
+    }
+}
