@@ -3058,6 +3058,7 @@
     "evidence": [
       "tests/network/replug.py",
       "tests/network/download.py",
+      "tests/drivers/virtio_link.rs",
       "tests/power/README.md"
     ],
     "basis": "anyos",

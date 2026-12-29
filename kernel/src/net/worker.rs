@@ -52,6 +52,8 @@ pub extern "C" fn run() {
         let now = timer_current_ticks();
         if now.wrapping_sub(links) >= (timer_frequency_hz() / 10) as u32 {
             links = now;
+            #[cfg(target_arch = "x86_64")]
+            crate::drivers::network::virtio_net::refresh_link(now, timer_frequency_hz() as u32);
             crate::drivers::network::refresh_links();
             #[cfg(target_arch = "x86_64")]
             crate::drivers::network::tend((u64::from(now) * 1000 / timer_frequency_hz()) as u32);

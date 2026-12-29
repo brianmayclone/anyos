@@ -25,6 +25,27 @@ impl Host {
         Self { generation: registry.hosts[index].generation }
     }
 
+    /// For the thread that looks after all controllers: the same as `attend`,
+    /// but a slow answer of the controller keeps nobody else waiting.
+    pub(super) fn look(index: usize) {
+        let (host, op) = {
+            let mut guard = XHCI_CTRL.lock();
+            if !guard.hosts.get_mut(index).is_some_and(XhciController::due) {
+                return;
+            }
+            (Self::of(&guard, index), guard.hosts[index].op_base)
+        };
+        if rd32(op, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+            // Again under the lock: it may have been started anew meanwhile.
+            let _ = host.with(|ctrl| {
+                if rd32(ctrl.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+                    ctrl.switch_off("stopped by itself");
+                }
+                Ok(())
+            });
+        }
+    }
+
     pub(super) fn with<R>(self, action: impl FnOnce(&mut XhciController) -> ResultHC<R>) -> ResultHC<R> {
         let mut guard = XHCI_CTRL.lock();
         // PCI removal can move another host into the former vector slot.
@@ -267,15 +288,20 @@ impl XhciController {
         done(self)
     }
 
+    /// Whether the register that tells of a stopped controller is due again.
+    /// Reading it takes much longer than a look at the reports, above all in a
+    /// virtual machine. Once in a millisecond is enough. Early in the start the
+    /// clock may stand still.
+    fn due(&mut self) -> bool {
+        let now = crate::arch::x86::pit::get_ticks64();
+        let due = now == 0 || now != core::mem::replace(&mut self.looked, now);
+        due && !self.halted
+    }
+
     /// As `tend`, for all who wait without the lock. Nothing else would tell
     /// that the controller stopped, a keyboard would only fall silent.
     pub(super) fn attend(&mut self) -> ResultHC<()> {
-        // Reading a register takes much longer than a look at the reports, above
-        // all in a virtual machine. Once in a millisecond is enough. Early in the
-        // start the clock may stand still.
-        let now = crate::arch::x86::pit::get_ticks64();
-        let look = now == 0 || now != core::mem::replace(&mut self.looked, now);
-        if look && !self.halted && rd32(self.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+        if self.due() && rd32(self.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
             self.switch_off("stopped by itself");
         }
         self.tend();
