@@ -170,6 +170,23 @@ class InstallerTimes(unittest.TestCase):
             with self.subTest(program=bad), self.assertRaises(RuntimeError):
                 nsis.timings(setup + bad + remove, phases, entry)
 
+    def test_nsis_service_records_between_spawns(self):
+        launcher = spawn(1, nsis.REMOVE, 1)
+        worker = spawn(1, "Un.exe", 2)
+        registry = b"[1] wxe svc 0x0336 rip=0x1\n"
+        language = b"[1] wxe svc 0x0322 rip=0x2\n"
+        other = b"[1] wxe svc 0x02a8 rip=0x3\n"
+        before = registry + launcher + ended(1, 1)
+        after = worker + language + ended(1, 2)
+        self.assertIsNone(nsis.removal_services(before + after))
+        self.assertEqual(nsis.removal_services(before + other + after),
+                         {"total": 1, "registry": 0, "language": 0})
+        records = registry * 2 + language + other + b"wxe svc 0x03360 invalid\n"
+        self.assertEqual(nsis.removal_services(before + records + after),
+                         {"total": 4, "registry": 2, "language": 1})
+        with self.assertRaises(RuntimeError):
+            nsis.removal_services(after + before)
+
     def test_nsis_worker_timing_is_independent_of_launcher_exit(self):
         phases = b"init 1\ninstall 2\ninstalled 3\nuninit 35\nremove 36\nremoved 37\n"
         start = spawn(1, nsis.SETUP, 1) + ended(4, 1) + spawn(10, nsis.REMOVE, 2)

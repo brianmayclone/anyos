@@ -720,6 +720,16 @@ The same 153 registry and 51 language records account for the difference.
 Setup took longer in the optimized run. One pair cannot establish a
 general speed change.
 
+The probe reports total, registry and desktop language service records
+between the two spawn positions in the serial log. These records carry
+no process ID. Other processes may contribute. If the interval contains
+no service records, the probe prints `None` because tracing may be off.
+
+A further fresh baseline run with the same installer again logged
+227 records (153 registry, 51 language). Removal took 2,954 guest ms,
+including 881 ms before worker spawn and 1,085 ms between the delete
+section markers. The service counts alone cannot explain this variation.
+
 ### Checking NSIS removal paths (#2703)
 
 After sync and VM stop the probe requires the installation directory

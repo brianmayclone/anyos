@@ -89,6 +89,18 @@ def timings(log, records, entry=None):
             "delete_section": deleted - delete, "uninstall_total": max(child.end, remove.end) - remove.start}
 
 
+def removal_services(log):
+    """Count logged records between spawns. The trace has no process IDs."""
+    start = process(log, REMOVE).spawn_offset
+    stop = process(log, "Un.exe").spawn_offset
+    check(start < stop, "temporary uninstaller preceded launcher")
+    services = re.findall(rb"wxe svc 0x([0-9a-f]{4}) ", log[start:stop])
+    if not services:
+        return None
+    return {"total": len(services), "registry": services.count(b"0336"),
+            "language": services.count(b"0322")}
+
+
 def worker_path(log):
     workers = re.findall(rb"wxe spawn: '([^'\r\n]+/Temp/~nsu[^/']+\.tmp/Un\.exe)' -> T\d+ ", log)
     check(len(workers) == 1, "expected a unique temporary uninstaller path")
@@ -243,6 +255,7 @@ def main():
     (out / "times.txt").write_bytes(files[marker])
     log = guest.log.read_bytes()
     print("Guest milliseconds", timings(log, files[marker], entry))
+    print("WXE service records before worker spawn", removal_services(log))
     print("Paths after sync and VM stop", removal_paths(disk, log))
     print("Matching wininit.ini deletion records", deletion_counts(log, records))
 
