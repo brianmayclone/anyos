@@ -360,6 +360,13 @@ pub fn lookup_uid(uid: u16) -> Option<UserEntry> {
     None
 }
 
+/// The user with the home folder `/Users/NAME`.
+pub(crate) fn owner_of_home(name: &str) -> Option<u16> {
+    let users = USERS.lock();
+    let mut used = users.iter().filter(|user| user.used);
+    used.find(|user| user.homedir_str().strip_prefix("/Users/").is_some_and(|home| home.eq_ignore_ascii_case(name))).map(|user| user.uid)
+}
+
 /// Look up the primary gid for a given uid. An unknown account has a group of
 /// its own: group 0 stands for administrators.
 pub fn lookup_gid_for_uid(uid: u16) -> u16 {

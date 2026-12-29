@@ -146,6 +146,8 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
     if abs == "/" {
         return String::from(if root.is_empty() { "/" } else { root });
     }
+    let one = user_folders::one_name(abs);
+    let abs = one.as_deref().unwrap_or(abs);
     let bound = mounts::translate(abs);
     let suffix = bound.as_deref().unwrap_or(abs);
     let mut path = String::with_capacity(root.len() + suffix.len());
@@ -309,6 +311,12 @@ fn linux_resolve_cache_put(
     allow_missing_final: bool,
     result: Result<String, i32>,
 ) {
+    // A miss can lie behind a link into the folders of the user.
+    let own = result.as_ref().map_or_else(
+        |_| path.strip_prefix(rootfs.as_str()).is_some_and(|local| local.starts_with("/home/")),
+        |found| user_folders::shared(found),
+    );
+    if own { return; }
     let index = Resolved::bucket(&path);
     let item = LxeResolveCacheEntry { generation, rootfs, path, follow_last, allow_missing_final, result };
     let mut cache = LXE_RESOLVE_CACHE.lock();
@@ -328,6 +336,7 @@ fn linux_negative_path_cache_contains(generation: u64, rootfs: &str, path: &str)
 }
 
 fn linux_negative_path_cache_put(removals: u64, generation: u64, rootfs: &str, path: &str) {
+    if user_folders::shared(path) { return; }
     let index = Negative::bucket(path);
     let item = LxeNegativePathEntry { generation, rootfs: String::from(rootfs), path: String::from(path) };
     let mut cache = LXE_NEGATIVE_PATH_CACHE.lock();
@@ -495,7 +504,9 @@ pub(super) fn linux_resolve_link_target(
     for component in remaining {
         path = linux_join_path(&path, component);
     }
-    crate::fs::path::normalize(&path)
+    let path = crate::fs::path::normalize(&path);
+    let one = path.strip_prefix(rootfs).and_then(user_folders::one_name);
+    one.map_or(path, |name| if rootfs == "/" { name } else { alloc::format!("{rootfs}{name}") })
 }
 
 pub(super) fn linux_log_path_error(
@@ -608,7 +619,9 @@ fn named_identity(path: &str) -> (u64, u64) {
         return node.identity();
     }
     if let Some(crate::fs::vfs::tmpfs::Route::Disk { backing, .. }) = mounts::private_mount(path) {
-        let dev = if backing.starts_with(LXE_ROOTFS) { 0x1cf } else { 1 };
+        // Programs that look for the trash or move files expect the disk of
+        // the home folder in all of it.
+        let dev = if backing.starts_with(LXE_ROOTFS) || user_folders::shared(path) { 0x1cf } else { 1 };
         return (dev, linux_path_inode(&backing));
     }
     let dev = if path.starts_with(LXE_ROOTFS) {

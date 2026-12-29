@@ -1067,7 +1067,7 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
 /// Follow ancestors in the Linux namespace before selecting a mount for
 /// a directory-entry operation. Never follow the final entry itself.
 fn namespace_entry(path: String) -> Result<String, i32> {
-    if mounts::current().is_some() {
+    if mounts::current().is_some() || user_folders::in_home(&path) {
         return linux_resolve_translated_path(&path, false, true);
     }
     let root = current_linux_rootfs();

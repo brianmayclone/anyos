@@ -19,6 +19,7 @@ mod fb;
 mod fifo;
 mod fs;
 mod utime;
+mod user_folders;
 mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
@@ -35,6 +36,7 @@ mod mqueue;
 mod memory;
 mod mounts;
 pub(crate) mod loopdev;
+pub(crate) use user_folders::in_home;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;

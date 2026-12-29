@@ -6,6 +6,7 @@ use anyos_std::fs;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub mod administrator;
+mod user_folders;
 
 const DIRECTORY: u32 = 1;
 /// The mode of folders without an explicit one. Everybody can write there.
@@ -38,7 +39,9 @@ pub fn prepare(config: &LxeConfig, uid: u16, gid: u16) {
     }
     let home = format!("{}/home", config.rootfs);
     let owner = if uid == 0 { (ADMINISTRATOR, ADMINISTRATOR) } else { (uid, gid) };
-    hand_over(format!("{home}/lxe-{uid}"), owner);
+    let own = format!("{home}/lxe-{uid}");
+    hand_over(own.clone(), owner);
+    user_folders::prepare(&own, owner);
     // Android programs of root make their folder with the rights of root.
     if uid != 0 {
         hand_over(format!("{home}/axe-{uid}"), owner);

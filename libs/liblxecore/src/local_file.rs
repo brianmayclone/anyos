@@ -75,9 +75,8 @@ pub fn application(config: &LxeConfig, package: &str) -> Option<String> {
         .find_map(|entry| crate::desktop::bundle(entry))
 }
 
-/// Puts a program from the folders of the user into the Linux home folder of
-/// the account and marks it as a program there. Linux programs see nothing
-/// else of the user. Returns its Linux path.
+/// Marks a file as a program and returns its Linux path. From other places than
+/// the folders of the user it is copied into the Linux home folder first.
 #[cfg(not(feature = "host"))]
 pub fn take_in(config: &LxeConfig, path: &str) -> Result<String, &'static str> {
     use crate::{homes, rootfs};
@@ -93,6 +92,19 @@ pub fn take_in(config: &LxeConfig, path: &str) -> Result<String, &'static str> {
         if matches!(child, 0 | u32::MAX) || anyos_std::process::waitpid(child) != 0 || !homes::ready(config, uid) {
             return Err("The Linux home folder of this account is missing or other accounts can change it.");
         }
+    }
+    use anyos_std::user_dirs::linux;
+    let own = anyos_std::user_dirs::account().and_then(|account| linux::shown(path, &account));
+    if let Some(inside) = own {
+        if inside.contains(|c: char| matches!(c, '"' | '\\') || c.is_control()) {
+            return Err("Rename the folder. Its name contains signs that Linux programs cannot use.");
+        }
+        // Of the administrator, too: its Linux programs own these folders.
+        return if anyos_std::fs::chmod(path, crate::posix::encode(0o755, false)) == 0 {
+            Ok(inside)
+        } else {
+            Err("This file cannot be marked as a program.")
+        };
     }
     let folder = alloc::format!("/home/lxe-{uid}/.local/share/anyos-opened");
     let inside = alloc::format!("{folder}/{name}");

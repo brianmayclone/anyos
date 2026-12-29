@@ -129,6 +129,9 @@ pub(super) fn translate(path: &str) -> Option<String> {
 // Until the VFS provides stable directory handles, do not rename a bound
 // root or its ancestors in the namespace that owns the binding.
 pub(super) fn busy(native: &str) -> bool {
+    if user_folders::fixed(native) {
+        return true;
+    }
     let Some(ns) = current() else { return false };
     let path = linux_strip_rootfs(native);
     let table = ns.bindings.lock();
@@ -324,6 +327,17 @@ fn blocked_device(flags: u64, source: &str) -> bool {
 /// Consult only the calling LXE namespace. Neither the system mount table
 /// nor a second LXE namespace can see these attachments.
 pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
+    match namespace_mount(path) {
+        Some(route) => Some(user_folders::behind(route)),
+        None if !scheduler::current_thread_abi().is_linux() => None,
+        None => {
+            let root = current_linux_rootfs();
+            user_folders::route(&root, path.strip_prefix(root.as_str())?)
+        }
+    }
+}
+
+fn namespace_mount(path: &str) -> Option<tmpfs::Route> {
     if !scheduler::current_thread_abi().is_linux() {
         return None;
     }
@@ -412,10 +426,14 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     if !scheduler::current_thread_abi().is_linux() {
         return pin.is_none().then_some(path);
     }
+    let root = current_linux_rootfs();
+    let (path, pin) = match user_folders::opened_as(&root, &path) {
+        Some(name) => (name, pin.filter(|pin| current().is_some_and(|ns| ns.bindings.lock().iter().any(|b| Arc::ptr_eq(&b.pin, pin))))),
+        None => (path, pin),
+    };
     let Some(ns) = current() else {
         return pin.is_none().then_some(path);
     };
-    let root = current_linux_rootfs();
     if !linux_path_under_rootfs(&root, &path) {
         return Some(path);
     }

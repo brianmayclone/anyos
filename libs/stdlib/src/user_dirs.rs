@@ -1,7 +1,7 @@
 //! The folders every user has.
 
 use crate::{format, fs, process, String};
-pub use libuserdirs::{Account, FOLDERS};
+pub use libuserdirs::{linux, Account, FOLDERS};
 
 const MINE: u16 = 0xF00;
 
