@@ -7,6 +7,8 @@
 pub mod base64;
 #[path = "../../apps/anymail/src/storage/maildir.rs"]
 mod maildir;
+#[path = "../../apps/anymail/src/move_batch.rs"]
+mod move_batch;
 #[path = "../../apps/anymail/src/mail/message.rs"]
 pub mod message;
 #[path = "../../apps/anymail/src/mail/mime.rs"]
@@ -118,6 +120,7 @@ fn main() {
     }
     anyos_std::println!("MAIL_ATTACHMENT_FLAGS_OK");
     check_move_slots(&base, accounts[0]);
+    check_batch_moves(&base, accounts[1]);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -164,4 +167,84 @@ fn check_move_slots(base: &str, account: &str) {
     assert_eq!(maildir::load_message(&path("Other", 43)).unwrap(), first.as_bytes());
     assert_eq!(maildir::load_message(&path("Other", 42)).unwrap(), other.as_bytes());
     anyos_std::println!("MAIL_MOVE_SLOTS_OK");
+}
+
+fn check_batch_moves(base: &str, account: &str) {
+    let source = "Selection";
+    let index = |folder| maildir::index_path(base, account, folder);
+    let path = |folder, uid| maildir::message_path(base, account, folder, uid);
+    let raw = |uid| alloc::format!("Subject: Source {uid}\r\n\r\n{}", "body".repeat(900));
+    for uid in [41, 42] {
+        let data = raw(uid);
+        let mut row = mime::parse_headers_only(data.as_bytes());
+        row.uid = uid;
+        row.flags = FLAG_FLAGGED;
+        maildir::append_index(&index(source), &[row]);
+        maildir::save_message(&path(source, uid), data.as_bytes());
+    }
+    let old = b"Subject: Existing\r\n\r\nUnrelated";
+    let mut existing = mime::parse_headers_only(old);
+    existing.uid = 42;
+    maildir::append_index(&index("Occupied"), &[existing]);
+    maildir::save_message(&path("Occupied", 42), old);
+    maildir::save_message(&path("BodyOnly", 42), old);
+    let mut rows = maildir::load_index(&index(source));
+    for to in ["Occupied", "BodyOnly", source] {
+        let dest = move_batch::Destination { base, account, from: source, to };
+        assert!(dest.move_selected(&mut rows, &[41, 42], FLAG_SEEN, || panic!(), |_| panic!()).is_err());
+        assert_eq!(rows.len(), 2);
+        for uid in [41, 42] {
+            assert_eq!(maildir::load_message(&path(source, uid)).unwrap(), raw(uid).as_bytes());
+        }
+        if to != source {
+            assert!(maildir::load_message(&path(to, 41)).is_none());
+            assert_eq!(maildir::load_message(&path(to, 42)).unwrap(), old);
+        }
+    }
+    assert_eq!(maildir::load_index(&index("Occupied"))[0].subject, "Existing");
+    assert!(maildir::load_index(&index("BodyOnly")).is_empty());
+    let dest = move_batch::Destination { base, account, from: source, to: "Free" };
+    for bad in [&[41, 41][..], &[41, 99], &[]] {
+        assert!(dest.move_selected(&mut rows, bad, FLAG_SEEN, || panic!(), |_| panic!()).is_err());
+    }
+    assert!(dest.move_selected(&mut rows, &[41, 42], FLAG_SEEN, || Err("refused".into()), |_| panic!()).is_err());
+    assert_eq!(rows.len(), 2);
+    assert!(maildir::load_index(&index("Free")).is_empty());
+    let mut called = false;
+    dest.move_selected(&mut rows, &[41, 42], FLAG_SEEN, || {
+        called = true;
+        Ok(())
+    }, |_| Ok(())).unwrap();
+    assert!(called && rows.is_empty());
+    maildir::save_index(&index(source), &rows);
+    assert!(maildir::load_index(&index(source)).is_empty());
+    let moved = maildir::load_index(&index("Free"));
+    assert_eq!(moved.len(), 2);
+    for uid in [41, 42] {
+        let row = moved.iter().find(|row| row.uid == uid).unwrap();
+        assert_eq!(row.flags, FLAG_SEEN | FLAG_FLAGGED);
+        assert!(maildir::load_message(&path(source, uid)).is_none());
+        assert_eq!(maildir::load_message(&path("Free", uid)).unwrap(), raw(uid).as_bytes());
+    }
+    let partial = move_batch::Destination { base, account, from: "Free", to: "Partial" };
+    let mut remaining = moved;
+    let mut sent = alloc::vec::Vec::new();
+    let result = partial.move_selected(&mut remaining, &[41, 42], 0, || Ok(()), |uid| {
+        sent.push(uid);
+        if uid == 42 { Err("refused".into()) } else { Ok(()) }
+    });
+    assert_eq!(result.unwrap_err(), "refused");
+    assert_eq!(sent.as_slice(), &[41, 42]);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].uid, 42);
+    maildir::save_index(&index("Free"), &remaining);
+    for (folder, uid, absent) in [("Free", 42, 41), ("Partial", 41, 42)] {
+        let saved = maildir::load_index(&index(folder));
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].uid, uid);
+        assert_eq!(saved[0].flags, FLAG_SEEN | FLAG_FLAGGED);
+        assert_eq!(maildir::load_message(&path(folder, uid)).unwrap(), raw(uid).as_bytes());
+        assert!(maildir::load_message(&path(folder, absent)).is_none());
+    }
+    anyos_std::println!("MAIL_MOVE_BATCH_OK");
 }

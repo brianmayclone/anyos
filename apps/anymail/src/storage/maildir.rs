@@ -547,23 +547,6 @@ fn move_body_rows(db: &Database, from: &str, to: &str, uid: u32) -> Result<(), S
     db.flush()
 }
 
-pub fn move_message(base: &str, account_id: &str, from_folder: &str, to_folder: &str, uid: u32) {
-    if let Some(db) = open_db(base, account_id) {
-        let _ = move_body_rows(&db, from_folder, to_folder, uid);
-    }
-
-    let old_path = message_path(base, account_id, from_folder, uid);
-    let new_path = message_path(base, account_id, to_folder, uid);
-    if path_exists(&old_path) {
-        if anyos_std::fs::rename(&old_path, &new_path) != 0 {
-            if let Some(raw) = load_legacy_message_file(&old_path) {
-                save_message(&new_path, &raw);
-                let _ = anyos_std::fs::unlink(&old_path);
-            }
-        }
-    }
-}
-
 pub fn search_messages(
     base: &str,
     account_id: &str,
@@ -1039,25 +1022,6 @@ fn sql_text_impl(text: &str, truncate: bool) -> String {
     }
     out.push('\'');
     out
-}
-
-fn load_legacy_message_file(path: &str) -> Option<Vec<u8>> {
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut chunk);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    Some(buf)
 }
 
 fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {

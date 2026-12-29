@@ -34,6 +34,7 @@ mod outbox;
 mod mail;
 mod layout;
 mod message_source;
+mod move_batch;
 mod msgview;
 mod search;
 mod secure;
@@ -1381,50 +1382,37 @@ fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: 
 
     let account = a.config.accounts[a.current_account].clone();
     let current_folder = a.current_folder.clone();
-    let remote_result = if account.is_imap()
-        && current_folder != "Drafts"
-        && current_folder != "Sent"
-        && current_folder != target_folder
+    let imap = account.is_imap() && !matches!(current_folder.as_str(), "Drafts" | "Sent");
+    if current_folder == target_folder
+        || (imap && account.remote_folder(&current_folder) == account.remote_folder(target_folder))
     {
-        remote_imap_move_many(&account, &current_folder, &uids, target_folder).err()
-    } else if account.is_exchange() && current_folder != target_folder {
-        let mut err = None;
-        for &uid in &uids {
-            if let Err(e) = protocol::exchange::move_message(&account, &a.base_dir, uid, target_folder) {
-                err = Some(e);
-            }
-        }
-        err
-    } else {
-        None
-    };
-
-    if current_folder != target_folder {
-        let target_path = maildir::index_path(&a.base_dir, &account.id, target_folder);
-        let mut target_messages = maildir::load_index(&target_path);
-        target_messages.retain(|m| !uids.contains(&m.uid));
-        for &uid in &uids {
-            let Some(src) = a.all_messages.iter().find(|m| m.uid == uid) else { continue };
-            let mut moved = src.clone();
-            moved.flags |= extra_flags;
-            moved.category = maildir::classify_message(&moved, target_folder);
-            target_messages.push(moved);
-            maildir::move_message(&a.base_dir, &account.id, &current_folder, target_folder, uid);
-        }
-        maildir::save_index(&target_path, &target_messages);
+        return;
     }
-
-    a.all_messages.retain(|m| !uids.contains(&m.uid));
-    save_current_index();
-    a.selected_msg_idx = None;
-    a.current_full_msg = None;
-    ui::msgpane::clear(a.preview_pane);
-    apply_filters();
-    let text = bulk_status(status_text, uids.len());
-    if let Some(err) = remote_result {
-        set_status(&format!("{} ({})", text, err));
-    } else {
-        set_status(&text);
+    let base = a.base_dir.clone();
+    let dest = move_batch::Destination {
+        base: &base, account: &account.id, from: &current_folder, to: target_folder,
+    };
+    let before = a.all_messages.len();
+    let result = dest.move_selected(&mut a.all_messages, &uids, extra_flags, || {
+        if imap {
+            remote_imap_move_many(&account, &current_folder, &uids, target_folder)?;
+        }
+        Ok(())
+    }, |uid| {
+        if account.is_exchange() {
+            protocol::exchange::move_message(&account, &base, uid, target_folder)?;
+        }
+        Ok(())
+    });
+    // A later storage error may follow earlier successful moves.
+    if a.all_messages.len() != before {
+        save_current_index();
+        ui::list::clear_selection(a);
+        apply_filters();
+    }
+    match result {
+        Ok(()) => set_status(&bulk_status(status_text, uids.len())),
+        Err(err) => set_status(&err),
     }
 }
 
