@@ -187,12 +187,13 @@ both vector lengths at each offset below.
 | crash | 4,797,667 | 0.999 | 0.898 |
 | crash3 | 4,826,819 | 0.997 | 0.995 |
 
-This confirms collision sounds. The start and initial acceleration
-intervals were silent. The game reported missing files for omitted
+This confirms collision sounds. The recording was silent through
+initial acceleration. The game's option help says that `--race-now`
+skips the countdown and music, so this run cannot test start signals. The game reported missing files for omitted
 effects and music, warned about positional playback of stereo `car_revup`
 and logged five throttling warnings at a queue size of 44. The guest
 reported five spin timeouts and a desktop stall of 5.168 seconds.
-The cause of the missing race audio remains open.
+The cause of the silent initial acceleration remains open.
 
 #### SuperTuxKart effect loading control
 
@@ -216,11 +217,43 @@ of 0.999, 0.920, 0.997 and 0.999 for `crash`, `crash2`, `crash3` and
 The marker moved from x=448 to 501 and then 524. Both samples after
 the first Escape still showed the track at x=528. Only the sample
 after the second Escape showed **Paused**. This run did not confirm
-resume. The guest reported five spin timeouts and a desktop stall of
-3.957 seconds. The five queue throttling warnings and the warning about
-stereo `car_revup` persisted. Resolving the missing effect paths alone
-did not restore start or engine audio. Check source playback and the
-mixer during the countdown before assigning a cause.
+resume. The guest reported five spin timeouts and four desktop stalls
+of up to 3.957 seconds. The five queue throttling warnings and the
+warning about stereo `car_revup` persisted. Resolving the missing effect
+paths alone did not restore engine audio during initial acceleration.
+
+#### SuperTuxKart with the countdown enabled
+
+On a fresh overlay we repeated the original 13-effect test without
+placeholders. The only command change was replacing `--race-now` with
+`--no-start-screen`. Both skip the menu. The latter keeps the countdown.
+Music files remained absent. The marker moved from x=448 to 492 and
+520, disappeared in both pause samples and returned at 528. Both
+processes exited with status 0.
+
+The 48 kHz AC97 recording contained 5,847,239 frames. We averaged the
+channels and compared the first 100 ms of each mono reference as above.
+The first three offsets are roughly one second apart. Both countdown
+effects share some signal, so we compared both at each offset.
+
+| Frame | `pre_start_race` | `start_race` |
+| ---: | ---: | ---: |
+| 3,753,415 | 0.966 | 0.531 |
+| 3,808,945 | 0.653 | 0.356 |
+| 3,861,799 | 0.120 | 0.627 |
+
+During steering, `engine_large` scored 0.787 at frame 4,910,879 and
+`engine_small` scored 0.123 there. The left channel contained 279,813
+nonzero samples during initial acceleration, zero between the two
+pause captures and 283,077 between the second pause capture and the
+resumed race. Peak magnitudes were 1,947, 0 and 2,167 respectively.
+
+The same partial effects set therefore supported countdown and driving
+audio. The skipped countdown explains the missing start cues in the
+earlier runs. We have not isolated why initial acceleration was silent
+with `--race-now`. The guest logged 13 spin timeouts and seven desktop
+stalls of up to 4.189 seconds. This test does not establish smooth
+playback, music support or performance.
 
 ### ClassiCube launcher on anyOS 0.6.8375
 
