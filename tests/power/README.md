@@ -219,6 +219,58 @@ compares that average with the combined energy loss divided by the elapsed
 time in hours, allowing 0.1% for the timestamps. The result depends on the
 sampling interval and says nothing about the power drawn by a real computer.
 
+The host test removes one of two packs in slots 0 and 7. The remaining
+pack loses 500 mWh per minute. Its first average must be 30 W after five
+minutes in either slot. Run `python3 tests/power/test_meter.py` to check
+that duplicate timestamps and missing minute samples fail log validation.
+
+Run the removal check separately with a fresh output directory. Allow
+about eight minutes. The model holds both charges at 40 and 30 Wh and
+removes the second pack after 24 adapter readings. The first average must
+be zero. The test requires six single-pack readings and measures five
+minute intervals from the first of them, allowing 100 ms for timestamp
+skew and up to one extra logging interval. Averages after only four
+minutes of single-pack readings fail even when the value is zero.
+
+```sh
+python3 tests/power/meter.py --remove --build build/common-base/current --output build/power/removal
+```
+
+Run the slot change separately. The model reports one occupied slot on
+every sample. After 24 adapter readings, the 40 Wh pack disappears and
+a 30 Wh pack appears in the other slot in the same sampling cycle.
+Neither pack discharges. Counting packs alone would miss this change.
+The test requires consecutive minute readings and a first average of
+zero after five minutes on the new slot, with the same timing allowance
+as the removal check.
+
+```sh
+python3 tests/power/meter.py --swap --build build/common-base/current --output build/power/swap
+```
+
+To isolate a single empty sample, run the same-slot replacement check.
+After 23 status readings, `_STA` reports an empty slot once. Only a
+subsequent `_BIF` call enables the 30 Wh reading. This makes the
+transition visible in the minute log even though the empty sample
+itself has no log entry. The replacement uses the same slot and units
+as the original 40 Wh pack. The first average must be 0 mW after five
+minutes on the replacement.
+
+```sh
+python3 tests/power/meter.py --empty --build build/common-base/current --output build/power/empty
+```
+
+For the unit change, one pack stays at 10 V in slot 0. Its first
+`_BIF` reports energy units. The next `_BIF` switches both the capacities
+and the remaining charge to current-based units. The two readings
+40,000 mWh and 4,000 mAh represent the same energy at that voltage.
+The first average must be 0 mA after five minutes of readings in mAh.
+An earlier average in either unit fails the check.
+
+```sh
+python3 tests/power/meter.py --units --build build/common-base/current --output build/power/units
+```
+
 ## Firmware tables that fail in part
 
 [partial.asl](partial.asl) stops loading at a region in system memory.

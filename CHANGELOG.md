@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The battery log starts a new average when occupied slots or charge units change, so removing a battery no longer counts as power use (#2645).
+
 - `play` reports a WAV output failure and stops playback without starting the file again (#2641).
 
 - Win64 programs can load XInput and detect that no controller is connected (#2710).
