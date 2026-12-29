@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Compare native output at each marker. The first owner deliberately
-// returns without destroying its popup. No child windows or injected fault.
+// leaves its popup open on return or raises an unhandled application exception.
 #include <windows.h>
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 
@@ -40,7 +40,13 @@ static DWORD WINAPI owner(void *arg) {
     paint(h, RGB(200, 30, 50));
     CHECK(SetEvent(ready));
     CHECK(WaitForSingleObject(finish, 20000) == WAIT_OBJECT_0);
+#ifdef SIBLING_RAISE
+    OutputDebugStringA("SIBLING_RAISE\n");
+    RaiseException(0xe0000042, 0, 0, NULL);
+    ExitProcess(201);
+#else
     return 37;
+#endif
 }
 
 static void capture(const char *marker) {
@@ -63,6 +69,11 @@ int main(void) {
     capture("SIBLING_BOTH\n");
     CHECK(SetEvent(finish));
     CHECK(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
+#ifdef SIBLING_RAISE
+    // A worker-only exit is distinguishable from termination of the process.
+    capture("SIBLING_SURVIVED\n");
+    return 202;
+#else
     DWORD code;
     CHECK(GetExitCodeThread(thread, &code) && code == 37);
     CHECK(CloseHandle(thread) && CloseHandle(ready) && CloseHandle(finish));
@@ -73,4 +84,5 @@ int main(void) {
     CHECK(DestroyWindow(h));
     capture("SIBLING_DONE\n");
     return 0;
+#endif
 }

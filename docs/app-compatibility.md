@@ -306,6 +306,8 @@ On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-
 On 0.6.8375 the [sibling window probe](wxe/ui.md#independent-windows-after-a-thread-returns)
 passed in PE32 and PE32+. After one thread returned, its popup disappeared
 and the other thread could still repaint its own window (#900).
+An [unhandled application exception](wxe/ui.md#unhandled-application-exception-in-a-window-owner)
+in the worker ended the process and removed both popups in each width.
 
 On 0.6.8213 the [child creation probe](wxe/dlls.md#child-windows-across-threads) passed both same-thread cases on PE32. A worker creating a child of the main thread’s window got error 1400 before opening its own window and 1407 afterwards. PE32+ passed all four cases (#2452).
 

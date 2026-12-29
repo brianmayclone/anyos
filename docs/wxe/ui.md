@@ -130,7 +130,28 @@ between REPAINT and DONE. This ordering held for both PE32 and PE32+.
 
 The PE32+ run also logged a 947 ms desktop stall. The test makes no
 timing claim. It covers normal thread return with a live sibling.
-An unhandled exception, forced termination and tray icons are separate cases.
+Forced termination and tray icons remain untested here.
+
+### Unhandled application exception in a window owner
+
+Build with `bash tests/compat/build-pe-child-thread.sh raise32.exe raise64.exe raise`.
+Use the same setup. Both popups must be visible at SIBLING_BOTH.
+The worker then logs SIBLING_RAISE and calls `RaiseException` with
+application code `0xe0000042`. There is no handler. A return from the
+call exits with 201. A surviving main thread that completes its wait
+logs SIBLING_SURVIVED and returns 202.
+
+In a fresh overlay of the same image on 29 December 2026 both processes
+ended with the expected 3758096450 (`0xe0000042`). In each case the
+compositor reported reaping the worker's native host. Its individual
+exit code was absent from the log. The main thread's native host exited
+with 0. Both 240 × 160 areas matched their initial colors before the
+exception. Two seconds after the command completed, neither area
+contained any pixels of its respective test color.
+
+This case covers process-wide termination after an application exception.
+Only the normal return case above tests repainting by a surviving thread.
+Neither case triggers a processor fault.
 
 ## Display scaling
 
