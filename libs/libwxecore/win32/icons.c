@@ -1104,6 +1104,19 @@ static int set_pointer(u32 mode, u32 shape, const u32 *pixels) {
 // Set while the native pointer is hidden and reports relative motion. With 2,
 // DirectInput owns it and no cursor of the program brings it back.
 static int pointer_captured;
+#ifdef _M_X64
+DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
+static uintptr_t capture_window;
+
+// The compositor releases the native pointer when focus leaves. The PE
+// may have released its clip or selected a visible cursor in the meantime.
+void wxe_resume_pointer(uintptr_t window) {
+    cursor_lock();
+    if (window && pointer_captured && capture_window == window && GetForegroundWindow() == window)
+        set_pointer(3, 0, NULL);
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+}
+#endif
 static int cursor_visible(uintptr_t handle) {
     // Programs repeat SetCursor(NULL) on every motion. That keeps the lock.
     if (pointer_captured == 2 || (!handle && pointer_captured)) return 1;
@@ -1124,8 +1137,14 @@ int wxe_capture_pointer(int on) {
     uintptr_t shown = display_count < 0 ? 0 : GetCursor();
     int ok = 1;
     if (on) {
+#ifdef _M_X64
+        uintptr_t window = GetForegroundWindow();
+#endif
         ok = (!shown || on == 2) && set_pointer(3, 0, NULL);
         pointer_captured = ok ? on : 0;
+#ifdef _M_X64
+        capture_window = ok && GetForegroundWindow() == window ? window : 0;
+#endif
     } else if (pointer_captured) {
         int owned = pointer_captured;
         pointer_captured = 0;

@@ -1692,6 +1692,10 @@ static int poll_native(uintptr_t painting, int mail) {
             }
             leave();
         }
+        // Only a native WM_ACTIVATE for the original foreground window
+        // can restore relative motion. No queue lock across the host call.
+        if (message == 6 && (u16)event[2] && !(event[2] >> 16))
+            wxe_resume_pointer(event[0]);
         lent_mouse(event);
         relative = wxe_relative_mouse(event, motion);
         wxe_confine_mouse(event);

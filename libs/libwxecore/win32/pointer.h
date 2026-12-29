@@ -11,4 +11,5 @@ int wxe_relative_mouse(uint64_t *event, int *motion);
 int wxe_pointer_limited(void);
 #ifdef _M_X64
 void wxe_pointer_recenter(void);
+void wxe_resume_pointer(uintptr_t window);
 #endif

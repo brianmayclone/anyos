@@ -23,6 +23,7 @@ API H DefWindowProcW(H, U, H, H);
 API int PeekMessageW(Msg *, H, U, U, U);
 API H DispatchMessageW(const Msg *);
 API int ShowCursor(int);
+API int GetClipCursor(int *);
 API int ClipCursor(const int *);
 API int SetCursorPos(int, int);
 API int GetCursorPos(int *);
@@ -33,7 +34,37 @@ API int RegisterRawInputDevices(const Device *, U, U);
 API U GetRawInputData(H, U, void *, U *, U);
 
 static int raw, arrivals, center[2], legacy;
+#ifdef TEST_FOCUS
+static int away, back, armed, free_position;
+#endif
 static H proc(H h, U m, H w, H l) {
+#ifdef TEST_FOCUS
+    if (armed && m == 6) { // WM_ACTIVATE
+        if (!(W)w) {
+            if (++away == 2) {
+                int clip[4];
+                if (!ClipCursor(0) || !GetClipCursor(clip) || clip[0] || clip[1] ||
+                    clip[2] != GetSystemMetrics(0) || clip[3] != GetSystemMetrics(1))
+                    ExitProcess(10);
+                ShowCursor(1);
+                center[0] = 0;
+            }
+            OutputDebugStringA(away == 1 ? "LOCK away\n" : "LOCK released\n");
+        } else {
+            if (away != ++back || raw || legacy) ExitProcess(11);
+            OutputDebugStringA(back == 1 ? "LOCK back\n" : "LOCK free\n");
+        }
+    }
+    // Reject even stationary messages while the terminal is in front.
+    if (away != back && (m == 0xff || m == 0x200)) ExitProcess(13);
+    if (m == 0x200 && back == 2) {
+        int p[2] = {(int16_t)l, (int16_t)(l >> 16)};
+        ClientToScreen(h, p);
+        static int start;
+        if (!free_position) { start = p[0]; free_position = 1; }
+        if (p[0] - start >= 60) free_position = 2;
+    }
+#endif
     if (m == 0xfe && w == 1) ++arrivals; // WM_INPUT_DEVICE_CHANGE
     if (m == 0xff) {
         U data[12], size = sizeof data;
@@ -85,6 +116,25 @@ void mainCRTStartup(void) {
     // Games center the pointer at once. The visible one could leave otherwise.
     if (!SetCursorPos(center[0], center[1])) ExitProcess(8);
     raw = 0;
+#ifdef TEST_FOCUS
+    int clip[4];
+    if (!GetClipCursor(clip)) ExitProcess(9);
+    for (int i = 0; i < 4; ++i) if (clip[i] != area[i]) ExitProcess(9);
+    armed = 1;
+    say("armed");
+    for (int i = 0; i < 200 && raw < 2400; ++i) pump(100);
+    pump(350);
+    say("returned");
+    int returned[2];
+    if (back != 1 || raw != 2400 || legacy != 2400 || !GetCursorPos(returned) ||
+        returned[0] != center[0] || returned[1] != center[1]) ExitProcess(7);
+    raw = legacy = 0;
+    say("switch");
+    for (int i = 0; i < 200 && free_position != 2; ++i) pump(100);
+    if (free_position != 2) ExitProcess(12);
+    say("OK");
+    ExitProcess(0);
+#else
     int far = 2 * GetSystemMetrics(0);
     for (int i = 0; i < 40 && (raw < far || legacy < far); ++i) {
         pump(500);
@@ -100,4 +150,5 @@ void mainCRTStartup(void) {
     center[0] = 0;
     say(done ? "OK" : "FAILED");
     ExitProcess(done ? 0 : 7);
+#endif
 }

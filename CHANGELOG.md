@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Win64 games resume relative mouse movement after Alt+Tab if the original window still holds the pointer lock (#2705).
+
 - The mouse wheel works over the focused window before the first click or pointer movement (#2690).
 
 - Mouse Test leaves pointer and monitor readings unset until the first position is available (#2682).
