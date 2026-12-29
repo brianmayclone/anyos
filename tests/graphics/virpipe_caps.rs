@@ -10,6 +10,7 @@ anyos_std::entry!(main);
 // Fragment headers and payloads. Buffer support is simulated for negotiation only.
 struct Pipe<'a> {
     buffers: bool,
+    write_limit: usize,
     input: Cell<&'a [u8]>,
     output: &'a RefCell<Vec<u8>>,
 }
@@ -28,24 +29,34 @@ impl Stream for Pipe<'_> {
     }
 
     fn write(&self, data: &[u8]) -> i32 {
-        let n = data.len().min(13);
+        let n = data.len().min(self.write_limit);
         self.output.borrow_mut().extend_from_slice(&data[..n]);
         n as i32
     }
 }
 
 fn transact(request: &[u8], buffers: bool) -> Vec<u8> {
+    exchange_bytes(request, buffers, &mut [0; 3], 13)
+}
+
+fn exchange_bytes(
+    request: &[u8],
+    buffers: bool,
+    scratch: &mut [u8],
+    write_limit: usize,
+) -> Vec<u8> {
     let output = RefCell::new(Vec::new());
     let mut session = Session::new(Pipe {
         buffers,
+        write_limit,
         input: Cell::new(request),
         output: &output,
     })
     .expect("isolated VirGL session");
     let mut polls = 0;
-    while session.poll(&mut [0; 3]).expect("vtest exchange") {
+    while session.poll(scratch).expect("vtest exchange") {
         polls += 1;
-        assert!(polls < 16);
+        assert!(polls < 64);
     }
     drop(session);
     output.into_inner()
@@ -60,6 +71,7 @@ fn main() {
         exchange(&v1, &v2[..n], buffers);
     }
     virpipe_pixels::check();
+    virpipe_pixels::full_frame();
     anyos_std::println!(
         "VIRPIPE_CAPS_PASS raw={} sent={} legacy=77 glsl={} flags={:x}",
         n,

@@ -68,3 +68,90 @@ pub fn check() {
         reply.len()
     );
 }
+
+// Reuse the display reply across a pitch change at the LXE test resolution.
+// A short write can split a pixel, a row or the transition to the next row.
+pub fn full_frame() {
+    const WIDTH: u32 = 1366;
+    const HEIGHT: u32 = 850;
+    const ROW: u32 = WIDTH * 4;
+    const PADDED: u32 = ROW.next_multiple_of(64);
+    const SIZE: u32 = ROW * HEIGHT;
+    let mut request = Vec::with_capacity(SIZE as usize + 256);
+    words(&mut request, &[4, 8, 0x006c67]);
+    words(
+        &mut request,
+        &[10, 2, 1, 2, 67, 138, WIDTH, HEIGHT, 1, 1, 0, 0],
+    );
+    words(
+        &mut request,
+        &[
+            11 + SIZE / 4,
+            5,
+            1,
+            0,
+            ROW,
+            0,
+            0,
+            0,
+            0,
+            WIDTH,
+            HEIGHT,
+            1,
+            SIZE,
+        ],
+    );
+    let start = request.len();
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            request.extend_from_slice(&(0xff000000 | y << 12 | x).to_le_bytes());
+        }
+    }
+    let pitches = [ROW, PADDED, ROW];
+    for pitch in pitches {
+        words(
+            &mut request,
+            &[
+                11,
+                4,
+                1,
+                0,
+                pitch,
+                0,
+                0,
+                0,
+                0,
+                WIDTH,
+                HEIGHT,
+                1,
+                pitch * HEIGHT,
+            ],
+        );
+        words(&mut request, &[2, 7, 1, 1]);
+    }
+    words(&mut request, &[1, 3, 1]);
+    let reply = super::exchange_bytes(&request, false, &mut [0; 16384], 4093);
+    let mut bytes = reply.as_slice();
+    let image = &request[start..start + SIZE as usize];
+    for pitch in pitches {
+        assert_eq!(&bytes[..12], &[1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]);
+        bytes = &bytes[12..];
+        for (y, expected) in image.chunks_exact(ROW as usize).enumerate() {
+            let (line, rest) = bytes.split_at(pitch as usize);
+            let (pixels, padding) = line.split_at(expected.len());
+            assert!(pixels == expected, "pixels pitch={} row={}", pitch, y);
+            assert!(padding.iter().all(|&b| b == 0), "padding row={}", y);
+            bytes = rest;
+        }
+    }
+    assert!(bytes.is_empty());
+    anyos_std::println!(
+        "VIRPIPE_FRAME_PASS {}x{} pitches={}/{}/{} bytes={}",
+        WIDTH,
+        HEIGHT,
+        ROW,
+        PADDED,
+        ROW,
+        reply.len()
+    );
+}

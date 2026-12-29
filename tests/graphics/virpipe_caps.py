@@ -54,6 +54,7 @@ def main():
             if b"VIRPIPE" in line:
                 print(line.decode(errors="replace"))
         check(b"VIRPIPE_PIXELS_PASS " in result, "missing texture verification")
+        check(b"VIRPIPE_FRAME_PASS " in result, "missing full frame verification")
         check(b"VIRPIPE_CAPS_PASS " in result, "missing capset verification")
     errors = guest_diagnostics(guest.log.read_bytes())
     check(not errors, f"guest diagnostics: {errors}")

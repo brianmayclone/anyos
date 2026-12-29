@@ -169,7 +169,7 @@ python3 tests/graphics/virpipe_caps.py --build build/common-base/current \
     --output build/virpipe-check
 ```
 
-Der Test verlangt beide PASS-Meldungen, Exit 0 und ein fehlerfreies
+Der Test verlangt alle drei PASS-Meldungen, Exit 0 und ein fehlerfreies
 Ergebnis von `guest_diagnostics`. Bei einem Fehler bleibt das Overlay
 erhalten. Mit dem installierten QEMU ohne Venus meldete T24802 auf
 derselben LXE-Basis wie unten beide Erfolge einschließlich 324 Antwortbytes.
@@ -206,6 +206,16 @@ Vergleich aller 324 Antwortbytes. Dazu gehören die beiden Antworten auf
 `WAIT` mit je 12 Bytes, das erste Bild mit 140 Bytes und das zweite mit
 160 Bytes. Die Nachbarpixel blieben unverändert und die vier Füllbytes
 jeder Zeile im zweiten Bild waren null. Die Probe prüft keine Fensterausgabe.
+
+Für #1244 las eine vierte Sitzung auf derselben LXE-Basis dieselbe Textur
+mit 1366×850 Pixeln dreimal über `GET` und anschließendes `WAIT` zurück.
+Jedes Pixel kodiert seine x- und y-Koordinaten. Bei höchstens 4093 Bytes
+je Schreibvorgang können einzelne Pixel auf zwei Aufrufe verteilt sein.
+`VIRPIPE_FRAME_PASS` bestätigte alle 2550 Zeilen mit 5464, 5504 und wieder
+5464 Bytes Zeilenabstand. In der mittleren Antwort waren die 40 Füllbytes
+jeder Zeile null. Zusammen mit den drei Synchronisationsantworten zu je
+12 Bytes ergaben sich 13.967.236 Bytes. T12315 endete mit Code 0.
+Bildwechsel, Ausgabezeit und Leistung auf einer geteilten GPU bleiben offen.
 
 Im Gast zeigt `gpuinfo` Treiber- und Softwarepfade getrennt.
 `gpuinfo --test` prüft zusätzlich echte Renderziele und Rechenergebnisse.
