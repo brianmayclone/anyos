@@ -151,6 +151,31 @@ impl View<'_> {
         *at != old
     }
 
+    /// One of many values, with an arrow to the one before and to the next.
+    pub fn pick(&mut self, x: i32, y: i32, w: i32, name: &str, values: &[String], at: &mut usize) -> bool {
+        const LONG: i32 = 232;
+        const ARROW: i32 = 40;
+        let (chosen, pressed) = self.row(x, y, w, name);
+        let left = x + w - 12 - LONG;
+        let old = *at;
+        let mx = self.input.mouse.0 - left;
+        let step = if pressed && self.input.clicked && mx >= 0 {
+            if mx < ARROW { -1 } else { 1 }
+        } else if pressed && self.input.enter {
+            1
+        } else if chosen {
+            self.input.adjust
+        } else {
+            0
+        };
+        *at = (*at as i32 + step).rem_euclid(values.len().max(1) as i32) as usize;
+        self.p.fill(left, y + 5, LONG, 26, 7, 0x40000000);
+        self.p.text_middle(left + ARROW / 2, y + 8, 16, TEXT, "‹");
+        self.p.text_middle(left + LONG - ARROW / 2, y + 8, 16, TEXT, "›");
+        self.p.text_middle(left + LONG / 2, y + 10, 13, TEXT, values.get(*at).map_or("", |v| v));
+        *at != old
+    }
+
     pub fn slider(&mut self, x: i32, y: i32, w: i32, name: &str, value: &mut u32) -> bool {
         const LONG: i32 = 204;
         let (chosen, _) = self.row(x, y, w, name);

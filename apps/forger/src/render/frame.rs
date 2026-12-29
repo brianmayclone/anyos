@@ -396,6 +396,7 @@ impl Renderer {
             // Whole numbers for every scale the shader lays a material in.
             let near = eye.map(|v| gl::floor(v * 0.01) * 100.0);
             gl::uniform3f(self.u_near, near[0], near[1], near[2]);
+            gl::uniform1f(gl::get_uniform_location(self.block_program, "uFine"), self.smoothing.finer());
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         let morph = gl::get_uniform_location(self.block_program, "uMorph");

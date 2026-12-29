@@ -2,7 +2,7 @@
 //! Only used on graphics cards, see `gpu_shaders.rs`.
 
 use super::gpu_shaders::*;
-use super::{compile_program, enlarge, focus::Ramp, motion, SunState};
+use super::{compile_program, edges, enlarge, focus::Ramp, fsr, motion, SunState};
 use crate::settings::Smoothing;
 use core::cell::Cell;
 use libgl_client as gl;
@@ -105,6 +105,12 @@ impl Target {
 
 /// Everything that depends on the size of the picture.
 struct Targets {
+    /// Drawn into first, if each point has several samples.
+    samples: Option<edges::Samples>,
+    way: Smoothing,
+    window: [u32; 2],
+    /// The picture in the size of the window, before it is sharpened.
+    large: Option<Target>,
     scene: Target,
     /// Copy of the scene that glass looks through.
     behind: Target,
@@ -126,10 +132,14 @@ struct Targets {
 }
 
 impl Targets {
-    fn new(w: u32, h: u32, way: Smoothing) -> Self {
+    fn new(w: u32, h: u32, way: Smoothing, window: [u32; 2]) -> Self {
         let part = |n: u32, hdr| Target::new((w / n).max(1), (h / n).max(1), hdr, false);
         let scene = Target::new(w, h, true, true);
         Self {
+            way,
+            window,
+            samples: (way.samples() > 1).then(|| edges::Samples::new(w, h, way.samples())).flatten(),
+            large: matches!(way, Smoothing::Small | Smoothing::Smaller).then(|| Target::new(window[0], window[1], false, false)),
             motion: way.mixes().then(|| scene.sharing()),
             scene,
             behind: part(1, true),
@@ -139,14 +149,31 @@ impl Targets {
             bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
             soft: part(2, true),
             picture: part(1, false),
-            mixed: (way == Smoothing::Pictures).then(|| [part(1, true), part(1, true)]),
+            mixed: way.gathers().then(|| [part(1, true), part(1, true)]),
             moves: way.quality().map(|_| part(1, true)),
         }
     }
 
     fn all(&self) -> impl Iterator<Item = &Target> {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten()).chain(&self.moves).chain(&self.motion)
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten()).chain(&self.moves).chain(&self.motion).chain(&self.large)
+    }
+
+    fn release(&self) {
+        self.all().for_each(Target::release);
+        self.samples.iter().for_each(edges::Samples::release);
+    }
+
+    /// Where the scene is drawn.
+    fn drawn(&self) -> u32 {
+        self.samples.as_ref().map_or(self.scene.framebuffer, |s| s.framebuffer)
+    }
+
+    /// Make the samples drawn so far one picture.
+    fn resolve(&self, depth: bool) {
+        if let Some(samples) = &self.samples {
+            samples.resolve(self.scene.framebuffer, depth);
+        }
     }
 }
 
@@ -164,12 +191,16 @@ pub struct Post {
     moves: Pass,
     motion: motion::Pass,
     sharp: Pass,
+    easu: Pass,
+    rcas: Pass,
     copy: Pass,
     smoothing: Smoothing,
     /// Number of the picture, and where the last one was taken from.
     number: u32,
     last: Cell<Option<([f32; 3], Lens, u32)>>,
     targets: Option<Targets>,
+    /// Size of the finished picture.
+    window: [u32; 2],
 }
 
 /// The camera as the passes need it.
@@ -239,13 +270,16 @@ impl Post {
             moves: Pass::new(FS_MOVES),
             motion: motion::Pass::new(),
             sharp: Pass::new(FS_SHARP),
+            easu: Pass::new(fsr::FS_EASU),
+            rcas: Pass::new(fsr::FS_RCAS),
             smoothing: Smoothing::Fast,
             number: 0,
             last: Cell::new(None),
             copy: Pass::new(FS_COPY),
             targets: None,
+            window: [0; 2],
         };
-        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.focus, &post.picture, &post.smooth, &post.gather, &post.moves, &post.sharp, &post.copy]
+        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.focus, &post.picture, &post.smooth, &post.gather, &post.moves, &post.sharp, &post.easu, &post.rcas, &post.copy]
             .iter()
             .all(|p| gl::get_program_link_status(p.program)) && post.motion.ready();
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
@@ -257,7 +291,14 @@ impl Post {
     pub fn choose(&mut self, wish: Smoothing, window: [u32; 2]) -> [u32; 2] {
         let small = wish.quality().map(|q| enlarge::size(window, q));
         self.smoothing = if small == Some(None) { Smoothing::Pictures } else { wish };
-        small.flatten().unwrap_or(window)
+        self.window = window;
+        // The parts of FSR for quality and for performance.
+        let part = |n: u32, of: u32| window.map(|v| (v * n / of).max(1));
+        match self.smoothing {
+            Smoothing::Small => part(2, 3),
+            Smoothing::Smaller => part(1, 2),
+            _ => small.flatten().unwrap_or(window),
+        }
     }
 
     /// After an interruption, start with the next picture alone.
@@ -267,19 +308,16 @@ impl Post {
 
     /// Draw the scene into the texture from now on.
     pub fn begin(&mut self, width: u32, height: u32) {
-        let way = |t: &Targets| (t.mixed.is_some(), t.moves.is_some());
-        let wanted = (self.smoothing == Smoothing::Pictures, self.smoothing.quality().is_some());
         self.number = self.number.wrapping_add(1);
-        let fits = self.targets.as_ref().is_some_and(|t| (t.scene.width, t.scene.height, way(t)) == (width, height, wanted));
+        let fits = self.targets.as_ref().is_some_and(|t| (t.scene.width, t.scene.height, t.way, t.window) == (width, height, self.smoothing, self.window));
         if !fits {
             if let Some(old) = self.targets.take() {
-                old.all().for_each(Target::release);
+                old.release();
             }
-            self.targets = Some(Targets::new(width, height, self.smoothing));
+            self.targets = Some(Targets::new(width, height, self.smoothing, self.window));
             self.last.set(None);
         }
-        let scene = &self.targets.as_ref().unwrap().scene;
-        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, scene.framebuffer);
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, self.targets.as_ref().unwrap().drawn());
         gl::viewport(0, 0, width as i32, height as i32);
     }
 
@@ -289,10 +327,10 @@ impl Post {
         // The smaller the picture, the more places a point of the large one
         // has in it.
         let many = match self.smoothing {
-            Smoothing::Off | Smoothing::Fast => return [0.0; 2],
-            Smoothing::Pictures | Smoothing::Card => 16,
-            Smoothing::CardFine => 18,
-            Smoothing::CardFast => 32,
+            _ if !self.smoothing.mixes() => return [0.0; 2],
+            Smoothing::Small | Smoothing::CardFine => 18,
+            Smoothing::Smaller | Smoothing::CardFast => 32,
+            _ => 16,
         };
         let halton = |base: u32| {
             let (mut n, mut part, mut sum) = (self.number % many + 1, 1.0, 0.0);
@@ -311,9 +349,10 @@ impl Post {
         let Some(t) = &self.targets else { return 0 };
         gl::disable(gl::GL_DEPTH_TEST);
         gl::disable(gl::GL_BLEND);
+        t.resolve(false);
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, quad);
         self.copy.draw(&t.behind, &[("uScene", t.scene.color)], |_| {});
-        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, t.scene.framebuffer);
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, t.drawn());
         gl::viewport(0, 0, t.scene.width as i32, t.scene.height as i32);
         gl::enable(gl::GL_DEPTH_TEST);
         t.behind.color
@@ -338,6 +377,7 @@ impl Post {
         let Some(t) = &self.targets else { return };
         gl::disable(gl::GL_DEPTH_TEST);
         gl::disable(gl::GL_BLEND);
+        t.resolve(true);
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, quad);
         let texel = |p: &Pass, of: &Target| {
             gl::uniform2f(p.at("uTexel"), 1.0 / of.width as f32, 1.0 / of.height as f32)
@@ -473,11 +513,21 @@ impl Post {
                 gl::uniform2f(p.at("uAside"), aside[0] * -0.5, aside[1] * 0.5);
                 gl::uniform1f(p.at("uFresh"), if old.is_some() { 0.0 } else { 1.0 });
             });
+            if let Some(large) = &t.large {
+                self.easu.draw(large, &[("uScene", now.color)], |p| texel(p, now));
+                self.rcas.draw(&window, &[("uScene", large.color)], |p| {
+                    texel(p, large);
+                    gl::uniform1f(p.at("uSharp"), 0.87);
+                });
+                return;
+            }
             self.sharp.draw(&window, &[("uScene", now.color)], |p| {
                 texel(p, now);
                 gl::uniform1f(p.at("uSharp"), 0.25);
             });
-        } else if self.smoothing == Smoothing::Off {
+        } else if self.smoothing == Smoothing::Shapes && edges::smaa(t.picture.color, [width, height]) {
+            // Done.
+        } else if self.smoothing == Smoothing::Off || t.samples.is_some() {
             self.sharp.draw(&window, &[("uScene", t.picture.color)], |p| {
                 texel(p, &t.picture);
                 gl::uniform1f(p.at("uSharp"), 0.0);

@@ -316,7 +316,7 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
         .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
     let fs = FS_TERRAIN
-        .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;")
+        .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;\nuniform float uFine;")
         .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
         .replace("uniform sampler2D uNormalMap;", "uniform sampler2DArray uNormalMap;")
         .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
@@ -328,8 +328,8 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace(&alloc::format!("ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1){CELL}"), "ledge = large;")
         .replace("vec2((vWorld.x + vWorld.z) * 0.7, bent * 0.16 - vWorld.y)", "vec2((vLocal.x + vLocal.z) * 0.7, bent * 0.16 - vLocal.y)")
         .replace(&alloc::format!("grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1){CELL}"), "grit = strata;")
-        .replace("vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(mix(texture2DArray(uTexture, vec3(uv, layers.x)), texture2DArray(uTexture, vec3(beside, layers.y)), share), mix(texture2DArray(uTexture, vec3(ledge, 1.0)), texture2DArray(uTexture, vec3(grit, 31.0)), sandy), bare);")
-        .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x)).rg, 0.0, tex.a);");
+        .replace("vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(mix(texture2DArray(uTexture, vec3(uv, layers.x), uFine), texture2DArray(uTexture, vec3(beside, layers.y), uFine), share), mix(texture2DArray(uTexture, vec3(ledge, 1.0), uFine), texture2DArray(uTexture, vec3(grit, 31.0), uFine), sandy), bare);")
+        .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x), uFine).rg, 0.0, tex.a);");
     [vs, fs]
 }
 
@@ -846,7 +846,26 @@ void main() {
     float deep = max(dot(place, uOldForward), 0.01);
     vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
     was = way.a > 0.5 ? vUv + way.xy : was;
-    vec4 old = clamp(texture2D(uBefore, was), low, high);
+    // A smooth curve through four by four points keeps the old picture sharp,
+    // the corners add nearly nothing.
+    vec2 at = was / uTexel;
+    vec2 cell = floor(at - 0.5) + 0.5;
+    vec2 f = at - cell;
+    vec2 w0 = f * (f * (1.0 - 0.5 * f) - 0.5);
+    vec2 w1 = f * f * (1.5 * f - 2.5) + 1.0;
+    vec2 w2 = f * (f * (2.0 - 1.5 * f) + 0.5);
+    vec2 w3 = f * f * (0.5 * f - 0.5);
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (cell - 1.0) * uTexel;
+    vec2 t3 = (cell + 2.0) * uTexel;
+    vec2 t12 = (cell + w2 / w12) * uTexel;
+    vec4 sum = texture2D(uBefore, t12) * (w12.x * w12.y);
+    sum += texture2D(uBefore, vec2(t12.x, t0.y)) * (w12.x * w0.y);
+    sum += texture2D(uBefore, vec2(t0.x, t12.y)) * (w0.x * w12.y);
+    sum += texture2D(uBefore, vec2(t3.x, t12.y)) * (w3.x * w12.y);
+    sum += texture2D(uBefore, vec2(t12.x, t3.y)) * (w12.x * w3.y);
+    sum = sum / (w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+    vec4 old = clamp(sum, low, high);
     vec2 rim = abs(was - 0.5);
     float part = max(rim.x, rim.y) > 0.5 ? 1.0 : 0.1;
     // A few things have no place in the last picture. They have only this one,
