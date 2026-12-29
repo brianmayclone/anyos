@@ -514,3 +514,29 @@ Zero means the two GetTickCount samples fell in the same tick. The launcher
 can exit before the temporary Un.exe begins deleting files. Check both exit
 codes and use the later exit for the total. These two observations cover a
 small silent fixture only. They exclude boot, WXE setup and shell input.
+
+### InstallShield component metadata in an MSI session (#2703)
+
+Run `python3 tests/compat/windows_msi_filter.py --nvme --base build/common-base/clean --output build/filter-first`
+with wixl, msibuild, msiinfo, Clang, llvm-dlltool and lld-link on PATH. Use
+a fresh output directory and a clean guest with serial logging enabled.
+
+This synthetic test adds one ISComponentExtended row to the x86 scheduled
+action fixture. All installation attempts pass PUBLIC_FLAG=1 so that the second DLL
+action checks the value propagated by the first. The OS column must be
+empty for this case. Entering the integer zero sets the high bit in the
+MSI stream. The negative control uses 1 and must fail with 1620 before
+writing the payload. This exercises the component table in an immediate
+action session. It does not run an InstallShield wizard or ScriptBridge.
+
+The probe times each msiexec process from spawn to the start of its WXE
+worker and from spawn to exit. It checks the two selected file sizes,
+excludes the optional file, and requires a second removal to return 1605.
+After sync and shutdown it checks the input package and looks for residual
+payload files and the product marker. Shell input and WXE setup are outside
+the timed interval.
+
+On clean 5ba6077909d8 the baseline took 19 ms to worker start and 43 ms
+through installation. With the component row the times were 9 and 31 ms.
+Both removals took 10 ms in total. These are individual observations in
+one guest, with the baseline first. They cannot establish a speed advantage.
