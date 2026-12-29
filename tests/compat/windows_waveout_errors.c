@@ -13,15 +13,36 @@ static unsigned check(uintptr_t dll, int wide) {
     SetLastError(701);
     ErrorText text = (ErrorText)GetProcAddress(dll, wide ? "waveOutGetErrorTextW" : "waveOutGetErrorTextA");
     if (!text) return GetLastError() == 127 ? 1 : 4;
-    // MMSYSERR_BADDEVICEID. Capacity counts characters, including the NUL.
     unsigned short storage[257];
-    for (unsigned i = 0; i < 257; ++i) storage[i] = 0xaaaa;
-    if (text(2, storage, 256)) return 16;
     unsigned char *bytes = (unsigned char *)storage;
-    if (storage[wide ? 256 : 128] != 0xaaaa) return 64;
-    for (unsigned i = 0; i < 256; ++i)
-        if (!(wide ? storage[i] : bytes[i])) return i ? 0 : 64;
-    return 64;
+    for (unsigned code = 0; code <= 36; ++code) {
+        for (unsigned i = 0; i < 257; ++i) storage[i] = 0xaaaa;
+        unsigned result = text(code, storage, 256);
+        if (storage[wide ? 256 : 128] != 0xaaaa) return 64;
+        if ((code > 21 && code < 32) || code == 36) {
+            if (result != 9) return 16; // MMSYSERR_BADERRNUM
+            continue;
+        }
+        if (result) return 16;
+        unsigned length = 0;
+        while (length < 256 && (wide ? storage[length] : bytes[length])) ++length;
+        if (!length || length == 256) return 64;
+    }
+    // A bad device ID must give the same prefix at smaller capacities.
+    if (text(2, storage, 256)) return 16;
+    unsigned short prefix[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        prefix[i] = wide ? storage[i] : bytes[i];
+        if (!prefix[i]) return 64;
+    }
+    for (unsigned cap = 0; cap <= 4; ++cap) {
+        for (unsigned i = 0; i < 6; ++i) storage[i] = 0xaaaa;
+        if (text(2, storage, cap)) return 16;
+        for (unsigned i = 0; i < cap; ++i)
+            if ((wide ? storage[i] : bytes[i]) != (i + 1 == cap ? 0 : prefix[i])) return 64;
+        if (bytes[cap * (wide + 1)] != 0xaa || bytes[cap * (wide + 1) + 1] != 0xaa) return 64;
+    }
+    return text(UINT32_MAX, storage, 256) == 9 ? 0 : 16;
 }
 
 void mainCRTStartup(void) {

@@ -1577,15 +1577,18 @@ resolved `waveOutGetNumDevs`, `waveOutGetDevCapsA` and `waveOutGetDevCapsW`.
 Both returned exit code 3. The low two bits mean that
 `GetProcAddress` returned null with error 127 for
 `waveOutGetErrorTextA` and `waveOutGetErrorTextW`, respectively.
-The guest log named both missing exports for each process.
+The guest log named both missing exports for each process (#2594).
 
 Run `bash tests/compat/build-pe-waveout.sh errors64.exe errors32.exe errors`.
 Place both executables in `/System/bin` and run each with `wxe run`
 after `wxe setup`. The optional mode imports only kernel32. The default
 build still produces the playback test. If the error text functions
-resolve, the probe requests a description of a bad device ID and checks
-for successful return, nonempty terminated text and an intact guard.
-Neither call ran in this guest. The test does not open a sound device.
+resolve, the extended probe checks multimedia codes 0–21 and waveform
+codes 32–35 for nonempty terminated text. It expects error 9 for 22–31,
+36 and UINT32_MAX. For error 2 it checks the returned prefix, termination
+and guard bytes at capacities 0–4 against the [WinMM buffer rules](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutgeterrortext).
+Both extended builds again exited with 3 on this image, before any text
+checks ran. The test does not open a sound device.
 
 ClassiCube imports the ANSI name (#1406). This does not establish that
 the game called it or that a missing export affected its startup.
