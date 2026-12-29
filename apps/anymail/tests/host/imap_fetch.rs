@@ -38,6 +38,8 @@ mod tcp_stream {
         pub fn send_line(&self, cmd: &str) -> Result<(), ConnError> {
             assert!(
                 cmd == "A0001 CAPABILITY"
+                    || cmd == "A0002 UID SEARCH ALL"
+                    || cmd == "A0002 SELECT \"INBOX\""
                     || (cmd.starts_with("A0002 UID FETCH ") && cmd.contains("BODY.PEEK["))
             );
             Ok(())
@@ -195,4 +197,71 @@ fn header_batch_keeps_only_requested_uids_in_server_order() {
     assert_eq!(rows.len(), 2);
     assert_eq!((rows[0].uid, rows[1].uid), (45, 42));
     assert!(rows[0].is_flagged() && !rows[1].is_flagged());
+}
+
+fn mailbox(wire: &str) -> imap::ImapClient {
+    let mut client = imap::ImapClient::new();
+    client.connect(wire, 0, false).unwrap();
+    client
+}
+
+#[test]
+fn search_rejects_failed_commands_even_with_partial_hits() {
+    for status in ["NO", "bad"] {
+        let wire = format!("* SEARCH 42\r\nA0002 {status} cannot search\r\n");
+        assert!(matches!(
+            mailbox(&wire).search("ALL"),
+            Err(imap::ImapError::ServerError(_))
+        ));
+    }
+}
+
+#[test]
+fn search_only_reads_hits_and_the_exact_command_tag() {
+    let wire =
+        "* OK SEARCH 85 complete\r\nA00020 NO unrelated\r\n* search 42 46\r\nA0002 ok done\r\n";
+    assert_eq!(mailbox(wire).search("ALL").unwrap(), [42, 46]);
+    assert!(mailbox("* SEARCH\r\nA0002 OK done\r\n")
+        .search("ALL")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn select_uses_status_fields_instead_of_server_prose() {
+    let wire = "* 8 exists\r\n* 2 RECENT\r\n* OK [UNSEEN 3] first unread\r\n\
+                * OK [uidvalidity 125] valid\r\n* OK [UIDNEXT 90] next\r\n\
+                * OK 55 EXISTS in another mailbox\r\nA0002 OK [READ-ONLY] NO new mail\r\n";
+    let mut client = mailbox(wire);
+    let status = client.select("INBOX").unwrap();
+    assert_eq!((status.exists, status.recent, status.unseen), (8, 2, 3));
+    assert_eq!((status.uid_validity, status.uid_next), (125, 90));
+    assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
+}
+
+#[test]
+fn failed_select_clears_the_previous_folder() {
+    for status in ["no", "BAD"] {
+        let mut client = mailbox(&format!("A0002 {status} selection failed\r\n"));
+        client.selected_folder = Some("Archive".into());
+        assert!(matches!(
+            client.select("INBOX"),
+            Err(imap::ImapError::ServerError(_))
+        ));
+        assert!(client.selected_folder.is_none());
+    }
+}
+
+#[test]
+fn empty_mailbox_does_not_inherit_counts_from_server_text() {
+    let wire = "* 0 EXISTS\r\n* 0 RECENT\r\n* OK 99 EXISTS elsewhere\r\n\
+                * OK UIDNEXT 85 is only text\r\nA0002 OK selected\r\n";
+    let status = mailbox(wire).select("INBOX").unwrap();
+    assert_eq!((status.exists, status.recent, status.uid_next), (0, 0, 0));
+}
+
+#[test]
+fn search_discards_notifications_and_keeps_real_hits() {
+    let wire = "* OK SEARCH 85 done\r\n* 42 EXISTS\r\n* SEARCH 10 12\r\nA0002 OK complete\r\n";
+    assert_eq!(mailbox(wire).search("ALL").unwrap(), [10, 12]);
 }

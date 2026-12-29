@@ -206,11 +206,9 @@ impl ImapClient {
     /// Select a folder (makes it the current folder for operations).
     pub fn select(&mut self, folder: &str) -> Result<FolderStatus, ImapError> {
         let cmd = alloc::format!("SELECT \"{}\"", escape_imap(folder));
-        let (untagged, tagged) = self.command_full(&cmd)?;
-
-        if tagged.contains("NO") || tagged.contains("BAD") {
-            return Err(ImapError::ServerError(tagged));
-        }
+        // A new SELECT deselects the previous mailbox even if it fails.
+        self.selected_folder = None;
+        let untagged = self.command_ok(&cmd)?;
 
         let mut status = FolderStatus {
             exists: 0,
@@ -221,16 +219,29 @@ impl ImapClient {
         };
 
         for line in &untagged {
-            if line.contains("EXISTS") {
-                status.exists = extract_number(line);
-            } else if line.contains("RECENT") {
-                status.recent = extract_number(line);
-            } else if line.contains("UNSEEN") {
-                status.unseen = extract_number(line);
-            } else if line.contains("UIDVALIDITY") {
-                status.uid_validity = extract_bracket_number(line, "UIDVALIDITY");
-            } else if line.contains("UIDNEXT") {
-                status.uid_next = extract_bracket_number(line, "UIDNEXT");
+            let mut fields = line.split_ascii_whitespace();
+            let (Some("*"), Some(kind), Some(key)) = (fields.next(), fields.next(), fields.next()) else {
+                continue;
+            };
+            if let Ok(count) = kind.parse::<u32>() {
+                if key.eq_ignore_ascii_case("EXISTS") {
+                    status.exists = count;
+                } else if key.eq_ignore_ascii_case("RECENT") {
+                    status.recent = count;
+                }
+            } else if kind.eq_ignore_ascii_case("OK") {
+                // Only bracketed response codes have meaning here. Ignore
+                // numbers and keywords in the server's explanatory text.
+                let Some(value) = fields.next().and_then(|v| v.strip_suffix(']')?.parse().ok()) else {
+                    continue;
+                };
+                if key.eq_ignore_ascii_case("[UNSEEN") {
+                    status.unseen = value;
+                } else if key.eq_ignore_ascii_case("[UIDVALIDITY") {
+                    status.uid_validity = value;
+                } else if key.eq_ignore_ascii_case("[UIDNEXT") {
+                    status.uid_next = value;
+                }
             }
         }
 
@@ -331,25 +342,15 @@ impl ImapClient {
     /// Common criteria: "UNSEEN", "FLAGGED", "ALL", "SUBJECT \"text\"", etc.
     pub fn search(&mut self, criteria: &str) -> Result<Vec<u32>, ImapError> {
         let cmd = alloc::format!("UID SEARCH {}", criteria);
-        let (untagged, _) = self.command_full(&cmd)?;
-
         let mut uids = Vec::new();
-        for line in &untagged {
-            if line.contains("SEARCH") {
-                // * SEARCH 1 2 3 4 5
-                let rest = if let Some(pos) = line.find("SEARCH") {
-                    &line[pos + 6..]
-                } else {
-                    ""
-                };
-                for tok in rest.split_whitespace() {
-                    if let Ok(uid) = tok.parse::<u32>() {
-                        uids.push(uid);
-                    }
-                }
+        for line in self.command_ok(&cmd)? {
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() == Some("*")
+                && fields.next().is_some_and(|kind| kind.eq_ignore_ascii_case("SEARCH"))
+            {
+                uids.extend(fields.filter_map(|v| v.parse::<u32>().ok()).filter(|&uid| uid != 0));
             }
         }
-
         Ok(uids)
     }
 
@@ -668,6 +669,16 @@ impl ImapClient {
         Ok(tagged)
     }
 
+    /// Discard partial data if the server did not complete the command.
+    fn command_ok(&mut self, cmd: &str) -> Result<Vec<String>, ImapError> {
+        let (lines, tagged) = self.command_full(cmd)?;
+        if tagged.split_ascii_whitespace().nth(1).is_some_and(|s| s.eq_ignore_ascii_case("OK")) {
+            Ok(lines)
+        } else {
+            Err(ImapError::ServerError(tagged))
+        }
+    }
+
     /// Send a command and return (untagged_lines, tagged_response).
     fn command_full(&mut self, cmd: &str) -> Result<(Vec<String>, String), ImapError> {
         let tag = self.next_tag();
@@ -680,7 +691,7 @@ impl ImapClient {
         loop {
             let line = self.stream_mut()?.recv_line()?;
 
-            if line.starts_with(&tag_str) {
+            if line.split_ascii_whitespace().next() == Some(tag_str.as_str()) {
                 crate::applog::trace(&alloc::format!(
                     "IMAP S: {} [{} untagged lines{}]",
                     line,
@@ -862,31 +873,6 @@ fn uid_requested(set: &str, uid: u32) -> bool {
             part == "*" || part.parse::<u32>() == Ok(uid)
         }
     })
-}
-
-fn extract_number(line: &str) -> u32 {
-    // "* 42 EXISTS" -> 42
-    for tok in line.split_whitespace() {
-        if let Ok(n) = tok.parse::<u32>() {
-            return n;
-        }
-    }
-    0
-}
-
-fn extract_bracket_number(line: &str, key: &str) -> u32 {
-    // "[UIDVALIDITY 12345]" or "UIDVALIDITY 12345"
-    if let Some(pos) = line.find(key) {
-        let rest = &line[pos + key.len()..];
-        for tok in rest.split(|c: char| !c.is_ascii_digit()) {
-            if !tok.is_empty() {
-                if let Ok(n) = tok.parse::<u32>() {
-                    return n;
-                }
-            }
-        }
-    }
-    0
 }
 
 fn extract_literal_size(line: &str) -> Option<usize> {
