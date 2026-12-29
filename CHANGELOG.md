@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Linux programs use the fonts of anyOS unless the program or the document names another one.
 - Links in Linux programs open in the browser of the user. Settings → File Types → Web browser offers Surf and installed browsers such as Firefox ESR. An open Firefox shows the page in a new tab.
 - Windows games that hide the pointer, hold it in place and read raw mouse input now receive the full motion.
 - Windows of 32-bit Windows programs get the keyboard when they are activated, and programs can ask for it.
