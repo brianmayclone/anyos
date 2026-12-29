@@ -1,10 +1,12 @@
-// The part of a window above its content: toolbar and accessory views. They
+// The part of a window above its content: what a program puts into the title
+// bar, toolbar and accessory views. They
 // lie in one view of their own, the controls in it are ordinary ones.
 #import "view.h"
 
 NAMED(NSToolbarSpaceItemIdentifier, "NSToolbarSpaceItem") NAMED(NSToolbarFlexibleSpaceItemIdentifier, "NSToolbarFlexibleSpaceItem") NAMED(NSToolbarSeparatorItemIdentifier, "NSToolbarSeparatorItem") NAMED(NSToolbarShowColorsItemIdentifier, "NSToolbarShowColorsItem") NAMED(NSToolbarShowFontsItemIdentifier, "NSToolbarShowFontsItem") NAMED(NSToolbarPrintItemIdentifier, "NSToolbarPrintItem") NAMED(NSToolbarCustomizeToolbarItemIdentifier, "NSToolbarCustomizeToolbarItem")
 NAMED(NSToolbarWillAddItemNotification, "NSToolbarWillAddItemNotification") NAMED(NSToolbarDidRemoveItemNotification, "NSToolbarDidRemoveItemNotification")
 #define ROW 40 // height of a toolbar
+#define TITLE 28 // height of a title bar
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 #define COPIED(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v copy]; } [self _changed]; }
 
@@ -123,13 +125,18 @@ VALUE(NSLayoutAttribute, layoutAttribute, setLayoutAttribute, _where) VALUE(CGFl
 - (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)c { [self insertTitlebarAccessoryViewController:c atIndex:(NSInteger)[_accessories count]]; }
 - (void)insertTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)c atIndex:(NSInteger)i { if (!_accessories) _accessories = [[NSMutableArray alloc] init]; [_accessories insertObject:c atIndex:(NSUInteger)MAX(0, MIN(i, (NSInteger)[_accessories count]))]; [self _bars]; }
 - (void)removeTitlebarAccessoryViewControllerAtIndex:(NSInteger)i { if (i < 0 || (NSUInteger)i >= [_accessories count]) return; [[[_accessories objectAtIndex:(NSUInteger)i] view] removeFromSuperview]; [_accessories removeObjectAtIndex:(NSUInteger)i]; [self _bars]; }
-- (void)toggleToolbarShown:(id)s { [_toolbar setVisible:![_toolbar isVisible]]; } - (void)runToolbarCustomizationPalette:(id)s { [_toolbar runCustomizationPalette:s]; } - (NSButton *)standardWindowButton:(NSWindowButton)b { return nil; }
+- (void)toggleToolbarShown:(id)s { [_toolbar setVisible:![_toolbar isVisible]]; } - (void)runToolbarCustomizationPalette:(id)s { [_toolbar runCustomizationPalette:s]; }
 // The content keeps its size, the window grows or shrinks by the rows above it.
 - (void)_bars {
-  if (_laying) return; _laying = YES; CGFloat row = _toolbar && !_toolbar->_hidden ? ROW : 0, top = row; for (NSTitlebarAccessoryViewController *c in _accessories) if (![c isHidden]) top += [[c view] frame].size.height; NSSize in = [NSWindow contentRectForFrameRect:_frame styleMask:_style].size;
+  if (_laying) return; _laying = YES; CGFloat row = _toolbar && !_toolbar->_hidden ? ROW : 0, title = 0;
+  // An empty toolbar only makes the title bar higher.
+  NSView *bar = used_title_bar(self); if (bar) { title = TITLE; if (row > 0 && ![[_toolbar items] count]) { title = row; row = 0; } }
+  CGFloat top = title + row; for (NSTitlebarAccessoryViewController *c in _accessories) if (![c isHidden]) top += [[c view] frame].size.height; NSSize in = [NSWindow contentRectForFrameRect:_frame styleMask:_style].size;
   if (top != _top) { CGFloat d = top - _top, up = NSMaxY(_frame); _top = top; if (!_resizing) { NSSize s = _frame.size; s.height += d; [self _size:s]; _frame.origin.y = up - s.height; } in = [NSWindow contentRectForFrameRect:_frame styleMask:_style].size; [_content setFrameSize:NSMakeSize(in.width, fmax(0, in.height - top))]; [_content _place]; }
   if (top > 0 && !_strip) { _strip = [[MXEStrip alloc] initWithFrame:NSMakeRect(0, in.height - top, in.width, top)]; _strip->_next = self; [_strip _moveTo:self]; }
-  if (_strip) { [_strip setHidden:top == 0]; [_strip setFrame:NSMakeRect(0, in.height - top, in.width, top)]; [_strip _place]; CGFloat y = top - row; if (row > 0) [_toolbar _layIn:_strip width:in.width at:y]; for (NSTitlebarAccessoryViewController *c in _accessories) { if ([c isHidden]) continue; NSView *v = [c view]; CGFloat h = [v frame].size.height; y -= h; if ([v superview] != _strip) [_strip addSubview:v]; [v setFrame:NSMakeRect(0, y, in.width, h)]; } }
+  if (_strip) { [_strip setHidden:top == 0]; [_strip setFrame:NSMakeRect(0, in.height - top, in.width, top)]; [_strip _place]; CGFloat y = top - title;
+    if (bar) { if ([bar superview] != _strip) [_strip addSubview:bar]; [bar setHidden:NO]; [bar setFrame:NSMakeRect(0, y, in.width, title)]; }
+    y -= row; if (row > 0) [_toolbar _layIn:_strip width:in.width at:y]; for (NSTitlebarAccessoryViewController *c in _accessories) { if ([c isHidden]) continue; NSView *v = [c view]; CGFloat h = [v frame].size.height; y -= h; if ([v superview] != _strip) [_strip addSubview:v]; [v setFrame:NSMakeRect(0, y, in.width, h)]; } }
   if (_toolbar && row == 0) for (NSToolbarItem *i in _toolbar->_items) [[i _control] setHidden:YES]; _laying = NO;
 }
 @end

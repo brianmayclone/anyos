@@ -130,7 +130,7 @@ KEPT_NUMBER(BOOL, clipsToBounds, setClipsToBounds, clip_key, boolValue, [NSNumbe
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)o { [self orderFrontStandardAboutPanel:nil]; }
 @end
 @implementation NSClipView (NSMoreOfClipViews) - (BOOL)postsBoundsChangedNotifications { return YES; } - (void)setPostsBoundsChangedNotifications:(BOOL)y {} @end
-@implementation NSScrollView (NSElasticity) - (NSInteger)verticalScrollElasticity { return 1; } - (void)setVerticalScrollElasticity:(NSInteger)e {} - (NSInteger)horizontalScrollElasticity { return 1; } - (void)setHorizontalScrollElasticity:(NSInteger)e {} @end
+@implementation NSScrollView (NSElasticity) - (NSInteger)verticalScrollElasticity { return 1; } - (void)setVerticalScrollElasticity:(NSInteger)e {} - (NSInteger)horizontalScrollElasticity { return 1; } - (void)setHorizontalScrollElasticity:(NSInteger)e {} - (BOOL)usesPredominantAxisScrolling { return YES; } - (void)setUsesPredominantAxisScrolling:(BOOL)y {} @end
 @implementation NSWindowController (NSPlaces) - (BOOL)shouldCascadeWindows { return YES; } - (void)setShouldCascadeWindows:(BOOL)y {} - (NSString *)windowFrameAutosaveName { return [[self window] frameAutosaveName]; } - (void)setWindowFrameAutosaveName:(NSString *)n { [[self window] setFrameAutosaveName:n]; } @end
 @implementation NSMenu (MXENames) - (void)_setMenuName:(NSString *)n {} @end
 @implementation NSCursor (NSDirections)

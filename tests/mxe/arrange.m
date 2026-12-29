@@ -185,8 +185,32 @@ static void controllers(void) {
 - (void)resetCursorRects { resets++; }
 @end
 
+static void titles(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, 300, 200) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:YES];
+    NSButton *close = [w standardWindowButton:NSWindowCloseButton], *zoom = [w standardWindowButton:NSWindowZoomButton];
+    CHECK(close && close == [w standardWindowButton:NSWindowCloseButton] && close.enabled && !zoom.enabled && zoom.frame.origin.x > close.frame.origin.x);
+    NSView *bar = close.superview, *mine = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 20)];
+    const CGFloat plain = w.frame.size.height, up = NSMaxY(w.frame);
+    CHECK(bar && [w contentRectForFrameRect:w.frame].size.height == 200);
+    // With a view in it, the bar takes a row and leaves the content as it is.
+    mine.translatesAutoresizingMaskIntoConstraints = NO; [bar addSubview:mine];
+    for (int i = 0; i < 3; i++) { const NSLayoutAttribute a[] = {NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeHeight}; [bar addConstraint:[NSLayoutConstraint constraintWithItem:mine attribute:a[i] relatedBy:NSLayoutRelationEqual toItem:bar attribute:a[i] multiplier:1 constant:0]]; }
+    [bar addConstraint:[NSLayoutConstraint constraintWithItem:mine attribute:NSLayoutAttributeTop relatedBy:NSLayoutRelationEqual toItem:bar attribute:NSLayoutAttributeTop multiplier:1 constant:0]];
+    [bar layoutSubtreeIfNeeded];
+    CHECK(w.frame.size.height == plain + 28 && NSMaxY(w.frame) == up && w.contentView.frame.size.height == 200);
+    CHECK(mine.window == w && NSEqualRects(mine.frame, NSMakeRect(0, 0, 300, 28)));
+    // An empty toolbar shares the row, one with something in it gets its own.
+    w.toolbar = [[NSToolbar alloc] initWithIdentifier:@"none"]; CHECK(w.frame.size.height == plain + 40 && bar.frame.size.height == 40);
+    [mine addSubview:close]; CHECK([w standardWindowButton:NSWindowCloseButton] == close && close.superview == mine);
+    [mine removeFromSuperview]; CHECK(w.frame.size.height == plain + 40 && bar.hidden); w.toolbar = nil; CHECK(w.frame.size.height == plain);
+    __block int closed = 0; id seen = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification object:w queue:nil usingBlock:^(NSNotification *n) { closed++; }];
+    w.releasedWhenClosed = NO; [close performClick:nil]; CHECK(closed == 1); [[NSNotificationCenter defaultCenter] removeObserver:seen];
+    NSWindow *bare = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    CHECK(![bare standardWindowButton:NSWindowCloseButton] && [NSWindow standardWindowButton:NSWindowZoomButton forStyleMask:NSWindowStyleMaskTitled].frame.size.width == 14);
+}
+
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers(); titles();
     Strip *asked = [[Strip alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
     [w.contentView addSubview:asked]; [w resetCursorRects]; CHECK(asked->resets == 1);
     const CGFloat top = NSMaxY([[NSScreen mainScreen] visibleFrame]); CHECK(NSMaxY([w constrainFrameRect:NSMakeRect(5, top, 90, 90) toScreen:[NSScreen mainScreen]]) == top);

@@ -46,6 +46,25 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { [self drawInteriorWithFrame:r inView:v]; }
 - (void)highlight:(BOOL)y withFrame:(NSRect)r inView:(NSView *)v { [self setHighlighted:y]; [self drawWithFrame:r inView:v]; }
 - (BOOL)startTrackingAt:(NSPoint)p inView:(NSView *)v { return YES; } - (BOOL)continueTracking:(NSPoint)p at:(NSPoint)q inView:(NSView *)v { return YES; } - (void)stopTracking:(NSPoint)p at:(NSPoint)q inView:(NSView *)v mouseIsUp:(BOOL)y { }
+// Programs call this from their own `mouseDown:`. A button that is let go inside does what it is for.
+- (BOOL)trackMouse:(NSEvent *)e inRect:(NSRect)r ofView:(NSView *)v untilMouseUp:(BOOL)whole {
+  NSPoint last = [v convertPoint:[e locationInWindow] fromView:nil];
+  if (![self isEnabled] || ![self startTrackingAt:last inView:v]) return NO;
+  for (;;) @autoreleasepool {
+    NSEvent *n = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged untilDate:[NSDate distantFuture] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    if (!n) return NO;
+    const NSPoint p = [v convertPoint:[n locationInWindow] fromView:nil];
+    const BOOL up = [n type] == NSEventTypeLeftMouseUp, in = NSPointInRect(p, r);
+    if (up || (!in && !whole) || ![self continueTracking:last at:p inView:v]) {
+      [self stopTracking:last at:p inView:v mouseIsUp:up];
+      if (!up || !in) return NO;
+      NSControl *o = [self _owner];
+      if (o) [o performClick:nil]; else if ([self action]) [NSApp sendAction:[self action] to:[self target] from:v];
+      return YES;
+    }
+    last = p;
+  }
+}
 @end
 @implementation NSTextFieldCell (Drawing)
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { if ([self isBezeled] || [self isBordered]) control_paint(r, KIND_TEXTFIELD, 0, look(self), 0, NO); else if ([self drawsBackground] && [self backgroundColor]) { [[self backgroundColor] set]; NSRectFill(r); } [self drawInteriorWithFrame:r inView:v]; }

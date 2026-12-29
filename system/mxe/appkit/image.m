@@ -130,8 +130,11 @@ static NSImage *file(NSBundle *b, NSString *n) {
 // Most programs keep their pictures in one catalog.
 extern uint32_t *mxe_catalog_picture(const void *data, size_t n, const char *name, int scale, uint32_t *out);
 static void release_pixels(void *info, const void *data, size_t n) { free((void *)data); }
+NSData *asset_catalog(NSBundle *b) {
+  static char key; NSData *d; @synchronized(b) { d = objc_getAssociatedObject(b, &key); if (!d) { NSString *p = [b pathForResource:@"Assets" ofType:@"car"]; d = p ? [NSData dataWithContentsOfFile:p] : nil; if (!d) d = [NSData data]; objc_setAssociatedObject(b, &key, d, OBJC_ASSOCIATION_RETAIN); } } return d;
+}
 static NSImage *from_catalog(NSBundle *b, NSString *n) {
-  static char key; NSData *d; @synchronized(b) { d = objc_getAssociatedObject(b, &key); if (!d) { NSString *p = [b pathForResource:@"Assets" ofType:@"car"]; d = p ? [NSData dataWithContentsOfFile:p] : nil; if (!d) d = [NSData data]; objc_setAssociatedObject(b, &key, d, OBJC_ASSOCIATION_RETAIN); } } if (![d length]) return nil; NSImage *i = nil;
+  NSData *d = asset_catalog(b); if (![d length]) return nil; NSImage *i = nil;
   for (int k = 1; k <= 3; k++) {
     uint32_t f[3], *px = mxe_catalog_picture([d bytes], [d length], [n UTF8String], k, f); if (!px) continue; size_t bytes = (size_t)f[0] * f[1] * 4; CGColorSpaceRef s = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, px, bytes, release_pixels); CGImageRef m = CGImageCreate(f[0], f[1], 8, 32, f[0] * 4, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, p, NULL, true, kCGRenderingIntentDefault); CGDataProviderRelease(p); CGColorSpaceRelease(s); if (!m) continue;
     NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithCGImage:m]; CGImageRelease(m); [r setSize:NSMakeSize(f[0] / (double)k, f[1] / (double)k)]; if (!i) i = [[[NSImage alloc] initWithSize:[r size]] autorelease]; [i addRepresentation:r]; [r release]; if (f[2]) [i setTemplate:YES];

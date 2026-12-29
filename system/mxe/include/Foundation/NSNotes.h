@@ -70,6 +70,8 @@ FOUNDATION_EXPORT NSNotificationName const NSUserDefaultsDidChangeNotification;
 - (NSDictionary *)dictionaryRepresentation;
 @property (readonly, copy) NSArray *volatileDomainNames;
 - (NSDictionary *)volatileDomainForName:(NSString *)n;
+- (void)setVolatileDomain:(NSDictionary *)d forName:(NSString *)n;
+- (void)removeVolatileDomainForName:(NSString *)n;
 - (NSDictionary *)persistentDomainForName:(NSString *)n;
 - (void)setPersistentDomain:(NSDictionary *)d forName:(NSString *)n;
 - (void)removePersistentDomainForName:(NSString *)n;

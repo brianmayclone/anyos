@@ -79,6 +79,7 @@ typedef NS_ENUM(NSUInteger, NSWindingRule) { NSWindingRuleNonZero, NSWindingRule
 - (void)appendBezierPathWithRect:(NSRect)r;
 - (void)appendBezierPathWithOvalInRect:(NSRect)r;
 - (void)appendBezierPathWithRoundedRect:(NSRect)r xRadius:(CGFloat)x yRadius:(CGFloat)y;
+- (void)appendBezierPathWithArcFromPoint:(NSPoint)a toPoint:(NSPoint)b radius:(CGFloat)r;
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b;
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b clockwise:(BOOL)cw;
 - (void)setLineDash:(nullable const CGFloat *)d count:(NSInteger)n phase:(CGFloat)p;

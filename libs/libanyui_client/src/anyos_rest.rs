@@ -1987,7 +1987,8 @@ pub fn marshal_dispatch(cb: extern "C" fn(u64), userdata: u64) {
 }
 
 /// Draw a control that belongs to no window. `look` holds its value, the bits
-/// 1 pressed, 2 disabled, 4 focused, 8 under the pointer, and a colour or 0.
+/// 1 pressed, 2 disabled, 4 focused, 8 under the pointer, 16 on a dark and 32 on
+/// a light background whatever the desktop has, and a colour or 0.
 /// `size` is logical, `width` and `height` are the pixels. False with an older libanyui.
 pub fn draw_control(kind: u32, look: [u32; 3], size: (u32, u32), text: &str, pixels: &mut [u32], width: u32, height: u32) -> bool {
     pixels.len() as u64 >= width as u64 * height as u64

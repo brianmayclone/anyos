@@ -216,9 +216,12 @@ static char controller_key;
   return self;
 }
 // The view of the content is loaded only now, as its controller has all outlets.
+// Many programs build the rest of the window once it is loaded, and expect the content by then.
 - (void)_settle {
+  if (_window) [self windowWillLoad];
   if (_content && ![_window contentViewController]) [_window setContentViewController:_content];
   [_content release]; _content = nil;
+  if (_window) [self windowDidLoad];
 }
 - (id)initWithWindowNibName:(NSString *)n owner:(id)o { if ((self = [self initWithWindow:nil])) { _nib = [n copy]; _owner = o; } return self; } - (id)initWithWindowNibName:(NSString *)n { return [self initWithWindowNibName:n owner:self]; }
 - (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; if ([_window windowController] == self) [_window setWindowController:nil]; [_window release]; [_nib release]; [_content release]; [super dealloc]; }

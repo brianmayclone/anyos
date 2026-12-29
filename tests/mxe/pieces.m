@@ -37,6 +37,12 @@ static int listed(char *out, const char *f, ...) { va_list a; va_start(a, f); in
 @implementation OwnCell @end
 @interface OwnSearch : NSSearchField @end
 @implementation OwnSearch @end
+@interface CellTarget : NSObject { @public int hits; } @end
+@implementation CellTarget
+- (void)hit:(id)s { hits++; }
+@end
+@protocol Follows - (BOOL)trackMouse:(NSEvent *)e inRect:(NSRect)r ofView:(NSView *)v untilMouseUp:(BOOL)y; @end
+
 int main(void) {
     @autoreleasepool {
         WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
@@ -106,6 +112,20 @@ int main(void) {
             CTFontDescriptorRef d = MACaptionAppearanceCopyFontDescriptorForStyle(kMACaptionAppearanceDomainUser, &b, kMACaptionAppearanceFontStyleMonospacedWithSerif); CFTypeRef name = d ? CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) : NULL;
             CHECK(name && MACaptionAppearanceGetForegroundOpacity(kMACaptionAppearanceDomainUser, NULL) == 1 && MACaptionAppearanceGetRelativeCharacterSize(kMACaptionAppearanceDomainUser, &b) == 1 && MACaptionAppearanceGetTextEdgeStyle(kMACaptionAppearanceDomainUser, &b) == kMACaptionAppearanceTextEdgeStyleNone);
             if (name) CFRelease(name); if (d) CFRelease(d);
+        }
+        {
+            // Cells that follow the mouse themselves, as in buttons of ONLYOFFICE.
+            CellTarget *t = [CellTarget new]; NSButton *k = [NSButton buttonWithTitle:@"Go" target:t action:@selector(hit:)]; k.frame = NSMakeRect(0, 0, 80, 30);
+            for (int out = 0; out < 2; out++) {
+                NSEvent *e[2]; for (int i = 0; i < 2; i++) e[i] = [NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown location:NSMakePoint(i && out ? 200 : 10, 10) modifierFlags:0 timestamp:1 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1];
+                [NSApp postEvent:e[1] atStart:NO]; CHECK([(id<Follows>)k.cell trackMouse:e[0] inRect:k.bounds ofView:k untilMouseUp:YES] == !out && t->hits == 1);
+            }
+            NSBezierPath *p = [NSBezierPath bezierPath]; [p moveToPoint:NSMakePoint(0, 0)]; [p appendBezierPathWithArcFromPoint:NSMakePoint(10, 0) toPoint:NSMakePoint(10, 10) radius:5]; CHECK(fabs(p.currentPoint.x - 10) < 1e-9 && fabs(p.currentPoint.y - 5) < 1e-9);
+            NSFont *font = [NSFont systemFontOfSize:12]; CHECK([[font performSelector:NSSelectorFromString(@"printerFont")] pointSize] == 12 && [[font performSelector:NSSelectorFromString(@"coveredCharacterSet")] characterIsMember:'a'] && [k performSelector:NSSelectorFromString(@"selectedCell")] == k.cell);
+            // A program that wants to be light or dark, whatever the desktop is.
+            for (int i = 0; i < 2; i++) { [NSApp setAppearance:[NSAppearance appearanceNamed:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]]; CGFloat w = [[NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] redComponent]; CHECK([NSApp.effectiveAppearance.name isEqual:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] && (i ? w < .3 : w > .7)); }
+            NSApp.appearance = nil; CHECK(!NSApp.appearance && NSApp.effectiveAppearance);
+            CHECK(![NSColor performSelector:NSSelectorFromString(@"colorNamed:") withObject:@"nothing"]); [k performSelector:NSSelectorFromString(@"invalidateRestorableState")];
         }
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }

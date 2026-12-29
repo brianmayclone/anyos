@@ -137,6 +137,12 @@ static int look(NSData *f) { @autoreleasepool {
 - (void)press:(id)s { self.pressed++; }
 @end
 
+@interface Arriving : NSWindowController @property int will, did; @end
+@implementation Arriving
+- (void)windowWillLoad { self.will++; CHECK(!self.did); }
+- (void)windowDidLoad { self.did++; Scene *s = (Scene *)self.contentViewController; CHECK(self.will == 1 && self.storyboard && s.loaded == 1 && s.view.window == self.window); }
+@end
+
 static Ref *connect(NSString *type, Ref *from, Ref *to, NSString *name) { return add(@[type, @"NSSource", from, @"NSDestination", to, @"NSLabel", text(name)]); }
 static Ref *outside(NSString *name) { return add(@[@"NSNibExternalObjectPlaceholder", @"NSExternalObjectPlaceholderIdentifier", text(name)]); }
 static Ref *start(NSString *owner, Ref **data) {
@@ -144,15 +150,14 @@ static Ref *start(NSString *owner, Ref **data) {
   Ref *root = add(@[@"NSObject"]); *data = add(@[@"NSIBObjectData"]); set(root, @"IB.objectdata", *data);
   Ref *o = add(@[@"NSCustomObject", @"NSClassName", text(owner)]); set(*data, @"NSRoot", o); return o;
 }
-static NSData *scene_file(BOOL window) {
+static NSData *scene_file(NSString *window) {
   Ref *data, *owner = start(@"NSObject", &data);
   Ref *scene = add(@[@"NSClassSwapper", @"NSClassName", text(@"Scene"), @"NSOriginalClassName", text(@"NSViewController"), @"NSNibName", text(@"the-view"), @"NSTitle", text(@"Scene")]);
   Ref *table = add(@[@"NSDictionary", @"UINibEncoderEmptyKey", text(@"Up-1"), @"UINibEncoderEmptyKey", scene]); set(scene, @"NSExternalObjectsTableForViewLoading", table);
   NSMutableArray *links = [NSMutableArray arrayWithObject:connect(@"NSNibOutletConnector", scene, outside(@"NSStoryboardPlaceholder"), @"storyboard")]; Ref *controller = scene;
   if (window) {
     Ref *w = add(@[@"NSWindowTemplate", @"NSWindowClass", text(@"NSWindow"), @"NSWindowTitle", text(@"Board"), @"NSWindowStyleMask", @15, @"NSWindowRect", text(@"{{100, 100}, {400, 300}}"), @"NSWTFlags", @0x40000000]);
-    // The class is one that only files name.
-    controller = add(@[@"NSClassSwapper", @"NSClassName", text(@"NoSuchController"), @"NSOriginalClassName", text(@"IBNSWindowController"), @"IBWindowTemplate", w, @"IBWindowTemplateContentViewController", scene]);
+    controller = add(@[@"NSClassSwapper", @"NSClassName", text(window), @"NSOriginalClassName", text(@"IBNSWindowController"), @"IBWindowTemplate", w, @"IBWindowTemplateContentViewController", scene]);
     [links addObject:connect(@"NSNibOutletConnector", controller, w, @"window")]; [links addObject:connect(@"NSNibOutletConnector", controller, outside(@"NSStoryboardPlaceholder"), @"storyboard")];
   }
   [links insertObject:connect(@"NSNibOutletConnector", owner, controller, @"sceneController") atIndex:0]; set(data, @"NSConnections", list(@"NSArray", links)); return archive();
@@ -166,9 +171,9 @@ static NSData *view_file(void) {
 static void boards(void) {
   NSFileManager *m = NSFileManager.defaultManager; NSString *home = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"mxe-%d.bundle", getpid()]], *folder = [home stringByAppendingPathComponent:@"Board.storyboardc"];
   CHECK([m createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
-  NSDictionary *info = @{@"NSStoryboardVersion": @1, @"NSStoryboardDesignatedEntryPointIdentifier": @"First", @"NSViewControllerIdentifiersToNibNames": @{@"First": @"first-file", @"Second": @"second-file"}};
-  [info writeToFile:[folder stringByAppendingPathComponent:@"Info.plist"] atomically:YES]; [scene_file(YES) writeToFile:[folder stringByAppendingPathComponent:@"first-file.nib"] atomically:YES];
-  [scene_file(NO) writeToFile:[folder stringByAppendingPathComponent:@"second-file.nib"] atomically:YES]; [view_file() writeToFile:[folder stringByAppendingPathComponent:@"the-view.nib"] atomically:YES];
+  NSDictionary *info = @{@"NSStoryboardVersion": @1, @"NSStoryboardDesignatedEntryPointIdentifier": @"First", @"NSViewControllerIdentifiersToNibNames": @{@"First": @"first-file", @"Second": @"second-file", @"Arriving": @"third-file"}};
+  [info writeToFile:[folder stringByAppendingPathComponent:@"Info.plist"] atomically:YES]; /* The class is one that only files name. */ [scene_file(@"NoSuchController") writeToFile:[folder stringByAppendingPathComponent:@"first-file.nib"] atomically:YES];
+  [scene_file(@"Arriving") writeToFile:[folder stringByAppendingPathComponent:@"third-file.nib"] atomically:YES]; [scene_file(nil) writeToFile:[folder stringByAppendingPathComponent:@"second-file.nib"] atomically:YES]; [view_file() writeToFile:[folder stringByAppendingPathComponent:@"the-view.nib"] atomically:YES];
   __weak Scene *gone;
   @autoreleasepool {
     NSStoryboard *b = [NSStoryboard storyboardWithName:@"Board" bundle:[NSBundle bundleWithPath:home]];
@@ -176,6 +181,7 @@ static void boards(void) {
     Scene *s = (Scene *)w.contentViewController; CHECK([s isKindOfClass:[Scene class]] && s.storyboard == b && s.loaded == 1 && s.view.window == w.window); CHECK([s.field.stringValue isEqual:@"Inside"] && [s.title isEqual:@"Scene"]);
     [(NSButton *)s.view.subviews[1] performClick:nil]; CHECK(s.pressed == 1);
     Scene *t = [b instantiateControllerWithIdentifier:@"Second"]; CHECK([t isKindOfClass:[Scene class]] && t != s && !t.viewLoaded); (void)t.view; CHECK(t.loaded == 1 && t.view.frame.size.width == 320); gone = t; t = nil;
+    Arriving *a = [b instantiateControllerWithIdentifier:@"Arriving"]; CHECK(a.will == 1 && a.did == 1); (void)a.window; CHECK(a.did == 1);
     BOOL thrown = NO; @try { [b instantiateControllerWithIdentifier:@"Third"]; } @catch (NSException *x) { thrown = YES; } CHECK(thrown);
     __block int went = 0; NSStoryboardSegue *g = [NSStoryboardSegue segueWithIdentifier:@"go" source:w destination:s performHandler:^{ went++; }]; [g perform]; CHECK(went == 1 && g.destinationController == s);
   }

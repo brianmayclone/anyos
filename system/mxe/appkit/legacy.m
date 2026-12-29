@@ -79,7 +79,7 @@ SHEET(NSBeginAlertSheet, NSAlertStyleWarning) SHEET(NSBeginInformationalAlertShe
 @implementation NSMenuItem (NSParents)
 - (NSMenuItem *)parentItem { NSMenu *m = [self menu], *up = [m supermenu]; for (NSMenuItem *i in [up itemArray]) if ([i submenu] == m) return i; return nil; }
 @end
-// The colours follow the desktop; the wish of a program is only remembered.
+// The colours follow the wish for the whole program; that of one window is only remembered.
 static char wish;
 @implementation NSWindow (NSAppearances)
 - (NSAppearance *)appearance { return objc_getAssociatedObject(self, &wish); } - (void)setAppearance:(NSAppearance *)a { objc_setAssociatedObject(self, &wish, a, OBJC_ASSOCIATION_RETAIN); }

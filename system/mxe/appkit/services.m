@@ -43,7 +43,7 @@ static NSImage *app_icon; static id services_provider;
 @implementation NSApplication (NSServices)
 - (NSDockTile *)dockTile { static NSDockTile *t; if (!t) t = [[NSDockTile alloc] init]; return t; }
 - (NSImage *)applicationIconImage { if (!app_icon) { NSString *n = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]; app_icon = [(n ? [NSImage imageNamed:[n stringByDeletingPathExtension]] : nil) retain]; if (!app_icon) app_icon = [[[NSWorkspace sharedWorkspace] iconForFileType:@"app"] retain]; } return app_icon; } - (void)setApplicationIconImage:(NSImage *)i { [i retain]; [app_icon release]; app_icon = i; }
-- (NSAppearance *)appearance { return nil; } - (void)setAppearance:(NSAppearance *)a { } - (NSAppearance *)effectiveAppearance { return [NSAppearance currentDrawingAppearance]; } - (id)servicesProvider { return services_provider; } - (void)setServicesProvider:(id)o { services_provider = o; } - (NSInteger)requestUserAttention:(NSInteger)t { return 0; } - (void)cancelUserAttentionRequest:(NSInteger)t { }
+- (id)servicesProvider { return services_provider; } - (void)setServicesProvider:(id)o { services_provider = o; } - (NSInteger)requestUserAttention:(NSInteger)t { return 0; } - (void)cancelUserAttentionRequest:(NSInteger)t { }
 @end
 @implementation NSWorkspaceOpenConfiguration { BOOL _hides, _quiet, _asks, _more, _recent; NSArray *_arguments; }
 + (id)configuration { return [[[self alloc] init] autorelease]; } - (id)copyWithZone:(NSZone *)z { NSWorkspaceOpenConfiguration *c = [[[self class] alloc] init]; c->_hides = _hides; c->_quiet = _quiet; c->_asks = _asks; c->_more = _more; c->_recent = _recent; c->_arguments = [_arguments copy]; return c; } - (void)dealloc { [_arguments release]; [super dealloc]; }

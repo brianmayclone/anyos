@@ -170,5 +170,8 @@ void popup_wait(NSMenu *m, NSWindow *w, NSPoint p); // the same, and returns whe
 // Before and after the views of a tree come into sight or leave it (viewcontroller.m).
 void controllers_will_show(NSView *v, BOOL y);
 void controllers_did_show(NSView *v, BOOL y);
+void tell_desktop_look(void);
+NSData *asset_catalog(NSBundle *b); // `Assets.car`, empty if there is none
+NSView *used_title_bar(NSWindow *w); // nil and hidden unless a program put a view into it
 NSView *frame_of_content(NSView *v); // what lies around the content of a window, nil for other views
 @interface NSWindow (MXEGestures) - (void)_gestures:(NSEvent *)e; @end

@@ -120,6 +120,21 @@ NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CF
 + (NSColor *)colorWithDisplayP3Red:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return [self colorWithSRGBRed:r green:g blue:b alpha:a]; } // colours are not matched
 - (NSColor *)colorUsingColorSpaceName:(NSString *)n device:(NSDictionary *)d { return [self colorUsingColorSpaceName:n]; } + (NSColor *)selectedMenuItemColor { return [self selectedContentBackgroundColor]; }
 @end
+@implementation NSImage (Asked)
+- (CGFloat)recommendedLayerContentsScale:(CGFloat)s { return s > 0 ? s : [[NSScreen mainScreen] backingScaleFactor]; }
+- (id)layerContentsForContentsScale:(CGFloat)s { return self; } // a layer takes the picture itself
+@end
+@implementation NSButton (Asked)
+- (BOOL)imageHugsTitle { return NO; } - (void)setImageHugsTitle:(BOOL)y {}
+- (NSColor *)bezelColor { return objc_getAssociatedObject(self, @selector(bezelColor)); } - (void)setBezelColor:(NSColor *)c { objc_setAssociatedObject(self, @selector(bezelColor), c, OBJC_ASSOCIATION_RETAIN); }
+@end
+@implementation NSControl (Asked)
+- (NSCell *)selectedCell { return [self cell]; }
+@end
+@implementation NSMenuItem (Asked)
+// The menus of the desktop draw their own marks.
+- (void)setOnStateImage:(NSImage *)i {} - (void)setMixedStateImage:(NSImage *)i {} - (void)setOffStateImage:(NSImage *)i {}
+@end
 @implementation NSMenu (Asked)
 + (BOOL)menuBarVisible { return YES; } + (void)setMenuBarVisible:(BOOL)y { } // the bar belongs to the desktop
 @end

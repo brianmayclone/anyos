@@ -1,4 +1,4 @@
-//! Pictures from the asset catalog of a program (`Assets.car`).
+//! Pictures and colours from the asset catalog of a program (`Assets.car`).
 //!
 //! The file is a store of numbered blocks with named trees in it. The layout
 //! was worked out from the catalogs of free programs. Small pictures share a
@@ -18,6 +18,7 @@ const IDENTIFIER: u16 = 17;
 const LAYOUT_ATLAS: u16 = 1004;
 const LAYOUT_LINK: u16 = 1003;
 const LAYOUT_IMAGE: std::ops::RangeInclusive<u16> = 10..=12;
+const LAYOUT_COLOR: u16 = 1009;
 const TAG_LINK: u32 = 1010;
 const FLAG_TEMPLATE: u32 = 8;
 
@@ -129,15 +130,28 @@ impl<'a> Catalog<'a> {
         self.format.iter().zip(d.chunks_exact(2)).map(|(name, v)| (*name, u16::from_le_bytes([v[0], v[1]]))).collect()
     }
 
-    /// The picture with this name for a scale (1, 2, 3), in the usual look.
-    pub fn picture(&self, name: &str, scale: u16) -> Option<Picture> {
+    /// The entry with this name whose key is the wanted one.
+    fn entry(&self, name: &str, wanted: impl Fn(&Key) -> bool) -> Option<Head<'a>> {
         let facet = self.walk(b"FACETKEYS", |k, v| (k == name.as_bytes()).then(|| pairs(v.get(6..).unwrap_or(&[]))))?;
         let entry = self.walk(b"RENDITIONS", |k, v| {
             let key = self.key(k);
             let same = [ELEMENT, PART, IDENTIFIER].iter().all(|a| attribute(&key, *a) == attribute(&facet, *a));
-            (same && attribute(&key, SCALE) == scale && attribute(&key, APPEARANCE) == 0).then_some(v)
+            (same && wanted(&key)).then_some(v)
         })?;
-        let head = Head::read(entry)?;
+        Head::read(entry)
+    }
+
+    /// The colour with this name: red, green, blue and alpha. Without one for
+    /// the dark look the usual one counts.
+    pub fn color(&self, name: &str, dark: bool) -> Option<[f64; 4]> {
+        let look = |wanted| self.entry(name, |key| attribute(key, APPEARANCE) == wanted).and_then(|h| h.color());
+        let dark = dark.then(|| self.walk(b"APPEARANCEKEYS", |k, v| (k == b"NSAppearanceNameDarkAqua").then(|| short(v, 0))).flatten()).flatten();
+        dark.and_then(look).or_else(|| look(0))
+    }
+
+    /// The picture with this name for a scale (1, 2, 3), in the usual look.
+    pub fn picture(&self, name: &str, scale: u16) -> Option<Picture> {
+        let head = self.entry(name, |key| attribute(key, SCALE) == scale && attribute(key, APPEARANCE) == 0)?;
         let mut picture = if head.layout == LAYOUT_LINK {
             self.linked(&head)?
         } else if LAYOUT_IMAGE.contains(&head.layout) {
@@ -207,6 +221,22 @@ impl<'a> Head<'a> {
                 return part(self.tags, at + 8, len);
             }
             at = at.checked_add(8)?.checked_add(len)?;
+        }
+    }
+
+    /// Colours of a wide space are taken as they are.
+    fn color(&self) -> Option<[f64; 4]> {
+        if self.layout != LAYOUT_COLOR || part(self.data, 0, 4)? != b"RLOC" {
+            return None;
+        }
+        let value = |i: usize| {
+            let v = f64::from_le_bytes(part(self.data, 16 + 8 * i, 8)?.try_into().ok()?);
+            v.is_finite().then_some(v.clamp(0.0, 1.0))
+        };
+        match little(self.data, 12)? {
+            2 => Some([value(0)?, value(0)?, value(0)?, value(1)?]),
+            4 => Some([value(0)?, value(1)?, value(2)?, value(3)?]),
+            _ => None,
         }
     }
 
@@ -317,6 +347,17 @@ fn filtered(d: &[u8], width: usize, height: usize, gray: bool) -> Option<Vec<u32
     Some(out)
 }
 
+/// Writes red, green, blue and alpha. Returns 0 if there is no such colour.
+pub unsafe extern "C" fn mxe_catalog_color(data: *const u8, len: usize, name: *const c_char, dark: c_int, out: *mut f64) -> c_int {
+    if data.is_null() || name.is_null() {
+        return 0;
+    }
+    let found = Catalog::open(std::slice::from_raw_parts(data, len)).and_then(|c| c.color(CStr::from_ptr(name).to_str().ok()?, dark != 0));
+    let Some(color) = found else { return 0 };
+    out.copy_from_nonoverlapping(color.as_ptr(), 4);
+    1
+}
+
 /// Writes width, height and 1 for a template. The caller frees the pixels.
 pub unsafe extern "C" fn mxe_catalog_picture(data: *const u8, len: usize, name: *const c_char, scale: c_int, out: *mut u32) -> *mut u32 {
     let found = (|| {
@@ -379,6 +420,7 @@ mod tests {
         names.push(("KEYFORMAT", 1));
         let facets = facets.iter().map(|(n, id)| (n.as_bytes().to_vec(), shorts(&[0, 0, 3, 1, 85, 2, 181, 17, *id]))).collect();
         names.push(("FACETKEYS", tree(&mut blocks, facets)));
+        names.push(("APPEARANCEKEYS", tree(&mut blocks, vec![(b"NSAppearanceNameDarkAqua".to_vec(), shorts(&[1]))])));
         let entries = entries.iter().map(|(k, v)| (shorts(k), v.clone())).collect();
         names.push(("RENDITIONS", tree(&mut blocks, entries)));
         let (mut out, mut index) = (vec![0u8; 32], (blocks.len() as u32).to_be_bytes().to_vec());
@@ -404,7 +446,14 @@ mod tests {
         let link = [b"KLNI", &words(&[0, 1, 0, 2, 2])[..], &shorts(&[12, 20, 0]), &shorts(&[1, 9, 2, 181, 12, 1, 0, 0])].concat();
         let tags = [&words(&[1001, 4, 7, TAG_LINK, link.len() as u32])[..], &link].concat();
         let rows = [&words(&[0x4342434B, 0, 0, 1, 20])[..], &stored(&words(&[1, 2]))].concat();
-        store(&[("Direct", 5), ("Linked", 6), ("Rows", 7)], &[
+        let color = |v: &[f64]| {
+            let data = [b"RLOC", &words(&[1, 1, v.len() as u32])[..], &v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()].concat();
+            entry(0, 0, 0, false, LAYOUT_COLOR, &[], &data)
+        };
+        store(&[("Direct", 5), ("Linked", 6), ("Rows", 7), ("Both", 8), ("Grey", 9)], &[
+            (vec![1, 85, 181, 8, 1], color(&[0.0, 0.25, 0.5, 1.0])),
+            (vec![0, 85, 181, 8, 1], color(&[1.0, 0.75, 2.0, 0.5])),
+            (vec![0, 85, 181, 9, 1], color(&[0.5, 1.0])),
             (vec![0, 85, 181, 5, 1], entry(FLAG_TEMPLATE, 2, 1, true, 12, &[], &packed(0, &[9, 255, 3, 128]))),
             (vec![0, 9, 181, 0, 1], entry(0, 4, 3, false, LAYOUT_ATLAS, &[], &packed(4, &stored(&words(&sheet))))),
             (vec![0, 85, 181, 6, 1], entry(0, 2, 2, false, LAYOUT_LINK, &tags, &[])),
@@ -421,6 +470,16 @@ mod tests {
         assert_eq!(c.picture("Linked", 1).unwrap().pixels, [0xFF000005, 0xFF000006, 0xFF000009, 0xFF00000A]);
         assert_eq!(c.picture("Rows", 2).unwrap().pixels, [1, 2]);
         assert!(c.picture("Rows", 1).is_none() && c.picture("Nothing", 1).is_none());
+    }
+
+    #[test]
+    fn colors_by_look() {
+        let data = sample();
+        let c = Catalog::open(&data).unwrap();
+        assert_eq!(c.color("Both", false), Some([1.0, 0.75, 1.0, 0.5]));
+        assert_eq!(c.color("Both", true), Some([0.0, 0.25, 0.5, 1.0]));
+        assert_eq!(c.color("Grey", true), Some([0.5, 0.5, 0.5, 1.0]));
+        assert!(c.color("Direct", false).is_none() && c.color("Nothing", false).is_none() && c.picture("Both", 1).is_none());
     }
 
     #[test]
@@ -455,13 +514,13 @@ mod tests {
     fn damaged_files_are_refused() {
         let data = sample();
         for len in 0..data.len() {
-            let _ = Catalog::open(&data[..len]).map(|c| ["Direct", "Linked", "Rows"].map(|n| c.picture(n, 1)));
+            let _ = Catalog::open(&data[..len]).map(|c| ["Direct", "Linked", "Rows"].map(|n| c.picture(n, 1).is_some()));
         }
         for at in 0..data.len() {
             for value in [0, 1, 127, 255] {
                 let mut bad = data.clone();
                 bad[at] = value;
-                let _ = Catalog::open(&bad).map(|c| ["Direct", "Linked", "Rows"].map(|n| (c.picture(n, 1), c.picture(n, 2))));
+                let _ = Catalog::open(&bad).map(|c| ["Direct", "Linked", "Rows"].map(|n| (c.picture(n, 1), c.picture(n, 2), c.color("Both", true), c.color("Grey", false))));
             }
         }
     }

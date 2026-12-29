@@ -144,6 +144,7 @@ static CGFloat usual_width = 1;
 - (void)appendBezierPathWithRect:(NSRect)r { CGPathAddRect(_p, NULL, r); }
 - (void)appendBezierPathWithOvalInRect:(NSRect)r { CGPathAddEllipseInRect(_p, NULL, r); }
 - (void)appendBezierPathWithRoundedRect:(NSRect)r xRadius:(CGFloat)x yRadius:(CGFloat)y { r = CGRectStandardize(r); CGPathAddRoundedRect(_p, NULL, r, fmax(0, fmin(x, r.size.width / 2)), fmax(0, fmin(y, r.size.height / 2))); }
+- (void)appendBezierPathWithArcFromPoint:(NSPoint)a toPoint:(NSPoint)b radius:(CGFloat)r { CGPathAddArcToPoint(_p, NULL, a.x, a.y, b.x, b.y, r); }
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b clockwise:(BOOL)cw { CGPathAddArc(_p, NULL, c.x, c.y, r, a * M_PI / 180, b * M_PI / 180, cw); }
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b { [self appendBezierPathWithArcWithCenter:c radius:r startAngle:a endAngle:b clockwise:NO]; }
 - (void)setLineDash:(const CGFloat *)d count:(NSInteger)n phase:(CGFloat)p { _dashes = d ? (size_t)MAX(0, MIN(n, 8)) : 0; if (_dashes) memcpy(_dash, d, _dashes * sizeof *d); _phase = p; }
@@ -211,6 +212,10 @@ SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) S
 - (NSSize)maximumAdvancement { CGGlyph g = 0; UniChar w = 'W'; CTFontGetGlyphsForCharacters(F, &w, &g, 1); CGSize a; CTFontGetAdvancesForGlyphs(F, 0, &g, &a, 1); return [self isFixedPitch] ? NSMakeSize(a.width, 0) : NSMakeSize(CTFontGetBoundingBox(F).size.width, 0); }
 - (BOOL)isFixedPitch { return (CTFontGetSymbolicTraits(F) & kCTFontTraitMonoSpace) != 0; }
 - (void)set { }
+// The same font serves for the screen and for paper.
+- (NSFont *)screenFont { return self; } - (NSFont *)printerFont { return self; }
+- (NSFont *)fontWithSize:(CGFloat)s { return [(id)CTFontCreateCopyWithAttributes(F, s, NULL, NULL) autorelease]; }
+- (NSCharacterSet *)coveredCharacterSet { return [(id)CTFontCopyCharacterSet(F) autorelease]; }
 @end
 
 CTTextAlignment NSTextAlignmentToCTTextAlignment(NSTextAlignment a) { return a == NSTextAlignmentRight ? kCTTextAlignmentRight : a == NSTextAlignmentCenter ? kCTTextAlignmentCenter : (CTTextAlignment)a; }

@@ -55,7 +55,6 @@ NUMBER(NSUInteger, focusRingType, setFocusRingType, numberWithUnsignedInteger, 0
 NUMBER(NSInteger, tabbingMode, setTabbingMode, numberWithInteger, 0) NUMBER(NSInteger, windowTitlebarLayoutDirection, setWindowTitlebarLayoutDirection, numberWithInteger, 0)
 NUMBER(NSUInteger, sharingType, setSharingType, numberWithUnsignedInteger, 1) - (void)setColorSpace:(NSColorSpace *)s {}
 - (void)performWindowDragWithEvent:(NSEvent *)e {} - (CGFloat)contentBorderThicknessForEdge:(NSRectEdge)e { return 0; } - (void)setContentBorderThickness:(CGFloat)t forEdge:(NSRectEdge)e {} - (void)invalidateCursorRectsForView:(NSView *)v {} - (void)setTitleWithRepresentedFilename:(NSString *)f { [self setRepresentedFilename:f]; [self setTitle:[f lastPathComponent]]; }
-+ (NSButton *)standardWindowButton:(NSUInteger)b forStyleMask:(NSWindowStyleMask)m { return nil; }
 NUMBER(BOOL, preventsApplicationTerminationWhenModal, setPreventsApplicationTerminationWhenModal, numberWithBool, YES) NUMBER(BOOL, showsToolbarButton, setShowsToolbarButton, numberWithBool, YES)
 - (NSString *)tabbingIdentifier { return objc_getAssociatedObject(self, @selector(tabbingIdentifier)); } - (void)setTabbingIdentifier:(NSString *)i { objc_setAssociatedObject(self, @selector(tabbingIdentifier), i, OBJC_ASSOCIATION_COPY); }
 // The dock of anyOS shows the title of the window.

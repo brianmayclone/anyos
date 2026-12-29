@@ -117,7 +117,7 @@ void _MXESetActivationPolicy(NSApplicationActivationPolicy p) {
   if (NSApp) return NSApp; NSApp = [[self alloc] init]; NSApp->_policy = first_policy; queue = [[NSMutableArray alloc] init];
   // What goes on at all times goes on while a message waits or the mouse is followed.
   CFRunLoopAddCommonMode(CFRunLoopGetMain(), (CFStringRef)NSModalPanelRunLoopMode); CFRunLoopAddCommonMode(CFRunLoopGetMain(), (CFStringRef)NSEventTrackingRunLoopMode); pulse_start();
-  if (display_open(received)) { CFSocketRef s = CFSocketCreateWithNative(NULL, display_descriptor(), kCFSocketReadCallBack, readable, NULL); CFSocketSetSocketFlags(s, kCFSocketAutomaticallyReenableReadCallBack); CFRunLoopSourceRef r = CFSocketCreateRunLoopSource(NULL, s, 0); CFRunLoopAddSource(CFRunLoopGetMain(), r, kCFRunLoopCommonModes); CFRelease(r); }
+  if (display_open(received)) { tell_desktop_look(); CFSocketRef s = CFSocketCreateWithNative(NULL, display_descriptor(), kCFSocketReadCallBack, readable, NULL); CFSocketSetSocketFlags(s, kCFSocketAutomaticallyReenableReadCallBack); CFRunLoopSourceRef r = CFSocketCreateRunLoopSource(NULL, s, 0); CFRunLoopAddSource(CFRunLoopGetMain(), r, kCFRunLoopCommonModes); CFRelease(r); }
   CFRunLoopObserverRef o = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 2000000, before_waiting, NULL); CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes); CFRelease(o); return NSApp;
 }
 - (void)_lost { exit(0); } // the desktop has gone
@@ -177,6 +177,10 @@ static CFRunLoopSourceRef posted(void) { static CFRunLoopSourceRef s; static dis
 // to wake the wait that follows, also from a block that runs during the turn. If
 // the turn took that event as well, the wait would never end.
 static NSUInteger session_turns; static NSMutableArray *late;
+- (void)discardEventsMatchingMask:(NSEventMask)m beforeEvent:(NSEvent *)last {
+  NSUInteger n = last ? [queue indexOfObjectIdenticalTo:last] : NSNotFound;
+  for (NSUInteger i = n == NSNotFound ? [queue count] : n; i-- > 0;) { NSEvent *e = [queue objectAtIndex:i]; if (![e isKindOfClass:[Turn class]] && m & 1ull << e->_type) [queue removeObjectAtIndex:i]; }
+}
 - (void)postEvent:(NSEvent *)e atStart:(BOOL)y { [e retain]; void (^add)(void) = ^{ if (session_turns && e->_type == NSEventTypeApplicationDefined) { if (!late) late = [[NSMutableArray alloc] init]; [late addObject:e]; } [queue insertObject:e atIndex:y ? 0 : [queue count]]; [e release]; CFRunLoopSourceSignal(posted()); }; if ([NSThread isMainThread]) add(); else CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, add); CFRunLoopWakeUp(CFRunLoopGetMain()); }
 - (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if (may_be_shortcut(w, e) && [w performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
 - (id)targetForAction:(SEL)a { NSWindow *w = [self keyWindow]; for (NSResponder *r = [w firstResponder]; r; r = [r nextResponder]) if ([r respondsToSelector:a]) return r; if ([w respondsToSelector:a]) return w; if ([[w delegate] respondsToSelector:a]) return [w delegate]; if ([self respondsToSelector:a]) return self; return [_delegate respondsToSelector:a] ? _delegate : nil; }
