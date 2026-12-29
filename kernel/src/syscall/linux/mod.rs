@@ -36,7 +36,7 @@ mod mqueue;
 mod memory;
 mod mounts;
 pub(crate) mod loopdev;
-pub(crate) use user_folders::in_home;
+pub(crate) use user_folders::{in_home, working_folder};
 #[cfg(feature = "kunit")]
 pub(crate) use user_folders::in_program;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};

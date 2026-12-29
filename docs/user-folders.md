@@ -51,6 +51,8 @@ or live in a sandbox. The rest of `/Users/NAME` keeps its name.
 - `/home/lxe-UID` keeps empty folders with these names, so that lists show them.
 - Nothing in these folders goes into the caches of Linux names, because other programs
   change them.
+- A Linux program that is started from one of these folders works in it, for example
+  `cd Downloads` and `lxe run --user /usr/bin/unzip a.zip` in the terminal.
 - `A.txt` and `a.txt` are one file there, as everywhere on the volume.
 
 ## Files of older versions

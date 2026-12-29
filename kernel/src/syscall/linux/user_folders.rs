@@ -132,6 +132,13 @@ pub(super) fn one_name(root: &str, local: &str) -> Option<String> {
     if main_root(root) { shown(local) } else { None }
 }
 
+/// Where a Linux program starts that a native one starts in this folder. None
+/// if it does not find that folder.
+pub(crate) fn working_folder(cwd: &str) -> Option<String> {
+    let rest = below_users(cwd).filter(|rest| !rest.is_empty())?;
+    shown(cwd).or_else(|| visible(rest).then(|| cwd.into()))
+}
+
 /// The name of a place for programs with this root
 #[cfg(feature = "kunit")]
 pub(crate) fn in_program(root: &str, local: &str) -> String {
