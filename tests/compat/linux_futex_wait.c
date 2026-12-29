@@ -6,14 +6,17 @@
 #include <linux/futex.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
 static int word, other, bad;
-static volatile int result, code, finished, limit_ms;
-static volatile sig_atomic_t handled;
+static int result, code, limit_ms;
+static atomic_int finished, handled;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal handler needs lock-free counters");
 
 static long now_ms(void) {
     struct timespec t;
@@ -26,6 +29,20 @@ static long futex(int *at, int op, int value, void *four, int *second, int third
 static void handler(int sig) { (void)sig; handled++; }
 static void expect(const char *name, long got, long want) {
     if (got != want) { printf("%s: %ld, expected %ld\n", name, got, want); bad = 1; }
+}
+// A signal handler can finish before rt_sigreturn restarts FUTEX_WAIT.
+// A wake that finds no waiter is lost, so retry only that case.
+static int wake_one(const char *name, int *at) {
+    long until = now_ms() + 2000;
+    for (;;) {
+        long n = futex(at, FUTEX_WAKE, 1, 0, 0, 0);
+        if (n == 1) return 1;
+        if (n != 0 || finished || now_ms() >= until) {
+            printf("%s: wake=%ld errno=%d finished=%d\n", name, n, n < 0 ? errno : 0, finished);
+            return 0;
+        }
+        usleep(1000);
+    }
 }
 static void *waiter(void *arg) {
     struct timespec t = {limit_ms / 1000, limit_ms % 1000 * 1000000L};
@@ -40,7 +57,8 @@ static pthread_t start(int limit) {
     pthread_t t;
     limit_ms = limit;
     finished = 0;
-    pthread_create(&t, 0, waiter, 0);
+    int rc = pthread_create(&t, 0, waiter, 0);
+    if (rc) { printf("pthread_create: %d\n", rc); exit(1); }
     usleep(250000);
     return t;
 }
@@ -54,7 +72,7 @@ int main(void) {
     alarm(30);
     pthread_t t = start(0);
     expect("no early return", finished, 0);
-    expect("woken", futex(&word, FUTEX_WAKE, 1, 0, 0, 0), 1);
+    if (!wake_one("woken", &word)) return 1;
     end("wake", t, 0, 0);
 
     long begin = now_ms();
@@ -67,22 +85,30 @@ int main(void) {
     // The first word may change once the waiter is on the second queue.
     t = start(0);
     expect("requeued", futex(&word, FUTEX_CMP_REQUEUE, 0, (void *)1, &other, 0), 1);
+    if (bad) return 1;
     word = 1;
     usleep(400000);
     expect("no early return from the second word", finished, 0);
-    futex(&other, FUTEX_WAKE, 1, 0, 0, 0);
+    if (!wake_one("after requeue", &other)) return 1;
     end("wake after requeue", t, 0, 0);
     word = 0;
 
     struct sigaction action = {.sa_handler = handler, .sa_flags = SA_RESTART};
     sigaction(SIGUSR1, &action, 0);
     t = start(0);
-    pthread_kill(t, SIGUSR1);
-    usleep(400000);
+    begin = now_ms();
+    expect("send restart signal", pthread_kill(t, SIGUSR1), 0);
+    while (!handled && !finished && now_ms() - begin < 2000) usleep(1000);
+    long elapsed = now_ms() - begin;
+    if (elapsed >= 400) printf("restart signal observed after %ld ms\n", elapsed);
     expect("handled", handled, 1);
+    if (bad) return 1;
+    // Keep the entire observation window even when delivery was late.
+    usleep(400000);
     expect("goes on waiting", finished, 0);
-    futex(&word, FUTEX_WAKE, 1, 0, 0, 0);
+    if (!wake_one("after signal", &word)) return 1;
     end("wake after signal", t, 0, 0);
+    expect("handled once", handled, 1);
 
     action.sa_flags = 0;
     sigaction(SIGUSR1, &action, 0);
