@@ -48,11 +48,40 @@ class Dialog:
         self.installed: dict[str, Install] = {}
         self.running: dict[str, tuple[Install, int]] = {}
         self._pending: dict[int, _Operation] = {}
+        self._blocked: set[str] = set()
+        self._retired: set[tuple[str, str]] = set()
+
+    def block_package(self, package):
+        """Before replacing any files, revoke all choices for this package."""
+        self._blocked.add(package)
+        for op, pending in list(self._pending.items()):
+            if pending.install.package == package:
+                self.cancel(op)
+        for item in self.installed.values():
+            if item.package == package:
+                self._retired.add((package, item.generation))
+
+    def publish_install(self, package, generation, targets):
+        """The installer calls this only after saving and verifying all targets."""
+        if (not package or package not in self._blocked
+                or not isinstance(generation, str) or not generation
+                or (package, generation) in self._retired):
+            return False
+        updated = {app: item for app, item in self.installed.items()
+                   if item.package != package}
+        for app, label, target in targets:
+            if not all((app, label, target)) or app in updated:
+                return False
+            updated[app] = Install(package, app, generation, label, target)
+        self.installed = updated
+        self._blocked.remove(package)
+        return True
 
     def choices(self, target):
         """Show only currently verified recipients for this exact destination."""
         return tuple(item for app, item in self.installed.items()
-                     if self._session and item.app == app and item.target == target
+                     if self._session and item.package not in self._blocked
+                     and item.app == app and item.target == target
                      and all((item.package, app, item.generation, item.label, target)))
 
     def confirm(self, install, target, approved):

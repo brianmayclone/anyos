@@ -1582,6 +1582,12 @@ closure or launch failure and invalidate affected operations before
 changing an installation. The model has no background timer, visual
 dialog or live delivery channel. Surf must check the tab and navigation.
 
+The synthetic installer serializes changes to each package. Call
+`block_package` before the first file replacement. A failed save leaves
+the package blocked even if the old database entry remains. Only call
+`publish_install` after saving and verifying the complete set of targets
+under a fresh generation. A no-op installation needs neither call.
+
 ## Desktop scale and responsive image measurements (#2763)
 
 Run `python3 -B tests/browser/test_density.py -v` for the local fixture

@@ -177,6 +177,46 @@ class ReturnDialogTests(unittest.TestCase):
         self.assertEqual(d.expire(), 0)
         self.assertIsNone(d.complete(10, a, TARGET, FIRST))
 
+    def test_save_failure_after_ready_only_revokes_replaced_package(self):
+        d = self.dialog
+        a = d.confirm(A, TARGET, True)
+        b = d.confirm(B, TARGET, True)
+        d.complete(10, a, TARGET, FIRST)
+        d.complete(10, b, TARGET, SECOND)
+        self.assertTrue(d.started(b, 22))
+        self.assertTrue(d.ready(a, 21))
+        self.assertTrue(d.ready(b, 22))
+        d.block_package(A.package)
+        # A failed database save leaves the old entry on disk.
+        self.assertEqual(d.installed[A.app], A)
+        self.assertIsNone(d.take(a, 21))
+        self.assertEqual(d.choices(TARGET), (B,))
+        self.assertIsNone(d.confirm(A, TARGET, True))
+        self.assertEqual(d.take(b, 22), SECOND)
+        self.assertIsNone(d.take(b, 22))
+        self.assertTrue(d.publish_install(A.package, "2", [(A.app, A.label, TARGET)]))
+        fresh = d.installed[A.app]
+        self.assertIsNone(d.confirm(fresh, TARGET, True))  # Old process still running.
+        del d.running[A.app]
+        self.assertIsNotNone(d.confirm(fresh, TARGET, True))
+
+    def test_publish_is_atomic_and_requires_a_new_generation(self):
+        d = self.dialog
+        targets = [(B.app, B.label, TARGET)]
+        self.assertFalse(d.publish_install(B.package, "2", targets))
+        b = d.confirm(B, TARGET, True)
+        self.assertEqual(d.complete(10, b, TARGET, SECOND), ("start", B))
+        d.block_package(B.package)
+        self.assertFalse(d.started(b, 22))
+        self.assertFalse(d.publish_install(B.package, B.generation, targets))
+        self.assertFalse(d.publish_install(B.package, "2", targets + [("A", "A", TARGET)]))
+        self.assertEqual(d.choices(TARGET), (A,))
+        self.assertTrue(d.publish_install(B.package, "2", targets))
+        self.assertIsNone(d.confirm(B, TARGET, True))
+        fresh = d.installed["B"]
+        new = d.confirm(fresh, TARGET, True)
+        self.assertEqual(d.complete(10, new, TARGET, SECOND), ("start", fresh))
+
     def test_logout_clears_ready_and_pending_returns(self):
         d = self.dialog
         a = d.confirm(A, TARGET, True)
