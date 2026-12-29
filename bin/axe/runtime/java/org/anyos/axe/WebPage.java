@@ -46,12 +46,14 @@ public final class WebPage {
         String url;
         String title;
         int progress;
+        int contentHeight;
         Document(String url) { this.url = url; }
     }
     private volatile Document document = new Document(null);
     public String url() { return document.url; }
     public String title() { return document.title; }
     public int progress() { return document.progress; }
+    public int contentHeight() { return document.contentHeight; }
     // UI thread only. The high half of the wire's u32 tasks identifies static loads.
     private int staticTask;
     private Document previous;
@@ -283,6 +285,7 @@ public final class WebPage {
                     document.url = previous.url;
                     document.title = previous.title;
                     document.progress = previous.progress;
+                    document.contentHeight = previous.contentHeight;
                     previous = null;
                     if (deferred != null) {
                         image = deferred;
@@ -298,8 +301,12 @@ public final class WebPage {
                 int progress = b.getInt();
                 if (progress < 0 || progress > 1000 || (b.getInt() & ~1) != 0 || (b.getInt() & ~1) != 0)
                     throw new IOException("Invalid web state");
+                // At the supported scale (1000), Surf's document height is in CSS pixels.
+                int height = b.getInt(b.limit() - 4);
+                if (height < 0) throw new IOException("Invalid web content height");
                 view.post(() -> {
                     if (closed || owner != document || !address.equals(owner.url)) return;
+                    owner.contentHeight = height;
                     boolean changed = !title.equals(owner.title);
                     owner.title = title;
                     // Report completion only at 1000 thousandths.

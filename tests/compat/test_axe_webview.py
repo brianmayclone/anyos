@@ -49,7 +49,8 @@ class WebViewTest(unittest.TestCase):
     def test_titles(self):
         progress = b"WEBVIEW_PROGRESS_OK 100\r\n"
         first = progress + b"WEBVIEW_TITLE_OK 1 Page of a program\r\n"
-        second = b"WEBVIEW_TITLE_OK 2 Changed\r\n"
+        height = b"WEBVIEW_HEIGHT_OK before 1200 300\r\nWEBVIEW_HEIGHT_OK after 1200 300\r\n"
+        second = height + b"WEBVIEW_TITLE_OK 2 Changed\r\n"
         guest = Mock()
         guest.wait.return_value = first
         with patch.object(web, "pointer"), patch.object(web, "wait_button", return_value=(401, 94)):
@@ -58,7 +59,9 @@ class WebViewTest(unittest.TestCase):
             guest.wait.assert_called_once()
             for bad in (first, second + first, first + second * 2, first + second + b"WEBVIEW_FAILED",
                         first[len(progress):] + second, first + progress + second,
-                        first.replace(b"100", b"99") + second):
+                        first.replace(b"100", b"99") + second,
+                        first + second.replace(b"1200", b"300", 1),
+                        first + second.replace(b"after 1200", b"after 1560")):
                 guest.log.read_bytes.side_effect = [b"", first, bad]
                 with self.assertRaisesRegex(RuntimeError, "wrong title sequence"):
                     web.exercise_titles(guest, None)

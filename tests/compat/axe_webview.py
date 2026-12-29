@@ -222,7 +222,9 @@ def exercise_navigation(guest, qmp):
 
 ENCODED = [b'WEBVIEW_ENCODED_OK ' + step + b' ["Pressed",233,8364]'
            for step in (b"clicked", b"base64", b"utf8", b"mime")]
-TITLES = [b"WEBVIEW_PROGRESS_OK 100", b"WEBVIEW_TITLE_OK 1 Page of a program", b"WEBVIEW_TITLE_OK 2 Changed"]
+TITLES = [b"WEBVIEW_PROGRESS_OK 100", b"WEBVIEW_TITLE_OK 1 Page of a program",
+          b"WEBVIEW_HEIGHT_OK before 1200 300", b"WEBVIEW_HEIGHT_OK after 1200 300",
+          b"WEBVIEW_TITLE_OK 2 Changed"]
 
 
 def verify_offline(log, expected):
@@ -231,7 +233,7 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|PROGRESS|ENCODED)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
@@ -260,7 +262,7 @@ def exercise_encoded(guest, qmp):
 
 def exercise_titles(guest, qmp):
     """Match both UI title callbacks to the page and its click."""
-    _, first, second = TITLES
+    first, second = TITLES[1], TITLES[-1]
     failure = rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED"
     log = guest.log.read_bytes()
     if first not in log:
@@ -268,12 +270,13 @@ def exercise_titles(guest, qmp):
     check(first in log and b"WEBVIEW_FAILED" not in log, "missing initial title")
     center = wait_button(guest, "title-before", RED)
     log = guest.log.read_bytes()
-    check(second not in log and b"WEBVIEW_FAILED" not in log, "title changed before click")
+    check(not any(item in log for item in TITLES[2:]) and b"WEBVIEW_FAILED" not in log,
+          "title changed before click")
     with pointer(guest, qmp) as mouse:
         mouse(center, "left-down", "left-up", (804, 410))
     guest.wait(second + failure, 30)
     check(wait_button(guest, "title-after", GREEN) == center, "title button moved")
     log = guest.log.read_bytes()
-    check(re.findall(rb"WEBVIEW_(?:TITLE|PROGRESS)_OK [^\r\n]*", log) == TITLES
+    check(re.findall(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS)_OK [^\r\n]*", log) == TITLES
           and b"WEBVIEW_FAILED" not in log, "wrong title sequence")
     print("PASS AXE initial and changed titles on UI thread", center)

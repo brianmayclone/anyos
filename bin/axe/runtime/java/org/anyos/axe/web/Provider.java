@@ -180,6 +180,7 @@ public final class Provider {
                 case "getOriginalUrl": return page == null ? null : page.url();
                 case "getTitle": return page == null ? null : page.title();
                 case "getProgress": return page == null ? 0 : page.progress();
+                case "getContentHeight": return page == null ? 0 : page.contentHeight();
                 case "getScale": return 1f;
                 case "destroy": destroyed = true; clear(); break;
                 case "clearView": clear(); break;

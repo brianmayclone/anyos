@@ -212,7 +212,7 @@ throughout. The first and last screenshots matched byte for byte. The
 subsequent clicks loaded the lower document and produced Pressed with
 `https://example.test/app/next/` and 42. The window closed with status 0.
 
-## Page titles and load progress
+## Page titles, load progress and content height
 
 Use the launcher activity `org.anyos.test.webview.Titles` and
 `axe_webview.exercise_titles(guest, qmp)` offline. Expect
@@ -227,6 +227,13 @@ The host reader test supplies intermediate values. AXE rounds down to
 whole percentages, suppresses duplicate percentages and resets progress
 on a new load. A rejected static load restores the previous value.
 Network transfer and paint completion are outside this check.
+
+At scale 1000, `getContentHeight()` exposes Surf's reported layout
+height. Surf uses at least the viewport height for short pages.
+The Titles activity expects 1200 pixels of content in a 300-pixel view
+at pointer down and again during the second title callback. The host
+reader test also changes only the reported height from 1200 to 1560
+and checks that neither callback repeats.
 
 AXE reads the existing State report from Surf. It ignores repeated titles,
 reports for a different URL and queued work from an earlier document.
