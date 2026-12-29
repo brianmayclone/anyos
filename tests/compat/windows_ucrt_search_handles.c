@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Compare an exhausted search with an invalid handle in four CRT APIs.
-// Provide C:\enum\item.dat. Only the exact file name is used.
+// Default mode uses C:\enum\item.dat. SEARCH_TIMES uses a.dat and b.dat.
 #include <stdint.h>
 typedef intptr_t Handle;
 typedef unsigned short W;
@@ -23,6 +23,9 @@ I int _findnext64i32(Handle, void *);
 static unsigned long long record[96];
 typedef int (*Next)(Handle, void *);
 
+#ifdef SEARCH_TIMES
+#include "windows_ucrt_search_times.h"
+#else
 // Each set bit identifies ENOENT on an invalid handle instead of EINVAL.
 static unsigned invalid(Next next, Handle h, int *e) {
     *e = 71;
@@ -55,3 +58,4 @@ void mainCRTStartup(void) {
     mask |= probe(_findfirst64i32(path, record), _findnext64i32) << 6;
     ExitProcess(mask);
 }
+#endif

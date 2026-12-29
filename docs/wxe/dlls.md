@@ -1005,6 +1005,45 @@ creation and access fields were zero and both CRT fields were −1.
 Nonzero creation and access times, files over 4 GiB and application
 behavior remain unverified.
 
+### CRT write times for exact names and wildcards
+
+On 29 December 2026 a clean offline anyOS 0.6.8375 guest (`6fe6ecbe7f40`,
+four vCPUs, 4 GiB, VGA) ran the [write time probe](../../tests/compat/windows_ucrt_search_times.h)
+with the installed WXE (#2629). Build the six programs as follows.
+
+```sh
+for route in api ucrtbase msvcrt; do
+    for bits in 32 64; do
+        bash tests/compat/build-pe-ucrt-search-handles.sh "$route$bits.exe" "$route" "$bits" times
+    done
+done
+```
+
+Install them in `/System/bin`. Place two disposable files `a.dat` and
+`b.dat` in `C:\enum` with no other matches for `*.dat`. Run `wxe setup`,
+then use `wxe run` with each executable's full path. Each test sets the
+write times to 946684800 and 1709251198 Unix seconds respectively.
+The Win32 controls read back both FILETIME values by exact name and by
+`a.*` and `b.*` in all six processes.
+
+| Direct imports | PE32 exit | PE32+ exit |
+| --- | ---: | ---: |
+| CRT filesystem API set | 0 | 255 |
+| ucrtbase.dll | 0 | 255 |
+| msvcrt.dll | 0 | 255 |
+
+Bits 0–3 indicate a missing write time (−1) on both exact names in
+narrow 64, wide 64, narrow 64i32 and wide 64i32 order. Bits 4–7 cover
+both matches of `*.dat` in the same order. The test checks the names
+independently of directory order. Mixed results, other time values,
+incorrect search termination and close failures have separate exits
+above 256. All PE32+ records lacked the write time. The combined run failed.
+
+The Win64 CRT path in `files/crt_search.rs` fills bytes 8–31 with FF
+even when the directory entry has a write time. This test checks only
+the write field. The Win32 wildcard issue (#2628) concerns creation and
+access times. No application behavior was measured.
+
 ### Two threads and directory search errors
 
 On 28 December 2026 two workers on the same offline 4 GiB guest

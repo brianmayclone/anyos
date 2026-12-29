@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- [Windows file search tests](docs/wxe/dlls.md#crt-write-times-for-exact-names-and-wildcards) found missing write times in the 64-bit CRT for exact names and wildcards (#2629).
+
 - anyMail discards incomplete IMAP messages and closes the connection after an interrupted download (#2625).
 
 - Reproduced [zero creation and access times in Windows directory searches](docs/wxe/steam.md#file-times-in-directory-searches) in both program widths (#2392).
