@@ -756,18 +756,19 @@ before issuing `sync`. After a successful sync and VM stop, it compares
 the original installer against its input SHA-256 and checks that the
 temporary executable at the exact recorded spawn path is absent.
 
-The two 7.1.1 fixtures ran on separate fresh offline overlays of clean
+The three cancellation checks ran on separate fresh offline overlays of clean
 5ba6077909d8 (NVMe, verbose boot). Host cache state was uncontrolled.
 
 | Fixture | Input SHA-256 | Guest ms to child | Parent at child exit |
 | --- | --- | ---: | --- |
-| PE32 | `b70d98d9611886ee2d7e0b73308bda8b2cead4730f94dc03c998d09912c051ea` | 272 | Launcher |
-| PE32+ | `267447321b9289939bcbb05e0f3f540ef9ee1cfc7d63a22fd38acb5cff9de24b` | 375 | 0 |
+| 6.7.0 PE32 | `f2a11b64e90b6f9a61d9ad45b78598610f62e1ba891e17835fcc4b14f4b84e09` | 253 | Launcher |
+| 7.1.1 PE32 | `b70d98d9611886ee2d7e0b73308bda8b2cead4730f94dc03c998d09912c051ea` | 272 | Launcher |
+| 7.1.1 PE32+ | `267447321b9289939bcbb05e0f3f540ef9ee1cfc7d63a22fd38acb5cff9de24b` | 375 | 0 |
 
 In each run the child, launcher and WXE wrapper returned 2 and the
 subsequent sync returned 0. The WXE status line preceded the launcher
-exit record for PE32 and followed it for PE32+. Both file checks passed
-in each run. Other temporary files and the contents of the parent
+exit record in both PE32 runs and followed it in the PE32+ run. Both
+file checks passed in each run. Other temporary files and the contents of the parent
 directory were outside the check.
 
 ### InstallShield 10.50 startup on demo media (#2703)
