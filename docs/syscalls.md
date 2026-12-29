@@ -473,7 +473,7 @@ the temperature.
 |------|---------|--------|
 | 0 | User profile | 0 saver, 1 balanced, 2 performance |
 | 1 | Active driver | 0 passive, 1 Intel HWP, 2 Intel legacy, 3 AMD P-state, 4 hypervisor, 5 AMD CPPC |
-| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without clock control. Drivers 2 and 3: 0 lowest clock, 1 highest without turbo (AMD: the state after the fastest), 2 highest |
+| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without clock control. Driver 2: 0 lowest clock, 1 highest without turbo, 2 highest. Driver 3: 0 low, 1 normal, 2 high, what the policy wants |
 | 3 | Power source | 0 unknown, 1 mains, 2 battery |
 | 4 | Busiest CPU load | 0–100 percent, or `u32::MAX` when unavailable |
 | 5 | CPU temperature | Signed tenths of a degree Celsius, or `i32::MIN` when unavailable |
@@ -482,7 +482,10 @@ the temperature.
 | 8 | CPU 0 frequency | MHz over the last APERF/MPERF interval, or 0 when unavailable |
 | 9 | Capabilities | Bit 0 HWP, bit 1 CPPC, bit 2 APERF/MPERF, bit 3 hypervisor |
 
-Word 2 describes the policy requested from the processor. Only word 8
+Word 2 describes the policy requested from the processor. With driver 3 the
+processor may have fewer steps: of two states, normal is the fastest one, and
+before family 17h all three are. Words 2 and 6 can then differ although the
+requested state stays the same. Only word 8
 reports a frequency measurement. The capability bits alone cannot establish
 whether a valid interval was sampled.
 

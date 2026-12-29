@@ -194,13 +194,13 @@ Behavior:
 - Intel processors without HWP, or with HWP switched off by the firmware, use
   SpeedStep. `MSR_PERF_CTL` only gets the lowest ratio, the base ratio or the
   highest turbo ratio that the processor states. This applies to the listed
-  Core and Xeon models from Nehalem to Raptor Lake. Nothing is written if
+  Core and Xeon models from Sandy Bridge to Raptor Lake. Nothing is written if
   SpeedStep is off, a value is implausible or the model is not listed. Atoms
   are left alone, because on some the register also sets the voltage.
 - AMD processors with CPPC (CPUID 8000_0008h EBX bit 27) get a minimum, a
   maximum and a speed/energy preference and select their clock themselves.
-- Other AMD processors get a state in `MSR_AMD_PSTATE_CTRL`, between the
-  fastest state allowed now and the slowest one (`C001_0061h`). The fastest one
+- Other AMD processors get a state in `MSR_AMD_PSTATE_CTRL`, from state 0 to
+  the slowest one that the processor states (`C001_0061h`). The fastest one
   permits the boost. Lower ones are used from family 17h with at least three
   states, of two only the slower one for rest. Older families stay at the
   fastest state in every profile.

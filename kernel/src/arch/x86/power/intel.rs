@@ -31,16 +31,16 @@ static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
 /// highest, in one byte each
 static LEGACY_RATIOS: AtomicU32 = AtomicU32::new(0);
 
-/// Processors whose control register holds nothing but the multiplier, and
-/// which state their multipliers: the Core and Xeon models from Nehalem to
-/// Raptor Lake. Atoms have other layouts, some with a voltage. Models that
-/// are not listed keep the clock of their firmware.
+/// Processors whose control register holds nothing but the multiplier in bits
+/// 8 to 15, and which state their multipliers: the Core and Xeon models from
+/// Sandy Bridge to Raptor Lake. Nehalem has it in other bits, and Atoms have
+/// other layouts, some with a voltage. Models that are not listed keep the
+/// clock of their firmware.
 fn has_ratios(signature: u32) -> bool {
     let family = signature >> 8 & 15;
     let model = signature >> 4 & 15 | signature >> 12 & 0xf0;
     family == 6 && matches!(model,
-        0x1A | 0x1E | 0x25 | 0x2C             // Nehalem, Westmere
-        | 0x2A | 0x2D | 0x3A | 0x3E           // Sandy Bridge, Ivy Bridge
+        0x2A | 0x2D | 0x3A | 0x3E           // Sandy Bridge, Ivy Bridge
         | 0x3C | 0x3F | 0x45 | 0x46           // Haswell
         | 0x3D | 0x47 | 0x4F | 0x56           // Broadwell
         | 0x4E | 0x5E | 0x55 | 0x8E | 0x9E    // Skylake to Coffee Lake
@@ -231,7 +231,8 @@ pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
     for (signature, known, name) in [
         (0x000306A9, true, "Ivy Bridge"), (0x000506E3, true, "Skylake"), (0x000906EA, true, "Coffee Lake"),
         (0x00030678, false, "Bay Trail"), (0x000406C4, false, "Cherry Trail"), (0x000506C9, false, "Apollo Lake"),
-        (0x0001067A, false, "Core 2"), (0x00000F41, false, "Pentium 4"), (0x000F06F0, false, "unknown"),
+        (0x0001067A, false, "Core 2"), (0x000106E5, false, "Nehalem"), (0x000206C2, false, "Westmere"),
+        (0x00000F41, false, "Pentium 4"), (0x000F06F0, false, "unknown"),
     ] {
         ctx.expect_eq(has_ratios(signature), known, name);
     }

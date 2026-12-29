@@ -4026,7 +4026,7 @@
     "devices": [],
     "classes": [],
     "models": [
-      "Listed Intel Core and Xeon models from Nehalem to Raptor Lake with SpeedStep switched on and without HWP"
+      "Listed Intel Core and Xeon models from Sandy Bridge to Raptor Lake with SpeedStep switched on and without HWP"
     ],
     "present": true,
     "tested": "host",

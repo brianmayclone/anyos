@@ -330,6 +330,10 @@ fn power_distinguishes_requests_measurements_and_unavailable_inputs() {
         POWER.set(([1, 2, word, 2, 0, 450, 0, 1, 1200, 0], 40));
         assert!(sysinfo::run().contains(&format!("User profile=balanced requested speed={text}\n")));
     }
+    for (word, text) in [(0, "low"), (1, "normal"), (2, "high")] {
+        POWER.set(([1, 3, word, 2, 0, 450, 0, 1, 1200, 0], 40));
+        assert!(sysinfo::run().contains(&format!("User profile=balanced requested policy={text}\n")));
+    }
     POWER.set(([1, 4, u32::MAX, 0, u32::MAX, i32::MIN as u32, 0, 0, 0, 8], 40));
     let out = sysinfo::run();
     assert!(out.contains("requested profile=none"));

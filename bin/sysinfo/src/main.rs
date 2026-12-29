@@ -72,10 +72,14 @@ fn power() {
         *word = u32::from_le_bytes(bytes.try_into().unwrap());
     }
     let [user, driver, request, source, load, temp, limited, band, mhz, caps] = words;
-    // Processors that keep the clock they are given get one of three.
+    // Processors that keep the clock they are given. An AMD processor may have
+    // fewer steps, so its line names only what the policy wants.
     let fixed = matches!(driver, 2 | 3);
     let requested = match request {
         u32::MAX => "none",
+        0 if driver == 3 => "low",
+        1 if driver == 3 => "normal",
+        2 if driver == 3 => "high",
         0 if fixed => "lowest clock",
         1 if fixed => "clock without turbo",
         2 if fixed => "highest clock",
@@ -102,7 +106,7 @@ fn power() {
         _ => "unknown",
     };
     println!("CPU driver={driver} source={source}");
-    println!("User profile={} requested {}={requested}", profile(user), if fixed { "speed" } else { "profile" });
+    println!("User profile={} requested {}={requested}", profile(user), if driver == "AMD P-state" { "policy" } else if fixed { "speed" } else { "profile" });
     println!("Load band={band} software thermal limit={}", limited == 1);
     if load <= 100 {
         println!("Busiest CPU load={load}%");

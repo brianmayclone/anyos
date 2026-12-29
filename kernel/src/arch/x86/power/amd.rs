@@ -114,7 +114,9 @@ pub(super) fn apply_profile(profile: PowerProfile, on_battery: bool) -> bool {
 }
 
 /// Number of the state for a speed. State 0 is the fastest and permits the
-/// boost. None if the statement is not plausible.
+/// boost. The processor itself holds back while it only allows slower ones,
+/// so a short limit must not become a lasting request. None if the statement
+/// is not plausible.
 fn state(limits: u64, level: Level) -> Option<u32> {
     let (fastest, slowest) = (limits as u32 & 7, limits as u32 >> 4 & 7);
     if fastest > slowest {
@@ -122,8 +124,8 @@ fn state(limits: u64, level: Level) -> Option<u32> {
     }
     Some(match level {
         // Of only two states, the slower one is for rest.
-        Level::Base if slowest - fastest >= 2 => fastest + 1,
-        Level::Top | Level::Base => fastest,
+        Level::Base if slowest >= 2 => 1,
+        Level::Top | Level::Base => 0,
         Level::Low => slowest,
     })
 }
@@ -207,7 +209,8 @@ pub(crate) fn test_request(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(request(0, PowerProfile::PowerSaver, false), 0xc000_00ff, "no levels, saving");
     // Three states, the first one allowed, then not allowed for the moment
     ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x20, l)), [Some(0), Some(1), Some(2)], "states");
-    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x21, l)), [Some(1), Some(1), Some(2)], "limited");
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x21, l)), [Some(0), Some(1), Some(2)], "limited"); // still the usual ones
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x10, l)), [Some(0), Some(0), Some(1)], "two states");
     ctx.expect_eq(state(0, Level::Low), Some(0), "one state");
     ctx.expect_eq(state(0x12, Level::Top), None, "contradiction");
     ctx.expect_eq(request(0xec10_2812, PowerProfile::PowerSaver, false),
