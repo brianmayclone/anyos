@@ -737,6 +737,19 @@ class Guest:
 def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
     name = "selfhost-boot" if built_image else ("reboot" if reboot else "install")
     log = disk.parent / (name + ".log")
+    errors, failures = _boot(args, disk, reboot, name, log, swap_error_lba, built_image)
+    # The earlier snapshot deliberately excludes crash probes. A spin timeout
+    # is never expected, even during those probes or while draining the UART.
+    if b"SPIN TIMEOUT" not in errors:
+        with log.open("rb") as lines:
+            if any(_spin_timeout(line) for line in lines):
+                errors.append(b"SPIN TIMEOUT")
+    if not built_image:
+        print(f"{name} functional checks: {len(failures)} failed, diagnostics {errors!r}", flush=True)
+    return errors + [f"{name}: {failure}" for failure in failures]
+
+
+def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
     with tempfile.TemporaryDirectory() as tmp, serial_log(log) as serial:
         path = str(Path(tmp) / "monitor")
         cpu = (["-cpu", "qemu64,+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt"] if args.tcg
@@ -780,7 +793,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                           "self-hosted userland and SMP detection")
                     guest.screenshot("uname")
                     print("SELFHOST_BOOT_OK", flush=True)
-                    return guest_diagnostics(log.read_bytes())
+                    return guest_diagnostics(log.read_bytes()), []
                 if args.pressure:
                     for _ in range(2):
                         check(b"NATIVE_SHM_OK" in guest.command("shmtest"), "shared mappings")
@@ -1067,8 +1080,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "wait4, waitid and SIGCHLD for a crashed child")
                 guest.passes(b"linux_crash_writers: PASS", "lxe run /opt/linux_crash_writers",
                              "programs that crash while they write files")
-                print(f"{name} functional checks: {len(guest.failures)} failed, diagnostics {errors!r}", flush=True)
-                return errors + [f"{name}: {failure}" for failure in guest.failures]
+                return errors, guest.failures
             finally:
                 if proc.poll() is None:
                     try:
@@ -1076,6 +1088,13 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         proc.wait(timeout=5)
                     except (OSError, subprocess.TimeoutExpired):
                         proc.kill()
+
+
+def _spin_timeout(data):
+    # Serial output from another CPU can split the prefix of report_wait.
+    # Require its complete numeric suffix on one line as fallback evidence.
+    return b"SPIN TIMEOUT" in data or (b"irq_on_entry=" in data and re.search(
+            rb"(?<!\S)wait_ms=[0-9]+ owner_changes=[0-9]+ irq_on_entry=[01](?!\S)", data) is not None)
 
 
 def guest_diagnostics(data, swap_error_lba=None):
@@ -1088,11 +1107,8 @@ def guest_diagnostics(data, swap_error_lba=None):
     data = re.sub(rb'EXCEPTION:(?=(?:[^\n]*\n){1,30}[^\n]*Name: +"faults64\.exe")', b"", bytes(data))
     errors = [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
             b"PANIC", b"vfs-writeerr", b"saved size mismatch", b"EXCEPTION:",
-            b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT", b"SPIN TIMEOUT") if error in data]
-    # Serial output from another CPU can split the prefix of report_wait.
-    # Require its complete numeric suffix on one line as fallback evidence.
-    if b"SPIN TIMEOUT" not in errors and b"irq_on_entry=" in data and re.search(
-            rb"(?<!\S)wait_ms=[0-9]+ owner_changes=[0-9]+ irq_on_entry=[01](?!\S)", data):
+            b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT") if error in data]
+    if _spin_timeout(data):
         errors.append(b"SPIN TIMEOUT")
     return errors
 
