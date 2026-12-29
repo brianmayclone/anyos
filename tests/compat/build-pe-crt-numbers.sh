@@ -15,7 +15,7 @@ for bits in 32 64; do
     library ucrtbase ilogb ilogbf remainderf fegetround fesetround nearbyint llabs _ltow _time32 _time64 _localtime32 _gmtime32 _mktime32 _difftime32 _crt_at_quick_exit quick_exit
     library mfreadwrite MFCreateSourceReaderFromURL@12
     library mfplay MFPCreateMediaPlayer@24
-    library mfplat MFCreateMediaType@4
+    library mfplat MFCreateMediaType@4 MFStartup@8 MFShutdown@0 MFCreateAttributes@8
     library oledlg OleUIInsertObjectW@4
     library kernel32 ExitProcess@4
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -Wall -Wextra -Werror \

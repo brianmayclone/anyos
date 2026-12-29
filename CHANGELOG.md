@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Checked [Media Foundation imports and error returns](docs/wxe/dlls.md#media-foundation-imports) in 32-bit and 64-bit Windows programs (#7).
+
 - anyMail requires confirmation from the IMAP server before reporting a folder change as successful (#2642).
 
 - `anyrc` now points to each invalid fixed array length inside `vec!` separately and highlights the full expression in calculations such as `cap * max` (#2618).

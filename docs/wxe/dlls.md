@@ -4,6 +4,25 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## Media Foundation imports
+
+Build `cn32.exe` and `cn64.exe` with
+[`build-pe-crt-numbers.sh`](../../tests/compat/build-pe-crt-numbers.sh)
+and an existing output directory. After `wxe setup`, run both with `wxe run`.
+The [probe](../../tests/compat/windows_crt_numbers.c) imports functions from
+`mfplat.dll`, `mfreadwrite.dll` and `mfplay.dll` at load time (#7).
+
+Checks 12–14 and 22–27 cover WXE's current fallback behavior.
+`MFStartup` and the four creation calls return `E_NOTIMPL`. The latter
+clear a supplied output pointer. Missing required output pointers give
+`E_POINTER`, while the optional player output may be omitted.
+`MFShutdown` returns zero. The test checks these calls individually
+even after startup fails.
+
+On 29 December 2026 both programs exited 0 on the offline clean guest
+0.6.8375 (`6fe6ecbe7f40`). This confirms the import and error paths.
+Media playback and application behavior remain untested by this probe.
+
 ## GDI+ window text
 
 Build [windows_gdip_rows.c](../../tests/compat/windows_gdip_rows.c) with
