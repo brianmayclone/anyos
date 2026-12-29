@@ -84,6 +84,14 @@ class InputOnlyTest(unittest.TestCase):
     stop = "st #0: stop 2"
     lap = ["read IN0 LPIB: 0x8000", "read IN0 LPIB: 0x0"]
 
+    def test_reopen_needs_two_complete_runs(self):
+        full = [self.start] + self.lap * 5 + [self.stop]
+        short = [self.start] + self.lap * 3 + [self.stop]
+        verify_input_only(full * 2, runs=2)
+        for trace in (full, full * 3, short + full, full + short, full + [PLAY] + full):
+            with self.assertRaises(ValueError):
+                verify_input_only(trace, runs=2)
+
     def test_wraps_and_minimum(self):
         verify_input_only([self.start] + self.lap * 4 + [self.stop])
         prefix = [self.start] + self.lap * 3

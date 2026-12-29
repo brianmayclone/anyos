@@ -20,9 +20,24 @@ fn main() {
     let volume = audio::audio_get_volume();
     let mut args = [0; 128];
     let mode = process::args(&mut args);
-    if mode == "input" || mode == "refuse" {
+    let twice = matches!(mode, "retry" | "reopen" | "decline");
+    if twice {
         assert!(audio::request_capture());
-        if mode == "refuse" {
+        if mode == "retry" {
+            expect_denial(&mut buffer);
+        } else {
+            capture(&mut buffer, false);
+        }
+        assert!(audio::read_capture(&mut buffer).is_none());
+        assert!(!audio::audio_is_playing());
+    }
+    if twice || matches!(mode, "input" | "refuse") {
+        assert!(audio::request_capture());
+        if twice {
+            assert_eq!(audio::read_capture(&mut buffer), Some(0));
+            println!("HDA second request pending");
+        }
+        if matches!(mode, "refuse" | "decline") {
             expect_denial(&mut buffer);
         } else {
             capture(&mut buffer, false);

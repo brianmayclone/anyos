@@ -34,6 +34,12 @@ def parse_args():
     cli.add_argument("--probe", type=Path, required=True)
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--input-only", action="store_true", help="capture synthetic input without output DMA")
+    mode.add_argument("--reopen-input", dest="sequence", action="store_const", const="reopen",
+                      help="allow two consecutive single-use recordings")
+    mode.add_argument("--retry-input", dest="sequence", action="store_const", const="retry",
+                      help="deny then allow a new request on the same thread")
+    mode.add_argument("--deny-reopen", dest="sequence", action="store_const", const="decline",
+                      help="allow one recording then deny the next request on the same thread")
     mode.add_argument("--deny-only", action="store_true", help="refuse input without playing any audio")
     mode.add_argument("--rapid", action="store_true", help="play again as soon as the guest reports idle, without input")
     mode.add_argument("--deny", action="store_true", help="refuse synthetic input and require output only")
@@ -47,7 +53,7 @@ def parse_args():
                      help="match idle commands against the test-only gain trace")
     cli.add_argument("--monitor", type=Path, help="check the sound menu on a 1024x768 gain-trace fixture")
     args = cli.parse_args()
-    if (args.input_only or args.deny_only) and args.gain_trace:
+    if (args.input_only or args.sequence or args.deny_only) and args.gain_trace:
         cli.error("--gain-trace requires a final output stop")
     if args.monitor and not args.gain_trace:
         cli.error("--monitor needs --gain-trace")
@@ -77,10 +83,38 @@ def main():
     devices[devices.index("intel-hda")] += ",debug=2"
     devices += ["-trace", "enable=hda_audio_overrun"]
     args.adjust_qemu = lambda command: command + devices
+    exchanges = recovered if args.lost_power_reply else completed
+    trace_path = Path(str(args.output) + ".qemu.log")
     qmp = str(args.output / "q")
     with boot(args, disk, fresh=True, qmp=qmp, cpus=4, online=False) as guest:
         with pointer(guest, qmp) as mouse:
-            if args.input_only or args.deny_only:
+            if args.sequence:
+                mode = args.sequence
+                first_allowed = mode != "retry"
+                second = False
+
+                def decide(*events):
+                    # Check the trace up to the snapshot before each QMP click.
+                    snapshot = trace_path.read_bytes()
+                    lines = snapshot.decode(errors="replace").splitlines()
+                    size = (args.output / "sound/played.raw").stat().st_size
+                    if second and first_allowed:
+                        verify_input_only(lines)
+                        _, released = exchanges(lines, stream=0)
+                        verify_input_release(released, size)
+                        print("First release", [hex(v) for v in released])
+                    else:
+                        verify_denial(lines, size)
+                    print("Idle before decision at trace byte", len(snapshot))
+                    mouse(*events)
+
+                guest.enter("hdaprobe " + mode)
+                answer(guest, decide, args.output, "first", allow=first_allowed)
+                guest.wait(b"HDA second request pending", 30)
+                second = True
+                answer(guest, decide, args.output, "second", allow=mode != "decline")
+                guest.wait(f"PASS HDA {mode} only".encode(), 30)
+            elif args.input_only or args.deny_only:
                 mode = "refuse" if args.deny_only else "input"
                 guest.enter("hdaprobe " + mode)
                 answer(guest, mouse, args.output, "synthetic", allow=args.input_only)
@@ -101,9 +135,8 @@ def main():
     check(b"Audio: registered 'Intel HDA'" in log, "wrong audio route")
     diagnostics = guest_diagnostics(log)
     print("Guest diagnostics", diagnostics)
-    trace = Path(str(args.output) + ".qemu.log").read_text(errors="replace")
-    exchanges = recovered if args.lost_power_reply else completed
-    count, tail = exchanges(trace.splitlines(), stream=0 if args.input_only else 4)
+    trace = trace_path.read_text(errors="replace")
+    count, tail = exchanges(trace.splitlines(), stream=0 if args.input_only or args.sequence else 4)
     if args.deny_only:
         print("Completed codec exchanges", count)
     else:
@@ -123,8 +156,8 @@ def main():
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA denial without stream activity")
         return
-    if args.input_only:
-        verify_input_only(trace.splitlines())
+    if args.input_only or args.sequence:
+        verify_input_only(trace.splitlines(), runs=2 if args.sequence == "reopen" else 1)
         verify_input_release(tail, (args.output / "sound/played.raw").stat().st_size)
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA capture and stop without playback")

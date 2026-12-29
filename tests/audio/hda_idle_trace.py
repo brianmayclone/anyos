@@ -12,21 +12,21 @@ def stream_events(lines):
     return events
 
 
-def verify_input_only(lines):
-    """Require one input DMA run with enough cursor progress for the guest probe."""
+def verify_input_only(lines, *, runs=1):
+    """Require sufficient cursor progress separately for each input DMA run."""
     from playback import hda_cursors
 
     events = [line[line.index("st #"):].strip() for line in lines
               if re.search(r"st #\d+: (start|stop)\b", line)]
-    if events != ["st #0: start 2 (ring buf 65536 bytes)", "st #0: stop 2"]:
+    if runs < 1 or events != ["st #0: start 2 (ring buf 65536 bytes)", "st #0: stop 2"] * runs:
         raise ValueError("unexpected capture-only DMA sequence")
     try:
         totals, overruns = hda_cursors(lines, capture=True)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from exc
-    if len(totals) != 1 or totals[0] < 60000 * 4 or overruns:
+    if len(totals) != runs or any(n < 60000 * 4 for n in totals) or overruns:
         raise ValueError(f"input DMA bytes {totals}, overruns {overruns}")
-    print("HDA input LPIB bytes", totals[0], "no output DMA")
+    print("HDA input LPIB bytes", *totals, "no output DMA")
 
 
 def verify(lines, *, deny=False):
