@@ -228,6 +228,14 @@ Escape returned to the menu. After **Quit → Yes**, process 15988 exited
 with status 0. The capture script marked the run as failed because it
 treated any process exit during capture as an error.
 
+We repeated the run in a fresh overlay with the same six file hashes
+for the game executable, renderer, two D3DX libraries and WXE pair.
+The revised script rejected early exits and required status 0 from
+the original game process after confirming **Quit**. It passed with
+process 12388. We again moved and fired, reducing the magazine from
+30 to 27. The next capture showed a respawn countdown of 13 after a
+team kill, so only the first run confirmed reloading.
+
 An earlier attempt stopped when QEMU did not provide a screenshot.
 We captured the private virtual display directly for the menu and play
 runs. This check covers a short round. It does not retest installation,
