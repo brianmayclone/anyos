@@ -87,9 +87,11 @@ def judge(text):
     runs = text.split(b"=== Zusammenfassung ===")
     for number, (run, summary) in enumerate(zip(runs, runs[1:]), 1):
         known = sum(bool(COUNTED.fullmatch(line)) for line in run.splitlines())
-        stated = re.search(rb"Fehler: +(\d+)[\s\S]*?Ergebnis: (PASS|FAIL)", summary)
-        if not stated or int(stated[1]) != known or (stated[2] == b"FAIL") != (known > 0):
-            wrong.append(f"run {number}: {known} excused, but it states {stated and stated[0][-40:]}")
+        stated = re.findall(rb"(?:Fehler|Ergebnis): +(\w+)", summary)
+        if stated != [b"%d" % known, b"FAIL" if known else b"PASS"]:
+            wrong.append(f"run {number}: {known} excused, but it states {stated}")
+    if re.search(rb"Ergebnis: ", runs[0]):
+        wrong.append("a result without a summary")
     if len(runs) < 2:
         wrong.append("no run of vfsstress was finished")
     return excused, wrong
