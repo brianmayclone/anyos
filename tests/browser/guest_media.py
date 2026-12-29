@@ -483,7 +483,7 @@ def main():
                         help="Enter an already playing video through a trusted DOM click")
     parser.add_argument("--loop", action="store_true", help="Repeat once, disable loop in seeked and verify both passes")
     parser.add_argument("--indexed-mp4", action="store_true",
-                        help="Play indexed fragmented H.264 with a WebM Opus track before fetching the tail")
+                        help="Play indexed fragmented H.264 with a WebM Opus track before appending the final bytes")
     parser.add_argument("--retry-play", action="store_true",
                         help="Check that a denied audible play can be retried on click")
     args = parser.parse_args()

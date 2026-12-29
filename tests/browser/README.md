@@ -994,6 +994,19 @@ endOfStream() and 6 s at the end. Surf presented all 180 frames with
 a maximum gap of 443 ms. The host test also covers a missing or
 duplicate track and a clock change in the second callback.
 
+For indexed H.264 video in fragmented MP4 with a separate WebM Opus
+track, run `guest_media.py --indexed-mp4 --stall --late-end`. Both
+responses were read in full before the hold. The page delayed appending
+the final bytes to the source buffers. The initial ranges ended at 4 s
+and 4.881 s, with a shared end of 4 s.
+
+On the same setup both callbacks measured 3.468 s twice. The page
+released the remaining video bytes first, then the audio bytes. Before
+endOfStream() the position was 3.740 s with 6 s buffered. Playback
+reached 6 s with all 180 frames presented, 288,000 PCM frames submitted
+and a maximum frame gap of 747 ms. The AC97 check measured 439.85 Hz
+over 6.002 s of active audio. The gap has no individual timestamp.
+
 ## Local MediaSource buffering pause (#771)
 
 Run [guest_media.py](guest_media.py) with `--stall`. The test appends
