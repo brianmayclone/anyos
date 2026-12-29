@@ -1,1 +1,251 @@
-fn main() {}
+//! anySky on Linux.
+//!
+//!   anysky-host                              play, the island is kept in the file `island.anysky`
+//!   anysky-host --play other.anysky          play another island
+//!   anysky-host --shots folder [script]      no window: do what the script says
+//!
+//! A script has one step a line:
+//!   size 1280 800      demo | new [seed] | load file | save file
+//!   wait 2.5           seconds of the game, drawn at 30 pictures a second
+//!   move x y           press left|right|middle     release left|right|middle
+//!   click x y          drag x y x y                wheel 1
+//!   key r              also tab, escape, space, delete
+//!   look x y turn tilt far                         camera at once
+//!   field x y          mouse over this field       at x y: click this field
+//!   shot name          writes name.png             time
+
+mod demo;
+mod gl;
+mod pen;
+
+use std::path::Path;
+use std::time::{Instant, SystemTime};
+
+use libanysky::play::{Button, Input, Key, Session};
+use libanysky::rules::{save, World};
+
+struct Stage {
+    host: gl::Host,
+    pen: pen::Fonts,
+    session: Session,
+    size: [f32; 2],
+}
+
+impl Stage {
+    fn new(world: World, size: [f32; 2]) -> Stage {
+        let (mut host, mut pen) = (gl::Host::new(), pen::Fonts::new());
+        let session = Session::new(world, &mut host, &mut pen, size);
+        Stage { host, pen, session, size }
+    }
+    fn settle(&mut self, world: World) {
+        self.session = Session::new(world, &mut self.host, &mut self.pen, self.size);
+    }
+    fn frame(&mut self, dt: f32) {
+        self.session.frame(&mut self.host, &mut self.pen, dt);
+    }
+    fn shot(&self, path: &Path) {
+        let file = std::fs::File::create(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut out = png::Encoder::new(std::io::BufWriter::new(file), self.size[0] as u32, self.size[1] as u32);
+        out.set_color(png::ColorType::Rgba);
+        out.write_header().unwrap().write_image_data(&self.host.picture()).unwrap();
+    }
+}
+
+fn button(name: &str) -> Button {
+    match name {
+        "right" => Button::Right,
+        "middle" => Button::Middle,
+        _ => Button::Left,
+    }
+}
+
+fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
+    for (n, line) in text.lines().enumerate() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let Some(&what) = words.first().filter(|w| !w.starts_with('#')) else { continue };
+        let num = |i: usize| -> f32 { words.get(i).and_then(|w| w.parse().ok()).unwrap_or_else(|| panic!("line {}: number missing: {line}", n + 1)) };
+        let word = |i: usize| -> &str { words.get(i).copied().unwrap_or_else(|| panic!("line {}: word missing: {line}", n + 1)) };
+        let over = |s: &mut Stage, x: f32, y: f32| {
+            let at = s.session.cam.screen([x + 0.5, 0.0, y + 0.5]).expect("behind the camera");
+            s.session.input(Input::Move(at[0], at[1]));
+        };
+        match what {
+            "size" => {
+                stage.size = [num(1), num(2)];
+                stage.session.input(Input::Size(num(1), num(2)));
+                stage.frame(0.0);
+            }
+            "demo" => stage.settle(demo::town()),
+            "new" => stage.settle(World::new(words.get(1).and_then(|w| w.parse().ok()).unwrap_or(1))),
+            "load" => stage.settle(save::read(&std::fs::read(word(1)).unwrap()).expect("damaged save")),
+            "save" => std::fs::write(folder.join(word(1)), save::write(&stage.session.world)).unwrap(),
+            "wait" => (0..(num(1) * 30.0).ceil() as usize).for_each(|_| stage.frame(1.0 / 30.0)),
+            "move" => stage.session.input(Input::Move(num(1), num(2))),
+            "field" => over(stage, num(1), num(2)),
+            "at" => {
+                over(stage, num(1), num(2));
+                stage.frame(0.0);
+                stage.session.input(Input::Press(Button::Left));
+                stage.session.input(Input::Release(Button::Left));
+            }
+            "pull" => {
+                over(stage, num(1), num(2));
+                stage.frame(0.0);
+                stage.session.input(Input::Press(Button::Left));
+                over(stage, num(3), num(4));
+                stage.session.input(Input::Release(Button::Left));
+            }
+            "press" => stage.session.input(Input::Press(button(word(1)))),
+            "release" => stage.session.input(Input::Release(button(word(1)))),
+            "click" => {
+                stage.session.input(Input::Move(num(1), num(2)));
+                stage.session.input(Input::Press(Button::Left));
+                stage.session.input(Input::Release(Button::Left));
+            }
+            "wheel" => stage.session.input(Input::Wheel(num(1))),
+            "key" => {
+                let key = match word(1) {
+                    "tab" => Key::Tab,
+                    "escape" => Key::Escape,
+                    "space" => Key::Space,
+                    "delete" => Key::Delete,
+                    other => Key::Char(other.chars().next().unwrap()),
+                };
+                stage.session.input(Input::Key(key, true));
+                stage.session.input(Input::Key(key, false));
+            }
+            "look" => {
+                let c = &mut stage.session.cam;
+                c.goal = ([num(1), 0.0, num(2)], num(3), num(4), num(5));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            "pass" => {
+                stage.session.world.advance((num(1) * 1000.0) as u64);
+            }
+            "away" => stage.session.welcome_back((num(1) * 1000.0) as u64),
+            "shot" => {
+                stage.frame(0.0);
+                stage.shot(&folder.join(format!("{}.png", word(1))));
+                println!("{}: {} draws, {} triangles", word(1), stage.host.draws, stage.host.triangles);
+            }
+            "time" => {
+                let begin = Instant::now();
+                for _ in 0..60 {
+                    stage.frame(1.0 / 60.0);
+                    std::hint::black_box(stage.host.picture());
+                }
+                println!("{:.2} ms a picture, read back included, on {}", begin.elapsed().as_secs_f64() * 1000.0 / 60.0, stage.host.about());
+            }
+            _ => panic!("line {}: unknown step: {line}", n + 1),
+        }
+    }
+}
+
+const TOUR: &str = "size 1280 800
+demo
+look 32 32 0.7 0.72 48
+wait 2
+shot town
+look 30 30 0.5 0.5 20
+wait 0.5
+shot near
+key tab
+wait 1.5
+shot signal
+time
+";
+
+fn play(path: &str) {
+    let now = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let old = std::fs::read(path).ok().map(|data| save::read(&data).unwrap_or_else(|| panic!("{path} is damaged and is left alone")));
+    let away = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(0, |d| d.as_millis() as u64);
+    let known = old.is_some();
+    let (mut w, mut h) = (1280usize, 800usize);
+    let mut stage = Stage::new(old.unwrap_or_else(|| World::new(now() as u32)), [w as f32, h as f32]);
+    if known {
+        stage.session.welcome_back(away);
+    }
+    let options = minifb::WindowOptions { resize: true, ..Default::default() };
+    let mut window = minifb::Window::new("anySky", w, h, options).expect("no window");
+    window.set_target_fps(60);
+    let keep = |s: &Session| {
+        let new = format!("{path}.new");
+        if let Err(e) = std::fs::write(&new, save::write(&s.world)).and_then(|()| std::fs::rename(&new, path)) {
+            eprintln!("{path}: {e}");
+        }
+    };
+    let (mut last, mut saved) = (Instant::now(), Instant::now());
+    let mut held = [false; 3];
+    let mut keys: Vec<minifb::Key> = Vec::new();
+    while window.is_open() {
+        let s = &mut stage.session;
+        if window.get_size() != (w, h) {
+            (w, h) = window.get_size();
+            (w, h) = (w.max(320), h.max(240));
+            stage.size = [w as f32, h as f32];
+            s.input(Input::Size(w as f32, h as f32));
+        }
+        if let Some((x, y)) = window.get_mouse_pos(minifb::MouseMode::Pass) {
+            s.input(Input::Move(x, y));
+        }
+        for (i, (b, own)) in [(minifb::MouseButton::Left, Button::Left), (minifb::MouseButton::Right, Button::Right), (minifb::MouseButton::Middle, Button::Middle)].into_iter().enumerate() {
+            let down = window.get_mouse_down(b);
+            if down != held[i] {
+                held[i] = down;
+                s.input(if down { Input::Press(own) } else { Input::Release(own) });
+            }
+        }
+        if let Some((_, y)) = window.get_scroll_wheel().filter(|w| w.1 != 0.0) {
+            s.input(Input::Wheel(y));
+        }
+        let down = window.get_keys();
+        for k in down.iter().filter(|k| !keys.contains(k)) {
+            key(*k).into_iter().for_each(|k| s.input(Input::Key(k, true)));
+        }
+        for k in keys.iter().filter(|k| !down.contains(k)) {
+            key(*k).into_iter().for_each(|k| s.input(Input::Key(k, false)));
+        }
+        keys = down;
+        let dt = last.elapsed().as_secs_f32();
+        last = Instant::now();
+        stage.frame(dt);
+        let picture: Vec<u32> = stage.host.picture().chunks_exact(4).map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
+        window.update_with_buffer(&picture, w, h).unwrap();
+        if saved.elapsed().as_secs() >= 60 {
+            saved = Instant::now();
+            keep(&stage.session);
+        }
+    }
+    keep(&stage.session);
+}
+
+fn key(k: minifb::Key) -> Option<Key> {
+    use minifb::Key as K;
+    Some(match k {
+        K::Left => Key::Left, K::Right => Key::Right, K::Up => Key::Up, K::Down => Key::Down,
+        K::Escape => Key::Escape, K::Tab => Key::Tab, K::Space => Key::Space, K::Delete => Key::Delete,
+        K::W => Key::Char('w'), K::A => Key::Char('a'), K::S => Key::Char('s'), K::D => Key::Char('d'),
+        K::Q => Key::Char('q'), K::E => Key::Char('e'), K::R => Key::Char('r'), K::X => Key::Char('x'),
+        K::F => Key::Char('f'), K::H => Key::Char('h'), K::F1 => Key::Char('?'),
+        K::Key1 => Key::Char('1'), K::Key2 => Key::Char('2'), K::Key3 => Key::Char('3'), K::Key4 => Key::Char('4'), K::Key5 => Key::Char('5'),
+        _ => return None,
+    })
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => play("island.anysky"),
+        Some("--play") if args.len() == 2 => play(&args[1]),
+        Some("--shots") if args.len() >= 2 => {
+            let folder = Path::new(&args[1]);
+            std::fs::create_dir_all(folder).unwrap();
+            let text = args.get(2).map_or(String::from(TOUR), |p| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}")));
+            run_script(&mut Stage::new(World::new(1), [1280.0, 800.0]), folder, &text);
+        }
+        _ => {
+            eprintln!("anysky-host [--play file | --shots folder [script]]");
+            std::process::exit(2);
+        }
+    }
+}

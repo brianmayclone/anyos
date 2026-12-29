@@ -1,0 +1,15 @@
+//! The picture: shapes made from a few machine parts, two sets of shaders for
+//! the two views of the factory, and the letters and plates in front of it.
+
+pub mod actors;
+pub mod buildings;
+pub mod camera;
+pub mod gl;
+pub mod ground;
+pub mod letters;
+pub mod plates;
+pub mod scene;
+pub mod shaders;
+pub mod shade;
+pub mod shape;
+pub mod vehicles;
