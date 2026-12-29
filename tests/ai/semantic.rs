@@ -277,3 +277,12 @@ fn marks_are_named_for_programs_that_read_the_interface() {
     label.text_base.text.clear();
     assert_eq!(semantic::mark_word(&label), None);
 }
+
+#[test]
+fn only_an_unlabelled_icon_button_uses_the_tooltip_as_its_name() {
+    use semantic::caption;
+    assert_eq!(caption(ControlKind::IconButton, b"", b"Primary"), b"Primary");
+    assert_eq!(caption(ControlKind::IconButton, b"All", b"Hint"), b"All");
+    assert_eq!(caption(ControlKind::TextField, b"", b"Hint"), b"");
+    assert_eq!(caption(ControlKind::Label, b"", b"Hint"), b"");
+}

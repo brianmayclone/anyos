@@ -167,7 +167,7 @@ impl<'a> Tree<'a> {
         let bytes = match field {
             Some(_) if sensitive => &[][..],
             Some(f) => f.placeholder.as_slice(),
-            None => c.text(),
+            None => caption(c.kind(), c.text(), &c.base().tooltip_text),
         };
         let name = short(bytes);
         let mut actions = Vec::new();
@@ -201,6 +201,11 @@ impl<'a> Tree<'a> {
             actions,
         })
     }
+}
+
+/// Keep the same name when an icon button hides its caption in a narrow layout.
+pub(super) fn caption<'a>(kind: ControlKind, text: &'a [u8], tooltip: &'a [u8]) -> &'a [u8] {
+    if kind == ControlKind::IconButton && text.is_empty() { tooltip } else { text }
 }
 
 /// What the symbol in front of a text says. A text without letters has none.
