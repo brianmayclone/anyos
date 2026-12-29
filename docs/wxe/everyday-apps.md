@@ -36,7 +36,7 @@ The results below distinguish the two paths.
 
 | Application | Package | Tested interaction | Limits |
 |---|---|---|---|
-| [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Win64 ZIP with Minetest Game | Started with `--go --world C:/test/worlds/check --gameid minetest --name Tester`. Joined over loopback. F5 showed Z changing from −448.0 to −440.8 with W, then X from −192.0 to −188.8 with D. Exit 0. | A missing world directory returned 0 without starting the game. Supplied a fresh `world.mt` with `gameid=minetest` and SQLite storage. Mouse input caused abrupt camera turns. No sound test. |
+| [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Win64 ZIP with Minetest Game | Started with `--go --world C:/test/worlds/check --gameid minetest --name Tester`. Joined over loopback. F5 showed Z changing from −448.0 to −440.8 with W, then X from −192.0 to −188.8 with D. Exit 0. | A missing world directory returned 0 without starting the game. This run supplied `world.mt`. A [later menu test](#minetest-551-for-windows-x64) let Minetest create it. Mouse input caused abrupt camera turns. No sound test. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Setup reached the license. Used the x64 program from the ZIP. | Started a solo race with `--race-now --track=lighthouse --laps=1 --numkarts=1`. Pressed Up to cross the start line and Up with Right to steer. The road and map position changed and Esc paused the race. | AMD VirGL, OpenGL 4.3. No full lap, sound or multiplayer test. |
 | [OpenTTD 16.0](https://github.com/brianmayclone/anyos/issues/1991) | Win64 ZIP and OpenGFX 7.1 | Generated a 256 × 256 temperate world, zoomed out, selected railway construction and built track. With the default font, Nanford Transport spent £90 and the simulation advanced to 11 January 1950. A separate sprite-font run also completed the task. | The [save and reload test](#openttd-save-and-reload) used sprite fonts and the Win32 video driver. Audio disabled. Multiplayer and longer sessions untested. |
 | Godot 4.8 | Win64 portable editor | Opened the project manager and the import dialog. With the working directory set to the project, opened `main.tscn`, switched to 2D and selected the Label node. The Inspector displayed its text. | Missing toolbar icons, a blank alignment menu and shader compilation errors. Ctrl+S did not visibly clear the modified flag. Saving and reopening remain unverified. |
@@ -416,6 +416,31 @@ in a screen region did not establish the rendered frame rate. The tests
 did not cover installation through Steam or cloud saves.
 
 ## Retests
+
+### Minetest 5.5.1 for Windows x64
+
+On 29 December 2026 we extracted the Win64 ZIP to `C:/test` in a fresh
+offline 0.6.8685 guest (`5ba6077909d8`, software VirGL, 4 GiB, four vCPUs).
+We selected OpenGL at 854 × 480 with sound and shaders disabled. We ran
+`wxe setup` and launched `bin/minetest.exe` without arguments. In the
+**Start Game** tab we chose **New**, typed `trial`, pressed Enter and
+selected **Play Game**. We stopped the first session during media loading.
+After sync, the stopped overlay held a 200-byte `world.mt` with
+`gameid = minetest`, a 3,511-byte `map_meta.txt` and a 12,288-byte
+SQLite map. Minetest created all three files.
+
+After booting the same overlay again, we launched the game with
+`--go --world C:/test/worlds/trial --gameid minetest --name Tester`.
+The server logged a join from 127.0.0.1. F5 showed Z increasing from
+192.0 to 199.1 after W and X from 0.0 to 4.0 after D. Pitch read 89.5°
+in all three samples, leaving the view pointed at the sky. Both processes
+exited with status 0. After sync the map occupied 1,900,544 bytes.
+The two metadata files retained their original hashes.
+
+In separate direct launches, a missing world path, the absent default
+world and an empty directory all returned 0 with error messages before
+play. Check the join and the coordinates even when the process succeeds.
+This test leaves camera control and Direct3D 9 unverified.
 
 ### Endless Sky 0.11.4 for Windows x64
 
