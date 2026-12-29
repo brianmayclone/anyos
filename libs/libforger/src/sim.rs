@@ -107,6 +107,11 @@ pub struct Sim {
     scorch: f32,
 }
 
+/// Cells that falling blocks and growing trees must leave free.
+fn occupied(people: &[Person]) -> impl Fn(Cell) -> bool + '_ {
+    move |[x, y, z]| people.iter().any(|p| crate::survival::overlaps_player((p.pos[0], p.pos[1], p.pos[2]), 0.6, 1.8, (x, y, z)))
+}
+
 /// What somebody dies of whom this creature strikes.
 fn killer(by: Species) -> Cause {
     match by {
@@ -567,7 +572,7 @@ impl Sim {
     pub fn step(&mut self, people: &[Person], dark: bool, dt: f32) -> Vec<Effect> {
         self.weather.step(dt, false);
         self.work_machines(people, dt);
-        self.bodies.step(&mut self.world, &mut self.flow, dt);
+        self.bodies.step_around(&mut self.world, &mut self.flow, dt, occupied(people));
         self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), self.weather.wind(), dt);
         self.flow.step(&mut self.world);
         if self.rough && self.weather.cold() < 0.5 {
@@ -802,8 +807,7 @@ impl Sim {
         }
         let climate = Climate { season: self.weather.season, cold: self.weather.cold(), rain: self.weather.fall };
         let places: Vec<V3> = people.iter().map(|p| p.pos).collect();
-        let stands = |[x, y, z]: Cell| people.iter().any(|p| crate::survival::overlaps_player((p.pos[0], p.pos[1], p.pos[2]), 0.6, 1.8, (x, y, z)));
-        for plants::Sign::Withers(at) in self.plants.step(&mut self.world, climate, &places, stands, dt) {
+        for plants::Sign::Withers(at) in self.plants.step(&mut self.world, climate, &places, occupied(people), dt) {
             self.take_down(at);
         }
         self.plants.bees.step(&mut self.world, climate, dark, &places, dt);

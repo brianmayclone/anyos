@@ -35,9 +35,8 @@ struct Terrain {
 impl Renderer {
     pub fn render(
         &mut self,
-        cam_x: f32,
-        cam_y: f32,
-        cam_z: f32,
+        world: &crate::world::World,
+        eye: [f32; 3],
         width: u32,
         height: u32,
         shadows_enabled: bool,
@@ -51,7 +50,19 @@ impl Renderer {
         self.refine();
 
         self.phases.mark(0);
-        let eye = [cam_x, cam_y, cam_z];
+        // A cave-in or an old save can leave the eye inside a block. Its
+        // faces point outwards, so drawing from here would reveal every cave.
+        if let Some(id) = crate::relief::buried(world, eye) {
+            if let Some(post) = &self.post {
+                post.forget();
+            }
+            let (r, g, b) = crate::block::block_color(id, false, false);
+            gl::bind_framebuffer(gl::GL_FRAMEBUFFER, 0);
+            gl::viewport(0, 0, width as i32, height as i32);
+            gl::clear_color(r * 0.15, g * 0.15, b * 0.15, 1.0);
+            gl::clear(gl::GL_COLOR_BUFFER_BIT | gl::GL_DEPTH_BUFFER_BIT);
+            return;
+        }
         self.upload_movers();
         let day = day_phase(now);
         let (sun, fog) = self.daylight(eye, day);

@@ -262,6 +262,63 @@ fn a_pickaxe_breaks_rock_quicker() {
     assert!(quick * 2.5 < slow, "{quick} {slow}");
 }
 
+#[test]
+fn digging_under_sand_keeps_the_miners_head_and_feet_clear() {
+    let mut w = World::new(164);
+    w.bare_chunk(0, 0);
+    // Two narrow shafts. Only one has somebody standing under the sand.
+    for x in [4, 8] {
+        w.set_block(x, Y - 1, 4, BEDROCK);
+        for &[dx, _, dz] in &physics::SIDES[2..] {
+            for y in Y..=Y + 4 {
+                w.set_block(x + dx, y, 4 + dz, BEDROCK);
+            }
+        }
+        w.set_block(x, Y + 2, 4, DIRT);
+        w.set_block(x, Y + 3, 4, SAND);
+        w.set_block(x, Y + 4, 4, GRAVEL);
+    }
+    let mut s = Sim::new(w);
+    let miner = life::Person { id: 1, pos: [4.5, Y as f32, 4.5], ahead: [0.0, 1.0, 0.0], hand: AIR, mortal: true };
+    for x in [4, 8] {
+        s.dig([x, Y + 2, 4], miner.pos);
+    }
+    let mut impacts = 0;
+    for _ in 0..60 {
+        impacts += s.step(&[miner], false, DT).iter().filter(|e| matches!(e, sim::Effect::Impact(_))).count();
+    }
+    assert_eq!(impacts, 2);
+    assert_eq!([Y, Y + 1].map(|y| at(&s, 8, y, 4)), [SAND, GRAVEL]);
+    assert_eq!([Y, Y + 1].map(|y| at(&s, 4, y, 4)), [AIR, AIR]);
+    assert_eq!([SAND, GRAVEL].map(|id| lying(&s, id)), [1, 1]);
+}
+
+#[test]
+fn loose_sand_at_head_height_can_be_picked_up_even_at_the_item_limit() {
+    let mut w = World::new(164);
+    w.bare_chunk(0, 0);
+    // The miner stands one step lower and leans into the next column.
+    for x in 3..=5 {
+        for z in 3..=5 {
+            w.set_block(x, Y - 1 - i32::from(x == 3), z, BEDROCK);
+        }
+    }
+    // The torch keeps sand from sliding down the step.
+    w.set_block(3, Y - 1, 4, TORCH);
+    let mut s = Sim::new(w);
+    let miner = life::Person { id: 1, pos: [3.9, (Y - 1) as f32, 4.5], ahead: [1.0, 0.0, 0.0], hand: AIR, mortal: true };
+    for _ in 0..256 {
+        s.bodies.drop_item(DIRT, middle([5, Y, 5]));
+    }
+    s.bodies.throw(SAND, middle([4, Y + 1, 4]), [0.0; 3]);
+    for _ in 0..60 {
+        s.step(&[miner], false, DT);
+    }
+    assert!(!s.bodies.moving());
+    assert_eq!(at(&s, 4, Y, 4), AIR);
+    assert_eq!([SAND, DIRT].map(|id| lying(&s, id)), [1, 255]);
+}
+
 /// A room of `wide` by `wide` cells, dug far below into whole rock.
 fn room(s: &mut Sim, wide: i32, prop: bool) {
     for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {

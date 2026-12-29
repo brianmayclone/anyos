@@ -354,6 +354,24 @@ pub fn height(world: &World, x: f32, z: f32) -> Option<f32> {
     Slope::of(world, cx, cz).map(|s| s.at(x - cx as f32, z - cz as f32))
 }
 
+/// Material around a buried eye. Slopes can raise the surface into the air
+/// or lower it into the rock. Below the surface cell, caves stay open.
+pub fn buried(world: &World, eye: V3) -> Option<block::Id> {
+    let [x, y, z] = cell(eye);
+    let id = world.get_block(x, y, z);
+    let top = world.natural(x, z);
+    if y > top && matches!(id, block::AIR | block::WATER) {
+        return (top > 0 && eye[1] < height(world, eye[0], eye[2])?).then(|| world.get_block(x, top, z));
+    }
+    if !grown(id) && !matches!(id, block::BEDROCK | block::LIMESTONE | block::FLOWSTONE | block::OBSIDIAN) {
+        return None;
+    }
+    if y <= top && height(world, eye[0], eye[2]).is_some_and(|h| eye[1] >= h) {
+        return None;
+    }
+    Some(id)
+}
+
 /// Whether a cell is in the way as a whole block. Cells a slope cuts through
 /// are not, `tread` takes care of them.
 #[inline]
