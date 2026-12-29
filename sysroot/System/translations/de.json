@@ -7938,6 +7938,7 @@
   "Open a File": "Datei öffnen",
   "This folder belongs to anyOS. Choose another one for the app.": "Dieser Ordner gehört zu anyOS. Wähle einen anderen für die App.",
   "This is taking longer than usual.": "Das dauert länger als gewöhnlich.",
+  "No installed program opens this address.": "Kein installiertes Programm öffnet diese Adresse.",
   "The file could not be opened.": "Die Datei konnte nicht geöffnet werden.",
   "Android cannot read this app.": "Android kann diese App nicht lesen.",
   "Checking the app took too long. Try again when the computer is less busy.": "Die Prüfung der App hat zu lange gedauert. Versuche es erneut, wenn der Computer weniger zu tun hat.",

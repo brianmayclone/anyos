@@ -88,7 +88,10 @@ pub(crate) fn open(config: &mut LxeConfig, app: &Entry, given: &str) -> u32 {
 /// writes the address of its bus, see bin/lxe/linux/tray/session.c.
 pub mod running {
     use super::*;
-    use anyos_std::{ipc, sys, user_dirs};
+    use anyos_std::{fs::Read, ipc, sys, user_dirs};
+
+    /// Characters in the address of a session bus
+    const LONGEST_BUS: usize = 200;
 
     pub(super) struct Copy {
         file: String,
@@ -142,15 +145,22 @@ pub mod running {
         found
     }
 
+    /// The program itself can write this file, so its size is not to be trusted.
+    fn start_of(path: &str) -> Option<String> {
+        let mut bytes = [0u8; LONGEST_BUS + 1];
+        let len = fs::File::open(path).ok()?.read(&mut bytes).ok()?;
+        core::str::from_utf8(&bytes[..len]).ok().map(String::from)
+    }
+
     fn copy(config: &LxeConfig, file: String) -> Option<Copy> {
         let text = fs::read_to_string(&file).ok()?;
         let mut words = text.split(' ');
         let (since, server) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
         let display = String::from(words.next()?);
-        let bus = fs::read_to_string(&bus_file(config, number(&display)?)).ok()?;
+        let bus = start_of(&bus_file(config, number(&display)?))?;
         // It becomes one argument.
         let good = |b: u8| b.is_ascii_alphanumeric() || b"-_./,=:%".contains(&b);
-        (bus.len() <= 200 && bus.starts_with("unix:") && bus.bytes().all(good)).then_some(Copy { file, since, server, display, bus })
+        (bus.len() <= LONGEST_BUS && bus.starts_with("unix:") && bus.bytes().all(good)).then_some(Copy { file, since, server, display, bus })
     }
 
     impl Copy {

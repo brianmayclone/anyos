@@ -126,6 +126,9 @@ asks `lxegui` over the display of the program. Only `http` and `https` go this
 way, at most one page per second. A Linux program that already runs gets the
 address on its own display. So Firefox opens a tab instead of refusing to start twice.
 
+Known limit: there is no choice for other schemes such as `claude://`. If several
+programs name the same scheme, the first one found gets the address.
+
 ## The library
 
 ```rust
