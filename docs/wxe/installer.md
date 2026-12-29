@@ -249,6 +249,15 @@ bytes. The transaction journal can undo a failed operation within its
 lifetime. That is separate from restoring an earlier value on successful
 uninstall. This test did not run Office or compare native Windows.
 
+For a single-writer control, omit the `FirstValue` row from the WiX
+source and add `-DDIRECT_REMOVE` after `--shared` when building the
+caller. The exported Registry table then contained only `SecondValue`
+from the 64-bit component. Each cycle removed the package directly after
+installation. Clean 0.6.8685 again returned 102. The initially absent
+value disappeared on removal, while the seeded value still read
+`second-value` through a new handle. The result therefore occurs with
+one registry writer and no reinstall.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with

@@ -48,8 +48,10 @@ void mainCRTStartup(void) {
         }
         CHECK(!MsiInstallProductW(package, 0));
         CHECK(matches(key, final, sizeof final));
+#ifndef DIRECT_REMOVE
         CHECK(!MsiInstallProductW(package, 0));
         CHECK(matches(key, final, sizeof final));
+#endif
         CHECK(!MsiConfigureProductExW(product, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
