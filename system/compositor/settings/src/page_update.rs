@@ -350,6 +350,7 @@ fn message(code: &str) -> String {
         "manifest" => "The release information is invalid.",
         "storage" => "Check free space and write permissions.",
         "unsupported" => "This system does not support this update.",
+        "boot" => "The start partition is damaged or holds files of another system. anyOS was not changed.",
         "busy" => "Another update is already running.",
         "install" => "Installation failed. Check for updates again.",
         "unavailable" => "The system updater could not be started.",

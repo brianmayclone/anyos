@@ -4492,6 +4492,7 @@
   "The release information is invalid.": "Le informazioni sulla versione non sono valide.",
   "{} more free space is needed. Delete something and try again.": "Mancano {} di spazio libero. Elimina qualcosa e riprova.",
   "Check free space and write permissions.": "Controlla lo spazio libero e i permessi di scrittura.",
+  "The start partition is damaged or holds files of another system. anyOS was not changed.": "La partizione di avvio è danneggiata o contiene file di un altro sistema. anyOS non è stato modificato.",
   "This system does not support this update.": "Questo sistema non supporta questo aggiornamento.",
   "Another update is already running.": "Un altro aggiornamento è già in corso.",
   "Installation failed. Check for updates again.": "Installazione non riuscita. Controlla di nuovo.",

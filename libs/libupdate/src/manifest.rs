@@ -4,6 +4,21 @@ use alloc::{collections::BTreeSet, vec::Vec};
 type Result<T> = core::result::Result<T, &'static str>;
 const INVALID: &str = "manifest";
 pub const KERNEL: &str = "/System/krnl64";
+pub const EFI: &str = "/boot/System/kernel.bin";
+pub const BIOS: &str = "/boot/System/krnl64";
+
+/// The kernel this computer starts, `there` says which of `EFI`, `BIOS` and
+/// `KERNEL` exist. The kernel mounts no boot volume that is damaged or holds
+/// files of others. With UEFI it would start the old kernel again then.
+pub fn kernel_path(uefi: bool, there: [bool; 3]) -> Result<&'static str> {
+    match there {
+        [true, ..] => Ok(EFI),
+        _ if uefi => Err("boot"),
+        [_, true, _] => Ok(BIOS),
+        [.., true] => Ok(KERNEL),
+        _ => Err("unsupported"),
+    }
+}
 
 pub fn version(text: &str) -> Result<[u32; 3]> {
     let mut parts = text.split('.');
@@ -161,6 +176,15 @@ mod tests {
             assert!(!allowed(p), "{p}");
         }
         assert!(allowed("/Applications/Text Editor.app/Text Editor"));
+    }
+    #[test]
+    fn a_computer_with_uefi_never_updates_another_kernel() {
+        assert_eq!(kernel_path(true, [true, false, true]), Ok(EFI));
+        assert_eq!(kernel_path(true, [false, true, true]), Err("boot"));
+        assert_eq!(kernel_path(false, [true, true, true]), Ok(EFI));
+        assert_eq!(kernel_path(false, [false, true, true]), Ok(BIOS));
+        assert_eq!(kernel_path(false, [false, false, true]), Ok(KERNEL));
+        assert_eq!(kernel_path(false, [false; 3]), Err("unsupported"));
     }
     #[test]
     fn verify_offsets_and_sizes() {
