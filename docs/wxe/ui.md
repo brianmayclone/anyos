@@ -132,7 +132,7 @@ On 29 December 2026 a clean offline guest at `6fe6ecbe7f40` (0.6.8375,
 four vCPUs, 4 GiB) received a 50 ms K press from the VM monitor after
 each reached marker. All four programs failed their zero-exit target.
 The line-based codes in this table refer to the original probe in
-`fc39f4ca56`.
+`6cf6fded81`.
 
 | Program | Exit | Observation |
 | --- | ---: | --- |
