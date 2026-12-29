@@ -118,6 +118,27 @@ ended with 0xc0000028 before selection. Its log contained neither a stack
 overflow nor a SPIN TIMEOUT. Six other guests logged SPIN TIMEOUT.
 The cause of the intermittent failure remains open.
 
+### Resuming a 32-bit thread after RaiseException
+
+The [PE32 regression test](../../tests/compat/windows_raise_resume32.c)
+suspends its own worker, saves its context and redirects it to a function
+that calls `RaiseException`. The handler restores the interrupted computation.
+Build it with `bash tests/compat/build-pe-raise-resume32.sh resume.exe`
+and run it with WXE in a fresh guest.
+
+On clean base `6fe6ecbe7f40`, both runs used the same test executable
+(`1e363d03f26b`) and wxeui (`b8fe1620bae3`). WXE `b7f8f7e7080c` exited
+with `0xc0000028` on the first change of stack pointer. With the fix in
+`972f3aae50`, WXE `c8b42b7dbd2e` completed 300 such changes. The worker
+checked the carry flag and x87 value and accumulated 2,100 using XMM5.
+Two single runs covered an unchanged stack pointer and restoration from
+the legacy x87 image alone. Each returned 7. The test printed
+`RAISE32 PASS` and exited with 0.
+
+The matching exit code alone does not establish why Visual Studio setup
+failed. The table above covers the earlier installer runs. The separate
+ten-run workload selection check with the corrected WXE is still in progress.
+
 ## Windows Installer packages
 
 [![Finder opens the two-file anyOS MSI Demo package in the native Windows Installer dialog](../../assets/screenshots/anyos-wxe-msi.png)](../../assets/screenshots/anyos-wxe-msi.png)

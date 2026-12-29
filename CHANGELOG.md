@@ -6,6 +6,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Rechecked [Visual Studio Community 2026](docs/wxe/README.md#visual-studio-community-2026) installation and a C# console project. The saved program ran again after reopening the solution. Setup sometimes failed before workload selection, and the IDE still reports an error on exit (#570, #2671).
 
+- WXE can now resume a 32-bit Windows thread when a handler for `RaiseException` restores a saved stack pointer and floating-point registers (#570).
+
 - anyMail keeps older .eml files readable when the local database is unavailable and removes them only after a successful import (#2670).
 
 - anyMail keeps the original folder list available if it cannot import every entry from an older mail index (#2669).
