@@ -184,6 +184,10 @@ impl Files for Disk {
         self.change()
     }
 
+    fn replace(&self, path: &str, text: &str) -> bool {
+        self.write(path, text, 0)
+    }
+
     fn append(&self, path: &str, text: &str, _: u16) -> bool {
         let Some(id) = self.id(path).filter(|_| !self.dead()) else { return false };
         // The power can fail in the middle of a line.

@@ -33,6 +33,9 @@ pub enum Owners<'a> {
     One(&'a Person),
     /// The owner of each file decides.
     Each(&'a [Person]),
+    /// The folder of a program goes as a whole to the only account that has
+    /// something in it. `rest` gets what belongs to nobody.
+    Programs { heirs: &'a [Heir<'a>], rest: Heir<'a> },
     /// Settings of the administrator, which stay with root.
     Root,
 }
@@ -50,6 +53,7 @@ impl<'a> Owners<'a> {
         match self {
             Owners::One(person) => Some(person.heir()),
             Owners::Each(all) => all.iter().find(|person| person.is(uid)).map(Person::heir),
+            Owners::Programs { heirs, rest } => Some(heirs.iter().find(|heir| heir.owner == uid).copied().unwrap_or(rest)),
             Owners::Root => (uid == 0).then_some(Heir { home: ROOT_HOME, owner: 0 }),
         }
     }
@@ -61,6 +65,8 @@ impl<'a> Owners<'a> {
             return Ok(Belongs::To(Some(person.heir())));
         }
         let mut found: Option<Option<Heir>> = None;
+        // For the folder of a program, what belongs to nobody does not count.
+        let known = |uid: u16| !matches!(self, Owners::Programs { heirs, .. } if heirs.iter().all(|heir| heir.owner != uid));
         let mut folders = Vec::from([String::from(path)]);
         while let Some(folder) = folders.pop() {
             let names = files.list(&folder).ok_or_else(|| folder.clone())?;
@@ -71,12 +77,18 @@ impl<'a> Owners<'a> {
                     folders.push(path);
                     continue;
                 }
+                if !known(entry.owner) {
+                    continue;
+                }
                 let heir = self.of(entry.owner);
                 if *found.get_or_insert(heir) != heir {
                     return Ok(Belongs::Several);
                 }
             }
         }
-        Ok(Belongs::To(found.flatten()))
+        Ok(Belongs::To(match self {
+            Owners::Programs { rest, .. } => found.flatten().or(Some(rest)),
+            _ => found.flatten(),
+        }))
     }
 }

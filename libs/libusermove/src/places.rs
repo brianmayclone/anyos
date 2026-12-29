@@ -15,6 +15,7 @@ pub struct Places<'a> {
 pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
     let mut mover = Mover::new(files);
     mover.administrator();
+    mover.shell();
     for person in people {
         mover.linux(places.linux, person);
         mover.mac(person);
@@ -28,6 +29,7 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
             mover.take(&Source { path: &path, to, tag: "Windows", owners: all, known_as: None });
         }
     }
+    mover.profile(places.windows, people);
     mover.root(all);
     mover.outcome
 }
@@ -42,11 +44,11 @@ impl<'a, F: Files> Mover<'a, F> {
     /// the list of the root tells whether they are there.
     fn root(&mut self, all: Owners) {
         let Some(names) = self.files.list("/") else { return self.leave("/") };
-        for to in FOLDERS {
-            if !names.iter().any(|name| name.eq_ignore_ascii_case(to)) {
+        for (name, to) in FOLDERS.map(|name| (name, name)).into_iter().chain([("Movies", "Videos")]) {
+            if !names.iter().any(|there| there.eq_ignore_ascii_case(name)) {
                 continue;
             }
-            let path = format!("/{to}");
+            let path = format!("/{name}");
             self.take(&Source { path: &path, to, tag: "System", owners: all, known_as: None });
             if self.folder_at(&path).is_some() && self.files.list(&path).is_some_and(|names| names.is_empty()) {
                 self.files.remove(&path);
@@ -55,6 +57,18 @@ impl<'a, F: Files> Mover<'a, F> {
         // Settings of its programs. Those that begin with this belong to updates.
         for name in names.iter().filter(|name| name.starts_with('.') && !name.starts_with(".anyos-")) {
             self.setting("System", name);
+        }
+    }
+
+    /// The first settings of the shell said that the root is the home folder.
+    fn shell(&mut self) {
+        const SETTINGS: &str = "/System/env";
+        let is_file = matches!(self.files.look(SETTINGS), Ok(Some(found)) if found.kind == Kind::File && found.owner == 0);
+        let Some(text) = is_file.then(|| self.files.read(SETTINGS)).flatten() else { return };
+        let mut new = String::new();
+        text.split_inclusive('\n').filter(|line| line.trim() != "export HOME=/").for_each(|line| new.push_str(line));
+        if new != text && !self.files.replace(SETTINGS, &new) {
+            self.leave(SETTINGS);
         }
     }
 

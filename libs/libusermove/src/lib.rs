@@ -16,6 +16,7 @@ mod android;
 mod names;
 mod owners;
 mod places;
+mod profile;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -81,6 +82,8 @@ pub trait Files {
     fn read(&self, path: &str) -> Option<String>;
     /// Replaces a small text at once, only for this owner.
     fn write(&self, path: &str, text: &str, owner: u16) -> bool;
+    /// The same for a file of the system, which keeps its owner and rights.
+    fn replace(&self, path: &str, text: &str) -> bool;
     /// Adds to a text or begins it, safely on the disk when it returns.
     fn append(&self, path: &str, text: &str, owner: u16) -> bool;
 }

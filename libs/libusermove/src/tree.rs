@@ -57,10 +57,14 @@ impl<'a, F: Files> Mover<'a, F> {
     /// Something of the administrator goes from the root into its home folder and
     /// still belongs to root. What others have put there does not become its own.
     pub(crate) fn setting(&mut self, tag: &str, name: &str) {
-        let source = Source { path: "/", to: "", tag, owners: Owners::Root, known_as: None };
+        self.single(&Source { path: "/", to: "", tag, owners: Owners::Root, known_as: None }, "", "", name);
+    }
+
+    /// Only `name` in the folder `from`.
+    pub(crate) fn single(&mut self, source: &Source, from: &str, inside: &str, name: &str) {
         let mut steps = Vec::new();
-        self.entry(&source, "", None, "", name, &mut steps);
-        self.go(&source, steps);
+        self.entry(source, from, None, inside, name, &mut steps);
+        self.go(source, steps);
     }
 
     fn go(&mut self, source: &Source, mut steps: Vec<Step>) {
