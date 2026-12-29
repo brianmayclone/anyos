@@ -38,11 +38,22 @@ static H radio[5], sender, command;
 static U count;
 static const U ids[] = {51, 120, 27, 85, 90};
 
+#ifdef TEST_TAB_SPACE
+static int tab_stops(U index);
+static int space_pending, command_stops;
+#endif
+
 static L __stdcall proc(H h, U msg, H w, L l) {
     if (msg == 0x111) {
         ++count;
         sender = (H)l;
         command = w;
+#ifdef TEST_TAB_SPACE
+        if (space_pending) {
+            command_stops = tab_stops(2);
+            OutputDebugStringA(command_stops ? "DIALOG_SPACE_COMMAND_OK\n" : "DIALOG_SPACE_COMMAND_BAD\n");
+        }
+#endif
         return 0;
     }
     return DefWindowProcW(h, msg, w, l);
@@ -167,13 +178,17 @@ static int returned_to_selection(U index, U errors) {
     return !errors && focus == radio[index] && marks && !count;
 }
 
-// The outside groups provide stable anchors on both sides of the selection.
-static U tab_return(H host, U index, int wide) {
-    U failures = 0;
+static int tab_stops(U index) {
     for (U i = 0; i < 5; ++i) {
         int stop = !!(GetWindowLongW(radio[i], -16) & 0x10000);
-        if (stop != (i == 0 || i == 4 || i == index)) failures |= 32;
+        if (stop != (i == 0 || i == 4 || i == index)) return 0;
     }
+    return 1;
+}
+
+// The outside groups provide stable anchors on both sides of the selection.
+static U tab_return(H host, U index, int wide) {
+    U failures = tab_stops(index) ? 0 : 32;
     H forward = GetNextDlgTabItem(host, radio[0], 0);
     H backward = GetNextDlgTabItem(host, radio[4], 1);
     if (forward != radio[index] || backward != radio[index]) failures |= 64;
@@ -262,7 +277,11 @@ void mainCRTStartup(void) {
         CHECK(GetFocus() == radio[2] && selected(1));
         count = 0;
         OutputDebugStringA("DIALOG_SPACE_BEGIN\n");
+        command_stops = 0;
+        space_pending = 1;
         U space = queued(host, 0x20, 2, 2, wide);
+        space_pending = 0;
+        if (!command_stops) failures |= 32;
         CHECK(!(space & 32) && GetFocus() == radio[2] && selected(2));
         CHECK(count == 1 && sender == radio[2] && command == ids[2]);
         OutputDebugStringA("DIALOG_SPACE_SELECTED\n");
