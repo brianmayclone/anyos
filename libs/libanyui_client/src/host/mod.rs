@@ -137,6 +137,7 @@ impl Widget for Control {
 }
 
 impl Control {
+    pub fn insert_textfield_char(&self, _ch: char) -> bool { false }
     pub fn from_id(id: u32) -> Self {
         Control { id }
     }

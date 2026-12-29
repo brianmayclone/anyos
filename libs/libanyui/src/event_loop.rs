@@ -45,6 +45,7 @@ use crate::event_loop::callbacks::{
 use crate::event_loop::damage::collect_damage;
 use crate::event_loop::drag::finish_drag;
 use crate::event_loop::drawing::{advance_motion, draw_popup, draw_window, lay_out};
+pub(crate) use focus::accepts_input;
 use crate::event_loop::focus::blink;
 use crate::event_loop::menus::menu_events;
 use crate::event_loop::mouse::continue_scrolling;

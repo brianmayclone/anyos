@@ -3,6 +3,15 @@ use crate::{events, lib, Control, Widget, KIND_TEXTFIELD};
 
 leaf_control!(TextField, KIND_TEXTFIELD);
 
+impl Control {
+    /// Insert one printable character into the focused text field at its
+    /// caret or selection. Does not dispatch key or change callbacks.
+    /// Returns false if unavailable or if the field rejects the edit.
+    pub fn insert_textfield_char(&self, ch: char) -> bool {
+        lib().textfield_insert_char.is_some_and(|insert| insert(self.id, ch as u32) != 0)
+    }
+}
+
 impl TextField {
     pub fn new() -> Self {
         let id = (lib().create_control)(KIND_TEXTFIELD, core::ptr::null(), 0);

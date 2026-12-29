@@ -61,6 +61,27 @@ pub extern "C" fn anyui_textfield_set_postfix(id: ControlId, icon_code: u32) {
     }
 }
 
+/// Complete an edit after the application has already dispatched the key.
+#[no_mangle]
+pub extern "C" fn anyui_textfield_insert_char(id: ControlId, code: u32) -> u32 {
+    let Some(ch) = char::from_u32(code) else { return 0 };
+    let st = state();
+    if st.focused != Some(id) || !st.windows.iter().any(|&window| {
+        !crate::modal::blocks(&st.modal_stack, st.owners_only, window)
+            && crate::event_loop::accepts_input(&st.controls, window, id)
+    }) {
+        return 0;
+    }
+    let Some(field) = st.controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) else {
+        return 0;
+    };
+    if !field.insert_char(ch) {
+        return 0;
+    }
+    field.text_base.base.mark_dirty();
+    1
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_textfield_set_capture_tab(id: ControlId, enabled: u32) -> u32 {
     let Some(field) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) else {

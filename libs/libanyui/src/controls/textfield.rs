@@ -54,6 +54,27 @@ impl TextField {
         }
     }
 
+    pub(crate) fn insert_char(&mut self, ch: char) -> bool {
+        let (start, end) = self.selection_range();
+        if ch.is_control() || self.read_only
+            || (self.max_length > 0
+                && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8()
+                    > self.max_length)
+        {
+            return false;
+        }
+        self.delete_selection();
+        let pos = self.cursor_pos.min(self.text_base.text.len());
+        let mut utf8 = [0; 4];
+        for (i, &byte) in ch.encode_utf8(&mut utf8).as_bytes().iter().enumerate() {
+            self.text_base.text.insert(pos + i, byte);
+        }
+        self.cursor_pos = pos + ch.len_utf8();
+        self.sel_anchor = self.cursor_pos;
+        self.ensure_cursor_visible();
+        true
+    }
+
     pub(crate) fn captures_tab(&self) -> bool {
         self.capture_tab && self.get_event_callback(crate::control::EVENT_KEY).is_some()
     }
@@ -716,24 +737,7 @@ impl Control for TextField {
 
         // Printable character input.
         if let Some(ch) = char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control()) {
-            let (start, end) = self.selection_range();
-            if self.read_only
-                || (self.max_length > 0
-                    && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8()
-                        > self.max_length)
-            {
-                return EventResponse::CONSUMED;
-            }
-            self.delete_selection();
-            let pos = self.cursor_pos.min(self.text_base.text.len());
-            let mut utf8 = [0; 4];
-            for (i, &byte) in ch.encode_utf8(&mut utf8).as_bytes().iter().enumerate() {
-                self.text_base.text.insert(pos + i, byte);
-            }
-            self.cursor_pos = pos + ch.len_utf8();
-            self.sel_anchor = self.cursor_pos;
-            self.ensure_cursor_visible();
-            return EventResponse::CHANGED;
+            return if self.insert_char(ch) { EventResponse::CHANGED } else { EventResponse::CONSUMED };
         }
 
         if keycode == KEY_BACKSPACE {

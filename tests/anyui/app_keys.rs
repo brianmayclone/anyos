@@ -40,3 +40,44 @@ fn text_field_reserves_only_plain_and_reverse_tab_with_a_key_handler() {
     assert!(!tab(&mut field, MOD_SHIFT));
     assert_eq!(field.text_base.text.as_slice(), b"abc");
 }
+
+#[test]
+fn inserting_a_character_advances_the_caret_by_its_byte_length() {
+    let mut field = crate::field("AZ");
+    field.set_cursor_pos(1);
+    for ch in "ö界🙂".chars() {
+        assert!(field.insert_char(ch));
+    }
+    assert_eq!(field.text_base.text, "Aö界🙂Z".as_bytes());
+    assert_eq!(field.selection(), (10, 10));
+}
+
+#[test]
+fn inserting_a_character_matches_typing_over_a_utf8_selection() {
+    for (ch, limit, read_only, expected) in [
+        ('🙂', 6, false, Some("A🙂Z")),
+        ('🙂', 5, false, None),
+        ('界', 0, false, Some("A界Z")),
+        (' ', 0, false, Some("A Z")),
+        ('x', 0, true, None),
+        ('\t', 0, false, None),
+        ('\n', 0, false, None),
+        ('\u{85}', 0, false, None),
+    ] {
+        let mut direct = crate::field("AöZ");
+        let mut typed = crate::field("AöZ");
+        for field in [&mut direct, &mut typed] {
+            field.set_selection(3, 1);
+            field.max_length = limit;
+            field.read_only = read_only;
+        }
+        assert_eq!(direct.insert_char(ch), expected.is_some());
+        assert_eq!(typed.handle_key_down(0, ch as u32, 0).fire_change, expected.is_some());
+        let pos = if expected.is_some() { 1 + ch.len_utf8() } else { 1 };
+        for field in [direct, typed] {
+            assert_eq!(field.text_base.text, expected.unwrap_or("AöZ").as_bytes());
+            assert_eq!(field.cursor_pos(), pos);
+            assert_eq!(field.selection(), if expected.is_some() { (pos, pos) } else { (1, 3) });
+        }
+    }
+}
