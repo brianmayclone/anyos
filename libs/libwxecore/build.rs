@@ -354,7 +354,6 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/ansi_user.h");
     println!("cargo:rerun-if-changed=win32/dialog_items.h");
     println!("cargo:rerun-if-changed=win32/dialog_arrows.h");
-    println!("cargo:rerun-if-changed=win32/shell_files.h");
     println!("cargo:rerun-if-changed=win32/process_state.h");
     println!("cargo:rerun-if-changed=win32/oem_text.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
