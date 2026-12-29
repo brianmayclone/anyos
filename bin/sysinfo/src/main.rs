@@ -12,6 +12,53 @@ fn profile(id: u32) -> &'static str {
     }
 }
 
+/// Tenths of a degree
+struct Celsius(i32);
+
+impl core::fmt::Display for Celsius {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let value = self.0.unsigned_abs();
+        write!(f, "{}{}.{} C", if self.0 < 0 { "-" } else { "" }, value / 10, value % 10)
+    }
+}
+
+/// Every temperature and fan that anyOS can read on this computer
+fn sensors() {
+    use anyos_std::{println, sys};
+
+    // NVMe disks answer later. The first call only asks them.
+    let _ = sys::thermal_read(64);
+    anyos_std::process::sleep(200);
+    let temperatures = sys::thermal_read(64);
+    for sensor in &temperatures {
+        let (name, numbered) = match sensor.src_type {
+            0 | 1 | 5 => ("Processor", false),
+            2 | 3 => ("Board sensor", true),
+            4 => ("Chipset", false),
+            6 => ("NVMe disk", true),
+            _ => ("Other sensor", true),
+        };
+        if numbered {
+            println!("{name} {}: {}", sensor.src_id, Celsius(sensor.temp_x10));
+        } else {
+            println!("{name}: {}", Celsius(sensor.temp_x10));
+        }
+    }
+    if temperatures.is_empty() {
+        println!("No temperature sensor found");
+    }
+    let fans = sys::acpi_fans().unwrap_or_default();
+    for (i, speed) in fans.iter().enumerate() {
+        match speed {
+            Some(rpm) => println!("Fan {}: {rpm} rpm", i + 1),
+            None => println!("Fan {}: speed unavailable", i + 1),
+        }
+    }
+    if fans.is_empty() {
+        println!("No fan reported by the firmware");
+    }
+}
+
 fn power() {
     use anyos_std::println;
 
@@ -54,13 +101,10 @@ fn power() {
     } else {
         println!("Busiest CPU load=unavailable");
     }
-    let temp = temp as i32;
-    if temp == i32::MIN {
+    if temp as i32 == i32::MIN {
         println!("CPU temperature=unavailable");
     } else {
-        let sign = if temp < 0 { "-" } else { "" };
-        let value = temp.unsigned_abs();
-        println!("CPU temperature={sign}{}.{} C", value / 10, value % 10);
+        println!("CPU temperature={}", Celsius(temp as i32));
     }
     if mhz == 0 {
         println!("CPU 0 APERF/MPERF interval=unavailable");
@@ -77,12 +121,16 @@ fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
-        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa | --power]");
+        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa | --power | --sensors]");
         return;
     }
 
     if raw.split_ascii_whitespace().any(|arg| arg == "--power") {
         return power();
+    }
+
+    if raw.split_ascii_whitespace().any(|arg| arg == "--sensors") {
+        return sensors();
     }
 
     if raw.contains("--numa") {

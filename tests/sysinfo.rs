@@ -27,6 +27,7 @@ mod uname;
 thread_local! {
     static ARGS: Cell<&'static str> = const { Cell::new("-a") };
     static POWER: Cell<([u32; 10], u32)> = const { Cell::new(([0; 10], 0)) };
+    static SENSORS: Cell<(&'static [(u8, u8, i32)], &'static [u32])> = const { Cell::new((&[], &[])) };
     static OUTPUT: RefCell<String> = RefCell::default();
     static CPUS: Cell<u32> = const { Cell::new(4) };
     static HARDWARE: Cell<(u32, u32)> = const { Cell::new((0, 96)) };
@@ -50,6 +51,15 @@ mod raw {
     }
 
     pub fn syscall2(n: u32, ptr: u64, size: u64) -> u32 {
+        if n == SYS_THERMAL_READ {
+            let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size as usize * 8) };
+            let sensors = super::SENSORS.get().0;
+            for (row, (kind, id, value)) in buf.chunks_exact_mut(8).zip(sensors) {
+                row[..2].copy_from_slice(&[*kind, *id]);
+                row[4..].copy_from_slice(&value.to_le_bytes());
+            }
+            return sensors.len() as u32;
+        }
         assert_eq!(n, SYS_DISK_LIST);
         assert_eq!(size, 256 * 64);
         let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size as usize) };
@@ -92,6 +102,12 @@ mod raw {
                     buf[8 + i] = 2400 + i as u32;
                 }
                 (len * 4) as u32
+            }
+            16 => {
+                let fans = super::SENSORS.get().1;
+                let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u32, size as usize / 4) };
+                buf[..fans.len()].copy_from_slice(fans);
+                fans.len() as u32
             }
             25 => {
                 assert_eq!(size, 40);
@@ -282,9 +298,7 @@ mod process {
     pub fn try_waitpid(_: u32) -> u32 {
         unreachable!()
     }
-    pub fn sleep(_: u32) {
-        unreachable!()
-    }
+    pub fn sleep(_: u32) {}
     pub fn yield_cpu() {
         unreachable!()
     }
@@ -322,5 +336,18 @@ fn power_distinguishes_requests_measurements_and_unavailable_inputs() {
         assert_eq!(error.downcast_ref::<u32>(), Some(&1));
         assert!(OUTPUT.take().contains("CPU power information unavailable"));
     }
+    ARGS.set("-a");
+}
+
+#[test]
+fn sensors_name_what_was_measured_and_what_is_missing() {
+    ARGS.set("--sensors");
+    assert_eq!(sysinfo::run(), "No temperature sensor found\nNo fan reported by the firmware\n");
+    SENSORS.set((&[(1, 0, 453), (4, 0, 610), (6, 2, -5), (2, 0x48, 300)], &[2400, u32::MAX]));
+    assert_eq!(
+        sysinfo::run(),
+        "Processor: 45.3 C\nChipset: 61.0 C\nNVMe disk 2: -0.5 C\nBoard sensor 72: 30.0 C\n\
+         Fan 1: 2400 rpm\nFan 2: speed unavailable\n"
+    );
     ARGS.set("-a");
 }

@@ -191,15 +191,21 @@ Behavior:
   their clock themselves. The highest clock stays available for longer work.
 - Intel HWP writes `MSR_HWP_REQUEST` with min/max ratio and EPP-style profile
   hints.
-- Intel legacy writes a fixed ratio to `MSR_PERF_CTL` when HWP is unavailable:
-  the highest turbo ratio, or half the base ratio in the power saver profile.
+- Intel processors without HWP, or with HWP switched off by the firmware, use
+  SpeedStep. `MSR_PERF_CTL` only gets the lowest ratio, the base ratio or the
+  highest turbo ratio that the processor states. Nothing is written if
+  SpeedStep is off or a value is implausible. The Atoms from Bay Trail to
+  Airmont are left alone, because their register also sets the voltage.
 - AMD processors with CPPC (CPUID 8000_0008h EBX bit 27) get a minimum, a
   maximum and a speed/energy preference and select their clock themselves.
-- Other AMD processors get a fixed state in `MSR_AMD_PSTATE_CTRL`: P0, which
-  permits the boost, or P2 in the power saver profile. Both only apply when the
-  system is not a hypervisor guest.
-- Without autonomous selection nothing raises the clock under load. Balanced
-  must therefore never choose a fixed state below the highest.
+- Other AMD processors get a state in `MSR_AMD_PSTATE_CTRL`, between the
+  fastest state allowed now and the slowest one (`C001_0061h`). The fastest one
+  permits the boost.
+- These two do not raise the clock under load. The CPU monitor does it every
+  100 ms. Balanced uses the lowest clock only on battery and after a second
+  without work, the highest clock without turbo for normal work on battery and
+  the turbo for lasting work. On mains power it keeps the highest clock, and
+  the one without turbo from 90 °C until 80 °C.
 - KVM/hypervisor mode records the host-facing CPU surface and reports frequency
   using TSC/APERF data, but does not perform unsafe host P-state writes unless a
   safe synthetic backend is added later.

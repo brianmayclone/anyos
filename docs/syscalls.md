@@ -473,11 +473,11 @@ the temperature.
 |------|---------|--------|
 | 0 | User profile | 0 saver, 1 balanced, 2 performance |
 | 1 | Active driver | 0 passive, 1 Intel HWP, 2 Intel legacy, 3 AMD P-state, 4 hypervisor, 5 AMD CPPC |
-| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without adaptive HWP or CPPC |
+| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without clock control. Drivers 2 and 3: 0 lowest clock, 1 highest without turbo, 2 highest |
 | 3 | Power source | 0 unknown, 1 mains, 2 battery |
 | 4 | Busiest CPU load | 0–100 percent, or `u32::MAX` when unavailable |
 | 5 | CPU temperature | Signed tenths of a degree Celsius, or `i32::MIN` when unavailable |
-| 6 | Software thermal limit | 0 inactive, 1 active |
+| 6 | Software thermal limit | 1 while heat takes back speed that would be requested otherwise, else 0 |
 | 7 | Load band | 0 normal, 1 idle, 2 sustained |
 | 8 | CPU 0 frequency | MHz over the last APERF/MPERF interval, or 0 when unavailable |
 | 9 | Capabilities | Bit 0 HWP, bit 1 CPPC, bit 2 APERF/MPERF, bit 3 hypervisor |

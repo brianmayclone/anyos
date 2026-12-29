@@ -342,6 +342,13 @@ every tenth round. At 90 °C the balanced mode loses its extra speed under
 load until a valid reading at or below 80 °C. A chosen profile stays. These are policy thresholds. Firmware
 remains responsible for cooling and hardware limits.
 
+Processors without HWP and CPPC get one of three clocks that they state
+themselves: `Policy::level` in the host model, `legacy_ratios` and the AMD
+state numbers in KUnit. No physical processor has run this yet.
+
+`sysinfo --sensors` lists all temperatures and fans that can be read. A
+virtual machine usually has none.
+
 In a VM check that the hypervisor driver reports no adaptive request.
 A missing reading must stay unavailable. Compare responsiveness and
 energy use on the same laptop before drawing conclusions about battery life.
