@@ -134,6 +134,8 @@ On a CPU renderer, **Normal** uses half resolution on each axis for the scene. T
 | Esc | Close an open backpack or release the pointer. Esc with a free pointer returns to the menu. |
 | Alt+Enter | Switch to fullscreen and back. Check the crosshair and inventory hit targets after both transitions. |
 
+With all nine quick slots occupied, obtain a pickaxe. Open the backpack, select a slot and click the pickaxe in supplies. Close the backpack and right-click a clear grass or dirt block. It should turn into a field. Check that the displaced stack is still in supplies and the pickaxe can till another block. Select a different slot and check that mining still uses the pickaxe.
+
 In the backpack, craft one log into four planks, two stones into two bricks, three sand into glass, or two planks into a torch. A craft must consume the exact input and produce the exact output. Place the torch, then verify its narrow stem and illuminated tip. Check that the selected stack decreases by one.
 
 The client and server share the world snapshot and compact block encoding in `libs/libforger/src/snapshot.rs`. The app converts snapshots and the world index to JSON in `save/format.rs`. Only `save.rs` chooses paths, keeps the original before upgrading an older save, and asks `files` to replace a file. The host test `forger_saves` covers the old block list, format 2, backups and rejected files. Set `WORLDS` to a comma-separated list of additional saves to exercise them in memory.
