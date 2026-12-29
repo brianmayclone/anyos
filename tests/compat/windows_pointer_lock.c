@@ -36,9 +36,28 @@ API U GetRawInputData(H, U, void *, U *, U);
 static int raw, arrivals, center[2], legacy;
 #ifdef TEST_FOCUS
 static int away, back, armed, free_position;
+static H sibling, active, moved, measuring;
+static int start_x;
 #endif
 static H proc(H h, U m, H w, H l) {
 #ifdef TEST_FOCUS
+    if (m == 6) {
+        if ((W)w) active = h;
+        else if (active == h) active = 0;
+    }
+    if (measuring && m == 0x200 && h == active && h == measuring) {
+        int p[2] = {(int16_t)l, (int16_t)(l >> 16)};
+        ClientToScreen(h, p);
+        // The desktop pointer is near the middle. An inherited lock would
+        // move the virtual pointer from the upper left by only 40 pixels.
+        if (p[0] > 250 && p[1] > 200) {
+            if (start_x < 0) start_x = p[0];
+            else if (p[0] - start_x == (h == sibling ? -40 : 40)) {
+                moved = h;
+                measuring = 0;
+            }
+        }
+    }
     if (armed && m == 6) { // WM_ACTIVATE
         if (!(W)w) {
             if (++away == 2) {
@@ -57,7 +76,7 @@ static H proc(H h, U m, H w, H l) {
     }
     // Reject even stationary messages while the terminal is in front.
     if (away != back && (m == 0xff || m == 0x200)) ExitProcess(13);
-    if (m == 0x200 && back == 2) {
+    if (armed && m == 0x200 && back == 2) {
         int p[2] = {(int16_t)l, (int16_t)(l >> 16)};
         ClientToScreen(h, p);
         static int start;
@@ -132,6 +151,29 @@ void mainCRTStartup(void) {
     say("switch");
     for (int i = 0; i < 200 && free_position != 2; ++i) pump(100);
     if (free_position != 2) ExitProcess(12);
+    armed = 0;
+    H owner = h;
+    while (ShowCursor(0) >= 0) {}
+    if (!ClipCursor(area) || !SetCursorPos(area[0] + 5, area[1] + 7)) ExitProcess(14);
+    say("rearmed");
+    sibling = CreateWindowExW(0, name, L"second", 0x10cf0000, 100, 80, 640, 480, 0, 0, c.inst, 0);
+    if (!sibling || sibling == owner) ExitProcess(15);
+    for (int i = 0; i < 80 && active != sibling; ++i) pump(100);
+    if (active != sibling) ExitProcess(16);
+    measuring = sibling;
+    start_x = -1;
+    OutputDebugStringA("LOCK second\n");
+    for (int i = 0; i < 80 && moved != sibling; ++i) pump(100);
+    if (moved != sibling || !ClipCursor(0)) ExitProcess(17);
+    OutputDebugStringA("LOCK second released\n");
+    for (int i = 0; i < 80 && active != owner; ++i) pump(100);
+    if (active != owner) ExitProcess(18);
+    measuring = owner;
+    start_x = -1;
+    OutputDebugStringA("LOCK original\n");
+    for (int i = 0; i < 80 && moved != owner; ++i) pump(100);
+    if (moved != owner) ExitProcess(19);
+    ShowCursor(1);
     say("OK");
     ExitProcess(0);
 #else

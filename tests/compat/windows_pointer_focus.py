@@ -55,10 +55,22 @@ def main():
                 expect(rb"POINTER_LOCK returned raw 2400 legacy 2400 ", 24)
                 expect(rb"POINTER_LOCK switch")
             else:
-                for _ in range(4):
+                for _ in range(3):
                     guest.send("mouse_move 40 0")
                     time.sleep(.1)
-                expect(rb"POINTER_LOCK OK", 24)
+        expect(rb"LOCK second\r?\n")
+        guest.screenshot("second")
+        for _ in range(2):
+            guest.send("mouse_move -40 0")
+            time.sleep(.12)
+        expect(rb"LOCK second released")
+        guest.key("alt-tab")
+        expect(rb"LOCK original")
+        guest.screenshot("original")
+        for _ in range(2):
+            guest.send("mouse_move 40 0")
+            time.sleep(.12)
+        expect(rb"POINTER_LOCK OK")
         result = guest.wait(rb"wxe run: process \d+ exited with \d+", 15)
         check(result.endswith(b" exited with 0"), str(result[-120:]))
     check(not guest_diagnostics(guest.log.read_bytes()), "guest diagnostics failed")
