@@ -38,6 +38,7 @@ mod resources;
 pub(crate) use cache::{current_unix_secs, disk_cache_put};
 pub(crate) use frames::FrameScripts;
 pub(crate) use messages::*;
+pub(crate) use resources::from_other_origin;
 use messages::QueuedFetchRequest;
 use cache::*;
 use pages::fetch_error_msg;

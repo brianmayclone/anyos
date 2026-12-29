@@ -233,7 +233,7 @@ impl WebView {
                 .get(&hash)
                 .and_then(|&other| self.images.peek(&layout::svg_inline_key(other)))
                 .filter(|image| image.has_pixels())
-                .map(|image| (image.pixels.clone(), image.width, image.height));
+                .map(|image| (Vec::clone(&image.pixels), image.width, image.height));
             if let Some((pixels, w, h)) = known.or_else(|| (handler.decode)(source.as_bytes())) {
                 by_markup.insert(hash, id);
                 self.images.add(key, pixels, w, h);

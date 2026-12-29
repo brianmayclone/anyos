@@ -522,6 +522,10 @@ ws.onopen = function() { ws.send("Hello"); };
 ws.onmessage = function(e) { console.log(e.data); };
 ```
 
+### Pictures on a canvas
+
+`drawImage` and `createPattern` take `img` and `canvas` elements. A picture is painted in its natural size, corrected for the density of the chosen candidate. One that is still loading, or that the image cache had to drop, paints nothing. After a picture of another origin was painted, `getImageData`, `toDataURL` and `toBlob` raise a `SecurityError`, also through patterns, other canvases and redirects. The browser reports redirects to another origin with `image_finished_from`. Not supported yet: `crossorigin` pictures stay unreadable, and `video` elements paint nothing.
+
 ### Web Locks
 
 `navigator.locks` implements [Web Locks](https://w3c.github.io/web-locks/) in secure contexts: exclusive and shared locks, `ifAvailable`, `steal`, `signal` and `query()`. The list of requests in [locks.rs](../libs/libwebview/src/js/webapi/locks.rs) belongs to the program, so all tabs, frames and workers of an origin inside one Surf process share it. Closing or leaving a page frees its locks. A page looks for a lock that another page has freed every 50 to 500 ms, and once a second whether one of its own was stolen.

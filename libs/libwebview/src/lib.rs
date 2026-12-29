@@ -822,7 +822,7 @@ pub struct WebView {
     /// Pixels can finish decoding while the JS worker owns the document.
     pending_image_updates: Vec<String>,
     detached_video_events: Vec<js::media::VideoUpdate>,
-    detached_image_events: Vec<(String, bool, (u32, u32))>,
+    detached_image_events: Vec<(String, bool, js::images::Picture)>,
     /// The element that was last told that the mouse is over it.
     mouse_over: Option<usize>,
     /// How long the mouse is over no control of the page.
@@ -1632,20 +1632,38 @@ impl WebView {
         self.images.drawing(src)
     }
 
-    pub fn is_ratio_only(&self, src: &str) -> bool {
-        self.images.peek(src).is_some_and(|entry| entry.extent == renderer::Extent::Ratio)
+    /// Use the decoded picture of `from` for `src` as well, with everything
+    /// known about it. Tells whether the layout changes, None without pixels.
+    pub fn share_image(&mut self, from: &str, src: &str) -> Option<bool> {
+        let entry = self.images.peek(from).filter(|entry| entry.has_pixels())?.alias(String::from(src));
+        let layout = self.store_decoded_image(src, entry);
+        self.image_finished(src);
+        Some(layout)
     }
 
     /// Notify script listeners once the host has attempted to decode an image.
     /// Keep completions received during worker execution until DOM reattachment.
     pub fn image_finished(&mut self, src: &str) {
+        self.image_finished_from(src, false);
+    }
+
+    /// Like [`Self::image_finished`]. `other_origin` tells that redirects led
+    /// away from the origin of `src`, so scripts may show but not read it.
+    pub fn image_finished_from(&mut self, src: &str, other_origin: bool) {
         let ok = self.has_decoded_image(src);
-        let size = self.images.peek(src).filter(|_| ok).map_or((0, 0), |entry| (entry.width, entry.height));
+        if other_origin {
+            self.images.mark_other_origin(src);
+        }
+        let picture = self.images.peek(src).filter(|_| ok).map_or_else(Default::default, |entry| js::images::Picture {
+            size: (entry.width, entry.height),
+            pixels: alloc::sync::Arc::downgrade(&entry.pixels),
+            other_origin: entry.other_origin,
+        });
         if let Some(dom) = self.dom_val.as_ref() {
-            self.js_runtime.image_decoded(src, size);
+            self.js_runtime.image_decoded(src, picture);
             self.js_runtime.notify_images(dom, |url| (url == src).then_some(ok));
         } else if self.layout_root.is_some() {
-            self.detached_image_events.push((String::from(src), ok, size));
+            self.detached_image_events.push((String::from(src), ok, picture));
         }
     }
 
@@ -2206,8 +2224,8 @@ impl WebView {
             changed = true;
         }
         self.js_runtime.video_events.extend(self.detached_video_events.drain(..));
-        for (src, ok, size) in core::mem::take(&mut self.detached_image_events) {
-            self.js_runtime.image_decoded(&src, size);
+        for (src, ok, picture) in core::mem::take(&mut self.detached_image_events) {
+            self.js_runtime.image_decoded(&src, picture);
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);

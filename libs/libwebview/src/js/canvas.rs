@@ -1,13 +1,13 @@
 //! Canvas2D backing stores live with the JS worker. Only changed pixel
 //! buffers are copied to the UI's image cache at a script/paint boundary.
 mod raster;
-use super::{element, get_bridge};
+use super::{element, get_bridge, images};
 use crate::{
     dom::Tag,
     renderer::raster_utils::{cos_approx, sin_approx},
     WebView,
 };
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 use libjs::{
     vm::{
         native_fn,
@@ -19,9 +19,13 @@ use raster::{fade, Blend, Paint, Path, Pen, Raster, Shape, State, IDENTITY};
 
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_SIDE: usize = 8192;
+const TAINTED: &str = "The canvas has been tainted by cross-origin data.";
 
 pub(super) struct Surface {
     raster: Raster,
+    /// Something of another origin was painted here. The pixels may be shown
+    /// but not read by scripts. It stays that way when the size changes.
+    foreign: bool,
     saved: Vec<(State, Vec<JsValue>)>,
 }
 
@@ -108,9 +112,72 @@ pub(super) fn install(ctx: &JsValue) {
 fn arg(args: &[JsValue], i: usize) -> f32 {
     args.get(i).map_or(0., |v| v.to_number() as f32)
 }
-type Store = BTreeMap<i64, Surface>;
+/// Pixels that a canvas takes from another element.
+struct Source {
+    pixels: Arc<Vec<u32>>,
+    width: usize,
+    height: usize,
+    /// The size in the units of `drawImage`.
+    natural: (f32, f32),
+    foreign: bool,
+}
 
-fn paint_of(ctx: &JsValue, stroke: bool, store: &Store) -> Paint {
+/// The picture of an element. None if there is nothing to paint. `action` is
+/// the method that raises an exception for an unusable element, if any.
+fn source_of(vm: &mut Vm, element: &JsValue, action: Option<&str>) -> Option<Source> {
+    let kind = match element.get_property("localName") {
+        JsValue::String(name) => String::from(name.as_str()),
+        _ => String::new(),
+    };
+    let broken = |vm: &mut Vm, message: &str| {
+        if let Some(action) = action {
+            dom_error(vm, "InvalidStateError", &alloc::format!("Failed to execute '{action}' on 'CanvasRenderingContext2D': {message}"));
+        }
+        None
+    };
+    match kind.as_str() {
+        "canvas" => {
+            let side = |name| element.get_property(name).to_number() as usize;
+            if side("width") == 0 || side("height") == 0 {
+                return broken(vm, "The image argument is a canvas element with a width or height of 0.");
+            }
+            let store = get_bridge(vm)?.canvases.clone();
+            let store = store.borrow();
+            let surface = store.get(&element::extract_node_id_pub(element))?;
+            let (width, height) = (surface.raster.width, surface.raster.height);
+            Some(Source {
+                pixels: Arc::new(surface.raster.pixels.clone()),
+                width,
+                height,
+                natural: (width as f32, height as f32),
+                foreign: surface.foreign,
+            })
+        }
+        "img" => match images::drawable(vm, element) {
+            images::Drawable::Pending => None,
+            images::Drawable::Broken => broken(vm, "The HTMLImageElement provided is in the 'broken' state."),
+            images::Drawable::Ready { pixels, size, natural, foreign } => Some(Source {
+                pixels,
+                width: size.0 as usize,
+                height: size.1 as usize,
+                natural: (natural.0.max(1) as f32, natural.1.max(1) as f32),
+                foreign,
+            }),
+        },
+        // Their frames stay with the player.
+        "video" => None,
+        _ => {
+            if let Some(action) = action {
+                let error = vm.make_type_error(&alloc::format!(
+                    "Failed to execute '{action}' on 'CanvasRenderingContext2D': The provided value is not an image source."));
+                vm.throw_native(error);
+            }
+            None
+        }
+    }
+}
+
+fn paint_of(ctx: &JsValue, stroke: bool, pattern: Option<&Source>) -> Paint {
     let style = ctx.get_property(if stroke { "strokeStyle" } else { "fillStyle" });
     let alpha = ctx.get_property("globalAlpha").to_number().clamp(0., 1.) as f32;
     let source = style.get_property("\0gradient");
@@ -126,14 +193,13 @@ fn paint_of(ctx: &JsValue, stroke: bool, store: &Store) -> Paint {
         stops.sort_by(|a, b| a.0.total_cmp(&b.0));
         return Paint::Gradient { shape, colors: ramp(&stops, alpha) };
     }
-    let image = style.get_property("\0pattern");
-    if image.is_object() {
+    if style.get_property("\0pattern").is_object() {
         let repeat = style.get_property("\0repeat").to_js_string();
-        if let Some(surface) = store.get(&element::extract_node_id_pub(&image)) {
+        if let Some(source) = pattern {
             return Paint::Pattern {
-                pixels: surface.raster.pixels.clone(),
-                width: surface.raster.width,
-                height: surface.raster.height,
+                pixels: source.pixels.clone(),
+                width: source.width,
+                height: source.height,
                 repeat: (matches!(repeat.as_str(), "repeat" | "repeat-x"), matches!(repeat.as_str(), "repeat" | "repeat-y")),
                 alpha,
             };
@@ -206,11 +272,19 @@ pub(super) fn create_pattern(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(value) => value.to_js_string(),
     };
     let repeat = if repeat.is_empty() { String::from("repeat") } else { repeat };
+    let image = args.first().cloned().unwrap_or(JsValue::Null);
+    let source = source_of(vm, &image, Some("createPattern"));
+    if vm.last_exception.is_some() {
+        return JsValue::Undefined;
+    }
     if !matches!(repeat.as_str(), "repeat" | "repeat-x" | "repeat-y" | "no-repeat") {
         return dom_error(vm, "SyntaxError", "The repetition type is unknown.");
     }
+    if source.is_none() && image.get_property("localName").to_js_string() == "img" {
+        return JsValue::Null;
+    }
     let pattern = JsValue::new_object();
-    pattern.set_hidden_property("\0pattern".into(), args.first().cloned().unwrap_or(JsValue::Null));
+    pattern.set_hidden_property("\0pattern".into(), image);
     pattern.set_hidden_property("\0repeat".into(), JsValue::String(repeat.into()));
     pattern
 }
@@ -464,15 +538,18 @@ fn writeback(r: &mut Raster, args: &[JsValue]) {
     }
 }
 
-fn composite(r: &mut Raster, args: &[JsValue], src: &[u32], w: usize, h: usize, alpha: f32) {
+fn composite(r: &mut Raster, args: &[JsValue], source: &Source, alpha: f32) {
     let n = |i| arg(args, i);
-    let (sx, sy, sw, sh, dx, dy, dw, dh) = match args.len() {
-        3 => (0., 0., w as f32, h as f32, n(1), n(2), w as f32, h as f32),
-        5 => (0., 0., w as f32, h as f32, n(1), n(2), n(3), n(4)),
-        9 => (n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8)),
+    let (w, h) = (source.width as f32, source.height as f32);
+    // Scripts give parts of a picture in its natural size.
+    let (x, y) = (w / source.natural.0, h / source.natural.1);
+    let (from, to) = match args.len() {
+        3 => ([0., 0., w, h], [n(1), n(2), source.natural.0, source.natural.1]),
+        5 => ([0., 0., w, h], [n(1), n(2), n(3), n(4)]),
+        9 => ([n(1) * x, n(2) * y, n(3) * x, n(4) * y], [n(5), n(6), n(7), n(8)]),
         _ => return,
     };
-    r.blit(src, w, [sx, sy, sw, sh], [dx, dy, dw, dh], alpha);
+    r.blit(&source.pixels, source.width, from, to, alpha);
 }
 
 fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -487,18 +564,31 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS {
         return JsValue::Undefined;
     }
+    let stroking = matches!(op.as_str(), "stroke" | "strokeRect" | "strokeText");
+    let painting = matches!(op.as_str(), "fill" | "fillRect" | "fillText") || stroking;
+    // What is painted: an image, or the image of a pattern.
+    let source = if op == "drawImage" {
+        source_of(vm, args.first().unwrap_or(&JsValue::Undefined), Some(&op))
+    } else if painting {
+        let style = ctx.get_property(if stroking { "strokeStyle" } else { "fillStyle" });
+        let image = style.get_property("\0pattern");
+        if image.is_object() { source_of(vm, &image, None) } else { None }
+    } else {
+        None
+    };
+    if vm.last_exception.is_some() {
+        return JsValue::Undefined;
+    }
     let Some(bridge) = get_bridge(vm) else {
         return JsValue::Undefined;
     };
     let store = bridge.canvases.clone();
     let mut store = store.borrow_mut();
-    let source = if op == "drawImage" {
-        args.first()
-            .and_then(|el| store.get(&element::extract_node_id_pub(el)))
-            .map(|s| (s.raster.pixels.clone(), s.raster.width, s.raster.height))
-    } else {
-        None
-    };
+    let foreign = store.get(&id).is_some_and(|s| s.foreign) || source.as_ref().is_some_and(|s| s.foreign);
+    if foreign && op == "getImageData" {
+        drop(store);
+        return dom_error(vm, "SecurityError", TAINTED);
+    }
     if !store
         .get(&id)
         .is_some_and(|s| s.raster.width == w && s.raster.height == h)
@@ -515,14 +605,14 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             id,
             Surface {
                 raster: Raster::new(w, h),
+                foreign,
                 saved: Vec::new(),
             },
         );
     }
-    let stroking = matches!(op.as_str(), "stroke" | "strokeRect" | "strokeText");
-    let paint = matches!(op.as_str(), "fill" | "fillRect" | "fillText") || stroking;
-    let paint = if paint { paint_of(&ctx, stroking, &store) } else { Paint::Solid(0) };
+    let paint = if painting { paint_of(&ctx, stroking, source.as_ref()) } else { Paint::Solid(0) };
     let s = store.get_mut(&id).unwrap();
+    s.foreign = foreign;
     let r = &mut s.raster;
     let n = |i| arg(args, i);
     r.blend = Blend::parse(&ctx.get_property("globalCompositeOperation").to_js_string());
@@ -619,15 +709,8 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "getImageData" | "createImageData" => return readback(vm, r, args, op == "getImageData"),
         "putImageData" => writeback(r, args),
         "drawImage" => {
-            if let Some((pixels, width, height)) = source {
-                composite(
-                    r,
-                    args,
-                    &pixels,
-                    width,
-                    height,
-                    ctx.get_property("globalAlpha").to_number() as f32,
-                );
+            if let Some(source) = &source {
+                composite(r, args, source, ctx.get_property("globalAlpha").to_number() as f32);
             }
         }
         _ => {}
@@ -647,7 +730,11 @@ pub(super) fn to_data_url(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let id = element::extract_node_id_pub(&canvas);
     let store = get_bridge(vm).map(|bridge| bridge.canvases.clone());
     let store = store.as_ref().map(|store| store.borrow());
-    let raster = store.as_ref().and_then(|store| store.get(&id)).map(|s| &s.raster);
+    let surface = store.as_ref().and_then(|store| store.get(&id));
+    if surface.is_some_and(|surface| surface.foreign) {
+        return dom_error(vm, "SecurityError", TAINTED);
+    }
+    let raster = surface.map(|s| &s.raster);
     let raster = raster.filter(|r| r.width == w && r.height == h);
     let mut rows = Vec::with_capacity((w * 4 + 1) * h);
     for y in 0..h {
@@ -878,5 +965,68 @@ mod tests {
         assert_eq!(pixels[0], 0);
         assert_eq!(pixels[2], 0xff7f0080);
         assert_eq!(pixels[12], 0xffff0000);
+    }
+
+    /// A page with a red and blue picture of its own and one of another site.
+    fn with_pictures(script: &str) -> WebView {
+        let mut page = WebView::new(128, 96);
+        page.set_url("https://site.test/dir/");
+        page.set_html_no_js("<body><img id=own src=own.png><img id=wide srcset='own.png 2x'><img id=other src=https://other.test/a.png>\
+            <img id=moved src=moved.png><img id=same src=same.png><img id=bad src=bad.png><img id=late src=late.png>");
+        let pixels = || alloc::vec![0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff];
+        for src in ["own.png", "https://other.test/a.png", "moved.png"] {
+            page.add_image(src, pixels(), 2, 2);
+            page.image_finished_from(src, src == "moved.png");
+        }
+        page.image_finished("bad.png");
+        page.share_image("moved.png", "same.png");
+        page.execute_js(&[alloc::format!(r#"
+            const el=id=>document.getElementById(id), fresh=()=>{{const c=document.createElement('canvas');c.width=c.height=8;return c.getContext('2d')}};
+            const at=(x,a,b)=>[...x.getImageData(a,b,1,1).data].join(), out=[];
+            const name=f=>{{try{{f();return 'ok'}}catch(e){{return e.name}}}};
+            {script}
+            console.log(out.join(' '));"#)]);
+        page
+    }
+
+    #[test]
+    fn pictures_are_painted_in_their_natural_size() {
+        let page = with_pictures(r#"
+            let x=fresh();x.drawImage(el('own'),1,1);out.push(at(x,1,1),at(x,2,2),at(x,3,3));
+            x=fresh();x.drawImage(el('own'),0,0,8,8);out.push(at(x,3,7),at(x,4,0));
+            x=fresh();x.drawImage(el('own'),1,0,1,2,0,0,8,8);out.push(at(x,0,0));
+            x=fresh();x.drawImage(el('wide'),0,0);out.push(at(x,1,0),el('wide').naturalWidth);
+            x=fresh();x.drawImage(el('wide'),.5,0,.5,1,0,0,8,8);out.push(at(x,0,0));
+            x=fresh();x.fillStyle=x.createPattern(el('own'),'repeat');x.fillRect(0,0,8,8);out.push(at(x,4,0),at(x,5,0));
+        "#);
+        assert_eq!(page.js_console().join("\n"), "255,0,0,255 0,0,255,255 0,0,0,0 255,0,0,255 0,0,255,255 0,0,255,255 \
+            0,0,0,0 1 0,0,255,255 255,0,0,255 0,0,255,255");
+    }
+
+    #[test]
+    fn pictures_that_are_not_there_paint_nothing_or_fail() {
+        let page = with_pictures(r#"
+            const x=fresh(), draw=e=>name(()=>x.drawImage(e,0,0));
+            out.push(draw(el('late')),draw(new Image()),x.createPattern(el('late'),''),draw(el('bad')),
+                name(()=>x.createPattern(el('bad'),'')),draw(document.body),draw(null),at(x,0,0));
+            const empty=document.createElement('canvas');out.push(draw(empty));x.fillStyle=x.createPattern(empty,'');
+            empty.width=0;out.push(draw(empty),name(()=>x.fillRect(0,0,8,8)),at(x,0,0));
+        "#);
+        assert_eq!(page.js_console().join("\n"),
+            "ok ok  InvalidStateError InvalidStateError TypeError TypeError 0,0,0,0 ok InvalidStateError ok 0,0,0,0");
+    }
+
+    #[test]
+    fn scripts_cannot_read_pictures_of_other_origins() {
+        let page = with_pictures(r#"
+            const read=x=>[name(()=>x.getImageData(0,0,1,1)),name(()=>x.canvas.toDataURL()),name(()=>x.canvas.toBlob(()=>{}))].join();
+            let x=fresh();x.drawImage(el('own'),0,0);out.push(read(x));
+            for (const id of ['other','moved','same']) {x=fresh();x.drawImage(el(id),0,0);out.push(read(x))}
+            const shown=x.canvas;shown.width=4;x.fillRect(0,0,1,1);out.push(read(x));
+            x=fresh();x.drawImage(shown,0,0);out.push(read(x));
+            x=fresh();x.fillStyle=x.createPattern(el('other'),'repeat');out.push(read(x));x.fillRect(0,0,1,1);out.push(read(x));
+        "#);
+        let all = "SecurityError,SecurityError,SecurityError";
+        assert_eq!(page.js_console().join("\n"), alloc::format!("ok,ok,ok {all} {all} {all} {all} {all} ok,ok,ok {all}"));
     }
 }

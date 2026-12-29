@@ -90,22 +90,7 @@ fn materialize_decoded_image_alias(
     let Some(source_src) = source_src else {
         return None;
     };
-    let Some((pixels, width, height)) = tab
-        .webview
-        .images
-        .get_ref(&source_src)
-        .map(|entry| (entry.pixels.clone(), entry.width, entry.height))
-    else {
-        return None;
-    };
-    let needs_layout = if tab.webview.is_ratio_only(&source_src) {
-        tab.webview.add_ratio_only_svg(src, pixels, width, height)
-    } else {
-        tab.webview.add_image_and_get_layout_effect(src, pixels, width, height)
-    };
-    let drawing = tab.webview.drawing(&source_src);
-    tab.webview.set_drawing(src, drawing);
-    Some(needs_layout)
+    tab.webview.share_image(&source_src, src)
 }
 
 fn mark_image_requested(tab_index: usize, request_key: &str, src: &str) -> bool {

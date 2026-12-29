@@ -148,7 +148,7 @@ pub(super) enum Shape {
 pub(super) enum Paint {
     Solid(u32),
     Gradient { shape: Shape, colors: Vec<u32> },
-    Pattern { pixels: Vec<u32>, width: usize, height: usize, repeat: (bool, bool), alpha: f32 },
+    Pattern { pixels: alloc::sync::Arc<Vec<u32>>, width: usize, height: usize, repeat: (bool, bool), alpha: f32 },
 }
 
 impl Paint {

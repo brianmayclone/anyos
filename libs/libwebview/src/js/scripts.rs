@@ -254,7 +254,7 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
-            image_sizes: self.image_sizes.clone(),
+            pictures: self.pictures.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
