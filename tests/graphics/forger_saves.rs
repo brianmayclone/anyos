@@ -418,3 +418,17 @@ fn only_legacy_worlds_get_an_original_copy() {
         }
     }
 }
+
+#[test]
+fn an_old_campaign_keeps_its_original_land() {
+    for version in [land::STORY, land::EIKDAL] {
+        let of = land::Origin { seed: 44, land: version };
+        let summary = save::create("Eikdal", of, true, Vec::new(), Some(story::Story::default())).unwrap();
+        let snapshot = load_world(&summary.id).unwrap();
+        assert_eq!(snapshot.summary.land, version);
+        assert!(save_world_snapshot(&snapshot));
+        let back = load_world(&summary.id).unwrap();
+        assert_eq!(back.summary.land, version);
+        assert!(back.story.is_some());
+    }
+}

@@ -633,3 +633,38 @@ fn every_land_has_villages_without_a_train() {
         assert!(all.len() >= 3 && all.iter().all(|[x, z]| w.village(*x, *z).is_some_and(|v| !v.station)), "{seed}");
     }
 }
+
+#[test]
+fn the_coal_by_the_platform_belongs_only_to_new_campaigns() {
+    for version in 0..=land::NEWEST {
+        assert!(World::with_land(42, version).lines.coal().is_none());
+    }
+    for seed in [42, 164, 9001, 77_777, 3908490837, u32::MAX] {
+        let of = land::for_story(seed);
+        let mut world = World::with_land(of.seed, of.land);
+        assert!(land::campaign(of.land) && land::campaign(4));
+        assert_eq!(land::known(of.land as u64), of.land);
+        let [x, y, z] = world.lines.coal().unwrap();
+        let [a, _, b] = world.lines.home().unwrap();
+        for dz in [0, -land::line::PASS] {
+            assert_ne!(land::region(of.seed, a, b + dz), Region::Desert);
+        }
+        world.ensure_chunks_around(x, z, 1);
+        assert_eq!(world.get_block(x, y, z), block::COAL_ORE, "{seed} at {x},{y},{z}");
+        assert_eq!(world.get_block(x, y + 1, z), block::AIR, "{seed}");
+        let mut ores = [0, 0];
+        for i in x-6..=x+6 {
+            for j in z..=z+6 {
+                let top = world.height(i, j);
+                for depth in 0..=4 {
+                    match world.get_block(i, top-depth, j) {
+                        block::COAL_ORE => ores[0] += 1,
+                        block::IRON_ORE => ores[1] += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(ores[0] >= 56 && ores[1] >= 12, "{seed}: {ores:?}");
+    }
+}

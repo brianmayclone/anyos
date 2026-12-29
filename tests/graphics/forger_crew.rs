@@ -140,6 +140,8 @@ impl Game {
         let g = self.guests.last_mut().unwrap();
         let Some(News::Begin { spawn, .. }) = g.news.first() else { panic!("{:?}", g.news) };
         g.pos = *spawn;
+        assert_eq!(g.sim.world.land, self.sim.world.land);
+        assert_eq!(g.sim.world.lines.coal(), self.sim.world.lines.coal());
         self.run(40);
         self.guests.len() - 1
     }
@@ -231,7 +233,7 @@ fn two_guests_mend_the_boiler_together() {
             assert!(g.server.guests[at].inventory.trade((id, n), (block::AIR, 0)) || n == 0);
         }
     }
-    g.give(a, block::IRON_ORE, 25);
+    g.give(a, block::IRON_ORE, 7);
     g.give(b, block::IRON_ORE, 100);
     g.give(b, block::COAL_ORE, 100);
     // The first talk only tells what is missing, the second hands it over.
@@ -241,11 +243,11 @@ fn two_guests_mend_the_boiler_together() {
     g.send(a, ToServer::Talk(jorin));
     assert_eq!(g.count(a, block::IRON_ORE), 0);
     let row = |g: &Game, at: usize| *g.guests[at].board().rows.iter().find(|r| r.task == BOILER && r.need == 0).unwrap();
-    assert_eq!((row(&g, a).has, row(&g, b).has, row(&g, b).all), (25, 25, 40));
+    assert_eq!((row(&g, a).has, row(&g, b).has, row(&g, b).all), (7, 7, 12));
     g.send(b, ToServer::Talk(jorin));
     g.send(b, ToServer::Talk(jorin));
     g.run(60);
-    assert_eq!((g.count(b, block::IRON_ORE), g.count(b, block::COAL_ORE)), (85, 40));
+    assert_eq!((g.count(b, block::IRON_ORE), g.count(b, block::COAL_ORE)), (95, 84));
     for at in [a, b] {
         assert!(g.guests[at].story().is_done(BOILER));
         assert!(g.guests[at].heard("Task done: {}"));

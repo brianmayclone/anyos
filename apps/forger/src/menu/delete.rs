@@ -7,7 +7,7 @@ use super::*;
 const LOST: &str = "Everything in it will be lost: what you have built, what you own and how far you have come. This cannot be undone.";
 
 pub(super) fn draw(world: &WorldSummary, v: &mut View) -> Option<Action> {
-    let story = world.land == crate::land::STORY;
+    let story = crate::land::campaign(world.land);
     let (x, mut y, w, foot) = page(v, t(if story { "Delete this story?" } else { "Delete this world?" }), 270);
     let name = wrap(&world.name, 16, w);
     if let Some(first) = name.first() {
