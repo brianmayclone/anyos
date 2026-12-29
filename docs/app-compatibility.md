@@ -287,6 +287,10 @@ On 0.6.8213 the [child creation probe](wxe/dlls.md#child-windows-across-threads)
 
 A [Win64 math and file search probe](wxe/dlls.md#math-errors-during-a-win64-file-search) reproduced another thread’s math error at the end of a search in all three runs on 0.6.7900 with WXE `b8ed8eb7e944`. All three runs on 0.6.8213 returned the expected end-of-search errors (#2562). The cause of the game dialog in #2561 remains unconfirmed.
 
+The [private font file probe](wxe/dlls.md#private-font-files-by-architecture)
+on anyOS 0.6.7900 registered and removed a TrueType file on PE32 (exit 0).
+PE32+ read the file but registration returned zero (exit 5, #2588).
+
 The [date and time probe](wxe/dlls.md#date-and-time-formatting-by-architecture) on anyOS 0.6.8213
 found both Ex functions missing on PE32 (exit 3). The W controls passed on
 both widths and PE32+ passed all four calls. With WXE 0.6.8318 on the same

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [private font test](docs/wxe/dlls.md#private-font-files-by-architecture) confirmed that 32-bit Windows programs can register and remove a TrueType file on anyOS 0.6.7900. Registration failed for the 64-bit test (#2588).
+
 - anyMail avoids repeating Re: and Fwd: when the original subject uses different capitalization (#2590).
 
 - anyMail keeps names such as “Müller, Anna” together as one recipient when reopening a message (#2589).

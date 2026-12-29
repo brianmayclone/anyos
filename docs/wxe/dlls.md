@@ -617,6 +617,35 @@ the error value and match count, without checking the returned names.
 This isolated result does not establish the cause
 of the [intermittent game error](https://github.com/brianmayclone/anyos/issues/2561).
 
+### Private font files by architecture
+
+On 29 December 2026 we ran the [file registration probe](../../tests/compat/windows_font_file.c)
+in an offline anyOS 0.6.7900 VM (`22acbee0c433`, four CPUs, 4 GiB, VGA)
+with the WXE graphics packages from `3c4ba1bc25` (#2588). Both executables
+opened the same file, read its TrueType signature, rejected registration
+of a missing file and rejected removal before registration.
+
+| Operation with `FR_PRIVATE` | PE32 | PE32+ |
+| --- | --- | --- |
+| `AddFontResourceExW` on the valid file | 1 | 0 |
+| First removal after registration | Succeeded | Skipped |
+| Second removal | Rejected | Skipped |
+| Process exit | 0 | 5 |
+
+The combined test failed. The PE32 implementation in `win32/private_fonts.h`
+keeps a process-local list. The PE32+ routes for both ExW calls in
+`libs/libwxecore/routes/ui/gdi32.dll.txt` return zero. The test does not
+check font enumeration, selection or drawing.
+
+Build with `bash tests/compat/build-pe-font-file.sh font32.exe font64.exe`.
+Place both programs in `/System/bin` on a fresh guest and a single-face
+TrueType font at `C:\testfont.ttf`. Leave `C:\missing-font.ttf` absent.
+Run `wxe setup`, then `wxe run /System/bin/font32.exe` and
+`wxe run /System/bin/font64.exe`. We used the 143,352-byte
+`baseset/OpenTTD-Small.ttf` from the OpenTTD 16.0 Win64 ZIP. The game
+imports the registration function. The isolated test does not establish
+the cause of its font warning.
+
 ### Date and time formatting by architecture
 
 On 29 December 2026 the [formatting probe](../../tests/compat/windows_date_format.c)
