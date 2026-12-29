@@ -795,14 +795,8 @@ fn cross_move(
                 fl.push_str(name);
             }
         }
-        if c.append(&target.remote_folder(tfolder), &fl, &raw).is_err() {
-            // Most likely the folder does not exist.
-            if !create {
-                return Err(format!("{} {}", anyos_std::i18n::t("Target folder missing:"), tfolder));
-            }
-            c.create_folder(tfolder).map_err(|e| format!("{:?}", e))?;
-            c.append(&target.remote_folder(tfolder), &fl, &raw).map_err(|e| format!("{:?}", e))?;
-        }
+        c.append_to_folder(&target.remote_folder(tfolder), &fl, &raw, create)
+            .map_err(|e| format!("{}", e))?;
     } else {
         if !local_folder_exists(base_dir, target, tfolder) {
             if !create {

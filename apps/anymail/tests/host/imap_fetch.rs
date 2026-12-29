@@ -1048,3 +1048,63 @@ fn append_allows_an_empty_message_with_a_bare_continuation() {
     client.append("Drafts", "", b"").unwrap();
     assert!(client.is_connected());
 }
+
+fn rule_append(client: &mut imap::ImapClient, create: bool) -> Result<(), imap::ImapError> {
+    client.append_to_folder("Sent Mail", "\\Seen", APPEND_DATA.as_bytes(), create)
+}
+
+#[test]
+fn rule_append_creates_only_on_a_missing_mailbox_response() {
+    for reply in [
+        "A0002 NO [OVERQUOTA] full\r\n",
+        "A0002 BAD [TRYCREATE] invalid\r\n",
+        "A0002 NO text [TRYCREATE] later\r\n",
+        "A0002 NO [TRYCREATE]suffix\r\n",
+    ] {
+        for wire in [String::from(reply), append_exchange(reply)] {
+            let mut client = append_client(&wire);
+            assert!(matches!(rule_append(&mut client, true),
+                Err(imap::ImapError::ServerError(line)) if line == reply.trim_end()));
+            assert!(client.is_connected());
+        }
+    }
+}
+
+#[test]
+fn rule_append_respects_disabled_creation_and_failed_create() {
+    let refusal = "A0002 NO [TRYCREATE] missing\r\n";
+    assert!(rule_append(&mut append_client(refusal), false).is_err());
+    let mut client = append_client(&format!(
+        "{refusal}> A0003 CREATE \"Sent Mail\"\r\nA0003 NO denied\r\n"
+    ));
+    assert!(matches!(rule_append(&mut client, true),
+        Err(imap::ImapError::ServerError(line)) if line == "A0003 NO denied"));
+}
+
+#[test]
+fn rule_append_retries_once_with_the_same_mailbox_flags_and_bytes() {
+    for (status, success) in [("OK saved", true), ("NO [TRYCREATE] still missing", false)] {
+        let wire = format!(
+            "A0002 no [TryCreate] missing\r\n> A0003 CREATE \"Sent Mail\"\r\nA0003 OK created\r\n> A0004 APPEND \"Sent Mail\" (\\Seen) {{{}}}\r\n{}",
+            APPEND_DATA.len(), append_exchange(&format!("A0004 {status}\r\n"))
+        );
+        let mut client = append_client(&wire);
+        assert_eq!(rule_append(&mut client, true).is_ok(), success);
+        assert!(client.is_connected());
+    }
+}
+
+#[test]
+fn rule_append_preserves_interruption_instead_of_attempting_create() {
+    let mut client = append_client(&append_exchange("A0002 NO [TRYCREATE] missing"));
+    assert!(matches!(
+        rule_append(&mut client, true),
+        Err(imap::ImapError::ParseError(_))
+    ));
+    assert!(!client.is_connected());
+    rule_append(
+        &mut append_client(&append_exchange("A0002 OK saved\r\n")),
+        true,
+    )
+    .unwrap();
+}

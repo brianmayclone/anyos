@@ -517,6 +517,19 @@ impl ImapClient {
         self.apply_update(&cmd)
     }
 
+    /// Append to a rule target, optionally creating a missing mailbox.
+    pub fn append_to_folder(
+        &mut self, folder: &str, flags: &str, message: &[u8], create: bool,
+    ) -> Result<(), ImapError> {
+        match self.append(folder, flags, message) {
+            Err(ImapError::ServerError(line)) if create && suggests_create(&line) => {
+                self.create_folder(folder)?;
+                self.append(folder, flags, message)
+            }
+            result => result,
+        }
+    }
+
     /// Append a message to a folder (e.g., save to Sent or Drafts).
     pub fn append(&mut self, folder: &str, flags: &str, message: &[u8]) -> Result<(), ImapError> {
         let cmd = alloc::format!(
@@ -737,6 +750,14 @@ fn require_line(line: String, complete: bool) -> Result<String, ImapError> {
         return Err(ImapError::ParseError(String::from("Incomplete IMAP line")));
     }
     Ok(line)
+}
+
+// A response code follows the status directly. Text mentioning the
+// code elsewhere does not mean the requested mailbox is missing.
+fn suggests_create(line: &str) -> bool {
+    let mut fields = line.split_ascii_whitespace().skip(1);
+    fields.next().is_some_and(|s| s.eq_ignore_ascii_case("NO"))
+        && fields.next().is_some_and(|s| s.eq_ignore_ascii_case("[TRYCREATE]"))
 }
 
 fn require_ok(tagged: String) -> Result<(), ImapError> {
