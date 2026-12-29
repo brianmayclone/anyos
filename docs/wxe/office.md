@@ -4,22 +4,86 @@
 
 ## German x64 deployment checks on 29 December 2026
 
-Two fresh NVMe guests used anyOS 0.6.8375 with WXE from b7edaf3f12.
-Neither run established a complete installation at the time of this check.
+On anyOS 0.6.8685, the Office Deployment Tool completed two fresh installations
+in separate VMs with the original system files. Both returned 0. The German
+64-bit builds were 16.0.18025.20140 from local media with CDN fallback disabled
+and 16.0.20326.20498 downloaded directly from Microsoft. MSI verification passed
+in both runs. The [registry protection warning](https://github.com/brianmayclone/anyos/issues/2678)
+remains open. Neither test signed in or accepted the license agreement.
+
+For both installations, automation saved and reopened a DOCX, an XLSX and a
+PPTX with one blank slide. On 20326, two immediate PowerPoint follow-up calls
+failed at [Presentations.Open](https://github.com/brianmayclone/anyos/issues/2679).
+Two fresh processes opened the same file after a guest restart. All three files
+retained their hashes. Outlook reached the license dialog. Activation and
+manual editing remain untested.
+
+### Earlier deployment attempts on 0.6.8375
+
+The initial NVMe checks used anyOS 0.6.8375 with WXE from b7edaf3f12.
+These checks did not establish a complete installation.
 
 - **Online, 16.0.20326.20498.** The original deployment tool previously
   stopped with 0xc06d007f while loading RpcBindingCopy. After the
   [local RPC fix](https://github.com/brianmayclone/anyos/issues/2662),
   a second Click-to-Run process and OfficeC2RClient started. Setup wrote
-  FileSystemMetadata.xml and displayed the download screen. The host
-  process ended with status 143 during the download. The guest log
-  showed no setup error before capture stopped. The cause is unknown.
+  FileSystemMetadata.xml and displayed the download screen. On two attempts
+  the host process ended with status 143 during the download. Neither
+  guest log showed a setup error before capture stopped. The cause is unknown.
 - **Offline, 16.0.18025.20140.** All 14 media checksums matched and CDN
   fallback was disabled. The integrator reported error 1603 for
   [C2RInt.16.msi](https://github.com/brianmayclone/anyos/issues/2673)
   through attempt 20. The guest reported 6,981 MiB free at one check.
-  We stopped this run after about 16 minutes. The failed operation
-  and the reason for the retries remain unknown.
+  We stopped this run after about 16 minutes. The setup service could not create
+  GAC_MSIL. After directory creation succeeded, MSI verification still
+  compared a shared SYSTEM registry value with an earlier assignment.
+
+On a copy of the interrupted offline installation, kernel `c6fc3983f0f5`
+and WXE build `d6d26bbd2346` allowed directory creation and verified the
+final assignment. The integrator and Click-to-Run helper exited with 0.
+The CA_ActionPaneACEs warning (1603) remained. The original deployment
+tool's exit status is unknown.
+
+Without signing in, COM scripts saved a DOCX and an XLSX and reopened both
+after a cold start of a copy of the guest disk. Both file hashes matched
+the originals. PowerPoint saved and reopened a PPTX with one blank slide
+in the same process. Outlook reached the license agreement. The testers
+left it unanswered. Manual editing was untested.
+
+### PowerPoint presentation creation and SaveAs on 29 December 2026
+
+The offline German Office 18025 installation resumed from the stopped
+[MSI test](https://github.com/brianmayclone/anyos/issues/2673). Each
+follow-up booted a copy of the same saved guest with both fixes. The guest
+used anyOS 0.6.8375, four virtual CPUs and 6 GiB of RAM. No account was
+signed in. The test did not accept any prompts.
+
+A first automation attempt with no slides returned 0x80020009 from
+`SaveAs(path, 24)`. After a restart a separate test added one blank slide,
+saved the presentation, closed it and reopened it in the same process.
+That comparison also changed two optional arguments.
+
+The following checks varied the window argument to `Presentations.Add`,
+the number of slides and the optional third argument to `SaveAs`. The
+format was always 24 (PPTX). When supplied, the third argument was 0.
+
+| Creation call | Slides | SaveAs arguments | Outcome |
+| --- | ---: | ---: | --- |
+| Add(0) | 0 | 2 | Saved 29,599 bytes |
+| Add(0) | 1 | 2 | Saved 30,516 bytes |
+| Add(0) | 0 | 3 | Saved 29,583 bytes |
+| Add(0) | 1 | 3 | Saved 30,505 bytes |
+| Add() | 0 | 2 | Saved 29,788 and 29,775 bytes in two boots. A second Add failed in both. |
+| Add() | 0 | 3 | Saved 29,781 bytes. Quit failed. |
+| Add() | 1 requested | 2 or 3 planned | Slides.Add failed in both boots before SaveAs. |
+
+The four Add(0) cases shared one process and the probe exited with 0.
+The other five probes returned 6 twice, 10 once and 21 twice. The [failing calls](https://github.com/brianmayclone/anyos/issues/2674)
+reported 0x80048240 through the Automation exception record.
+A privacy prompt was visible in one capture. Its role remains unconfirmed.
+All seven saved archives passed CRC checks and contained parseable
+presentation XML and the expected number of slide XML files. There
+was no manual editing or visual comparison of slide content.
 
 ## Current desktop results
 
