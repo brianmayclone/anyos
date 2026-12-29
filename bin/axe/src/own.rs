@@ -364,15 +364,17 @@ impl Own {
         if !wanted.split('/').all(crate::folders::proper) {
             return Err(EINVAL);
         }
-        let place = match self.files.place(to) {
-            Some(place) => String::from(place),
-            None if wanted.to_lowercase() == old.to_lowercase() => wanted,
-            None => self.free(&wanted)?,
+        let (place, new_name) = match self.files.place(to) {
+            Some(place) => (String::from(place), false),
+            None if wanted.to_lowercase() == old.to_lowercase() => (wanted, false),
+            None => (self.free(&wanted)?, true),
         };
         let new = self.real(&place)?;
         let line = self.files.rename(from, to, &place);
         self.note(line)?;
-        if fs::rename(&path, &new) == 0 {
+        // Somebody else may have taken the name since.
+        let done = if new_name { fs::rename_new(&path, &new) } else if fs::rename(&path, &new) == 0 { Ok(()) } else { Err(-EIO) };
+        if done.is_ok() {
             return Ok(());
         }
         // Back to what it was.
@@ -382,7 +384,7 @@ impl Own {
             let line = self.files.add(to, &place);
             self.note(line)?;
         }
-        Err(EIO)
+        Err(done.map_or_else(|error| -error, |_| EIO))
     }
 
     fn rename_all(&mut self, from: &str, to: &str) -> Result<(), i32> {
