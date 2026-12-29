@@ -282,6 +282,25 @@ requires the provider, the others run on both devices. `backdrop.exe` also
 leaves a picture for four seconds that has to be compared: green everywhere,
 red and an even mix of both in the lower half of the inner area.
 
+## PE32 system graphics and WMVCore
+
+On 29 December 2026 two separate processes ran after `wxe setup` in an
+offline VGA guest on clean anyOS 0.6.8375 (`6fe6ecbe7f40`). Only the two
+executables were added to `/System/bin`. No local graphics DLLs were supplied.
+
+* [The system Direct3D 11 test](../../tests/graphics/windows_d3d11_system.c)
+  loaded `wxe-dxgi.dll`, `wxe-vulkan.dll` and `wxe-d3d11.dll`. It obtained
+  feature level 11.0, checked all 65,536 pixels of a cleared texture and
+  completed 300 Present calls at 1016×737 (exit 0).
+* [The media library check](../../tests/compat/windows_wmvcore.c) resolved
+  `CreateDXGIFactory1` from `dxgi.dll` (exit 1 if this control fails).
+  `LoadLibraryW(L"WMVCore.dll")` then returned NULL with error 126.
+  The loader reported the failure under `C:\Windows\SysWOW64`. The process
+  returned 2, so the combined check failed. Exit 0 requires both loads.
+
+These checks cover library availability for #2377. They leave the game's
+movie playback, menu animation and frame rate untested.
+
 ## Fullscreen mode changes
 
 Build the [swap-chain probe](../../tests/compat/windows_swapchain_fullscreen.c)
