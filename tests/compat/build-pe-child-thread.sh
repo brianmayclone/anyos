@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|attach|clipboard|clipboard-process|clipboard-replace|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|attach|clipboard|clipboard-process|clipboard-replace|clipboard-overlap|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
@@ -9,6 +9,7 @@ case ${3:-destruction} in
     creation) probe=windows_child_thread_create.c ;;
     attach) probe=windows_attach_process.c ;;
     clipboard) probe=windows_clipboard_thread.c ;;
+    clipboard-overlap) probe=windows_clipboard_process.c; defines=(-DCLIP_REPLACE -DCLIP_OVERLAP) ;;
     clipboard-replace) probe=windows_clipboard_process.c; defines=(-DCLIP_REPLACE) ;;
     clipboard-process) probe=windows_clipboard_process.c ;;
     focus-switch) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_SWITCH) ;;
@@ -43,7 +44,7 @@ if [[ $probe == windows_clipboard_*.c ]]; then
     printf "%s\n" WaitForSingleObject@8 GetExitCodeThread@8 SetLastError@4 >>"$tmp/kernel32.def"
     printf "%s\n" OpenClipboard@4 EmptyClipboard@0 CloseClipboard@0 GetOpenClipboardWindow@0 GetClipboardOwner@0 >>"$tmp/user32.def"
 fi
-if [[ ${3:-} == clipboard-replace ]]; then
+if [[ ${3:-} == clipboard-replace || ${3:-} == clipboard-overlap ]]; then
     printf "%s\n" GlobalAlloc@8 GlobalSize@4 GlobalLock@4 GlobalUnlock@4 >>"$tmp/kernel32.def"
     printf "%s\n" GetClipboardSequenceNumber@0 RegisterClipboardFormatW@4 IsClipboardFormatAvailable@4 GetClipboardData@4 SetClipboardData@8 >>"$tmp/user32.def"
 fi

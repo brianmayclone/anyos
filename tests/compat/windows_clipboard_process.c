@@ -53,7 +53,15 @@ static void read_text(WCHAR expected) {
 }
 
 static unsigned child(HWND h) {
+#ifdef CLIP_OVERLAP
+    SetLastError(701);
+    if (!OpenClipboard(h)) {
+        CHECK(GetLastError() == ERROR_ACCESS_DENIED);
+        return 16;
+    }
+#else
     CHECK(OpenClipboard(h));
+#endif
     read_text('A');
     CHECK(EmptyClipboard());
     put(CF_UNICODETEXT, 'B');
@@ -69,9 +77,22 @@ static unsigned pair(HWND h, WCHAR *path) {
     DWORD own = GetClipboardSequenceNumber();
     CHECK(OpenClipboard(h) && IsClipboardFormatAvailable(local));
     read_text('A');
+#ifdef CLIP_OVERLAP
+    DWORD held = run(path);
+    CHECK(held == 16 || held == 18);
+    CHECK(GetOpenClipboardWindow() == h && GetClipboardOwner() == h);
+    CHECK(GetClipboardSequenceNumber() == own && IsClipboardFormatAvailable(local));
+    read_text('A');
+    CHECK(CloseClipboard());
+    // If the writer was excluded, retry after release to verify its write path.
+    if (held == 16) CHECK(run(path) == 18);
+    unsigned mask = held == 18;
+    CHECK(GetClipboardOwner() != h);
+#else
     CHECK(CloseClipboard() && GetClipboardSequenceNumber() == own);
     CHECK(run(path) == 18);
     unsigned mask = GetClipboardOwner() == h;
+#endif
     DWORD changed = GetClipboardSequenceNumber();
     CHECK(changed != own && OpenClipboard(h));
     if (IsClipboardFormatAvailable(local)) mask |= 2;

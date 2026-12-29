@@ -315,3 +315,35 @@ All four combinations passed. The old owner handle and marker were gone
 and the parent read B. The guest logged desktop stalls of 545 ms during
 the first parent and 596 ms between parents. This sequential replacement
 does not exercise the overlapping opens above.
+
+### Replacement while the parent is reading
+
+For #2656, use the same offline procedure with a fresh pair. This mode
+overwrites the guest clipboard with synthetic Unicode text.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh hold32.exe hold64.exe clipboard-overlap
+```
+
+The parent publishes A and a local marker, closes the clipboard, then
+reopens it to read A. It keeps that read open until the child exits.
+Child status 16 requires access denied on opening. In that case the
+parent retries the child after closing. Status 18 requires the child
+to read A, empty the clipboard, write B and confirm ownership after
+closing. In either case the parent checks its own opening window, owner,
+sequence number, marker and A before it closes.
+
+In each two-bit group the low bit records a successful child write
+during the hold. The high bit records a marker still available on
+reopening. The PE32 child uses bits 0–1 and the PE32+ child bits 2–3.
+Separate checks require the old owner to be gone, the sequence to change
+and the parent to read B with a stable new sequence number.
+
+On 29 December 2026 both parents returned 5 on clean 0.6.8375
+(`6fe6ecbe7f40`, offline, four vCPUs, 4 GiB). All four first children
+returned 18. Each child replaced A with B while the parent held the
+clipboard open. The parent still read A with the original sequence,
+owner and marker until it closed the clipboard. On reopening it read B
+and the marker was gone. All four combinations failed exclusion.
+The calls were ordered by waiting for the child to exit. There were
+no simultaneous writes or measurements of propagation time.
