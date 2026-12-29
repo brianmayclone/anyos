@@ -7,7 +7,7 @@
 //!   $HOME/.anymail/accounts/<id>/<folder>/index.json   (legacy import only)
 
 use crate::mail::base64;
-use crate::mail::message::MessageSummary;
+use crate::mail::message::{FullMessage, MessageSummary};
 use crate::mail::rfc2822::EmailAddress;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -244,6 +244,38 @@ pub fn update_preview(base: &str, account_id: &str, folder: &str, uid: u32, prev
         sql_text(folder),
         uid
     ));
+}
+
+/// A user may have changed read or star flags since the header fetch.
+/// Match the previous flags in the write and retry once with the current row.
+pub fn update_attachment_flag(
+    base: &str,
+    account_id: &str,
+    folder: &str,
+    row: &MessageSummary,
+    full: &FullMessage,
+) -> bool {
+    let Some(db) = open_db(base, account_id) else { return false };
+    let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), row.uid);
+    let write = |flags| {
+        let next = full.body_flags(flags);
+        db.exec(&alloc::format!(
+            "UPDATE msg_meta SET flags = {} WHERE {} AND flags = {}", next, key, flags
+        ))
+    };
+    match write(row.flags) {
+        Ok(0) => {}
+        Ok(_) => return true,
+        Err(_) => return false,
+    }
+    let Ok(rows) = db.query(&alloc::format!("SELECT flags FROM msg_meta WHERE {}", key)) else {
+        return false;
+    };
+    if rows.row_count() != 1 { return false; }
+    let Some(flags) = rows.get_int(0, 0).and_then(|v| u32::try_from(v).ok()) else {
+        return false;
+    };
+    flags == full.body_flags(flags) || matches!(write(flags), Ok(n) if n > 0)
 }
 
 /// Save the message index for a folder.

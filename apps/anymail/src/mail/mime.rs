@@ -164,9 +164,12 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
 
     msg.summary.size = raw.len() as u64;
 
+    // A truncated message cannot disprove the attachment hint from its headers.
+    msg.attachment_scan_complete = headers_bytes.len() < raw.len();
     // Parse body based on content type
     if content_type.is_multipart() {
-        let parts = split_multipart(body_bytes, &content_type.boundary);
+        let (parts, complete) = split_multipart(body_bytes, &content_type.boundary);
+        msg.attachment_scan_complete &= complete;
         for part_bytes in &parts {
             process_part(part_bytes, &mut msg);
         }
@@ -404,16 +407,17 @@ fn filename_param(params: &[(String, String)], key: &str) -> String {
     rfc2047::decode_header(plain)
 }
 
-fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
+fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> (Vec<&'a [u8]>, bool) {
     let mut parts = Vec::new();
     if boundary.is_empty() {
-        return parts;
+        return (parts, false);
     }
 
     // MIME boundaries are lines in the wire bytes. Converting a part to
     // Unicode before slicing would change offsets for 8-bit and binary data.
     let delimiter = alloc::format!("--{}", boundary);
     let mut start = None;
+    let mut opened = 0;
     let mut offset = 0;
     for line in body.split_inclusive(|&b| b == b'\n') {
         let line_start = offset;
@@ -437,16 +441,19 @@ fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
             }
         }
         if closing.is_some() {
-            break;
+            let complete = !parts.is_empty() && parts.len() == opened;
+            return (parts, complete);
         }
+        opened += 1;
         start = Some(offset);
     }
 
-    parts
+    (parts, false)
 }
 
 fn process_part(part_data: &[u8], msg: &mut FullMessage) {
     let (headers_bytes, body_bytes) = split_headers_body(part_data);
+    msg.attachment_scan_complete &= headers_bytes.len() < part_data.len();
     let headers_str = lossy_utf8(headers_bytes);
     let headers = unfold_headers(&headers_str);
 
@@ -481,7 +488,8 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
 
     // Recurse into nested multipart
     if content_type.is_multipart() {
-        let sub_parts = split_multipart(body_bytes, &content_type.boundary);
+        let (sub_parts, complete) = split_multipart(body_bytes, &content_type.boundary);
+        msg.attachment_scan_complete &= complete;
         for sub in &sub_parts {
             process_part(sub, msg);
         }

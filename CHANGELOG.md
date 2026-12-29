@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail updates the attachment indicator when it downloads a complete message during mailbox synchronization (#2612).
+
 - Surf keeps the first typed character when a keydown handler moves focus into a text field. Cancelling keydown, keypress or beforeinput prevents insertion (#2604).
 
 - HTML mail previews count characters and skip page titles, style sheets, scripts and comments (#2610).

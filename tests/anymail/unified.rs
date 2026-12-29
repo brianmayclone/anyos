@@ -90,5 +90,25 @@ fn main() {
         assert!(!saved[0].is_seen());
         assert!(saved[0].inbox_account.is_none());
     }
+    // A read flag changed after the headers arrived. Only account A's
+    // attachment bit may change, even though B has the same UID and Message-ID.
+    let mut stale = maildir::load_index(&index(accounts[0])).remove(0);
+    let mut current = stale.clone();
+    current.flags |= FLAG_SEEN;
+    current.preview = "unchanged".into();
+    maildir::save_index(&index(accounts[0]), &[current]);
+    let file = mime::parse_message(b"Content-Disposition: attachment; filename=x.txt\r\n\r\nX");
+    assert!(maildir::update_attachment_flag(&base, accounts[0], "INBOX", &stale, &file));
+    let saved = maildir::load_index(&index(accounts[0])).remove(0);
+    assert!(saved.has_attachment() && saved.is_seen() && saved.is_flagged());
+    assert_eq!(saved.preview, "unchanged");
+    assert_eq!(maildir::load_index(&index(accounts[1]))[0].flags, FLAG_FLAGGED);
+
+    let plain = mime::parse_message(b"Content-Type: text/plain\r\n\r\nText");
+    assert!(maildir::update_attachment_flag(&base, accounts[0], "INBOX", &saved, &plain));
+    stale.uid += 1;
+    assert!(!maildir::update_attachment_flag(&base, accounts[0], "INBOX", &stale, &file));
+    assert_eq!(maildir::load_index(&index(accounts[0]))[0].flags, FLAG_FLAGGED | FLAG_SEEN);
+    anyos_std::println!("MAIL_ATTACHMENT_FLAGS_OK");
     anyos_std::println!("MAIL_UNIFIED_OK");
 }

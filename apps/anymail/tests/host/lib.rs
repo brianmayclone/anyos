@@ -243,6 +243,41 @@ mod tests {
     }
 
     #[test]
+    fn full_body_reconciles_only_the_attachment_bit() {
+        let flags = message::FLAG_SEEN | message::FLAG_FLAGGED | message::FLAG_ANSWERED;
+        for (kind, part, expected) in [
+            ("mixed", "", false),
+            ("related", "--x\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=x.bin\r\n\r\nX\r\n", true),
+        ] {
+            let raw = format!("Content-Type: multipart/{kind}; boundary=x\r\n\r\n\
+                --x\r\nContent-Type: text/plain\r\n\r\nText\r\n{part}--x--\r\n");
+            let mut row = mime::parse_headers_only(raw.as_bytes());
+            assert_ne!(row.has_attachment(), expected);
+            row.flags |= flags;
+            row.preview = "Keep".into();
+            mime::parse_message(raw.as_bytes()).update_summary(&mut row);
+            assert_eq!(row.has_attachment(), expected);
+            assert_eq!(row.flags & !message::FLAG_HAS_ATTACHMENT, flags);
+            assert_eq!(row.preview, "Keep");
+        }
+    }
+
+    #[test]
+    fn incomplete_body_does_not_replace_attachment_hint() {
+        for raw in [
+            "",
+            "Content-Type: multipart/mixed\r\n\r\nText",
+            "Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nText\r\n--x\r\n",
+            "Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: multipart/related; boundary=y\r\n\r\n--y\r\nText\r\n--x--",
+        ] {
+            let full = mime::parse_message(raw.as_bytes());
+            for flags in [message::FLAG_SEEN, message::FLAG_HAS_ATTACHMENT] {
+                assert_eq!(full.body_flags(flags), flags);
+            }
+        }
+    }
+
+    #[test]
     fn header_only_attachment_hints_match_media_type_and_disposition() {
         for (fields, expected) in [
             ("Content-Type: MultiPart/Mixed;\r\n boundary=abc", true),
