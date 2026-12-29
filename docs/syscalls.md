@@ -763,6 +763,7 @@ These syscalls require prior `register_compositor()` call (only root, first call
 | 234 | `chpasswd` | data_ptr | 0 or error | Change password. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
 | 722 | `directory_profile` | uid, output, capacity | bytes or error | Root only. Read the verified active login profile. A null output and zero capacity query active directory status. |
 | 724 | `configure_directory` | uid, domain, domain_len, data, size | UID, zero, bytes or error | Root and system capability required. Enroll with UID zero or update the same identity with an existing UID. Pass a UTF-8 [directory profile](directory-login.md) up to 4096 bytes. Zero all arguments after a nonzero UID to disable without releasing its home or UID. With null domain and a writable buffer, domain_len zero reads a disabled profile and one reads the NetBIOS domain. With UID zero, null domain and domain_len two, data contains NUL-separated DNS domain, NetBIOS domain, controller, pin and rights suffix without a trailing NUL. The return value is the number of updated profiles or an error. |
+| 749 | `first_account` | data, size | State, UID or error | Size zero returns bit 2 if the caller is an administrator and, for root only, bit 0 if the guided start has to make an account (new installation, no account from 1000) and bit 1 if somebody else than root can manage the computer. With data, only Settings as root may call: `name NUL password NUL full name` makes the first administrator, once. |
 
 ## App Permissions
 

@@ -6,10 +6,10 @@ use alloc::string::String;
 pub const NAME_MAX: usize = 31;
 pub const FULL_MAX: usize = 63;
 
-/// Names of the system. `shared` is the common folder in `/Users`.
-const RESERVED: [&str; 13] = [
-    "root", "admin", "administrator", "system", "users", "shared", "public", "nobody", "guest",
-    "anyos", "windows-setup", "driver-visit", "lxe-admin",
+/// Names of the system, and folders in `/Users` that belong to everybody or
+/// that Windows programs expect there.
+const RESERVED: [&str; 10] = [
+    "root", "system", "users", "shared", "default", "public", "nobody", "windows-setup", "driver-visit", "lxe-admin",
 ];
 
 /// A name that fits in `/System/users/passwd`, in a path and in a terminal.

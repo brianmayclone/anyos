@@ -128,6 +128,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_POWER, "power"),
     (SYS_DRIVER_VISIT, "driver_visit"),
     (SYS_CONFIGURE_DIRECTORY, "configure_directory"),
+    (SYS_FIRST_ACCOUNT, "first_account"),
     (SYS_GETUSERNAME, "getusername"),
     (SYS_GETHOMEDIR, "gethomedir"),
     (SYS_SET_IDENTITY, "set_identity"),

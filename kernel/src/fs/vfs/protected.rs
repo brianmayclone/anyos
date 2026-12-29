@@ -20,6 +20,7 @@ pub(crate) const AXE_HOST: u32 = 31;
 pub(crate) const LOGIN: u32 = 32;
 pub(crate) const LXEGUI: u32 = 21;
 pub(crate) const MXE_HOST_TOOL: u32 = 15;
+pub(crate) const SETTINGS: u32 = 14;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
@@ -35,7 +36,7 @@ const IMAGES: [(&str, u32); 29] = [
     ("/System/bin/keyringd", 11),
     ("/System/bin/spoold", 12),
     ("/System/bin/driverctl", 13),
-    ("/Applications/Settings.app/Settings", 14),
+    ("/Applications/Settings.app/Settings", SETTINGS),
     ("/System/bin/mxe", MXE_HOST_TOOL),
     ("/Applications/anyOS Studio.app/anyOS Studio", 16),
     ("/System/certdialog", 17),

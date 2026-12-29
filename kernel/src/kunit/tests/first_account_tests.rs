@@ -1,15 +1,24 @@
-//! Accounts and groups on the disk: a change counts only once it is stored.
+//! Accounts and groups on the disk: a change counts only once it is stored,
+//! and the first account of a new installation is there completely or not at all.
 use crate::fs::vfs;
 use crate::kunit::TestContext;
-use crate::task::users;
+use crate::syscall::handlers::authorization::administrator;
+use crate::task::users::{self, first};
 
 const PASSWD: &str = "/System/users/passwd";
 const GROUP: &str = "/System/users/group";
+const MARKER: &str = "/System/settings/introduction";
 /// Files are complete under this name before they replace the old one.
 const NEXT: &str = "/System/users/directory/record.tmp";
 
 pub fn stored_first(ctx: &mut TestContext) {
     if vfs::extent_test::on_test_root(|| changes(ctx)).is_none() {
+        ctx.expect_true(false, "a system volume for the test");
+    }
+}
+
+pub fn first_account(ctx: &mut TestContext) {
+    if vfs::extent_test::on_test_root(|| create(ctx)).is_none() {
         ctx.expect_true(false, "a system volume for the test");
     }
 }
@@ -65,4 +74,68 @@ fn changes(ctx: &mut TestContext) {
     ctx.expect_true(users::authenticate("kunit-a", "two").is_some(), "with the new password");
     ctx.expect_true(users::remove_user(uid) && users::remove_group(1777), "cleaned up");
     ctx.expect_true(!text(PASSWD).contains("kunit-a") && !text(GROUP).contains("kunit-g"), "on the disk as well");
+}
+
+fn write(path: &str, data: &[u8]) {
+    let _ = vfs::delete(path);
+    let flags = crate::fs::file::FileFlags { read: false, write: true, append: false, create: true, truncate: true, sync: false };
+    if let Ok(fd) = vfs::open(path, flags) {
+        let _ = vfs::write(fd, data);
+        let _ = vfs::close(fd);
+    }
+}
+
+fn create(ctx: &mut TestContext) {
+    let _internal = vfs::enter::Internal::begin();
+    folders(ctx);
+    // Every system has the group of administrators.
+    let _ = users::add_group("root", 0);
+    write(PASSWD, b"root::0:0:Administrator:/\n");
+    let _ = vfs::set_mode(PASSWD, 0xF00);
+    ctx.expect_true(!first::needed() && first::create("eva", "secret", "Eva").is_none(), "not without the installer");
+    write(MARKER, b"v1");
+    ctx.expect_true(!first::needed() && first::create("eva", "secret", "Eva").is_none(), "not on older installations");
+    write(MARKER, b"v2");
+    ctx.expect_true(first::needed() && !first::administrator_exists(), "wanted on a new one");
+
+    for (name, password, full) in [
+        ("root", "secret", "Eva"), ("Eva", "secret", "Eva"), ("eva:0", "secret", "Eva"), ("../eva", "secret", "Eva"),
+        ("users", "secret", "Eva"), ("eva", "", "Eva"), ("eva", "secret", "Eva:0:0:x:/"), ("eva", "secret", "Eva\nroot::0:0::/"),
+    ] {
+        ctx.expect_true(first::create(name, password, full).is_none(), "refused");
+    }
+    ctx.expect_true(first::needed(), "and nothing was made");
+
+    // The power fails at each of the two files.
+    let done = refused(|| ctx.expect_true(first::create("eva", "secret", "Eva").is_none(), "no account"));
+    ctx.expect_true(done && vfs::lstat("/Users/eva").is_ok(), "it stopped after the folder");
+    ctx.expect_true(first::needed(), "it is asked for again");
+    let _ = users::add_group("kunit-g", 1777);
+
+    let Some(uid) = first::create("eva", "secret", "Eva Lindstr\u{f6}m") else {
+        return ctx.expect_true(false, "the first account");
+    };
+    ctx.expect_true(uid >= 1000 && administrator(uid, users::lookup_gid_for_uid(uid)), "an administrator, not root");
+    ctx.expect_true(users::authenticate("eva", "secret") == Some((uid, uid)), "with the password");
+    let home = vfs::lstat("/Users/eva").is_ok_and(|s| (s.uid, s.gid, s.mode) == (uid, uid, 0xF00));
+    ctx.expect_true(home, "with a folder of its own");
+    ctx.expect_true(uid > 1000, "the number of the attempt stays unused");
+    ctx.expect_true(!first::needed() && first::administrator_exists(), "done");
+    ctx.expect_true(first::create("adam", "secret", "Adam").is_none(), "only once");
+
+    // Without the account its name must not keep the rights for somebody else.
+    ctx.expect_true(users::remove_user(uid) && first::needed(), "removed");
+    // A folder with files belongs to somebody, and so does one that is open.
+    for (name, inside, mode) in [("berta", "/Users/berta/letter", 0xF00), ("carl", "", 0xFFF)] {
+        let home = alloc::format!("/Users/{name}");
+        let made = vfs::mkdir(&home).is_ok() && vfs::set_mode(&home, mode).is_ok() && (inside.is_empty() || vfs::mkdir(inside).is_ok());
+        ctx.expect_true(made && first::create(name, "secret", name).is_none(), "never takes a folder over");
+    }
+    let next = first::create("adam", "secret", "Adam");
+    ctx.expect_true(next.is_some_and(|n| n > uid), "another first account");
+    ctx.expect_true(!text(GROUP).contains("eva") && text(GROUP).contains("adam"), "the old name is out of the group");
+    if let Some(uid) = next {
+        let _ = users::remove_user(uid);
+    }
+    let _ = users::remove_group(1777);
 }

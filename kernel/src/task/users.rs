@@ -4,6 +4,7 @@
 //! Provides authentication via salted PBKDF2-HMAC-SHA256 password hashing.
 
 pub mod driver_visit;
+pub mod first;
 pub mod linux_admin;
 mod numbers;
 mod profile_digest;
