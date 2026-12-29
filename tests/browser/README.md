@@ -835,8 +835,9 @@ of frames the player presented are separate checks.
 On the same baseline, Surf 0.6.8494 reported 22 updates before ending
 in the buffering test. The last was at 5.973 s and the end was at 6 s.
 The first seek reached 3 s from 1.352 s but failed the silence check.
-A repeat sought from 1.074 s to 3 s, held both time and silence for
-300 ms and resumed to 6 s. Neither completed run exceeded its duration.
+A repeat sought from 1.074 s to 3 s, passed the 300 ms clock and
+AC97 threshold checks and resumed to 6 s. Neither completed run exceeded
+its duration.
 Only the host test forced the late update. Playback quality remained
 below the required thresholds, with seven dropped frames in the
 buffering run and 21 in the completed seek run.
@@ -871,9 +872,8 @@ The matching durations do not measure the offset between sound and
 picture. The local test does not establish YouTube playback.
 
 A separate `--seek` run on the same setup paused at 1.075 s and sought
-to 3 s. During a 300 ms check the timeline stayed at 3 s and the AC97
-output stayed below the silence threshold. Playback resumed and reached
-the six-second mark with 123 frames presented, none dropped and a maximum
+to 3 s. The 300 ms clock and AC97 threshold checks passed. Playback resumed
+and reached the six-second mark with 123 frames presented, none dropped and a maximum
 gap of 71 ms. The capture contained 4.139 s of tone at 439.68 Hz.
 
 ### Reading the playback quality results
@@ -1016,12 +1016,25 @@ the host analysis path in these runs. It does not identify its cause.
 ### Pause and seek on Surf 0.6.8499
 
 On the same guest and library, one local `--seek` run paused at 1.077 s
-and moved to 3 s while paused. The clock stayed at 3 s and AC97 was
-silent during the 300 ms check. After resume, the screenshots showed
-frames 142 and 179. The last timeupdate before ended was 5.934 s.
+and moved to 3 s while paused. The clock and AC97 threshold checks
+passed over a 300 ms interval. These earlier checks did not record the
+number of samples and could pass with an empty audio window.
+After resume, the screenshots showed frames 142 and 179. The last
+timeupdate before ended was 5.934 s.
 At ended, position and duration were both 6 s.
 
 The player presented 123 frames, dropped none and reported a maximum
 gap of 45 ms and 199,392 PCM frames. AC97 measured 439.75 Hz over
 4.159 s. This run passed. The earlier pause and frame loss failures
 remain unexplained.
+
+The revised test reads the AC97 capture between two pause markers
+400 ms apart. It requires complete stereo frames and at least 14,400
+frames (300 ms at 48 kHz) before checking the peak in both channels.
+Host checks rejected empty, single-frame, 14,399-frame and incomplete
+captures. At exactly 14,400 frames a peak of 100 passed and 101 failed.
+A 19,200-frame window passed with zeros and failed with a sample of −101.
+
+On a repeat with the same build, both pause markers reported 3 s.
+The audio file supplied zero new frames between the markers. The test
+failed before resume. This leaves the sound during the pause unknown.

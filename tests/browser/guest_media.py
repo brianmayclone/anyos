@@ -47,6 +47,16 @@ def stage(args):
     return disk
 
 
+def check_pause_audio(samples):
+    # Allow for capture buffering by collecting 400 ms for a 300 ms minimum.
+    frames, partial = divmod(len(samples), 2)
+    check(not partial, "incomplete AC97 stereo frame during pause")
+    check(frames >= 14_400, f"short AC97 pause capture: {frames} frames, need 14400 at 48 kHz")
+    peak = max(map(abs, samples))
+    print(f"Pause check: {frames} AC97 stereo frames, peak {peak}")
+    check(peak <= 100, "non-silent output during pause")
+
+
 def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
@@ -343,7 +353,7 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     v.addEventListener("seeked", () => {
                         console.log("clip-seeked", v.paused, v.currentTime);
                         setTimeout(() => console.log("clip-still", v.paused, v.currentTime), 200);
-                        setTimeout(() => console.log("clip-still-end", v.paused, v.currentTime), 500);
+                        setTimeout(() => console.log("clip-still-end", v.paused, v.currentTime), 600);
                         setTimeout(() => v.play().then(() => console.log("clip-resumed", v.paused)), 800);
                     });
                     </script>"""
@@ -542,8 +552,7 @@ def main():
                 with args.audio_capture.open("rb") as capture:
                     capture.seek(offset)
                     samples = array.array("h", capture.read())
-                check(max(map(abs, samples), default=0) <= 100, "non-silent output during pause")
-                print("Verified paused timeline and AC97 output over a 300 ms interval")
+                check_pause_audio(samples)
             if not args.fullscreen:
                 for n in range(2):
                     time.sleep(1.2)
