@@ -192,8 +192,35 @@ intervals were silent. The game reported missing files for omitted
 effects and music, warned about positional playback of stereo `car_revup`
 and logged five throttling warnings at a queue size of 44. The guest
 reported five spin timeouts and a desktop stall of 5.168 seconds.
-The cause of the missing race audio remains open. Retest with all
-effects before attributing the silence to WXE.
+The cause of the missing race audio remains open.
+
+#### SuperTuxKart effect loading control
+
+We repeated the audio test on a fresh offline overlay with the same
+binaries, flags and input sequence. Of the 13 original effects, 12
+appear in the 53 entries in `data/sfx/sfx.xml`. The extra file is
+`car_accel.ogg`. In a separate test directory we filled the remaining
+41 paths with copies of one silent mono Vorbis file generated from
+250 ms of silence at 44.1 kHz. We left the XML unchanged and omitted
+music again. This diagnostic run does not cover the full distribution.
+
+The log contained no `Could not load sound effect` messages, down from
+93 occurrences. Both processes selected WASAPI and exited with status 0.
+The AC97 capture remained silent through the first acceleration sample
+(frame 4,836,341 exclusive). The first nonzero frame was 4,877,938.
+Of 6,019,684 frames, 3,444 differed between channels. Comparing the
+channel mean to the first 100 ms of each effect as above gave scores
+of 0.999, 0.920, 0.997 and 0.999 for `crash`, `crash2`, `crash3` and
+`crash` at offsets 4,877,929, 4,903,529, 4,979,945 and 5,169,097.
+
+The marker moved from x=448 to 501 and then 524. Both samples after
+the first Escape still showed the track at x=528. Only the sample
+after the second Escape showed **Paused**. This run did not confirm
+resume. The guest reported five spin timeouts and a desktop stall of
+3.957 seconds. The five queue throttling warnings and the warning about
+stereo `car_revup` persisted. Resolving the missing effect paths alone
+did not restore start or engine audio. Check source playback and the
+mixer during the countdown before assigning a cause.
 
 ### ClassiCube launcher on anyOS 0.6.8375
 
