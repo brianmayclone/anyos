@@ -232,9 +232,23 @@ pub(super) const ADDRESS_MS: u32 = 10;
 /// 10 ms, Linux waits this long.
 pub(super) const RECOVERY_MS: u32 = 50;
 
+/// Maker and model of a device, once it has told them
+#[derive(Clone, Copy)]
+struct Named(Option<(u16, u16)>);
+
+impl core::fmt::Display for Named {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some((vendor, product)) => write!(f, "device {:04x}:{:04x} ", vendor, product),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Why a device in a port does not work
 #[derive(Clone, Copy)]
 struct Trouble {
+    named: Named,
     reason: &'static str,
     /// What it was asked
     step: &'static str,
@@ -416,6 +430,7 @@ struct XhciController {
     /// Why the last attempt on a port failed
     trouble: [Option<Trouble>; 32],
     step: &'static str,
+    named: Named,
     hello: &'static str,
     /// Bit n: port n is the USB 3 half of a connector
     super_speed: u32,
@@ -483,6 +498,7 @@ impl XhciController {
             revived: [0; 32],
             trouble: [None; 32],
             step: "",
+            named: Named(None),
             hello: "",
             super_speed: 0,
             halted: false,
@@ -1536,7 +1552,7 @@ pub(crate) fn troubled(out: &mut dyn core::fmt::Write) -> core::fmt::Result {
             let reason = host.trouble[port as usize];
             let number = host.port_base + port + 1;
             if let Some(t) = reason {
-                writeln!(out, "USB port {}: {} ({}), first {}, status {:08x} then {:08x}", number,
+                writeln!(out, "USB port {}: {}{} ({}), first {}, status {:08x} then {:08x}", number, t.named,
                     t.reason.trim_start_matches("xHCI: "), t.step, t.hello.trim_start_matches("xHCI: "), t.status, status)?;
             } else if status & PORTSC_CCS != 0 && !matches!(host.ports[port as usize], RootPort::Bound) {
                 writeln!(out, "USB port {}: no device found, status {:08x}", number, status)?;
@@ -1658,7 +1674,7 @@ fn poll_controller(index: usize, boot: bool) {
         if status & (PORTSC_PR | PORTSC_PED | PORTSC_CCS) != (PORTSC_PED | PORTSC_CCS) {
             crate::serial_println!("  xHCI: port {} reset failed, status {:08x}", number, status);
             XHCI_CTRL.lock().hosts[index].trouble[port as usize] =
-                Some(Trouble { reason: "no connection after the reset", step: "reset", hello: "not asked", status });
+                Some(Trouble { named: Named(None), reason: "no connection after the reset", step: "reset", hello: "not asked", status });
             continue;
         }
         let mut psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
@@ -1687,11 +1703,11 @@ fn poll_controller(index: usize, boot: bool) {
                 let now = rd32(op, off);
                 let mut guard = XHCI_CTRL.lock();
                 let host = &mut guard.hosts[index];
-                let (step, hello) = (host.step, host.hello);
-                host.trouble[port as usize] = Some(Trouble { reason: err, step, hello, status: now });
+                let (named, step, hello) = (host.named, host.step, host.hello);
+                host.trouble[port as usize] = Some(Trouble { named, reason: err, step, hello, status: now });
                 drop(guard);
-                crate::serial_println!("  xHCI: port {} enumeration failed: {} ({}), first {}, status {:08x}",
-                    number, err, step, hello, now);
+                crate::serial_println!("  xHCI: port {} enumeration failed: {}{} ({}), first {}, status {:08x}",
+                    number, named, err, step, hello, now);
                 // It must not stay enabled at address zero.
                 if !usb3 && now & PORTSC_PED != 0 {
                     wr32(op, off, PORTSC_PP | PORTSC_PED);
