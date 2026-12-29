@@ -1,6 +1,6 @@
 # anySky: Plan
 
-Stand: 2026-12-29. Meilensteine 1 bis 3 sind gebaut, siehe [Stand der Arbeit](#stand-der-arbeit). Branch `anySky`.
+Stand: 2026-12-30. Alle Meilensteine sind gebaut, bis auf das, was unten als offen steht. Siehe [Stand der Arbeit](#stand-der-arbeit). Branch `anySky`.
 Das Spiel entsteht vorerst nur lokal, parallel zu anyOS: keine Tickets auf GitHub, kein Push dieses
 Branches, kein Merge nach `main`. Commits hier tragen deshalb kein `Refs #N`.
 Offene Entscheidungen stehen am Ende. Alle Spielwerte sind Startwerte und werden beim Testen angepasst.
@@ -320,8 +320,10 @@ genau rechnen, Raten messen, bis zum nächsten vollen oder leeren Lager springen
 
 ### Speichern und Rechte
 
-- Spielstände liegen in `~/.anysky`, mit Versionsnummer. Eine neue Datei ersetzt die alte erst, wenn sie
-  vollständig ist. Die letzte gute Kopie bleibt.
+- Spielstände liegen in `~/.anysky`, unter Linux in `saves`: je Spiel `N.anysky`, der Stand davor als `N.old`.
+  Eine neue Datei ersetzt die alte erst, wenn sie vollständig ist. `settings.txt` hält die Einstellungen.
+- Was in den Dateien steht, legt `play/shelf.rs` fest. Die Programme darum herum können nur Dateien lesen und
+  schreiben. Die Insel der ersten Fassung wird einmal übernommen, ihre Datei bleibt unverändert.
 - Größen und Verweise werden beim Laden geprüft, damit beschädigte Stände nichts zum Absturz bringen.
 - `Info.conf` nennt nur die nötigen Rechte, nicht `all` und nicht `network`. Der Kernel bleibt unverändert.
 
@@ -350,16 +352,35 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-Aus Meilenstein 4 gibt es schon Solar, Wind, Turbinen, Stürme und die Eisenbahn. Es fehlen Wasserkraft,
-Speicher, Drohnen und weitere Inseln. Dampfwalze und Schlepper sind bisher nur Schmuck.
+**Gebaut** (2026-12-30), 25 Waren, 48 Gebäude, 28 Forschungen, 8 Inseln:
+
+- Energie: Dampf, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
+- Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, eigene Luftschiffe und Raketenfähre.
+- Bewohner in vier Stufen und Synths.
+- LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
+- Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
+- Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
+- Klang und Musik, vom Spiel selbst berechnet (`libanysky/src/sound`).
+
+**Offen:**
+
+- Prüfung in anyOS seit diesen Änderungen: Die App ist übersetzt, aber noch nicht gestartet worden. Klang und Dateien sind dort ungeprüft.
+- Ein Mensch hat das Spiel noch nicht bis zum Ende gespielt. Preise und Zeiten der späten Stufen sind Schätzungen.
+- Tempo ohne 3D-Karte bei großen Städten.
+- Übersetzungen und App-Katalog.
+- Bewusst einfacher als geplant: Rechenleistung ist ein gemeinsamer Vorrat ohne Leitungen und Wärme. Es gibt
+  kein Kran- und kein Forschungsschiff, keine Drohnen zwischen Inseln, keinen Omnibus und keine eigenen
+  Farben und Wappen für Luftschiffe.
+
 Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren und Fußgänger warten an Übergängen auf den Zug und fahren einander nicht um (`view/street.rs`). Das ist nur das Bild: Lieferzeiten rechnen die Regeln ohne Stau.
-Ton, Musik und Übersetzungen fehlen ebenfalls.
 
 ## Testen
 
 - **Regeln:** auf dem Host, ohne anyOS und ohne VM.
 - **Bild:** `tools/anysky-host --shots ORDNER [SCRIPT]` zeichnet mit OpenGL ES des Hosts. Die Schritte
   eines Scripts stehen in `tools/anysky-host/src/main.rs`.
+- **Fenster und Klang:** Die Schritte `title`, `open Settings`, `act Continue` und `record name 10` zeigen
+  Startbildschirm und Fenster und schreiben eine WAV-Datei.
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
