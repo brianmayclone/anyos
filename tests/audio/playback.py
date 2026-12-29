@@ -63,7 +63,7 @@ def card_options(card, *, clock="sink", trace=False):
     return options
 
 
-def hda_cursors(lines, *, capture=False):
+def hda_cursors(lines, *, capture=False, on_progress=None):
     """Unwrap observed HDA Link Position in Buffer reads per stream run.
 
     The guest polls more frequently than one ring period. Return lower bounds,
@@ -87,7 +87,10 @@ def hda_cursors(lines, *, capture=False):
             stream, pos = int(cursor[1]), int(cursor[2], 16)
             ring, last, total, reads = running[stream]
             check(pos < ring and pos % 4 == 0, "invalid HDA stereo DMA cursor")
-            running[stream] = (ring, pos, total + (pos - last) % ring, reads + 1)
+            total += (pos - last) % ring
+            if on_progress is not None:
+                on_progress(ring, total, reads)
+            running[stream] = (ring, pos, total, reads + 1)
             continue
         stop = re.search(r"st #(\d+): stop ", line)
         if stop:

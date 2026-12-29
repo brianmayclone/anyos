@@ -12,7 +12,7 @@ def stream_events(lines):
     return events
 
 
-def verify_input_only(lines, *, runs=1):
+def verify_input_only(lines, *, runs=1, guest_log=None):
     """Require sufficient cursor progress separately for each input DMA run."""
     from playback import hda_cursors
 
@@ -20,12 +20,40 @@ def verify_input_only(lines, *, runs=1):
               if re.search(r"st #\d+: (start|stop)\b", line)]
     if runs < 1 or events != ["st #0: start 2 (ring buf 65536 bytes)", "st #0: stop 2"] * runs:
         raise ValueError("unexpected capture-only DMA sequence")
+    # A stray RUN write can be visible even when QEMU never starts a stream.
+    stops = 0
+    for line in lines:
+        if "st #0: stop " in line:
+            stops += 1
+        ctl = re.search(r"(?:read|write) +((?:IN|OUT)\d+) CTL +: 0x([0-9a-fA-F]+)", line)
+        if ctl and int(ctl[2], 16) & 2 and (ctl[1] != "IN0" or stops == runs):
+            raise ValueError("unexpected stream RUN during capture")
+    copied = []
+
+    def advance(ring, produced, reads):
+        # One cursor read per guest read. A full lap between samples or a
+        # time-based discard cannot be reconstructed from LPIB alone.
+        if reads == 0:
+            copied.append(0)
+        tail = copied[-1]
+        available = produced - tail
+        if not 0 <= available <= ring - 4096 or tail >= 60000 * 4:
+            raise ValueError("unexplained input backlog or read after probe limit")
+        copied[-1] += min(available, 4096, ring - tail % ring)
+
     try:
-        totals, overruns = hda_cursors(lines, capture=True)
+        totals, overruns = hda_cursors(lines, capture=True,
+                                      on_progress=advance if guest_log is not None else None)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from exc
     if len(totals) != runs or any(n < 60000 * 4 for n in totals) or overruns:
         raise ValueError(f"input DMA bytes {totals}, overruns {overruns}")
+    if guest_log is not None:
+        # The supervisor also quotes its child's report after the wait status.
+        frames = re.findall(rb"^HDA synthetic frames=(\d+) edges=\d+\r?$", guest_log, re.M)
+        if copied != [int(n) * 4 for n in frames] or any(n < 240000 for n in copied):
+            raise ValueError(f"capture reads disagree: {copied} bytes, {frames} frames")
+        print("HDA copied bytes", copied, "pending at last read", [a-b for a,b in zip(totals, copied)])
     print("HDA input LPIB bytes", *totals, "no output DMA")
 
 
@@ -107,3 +135,20 @@ def verify_denial(lines, output_bytes):
             raise ValueError("unexpected overrun during denial")
     if not initialized:
         raise ValueError("missing HDA stream control trace")
+
+
+def verify_termination(log):
+    """Match both native probe spawns, blocking wait status and supervisor exit."""
+    probes = list(re.finditer(rb"spawn: '/System/bin/hdaprobe' -> T(\d+) ", log))
+    if len(probes) != 2 or probes[0][1] == probes[1][1]:
+        raise ValueError("expected distinct supervisor and recording child")
+    parent, child = (m[1] for m in probes)
+    markers = (rb"HDA child " + child + rb" status 4294967294\b",
+               rb"PASS HDA child terminated",
+               rb"lxe exit: tid=" + parent + rb" parent=\d+ code=0\b")
+    offset = probes[1].end()
+    for pattern in markers:
+        matches = list(re.finditer(pattern, log))
+        if len(matches) != 1 or matches[0].start() < offset:
+            raise ValueError("missing, repeated or out-of-order recording process result")
+        offset = matches[0].end()

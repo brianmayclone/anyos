@@ -25,7 +25,8 @@ from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check, guest_diagnostics
 from synthetic_microphone import answer, microphone
-from hda_idle_trace import verify_denial, verify_capture, verify_input_only, verify_input_release
+from hda_idle_trace import (verify_denial, verify_capture, verify_input_only,
+                            verify_input_release, verify_termination)
 from hda_commands import check_power, completed, recovered
 
 
@@ -33,7 +34,12 @@ def parse_args():
     cli = parser()
     cli.add_argument("--probe", type=Path, required=True)
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--kill-pending", action="store_true", help="terminate a pending requester and deny a fresh request")
+    mode.add_argument("--kill-input", action="store_true", help="terminate the recording child during capture")
+    mode.add_argument("--exit-input", action="store_true", help="exit during capture without an explicit stop")
     mode.add_argument("--input-only", action="store_true", help="capture synthetic input without output DMA")
+    mode.add_argument("--replace-input", dest="sequence", action="store_const", const="replace",
+                      help="record in the parent after terminating the recording child")
     mode.add_argument("--reopen-input", dest="sequence", action="store_const", const="reopen",
                       help="allow two consecutive single-use recordings")
     mode.add_argument("--retry-input", dest="sequence", action="store_const", const="retry",
@@ -53,7 +59,9 @@ def parse_args():
                      help="match idle commands against the test-only gain trace")
     cli.add_argument("--monitor", type=Path, help="check the sound menu on a 1024x768 gain-trace fixture")
     args = cli.parse_args()
-    if (args.input_only or args.sequence or args.deny_only) and args.gain_trace:
+    args.capture_only = args.input_only or args.exit_input or args.kill_input or bool(args.sequence)
+    args.expect_idle = args.deny_only or args.kill_pending
+    if (args.capture_only or args.expect_idle) and args.gain_trace:
         cli.error("--gain-trace requires a final output stop")
     if args.monitor and not args.gain_trace:
         cli.error("--monitor needs --gain-trace")
@@ -110,10 +118,32 @@ def main():
 
                 guest.enter("hdaprobe " + mode)
                 answer(guest, decide, args.output, "first", allow=first_allowed)
+                if mode == "replace":
+                    guest.wait(rb"HDA child \d+ status 4294967294 HDA synthetic frames=", 30)
                 guest.wait(b"HDA second request pending", 30)
                 second = True
                 answer(guest, decide, args.output, "second", allow=mode != "decline")
-                guest.wait(f"PASS HDA {mode} only".encode(), 30)
+                result = "child terminated" if mode == "replace" else f"{mode} only"
+                guest.wait(f"PASS HDA {result}".encode(), 30)
+            elif args.kill_pending:
+                guest.enter("hdaprobe cancel")
+                guest.wait(rb"HDA child \d+ status 4294967294 HDA child request pending", 15)
+                guest.wait(b"HDA replacement request pending", 10)
+                answer(guest, mouse, args.output, "replacement", allow=False)
+                guest.wait(b"HDA synthetic input closed", 12)
+                guest.wait(b"PASS HDA child terminated", 10)
+            elif args.kill_input:
+                guest.enter("hdaprobe terminate")
+                answer(guest, mouse, args.output, "synthetic", allow=True)
+                guest.wait(rb"HDA child \d+ status 4294967294 ", 30)
+                guest.wait(b"PASS HDA child terminated", 10)
+            elif args.exit_input:
+                guest.enter("hdaprobe exit")
+                tid = guest.wait(rb"spawn: '/System/bin/hdaprobe' -> T\d+ ", 15).split()[-1][1:]
+                answer(guest, mouse, args.output, "synthetic", allow=True)
+                guest.wait(b"HDA exiting without capture stop", 30)
+                guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=0\b", 10)
+                print("Capture owner exited", tid)
             elif args.input_only or args.deny_only:
                 mode = "refuse" if args.deny_only else "input"
                 guest.enter("hdaprobe " + mode)
@@ -133,11 +163,13 @@ def main():
                 check_menu(guest, mouse)
     log = guest.log.read_bytes()
     check(b"Audio: registered 'Intel HDA'" in log, "wrong audio route")
+    if args.kill_input or args.kill_pending or args.sequence == "replace":
+        verify_termination(log)
     diagnostics = guest_diagnostics(log)
     print("Guest diagnostics", diagnostics)
     trace = trace_path.read_text(errors="replace")
-    count, tail = exchanges(trace.splitlines(), stream=0 if args.input_only or args.sequence else 4)
-    if args.deny_only:
+    count, tail = exchanges(trace.splitlines(), stream=0 if args.capture_only else 4)
+    if args.expect_idle:
         print("Completed codec exchanges", count)
     else:
         print("Completed codec exchanges", count, "verbs after final stop", [hex(v) for v in tail])
@@ -151,13 +183,14 @@ def main():
         from hda_gain import idle_reader
         tid = idle_reader(log, count, tail)
         print(f"PASS audiomon T{tid} read input gain in slots {count - len(tail) + 1}..{count}")
-    if args.deny_only:
+    if args.expect_idle:
         verify_denial(trace.splitlines(), (args.output / "sound/played.raw").stat().st_size)
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA denial without stream activity")
         return
-    if args.input_only or args.sequence:
-        verify_input_only(trace.splitlines(), runs=2 if args.sequence == "reopen" else 1)
+    if args.capture_only:
+        verify_input_only(trace.splitlines(), runs=2 if args.sequence in ("reopen", "replace") else 1,
+                          guest_log=log)
         verify_input_release(tail, (args.output / "sound/played.raw").stat().st_size)
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA capture and stop without playback")

@@ -2,7 +2,8 @@
 """Check QEMU HDA playback around and during capture."""
 import unittest
 
-from hda_idle_trace import verify, verify_denial, verify_capture, verify_input_only, verify_input_release, verify_output
+from hda_idle_trace import (verify, verify_denial, verify_capture, verify_input_only,
+                            verify_input_release, verify_output, verify_termination)
 
 
 PLAY = "st #4: start 1 (ring buf 123 bytes)"
@@ -10,6 +11,24 @@ STOP_PLAY = "st #4: stop 1"
 RECORD = "st #0: start 1 (ring buf 123 bytes)"
 STOP_RECORD = "st #0: stop 1"
 TRACE = [PLAY, STOP_PLAY, RECORD, PLAY, STOP_PLAY, STOP_RECORD, PLAY, STOP_PLAY]
+
+
+class TerminationTest(unittest.TestCase):
+    def test_require_matched_child_and_parent_exit(self):
+        lines = [b"spawn: '/System/bin/hdaprobe' -> T21 (flat)",
+                 b"spawn: '/System/bin/hdaprobe' -> T22 (flat)",
+                 b"HDA child 22 status 4294967294", b"PASS HDA child terminated",
+                 b"lxe exit: tid=21 parent=11 code=0 waiter=0"]
+        log = b"\n".join(lines)
+        verify_termination(log)
+        for old, new in ((b"T22", b"T21"), (b"child 22", b"child 21"),
+                         (b"tid=21", b"tid=22"), (b"code=0", b"code=1"),
+                         (b"4294967294", b"4294967295")):
+            with self.assertRaises(ValueError):
+                verify_termination(log.replace(old, new))
+        for bad in (lines[:-1], lines + lines[-1:], lines[:3] + lines[3:][::-1]):
+            with self.assertRaises(ValueError):
+                verify_termination(b"\n".join(bad))
 
 
 class DeniedOnlyTest(unittest.TestCase):
@@ -91,6 +110,32 @@ class InputOnlyTest(unittest.TestCase):
         for trace in (full, full * 3, short + full, full + short, full + [PLAY] + full):
             with self.assertRaises(ValueError):
                 verify_input_only(trace, runs=2)
+
+    def test_run_without_start_event(self):
+        full = [self.start] + self.lap * 4 + [self.stop]
+        for ctl in ("write IN0 CTL : 0x2", "read IN0 CTL : 0x1e", "write OUT4 CTL : 0x2"):
+            with self.assertRaises(ValueError):
+                verify_input_only(full + [ctl])
+        with self.assertRaises(ValueError):
+            verify_input_only(["read OUT4 CTL : 0x2"] + full)
+
+    def test_read_limit_and_order(self):
+        def run(positions):
+            return [self.start] + [f"read IN0 LPIB: {n % 65536:#x}" for n in positions] + [self.stop]
+
+        prefix = list(range(4096, 237569, 4096))
+        first = run(prefix + [240000])
+        second = run(prefix + [250000])
+        report = (b"HDA synthetic frames=60000 edges=1250\n"
+                  b"HDA child 44 status 4294967294 HDA synthetic frames=60000 edges=1250\n"
+                  b"HDA synthetic frames=60416 edges=1259\n")
+        verify_input_only(first + second, runs=2, guest_log=report)
+        for bad in (report.replace(b"60416", b"62500"), report.replace(b"60000", b"60416"),
+                    report.replace(b"child 44 status 4294967294 ", b"\n"), b""):
+            with self.assertRaises(ValueError):
+                verify_input_only(first + second, runs=2, guest_log=bad)
+        with self.assertRaises(ValueError):
+            verify_input_only(second + first, runs=2, guest_log=report)
 
     def test_wraps_and_minimum(self):
         verify_input_only([self.start] + self.lap * 4 + [self.stop])
