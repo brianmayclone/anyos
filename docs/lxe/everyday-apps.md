@@ -221,6 +221,23 @@ client log nor the three audio lock timeout messages establish why the
 timing drift began. The two insertions explain this run's internal gaps.
 Other runs need their own client traces.
 
+### Two runs without internal gaps
+
+Two more guests used identical diagnostic binaries and the same 440 Hz
+WAV. The server sampled the accepted and pending frame counts during
+playback. It logged repeated pairs spanning at least 30 ms. The two
+recordings lasted 24.053 and 24.060 s. Neither had an internal gap or a
+playback flush. In both, the longest internal run below an absolute
+sample value of 32 was one frame per channel.
+
+In the first guest, six samples over 55 ms showed 208,800 frames accepted
+and 3,183 pending. The longest interval between samples was 11.013 ms.
+VLC reported playback 148.665 ms late and started upsampling. Three audio
+lock timeouts failed the guest check despite continuous tone. The repeat
+passed with no repeated pair spanning 30 ms and no logged spin timeout.
+These controls show that a timeout alone does not predict an audible gap.
+The timing drift remains unexplained.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
