@@ -52,6 +52,20 @@ pub fn check() {
                 anyos_std::println!("GL mixed slots {} {} {}", first, second, last);
                 assert_eq!(last, 1);
                 assert_eq!(gl::get_attrib_location(program, "undeclared"), -1);
+                // Invalid requests must preserve the last valid binding even on relink.
+                assert_eq!(gl::get_error(), 0);
+                for index in [16, u32::MAX] {
+                    bind(program, index, b"input15\0".as_ptr());
+                    let error = gl::get_error();
+                    anyos_std::println!("GL rejected slot {} error {:x}", index, error);
+                    assert_eq!(error, 0x0501); // GL_INVALID_VALUE
+                    assert_eq!(gl::get_error(), 0);
+                }
+                gl::link_program(program);
+                assert!(gl::get_program_link_status(program));
+                let retained = gl::get_attrib_location(program, "input15");
+                anyos_std::println!("GL retained input15 {}", retained);
+                assert_eq!(retained, 1);
                 // A new request must not change the already linked program.
                 bind(program, 2, b"input15\0".as_ptr());
                 assert_eq!(gl::get_attrib_location(program, "input15"), 1);

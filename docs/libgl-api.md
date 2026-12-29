@@ -565,6 +565,13 @@ before launch. A separate run also verified that a later request for slot
 2 left slot 1 active until the program linked again, then returned slot 2.
 These checks cover software rendering with single-slot inputs.
 
+A further comparison used the same probe binary on both guests. Before
+index validation, requesting slot 16 returned no GL error and the probe
+failed. With validation, both 16 and 4,294,967,295 raised
+`GL_INVALID_VALUE` immediately. The next link retained slot 1 and a later
+valid request moved the input to slot 2 on relink. Both strip series and
+the buffer tests passed. Both guests logged desktop pauses before launch.
+
 ### Texture Objects
 
 ```rust

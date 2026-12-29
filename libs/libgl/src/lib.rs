@@ -1197,6 +1197,10 @@ pub extern "C" fn glGetAttribLocation(program: GLuint, name: *const GLchar) -> G
 /// Bind an attribute to a specific location.
 #[no_mangle]
 pub extern "C" fn glBindAttribLocation(program: GLuint, index: GLuint, name: *const GLchar) {
+    if index as usize >= state::MAX_VERTEX_ATTRIBS {
+        ctx().set_error(GL_INVALID_VALUE);
+        return;
+    }
     if name.is_null() { return; }
     let name_str = unsafe { cstr_to_str(name) };
     let c = ctx();
