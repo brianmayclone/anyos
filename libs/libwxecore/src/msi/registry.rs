@@ -22,6 +22,24 @@ pub(super) struct Value {
     pub data: Vec<u8>,
 }
 
+/// Both machine views reach the same SYSTEM keys. Publish only the final
+/// assignment so the journal sees the original value and counts one claim.
+/// Keep key creation and relative list operations in their original order.
+pub(super) fn shared_assignments(values: &mut Vec<Value>) {
+    let mut seen = BTreeSet::new();
+    values.reverse();
+    values.retain(|v| {
+        if !matches!(v.root, 2 | 18)
+            || matches!(v.kind, 0 | super::environment::APPEND | super::environment::PREPEND)
+            || !v.key.split('\\').next().unwrap_or("").eq_ignore_ascii_case("SYSTEM")
+        {
+            return true;
+        }
+        seen.insert((v.key.to_ascii_uppercase(), v.name.to_ascii_uppercase()))
+    });
+    values.reverse();
+}
+
 /// A row that a package action added to the Registry table.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Row {
@@ -321,6 +339,65 @@ impl<'a> Journal<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn assignment(root: u32, key: &str, name: &str, kind: u32, size: usize) -> Value {
+        Value { root, key: key.into(), name: name.into(), kind, data: vec![0; size] }
+    }
+
+    #[test]
+    fn only_the_last_machine_system_assignment_is_published() {
+        use super::super::environment::{holds, APPEND, PREPEND};
+        for (first, last) in [(2, 18), (18, 2)] {
+            let mut rows = vec![
+                assignment(first, r"SYSTEM\A", "Path", 2, 174),
+                assignment(first, r"Software\A", "Path", 2, 174),
+                assignment(last, r"Software\A", "Path", 2, 162),
+                assignment(first, "Systematic", "Path", 2, 174),
+                assignment(last, "Systematic", "Path", 2, 162),
+                assignment(1, r"System\A", "path", 1, 10),
+                assignment(first, r"System\A", "", 0, 0),
+                assignment(last, r"System\A", "", 1, 2),
+                assignment(first, r"System\A", "List", APPEND, 4),
+                assignment(last, r"System\A", "List", PREPEND, 6),
+                assignment(last, r"system\a", "PATH", 2, 162),
+            ];
+            shared_assignments(&mut rows);
+            assert_eq!(rows.len(), 10);
+            assert_eq!(rows[0].key, r"Software\A");
+            assert_eq!(rows[5].kind, 0);
+            assert_eq!((rows[7].kind, rows[8].kind), (APPEND, PREPEND));
+            let v = rows.last().unwrap();
+            assert_eq!(v.root, last);
+            assert!(holds(v, 2, &[0; 162]));
+            assert!(!holds(v, 1, &[0; 162]));
+            assert!(!holds(v, 2, &[0; 174]));
+            assert!(!holds(v, 2, &[1; 162]));
+        }
+    }
+
+    #[test]
+    fn one_system_claim_on_removal_and_rollback_to_the_original_value() {
+        let mut rows = vec![
+            assignment(2, "SYSTEM", "Path", 2, 174),
+            assignment(18, "System", "path", 2, 162),
+        ];
+        shared_assignments(&mut rows);
+        let mut calls = Vec::new();
+        let mut journal = Journal::default();
+        let mut update = |v: &Value, remove: bool| {
+            calls.push((v.root, v.data.len(), remove));
+            Some((!remove && v.data.len() == 162).then(|| (2, vec![1; 42])))
+        };
+        assert!(journal.apply(&rows, false, &mut update));
+        journal.undo(&mut update);
+        assert_eq!(calls, [(18, 162, false), (18, 162, true), (18, 42, false), (18, 42, true)]);
+        calls.clear();
+        assert!(journal.apply(&rows, true, &mut |v, remove| {
+            calls.push((v.root, v.data.len(), remove));
+            Some(None)
+        }));
+        assert_eq!(calls, [(18, 162, true)]);
+    }
+
     #[test]
     fn typed_values_and_file_references() {
         let files = BTreeMap::from([("Exe", String::from(r"C:\Example\Demo.exe"))]);
