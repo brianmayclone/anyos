@@ -340,3 +340,88 @@ fn list_does_not_invent_names_from_incomplete_lines() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "Projects");
 }
+
+#[test]
+fn list_reads_literal_bytes_before_extensions_and_next_row() {
+    let name = "Büro \"A\" \\ 2026";
+    let wire = format!(
+        "* LIST (\\HasChildren \\Sent) \".\" {{{}}}\r\n{name} (\"OLDNAME\" (\"Before )\"))\r\n\
+         * LIST () NIL INBOX\r\nA0002 OK listed\r\n",
+        name.len()
+    );
+    let rows = mailbox(&wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "INBOX");
+    assert_eq!(rows[1].name, name);
+    assert_eq!(rows[1].delimiter, '.');
+    assert!(rows[1].has_children && rows[1].special_use == imap::SpecialUse::Sent);
+}
+
+#[test]
+fn list_literal_can_begin_with_the_command_tag() {
+    let wire = "* LIST () NIL {10}\r\nA0002 Work\r\nA0002 OK done\r\n";
+    let rows = mailbox(wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "A0002 Work");
+}
+
+#[test]
+fn list_short_literal_rejects_the_whole_response() {
+    let wire = "* LIST () NIL INBOX\r\n* LIST () NIL {8}\r\nWork";
+    assert!(matches!(
+        mailbox(wire).list_folders(),
+        Err(imap::ImapError::ParseError(_))
+    ));
+}
+
+#[test]
+fn list_literal_needs_both_line_end_and_completion() {
+    for tail in ["", "\r\n", "A0002 OK done\r\n", " ("] {
+        let wire = format!("* LIST () NIL {{4}}\r\nWork{tail}");
+        assert!(mailbox(&wire).list_folders().is_err());
+    }
+}
+
+#[test]
+fn list_literal_rejects_bad_lengths_and_truncated_extension() {
+    for reply in [
+        "{4\r\nWork\r\n",
+        "{3}\r\nWork\r\n",
+        "{5}\r\nWork\r\n",
+        "{65537}\r\n",
+        "{4}\r\nWork (\"OLDNAME\" (\"Before\")\r\n",
+    ] {
+        let wire = format!("* LIST () NIL {reply}A0002 OK done\r\n");
+        assert!(
+            matches!(
+                mailbox(&wire).list_folders(),
+                Err(imap::ImapError::ParseError(_))
+            ),
+            "{reply:?}"
+        );
+    }
+}
+
+#[test]
+fn list_literal_with_failed_completion_is_discarded() {
+    let wire = "* LIST () NIL {4}\r\nWork\r\nA0002 NO failed\r\n";
+    assert!(matches!(
+        mailbox(wire).list_folders(),
+        Err(imap::ImapError::ServerError(_))
+    ));
+}
+
+#[test]
+fn list_drops_unfinished_stream_but_keeps_completed_rejection() {
+    let mut broken = mailbox("* LIST () NIL {3}\r\nWork\r\nA0002 OK listed\r\n");
+    broken.selected_folder = Some("INBOX".into());
+    assert!(broken.list_folders().is_err());
+    assert!(!broken.is_connected());
+    assert!(broken.selected_folder.is_none());
+
+    let mut rejected = mailbox("* LIST () NIL {4}\r\nWork\r\nA0002 NO failed\r\n");
+    rejected.selected_folder = Some("INBOX".into());
+    assert!(rejected.list_folders().is_err());
+    assert!(rejected.is_connected());
+    assert_eq!(rejected.selected_folder.as_deref(), Some("INBOX"));
+}

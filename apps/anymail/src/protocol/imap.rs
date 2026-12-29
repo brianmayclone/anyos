@@ -180,8 +180,14 @@ impl ImapClient {
 
     /// List folders.
     pub fn list_folders(&mut self) -> Result<Vec<ImapFolder>, ImapError> {
-        let lines = self.command_ok("LIST \"\" \"*\"")?;
-        let mut folders: Vec<_> = lines.iter().filter_map(|line| parse_list_response(line)).collect();
+        let (mut folders, tagged) = self.command_map(r#"LIST "" "*""#, parse_list_response)
+            .inspect_err(|_| {
+                // A failed literal read can leave part of the LIST reply unread.
+                // Drop the stream before another command can consume those bytes.
+                self.stream = None;
+                self.selected_folder = None;
+            })?;
+        require_ok(tagged)?;
         folders.sort_by(|a, b| {
             (a.special_use != SpecialUse::Inbox, &a.name)
                 .cmp(&(b.special_use != SpecialUse::Inbox, &b.name))
@@ -658,15 +664,22 @@ impl ImapClient {
     /// Discard partial data if the server did not complete the command.
     fn command_ok(&mut self, cmd: &str) -> Result<Vec<String>, ImapError> {
         let (lines, tagged) = self.command_full(cmd)?;
-        if tagged.split_ascii_whitespace().nth(1).is_some_and(|s| s.eq_ignore_ascii_case("OK")) {
-            Ok(lines)
-        } else {
-            Err(ImapError::ServerError(tagged))
-        }
+        require_ok(tagged)?;
+        Ok(lines)
     }
 
     /// Send a command and return (untagged_lines, tagged_response).
     fn command_full(&mut self, cmd: &str) -> Result<(Vec<String>, String), ImapError> {
+        self.command_map(cmd, |_, line| Ok(Some(line)))
+    }
+
+    /// A response may continue with literal bytes. Let the command reader
+    /// consume them before checking the next line for the completion tag.
+    fn command_map<T>(
+        &mut self,
+        cmd: &str,
+        read: fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
+    ) -> Result<(Vec<T>, String), ImapError> {
         let tag = self.next_tag();
         let tag_str = alloc::format!("A{:04}", tag);
 
@@ -678,19 +691,13 @@ impl ImapClient {
             let line = self.stream_mut()?.recv_line()?;
 
             if line.split_ascii_whitespace().next() == Some(tag_str.as_str()) {
-                crate::applog::trace(&alloc::format!(
-                    "IMAP S: {} [{} untagged lines{}]",
-                    line,
-                    untagged.len(),
-                    match untagged.first() {
-                        Some(f) => alloc::format!(", first: {}", f),
-                        None => String::new(),
-                    }
-                ));
+                crate::applog::trace(&alloc::format!("IMAP S: {} [{} results]", line, untagged.len()));
                 return Ok((untagged, line));
             }
 
-            untagged.push(line);
+            if let Some(item) = read(self.stream_mut()?, line)? {
+                untagged.push(item);
+            }
         }
     }
 
@@ -709,6 +716,14 @@ impl ImapClient {
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
+fn require_ok(tagged: String) -> Result<(), ImapError> {
+    if tagged.split_ascii_whitespace().nth(1).is_some_and(|s| s.eq_ignore_ascii_case("OK")) {
+        Ok(())
+    } else {
+        Err(ImapError::ServerError(tagged))
+    }
+}
+
 /// Read one quoted field, leaving any subsequent LIST extension data alone.
 fn quoted_field(input: &str) -> Option<(String, &str)> {
     let mut value = String::new();
@@ -726,14 +741,13 @@ fn quoted_field(input: &str) -> Option<(String, &str)> {
     None
 }
 
-fn parse_list_response(line: &str) -> Option<ImapFolder> {
+fn list_fields(line: &str) -> Option<(Vec<String>, char, &str)> {
     let (kind, fields) = line.strip_prefix("* ")?.split_once(' ')?;
     if !kind.eq_ignore_ascii_case("LIST") {
         return None;
     }
     let (attributes, rest) = fields.trim_start().strip_prefix('(')?.split_once(')')?;
     let flags: Vec<String> = attributes.split_ascii_whitespace().map(String::from).collect();
-    let has_children = flags.iter().any(|f| f.eq_ignore_ascii_case("\\HasChildren"));
 
     // The delimiter can be quoted even when the mailbox name is an atom.
     let rest = rest.trim_start();
@@ -752,27 +766,65 @@ fn parse_list_response(line: &str) -> Option<ImapFolder> {
         }
         ('/', tail)
     };
-    let name_field = name_field.trim_start();
-    let name = if name_field.starts_with('"') {
-        quoted_field(name_field)?.0
-    } else {
-        let atom = name_field.split_ascii_whitespace().next()?;
-        if atom.starts_with('{') {
-            return None;
+    Some((flags, delimiter, name_field.trim_start()))
+}
+
+/// A LIST extension is a parenthesized list. Parentheses inside quoted
+/// strings (for instance an old folder name) do not affect nesting.
+fn complete_list_tail(tail: &str) -> bool {
+    if tail.is_empty() {
+        return true;
+    }
+    let Some(mut rest) = tail.strip_prefix(" (") else { return false };
+    let mut depth = 1;
+    while let Some(c) = rest.chars().next() {
+        if c == '"' {
+            let Some((_, next)) = quoted_field(rest) else { return false };
+            rest = next;
+            continue;
         }
+        rest = &rest[c.len_utf8()..];
+        if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return rest.trim().is_empty();
+            }
+        }
+    }
+    false
+}
+
+fn parse_list_response(stream: &mut TcpStream, line: String) -> Result<Option<ImapFolder>, ImapError> {
+    let Some((flags, delimiter, field)) = list_fields(&line) else { return Ok(None) };
+    let name = if field.starts_with('{') {
+        // Keep the same size bound as the line reader for quoted names.
+        let size = field.strip_prefix('{').and_then(|v| v.strip_suffix('}'))
+            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|v| v.parse::<usize>().ok()).filter(|&n| n <= 65536)
+            .ok_or_else(|| ImapError::ParseError(String::from("Invalid LIST name length")))?;
+        let bytes = stream.recv_exact(size)?;
+        if bytes.len() != size {
+            return Err(ImapError::ParseError(String::from("Incomplete LIST name")));
+        }
+        // The remainder may contain LIST extensions such as OLDNAME.
+        let tail = stream.recv_line()?;
+        if !complete_list_tail(&tail) || bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+            return Err(ImapError::ParseError(String::from("Unexpected data after LIST name")));
+        }
+        String::from_utf8(bytes)
+            .map_err(|_| ImapError::ParseError(String::from("Invalid LIST name encoding")))?
+    } else if field.starts_with('"') {
+        let Some((name, _)) = quoted_field(field) else { return Ok(None) };
+        name
+    } else {
+        let Some(atom) = field.split_ascii_whitespace().next() else { return Ok(None) };
         String::from(atom)
     };
-
-    // Determine special use
+    let has_children = flags.iter().any(|f| f.eq_ignore_ascii_case("\\HasChildren"));
     let special_use = detect_special_use(&name, &flags);
-
-    Some(ImapFolder {
-        name,
-        delimiter,
-        flags,
-        has_children,
-        special_use,
-    })
+    Ok(Some(ImapFolder { name, delimiter, flags, has_children, special_use }))
 }
 
 fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
