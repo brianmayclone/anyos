@@ -40,6 +40,11 @@ Unciv opened at 984×553 and the other three at 420×629.
   After Next unit, the game showed “2 skipping” and offered Next turn.
   The counter still read zero. The log recorded a 183 ms timeout on
   the network lock before the Store published the launcher.
+  In a third game as Arabia, clicking Next turn with both units skipping
+  advanced the counter from turn 0 (4000 BC) to turn 1 (3940 BC).
+  Both screenshots taken after the click showed two idle units and the
+  warrior selected. The log recorded five timeouts on `PRIMARY_WIFI`
+  (212, 181, 185, 177 and 180 ms).
 
 ### Store removal on 0.6.8350 (#2218)
 
