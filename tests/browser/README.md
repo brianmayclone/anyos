@@ -689,3 +689,11 @@ of the retained AC97 capture measured 439.97 Hz over 5.964 s.
 The worst retry overlapped five desktop stalls of 445 to 723 ms.
 The direct-click controls also lost frames, so these runs cannot isolate
 the cause or establish audio/video synchronization.
+
+A follow-up two-CPU run sampled the same element inside the click
+handler immediately before play(). It was still paused at zero with
+no earlier playing event. One playing event followed, then the play
+promise resolved. The player submitted 288,000 PCM frames and presented
+177 of 180 video frames with a maximum gap of 128 ms. The frame-loss
+check failed. Running check_audio separately on the captured WAV also
+found one 10 ms block below the activity threshold during playback.

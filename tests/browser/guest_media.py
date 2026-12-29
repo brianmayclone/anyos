@@ -116,16 +116,19 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     const v = document.querySelector("video");
                     console.log("clip-empty", v.readyState === v.HAVE_NOTHING,
                                 v.networkState === HTMLMediaElement.NETWORK_EMPTY, Number.isNaN(v.duration));
+                    let starts = 0;
                     const readiness = [];
                     for (const stage of ["loadedmetadata","loadeddata","canplay"]) {
                         v.addEventListener(stage, () => readiness.push(stage));
                     }
                     v.addEventListener("playing", () => {
+                        starts++;
                         console.log("clip-loaded", readiness.join(","), v.readyState >= v.HAVE_CURRENT_DATA);
                         console.log("clip-source", v.currentSrc.startsWith("blob:") ?
                             v.currentSrc === v.src : v.currentSrc === location.origin + "/media.webm");
                     });
                     v.addEventListener("click", () => {
+                        console.log("clip-click", v.paused, v.currentTime, starts);
                         v.play().then(() => console.log("clip-start", v.paused));
                     });
                     v.addEventListener("timeupdate", () => console.log("clip-time", v.currentTime));
@@ -494,6 +497,10 @@ def main():
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
                       "decoder dimensions or frame counters disagree with the native clock")
                 if args.retry_play:
+                    check(log.count(b"clip-click ") == 1 and re.search(rb"clip-click true 0 0\s", log)
+                          and log.count(b"clip-loaded ") == 1
+                          and log.index(b"clip-click ") < log.index(b"clip-loaded "),
+                          "expected the video to remain paused at zero until the click")
                     check(log.count(b"clip-blocked ") == 1 and log.count(b"clip-start false") == 1
                           and b"clip-unexpected-start" not in log and b"clip-media-error" not in log,
                           "expected one autoplay rejection and one successful retry without media errors")
