@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|clipboard|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|clipboard|clipboard-process|clipboard-replace|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
@@ -8,6 +8,8 @@ case ${3:-destruction} in
     destruction) probe=windows_child_thread.c ;;
     creation) probe=windows_child_thread_create.c ;;
     clipboard) probe=windows_clipboard_thread.c ;;
+    clipboard-replace) probe=windows_clipboard_process.c; defines=(-DCLIP_REPLACE) ;;
+    clipboard-process) probe=windows_clipboard_process.c ;;
     focus-switch) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_SWITCH) ;;
     focus-translate) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_KEYS -DFOCUS_TRANSLATE) ;;
     focus-keys) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_KEYS) ;;
@@ -30,15 +32,19 @@ if [[ ${3:-} == tray* ]]; then
     printf '%s\n' CreateIcon@28 DestroyIcon@4 >>"$tmp/user32.def"
     printf '%s\n' 'LIBRARY SHELL32.dll' EXPORTS Shell_NotifyIconW@8 >"$tmp/shell32.def"
 fi
-if [[ ${3:-} == *divide ]]; then
+if [[ ${3:-} == *divide || $probe == windows_clipboard_process.c ]]; then
     printf '%s\n' GetCommandLineW@0 GetModuleFileNameW@12 CreateProcessW@40 GetExitCodeProcess@8 >>"$tmp/kernel32.def"
 fi
 if [[ ${3:-} == raise ]]; then
     printf '%s\n' RaiseException@16 >>"$tmp/kernel32.def"
 fi
-if [[ $probe == windows_clipboard_thread.c ]]; then
+if [[ $probe == windows_clipboard_*.c ]]; then
     printf "%s\n" WaitForSingleObject@8 GetExitCodeThread@8 SetLastError@4 >>"$tmp/kernel32.def"
     printf "%s\n" OpenClipboard@4 EmptyClipboard@0 CloseClipboard@0 GetOpenClipboardWindow@0 GetClipboardOwner@0 >>"$tmp/user32.def"
+fi
+if [[ ${3:-} == clipboard-replace ]]; then
+    printf "%s\n" GlobalAlloc@8 GlobalSize@4 GlobalLock@4 GlobalUnlock@4 >>"$tmp/kernel32.def"
+    printf "%s\n" GetClipboardSequenceNumber@0 RegisterClipboardFormatW@4 IsClipboardFormatAvailable@4 GetClipboardData@4 SetClipboardData@8 >>"$tmp/user32.def"
 fi
 if [[ $probe == windows_thread_focus.c ]]; then
     printf "%s\n" Sleep@4 WaitForSingleObject@8 GetExitCodeThread@8 OutputDebugStringA@4 >>"$tmp/kernel32.def"

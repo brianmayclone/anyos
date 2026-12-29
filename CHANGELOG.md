@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [Windows clipboard test](tests/compat/windows_clipboard_data.md#opening-the-clipboard-from-a-second-process) showed that a child process could open the clipboard while its parent held it in all four combinations of 32-bit and 64-bit programs (#1115). Replacing text after the parent closed the clipboard passed all four cases.
+
 - Surf remembers which radio button had focus when tabbing back into a group with no selection (#2635).
 
 - `anyrc` preserves Unicode in ordinary and raw string literals. Programs can iterate over a borrowed string with `for c in text.chars()` or call `next()` directly (#2564).

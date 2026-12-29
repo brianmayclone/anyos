@@ -242,3 +242,76 @@ In a fresh guest on the same clean build both unrelated threads returned
 38 in each executable format. The main thread passed both checks. The
 subsequent owner tests repeated the original results, PE32+ 0 and PE32
 178. A 618 ms desktop stall preceded both launches.
+
+## Opening the clipboard from a second process
+
+Build both executables with the names shown and put them together in
+`/System/bin` on a disposable guest. Run each with a trailing plus sign.
+Without that argument the program acts as a child.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh hold32.exe hold64.exe clipboard-process
+wxe run /System/bin/hold64.exe +
+wxe run /System/bin/hold32.exe +
+```
+
+The parent opens the clipboard for its hidden popup and starts a child.
+The child checks whether `GetOpenClipboardWindow` is nonzero and tries
+to open the clipboard for a different popup. It returns 16 for a null
+opening window or 32 for a nonzero one, plus 1 if opening succeeded.
+On failure it checks for error 5. On success it verifies its own opening
+window and closes the clipboard. Neither program writes data.
+
+The parent checks that its opening window survived, closes the clipboard
+and launches another child of the same width. This control must return
+17. The parent then reopens and closes the clipboard itself. It repeats
+the pair first for PE32 and then for PE32+ children. In each two-bit
+group, bit 0 means the first child could open the clipboard during the
+hold and bit 1 means it saw a null opening window. PE32 occupies the low
+two bits. A nonzero handle alone would not prove its identity.
+
+On 29 December 2026 both parents exited 15 on clean 0.6.8375
+(`6fe6ecbe7f40`, offline, four vCPUs, 4 GiB). No private WXE changes
+were included.
+
+| Parent | Child | During hold | After close |
+| --- | --- | ---: | ---: |
+| PE32+ | PE32 | 17 | 17 |
+| PE32+ | PE32+ | 17 | 17 |
+| PE32 | PE32 | 17 | 17 |
+| PE32 | PE32+ | 17 | 17 |
+
+Every child saw a null opening window and successfully opened and closed
+the clipboard. The parent still saw its own opening window after each
+first child exited. These results concern exclusion between processes,
+separate from cleanup when a thread exits inside one process (#1115).
+They do not test ownership after emptying, concurrent writes or Word.
+
+### Replacement after the parent closes the clipboard
+
+For this separate #1115 control, build a fresh pair with the following
+command. It replaces the guest clipboard. Use the same two launch commands
+with a trailing plus sign in a fresh offline overlay.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh hold32.exe hold64.exe clipboard-replace
+```
+
+The parent sets a registered marker format and Unicode text A. It checks
+its own ownership, marker availability, text including NUL and a stable
+sequence number across a read. Only after the parent closes the clipboard
+does the child open it, check A and replace it with B. Child status 18
+requires the child's own window to be the owner after closing.
+
+After the child exits the parent checks whether its original owner handle
+is still reported, then requires a changed sequence number and text B.
+Another read must leave the new number stable. The two bits per child
+width flag a retained parent handle and a retained marker respectively.
+The check does not require the child's window to remain valid after exit.
+
+On 29 December 2026 both parents returned 0 and all four children
+returned 18 on stock clean 0.6.8375 (`6fe6ecbe7f40`, four vCPUs, 4 GiB).
+All four combinations passed. The old owner handle and marker were gone
+and the parent read B. The guest logged desktop stalls of 545 ms during
+the first parent and 596 ms between parents. This sequential replacement
+does not exercise the overlapping opens above.

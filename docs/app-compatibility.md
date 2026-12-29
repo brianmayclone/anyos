@@ -371,6 +371,12 @@ On 0.6.8375 the [clipboard owner test](../tests/compat/windows_clipboard_data.md
 passed on PE32+. PE32 retained a destroyed owner and denied reopening
 after a worker returned with the clipboard open (#1115). Both widths
 preserved the main thread’s open clipboard when unrelated workers exited.
+In a [separate process test](../tests/compat/windows_clipboard_data.md#opening-the-clipboard-from-a-second-process)
+all four PE32 and PE32+ parent and child combinations allowed the child
+to open the clipboard while the parent held it.
+[Sequential replacement](../tests/compat/windows_clipboard_data.md#replacement-after-the-parent-closes-the-clipboard)
+passed all four combinations. The parent read the new text and no longer
+saw its previous owner handle or registered marker.
 
 In the [clipboard tests](../tests/compat/windows_clipboard_data.md#guest-results-on-28-december-2026) on anyOS 0.6.7900, text crossed process boundaries in both Windows widths. Other Windows processes could not retrieve file lists or bitmaps after the writer exited (#2522). Both widths read synthetic confidential text. The first PE32 job test stopped before the child started because CreateJobObjectW was missing. A PE32+ parent verified text restrictions for both child widths. The native client probe with `47d941d4f2` rejected a one-line buffer, preserved both URIs after an oversized write and transferred exactly 65536 bytes.
 
