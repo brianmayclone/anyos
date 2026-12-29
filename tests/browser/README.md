@@ -841,6 +841,18 @@ Only the host test forced the late update. Playback quality remained
 below the required thresholds, with seven dropped frames in the
 buffering run and 21 in the completed seek run.
 
+The ended handler also compares currentTime with the finite duration
+before logging either number. This comparison has no tolerance for an
+overshoot. The separate 5.9–6.1 s check allows for encoder delay in the
+six-second fixture.
+
+On the same guest, Surf 0.6.8499 with `--progressive` reported a last
+timeupdate of 5.869 s and `clip-end true 6 6 true`. The two screenshots
+showed frames 57 and 114. The player presented all 180 frames with a
+maximum gap of 49 ms and submitted 288,000 PCM frames. The AC97 capture
+measured 439.83 Hz over 6.000 s. This run used a local test pattern
+without an induced stall. It did not measure audio/video alignment.
+
 ## Local playback with separate video and audio tracks (#771)
 
 The `--progressive` case in [guest_media.py](guest_media.py) generates

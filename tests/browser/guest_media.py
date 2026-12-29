@@ -140,7 +140,8 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         const q = v.getVideoPlaybackQuality();
                         console.log("clip-frames", v.videoWidth, v.videoHeight,
                                     q.totalVideoFrames, q.droppedVideoFrames);
-                        console.log("clip-end", v.paused, v.currentTime);
+                        console.log("clip-end", v.paused, v.currentTime, v.duration,
+                                    Number.isFinite(v.duration) && v.currentTime <= v.duration);
                     });
                     console.log("clip-ready", v.canPlayType("video/webm"));
                     </script>"""
@@ -551,7 +552,7 @@ def main():
                        rb"pcm_frames=(\d+) max_gap_ms=(\d+)\s")
             match = re.search(pattern, guest.wait(pattern, 30))
             if args.javascript:
-                guest.wait(rb"clip-end true [0-9.]+\s", 5)
+                guest.wait(rb"clip-end true [^\r\n]+ (?:true|false)\s", 5)
                 if args.mse:
                     guest.wait(rb"clip-reset abort,emptied,timeupdate 0 closed 0 0 true", 5)
                 log = guest.log.read_bytes()
@@ -574,8 +575,11 @@ def main():
                 check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
                       "decoder metadata or readiness event missing before playing")
                 # Muxed WebM may include a few milliseconds of encoder delay.
-                end = re.search(rb"clip-end true ([0-9.]+)\s", log)
+                end = re.search(rb"clip-end true ([0-9.]+) ([0-9.]+) (true|false)\s", log)
                 check(end and 5.9 <= float(end[1]) <= 6.1, "incorrect final currentTime")
+                check(end[3] == b"true" and 5.9 <= float(end[2]) <= 6.1,
+                      "ended exceeded the finite clip duration or lost duration metadata")
+                print(end[0].decode().strip())
                 durations = re.findall(rb"clip-time [0-9.]+ ([0-9.]+)\s", log[:end.start()])
                 check(any(5.9 <= float(d) <= 6.1 for d in durations), "missing finite clip duration")
                 check(b"clip-past-end " not in log, "timeupdate exceeded finite duration")
