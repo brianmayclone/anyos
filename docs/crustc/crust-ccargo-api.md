@@ -401,6 +401,25 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Borrowing the rest of a slice
+
+On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+ran three [pattern probes](../../tools/anyrc-hosttests/tests/patterns.rs)
+with `acargo run --format elf`, `ccargo` 0.2.0 and `anyrc` 0.1.0 for #2498.
+All three printed `OK`. The recursive string test passed the remainder of
+`["!", ref rest @ ..]` to the same function as a slice of strings.
+Two integer tests checked explicit and implicit middle slices, including
+an empty middle. The explicit test also took the fallback arm for a
+one-element slice.
+
+Eight [compile-only cases](../../libs/anyrc_tests/tests/05_typeck.rs)
+used `acargo build`. A two-element array with an empty middle and a
+mutable reborrow through `&mut &mut [u8]` compiled. The compiler rejected
+two fixed elements on both `[u8; 1]` and `&&[u8; 1]`, an exact-length
+mismatch, two rests, and mutable reborrows through `&&mut [u8]` and
+`&mut &[u8]`. These checks leave const-generic lengths and the type of
+a by-value array remainder open. No physical hardware was tested.
+
 ### Encoding a character into a UTF-8 buffer
 
 On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)

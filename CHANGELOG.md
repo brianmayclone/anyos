@@ -168,7 +168,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Rust programs built with `acargo` can call `char::to_lowercase` directly or pass it as a function argument. Calling `next()` yields Unicode 17.0.0 lowercase characters. Iteration with `chars().flat_map(...)` remains unreliable.
 - On x86-64, Rust programs built with `acargo` can query CPU features by leaf and subleaf through `core::arch::x86_64::__cpuid_count`.
 - Rust programs built with `acargo` can construct and match unit and tuple enum variants through aliases such as `use State::Count as Total`. The compiler rejects patterns from a different known enum even when the variant names match.
-- **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It also recognises the remaining slice in patterns such as `[first, rest @ ..]`.
+- **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It recognises both `rest @ ..` and `ref rest @ ..` in slice patterns and checks known array lengths through nested references.
 
 ## 0.6.7867 (2026-12-28)
 
