@@ -183,8 +183,8 @@ fn run_frame(resume: &mut bool) -> u32 {
             if tmp[0] == compositor::RESP_FULLSCREEN_EXITED {
                 tmp[0] = compositor::EVT_FULLSCREEN_EXIT;
             }
-            // Let the field's callback choose focus before reading the next key.
-            let boundary = keys::tab_boundary(st, &all_events, &tmp);
+            // Let callbacks choose the focus before reading the next key.
+            let boundary = keys::boundary(st, &all_events, &tmp);
             all_events.push(tmp);
             if boundary {
                 *resume = true;

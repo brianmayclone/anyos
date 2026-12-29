@@ -11,9 +11,21 @@ use crate::event_loop::menus::{combo_row, dismiss_popup, forward_popup_key, open
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
+/// The next key has to wait until the callbacks of this one have run.
+pub(super) fn boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
+    shortcut(ev) || tab_boundary(st, events, ev)
+}
+
+/// A shortcut may move the focus, as Ctrl+L in a browser. What is typed after
+/// it belongs there, even if all keys arrive at once after a delay.
+fn shortcut(ev: &[u32; 5]) -> bool {
+    // Ctrl with Alt is AltGr, which writes letters.
+    ev[0] == compositor::EVT_KEY_DOWN && ev[4] & (control::MOD_CTRL | control::MOD_ALT) == control::MOD_CTRL
+}
+
 /// A queued click or earlier key can change focus before Tab is dispatched.
 /// Only the focused field can consume Tab. This check just bounds the batch.
-pub(super) fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
+fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
     if ev[0] != compositor::EVT_KEY_DOWN || ev[2] != control::KEY_TAB || ev[4] & !control::MOD_SHIFT != 0 {
         return false;
     }

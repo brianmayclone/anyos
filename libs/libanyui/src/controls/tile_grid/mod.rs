@@ -169,10 +169,6 @@ impl TileGrid {
         if lifted {
             crate::draw::draw_shadow_rounded_rect(surface, x, y, w, h, corner as i32, 0, scale_i32(3), scale_i32(10), 70);
         }
-        if base.focused && self.current == tile && !lifted {
-            let palette = super::chrome::flat_field_palette(0, false, true, false);
-            super::chrome::draw_focus(surface, x, y, w, h, corner, palette);
-        }
         if !adding || lit {
             crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, if lit { tc.control_hover } else { tc.card_bg });
         }
@@ -196,6 +192,12 @@ impl TileGrid {
             }
         }
         crate::draw::draw_rounded_border(surface, x, y, w, h, corner, if lit { tc.input_border } else { tc.card_border });
+        if base.focused && self.current == tile && !lifted {
+            // Around the picture, which would cover a ring inside.
+            for out in 1..=scale(3) {
+                crate::draw::draw_rounded_border(surface, x - out as i32, y - out as i32, w + 2 * out, h + 2 * out, corner + out, tc.accent);
+            }
+        }
 
         let size = crate::draw::scale_font(NAME_SIZE);
         let measure = |s: &str| crate::draw::text_size_at(s.as_bytes(), size).0;
