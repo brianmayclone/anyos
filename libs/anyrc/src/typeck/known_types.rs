@@ -273,6 +273,33 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    pub(super) fn volatile_read_type(&mut self, callee: &HirExpr, args: &[HirExpr]) -> TyKind {
+        let [arg] = args else {
+            self.error(callee.span, "read_volatile requires one pointer");
+            return TyKind::Error;
+        };
+        let arg_ty = self.check_expr(arg);
+        let element = match self.shallow_resolve(arg_ty) {
+            TyKind::RawPtr(inner, _) | TyKind::Ref(inner, _) => *inner,
+            other if Self::is_deferred_ty(&other) => self.fresh_infer(InferKind::General),
+            _ => {
+                self.error(arg.span, "read_volatile requires a pointer");
+                return TyKind::Error;
+            }
+        };
+        if let HirExprKind::Path(path) = &callee.kind {
+            if let Some(segment) = path.segments.last() {
+                let types = self.type_args_from_segment(segment);
+                match types.as_slice() {
+                    [] => {}
+                    [expected] => self.unify(expected, &element, callee.span),
+                    _ => self.error(callee.span, "read_volatile expects one type argument"),
+                }
+            }
+        }
+        element
+    }
+
     pub(super) fn intrinsic_call_return_type(&mut self, path_str: &str) -> Option<TyKind> {
         if let Some(ty) = Self::primitive_from_bytes_return_type(path_str) {
             return Some(ty);

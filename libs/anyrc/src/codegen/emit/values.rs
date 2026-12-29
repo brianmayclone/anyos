@@ -41,7 +41,7 @@ fn unsigned(condition: CondCode) -> CondCode {
 
 impl CodeEmitter<'_> {
     /// Loads the value at an address into a register.
-    fn load_typed(&mut self, dst: Reg, base: Reg, offset: i32, ty: &TyKind, size: i32) {
+    pub(super) fn load_typed(&mut self, dst: Reg, base: Reg, offset: i32, ty: &TyKind, size: i32) {
         match number_size(ty) {
             Some(size) if size < 8 && is_signed(ty) => {
                 self.asm.movsx_rm_sized(dst, base, offset, size)

@@ -1254,6 +1254,10 @@ impl<'a> TypeChecker<'a> {
                             self.unify(&lhs_ty, &rhs_ty, args[1].span);
                             return lhs_ty;
                         }
+                        "core::ptr::read_volatile" | "std::ptr::read_volatile" => {
+                            self.check_expr(callee);
+                            return self.volatile_read_type(callee, args);
+                        }
                         "core::str::from_utf8" if args.len() == 1 => {
                             let arg_ty = self.check_expr(&args[0]);
                             let expected = TyKind::Ref(

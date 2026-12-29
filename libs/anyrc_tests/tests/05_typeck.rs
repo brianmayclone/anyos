@@ -6613,3 +6613,26 @@ fn if_function_items_require_matching_signatures() {
         "#), "type mismatch");
     }
 }
+
+#[test]
+fn volatile_read_keeps_the_pointee_type() {
+    assert_type_error(r#"
+        fn bad(ptr: *const u32) -> bool { unsafe { core::ptr::read_volatile(ptr) } }
+    "#, "type mismatch");
+}
+
+#[test]
+fn volatile_read_preserves_the_byte_array_length() {
+    assert_type_error(r#"
+        fn bad(ptr: *const u32) {
+            let [a, b] = unsafe { core::ptr::read_volatile(ptr) }.to_le_bytes();
+        }
+    "#, "array pattern requires exactly 2 elements, found 4");
+}
+
+#[test]
+fn volatile_read_checks_the_explicit_element_type() {
+    assert_type_error(r#"
+        fn bad(ptr: *const u32) { unsafe { core::ptr::read_volatile::<u8>(ptr); } }
+    "#, "type mismatch");
+}
