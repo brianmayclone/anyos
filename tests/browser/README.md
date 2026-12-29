@@ -1049,3 +1049,22 @@ Screenshots showed frames 141 and 179. Surf presented 123 frames,
 dropped none, reported a maximum gap of 57 ms and submitted 199,392
 PCM frames. The whole capture passed the tone check at 439.73 Hz over
 4.159 s. The run failed because the pause window again had zero frames.
+
+### Picture and tone timing on Surf 0.6.8499
+
+One local `guest_av_sync.py --trace trace.json` run on anyOS 0.6.8375
+(6fe6ecbe7f40, four virtual CPUs, libanyui 14a76424cf9d) used a 12 s
+VP9/Opus clip with a white flash and a 1 kHz tone for the first 100 ms
+of each second. The host sampled both screen pages and estimated tone
+onsets from the growth of the AC97 WAV file.
+
+The trace contained 4,900 screen samples and 12 tone onsets. One screen
+page was already white at the first sample, so the first flash had no
+measured rising edge. For pulses 2 through 12 the picture followed the
+estimated tone by 6 to 11 ms, rounded to milliseconds. The median was
+10 ms, within the 80 ms limit. Surf presented 360 frames, dropped none
+and reported a largest frame gap of 41 ms.
+
+This measures uninterrupted playback in the VM. It leaves the first
+pulse, physical output latency and audio during a seek pause
+unverified.
