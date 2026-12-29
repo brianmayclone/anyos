@@ -343,6 +343,22 @@ failures it still held 1 at stage 3 even though Marker was missing.
 In the two passing runs neither view held a counter after either
 removal. Only these runs reached stage 4.
 
+To separate installation and removal across boots, pass `--stage`
+as the only argument to a single-order caller. After exit 0, sync and
+restart the same disposable guest. Run the same caller with `--resume`.
+It reopens the existing key, checks Keep, both SOFTWARE views, Marker
+and both local feature states before removing a product. Trace stage
+`R` reports the counters on restart. With no arguments the probe still
+performs both phases in one process.
+
+On two separate clean 0.6.8685 overlays, `shared-shared.exe` and
+`partner-partner.exe` both returned 0 for installation. The former
+retained a count of 1 only in the 32-bit view at stages 2, R and 3
+and exited 110 on removal. The latter retained a count of 1 only in
+the 64-bit view and exited 111. These cases cover one existing counter
+at a time. They do not cover simultaneous counters, the mixed-content
+flag or rollback.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with

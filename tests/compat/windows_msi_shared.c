@@ -84,47 +84,78 @@ static void trace(char stage) {
 #define trace(stage) ((void)0)
 #endif
 
-void mainCRTStartup(void) {
-    H key;
-    U disposition;
-    CHECK(!RegCreateKeyExW(MACHINE, path, 0, 0, 0, 0xf003f, 0, &key, &disposition));
-    CHECK(disposition == 1);
-    // Keep the key nonempty even if MSI removes its last authored value.
-    static const W guard[] = L"unrelated";
-    CHECK(!RegSetValueExW(key, L"Keep", 0, 1, guard, sizeof guard));
 #ifdef TWO_PRODUCTS
-    static const W partner[] = L"{A8ED80E3-0791-437A-B026-F45F43465C6C}";
-    // Select a single order on a fresh disk when a failure would
-    // prevent the next iteration or leave registration state behind.
+// Select a single order on a fresh disk when a failure would
+// prevent the next iteration or leave registration state behind.
 #ifndef ORDER_MASK
 #define ORDER_MASK 3
 #endif
 #if ORDER_MASK < 1 || ORDER_MASK > 3
 #error Expected bit 0 for product first or bit 1 for partner first
 #endif
+API const W *GetCommandLineW(void);
+
+static int trailing(const W *text, const W *suffix) {
+    U n = 0, m = 0;
+    while (text[n]) ++n;
+    while (suffix[m]) ++m;
+    if (m > n) return 0;
+    for (U i = 0; i < m; ++i)
+        if (text[n - m + i] != suffix[i]) return 0;
+    return 1;
+}
+#endif
+
+void mainCRTStartup(void) {
+    H key;
+    // Keep the key nonempty even if MSI removes its last authored value.
+    static const W guard[] = L"unrelated";
+#ifdef TWO_PRODUCTS
+    static const W partner[] = L"{A8ED80E3-0791-437A-B026-F45F43465C6C}";
+    int stage = trailing(GetCommandLineW(), L" --stage");
+    int resume = trailing(GetCommandLineW(), L" --resume");
+    CHECK(!(stage || resume) || ORDER_MASK != 3);
+    if (resume) {
+        CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
+        CHECK(matches(key, L"Keep", guard, sizeof guard));
+    } else
+#endif
+    {
+        U disposition;
+        CHECK(!RegCreateKeyExW(MACHINE, path, 0, 0, 0, 0xf003f, 0, &key, &disposition));
+        CHECK(disposition == 1);
+        CHECK(!RegSetValueExW(key, L"Keep", 0, 1, guard, sizeof guard));
+    }
+#ifdef TWO_PRODUCTS
     for (U reverse = 0; reverse < 2; ++reverse) {
         if (!(ORDER_MASK & (1u << reverse))) continue;
         const W *first = reverse ? partner : product;
         const W *last = reverse ? product : partner;
-        CHECK(missing(key));
-        static const W partner_path[] = L"C:\\partner.msi";
+        if (!resume) {
+            CHECK(missing(key));
+            static const W partner_path[] = L"C:\\partner.msi";
 #ifdef INSTALL_PARTNER_FIRST
-        const W *start = partner_path, *next = package;
+            const W *start = partner_path, *next = package;
 #else
-        const W *start = package, *next = partner_path;
+            const W *start = package, *next = partner_path;
 #endif
-        VIEWS(0, 0);
-        trace('0');
-        CHECK(!MsiInstallProductW(start, 0));
-        VIEWS(start == package, start == partner_path);
-        trace('1');
-        CHECK(matches(key, L"Marker", final, sizeof final));
-        CHECK(!MsiInstallProductW(next, 0));
+            VIEWS(0, 0);
+            trace('0');
+            CHECK(!MsiInstallProductW(start, 0));
+            VIEWS(start == package, start == partner_path);
+            trace('1');
+            CHECK(matches(key, L"Marker", final, sizeof final));
+            CHECK(!MsiInstallProductW(next, 0));
+        }
         VIEWS(1, 1);
-        trace('2');
+        trace(resume ? 'R' : '2');
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(MsiQueryFeatureStateW(first, L"Main") == 3);
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
+        if (stage) {
+            CHECK(!RegCloseKey(key));
+            ExitProcess(0);
+        }
         CHECK(!MsiConfigureProductExW(first, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
