@@ -165,7 +165,7 @@ impl World {
         match cart.trip {
             Trip::Out => {
                 self.drop_off(&mut cart, drone);
-                let far = cart.until - cart.since;
+                let far = cart.until.saturating_sub(cart.since);
                 (cart.trip, cart.since, cart.until) = (Trip::Back, self.now, self.now + far);
             }
             _ => {
