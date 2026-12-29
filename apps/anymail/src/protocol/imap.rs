@@ -498,21 +498,13 @@ impl ImapClient {
     /// Create a new folder.
     pub fn create_folder(&mut self, folder: &str) -> Result<(), ImapError> {
         let cmd = alloc::format!("CREATE \"{}\"", escape_imap(folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Delete a folder.
     pub fn delete_folder(&mut self, folder: &str) -> Result<(), ImapError> {
         let cmd = alloc::format!("DELETE \"{}\"", escape_imap(folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Rename a folder.
@@ -522,11 +514,7 @@ impl ImapClient {
             escape_imap(old_name),
             escape_imap(new_name)
         );
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Append a message to a folder (e.g., save to Sent or Drafts).

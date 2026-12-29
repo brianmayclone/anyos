@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail requires confirmation from the IMAP server before reporting a folder change as successful (#2642).
+
 - `anyrc` now points to each invalid fixed array length inside `vec!` separately and highlights the full expression in calculations such as `cap * max` (#2618).
 
 - anyMail stops an IMAP move if copying or marking the messages fails and skips deletion when no messages are selected (#2639).

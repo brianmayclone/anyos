@@ -861,3 +861,63 @@ fn move_fallback_drops_connection_if_copy_is_interrupted() {
     assert!(!client.is_connected());
     assert!(client.selected_folder.is_none());
 }
+
+fn check_folder_updates(
+    response: &str,
+    check: impl Fn(&imap::ImapClient, Result<(), imap::ImapError>),
+) {
+    for verb in ["CREATE", "DELETE", "RENAME"] {
+        let target = if verb == "RENAME" {
+            " \"Team \\\\ Beta\""
+        } else {
+            ""
+        };
+        let mut client = mailbox(&format!(
+            "> A0002 {verb} \"Team \\\"A\\\"\"{target}\r\n{response}"
+        ));
+        client.selected_folder = Some("INBOX".into());
+        let result = match verb {
+            "CREATE" => client.create_folder("Team \"A\""),
+            "DELETE" => client.delete_folder("Team \"A\""),
+            _ => client.rename_folder("Team \"A\"", "Team \\ Beta"),
+        };
+        check(&client, result);
+    }
+}
+
+#[test]
+fn folder_updates_ignore_status_words_in_explanations() {
+    check_folder_updates(
+        "* 3 EXISTS\r\nA0002 ok BAD and NO are text\r\n",
+        |client, result| {
+            assert!(result.is_ok());
+            assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
+        },
+    );
+}
+
+#[test]
+fn folder_updates_require_an_exact_success_status() {
+    for status in ["no", "bAd", "OKAY"] {
+        let reply = format!("A0002 {status} refused");
+        check_folder_updates(
+            &format!("A00020 OK unrelated\r\n{reply}\r\n"),
+            |client, result| {
+                assert!(matches!(result, Err(imap::ImapError::ServerError(line)) if line == reply));
+                assert!(client.is_connected());
+                assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
+            },
+        );
+    }
+}
+
+#[test]
+fn folder_updates_drop_interrupted_responses() {
+    for response in ["A0002 OK partial", "* 3 EXISTS\r\n"] {
+        check_folder_updates(response, |client, result| {
+            assert!(result.is_err());
+            assert!(!client.is_connected());
+            assert!(client.selected_folder.is_none());
+        });
+    }
+}
