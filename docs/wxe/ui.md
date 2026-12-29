@@ -151,7 +151,29 @@ contained any pixels of its respective test color.
 
 This case covers process-wide termination after an application exception.
 Only the normal return case above tests repainting by a surviving thread.
-Neither case triggers a processor fault.
+
+### Processor fault in the first window thread
+
+Build with `bash tests/compat/build-pe-child-thread.sh div32.exe div64.exe divide`.
+Install both in `/System/bin` and run each with a trailing plus argument,
+for example `wxe run /System/bin/div32.exe +`. The Windows parent starts
+the same executable without the plus and checks its process exit code.
+After SIBLING_BOTH the child worker logs SIBLING_DIVIDE and executes an
+x86 integer division with a zero divisor. The program installs no handler.
+
+On 29 December 2026 both parents returned 0 on a fresh offline overlay
+of the same 0.6.8375 image. This requires `GetExitCodeProcess` to report
+`0xc0000094` for the child. Both worker faults appeared in the guest log.
+All four native hosts exited 0. Each popup had 38,400 pixels of its
+expected color before the fault and zero of that color in the same area
+two seconds after the command completed.
+
+An earlier direct launch without the Windows parent failed our initial
+exit check in both widths. The native launcher reported 136 while the
+WXE exception log recorded `0xc0000094`. Both windows disappeared in each
+run. The first direct run also logged a 174 ms PRIMARY_WIFI spin timeout
+before SIBLING_DIVIDE and the guest reported desktop stalls of 1,121
+and 720 ms (#2563). We did not measure cleanup latency.
 
 ## Display scaling
 

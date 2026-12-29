@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Compare native output at each marker. The first owner deliberately
-// leaves its popup open on return or raises an unhandled application exception.
+// leaves its popup open on return or triggers an unhandled exception.
 #include <windows.h>
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 
@@ -44,6 +44,12 @@ static DWORD WINAPI owner(void *arg) {
     OutputDebugStringA("SIBLING_RAISE\n");
     RaiseException(0xe0000042, 0, 0, NULL);
     ExitProcess(201);
+#elif defined(SIBLING_DIVIDE)
+    OutputDebugStringA("SIBLING_DIVIDE\n");
+    // Execute x86 DIV rather than relying on undefined C division by zero.
+    unsigned low = 5, high = 0;
+    __asm__ volatile ("divl %%ecx" : "+a"(low), "+d"(high) : "c"(0) : "cc");
+    ExitProcess(203);
 #else
     return 37;
 #endif
@@ -55,7 +61,34 @@ static void capture(const char *marker) {
     pump(2500);
 }
 
+#ifdef SIBLING_DIVIDE
+// Query the Windows exit status separately from the native launcher.
+static int parent(void) {
+    WCHAR path[MAX_PATH], line[] = L"probe.exe";
+    STARTUPINFOW startup = {.cb = sizeof startup};
+    PROCESS_INFORMATION process;
+    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+    CHECK(length && length < MAX_PATH);
+    CHECK(CreateProcessW(path, line, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process));
+    CHECK(WaitForSingleObject(process.hProcess, 30000) == WAIT_OBJECT_0);
+    DWORD code;
+    CHECK(GetExitCodeProcess(process.hProcess, &code));
+    CHECK(CloseHandle(process.hThread) && CloseHandle(process.hProcess));
+    if (code != EXCEPTION_INT_DIVIDE_BY_ZERO) {
+        return code == 136 ? 205 : 204;
+    }
+    return 0;
+}
+#endif
+
 int main(void) {
+#ifdef SIBLING_DIVIDE
+    const WCHAR *line = GetCommandLineW();
+    while (*line) {
+        if (line[0] == ' ' && line[1] == '+' && !line[2]) return parent();
+        ++line;
+    }
+#endif
     WNDCLASSW cls = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL),
                      .lpszClassName = name};
     CHECK(RegisterClassW(&cls));
@@ -69,7 +102,7 @@ int main(void) {
     capture("SIBLING_BOTH\n");
     CHECK(SetEvent(finish));
     CHECK(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
-#ifdef SIBLING_RAISE
+#if defined(SIBLING_RAISE) || defined(SIBLING_DIVIDE)
     // A worker-only exit is distinguishable from termination of the process.
     capture("SIBLING_SURVIVED\n");
     return 202;
