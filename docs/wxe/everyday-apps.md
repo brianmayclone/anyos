@@ -119,10 +119,43 @@ to (738, 554) in the 1024×768 captures.
 The guest cursor log showed (500, 390) at rest and (523, 390) by
 the end of the last burst. These sparse samples show guest pointer
 movement. Delivery to Xonotic remains unverified. No sustained turn
-was visible. Check relative input delivery with the matching kernel
-and window helper next. The process exited with status 0. The guest
+was visible. The process exited with status 0. The guest
 reported one 194 ms spin timeout and three desktop stalls of up to
 1.084 seconds.
+
+#### Xonotic click and keyboard controls
+
+We repeated the zero-bot test with the same WXE on another fresh
+offline overlay. We added `+exec viewprobe.cfg` before `+map warfare`.
+The local test configuration bound J to `+right`, K to `+left`, I to
+`vid_mouse 0` and U to `vid_mouse 1`. The console initially reported
+`vid_mouse` as 1. Echo markers confirmed execution of both toggle
+commands during play.
+
+Starting at (500, 390), we sent absolute pointer positions with x
+values 600, 700, 600 and 500 at y=390. We repeated this after a left
+click and again after pressing I and U. Finally we selected QEMU
+mouse 2 and sent horizontal moves of +100, +100, −100 and −100.
+We took a screenshot two seconds after each move.
+
+All four sequences gave the same horizontal direction readings from
+`r_speeds`. The first three samples showed (0.000, 1.000) and the
+last showed (−0.001, 1.000). For each step we compared the pixels
+with all channels above 120 in the half-open rectangle (773, 584)
+to (945, 592). The masks matched across the four sequences, with
+445 pixels in the first three steps and 422 in the fourth. Guest
+cursor samples included both (500, 390) and (600, 390).
+
+Holding J and then K for 400 ms each changed the direction to
+(0.962, −0.272) and then (−0.096, 0.995). Keyboard turning worked.
+Neither the click nor toggling mouse input restored sustained mouse
+turning. The samples cannot establish which motion events reached the
+game. The process exited with status 0 after Alt+F4. Seven desktop
+stalls reached up to 735 ms.
+
+Both camera checks predate the raw mouse input change in `0e070485d0`.
+Repeat the same controls with a matching WXE, kernel and window helper
+before drawing conclusions about the current build.
 
 #### Xonotic sound on Warfare
 
