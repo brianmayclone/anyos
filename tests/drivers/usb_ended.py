@@ -18,8 +18,7 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
 from run import Guest
-from download import guest_parser
-from probe_disk import make_disk
+from probe_disk import make_disk, probe_parser
 sys.path.append(str(REPO / "tests/drivers"))
 from bt_radio import (BULK, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, SET_CONFIG)
 from fat_files import add, files
@@ -120,7 +119,7 @@ def boot(args, disk, log, tmp, extra):
         args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1200", "-smp", "2", "-display", "none", "-vga", "std",
         "-fw_cfg", "name=opt/org.anyos/verbose,string=1",
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
-        "-drive", f"id=os,if=none,format=raw,file={disk},snapshot=on,cache=unsafe",
+        "-drive", f"id=os,if=none,format=qcow2,file={disk},snapshot=on,cache=unsafe",
         "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-nic", "none", "-no-reboot",
         "-device", "qemu-xhci,id=usb", *extra,
         "-serial", f"file:{log}", "-monitor", f"unix:{tmp}/monitor,server=on,wait=off",
@@ -236,10 +235,9 @@ def intact(image, content, rounds):
 
 
 def main():
-    parser = guest_parser(__doc__)
+    parser = probe_parser(__doc__)
     parser.add_argument("device", choices=("printer", "camera", "stick"))
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--work", type=Path, default=REPO / "build")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix=f"usb-ended-{args.device}-", dir=args.work))
     print("Logs in", work, flush=True)
