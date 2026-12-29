@@ -123,6 +123,7 @@ fn main() {
     check_batch_moves(&base, accounts[1]);
     check_copy_slot(&base, accounts[0]);
     check_new_messages(&base);
+    check_draft_changes(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -359,4 +360,75 @@ fn check_new_messages(base: &str) {
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().any(|m| m.uid == 40 && m.subject == "Earlier"));
     anyos_std::println!("MAIL_NEW_MESSAGE_OK");
+}
+
+fn check_draft_changes(base: &str) {
+    let account = "00000006";
+    assert!(maildir::ensure_dirs(base, account));
+    let index = maildir::index_path(base, account, "Drafts");
+    let raw = b"Subject: Original\r\n\r\nbody";
+    for uid in [7, 8] {
+        let row = mime::draft_summary(raw, uid, "first".into());
+        maildir::save_new_message(base, account, "Drafts", row, raw, Some(uid)).unwrap();
+    }
+    let edited = b"Subject: Longer subject\r\nMessage-ID: <edited@example.invalid>\r\nTo: a@example.invalid\r\n\r\nnew";
+    let row = mime::draft_summary(edited, 7, "second".into());
+    assert!(!maildir::change_draft(base, account, 8, Some((&row, edited))));
+    assert!(!maildir::change_draft(base, account, 9, None));
+    assert!(maildir::change_draft(base, account, 7, Some((&row, edited))));
+    let rows = maildir::load_index(&index);
+    assert_eq!(rows.len(), 2);
+    let saved = rows.iter().find(|r| r.uid == 7).unwrap();
+    assert_eq!(saved.subject, row.subject);
+    assert_eq!(saved.message_id, row.message_id);
+    assert_eq!(saved.to[0].address, "a@example.invalid");
+    assert_eq!(saved.date, "second");
+    let path = maildir::message_path(base, account, "Drafts", 7);
+    assert_eq!(maildir::load_message(&path).unwrap(), edited);
+    // Duplicate metadata makes the second DELETE ambiguous. The first
+    // DELETE must be rolled back, both on update and on removal.
+    let db_path = alloc::format!("{base}/accounts/{account}/mailindex.db");
+    let db = libdb_client::Database::open(&db_path).unwrap();
+    db.exec("INSERT INTO msg_meta (folder, uid, flags) VALUES ('Drafts', 7, 999)").unwrap();
+    db.flush().unwrap();
+    drop(db);
+    assert!(!maildir::change_draft(base, account, 7, Some((&row, raw))));
+    assert!(!maildir::change_draft(base, account, 7, None));
+    assert_eq!(maildir::load_message(&path).unwrap(), edited);
+    assert_eq!(maildir::load_index(&index).len(), 2);
+    let db = libdb_client::Database::open(&db_path).unwrap();
+    assert_eq!(db.exec("DELETE FROM msg_meta WHERE folder = 'Drafts' AND uid = 7 AND flags = 999").unwrap(), 1);
+    db.flush().unwrap();
+    drop(db);
+    assert!(maildir::change_draft(base, account, 7, None));
+    assert!(!maildir::change_draft(base, account, 7, None));
+    assert!(maildir::load_message(&path).is_none());
+    let rows = maildir::load_index(&index);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].uid, 8);
+    assert_eq!(rows[0].subject, "Original");
+    assert_eq!(maildir::load_message(&maildir::message_path(base, account, "Drafts", 8)).unwrap(), raw);
+    // A quoted subject must either round-trip or leave the old entry intact.
+    let neighbor = b"Subject: Neighbor\r\nMessage-ID: <neighbor@example.invalid>\r\n\r\nuntouched";
+    let mut other = mime::draft_summary(neighbor, 9, "fourth".into());
+    other.flags |= FLAG_FLAGGED;
+    let flags = other.flags;
+    maildir::save_new_message(base, account, "Drafts", other, neighbor, Some(9)).unwrap();
+    let quoted = b"Subject: Editor's copy\r\n\r\nquoted";
+    let row = mime::draft_summary(quoted, 8, "third".into());
+    let accepted = maildir::change_draft(base, account, 8, Some((&row, quoted)));
+    let rows = maildir::load_index(&index);
+    assert_eq!(rows.len(), 2);
+    let target = rows.iter().find(|r| r.uid == 8).unwrap();
+    assert_eq!(target.subject, if accepted { "Editor's copy" } else { "Original" });
+    let other = rows.iter().find(|r| r.uid == 9).unwrap();
+    assert_eq!(other.subject, "Neighbor");
+    assert_eq!(other.message_id, "<neighbor@example.invalid>");
+    assert_eq!(other.date, "fourth");
+    assert_eq!(other.flags, flags);
+    assert_eq!(maildir::load_message(&maildir::message_path(base, account, "Drafts", 9)).unwrap(), neighbor);
+    let body = maildir::load_message(&maildir::message_path(base, account, "Drafts", 8)).unwrap();
+    assert_eq!(body, if accepted { quoted.as_slice() } else { raw.as_slice() });
+    anyos_std::println!("MAIL_DRAFT_INDEX_OK quoted={} subject={} neighbor={} flags={}",
+        accepted, target.subject, other.subject, other.flags);
 }

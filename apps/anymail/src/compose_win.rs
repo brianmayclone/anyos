@@ -61,13 +61,13 @@ struct State {
 }
 
 impl State {
-    fn current_draft(&self, base: &str, account: &str) -> Option<(Vec<MessageSummary>, usize)> {
+    fn current_draft(&self, base: &str, account: &str) -> Option<u32> {
         let draft = self.draft.as_ref()?;
         let uid = draft.uid_for(account)?;
         let rows = maildir::load_index(&maildir::index_path(base, account, "Drafts"));
         let raw = maildir::load_message(&maildir::message_path(base, account, "Drafts", uid));
         let pos = draft.position(account, &rows, raw.as_deref())?;
-        Some((rows, pos))
+        Some(rows[pos].uid)
     }
 
     // Re-resolve the original identity after an Internet Accounts update.
@@ -361,15 +361,11 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) -> bool {
     let base = a.base_dir.clone();
     let current = state.borrow().current_draft(&base, &account.id);
     let summary = crate::mail::mime::draft_summary(&built.data, 0, crate::now_string());
-    let uid = if let Some((mut drafts, pos)) = current {
-        let uid = drafts[pos].uid;
-        let path = maildir::message_path(&base, &account.id, "Drafts", uid);
-        maildir::save_message(&path, &built.data);
-        if maildir::load_message(&path).as_deref() != Some(built.data.as_slice()) {
+    let uid = if let Some(uid) = current {
+        let row = MessageSummary { uid, ..summary };
+        if !maildir::change_draft(&base, &account.id, uid, Some((&row, &built.data))) {
             return false;
         }
-        drafts[pos] = MessageSummary { uid, ..summary };
-        maildir::save_index(&maildir::index_path(&base, &account.id, "Drafts"), &drafts);
         uid
     } else {
         // Another window may already have saved a newer version.
@@ -410,10 +406,8 @@ fn delete_draft(state: &Shared) {
     let a = app();
     let Some(account) = a.config.accounts.get(account_idx) else { return };
     let base = &a.base_dir;
-    let Some((mut drafts, pos)) = state.borrow().current_draft(base, &account.id) else { return };
-    let uid = drafts.remove(pos).uid;
-    maildir::save_index(&maildir::index_path(base, &account.id, "Drafts"), &drafts);
-    maildir::delete_message(&maildir::message_path(base, &account.id, "Drafts", uid));
+    let Some(uid) = state.borrow().current_draft(base, &account.id) else { return };
+    if !maildir::change_draft(base, &account.id, uid, None) { return; }
     state.borrow_mut().draft = None;
     reload_if_showing(account_idx, "Drafts");
 }

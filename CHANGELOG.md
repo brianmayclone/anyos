@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail updates one saved draft at a time and keeps the editor open if it cannot save the draft in the local index (#2666).
+
 - anyMail keeps a newer draft when another window saves or sends an older version. Saving the older edit creates a separate draft (#2665).
 
 - Mouse Test shows the primary monitor and off-screen positions in the selected language (#2183).

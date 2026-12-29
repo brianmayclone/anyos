@@ -279,6 +279,40 @@ pub fn update_attachment_flag(
     flags == full.body_flags(flags) || matches!(write(flags), Ok(n) if n > 0)
 }
 
+/// Replace or remove one previously verified draft. Keep its index and
+/// body in one transaction, including when a write fails halfway through.
+pub fn change_draft(
+    base: &str, account: &str, uid: u32, replacement: Option<(&MessageSummary, &[u8])>,
+) -> bool {
+    if replacement.is_some_and(|(row, raw)| row.uid != uid || raw.is_empty()) {
+        return false;
+    }
+    let Some(db) = open_db(base, account) else { return false };
+    let folder = "Drafts";
+    let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), uid);
+    if db.exec("BEGIN").is_err() { return false; }
+    let remove = |table| db.exec(&alloc::format!("DELETE FROM {} WHERE {}", table, key));
+    let ok = matches!(remove("msg_head"), Ok(1))
+        && matches!(remove("msg_meta"), Ok(1))
+        && remove("msg_body").is_ok()
+        && remove("msg_body_chunk").is_ok()
+        && match replacement {
+            Some((row, raw)) => {
+                let encoded = base64::encode_str(raw);
+                insert_summary(&db, folder, row).is_ok()
+                    && stage_message_chunks(&db, folder, uid, &encoded)
+                    && load_message_chunks(&db, folder, uid).as_ref() == Some(&encoded)
+            }
+            None => true,
+        };
+    if !ok || db.exec("COMMIT").is_err() {
+        let _ = db.exec("ROLLBACK");
+        return false;
+    }
+    let _ = anyos_std::fs::unlink(&message_path(base, account, folder, uid));
+    true
+}
+
 /// Save the message index for a folder.
 pub fn save_index(path: &str, messages: &[MessageSummary]) {
     let Some((base, account_id, folder)) = parse_index_path(path) else {
@@ -1091,12 +1125,17 @@ fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) ->
 }
 
 fn insert_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
+    stage_message_chunks(db, folder, uid, encoded) && db.flush().is_ok()
+}
+
+/// Leave flushing to the caller so an enclosing transaction can roll back.
+fn stage_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
     if encoded.is_empty() {
         return db.exec(&alloc::format!(
             "INSERT INTO msg_body_chunk (folder, uid, chunk_idx, raw_chunk) VALUES ({}, {}, 0, '')",
             sql_text(folder),
             uid
-        )).is_ok() && db.flush().is_ok();
+        )).is_ok();
     }
 
     let mut chunk_idx = 0usize;
@@ -1124,7 +1163,7 @@ fn insert_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -
         start = end;
     }
 
-    db.flush().is_ok()
+    true
 }
 
 fn load_message_chunks(db: &Database, folder: &str, uid: u32) -> Option<String> {
