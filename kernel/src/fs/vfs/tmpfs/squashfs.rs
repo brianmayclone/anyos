@@ -111,15 +111,15 @@ pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
         return Err(FsError::InvalidPath);
     }
     let fd = open(source, FileFlags::READ_ONLY)?;
-    let work = move |_| {
-        let result = read_volume(fd);
-        close(fd)?;
-        result
-    };
-    finish(work).unwrap_or_else(|| {
-        let _ = close(fd);
-        Err(FsError::Busy)
-    })
+    load_fd(fd, OpenFile(fd))
+}
+
+/// Closes the file, whether the work with it was done, refused or not begun.
+struct OpenFile(FileDescriptor);
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        let _ = close(self.0);
+    }
 }
 
 /// `owner` keeps the file open until it is read.

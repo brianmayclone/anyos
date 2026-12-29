@@ -141,9 +141,15 @@ fn a_full_list_without_callers_does_not_stop_it() {
     }
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(finish(|_| 1), None, "full");
+    let refused = count();
+    let own = Counted(refused.clone());
+    assert!(finish(move |_| drop(own)).is_none());
+    assert_eq!(refused.load(SeqCst), 1, "refused work gives back what it owns");
     callers.into_iter().for_each(end);
     go.store(true, SeqCst);
     until("all cleaned up", || dropped.load(SeqCst) == 14);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(dropped.load(SeqCst), 14, "each once");
     assert_eq!(ran.load(SeqCst), 0, "nobody waits for it, so it is not begun");
     assert_eq!(finish(|_| 1), Some(1));
 }
