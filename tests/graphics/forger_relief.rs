@@ -412,8 +412,7 @@ fn the_shore_of_a_pond_ends_at_what_stands_beside_it() {
 
 /// Moss was an ordinary block once. Whoever was saved on it, stands in a hill
 /// of today.
-#[test]
-fn feet_of_an_old_world_come_out_of_the_ground() {
+fn moss_in_a_hill() -> (World, [i32; 3]) {
     let mut w = wild();
     let [x, z] = columns(&w).into_iter().find(|[x, z]| Slope::of(&w, *x, *z).is_none() && (0..9).all(|i| w.natural(x + i % 3 - 1, z + i / 3 - 1) == w.natural(*x, *z))).unwrap();
     let y = w.natural(x, z);
@@ -422,20 +421,45 @@ fn feet_of_an_old_world_come_out_of_the_ground() {
     }
     w.set_block(x, y, z, block::MOSS);
     w.chunks.values_mut().for_each(|c| c.survey());
+    (w, [x, y, z])
+}
+
+#[test]
+fn feet_of_an_old_world_come_out_of_the_ground() {
+    let (mut w, [x, y, z]) = moss_in_a_hill();
     let at = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
-    let size = [0.3, 1.8];
+    let way_out = |w: &World, at| relief::way_out(w, at, |feet| relief::room(w, feet, [0.3, 1.8]));
     assert_eq!(relief::tread(&w, at, at), Tread::Wall);
-    let out = relief::way_out(&w, at, size).unwrap();
+    let out = way_out(&w, at).unwrap();
     assert!(out[0] == at[0] && out[2] == at[2] && out[1] > at[1] + 0.6, "{out:?}");
     assert!(matches!(relief::tread(&w, out, out), Tread::Ground(g) if (g - out[1]).abs() < 0.001));
-    assert_eq!(relief::way_out(&w, out, size), None, "once is enough");
+    assert_eq!(way_out(&w, out), None, "once is enough");
     // Beside it where something is above, and never out of a cave.
     w.set_block(x, y + 3, z, block::LEAVES);
-    let out = relief::way_out(&w, at, size).unwrap();
+    let out = way_out(&w, at).unwrap();
     assert!((out[0] != at[0] || out[2] != at[2]) && relief::tread(&w, out, out) != Tread::Wall);
     w.set_block(x, y + 3, z, block::AIR);
     w.set_block(x, y - 1, z, block::AIR);
-    assert_eq!(relief::way_out(&w, [at[0], y as f32 - 1.0, at[2]], size), None);
+    assert_eq!(way_out(&w, [at[0], y as f32 - 1.0, at[2]]), None);
+}
+
+/// The hill around a shaft does not run together over the floor of the cave.
+#[test]
+fn a_cave_that_is_open_to_the_sky_stays_open() {
+    let mut shafts = 0;
+    for seed in [164, 2024, 206587237] {
+        let mut w = World::with_land(seed, 8);
+        let (sx, sz) = w.start;
+        w.ensure_chunks_around(sx, sz, 7);
+        for (x, z) in (-100..100).flat_map(|i| (-100..100).map(move |k| (sx + i, sz + k))) {
+            let Some(top) = (1..250).rev().find(|y| w.is_solid(x, *y, z)) else { continue };
+            if matches!(w.get_block(x, top, z), block::LIMESTONE | block::MOSS) && top + 2 < w.height(x, z) {
+                shafts += 1;
+                assert!(Slope::of(&w, x, z).is_none(), "the shaft at {x},{z} is filled");
+            }
+        }
+    }
+    assert!(shafts > 20, "{shafts}");
 }
 
 #[test]
