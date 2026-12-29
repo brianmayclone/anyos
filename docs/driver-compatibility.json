@@ -11847,5 +11847,32 @@
     "redistributable": true,
     "origin": "",
     "firmware": ""
+  },
+  {
+    "id": "power.pcie-aspm",
+    "name": "PCI Express ASPM diagnostics",
+    "category": "power",
+    "bus": "pci",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "PCI Express capability versions 1 and 2, types 0, 1, 4, 5 and 6"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Verbose x86 boot reads each function's Link Capabilities and Link Control separately. Mask 1 denotes L0s and 2 denotes L1. A direct secondary bus and device zero function zero identify candidate peers. Host tests cover different masks, invalid reads, multifunction devices, switches and ambiguous bus ranges. Q35 paired root port 1B36:000C with endpoint 8086:10D3. Both reported support 1 and control 0. With a QEMU switch inserted, the root port paired with upstream port 104C:8232 and downstream port 104C:8233 paired with the NIC. All four ends reported 1 and 0 respectively. The test rejected a direct root-to-NIC link and an extra link between the two switch ports. No device or subsystem allowlist, configuration writes, link residency or energy measurements.",
+    "source": "kernel/src/drivers/pci.rs",
+    "evidence": [
+      "kernel/src/drivers/pci/aspm.rs",
+      "tests/drivers/pci_aspm.rs",
+      "tests/drivers/pci_aspm.py"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
   }
 ]

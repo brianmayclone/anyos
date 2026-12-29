@@ -7,6 +7,8 @@ use crate::arch::x86::port::{inb, inl, inw, outb, outl, outw};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
+mod aspm;
+
 /// PCI configuration address port (write bus/device/function/register here).
 const PCI_CONFIG_ADDRESS: u16 = 0x0CF8;
 /// PCI configuration data port (read/write the selected register here).
@@ -438,6 +440,65 @@ pub fn print_devices() {
                         );
                     }
                 }
+            }
+        }
+    }
+    drop(devices);
+    if crate::drivers::serial::is_verbose() {
+        report_aspm(&self::devices());
+    }
+}
+
+/// Keep slow configuration reads and serial output outside the inventory lock.
+fn report_aspm(devices: &[PciDevice]) {
+    let mut nodes = Vec::with_capacity(devices.len());
+    let mut complete = true;
+    for p in devices {
+        let read = |o, w| config_access(p.bus, p.device, p.function, o, w, None);
+        let header = p.header_type & 0x7f;
+        let identity = (u32::from(p.device_id) << 16) | u32::from(p.vendor_id);
+        let present = read(0, 4) == Some(identity);
+        let buses = if present && header == 1 {
+            match read(0x18, 4) {
+                Some(value) if value != u32::MAX => {
+                    let [primary, secondary, last, _] = value.to_le_bytes();
+                    Some([primary, secondary, last])
+                }
+                _ => {
+                    complete = false;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let snapshot = if present && header <= 1 {
+            capability(p, 0x10).and_then(|at| aspm::sample(header, at, read))
+        } else {
+            None
+        };
+        let mut kind = None;
+        if !present || read(0, 4) != Some(identity) {
+            complete = false;
+        } else if let Some(link) = snapshot {
+            kind = Some(link.kind);
+            crate::serial_verbose_println!(
+                "  PCIe ASPM {:02x}:{:02x}.{} type={} support={} control={}",
+                p.bus, p.device, p.function, link.kind, link.supported, link.enabled
+            );
+        }
+        nodes.push(aspm::Node {
+            bus: p.bus, device: p.device, function: p.function, kind, buses,
+        });
+    }
+    if complete {
+        for (i, end) in nodes.iter().enumerate() {
+            if let Some(j) = aspm::parent(&nodes, i) {
+                let port = nodes[j];
+                crate::serial_verbose_println!(
+                    "  PCIe ASPM pair {:02x}:{:02x}.{} -> {:02x}:{:02x}.{}",
+                    port.bus, port.device, port.function, end.bus, end.device, end.function
+                );
             }
         }
     }
