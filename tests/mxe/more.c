@@ -321,7 +321,8 @@ static void terminals(void) {
   int one = -1, other = -1; char name[128] = "", byte = 0;
   CHECK(!openpty(&one, &other, name, NULL, NULL) && isatty(other) && !strcmp(name, ptsname(one)));
   CHECK(write(other, "x", 1) == 1 && read(one, &byte, 1) == 1 && byte == 'x');
-  close(one); close(other);
+  close(other); CHECK(read(one, &byte, 1) == 0); // the end, not an error
+  close(one);
 }
 // Chromium asks for the state of the system's own rules and takes a refusal for an answer.
 static void rules(void) {
