@@ -25,6 +25,8 @@ mod thread;
 mod uname;
 
 thread_local! {
+    static ARGS: Cell<&'static str> = const { Cell::new("-a") };
+    static POWER: Cell<([u32; 10], u32)> = const { Cell::new(([0; 10], 0)) };
     static OUTPUT: RefCell<String> = RefCell::default();
     static CPUS: Cell<u32> = const { Cell::new(4) };
     static HARDWARE: Cell<(u32, u32)> = const { Cell::new((0, 96)) };
@@ -90,6 +92,15 @@ mod raw {
                     buf[8 + i] = 2400 + i as u32;
                 }
                 (len * 4) as u32
+            }
+            25 => {
+                assert_eq!(size, 40);
+                let (words, len) = super::POWER.get();
+                let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, 40) };
+                for (bytes, word) in buf.chunks_exact_mut(4).zip(words) {
+                    bytes.copy_from_slice(&word.to_le_bytes());
+                }
+                len
             }
             _ => panic!("unexpected sysinfo command {cmd}"),
         }
@@ -260,7 +271,10 @@ mod io {
 mod process {
     pub const ARGS_MAX: usize = 4096;
     pub fn args(_: &mut [u8]) -> &str {
-        "-a"
+        super::ARGS.get()
+    }
+    pub fn exit(code: u32) -> ! {
+        std::panic::panic_any(code)
     }
     pub fn getpid() -> u32 {
         1
@@ -287,4 +301,26 @@ mod process {
             unreachable!()
         }
     }
+}
+
+#[test]
+fn power_distinguishes_requests_measurements_and_unavailable_inputs() {
+    ARGS.set("--power");
+    POWER.set(([1, 5, 0, 2, 87, 906, 1, 2, 2085, 6], 40));
+    let out = sysinfo::run();
+    for field in ["AMD CPPC", "source=battery", "requested profile=saver", "load=87%",
+                  "temperature=90.6 C", "thermal limit=true", "interval=2085 MHz"] {
+        assert!(out.contains(field), "{field}: {out}");
+    }
+    POWER.set(([1, 4, u32::MAX, 0, u32::MAX, i32::MIN as u32, 0, 0, 0, 8], 40));
+    let out = sysinfo::run();
+    assert!(out.contains("requested profile=none"));
+    assert_eq!(out.matches("unavailable").count(), 3);
+    for size in [0, 39, 41, u32::MAX] {
+        POWER.set(([0; 10], size));
+        let error = std::panic::catch_unwind(sysinfo::run).unwrap_err();
+        assert_eq!(error.downcast_ref::<u32>(), Some(&1));
+        assert!(OUTPUT.take().contains("CPU power information unavailable"));
+    }
+    ARGS.set("-a");
 }
