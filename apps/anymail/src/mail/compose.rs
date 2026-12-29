@@ -491,17 +491,22 @@ fn format_quoted_body(from_name: &str, date: &str, body: &str) -> String {
 
 pub(crate) fn generate_message_id(from_addr: &str) -> String {
     let domain = rfc2822::domain_of(from_addr);
-    let counter = msg_id_counter();
-    alloc::format!("{}.anymail@{}", counter, domain)
+    // A counter alone repeats after every restart and across mail clients.
+    let mut nonce = [0u8; 16];
+    if anyos_std::sys::random(&mut nonce) != nonce.len() as u32 {
+        let mut time = [0u8; 8];
+        anyos_std::sys::time(&mut time);
+        nonce[..8].copy_from_slice(&time);
+        nonce[8..12].copy_from_slice(&anyos_std::sys::uptime_ms().to_le_bytes());
+        nonce[12..].copy_from_slice(&anyos_std::process::getpid().to_le_bytes());
+    }
+    alloc::format!("{:032x}.{}.anymail@{}", u128::from_le_bytes(nonce), msg_id_counter(), domain)
 }
 
-static mut MSG_ID_COUNTER: u32 = 1000;
-
 fn msg_id_counter() -> u32 {
-    unsafe {
-        MSG_ID_COUNTER += 1;
-        MSG_ID_COUNTER
-    }
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(1000);
+    COUNTER.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn rfc2822_date() -> String {

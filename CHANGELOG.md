@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail generates fresh message IDs after a restart so unrelated emails are less likely to share a conversation (#2601).
+
 - In Surf, Enter activates focused links and buttons. Space activates a button on release. The focus indicator follows keyboard handlers that move focus (#2595, #2596).
 
 - A [Windows file information test](docs/wxe/steam.md#file-information-lookups) verified the documented function names and file resizing on PE32 and PE32+ (#2454).

@@ -1,10 +1,26 @@
 extern crate alloc;
 
-// The production composer reads the guest clock for Date and Message-ID.
+// Stand in for the guest clock and message-ID sources.
 #[cfg(test)]
 extern crate self as anyos_std;
 #[cfg(test)]
+pub mod process {
+    pub fn getpid() -> u32 {
+        std::process::id()
+    }
+}
+#[cfg(test)]
 pub mod sys {
+    pub fn uptime_ms() -> u32 {
+        42
+    }
+    // Constant within a process to exercise the counter even with repeated bytes.
+    pub fn random(buf: &mut [u8]) -> u32 {
+        buf.fill(0x5a);
+        buf[..4].copy_from_slice(&std::process::id().to_le_bytes());
+        buf.len() as u32
+    }
+
     pub fn time(buf: &mut [u8]) {
         buf.copy_from_slice(&[0xea, 7, 1, 2, 12, 0, 0, 0]);
     }
@@ -34,6 +50,28 @@ pub mod mime;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_ids_use_fresh_input_and_a_concurrent_counter() {
+        let workers: Vec<_> = (0..4).map(|_| std::thread::spawn(|| {
+            (0..32).map(|_| compose::generate_message_id("author@example.invalid"))
+                .collect::<Vec<_>>()
+        })).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let nonce = u128::from_le_bytes({
+            let mut bytes = [0; 16];
+            sys::random(&mut bytes);
+            bytes
+        });
+        for worker in workers {
+            for id in worker.join().unwrap() {
+                assert!(id.starts_with(&format!("{nonce:032x}.")));
+                assert!(id.ends_with(".anymail@example.invalid"));
+                assert!(seen.insert(id));
+            }
+        }
+        assert_eq!(seen.len(), 128);
+    }
 
     fn attachment_round_trip(name: &str) {
         let file = message::Attachment {
