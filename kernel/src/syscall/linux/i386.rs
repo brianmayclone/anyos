@@ -122,6 +122,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
         // Drivers know the 32-bit layout of their own requests.
         48 => return linux_old_signal(a, b),
+        136 => LINUX_SYS_PERSONALITY,
         54 if module_dev::is_open(a as u32) => LINUX_SYS_IOCTL,
         54 if matches!(
             b,

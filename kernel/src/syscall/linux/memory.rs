@@ -50,6 +50,7 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, of
     if compat32() && (len > 0xffff_f000 || (flags & LINUX_MAP_FIXED != 0 && addr + len > 1 << 32)) {
         return linux_err(ENOMEM);
     }
+    let prot = personality::protection(prot);
     let result = map_linux_region(addr, len, prot, flags, fd, offset);
     if !linux_is_err(result) {
         let anonymous = flags & LINUX_MAP_ANONYMOUS != 0;
@@ -867,6 +868,7 @@ fn restrict_readonly_mapping(addr: u64, len: u64, prot: Option<u64>) -> bool {
 pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
     if addr & 4095 != 0 || prot & !7 != 0 { return linux_err(EINVAL); }
     if len == 0 { return 0; }
+    let prot = personality::protection(prot);
     let Some(end) = align_page_up(len).and_then(|n| addr.checked_add(n)) else { return linux_err(ENOMEM) };
     if end > 1u64 << 47 { return linux_err(ENOMEM); }
     // Pages that are not there yet carry no mark of their own.

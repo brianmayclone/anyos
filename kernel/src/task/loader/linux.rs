@@ -29,6 +29,10 @@ const LXE_ROOTFS: &str = "/System/var/lxe/rootfs";
 const LINUX_MAIN_DYN_BASE: u64 = 0x0000_5555_0000_0000;
 const LINUX_INTERP_BASE: u64 = 0x0000_7000_0000_0000;
 
+fn random_offset(max_pages: u32) -> u32 {
+    if crate::syscall::linux::personality::randomizes() { random_page_offset(max_pages) } else { 0 }
+}
+
 /// A program above 4 GiB leaves the space below the usual window free.
 fn low_window(brk: u64) -> (u64, u64) {
     use crate::memory::user_vmap::{LXE_PIE_BASE, MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
@@ -517,7 +521,7 @@ fn load_linux_image_into_pd(
     } else {
         map_linux_sigreturn_trampoline(pd_phys)?
     };
-    let stack_aslr_offset = random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
+    let stack_aslr_offset = random_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
     let aslr_stack_top = (if compat { I386_STACK_TOP } else { USER_STACK_TOP }) - stack_aslr_offset;
     let stack_bottom = aslr_stack_top - USER_STACK_PAGES * PAGE_SIZE;
     let stack_flags = PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag();
@@ -819,7 +823,7 @@ pub(super) fn load_and_run_with_args_x86_64(
         return Err("Failed to create thread");
     }
 
-    let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
+    let mmap_rand = random_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low_window(result.brk));
@@ -987,7 +991,7 @@ pub fn exec_current_linux_process(
         return "lxe execve: superseded by concurrent group exit or exec";
     }
 
-    let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
+    let mmap_rand = random_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * 4096);
     crate::memory::vma::init_process_in(new_pd, mmap_start, low_window(result.brk));
     crate::memory::vma::edit_maps(new_pd, |dest| *dest = maps);
@@ -995,6 +999,7 @@ pub fn exec_current_linux_process(
 
     crate::syscall::linux::release_robust_list();
     crate::syscall::linux::drop_exec_timers();
+    crate::syscall::linux::personality::after_exec();
     crate::task::scheduler::current_signal_reset_caught_for_exec();
     crate::task::scheduler::set_thread_abi(tid, abi);
     crate::task::scheduler::set_thread_linux_rootfs(tid, linux_rootfs);

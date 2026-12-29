@@ -737,6 +737,15 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     sched.threads[idx].linux_identity.clone()
 }
 
+/// The old flags of personality(2) of the calling thread.
+pub(crate) fn current_linux_personality(new: Option<u32>) -> u32 {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let value = &mut sched.threads[idx].linux_identity.personality;
+    core::mem::replace(value, new.unwrap_or(*value))
+}
+
 /// See `LinuxIdentity::for_administrator`.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_for_administrator(tid: u32) {

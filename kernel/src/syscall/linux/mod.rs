@@ -43,6 +43,7 @@ mod path;
 mod picture_memory;
 mod opath;
 pub(crate) use opath::{open_symlink, path_incref, path_decref, symlink_info, try_path_incref};
+pub(crate) mod personality;
 mod process;
 mod procfs;
 pub(crate) mod netns;
@@ -341,6 +342,7 @@ const LINUX_SYS_PIVOT_ROOT: u64 = 155;
 const LINUX_SYS_MOUNT: u64 = 165;
 const LINUX_SYS_UMOUNT2: u64 = 166;
 const LINUX_SYS_ARCH_PRCTL: u64 = 158;
+const LINUX_SYS_PERSONALITY: u64 = 135;
 const LINUX_SYS_SETRLIMIT: u64 = 160;
 const LINUX_SYS_SWAPON: u64 = 167;
 const LINUX_SYS_SWAPOFF: u64 = 168;
@@ -697,6 +699,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_TIMER_GETTIME => itimer::gettime(a1 as i32, a2, false),
         LINUX_SYS_TIMER_GETOVERRUN => itimer::getoverrun(a1 as i32),
         LINUX_SYS_TIMER_DELETE => itimer::delete(a1 as i32),
+        LINUX_SYS_PERSONALITY => personality::syscall(a1),
         LINUX_SYS_ARCH_PRCTL => linux_arch_prctl(a1, a2),
         LINUX_SYS_GETPID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_process_id()) as u64,
         LINUX_SYS_SENDFILE => linux_sendfile(a1 as u32, a2 as u32, a3, a4),

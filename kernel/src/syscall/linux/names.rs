@@ -13,6 +13,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_STAT => "stat",
         LINUX_SYS_FSTAT => "fstat",
         LINUX_SYS_LSTAT => "lstat",
+        LINUX_SYS_PERSONALITY => "personality",
         LINUX_SYS_INOTIFY_INIT => "inotify_init",
         LINUX_SYS_INOTIFY_INIT1 => "inotify_init1",
         LINUX_SYS_INOTIFY_ADD_WATCH => "inotify_add_watch",

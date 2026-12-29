@@ -316,6 +316,8 @@ pub struct LinuxIdentity {
     /// macOS programs that locked themselves in.
     pub confined: Option<Arc<super::confinement::Confinement>>,
     pub dumpable: bool,
+    /// Flags of personality(2)
+    pub personality: u32,
     /// Sorted native GIDs, shared immutably across fork and exec. None
     /// keeps the launcher's groups. An explicit empty list drops them.
     pub groups: Option<Arc<[u16]>>,
@@ -351,6 +353,7 @@ impl LinuxIdentity {
             filters: None,
             confined: None,
             dumpable: true,
+            personality: 0,
             groups: None,
             desktop: 0,
             launch: 0,
@@ -478,6 +481,7 @@ impl LinuxIdentity {
             filters: self.filters.clone(),
             confined: self.confined.clone(),
             dumpable: self.dumpable,
+            personality: self.personality,
             groups: self.groups.clone(),
             desktop: 0,
             launch: self.launch,
