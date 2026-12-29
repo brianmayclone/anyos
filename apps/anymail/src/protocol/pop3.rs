@@ -121,10 +121,10 @@ impl Pop3Client {
             return Err(Pop3Error::ServerError(resp));
         }
 
-        let parts: Vec<&str> = resp.split_whitespace().collect();
-        let count = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-        let size = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-        Ok((count, size))
+        let mut fields = resp.split_ascii_whitespace().skip(1);
+        let count = fields.next().and_then(decimal);
+        let size = fields.next().and_then(decimal);
+        count.zip(size).ok_or_else(|| Pop3Error::ServerError(String::from("Invalid STAT response")))
     }
 
     /// LIST - Get message sizes.

@@ -46,6 +46,10 @@ mod tcp_stream {
                     commands = if host.starts_with("UIDL:") { &["UIDL", "NOOP"] } else { &["LIST", "NOOP"] };
                     wire.extend_from_slice(host[5..].as_bytes());
                 }
+                _ if host.starts_with("STAT:") => {
+                    commands = &["STAT", "NOOP"];
+                    wire.extend_from_slice(host[5..].as_bytes());
+                }
                 "message" => {
                     wire.extend_from_slice(b"+OK\r\nSubject: Test\r\n\r\n\xff\x80\0\r\n");
                     wire.extend_from_slice(&alloc::vec![b'x'; 65537]);
@@ -253,3 +257,30 @@ fn list_numbers_are_unique_and_positive() { check_numbers("LIST"); }
 fn uidl_checks_the_complete_identifier() { check_ids(); }
 #[test]
 fn list_checks_the_size_field() { check_sizes(); }
+
+pub fn check_stat() {
+    for reply in [
+        "+OK", "+OK 1", "+OK x 42", "+OK 1 x", "+OK +1 42", "+OK 1 -2",
+        "+OK 4294967296 1", "+OK 1 4294967296", "-ERR unavailable",
+    ] {
+        let mut client = client(&alloc::format!("STAT:{reply}\r\n+OK\r\n"));
+        assert!(client.stat().is_err(), "STAT accepted {reply:?}");
+        // A complete single-line reply, even malformed, leaves no unread rows.
+        client.noop().unwrap();
+    }
+    for (reply, expected) in [
+        ("+OK 0 0", (0, 0)),
+        ("+OK 2 123 extra text", (2, 123)),
+        ("+OK 4294967295 4294967295", (u32::MAX, u32::MAX)),
+    ] {
+        let mut client = client(&alloc::format!("STAT:{reply}\r\n+OK\r\n"));
+        assert_eq!(client.stat().unwrap(), expected);
+        client.noop().unwrap();
+    }
+    let mut broken = client("STAT:+OK 2 123\r");
+    assert!(broken.stat().is_err());
+    assert!(!broken.is_connected());
+}
+
+#[test]
+fn stat_distinguishes_zero_from_malformed_numbers() { check_stat(); }

@@ -143,6 +143,8 @@ fn main() {
     pop3_wire::check_lists();
     pop3_wire::check_rows();
     anyos_std::println!("MAIL_POP3_ROWS_OK");
+    pop3_wire::check_stat();
+    anyos_std::println!("MAIL_POP3_STAT_OK");
     anyos_std::println!("MAIL_POP3_LISTS_OK");
     check_pop3_bytes(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
