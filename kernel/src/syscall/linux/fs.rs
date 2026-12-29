@@ -981,7 +981,7 @@ pub(super) fn linux_readlink(path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 
         };
     }
     let path = linux_translate_absolute_path(&abs);
-    linux_readlink_translated(&path, buf_ptr, buf_size)
+    linux_readlink_translated(path, buf_ptr, buf_size)
 }
 
 pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 {
@@ -1022,20 +1022,26 @@ pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_readlink_translated(&path, buf_ptr, buf_size)
+    linux_readlink_translated(path, buf_ptr, buf_size)
 }
 
-pub(super) fn linux_readlink_translated(path: &str, buf_ptr: u64, buf_size: u64) -> u64 {
+fn linux_readlink_translated(path: String, buf_ptr: u64, buf_size: u64) -> u64 {
     if buf_ptr == 0 || buf_size == 0 {
         return linux_err(EFAULT);
     }
-    if socket::unix::metadata(path).is_some() || fifo::metadata(path).is_some() {
+    // A case-insensitive lookup can succeed on a different link.
+    // Select the directory entry before reading its target.
+    let path = match namespace_entry(path) {
+        Ok(entry) => entry,
+        Err(errno) => return linux_err(errno),
+    };
+    if socket::unix::metadata(&path).is_some() || fifo::metadata(&path).is_some() {
         return linux_err(EINVAL);
     }
-    let mut result = crate::fs::vfs::readlink(path);
+    let mut result = crate::fs::vfs::readlink(&path);
     if matches!(result, Err(crate::fs::vfs::FsError::NotADirectory)) {
         // Volumes in memory do not follow links on the way themselves.
-        if let Ok(direct) = linux_resolve_translated_path(path, false, true) {
+        if let Ok(direct) = linux_resolve_translated_path(&path, false, true) {
             result = crate::fs::vfs::readlink(&direct);
         }
     }
