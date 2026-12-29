@@ -102,6 +102,9 @@ pub(super) fn send_frame_generation(
     let ok = crate::drivers::network::transmit(&frame);
     if ok {
         super::record_tx_frame(frame.len());
+    } else {
+        #[cfg(target_arch = "x86_64")]
+        super::health::NOT_SENT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
     ok
 }

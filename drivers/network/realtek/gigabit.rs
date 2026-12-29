@@ -305,6 +305,11 @@ impl Chip {
         bus.write8(TX_POLL, 0x40);
     }
 
+    /// Events that came up, and those that are announced
+    pub fn state<B: Bus>(bus: &B) -> (u32, u32) {
+        (bus.read16(STATUS).into(), bus.read16(MASK).into())
+    }
+
     /// Acknowledge what happened. True if frames may be waiting.
     pub fn events<B: Bus>(bus: &mut B) -> Option<bool> {
         let status = bus.read16(STATUS);

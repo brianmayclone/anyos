@@ -14,6 +14,8 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 pub(super) struct Line {
     pub(super) pending: AtomicU32,
     pub(super) thread: AtomicU32,
+    /// All interrupts so far
+    pub(super) count: AtomicU32,
 }
 impl Line {
     pub(super) fn wake(&self) {
@@ -39,6 +41,7 @@ fn handler(vector: u8) {
     if target != 0 {
         let line = unsafe { &*((target & !3) as *const Line) };
         line.pending.fetch_or(1 << (target & 3), Ordering::AcqRel);
+        line.count.fetch_add(1, Ordering::Relaxed);
         line.wake();
     }
 }

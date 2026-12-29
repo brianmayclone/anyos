@@ -98,6 +98,12 @@ pub(crate) fn poll_primary_rx() -> bool {
     }
 }
 
+/// Whether somebody delivers, and how many frames wait for it.
+pub(super) fn state() -> (bool, usize) {
+    let rx = RX.lock();
+    (rx.dispatcher.is_some(), rx.pending.len())
+}
+
 /// Hold the dispatcher idle throughout the network identity change.
 pub(crate) fn switch_idle(f: impl FnOnce() -> bool) -> bool {
     let rx = RX.lock();

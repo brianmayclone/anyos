@@ -80,6 +80,11 @@ pub trait NetworkDriver: Send {
     fn get_stats(&self) -> (u64, u64, u64, u64, u64, u64) {
         (0, 0, 0, 0, 0, 0)
     }
+    /// What the chip is waiting for, to find out why a network stopped
+    #[cfg(target_arch = "x86_64")]
+    fn health(&self) -> Option<crate::net::health::ChipHealth> {
+        None
+    }
     /// Stop the device for good, so that another driver can take it over.
     /// `false` when this driver cannot do that.
     fn retire(&mut self) -> bool {
@@ -263,6 +268,8 @@ pub(crate) struct Adapter {
     pub preferred: bool,
     pub enabled: bool,
     pub link: bool,
+    #[cfg(target_arch = "x86_64")]
+    pub health: Option<crate::net::health::ChipHealth>,
 }
 pub(crate) fn adapters() -> Vec<Adapter> {
     let mut all = Vec::new();
@@ -275,6 +282,8 @@ pub(crate) fn adapters() -> Vec<Adapter> {
             preferred,
             enabled: enabled(d),
             link: d.link_up(),
+            #[cfg(target_arch = "x86_64")]
+            health: d.health(),
         })
     });
     all.sort_by(|a, b| (a.wifi, &a.name).cmp(&(b.wifi, &b.name)));

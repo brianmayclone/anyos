@@ -170,6 +170,12 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             }
             (out.len() / 96) as u32
         }
+        // Counters and times to find out why a network stopped, without addresses
+        #[cfg(target_arch = "x86_64")]
+        39 => {
+            use crate::net::health::{report, BYTES};
+            if !isolated && copy_to_user_bytes(buf_ptr, &report(), BYTES) { 0 } else { u32::MAX }
+        }
         // Switch one adapter on or off: hardware address and state.
         38 => {
             let Some(raw) = copy_user_bytes(buf_ptr, 7, 7) else { return u32::MAX };
@@ -691,7 +697,10 @@ fn sys_net_dhcp_inner(buf_ptr: u64, generation: Option<u64>) -> u32 {
             return 2;
         }
     }
-    match crate::net::dhcp::discover(generation) {
+    let answer = crate::net::dhcp::discover(generation);
+    #[cfg(target_arch = "x86_64")]
+    crate::net::health::leased(answer.is_ok());
+    match answer {
         Ok(result) => {
             if !crate::net::apply_dhcp(&result) { return u32::MAX; }
             if buf_ptr != 0 {

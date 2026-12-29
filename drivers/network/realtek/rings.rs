@@ -58,6 +58,15 @@ impl Rings {
             .write_volatile(OWN | last(index) | BUFFER as u32);
     }
 
+    /// Received frames that nobody has fetched, and frames not sent yet
+    pub fn waiting(&self) -> (u32, u32) {
+        let count = |entry: &dyn Fn(usize) -> *mut u32, owned: bool| {
+            let mine = |i: &usize| (unsafe { entry(*i).read_volatile() } & OWN != 0) == owned;
+            (0..COUNT).filter(mine).count() as u32
+        };
+        (count(&|i| self.rx_field(i, self.layout.rx_status), false), count(&|i| self.tx_field(i, 0), true))
+    }
+
     pub fn transmit(&mut self, data: &[u8]) -> bool {
         if data.is_empty() || data.len() > 1536 {
             return false;

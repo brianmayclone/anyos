@@ -1079,3 +1079,15 @@ original ABI.
 fields of operation 34, then preferred, fixed address, enabled, and the names of
 interface and driver). Operation 38 switches one adapter by its hardware address,
 for root and the desktop user. See [network-adapters.md](network-adapters.md).
+
+`SYS_NET_CONFIG` operation 39 writes 80 little-endian `u32` about the health of
+the network, open to all because it has no addresses or names. 0 is the version
+of this layout (1), then: frames received, milliseconds since the last one,
+frames sent, milliseconds since the last one, frames that no adapter took,
+whether somebody delivers right now, frames that wait for it, deliveries taken
+back from ended programs, known neighbours, milliseconds since the router
+answered, milliseconds since the last DHCP lease, failed DHCP attempts.
+`0xFFFFFFFF` means never. From 16 on there are 8 numbers for each adapter in the
+order of operation 37: whether the driver reports any, interrupts, received
+frames nobody fetched, frames waiting to be sent, and three registers of the
+chip. Use `anyos_std::net::health`.

@@ -67,7 +67,7 @@ def measure(args, disk, command="tcpbench", timeout=150, during=None):
             args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1024M", "-smp", str(args.smp),
             "-display", "none", "-vga", "std",
             "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
-            "-drive", f"id=disk0,if=none,format=raw,file={disk},snapshot=on",
+            "-drive", f"id=disk0,if=none,format=raw,file={disk},snapshot=on,cache=unsafe",
             "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
             "-netdev", "user,id=n0", "-device", f"{args.nic},netdev=n0",
             "-no-reboot", "-serial", f"file:{log}",
