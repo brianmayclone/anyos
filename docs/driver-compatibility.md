@@ -1773,13 +1773,13 @@ No license text that allows redistribution was found in the driver package. Must
 <a id="driver-net-e1000"></a>
 ### Intel Gigabit Ethernet
 
-Guest DHCP and link cycle. Suspend to RAM: repeated cycles in a VM.
+Guest DHCP and link cycle. Suspend to RAM: repeated cycles in a VM. The 82574L also works again after it was pulled out of its slot and put back.
 
 - **Models** `82540EM`, `82574L`
 - **Device IDs** `8086:100E`, `8086:10D3`
 - **License** MIT
 - **Source** [drivers/network/e1000/mod.rs](../drivers/network/e1000/mod.rs)
-- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/network/replug.py](../tests/network/replug.py), [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-net-e1000mt"></a>
 ### Intel Gigabit Ethernet MT
@@ -1825,13 +1825,13 @@ Inventory only. Registered PCI IDs are declined by the firmware preflight. No ra
 <a id="driver-net-igc"></a>
 ### Intel PCIe Ethernet
 
-Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.
+Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.
 
 - **Models** `I210`, `I211`, `I220`, `I221`, `I225`, `I226`, `82576`
 - **Device IDs** `8086:1533`, `8086:1539`, `8086:15F6`, `8086:15F2`, `8086:15F3`, `8086:15F8`, `8086:3100`, `8086:3101`, `8086:5502`, `8086:0D9F`, `8086:125B`, `8086:125C`, `8086:125D`, `8086:3102`, `8086:5503`, `8086:15F7`, `8086:125E`, `8086:10C9`
 - **License** MIT
 - **Source** [drivers/network/igc.rs](../drivers/network/igc.rs)
-- **Evidence** [tests/drivers/igc.rs](../tests/drivers/igc.rs), [tests/drivers/ethernet.rs](../tests/drivers/ethernet.rs), [tests/network/download.py](../tests/network/download.py), [tests/network/soak.py](../tests/network/soak.py), [tests/network/ended_receiver.py](../tests/network/ended_receiver.py), [tests/network/ethernet_dma.rs](../tests/network/ethernet_dma.rs)
+- **Evidence** [tests/network/replug.py](../tests/network/replug.py), [tests/drivers/igc.rs](../tests/drivers/igc.rs), [tests/drivers/ethernet.rs](../tests/drivers/ethernet.rs), [tests/network/download.py](../tests/network/download.py), [tests/network/soak.py](../tests/network/soak.py), [tests/network/ended_receiver.py](../tests/network/ended_receiver.py), [tests/network/ethernet_dma.rs](../tests/network/ethernet_dma.rs)
 
 <a id="driver-free-em"></a>
 ### Intel PRO/1000 and I217 to I219
@@ -2408,13 +2408,13 @@ VMware's driver 1.9.21 from Windows Update, unchanged. Address by DHCP after a r
 <a id="driver-net-virtio"></a>
 ### VirtIO Network
 
-Requires modern PCI capabilities including on transitional devices. Guest network transfers. Suspend to RAM: repeated cycles in a VM.
+Requires modern PCI capabilities including on transitional devices. Guest network transfers. Suspend to RAM: repeated cycles in a VM. Works again after it was pulled out of its slot and put back.
 
 - **Models** `VirtIO Net`
 - **Device IDs** `1AF4:1000`, `1AF4:1041`
 - **License** MIT
 - **Source** [kernel/src/drivers/network/virtio_net.rs](../kernel/src/drivers/network/virtio_net.rs)
-- **Evidence** [tests/network/download.py](../tests/network/download.py), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/network/replug.py](../tests/network/replug.py), [tests/network/download.py](../tests/network/download.py), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-net-windows-ndis"></a>
 ### Windows NDIS 6 drivers
