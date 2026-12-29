@@ -12,9 +12,9 @@ for every series. Start a new series when either build or a workload changes.
 | WXE launch | Launch to first application frame | ms |
 | MXE launch | Thunderbird ARM64, Enter to first presentation by the launched process | ms |
 | AXE launch | Orbit, AXE spawn to first copied window frame | ms |
-| Sequential read | Warm 64 MiB exFAT read in 64 KiB requests | MiB/s |
-| Sequential write | 64 MiB in 64 KiB requests through sync and close | MiB/s |
-| Small files | Create, write, close, reopen, read, close and delete 1,024 files of 4 KiB | ms |
+| Sequential read | Second 64 MiB exFAT read in 64 KiB requests, cache residency unknown | MiB/s |
+| Sequential write | 64 MiB in 64 KiB requests through fsync and close | MiB/s |
+| Small files | Write and close 1,024 new 4 KiB files, then reread all, then delete all, without fsync | ms |
 | Network | Verified payload on a fixed route in one direction | Mbit/s |
 | 2D | 256 offscreen rectangle and copy passes at 640 × 480 | ms |
 | 3D | 64 software depth-tested triangle passes at 640 × 480 through finish | ms |
@@ -34,8 +34,10 @@ for every series. Start a new series when either build or a workload changes.
   Repeat an invalid pair in the same order. Keep failed attempts visible.
 - Check application usability separately from first presentation. A first
   frame can be blank. Check transfer sizes and contents, rendered pixels and
-  installation results. Record diagnostics alongside functional failures.
+  installation results. Timings through process exit belong in a separate
+  control for short programs. Record diagnostics alongside functional failures.
 - Report all paired values, medians for A and B and the range of paired
   changes. Lower elapsed times and higher throughput are better. Mark missing
   data as pending. Withhold speed claims for failed checks, mismatched runs
-  or inconsistent gains. Include verified comparisons in the release notes.
+  or inconsistent gains. Only adopt a speed optimization when the paired
+  runs demonstrate an improvement. Include verified comparisons in the release notes.
