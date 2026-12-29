@@ -1307,8 +1307,19 @@ German x64 Office 16.0.18025.20140 and 16.0.20326.20498. The comparison
 used the same earlier client binary on both guests and a one-slide file
 saved by each Office version. The first client succeeded. The second
 failed on Open without a recorded PowerPoint launch. The control started
-a new PowerPoint process and succeeded without rebooting. The log does
-not identify which COM server handled the failed call.
+a new PowerPoint process and succeeded without rebooting.
+
+A separate diagnostic WXE build traced class registration and activation
+on 16.0.20326.20498. After Quit returned and the first client exited,
+the same PowerPoint process accepted a second activation through its
+still registered multiple-use class factory. It created the dispatch
+interface successfully. Open failed about 4.7 seconds before PowerPoint
+revoked that registration. No running object table lookup was recorded.
+
+In the successful control, PowerPoint revoked the registration before
+the second client started. A new process served the request while the
+previous process was still alive. The trace does not explain why Open
+failed inside PowerPoint during shutdown.
 
 ### Courier New in Word, Excel and PowerPoint
 
