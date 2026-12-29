@@ -359,13 +359,15 @@ fn ambiguous_or_shared_files_of_ours_are_refused() {
     }
 }
 #[test]
-#[ignore = "set ANYOS_ESP_TEST_IMAGE to a 32 MiB ESP mkimage raw disk"]
+#[ignore = "set ANYOS_ESP_TEST_IMAGE to the raw disk of an image or an installed system"]
 fn real_image_in_memory() {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(std::env::var("ANYOS_ESP_TEST_IMAGE").unwrap()).unwrap();
     f.seek(SeekFrom::Start(2048 * 512)).unwrap();
     let mut d = vec![0; 32 * 1024 * 1024];
     f.read_exact(&mut d).unwrap();
+    // The boot volume of an installed system is smaller than that of an image.
+    d.truncate(u32::from_le_bytes(d[32..36].try_into().unwrap()) as usize * 512);
     DISK.replace(d);
     exercise();
 }
