@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Checked [AVX feature reporting](docs/wxe/kernel-extensions.md#avx-feature-reporting) in 32-bit and 64-bit Windows programs with and without guest AVX support (#1948).
+
 - A [Windows clipboard test](tests/compat/windows_clipboard_data.md#clipboard-ownership-after-a-thread-returns) found that a PE32 worker can leave the clipboard locked in its process after returning (#1115).
 
 - anyMail checks and creates the assigned IMAP folder when a rule copies or moves mail within an account (#2649).

@@ -273,6 +273,28 @@ Features such as AVX appear only if the kernel also saves their registers.
 Tests: `tests/compat/windows_shared_data.c` and the kernel tests
 `windows_shared_data` and `windows_shared_data_writers`.
 
+### AVX feature reporting
+
+Compile [windows_vector_features.c](../../tests/compat/windows_vector_features.c)
+with i686 and x86_64 MinGW GCC using `-Os -static` without enabling AVX
+globally. After `wxe setup`, use `wxe run` for both executables in each guest.
+The test compares feature bytes 17, 39, 40 and 41 and the corresponding
+`IsProcessorFeaturePresent` results against guest CPUID and XCR0 (#1948).
+The API reads the same bytes. Only the CPU checks are independent.
+
+On 29 December 2026 two offline guests used clean 0.6.8375
+(`6fe6ecbe7f40`) and identical test files.
+
+| QEMU CPU | OSXSAVE | XCR0 low word | AVX, AVX2, AVX512F | PE32 and PE32+ |
+| --- | --- | --- | --- | --- |
+| `host` | Yes | `0xe7` | All reported | Eight additions correct, exit 0 |
+| `host,-avx,-avx2,-avx512f,-xsave` | No | Not read | All absent | Vector code skipped, exit 0 |
+
+When OSXSAVE is absent, the printed zero for XCR0 is the initial value.
+Only the AVX path executes vector arithmetic, using a single 256-bit
+`vaddps`. The test does not check AVX2 or AVX-512 instructions, register
+preservation across thread switches or a particular application.
+
 ## Memory Layout
 
 WXE uses the same kernel VM infrastructure as anyOS and LXE, but with Windows
