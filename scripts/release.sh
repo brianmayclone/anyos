@@ -49,6 +49,8 @@ if [[ ${1:-} == --inside ]]; then
     for module in "${modules[@]}"; do
         cmp "$module" "build/sysroot/System/Drivers/modules/${module##*/}"
         cmp "${module%.mod}.licences.txt" "build/sysroot/System/Drivers/modules/$(basename "$module" .mod).licences.txt"
+        [[ ${module##*/} != i915.mod || -s build/sysroot/System/Drivers/firmware/i915/LICENSE.i915 ]] ||
+            { echo "Missing in the system: firmware for i915" >&2; exit 1; }
     done
     python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresize-bridge
     mkdir -p build/ci-tests dist

@@ -68,6 +68,12 @@ The image build adds AMD's firmware unchanged from linux-firmware 20250917. The
 `LICENSE.amdgpu` permits copies in binary form together with its text, which lies beside the files
 in `/System/Drivers/firmware/amdgpu`.
 
+An image with `i915.mod` also has `i915/kbl_dmc_ver1_04.bin` from there, commit
+`add225168d0d1ba4c174d5eb15272b53de01ad5a`, for the power saving of Kaby Lake, Coffee Lake and
+Comet Lake ([checksums](../drivers/gpu/intel/linux/firmware.sha256)). `LICENSE.i915` permits copies
+in binary form without changes together with its text. The text and the origin lie beside the file in
+`/System/Drivers/firmware/i915`, the text also in `/System/share/licenses/i915-firmware`.
+
 ## Fonts
 
 The fonts in `sysroot/System/fonts` are unmodified release files under the

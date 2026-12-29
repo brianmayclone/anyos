@@ -1818,6 +1818,18 @@ foreach(_module IN LISTS ANYOS_DRIVER_MODULES)
     list(APPEND NETWORK_FIRMWARE "${_target}")
   endforeach()
 endforeach()
+# Intel's firmware for the power saving of i915.mod
+set(_i915_firmware "${CMAKE_SOURCE_DIR}/scripts/stage_i915_firmware.py")
+if(ANYOS_DRIVER_MODULES MATCHES "(^|[/;])i915\\.mod(;|$)")
+  add_custom_command(
+    OUTPUT "${CMAKE_BINARY_DIR}/i915-firmware.stamp"
+    COMMAND ${PYTHON_EXECUTABLE} "${_i915_firmware}" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/i915-firmware.stamp"
+    DEPENDS "${SYSROOT_DIR}/.stamp" "${_i915_firmware}" "${CMAKE_SOURCE_DIR}/drivers/gpu/intel/linux/firmware.sha256"
+    COMMENT "Staging Intel's graphics firmware")
+  list(APPEND NETWORK_FIRMWARE "${CMAKE_BINARY_DIR}/i915-firmware.stamp")
+else()
+  execute_process(COMMAND ${PYTHON_EXECUTABLE} "${_i915_firmware}" --remove "${SYSROOT_DIR}")
+endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
   file(COPY "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README"
        DESTINATION "${SYSROOT_DIR}/System/Drivers")
