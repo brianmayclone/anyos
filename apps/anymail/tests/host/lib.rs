@@ -153,6 +153,28 @@ mod tests {
     }
 
     #[test]
+    fn multipart_preserves_latin1_and_following_file() {
+        let raw = b"Content-Type: multipart/mixed; boundary=test\r\n\r\n\
+                    --test\r\nContent-Type: text/plain; charset=ISO-8859-1\r\n\
+                    Content-Transfer-Encoding: 8bit\r\n\r\nGr\xfc\xdfe\r\n\
+                    --test\r\nContent-Type: application/octet-stream; name=file.bin\r\n\
+                    Content-Transfer-Encoding: binary\r\n\r\n\x00\xff\r\n\r\n--test--\r\n";
+        let full = mime::parse_message(raw);
+        assert_eq!(full.text_body, "Grüße");
+        assert_eq!(full.attachments.len(), 1);
+        assert_eq!(full.attachments[0].filename, "file.bin");
+        assert_eq!(full.attachments[0].data, b"\x00\xff\r\n");
+    }
+
+    #[test]
+    fn multipart_accepts_padded_delimiters_and_keeps_similar_lines() {
+        let raw = b"Content-Type: multipart/mixed; boundary=part\n\n\
+                    preamble\n--part \t\nContent-Type: text/plain\n\n\
+                    A\n--partial\nB\n--part--\t \nepilogue";
+        assert_eq!(mime::parse_message(raw).text_body, "A\n--partial\nB");
+    }
+
+    #[test]
     fn decodes_multipart_body_and_binary_attachment() {
         let raw = b"From: Alice <alice@example.invalid>\r\nSubject: =?UTF-8?Q?Gr=C3=BCsse?=\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n--test\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BCsse\r\n--test\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=sample.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n--test--\r\n";
         let full = mime::parse_message(raw);

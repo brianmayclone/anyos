@@ -384,55 +384,40 @@ fn filename_param(params: &[(String, String)], key: &str) -> String {
 
 fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
     let mut parts = Vec::new();
-    let delim = alloc::format!("--{}", boundary);
-    let end_delim = alloc::format!("--{}--", boundary);
-    let body_str = lossy_utf8(body);
+    if boundary.is_empty() {
+        return parts;
+    }
 
-    let mut in_part = false;
-    let mut part_start = 0;
-
-    let lines: Vec<&str> = body_str.split('\n').collect();
+    // MIME boundaries are lines in the wire bytes. Converting a part to
+    // Unicode before slicing would change offsets for 8-bit and binary data.
+    let delimiter = alloc::format!("--{}", boundary);
+    let mut start = None;
     let mut offset = 0;
+    for line in body.split_inclusive(|&b| b == b'\n') {
+        let line_start = offset;
+        offset += line.len();
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(tail) = line.strip_prefix(delimiter.as_bytes()) else {
+            continue;
+        };
+        let closing = tail.strip_prefix(b"--");
+        if !closing.unwrap_or(tail).iter().all(|&b| matches!(b, b' ' | b'\t')) {
+            continue;
+        }
 
-    for line in &lines {
-        let trimmed = line.trim_end_matches('\r');
-        let line_len = line.len() + 1; // +1 for \n
-
-        if trimmed == end_delim.as_str() {
-            if in_part && part_start < offset {
-                // Remove trailing \r\n before delimiter
-                let mut end = offset;
-                if end > 0 && body[end - 1] == b'\n' {
-                    end -= 1;
-                }
-                if end > 0 && body[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                if part_start < end {
-                    parts.push(&body[part_start..end]);
-                }
+        if let Some(first) = start {
+            let part = &body[first..line_start];
+            // Only the line break introducing the boundary belongs to it.
+            let part = part.strip_suffix(b"\r\n").or_else(|| part.strip_suffix(b"\n")).unwrap_or(part);
+            if !part.is_empty() {
+                parts.push(part);
             }
+        }
+        if closing.is_some() {
             break;
         }
-
-        if trimmed == delim.as_str() {
-            if in_part && part_start < offset {
-                let mut end = offset;
-                if end > 0 && body[end - 1] == b'\n' {
-                    end -= 1;
-                }
-                if end > 0 && body[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                if part_start < end {
-                    parts.push(&body[part_start..end]);
-                }
-            }
-            in_part = true;
-            part_start = offset + line_len;
-        }
-
-        offset += line_len;
+        start = Some(offset);
     }
 
     parts

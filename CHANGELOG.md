@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps message text and attachments intact when parts use different encodings or a separator ends with spaces or tabs (#2586).
+
 - anyMail now offers the file for saving when a message consists of a single attachment (#2585).
 
 - anyMail keeps accented letters and semicolons in attachment names when reopening a message (#2583).
