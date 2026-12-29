@@ -3356,6 +3356,37 @@
     "firmware": "Intel redistributable binary license"
   },
   {
+    "id": "net.ax211-7f70",
+    "name": "Intel SO-GF on 7F70",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:7F70"
+    ],
+    "classes": [],
+    "models": [
+      "Killer 1675s",
+      "Killer 1675i"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "One explicitly selected boot only, for Intel subsystems 8086:1671 and 8086:1672 with SO MAC 0x37 and GF radio 0x10D without concurrent dual-band. Generic Intel boot options do not activate this adapter. Host model on 842ca49dfc with the proposed change (#1898): API 77 and PNVM validation with simulated responses through NVM, including missing SKU, repeated completion and timeout. No firmware execution or physical device test. Association, reconnect and sleep remain unverified.",
+    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs",
+      "tests/drivers/ax201.rs",
+      "tests/drivers/wifi_trial.rs",
+      "drivers/network/iwl_wifi/mod.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": "Intel redistributable binary license"
+  },
+  {
     "id": "net.ac9260",
     "name": "Intel Wireless-AC 9260",
     "category": "network",

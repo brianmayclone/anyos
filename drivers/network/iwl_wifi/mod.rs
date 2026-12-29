@@ -338,7 +338,7 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         let own = |p: &&PciDevice| (p.bus, p.device, p.function) == radio.location;
         let Some(device) = devices.iter().find(own) else { continue };
         let trial = super::selection::selected(device);
-        if !trial && crate::drivers::nt::claims(device) {
+        if !trial && (preflight::trial_only(radio.device) || crate::drivers::nt::claims(device)) {
             continue;
         }
         let family = radio.family;

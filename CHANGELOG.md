@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Device Manager offers a one-boot Wi-Fi test for two Intel 7F70 boards with a matching SO-GF radio. The test has only run in a model (#1898).
+
 - The [Win64 fullscreen and resize checks](docs/wxe/dlls.md#wxe-regression-checks-for-the-thread-local-error-change) passed with the published Direct3D 11 and Vulkan packages on VGA (#2437, #2446).
 
 - [Endless Sky 0.11.4 for Windows](docs/wxe/everyday-apps.md#restart-comparison-on-anyos-068213) reached its menu on all 20 restarts under WXE on anyOS 0.6.8213. The earlier setup reported a directory error on 3 of 20 restarts (#2561).

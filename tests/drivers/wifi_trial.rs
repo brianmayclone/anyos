@@ -119,14 +119,15 @@ fn interrupted_trials_need_a_fresh_choice_on_every_supported_family() {
             0x8086,
             &[
                 0x2723, 0x02f0, 0x06f0, 0x34f0, 0x3df0, 0x4df0, 0x43f0, 0xa0f0, 0x2725, 0x51f0,
-                0x51f1, 0x54f0, 0x7a70, 0x7af0,
+                0x51f1, 0x54f0, 0x7a70, 0x7af0, 0x7f70,
             ][..],
         ),
         (0x10ec, &[0xb852, 0xc852][..]),
     ] {
         for &device in devices {
+            let subsystem = if device == 0x7f70 { 0x1671 } else { 0x0074 };
             let card = Adapter {
-                ids: [vendor, device, vendor, 0x0074],
+                ids: [vendor, device, vendor, subsystem],
                 ..CARD
             };
             if vendor == 0x10ec {

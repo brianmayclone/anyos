@@ -592,3 +592,33 @@ fn a_failed_connection_keeps_its_reason_until_the_next_attempt() {
 
 #[path = "wifi_recovery.rs"]
 mod recovery;
+
+#[test]
+fn so_gf_trial_requires_an_explicit_board_and_matching_radio() {
+    assert!(!preflight::trial_only(0x7af0));
+    assert!(preflight::trial_only(0x7f70));
+    assert_eq!(preflight::soc(0x7f70), [4, 500]);
+    let mut pci = config(0x7f70);
+    for board in [0x16718086, 0x16728086] {
+        pci[11] = board;
+        let found = candidate(0x7f70, |a| pci[a as usize / 4]).unwrap();
+        assert!(found.station());
+        let radio = |mac, rf| identify(found, |a| if a == 0x28 { mac } else { rf });
+        assert_eq!(radio(0x370, 0x10d000), Ok(Family::Ax211));
+        for (mac, rf) in [
+            (0x430, 0x10d000),
+            (0x370, 0x1010d000),
+            (0x370, 0x10a000),
+            (0x370, 0x10e000),
+        ] {
+            assert!(radio(mac, rf).is_err());
+        }
+        pci[1] |= 4;
+        assert!(preflight::loader_candidate(0x7f70, |a| pci[a as usize / 4]).is_err());
+        pci[1] &= !4;
+    }
+    for board in [0x16711234, 0x16738086, 0x00908086, 0x16918086] {
+        pci[11] = board;
+        assert!(candidate(0x7f70, |a| pci[a as usize / 4]).is_err());
+    }
+}

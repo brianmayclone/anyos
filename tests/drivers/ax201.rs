@@ -881,7 +881,18 @@ impl Bus for Gen3Device {
 #[ignore = "requires Intel images and PNVM staged by the image build"]
 fn gen3_continues_from_platform_data_to_nvm() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
-    for (family, revision) in [(Family::Ax210, 0x420), (Family::Ax211, 0x370)] {
+    for (device, subsystem, revision) in [
+        (0x2725, 0x00208086, 0x420),
+        (0x51f0, 0x00908086, 0x370),
+        (0x7f70, 0x16718086, 0x370),
+        (0x7f70, 0x16728086, 0x370),
+    ] {
+        let mut pci = crate::config(device);
+        pci[11] = subsystem;
+        let card = crate::preflight::loader_candidate(device, |a| pci[a as usize / 4]).unwrap();
+        let family =
+            crate::preflight::identify(card, |at| if at == 0x28 { revision } else { 0x10d000 })
+                .unwrap();
         let image = std::fs::read(dir.join(family.file().0)).unwrap();
         let pnvm = std::fs::read(dir.join(crate::gen3::filename(family).unwrap())).unwrap();
         let parts = verify(family, &image).unwrap().sections.unwrap();
@@ -900,6 +911,7 @@ fn gen3_continues_from_platform_data_to_nvm() {
                 })
             })
             .unwrap();
+            c.soc = crate::preflight::soc(device);
             assert!(c.is_station());
             let mut replies = vec![
                 [148u8, 0, 0, 0, 1, 0, 0, 128, 0xfe, 0xca, 0, 0],
