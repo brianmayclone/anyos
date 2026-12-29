@@ -282,6 +282,30 @@ handle read the installed value. After the second removal a new handle
 reported the value missing. The unrelated value survived both steps.
 This covers identical data from two packages in the same registry view.
 
+For the mixed-view check set `Win64="no"` on the partner component,
+still using `wixl -a x64` for both packages. The two writers then had
+Component attributes 256 (shared) and 0 (partner). The PE32+ caller used
+`-DTWO_PRODUCTS` and `-DORDER_MASK=1` to remove shared first or
+`-DORDER_MASK=2` to remove partner first. Add `-DINSTALL_PARTNER_FIRST`
+to reverse installation. Each run used a separate clean 0.6.8685 overlay
+with the same pair of MSI files and no previous Marker.
+
+| Installed first | Removed first | Exit | Marker after first removal |
+| --- | --- | --- | --- |
+| shared | shared | 110 | missing |
+| shared | partner | 0 | present |
+| partner | shared | 0 | present |
+| partner | partner | 111 | missing |
+
+On both failures the other feature still reported local state 3 and
+the fresh handle still read the unrelated Keep value. The probe stopped
+before the second removal. Both successful runs removed Marker only
+after the last product. WXE maps machine SYSTEM to one location in
+`registry.c` (`shared_key`). In `msi_install.h`, `shared_value` records
+the additional claim under SOFTWARE in the second writer's view.
+Removing the first writer looks up the count in the other view. This
+case is separate from the pre-existing value check above.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with

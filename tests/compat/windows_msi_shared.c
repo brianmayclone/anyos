@@ -49,21 +49,38 @@ void mainCRTStartup(void) {
     CHECK(!RegSetValueExW(key, L"Keep", 0, 1, guard, sizeof guard));
 #ifdef TWO_PRODUCTS
     static const W partner[] = L"{A8ED80E3-0791-437A-B026-F45F43465C6C}";
+    // Select a single order on a fresh disk when a failure would
+    // prevent the next iteration or leave registration state behind.
+#ifndef ORDER_MASK
+#define ORDER_MASK 3
+#endif
+#if ORDER_MASK < 1 || ORDER_MASK > 3
+#error Expected bit 0 for product first or bit 1 for partner first
+#endif
     for (U reverse = 0; reverse < 2; ++reverse) {
+        if (!(ORDER_MASK & (1u << reverse))) continue;
         const W *first = reverse ? partner : product;
         const W *last = reverse ? product : partner;
         CHECK(missing(key));
-        CHECK(!MsiInstallProductW(package, 0));
+        static const W partner_path[] = L"C:\\partner.msi";
+#ifdef INSTALL_PARTNER_FIRST
+        const W *start = partner_path, *next = package;
+#else
+        const W *start = package, *next = partner_path;
+#endif
+        CHECK(!MsiInstallProductW(start, 0));
         CHECK(matches(key, L"Marker", final, sizeof final));
-        CHECK(!MsiInstallProductW(L"C:\\partner.msi", 0));
+        CHECK(!MsiInstallProductW(next, 0));
+        CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(MsiQueryFeatureStateW(first, L"Main") == 3);
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
         CHECK(!MsiConfigureProductExW(first, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
-        CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(matches(key, L"Keep", guard, sizeof guard));
+        if (missing(key)) ExitProcess(110 + reverse);
+        CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(!MsiConfigureProductExW(last, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
