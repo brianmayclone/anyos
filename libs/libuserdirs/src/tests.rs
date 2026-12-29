@@ -73,7 +73,7 @@ fn windows_names() {
 fn mac_names() {
     let a = anna();
     assert_eq!(mac::real("/Users/anna/Movies/a.mov", &a), some("/Users/anna/Videos/a.mov"));
-    assert_eq!(mac::shown("/Users/anna/Videos/a.mov", &a), some("/Users/anna/Movies/a.mov"));
+    assert_eq!(mac::real("/Users/bernd/Movies/a.mov", &a), None);
     assert_eq!(mac::real("/Users/anna/Music", &a), None);
 }
 

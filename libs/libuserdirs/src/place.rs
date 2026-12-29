@@ -122,18 +122,14 @@ pub mod windows {
     }
 }
 
-/// macOS programs live in `/Users/NAME` already. Only videos have another name.
+/// macOS programs live in `/Users/NAME` already. They learn the name `Videos`
+/// for the folder of films, only a built-in `~/Movies` has to be changed.
 pub mod mac {
     use super::*;
 
     pub fn real(path: &str, account: &Account) -> Option<String> {
         let rest = below(path, account.home(), true).filter(|_| normal(path))?;
         Some(format!("{}/{}", account.home(), change(rest, true, there(MAC))?))
-    }
-
-    pub fn shown(path: &str, account: &Account) -> Option<String> {
-        let rest = below(path, account.home(), true).filter(|_| normal(path))?;
-        Some(format!("{}/{}", account.home(), change(rest, true, back(MAC))?))
     }
 }
 

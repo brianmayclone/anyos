@@ -28,10 +28,13 @@ pub fn ensure() {
     let (home, owner) = (account.home(), account.owner());
     let mut stat = [0u32; 7];
     let administrator = account.uid() == 0;
-    if administrator && process::getuid() == 0 && fs::lstat(home, &mut stat) != 0 && fs::mkdir(home) == 0 {
-        // Linux programs of the administrator run as another user and only
-        // pass through.
-        fs::chmod_unix(home, 0o711);
+    if administrator && process::getuid() == 0 {
+        let made = fs::lstat(home, &mut stat) != 0 && fs::mkdir(home) == 0;
+        // Linux programs of the administrator run as another user and have to
+        // pass through. Older versions closed the folder for them.
+        if made || stat[0] == 1 && stat[2] & 1 == 0 && stat[3] == 0 && stat[5] as u16 == MINE {
+            fs::chmod(home, crate::posix::encode(0o711, true));
+        }
     }
     if fs::lstat(home, &mut stat) != 0 || stat[0] != 1 || stat[2] & 1 != 0 {
         return;

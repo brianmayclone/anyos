@@ -11,6 +11,7 @@ host = ["libdmg/host", "libtls/host"]
 [dependencies]
 libdmg = { path = "../libdmg" }
 libmacho = { path = "../libmacho" }
+libuserdirs = { path = "../libuserdirs" }
 libtls = { path = "../libtls" }
 
 [profile.dev]

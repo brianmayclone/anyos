@@ -2360,6 +2360,7 @@ dependencies = [
  "libdmg",
  "libmacho",
  "libtls",
+ "libuserdirs",
 ]
 
 [[package]]

@@ -154,9 +154,10 @@ the MIME type that a server sent. The path is the rest of the line as it is. The
 caller detaches the process with `process::detach`, because it would end together
 with the caller otherwise.
 
-## Documents and Downloads
+## The folders of a user
 
-`anyos_std::user_dirs::ensure()` creates `Documents` and `Downloads` in the folder
-of the current user if they are missing. Only the user can read them. The desktop
+`anyos_std::user_dirs::ensure()` creates Desktop, Documents, Downloads, Music, Pictures
+and Videos in the folder of the current user if they are missing. All layers share
+them, see [The folders of a user](user-folders.md). Only the user can read them. The desktop
 calls it after signing in and about every 18 seconds, the Finder at its start and
 the file dialog when it opens. Existing folders stay as they are.
