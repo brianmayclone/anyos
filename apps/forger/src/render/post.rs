@@ -247,6 +247,11 @@ impl Post {
         small.flatten().unwrap_or(window)
     }
 
+    /// After an interruption, start with the next picture alone.
+    pub fn forget(&self) {
+        self.last.set(None);
+    }
+
     /// Draw the scene into the texture from now on.
     pub fn begin(&mut self, width: u32, height: u32) {
         let way = |t: &Targets| (t.mixed.is_some(), t.moves.is_some());

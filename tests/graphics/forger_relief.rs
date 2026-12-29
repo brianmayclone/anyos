@@ -178,6 +178,47 @@ fn the_rim_of_a_pit_runs_on_without_teeth() {
 }
 
 #[test]
+fn only_the_ground_around_the_eye_hides_the_view() {
+    let mut w = World::new(42);
+    w.bare_chunk(0, 0);
+    let eye = [7.5, 21.62, 7.5];
+    w.set_block(7, 50, 7, block::STONE);
+    w.chunks.get_mut(&(0, 0)).unwrap().survey();
+    assert_eq!(w.natural(7, 7), 50);
+    for id in [block::SAND, block::GRAVEL, block::DIRT, block::STONE, block::LIMESTONE] {
+        w.set_block(7, 21, 7, id);
+        assert_eq!(relief::buried(&w, eye), Some(id));
+    }
+    // Dig out of the rubble, still deep under the roof of the cave.
+    for id in [block::AIR, block::WATER, block::LAVA, block::GLASS, block::TORCH, block::FENCE] {
+        w.set_block(7, 21, 7, id);
+        assert_eq!(relief::buried(&w, eye), None, "cell {id}");
+    }
+}
+
+#[test]
+fn a_slope_hides_the_view_only_up_to_its_actual_height() {
+    let mut w = World::new(42);
+    let mut chunk = world::Chunk::new();
+    for x in 6..=8 {
+        for z in 6..=8 {
+            chunk.set(x, 20, z, block::STONE);
+            if x > 7 {
+                chunk.set(x, 21, z, block::STONE);
+            }
+        }
+    }
+    chunk.survey();
+    w.chunks.insert((0, 0), chunk);
+    // The shared edge rises half a block above the lower column.
+    let eye = |y| relief::buried(&w, [7.5, y, 7.5]);
+    assert_eq!(w.get_block(7, 21, 7), block::AIR);
+    assert_eq!(eye(21.24), Some(block::STONE));
+    assert_eq!(eye(21.25), None);
+    assert_eq!(eye(21.9), None);
+}
+
+#[test]
 fn poured_sand_lies_in_a_soft_heap_on_any_floor() {
     let mut w = wild();
     let (x, z) = w.start;
@@ -192,6 +233,10 @@ fn poured_sand_lies_in_a_soft_heap_on_any_floor() {
     w.set_block(x, 151, z, block::SAND);
     let mound = Slope::of(&w, x, z).unwrap();
     assert_eq!((mound.cell, mound.corners), (151, [151.25; 4]));
+    let eye = |y| relief::buried(&w, [x as f32 + 0.5, y, z as f32 + 0.5]);
+    assert_eq!(eye(151.24), Some(block::SAND));
+    assert_eq!(eye(151.25), None);
+    assert_eq!(eye(151.9), None);
     assert!(!relief::blocks(&w, x, 151, z) && relief::blocks(&w, x, 150, z) && Slope::of(&w, x + 1, z).is_none());
     for (i, k) in (-2..=2i32).flat_map(|i| (-2..=2i32).map(move |k| (i, k))) {
         (0..3 - i.abs().max(k.abs())).for_each(|h| w.set_block(x + i, 151 + h, z + k, block::GRAVEL));

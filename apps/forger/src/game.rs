@@ -114,9 +114,8 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     s.renderer.yaw = orbit - gl::PI * 0.5;
     s.renderer.pitch = 0.36;
     s.renderer.render(
-        cam_x,
-        cam_y,
-        cam_z,
+        &s.sim.world,
+        [cam_x, cam_y, cam_z],
         s.fb_w,
         s.fb_h,
         s.shadows && s.settings.graphics_quality_index() >= 1,
@@ -150,7 +149,7 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
     show_weather(s, [x, y, z], now);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
-    s.renderer.render(x, y, z, s.fb_w, s.fb_h, s.shadows, now);
+    s.renderer.render(&s.sim.world, [x, y, z], s.fb_w, s.fb_h, s.shadows, now);
     blit_frame_to_canvas(s, false);
     if !s.session.online() {
         // Time in the menu is no time in the world.
@@ -581,7 +580,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.yaw = s.player.yaw + tremble * gl::sin(now as f32 * 0.071 % 6.283);
     s.renderer.pitch = s.player.pitch + tremble * gl::sin(now as f32 * 0.093 % 6.283);
     s.renderer
-        .render(ex, ey, ez, s.fb_w, s.fb_h, s.shadows, now);
+        .render(&s.sim.world, [ex, ey, ez], s.fb_w, s.fb_h, s.shadows, now);
     blit_frame_to_canvas(s, true);
 
     s.renderer.phases.next();

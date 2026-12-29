@@ -238,16 +238,23 @@ impl Bodies {
     }
 
     pub fn step(&mut self, world: &mut World, flow: &mut Flow, dt: f32) {
+        self.step_around(world, flow, dt, |_| false);
+    }
+
+    /// Falling blocks can hit people, but must not turn solid around them.
+    pub fn step_around(&mut self, world: &mut World, flow: &mut Flow, dt: f32, stands: impl Fn(Cell) -> bool) {
         self.crumble(world, flow);
         let mut i = 0;
         while i < self.bodies.len() {
             if self.bodies[i].craft.is_none() && self.bodies[i].fall(world, dt) {
                 let body = self.bodies.swap_remove(i);
-                self.land(world, flow, body);
+                self.land(world, flow, body, &stands);
             } else {
                 i += 1;
             }
         }
+        // Dropping an item can evict an older one and shift the cubes below.
+        let mut drops = Vec::new();
         let mut i = 0;
         while i < self.cubes.len() {
             let mut cube = self.cubes[i].clone();
@@ -263,7 +270,9 @@ impl Bodies {
                 Kind::Item => cube.age > ITEM_LIFE || cube.pos[1] < -8.0,
                 Kind::Loose if slips => false,
                 Kind::Loose if cube.resting > 0.25 || cube.age > 20.0 => {
-                    self.rest(world, flow, cell(cube.pos), cube.id, true);
+                    if let Err(place) = self.rest(world, flow, cell(cube.pos), cube.id, true, &stands) {
+                        drops.push((cube.id, place));
+                    }
                     true
                 }
                 Kind::Loose => cube.pos[1] < -8.0,
@@ -274,6 +283,9 @@ impl Bodies {
             } else {
                 i += 1;
             }
+        }
+        for (id, place) in drops {
+            self.drop_item(id, super::centre(place));
         }
     }
 
@@ -290,17 +302,24 @@ impl Bodies {
         }
     }
 
-    /// A block becomes part of the world again.
-    fn rest(&mut self, world: &mut World, flow: &mut Flow, at: Cell, id: block::Id, slide: bool) {
-        if let Some(place) = settle(world, flow, at, id, slide) {
-            if heap::slides(id) {
-                self.heaps.stir(place);
-            }
+    /// A block becomes part of the world again. Return the cell for a
+    /// pickup if somebody stands where the block would come to rest.
+    fn rest(&mut self, world: &mut World, flow: &mut Flow, at: Cell, id: block::Id, slide: bool, stands: &impl Fn(Cell) -> bool) -> Result<(), Cell> {
+        let Some(place @ [x, y, z]) = landing(world, at, id, slide) else { return Ok(()) };
+        // Check the final cell: a grain may have slid into another column.
+        if stands(place) {
+            return Err(place);
         }
+        world.set_block(x, y, z, id);
+        flow.wake([x, y + 1, z]);
+        if heap::slides(id) {
+            self.heaps.stir(place);
+        }
+        Ok(())
     }
 
     /// A body reached the ground. Short falls leave it whole.
-    fn land(&mut self, world: &mut World, flow: &mut Flow, mut body: Body) {
+    fn land(&mut self, world: &mut World, flow: &mut Flow, mut body: Body, stands: &impl Fn(Cell) -> bool) {
         let speed = if body.tips.is_some() { 9.0 } else { body.speed };
         let whole = body.tips.is_none() && (speed < 7.0 && body.parts.len() < 12 || body.parts.iter().all(|(_, id)| structure::granular(*id)));
         let low = body.parts.iter().map(|(c, _)| c[1]).min().unwrap_or(0);
@@ -325,11 +344,9 @@ impl Bodies {
                 self.chips(id, pos, 2, 2.0);
             } else if block::is_slim(id) {
                 self.drop_item(id, pos);
-            } else if whole {
-                self.rest(world, flow, cell(pos), id, false);
-            } else if block::is_glass(id) {
+            } else if !whole && block::is_glass(id) {
                 self.chips(id, pos, 6, 4.0);
-            } else if heavy > 0 {
+            } else if !whole && heavy > 0 {
                 heavy -= 1;
                 let push = self.random.vector(2.6);
                 let vel = [push[0], -speed * 0.25 + push[1].abs(), push[2]];
@@ -337,8 +354,8 @@ impl Bodies {
                 if n % 4 == 0 {
                     self.chips(id, pos, 3, 3.0);
                 }
-            } else {
-                self.rest(world, flow, cell(pos), id, !whole);
+            } else if let Err(place) = self.rest(world, flow, cell(pos), id, !whole, stands) {
+                self.drop_item(id, super::centre(place));
             }
         }
     }
@@ -451,8 +468,8 @@ fn raised(world: &World, [x, y, z]: Cell) -> Cell {
     beside.unwrap_or([x, y + up, z])
 }
 
-/// Put a block back into the world, on top of what is there.
-fn settle(world: &mut World, flow: &mut Flow, at: Cell, id: block::Id, slide: bool) -> Option<Cell> {
+/// Where a falling block comes to rest, on top of what is there.
+fn landing(world: &World, at: Cell, id: block::Id, slide: bool) -> Option<Cell> {
     // On soft ground the middle of a block is still within the cell below it.
     let [mut x, mut y, mut z] = raised(world, [at[0], at[1].max(1), at[2]]);
     // Down, and over the edge of a heap that is steeper than a stair.
@@ -469,8 +486,6 @@ fn settle(world: &mut World, flow: &mut Flow, at: Cell, id: block::Id, slide: bo
     }
     for y in y..y + 12 {
         if world.can_place(x, y, z) || block::is_slim(world.get_block(x, y, z)) {
-            world.set_block(x, y, z, id);
-            flow.wake([x, y + 1, z]);
             return Some([x, y, z]);
         }
     }
