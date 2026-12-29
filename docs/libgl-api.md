@@ -534,9 +534,18 @@ The [vertex attribute check](../tests/graphics/vertex_slots.rs) ran in a
 later guest on the same base with the same shader page fix. It compiled
 three vertex shaders that sum 16, 17 and 16 distinct `vec4` inputs. Both
 16-input programs linked with all locations 0 through 15 assigned once.
-The 17-input program failed to link. The probe checks link status without
+The 17-input program failed to link. That run checked link status without
 reading the linker log or drawing geometry. A 473 ms desktop pause preceded
 the probe, which exited with code 0.
+
+A follow-up on the same setup drew 16 strips both before and after the
+failed link. Each input has a distinct weight in the vertex shader. The
+vertex buffer divides its values by that weight. All 16 inputs contribute
+to clip W, while one slot at a time supplies X and Y. Each 32×32 software
+frame had exactly two white columns in the expected position and a black
+background. All 32,768 pixels matched. Desktop pauses of 1,558 and 624 ms
+preceded the probe, which exited with code 0. This checks the software
+framebuffer only.
 
 ### Texture Objects
 

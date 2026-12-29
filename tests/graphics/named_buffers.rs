@@ -35,7 +35,7 @@ fn check_profile() {
 }
 
 fn main() {
-    assert!(gl::init() && gl::gl_init_software(32, 32));
+    assert!(gl::init() && gl::gl_init_software(vertex_slots::SIDE, vertex_slots::SIDE));
     check_profile();
     vertex_slots::check();
     // Individual buffer entry points do not imply desktop GL support.
