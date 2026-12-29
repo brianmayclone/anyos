@@ -313,6 +313,9 @@ impl ImapClient {
             // `* n FETCH (UID u BODY[] {size}` followed by the message.
             let Some(size) = extract_literal_size(&line) else { continue };
             let data = self.stream_mut()?.recv_exact(size)?;
+            if data.len() != size {
+                return Err(ImapError::ParseError(String::from("Incomplete IMAP body")));
+            }
             // Consume the whole literal even for unrelated responses. A UID
             // may precede the body or follow it on the closing line.
             let tail = self.stream_mut()?.recv_line()?;

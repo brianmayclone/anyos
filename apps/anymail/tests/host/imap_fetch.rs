@@ -53,7 +53,9 @@ mod tcp_stream {
         pub fn recv_exact(&mut self, n: usize) -> Result<Vec<u8>, ConnError> {
             use std::io::Read;
             let mut data = vec![0; n];
-            self.0.read_exact(&mut data).map_err(|_| ConnError::Eof)?;
+            // As in the socket adapter, EOF can return a short successful read.
+            let count = self.0.read(&mut data).unwrap();
+            data.truncate(count);
             Ok(data)
         }
         pub fn close(&mut self) {}
@@ -94,10 +96,17 @@ fn failed_or_missing_fetch_cannot_supply_a_body() {
         "A0002 OK no match\r\n",
         "* 1 FETCH (UID 42 BODY[] {1}\r\nx)\r\nA0002 BAD failed\r\n",
         "* 1 FETCH (UID 43 BODY[] {1}\r\nx)\r\nA0002 OK done\r\n",
-        "* 1 FETCH (UID 42 BODY[] {5}\r\nx",
         "* 1 FETCH (UID 42 BODY[HEADER] {1}\r\nx)\r\nA0002 OK done\r\n",
         "* 1 FETCH (BODY[] {1}\r\nx)\r\nA0002 OK done\r\n",
     ] {
         assert!(fetch(reply).is_err(), "{reply:?}");
     }
+}
+
+#[test]
+fn short_literal_is_rejected_before_reading_the_tail() {
+    assert!(matches!(
+        fetch("* 1 FETCH (UID 42 BODY[] {5}\r\nx"),
+        Err(imap::ImapError::ParseError(_))
+    ));
 }
