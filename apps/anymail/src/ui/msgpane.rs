@@ -533,6 +533,9 @@ fn build_header(
         let caption = format!("{}:", caption);
         let label_width = anyui::measure_text(&caption, 0, 12).0 + 5;
         let cap = style::text(&caption, left, *y, label_width, 12, colors.text_secondary, false);
+        // Match the link's line box and use the same font metric for its baseline.
+        cap.set_size(label_width, 20);
+        cap.set_text_align(anyui::TEXT_ALIGN_CENTER);
         p.hdr.add(&cap);
         items.push(anyui::Control::from_id(cap.id()));
         let start = left + label_width as i32;
@@ -552,6 +555,8 @@ fn build_header(
             x += w as i32;
             if i + 1 < list.len() {
                 let sep = style::text(",", x, *y, 10, 12, colors.text_secondary, false);
+                sep.set_size(10, 20);
+                sep.set_text_align(anyui::TEXT_ALIGN_CENTER);
                 p.hdr.add(&sep);
                 items.push(anyui::Control::from_id(sep.id()));
                 x += 10;

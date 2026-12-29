@@ -1783,7 +1783,7 @@ fn poll_sync_state() {
         let mut text = format!(
             "{} ({})",
             anyos_std::i18n::t("Mail check complete"),
-            now_string()
+            anyos_std::i18n::date_time(&anyos_std::timezone::now())
         );
         if errors > 0 || warns > 0 {
             text.push_str(" - ");
