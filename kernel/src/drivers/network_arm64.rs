@@ -50,9 +50,19 @@ static NET: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
 pub fn register(driver: Box<dyn NetworkDriver>) {
     crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
     let mut net = NET.lock();
-    crate::net::changes::observe(driver.as_ref());
+    observe(driver.as_ref());
     *net = Some(driver);
 }
+
+fn observe(d: &dyn NetworkDriver) -> crate::net::changes::Link {
+    let link = crate::net::changes::Link { mac: d.get_mac(), enabled: d.is_enabled(), carrier: d.link_up() };
+    crate::net::changes::publish(link)
+}
+/// There is one adapter, so its link is read when somebody asks.
+pub(crate) fn sample_link() -> Option<crate::net::changes::Link> {
+    with_net(|d| observe(d))
+}
+pub(crate) fn refresh_links() {}
 
 pub fn with_net<F, R>(f: F) -> Option<R>
 where
@@ -82,7 +92,7 @@ pub fn link_up() -> bool {
 pub fn set_enabled(enabled: bool) {
     let _ = with_net(|d| {
         d.set_enabled(enabled);
-        crate::net::changes::observe(d);
+        observe(d);
     });
 }
 

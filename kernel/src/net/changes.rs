@@ -3,7 +3,6 @@
 //! hold either NET_CONFIG or the NIC registry; readers never acquire those
 //! locks under HISTORY. No allocation or socket access on the producer path.
 use super::types::{Ipv4Addr, Ipv6Addr, NetConfig};
-use crate::drivers::network::NetworkDriver;
 use crate::sync::spinlock::Spinlock;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -75,12 +74,7 @@ impl History {
     }
 }
 
-pub(crate) fn observe(driver: &dyn NetworkDriver) -> Link {
-    let link = Link {
-        mac: driver.get_mac(),
-        enabled: driver.is_enabled(),
-        carrier: driver.link_up(),
-    };
+pub(crate) fn publish(link: Link) -> Link {
     let mut history = HISTORY.lock();
     if history.link != Some(link) {
         history.link = Some(link);
@@ -89,13 +83,13 @@ pub(crate) fn observe(driver: &dyn NetworkDriver) -> Link {
     link
 }
 
-// The NIC registry serializes observations with administrative transitions.
-// Some hardware can report carrier state only by polling its status register.
+/// What the receive worker saw last. Some hardware reports its link only by
+/// polling a slow register.
 pub(crate) fn sample_link() -> Option<Link> {
-    crate::drivers::network::with_net(|driver| observe(driver))
+    crate::drivers::network::sample_link()
 }
 
-/// Avoid repeated NIC register reads when several listeners poll together.
+/// Avoid repeated work when several listeners poll together.
 /// Administrative changes publish synchronously, independent of this timer.
 pub(crate) fn poll_link() {
     static LAST: AtomicU32 = AtomicU32::new(0);

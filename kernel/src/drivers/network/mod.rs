@@ -32,6 +32,7 @@ pub mod pcnet;
 pub mod realtek;
 #[path = "../../../../drivers/network/rtl8139cp/mod.rs"]
 pub mod rtl8139cp;
+mod places;
 pub mod rtl8188eu;
 #[path = "../../../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;
@@ -47,6 +48,7 @@ pub(crate) mod selection;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use places::{Changed, Places, Seen};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Unified network driver interface.
@@ -109,12 +111,7 @@ pub trait NetworkDriver: Send {
     }
 }
 
-/// Global network driver instance, set during PCI probe.
-static NET: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
-/// Wired adapters beside the one in `NET`. All of them work.
-/// Lock it after `NET`.
-static SPARE: Spinlock<Vec<Box<dyn NetworkDriver>>> = Spinlock::new(Vec::new());
-static PRIMARY_WIFI: Spinlock<bool> = Spinlock::new(false);
+static ADAPTERS: Places = Places::new(enabled);
 
 /// The set of adapters or their roles changed. The network stack follows
 /// before it looks at the next packets.
@@ -127,15 +124,9 @@ type Slot = Option<Box<dyn NetworkDriver>>;
 /// Register a wired adapter. The first one with a link is the preferred one,
 /// the others work beside it.
 pub fn register(mut driver: Box<dyn NetworkDriver>) {
-    let selected = PRIMARY_WIFI.lock();
-    let mut net = NET.lock();
     crate::serial_verbose_println!("  Network: registered '{}'", driver.name());
     driver.set_enabled(true);
-    let mac = driver.get_mac();
-    SPARE.lock().retain(|d| d.get_mac() != mac);
-    {
-        let mut present: Vec<_> = SPARE.lock().iter().map(|d| d.get_mac()).collect();
-        present.extend(net.as_ref().map(|d| d.get_mac()));
+    let added = ADAPTERS.add(driver, |present, mac| {
         let mut names = NAMES.lock();
         if !names.contains(&mac) {
             match names.iter_mut().find(|n| !present.contains(n)) {
@@ -143,85 +134,63 @@ pub fn register(mut driver: Box<dyn NetworkDriver>) {
                 None => names.push(mac),
             }
         }
+    });
+    match added {
+        Ok(changed) => follow(&changed),
+        Err(driver) => crate::serial_println!("  Network: no room for '{}'", driver.name()),
     }
-    if net.as_ref().is_some_and(|old| old.get_mac() != mac && old.link_up()) {
-        SPARE.lock().push(driver);
-    } else {
-        let old = net.replace(driver).filter(|old| old.get_mac() != mac);
-        SPARE.lock().extend(old);
-        observe(&net, *selected);
+}
+/// Tell the network stack about the adapter that is the preferred one now.
+fn follow(changed: &Changed) {
+    if let Some(seen) = &changed.preferred {
+        crate::net::changes::publish(link_of(seen));
     }
     CHANGED.store(true, Ordering::Release);
 }
-fn observe(net: &Slot, wifi: bool) {
-    if let Some(driver) = net.as_ref().filter(|_| !wifi) {
-        crate::net::changes::observe(driver.as_ref());
-    }
+fn link_of(seen: &Seen) -> crate::net::changes::Link {
+    crate::net::changes::Link { mac: seen.mac, enabled: seen.enabled, carrier: seen.link }
 }
-/// Fill the free place, with an adapter that has a link if there is one.
-fn promote(net: &mut Slot, wifi: bool) {
-    let next = {
-        let mut spare = SPARE.lock();
-        if spare.is_empty() {
-            return;
-        }
-        let linked = spare.iter().position(|d| enabled(d.as_ref()) && d.link_up());
-        spare.remove(linked.unwrap_or(0))
-    };
-    crate::serial_println!("  Network: '{}' takes over", next.name());
-    *net = Some(next);
-    observe(net, wifi);
-}
-/// Remove wired adapters. `keep` may stop one for good before it goes.
-fn drop_wired(mut keep: impl FnMut(&mut dyn NetworkDriver) -> bool) -> bool {
-    let selected = PRIMARY_WIFI.lock();
-    let mut net = NET.lock();
-    let mut found = false;
-    SPARE.lock().retain_mut(|d| {
-        let stays = keep(d.as_mut());
-        found |= !stays;
-        stays
-    });
-    if net.as_mut().is_some_and(|d| !keep(d.as_mut())) {
-        *net = None;
-        found = true;
-        promote(&mut net, *selected);
+/// Remove wired adapters. `goes` may stop one for good before it goes.
+fn drop_wired(goes: impl FnMut(&mut dyn NetworkDriver) -> bool) -> bool {
+    let Some(changed) = ADAPTERS.remove(goes) else { return false };
+    if let Some(next) = &changed.preferred {
+        crate::serial_println!("  Network: '{}' takes over", next.name);
     }
-    if found {
-        CHANGED.store(true, Ordering::Release);
-    }
-    found
+    follow(&changed);
+    true
 }
 /// Stop the wired driver of this name and free its place.
 pub(crate) fn retire_wired(name: &str) -> bool {
-    drop_wired(|d| d.name() != name || !d.retire())
+    drop_wired(|d| d.name() == name && d.retire())
 }
 /// Take the wired adapter of this name out of use, but keep its driver.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn take_wired(name: &str) -> Slot {
-    let selected = PRIMARY_WIFI.lock();
-    let mut net = NET.lock();
-    let mut spare = SPARE.lock();
-    let taken = if net.as_ref().is_some_and(|d| d.name() == name) {
-        net.take()
-    } else {
-        let at = spare.iter().position(|d| d.name() == name)?;
-        Some(spare.remove(at))
-    };
-    drop(spare);
-    if net.is_none() {
-        promote(&mut net, *selected);
-    }
-    CHANGED.store(true, Ordering::Release);
-    taken
+    let (driver, changed) = ADAPTERS.take(name)?;
+    follow(&changed);
+    Some(driver)
 }
 /// The wired adapter of this name was unplugged.
 pub(crate) fn remove_wired(name: &str) {
-    drop_wired(|d| d.name() != name);
+    drop_wired(|d| d.name() == name);
 }
 /// The wired adapter in this place of the PCI bus is gone.
 pub(crate) fn remove_wired_at(place: (u8, u8, u8)) {
-    drop_wired(|d| d.place() != Some(place));
+    drop_wired(|d| d.place() == Some(place));
+}
+/// Ask the adapters for their links. Everybody else uses what was seen last,
+/// as some chips take long to answer.
+pub(crate) fn refresh_links() {
+    for at in 0..places::PLACES {
+        if ADAPTERS.refresh(at) && ADAPTERS.preferred() == Some(at) {
+            sample_link();
+        }
+    }
+}
+/// The link of the preferred adapter, for those who follow the changes
+pub(crate) fn sample_link() -> Option<crate::net::changes::Link> {
+    let seen = ADAPTERS.preferred().and_then(|at| ADAPTERS.seen(at))?;
+    Some(crate::net::changes::publish(link_of(&seen)))
 }
 
 /// Adapters that are switched off although their driver cannot do that
@@ -246,20 +215,6 @@ pub(crate) fn interface_name(mac: [u8; 6], wifi: bool) -> alloc::string::String 
     let index = NAMES.lock().iter().position(|n| *n == mac).unwrap_or(0);
     alloc::format!("eth{index}")
 }
-/// Do something with every adapter: its name in the settings, whether it is
-/// a radio and whether it is the preferred one.
-fn each(mut visit: impl FnMut(&str, bool, bool, &mut dyn NetworkDriver)) {
-    let wifi = PRIMARY_WIFI.lock();
-    if let Some(d) = NET.lock().as_mut() {
-        visit(&interface_name(d.get_mac(), false), false, !*wifi, d.as_mut());
-    }
-    for d in SPARE.lock().iter_mut() {
-        visit(&interface_name(d.get_mac(), false), false, false, d.as_mut());
-    }
-    if let Some(d) = WIFI.lock().as_mut() {
-        visit("wlan0", true, *wifi, d.as_mut());
-    }; // Unlock before `wifi`, which lets interrupts in again
-}
 pub(crate) struct Adapter {
     pub name: alloc::string::String,
     pub driver: alloc::string::String,
@@ -273,96 +228,63 @@ pub(crate) struct Adapter {
 }
 pub(crate) fn adapters() -> Vec<Adapter> {
     let mut all = Vec::new();
-    each(|name, wifi, preferred, d| {
+    for at in 0..places::PLACES {
+        ADAPTERS.refresh(at);
+        let Some(seen) = ADAPTERS.seen(at) else { continue };
+        let wifi = at == places::RADIO;
         all.push(Adapter {
-            name: name.into(),
-            driver: d.driver_name().into(),
-            mac: d.get_mac(),
+            name: interface_name(seen.mac, wifi),
+            driver: seen.shown,
+            mac: seen.mac,
             wifi,
-            preferred,
-            enabled: enabled(d),
-            link: d.link_up(),
+            preferred: ADAPTERS.preferred() == Some(at),
+            enabled: seen.enabled,
+            link: seen.link,
             #[cfg(target_arch = "x86_64")]
-            health: d.health(),
-        })
-    });
+            health: ADAPTERS.with(at, |d| d.health()).flatten(),
+        });
+    }
     all.sort_by(|a, b| (a.wifi, &a.name).cmp(&(b.wifi, &b.name)));
     all
 }
 /// Send through an adapter other than the preferred one.
 pub(crate) fn transmit_from(mac: [u8; 6], frame: &[u8]) -> bool {
-    let _wifi = PRIMARY_WIFI.lock();
-    let mine = |d: &&mut Box<dyn NetworkDriver>| d.get_mac() == mac && enabled(d.as_ref());
-    if let Some(d) = SPARE.lock().iter_mut().find(mine) {
-        return d.transmit(frame);
-    }
-    if let Some(d) = NET.lock().as_mut().filter(mine) {
-        return d.transmit(frame);
-    }
-    // Unlock before `_wifi`, which lets interrupts in again
-    let sent = WIFI.lock().as_mut().filter(mine).is_some_and(|d| d.transmit(frame));
-    sent
+    ADAPTERS.with_mac(mac, |d| enabled(d) && d.transmit(frame)).unwrap_or(false)
 }
 /// Frames of the adapters other than the preferred one
 pub(crate) fn poll_others(mut take: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {
     let mut frames = Vec::new();
-    let mut poll = |d: &mut dyn NetworkDriver| {
-        d.poll_rx_into(&mut frames);
-        if !enabled(d) {
-            frames.clear();
+    let preferred = ADAPTERS.preferred();
+    for at in (0..places::PLACES).filter(|at| Some(*at) != preferred) {
+        // Most places are empty.
+        if ADAPTERS.mac(at).is_none() {
+            continue;
         }
-        if !frames.is_empty() {
-            take(d.get_mac(), &mut frames);
-            frames.clear();
-        }
-    };
-    let wifi = PRIMARY_WIFI.lock();
-    if *wifi {
-        if let Some(d) = NET.lock().as_mut() {
-            poll(d.as_mut());
-        }
-    } else if let Some(d) = WIFI.lock().as_mut() {
-        poll(d.as_mut());
+        ADAPTERS.with(at, |d| {
+            d.poll_rx_into(&mut frames);
+            if !frames.is_empty() && enabled(d) {
+                take(d.get_mac(), &mut frames);
+            }
+        });
+        frames.clear();
     }
-    for d in SPARE.lock().iter_mut() {
-        poll(d.as_mut());
-    }; // Unlock before `wifi`, which lets interrupts in again
 }
 pub(crate) fn set_adapter_enabled(mac: [u8; 6], on: bool) -> bool {
-    let mut found = false;
-    each(|_, _, preferred, d| {
-        if d.get_mac() == mac {
-            switch(d, on);
-            if preferred {
-                crate::net::changes::observe(d);
-            }
-            found = true;
-        }
-    });
+    let found = ADAPTERS.with_mac(mac, |d| switch(d, on)).is_some();
+    refresh_links();
     found
 }
 /// Make an adapter the preferred one.
 fn prefer(mac: [u8; 6]) -> bool {
     crate::net::switch_idle(|| {
-        let mut selected = PRIMARY_WIFI.lock();
-        let mut net = NET.lock();
-        let radio = WIFI.lock().as_ref().is_some_and(|d| d.get_mac() == mac);
-        if !radio && !net.as_ref().is_some_and(|d| d.get_mac() == mac) {
-            let mut spare = SPARE.lock();
-            let Some(i) = spare.iter().position(|d| d.get_mac() == mac) else { return false };
-            let next = spare.swap_remove(i);
-            spare.extend(net.replace(next));
-        }
-        *selected = radio;
-        crate::net::select_physical_link(mac, radio);
-        if radio {
-            if let Some(d) = WIFI.lock().as_ref() {
-                crate::net::changes::observe(d.as_ref());
-            }
-        }
-        observe(&net, radio);
-        CHANGED.store(true, Ordering::Release);
-        true
+        let mut link = None;
+        let done = ADAPTERS.prefer(mac, |seen, radio| {
+            crate::net::select_physical_link(seen.mac, radio);
+            link = Some(link_of(seen));
+        });
+        link.map(crate::net::changes::publish);
+        CHANGED.fetch_or(done, Ordering::AcqRel);
+        done
     })
 }
 /// Quality of an adapter as the way to the rest of the world. A cable comes
@@ -388,19 +310,12 @@ pub(crate) fn balance() {
     }
 }
 
-/// Access the registered network driver within a closure.
+/// Call the preferred adapter. Others can be used meanwhile.
 pub fn with_net<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&mut dyn NetworkDriver) -> R,
 {
-    let selected = PRIMARY_WIFI.lock();
-    if *selected {
-        with_wifi(f)
-    } else {
-        let mut net = NET.lock();
-        let driver = net.as_mut()?;
-        Some(f(driver.as_mut()))
-    }
+    ADAPTERS.with_preferred(f)
 }
 
 /// Transmit a packet via the registered network driver.
@@ -462,15 +377,14 @@ pub fn is_available() -> bool {
 
 /// Check if the network link is up.
 pub fn link_up() -> bool {
-    with_net(|d| enabled(d) && d.link_up()).unwrap_or(false)
+    ADAPTERS.preferred().and_then(|at| ADAPTERS.seen(at)).is_some_and(|s| s.enabled && s.link)
 }
 
 /// Enable or disable the NIC.
 pub fn set_enabled(on: bool) {
-    with_net(|d| {
-        switch(d, on);
-        crate::net::changes::observe(d);
-    });
+    with_net(|d| switch(d, on));
+    refresh_links();
+    sample_link();
 }
 
 /// Check if the NIC is enabled.
@@ -490,14 +404,10 @@ pub fn driver_name() -> Option<alloc::string::String> {
 
 /// A wired adapter of the named driver is registered.
 pub fn serves(name: &str) -> bool {
-    NET.lock().as_ref().is_some_and(|d| d.driver_name() == name)
-        || SPARE.lock().iter().any(|d| d.driver_name() == name)
+    ADAPTERS.serves(name)
 }
 
 // ── WiFi (second network slot) ───────────────────────────────────────────────
-
-/// Global WiFi driver instance (e.g. RTL8188EU). Set during USB probe.
-static WIFI: Spinlock<Option<Box<dyn NetworkDriver>>> = Spinlock::new(None);
 
 /// Register a WiFi network driver (called from USB WiFi driver probe).
 pub fn register_wifi(driver: Box<dyn NetworkDriver>) {
@@ -506,52 +416,41 @@ pub fn register_wifi(driver: Box<dyn NetworkDriver>) {
 }
 
 pub(crate) fn try_register_wifi(driver: Box<dyn NetworkDriver>) -> bool {
-    let mut wifi = WIFI.lock();
-    if wifi.is_some() {
-        return false;
-    }
-    *wifi = Some(driver);
-    CHANGED.store(true, Ordering::Release);
-    true
+    let added = ADAPTERS.add_radio(driver);
+    CHANGED.fetch_or(added, Ordering::AcqRel);
+    added
 }
 
 pub(crate) fn unregister_wifi(name: &str) {
-    let selected = PRIMARY_WIFI.lock();
-    if *selected {
-        return;
-    }
-    let mut wifi = WIFI.lock();
-    if wifi.as_ref().is_some_and(|d| d.name() == name) {
-        *wifi = None;
-        CHANGED.store(true, Ordering::Release);
-    }
+    CHANGED.fetch_or(ADAPTERS.remove_radio(name), Ordering::AcqRel);
 }
 
 /// The radio got or lost its connection. A cable that leads somewhere stays
 /// the preferred way, the radio then works beside it.
 pub(crate) fn select_wifi_primary(wifi: bool) -> bool {
+    // It says so itself, so what was seen before may be old.
+    refresh_links();
     let mut changed = false;
     let result = crate::net::switch_idle(|| {
-        let mut selected = PRIMARY_WIFI.lock();
-        if *selected == wifi {
+        if (ADAPTERS.preferred() == Some(places::RADIO)) == wifi {
             return true;
         }
-        let slot = if wifi { WIFI.lock() } else { NET.lock() };
-        if wifi && !slot.as_ref().is_some_and(|d| d.link_up()) {
+        let seen = |at: Option<usize>| at.and_then(|at| ADAPTERS.seen(at));
+        if wifi && !seen(Some(places::RADIO)).is_some_and(|s| s.link) {
             return false;
         }
-        if wifi && NET.lock().as_ref().is_some_and(|d| enabled(d.as_ref()) && d.link_up())
+        if wifi && seen(ADAPTERS.cable()).is_some_and(|s| s.enabled && s.link)
             && crate::net::config().gateway.0 != [0; 4]
         {
             CHANGED.store(true, Ordering::Release);
             return true;
         }
-        let mac = slot.as_ref().map_or([0; 6], |d| d.get_mac());
-        crate::net::select_physical_link(mac, wifi);
-        if let Some(driver) = slot.as_ref() {
-            crate::net::changes::observe(driver.as_ref());
-        }
-        *selected = wifi;
+        let mut link = None;
+        ADAPTERS.choose(wifi, |seen| {
+            crate::net::select_physical_link(seen.map_or([0; 6], |s| s.mac), wifi);
+            link = seen.map(link_of);
+        });
+        link.map(crate::net::changes::publish);
         CHANGED.store(true, Ordering::Release);
         changed = true;
         true
@@ -564,21 +463,16 @@ pub(crate) fn select_wifi_primary(wifi: bool) -> bool {
 
 /// Run only inside the ordered RX lock and before polling a new batch.
 pub(crate) fn refresh_primary_identity() {
-    {
-        let selected = PRIMARY_WIFI.lock();
-        let slot = if *selected { WIFI.lock() } else { NET.lock() };
-        let mac = slot.as_ref().map_or([0; 6], |d| d.get_mac());
-        if crate::net::config().mac.0 != mac {
-            crate::net::select_physical_link(mac, *selected);
-        }
+    let at = ADAPTERS.preferred();
+    let mac = at.and_then(|at| ADAPTERS.mac(at)).unwrap_or([0; 6]);
+    if crate::net::config().mac.0 != mac {
+        crate::net::select_physical_link(mac, at == Some(places::RADIO));
     }
     if CHANGED.swap(false, Ordering::AcqRel) {
-        let mut others = Vec::new();
-        each(|name, _, preferred, d| {
-            if !preferred {
-                others.push((d.get_mac(), name.into()));
-            }
-        });
+        let others: Vec<_> = (0..places::PLACES)
+            .filter(|other| Some(*other) != at)
+            .filter_map(|other| ADAPTERS.mac(other).map(|mac| (mac, interface_name(mac, other == places::RADIO))))
+            .collect();
         crate::net::links::sync(&others);
     }
 }
@@ -588,9 +482,7 @@ pub fn with_wifi<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&mut dyn NetworkDriver) -> R,
 {
-    let mut wifi = WIFI.lock();
-    let driver = wifi.as_mut()?;
-    Some(f(driver.as_mut()))
+    ADAPTERS.with(places::RADIO, f)
 }
 
 /// Transmit a packet via the registered WiFi driver.
@@ -605,7 +497,7 @@ pub fn wifi_available() -> bool {
 
 /// A WiFi data interface is available for packet transfer.
 pub fn wifi_data_available() -> bool {
-    crate::net::wifi::available() && WIFI.lock().is_some()
+    crate::net::wifi::available() && ADAPTERS.mac(places::RADIO).is_some()
 }
 
 // ── HAL integration ─────────────────────────────────────────────────────────

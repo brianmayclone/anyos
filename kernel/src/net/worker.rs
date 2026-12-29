@@ -30,6 +30,7 @@ impl Pace {
 
 pub extern "C" fn run() {
     let mut pace = Pace { quick: 0 };
+    let mut links = timer_current_ticks();
     loop {
         let taken = super::recover(crate::task::scheduler::has_ended);
         if taken != 0 {
@@ -37,6 +38,11 @@ pub extern "C" fn run() {
             crate::serial_println!("  Network: a program ended while it received, reception goes on");
         }
         let found = super::poll_primary_rx();
+        let now = timer_current_ticks();
+        if now.wrapping_sub(links) >= (timer_frequency_hz() / 10) as u32 {
+            links = now;
+            crate::drivers::network::refresh_links();
+        }
         // Acknowledgements and repeated segments are due as well.
         super::maintain(&super::namespace::current());
         let ticks = (pace.next(found) * timer_frequency_hz() / 1000).max(1);
