@@ -49,6 +49,15 @@ fn back(names: Names) -> impl Iterator<Item = (&'static str, &'static str)> {
     names.iter().map(|&(shown, real)| (real, shown))
 }
 
+/// The administrator had these folders directly in `/` before. Programs and
+/// documents still name them, but nothing is to be seen there any more.
+pub fn former(path: &str) -> Option<String> {
+    if !normal(path) {
+        return None;
+    }
+    Some(format!("{}/{}", crate::ROOT_HOME, change(path, true, there(SAME))?))
+}
+
 /// Linux programs: `/home/lxe-UID/Downloads`. Capital letters matter there.
 pub mod linux {
     use super::*;

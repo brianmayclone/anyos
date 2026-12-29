@@ -823,7 +823,7 @@ impl ShellState {
             env::set("USER", username);
             let uid = process::getuid();
             if uid == 0 {
-                env::set("HOME", "/");
+                env::set("HOME", &anyos_std::user_dirs::home().unwrap_or_default());
             } else {
                 let home = format!("/Users/{}", username);
                 env::set("HOME", &home);

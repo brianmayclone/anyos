@@ -14,7 +14,7 @@ mod place;
 #[cfg(test)]
 mod tests;
 
-pub use place::{android, linux, mac, windows};
+pub use place::{android, former, linux, mac, windows};
 
 use alloc::{format, string::String};
 
@@ -25,7 +25,7 @@ pub const FOLDERS: [&str; 6] = ["Desktop", "Documents", "Downloads", "Music", "P
 /// the kernel. The six folders of the administrator belong to it.
 pub const LINUX_ADMIN: u16 = 59999;
 
-/// Where the administrator has these folders. The account itself lives in `/`.
+/// The home folder of the administrator. Older versions said `/`.
 pub const ROOT_HOME: &str = "/Users/root";
 
 /// Whose folders are meant.
@@ -67,6 +67,11 @@ impl Account {
     /// The home folder for Linux programs, as they name it.
     pub fn linux_home(&self) -> String {
         format!("/home/lxe-{}", self.uid)
+    }
+
+    /// The home folder for the variable `HOME`. Accounts of services have none.
+    pub fn home_of(uid: u16, stored: &str) -> &str {
+        if uid == 0 && matches!(stored, "" | "/") { ROOT_HOME } else { stored }
     }
 
     /// Who the six folders belong to.

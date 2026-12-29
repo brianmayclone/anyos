@@ -27,7 +27,12 @@ In programs of anyOS, `anyos_std::user_dirs` has the functions: `home()` for the
 
 ## The administrator
 
-The account of the administrator lives in `/`, and the settings of its programs stay
-there. Its six folders are in `/Users/root`. Its Linux programs run as user 59999, who
-owns these six folders. `/Users/root` itself belongs to root, and others can only pass
-through (0711). MXE keeps the settings of macOS programs of the administrator there, too.
+The home folder of the administrator is `/Users/root`. Nothing personal is in `/`.
+The six folders belong to user 59999, as whom the Linux programs of the administrator
+run. `/Users/root` itself and everything else in it belongs to root, and others can only
+pass through (0711).
+
+Older versions had these folders and the settings directly in `/`. The first start of a
+newer version moves them. Programs of the administrator can still use the old names of
+the six folders, such as `/Documents/a.txt`: the kernel leads them to the new place as
+long as there is no such folder in `/`. The old names appear in no list.

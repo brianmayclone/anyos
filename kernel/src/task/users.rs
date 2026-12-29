@@ -167,7 +167,7 @@ pub fn init() {
         entry.uid = 0;
         entry.gid = 0;
         copy_str_to_buf("System Administrator", &mut entry.fullname);
-        copy_str_to_buf("/", &mut entry.homedir);
+        copy_str_to_buf(libuserdirs::ROOT_HOME, &mut entry.homedir);
         entry.used = true;
         users[0] = entry;
     }
@@ -225,7 +225,7 @@ fn parse_passwd_line(line: &str) -> Option<UserEntry> {
     entry.uid = uid;
     entry.gid = gid;
     copy_str_to_buf(parts[4], &mut entry.fullname);
-    copy_str_to_buf(parts[5], &mut entry.homedir);
+    copy_str_to_buf(libuserdirs::Account::home_of(uid, parts[5]), &mut entry.homedir);
     entry.used = true;
     Some(entry)
 }

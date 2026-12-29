@@ -90,6 +90,17 @@ fn android_names() {
 }
 
 #[test]
+fn old_places_of_the_administrator() {
+    assert_eq!(former("/Downloads"), some("/Users/root/Downloads"));
+    assert_eq!(former("/documents/a/b.txt"), some("/Users/root/Documents/a/b.txt"));
+    for path in ["/", "/Applications", "/Users/root/Documents", "/Documents2", "/x/Documents", "/Music/../System", "Music", ""] {
+        assert_eq!(former(path), None, "{path}");
+    }
+    assert_eq!(Account::home_of(0, "/"), ROOT_HOME);
+    assert_eq!((Account::home_of(0, "/srv"), Account::home_of(1000, "/")), ("/srv", "/"));
+}
+
+#[test]
 fn odd_text_is_no_folder() {
     // Lengths in the middle of a letter must not end the caller.
     for path in ["/Users/ann\u{e4}/Music", "/home/lxe-100\u{20ac}", "/sdcar\u{1f4da}/Download", "/"] {

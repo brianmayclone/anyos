@@ -390,6 +390,7 @@ fn main() {
     let schema = libconf_schema::profile("desktop");
     let _ = schema.register();
     let positions = Positions::load(&schema.read_string("desktop_positions").unwrap_or_default());
+    anyos_std::user_dirs::ensure();
     let directory = volumes::desktop_path().filter(|dir| {
         let mut stat = [0; 7];
         dir.len() < 255
