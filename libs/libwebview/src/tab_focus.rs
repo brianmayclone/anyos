@@ -6,7 +6,7 @@ use super::{
     style::Visibility,
     WebView,
 };
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 
 fn priority(dom: &Dom, id: usize, disabled_group: bool) -> Option<i32> {
     let tag = dom.tag(id)?;
@@ -159,6 +159,7 @@ impl WebView {
                 ..
             }
         );
+        let mut redirected = false;
         if down && allowed && printable != 0 {
             if let EventData::Keyboard {
                 char_code,
@@ -171,9 +172,35 @@ impl WebView {
                 *which = printable;
                 *key_code = printable;
             }
-            allowed = self.dispatch_dom_event_and_apply(target, "keypress", &data);
+            // A keydown listener can hand typing to a search field. The
+            // original canvas saw the key, so the native editor did not.
+            let press = self
+                .dom_val
+                .as_ref()
+                .and_then(|dom| self.js_runtime.keyboard_target(dom));
+            redirected = press != Some(target);
+            if let Some(node) = press {
+                allowed = self.dispatch_dom_event_and_apply(node, "keypress", &data);
+                if allowed
+                    && redirected
+                    && matches!(
+                        data,
+                        EventData::Keyboard {
+                            ctrl_key: false,
+                            alt_key: false,
+                            meta_key: false,
+                            is_composing: false,
+                            ..
+                        }
+                    )
+                {
+                    if let Some(ch) = char::from_u32(printable).filter(|c| !c.is_control()) {
+                        self.insert_redirected_char(node, ch);
+                    }
+                }
+            }
         }
-        if allowed && activate && self.keyboard_activatable(target, space) {
+        if !redirected && allowed && activate && self.keyboard_activatable(target, space) {
             if down && space {
                 self.space_target = Some(target);
             } else if (down && !space) || (!down && space && pressed == Some(target)) {
@@ -184,30 +211,84 @@ impl WebView {
             .dom_val
             .as_ref()
             .and_then(|dom| self.js_runtime.focused_element(dom));
-        if after != before {
+        if redirected || after != before {
             self.cancel_space_press();
             self.sync_tab_focus();
         }
         false
     }
 
-    fn keyboard_activatable(&mut self, target: usize, space: bool) -> bool {
+    fn focused_key_target(&mut self, target: usize) -> bool {
         let Some(dom) = self.dom_val.as_ref() else {
             return false;
         };
-        if self.js_runtime.focused_element(dom) != Some(target)
-            || !self.enabled_target(dom, target)
-            || !self
+        self.js_runtime.focused_element(dom) == Some(target)
+            && self.enabled_target(dom, target)
+            && self
                 .js_runtime
                 .geometry
                 .get(target)
                 .is_some_and(Option::is_some)
-            || !self
+            && self
                 .resolved_style_ref(target)
                 .is_some_and(|s| s.visibility == Visibility::Visible)
+    }
+
+    fn editable_key_target(&mut self, node: usize) -> bool {
+        use super::layout::{controls, FormFieldKind};
+        self.focused_key_target(node)
+            && self.dom_val.as_ref().is_some_and(|dom| {
+                dom.tag(node) == Some(Tag::Input)
+                    && dom.attr(node, "readonly").is_none()
+                    && dom.attr(node, "list").is_none()
+                    && matches!(
+                        controls::kind(dom, node),
+                        Some(FormFieldKind::TextInput | FormFieldKind::Password)
+                    )
+            })
+    }
+
+    fn insert_redirected_char(&mut self, node: usize, ch: char) {
+        use super::{ui, ControlInput};
+        if !self.editable_key_target(node) {
+            return;
+        }
+        let edit = EventData::Input {
+            data: Some(String::from(ch)),
+            input_type: "insertText".into(),
+            is_composing: false,
+        };
+        if !self.dispatch_dom_event_and_apply(node, "beforeinput", &edit)
+            || !self.editable_key_target(node)
+            || self.headless
         {
+            return;
+        }
+        // Resolve the control only after script has finished changing the DOM.
+        self.sync_tab_focus();
+        let Some(field) = self
+            .renderer
+            .form_controls
+            .iter()
+            .find(|fc| fc.node_id == node)
+        else {
+            return;
+        };
+        let id = field.control_id;
+        let control = ui::Control::from_id(id);
+        if control.has_focus() && control.insert_textfield_char(ch) {
+            self.last_key = String::from(ch);
+            self.control_input(id, ControlInput::Text);
+        }
+    }
+
+    fn keyboard_activatable(&mut self, target: usize, space: bool) -> bool {
+        if !self.focused_key_target(target) {
             return false;
         }
+        let Some(dom) = self.dom_val.as_ref() else {
+            return false;
+        };
         if dom.tag(target) == Some(Tag::A) {
             return !space && dom.attr(target, "href").is_some();
         }

@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Typing after focus moves</title>
+<style>
+body {font:20px sans-serif}
+button,input {width:160px;height:46px}
+:focus {background:gold}
+pre {font:16px monospace}
+</style>
+<p>Click this text. Tab to Move. Type Space or a, then x and Tab. Shift-Tab twice to repeat.</p>
+<button type="button" id="move">Move</button>
+<input id="field" placeholder="Target">
+<button type="button">Last</button>
+<pre id="report">Waiting for keyboard input</pre>
+<script>
+const move = document.getElementById("move");
+const field = document.getElementById("field");
+const report = document.getElementById("report");
+let trial = 0, clicks = 0, edits = 0, changes = 0, releases = 0;
+let key, atRelease, cancel;
+const rows = [];
+function show() {
+  if (!trial) return;
+  rows[trial - 1] = trial + " " + (key === " " ? "Space" : key) + " " + cancel +
+    " up " + releases + " len " + atRelease + " input " + edits +
+    " change " + changes + " value [" + field.value + "]";
+  report.textContent = "Clicks " + clicks + "\n" + rows.join("\n");
+}
+move.addEventListener("keydown", event => {
+  if (event.key !== " " && event.key !== "a") return;
+  key = event.key;
+  cancel = ["allow", "keydown", "keypress", "beforeinput"][trial++ % 4];
+  edits = changes = releases = 0;
+  atRelease = "-";
+  field.value = "";
+  if (cancel === "keydown") event.preventDefault();
+  field.focus();
+  show();
+});
+field.addEventListener("keypress", event => {
+  if (cancel === "keypress" && event.key === key) event.preventDefault();
+});
+field.addEventListener("beforeinput", event => {
+  if (cancel === "beforeinput" && event.data === key) event.preventDefault();
+});
+field.addEventListener("keyup", event => {
+  if (event.key !== key) return;
+  releases++;
+  atRelease = field.value.length;
+  show();
+});
+field.addEventListener("input", () => { edits++; show(); });
+field.addEventListener("change", () => { changes++; show(); });
+document.addEventListener("click", event => {
+  if (event.target.tagName === "BUTTON") { clicks++; show(); }
+});
+</script>

@@ -13,7 +13,7 @@ const SELECT_EXTRA: i32 = 24;
 const SCROLLBAR: i32 = 15;
 
 /// The kind of control an element shows instead of its children.
-pub(super) fn kind(dom: &Dom, node_id: NodeId) -> Option<FormFieldKind> {
+pub(crate) fn kind(dom: &Dom, node_id: NodeId) -> Option<FormFieldKind> {
     use FormFieldKind::*;
     Some(match dom.tag(node_id)? {
         Tag::Select => Select,

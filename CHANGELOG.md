@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Surf keeps the first typed character when a keydown handler moves focus into a text field. Cancelling keydown, keypress or beforeinput prevents insertion (#2604).
+
 - HTML mail previews count characters and skip page titles, style sheets, scripts and comments (#2610).
 
 - anyMail now shows a preview in the message list for newly downloaded HTML-only emails (#2610).

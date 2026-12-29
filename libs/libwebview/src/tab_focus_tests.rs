@@ -376,3 +376,96 @@ fn disabled_fieldset_blocks_buttons_but_links_still_work() {
     assert_eq!(page.js_console().join("|"), "go");
     assert_eq!(page.take_pending_navigation_requests().len(), 1);
 }
+
+// Headless pages exercise the DOM events up to beforeinput. The native
+// field's edit and subsequent input event are checked in the guest.
+fn redirect_to_field(attributes: &str, on_down: &str, on_press: &str) -> WebView {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js(&format!(
+        "<body><button id='start'>Start</button><input id='field' type='text' {attributes}>\
+         <button id='other'>Other</button></body>"
+    ));
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "start");
+    page.execute_js(&[format!(
+        r#"
+        document.getElementById('start').addEventListener('keydown', e => {{
+            document.getElementById('field').focus();
+            {on_down}
+        }});
+        document.addEventListener('keypress', e => {{
+            console.log('press', e.target.id, e.charCode);
+            {on_press}
+        }});
+        document.addEventListener('beforeinput', e =>
+            console.log('before', e.target.id, e.inputType, '[' + e.data + ']'));
+        document.addEventListener('keyup', e => console.log('up', e.target.id));
+        document.addEventListener('click', () => console.log('unexpected click'));
+    "#
+    )]);
+    page
+}
+
+#[test]
+fn printable_key_follows_keydown_focus_to_the_text_field() {
+    let mut x = activation_key("x", 120);
+    if let EventData::Keyboard {
+        code,
+        key_code,
+        which,
+        ..
+    } = &mut x
+    {
+        *code = "KeyX".into();
+        *key_code = 88;
+        *which = 88;
+    }
+    for (event, text, value) in [(space(), " ", 32), (x, "x", 120)] {
+        let mut page = redirect_to_field("", "", "");
+        page.dispatch_canvas_key(true, event.clone());
+        focused(&mut page, "field");
+        page.dispatch_canvas_key(false, event);
+        assert_eq!(
+            page.js_console().join("|"),
+            format!("press field {value}|before field insertText [{text}]|up field")
+        );
+    }
+}
+
+#[test]
+fn cancelled_or_readonly_redirect_does_not_start_an_edit() {
+    for (attributes, down, press, expected) in [
+        ("", "e.preventDefault()", "", "up field"),
+        ("", "", "e.preventDefault()", "press field 32|up field"),
+        ("readonly", "", "", "press field 32|up field"),
+    ] {
+        let mut page = redirect_to_field(attributes, down, press);
+        page.dispatch_canvas_key(true, space());
+        focused(&mut page, "field");
+        page.dispatch_canvas_key(false, space());
+        assert_eq!(page.js_console().join("|"), expected);
+    }
+}
+
+#[test]
+fn leaving_the_field_during_keypress_prevents_edit_and_button_click() {
+    let mut page = redirect_to_field("", "", "document.getElementById('other').focus()");
+    page.dispatch_canvas_key(true, space());
+    focused(&mut page, "other");
+    page.dispatch_canvas_key(false, space());
+    assert_eq!(page.js_console().join("|"), "press field 32|up other");
+}
+
+#[test]
+fn returning_during_keypress_does_not_rearm_the_original_button() {
+    for (event, code) in [(space(), 32), (enter(), 13)] {
+        let mut page = redirect_to_field("", "", "document.getElementById('start').focus()");
+        page.dispatch_canvas_key(true, event.clone());
+        focused(&mut page, "start");
+        page.dispatch_canvas_key(false, event);
+        assert_eq!(
+            page.js_console().join("|"),
+            format!("press field {code}|up start")
+        );
+    }
+}

@@ -532,6 +532,29 @@ stall can also delay the tab switch beyond the task, so a first return
 image already showing run 4 cannot establish the order. These checks
 use local documents only.
 
+## Typing during a focus change (#2604)
+
+Open [redirected-key.html](redirected-key.html) offline. Click the
+introductory text and press Tab to focus Move. Press Space, then x,
+then Tab. Press Shift+Tab twice to return to Move before each new trial.
+Run four trials with Space and four with a in place of Space.
+
+The first trial of each group allows editing. Expect one character at
+keyup, then `[ x]` or `[ax]` and two input events. The next three trials
+cancel keydown, keypress and beforeinput respectively. Expect an empty
+field at keyup, then `[x]` and one input event. Every trial should record
+one release, one change on leaving the field and zero button clicks.
+
+With Surf 0.6.8263 on anyOS 0.6.7900 (22acbee0c433), the older libanyui
+build ad949efab677 left the field empty at keyup in both allowed trials.
+The following x arrived once. This library lacks the optional character
+insertion function. The browser does not synthesize a second keydown.
+
+With the same browser and guest and libanyui 14a76424cf9d, all eight
+trials matched the expected results. The allowed trials ended with
+`[ x]` and `[ax]`. All six cancelled trials ended with `[x]`. These
+checks cover a synchronous focus transfer to a single-line text field.
+
 ## Keyboard activation and focus changes (#2595, #2596)
 
 Open [button-keys.html](button-keys.html) offline and click the introductory
