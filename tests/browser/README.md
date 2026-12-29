@@ -1224,3 +1224,23 @@ command was at 20676 ms. The next update was at 21384 ms. These two
 updates bracket the largest gap, but do not place the command precisely
 on the guest clock. Both runs failed video and audio quality checks.
 The results do not establish the cause of the losses.
+
+### Locating dropped frames (#771)
+
+A second local diagnostic build on 2641b02f48ef also saved the guest
+uptime whenever the playback clock increased its dropped frame count.
+It printed the records at the end. The same MP4 and WebM files were
+used in both runs. The diagnostic changes are absent from the release.
+
+With the forced hold, the two drops occurred at 18,121 and 18,186 ms
+of guest uptime. Both preceded the largest gap, from 19,307 to 20,054 ms.
+The remaining bytes were released at 20,050 and 20,052 ms. The player
+presented 178 frames and submitted 288,000 PCM frames. The run passed
+at the limit of two drops.
+
+Without the forced hold, one drop occurred at 17,107 ms, at the end of
+the largest gap of 80 ms. Both releases followed at 17,329 and 17,331 ms.
+The player presented 179 frames. The AC97 tone check passed at 439.88 Hz
+over 5.988 s of active audio. The run failed the separate PCM count check.
+The audio write calls accepted 287,296 frames, 704 short of 288,000.
+The probe did not identify where that difference arose.
