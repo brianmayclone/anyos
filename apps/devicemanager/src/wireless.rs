@@ -143,9 +143,9 @@ pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
                     t("Built-in Wi-Fi driver at every start", "Eigener WLAN-Treiber bei jedem Start"),
                     t(
                         "Wi-Fi must be connected now. Not fully tested on this device yet.\nIf a start fails, the next one uses the previous driver.",
-                        "Das WLAN muss jetzt verbunden sein. Am Gerät noch nicht vollständig geprüft.\nMisslingt ein Start, gilt danach wieder der bisherige Treiber.",
+                        "WLAN muss verbunden sein. Am Gerät noch nicht vollständig geprüft.\nMisslingt ein Start, gilt danach wieder der bisherige Treiber.",
                     ),
-                    t("Use always", "Immer verwenden"),
+                    t("Turn on", "Einschalten"),
                 ],
             ),
             State::Available => (
