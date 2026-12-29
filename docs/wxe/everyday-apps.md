@@ -194,6 +194,15 @@ the Sans, Small and Serif files. At 45 seconds the map was visible and
 the game showed 20 January 1950. We stopped both VMs after the startup
 check. This comparison does not identify which font drew the text.
 
+In another fresh VM with WXE 0.6.8357 and the same default font settings,
+we pressed A and dragged across the map to build track. We saved
+`railcheck.sav` (79,144 bytes), quit and opened the file in a new game
+process on the same guest. The track and £99,370 balance were visible
+again. A 268×67 pixel area around the track differed from the original
+terrain and matched the saved view exactly at 10 and 25 seconds after
+relaunch. Both processes exited with status 0. The separate cold boot
+test above used sprite fonts.
+
 ### Loading a puzzle with the keyboard
 
 In separate offline runs of Fifteen and Mines 20261129.8291b01 on

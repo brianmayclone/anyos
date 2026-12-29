@@ -54,7 +54,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - In Surf, Tab and Shift+Tab move between page links, buttons and text fields. At either end, focus returns to the address bar (#2575).
 
-- [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-save-and-reload) reopened saved maps with sprite fonts on anyOS 0.6.7900 after both a game restart and a guest shutdown and cold boot (#1991). With [private font file support](docs/wxe/everyday-apps.md#openttd-startup-with-private-font-files), the game also reached the map with default font settings (#2588).
+- [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-save-and-reload) reopened saved maps with sprite fonts on anyOS 0.6.7900 after both a game restart and a guest shutdown and cold boot (#1991). With [private font file support](docs/wxe/everyday-apps.md#openttd-startup-with-private-font-files), we also built track and reloaded it after restarting the game with default font settings (#2588).
 
 - anyMail lists each address once when you choose Reply All (#2587).
 
