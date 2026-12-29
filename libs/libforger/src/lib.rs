@@ -25,6 +25,7 @@ pub mod land;
 pub mod life;
 pub mod machines;
 pub mod math;
+pub mod music;
 pub mod net;
 pub mod noise;
 pub mod outside;

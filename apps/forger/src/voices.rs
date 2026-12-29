@@ -4,10 +4,8 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
+use crate::audio::recording::Recording;
 use anyos_std::i18n::{self, t};
-use libvideo::AudioDecoder;
 
 use crate::campaign::{Campaign, Speaker};
 use crate::state::{AppMode, GameState};
@@ -16,8 +14,6 @@ use crate::story::prologue::TELLER;
 use crate::story::voices::{key, lasts, villager};
 
 const FOLDER: &str = "/Applications/Forger.app/voices";
-/// Samples that are ready before they are heard, a third of a second.
-const AHEAD: usize = 16_000;
 /// Milliseconds between two lines.
 const PAUSE: u32 = 1200;
 
@@ -26,8 +22,7 @@ type Words = (&'static str, &'static str);
 /// What the sound of the game remembers of a voice.
 #[derive(Default)]
 pub struct Talk {
-    decoder: Option<AudioDecoder>,
-    pcm: Vec<i16>,
+    decoder: Option<Recording>,
     /// The words of the story on the picture that had their turn.
     told: Option<Words>,
     /// Somebody else has asked for what is heard now.
@@ -80,7 +75,7 @@ fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
     let a = s.sound.as_mut()?;
     let file = anyos_std::fs::read_to_vec(&path(who, english)).ok()?;
     let long = lasts(&file)?;
-    a.talk.decoder = Some(AudioDecoder::from_bytes(Arc::new(file))?);
+    a.talk.decoder = Some(Recording::new(file, false)?);
     a.mixer.speech.begin();
     Some(long)
 }
@@ -158,18 +153,10 @@ pub fn tick(s: &mut GameState) {
     let Some(a) = &mut s.sound else { return };
     let speech = &mut a.mixer.speech;
     speech.volume = loud;
-    let Some(decoder) = &mut a.talk.decoder else { return };
     speech.held = held;
-    a.talk.pcm.resize(8192, 0);
-    while speech.left() < AHEAD {
-        match decoder.next_pcm(&mut a.talk.pcm) {
-            // Both sides are the same.
-            Ok(Some((frames, _))) => speech.add(a.talk.pcm[..frames * 2].iter().step_by(2).copied()),
-            _ => {
-                speech.more = false;
-                a.talk.decoder = None;
-                return;
-            }
-        }
+    let Some(decoder) = &mut a.talk.decoder else { return };
+    if !decoder.fill(speech.left(), |pcm| speech.add(pcm.iter().step_by(2).copied())) {
+        speech.more = false;
+        a.talk.decoder = None;
     }
 }
