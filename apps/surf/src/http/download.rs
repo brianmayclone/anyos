@@ -137,7 +137,8 @@ fn named(headers: &str) -> Option<String> {
         // Many servers encode this one too, although they should not.
         String::from_utf8(percent_decoded(v)).unwrap_or_else(|_| v.into())
     });
-    extended.or_else(simple).filter(|n| !clean(n).is_empty())
+    let usable = |n: &String| !clean(n).is_empty();
+    extended.filter(usable).or_else(|| simple().filter(usable))
 }
 
 /// A file name can never lead into another folder or hide the file.
@@ -404,6 +405,17 @@ mod tests {
         assert_eq!(clean("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         let long = clean(&alloc::format!("{}.tar", "ä".repeat(200)));
         assert!(long.len() <= 120 && long.ends_with("ä.tar"));
+    }
+
+    #[test]
+    fn unusable_extended_name_keeps_the_plain_filename() {
+        for empty in ["", "%20", "%2E%2E", "%2F", "%00", "%FF"] {
+            let headers = alloc::format!("Content-Disposition: attachment; filename=\"Setup File.msi\"; filename*=UTF-8''{empty}\r\n");
+            assert_eq!(file_name(&headers, "/download", ""), "Setup File.msi", "{empty}");
+        }
+        let headers = "Content-Disposition: attachment; filename=..; filename*=UTF-8''";
+        assert_eq!(file_name(headers, "/download", "link.zip"), "link.zip");
+        assert_eq!(file_name("Content-Type: application/x-msi", "/download", ""), "download");
     }
 
     #[test]
