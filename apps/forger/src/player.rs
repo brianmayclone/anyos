@@ -270,6 +270,11 @@ impl Player {
             [vx, vz] = along.unwrap_or([0.0; 2]);
             way = relief::tread(world, at, next(vx, vz));
         }
+        if way == Tread::Wall {
+            if let Some([x, y, z]) = relief::way_out(world, at, [PLAYER_WIDTH * 0.5, PLAYER_HEIGHT]) {
+                return self.move_to(x, y, z);
+            }
+        }
         let stood = core::mem::replace(&mut self.footed, false);
         let ground = if let Tread::Ground(ground) = way {
             let [nx, _, nz] = next(vx, vz);
