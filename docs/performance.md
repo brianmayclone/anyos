@@ -16,8 +16,8 @@ for every series. Start a new series when either build or a workload changes.
 | Sequential write | 64 MiB in 64 KiB requests through fsync and close | MiB/s |
 | Small files | Write and close 1,024 new 4 KiB files, then reread all, then delete all, without fsync | ms |
 | Network | Verified payload on a fixed route in one direction | Mbit/s |
-| 2D | 256 offscreen rectangle and copy passes at 640 × 480 | ms |
-| 3D | 64 software depth-tested triangle passes at 640 × 480 through finish | ms |
+| 2D | 16,384 offscreen rectangle and copy passes at 640 × 480 | ms |
+| 3D | 256 software depth-tested triangle passes at 640 × 480 through finish | ms |
 | Surf | Navigation to verified rendering of the same page | ms |
 | Office installation | Installer start to verified completion with identical input files | ms |
 
