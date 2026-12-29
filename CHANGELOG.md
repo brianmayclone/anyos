@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Documented [missing 32-bit OpenGL and GDI pixel format entry points](docs/wxe/ui.md#wgl-symbol-lookup) alongside the successful Win64 lookup (#1175).
+
 - Checked [Media Foundation imports and error returns](docs/wxe/dlls.md#media-foundation-imports) in 32-bit and 64-bit Windows programs (#7).
 
 - anyMail requires confirmation from the IMAP server before reporting a folder change as successful (#2642).

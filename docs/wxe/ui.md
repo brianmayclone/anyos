@@ -300,6 +300,31 @@ GDI forwards pixel format selection and buffer swaps to the loaded
 `opengl32.dll`. The WXE window host presents the resulting DIB surface on a
 successful swap.
 
+### WGL symbol lookup
+
+Compile [windows_wgl_imports.c](../../tests/compat/windows_wgl_imports.c)
+with both i686 and x86_64 MinGW GCC using `-Os -static`. After `wxe setup`,
+run each executable with `wxe run` without app-local DLLs. The probe checks
+`CreateCompatibleDC` first (exit 1 on failure), then collects failures in
+a bit mask. On 29 December 2026 the offline clean guest 0.6.8375
+(`6fe6ecbe7f40`) resolved the control in both programs (#1175).
+
+| Lookup | Exit bit value | PE32 | PE32+ |
+| --- | ---: | --- | --- |
+| GDI ChoosePixelFormat | 2 | Error 127 | Found |
+| GDI DescribePixelFormat | 4 | Error 127 | Found |
+| GDI SetPixelFormat | 8 | Error 127 | Found |
+| GDI GetPixelFormat | 16 | Error 127 | Found |
+| GDI SwapBuffers | 32 | Error 127 | Found |
+| Load opengl32.dll | 64 | Error 126 | Loaded |
+| Four WGL exports and glGetString | 128 | Skipped | All found |
+
+The PE32 exit of 126 sums the first six bits in the table. The loader
+error has the same number by coincidence. PE32+ exited 0 after resolving
+`wglCreateContext`, `wglMakeCurrent`, `wglGetProcAddress`,
+`wglDeleteContext` and `glGetString`. The combined check failed.
+The probe creates no context and makes no rendering or client claim.
+
 ### Native VirGL
 
 To work on the library itself, build the [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on
