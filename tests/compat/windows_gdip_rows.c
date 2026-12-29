@@ -36,7 +36,7 @@ static void pump(int count) {
 }
 
 // Unlike the DIB row, this target is a GDI+ image with no caller-supplied DC.
-static int image_row(void *font, void *brush, int reverse) {
+static int image_row(void *font, void *brush, int reverse, int report) {
     enum { STRIDE = WIDTH + 4 };
     static UINT pixels[ROW][STRIDE], reference[ROW][WIDTH];
     for (int y = 0; y < ROW; ++y)
@@ -66,16 +66,20 @@ static int image_row(void *font, void *brush, int reverse) {
             }
         }
     }
-    char msg[160];
-    sprintf(msg, "GdipImage pitch=%d status=%d red=%u guards=%u changed=%u different=%u\n",
-            pitch, status, ink, guards, changed, different);
-    OutputDebugStringA(msg);
-    return status || ink < 100 || guards || different;
+    int failed = status || ink < 100 || guards || different;
+    if (report || failed) {
+        char msg[160];
+        sprintf(msg, "GdipImage pitch=%d status=%d red=%u guards=%u changed=%u different=%u\n",
+                pitch, status, ink, guards, changed, different);
+        OutputDebugStringA(msg);
+    }
+    return failed;
 }
 
 int main(int argc, char **argv) {
     int image_only = argc == 2 && !strcmp(argv[1], "image");
-    if (argc != 1 && !image_only) return 2;
+    int stress = argc == 2 && !strcmp(argv[1], "stress");
+    if (argc != 1 && !image_only && !stress) return 2;
     ULONG_PTR token;
     Startup input = {.version = 1};
     CHECK(!GdiplusStartup(&token, &input, NULL));
@@ -83,11 +87,21 @@ int main(int argc, char **argv) {
     CHECK(!GdipGetGenericFontFamilySansSerif(&family));
     CHECK(!GdipCreateFont(family, 24, 0, 2, &font));
     CHECK(!GdipCreateSolidFill(0xffff0000, &brush));
-    if (image_only) {
-        int failed = image_row(font, brush, 0);
-        failed |= image_row(font, brush, 1) << 1;
+    if (image_only || stress) {
+        // Exceed the 32 PE32 DC slots even if only one pitch leaks a scratch DC.
+        int pairs = stress ? 40 : 1, failed = 0;
+        for (int i = 0; i < pairs; ++i) {
+            int report = !i || i == pairs - 1;
+            failed |= image_row(font, brush, 0, report);
+            failed |= image_row(font, brush, 1, report) << 1;
+        }
         CHECK(!GdipDeleteBrush(brush) && !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
         GdiplusShutdown(token);
+        if (stress) {
+            char msg[64];
+            sprintf(msg, "GdipStress pairs=%d failed=%d\n", pairs, failed);
+            OutputDebugStringA(msg);
+        }
         return failed;
     }
     WNDCLASSW wc = {.hInstance = GetModuleHandleW(NULL), .lpfnWndProc = DefWindowProcW,

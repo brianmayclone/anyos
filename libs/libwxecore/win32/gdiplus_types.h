@@ -20,9 +20,9 @@ typedef struct {
 typedef struct {
     Bitmap *target;
     uintptr_t dc, borrowed;
-#ifndef _M_IX86
     uintptr_t scratch;
     u32 *bits;
+#ifndef _M_IX86
     int saved;
 #endif
     State state;
@@ -31,6 +31,8 @@ typedef struct {
     int private_target;
     uintptr_t window, window_dc; // from GdipCreateFromHWND, released at the end
 } Graphics;
+int gp_image_dc(Graphics *g, uintptr_t *out);
+int gp_release_image_dc(Graphics *g);
 int gdip_active(void); // whether GdiplusStartup holds
 int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out);
 // Called for every graphics object that goes away.

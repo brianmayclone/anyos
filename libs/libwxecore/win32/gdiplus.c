@@ -353,12 +353,9 @@ int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
 }
 uintptr_t __stdcall CreateDIBSection(uintptr_t, const void *, unsigned, void **, uintptr_t, unsigned);
 int __stdcall DeleteObject(uintptr_t);
-#ifndef _M_IX86
-uintptr_t CreateCompatibleDC(uintptr_t);
-uintptr_t SelectObject(uintptr_t, uintptr_t);
-int DeleteDC(uintptr_t);
-int SaveDC(uintptr_t);
-int RestoreDC(uintptr_t, int);
+uintptr_t __stdcall CreateCompatibleDC(uintptr_t);
+uintptr_t __stdcall SelectObject(uintptr_t, uintptr_t);
+int __stdcall DeleteDC(uintptr_t);
 
 // Only bitmap targets use a temporary top-down DIB. The caller retains
 // ownership of the original storage, including any padding between rows.
@@ -402,6 +399,10 @@ int gp_release_image_dc(Graphics *g) {
     g->bits = NULL;
     return valid ? OK : FAILURE;
 }
+
+#ifndef _M_IX86
+int SaveDC(uintptr_t);
+int RestoreDC(uintptr_t, int);
 
 // A graphics object created on a DC lends that DC and restores its state.
 // For image targets use a top-down DIB so GDI never owns application memory.

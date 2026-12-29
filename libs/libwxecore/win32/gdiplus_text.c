@@ -109,8 +109,8 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
     uintptr_t dc = 0, gdi = gdip_gdi_font(font, g);
     if (!gdi) return NO_MEMORY;
 #ifdef _M_IX86
-    dc = g->dc; // images have no DC here
-    int status = dc ? OK : UNSUPPORTED;
+    dc = g->dc;
+    int status = dc ? OK : gp_image_dc(g, &dc);
 #else
     int status = GdipGetDC(g, &dc);
 #endif
@@ -134,7 +134,9 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
         SetTextAlign(dc, align);
         SetBkMode(dc, mode);
         SelectObject(dc, old);
-#ifndef _M_IX86
+#ifdef _M_IX86
+        if (!g->dc) status = gp_release_image_dc(g);
+#else
         status = GdipReleaseDC(g, dc);
 #endif
     }

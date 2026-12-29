@@ -45,8 +45,26 @@ per image on 29 December 2026.
 
 Neither process changed any padding or pixels outside the layout rectangle.
 The two Win64 images matched exactly. Exit bits 1 and 2 flag failures for
-positive and negative stride respectively. In PE32, `gdiplus_text.c` returns
-`UNSUPPORTED` when the graphics object has no DC. Both images stayed black.
+positive and negative stride respectively. The original PE32 implementation
+returned `UNSUPPORTED` for image targets. Both images stayed black.
+
+PE32 now uses the Win64 temporary top-down DIB for bitmap text. It copies
+the image into the DIB, draws, validates the selected bitmap and copies
+changed pixels back in logical row order. The caller retains ownership of
+the image. Each draw traverses the full bitmap twice.
+
+Run each row program with `stress` for 40 pairs of opposite strides. This
+exceeds the 32 PE32 DC slots even if only one direction leaks a DC per pair.
+The test checks every image and prints the first and last pairs and any
+failures. A zero exit does not rule out other resource leaks.
+
+Two fresh offline overlays on the same clean base used identical test
+binaries. With only the Win64 helper extraction, PE32 exited 3 in both
+`image` and `stress`. With the fix, all eight processes exited 0. Both
+widths reported 1,416 changed pixels and 919 red pixels per image in
+`image`, with no guard or row comparison failures. Both stress runs
+completed 40 pairs without a failure.
+
 The window and memory DC controls passed again in both widths. Their RGB
 screen measurements use a different color threshold. This test does not
 establish which drawing route the launcher uses.

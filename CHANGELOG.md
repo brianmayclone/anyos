@@ -16,7 +16,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - A [Windows test](docs/wxe/ui.md#independent-windows-after-a-thread-returns) confirmed that a second thread can still repaint its window after the first window owner returns. Both windows closed after an unhandled application exception or division by zero. Tray icons followed their owners in the return and division tests (#900).
 
-- Reproduced [missing GDI+ text on 32-bit bitmap targets](docs/wxe/dlls.md#gdi-image-text) with both row directions (#2632).
+- Fixed [missing GDI+ text on 32-bit bitmap targets](docs/wxe/dlls.md#gdi-image-text) with both row directions (#2632).
 
 - anyMail now reads every match in long IMAP search results, including message numbers split across buffers (#2633).
 
