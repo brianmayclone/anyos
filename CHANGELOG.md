@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail rejects incomplete POP3 greetings and message lists, including a final dot without a line ending (#2694).
+
 - anyMail preserves raw POP3 message bytes and long lines, and discards incomplete downloads before saving them or requesting deletion (#2692).
 
 - anyMail requests POP3 deletion only after saving the message and its inbox entry together. Reused server numbers no longer overwrite earlier downloads (#2689).

@@ -57,15 +57,13 @@ impl Pop3Client {
 
     /// Connect to a POP3 server.
     pub fn connect(&mut self, host: &str, port: u16, use_tls: bool) -> Result<String, Pop3Error> {
-        let mut stream = TcpStream::connect(host, port, use_tls)?;
-
-        // Read greeting
-        let greeting = stream.recv_line()?;
+        self.stream = None;
+        self.stream = Some(TcpStream::connect(host, port, use_tls)?);
+        let greeting = self.read_status()?;
         if !greeting.starts_with("+OK") {
+            self.stream = None;
             return Err(Pop3Error::ServerError(greeting));
         }
-
-        self.stream = Some(stream);
         Ok(greeting)
     }
 
@@ -127,7 +125,7 @@ impl Pop3Client {
 
         let mut messages = Vec::new();
         loop {
-            let line = self.stream_mut()?.recv_line()?;
+            let line = self.read_line()?;
             if line == "." {
                 break;
             }
@@ -156,7 +154,7 @@ impl Pop3Client {
 
         let mut result = Vec::new();
         loop {
-            let line = self.stream_mut()?.recv_line()?;
+            let line = self.read_line()?;
             if line == "." {
                 break;
             }
@@ -243,14 +241,34 @@ impl Pop3Client {
     }
 
     fn send_command(&mut self, cmd: &str) -> Result<String, Pop3Error> {
-        let stream = self.stream_mut()?;
-        match stream.send_line(cmd).and_then(|_| stream.recv_line_with_end()) {
-            Ok((response, true)) => Ok(response),
-            result => {
+        if let Err(error) = self.stream_mut()?.send_line(cmd) {
+            self.stream = None;
+            return Err(error.into());
+        }
+        self.read_status()
+    }
+
+    fn read_status(&mut self) -> Result<String, Pop3Error> {
+        let line = self.read_line()?;
+        match line.split(' ').next() {
+            Some("+OK" | "-ERR") => Ok(line),
+            _ => {
                 self.stream = None;
-                Err(result.err().unwrap_or(ConnError::RecvFailed).into())
+                Err(Pop3Error::ServerError(line))
             }
         }
+    }
+
+    /// A prefix at EOF or the text limit cannot end a response. Discard
+    /// the stream so a later command cannot consume a leftover list row.
+    fn read_line(&mut self) -> Result<String, Pop3Error> {
+        let error = match self.stream_mut()?.recv_line_with_end() {
+            Ok((line, true)) => return Ok(line),
+            Ok((_, false)) => ConnError::RecvFailed,
+            Err(error) => error,
+        };
+        self.stream = None;
+        Err(error.into())
     }
 
     /// Read dot-stuffed RETR and TOP data without passing MIME bytes through text.

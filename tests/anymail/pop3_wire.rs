@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Feed one byte at a time through the production line reader and POP3 client.
+//! Exercise fragmented and buffered responses through the production POP3 reader.
 #![allow(dead_code)]
 
 use alloc::vec::Vec;
@@ -38,6 +38,14 @@ mod tcp_stream {
             let mut wire = b"+OK ready\r\n".to_vec();
             let mut commands: &'static [&str] = &["RETR 9"];
             match host {
+                _ if host.starts_with("greeting:") => {
+                    wire = host["greeting:".len()..].as_bytes().to_vec();
+                    commands = &[];
+                }
+                _ if host.starts_with("UIDL:") || host.starts_with("LIST:") => {
+                    commands = if host.starts_with("UIDL:") { &["UIDL", "NOOP"] } else { &["LIST", "NOOP"] };
+                    wire.extend_from_slice(host[5..].as_bytes());
+                }
                 "message" => {
                     wire.extend_from_slice(b"+OK\r\nSubject: Test\r\n\r\n\xff\x80\0\r\n");
                     wire.extend_from_slice(&alloc::vec![b'x'; 65537]);
@@ -55,8 +63,11 @@ mod tcp_stream {
                     wire.extend_from_slice(suffix.as_bytes());
                 }
             }
+            // Supply the entire nonempty listing and the following NOOP reply
+            // in one read. Empty and interrupted listings split every CRLF.
+            let buffered = host == "reject" || host.contains(":+OK ready") || host.contains(":-ERR");
             Ok(Self {
-                read_buf: alloc::vec![0; if host == "reject" { 128 } else { 1 }],
+                read_buf: alloc::vec![0; if buffered { 128 } else { 1 }],
                 read_pos: 0,
                 read_len: 0,
                 input: wire.into_iter(),
@@ -139,3 +150,52 @@ fn pop3_reads_complete_wire_bytes() {
     assert!(actual == expected);
     check();
 }
+
+fn check_greeting() {
+    let mut client = client("message");
+    let long = alloc::format!("+OK {}\r\n", "a".repeat(65537));
+    for text in ["+OK", "+OK ready\r", &long, "-ERR unavailable\r\n", "+OKAY\r\n"] {
+        assert!(client.connect(&alloc::format!("greeting:{text}"), 0, false).is_err());
+        assert!(!client.is_connected());
+    }
+}
+
+fn check_list(command: &str) {
+    let read = |client: &mut pop3::Pop3Client| {
+        if command == "UIDL" {
+            client.uidl().map(|rows| rows.len())
+        } else {
+            client.list().map(|rows| rows.len())
+        }
+    };
+    let long = alloc::format!("2 {}\r\n.\r\n", "x".repeat(65537));
+    for tail in [".", ".\r", "", "2 4", &long] {
+        let mut client = client(&alloc::format!("{command}:+OK\r\n1 42\r\n{tail}"));
+        assert!(read(&mut client).is_err());
+        assert!(!client.is_connected());
+        assert!(client.dele(1).is_err());
+        client.quit();
+    }
+    for (response, count) in [
+        ("+OK\r\n.\r\n", Some(0)),
+        ("+OK ready\r\n1 42\r\n2 10\r\n.\r\n", Some(2)),
+        ("-ERR unavailable\r\n", None),
+    ] {
+        let mut client = client(&alloc::format!("{command}:{response}+OK\r\n"));
+        assert_eq!(read(&mut client).ok(), count);
+        client.noop().unwrap();
+    }
+}
+
+pub fn check_lists() {
+    check_greeting();
+    check_list("UIDL");
+    check_list("LIST");
+}
+
+#[test]
+fn greeting_requires_a_complete_status() { check_greeting(); }
+#[test]
+fn uidl_requires_a_complete_list() { check_list("UIDL"); }
+#[test]
+fn list_requires_a_complete_list() { check_list("LIST"); }

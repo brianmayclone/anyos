@@ -139,6 +139,8 @@ fn main() {
     check_index_batches(&base);
     pop3_test::check(&base);
     pop3_wire::check();
+    pop3_wire::check_lists();
+    anyos_std::println!("MAIL_POP3_LISTS_OK");
     check_pop3_bytes(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
