@@ -46,6 +46,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
 - macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569).
 - macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569). Alacritty and kitty now open a window with a shell (#2224).
+- macOS programs with a dialog that waits for an answer now receive keys and clicks from the start. **calibre 9.21.0 for Mac** finishes its first setup and shows the library (#2224).
 
 ## 0.6.8798 (2026-12-29)
 
