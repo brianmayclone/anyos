@@ -19,6 +19,8 @@ const BATTERY: u32 = 5;
 const BRIGHTNESS_UP: u32 = 6;
 const BRIGHTNESS_DOWN: u32 = 7;
 const UNKNOWN: u32 = 18;
+/// Only for the kernel
+const SPEEDS: u32 = 19;
 
 extern "C" {
     fn anyos_sci();
@@ -31,6 +33,8 @@ extern "C" {
 static WAITING: Spinlock<VecDeque<(u32, u32)>> = Spinlock::new(VecDeque::new());
 /// The power sources changed: do not wait for the next sample.
 static SAMPLE: AtomicBool = AtomicBool::new(false);
+/// The firmware allows other speeds than before.
+static LIMIT: AtomicBool = AtomicBool::new(false);
 static PENDING: AtomicBool = AtomicBool::new(false);
 static WORKER: AtomicU32 = AtomicU32::new(0);
 static LID_STATE: AtomicU32 = AtomicU32::new(0);
@@ -76,7 +80,7 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
     let wakes = match kind {
         POWER_BUTTON | SLEEP_BUTTON => true,
         LID => value != 0,
-        ADAPTER | BATTERY | UNKNOWN => false,
+        ADAPTER | BATTERY | UNKNOWN | SPEEDS => false,
         _ => true,
     };
     if wakes && super::sleep::wake() && kind != LID {
@@ -84,6 +88,7 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
     }
     match kind {
         ADAPTER | BATTERY => return SAMPLE.store(true, Ordering::Release),
+        SPEEDS => return LIMIT.store(true, Ordering::Release),
         BRIGHTNESS_UP | BRIGHTNESS_DOWN => {
             let now = pit::elapsed_100ns() / 10_000;
             let before = core::mem::replace(&mut *LAST_KEY.lock(), (kind, now));
@@ -219,6 +224,9 @@ pub(super) fn wait(ms: u32) {
     loop {
         run();
         super::sleep::work();
+        if LIMIT.swap(false, Ordering::AcqRel) {
+            crate::arch::x86::power::read_firmware_limit();
+        }
         if SAMPLE.swap(false, Ordering::AcqRel) {
             // Controllers report a change a little before their values.
             scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 4));

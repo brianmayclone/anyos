@@ -14,6 +14,7 @@ enum {
     EVENT_BRIGHTNESS_UP, EVENT_BRIGHTNESS_DOWN, EVENT_MIC_MUTE, EVENT_WIRELESS, EVENT_DISPLAY,
     EVENT_SETTINGS, EVENT_BLUETOOTH, EVENT_FAVORITE, EVENT_TOUCHPAD, EVENT_CAMERA,
     EVENT_LOCK, EVENT_KEYBOARD_LIGHT, EVENT_UNKNOWN,
+    EVENT_SPEEDS, /* only for the kernel */
 };
 extern void anyos_power_event(uacpi_u32 kind, uacpi_u32 value);
 extern void anyos_connect_sci(void);
@@ -213,6 +214,8 @@ static uacpi_status event_notify(uacpi_handle unused, uacpi_namespace_node *node
         anyos_power_event(EVENT_POWER_BUTTON, 0);
     else if (value == 0x80 && uacpi_device_matches_pnp_id(node, sleep))
         anyos_power_event(EVENT_SLEEP_BUTTON, 0);
+    else if (value == 0x80 && speed_node(node))
+        anyos_power_event(EVENT_SPEEDS, 0);
     else if (value == 0x86)
         anyos_power_event(EVENT_BRIGHTNESS_UP, 0x86);
     else if (value == 0x87)

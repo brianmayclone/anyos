@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
+- Notebooks with Intel processors of the second to about the seventh Core generation now keep to a lower clock when their firmware asks for it, for example with a weak power adapter. This has not run on a physical computer yet.
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.

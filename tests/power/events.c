@@ -242,6 +242,14 @@ int main(int argc, char **argv)
     expect(EVENT_MIC_MUTE, 0x101b);
     controller(0x26);
     expect(EVENT_ADAPTER, 0);
+    /* The firmware allows fewer speeds, then even fewer, then all again. */
+    assert(!anyos_speed_limit());
+    static const uacpi_u32 allowed[] = {0x1a00, 0x1200, 0};
+    for (unsigned i = 0; i < 3; i++) {
+        controller(0x30 + i);
+        expect(EVENT_SPEEDS, 0);
+        assert(anyos_speed_limit() == allowed[i]);
+    }
     ec[0x21] = 0;
     controller(0x2a);
     expect(EVENT_LID, 0);
@@ -272,6 +280,6 @@ int main(int argc, char **argv)
     assert(!anyos_power_none());
     assert(!anyos_power_init(read_ec, write_ec) && anyos_power_none());
     uacpi_state_reset();
-    puts("PASS power button, controller queries, lid, adapter, ThinkPad keys and brightness");
+    puts("PASS power button, controller queries, lid, adapter, allowed speeds, ThinkPad keys and brightness");
     return 0;
 }

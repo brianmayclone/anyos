@@ -8,7 +8,7 @@ mod listed;
 use super::{
     msr, policy::Level, set_active_control, set_driver_kind, set_frequency_limits, PowerProfile,
 };
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const MSR_PLATFORM_INFO: u32 = 0xCE;
 const MSR_PERF_STATUS: u32 = 0x198;
@@ -29,12 +29,61 @@ const DRIVER_INTEL_LEGACY: u32 = 2;
 static HWP_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 /// A failed register stays unused, also after another init.
 static LEGACY_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
-static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
-/// Multipliers that the processor states: lowest, highest without turbo, and
-/// highest, in one byte each
-static LEGACY_RATIOS: AtomicU32 = AtomicU32::new(0);
-/// Lowest bit of the multiplier in the control and status registers
-static LEGACY_SHIFT: AtomicU32 = AtomicU32::new(8);
+/// `SpeedStep` in one word, so that no processor sees half of a change. 0
+/// while it is not in use.
+static LEGACY: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct SpeedStep {
+    /// Multipliers that the processor states: lowest, highest without turbo,
+    /// and highest
+    ratios: [u8; 3],
+    /// Highest one that the firmware allows for now (_PPC), 0 without a limit
+    limit: u8,
+    /// Lowest bit of the multiplier in the control and status registers
+    shift: u8,
+}
+
+impl SpeedStep {
+    fn word(self) -> u64 {
+        let [lowest, base, top] = self.ratios;
+        u64::from_le_bytes([lowest, base, top, self.limit, self.shift, 1, 0, 0])
+    }
+    fn of(word: u64) -> Option<Self> {
+        let [lowest, base, top, limit, shift, used, ..] = word.to_le_bytes();
+        (used != 0).then_some(Self { ratios: [lowest, base, top], limit, shift })
+    }
+    fn now() -> Option<Self> {
+        Self::of(LEGACY.load(Ordering::Acquire))
+    }
+    /// The highest multiplier for now. Never below the lowest one.
+    fn highest(&self) -> u8 {
+        let [lowest, _, top] = self.ratios;
+        if self.limit == 0 { top } else { self.limit.clamp(lowest, top) }
+    }
+    /// The multiplier for a level; `own` is the turbo limit of this core, 0 if
+    /// it states none. The cores of one computer can have different ones.
+    fn ratio(&self, level: Level, own: u8) -> u8 {
+        let [_, base, top] = self.ratios;
+        let wanted = match level {
+            Level::Top if own != 0 => own.clamp(base.min(top), top),
+            _ => self.ratios[level as usize],
+        };
+        wanted.min(self.highest())
+    }
+    /// Within what processor and firmware allow. Not with a list of the
+    /// firmware (shift 0), which may leave out values in between.
+    fn may_set(&self, ratio: u8) -> bool {
+        self.shift != 0 && (self.ratios[0]..=self.highest()).contains(&ratio)
+    }
+    /// The multiplier in a control value of the firmware's list. None if it
+    /// holds anything else or does not fit the processor.
+    fn limit_of(&self, control: u32) -> Option<u8> {
+        let ratio = control >> self.shift;
+        (ratio << self.shift == control && ratio >= self.ratios[0] as u32 && ratio <= 0xff)
+            .then_some(ratio as u8)
+    }
+}
 
 /// Processors whose control register holds nothing but the multiplier in bits
 /// 8 to 15, and which state their multipliers: the Core and Xeon models from
@@ -107,7 +156,7 @@ fn supported(request: u64, features: u32, more: u32) -> (u64, Option<u64>) {
 }
 
 pub(super) fn legacy_available() -> bool {
-    LEGACY_PSTATE_OK.load(Ordering::Relaxed)
+    SpeedStep::now().is_some()
 }
 
 // A failed access must stay disabled across profile changes and early re-init.
@@ -174,7 +223,7 @@ fn legacy_unavailable() {
 
 /// The clock stays as the firmware left it.
 fn keep_clock() {
-    LEGACY_PSTATE_OK.store(false, Ordering::Relaxed);
+    LEGACY.store(0, Ordering::Release);
     set_active_control(false);
     set_driver_kind(0);
     let mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
@@ -221,8 +270,7 @@ pub(super) fn use_firmware_list() -> bool {
         crate::serial_println!("[POWER] {} speeds from the firmware, not used", count);
         return false;
     };
-    LEGACY_SHIFT.store(0, Ordering::Relaxed);
-    start_legacy(controls, list[0].mhz, controls[1] as u32 * 400 / 3);
+    start_legacy(controls, 0, list[0].mhz, controls[1] as u32 * 400 / 3);
     true
 }
 
@@ -231,51 +279,52 @@ pub(super) fn init_legacy_pstate() {
         return keep_clock();
     }
     let Some(ratios) = read_legacy_ratios() else { return legacy_unavailable() };
-    start_legacy(ratios, ratios[2] as u32 * 100, ratios[1] as u32 * 100);
+    start_legacy(ratios, 8, ratios[2] as u32 * 100, ratios[1] as u32 * 100);
 }
 
-fn start_legacy(ratios: [u8; 3], top_mhz: u32, base_mhz: u32) {
+fn start_legacy(ratios: [u8; 3], shift: u8, top_mhz: u32, base_mhz: u32) {
     let [lowest, base, top] = ratios;
-    LEGACY_RATIOS.store(u32::from_le_bytes([lowest, base, top, 0]), Ordering::Relaxed);
     set_frequency_limits(top_mhz, base_mhz);
-    LEGACY_PSTATE_OK.store(true, Ordering::Relaxed);
+    LEGACY.store(SpeedStep { ratios, limit: 0, shift }.word(), Ordering::Release);
     set_driver_kind(DRIVER_INTEL_LEGACY);
     set_active_control(true);
     crate::serial_verbose_println!("  SpeedStep: ratios {} to {}, turbo {}", lowest, base, top);
 }
 
-pub(super) fn apply_legacy_level(level: Level) -> bool {
-    if !LEGACY_PSTATE_OK.load(Ordering::Relaxed) {
+/// Read which speeds the firmware allows for now, for example fewer with a weak
+/// power adapter. Only on the thread that owns the ACPI interpreter. True if
+/// that changed.
+pub(super) fn read_firmware_limit() -> bool {
+    extern "C" {
+        fn anyos_speed_limit() -> u32;
+    }
+    let Some(now) = SpeedStep::now() else { return false };
+    let control = unsafe { anyos_speed_limit() };
+    let limit = if control == 0 { 0 } else { now.limit_of(control).unwrap_or(0) };
+    if limit == now.limit {
         return false;
     }
-    let ratios = LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes();
-    let own = level == Level::Top && super::has_turbo() && LEGACY_SHIFT.load(Ordering::Relaxed) != 0;
-    // The cores of one computer can have different turbo limits.
-    let turbo = if own { unsafe { msr::read(MSR_TURBO_RATIO_LIMIT) } } else { None };
-    write_ratio(turbo.map_or(ratios[level as usize], |limit| own_top(ratios, limit as u8)))
+    crate::serial_println!("[POWER] the firmware allows multipliers up to {} (0: all)", limit);
+    // Not if the control ended meanwhile
+    LEGACY
+        .compare_exchange(now.word(), SpeedStep { limit, ..now }.word(), Ordering::AcqRel, Ordering::Relaxed)
+        .is_ok()
 }
 
-/// The highest ratio of this core, within what the first one stated
-fn own_top([_, base, top, _]: [u8; 4], limit: u8) -> u8 {
-    if limit == 0 { top } else { limit.clamp(base.min(top), top) }
+pub(super) fn apply_legacy_level(level: Level) -> bool {
+    let Some(now) = SpeedStep::now() else { return false };
+    let own = level == Level::Top && super::has_turbo() && now.shift != 0;
+    let turbo = if own { unsafe { msr::read(MSR_TURBO_RATIO_LIMIT) } } else { None };
+    write_ratio(now.ratio(level, turbo.unwrap_or(0) as u8), now.shift)
 }
 
 /// A ratio chosen by the administrator
 pub(super) fn set_ratio(ratio: u8) -> bool {
-    LEGACY_PSTATE_OK.load(Ordering::Relaxed)
-        && may_set(ratio, LEGACY_RATIOS.load(Ordering::Relaxed), LEGACY_SHIFT.load(Ordering::Relaxed))
-        && write_ratio(ratio)
+    SpeedStep::now().is_some_and(|now| now.may_set(ratio) && write_ratio(ratio, now.shift))
 }
 
-/// Within what the processor states. Not with a list of the firmware (shift
-/// 0), which may leave out values in between.
-fn may_set(ratio: u8, ratios: u32, shift: u32) -> bool {
-    let [lowest, _, top, _] = ratios.to_le_bytes();
-    shift != 0 && (lowest..=top).contains(&ratio)
-}
-
-fn write_ratio(ratio: u8) -> bool {
-    let applied = unsafe { msr::write(MSR_PERF_CTL, (ratio as u64) << LEGACY_SHIFT.load(Ordering::Relaxed)) };
+fn write_ratio(ratio: u8, shift: u8) -> bool {
+    let applied = unsafe { msr::write(MSR_PERF_CTL, (ratio as u64) << shift) };
     if !applied {
         legacy_unavailable();
     }
@@ -283,11 +332,11 @@ fn write_ratio(ratio: u8) -> bool {
 }
 
 pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
+    let Some(SpeedStep { shift, .. }) = SpeedStep::now() else { return base_mhz };
     let Some(status) = (unsafe { msr::read(MSR_PERF_STATUS) }) else {
         legacy_unavailable();
         return base_mhz;
     };
-    let shift = LEGACY_SHIFT.load(Ordering::Relaxed);
     match (status >> shift) as u32 & 0xFF {
         0 => base_mhz,
         ratio if shift == 0 => ratio * 400 / 3,
@@ -310,11 +359,21 @@ pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 0), Some([12, 26, 26]), "no turbo");
     ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 20), Some([12, 26, 26]), "turbo below base");
     ctx.expect_eq(legacy_ratios(0, 0x21), None, "no statement");
-    ctx.expect_eq([0, 20, 30, 33, 40].map(|own| own_top([12, 26, 33, 0], own)), [33, 26, 30, 33, 33], "own turbo");
-    let ratios = u32::from_le_bytes([12, 26, 33, 0]);
-    ctx.expect_eq([11, 12, 20, 33, 34].map(|r| may_set(r, ratios, 8)), [false, true, true, true, false], "by hand");
-    ctx.expect_eq([9, 10, 20, 21].map(|r| may_set(r, u32::from_le_bytes([9, 20, 21, 0]), 0)), [false; 4],
-        "by hand with a list");
+    let free = SpeedStep { ratios: [12, 26, 33], limit: 0, shift: 8 };
+    ctx.expect_eq([0, 20, 30, 33, 40].map(|own| free.ratio(Level::Top, own)), [33, 26, 30, 33, 33], "own turbo");
+    ctx.expect_eq([11, 12, 20, 33, 34].map(|r| free.may_set(r)), [false, true, true, true, false], "by hand");
+    let list = SpeedStep { ratios: [9, 20, 21], limit: 0, shift: 0 };
+    ctx.expect_eq([9, 10, 20, 21].map(|r| list.may_set(r)), [false; 4], "by hand with a list");
+    // The firmware allows less for now.
+    let held = SpeedStep { limit: 18, ..free };
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| held.ratio(l, 30)), [18, 18, 12], "limited");
+    ctx.expect_eq([18, 19].map(|r| held.may_set(r)), [true, false], "by hand, limited");
+    ctx.expect_eq(SpeedStep { limit: 28, ..free }.ratio(Level::Top, 30), 28, "limited turbo");
+    ctx.expect_eq(SpeedStep { limit: 5, ..free }.ratio(Level::Top, 0), 12, "limit below the lowest");
+    ctx.expect_eq([0x1200, 0x1234, 0x0500, 0x1_0000].map(|c| free.limit_of(c)), [Some(18), None, None, None], "from the list");
+    ctx.expect_eq([20, 0x1400].map(|c| list.limit_of(c)), [Some(20), None], "from a plain list");
+    ctx.expect_eq([free, list, held].map(|s| SpeedStep::of(s.word())), [Some(free), Some(list), Some(held)], "one word");
+    ctx.expect_eq(SpeedStep::of(0), None, "not in use");
     ctx.expect_eq(legacy_ratios(0x1A00, 0x21), None, "no lowest");
     ctx.expect_eq(legacy_ratios(0x1B00_0000_1A00, 0x21), None, "lowest above base");
 }

@@ -204,6 +204,12 @@ Behavior:
   Core and Xeon models from Sandy Bridge to Raptor Lake. Nothing is written if
   SpeedStep is off, a value is implausible or the model is not listed. Atoms
   are left alone, because on some the register also sets the voltage.
+- While the firmware allows fewer speeds (`_PPC`), for example with a weak power
+  adapter, SpeedStep stays at or below that ratio, also when the administrator
+  sets one. anyOS reads the limit at the start, when the firmware reports a
+  change and after sleep, and uses the lowest one that any processor states. It
+  counts only if the entry in `_PSS` holds a plain ratio of the processor's own
+  register. Processors with HWP or CPPC and AMD states limit themselves.
 - The first Core i generation keeps the multiplier in other bits. For its models
   with two cores (Arrandale, Clarkdale) anyOS takes the values from the
   firmware's list (`_PSS`), and only if every processor states the same list,

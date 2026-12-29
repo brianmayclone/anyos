@@ -60,17 +60,20 @@ static uacpi_bool speed_list(uacpi_namespace_node *node, struct speed_scan *out)
     return valid;
 }
 
+static uacpi_bool speed_node(uacpi_namespace_node *node)
+{
+    static const char *ids[] = {"ACPI0007", UACPI_NULL};
+    uacpi_object_type type;
+    return uacpi_namespace_node_type(node, &type) == UACPI_STATUS_OK &&
+           (type == UACPI_OBJECT_PROCESSOR || uacpi_device_matches_pnp_id(node, ids));
+}
+
 static uacpi_iteration_decision speed_processor(void *context, uacpi_namespace_node *node,
                                                 uacpi_u32 depth)
 {
-    static const char *ids[] = {"ACPI0007", UACPI_NULL};
     struct speed_scan *all = context, one = {0};
-    uacpi_object_type type;
     (void)depth;
-    if (uacpi_namespace_node_type(node, &type) != UACPI_STATUS_OK ||
-        (type != UACPI_OBJECT_PROCESSOR && !uacpi_device_matches_pnp_id(node, ids)) ||
-        !usable(node))
-        return UACPI_ITERATION_DECISION_CONTINUE;
+    if (!speed_node(node) || !usable(node)) return UACPI_ITERATION_DECISION_CONTINUE;
     /* A processor without a list must not get the values of another one. */
     uacpi_u32 processors = all->processors + 1;
     if (!speed_register(node) || !speed_list(node, &one)) {
@@ -99,4 +102,32 @@ uacpi_u32 anyos_speed_states(struct speed_state out[SPEED_STATES], uacpi_u32 run
         return 0;
     for (unsigned i = 0; i < all.count; ++i) out[i] = all.states[i];
     return all.count;
+}
+
+/* _PPC: number of the fastest state that is allowed for now. 0 allows all, and
+ * a number behind the end of the list means nothing. */
+static uacpi_iteration_decision speed_allowed(void *context, uacpi_namespace_node *node,
+                                              uacpi_u32 depth)
+{
+    uacpi_u32 *lowest = context;
+    struct speed_scan one = {0};
+    uacpi_u64 state;
+    (void)depth;
+    if (speed_node(node) && usable(node) &&
+        uacpi_eval_simple_integer(node, "_PPC", &state) == UACPI_STATUS_OK && state &&
+        speed_register(node) && speed_list(node, &one) && state < one.count &&
+        (!*lowest || one.states[state].control < *lowest))
+        *lowest = one.states[state].control;
+    return UACPI_ITERATION_DECISION_CONTINUE;
+}
+
+/* Control value of the fastest state that every processor may use, 0 without
+ * a limit */
+uacpi_u32 anyos_speed_limit(void)
+{
+    uacpi_u32 lowest = 0;
+    if (power_bus.retained)
+        uacpi_namespace_for_each_child(uacpi_namespace_root(), speed_allowed, UACPI_NULL,
+            UACPI_OBJECT_PROCESSOR_BIT | UACPI_OBJECT_DEVICE_BIT, 64, &lowest);
+    return lowest;
 }

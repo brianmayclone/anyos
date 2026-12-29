@@ -147,6 +147,7 @@ pub(super) fn work() {
 fn woke(start: u64) {
     // The last reading may be old. Applications expect a current one.
     super::sample(super::DYNAMIC.load(Ordering::Relaxed));
+    crate::arch::x86::power::read_firmware_limit();
     // What was pressed to wake it is not meant for an application.
     while keyboard::read_event().is_some() {}
     while mouse::read_event().is_some() {}

@@ -371,6 +371,15 @@ pub(crate) fn read_firmware_speeds() {
     if !has_hypervisor() && driver_kind() == 0 && intel::use_firmware_list() {
         PROFILE_GENERATION.fetch_add(1, Ordering::Release);
     }
+    read_firmware_limit();
+}
+
+/// The firmware may allow fewer speeds for a while. On the same thread, at the
+/// start, when it says so and after sleep.
+pub(crate) fn read_firmware_limit() {
+    if !has_hypervisor() && intel::read_firmware_limit() {
+        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
+    }
 }
 
 pub fn sync_profile_on_current_cpu() {
