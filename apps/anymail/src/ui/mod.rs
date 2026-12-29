@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 mod attachment_names;
+mod message_drag;
 pub(crate) mod compose;
 pub(crate) mod events;
 pub(crate) mod format_bar;

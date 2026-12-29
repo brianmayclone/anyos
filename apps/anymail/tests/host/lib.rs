@@ -794,3 +794,60 @@ mod imap_fetch;
 use imap_fetch as protocol;
 #[cfg(test)]
 use imap_fetch::{applog, mail, oauth, storage};
+
+#[cfg(test)]
+#[path = "../../src/ui/message_drag.rs"]
+mod message_drag;
+
+#[cfg(test)]
+mod drag_tests {
+    use super::message_drag::{MessageDrag, Selection};
+
+    fn selected(ids: &[u32]) -> Option<Selection> {
+        Some(Selection {
+            account: "first".into(),
+            folder: "Inbox".into(),
+            messages: ids.iter().map(|&uid| (uid, format!("<{uid}>"))).collect(),
+        })
+    }
+
+    #[test]
+    fn drag_requires_the_original_selection() {
+        let mut drag = MessageDrag::default();
+        for changed in [selected(&[42]), selected(&[41, 42]), selected(&[]), None] {
+            let token = drag.begin(selected(&[41])).unwrap();
+            assert!(!drag.accept(&token, changed));
+        }
+        let token = drag.begin(selected(&[41, 42])).unwrap();
+        assert!(drag.accept(&token, selected(&[41, 42])));
+        assert!(!drag.accept(&token, selected(&[41, 42])));
+    }
+
+    #[test]
+    fn drag_rejects_reused_uids() {
+        let mut drag = MessageDrag::default();
+        for field in 0..3 {
+            let token = drag.begin(selected(&[41])).unwrap();
+            let mut changed = selected(&[41]).unwrap();
+            match field {
+                0 => changed.account = "second".into(),
+                1 => changed.folder = "Archive".into(),
+                _ => changed.messages[0].1 = "<replacement>".into(),
+            }
+            assert!(!drag.accept(&token, Some(changed)));
+        }
+    }
+
+    #[test]
+    fn drag_rejects_cancelled_and_stale_payloads() {
+        let mut drag = MessageDrag::default();
+        let old = drag.begin(selected(&[41])).unwrap();
+        drag.cancel();
+        assert!(!drag.accept(&old, selected(&[41])));
+        let new = drag.begin(selected(&[41])).unwrap();
+        assert_ne!(old, new);
+        assert!(!drag.accept(&old, selected(&[41])));
+        assert!(drag.begin(selected(&[])).is_none());
+        assert!(drag.begin(None).is_none());
+    }
+}

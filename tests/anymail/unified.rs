@@ -9,6 +9,8 @@ pub mod base64;
 mod maildir;
 #[path = "../../apps/anymail/src/move_batch.rs"]
 mod move_batch;
+#[path = "../../apps/anymail/src/ui/message_drag.rs"]
+mod message_drag;
 #[path = "../../apps/anymail/src/mail/message.rs"]
 pub mod message;
 #[path = "../../apps/anymail/src/mail/mime.rs"]
@@ -210,6 +212,20 @@ fn check_batch_moves(base: &str, account: &str) {
     assert_eq!(maildir::load_index(&index("Occupied"))[0].subject, "Existing");
     assert!(maildir::load_index(&index("BodyOnly")).is_empty());
     let dest = move_batch::Destination { base, account, from: source, to: "Free" };
+    let mut drag = message_drag::MessageDrag::default();
+    let selection = |folder: &str, uid| Some(message_drag::Selection {
+        account: account.into(), folder: folder.into(), messages: alloc::vec![(uid, "".into())],
+    });
+    let token = drag.begin(selection(source, 41)).unwrap();
+    assert!(!drag.accept(&token, selection(source, 42)));
+    let token = drag.begin(selection(source, 41)).unwrap();
+    assert!(!drag.accept(&token, selection("Free", 41)));
+    let token = drag.begin(selection(source, 41)).unwrap();
+    drag.cancel();
+    assert!(!drag.accept(&token, selection(source, 41)));
+    let token = drag.begin(selection(source, 41)).unwrap();
+    assert!(drag.accept(&token, selection(source, 41)));
+    anyos_std::println!("MAIL_DRAG_OK");
     for bad in [&[41, 41][..], &[41, 99], &[]] {
         assert!(dest.move_selected(&mut rows, bad, FLAG_SEEN, || panic!(), |_| panic!()).is_err());
     }

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail cancels a drag if the source account, folder or selected messages change before the drop (#2660).
+
 - Shell keeps room for 40 columns and eight rows at the default font size when you drag the window edge.
 
 ## 0.6.8685 (2026-12-29)

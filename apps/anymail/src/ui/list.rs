@@ -83,6 +83,20 @@ pub(crate) fn bind_filters(body_check: &anyui::Checkbox) {
     });
 }
 
+fn drag_selection() -> Option<super::message_drag::Selection> {
+    let indices = selected_indices();
+    let a = app();
+    let account = a.config.accounts.get(a.current_account)?;
+    Some(super::message_drag::Selection {
+        account: account.id.clone(),
+        folder: a.current_folder.clone(),
+        messages: indices.into_iter().map(|i| {
+            let row = &a.messages[i];
+            (row.uid, row.message_id.clone())
+        }).collect(),
+    })
+}
+
 pub(crate) fn bind_grid(
     msg_grid: &anyui::DataGrid,
     folder_tree: &anyui::TreeView,
@@ -121,38 +135,30 @@ pub(crate) fn bind_grid(
         }
     });
 
-    // Drag a row onto a folder. The payload contains the account and UID so
-    // a stale visual selection cannot move the wrong message.
+    let drag = alloc::rc::Rc::new(core::cell::RefCell::new(super::message_drag::MessageDrag::default()));
+    let start = drag.clone();
+    let end = drag.clone();
     msg_grid.set_selection_mode(anyui::SELECTION_MULTI);
     msg_grid.set_draggable(true);
-    msg_grid.on_drag_start(|_| {
-        let a = app();
-        let indices = selected_indices();
-        if indices.is_empty() { return };
-        let mut payload = Vec::with_capacity(4 + 4 * indices.len());
-        payload.extend_from_slice(&(a.current_account as u32).to_le_bytes());
-        for &i in &indices {
-            payload.extend_from_slice(&a.messages[i].uid.to_le_bytes());
+    msg_grid.on_drag_start(move |_| {
+        let token = start.borrow_mut().begin(drag_selection());
+        if let Some(token) = token {
+            anyui::drag_set_payload(anyui::DND_FORMAT_CUSTOM, &token, anyui::DND_EFFECT_MOVE);
         }
-        anyui::drag_set_payload(anyui::DND_FORMAT_CUSTOM, &payload, anyui::DND_EFFECT_MOVE);
     });
+    msg_grid.on_drag_end(move |_| end.borrow_mut().cancel());
     folder_tree.set_drop_target(true);
     folder_tree.set_drop_formats(anyui::dnd_format_mask(anyui::DND_FORMAT_CUSTOM));
     folder_tree.on_drag_enter(|_| { anyui::drag_accept(anyui::DND_EFFECT_MOVE); });
-    folder_tree.on_drop(|_| {
+    folder_tree.on_drop(move |_| {
         let (payload, format) = anyui::drag_get_payload();
-        if format != anyui::DND_FORMAT_CUSTOM || payload.len() < 8 || payload.len() % 4 != 0 { return; }
-        let account = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-        let uids: Vec<u32> = payload[4..]
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            .collect();
+        if format != anyui::DND_FORMAT_CUSTOM || !drag.borrow_mut().accept(&payload, drag_selection()) {
+            return;
+        }
         let node = app().folder_tree.hovered();
         let target = app().folders.iter().find(|f| f.node_id == node).map(|f| (f.account_idx, f.folder_name.clone()));
         let Some((target_account, folder)) = target else { return };
-        if target_account != account || account != app().current_account { return; }
-        // The drag started from the grid selection, which is still current.
-        if !uids.iter().all(|u| app().messages.iter().any(|m| m.uid == *u)) { return; }
+        if target_account != app().current_account { return; }
         move_selected_message_to(&folder, 0, anyos_std::i18n::t("Message moved"));
     });
 
