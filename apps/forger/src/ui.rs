@@ -263,9 +263,7 @@ pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek
     }
     let chosen = *seek.shown().get(table.at(x, y, seek.shown().len())?)?;
     if *page == 0 {
-        if MATERIALS[chosen] != block::PICKAXE {
-            inventory.bind(MATERIALS[chosen]);
-        }
+        inventory.bind(MATERIALS[chosen]);
         return None;
     }
     let recipe = on_page(*page == 2).nth(chosen)?;
