@@ -50,6 +50,16 @@ def order(control, *lines):
             time.sleep(.5)
 
 
+def check_elan(trace):
+    """Check one initialization, without borrowing reports from a later reset."""
+    check(trace.count('pad reset') == 1, 'expected one ELAN reset')
+    before, _, after = trace.partition('pad reset')
+    mode = after.find('pad report 22 00 33 03 23 00 05 00 03 03 00 precision')
+    switches = after.find('pad report 22 00 35 03 23 00 05 00 05 03 00 precision')
+    check('pad on' in before and 'pad on' not in after[:mode], 'incorrect ELAN power sequence')
+    check(0 <= mode < switches, 'missing or misplaced ELAN mode or switches')
+
+
 def stop(model):
     model.terminate()
     try:
@@ -150,12 +160,7 @@ def run(args, work, stack):
         check(found == len(controls), f'{found} touchpads instead of {len(controls)}')
         if args.elan:
             trace = log.with_name(f'{log.stem}-pad1.log').read_text()
-            start = trace.index('pad reset')
-            mode = trace.index('pad report 22 00 33 03 23 00 05 00 03 03 00 precision', start)
-            check('pad on' in trace[:start] and 'pad on' not in trace[start:mode],
-                  'incorrect ELAN power sequence')
-            check('pad report 22 00 35 03 23 00 05 00 05 03 00 precision' in trace[mode:],
-                  'missing ELAN finger and button switches')
+            check_elan(trace)
             print('PASS ELAN power sequence, mode and switches', flush=True)
         print(f'PASS {found} touchpad(s) next to a silent device', flush=True)
         back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
@@ -178,6 +183,9 @@ def run(args, work, stack):
                 motion = trace.find('order finger-cycle', observed)
                 check(trace.count('injected abort 0x2c') == 1 and 0 <= injection < observed < motion,
                       f'touchpad {i} missing abort before motion')
+                if args.amd and args.elan and i == 1:
+                    check_elan(trace[observed:motion])
+                    print('PASS ELAN mode and switches after AMD transfer abort', flush=True)
                 print(f'PASS touchpad {i} transfer abort and recovery', flush=True)
         print('PASS palm rejection, motion and return', flush=True)
         if args.amd:
