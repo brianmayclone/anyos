@@ -104,7 +104,7 @@ fn end_children_calmly(tid: u32) {
 /// It cannot wait, so it must not end threads that are inside the kernel.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn end_siblings_calmly(code: u32) {
-    let tid = super::accessors::pinned_current_tid();
+    let tid = super::accessors::current_tid();
     let has_siblings = |sched: &super::Scheduler| {
         let idx = sched.find_idx(tid)?;
         let pd = sched.owned_pd(idx)?;
@@ -770,7 +770,7 @@ fn lock_without_abrupt_children(tid: u32) -> SpinlockGuard<'static, Option<super
 pub fn exit_current(mut code: u32) {
     // Release descriptors before publishing Terminated. The last close can
     // block on writeback, and a terminated thread cannot be scheduled again.
-    let tid = super::accessors::pinned_current_tid();
+    let tid = super::accessors::current_tid();
     if tid == 0 { return; }
     #[cfg(target_arch = "x86_64")]
     crate::task::debug::exiting(code);
@@ -1322,7 +1322,7 @@ pub(crate) fn stop_user_threads() -> usize {
 /// The same for a task that may be writing to a disk. Not for callers that
 /// hold a file system lock or have stopped the other processors.
 pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
-    if tid == super::accessors::pinned_current_tid() {
+    if tid == super::accessors::current_tid() {
         // While it still runs: closing a file may wait for a lock, and an
         // ended thread that waits never continues. Whoever waits for this
         // thread may also rely on its files being closed.

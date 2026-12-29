@@ -520,13 +520,12 @@ pub fn prefetch_sectors(disk_id: u8, lba: u32, count: u32) {
 extern "C" fn async_io_worker() {
     loop {
         let req = loop {
-            let tid = crate::task::scheduler::current_tid();
             {
                 let mut queue = QUEUE.lock();
                 if let Some(req) = queue.pop_best() {
                     break req;
                 }
-                queue.remember_sleeping_worker(tid);
+                queue.remember_sleeping_worker(crate::task::scheduler::current_tid());
                 crate::task::scheduler::prepare_to_block_current();
             }
             crate::task::scheduler::schedule();

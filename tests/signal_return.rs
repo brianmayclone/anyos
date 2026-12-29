@@ -88,7 +88,7 @@ fn get_cpu_id() -> usize {
     CPU.get()
 }
 mod accessors {
-    pub fn pinned_current_tid() -> u32 {
+    pub fn current_tid() -> u32 {
         super::tid(super::current_index(super::get_cpu_id()))
     }
 }

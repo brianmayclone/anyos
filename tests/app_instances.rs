@@ -10,7 +10,7 @@ mod sync {
 mod task {
     pub mod scheduler {
         use std::sync::atomic::{AtomicU32, Ordering};
-        pub fn pinned_current_tid() -> u32 {
+        pub fn current_tid() -> u32 {
             static NEXT: AtomicU32 = AtomicU32::new(1);
             thread_local! { static TID: u32 = NEXT.fetch_add(1, Ordering::Relaxed); }
             TID.with(|tid| *tid)

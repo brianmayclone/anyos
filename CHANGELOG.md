@@ -95,6 +95,7 @@ Focus: Extend. Android from its free sources, more games, and new drivers to try
 
 ### Other fixes and tools
 
+- The system no longer stops responding when the thread that reads and writes a SATA disk changes processors just before it goes to sleep.
 - Menus cover the text beneath them and use consistent icons for common commands. Long suggestions and keyboard selections stay inside their fields.
 - The desktop retries loading the saved display scale before login. Scrolling over a drawing area no longer sends an extra mouse press.
 - Paint opens files whose paths contain spaces or umlauts. Markdown Viewer keeps headings, tables and code blocks readable in narrow windows.

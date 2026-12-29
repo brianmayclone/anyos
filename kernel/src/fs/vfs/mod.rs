@@ -114,7 +114,7 @@ impl SlotGate {
     }
 
     fn replace_owner(&'static self, old: u32) -> Option<SlotWriter> {
-        let own = crate::task::scheduler::pinned_current_tid() + 1;
+        let own = crate::task::scheduler::current_tid() + 1;
         self.owner.compare_exchange(old, own, Ordering::Acquire, Ordering::Relaxed).ok()?;
         Some(SlotWriter(self, own))
     }

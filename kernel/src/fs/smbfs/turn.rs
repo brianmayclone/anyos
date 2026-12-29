@@ -20,7 +20,7 @@ impl Turn {
 
     /// Wait for the turn. `true` if its last owner has ended while it waited.
     pub fn take(&self) -> bool {
-        let own = u64::from(crate::task::scheduler::pinned_current_tid()) + 1;
+        let own = u64::from(crate::task::scheduler::current_tid()) + 1;
         let mut attempts = 0u32;
         loop {
             let now = self.0.load(Ordering::Relaxed);
@@ -39,7 +39,7 @@ impl Turn {
 
     /// The turn, but only if nobody else has it
     pub fn try_take(&self) -> bool {
-        self.replace(0, u64::from(crate::task::scheduler::pinned_current_tid()) + 1)
+        self.replace(0, u64::from(crate::task::scheduler::current_tid()) + 1)
     }
 
     pub fn give(&self) {

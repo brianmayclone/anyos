@@ -9,29 +9,21 @@ use crate::arch::hal::MAX_CPUS;
 use crate::task::thread::ThreadState;
 use core::sync::atomic::Ordering;
 
-/// Get the current thread's TID (on the calling CPU).
+/// The TID of the calling thread, 0 before there is one.
 ///
-/// Lock-free: reads from PER_CPU_CURRENT_TID which is kept in sync by the
-/// scheduler during every context switch.  Previously this acquired the
-/// SCHEDULER lock, which caused deadlocks when called from inside
-/// serial_println! (OUTPUT_LOCK held → SCHEDULER lock = lock-order inversion).
+/// Lock-free: the scheduler keeps PER_CPU_CURRENT_TID in step with every
+/// switch. A lock here would come back to itself inside serial_println!.
+///
+/// Interrupts stay off between the number of the processor and its slot. The
+/// thread could move to another processor in between and would then take the
+/// TID of a stranger, or 0, for its own. Whoever stores it to be woken later
+/// would sleep forever.
 pub fn current_tid() -> u32 {
-    let cpu_id = crate::arch::hal::cpu_id();
-    if cpu_id < MAX_CPUS {
-        PER_CPU_CURRENT_TID[cpu_id].load(Ordering::Relaxed)
-    } else {
-        0
-    }
-}
-
-/// Snapshot the caller's TID when interrupts may be enabled. A migration
-/// between reading the CPU ID and the per-CPU slot could otherwise return
-/// a different thread's TID. Keep the load between the HAL's nomem asm.
-#[inline]
-pub(crate) fn pinned_current_tid() -> u32 {
     let flags = crate::arch::hal::save_and_disable_interrupts();
+    // Keep the load between the HAL's nomem asm.
     core::sync::atomic::compiler_fence(Ordering::Acquire);
-    let tid = current_tid();
+    let cpu_id = crate::arch::hal::cpu_id();
+    let tid = PER_CPU_CURRENT_TID.get(cpu_id).map_or(0, |tid| tid.load(Ordering::Relaxed));
     core::sync::atomic::compiler_fence(Ordering::Release);
     crate::arch::hal::restore_interrupt_state(flags);
     tid
