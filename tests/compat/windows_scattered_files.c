@@ -3,6 +3,7 @@
 // The exit code names the failed line.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <stdlib.h>
 
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 enum { PAGE = 4096, PAGES = 5 };
@@ -13,7 +14,40 @@ static void finish(HANDLE file, BOOL ok, OVERLAPPED *ov, DWORD expected) {
     CHECK(GetOverlappedResult(file, ov, &n, TRUE) && n == expected);
 }
 
-int main(void) {
+// An optional section size in MiB tests scatter I/O as the first writer.
+// The two views cover the last allocation unit, including its final page.
+static void scatter_into_section(HANDLE file, HANDLE event, DWORD size) {
+    enum { VIEW = 65536 };
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, NULL);
+    CHECK(mapping);
+    BYTE *dest = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, size - VIEW, VIEW);
+    const BYTE *alias = MapViewOfFile(mapping, FILE_MAP_READ, 0, size - VIEW, VIEW);
+    CHECK(dest && alias && alias != dest);
+    FILE_SEGMENT_ELEMENT list[PAGES + 1] = {0};
+    for (int i = 0; i < PAGES; ++i)
+        list[i].Buffer = PtrToPtr64(dest + VIEW - (2 * i + 1) * PAGE);
+    OVERLAPPED ov = {.Offset = PAGE, .hEvent = event};
+    CHECK(ResetEvent(event));
+    finish(file, ReadFileScatter(file, list, PAGES * PAGE, NULL, &ov), &ov, PAGES * PAGE);
+    CHECK(WaitForSingleObject(event, 0) == WAIT_OBJECT_0);
+    CHECK(UnmapViewOfFile(dest) && CloseHandle(mapping));
+    for (int i = 0; i < VIEW; ++i) {
+        int page = (VIEW - 1 - i) / PAGE;
+        BYTE want = page < 2 * PAGES && !(page & 1) ? (BYTE)('a' + page / 2) : 0;
+        CHECK(alias[i] == want);
+    }
+    CHECK(UnmapViewOfFile(alias));
+    OutputDebugStringA("Scatter into section passed\n");
+}
+
+int main(int argc, char **argv) {
+    DWORD section = 0;
+    if (argc > 1) {
+        char *end;
+        unsigned long mib = strtoul(argv[1], &end, 10);
+        CHECK(argc == 2 && !*end && mib > 128 && mib <= 4095);
+        section = (DWORD)mib << 20;
+    }
     static const WCHAR name[] = L"C:\\scattered.tmp";
     BYTE *pages = VirtualAlloc(NULL, 2 * PAGES * PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     HANDLE file = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
@@ -29,6 +63,7 @@ int main(void) {
     }
     OVERLAPPED ov = {.Offset = PAGE, .hEvent = event};
     finish(file, WriteFileGather(file, list, PAGES * PAGE, NULL, &ov), &ov, PAGES * PAGE);
+    if (section) scatter_into_section(file, event, section);
     memset(pages, 0, 2 * PAGES * PAGE);
     ov = (OVERLAPPED){.Offset = PAGE, .hEvent = event};
     finish(file, ReadFileScatter(file, list, PAGES * PAGE, NULL, &ov), &ov, PAGES * PAGE);

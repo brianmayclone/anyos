@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [Windows scatter read test](docs/wxe/steam.md#scatter-reads-into-a-large-section) verified writes to previously untouched pages at the end of a 1,663 MiB shared section on PE32 and PE32+ (#2454).
+
 - Fixed a [software rendering crash](tests/graphics/shader-pages.md) when Forger started a scene with a large shader (#2611).
 
 - On x86-64, `core::ptr::read_volatile` now reads small integers at their declared width. Rust programs can use `to_le_bytes` on integers up to 64 bits wide.

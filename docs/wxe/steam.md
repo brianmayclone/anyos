@@ -206,6 +206,28 @@ then run each separately with `wxe run`. The test requires the name
 which fallback the game used or explain the null read on the earlier
 image (#2454).
 
+### Scatter reads into a large section
+
+On 29 December 2026 we ran the [scatter and gather probe](../../tests/compat/windows_scattered_files.c)
+on PE32 and PE32+ in a clean offline anyOS 0.6.8375 VM
+(`6fe6ecbe7f40`, four virtual CPUs, 4 GiB). Both programs returned 0
+with no arguments and again with `1663` as the section size in MiB.
+
+The optional test creates an anonymous section and maps two views of
+its final 64 KiB. Before touching the destination, the program asks
+`ReadFileScatter` to fill five alternating 4 KiB pages in reverse order,
+starting at the last page. It checks completion and the byte count,
+unmaps the writable view and closes the section handle. The read-only
+view must still contain every expected byte and zeros in all gaps.
+
+Build with `bash tests/compat/build-pe-scattered-files.sh scat32.exe scat64.exe`.
+Place both files in `/System/bin` on a fresh guest with no `C:\scattered.tmp`.
+Run `wxe setup`, then `wxe run /System/bin/scat32.exe 1663` and
+`wxe run /System/bin/scat64.exe 1663`. Each should print
+`Scatter into section passed` in the debug log and exit with status 0.
+The test touches only the final view. It does not show how Arma 2 used
+its memory or explain the earlier access violation (#2454).
+
 ## Library and games
 
 Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
