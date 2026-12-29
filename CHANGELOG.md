@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps the original folder list available if it cannot import every entry from an older mail index (#2669).
+
 - If the local index rejects a new draft, sent copy or filter copy, anyMail leaves its message number free for another save (#2668).
 
 - Rechecked [Battlefield 2 demo single-player controls](docs/wxe/everyday-apps.md#battlefield-2-demo-single-player-check) and exit through the menu with 32-bit WXE and software VirGL (#2285).

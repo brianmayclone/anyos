@@ -125,6 +125,7 @@ fn main() {
     check_new_messages(&base);
     check_draft_changes(&base);
     check_new_message_retry(&base);
+    check_legacy_index(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -478,4 +479,70 @@ fn check_new_message_retry(base: &str) {
         }
     }
     anyos_std::println!("MAIL_RETRY_OK");
+}
+
+fn check_legacy_index(base: &str) {
+    let account = "00000008";
+    assert!(maildir::ensure_dirs(base, account));
+    for field in ["subject", "in_reply_to"] {
+        let path = maildir::index_path(base, account, field);
+        let migrated = alloc::format!("{path}.migrated");
+        anyos_std::fs::mkdir(path.strip_suffix("/index.json").unwrap());
+        let json = alloc::format!(
+            r#"{{"messages":[{{"uid":1,"subject":"First"}},{{"uid":2,"{field}":"O'Brien","flags":21}},{{"uid":3,"subject":"Last"}}]}}"#
+        );
+        anyos_std::fs::write_bytes(&path, json.as_bytes()).unwrap();
+        let first = maildir::load_index(&path);
+        let second = maildir::load_index(&path);
+        let original = anyos_std::fs::read_to_vec(&path);
+        let backup = anyos_std::fs::read_to_vec(&migrated);
+        anyos_std::println!("MAIL_LEGACY {} first={} second={} original={} backup={} flags={}",
+            field, first.len(), second.len(), original.is_ok(), backup.is_ok(),
+            second.iter().find(|r| r.uid == 2).map(|r| r.flags).unwrap_or(0));
+        for rows in [&first, &second] {
+            assert_eq!(rows.len(), 3);
+            assert!(rows.iter().any(|r| r.uid == 1 && r.subject == "First"));
+            assert!(rows.iter().any(|r| r.uid == 3 && r.subject == "Last"));
+            let row = rows.iter().find(|r| r.uid == 2).unwrap();
+            assert_eq!(row.flags, 21);
+            assert_eq!(if field == "subject" { &row.subject } else { &row.in_reply_to }, "O'Brien");
+        }
+        assert_ne!(original.is_ok(), backup.is_ok());
+        assert_eq!(original.or(backup).unwrap(), json.as_bytes());
+        // A successful import must be complete, a rejected one must be empty.
+        let db_path = alloc::format!("{base}/accounts/{account}/mailindex.db");
+        let db = libdb_client::Database::open(&db_path).unwrap();
+        let imported = anyos_std::fs::read_to_vec(&migrated).is_ok();
+        for table in ["msg_head", "msg_meta"] {
+            let sql = alloc::format!("SELECT uid FROM {table} WHERE folder = '{field}'");
+            assert_eq!(db.query(&sql).unwrap().row_count(), if imported { 3 } else { 0 });
+        }
+        drop(db);
+        if !imported {
+            let corrected = json.replace("O'Brien", "OBrien");
+            anyos_std::fs::write_bytes(&path, corrected.as_bytes()).unwrap();
+            assert_eq!(maildir::load_index(&path).len(), 3);
+            assert_eq!(anyos_std::fs::read_to_vec(&migrated).unwrap(), corrected.as_bytes());
+            assert!(anyos_std::fs::read_to_vec(&path).is_err());
+            let rows = maildir::load_index(&path);
+            assert_eq!(rows.len(), 3);
+            for uid in 1..=3 {
+                assert_eq!(rows.iter().filter(|r| r.uid == uid).count(), 1);
+            }
+            let row = rows.iter().find(|r| r.uid == 2).unwrap();
+            assert_eq!(row.flags, 21);
+            assert_eq!(if field == "subject" { &row.subject } else { &row.in_reply_to }, "OBrien");
+        }
+        // A later legacy file must not replace a populated folder.
+        let other = br#"{"messages":[{"uid":2,"subject":"Unrelated"}]}"#;
+        let prior = anyos_std::fs::read_to_vec(&migrated).unwrap();
+        anyos_std::fs::write_bytes(&path, other).unwrap();
+        let rows = maildir::load_index(&path);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.iter().find(|r| r.uid == 2).unwrap().flags, 21);
+        assert_eq!(anyos_std::fs::read_to_vec(&path).unwrap(), other);
+        assert_eq!(anyos_std::fs::read_to_vec(&migrated).unwrap(), prior);
+        anyos_std::println!("MAIL_LEGACY_EXISTING_OK {}", field);
+    }
+    anyos_std::println!("MAIL_LEGACY_INDEX_OK");
 }

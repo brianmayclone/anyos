@@ -115,9 +115,14 @@ pub fn load_index(path: &str) -> Vec<MessageSummary> {
     if is_folder_empty(&db, folder) {
         let legacy = load_legacy_index_json(path);
         if !legacy.is_empty() {
-            save_index(path, &legacy);
-            let migrated = alloc::format!("{}.migrated", path);
-            let _ = anyos_std::fs::rename(path, &migrated);
+            // Keep the JSON authoritative if even one row cannot be imported.
+            let imported = message_transaction(&db, || {
+                legacy.iter().all(|msg| insert_summary(&db, folder, msg).is_ok())
+            });
+            if imported {
+                let migrated = alloc::format!("{}.migrated", path);
+                let _ = anyos_std::fs::rename(path, &migrated);
+            }
             return legacy;
         }
     }
@@ -983,10 +988,7 @@ fn is_folder_empty(db: &Database, folder: &str) -> bool {
         "SELECT uid FROM msg_head WHERE folder = {} LIMIT 1",
         sql_text(folder)
     );
-    match db.query(&sql) {
-        Ok(result) => result.row_count() == 0,
-        Err(_) => true,
-    }
+    db.query(&sql).is_ok_and(|result| result.row_count() == 0)
 }
 
 fn load_legacy_index_json(path: &str) -> Vec<MessageSummary> {
