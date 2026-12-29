@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measure how well picture and sound of a video in Surf belong together.
 
-A synthetic clip shows a white picture and plays a tone during the first tenth
-of every second. The test reads one pixel of the guest's screen memory and
+A synthetic clip shows a white picture and plays a tone for 100 ms,
+starting 300 ms into each second. The test reads one pixel of the guest's screen memory and
 watches the sound file grow, both against the clock of the host. Screenshots
 would hold up the guest, so there are none while the clip plays."""
 import argparse
@@ -37,11 +37,14 @@ v.onclick = () => v.play(); v.onended = () => console.log("sync-end"); console.l
 
 
 def make_clip(target):
-    pulse = "lt(mod(t\\,1)\\,0.1)"
+    # Start on black so the first flash has a measurable rising edge.
+    # Integer indices avoid rounding at the edges of later pulses.
+    flash = r"between(mod(n\,30)\,9\,11)"
+    tone = rf"between(mod(n\,{RATE})\,{3 * RATE // 10}\,{4 * RATE // 10 - 1})"
     subprocess.run([
         "ffmpeg", "-v", "error",
-        "-f", "lavfi", "-i", f"color=black:size=480x270:rate=30,drawbox=color=white:t=fill:enable={pulse}",
-        "-f", "lavfi", "-i", f"aevalsrc=0.5*sin(2*PI*1000*t)*{pulse}:s={RATE}",
+        "-f", "lavfi", "-i", f"color=black:size=480x270:rate=30,drawbox=color=white:t=fill:enable={flash}",
+        "-f", "lavfi", "-i", f"aevalsrc=0.5*sin(2*PI*1000*t)*{tone}:s={RATE}",
         "-t", str(SECONDS), "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime",
         "-c:a", "libopus", target], check=True)
 

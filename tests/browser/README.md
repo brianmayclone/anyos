@@ -1068,3 +1068,19 @@ and reported a largest frame gap of 41 ms.
 This measures uninterrupted playback in the VM. It leaves the first
 pulse, physical output latency and audio during a seek pause
 unverified.
+
+The revised clip starts each 100 ms pulse 300 ms into the second.
+At 30 fps this lights frames 9 through 11 of each second. At 48 kHz
+the tone occupies samples 14,400 through 19,199, counting from zero.
+
+A repeat on the same setup captured all 12 transitions in 4,200 screen
+samples. The median picture delay was 9 ms, within the unchanged
+80 ms median limit. The first estimate was 94 ms and the other eleven
+ranged from 3 to 13 ms. Surf presented 360 frames and dropped none.
+
+The two screen samples bracketing the first rising edge were 2.62 ms
+apart. The first two estimated tone onsets were 1.086 s apart on the
+host clock. In the WAV file the first left-channel samples exceeding
+1,000 in absolute value were at indices 14,401 and 62,401, exactly one
+second apart in sample time. The trace cannot distinguish a startup
+timing error in the estimate from a playback delay.
