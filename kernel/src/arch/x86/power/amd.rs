@@ -139,16 +139,32 @@ pub(super) fn apply_level(level: Level) -> bool {
     let signature = crate::arch::x86::cpuid::cpuid(1, 0).0;
     let zen = crate::drivers::thermal::amd_family(signature) >= 0x17;
     let level = if zen { level } else { Level::Top };
-    let applied = unsafe {
-        msr::read(MSR_AMD_PSTATE_LIMIT)
-            .and_then(|limits| state(limits, level))
-            .filter(|n| msr::read(MSR_AMD_PSTATE_DEF_BASE + n).is_some_and(|s| s & 1 << 63 != 0))
-            .is_some_and(|n| msr::write(MSR_AMD_PSTATE_CTRL, n as u64))
-    };
+    let applied = unsafe { msr::read(MSR_AMD_PSTATE_LIMIT) }
+        .and_then(|limits| state(limits, level))
+        .is_some_and(write_state);
     if !applied {
         unavailable();
     }
     applied
+}
+
+/// A state chosen by the administrator, up to the slowest one
+pub(super) fn set_state(number: u8) -> bool {
+    super::has_active_control()
+        && !cppc()
+        && !UNAVAILABLE.load(Ordering::Relaxed)
+        && unsafe { msr::read(MSR_AMD_PSTATE_LIMIT) }
+            .and_then(|limits| state(limits, Level::Low))
+            .is_some_and(|slowest| number as u32 <= slowest)
+        && write_state(number as u32)
+}
+
+/// Only a state that the processor defines
+fn write_state(number: u32) -> bool {
+    unsafe {
+        msr::read(MSR_AMD_PSTATE_DEF_BASE + number).is_some_and(|s| s & 1 << 63 != 0)
+            && msr::write(MSR_AMD_PSTATE_CTRL, number as u64)
+    }
 }
 
 fn apply(profile: PowerProfile, on_battery: bool) -> Option<()> {

@@ -207,7 +207,16 @@ pub(super) fn apply_legacy_level(level: Level) -> bool {
     if !LEGACY_PSTATE_OK.load(Ordering::Relaxed) {
         return false;
     }
-    let ratio = LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes()[level as usize];
+    write_ratio(LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes()[level as usize])
+}
+
+/// A ratio chosen by the administrator, within what the processor states
+pub(super) fn set_ratio(ratio: u8) -> bool {
+    let [lowest, _, top, _] = LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes();
+    LEGACY_PSTATE_OK.load(Ordering::Relaxed) && (lowest..=top).contains(&ratio) && write_ratio(ratio)
+}
+
+fn write_ratio(ratio: u8) -> bool {
     let applied = unsafe { msr::write(MSR_PERF_CTL, (ratio as u64) << 8) };
     if !applied {
         legacy_unavailable();

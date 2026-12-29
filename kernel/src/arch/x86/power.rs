@@ -351,6 +351,20 @@ fn apply_local() -> bool {
     false
 }
 
+/// Set the ratio (Intel) or the state (AMD) of this processor. Only a value
+/// that the processor states, and only with a driver that sets clocks itself.
+/// The CPU monitor replaces it when load, heat or power source change.
+pub fn set_fixed_clock(value: u8) -> bool {
+    if has_hypervisor() {
+        return false;
+    }
+    match driver_kind() {
+        DRIVER_INTEL_LEGACY => intel::set_ratio(value),
+        DRIVER_AMD_PSTATE => amd::set_state(value),
+        _ => false,
+    }
+}
+
 pub fn sync_profile_on_current_cpu() {
     let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
     if cpu >= MAX_CPUS {

@@ -180,7 +180,7 @@ pub fn sys_acpi_perf(cmd: u32, arg: u32) -> u32 {
     {
         match cmd {
             0 => crate::arch::x86::acpi_pm::get_perf_level().map_or(u32::MAX, u32::from),
-            1 if root() && crate::arch::x86::acpi_pm::set_perf_level(arg as u8) => 0,
+            1 if root() && u8::try_from(arg).is_ok_and(crate::arch::x86::power::set_fixed_clock) => 0,
             _ => u32::MAX,
         }
     }

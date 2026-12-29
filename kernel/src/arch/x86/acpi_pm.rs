@@ -6,8 +6,8 @@
 //! Provides:
 //! - C-state entry helpers (C1 via HLT, C2 via P_LVL2 port read).
 //! - Sleep state request (SLP_TYP + SLP_EN written to PM1a_CNT).
-//! - P-state frequency ratio read/write via IA32_PERF_CTL / IA32_PERF_STATUS
-//!   (Intel) or MSR_AMD_PERF_CTL / MSR_AMD_PERF_STATUS (AMD).
+//! - P-state frequency ratio read via IA32_PERF_STATUS (Intel) or
+//!   MSR_AMD_PERF_STATUS (AMD).
 //! - `shutdown()` for S5 power-off with QEMU/Bochs fallback.
 //!
 //! The ACPI tables are mapped using a private virtual window at
@@ -765,27 +765,10 @@ fn enable_acpi_mode(fadt: &Fadt) {
 // ── P-State (Frequency Scaling) ───────────────────────────────────────────────
 
 // Intel SpeedStep MSRs
-const IA32_PERF_CTL: u32 = 0x199;
 const IA32_PERF_STATUS: u32 = 0x198;
 
 // AMD PowerNow MSRs
-const MSR_AMD_PERF_CTL: u32 = 0xC001_0062;
 const MSR_AMD_PERF_STATUS: u32 = 0xC001_0063;
-
-/// Set the CPU frequency ratio.
-///
-/// - Intel: writes `ratio` to bits [15:8] of `IA32_PERF_CTL`.
-/// - AMD:   writes `ratio & 0x07` to bits [2:0] of `MSR_AMD_PERF_CTL`
-///           (P-state index 0–7).
-pub fn set_perf_level(ratio: u8) -> bool {
-    use crate::drivers::thermal::{cpu_vendor, CpuVendor};
-    let (index, value) = match cpu_vendor() {
-        CpuVendor::Intel => (IA32_PERF_CTL, (ratio as u64) << 8),
-        CpuVendor::Amd if super::power::has_active_control() => (MSR_AMD_PERF_CTL, (ratio & 7) as u64),
-        _ => return false,
-    };
-    unsafe { super::power::msr::write(index, value) }
-}
 
 /// Read the current Intel ratio or AMD P-state index when available.
 pub fn get_perf_level() -> Option<u8> {
