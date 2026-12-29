@@ -21,6 +21,7 @@ mod columns;
 mod compose_win;
 mod conversation;
 mod dates;
+mod date_label;
 mod delivery;
 mod dialogs;
 mod extras;
@@ -882,6 +883,8 @@ fn main() {
     // Left panel: Folder tree
     let (sidebar_panel, folder_tree, folder_ctx_menu) =
         ui::sidebar::build_panel(&colors, t, open_account_add);
+    folder_tree.set_style(anyui::STYLE_ACTIVE_BG, colors.control_bg);
+    folder_tree.set_style(anyui::STYLE_ACTIVE_TEXT, colors.text);
     main_split.add(&sidebar_panel);
     // The folder context menu is attached to the tree (`set_context_menu`) and must
     // not be added here: a SplitView only lays out its first two children, so it
@@ -896,6 +899,8 @@ fn main() {
     // Message grid (top of right)
     columns::load(&base_dir);
     let msg_grid = columns::build_grid(colors.editor_bg, colors.text);
+    msg_grid.set_style(anyui::STYLE_ACTIVE_BG, ui::style::selection());
+    msg_grid.set_style(anyui::STYLE_ACTIVE_TEXT, colors.text);
     let list_panel = anyui::View::new();
     let filters = ui::filters::Filters::new(&list_panel, &base_dir);
     msg_grid.set_dock(anyui::DOCK_FILL);
@@ -937,7 +942,7 @@ fn main() {
             address_book,
             win: win.clone(),
             mailbar,
-            suggestions: ui::suggestions::Suggestions::new(&win),
+            suggestions: ui::suggestions::Suggestions::new(&win, preview_pane),
             filters,
             folder_tree: folder_tree.clone(),
             msg_grid: msg_grid.clone(),
@@ -990,9 +995,10 @@ fn main() {
     anyui::set_timer(500, oauth_tick);
     anyui::set_timer(1000, || columns::tick(&app().base_dir));
     let fit_window = move || {
-        let width = app().win.get_size().0;
-        layout::fit(width);
-        app().suggestions.resize(width);
+        let a = app();
+        let width = a.win.get_size().0;
+        layout::fit(width, a.messages.len(), a.config.accounts.len() > 1);
+        a.suggestions.resize(width);
     };
     fit_window();
     app().win.on_resize(move |_| fit_window());

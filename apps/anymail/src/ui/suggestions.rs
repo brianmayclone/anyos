@@ -13,6 +13,7 @@ struct Hit {
 }
 
 pub(crate) struct Suggestions {
+    preview: usize,
     panel: ui::View,
     scope: ui::SegmentedControl,
     field: ui::SegmentedControl,
@@ -27,25 +28,29 @@ pub(crate) struct Suggestions {
 }
 
 impl Suggestions {
-    pub fn new(win: &ui::Window) -> Self {
+    pub fn new(win: &ui::Window, preview: usize) -> Self {
         let panel = ui::View::new();
-        panel.set_size(332, 244);
+        panel.set_size(356, 148);
+        panel.set_style(ui::STYLE_RADIUS, 12);
+        panel.set_style(ui::STYLE_SHADOW_INSET, 12);
         panel.set_color(tc().card_bg);
         let scope =
             ui::SegmentedControl::new(&format!("{}|{}", t("All Mailboxes"), t("This Mailbox")));
         let field = ui::SegmentedControl::new(&format!("{}|{}", t("Subject"), t("Entire Message")));
         for (i, s) in [&scope, &field].iter().enumerate() {
-            s.set_position(12, 12 + i as i32 * 38);
+            s.set_style(ui::STYLE_ACTIVE_BG, if ui::theme::is_light() { 0xffffffff } else { 0xff616166 });
+            s.set_style(ui::STYLE_ACTIVE_TEXT, tc().text);
+            s.set_position(24, 24 + i as i32 * 38);
             s.set_size(308, 30);
             s.set_state(1);
             panel.add(*s);
             s.on_active_changed(|_| changed());
         }
         let title =
-            super::style::text(t("Suggestions"), 16, 88, 296, 12, tc().text_secondary, true);
+            super::style::text(t("Suggestions"), 28, 100, 296, 12, tc().text_secondary, true);
         panel.add(&title);
         let grid = ui::DataGrid::new(308, 120);
-        grid.set_position(12, 112);
+        grid.set_position(24, 124);
         grid.set_columns(&[ui::ColumnDef::new("").width(288)]);
         grid.set_header_height(0);
         grid.set_row_height(60);
@@ -56,6 +61,7 @@ impl Suggestions {
         panel.set_visible(false);
         win.add(&panel);
         Self {
+            preview,
             panel,
             scope,
             field,
@@ -78,6 +84,7 @@ impl Suggestions {
     pub fn hide(&mut self) {
         if self.visible {
             self.panel.set_visible(false);
+            super::msgpane::cover_empty(self.preview, false);
             self.visible = false;
             self.rows.clear();
             self.pending.clear();
@@ -86,7 +93,7 @@ impl Suggestions {
     }
     pub fn resize(&self, width: u32) {
         self.panel
-            .set_position(width.saturating_sub(344) as i32, 54);
+            .set_position(width.saturating_sub(356) as i32, 42);
     }
     fn render(&self, first: usize) {
         let busy = !self.rows.is_empty() || !self.pending.is_empty();
@@ -97,6 +104,10 @@ impl Suggestions {
         } else {
             "Suggestions"
         }));
+        let height = self.results.len().min(2) as u32 * 60;
+        self.panel.set_size(356, 148 + height);
+        self.grid.set_visible(height > 0);
+        self.grid.set_size(308, height);
         self.grid.set_row_count(self.results.len() as u32);
         for (i, h) in self.results.iter().enumerate().skip(first) {
             let line = format!(
@@ -130,6 +141,7 @@ pub fn changed() {
         }
     }
     s.visible = true;
+    super::msgpane::cover_empty(s.preview, true);
     s.resize(a.win.get_size().0);
     s.panel.set_visible(true);
     s.panel.bring_to_front();

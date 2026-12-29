@@ -110,6 +110,7 @@ impl Filters {
         bar.add(&caption);
         let choice = button(&bar, "chevron-down", "Filter messages", tc().accent);
         choice.set_font_size(12);
+        choice.set_style(ui::STYLE_TRAILING_ICON, 1);
         let menu = ui::ContextMenu::new(&format!(
             "@mail\x1f{}|@flag\x1f{}|@paperclip\x1f{}|@user\x1f{}",
             t(RULES[0].1),
@@ -188,8 +189,8 @@ pub fn fit(a: &mut AppState, force: bool) {
     f.toggle
         .set_color(if f.active { tc().selection } else { 0 });
     let name = t(RULES[f.rule].1);
-    let needed = (ui::measure_text(name, 0, 12).0 + 49)
-        .max(ui::measure_text(t("Filtered by:"), 0, 11).0 + 16);
+    let needed = ui::measure_text(name, 0, 12).0 + 49;
+    let prefix = ui::measure_text(t("Filtered by:"), 0, 11).0 + 6;
     let cats = inbox && f.categories;
     let room = end.saturating_sub(8);
     let full = room >= needed + if cats { 130 } else { 0 };
@@ -201,16 +202,17 @@ pub fn fit(a: &mut AppState, force: bool) {
         30
     };
     let left = end.saturating_sub(choice);
-    f.caption.set_visible(f.active && full);
+    // Keep the rule on one line. Drop the prefix before dropping the rule name.
+    let caption = f.active && full && room >= needed + prefix + if cats { 130 } else { 0 };
+    f.caption.set_visible(caption);
     f.choice.set_visible(f.active);
-    f.caption.set_position(left as i32 + 10, 1);
-    f.caption.set_size(choice, 16);
+    f.caption.set_position(left.saturating_sub(prefix) as i32, 13);
+    f.caption.set_size(prefix, 20);
     f.choice.set_tooltip(name);
     f.choice.set_text(if full { name } else { "" });
-    f.choice
-        .set_position(left as i32, if full { 16 } else { 8 });
-    f.choice.set_size(choice.max(1), if full { 27 } else { 30 });
-    let available = room.saturating_sub(choice);
+    f.choice.set_position(left as i32, 8);
+    f.choice.set_size(choice.max(1), 30);
+    let available = room.saturating_sub(choice + if caption { prefix } else { 0 });
     let selected = CATEGORIES
         .iter()
         .find(|c| c.0 == a.category_filter)
@@ -226,14 +228,15 @@ pub fn fit(a: &mut AppState, force: bool) {
         let size = step + if named { extra } else { 0 };
         b.set_text(if named { t(title) } else { "" });
         b.set_font_size(13);
+        let accent = if ui::theme::is_light() { 0xff0063c6 } else { 0xff84c4ff };
         b.set_system_icon(
             icon,
             ui::IconType::Outline,
-            if active { 0xffffffff } else { tint },
+            if active { accent } else { tint },
             17,
         );
-        b.set_text_color(if active { 0xffffffff } else { tc().text });
-        b.set_color(if active { tc().selection } else { 0 });
+        b.set_text_color(if active { accent } else { tc().text });
+        b.set_color(if active { super::style::selection() } else { 0 });
         b.set_position(x, 8);
         b.set_size(size.max(1), 30);
         x += size as i32;

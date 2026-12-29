@@ -11,6 +11,7 @@ use crate::{
 use super::{compose::open_compose, header::format_to_list, preview::{open_selected, OpenKind}};
 use anyos_std::{format, vec, String, Vec};
 use libanyui_client as anyui;
+use anyui::Widget;
 
 pub(crate) fn build(background: u32, text: u32, tr: fn(&str) -> &str) -> anyui::DataGrid {
     let grid = anyui::DataGrid::new(800, 300);
@@ -377,6 +378,10 @@ pub(crate) fn refresh_grid() {
     super::sidebar::select_current(a);
     a.mailbar.update(folder, count);
     a.msg_grid.set_row_count(count as u32);
+    let width = a.win.get_size().0;
+    if width < 700 {
+        layout::fit(width, count, a.config.accounts.len() > 1);
+    }
 
     if count == 0 {
         return;
@@ -385,18 +390,14 @@ pub(crate) fn refresh_grid() {
     // Build cell data and colors
     if layout::current() == layout::Layout::Wide {
         let mut ink = Vec::with_capacity(count);
+        let today = crate::dates::today();
         let marks = super::row_icons::Icons::new();
         let mut indents = Vec::with_capacity(count);
         for (row,msg) in a.messages.iter().enumerate() {
             let from = msg.from.display_short();
             let subject = conversation::subject(&msg.subject, msg.thread_depth);
             indents.push(marks.set(&a.msg_grid, row as u32, msg));
-            let date = if msg.date.is_ascii() && msg.date.as_bytes().get(4) == Some(&b'-') {
-                let formatted = crate::dates::shown(&msg.date);
-                String::from(formatted.split_whitespace().next().unwrap_or(""))
-            } else {
-                msg.date.chars().take(10).filter(|c| !c.is_control()).collect()
-            };
+            let date = crate::dates::short(&msg.date, today);
             let clean = |text: &str| -> String {
                 text.chars().take(100).map(|c| if c.is_control() { ' ' } else { c }).collect()
             };

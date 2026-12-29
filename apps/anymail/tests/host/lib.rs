@@ -974,3 +974,7 @@ mod examples;
 mod store;
 #[cfg(test)]
 mod sample_mail;
+
+#[cfg(test)]
+#[path = "../../src/date_label.rs"]
+mod date_label;

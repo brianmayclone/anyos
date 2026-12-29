@@ -53,7 +53,11 @@ static mut ATT_EXPANDED: bool = false;
 struct HeaderLayout {
     avatar: anyui::ImageView,
     initial: anyui::Label,
+    sender: anyui::LinkLabel,
+    date: anyui::Label,
+    date_width: u32,
     subject: anyui::Label,
+    subject_y: i32,
     actions: Option<anyui::IconButton>,
 }
 
@@ -67,6 +71,7 @@ struct Pane {
     header_layout: Option<HeaderLayout>,
     body: anyui::TextEditor,
     empty: anyui::Label,
+    empty_hidden: bool,
     envelope: anyui::ImageView,
     att: anyui::View,
     att_grid: anyui::DataGrid,
@@ -184,6 +189,7 @@ pub(crate) fn build() -> (anyui::View, usize) {
         header_layout: None,
         body,
         empty,
+        empty_hidden: false,
         envelope,
         att,
         att_grid: grid.clone(),
@@ -240,9 +246,16 @@ fn fit_header(id: usize, p: &mut Pane) {
         header.avatar.set_size(side, side);
         header.initial.set_position(x, y);
         header.initial.set_size(side, side);
-        header.subject.set_position(left, if compact { 3 } else { 10 });
-        let right = if header.actions.is_some() { 55 } else { 20 };
-        header.subject.set_size(inner.saturating_sub(left as u32 + right), 26);
+        let right = inner.saturating_sub(if header.actions.is_some() { 48 } else { 16 });
+        let show_date = right >= left as u32 + 110 + header.date_width;
+        let date_x = right.saturating_sub(header.date_width);
+        header.date.set_visible(show_date);
+        header.date.set_position(date_x as i32, y);
+        let end = if show_date { date_x.saturating_sub(8) } else { right };
+        header.sender.set_position(left, y);
+        header.sender.set_size(end.saturating_sub(left as u32), 23);
+        header.subject.set_position(18, header.subject_y);
+        header.subject.set_size(inner.saturating_sub(36), 28);
         if let Some(button) = &header.actions {
             button.set_position(inner.saturating_sub(44) as i32, if compact { 1 } else { 7 });
         }
@@ -257,7 +270,7 @@ pub(crate) fn resize() {
         if !p.shown {
             p.last_size = (w,h);
             p.envelope.set_position((w/2).saturating_sub(18) as i32, (h/2).saturating_sub(56) as i32);
-            p.envelope.set_visible(h >= 126 && w >= 48);
+            p.envelope.set_visible(!p.empty_hidden && h >= 126 && w >= 48);
             continue;
         }
         fit_header(id, p);
@@ -279,6 +292,17 @@ pub(crate) fn set_font_size(id: usize, size: u32) {
     }
 }
 
+/// Hide both parts of the empty state while the search panel covers the preview.
+pub(crate) fn cover_empty(id: usize, covered: bool) {
+    let Some(p) = pane(id) else { return };
+    p.empty_hidden = covered;
+    if !p.shown {
+        let (w, h) = p.panel.get_size();
+        p.empty.set_visible(!covered);
+        p.envelope.set_visible(!covered && h >= 126 && w >= 48);
+    }
+}
+
 /// Empty pane (no message selected).
 pub(crate) fn clear(id: usize) {
     let Some(p) = pane(id) else { return };
@@ -295,7 +319,7 @@ pub(crate) fn clear(id: usize) {
     p.raw.clear();
     html_view::hide(id);
     p.body.set_visible(false);
-    p.empty.set_visible(true);
+    p.empty.set_visible(!p.empty_hidden);
     p.body.set_text("");
 }
 
@@ -427,9 +451,9 @@ fn avatar_color(addr: &EmailAddress) -> u32 {
 }
 
 /// An address as clickable link: click = new message, right click = menu.
-fn address_link(addr: &EmailAddress, x: i32, y: i32, size: u32) -> (anyui::LinkLabel, u32) {
+fn address_link(addr: &EmailAddress, personal: bool, x: i32, y: i32, size: u32) -> (anyui::LinkLabel, u32) {
     let t = anyos_std::i18n::t;
-    let label = if addr.name.is_empty() { addr.address.clone() } else { addr.name.clone() };
+    let label = if personal { String::from(t("me")) } else if addr.name.is_empty() { addr.address.clone() } else { addr.name.clone() };
     let (w, _) = anyui::measure_text(&label, 0, size as u16);
     let link = anyui::LinkLabel::new(&label);
     link.set_position(x, y);
@@ -488,26 +512,36 @@ fn build_header(
     p.hdr.add(&ini);
     items.push(anyui::Control::from_id(ini.id()));
 
-    // Subject
-    let subj = if subject.trim().is_empty() { t("(No subject)") } else { subject };
-    let act_w: u32 = if with_actions { 35 } else { 0 };
-    let sl = style::text(subj, left, y, avail.saturating_sub(act_w), 18, colors.text, true);
-    p.hdr.add(&sl);
-    items.push(anyui::Control::from_id(sl.id()));
-    y += 28;
+    let (sender, _) = address_link(from, false, left, y, 15);
+    sender.set_font(1);
+    sender.set_text_color(colors.text);
+    p.hdr.add(&sender);
+    items.push(anyui::Control::from_id(sender.id()));
+    let stamp = crate::dates::short(date, crate::dates::today());
+    let date_width = anyui::measure_text(&stamp, 0, 12).0 + 4;
+    let date_label = style::text(&stamp, 0, y, date_width, 12, colors.text_secondary, false);
+    date_label.set_tooltip(&crate::dates::shown(date));
+    p.hdr.add(&date_label);
+    items.push(anyui::Control::from_id(date_label.id()));
+    y += 22;
 
     // Address rows
     let mut row = |caption: &str, list: &[EmailAddress], y: &mut i32, items: &mut Vec<anyui::Control>| {
         if list.is_empty() {
             return;
         }
-        let cap = style::text(caption, left, *y, 56, 12, colors.text_secondary, false);
+        let caption = format!("{}:", caption);
+        let label_width = anyui::measure_text(&caption, 0, 12).0 + 5;
+        let cap = style::text(&caption, left, *y, label_width, 12, colors.text_secondary, false);
         p.hdr.add(&cap);
         items.push(anyui::Control::from_id(cap.id()));
-        let start = left + 58;
+        let start = left + label_width as i32;
         let mut x = start;
         for (i, a) in list.iter().enumerate() {
-            let (link, w) = address_link(a, x, *y, 12);
+            let personal = !a.address.is_empty() && crate::app().config.accounts.iter()
+                .any(|account| account.email.eq_ignore_ascii_case(&a.address));
+            let (link, w) = address_link(a, personal, x, *y, 12);
+            link.set_text_color(colors.text_secondary);
             if x + w as i32 > (left as u32 + avail) as i32 && x > start {
                 x = start;
                 *y += 20;
@@ -525,18 +559,16 @@ fn build_header(
         }
         *y += 22;
     };
-    row(t("From"), core::slice::from_ref(from), &mut y, &mut items);
     row(t("To"), to, &mut y, &mut items);
     row(t("Cc"), cc, &mut y, &mut items);
 
-    // Date in the time zone of the reader
-    let date_text = crate::dates::shown(date);
-    for (text, x, w) in [(t("Date"), left, 56), (date_text.as_str(), left + 58, avail.saturating_sub(58))] {
-        let label = style::text(text, x, y, w, 12, colors.text_secondary, false);
-        p.hdr.add(&label);
-        items.push(anyui::Control::from_id(label.id()));
-    }
-    y += 24;
+    let subj = if subject.trim().is_empty() { t("(No subject)") } else { subject };
+    let subject_y = y.max(54) + 6;
+    let sl = style::text(subj, 18, subject_y, width.saturating_sub(36), 18, colors.text, true);
+    sl.set_tooltip(subj);
+    p.hdr.add(&sl);
+    items.push(anyui::Control::from_id(sl.id()));
+    y = subject_y + 32;
 
     let mut action_button = None;
     if with_actions {
@@ -605,7 +637,8 @@ fn build_header(
     y += 4;
     p.hdr.set_size(width, y as u32);
     p.header_layout = Some(HeaderLayout {
-        avatar: av, initial: ini, subject: sl, actions: action_button,
+        avatar: av, initial: ini, sender, date: date_label, date_width,
+        subject: sl, subject_y, actions: action_button,
     });
     p.hdr_items = items;
     p.header_scroll.set_scroll_offsets(0, 0);
@@ -771,7 +804,7 @@ fn update_att_layout(id: usize) {
         for (i, a) in p.attachments.iter().enumerate() {
             let text = tile_text(a, i);
             let (tw, _) = anyui::measure_text(&text, 0, 12);
-            let tw = tw + 20;
+            let tw = tw + 52;
             let spare = w.saturating_sub(x as u32 + 10);
             if tw > spare || (i + 1 < p.attachments.len() && tw + 56 > spare) {
                 let more = style::text(&format!("+{}", p.attachments.len() - i),
@@ -785,18 +818,19 @@ fn update_att_layout(id: usize) {
                 break;
             }
             let sel = p.att_grid.is_row_selected(i as u32);
-            let (bg, fg) = if sel { (colors.accent, 0xffffffff) } else { (colors.control_bg, colors.text) };
-            let shape = style::rounded(tw, 26, 8, bg);
-            shape.set_position(x, y);
-            p.att.add(&shape);
-            let label = style::text(&text, x, y, tw, 12, fg, false);
-            label.set_size(tw, 26);
-            label.set_text_align(anyui::TEXT_ALIGN_CENTER);
-            label.set_tooltip(t("Click to select or deselect"));
-            label.on_click(move |_| toggle_tile(id, i));
-            p.att.add(&label);
-            p.tiles.push(anyui::Control::from_id(shape.id()));
-            p.tiles.push(anyui::Control::from_id(label.id()));
+            let card = anyui::IconButton::new(&text);
+            card.set_position(x, y);
+            card.set_size(tw, 28);
+            card.set_centered(true);
+            card.set_flat_style(true);
+            card.set_font_size(12);
+            card.set_color(if sel { style::selection() } else { colors.control_bg });
+            card.set_text_color(colors.text);
+            card.set_system_icon("file-text", anyui::IconType::Outline, colors.accent, 18);
+            card.set_tooltip(&format!("{} · {}", display_name(a, i), t("Click to select or deselect")));
+            card.on_click(move |_| toggle_tile(id, i));
+            p.att.add(&card);
+            p.tiles.push(anyui::Control::from_id(card.id()));
             x += tw as i32 + 8;
         }
     }
