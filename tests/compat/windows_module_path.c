@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Main executable path, with an ASCII installation path for the A/W comparison.
+// Compare A and W using ASCII paths for the main image and kernel32.
 #include <stdint.h>
 typedef uint32_t U;
 typedef uint16_t W;
@@ -61,6 +61,12 @@ static U check(H module, const W *path, U length) {
         if (size <= length) {
             if (ea != 122 && ea != 701) ExitProcess(306);
             if (ew != 122 && ew != 702) ExitProcess(307);
+#ifdef DLL_PATH
+            // The DLL comparison distinguishes a uniform result from a
+            // single failing capacity. Keep the original aggregate mode.
+            if (size > 1 && (ea == 701) != !!(failures & 1)) ExitProcess(316);
+            if (size > 1 && (ew == 702) != !!(failures & 2)) ExitProcess(317);
+#endif
             if (ea == 701) failures |= size == 1 ? 1 : 4;
             if (ew == 702) failures |= size == 1 ? 2 : 8;
         }
@@ -82,6 +88,22 @@ void mainCRTStartup(void) {
         result |= retry(wide, 1, path, length) << wide;
     }
     ExitProcess(result);
+#elif defined(DLL_PATH)
+    U main_errors = check(image, path, length);
+    H dll = GetModuleHandleW(L"kernel32.dll");
+    if (!dll || dll == image) ExitProcess(318);
+    length = GetModuleFileNameW(dll, path, 512);
+    const W suffix[] = L"kernel32.dll";
+    U count = sizeof suffix / sizeof *suffix - 1;
+    if (length <= count || length >= 512 || path[length]) ExitProcess(319);
+    W separator = path[length - count - 1];
+    if (separator != '/' && separator != '\\') ExitProcess(320);
+    for (U i = 0; i < count; ++i) {
+        W c = path[length - count + i];
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (c != suffix[i]) ExitProcess(321);
+    }
+    ExitProcess(main_errors | (check(dll, path, length) << 4));
 #else
     U implicit = check(0, path, length);
     U explicit_image = check(image, path, length);

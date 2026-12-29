@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-module-path.sh DIRECTORY [retry]
+# usage: build-pe-module-path.sh DIRECTORY [retry|dll]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -9,6 +9,7 @@ flags=()
 case ${2:-} in
     '') ;;
     retry) name=retry; flags=(-DRETRY_PATH) ;;
+    dll) name=dllpath; flags=(-DDLL_PATH) ;;
     *) exit 2 ;;
 esac
 for bits in 32 64; do

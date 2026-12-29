@@ -54,6 +54,30 @@ results have separate exit codes above 300. All four programs failed
 their zero-exit expectation. Two desktop stalls of 407 and 433 ms were
 logged before the first result. This tests the retry policies in isolation.
 
+### Executable and kernel32 handles
+
+On 29 December 2026 a fresh offline overlay of the same clean 0.6.8375
+image repeated the four checks above (170, 255, 2, 3). Build the
+additional pair with `bash tests/compat/build-pe-module-path.sh DIRECTORY dll`.
+Run `dllpath32.exe` and `dllpath64.exe` from `/System/bin` after WXE setup.
+
+| Program | EXE A | EXE W | kernel32 A | kernel32 W | Exit |
+| --- | --- | --- | --- | --- | --- |
+| dllpath32.exe | 122 | retained 702 | 122 | 122 | 10 |
+| dllpath64.exe | retained 701 | retained 702 | retained 701 | retained 702 | 255 |
+
+The low four bits cover the explicit image base and the high four cover
+a distinct handle whose full path ends in `kernel32.dll`. The table
+applies to **every** short capacity, including the path length without
+space for a terminator. A change in error behavior between capacity one
+and any other short capacity would exit with 316 or 317. The full fit
+also passed the length, content, terminator and guard checks.
+
+PE32 handles the kernel32 path locally in `provider_filename` in
+`win32/runtime.c`, which sets error 122 on truncation. All six programs
+still failed the zero-exit check. The guest logged a separate 948 ms
+desktop stall. Other DLLs and non-ASCII paths remain untested here.
+
 ## Retained window DC and BitBlt
 
 On 29 December 2026 an offline anyOS 0.6.8213 guest at `74d217130575`
