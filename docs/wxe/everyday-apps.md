@@ -108,9 +108,19 @@ does not establish a cause for the dark launcher window.
 
 We placed the [standalone Win64 executable](https://github.com/The-Powder-Toy/The-Powder-Toy/releases/tag/v100.1.400)
 on the guest disk ([#2584](https://github.com/brianmayclone/anyos/issues/2584)).
-The game displayed the help screen and offered to install itself. After
-confirmation it reported success. We relaunched the original executable
-and did not test Windows file associations.
+The help screen offered to install the game. We confirmed the prompt
+and saw “Installation completed”. In a fresh offline guest we checked
+`HKCU\Software\Classes` before installation and after quitting the game.
+The previously absent `.cps` and `.stm` keys now pointed to `PowderToySave`.
+The default values under `PowderToySave\shell\open\command` and
+`ptsave\shell\open\command` both started with `"" ddir`. The data directory
+and the respective arguments `"file://%1"` and `"%1"` were present, but
+the executable path was empty.
+
+The [game's path lookup](https://github.com/The-Powder-Toy/The-Powder-Toy/blob/v100.1.400/src/common/platform/Windows.cpp#L199-L216)
+starts with a one-character buffer for `GetModuleFileNameW` and retries
+on `ERROR_INSUFFICIENT_BUFFER`. We did not trace that call in the game.
+We launched the original executable directly for the gameplay tests.
 
 In the 629 × 424 window, dragging the mouse drew dust. Space paused
 the simulation. A line drawn while paused fell apart when we pressed
