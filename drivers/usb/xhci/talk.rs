@@ -336,6 +336,9 @@ impl XhciController {
         if let Some((_, _, asker)) = &slot.question {
             return Ok(Some(*asker));
         }
+        if slot.endpoints[1].as_ref().is_some_and(|ring| ring.lent.is_some()) {
+            return Err("xHCI: endpoint in use");
+        }
         let own = page.take().ok_or("xHCI: no memory for the question")?;
         unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), own.ptr(), data.len()) };
         let (td, count) = control_parts(setup, own.0);
