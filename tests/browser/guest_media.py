@@ -47,6 +47,16 @@ def stage(args):
     return disk
 
 
+def check_buffer_holds(log, indexed_mp4):
+    tracks = {b"/audio.webm", b"/video.mp4" if indexed_mp4 else b"/video.webm"}
+    holds = re.findall(rb"clip-held (\S+) (\S+) (\S+)", log)
+    check(len(holds) == 2 and {track for _, _, track in holds} == tracks,
+          "expected one buffering check per track")
+    for start, end, track in holds:
+        check(re.fullmatch(rb"\d+(?:\.\d+)?", start) and 2 < float(start) < 4 and start == end,
+              f"invalid buffering clock for {track.decode('ascii')}: {start!r} to {end!r}")
+
+
 def check_pause_audio(samples):
     # Allow for capture buffering by collecting 400 ms for a 300 ms minimum.
     frames, partial = divmod(len(samples), 2)
@@ -272,7 +282,7 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                                 setTimeout(() => {
                                     const held = v.currentTime;
                                     setTimeout(() => {
-                                        console.log("clip-held", held, v.currentTime);
+                                        console.log("clip-held", held, v.currentTime, url);
                                         releaseTail();
                                     }, 300);
                                 }, 3700);
@@ -619,8 +629,7 @@ def main():
                         prefix = re.search(rb"clip-prefix /?" + re.escape(track) + rb" (\d+) (\d+)", log)
                         check(prefix and 0 < int(prefix[1]) < int(prefix[2]), "missing progressive playback")
                 if args.stall:
-                    held = re.search(rb"clip-held ([0-9.]+) ([0-9.]+)", log)
-                    check(held and 2 < float(held[1]) < 4 and held[1] == held[2], "clock advanced while buffering")
+                    check_buffer_holds(log, args.indexed_mp4)
                 if args.late_end:
                     check(re.search(rb"clip-before-end [0-9.]+ 6(?:\.0+)?\s", log),
                           "missing full buffered range before endOfStream")

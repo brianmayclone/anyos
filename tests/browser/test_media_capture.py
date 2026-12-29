@@ -6,7 +6,21 @@ import wave
 from pathlib import Path
 
 from guest_av_sync import tones
-from guest_media import check_audio, check_pause_audio
+from guest_media import check_audio, check_buffer_holds, check_pause_audio
+
+
+class BufferHoldTest(unittest.TestCase):
+    def test_one_stationary_clock_per_track_in_either_order(self):
+        audio = b"clip-held 3.739 3.739 /audio.webm\r\n"
+        video = b"clip-held 3.739 3.739 /video.webm\r\n"
+        mp4 = video.replace(b".webm", b".mp4")
+        check_buffer_holds(audio + video, False)
+        check_buffer_holds(mp4 + audio, True)
+        for log in (audio, audio + audio, audio + mp4, audio + video + video,
+                    audio + video.replace(b"3.739 /", b"3.740 /"),
+                    video + audio.replace(b"3.739", b"0")):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                check_buffer_holds(log, False)
 
 
 class MutedPlaybackTest(unittest.TestCase):

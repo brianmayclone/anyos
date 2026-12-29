@@ -986,6 +986,14 @@ PCM frames submitted and a largest frame gap of 488 ms. AC97 measured
 439.78 Hz over 6.005 s of active audio. The log does not locate the
 largest gap or establish what was audible during the hold.
 
+The stall check now requires one reading from each track callback.
+Both callbacks sample the same video element clock. A repeat on the
+same setup recorded 3.738 s at both ends of each check for
+`/video.webm` and `/audio.webm`. The position reached 4.004 s before
+endOfStream() and 6 s at the end. Surf presented all 180 frames with
+a maximum gap of 443 ms. The host test also covers a missing or
+duplicate track and a clock change in the second callback.
+
 ## Local MediaSource buffering pause (#771)
 
 Run [guest_media.py](guest_media.py) with `--stall`. The test appends
