@@ -1467,14 +1467,7 @@ impl<'a> MirBuilder<'a> {
                         },
                         _ => self.lower_expr(arg),
                     };
-                    if i == 0 && self.is_vec_repeat(callee) {
-                        // The count expression can modify the original place.
-                        let tmp = self.alloc_temp(self.get_expr_ty(arg), arg.span);
-                        self.emit_assign(Place::local(tmp), Rvalue::Use(arg_op), arg.span);
-                        arg_ops.push(Operand::Copy(Place::local(tmp)));
-                    } else {
-                        arg_ops.push(arg_op);
-                    }
+                    arg_ops.push(self.snapshot_repeat_value(callee, i, arg, arg_op));
                 }
 
                 // Check for &T -> &dyn Trait coercion at call site

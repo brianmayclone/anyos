@@ -1,13 +1,23 @@
 use super::*;
 
-// Indexing a Vec uses the allocation behind its first field.
 impl MirBuilder<'_> {
-    pub(super) fn is_vec_repeat(&self, callee: &HirExpr) -> bool {
-        self.resolve.resolutions.get(&callee.id)
+    /// The count expression can modify the place that supplied the value.
+    pub(super) fn snapshot_repeat_value(
+        &mut self, callee: &HirExpr, index: usize, arg: &HirExpr, op: Operand,
+    ) -> Operand {
+        if index == 0 && self.resolve.resolutions.get(&callee.id)
             .and_then(|id| self.resolve.intrinsic_fns.get(id))
             .is_some_and(|name| name == "__anyrc_vec_repeat")
+        {
+            let tmp = self.alloc_temp(self.get_expr_ty(arg), arg.span);
+            self.emit_assign(Place::local(tmp), Rvalue::Use(op), arg.span);
+            Operand::Copy(Place::local(tmp))
+        } else {
+            op
+        }
     }
 
+    /// Indexing a Vec uses the allocation behind its first field.
     pub(super) fn vec_element(&mut self, place: Place, index: Local, elem: &TyKind, span: Span) -> Place {
         let field = |n| {
             let mut field = place.clone();
