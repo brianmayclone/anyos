@@ -75,6 +75,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - A printer at a USB 3 controller that takes a rest, for example without paper, goes on where it stopped, for up to 15 minutes. Before, it was given up after a second until it was plugged in again. The job can be cancelled meanwhile. Tested with an imitated printer (#2808).
 
+### Kernel
+
+- A program that ends at the wrong moment no longer leaves others waiting for its message (#2753, #2754, #2755).
+
 ## 0.6.10009 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
