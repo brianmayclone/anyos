@@ -46,6 +46,9 @@ mod task {
         pub fn current_tid() -> u32 {
             ID.get().0
         }
+        pub fn has_ended(_tid: u32) -> bool {
+            false
+        }
         pub fn current_thread_uid() -> u16 {
             ID.get().1
         }
@@ -124,6 +127,14 @@ mod drivers {
     pub mod usb {
         use std::sync::Mutex;
         pub static DEVICES: Mutex<Vec<UsbDevice>> = Mutex::new(Vec::new());
+        /// As in the kernel, where the last one had no place for its printers
+        #[derive(Clone, Copy)]
+        pub enum ControllerType {
+            Uhci,
+            Ohci,
+            Ehci,
+            Xhci,
+        }
         #[derive(Clone, Copy)]
         pub struct UsbEndpoint {
             pub address: u8,
@@ -143,7 +154,7 @@ mod drivers {
             pub address: u8,
             pub vendor_id: u16,
             pub product_id: u16,
-            pub controller: u8,
+            pub controller: ControllerType,
             pub speed: u8,
             pub interfaces: Vec<Interface>,
         }
@@ -152,7 +163,7 @@ mod drivers {
         }
         pub fn bulk_transfer(
             addr: u8,
-            _controller: u8,
+            _controller: ControllerType,
             _speed: u8,
             ep: u8,
             packet: u16,
@@ -206,7 +217,7 @@ fn usb_output_is_reserved_to_spoold() {
         address: 4,
         vendor_id: 0xabcd,
         product_id: 0x1234,
-        controller: 1,
+        controller: ControllerType::Ohci,
         speed: 1,
         interfaces: vec![Interface {
             alternate: 0,
@@ -236,7 +247,10 @@ fn usb_output_is_reserved_to_spoold() {
     assert_eq!(print::rpc(7, 0, p, 16), 4);
     assert_eq!(&buf[..4], &id.to_le_bytes());
     buf[..4].copy_from_slice(b"test");
-    assert_eq!(print::rpc(8, id, p, 4), 4);
+    for controller in [ControllerType::Uhci, ControllerType::Ohci, ControllerType::Ehci, ControllerType::Xhci] {
+        DEVICES.lock().unwrap()[0].controller = controller;
+        assert_eq!(print::rpc(8, id, p, 4), 4);
+    }
     assert_eq!(print::rpc(8, id, p, 4097), u32::MAX);
     DEVICES.lock().unwrap().push(d);
     assert_eq!(print::rpc(8, id, p, 4), u32::MAX);

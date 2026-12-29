@@ -152,7 +152,9 @@ def permit(guest, log, mouse):
 def rounds(args, guest, log, name, mouse):
     for n in range(args.rounds + 1):
         if n:
-            guest.command(f"killall {name}")
+            # On a busy host a key may repeat, and then there is no such program.
+            while b"Killed" not in guest.command(f"killall {name}"):
+                pass
         if n or name != "spoold":
             guest.enter(f"/System/bin/{name} &")
         if mouse:
@@ -162,6 +164,8 @@ def rounds(args, guest, log, name, mouse):
         try:
             guest.wait(rb"USED it", 15)
         except TimeoutError:
+            if not n:
+                raise RuntimeError("the device did not work to begin with") from None
             print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
             return False
         print(f"round {n}: used after {time.monotonic() - begin:.1f} s", flush=True)
@@ -176,7 +180,8 @@ def stick(args, guest, log):
     for n in range(1, args.rounds + 1):
         guest.enter(read + " &")
         time.sleep(1.5)
-        guest.command("killall dd")
+        while b"Killed" not in guest.command("killall dd"):
+            pass
         begin = time.monotonic()
         if b"12582912 bytes" not in guest.command(read, timeout=60):
             print(f"FAIL round {n}: the stick cannot be read any more")
