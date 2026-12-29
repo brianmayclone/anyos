@@ -984,3 +984,22 @@ delayed run an 833 ms desktop stall fell between media time reports of
 or establish audio/video synchronization. A useful next comparison is
 to measure frame drops and late audio packets per playback tick alongside
 guest timer gaps, with and without withholding the tail of each track.
+
+### Repeat with the same Surf build and two delivery modes
+
+On anyOS 0.6.8375 (6fe6ecbe7f40), Surf 0.6.8499 with libanyui
+14a76424cf9d passed one local run in each mode. Both presented 180 of
+180 frames, submitted 288,000 PCM frames and reported a final position
+and duration of 6 s.
+
+| Mode | Clock during hold | Last timeupdate | Largest frame gap | Active AC97 audio |
+| --- | --- | --- | --- | --- |
+| `--progressive` | No hold | 5.869 s | 49 ms | 6.000 s at 439.83 Hz |
+| `--stall` | 3.739 s twice | 5.871 s | 456 ms | 6.005 s at 439.78 Hz |
+
+The fixtures were generated separately. The video packet hashes and
+timestamps matched. FFmpeg reported an Opus packet header error for both
+inputs during a separate host check. Both decoded to the same 576,000
+bytes of mono 16-bit PCM. The guest log gives no timestamp for the largest
+gap. These two runs do not explain the earlier losses or establish
+audio/video alignment.
