@@ -1,10 +1,10 @@
 //! Synchronization primitives for the kernel.
 //!
 //! Provides an IRQ-safe [`spinlock::Spinlock`], a sleeping [`mutex::Mutex`],
-//! a counting [`semaphore::Semaphore`] and a [`role::Role`] that outlives the
-//! thread that has it.
+//! a counting [`semaphore::Semaphore`] and [`finish::finish`] for work that must
+//! not stop in the middle.
 
+pub mod finish;
 pub mod mutex;
-pub mod role;
 pub mod semaphore;
 pub mod spinlock;

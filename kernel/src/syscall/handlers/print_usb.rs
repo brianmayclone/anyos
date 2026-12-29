@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! USB printer-class bulk OUT. A persistent low DMA page is exclusively
-//! reserved during a transfer. Never hold the registry lock across I/O.
+//! reserved during a transfer, which goes on if the program ends. Never hold the registry lock across I/O.
 use crate::drivers::usb::{self, UsbDevice, UsbEndpoint};
 use crate::memory::{address::PhysAddr, physical, physmap};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
+use crate::sync::{finish::finish, mutex::Mutex};
+use core::sync::atomic::{AtomicU8, Ordering::*};
 
 fn endpoint(d: &UsbDevice) -> Option<UsbEndpoint> {
     let mut matching = d.interfaces.iter().filter(|i| {
@@ -37,20 +38,21 @@ pub fn list() -> Vec<u8> {
     }
     bytes
 }
-static BUSY: AtomicBool = AtomicBool::new(false);
-static PAGE: AtomicU64 = AtomicU64::new(0);
+/// The page for the transfer, 0 before the first. Only threads of the kernel
+/// wait here, so the device is always done with it when the lock is free.
+static PAGE: Mutex<u64> = Mutex::new(0);
 static TOGGLES: [AtomicU8; 384] = [const { AtomicU8::new(0) }; 384];
 pub fn write(id: u32, data: &[u8]) -> Option<usize> {
-    if data.is_empty() || data.len() > 4096 || BUSY.swap(true, Acquire) {
+    if data.is_empty() || data.len() > 4096 {
         return None;
     }
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            BUSY.store(false, Release);
-        }
-    }
-    let _guard = Guard;
+    let mut own = Vec::new();
+    own.try_reserve_exact(data.len()).ok()?;
+    own.extend_from_slice(data);
+    finish(move |_| transfer(id, &own)).flatten()
+}
+fn transfer(id: u32, data: &[u8]) -> Option<usize> {
+    let mut page = PAGE.lock();
     let devices = usb::devices();
     let mut printers = devices
         .iter()
@@ -62,11 +64,10 @@ pub fn write(id: u32, data: &[u8]) -> Option<usize> {
     let ep = endpoint(dev)?;
     let slot = TOGGLES.get(dev.controller as usize * 128 + dev.address as usize)?;
 
-    let mut phys = PAGE.load(Relaxed);
-    if phys == 0 {
-        phys = physical::alloc_frame_low()?.as_u64();
-        PAGE.store(phys, Relaxed);
+    if *page == 0 {
+        *page = physical::alloc_frame_low()?.as_u64();
     }
+    let phys = *page;
     let ptr: *mut u8 = physmap::phys_to_virt_or_identity(PhysAddr::new(phys));
     unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len()) };
     let mut toggle = slot.load(Relaxed);

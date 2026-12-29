@@ -5,7 +5,7 @@
 use super::*;
 #[cfg(target_arch = "x86_64")]
 use crate::drivers::storage::optical::Drive;
-use crate::sync::role::{Held, Role};
+use crate::sync::finish::{finish, Caller};
 use core::sync::atomic::AtomicBool;
 use libiso::{Kind, Part};
 
@@ -181,21 +181,33 @@ struct Mounted {
 
 static MOUNTED: Mutex<Vec<Mounted>> = Mutex::new(Vec::new());
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// One image at a time, this bounds the memory for reading folders.
-/// A volume is added only when it is complete, so nothing is left to repair.
-static OPENING: Role = Role::new();
-
-fn opening() -> Result<Held<'static>, FsError> {
-    let held = OPENING.try_enter().ok_or(FsError::Busy)?;
-    if held.taken_over {
-        crate::serial_println!("ISO: a program ended while it opened an image");
-    }
-    Ok(held)
-}
+/// One image at a time, this bounds the memory for reading folders. Only
+/// threads of the kernel wait here.
+static OPENING: Mutex<()> = Mutex::new(());
 
 /// An ISO file is named by its path, a drive by its name in /dev.
 pub(crate) fn is_file(device: &str) -> bool {
     device.starts_with('/') && !device.starts_with("//") && !device.starts_with("/dev/")
+}
+
+/// Read the image and add it. Reading takes a while, and a program that ends
+/// in the middle would leave everything read so far in memory.
+fn open_volume(
+    path: String,
+    owner: u16,
+    source: impl FnOnce() -> (Arc<Source>, Option<Arc<Volume>>) + Send + 'static,
+) -> Result<(), FsError> {
+    let work = move |caller: Caller| {
+        let _opening = OPENING.lock();
+        let (source, known) = source();
+        let volume = known.map_or_else(|| build(&source), Ok)?;
+        if caller.gone() {
+            crate::serial_println!("ISO: the program ended while its image was read");
+            return Err(FsError::NotFound);
+        }
+        add(Mounted { path, volume, owner, source })
+    };
+    finish(work).unwrap_or(Err(FsError::Busy))
 }
 
 fn build(source: &Arc<Source>) -> Result<Arc<Volume>, FsError> {
@@ -250,10 +262,9 @@ pub(crate) fn mount(target: &str, path: &str) -> Result<(), FsError> {
         return Err(FsError::InvalidPath);
     }
     let owner = scheduler::current_thread_uid();
-    let _opening = opening()?;
+    // With the rights of the caller
     let source = Arc::new(Source::open(path)?);
-    let volume = build(&source)?;
-    add(Mounted { path: String::from(target), volume, owner, source })
+    open_volume(String::from(target), owner, move || (source, None))
 }
 
 /// The disc in a drive with this many blocks. It can have several places.
@@ -263,18 +274,12 @@ pub(crate) fn mount_disc(target: &str, drive: Drive, blocks: u32, found: bool) -
         return Err(FsError::InvalidPath);
     }
     let owner = if found { mounts::SEAT } else { scheduler::current_thread_uid() };
-    let _opening = opening()?;
-    let known = MOUNTED.lock().iter()
-        .find(|image| image.source.drive() == Some(drive))
-        .map(|image| (image.volume.clone(), image.source.clone()));
-    let (volume, source) = match known {
-        Some(known) => known,
-        None => {
-            let source = Arc::new(Source::disc(drive, blocks));
-            (build(&source)?, source)
-        }
-    };
-    add(Mounted { path: String::from(target), volume, owner, source })
+    open_volume(String::from(target), owner, move || {
+        let known = MOUNTED.lock().iter()
+            .find(|image| image.source.drive() == Some(drive))
+            .map(|image| (image.source.clone(), Some(image.volume.clone())));
+        known.unwrap_or_else(|| (Arc::new(Source::disc(drive, blocks)), None))
+    })
 }
 
 /// The drive whose disc is mounted

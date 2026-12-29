@@ -1,7 +1,7 @@
 //! Immutable SquashFS 4.0 views. Index bounded directory metadata at mount,
 //! then decode only the requested blocks from the compressed snapshot.
 use super::*;
-use crate::sync::role::Role;
+use crate::sync::finish::finish;
 use core::sync::atomic::AtomicBool;
 
 // Use the native Rust codecs directly. Kernel code must never invoke the
@@ -103,22 +103,32 @@ impl Snapshot {
 }
 
 // Bound temporary codec buffers independently of the resident inode pool.
-// A concurrent request gets EBUSY. Never hold a lock across source I/O.
-// What an ended thread leaves behind is private to it, so the next one may go on.
-static DECODING: Role = Role::new();
+// Only threads of the kernel wait here.
+static DECODING: Mutex<()> = Mutex::new(());
 
 pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
     if lstat(source)?.file_type != FileType::Regular {
         return Err(FsError::InvalidPath);
     }
     let fd = open(source, FileFlags::READ_ONLY)?;
-    let result = load_fd(fd);
-    close(fd)?;
-    result
+    let work = move |_| {
+        let result = read_volume(fd);
+        close(fd)?;
+        result
+    };
+    finish(work).unwrap_or_else(|| {
+        let _ = close(fd);
+        Err(FsError::Busy)
+    })
 }
 
+/// The file stays open and belongs to the caller.
 pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
-    let _decoding = DECODING.try_enter().ok_or(FsError::Busy)?;
+    finish(move |_| read_volume(fd)).unwrap_or(Err(FsError::Busy))
+}
+
+fn read_volume(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
+    let _decoding = DECODING.lock();
     let (kind, size, _, _) = fstat(fd)?;
     if kind != FileType::Regular || size > MAX_VOLUME as u64 {
         return Err(FsError::InvalidPath);
