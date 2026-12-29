@@ -24,6 +24,24 @@ impl DraftId {
     }
 }
 
+/// Only a resumed draft keeps its reply chain and configured sender alias.
+/// Edit as New starts a separate message with the account's default sender.
+pub fn draft_headers(
+    mode: ComposeMode,
+    full: &FullMessage,
+    account: &str,
+    senders: &[(String, String, String)],
+) -> (Option<usize>, String, String) {
+    if mode != ComposeMode::Draft {
+        return (None, String::new(), String::new());
+    }
+    let summary = &full.summary;
+    let sender = senders.iter().position(|(id, _, address)| {
+        id == account && address.eq_ignore_ascii_case(&summary.from.address)
+    });
+    (sender, summary.in_reply_to.clone(), summary.references.clone())
+}
+
 /// Optional headers of a composed message.
 #[derive(Default)]
 pub struct Extras<'a> {

@@ -80,6 +80,37 @@ mod tests {
     }
 
     #[test]
+    fn resumed_draft_keeps_reply_chain_and_configured_alias() {
+        use message::ComposeMode;
+        let raw = b"From: Alias <ALIAS@example.invalid>\r\n\
+            Message-ID: <draft>\r\nIn-Reply-To: <parent>\r\n\
+            References: <root> <parent>\r\n\r\nHello";
+        let full = mime::parse_message(raw);
+        let senders = [
+            ("other".into(), "Other".into(), "alias@example.invalid".into()),
+            ("local".into(), "Main".into(), "main@example.invalid".into()),
+            ("local".into(), "Alias".into(), "alias@example.invalid".into()),
+        ];
+        let (sender, parent, refs) =
+            compose::draft_headers(ComposeMode::Draft, &full, "local", &senders);
+        assert_eq!(sender, Some(2));
+        let from = rfc2822::EmailAddress::with_name(&senders[2].1, &senders[2].2);
+        let bytes = compose::build_message(&from, &[], &[], "", "Hello", "", &[], &parent, &refs);
+        let saved = mime::parse_message(&bytes);
+        assert_eq!(saved.summary.from.address, "alias@example.invalid");
+        assert_eq!(saved.summary.in_reply_to, "<parent>");
+        assert_eq!(saved.summary.references, "<root> <parent>");
+        assert_eq!(
+            compose::draft_headers(ComposeMode::Draft, &full, "local", &senders[..2]),
+            (None, parent, refs)
+        );
+        assert_eq!(
+            compose::draft_headers(ComposeMode::EditAsNew, &full, "local", &senders),
+            (None, String::new(), String::new())
+        );
+    }
+
+    #[test]
     fn reply_subject_keeps_existing_prefix() {
         let mut full = message::FullMessage::new();
         for subject in ["re: Plan", "rE: Übersicht", "Re:", "RE: Test"] {

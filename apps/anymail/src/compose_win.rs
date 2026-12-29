@@ -1215,6 +1215,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 Some(f) => f,
                 None => return,
             };
+            let (sender, irt, refs) =
+                mime_compose::draft_headers(mode, full, &account.id, &from_entries);
+            from_sel = sender.unwrap_or(from_sel);
+            in_reply_to = irt;
+            references = refs;
             to_str = join_addresses(&full.summary.to);
             cc_str = join_addresses(&full.cc);
             bcc_str = join_addresses(&full.bcc);
