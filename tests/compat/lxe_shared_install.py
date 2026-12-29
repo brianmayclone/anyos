@@ -16,7 +16,7 @@ ADMIN, FIRST, SECOND = 0, 1000, 1001
 ACCOUNTS = [ADMIN, FIRST, SECOND]  # In the order of the login screen.
 BUTTON, BLUE = (653, 497), bytes((8, 121, 238))  # "Authorize"
 ROOTFS = "/System/var/lxe/rootfs"
-SHARED = [("usr/share/lxeprobe", 0o755), ("var/lib/lxeprobe", 0o700)]
+SHARED = [("usr/share/lxeprobe", 0o755), ("var/lib/lxeprobe", 0o700), ("opt/lxeprobe", 0o755)]
 
 
 CLOSED = ("etc/profile.d", "opt", "run", "usr/local/bin", "usr/local/lib", "var", "var/cache", "var/lib", "var/log", "var/spool")
@@ -49,7 +49,8 @@ def package(out, name, version):
 
 
 def files(name):
-    return [(f"usr/share/lxeprobe/{name}", 0o644), (f"etc/{name}", 0o640), (f"var/lib/lxeprobe/{name}", 0o600)]
+    return [(f"usr/share/lxeprobe/{name}", 0o644), (f"etc/{name}", 0o640), (f"var/lib/lxeprobe/{name}", 0o600),
+            (f"opt/lxeprobe/{name}", 0o644)]
 
 
 class Machine:
@@ -115,7 +116,10 @@ class Work:
         result = guest.wait(guest.done.replace(b"code=0 ", rb"code=(\d+) "), 300)
         code = int(re.findall(rb"code=(\d+) ", result)[-1])
         assert (code == 0) == allow, (command, code, result[-1500:])
-        assert b"mkdir" not in result and b"failed to" not in result, result[-1500:]
+        # The offline guest also logs DNS failures from the time service.
+        for line in result.splitlines():
+            if line != b"ntpd: failed to resolve pool.ntp.org":
+                assert b"mkdir" not in line and b"failed to" not in line, line
         return result
 
     def question(self):
@@ -137,6 +141,34 @@ class Work:
         result = self.guest.command(f"/System/bin/cat {ROOTFS}/{path}")
         assert text.encode() in result, (path, result[-400:])
 
+    def inspect_path(self, tool, target, status):
+        # Retry only when a duplicated key made the guest inspect a different path.
+        for _ in range(3):
+            result = self.guest.command(f"/System/bin/{tool} {target}", expected_status=status)
+            other = re.search(rb"cannot (?:stat|access) '([^']*)'", result)
+            if not other or other[1] == target.encode():
+                return result
+        raise AssertionError((target, result[-400:]))
+
+    def missing(self, path):
+        target = f"{ROOTFS}/{path}"
+        result = self.inspect_path("ls", target, 2)
+        assert f"'{target}': No such file or directory".encode() in result, result[-400:]
+
+    def remove(self, name, sibling):
+        """Check both decisions and keep the other package in the shared folder."""
+        command = f"lxe apt remove -y {name}"
+        path = f"opt/lxeprobe/{name}"
+        self.shows(path, f"{name} 1")
+        if self.uid != ADMIN:
+            refused = self.lxe(command, allow=False)
+            assert b"Administrator approval was denied or expired." in refused, refused[-400:]
+            self.shows(path, f"{name} 1")
+        self.lxe(command)
+        self.missing(path)
+        self.missing(f"usr/share/lxeprobe/{name}")
+        self.shows(f"opt/lxeprobe/{sibling}", f"{sibling} 1")
+
     def refused(self, name):
         """No other program of the account gets the right of LXE."""
         shared = f"{ROOTFS}/usr/share/lxeprobe"
@@ -147,23 +179,16 @@ class Work:
             self.guest.enter("/System/bin/" + command)
             self.guest.wait(self.guest.done.replace(b"code=0 ", rb"code=\d+ "), 30)
         self.shows(f"usr/share/lxeprobe/{name}", name)
-        assert b"No such file" in self.guest.command(f"/System/bin/ls {shared}/new")
+        self.missing("usr/share/lxeprobe/new")
         # Nobody prepares the folder of a service that is installed later.
         for folder in CLOSED:
             self.guest.offset = self.guest.log.stat().st_size
             self.guest.enter(f"/System/bin/mkdir {ROOTFS}/{folder}/new")
             self.guest.wait(self.guest.done.replace(b"code=0 ", rb"code=\d+ "), 30)
-            assert b"No such file" in self.guest.command(f"/System/bin/ls {ROOTFS}/{folder}/new"), folder
+            self.missing(f"{folder}/new")
 
     def stat(self, path):
-        path = f"{ROOTFS}/{path}"
-        for _ in range(3):
-            result = self.guest.command(f"/System/bin/stat {path}")
-            # On a busy host a key can arrive twice. Then another name is missing.
-            other = re.search(rb"cannot stat '([^']*)'", result)
-            if not other or other[1] == path.encode():
-                break
-        return result
+        return self.inspect_path("stat", f"{ROOTFS}/{path}", 0)
 
     def owners(self, names):
         """Everything belongs to root and has the mode of its package."""
@@ -228,8 +253,7 @@ def main():
             # Replace what somebody else has installed, and remove it.
             work.lxe("lxe pkg install /newer.deb")
             work.shows(f"usr/share/lxeprobe/{names[0]}", f"{names[0]} 2")
-            work.lxe(f"lxe apt remove -y {names[1]}")
-            assert b"No such file" in work.guest.command(f"/System/bin/ls {ROOTFS}/usr/share/lxeprobe/{names[1]}")
+            work.remove(names[1], names[2])
 
         def second(work):
             if work.uid != ADMIN:
