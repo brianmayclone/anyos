@@ -1029,6 +1029,38 @@ and remembers the name of a key under the result. With consecutive numbers it
 mixed up `Office` and `Office\Common`, and the programs did not find the
 installed language.
 
+## Program folder registry values
+
+For [#2484](https://github.com/brianmayclone/anyos/issues/2484), build
+`bash tests/compat/build-pe-program-folders.sh dir32.exe dir64.exe`.
+Run `wxe setup` followed by both programs with `wxe run`. Each opens both
+views of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion`, enumerates
+the reported number of values and expects error 259 at the next index.
+The [probe](../../tests/compat/windows_program_folders.c) requires each
+of these six names exactly once. It queries each by name and checks
+`REG_SZ`, the byte count including the UTF-16 terminator and the full path.
+
+| Values | 32-bit view | 64-bit view |
+| --- | --- | --- |
+| ProgramFilesDir and CommonFilesDir | Program Files (x86) | Program Files |
+| ProgramFilesDir (x86) and CommonFilesDir (x86) | Program Files (x86) | Program Files (x86) |
+| ProgramW6432Dir and CommonW6432Dir | Program Files | Program Files |
+
+All paths start at `C:\`. The Common values append `\Common Files`.
+
+On 29 December 2026 both programs exited 0 in two offline overlays on
+clean 0.6.8375 (`6fe6ecbe7f40`). The first had only the test programs.
+The second also contained four legacy value files before the first boot.
+To reproduce it, under `/System/var/wxe/drive_c/Windows/WXERegistry`
+use both `800000023` and `800000026` with the subdirectory
+`KSOFTWARE/KMicrosoft/KWindows/KCurrentVersion`. In each, create
+`VProgramFilesDir~0020(x86)` and `VCommonFilesDir~0020(x86)` with literal
+parentheses. Each file contains a little-endian 32-bit type 1 followed
+by the corresponding NUL-terminated UTF-16LE x86 path. The kernel reported
+eight keys and four values imported with none left behind. The result
+covers this synthetic migration and subsequent queries. It does not
+establish that a Microsoft 365 update completes.
+
 ## Class registrations a program checks at its start
 
 Excel reads the server path below `HKEY_CLASSES_ROOT` with read and write
