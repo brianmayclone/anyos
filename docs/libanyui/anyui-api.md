@@ -990,6 +990,7 @@ fn selected_row(&self) -> u32                    // u32::MAX if none
 fn set_selected_row(&self, row: u32)             // Also scrolls to row
 fn is_row_selected(&self, row: u32) -> bool
 fn set_row_selected(&self, row: u32, on: bool)   // Leaves the other rows as they are
+fn remap_selection(&self, positions: &[u32]) -> bool
 
 // Sorting
 fn sort(&self, column: u32, direction: u32)      // SORT_NONE/ASCENDING/DESCENDING
@@ -1010,6 +1011,17 @@ fn set_connector_column(&self, col: u32)         // Which column to draw connect
 fn on_selection_changed(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 fn on_submit(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)  // Enter or double-click
 ```
+
+When the application reorders its data, pass the new data index of each
+old row to `remap_selection`. For example, after inserting a new first row
+above three rows, grow the grid to four rows and pass `&[1, 2, 3]`. Marks,
+focus and the Shift anchor follow their original rows independently.
+
+Grow the grid before remapping and shrink it afterwards. Use `u32::MAX` for
+a removed row. Old rows omitted at the end of the mapping lose their state.
+New rows start unmarked. Repeated destinations, out-of-range indices and
+mappings longer than the current grid are rejected. On failure or with an
+older library the call returns `false` and leaves the selection unchanged.
 
 #### ColumnDef (Builder)
 

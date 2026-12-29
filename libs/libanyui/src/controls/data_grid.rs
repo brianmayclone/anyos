@@ -1,5 +1,8 @@
 //! DataGrid — full-featured data grid with sorting, resizing, reordering.
 
+#[path = "data_grid_remap.rs"]
+mod remap;
+
 use crate::sort_key::sort_key;
 use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};

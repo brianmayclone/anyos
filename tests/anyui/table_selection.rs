@@ -95,3 +95,70 @@ fn context_row_outside_selection_becomes_the_new_anchor() {
     click(&mut table, 1, MOD_SHIFT);
     assert_eq!(selected(&table), [1, 2]);
 }
+
+#[test]
+fn inserting_a_parent_moves_the_anchor_and_focus_independently() {
+    let mut t = table(3);
+    click(&mut t, 0, 0);
+    click(&mut t, 2, MOD_SHIFT);
+    t.set_row_count(4);
+    assert!(t.remap_selection(&[1, 2, 3]));
+    assert_eq!(selected(&t), [1, 2, 3]);
+    assert_eq!(t.base().state, 3);
+    click(&mut t, 2, MOD_SHIFT);
+    assert_eq!(selected(&t), [1, 2]);
+}
+
+#[test]
+fn a_control_click_can_leave_the_focused_row_unmarked_after_remapping() {
+    let mut t = table(4);
+    click(&mut t, 0, 0);
+    click(&mut t, 2, MOD_CTRL);
+    click(&mut t, 0, MOD_CTRL);
+    assert!(t.remap_selection(&[3, 2, 0, 1]));
+    assert_eq!(t.base().state, 3);
+    assert_eq!(selected(&t), [0]);
+    click(&mut t, 1, MOD_SHIFT);
+    assert_eq!(selected(&t), [0, 1]);
+}
+
+#[test]
+fn removed_focus_and_anchor_are_not_reused_when_shrinking() {
+    let mut t = table(10);
+    t.select_from_program(0);
+    t.set_row_selected(9, true);
+    assert!(t.remap_selection(&[u32::MAX, u32::MAX, 0, 1, 2, 3, 4, 5, 6, 7]));
+    t.set_row_count(8);
+    assert_eq!(selected(&t), [7]);
+    assert_eq!(t.base().state, u32::MAX);
+    click(&mut t, 2, MOD_SHIFT);
+    assert_eq!(selected(&t), [2]);
+}
+
+#[test]
+fn invalid_mappings_preserve_every_part_of_the_selection() {
+    let mut t = table(3);
+    click(&mut t, 0, 0);
+    click(&mut t, 2, MOD_SHIFT);
+    for bad in [&[2, 0, 0][..], &[2, 0, 3], &[0, 1, 2, u32::MAX]] {
+        assert!(!t.remap_selection(bad));
+        assert_eq!(selected(&t), [0, 1, 2]);
+        assert_eq!(t.base().state, 2);
+    }
+    click(&mut t, 1, MOD_SHIFT);
+    assert_eq!(selected(&t), [0, 1]);
+}
+
+#[test]
+fn an_identity_mapping_preserves_the_anchor_when_rows_are_appended() {
+    let mut t = table(3);
+    click(&mut t, 0, 0);
+    click(&mut t, 2, MOD_SHIFT);
+    assert!(t.remap_selection(&[0, 1, 2]));
+    t.set_row_count(4);
+    assert!(t.remap_selection(&[0, 1, 2]));
+    assert_eq!(t.base().state, 2);
+    assert_eq!(selected(&t), [0, 1, 2]);
+    click(&mut t, 1, MOD_SHIFT);
+    assert_eq!(selected(&t), [0, 1]);
+}
