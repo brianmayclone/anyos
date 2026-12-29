@@ -183,6 +183,21 @@ and exited with `0xc0000005`. The default run recorded two samples in
 did not list that DLL. Neither run tested the later date and time changes
 in [#2579](https://github.com/brianmayclone/anyos/issues/2579).
 
+### The null read at startup
+
+On 29 December 2026 the fault reproduced on 0.6.8685 without a graphics
+card. The last Direct3D 9 call was `GetAdapterMonitor`. The game then
+listed the DirectDraw adapters, looked for the one with that monitor and
+copied its GUID. `DirectDrawEnumerateEx` had reported the primary display
+with a monitor but without a GUID, so the copy read address zero.
+
+The primary display now comes without either. With
+`DDENUM_ATTACHEDSECONDARYDEVICES` the adapter follows with both, and
+`DirectDrawCreate` accepts its GUID. The [DirectDraw probe](../../tests/compat/windows_ddraw32.c)
+returned 1 before the change and 0 after it. In the same setup the game
+no longer faulted within 90 seconds. It opened a full-screen window and
+then showed "Cannot initialize DirectInput. (DirectX 8 required.)".
+
 ### File information lookups
 
 The original PE32 launch log included two unsuccessful dynamic lookups,

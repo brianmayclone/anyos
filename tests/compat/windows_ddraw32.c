@@ -20,9 +20,19 @@ static const U invalid[] = {0, 0, 0, 0};
 #define DROP(o) METHOD(o, 2)(o)
 #define MEMORY(o) METHOD(o, 23, U *, U *, U *)
 #define LOCK(o) METHOD(o, 25, U, U *, U, U)
+// The primary display has neither a GUID nor a monitor, an adapter has both.
+static U found[4];
 static int __stdcall adapter(const U *guid, char *desc, char *name, void *context, U monitor) {
-    if (guid || !desc || !desc[0] || !name || !name[0] || !monitor || !context)
+    if (!guid != !monitor || !desc || !desc[0] || !name || !name[0] || !context)
         ExitProcess(1);
+    for (U i = 0; guid && i < 4; ++i)
+        found[i] = guid[i];
+    ++*(U *)context;
+    return 1;
+}
+static int __stdcall first_only(const U *guid, char *desc, char *name, void *context, U monitor) {
+    if (guid || monitor || !desc || !name)
+        ExitProcess(19);
     ++*(U *)context;
     return 0;
 }
@@ -62,9 +72,13 @@ void mainCRTStartup(void) {
     U(__stdcall * enumerate)(Callback, void *, U) = GetProcAddress(dll, "DirectDrawEnumerateExA");
     U(__stdcall * create)(const U *, Object **, const U *, void *) =
         GetProcAddress(dll, "DirectDrawCreateEx");
-    if (!dll || !enumerate || !create || enumerate(adapter, &count, 1) || count != 1 ||
-        !DirectDrawEnumerateExA(adapter, &count, 8) || count != 1)
+    if (!dll || !enumerate || !create || enumerate(adapter, &count, 0) || count != 1 ||
+        enumerate(first_only, &count, 1) || count != 2 || enumerate(adapter, &count, 1) || count != 4 ||
+        !DirectDrawEnumerateExA(adapter, &count, 8) || count != 4)
         ExitProcess(3);
+    Object *named = 0;
+    if (create(found, &named, iid, 0) || !named || DROP(named) || !create(invalid, &named, iid, 0) || named)
+        ExitProcess(20);
     Object *d = 0, *s = 0, *other = 0;
     if (!DirectDrawCreateEx(0, &d, invalid, 0) || d || create(0, &d, iid, 0) || !d ||
         METHOD(d, 0, const U *, Object **)(d, iid, &other) || other != d || DROP(other) != 1)
