@@ -1173,3 +1173,29 @@ followed, then the play promise resolved. The player reached 6.008 s,
 presented all 180 frames and submitted 288,000 PCM frames. The largest
 frame gap was 71 ms. The AC97 check measured 439.83 Hz over 6.000 s.
 This single passing run leaves the earlier frame losses unexplained.
+
+### Timing the largest presentation gap (#771)
+
+A local diagnostic build of Surf 0.6.8500 based on 2641b02f48ef recorded
+the guest uptime and player position at the two presentation ticks
+bounding the largest gap. It printed them only at playback end. These
+are player timestamps, not display scanout times. The probe was removed
+from the working tree after building.
+
+Both runs used anyOS 0.6.8375 (6fe6ecbe7f40), two virtual CPUs, libanyui
+14a76424cf9d and `--indexed-mp4 --late-end`. The MP4 files matched byte
+for byte. The WebM files differed, but FFprobe reported matching timestamps,
+sizes and payload hashes for all 301 Opus packets.
+
+| Additional option | Guest uptime (ms) | Player position (ms) | Largest gap (ms) | Presented / dropped | PCM frames submitted |
+| --- | --- | --- | --- | --- | --- |
+| `--stall` | 20276–21025 | 3538–3572 | 749 | 168 / 12 | 274560 |
+| None | 18547–18880 | 1604–1937 | 333 | 173 / 7 | 280320 |
+
+With the hold, the page released the remaining audio and video bytes
+at guest times 21012 and 21014 ms, inside the gap. Without the hold,
+both releases had occurred by 17237 ms and the page logged its call
+to endOfStream() at 17490 ms, before the gap began. Both runs reached
+6 s and passed motion detection, but failed frame loss, submitted audio
+count and captured tone duration checks. The measurements do not locate
+each dropped frame or explain the earlier uninstrumented runs.
