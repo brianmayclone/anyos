@@ -6,11 +6,11 @@ use std::process::Command;
 pub fn build(dir: &std::path::Path) {
     println!("cargo:rerun-if-changed=win32/pending_moves.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    std::fs::write(dir.join("starter.def"), "LIBRARY advapi32.dll\nEXPORTS\nRegOpenKeyExW\nRegEnumKeyExW\nRegQueryValueExW\nRegCloseKey\nOpenSCManagerW\nOpenServiceW\nStartServiceW\nCloseServiceHandle\nQueryServiceConfig2W\nRegDeleteValueW\nGetFileSecurityW\n").unwrap();
+    std::fs::write(dir.join("starter.def"), "LIBRARY advapi32.dll\nEXPORTS\nRegOpenKeyExW\nRegEnumKeyExW\nRegQueryValueExW\nRegCloseKey\nOpenSCManagerW\nOpenServiceW\nStartServiceW\nCloseServiceHandle\nQueryServiceConfig2W\nRegDeleteValueW\n").unwrap();
     assert!(Command::new(&linker).current_dir(dir)
         .args(["/lib", "/machine:x64", "/def:starter.def", "/out:starter.lib"])
         .status().expect("linking WXE service starter imports").success());
-    let base = "WxeService GetLastError GetTickCount64 Sleep CreateProcessW CloseHandle CreateMutexW GetCommandLineW ExitProcess GetFileAttributesW SetFileAttributesW DeleteFileW RemoveDirectoryW MoveFileExW";
+    let base = "WxeService GetLastError GetTickCount64 Sleep CreateProcessW CloseHandle CreateMutexW GetCommandLineW ExitProcess GetFileAttributesW SetFileAttributesW DeleteFileW RemoveDirectoryW WxeMoveFile";
     std::fs::write(dir.join("starter-base.def"), format!("LIBRARY kernel32.dll\nEXPORTS\n{}\n", base.replace(' ', "\n"))).unwrap();
     assert!(Command::new(&linker).current_dir(dir)
         .args(["/lib", "/machine:x64", "/def:starter-base.def", "/out:starter-base.lib"])

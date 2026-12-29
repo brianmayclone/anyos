@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // MOVEFILE_DELAY_UNTIL_REBOOT. Argument 1 leaves orders for the next start,
-// 2 checks them after it. windows_pending_moves.py prepares two files that
+// 2 checks them after it. windows_pending_moves.py prepares files that
 // must stay. The result is in DIR\result1.txt or result2.txt.
 #include <stdint.h>
 typedef uint16_t W;
@@ -91,7 +91,8 @@ static U leave(void) {
     CHECK(MoveFileExW(DIR(L"other.txt"), DIR(L"kept.txt"), DELAY)); // stays: no replacing
     CHECK(MoveFileExW(DIR(L"moved.txt"), DIR(L"target.txt"), DELAY));
     CHECK(MoveFileExA(DIRA("narrow.txt"), 0, DELAY));
-    // The two cases of windows_pending_moves.py
+    // The cases of windows_pending_moves.py
+    CHECK(MoveFileExW(DIR(L"open.txt"), DIR(L"planted.txt"), DELAY));
     CHECK(MoveFileExW(DIR(L"link\\safe.txt"), 0, DELAY));
     CHECK(MoveFileExW(DIR(L"foreign.txt"), DIR(L"planted.txt"), DELAY));
     // Nothing happens before the start
@@ -112,6 +113,7 @@ static U check(void) {
     CHECK(get(DIR(L"other.txt")) == 'e' && get(DIR(L"kept.txt")) == 'f');
     CHECK(gone(DIR(L"moved.txt")) && get(DIR(L"target.txt")) == 'h');
     CHECK(!gone(DIR(L"link\\safe.txt")));
+    CHECK(!gone(DIR(L"open.txt")));
     CHECK(!gone(DIR(L"foreign.txt")) && gone(DIR(L"planted.txt")));
     CHECK(!listed(&units));
     return 0;

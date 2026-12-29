@@ -25,13 +25,18 @@ TASK = r"""<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
 
 
 def prepare(guest, bits):
-    """A folder of the installation, with a link and a file of a user in it."""
+    """A folder of the installation, with a link and files that must not be moved."""
     folder, other = f"{DATA}/Pending{bits}", f"{DATA}/Other{bits}"
     for command in (f"mkdir {folder}", f"mkdir {other}", f"cp /System/bin/pend{bits}.exe {other}/safe.txt",
                     f"cp /System/bin/pend{bits}.exe {folder}/foreign.txt",
                     f"ln -s {other} {folder}/link",
                     f"chown {SETUP}:{SETUP} {folder}", f"chown {SETUP}:{SETUP} {other}",
-                    f"chown {SETUP}:{SETUP} {other}/safe.txt", f"chown 1000:1000 {folder}/foreign.txt"):
+                    # As CreateDirectoryW of an installation closes its folders
+                    f"chmod 0xF11 {folder}",
+                    f"chown {SETUP}:{SETUP} {other}/safe.txt", f"chown 1000:1000 {folder}/foreign.txt",
+                    # An installation owns it, but everybody could have changed it.
+                    f"cp /System/bin/pend{bits}.exe {folder}/open.txt",
+                    f"chown {SETUP}:{SETUP} {folder}/open.txt", f"chmod 666 {folder}/open.txt"):
         guest.command(command, expected_status=0)
 
 

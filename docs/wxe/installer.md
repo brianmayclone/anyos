@@ -813,7 +813,9 @@ The list is carried out with the account `windows-setup`, not as root:
 - An entry can do no more than the installation that wrote it. Files that only
   root may change stay, also if root wrote the entry.
 - An entry whose path leads through a link is skipped.
-- A move is skipped if neither root nor `windows-setup` owns the source.
+- A move is skipped unless root or `windows-setup` owns the source, nobody else
+  may change it and it has only one name. The kernel checks this under the same
+  lock as the move and follows no link (`kernel/src/fs/vfs/installed.rs`).
 - A folder is only deleted if it is empty.
 
 `tests/compat/windows_pending_moves.py --wxe WXE --output NEW` checks this in
