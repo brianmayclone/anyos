@@ -705,6 +705,21 @@ The PE32 and PE32+ language probes and their children returned 109
 for the English desktop. They checked both default selectors, a sort
 order in the upper word, invalid flags and unknown language IDs.
 
+A separate pair of fresh guests on the same base used byte-identical
+installers, payloads, console programs and language probes. The probes
+also checked error 1004 for invalid flags and 87 for an unknown language
+ID after clearing the previous error. Both architectures and their
+children returned 109 on both builds.
+
+| WXE SHA-256 prefix | Service records before worker spawn | Setup / program / removal (guest ms) |
+| --- | ---: | ---: |
+| Original `6237f08f4f3b` | 227 | 159 / 5 / 37 |
+| Optimized `a219ec155fb4` | 23 | 286 / 8 / 24 |
+
+The same 153 registry and 51 language records account for the difference.
+Setup took longer in the optimized run. One pair cannot establish a
+general speed change.
+
 ### Checking NSIS removal paths (#2703)
 
 After sync and VM stop the probe requires the installation directory
