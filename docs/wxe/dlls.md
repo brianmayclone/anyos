@@ -1661,6 +1661,32 @@ installed for the width of the program. In a 32-bit program every COM method rem
 arguments from the stack. Methods without a function therefore come from `win32/com_stubs.h`,
 where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh OUTPUT [32]`.
 
+### WebBrowser clipping
+
+Build [the windowed probe](../../tests/compat/windows_webbrowser_clip.c) with
+both MinGW targets. Run each executable after `wxe setup` with the desktop at
+100% scale. The test uses a minimal WXE host and a blank page without network
+access. The black host starts at screen position (100, 100) and measures
+340×260. In host coordinates the white browser occupies (20, 20)–(300, 220).
+Three calls to `IOleInPlaceObject::SetObjectRects` keep this position fixed.
+The bottom of the clip rectangle moves from 220 to 100 and back to 220.
+
+At each `WebClip` line capture the screen. The expected white area measures
+280×200, then 280×80, then 280×200. The probe also calls `WindowFromPoint`
+at (80, 60), (80, 160) and (80, 240) relative to the host. A browser or
+descendant counts as 1, the host as 0. Expect `1,1,0`, `1,0,0`, `1,1,0`.
+Exit bits 16, 32 and 64 flag hit-test mismatches in order. The screenshot
+check is separate.
+
+On 29 December 2026 both PE32 and PE32+ returned 32 after deactivation
+on clean anyOS 0.6.8375 (`6fe6ecbe7f40`, offline VGA). All six samples gave
+`1,1,0`. All six host images contained the same white 280×200 rectangle
+(56,000 pixels) and 32,400 black pixels. The middle image should have had
+only 22,400 white pixels. In `win32/webbrowser.c`, `place_move` ignores
+the clip rectangle (#2620). An earlier test host lacked `OnUIDeactivate`
+and failed during teardown (127 and 139). The corrected host supplies it.
+The test does not identify the cause of the launcher symptoms in #2437.
+
 ## Text services (`msctf.dll`, PE32 and PE32+)
 
 No text service such as an input method is installed in WXE. Typed characters

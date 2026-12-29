@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Reproduced [WebBrowser drawing and hit testing outside the clip rectangle](docs/wxe/dlls.md#webbrowser-clipping) in both Windows program widths (#2620).
+
 - In Surf, typing into a prefilled text field after a scripted focus change respects the cursor or range set by the page (#2614).
 
 - Checked [32-bit Direct3D 11 and WMVCore](docs/wxe/directx.md#pe32-system-graphics-and-wmvcore) separately. Graphics passed and the media library failed to load (#2377).
