@@ -15,7 +15,7 @@ case ${3:-focus} in
     dialog-arrows)
         probe=windows_dialog_arrows.c
         names[kernel32]+=" OutputDebugStringA@4"
-        names[user32]+=" SendMessageW@16 GetNextDlgGroupItem@12 IsDialogMessageW@8 IsDialogMessageA@8" ;;
+        names[user32]+=" CallWindowProcW@20 EnableWindow@8 SendMessageW@16 GetNextDlgGroupItem@12 IsDialogMessageW@8 IsDialogMessageA@8" ;;
     --clip)
         flags=(-DTEST_CLIP)
         names[user32]+=' ClipCursor@4 GetClipCursor@4 ShowCursor@4 SetCursorPos@8 GetCursorPos@4' ;;
@@ -43,6 +43,9 @@ for bits in 32 64; do
     if [[ $bits == 32 ]]; then machine=i386 target=i686 link=x86 out=$1; else machine=i386:x86-64 target=x86_64 link=x64 out=$2; fi
     for dll in "${!names[@]}"; do
         list=${names[$dll]}
+        if [[ ${3:-focus} == dialog-arrows && $dll == user32 ]]; then
+            if [[ $bits == 64 ]]; then list+=" SetWindowLongPtrW"; else list+=" SetWindowLongW@12"; fi
+        fi
         if [[ $bits == 64 ]]; then list=$(sed 's/@[0-9]*//g' <<<"$list"); fi
         printf '%s\n' "LIBRARY $dll.dll" EXPORTS $list >"$tmp/$dll.def"
         llvm-dlltool -m $machine -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"

@@ -15,6 +15,11 @@ API(L) DefWindowProcW(H, U, H, L);
 API(int) DestroyWindow(H);
 API(H) SetFocus(H);
 API(H) GetFocus(void);
+API(int) EnableWindow(H, int);
+#ifndef _WIN64
+#define SetWindowLongPtrW SetWindowLongW
+#endif
+API(H) SetWindowLongPtrW(H, int, H);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 API(void) OutputDebugStringA(const char *);
 API(H) GetNextDlgGroupItem(H, H, int);
@@ -25,6 +30,7 @@ API(int) IsDialogMessageW(H, void *);
 typedef struct { H hwnd; U message; H w; L l; U time; int x, y; } Message;
 static H radio[5], sender, command;
 static U count;
+static const U ids[] = {51, 120, 27, 85, 90};
 
 static L __stdcall proc(H h, U msg, H w, L l) {
     if (msg == 0x111) {
@@ -34,6 +40,18 @@ static L __stdcall proc(H h, U msg, H w, L l) {
         return 0;
     }
     return DefWindowProcW(h, msg, w, l);
+}
+
+typedef L (__stdcall *Proc)(H, U, H, L);
+API(L) CallWindowProcW(Proc, H, U, H, L);
+static Proc original;
+static U requested;
+static L __stdcall wants_arrows(H h, U msg, H w, L l) {
+    if (msg == 0x87 && w == 0x27) {
+        ++requested;
+        return 0x2041; // DLGC_BUTTON | DLGC_RADIOBUTTON | DLGC_WANTARROWS
+    }
+    return CallWindowProcW(original, h, msg, w, l);
 }
 
 // Three radios between two other groups. Restore a known selection each time.
@@ -56,7 +74,8 @@ static U offer(H host, U key, U start, U end, int wide) {
     if (!(wide ? IsDialogMessageW(host, &msg) : IsDialogMessageA(host, &msg))) failures |= 2;
     if (GetFocus() != radio[end]) failures |= 4;
     if (!selected(end)) failures |= 8;
-    if (count != 1 || command != 40 + end || sender != radio[end]) failures |= 16;
+    if (start == end ? count != 0 : (count != 1 || command != ids[end] || sender != radio[end]))
+        failures |= 16;
     OutputDebugStringA(failures & 1 ? "DIALOG_ROUTE_BAD\n" : "DIALOG_ROUTE_OK\n");
     OutputDebugStringA(failures & 2 ? "DIALOG_UNUSED\n" : "DIALOG_USED\n");
     OutputDebugStringA(failures & 4 ? "DIALOG_FOCUS_BAD\n" : "DIALOG_FOCUS_OK\n");
@@ -75,7 +94,7 @@ void mainCRTStartup(void) {
     for (U i = 0; i < 5; ++i) {
         U style = 0x50000009 | ((i == 0 || i == 1 || i == 4) ? 0x30000 : 0);
         radio[i] = CreateWindowExW(0, L"BUTTON", L"Choice", style, 10, 10 + i * 32,
-                                   180, 24, host, 40 + i, kind.module, 0);
+                                   180, 24, host, ids[i], kind.module, 0);
         CHECK(radio[i]);
     }
     U failures = 0;
@@ -85,6 +104,25 @@ void mainCRTStartup(void) {
         failures |= offer(host, 0x25, 2, 1, wide); // Left
         failures |= offer(host, 0x28, 3, 1, wide); // Down wraps
         failures |= offer(host, 0x26, 1, 3, wide); // Up wraps
+        OutputDebugStringA("DIALOG_DISABLED_PEER\n");
+        EnableWindow(radio[2], 0);
+        failures |= offer(host, 0x27, 1, 3, wide);
+        EnableWindow(radio[2], 1);
+        OutputDebugStringA("DIALOG_SINGLE\n");
+        failures |= offer(host, 0x25, 4, 4, wide);
+
+        SendMessageW(radio[1], 0xf1, 1, 0);
+        SetFocus(radio[1]);
+        CHECK(GetFocus() == radio[1] && selected(1));
+        original = (Proc)SetWindowLongPtrW(radio[1], -4, (H)wants_arrows);
+        CHECK(original);
+        requested = count = 0;
+        Message msg = {radio[1], 0x100, 0x27, 1};
+        if (wide) IsDialogMessageW(host, &msg);
+        else IsDialogMessageA(host, &msg);
+        CHECK(SetWindowLongPtrW(radio[1], -4, (H)original) == (H)wants_arrows);
+        CHECK(requested && !count && GetFocus() == radio[1] && selected(1));
+        OutputDebugStringA("DIALOG_WANTARROWS_OK\n");
     }
     CHECK(DestroyWindow(host));
     ExitProcess(failures);
