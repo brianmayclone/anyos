@@ -153,6 +153,14 @@ after the first shutdown. Both reads yielded 71,381 bytes with the same
 SHA-256 digest. Both game processes and both shutdowns returned 0.
 We did not test sudden power loss.
 
+Before saving in each of these two direct launches, we pressed F11 to
+switch from an 854×480 window to full screen at 1280×800 and back.
+In both runs the crosshair had 16 white pixels in the window, 48 in
+full screen and 16 on return. The position text moved with the view.
+Relative to its own 190×21 area, its white pixels matched across all
+three captures in each run. These snapshots do not show the first frame
+after either switch.
+
 ### Offline Win64 games on anyOS 0.6.8213
 
 On 29 December 2026 we used separate offline VM overlays with four
