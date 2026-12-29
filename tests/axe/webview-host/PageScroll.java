@@ -23,7 +23,18 @@ public class PageScroll extends Queued {
 
     public static void main(String[] args) throws Exception {
         wire = new PipedOutputStream(LocalSocket.in);
-        WebPage page = new WebPage(view, link -> {}, title -> {}, progress -> {}, scroll -> {});
+        WebPage[] active = new WebPage[1];
+        WebPage page = new WebPage(view, link -> {}, title -> {}, progress -> {}, y -> {
+            if (y != 217) return;
+            WebPage current = active[0];
+            current.scrollTo(517, 300);
+            current.scrollTo(217, 300);
+            expect(current.verticalOffset(300) == 217, "listener return discarded");
+            expect(current.pageScroll(true, false, 300), "listener page step");
+            current.scrollTo(y, 300); // outer notification from Android
+            expect(current.verticalOffset(300) == 517, "outer echo undid page step");
+        });
+        active[0] = page;
         try {
             request(1);
             inject(report(0x10001, 4).putInt(1));
@@ -33,6 +44,10 @@ public class PageScroll extends Queued {
             expect(page.verticalOffset(317) == 0, "offset before first state");
             expect(page.scrollTo(200, 317) == 0, "scroll before first state");
             move(page, true, false, null);
+            position(217, 1200);
+            frame(517, true);
+            frame(217, true);
+            frame(300, false);
             position(0, 1200);
             move(page, false, false, null);
             expect(!page.pageScroll(true, true, 0), "empty viewport");

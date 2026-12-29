@@ -89,18 +89,6 @@ public final class Provider {
         private WebChromeClient chrome;
         private WebPage page;
         private boolean destroyed;
-        private int reportedY = -1;
-
-        private void reportScroll(int y) {
-            // A listener can queue a page step, changing the estimate while
-            // Android still reports this offset. Do not undo that step.
-            reportedY = y;
-            try {
-                parent.super_scrollTo(view.getScrollX(), y);
-            } finally {
-                reportedY = -1;
-            }
-        }
 
         Page(WebView view, WebView.PrivateAccess parent) {
             this.view = view;
@@ -148,7 +136,7 @@ public final class Provider {
                     if (chrome != null) chrome.onReceivedTitle(view, title);
                 }, progress -> {
                     if (chrome != null) chrome.onProgressChanged(view, progress);
-                }, this::reportScroll);
+                }, y -> parent.super_scrollTo(view.getScrollX(), y));
                 if (view.getWidth() > 0 && view.getHeight() > 0)
                     page.resize(view.getWidth(), view.getHeight());
             }
@@ -226,7 +214,7 @@ public final class Provider {
                 case "onScrollChanged":
                     // A listener can issue another scroll before this delegate runs.
                     int y = (int) args[1];
-                    if (y != (int) args[3] && y == view.getScrollY() && (reportedY < 0 || y != reportedY)) {
+                    if (y != (int) args[3] && y == view.getScrollY()) {
                         int target = page == null ? 0 : page.scrollTo(y, view.getHeight());
                         if (target != y) parent.setScrollYRaw(target);
                     }

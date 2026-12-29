@@ -57,6 +57,7 @@ public final class WebPage {
     public int progress() { return document.progress; }
     public int contentHeight() { return document.contentHeight; }
     // UI thread only. The high half of the wire's u32 tasks identifies static loads.
+    private int reportedY = -1;
     private int staticTask;
     private Document previous;
     private Bitmap deferred;
@@ -205,7 +206,11 @@ public final class WebPage {
     // In that case the document already holds this position.
     public int scrollTo(int y, int viewportHeight) {
         if (closed || viewportHeight <= 0) return 0;
+        if (reportedY >= 0 && y == reportedY) return y;
         int target = Math.max(0, Math.min(y, document.contentHeight - viewportHeight));
+        // A nested scroll invalidates the previous echo. A listener may
+        // return to the original value before the outer notification runs.
+        if (reportedY >= 0) reportedY = target;
         if (target != verticalOffset(viewportHeight)) {
             send(frame(SCROLL, 0, 0, target, 0));
             document.scrollY = target;
@@ -346,7 +351,12 @@ public final class WebPage {
                     if (closed || owner != document || !address.equals(owner.url)) return;
                     owner.contentHeight = height;
                     owner.scrollY = scrollY;
-                    scrollChanged.onReceiveValue(verticalOffset(view.getHeight()));
+                    reportedY = verticalOffset(view.getHeight());
+                    try {
+                        scrollChanged.onReceiveValue(reportedY);
+                    } finally {
+                        reportedY = -1;
+                    }
                     // An app scroll listener can replace the document synchronously.
                     if (closed || owner != document) return;
                     boolean changed = !title.equals(owner.title);

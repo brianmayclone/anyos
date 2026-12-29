@@ -235,7 +235,7 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL|CLEAR|POSITION)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL|CLEAR|POSITION|NESTED)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
@@ -373,3 +373,18 @@ def exercise_position(guest, qmp):
             actual = wait_button(guest, f"position-{step}", color, top=65 + dy)
             check(actual == (401, 94 + dy), f"scrollTo/By picture mismatch at step {step}")
     print("PASS AXE absolute and relative view scrolling")
+
+
+NESTED = [b"WEBVIEW_NESTED_OK 217 517 217", b"WEBVIEW_NESTED_OK top"]
+
+
+def exercise_nested(guest, qmp):
+    center = wait_button(guest, "nested-start", RED)
+    with pointer(guest, qmp) as mouse:
+        for i, (color, dy) in enumerate(((GREEN, 83), (RED, 0))):
+            mouse(center, "left-down", "left-up", (804, 410))
+            log = guest.wait(NESTED[i] + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(NESTED[i] in log, "listener scroll return failed")
+            actual = wait_button(guest, f"nested-{i}", color, top=65 + dy)
+            check(actual == (401, 94 + dy), "unexpected section after nested scrolling")
+    print("PASS AXE listener returned to the reported offset and paged up")

@@ -318,6 +318,12 @@ Android listener can see the original out-of-range value before the
 provider clamps it. This probe checks the value after return and the
 next visible picture. It does not exercise horizontal scrolling.
 
+Run `PageListener` with `exercise_nested` and `finish_offline(guest, NESTED)`
+to exercise a one-shot listener at offset 217. It scrolls to 517 and back
+to 217 before returning. The next tap checks that position and pages up.
+The host probe also checks the two absolute frames and a following
+relative step before the outer Android notification returns.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
