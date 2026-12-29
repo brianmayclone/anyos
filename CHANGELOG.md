@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail now shows a preview in the message list for newly downloaded HTML-only emails (#2610).
+
 - LXE supports X11 SetDashes and draws dashed zero-width lines, segments and rectangles (#2608).
 
 - Added [executable path truncation checks](docs/wxe/dlls.md#truncated-executable-paths) for both Windows program widths (#2605).

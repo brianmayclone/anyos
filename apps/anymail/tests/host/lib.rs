@@ -184,6 +184,24 @@ mod tests {
     }
 
     #[test]
+    fn list_preview_uses_html_only_when_plain_text_is_missing() {
+        let html = b"Content-Type: text/html; charset=UTF-8\r\n\r\n<p>Hello <b>world</b></p>";
+        assert_eq!(mime::parse_message(html).list_preview(), "Hello world");
+        let both = b"Content-Type: multipart/alternative; boundary=x\r\n\r\n\
+            --x\r\nContent-Type: text/plain\r\n\r\nPlain\r\n\
+            --x\r\nContent-Type: text/html\r\n\r\n<b>HTML</b>\r\n--x--\r\n";
+        assert_eq!(mime::parse_message(both).list_preview(), "Plain");
+        let file = b"Content-Type: text/html\r\nContent-Disposition: attachment\r\n\r\n<b>File</b>";
+        assert!(mime::parse_message(file).list_preview().is_empty());
+    }
+
+    #[test]
+    fn list_preview_limits_characters_and_flattens_lines() {
+        let text = format!("Content-Type: text/plain; charset=UTF-8\r\n\r\nA\r\n{}", "ü".repeat(110));
+        assert_eq!(mime::parse_message(text.as_bytes()).list_preview(), format!("A {}", "ü".repeat(98)));
+    }
+
+    #[test]
     fn header_only_attachment_hints_match_media_type_and_disposition() {
         for (fields, expected) in [
             ("Content-Type: MultiPart/Mixed;\r\n boundary=abc", true),

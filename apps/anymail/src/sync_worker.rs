@@ -478,9 +478,8 @@ fn sync_imap_async(
 
                                 // Parse for preview
                                 let full = crate::mail::mime::parse_message(&body_data);
-                                if s.preview.is_empty() && !full.text_body.is_empty() {
-                                    let preview: String = full.text_body.chars().take(100).collect();
-                                    s.preview = preview;
+                                if s.preview.is_empty() {
+                                    s.preview = full.list_preview();
                                 }
                             }
                             s.category = maildir::classify_message(&s, folder_name);
@@ -709,8 +708,8 @@ fn full_sync_folder(
             used += m.size.max(1);
             if m.preview.is_empty() {
                 let full = crate::mail::mime::parse_message(&body);
-                if !full.text_body.is_empty() {
-                    let preview: String = full.text_body.chars().take(100).collect();
+                let preview = full.list_preview();
+                if !preview.is_empty() {
                     maildir::update_preview(base_dir, &account.id, folder_name, uid, &preview);
                 }
             }
@@ -914,9 +913,7 @@ fn sync_exchange_async(
             }
             if summary.preview.is_empty() {
                 let full = crate::mail::mime::parse_message(&data);
-                if !full.text_body.is_empty() {
-                    summary.preview = full.text_body.chars().take(100).collect();
-                }
+                summary.preview = full.list_preview();
                 if !full.attachments.is_empty() {
                     summary.flags |= crate::mail::message::FLAG_HAS_ATTACHMENT;
                 }
@@ -1059,9 +1056,8 @@ fn sync_pop3_async(
 
                 // Parse full for preview
                 let full = crate::mail::mime::parse_message(&data);
-                if summary.preview.is_empty() && !full.text_body.is_empty() {
-                    let preview: String = full.text_body.chars().take(100).collect();
-                    summary.preview = preview;
+                if summary.preview.is_empty() {
+                    summary.preview = full.list_preview();
                 }
                 summary.category = maildir::classify_message(&summary, "INBOX");
 

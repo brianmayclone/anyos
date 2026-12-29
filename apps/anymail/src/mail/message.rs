@@ -141,6 +141,11 @@ impl FullMessage {
         }
     }
 
+    /// The MIME parser already selected plain text or stripped HTML for the preview.
+    pub fn list_preview(&self) -> String {
+        self.summary.preview.chars().take(100).collect()
+    }
+
     /// Mail that must not get an automatic answer (lists, bulk, robots).
     pub fn is_automatic(&self) -> bool {
         let auto = self.auto_submitted.trim();
