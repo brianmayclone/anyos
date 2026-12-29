@@ -11,6 +11,7 @@ pub(crate) mod camera;
 pub(super) mod iso;
 pub(crate) mod lent;
 pub(crate) mod microphone;
+mod commands;
 mod held;
 mod poll;
 mod legacy;
@@ -58,6 +59,9 @@ const OP_PORTSC_BASE: u32 = 0x400; // PORTSC[0] starts here; each port = 16 byte
 // USBCMD bits
 const CMD_RUN: u32 = 1 << 0;
 const CMD_HCRST: u32 = 1 << 1;
+
+// CRCR bits, read
+const CRCR_RUNNING: u32 = 1 << 3;
 
 // USBSTS bits
 const STS_HCH: u32 = 1 << 0; // Host Controller Halted
@@ -213,6 +217,8 @@ type ResultHC<T> = Result<T, &'static str>;
 
 /// The controller answered and changed nothing.
 const COMMAND_REFUSED: &str = "xHCI: command failed";
+/// The lock is held meanwhile, so this is less than the 5 s of the specification.
+const COMMAND_MS: u32 = 1000;
 const NO_ANSWER: &str = "xHCI: device does not answer";
 /// Time for a device to take its new address. USB 2.0 section 9.2.6.3 grants
 /// 2 ms, many need more.
@@ -373,6 +379,7 @@ struct XhciController {
     n_ports: u8,
     ctx_size: usize,
     cmd: Ring,
+    commands: commands::Commands,
     event: Page,
     evt_dequeue: usize,
     evt_cycle: u32,
@@ -436,6 +443,7 @@ impl XhciController {
             n_ports: n_ports.min(32),
             ctx_size,
             cmd: Ring::new()?,
+            commands: Default::default(),
             event,
             evt_dequeue: 0,
             evt_cycle: 1,
@@ -489,7 +497,9 @@ impl XhciController {
         );
         // This is the single event consumer, including during synchronous
         // bulk/control waits and port polling. Match all three identifiers.
-        if (event.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT {
+        if (event.ctrl >> 10) & 63 == TRB_CMD_COMPLETION {
+            self.commands.complete(event.param, (event.status >> 24) as u8, (event.ctrl >> 24) as u8);
+        } else if (event.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT {
             let id = (event.ctrl >> 24) as u8;
             let dci = ((event.ctrl >> 16) & 31) as usize;
             if let Some(ep) = self
@@ -553,16 +563,70 @@ impl XhciController {
             return Err("xHCI: halted");
         }
         let id = ctrl >> 24;
-        let at = self.cmd.submit(&[Trb { param, status: 0, ctrl }]);
+        let ticket = self.commands.expect(self.cmd.next_ptr()).ok_or("xHCI: too many commands")?;
+        self.cmd.submit(&[Trb { param, status: 0, ctrl }]);
         self.doorbell(0, 0);
-        let event =
-            self.wait_event(|e| (e.ctrl >> 10) & 63 == TRB_CMD_COMPLETION && e.param == at)?;
-        let cc = (event.status >> 24) as u8;
-        if cc != CC_SUCCESS {
-            crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, cc);
+        while !self.wait_until(COMMAND_MS, |c| c.commands.answered(ticket)) {
+            // Another one may hang before this one. It goes first.
+            if !self.take_back() {
+                self.switch_off("command does not end");
+                break;
+            }
+        }
+        let answer = self.commands.finish(ticket).filter(|a| a.code != commands::ABORTED);
+        let answer = answer.ok_or("xHCI: command timeout")?;
+        if answer.code != CC_SUCCESS {
+            crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, answer.code);
             return Err(COMMAND_REFUSED);
         }
-        Ok((event.ctrl >> 24) as u8)
+        Ok(answer.slot)
+    }
+
+    /// Handle what the controller reports until `done`. False after `limit`.
+    fn wait_until(&mut self, limit: u32, done: impl Fn(&Self) -> bool) -> bool {
+        let start = get_ticks();
+        // As in wait_event, the clock may stand still early in the start.
+        for i in 0..32_000_000 {
+            if done(self) {
+                return true;
+            }
+            if self.next_event().is_none() {
+                core::hint::spin_loop();
+            }
+            if i & 0xff == 0 && get_ticks().wrapping_sub(start) >= limit {
+                break;
+            }
+        }
+        done(self)
+    }
+
+    /// Take back the command that runs, see `commands`. False if the controller
+    /// does not even do that. The command can still have ended in the last
+    /// moment, then its answer counts.
+    fn take_back(&mut self) -> bool {
+        let Some(victim) = self.commands.running() else {
+            return true;
+        };
+        crate::serial_println!("  xHCI: command at {:#x} does not end, taken back", victim.entry);
+        self.commands.stopping();
+        let op = self.op_base;
+        wr64(op, OP_CRCR, commands::abort_request(victim.entry));
+        if !self.wait_until(COMMAND_MS, |_| rd32(op, OP_CRCR) & CRCR_RUNNING == 0) {
+            return false;
+        }
+        // Its last answers arrive before it reports to stand still.
+        for _ in 0..RING_SIZE {
+            if self.next_event().is_none() {
+                break;
+            }
+        }
+        if !self.commands.stopped(victim, self.cmd.next_ptr()) {
+            return false;
+        }
+        if self.commands.waiting() {
+            self.doorbell(0, 0);
+        }
+        true
     }
 
     /// The caller owns the transfer buffer and may reuse it immediately
@@ -574,25 +638,32 @@ impl XhciController {
             self.dcbaa.put64(id as usize * 8, 0);
             self.slots.swap_remove(idx);
         } else {
-            // Keep DMA memory pinned if the controller does not respond.
-            self.halted = true;
-            // The caller gets its own buffer back, so nothing may write there.
-            let op = self.op_base;
-            let how = super::silence::silence(
-                || {
-                    wr32(op, OP_USBCMD, 0);
-                    super::ohci::wait(20, || rd32(op, OP_USBSTS) & STS_HCH != 0)
-                },
-                || {
-                    wr32(op, OP_USBCMD, CMD_HCRST);
-                    // Intel controllers must not be read for 1 ms after this.
-                    delay_ms(2);
-                    super::ohci::wait(200, || rd32(op, OP_USBCMD) & CMD_HCRST == 0)
-                },
-                || super::cut_off(self.bdf),
-            );
-            crate::serial_println!("  xHCI: Disable Slot failed, controller switched off: {:?}", how);
+            self.switch_off("Disable Slot failed");
         }
+    }
+
+    /// The controller does not respond. Its memory stays taken.
+    fn switch_off(&mut self, reason: &str) {
+        if self.halted {
+            return;
+        }
+        self.halted = true;
+        // The caller gets its own buffer back, so nothing may write there.
+        let op = self.op_base;
+        let how = super::silence::silence(
+            || {
+                wr32(op, OP_USBCMD, 0);
+                super::ohci::wait(20, || rd32(op, OP_USBSTS) & STS_HCH != 0)
+            },
+            || {
+                wr32(op, OP_USBCMD, CMD_HCRST);
+                // Intel controllers must not be read for 1 ms after this.
+                delay_ms(2);
+                super::ohci::wait(200, || rd32(op, OP_USBCMD) & CMD_HCRST == 0)
+            },
+            || super::cut_off(self.bdf),
+        );
+        crate::serial_println!("  xHCI: {}, controller switched off: {:?}", reason, how);
     }
 
     fn transfer(&mut self, idx: usize, dci: usize, td: &[Trb], len: usize) -> ResultHC<usize> {

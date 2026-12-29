@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT
+//! rustc --edition 2021 --test tests/drivers/xhci_commands.rs
+#[path = "../../drivers/usb/xhci/commands.rs"]
+mod commands;
+use commands::*;
+
+const SUCCESS: u8 = 1;
+const RING: u64 = 0x1_2345_6000;
+const LAST: u64 = RING + 254 * 16;
+
+fn after(entry: u64) -> u64 {
+    if entry + 16 == RING + 255 * 16 { RING } else { entry + 16 }
+}
+
+/// A controller that carries out one command after the other. It stands still
+/// at `stuck` until that is taken back.
+struct Controller {
+    next: u64,
+    end: u64,
+    stuck: Option<u64>,
+    /// Stands still without a word
+    quiet: bool,
+}
+
+impl Controller {
+    fn new() -> Self {
+        Self { next: RING, end: RING, stuck: None, quiet: false }
+    }
+
+    fn command(&mut self, table: &mut Commands) -> Ticket {
+        let ticket = table.expect(self.end).expect("no room");
+        self.end = after(self.end);
+        ticket
+    }
+
+    fn doorbell(&mut self, table: &mut Commands) {
+        while self.next != self.end && self.stuck != Some(self.next) {
+            table.complete(self.next, SUCCESS, (self.next >> 4) as u8);
+            self.next = after(self.next);
+        }
+    }
+
+    /// 4.6.1.2: first the aborted command, then the ring at the next one
+    fn abort(&mut self, table: &mut Commands) -> bool {
+        let victim = table.running().unwrap();
+        table.stopping();
+        let value = abort_request(victim.entry);
+        assert_eq!((value & 63, value >> 12), (4, RING >> 12));
+        if self.stuck.take().is_some() {
+            if !self.quiet {
+                table.complete(self.next, ABORTED, 0);
+            }
+            self.next = after(self.next);
+        }
+        if !self.quiet {
+            table.complete(self.next, 24, 0);
+        }
+        table.stopped(victim, self.end)
+    }
+}
+
+const TAKEN_BACK: Option<Answer> = Some(Answer { code: ABORTED, slot: 0 });
+
+#[test]
+fn a_command_that_hangs_costs_only_itself() {
+    for quiet in [false, true] {
+        // Also with the hanging one in the last entry before the ring starts over
+        for before in [0, 254] {
+            let mut table = Commands::default();
+            let mut xhc = Controller { quiet, ..Controller::new() };
+            for _ in 0..before {
+                let ticket = xhc.command(&mut table);
+                xhc.doorbell(&mut table);
+                assert_eq!(table.finish(ticket).unwrap().code, SUCCESS);
+            }
+            xhc.stuck = Some(xhc.end);
+            assert_eq!(xhc.end == LAST, before == 254);
+            let hangs = xhc.command(&mut table);
+            let neighbours = [xhc.command(&mut table), xhc.command(&mut table)];
+            xhc.doorbell(&mut table);
+            assert_eq!(table.running(), Some(hangs));
+            assert!(xhc.abort(&mut table));
+            assert_eq!(table.finish(hangs), TAKEN_BACK);
+            assert!(table.waiting() && neighbours.iter().all(|t| !table.answered(*t)));
+            xhc.doorbell(&mut table);
+            for ticket in neighbours {
+                assert_eq!(table.finish(ticket).unwrap().code, SUCCESS);
+            }
+            assert!(!table.waiting());
+        }
+    }
+}
+
+#[test]
+fn an_answer_in_the_last_moment_counts() {
+    let mut table = Commands::default();
+    let mut xhc = Controller::new();
+    let ticket = xhc.command(&mut table);
+    let victim = table.running().unwrap();
+    table.stopping();
+    xhc.doorbell(&mut table);
+    table.complete(xhc.next, 24, 0);
+    assert!(table.stopped(victim, xhc.end));
+    assert_eq!(table.finish(ticket).unwrap().code, SUCCESS);
+}
+
+#[test]
+fn the_abort_can_hit_the_next_one() {
+    let mut table = Commands::default();
+    let mut xhc = Controller::new();
+    let tickets = [xhc.command(&mut table), xhc.command(&mut table), xhc.command(&mut table)];
+    let victim = table.running().unwrap();
+    table.stopping();
+    table.complete(tickets[0].entry, SUCCESS, 1);
+    table.complete(tickets[1].entry, ABORTED, 0);
+    table.complete(tickets[2].entry, 24, 0);
+    assert!(table.stopped(victim, xhc.end));
+    assert_eq!(table.finish(tickets[0]).unwrap().code, SUCCESS);
+    assert_eq!(table.finish(tickets[1]), TAKEN_BACK);
+    assert_eq!(table.running(), Some(tickets[2]));
+}
+
+#[test]
+fn an_entry_is_not_used_again_before_its_answer() {
+    let mut table = Commands::default();
+    let old = table.expect(RING).unwrap();
+    assert_eq!(table.finish(old), None);
+    assert_eq!(table.expect(RING), None);
+    table.complete(RING, SUCCESS, 3);
+    // The late answer is gone, and the old ticket is worth nothing.
+    let new = table.expect(RING).unwrap();
+    assert_ne!(old, new);
+    assert!(!table.answered(new) && !table.answered(old));
+    table.complete(RING, SUCCESS, 4);
+    assert_eq!(table.finish(old), None);
+    assert_eq!(table.finish(new).unwrap().slot, 4);
+}
+
+#[test]
+fn the_oldest_command_is_the_one_that_runs() {
+    let mut table = Commands::default();
+    let mut xhc = Controller::new();
+    let first = xhc.command(&mut table);
+    let second = xhc.command(&mut table);
+    table.complete(first.entry, SUCCESS, 1);
+    table.finish(first);
+    // It takes the free place in front of the second one.
+    xhc.command(&mut table);
+    assert_eq!(table.running(), Some(second));
+}
+
+#[test]
+fn a_ring_that_stands_elsewhere_is_noticed() {
+    let mut table = Commands::default();
+    let ticket = table.expect(RING).unwrap();
+    table.stopping();
+    table.complete(RING + 64, 24, 0);
+    assert!(!table.stopped(ticket, after(RING)));
+}
+
+#[test]
+fn room_ends_and_comes_back() {
+    let mut table = Commands::default();
+    let tickets: Vec<_> = (0..8).map(|i| table.expect(RING + i * 16).unwrap()).collect();
+    assert_eq!(table.expect(RING + 128), None);
+    table.complete(RING + 32, SUCCESS, 1);
+    table.finish(tickets[2]);
+    assert!(table.expect(RING + 128).is_some());
+}
