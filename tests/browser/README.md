@@ -551,8 +551,15 @@ field with x and ended at yx. With the same libanyui (14a76424cf9d),
 Surf 0.6.8267 showed only ö and then only 🙂 selected before typing.
 Both DOM ranges and replacement values matched the table. The focused
 field received one focus, two inputs and three key releases. The seven
-prefilled and eight empty-field controls passed. This offline test uses
-a single-line field and does not simulate concurrent user edits.
+prefilled and eight empty-field controls passed.
+
+A separate offline comparison with Chrome 159 checked each range immediately
+and again after 200 ms. Replacing ö in AöZ, 🙂 in A🙂öZ and ö in A🙂öZ
+with x yielded AxZ, AxöZ and A🙂xZ. The caret stayed at UTF-16 offsets
+2, 2 and 4 respectively during input, keyup and change. All twelve focus
+transfer controls passed. These single-line tests did not simulate
+concurrent user edits. Surf 0.6.8268 repeated both timer replacements
+with the same selection ranges and event counts.
 
 ## Scripted selection when focus moves to a prefilled input (#2614)
 

@@ -2274,9 +2274,9 @@ impl WebView {
             self.flush_pending_mutations(&mut dom);
             changed = true;
         }
-        self.apply_script_selection();
 
         self.dom_val = Some(dom);
+        self.apply_script_selection();
         self.update_child_pixels() || changed
     }
 
