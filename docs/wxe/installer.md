@@ -1633,6 +1633,15 @@ exit was captured. The markers alone cannot establish exit status,
 startup time or total removal time. One normal run cannot isolate the
 cost of verbose logging.
 
+A separate offline boot of the same clean base used the buffered
+1 MiB installer (`d26d9e96accc`) without boot keys. Verbose output
+remained off through setup, launch, removal and sync. Installation
+markers spanned guest ticks 23,085 to 23,087 and deletion markers
+23,154 to 23,155. The installer, console program and removal launcher
+each reported exit 0. Both saved copies matched their inputs and
+the installation directory was absent after VM stop. The temporary
+uninstaller's exit and total removal time were not recorded.
+
 ### InstallShield component metadata in an MSI session (#2703)
 
 Run `python3 tests/compat/windows_msi_filter.py --nvme --base build/common-base/clean --output build/filter-first`
