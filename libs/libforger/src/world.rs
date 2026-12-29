@@ -169,9 +169,15 @@ impl Chunk {
         let intact = (1..CHUNK_Y).contains(&natural) && block::is_solid(self.get(x, natural, z));
         let lowest = if intact { natural + 1 } else { 1 };
         let open = |id| matches!(id, block::AIR | block::WATER | block::LAVA) || block::is_slim(id);
-        self.poured[i] = (lowest..=self.max_y.min(CHUNK_Y - 2))
+        // Stop at the first floor, even after digging through the original
+        // surface. Air above sand in a cave does not make it a heap up here.
+        self.poured[i] = (lowest..=self.max_y)
             .rev()
-            .find(|&y| crate::relief::pours(self.get(x, y, z)) && open(self.get(x, y + 1, z)))
+            .find(|&y| {
+                let id = self.get(x, y, z);
+                !open(id) && id != block::WOOD_LOG && !block::is_leaves(id)
+            })
+            .filter(|&y| y < CHUNK_Y - 1 && crate::relief::pours(self.get(x, y, z)) && open(self.get(x, y + 1, z)))
             .map_or(0, |y| y as u8);
     }
 
