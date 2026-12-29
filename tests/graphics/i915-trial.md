@@ -61,7 +61,7 @@ eigenen Kopie der Platte:
 | --- | --- | --- |
 | Absturz | VM beendet, während i915 lud | Bild der Firmware, Grund genannt |
 | Hänger | Karte antwortet nicht mehr, nach 25 s ausgeschaltet | ebenso |
-| Dunkler Schirm | niemand meldet sich an, Netzschalter | ebenso |
+| Dunkler Schirm | niemand meldet sich an, VM am Anmeldebild hart beendet | ebenso |
 | Kein Bild über i915 | kein Bildschirm am Modell, trotzdem angemeldet | ebenso |
 | „Without added drivers“ | Wahl im Startmenü | Einstellung unverändert |
 | Gelungener Start | 60 s nach der Anmeldung, einmal kurz und geordnet beendet | wieder i915 |
