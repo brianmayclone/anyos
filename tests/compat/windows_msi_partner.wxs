@@ -9,6 +9,9 @@
           <Component Id="Partner" Guid="66D7B624-82BF-42BC-8E52-FD41CB4B550E" Win64="yes">
             <File Id="PartnerFile" Source="partner.txt" KeyPath="yes"/>
             <RegistryValue Id="PartnerValue" Root="HKLM" Key="SYSTEM\WxeShared2673" Name="Marker" Type="string" Value="second-value"/>
+            <?ifdef var.SOFTWARE_CONTROL?>
+            <RegistryValue Id="PartnerValueView" Root="HKLM" Key="SOFTWARE\WxeShared2673" Name="Marker" Type="string" Value="x86-partner"/>
+            <?endif?>
           </Component>
         </Directory>
       </Directory>

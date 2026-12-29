@@ -282,7 +282,8 @@ handle read the installed value. After the second removal a new handle
 reported the value missing. The unrelated value survived both steps.
 This covers identical data from two packages in the same registry view.
 
-For the mixed-view check set `Win64="no"` on the partner component,
+For the [mixed-view check (#2691)](https://github.com/brianmayclone/anyos/issues/2691)
+set `Win64="no"` on the partner component,
 still using `wixl -a x64` for both packages. The two writers then had
 Component attributes 256 (shared) and 0 (partner). The PE32+ caller used
 `-DTWO_PRODUCTS` and `-DORDER_MASK=1` to remove shared first or
@@ -305,6 +306,16 @@ after the last product. WXE maps machine SYSTEM to one location in
 the additional claim under SOFTWARE in the second writer's view.
 Removing the first writer looks up the count in the other view. This
 case is separate from the pre-existing value check above.
+
+For an independent SOFTWARE control, add `-D SOFTWARE_CONTROL=1` to
+both wixl calls and `-DSOFTWARE_CONTROL` to the two-product caller.
+Both packages also write Marker under `HKLM\SOFTWARE\WxeShared2673`.
+The 64-bit view receives `x64` and the 32-bit view receives `x86-partner`.
+Four new clean overlays reproduced the exit codes in the table.
+Fresh handles confirmed that each SOFTWARE value appeared only in its
+own view and disappeared when its product was removed. All four runs
+checked both views through the first removal. Only the two passing
+runs reached the second removal and confirmed both values absent.
 
 ## Package sessions
 

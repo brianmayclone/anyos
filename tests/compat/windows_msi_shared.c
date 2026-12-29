@@ -39,6 +39,23 @@ static int matches(H key, const W *name, const W *expected, U bytes) {
     return 1;
 }
 
+#ifdef SOFTWARE_CONTROL
+// Probe each view independently, including when removal left an empty key.
+static int software(U view, int present) {
+    static const W x86[] = L"x86-partner", x64[] = L"x64";
+    H key;
+    long status = RegOpenKeyExW(MACHINE, L"SOFTWARE\\WxeShared2673", 0, 1 | view, &key);
+    if (status) return !present && status == 2;
+    int ok = !present ? missing(key) : view == 0x100
+        ? matches(key, L"Marker", x64, sizeof x64)
+        : matches(key, L"Marker", x86, sizeof x86);
+    return !RegCloseKey(key) && ok;
+}
+#define VIEWS(x64, x86) CHECK(software(0x100, (x64)) && software(0x200, (x86)))
+#else
+#define VIEWS(x64, x86) ((void)0)
+#endif
+
 void mainCRTStartup(void) {
     H key;
     U disposition;
@@ -68,9 +85,12 @@ void mainCRTStartup(void) {
 #else
         const W *start = package, *next = partner_path;
 #endif
+        VIEWS(0, 0);
         CHECK(!MsiInstallProductW(start, 0));
+        VIEWS(start == package, start == partner_path);
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(!MsiInstallProductW(next, 0));
+        VIEWS(1, 1);
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(MsiQueryFeatureStateW(first, L"Main") == 3);
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
@@ -79,11 +99,13 @@ void mainCRTStartup(void) {
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
         CHECK(matches(key, L"Keep", guard, sizeof guard));
+        VIEWS(reverse, !reverse);
         if (missing(key)) ExitProcess(110 + reverse);
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(!MsiConfigureProductExW(last, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
+        VIEWS(0, 0);
         CHECK(missing(key));
         CHECK(matches(key, L"Keep", guard, sizeof guard));
     }

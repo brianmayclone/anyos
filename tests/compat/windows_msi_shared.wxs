@@ -13,6 +13,9 @@
           <Component Id="Second" Guid="F90C86FE-87A0-458B-AD95-91C09C419729" Win64="yes">
             <File Id="SecondFile" Source="second.txt" KeyPath="yes"/>
             <RegistryValue Id="SecondValue" Root="HKLM" Key="SYSTEM\WxeShared2673" Name="Marker" Type="string" Value="second-value"/>
+            <?ifdef var.SOFTWARE_CONTROL?>
+            <RegistryValue Id="SecondValueView" Root="HKLM" Key="SOFTWARE\WxeShared2673" Name="Marker" Type="string" Value="x64"/>
+            <?endif?>
           </Component>
         </Directory>
       </Directory>
