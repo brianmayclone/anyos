@@ -1503,3 +1503,62 @@ missing callback.
 
 See the [application return proposal](app-return.md) for callers, ownership
 and additional guest checks.
+## Desktop scale and responsive image measurements (#2763)
+
+Run `python3 -B tests/browser/test_density.py -v` for the local fixture
+and offline measurement checks. These tests use a loopback server and
+generated solid-color images. They do not measure a running browser.
+
+The [fixture](density_probe.py) serves `/first` with an 80 × 40 CSS
+pixel blue reference and an image at its intrinsic CSS size. Every page
+request gets fresh image paths, including reloads. A 48 × 32 orange PNG
+is the 1x candidate and fallback. A 96 × 64 green PNG is the 2x candidate.
+Report all image requests, including extra fetches.
+
+For the desktop test hold browser zoom at its default. Record a fresh
+load and a reload separately at 100%, 150% and 200%. Also change the
+desktop scale with the tab open before reloading. Use the same load
+number for that change. Compare the newly observed image requests to
+the pre-change list separately since the page can reuse a loaded image.
+The fresh-load checker assumes one request per new page. It expects
+the least density meeting the desktop ratio, then the highest available.
+
+| Desktop | Reference pixels | Image pixels | Expected source |
+| --- | --- | --- | --- |
+| 100% | 80 × 40 | 48 × 32 | 1x |
+| 150% | 120 × 60 | 72 × 48 | 2x |
+| 200% | 160 × 80 | 96 × 64 | 2x |
+
+Record the JS ratio, inner viewport, both layout rectangles, natural
+image size and `currentSrc` separately from the two painted rectangles,
+image color and HTTP requests. A matching image color alone cannot
+establish which other candidates were downloaded. Use an unobscured
+capture. Non-contiguous sample colors invalidate the measurement.
+
+Click the blue box after layout. Supply only the log segment from that
+click to `readings`, with the page number and the click number on that
+page. A timer emits a fresh measurement even when the values are unchanged.
+For live changes pass the preceding request list as `previous` to
+`compare`. The chosen image may already have been fetched on this load.
+
+### Baseline on 0.6.8685 (5ba6077909d8)
+
+One 1024 × 768 clean guest ran the bundled Surf. The overlay added a
+desktop scale control. Start at 100%, reload, then change desktop scale
+to 150%, 200% and back to 100% in the same open tab. Measure after each
+change and again after Ctrl+R. No browser zoom command was used.
+
+| Desktop | JS viewport | Reference pixels | Image pixels | JS ratio | currentSrc and paint |
+| --- | --- | --- | --- | --- | --- |
+| 100% | 900 × 544 | 80 × 40 | 48 × 32 | 1 | 1x orange |
+| 150% | 683 × 288 | 120 × 60 | 72 × 48 | 1 | 1x orange |
+| 200% | 512 × 161 | 160 × 80 | 96 × 64 | 1 | 1x orange |
+
+All eight readings reported 80 × 40 CSS pixels for the reference and
+48 × 32 for both the layout and natural size of the image. Each of the
+five document loads fetched only its own 1x image. None of the three
+live changes triggered another image request. Reload preserved the
+measurements at each scale. The 150% and 200% cases fail the expected
+ratio and image selection checks. The viewport values are observations,
+not assertions of the correct window size. This fixture has no iframe
+and establishes no cause for the widget geometry in #2524.
