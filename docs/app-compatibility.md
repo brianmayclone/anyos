@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**696 app and platform combinations** · 234 Linux · 85 Windows · 332 Android · 45 macOS
+**698 app and platform combinations** · 234 Linux · 85 Windows · 334 Android · 45 macOS
 
 Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -439,8 +439,8 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [2FAS Auth 6.1.0](../tests/compat/store_twofas.py) | Android · AXE | ✓ | ✓ | Completed onboarding and manual pairing with a synthetic account. [Persistence is limited](axe/2fas.md). Camera pairing and backup remain unverified. |
 | [3DMark 2.5.4969](axe/graphics.md#3dmark) | Android · AXE | ? | ✓ | Wild Life, Wild Life Extreme, Solar Bay with ray tracing, Sling Shot and Sling Shot Extreme with OpenGL and with Vulkan ran to their result, at 0.5 to 4 frames per second without a graphics processor. Their Unlimited variants and the stress tests of Wild Life, Wild Life Extreme and Solar Bay did as well. Steel Nomad Light, its Unlimited variant and its stress test did as ARM64 with 16 GB of memory. Its x86-64 code ends with an error. With a virtual graphics card all of these ran to their result as well, Solar Bay only with a corrected software driver on the host (#2323). |
 | [Chubby Click 2.7.1](https://github.com/brianmayclone/anyos/issues/2322) | Android · AXE | ✓ | ? | Installed from the App Store. Started the metronome, and its beat display ran. Sound was not checked. |
-| [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
-| [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
+| [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. On 0.6.8350 a standard user installed the game from the Store, conquered a tile in the tutorial, ended the turn and regained control. The window closed with status 0. |
+| [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. On 0.6.8350 a standard user ran `axe play` offline, hit the moving planet and closed the window with status 0. |
 | [Stratum 1.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. .NET for Android. Started and went through all its welcome pages. No account was added. |
 | [YASNAC 1.1.5](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✗ | Asked the Google services whether the device is certified and got an answer: microG no longer offers this check. anyOS is not certified by Google and does not pretend to be. |
 | [Exif Notes 1.22.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and asked for the location service, which anyOS does not have. No note was written. |
@@ -457,6 +457,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Retro Drawing 0.0.4](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. libGDX. Drew on the canvas. |
 | [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. Moving also works through the graphics interface of anyOS with a virtual card. |
+| [Shattered Pixel Dungeon 4.0.4](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | On 0.6.8350 a standard user installed the game from the Store, selected the warrior and entered the first room. Movement and item pickup were not tested in this version. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 | [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
 | [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ✓ | ✓ | On the anyOS 0.6.7945 VM with Store and AXE from `409b675006` (#2556), a standard user opened Camera from the Store, Finder and the pinned Dock icon. Each launch asked for camera access. “Allow once” showed the emulated USB camera’s QR test image each time. Denying the initial app permissions in a separate Store run prevented launch. No photo or video was recorded in these runs. Before the fix the Store installed and removed Camera, but the system denied AXE camera access and the app closed without a window both with and without the emulator. On 0.5.7397 (#2218) a simulated camera and microphone produced 16.5 s of video with a 1 kHz mono AAC-LC track and 714 increasing timestamps. An earlier test also took a photo. |
@@ -582,6 +583,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Torch Client 0.1.16](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened. It needs game data from another company, which was not loaded. |
 | [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Quick start in German: played a turn of a new game. |
+| [Unciv 5.0.9](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | On 0.6.8350 a standard user installed the game from the Store. Quickstart generated a map and opened the English tutorial as Persia. No turn was played. |
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
 | [Aegis Authenticator 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |

@@ -11,6 +11,26 @@ in a folder outside the repository. They run in the unpacked Android tree of a b
 python3 tests/compat/axe_guest.py --image build/anyos-uefi.img --output build/axe/orbit
 ```
 
+### Games on 0.6.8350 (#2218)
+
+Separate guests based on the installation from `20e7df3e93` used a
+standard account (UID 1000). All four games reported `AXE_WINDOW_CLOSED 0`.
+Unciv opened at 984×553 and the other three at 420×629.
+
+* Offline, `axe play` reported `AXE_PREPARED`. The planet moved and a
+  pointer hit lit the first score bar. This run did not test Dock restore.
+* The Store installed Feudal Tactics 1.5.5. After the player conquered
+  a tile and ended the turn, the tutorial asked the player to select
+  their kingdom again. The log also contained four `SPIN TIMEOUT` messages
+  for network locks (219, 185, 180 and 175 ms). Play continued.
+* The Store provided Shattered Pixel Dungeon 4.0.4. Selecting the warrior
+  and continuing past the sewers introduction opened the first room with
+  the movement prompt. The test closed the window there. Four network lock
+  timeouts (178, 217, 188 and 175 ms) appeared in the log.
+* The Store installed Unciv 5.0.9. Quickstart opened the English tutorial
+  as Persia in 4000 BC. The map showed two idle units on turn zero.
+  The test ended before the first move.
+
 ## Free app catalogs
 
 `libs/libaxe/src/source.rs` lists the sources: F-Droid, IzzyOnDroid, Guardian
