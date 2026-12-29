@@ -317,3 +317,25 @@ All three forms showed the empty email or phone field and the
 Weiter button by 5 s. The transient blank areas cleared. The YouTube
 consent actions were below the initial viewport. These samples do
 not establish whether scrolling reaches them or whether videos load.
+
+### Local callback chain, 2026-12-29 (#2523)
+
+A test program in a clean anyOS 0.6.8685 guest (`5ba6077909d8`) launched
+the bundled Surf at `http://127.0.0.1:18942/start`. Two HTTP 302 responses
+sent it to these addresses in sequence on the same IPv4 listener.
+
+| Host | Exact request target | Fragment supplied by the redirect |
+| --- | --- | --- |
+| `127.0.0.1:18942` | `/callback?sample=DemoFirst%2B1&n=2` | `#DemoHashOne` |
+| `localhost:18942` | `/callback?sample=DemoSecond%2B2&n=3` | `#DemoHashTwo` |
+
+The listener accepted each expected step once. Both targets retained
+the encoded plus and omitted the fragment. The final page displayed
+“Both addresses passed” after checking `location.hash` against the second
+fragment. The address bar showed only `http://localhost:18942/`.
+The guest serial log contained none of the three marker strings
+`DemoFirst`, `DemoSecond` or `DemoHash`.
+
+This checks synthetic loopback redirects only. Provider sign-in, history
+storage and delivery to a verified app via a custom scheme remain untested
+in this run.

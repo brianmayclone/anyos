@@ -40,16 +40,27 @@ pub(crate) fn handle_nav_done(
 
     // A server error page is a document at the response URL. Dropping
     // it leaves the previous page visible with the wrong address.
+    let mime = http::download::media_type(&response.headers);
     let mut status_text = tab::status("Done");
     if response.status < 200 || response.status >= 400 {
         status_text = tab::status("HTTP error ");
         ui::push_u32(&mut status_text, response.status as u32);
-        let html_error = (400..600).contains(&response.status)
-            && !response.body.is_empty()
-            && http::find_header_value(&response.headers, "content-type")
-                .and_then(|value| value.split(';').next())
-                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"));
-        if !html_error {
+        if !http::download::error_document(response.status, &mime, &response.body) {
+            // Only a GET can be retried here. A completed form submission
+            // has no retained request body and must not turn into a GET.
+            if (400..600).contains(&response.status) && !st.tabs[tab_idx].posted {
+                let target = response.final_url.as_ref().unwrap_or(&original_url);
+                let refusal = not_opened::Refusal {
+                    host: target.host.clone(),
+                    cause: not_opened::Cause::Http(response.status),
+                    url: ui::format_url(target),
+                    posted: None,
+                    replace: false,
+                    asked: true,
+                    allowed: false,
+                };
+                return show_failure(tab_idx, status_text, refusal);
+            }
             st.tabs[tab_idx].is_loading = false;
             st.tabs[tab_idx].status_text = status_text;
             ui::update_status();
@@ -75,7 +86,6 @@ pub(crate) fn handle_nav_done(
     // Determine base URL (post-redirect URL takes precedence).
     let base_url = response.final_url.unwrap_or(original_url);
     let url_str = ui::format_url(&base_url);
-    let mime = http::download::media_type(&response.headers);
     let body_text = plain_document::wrap(&mime, &body_text, &url_str).unwrap_or(body_text);
     crate::surf_log!(
         "[surf] nav render start: tab={} url={} html_chars={}",
@@ -153,9 +163,7 @@ pub(crate) fn handle_nav_done(
         .get_title()
         .unwrap_or_else(String::new);
 
-    if !libwebview::url_privacy::sign_in(&url_str) {
-        st.tabs[tab_idx].record_history(&url_str);
-    }
+    st.tabs[tab_idx].record_history(&url_str);
     let revisit = st.tabs[tab_idx].load_state.revisit;
     st.tabs[tab_idx].show_place(revisit);
 
@@ -335,7 +343,7 @@ pub(crate) fn handle_nav_error(
     tab_index: usize,
     error_msg: &'static str,
     unknown_host: bool,
-    mut refusal: Box<not_opened::Refusal>,
+    refusal: Box<not_opened::Refusal>,
     generation: u32,
 ) {
     let st = state();
@@ -349,12 +357,17 @@ pub(crate) fn handle_nav_error(
         crate::surf_log!("[surf] unknown host, searching instead");
         return tab::navigate(&url);
     }
+    show_failure(tab_idx, String::from(i18n::t(error_msg)), *refusal);
+}
+
+fn show_failure(tab_idx: usize, message: String, mut refusal: not_opened::Refusal) {
+    let st = state();
     st.tabs[tab_idx].load_state.mark_failed();
     st.tabs[tab_idx].is_loading = false;
-    st.tabs[tab_idx].status_text = String::from(i18n::t(error_msg));
+    st.tabs[tab_idx].status_text = message;
     refusal.replace = st.tabs[tab_idx].load_state.replace_history;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&refusal.url);
-    st.tabs[tab_idx].not_opened = Some(*refusal);
+    st.tabs[tab_idx].not_opened = Some(refusal);
     if st.active_tab == tab_idx {
         let address = st.tabs[tab_idx].url_text.clone();
         ui::follow_address(&address);

@@ -80,6 +80,133 @@ python3 tests/browser/guest_history_redirect.py --output build/surf-history-redi
 
 Use `--surf path/to/Surf` to inject a newly built executable into the snapshot.
 
+## Toolbar history and reload on sign-in pages (#2523, #2718, #2727)
+
+Use the clean image or select a shared disk beside its manifest with
+`--image`. Pass `--surf PATH` to install a replacement Surf executable
+in a private overlay. Use a fresh output directory for each run.
+
+```bash
+rustc +stable --edition 2021 --test tests/browser/tab_history.rs -o build/tab-history
+build/tab-history
+python3 tests/browser/guest_callback_history.py --output build/surf-callback-history
+```
+
+A link on the first page redirects to a synthetic callback. Back must
+return immediately to the first page. Follow the link again, continue
+to the last page, then use Back and Forward. Only the two explicit link
+clicks should reach the callback.
+
+From the last page, follow a link to a synthetic sign-in page and click
+Reload. The second response changes the background only when JavaScript
+sees the original fragment. Both requests must include the same path
+and query and omit the fragment.
+
+Follow the next link to a different sign-in path on the same origin.
+Its first response is a plain text HTTP 503. Check the screenshot for
+literal `<b>` tags and the HTTP status. The automated test checks for
+dark pixels on a white page, then clicks Reload and expects a successful
+response from the second path. Back must return to the last ordinary
+page. The test checks twelve background colors, fourteen HTTP requests
+in order (excluding favicons) and the absence of the synthetic query
+marker from the guest serial log.
+
+Both this fixture and the HTTP retry fixture require one Surf startup
+and the expected navigation completions in order on tab zero. The
+redirects that Surf follows internally produce only one completion per
+navigation. The marker check ignores ASCII case and decodes percent
+escapes once. Missing or duplicate completions fail the run. This
+checks the observed sequence, not the integrity of unrelated log lines.
+Run `python3 -B tests/browser/test_return_log.py` for offline checks.
+
+On the clean 0.6.8685 image (`5ba6077909d8`), the first Back click left
+the callback visible. After the Back fix, Reload still requested the
+origin root. With both fixes in the overlay, the original ten steps passed.
+The address field showed only the origin before and after Reload.
+On the extended test, the 503 initially left the previous link visible.
+With text error rendering enabled, the screenshot showed the literal
+tags and HTTP 503. Reload reached the second path again and Back returned
+to the last ordinary page. All twelve steps passed.
+
+This test covers local GET navigation in one tab. It does not check
+persistent storage, POST submissions, provider sign-in or custom app schemes.
+
+## HTTP errors without a usable document (#2731)
+
+Use the same clean guest and optional executable overlay as the callback
+test. Run the fixture with a fresh output directory.
+
+```bash
+python3 tests/browser/guest_http_retry.py --output build/surf-http-retry
+```
+
+The first link returns an empty 503. Dismiss it with Back, then follow
+the link again and retry from the toolbar. On the next reload, a further
+503 tests retrying a document with a fragment. Only a document that sees
+the fragment turns purple. The next link returns a binary 502. Retry from
+the error view. Finally, the first Back request returns an empty 404.
+Dismiss it and use Back again to reach the original page.
+
+The test checks the response sequence, the page colors, the heading and
+button regions, and the absence of the synthetic marker in the serial
+log. Inspect the screenshots for the status codes and address display.
+On the clean 0.6.8685 base with the updated executable, all twelve
+screens passed. The two sign-in paths showed only their origin. The
+failed Back request showed the ordinary path `/first`. The two dismissals
+restored the visible page without an extra GET. Rapid consecutive
+Back clicks are a host test.
+
+The extended fixture ends with a form on the original page. Click its
+button once. The server must receive exactly one POST to `/submit` with
+`sample=one`. It returns an empty 503. The test compares the status line
+with the earlier GET error, checks the form background and observes
+requests for one more second. In the guest, only the status text changed
+between the two screenshots. No further request arrived during that interval.
+This check does not exercise manual resubmission or connection loss.
+
+## Forward after a failed Back or link (#2737)
+
+Use the same image and overlay options as the callback test.
+
+```bash
+python3 tests/browser/guest_failed_back.py --output build/surf-failed-back
+```
+
+The page at `/page` creates two history states at the same URL. Back
+selects the first state (green). Another Back receives an empty 503
+at `/first`. Forward must dismiss the error and restore green. Only the
+next Forward selects the second state (purple).
+
+Go back to green and follow a link to `/missing`, which also returns an
+empty 503. This time one Forward must select purple because the failed
+link did not move the history cursor. The page changes color on
+`popstate` only when the original body survives and the event state
+matches `history.state`. The test checks both toolbar arrows at each
+step and requires exactly one request for `/page`.
+It counts `popstate` messages after each step. Dismissing the failed Back
+leaves the count at one. The next Forward raises it to two, Back to
+three, and Forward after the failed link to four.
+
+## Same-document history across a callback (#2725)
+
+Run the local history test with a fresh output directory. Set `--base`
+to a published base directory and `--surf` to a replacement executable
+to test a local build. Use `--root-only` for a release image without
+a standard user and `--nvme` for an NVMe disk.
+
+```bash
+python3 tests/browser/guest_history.py --output build/surf-document-history
+```
+
+The document at `/home` replaces its initial entry with `/results`,
+pushes `/callback` and verifies that JavaScript sees its state. It then
+pushes two distinct states for `/video`. Back should reach the first
+video state and then the results state. Forward should recover both
+video states in order. The page changes color on each valid `popstate`
+only if the original DOM node survives and the event carries the restored
+state. The test checks the toolbar, keyboard shortcuts and script calls.
+The server must see only one request excluding favicons.
+
 ## Worker lifetime and repeated navigation
 
 Use a private overlay of the current shared baseline. Replace the Surf
@@ -1304,3 +1431,31 @@ The page reported 6 s for both the last timeupdate before ended and
 the final position. Both runs failed video and audio quality checks.
 The counters explain the PCM deficits in these two runs only. The
 desktop reports overlap the gaps but do not identify their cause.
+
+## Reloading a user-opened tab (#2523)
+
+Run with the callback test's image and overlay options.
+
+```bash
+python3 tests/browser/guest_popup_reload.py --output build/surf-popup-reload
+```
+
+Two local HTTP servers use different ports. First a DOM handler opens
+a child tab, then an HTML onclick attribute repeats the exercise (#2746).
+The button must resolve the global variable `target` to the child origin.
+Both pages check the message source and exact origin. The first reply
+turns the child orange. Reload must give it the second reply (purple).
+Closing it must reveal the original green parent.
+
+Two more clicks check opener isolation. With `noopener`, the parent
+expects `window.open` to return null. For the policy case the call
+returns a handle before the child receives
+`Cross-Origin-Opener-Policy: same-origin`. Only the first response
+carries this header. Each isolated child must see a null opener both
+on initial load (blue) and after reload (ochre). Closing it reveals
+the parent's result for the original call.
+
+The guest log must show the two message exchanges per connected tab
+in order, followed by four null-opener observations. The servers must
+see one parent request and eight child requests, excluding favicons.
+All messages and pages are synthetic.

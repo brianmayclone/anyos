@@ -14,6 +14,8 @@ from common_base import ROOT, overlay
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path != "/favicon.ico":
+            self.server.visits.append(self.path)
         if self.path != "/home":
             self.send_error(404)
             return
@@ -36,9 +38,11 @@ class Fixture(BaseHTTPRequestHandler):
                 const initial = history.state;
                 const copied = initial === history.state && initial.color === "#b97a4e";
                 initial.color = "#000000";
+                history.pushState({color:"#000000"}, "", "/callback");
+                const sawCallback = location.pathname === "/callback" && history.state.color === "#000000";
                 history.pushState(data, "", "/video");
                 data.color = "#000000";
-                const independent = copied && history.state.color === "#598277";
+                const independent = sawCallback && copied && history.state.color === "#598277";
                 history.state.color = "#000000";
                 history.pushState({color:"#724ca8"}, "");
                 window.addEventListener("popstate", e => {
@@ -60,9 +64,9 @@ class Fixture(BaseHTTPRequestHandler):
 def exercise(args, port):
     disk = args.output / "guest.qcow2"
     files = [(args.surf, "/Applications/Surf.app/Surf")] if args.surf else []
-    overlay(ROOT / "current", disk, files)
+    overlay(args.base.resolve(), disk, files)
     qmp = str(args.output / "qmp")
-    with boot(args, disk, fresh=True, online=True, standard_user=True, qmp=qmp) as guest, \
+    with boot(args, disk, fresh=True, online=True, standard_user=not args.root_only, qmp=qmp) as guest, \
             pointer(guest, qmp) as mouse:
         guest.open_terminal()
         enter(guest, f"/Applications/Surf.app http://10.0.2.2:{port}/home")
@@ -93,11 +97,13 @@ def exercise(args, port):
             active = tuple(frame.crop((x-10, 63, x+10, 83)).convert("L").getextrema()[1] > 160
                            for x in (86, 122))
             check(active == states, f"toolbar state on {name}")
-    print("PASS replaceState, pushState, native Back and Forward, script back/forward/go")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", type=Path, default=ROOT / "current", help="published base directory")
+    parser.add_argument("--root-only", action="store_true", help="use a release image without a standard user")
+    parser.add_argument("--nvme", action="store_true")
     parser.add_argument("--surf", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
@@ -106,8 +112,11 @@ if __name__ == "__main__":
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.visits = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             exercise(args, server.server_port)
         finally:
             server.shutdown()
+        check(server.visits == ["/home"], "unexpected request during same-document traversal")
+        print("PASS replaceState, pushState, native Back and Forward, script back/forward/go, one document request")

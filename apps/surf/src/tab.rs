@@ -9,6 +9,8 @@
 //! fetch requests to the background network worker and return immediately,
 //! keeping the UI thread responsive.
 
+mod history;
+
 use crate::script_order::{self, Next, Slot};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -503,10 +505,7 @@ pub(crate) struct TabState {
     pub(crate) favicon_h: u32,
     /// Absolute favicon URL already requested for this navigation.
     pub(crate) requested_favicon_url: String,
-    /// Navigation history stack (fully-qualified URL strings).
-    pub(crate) history: Vec<String>,
-    /// Current position within `history` (0 = oldest entry).
-    pub(crate) history_pos: usize,
+    history: history::History,
     /// Where the reader was on the pages of the history.
     pub(crate) places: crate::places::Places,
     /// Defer toolbar traversal until the worker returns the originating DOM.
@@ -597,8 +596,7 @@ impl TabState {
             favicon_w: 0,
             favicon_h: 0,
             requested_favicon_url: String::new(),
-            history: Vec::new(),
-            history_pos: 0,
+            history: Default::default(),
             places: Default::default(),
             pending_traversal: None,
             status_text: status("Ready"),
@@ -636,25 +634,15 @@ impl TabState {
     }
 
     pub(crate) fn record_history(&mut self, url: &str) {
-        // An ordinary reload should not add another visit. A script may
-        // explicitly push independent states for the very same URL.
-        if self.history.get(self.history_pos).is_some_and(|current| current == url) {
-            return;
-        }
-        self.update_history(url, self.load_state.replace_history);
+        self.history.record(url, self.load_state.replace_history, &mut self.places);
     }
 
     pub(crate) fn update_history(&mut self, url: &str, replace: bool) {
-        if let Some(current) = self.history.get_mut(self.history_pos) {
-            if replace {
-                *current = String::from(url);
-                return;
-            }
-            self.history.truncate(self.history_pos + 1);
-        }
-        self.history.push(String::from(url));
-        self.history_pos = self.history.len() - 1;
-        self.places.added(self.history_pos);
+        self.history.update(url, replace, &mut self.places);
+    }
+
+    pub(crate) fn history_position(&self) -> Option<usize> {
+        self.history.current()
     }
 
     /// Remember where the reader is, before the view shows something else.
@@ -666,10 +654,9 @@ impl TabState {
 
     /// The current entry of the history is on the screen from now on.
     pub(crate) fn show_place(&mut self, revisited: bool) {
-        let recorded = !self.history.is_empty();
         let top = self.webview.scroll_view().scroll_offsets().1;
         let now = anyos_std::sys::uptime_ms();
-        self.places.show(recorded.then_some(self.history_pos), revisited, top, now);
+        self.places.show(self.history.current(), revisited, top, now);
         if self.places.waiting() {
             crate::ensure_place_timer();
         }
@@ -683,12 +670,12 @@ impl TabState {
 
     /// Returns `true` when the history has an earlier entry to go back to.
     pub(crate) fn can_go_back(&self) -> bool {
-        self.not_opened.is_some() || self.history_pos > 0
+        self.not_opened.is_some() || self.history.destination(-1).is_some()
     }
 
     /// Returns `true` when the history has a later entry to go forward to.
     pub(crate) fn can_go_forward(&self) -> bool {
-        self.history_pos + 1 < self.history.len()
+        self.history.destination(1).is_some()
     }
 
     /// Short text used as the tab-bar label for this tab.
@@ -757,6 +744,7 @@ pub(crate) fn stay(index: usize) {
     let st = crate::state();
     let tab = &mut st.tabs[index];
     tab.is_loading = false;
+    tab.history.cancel_traversal();
     tab.js_console_logged_len = tab.webview.js_console().len();
     tab.status_text = status("Done");
     if let Some(url) = tab.current_url.clone() {
@@ -802,27 +790,45 @@ fn follow_fragment(tab: &mut TabState, target: &str) -> bool {
 }
 
 pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
-    open(url_str, replace, false);
+    open(url_str, Visit::Navigate { replace });
 }
 
-/// Load the current entry of the history again. A redirect updates it;
-/// appending its final URL would discard the remaining forward path.
-fn revisit(url_str: &str) {
-    open(url_str, true, true);
+enum Visit {
+    Navigate { replace: bool },
+    Traverse(usize),
+    Reload,
 }
 
-fn open(url_str: &str, replace: bool, revisit: bool) {
+fn open(url_str: &str, visit: Visit) {
+    // A redirect on traversal or reload updates the selected entry and
+    // preserves the forward path.
+    let (replace, revisit) = match visit {
+        Visit::Navigate { replace } => (replace, false),
+        Visit::Traverse(_) | Visit::Reload => (true, true),
+    };
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     st.tabs[st.active_tab].search_instead = None;
     st.tabs[st.active_tab].not_opened = None;
     st.tabs[st.active_tab].posted = false;
-    if follow_fragment(&mut st.tabs[st.active_tab], url_str) {
+    st.tabs[st.active_tab].history.cancel_traversal();
+    // A retry can have the same path and fragment as the hidden old page.
+    if !matches!(visit, Visit::Reload)
+        && st.tabs[st.active_tab].load_state.phase != PageLoadPhase::Failed
+        && follow_fragment(&mut st.tabs[st.active_tab], url_str)
+    {
+        if let Visit::Traverse(pos) = visit {
+            st.tabs[st.active_tab].history.select(pos);
+        }
         crate::ensure_anim_timer();
         return;
     }
     crate::surf_log!("[surf] navigating to: {}", url_str);
     crate::resize_active_webview_now();
+
+    if let Visit::Traverse(pos) = visit {
+        st.tabs[st.active_tab].history.begin_traversal(pos);
+    }
 
     // Handle file:// URLs locally — no network needed.
     if url_str.starts_with("file://") {
@@ -833,6 +839,7 @@ fn open(url_str: &str, replace: bool, revisit: bool) {
     let url = match crate::http::parse_url(url_str) {
         Ok(u) => u,
         Err(_) => {
+            st.tabs[st.active_tab].history.cancel_traversal();
             st.tabs[st.active_tab].status_text = status("This is not a valid address.");
             crate::ui::update_status();
             return;
@@ -861,7 +868,7 @@ fn open(url_str: &str, replace: bool, revisit: bool) {
     // Update UI to show loading state.
     st.tabs[st.active_tab].is_loading = true;
     let mut loading_msg = status("Loading: ");
-    loading_msg.push_str(url_str);
+    loading_msg.push_str(&libwebview::url_privacy::display_url(url_str));
     st.tabs[st.active_tab].status_text = loading_msg;
     crate::ui::update_status();
     crate::ui::update_tab_labels();
@@ -890,6 +897,7 @@ pub(crate) fn navigate_post(url_str: &str, posted: crate::http::Posted) {
     st.tabs[st.active_tab].search_instead = None;
     st.tabs[st.active_tab].not_opened = None;
     st.tabs[st.active_tab].posted = true;
+    st.tabs[st.active_tab].history.cancel_traversal();
 
     let url = match crate::http::parse_url(url_str) {
         Ok(u) => u,
@@ -973,6 +981,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
         Err(_) => {
             let mut msg = status("File not found: ");
             msg.push_str(path);
+            st.tabs[tab_idx].history.cancel_traversal();
             st.tabs[tab_idx].load_state.mark_failed();
             st.tabs[tab_idx].is_loading = false;
             st.tabs[tab_idx].status_text = msg;
@@ -986,6 +995,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
     // Convert body to string (UTF-8 or Latin-1 fallback).
     let mime = crate::plain_document::local_type(path);
     if mime.is_empty() && crate::http::download::binary(&body) {
+        st.tabs[tab_idx].history.cancel_traversal();
         st.tabs[tab_idx].load_state.mark_failed();
         st.tabs[tab_idx].is_loading = false;
         st.tabs[tab_idx].status_text = String::from(anyos_std::i18n::t("Surf cannot show this file."));
@@ -1203,18 +1213,26 @@ fn traverse(forward: bool) {
     let st = crate::state();
     let tab = &mut st.tabs[st.active_tab];
     let offset = if forward { 1 } else { -1 };
-    let Some(pos) = tab.history_pos.checked_add_signed(offset) else { return };
-    let Some(url) = tab.history.get(pos) else { return };
+    let Some((pos, url)) = tab.history.destination(offset) else { return };
     if tab.js_worker_busy {
         tab.pending_traversal = Some(forward);
         return;
     }
-    let url = url.clone();
-    if !move_within_document(st.active_tab, offset) {
-        let st = crate::state();
-        st.tabs[st.active_tab].history_pos = pos;
+    // A failed Back leaves the original document at its committed index.
+    // Forward to that index dismisses the error without advancing its JS state.
+    if tab.not_opened.is_some() && tab.history.current() == Some(pos) {
+        return crate::not_opened::leave();
+    }
+    let url = String::from(url);
+    let index = st.active_tab;
+    // A failed link or reload did not move the cursor. Resume the document
+    // before asking it to take a real Forward step.
+    if tab.not_opened.is_some() && tab.history.traversal().is_none() {
+        crate::not_opened::leave();
+    }
+    if !move_within_document(index, offset) {
         crate::ui::accept_address();
-        revisit(&url);
+        open(&url, Visit::Traverse(pos));
     }
 }
 
@@ -1224,18 +1242,18 @@ pub(crate) fn move_within_document(index: usize, offset: isize) -> bool {
     let st = crate::state();
     if index != st.active_tab { return false; }
     let Some(tab) = st.tabs.get_mut(index) else { return false };
-    if tab.js_worker_busy || tab.load_state.phase == PageLoadPhase::FetchingDocument {
+    if tab.not_opened.is_some() || tab.js_worker_busy || tab.load_state.phase == PageLoadPhase::FetchingDocument {
         return false;
     }
-    let Some(pos) = tab.history_pos.checked_add_signed(offset) else { return false };
-    let Some(url) = tab.history.get(pos).cloned() else { return false };
+    let Some((pos, url)) = tab.history.destination(offset) else { return false };
+    let url = String::from(url);
     let Ok(parsed) = crate::http::parse_url(&url) else { return false };
     // Its handlers may scroll or say that they restore the place themselves.
     tab.leave_place();
-    if !tab.webview.traverse_document_history_by(&url, offset) {
+    if !tab.webview.traverse_visible_document_history_by(&url, offset) {
         return false;
     }
-    tab.history_pos = pos;
+    tab.history.select(pos);
     tab.show_place(true);
     tab.current_url = Some(parsed);
     tab.url_text = libwebview::url_privacy::display_url(&url);
@@ -1246,15 +1264,34 @@ pub(crate) fn move_within_document(index: usize, offset: isize) -> bool {
     true
 }
 
+/// Repeat a failed GET with the same history and scroll restoration intent.
+pub(crate) fn retry_get(url: &str, replace: bool) {
+    let st = crate::state();
+    let tab = &st.tabs[st.active_tab];
+    let visit = match tab.history.traversal() {
+        Some(pos) => Visit::Traverse(pos),
+        None if tab.load_state.revisit => Visit::Reload,
+        None => Visit::Navigate { replace },
+    };
+    open(url, visit);
+}
+
 /// Reload the current page in the active tab.
 pub(crate) fn reload() {
     let st = crate::state();
     if st.tabs[st.active_tab].not_opened.is_some() {
         return crate::not_opened::open_again();
     }
-    let url = st.tabs[st.active_tab].url_text.clone();
+    let tab = &st.tabs[st.active_tab];
+    // Recover a masked GET address only while it matches the displayed
+    // page. A failed navigation can leave the previous document in the tab.
+    let url = tab.current_url.as_ref()
+        .filter(|_| !tab.is_loading && !tab.posted)
+        .map(crate::ui::format_url)
+        .filter(|url| libwebview::url_privacy::display_url(url) == tab.url_text)
+        .unwrap_or_else(|| tab.url_text.clone());
     if !url.is_empty() {
         crate::ui::accept_address();
-        revisit(&url);
+        open(&url, Visit::Reload);
     }
 }

@@ -507,7 +507,7 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
         "value" | "src" | "href" | "id" | "name" | "type" | "width" | "height" | "max"
         | "viewBox" | "fill" | "stroke" | "strokeWidth" | "strokeLinecap" | "strokeLinejoin"
         | "xmlns" | "role" | "aria-hidden" | "focusable" | "alt" | "decoding" | "loading"
-        | "target" | "rel" | "title" | "download" => {
+        | "rel" | "title" | "download" => {
             mutations.push(DomMutation::SetAttribute {
                 node_id,
                 name: String::from(key),

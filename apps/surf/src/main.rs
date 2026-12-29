@@ -759,6 +759,7 @@ fn apply_history_changes(index: usize) {
     if changes.is_empty() || tab.load_state.phase == tab::PageLoadPhase::FetchingDocument {
         return;
     }
+    let previous = tab.history_position();
     let left = changes.iter().any(|change| !change.replace);
     if left {
         tab.leave_place();
@@ -771,13 +772,11 @@ fn apply_history_changes(index: usize) {
         {
             continue;
         }
-        if !libwebview::url_privacy::sign_in(&change.url) {
-            tab.update_history(&change.url, change.replace);
-        }
+        tab.update_history(&change.url, change.replace);
         tab.current_url = Some(url);
         tab.url_text = libwebview::url_privacy::display_url(&change.url);
     }
-    if left {
+    if left || previous != tab.history_position() {
         tab.show_place(false);
     }
     if index == st.active_tab {

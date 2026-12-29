@@ -48,6 +48,14 @@ fn shown(mime: &str) -> bool {
     }
 }
 
+/// Keep the HTTP status visible while rendering the server's error document.
+/// Text follows the same escaped presentation as successful responses.
+pub(crate) fn error_document(status: u16, mime: &str, body: &[u8]) -> bool {
+    (400..600).contains(&status)
+        && !body.is_empty()
+        && (mime == "text/html" || (plain(mime) && shown(mime) && !binary(body)))
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verdict {
     Show,
@@ -344,6 +352,21 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_documents_accept_html_and_displayable_text() {
+        let mime = media_type("Content-Type: Text/Plain; charset=utf-8");
+        assert!(error_document(503, &mime, b"<b>Try again</b>"));
+        assert!(error_document(404, "application/problem+json", b"{}"));
+        assert!(error_document(429, "text/html", b"<p>Later</p>"));
+        for kind in ["", "application/octet-stream", "text/csv", "text/xml", "image/png"] {
+            assert!(!error_document(500, kind, b"message"));
+        }
+        assert!(!error_document(503, &mime, b"bad\0data"));
+        assert!(!error_document(503, &mime, b""));
+        assert!(!error_document(302, &mime, b"redirect"));
+        assert!(!error_document(600, &mime, b"unknown"));
+    }
 
     #[test]
     fn files_are_saved_and_pages_are_shown() {
