@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- [ClassiCube and The Powder Toy](docs/wxe/everyday-apps.md#offline-win64-games-on-anyos-068213) reloaded saved games after restarting under WXE. ClassiCube required `--singleplayer` to skip a dark launcher window (#1406, #2584).
+
 - When saving several attachments, anyMail numbers the remaining files if their names are already taken (#2598).
 
 - anyMail keeps empty attachments and files with a Content-ID when you forward a message, reopen a draft or choose Edit as New (#2597).

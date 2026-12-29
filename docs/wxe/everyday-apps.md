@@ -46,6 +46,79 @@ The results below distinguish the two paths.
 | [Endless Sky 0.11.4](https://github.com/brianmayclone/anyos/issues/2538) | Official Windows x64 ZIP | In an offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800 desktop), ran `wxe setup` then `wxe run --status` on `Endless Sky.exe`. The game called the unresolved `__p__acmdln` import and exited with status 139 after a null read. | No menu appeared in this run. See the [retest with a newer WXE build](#endless-sky-0114-for-windows-x64). |
 | [Mines 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2550) | [Portable Win64 executable](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/mines.exe) | Offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800, WXE GDI). Ran `wxe setup` then `wxe run --status` on `mines.exe`. Left-clicking the centre revealed numbered cells. Right-clicking row 3, column 3 placed a flag. Used Game → Save to write `trial.sav` (325 bytes). Restarted to a covered board and reopened the file through Game → Load. The 9 × 9 grid and flag matched the saved image pixel for pixel. U removed the flag and R restored it. Both sessions exited with status 0 via Alt+F4. | Compared the grid only, excluding the clock. WXE called a stub for `GetMenuItemRect`. The unresolved `_wassert` import had no recorded call. Sound and frame rate were not measured. |
 | [Fifteen 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2547) | [Portable Win64 executable](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/fifteen.exe) | Offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800, WXE GDI). Ran `wxe setup` then `wxe run --status` on `fifteen.exe`. Left and Up moved two tiles. U restored the one-move board and R restored the two-move board. Ctrl+S solved the puzzle. In a separate run, used Game → Save after four moves to write `trial.sav` (297 bytes). Relaunched to a different board, then selected the file with the mouse in Game → Load. The board matched the saved image pixel for pixel. U and R changed the move count from 4 to 3 and back to 4. Both launches ended with status 0 via Alt+F4. | WXE called a stub for `GetMenuItemRect`. The unresolved `_wassert` import had no recorded call. Sound and frame rate were not measured. |
+| [ClassiCube 1.4.0](https://github.com/brianmayclone/anyos/issues/1406) | Win64 ZIP | [Direct single-player launch](#classicube-140) rendered a textured world, accepted mouse and keyboard input and reloaded a saved level. | The launcher stayed dark after font warnings. Multiplayer untested. |
+| [The Powder Toy 100.1.400](https://github.com/brianmayclone/anyos/issues/2584) | Standalone Win64 executable | [Paused and resumed a simulation](#the-powder-toy-1001400), then saved and reloaded dust after a restart. | No audio samples. File associations untested. |
+
+### Offline Win64 games on anyOS 0.6.8213
+
+On 29 December 2026 we used separate offline VM overlays with four
+virtual CPUs, 4 GiB of RAM and a 1280 × 800 desktop. The kernel and WXE
+came from `74d217130575`. We added the Direct3D 11, Direct3D 12 and Vulkan
+packages from `3c4ba1bc25`. Before boot we checked SHA-256 hashes of
+the eight DLLs, three package IDs and the original `d3d9.dll`, `opengl32.dll`
+and `wxe_gallium_wgl.dll` in the guest filesystem. Each test started with
+`wxe setup` and used `wxe run --status`. Restarts below were new game
+processes in the same VM. Both games ran without accounts. Frame rates
+are readings from the games' own displays. We did not measure display
+refresh or verify hardware acceleration.
+
+#### ClassiCube 1.4.0
+
+We extracted the [official Win64 ZIP](https://www.classicube.net/download/)
+(build `38206c309`, [#1406](https://github.com/brianmayclone/anyos/issues/1406)).
+Starting the launcher showed a font cache prompt followed by warnings
+about using the built-in font. The 640 × 400 window stayed dark after
+we dismissed the warnings. Alt+F4 returned status 0.
+
+Running `ClassiCube.exe --singleplayer` directly opened a textured world
+at 854 × 480. Clicking removed a block from a tree trunk. W moved the
+player under the remaining trunk, mouse motion changed the view and
+Escape opened the game menu. F11 switched to 1280 × 800 and back.
+Separate snapshots showed 5 fps in the window and 3 fps in full screen.
+In a separate single-player run, `/client gpuinfo` reported 64-bit
+Direct3D 9, the software adapter `softpipe` and a 24-bit depth buffer.
+The processing mode label **Hardware** does not imply a physical GPU.
+The [Win64 Direct3D 9 implementation](directx.md#direct3d-9-fixed-function-rendering)
+uses WGL. Of 40,352 samples for `ClassiCube.exe` in the first single-player
+run, 38,458 were in `wxe_gallium_wgl.dll`. VirGL was unavailable.
+
+In another run we saved `maps/trial.cw` (73,697 bytes) at (64, 30, 59).
+After Alt+F4 and a fresh launch, the player stood among trees.
+Selecting the file in **Load level** restored the stone and dirt hollow.
+Escape dismissed the list and the position again read (64, 30, 59).
+Both processes exited with status 0.
+
+The game reported missing `audio/default.zip` and `texpacks/default.zip`.
+We used only the files supplied in the ZIP and downloaded no extra assets.
+The VM audio recording contained a brief signal. We did not verify its
+source or playback quality. The unresolved `waveOutGetErrorTextA` import
+had no recorded call. The [separate WinMM test](https://github.com/brianmayclone/anyos/issues/2594)
+does not establish a cause for the dark launcher window.
+
+#### The Powder Toy 100.1.400
+
+We placed the [standalone Win64 executable](https://github.com/The-Powder-Toy/The-Powder-Toy/releases/tag/v100.1.400)
+on the guest disk ([#2584](https://github.com/brianmayclone/anyos/issues/2584)).
+The game displayed the help screen and offered to install itself. After
+confirmation it reported success. We relaunched the original executable
+and did not test Windows file associations.
+
+In the 629 × 424 window, dragging the mouse drew dust. Space paused
+the simulation. A line drawn while paused fell apart when we pressed
+Space again. The counter showed 59.64 to 60.00 fps in four snapshots.
+With the simulation paused, we held Ctrl and clicked Save to write
+`trial.cps` (626 bytes). After restarting we held Ctrl and clicked Open,
+then selected the thumbnail. The dust line matched the saved image
+pixel for pixel in the rectangle from (506, 240) to (647, 361), excluding
+the right and bottom edges. Both processes exited with status 0.
+
+In the save run, 39 of 6,355 samples for `powder.exe` were in
+`wxe-d3d11.dll` and 332 in `wxe-vulkan.dll`. The VM recording contained
+no audio samples.
+
+Alt+Enter left the window in place. Starting with `kiosk:1` hid the
+desktop and centered the simulation with black margins. We drew dust
+in that mode and exited with Alt+F4 (status 0).
 
 ### OpenTTD save and reload
 
