@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // A windowed WebBrowser with fixed bounds and changing clip rectangles.
-// Build with MinGW -Os -static -lole32 -luuid -lgdi32 -luser32.
+// Build with MinGW -Os -static -lole32 -loleaut32 -luuid -lgdi32 -luser32.
 #define COBJMACROS
 #include <windows.h>
 #include <exdisp.h>
 #include <stdio.h>
+#include <string.h>
 
 static HWND host;
 static RECT bounds = {20, 20, 300, 220};
@@ -71,7 +72,20 @@ static int deactivate(IOleInPlaceObject *place, HWND browser) {
     return 0;
 }
 
-int main(void) {
+// Trigger the control's own centred notice without contacting a server.
+static int notice(IOleObject *obj) {
+    IWebBrowser2 *web;
+    if (FAILED(IOleObject_QueryInterface(obj, &IID_IWebBrowser2, (void **)&web))) return 0;
+    BSTR address = SysAllocString(L"wxe-unknown:page");
+    int ok = address && SUCCEEDED(IWebBrowser2_Navigate(web, address, NULL, NULL, NULL, NULL));
+    SysFreeString(address);
+    IWebBrowser2_Release(web);
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    int text = argc == 2 && !strcmp(argv[1], "text");
+    if (argc != 1 && !text) return 13;
     client.lpVtbl = &client_methods;
     site.lpVtbl = &site_methods;
     if (FAILED(OleInitialize(NULL))) return 1;
@@ -89,13 +103,21 @@ int main(void) {
     if (FAILED(IOleObject_QueryInterface(obj, &IID_IOleInPlaceObject, (void **)&place))) return 5;
     initial_clip = bounds;
     int failures = 0;
-    for (int i = 0; i < 7; ++i) {
-        if (i == 0 || i == 6) {
+    int last = text ? 8 : 6;
+    for (int i = 0; i <= last; ++i) {
+        if (i == 0 || i == 6 || i == 8) {
             if (i == 6) initial_clip = (RECT){40, 100, 330, 240};
             if (FAILED(IOleObject_DoVerb(obj, OLEIVERB_INPLACEACTIVATE, NULL, &client, 0, host, &bounds))) return 6;
             if (FAILED(IOleInPlaceObject_GetWindow(place, &browser)) || !browser) return 7;
         }
-        // The last stage exercises GetWindowContext alone on reactivation.
+        if (i == 0 && text && !notice(obj)) return 14;
+        // Hide while clipped out, then restore the full clip without showing it.
+        if (i == 7) {
+            RECT outside = {310, 20, 330, 220};
+            if (FAILED(IOleInPlaceObject_SetObjectRects(place, &bounds, &outside))) return 8;
+            if (FAILED(IOleObject_DoVerb(obj, OLEIVERB_HIDE, NULL, &client, 0, host, &bounds))) return 15;
+        }
+        // Stage 6 exercises GetWindowContext alone on reactivation.
         if (i != 6) {
             RECT clip = bounds;
             if (i == 1) clip.bottom = 100;
@@ -109,7 +131,7 @@ int main(void) {
             while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
             if (j == 15) {
                 static const int expected[][3] = {
-                    {1,1,0}, {1,0,0}, {1,1,0}, {0,0,1}, {0,0,0}, {1,1,0}, {0,1,0}
+                    {1,1,0}, {1,0,0}, {1,1,0}, {0,0,1}, {0,0,0}, {1,1,0}, {0,1,0}, {0,0,0}, {1,1,0}
                 };
                 // Stage 3 tests both clipped edges and a point still inside.
                 int a = i == 3 ? hit(browser, 80, 160) : hit(browser, 80, 60);
@@ -123,7 +145,7 @@ int main(void) {
             }
             Sleep(30);
         }
-        if (i == 5 || i == 6) {
+        if (i == 5 || i == last) {
             int error = deactivate(place, browser);
             if (error) return error;
         }

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Checked [WebBrowser text placement and explicit hiding](docs/wxe/dlls.md#clipping-a-local-notice) while changing the visible area (#2620).
+
 - anyMail now lists folders whose names an IMAP server sends as a separate block of bytes (#2624).
 
 - anyMail reads quoted and unquoted IMAP folder names correctly and discards partial lists when the server reports an error (#2623).

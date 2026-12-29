@@ -1760,6 +1760,24 @@ matched pixel for pixel. The existing windowless WebBrowser tests passed
 in both widths on both runs. The probe explicitly redraws the host. Live
 WebView2 content and the launcher in #2437 remain untested here.
 
+#### Clipping a local notice
+
+Pass `text` to the same executable to navigate to `wxe-unknown:page`.
+The control displays its own error notice without a server. Capture the
+first host image and confirm that the page contains text before using it
+as a reference. For each later capture, compare the whole host with a black
+background plus the corresponding crop of the first image, at the same
+coordinates. Exit 0 alone does not check the pixels.
+
+In stage 7 the test clips the object out, issues `OLEIVERB_HIDE` and restores
+the full clip. The host should stay black and all three hits should select
+the host. Stage 8 activates the object again and should match stage 0.
+
+On the same WXE 0.6.8447 build, both widths returned 0 and matched the
+reference crops. Of the 1,366 nonwhite pixels on the page in stage 0,
+none remained in stage 1 and 1,030 remained in stage 3. Stage 7 was
+entirely black. Stage 8 restored the complete notice in both widths.
+
 ## Text services (`msctf.dll`, PE32 and PE32+)
 
 No text service such as an input method is installed in WXE. Typed characters
