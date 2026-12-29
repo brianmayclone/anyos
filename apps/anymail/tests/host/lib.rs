@@ -202,6 +202,30 @@ mod tests {
     }
 
     #[test]
+    fn html_preview_counts_visible_characters() {
+        for letter in ["a", "ü", "文", "🌿"] {
+            let html = format!("Content-Type: text/html; charset=UTF-8\r\n\r\n<p>{}</p>", letter.repeat(160));
+            let full = mime::parse_message(html.as_bytes());
+            assert_eq!(full.list_preview().chars().count(), 100, "{letter}");
+            assert_eq!(full.summary.preview, letter.repeat(150));
+        }
+    }
+
+    #[test]
+    fn html_preview_skips_non_message_content() {
+        let html = b"Content-Type: text/html\r\n\r\n<head><title>Title</title></head>\
+            <style>p { color: red }</style><script>hidden</script><title>Hide</title><p>A &amp; B</p><p>C 1 < 2</p>";
+        assert_eq!(mime::parse_message(html).list_preview(), "A & B C 1 < 2");
+    }
+
+    #[test]
+    fn text_view_keeps_full_body_and_block_breaks() {
+        let html = format!("<HEAD>Hide</HEAD><style>css</style><!-- <b>note</b> -->\
+            <p title='a > b'>A&#x26;B</p><p>{}</p>", "字".repeat(180));
+        assert_eq!(mime::html_text::html_to_text(&html).trim(), format!("A&B\n{}", "字".repeat(180)));
+    }
+
+    #[test]
     fn header_only_attachment_hints_match_media_type_and_disposition() {
         for (fields, expected) in [
             ("Content-Type: MultiPart/Mixed;\r\n boundary=abc", true),

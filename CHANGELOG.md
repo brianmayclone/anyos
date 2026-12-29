@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- HTML mail previews count characters and skip page titles, style sheets, scripts and comments (#2610).
+
 - anyMail now shows a preview in the message list for newly downloaded HTML-only emails (#2610).
 
 - LXE supports X11 SetDashes and draws dashed zero-width lines, segments and rectangles (#2608).

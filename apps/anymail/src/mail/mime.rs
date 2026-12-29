@@ -8,6 +8,9 @@
 //! - Content-Type parameters (charset, boundary, name)
 //! - Inline and attachment dispositions
 
+#[path = "html_text.rs"]
+pub(crate) mod html_text;
+
 use super::message::{self, Attachment, FullMessage, MessageSummary};
 use super::rfc2822::EmailAddress;
 use super::{base64, quoted_printable, rfc2047, rfc2822};
@@ -190,7 +193,7 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         msg.summary.preview = preview.replace('\n', " ").replace('\r', "");
     } else if !msg.html_body.is_empty() {
         // Strip HTML tags for preview
-        msg.summary.preview = strip_html_tags(&msg.html_body, 150);
+        msg.summary.preview = html_text::preview(&msg.html_body, 150);
     }
 
     // Set attachment flag
@@ -640,33 +643,6 @@ fn guess_extension(media_type: &str) -> &'static str {
         return ".bin";
     }
     ""
-}
-
-fn strip_html_tags(html: &str, max_len: usize) -> String {
-    let mut result = String::new();
-    let mut in_tag = false;
-
-    for ch in html.chars() {
-        if result.len() >= max_len {
-            break;
-        }
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => {
-                if ch == '\n' || ch == '\r' || ch == '\t' {
-                    if !result.ends_with(' ') {
-                        result.push(' ');
-                    }
-                } else {
-                    result.push(ch);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    result
 }
 
 fn lossy_utf8(data: &[u8]) -> String {
