@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps separate conversations with matching subjects apart when replies link back through References. Case changes such as ẞ to ß no longer count as reply prefixes (#2600).
+
 - [ClassiCube and The Powder Toy](docs/wxe/everyday-apps.md#offline-win64-games-on-anyos-068213) reloaded saved games after restarting under WXE. ClassiCube required `--singleplayer` to skip a dark launcher window (#1406, #2584).
 
 - When saving several attachments, anyMail numbers the remaining files if their names are already taken (#2598).
