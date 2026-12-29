@@ -127,6 +127,7 @@ pub mod packed;
 mod dense;
 mod legacy_accessors;
 mod legacy_proto;
+mod prototypes;
 mod literals;
 pub(crate) mod operands;
 mod templates;
