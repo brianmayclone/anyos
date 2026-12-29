@@ -755,6 +755,8 @@ With `--cancel` the probe also consumes the native WXE exit status 2
 before issuing `sync`. After a successful sync and VM stop, it compares
 the original installer against its input SHA-256 and checks that the
 temporary executable at the exact recorded spawn path is absent.
+The probe also requires the enclosing Temp directory to exist and
+the setup-specific `is-*.tmp` working directory to be absent.
 
 The three cancellation checks ran on separate fresh offline overlays of clean
 5ba6077909d8 (NVMe, verbose boot). Host cache state was uncontrolled.
@@ -770,6 +772,13 @@ subsequent sync returned 0. The WXE status line preceded the launcher
 exit record in both PE32 runs and followed it in the PE32+ run. Both
 file checks passed in each run. Other temporary files and the contents of the parent
 directory were outside the check.
+
+The additional directory check passed on the three saved title-test
+overlays and on a fresh offline 7.1.1 PE32 run (clean 5ba6077909d8,
+NVMe, verbose boot). In the fresh run the child started after 438 guest
+ms. All three cancellation statuses were 2 and sync returned 0.
+The check covers the working directory derived from the recorded
+executable path. It makes no claim about unrelated Temp entries.
 
 ### InstallShield 10.50 startup on demo media (#2703)
 

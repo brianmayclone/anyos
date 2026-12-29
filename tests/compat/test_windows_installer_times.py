@@ -61,15 +61,25 @@ class InstallerTimes(unittest.TestCase):
         name = "Users/Default/AppData/Local/Temp/is-ABC.tmp/startprobe.tmp"
         log = spawn(10, name, 2)
         digest = hashlib.sha256(b"setup").digest()
-        with patch.object(inno, "read") as read, redirect_stdout(StringIO()):
+        work = (inno.DRIVE + name).rsplit("/", 1)[0]
+        temp = work.rsplit("/", 1)[0]
+        with patch.object(inno, "read") as read, patch.object(inno, "entry_types") as kinds, redirect_stdout(StringIO()):
+            kinds.return_value = {temp: "directory", work: None}
             read.return_value = {installer: b"setup"}
             inno.check_cleanup("disk", log, digest)
             read.assert_called_once_with("disk", [installer, inno.DRIVE + name])
+            kinds.assert_called_once_with("disk", [temp, work])
+            for parent, child in ((None, None), ("file", None), ("directory", "file"), ("directory", "directory")):
+                kinds.return_value = {temp: parent, work: child}
+                with self.subTest(parent=parent, child=child), self.assertRaises(RuntimeError):
+                    inno.check_cleanup("disk", log, digest)
+            kinds.reset_mock()
             for files in ({}, {installer: b"changed"},
                           {installer: b"setup", inno.DRIVE + name: b""}):
                 read.return_value = files
                 with self.subTest(files=files), self.assertRaises(RuntimeError):
                     inno.check_cleanup("disk", log, digest)
+            kinds.assert_not_called()
             read.reset_mock()
             for bad in (b"", log + log, log.replace(inno.DRIVE.encode(), b"/other/")):
                 with self.subTest(log=bad), self.assertRaises(RuntimeError):

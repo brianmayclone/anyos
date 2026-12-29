@@ -4,7 +4,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from guest_files import read
+from guest_files import entry_types, read
 
 
 class Disk(io.BytesIO):
@@ -44,6 +44,21 @@ class GuestFileLengths(unittest.TestCase):
     def test_empty_file_remains_present(self):
         self.assertEqual(self.files(0, 0), {"/x": b""})
 
+    def test_type_lookup_distinguishes_empty_file_and_absent_path(self):
+        disk = Disk(0, 0)
+        with patch("guest_files.Overlay", return_value=disk):
+            self.assertEqual(entry_types(None, ["/X", "/missing"]), {"/X": "file", "/missing": None})
+        self.assertTrue(disk.closed)
+
+    def test_type_lookup_rejects_partial_directory(self):
+        disk = Disk(1, 4096)
+        with disk.getbuffer() as image:
+            image[16 * 512 + 4] = 0x10
+        with patch("guest_files.Overlay", return_value=disk):
+            with self.assertRaisesRegex(ValueError, "partially initialized directory"):
+                entry_types(None, ["/x/child"])
+        self.assertTrue(disk.closed)
+
     def test_zero_length_fat_directory(self):
         disk = Disk(0, 0)
         root = 16 * 512
@@ -57,6 +72,10 @@ class GuestFileLengths(unittest.TestCase):
             image[child + 4] = 0
             struct.pack_into("<I", image, child + 52, 0)
             image[child + 66] = ord("y")
+        copy = Disk(0, 0)
+        copy.write(disk.getvalue())
+        with patch("guest_files.Overlay", return_value=copy):
+            self.assertEqual(entry_types(None, ["/x", "/x/y"]), {"/x": "directory", "/x/y": "file"})
         with patch("guest_files.Overlay", return_value=disk):
             self.assertEqual(read(None, ["/x/y", "/x/missing"]), {"/x/y": b""})
 

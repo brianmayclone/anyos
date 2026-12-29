@@ -12,6 +12,15 @@ def require(condition, message):
 
 def extract(image, guest_path, output):
     """Stream mkimage's second partition, including fragmented exFAT files."""
+    return _access(image, guest_path, output)
+
+
+def entry_type(image, guest_path):
+    """Return file, directory or None without extracting guest content."""
+    return _access(image, guest_path, None)
+
+
+def _access(image, guest_path, output):
     with image.open("rb") as disk:
         def read(offset, length):
             disk.seek(offset)
@@ -78,14 +87,21 @@ def extract(image, guest_path, output):
                     require(valid <= length <= count * 4096, "invalid stream length")
                     require(not (entry[4] & 0x10) or length > 0, "empty directory stream")
                     return (first, length, bool(stream[1] & 2)), valid, bool(entry[4] & 0x10)
-            raise FileNotFoundError(name)
+            return None
 
         current, directory = (root, None, False), True
         for part in guest_path.strip("/").split("/"):
             require(directory and part not in ("", ".", ".."), "invalid guest path")
-            current, valid, directory = lookup(current, part)
+            entry = lookup(current, part)
+            if entry is None:
+                if output is None:
+                    return None
+                raise FileNotFoundError(part)
+            current, valid, directory = entry
             if directory:
                 require(valid == current[1], "partially initialized directory")
+        if output is None:
+            return "directory" if directory else "file"
         require(not directory, "expected a file")
         with output.open("xb") as dest:
             try:

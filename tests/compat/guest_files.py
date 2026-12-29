@@ -11,7 +11,7 @@ import tempfile
 import types
 from pathlib import Path
 
-from selfhost.extract import extract
+from selfhost.extract import entry_type, extract
 
 
 class Overlay:
@@ -92,6 +92,16 @@ class Image:
 
     def stat(self):
         return types.SimpleNamespace(st_size=self.disk.size)
+
+
+def entry_types(disk, paths):
+    """Classify paths on a stopped overlay without reading file contents."""
+    overlay = Overlay(disk)
+    try:
+        image = Image(overlay)
+        return {path: entry_type(image, path) for path in paths}
+    finally:
+        overlay.close()
 
 
 def read(disk, paths):

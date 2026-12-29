@@ -6,7 +6,7 @@ import re
 import time
 
 from common_base import ROOT, overlay
-from guest_files import read
+from guest_files import entry_types, read
 from linux_gui import boot, parser
 from run import check
 from windows_setup_frame import add_reference, launch
@@ -78,7 +78,12 @@ def check_cleanup(disk, log, digest):
     check(installer in files and hashlib.sha256(files[installer]).digest() == digest,
           "installer missing or changed after cancellation")
     check(temporary not in files, f"temporary executable remains after cancellation: {temporary}")
-    print("Installer unchanged, temporary executable absent", temporary)
+    work = temporary.rsplit("/", 1)[0]
+    temp = work.rsplit("/", 1)[0]
+    kinds = entry_types(disk, [temp, work])
+    check(kinds[temp] == "directory", f"missing temporary directory: {temp}")
+    check(kinds[work] is None, f"setup work path remains after cancellation: {work}")
+    print("Installer unchanged, temporary executable and work directory absent", temporary)
 
 
 def main():
