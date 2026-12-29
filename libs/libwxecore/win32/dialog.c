@@ -353,6 +353,8 @@ static int placed(u32 h, const WindowPos *place) {
 #include "print_window.h"
 u32 __stdcall BeginPaint(u32, void *);
 int __stdcall EndPaint(u32, const void *);
+u32 __stdcall GetFocus(void);
+u32 __stdcall SetFocus(u32);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x47) return placed(h, PTR(l));
     if (msg == 0x0c) return wxe_call(0x120, h, l, 0, 0); // SetWindowText would send it again
@@ -362,6 +364,10 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x0f) {
         u32 paint[16]; // PAINTSTRUCT
         if (BeginPaint(h, paint)) EndPaint(h, paint);
+        return 0;
+    }
+    if (msg == 0x06) { // An activated window gets the keyboard, unless a control has it
+        if (wxe_focus_activated((u16)w && !(w >> 16))) SetFocus(h);
         return 0;
     }
     if (msg == 0x14) return wxe_default_erase(h, w);
@@ -488,7 +494,10 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     if (!before && show > 0 && show <= 10 && !(0xc5 >> show & 1)) wxe_first_shown(hwnd);
     return before;
 }
-u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
+u32 WIN(GetFocus, 0) GetFocus(void) {
+    const u32 control = wxe_call(0x156, 0, 0, 0, 0);
+    return control ? control : wxe_focus_root();
+}
 uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
     const u32 before = GetFocus();
