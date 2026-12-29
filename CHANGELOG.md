@@ -44,7 +44,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
-- macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569).
 - macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569). Alacritty and kitty now open a window with a shell (#2224).
 - macOS programs with a dialog that waits for an answer now receive keys and clicks from the start. **calibre 9.21.0 for Mac** finishes its first setup, shows the library and opens a book from it (#2224).
 
