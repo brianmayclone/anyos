@@ -17,6 +17,7 @@
 //! Integration tests receive a shared [`IntegrationCtx`] that carries the
 //! results of earlier init phases (e.g. the parsed ACPI tables).
 
+pub mod fuse_tests;
 pub mod hardware_tests;
 pub mod scheduler_tests;
 pub mod stability_tests;
@@ -73,6 +74,7 @@ fn get_context() -> IntegrationCtx {
 /// All registered integration test suites.
 static ALL_INTEGRATION_SUITES: &[&TestSuite] = &[
     &scheduler_tests::SUITE,
+    &fuse_tests::SUITE,
     &hardware_tests::SUITE,
     &stability_tests::SUITE,
 ];
