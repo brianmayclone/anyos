@@ -895,6 +895,33 @@ extra steps, so it stays with the clock.
 `forger_lava` how lava flows, cools, burns and meets water, and a whole eruption.
 `forger_net.rs` checks that a guest goes to a volcano and sees it erupt.
 
+### Detached lava (#2653)
+
+With `scenes`, run `--showcase --fps-log --spill --hour=17 --size=800x600`.
+At two seconds three individual lava blocks drop into stepped channels.
+Water borders the last channel. Check the sum of `liquid` and `basalt`
+in every spill report from that point onward. It should stay at three
+through cooling. The advance is the furthest horizontal displacement
+across the channels, in blocks.
+
+In the original simulation the very first step turned one falling block
+into two and a stack of three into four. Four host cases now count lava
+and basalt at each of 450 steps. They cover a staircase, a stack meeting
+water, cutting a channel and isolating a pocket on an active slope.
+The stack must produce exactly one hiss. The existing steam effect
+requires at least 20 spray units per burst.
+
+This is a whole-block model. Natural lakes and craters remain sources.
+Supply links and time left before hardening are local to the running
+simulation. Saves retain block changes.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40, software rendering with libgl from
+01fb29d60260), all 26 samples from 2 through 80 seconds accounted for
+three blocks. The first basalt appeared next to water at 7 seconds.
+The furthest drop advanced eight blocks by 8 seconds. The first reports
+with two and three basalt blocks came at 35 and 50 seconds respectively.
+The snapshots show the deposits. They do not resolve the steam burst.
+
 ## Hunting
 
 `--showcase --hunt` stands before a herd of deer and boars, draws the bow with the

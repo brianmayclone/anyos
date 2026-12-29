@@ -73,6 +73,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--ship") {
         s.demo = Some(demo::ride::ship(s));
     }
+    if has(opts, "--spill") {
+        s.demo = Some(demo::volcano::spill(s));
+    }
     if has(opts, "--volcano") {
         s.demo = Some(demo::volcano::volcano(s));
     }
