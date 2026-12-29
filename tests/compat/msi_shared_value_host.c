@@ -94,6 +94,14 @@ int main(void) {
     CHECK(drop(MACHINE, system_path, X64, 1) == SHARED_KEEP);
     CHECK(drop(MACHINE, system_path, X86, 1) == SHARED_KEEP);
     CHECK(drop(MACHINE, system_path, X64, 1) == SHARED_DELETE && empty());
+    // Only the 32-bit list has one, and a failed write takes back the new
+    // claim without touching the old one.
+    unsigned one = 1;
+    CHECK(!RegSetValueExW(key, lists[0][0].id, 0, 4, &one, 4));
+    CHECK(add(MACHINE, system_path, X86, 0) == SHARED_KEEP && drop(MACHINE, system_path, X86, 0) == SHARED_KEEP);
+    CHECK(!lists[0][0].count && lists[1][0].count == 1);
+    CHECK(drop(MACHINE, system_path, X64, 0) == SHARED_KEEP && drop(MACHINE, system_path, X86, 0) == SHARED_DELETE);
+    CHECK(empty());
     // HKLM\SOFTWARE is there for each width, and their claims are separate.
     CHECK(add(MACHINE, software, X86, 0) == SHARED_KEEP);
     CHECK(drop(MACHINE, software, X64, 0) == SHARED_DELETE);
