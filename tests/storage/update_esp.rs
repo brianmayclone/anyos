@@ -416,3 +416,78 @@ fn cross_linked_bootloader_backup_cannot_be_deleted() {
     assert!(load().is_err());
     assert_eq!(WRITES.get(), 0);
 }
+
+/// Entries of one long name: (number with the mark of the last one, text)
+fn long_name(at: usize, parts: &[(u8, &[u8; 13])], short: &[u8; 11]) {
+    let sum = short.iter().fold(0u8, |sum, c| sum.rotate_right(1).wrapping_add(*c));
+    DISK.with_borrow_mut(|d| {
+        for (i, (seq, text)) in parts.iter().enumerate() {
+            let e = &mut d[at + i * 32..][..32];
+            e.fill(0);
+            (e[0], e[11], e[13]) = (*seq, 0x0f, sum);
+            for (c, o) in text.iter().zip([1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30]) {
+                e[o] = *c;
+            }
+        }
+    });
+    slot(at + parts.len() * 32, short, 0x20, 0, 0);
+}
+
+#[test]
+fn damaged_long_names_fall_back_to_the_short_name() {
+    const X: &[u8; 13] = b"xxxxxxxxxxxxx";
+    let short = b"SHORT   TXT";
+    let at = SYSTEM_DIR + 32;
+    let shown = || {
+        let esp = load().unwrap();
+        let fs = esp.reader("/System").unwrap();
+        // Both ways to read a name
+        assert!(fs.lookup("/System/short.txt").is_ok());
+        let _ = fs.lookup("/System/not-there");
+        let dir = fs.lookup("/System").unwrap().0;
+        fs.read_dir(dir).unwrap().into_iter().map(|e| e.name).collect::<Vec<_>>()
+    };
+    let bad: [&[(u8, &[u8; 13])]; 7] = [
+        &[(0x7f, X)],                           // 63 parts
+        &[(0x55, X)],                           // 21 parts, one more than possible
+        &[(0x40, X)],                           // number 0
+        &[(0x43, X), (1, X)],                   // one is missing
+        &[(0x42, X), (2, X)],                   // twice the same
+        &[(0x42, X)],                           // ends too early
+        &[(0x42, X), (1, X), (1, X)],           // one too many
+    ];
+    for parts in bad {
+        fixture();
+        long_name(at, parts, short);
+        let names = shown();
+        assert!(names.iter().any(|n| n.eq_ignore_ascii_case("short.txt")), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("xxx")), "{names:?}");
+    }
+    // 63 parts are announced and the last 20 are there. The root has room for them.
+    fixture();
+    let mut parts = vec![(0x7f, X)];
+    parts.extend((1..21).rev().map(|seq| (seq, X)));
+    long_name(ROOT + 64, &parts, short);
+    let esp = load().unwrap();
+    let fs = esp.reader("/").unwrap();
+    assert!(fs.lookup("/short.txt").is_ok());
+    assert!(fs.read_dir(0).unwrap().iter().any(|e| e.name.eq_ignore_ascii_case("short.txt")));
+    // The longest one that is valid: 20 parts, 255 letters
+    fixture();
+    let end = b"xxxxxxxx\0\xff\xff\xff\xff";
+    let mut parts = vec![(0x54, end)];
+    parts.extend((1..20).rev().map(|seq| (seq, X)));
+    long_name(ROOT + 64, &parts, short);
+    let esp = load().unwrap();
+    let names = esp.reader("/").unwrap().read_dir(0).unwrap();
+    assert!(names.iter().any(|e| e.name == "x".repeat(255)));
+}
+
+#[test]
+fn a_folder_in_a_circle_ends() {
+    fixture();
+    link(4, 4);
+    let fs = fat::FatFs::new(1, 2048).unwrap();
+    let dir = fs.lookup("/System").unwrap().0;
+    assert!(fs.read_dir(dir).is_err());
+}

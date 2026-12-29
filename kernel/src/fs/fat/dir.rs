@@ -2,9 +2,7 @@
 
 use super::bpb::{ATTR_ARCHIVE, ATTR_DIRECTORY, ATTR_LONG_NAME, ATTR_VOLUME_ID};
 use super::datetime::{current_dos_datetime, dos_datetime_to_unix};
-use super::lfn::{
-    lfn_checksum, lfn_extract_chars, lfn_name_matches, lfn_to_string, make_lfn_entries, needs_lfn,
-};
+use super::lfn::{lfn_name_matches, lfn_to_string, make_lfn_entries, needs_lfn, LongName};
 use super::{FatFs, FatType};
 use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::FsError;
@@ -53,6 +51,10 @@ impl FatFs {
             let mut result = Vec::new();
             let mut cur = start;
             loop {
+                // The most that a directory may have. More is a chain in a circle.
+                if result.len() >= 65536 * 32 {
+                    return Err(FsError::IoError);
+                }
                 let mut cbuf = vec![0u8; cluster_size as usize];
                 self.read_cluster(cur, &mut cbuf)?;
                 result.extend_from_slice(&cbuf);
@@ -141,10 +143,7 @@ impl FatFs {
     /// Find a directory entry by name in a raw directory buffer.
     /// Supports both 8.3 names and VFAT long filenames.
     pub(crate) fn find_entry_in_buf(&self, buf: &[u8], name: &str) -> Option<FoundEntry> {
-        let mut lfn_chars = [0u16; 260];
-        let mut lfn_len: usize = 0;
-        let mut lfn_chksum: u8 = 0;
-        let mut lfn_valid = false;
+        let mut long = LongName::new();
         let mut lfn_start_offset: Option<usize> = None;
 
         let mut i = 0;
@@ -154,8 +153,7 @@ impl FatFs {
                 break;
             }
             if first_byte == 0xE5 {
-                lfn_valid = false;
-                lfn_start_offset = None;
+                long.clear();
                 i += 32;
                 continue;
             }
@@ -163,57 +161,26 @@ impl FatFs {
             let attr = buf[i + 11];
 
             if attr == ATTR_LONG_NAME {
-                let seq = buf[i] & 0x3F;
-                let is_last = buf[i] & 0x40 != 0;
-                let chksum = buf[i + 13];
-
-                if is_last {
-                    lfn_chars = [0xFFFF; 260];
-                    lfn_chksum = chksum;
-                    lfn_valid = true;
-                    lfn_len = seq as usize * 13;
+                if long.add(&buf[i..i + 32]) {
                     lfn_start_offset = Some(i);
-                } else if !lfn_valid || chksum != lfn_chksum {
-                    lfn_valid = false;
-                    lfn_start_offset = None;
-                }
-
-                if lfn_valid && seq > 0 {
-                    let chars = lfn_extract_chars(&buf[i..i + 32]);
-                    let start = (seq as usize - 1) * 13;
-                    for j in 0..13 {
-                        if start + j < 260 {
-                            lfn_chars[start + j] = chars[j];
-                        }
-                    }
                 }
                 i += 32;
                 continue;
             }
 
             if attr & ATTR_VOLUME_ID != 0 {
-                lfn_valid = false;
-                lfn_start_offset = None;
+                long.clear();
                 i += 32;
                 continue;
             }
 
             // Regular 8.3 entry -- check for match
-            let mut matches = false;
-
-            if lfn_valid {
-                if lfn_checksum(&buf[i..i + 11]) == lfn_chksum {
-                    matches = lfn_name_matches(&lfn_chars, lfn_len, name);
-                }
-            }
-
-            if !matches {
-                matches = self.name_matches(&buf[i..i + 11], name);
-            }
-
-            let current_lfn_start = lfn_start_offset;
-            lfn_valid = false;
-            lfn_start_offset = None;
+            let short = &buf[i..i + 11];
+            let name_long = long.of(short);
+            let matches = name_long.is_some_and(|chars| lfn_name_matches(chars, name))
+                || self.name_matches(short, name);
+            let current_lfn_start = name_long.and(lfn_start_offset);
+            long.clear();
 
             if matches {
                 let cluster_lo = u16::from_le_bytes([buf[i + 26], buf[i + 27]]) as u32;
@@ -243,10 +210,7 @@ impl FatFs {
     // =================================================================
 
     fn parse_dir_entries(&self, buf: &[u8], entries: &mut Vec<DirEntry>) {
-        let mut lfn_chars = [0u16; 260];
-        let mut lfn_len: usize = 0;
-        let mut lfn_chksum: u8 = 0;
-        let mut lfn_valid = false;
+        let mut long = LongName::new();
 
         let mut i = 0;
         while i + 32 <= buf.len() {
@@ -255,7 +219,7 @@ impl FatFs {
                 break;
             }
             if first_byte == 0xE5 {
-                lfn_valid = false;
+                long.clear();
                 i += 32;
                 continue;
             }
@@ -263,46 +227,23 @@ impl FatFs {
             let attr = buf[i + 11];
 
             if attr == ATTR_LONG_NAME {
-                let seq = buf[i] & 0x3F;
-                let is_last = buf[i] & 0x40 != 0;
-                let chksum = buf[i + 13];
-
-                if is_last {
-                    lfn_chars = [0xFFFF; 260];
-                    lfn_chksum = chksum;
-                    lfn_valid = true;
-                    lfn_len = seq as usize * 13;
-                } else if !lfn_valid || chksum != lfn_chksum {
-                    lfn_valid = false;
-                }
-
-                if lfn_valid && seq > 0 {
-                    let chars = lfn_extract_chars(&buf[i..i + 32]);
-                    let start = (seq as usize - 1) * 13;
-                    for j in 0..13 {
-                        if start + j < 260 {
-                            lfn_chars[start + j] = chars[j];
-                        }
-                    }
-                }
+                long.add(&buf[i..i + 32]);
                 i += 32;
                 continue;
             }
 
             if attr & ATTR_VOLUME_ID != 0 {
-                lfn_valid = false;
+                long.clear();
                 i += 32;
                 continue;
             }
 
             // Regular 8.3 entry -- use LFN if valid, otherwise 8.3
-            let name = if lfn_valid && lfn_checksum(&buf[i..i + 11]) == lfn_chksum {
-                lfn_to_string(&lfn_chars, lfn_len)
-            } else {
-                self.parse_83_name(&buf[i..i + 11])
+            let name = match long.of(&buf[i..i + 11]) {
+                Some(chars) => lfn_to_string(chars),
+                None => self.parse_83_name(&buf[i..i + 11]),
             };
-
-            lfn_valid = false;
+            long.clear();
 
             if name == "." || name == ".." {
                 i += 32;
