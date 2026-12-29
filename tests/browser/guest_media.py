@@ -60,14 +60,17 @@ def check_pause_audio(samples):
 def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
-        samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
+        samples = array.array("h", wav.readframes(wav.getnframes()))
+    if silent_autoplay:
+        frames, partial = divmod(len(samples), 2)
+        check(not partial and frames >= 5.9 * 48000, "missing muted PCM packets")
+        peak = max(map(abs, samples))
+        print(f"Muted AC97 capture: {frames} stereo frames, peak {peak}")
+        check(peak <= 100, "script unmuted autoplay without a click")
+        return
+    samples = samples[::2]
     # Remove silence due to AC97 startup and shutdown only.
     active = [i for i in range(0, len(samples), 480) if max(map(abs, samples[i:i+480])) > 100]
-    if silent_autoplay:
-        check(len(samples) >= 5.9 * 48000, "missing muted PCM packets")
-        check(not active, "script unmuted autoplay without a click")
-        print("Verified silent AC97 playback without user activation")
-        return
     if volume:
         # Measure well inside each plateau so the JS update interval and
         # prequeued device buffer do not affect the amplitude comparison.

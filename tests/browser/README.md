@@ -1098,3 +1098,19 @@ the old first estimate to 160.15 ms. The revised estimates stayed
 unchanged for all 12 pulses. This demonstrates sensitivity to early
 observations. The earlier 94 ms run did not record file sizes, so its
 cause remains unknown.
+
+### Muted autoplay without a click (#2164, #771)
+
+Run `guest_media.py --silent-autoplay` with the local WebM fixture. The
+page starts the video muted and sets `muted = false` when the play
+promise resolves. The test sends no click. It checks at least 5.9 s
+of complete stereo frames at 48 kHz and an absolute peak of at most
+100 across both channels. The host regression places a single sample
+of −101 at the end of the right channel. The old check missed it.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40, two virtual CPUs), Surf 0.6.8499 with
+libanyui 14a76424cf9d presented all 180 frames. The largest gap was
+49 ms. The final position and duration were both 6.008 s. The player
+submitted 288,000 PCM frames. All 288,003 stereo frames captured by
+AC97 contained zeros on both channels. This checks the captured output
+for this local video. It does not measure sound during a seek pause.

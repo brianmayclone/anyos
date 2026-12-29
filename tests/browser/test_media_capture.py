@@ -6,7 +6,20 @@ import wave
 from pathlib import Path
 
 from guest_av_sync import tones
-from guest_media import check_pause_audio
+from guest_media import check_audio, check_pause_audio
+
+
+class MutedPlaybackTest(unittest.TestCase):
+    def test_right_channel_at_end_of_muted_capture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "muted.wav"
+            samples = array.array("h", [0]) * (6 * 48_000 * 2)
+            samples[-1] = -101
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((2, 2, 48_000, 0, "NONE", "not compressed"))
+                wav.writeframes(samples)
+            with self.assertRaisesRegex(RuntimeError, "unmuted autoplay"):
+                check_audio(path, seek=False, stall=False, volume=False, silent_autoplay=True)
 
 
 class PauseAudioTest(unittest.TestCase):
