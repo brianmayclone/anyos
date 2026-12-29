@@ -325,8 +325,23 @@ impl Renderer {
         let traced = self.traced.light(self.block_program, view.as_ref(), width, height, now);
         self.bind_terrain(eye, frame.shadows_ready);
         self.phases.mark(3);
+        // Snow buries the grass.
+        let above = 0.4 * (1.0 - self.weather.snow * 1.4).max(0.0);
+        let thick = if above > 0.0 && self.turf.grows() { 1.0 / self.turf.reach()[0] } else { 0.0 };
+        let below = gl::get_uniform_location(self.block_program, "uBelowTurf");
+        gl::uniform1f(below, thick);
         self.draw_chunk_group(cam_x, cam_z, &mvp, Kind::Terrain);
+        gl::uniform1f(below, 0.0);
         self.foliage.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
+        if above > 0.0 {
+            let turf = gl::get_uniform_location(self.block_program, "uTurf");
+            let [none, span] = self.turf.reach();
+            gl::uniform3f(turf, none, span, 0.4 - above);
+            gl::disable(gl::GL_CULL_FACE);
+            self.turf.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
+            gl::enable(gl::GL_CULL_FACE);
+            gl::uniform3f(turf, 0.0, 0.0, 0.0);
+        }
         self.phases.mark(11);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.

@@ -186,6 +186,7 @@ pub struct Renderer {
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
+    turf: foliage::Foliage,
     /// Draws what water mirrors, and the water that shows it. Made for the
     /// first picture that needs it.
     mirror: Option<(mirror::Mirror, Water)>,
@@ -387,6 +388,7 @@ impl Renderer {
         }
         self.chunk_vbos.clear();
         self.foliage.clear();
+        self.turf.clear();
         self.surface.chunks.clear();
         self.shade.forget();
         self.surface.origin = None;
@@ -412,6 +414,7 @@ impl Renderer {
         }
         let key = (cx, cz);
         self.foliage.changed(key);
+        self.turf.changed(key);
         self.skies.take(key, mesh.sky);
         self.lamps.changed(cx, cz);
         self.shade.changed(cx, cz);
@@ -458,9 +461,12 @@ impl Renderer {
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
         if self.post.is_some() && self.leaves && !self.bare {
-            self.foliage.grow(world, eye, self.fog_distance >= 190.0);
+            let wide = self.fog_distance >= 190.0;
+            self.foliage.grow(world, eye, wide);
+            self.turf.grow(world, eye, wide);
         } else {
             self.foliage.clear();
+            self.turf.clear();
         }
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }

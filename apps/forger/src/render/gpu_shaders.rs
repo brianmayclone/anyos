@@ -13,6 +13,7 @@ uniform mat4 uLightMVP;
 uniform vec3 uWind;
 uniform vec3 uEye;
 uniform vec3 uMorph;
+uniform vec3 uTurf;
 uniform vec3 uSunDir;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
@@ -43,6 +44,12 @@ void main() {
         float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
         float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
         place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
+        // Blades sink into the ground with the distance, each at its own, see
+        // mesh/turf.rs.
+        if (uTurf.x > 0.0) {
+            float ends = uTurf.x - uTurf.y * sqrt(clamp((aTranslucency - 0.3) * 8.3333333, 0.0, 1.0));
+            place.y -= uTurf.z + 0.4 * clamp((length(aPosition - uEye) - ends) * 0.25 + 1.0, 0.0, 1.0);
+        }
     }
     vec4 world = vec4(place, 1.0);
     gl_Position = uMVP * world;
@@ -136,6 +143,7 @@ uniform vec4 uLamp7;
 uniform sampler2D uFlood;
 uniform vec3 uFloodFrom;
 uniform float uStill;
+uniform float uBelowTurf;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
@@ -197,6 +205,11 @@ void main() {
     }
     vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);
     vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);
+    // A blade of grass has one colour, not the pattern of the whole meadow.
+    if (vTexCoord.x < 0.0 && vSurface.y > 0.25 && vSurface.y < 0.43) {
+        tex.rgb = mix(vec3(0.33, 0.53, 0.17), tex.rgb, 0.35);
+        material.rg = vec2(0.5, 0.5);
+    }
     vec3 relief = material.rgb * 2.0 - 1.0;
     float near = clamp(1.3 - vSurface.z * 0.03, 0.0, 1.0);
     vec3 bumped = normalize(right * relief.x * 1.5 * near + down * relief.y * 1.5 * near + n);
@@ -215,6 +228,9 @@ void main() {
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
     vec3 dyed = dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb * (vec3(1.0) + vec3(0.7, -0.5, 0.2) * (wide - 0.43));
     albedo = mix(albedo, dyed, green * tone.a);
+    // Between the blades of grass it is darker, see mesh/turf.rs.
+    float deep = n.y > 0.5 && vSurface.y > -0.01 && vSurface.y < 0.09 && uBelowTurf > 0.0 ? clamp(1.0 - vSurface.z * uBelowTurf, 0.0, 1.0) : 0.0;
+    albedo *= 1.0 - 0.45 * green * deep;
     // Rain and snow reach only what lies open.
     float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
@@ -1097,8 +1113,13 @@ void main() {
     float torn = texture2D(uVariation, fract(vWorld.xz * 0.19 + vec2(a, b) * 0.012)).r;
     float bubbles = texture2D(uVariation, fract(vWorld.zx * 0.83 + uTime * 0.25)).r;
     float beach = vShore + (torn - 0.45) * 0.55 + 0.10 * sin(uTime * 9.0 + torn * 7.0);
-    float line = clamp((beach - 0.66) * 7.0, 0.0, 1.0);
-    float foam = line * (0.45 + 0.75 * bubbles) * clamp(vShore * 8.0, 0.0, 1.0);
+    float fine = texture2D(uVariation, fract(vWorld.xz * 3.1 - uTime * 0.31831)).r;
+    float lace = clamp((bubbles * 0.45 + fine * 0.55 - 0.4) * 5.0, 0.0, 1.0);
+    // A narrow rim at the land, and the last wave that rolls towards it.
+    float line = clamp((beach - 0.86) * 6.0, 0.0, 1.0);
+    float roll = fract(uTime * 1.4323945 + torn * 0.7);
+    float wave = clamp(1.0 - abs(vShore + (torn - 0.45) * 0.4 - 0.15 - roll * 0.8) * 11.0, 0.0, 1.0) * roll * (1.0 - roll) * 3.0;
+    float foam = max(line * (0.3 + 0.6 * lace), wave * lace) * clamp(vShore * 8.0, 0.0, 1.0);
     // In a strong wind the crests break and leave streaks behind.
     float broken = texture2D(uVariation, fract(vWorld.xz * vec2(0.031, 0.083) + vec2(uTime * 0.12, 0.0))).r;
     float cap = clamp((vCrest.x - 0.16 + (broken - 0.45) * 0.9 + (bubbles - 0.45) * 0.45) * 3.2, 0.0, 1.0);

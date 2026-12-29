@@ -1409,6 +1409,37 @@ fn leaves_cover_the_crowns_evenly() {
     assert!(leaves(&scene, 0, 0, EACH).is_empty());
 }
 
+/// Blades stand on grass alone, thin out in order, and none grows on snow,
+/// below a block or where the land is too steep.
+#[test]
+fn blades_cover_the_meadow_evenly() {
+    use mesh::turf::{blades, CORNERS, EACH};
+    const N: usize = mesh::FLOATS_PER_VERTEX;
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        chunk.set(x, 5, z, if x < 8 { block::GRASS } else { block::SNOW });
+    }
+    chunk.survey();
+    chunk.set(3, 6, 3, block::STONE);
+    scene.chunks.insert((0, 0), chunk);
+    let few = blades(&scene, 0, 0, 4);
+    assert_eq!(few.len() % (127 * CORNERS * N), 0);
+    assert_eq!(few.len() / N / CORNERS, 127 * 4);
+    let all = blades(&scene, 0, 0, EACH);
+    assert_eq!(all[..few.len()], few);
+    let mut last = 0.0;
+    for blade in all.chunks_exact(CORNERS * N) {
+        let foot = [blade[0], blade[1], blade[2]];
+        assert!(foot[0] < 8.1 && (5.9..6.1).contains(&foot[1]), "{foot:?}");
+        assert!(!((3.1..3.9).contains(&foot[0]) && (3.1..3.9).contains(&foot[2])));
+        assert!(blade[2 * N + 1] - foot[1] < 0.75);
+        let order = blade[9];
+        assert!((0.3..0.421).contains(&order) && order >= last);
+        last = order;
+    }
+}
+
 /// A cactus beside a steep slope is still a cactus, and no hole opens there.
 #[test]
 fn cacti_grow_on_steep_slopes() {

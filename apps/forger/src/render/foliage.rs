@@ -1,22 +1,33 @@
-//! Leaves of the crowns around the eye. The closer a chunk is, the more of
-//! its leaves are drawn, so that none ever appears all at once.
+//! Leaves of the crowns and blades of grass around the eye. The closer a chunk
+//! is, the more of them are drawn, so that none ever appears all at once.
 
 use alloc::collections::BTreeMap;
 
 use crate::math::V3;
-use crate::mesh::foliage::{leaves, CORNERS, EACH};
-use crate::mesh::{in_view, FLOATS_PER_VERTEX};
+use crate::mesh::{foliage, in_view, turf, FLOATS_PER_VERTEX};
 use crate::world::World;
 use libgl_client as gl;
 
-/// Blocks within which all leaves are seen, and beyond which there are none.
+/// Blocks within which all of it is seen.
 const ALL: f32 = 4.0;
-const NONE: f32 = 38.0;
-/// The same for cards that draw the exact land up to 200 m.
-const WIDE: f32 = 92.0;
-/// A chunk farther than this has only the first leaves of each face.
-const CLOSE: f32 = 36.0;
-const FEW: usize = 6;
+
+/// What grows, and how far it is seen.
+pub struct Kind {
+    grow: fn(&World, i32, i32, usize) -> alloc::vec::Vec<f32>,
+    corners: usize,
+    /// How many there are at each face or block.
+    each: usize,
+    /// Blocks beyond which there are none, also for cards that draw the exact
+    /// land up to 200 m.
+    none: f32,
+    wide: f32,
+    /// A chunk farther than this has only so many at each place.
+    close: f32,
+    few: usize,
+}
+
+pub const LEAVES: Kind = Kind { grow: foliage::leaves, corners: foliage::CORNERS, each: foliage::EACH, none: 38.0, wide: 92.0, close: 36.0, few: 6 };
+pub const TURF: Kind = Kind { grow: turf::blades, corners: turf::CORNERS, each: turf::EACH, none: 15.0, wide: 44.0, close: 16.0, few: 36 };
 
 struct Patch {
     vbo: u32,
@@ -28,8 +39,8 @@ struct Patch {
     full: bool,
 }
 
-#[derive(Default)]
 pub struct Foliage {
+    kind: Kind,
     patches: BTreeMap<(i32, i32), Patch>,
     wide: bool,
 }
@@ -48,6 +59,10 @@ pub fn share(far: f32, none: f32) -> f32 {
 }
 
 impl Foliage {
+    pub fn new(kind: Kind) -> Self {
+        Self { kind, patches: BTreeMap::new(), wide: false }
+    }
+
     pub fn changed(&mut self, key: (i32, i32)) {
         if let Some(p) = self.patches.get_mut(&key) {
             p.stale = true;
@@ -60,7 +75,16 @@ impl Foliage {
     }
 
     fn none(&self) -> f32 {
-        if self.wide { WIDE } else { NONE }
+        if self.wide { self.kind.wide } else { self.kind.none }
+    }
+
+    pub fn grows(&self) -> bool {
+        !self.patches.is_empty()
+    }
+
+    /// For the shader, see `uTurf`: how far the first and the last one is seen.
+    pub fn reach(&self) -> [f32; 2] {
+        [self.none(), self.none() - ALL]
     }
 
     /// Make the leaves of the closest chunk without them, one for a picture.
@@ -80,12 +104,12 @@ impl Foliage {
             .flat_map(|i| (-reach..=reach).map(move |k| (x + i, z + k)))
             .filter(|key| {
                 let far = far(*key, eye);
-                far < none && world.chunks.contains_key(key) && self.patches.get(key).is_none_or(|p| p.stale || !p.full && far < CLOSE)
+                far < none && world.chunks.contains_key(key) && self.patches.get(key).is_none_or(|p| p.stale || !p.full && far < self.kind.close)
             })
             .min_by(|a, b| far(*a, eye).total_cmp(&far(*b, eye)));
         let Some(key) = next else { return };
-        let full = !wide || far(key, eye) < CLOSE + 4.0;
-        let mesh = leaves(world, key.0, key.1, if full { EACH } else { FEW });
+        let full = !wide || far(key, eye) < self.kind.close + 4.0;
+        let mesh = (self.kind.grow)(world, key.0, key.1, if full { self.kind.each } else { self.kind.few });
         let old = self.patches.remove(&key).map_or(0, |p| p.vbo);
         let mut ids = [old];
         if mesh.is_empty() {
@@ -101,17 +125,17 @@ impl Foliage {
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &mesh, gl::GL_STATIC_DRAW);
         }
         let high = mesh.chunks_exact(FLOATS_PER_VERTEX).map(|v| v[1]).fold(0.0, f32::max);
-        self.patches.insert(key, Patch { vbo: ids[0], leaves: (mesh.len() / FLOATS_PER_VERTEX / CORNERS) as u32, high, stale: false, full });
+        self.patches.insert(key, Patch { vbo: ids[0], leaves: (mesh.len() / FLOATS_PER_VERTEX / self.kind.corners) as u32, high, stale: false, full });
     }
 
     /// Hand over the buffers in view, with the number of corners to draw.
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, mut each: impl FnMut(u32, i32)) {
         for (key, p) in self.patches.iter().filter(|(_, p)| p.leaves > 0) {
             let low = [(key.0 * 16 - 1) as f32, 0.0, (key.1 * 16 - 1) as f32];
-            let all = p.leaves as f32 * if p.full { 1.0 } else { EACH as f32 / FEW as f32 };
+            let all = p.leaves as f32 * if p.full { 1.0 } else { self.kind.each as f32 / self.kind.few as f32 };
             let count = (all * share(far(*key, eye), self.none())).min(p.leaves as f32) as i32;
             if count > 0 && in_view(mvp, low, [low[0] + 18.0, p.high, low[2] + 18.0]) {
-                each(p.vbo, count * CORNERS as i32);
+                each(p.vbo, count * self.kind.corners as i32);
             }
         }
     }
