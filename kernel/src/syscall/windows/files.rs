@@ -1288,6 +1288,9 @@ pub(super) fn make_directory(name: &str, requested: Option<u16>) -> Result<u64, 
     // Programs create a path level by level and rely on 183 for the levels that
     // exist, also below a folder in which they may not create anything.
     let refused = || if path != WXE_DRIVE_C_ROOT && vfs::stat(&path).is_ok() { 183u32 } else { 5 };
+    if vfs::protected::setup_adds(&path) {
+        return vfs::windows_shared::setup_folder(&path, false).map(|_| 1).map_err(file_error);
+    }
     let inherited = checked_parent(&path, true, true)
         .map_err(|e| if matches!(e, FsError::NotFound) { 3 } else { refused() })?;
     if requested.is_some() {
@@ -1414,7 +1417,11 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
     if name.is_empty() {
         return Err(3);
     }
-    let path = edit_path(&name, false)?;
+    let path = valid_path(&name)?;
+    let setup = vfs::protected::setup_adds(&path);
+    if !setup {
+        may_edit(&path, false)?;
+    }
     let mut buf = [0u8; 512];
     let len = crate::task::scheduler::current_thread_cwd(&mut buf);
     if path.as_bytes().eq_ignore_ascii_case(&buf[..len]) {
@@ -1425,6 +1432,9 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
         FsError::NotADirectory => 267,
         _ => file_error(e),
     };
+    if setup {
+        return vfs::windows_shared::setup_folder(&path, true).map(|_| 1).map_err(removal_error);
+    }
     let stat = vfs::stat(&path).map_err(removal_error)?;
     if stat.is_symlink {
         return Err(5);

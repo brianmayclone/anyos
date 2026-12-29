@@ -5,7 +5,7 @@
 use super::*;
 use crate::task::users::windows_setup::{GID, UID};
 
-const DRIVE: &str = "/System/var/wxe/drive_c";
+pub(super) const DRIVE: &str = "/System/var/wxe/drive_c";
 const SHARED: [&str; 4] = ["Windows", "Program Files", "Program Files (x86)", "ProgramData"];
 
 /// How far the start of the system is with the libraries of Windows programs,
@@ -117,5 +117,46 @@ fn adopt_folder(folder: &str) -> Result<Option<crate::fs::exfat::adopt::Adopted>
         }
         _ if folder == DRIVE => Err(FsError::NotSupported),
         _ => Ok(None),
+    }
+}
+
+/// Only the two directory syscalls can ask for this exception to the rights of C:.
+/// Stay on the system volume and check the actual entry under the mutation lock.
+pub(crate) fn setup_folder(path: &str, remove: bool) -> Result<(), FsError> {
+    let denied = FsError::PermissionDenied;
+    if !protected::setup_adds(path) || !matches!(tmpfs::route(path), tmpfs::Route::Native) {
+        return Err(denied);
+    }
+    confinement::change(path)?;
+    if remove {
+        protected::replace(path)?;
+        foreign::delete(path)?;
+    } else {
+        foreign::create(path)?;
+    }
+    let _change = file_bind::changing(path, None)?;
+    let Some(DetachedMkdir { backend: DetachedMkdirBackend::ExFat(driver), name, system: true, .. })
+        = prepare_detached_mkdir(path)? else { return Err(denied) };
+    let mut fs = driver.lock_inner();
+    let dir = fs.folder(DRIVE)?;
+    if dir.file_type != FileType::Directory || dir.is_symlink {
+        return Err(denied);
+    }
+    let cluster = crate::fs::exfat::decode_inode(dir.inode).0;
+    if remove {
+        // lookup_in_dir does not follow the leaf. delete_file checks emptiness
+        // before removing anything, still holding this same volume lock.
+        let (_, kind, _, link, owner, ..) = fs.lookup_in_dir(cluster, &name)?;
+        if !protected::setup_removes(path, owner, kind == FileType::Directory, link) {
+            return Err(denied);
+        }
+        fs.delete_file(cluster, &name)
+    } else {
+        match fs.lookup_in_dir(cluster, &name) {
+            Err(FsError::NotFound) => (),
+            Ok(_) | Err(FsError::HardLink(_)) => return Err(FsError::AlreadyExists),
+            Err(error) => return Err(error),
+        }
+        fs.create_dir_with_mode(cluster, &name, Some(0xf11), (UID, GID)).map(|_| ())
     }
 }
