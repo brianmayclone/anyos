@@ -18,6 +18,7 @@ mod attributes;
 mod boxes;
 mod children;
 mod dispatch;
+mod input_selection;
 mod links;
 mod reflected;
 mod script_elements;
@@ -901,6 +902,9 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
     if matches!(tag_name.as_str(), "VIDEO" | "AUDIO") {
         install_reflected_accessors(&mut obj, &["loop"]);
         super::media::install_volume(&mut obj, !read_attribute(vm, node_id, "muted").is_null());
+    }
+    if tag_name == "INPUT" {
+        obj.set("setSelectionRange".into(), native_fn("setSelectionRange", input_selection::set_range));
     }
     // Additional form properties (HTML §4.10).
     if matches!(tag_name.as_str(), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON" | "FORM") {

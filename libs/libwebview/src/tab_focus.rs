@@ -442,6 +442,14 @@ impl WebView {
             if !control.has_focus() {
                 control.focus();
             }
+            // Native focus selects all. Restore the page's requested caret
+            // only after that operation, including on cancelled keydown.
+            if matches!(
+                field.kind,
+                FormFieldKind::TextInput | FormFieldKind::Password
+            ) {
+                self.apply_input_selection(node, field.control_id);
+            }
         } else {
             let tiles = self.tile_canvas_ids();
             if !tiles.iter().any(|&id| ui::Control::from_id(id).has_focus()) {

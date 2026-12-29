@@ -599,6 +599,9 @@ impl WebView {
                 }
             }
             ControlInput::Text => {
+                // A native edit supersedes any older script selection. An
+                // input handler can request a new range on the edited text.
+                self.js_runtime.take_input_selection(node);
                 self.edited_node = Some(node);
                 let key = core::mem::take(&mut self.last_key);
                 let input_type = match key.as_str() {
@@ -629,6 +632,20 @@ impl WebView {
                     }
                     self.dispatch_dom_event_and_apply(node, "keypress", &data);
                 }
+            }
+        }
+        if matches!(kind, FormFieldKind::TextInput | FormFieldKind::Password)
+            && self.node_id_for_control(control_id) == Some(node)
+        {
+            self.apply_input_selection(node, control_id);
+        }
+    }
+
+    pub(crate) fn apply_input_selection(&self, node: usize, control_id: u32) {
+        let control = ui::Control::from_id(control_id);
+        if !self.headless && control.has_focus() {
+            if let Some((start, end)) = self.js_runtime.take_input_selection(node) {
+                control.set_textfield_selection(start, end);
             }
         }
     }

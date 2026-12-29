@@ -532,6 +532,31 @@ stall can also delay the tab switch beyond the task, so a first return
 image already showing run 4 cannot establish the order. These checks
 use local documents only.
 
+## Scripted selection when focus moves to a prefilled input (#2614)
+
+Open [redirected-selection.html](redirected-selection.html) offline.
+Click the instructions and Tab to Move. Type a, then x, then Tab.
+Press Shift+Tab twice to return to Move before each subsequent trial.
+The first six trials use pairs with and without keydown cancellation.
+
+| Initial selection in AöZ | Allowed | Cancelled |
+| --- | --- | --- |
+| End of the assigned value | AöZax | AöZx |
+| Caret before ö | AaxöZ | AxöZ |
+| Only ö selected | AaxZ | AxZ |
+
+In the seventh trial the first input event selects ö after the a is
+inserted. The x should replace ö, leaving AxZa. Check one release of a,
+one change per trial and no button clicks. Repeat the empty input check
+below with the same build.
+
+Surf 0.6.8265 with libanyui 14a76424cf9d on anyOS 0.6.8375
+(6fe6ecbe7f40) passed seven prefilled and eight empty-field trials.
+A separate twelve-case comparison with Chrome 159 included A🙂öZ.
+The UTF-16 range 1–3 selected only 🙂 and 3–4 selected only ö.
+These trials cover synchronous keyboard focus changes in a local
+single-line input.
+
 ## Typing during a focus change (#2604)
 
 Open [redirected-key.html](redirected-key.html) offline. Click the

@@ -469,3 +469,45 @@ fn returning_during_keypress_does_not_rearm_the_original_button() {
         );
     }
 }
+
+#[test]
+fn scripted_selection_uses_utf16_and_is_consumed_once() {
+    let mut page = redirect_to_field("", "", "");
+    let node = page.find_node_by_id("field").unwrap();
+    page.execute_js(&[
+        "const f = document.getElementById('field'); f.value='A🙂öZ'; f.focus()".into(),
+    ]);
+    assert_eq!(page.js_runtime.take_input_selection(node), Some((8, 8)));
+    for (script, start, end) in [
+        ("f.setSelectionRange(3,3)", 5, 5),
+        ("f.setSelectionRange(3,4)", 5, 7),
+        ("f.setSelectionRange(1,3)", 1, 5),
+        ("f.setSelectionRange(1,3,'backward')", 5, 1),
+        ("f.setSelectionRange(4,1)", 1, 1),
+        ("f.setSelectionRange(2,99)", 1, 8),
+        ("f.setSelectionRange(1,3); f.value='A🙂öZ'", 1, 5),
+        ("f.setSelectionRange(1,3); f.value='AöZ'", 4, 4),
+        ("f.setSelectionRange(1,2)", 1, 3),
+    ] {
+        page.execute_js(&[script.into()]);
+        assert_eq!(
+            page.js_runtime.take_input_selection(node),
+            Some((start, end)),
+            "{script}"
+        );
+        assert_eq!(page.js_runtime.take_input_selection(node), None);
+    }
+}
+
+#[test]
+fn reset_forgets_a_pending_input_selection() {
+    let mut page = redirect_to_field("", "", "");
+    let node = page.find_node_by_id("field").unwrap();
+    page.execute_js(&[
+        "const f = document.getElementById('field'); f.value='AöZ'; f.setSelectionRange(1,2)"
+            .into(),
+    ]);
+    page.js_runtime
+        .reset_value(page.dom_val.as_mut().unwrap(), node);
+    assert_eq!(page.js_runtime.take_input_selection(node), None);
+}

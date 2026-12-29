@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focused input</title>
+<style>
+body {font:20px sans-serif}
+button,input {width:160px;height:46px}
+:focus {background:gold}
+pre {font:17px monospace}
+</style>
+<p>Tab to Move, then a, x, Tab. Shift-Tab twice for the next trial.</p>
+<button type="button" id="move">Move</button>
+<input id="field" placeholder="Target">
+<button type="button">Last</button>
+<pre id="report"></pre>
+<script>
+const field = document.getElementById("field");
+const report = document.getElementById("report");
+// Chrome 159.0.8154.112. Compare the resulting text after both keys.
+const trials = [
+  ["end",   false, "AöZa", "AöZax"],
+  ["end",   true,  "AöZ",  "AöZx"],
+  ["caret", false, "AaöZ", "AaxöZ"],
+  ["caret", true,  "AöZ",  "AxöZ"],
+  ["range", false, "AaZ",  "AaxZ"],
+  ["range", true,  "AöZ",  "AxZ"],
+  // After the redirected a, an input listener selects ö for the next key.
+  ["input", false, "AöZa", "AxZa"]
+];
+const rows = [];
+let current, clicks = 0;
+function show() {
+  const lines = ["Each pair shows actual/expected. Even trials cancel a.",
+    "Trial     a keyup    Final        Up   Input  Change"];
+  let passed = 0;
+  for (let i = 0; i < trials.length; i++) {
+    const [mode, cancel, first, final] = trials[i];
+    const row = rows[i];
+    const edits = cancel ? 1 : 2;
+    const ok = row && row.first === first && row.final === final &&
+      row.up === 1 && row.edits === edits && row.changes === 1;
+    if (ok) passed++;
+    const result = !row ? "-" : ok ? "PASS" : row.left ? "FAIL" : "...";
+    lines.push((i + 1) + " " + mode.padEnd(8) +
+      ((row && row.first || "-") + "/" + first).padEnd(11) +
+      ((row && row.final || "-") + "/" + final).padEnd(13) +
+      (row ? row.up : "-") + "/1  " + (row ? row.edits : "-") + "/" + edits +
+      "    " + (row ? row.changes : "-") + "/1     " + result);
+  }
+  lines.push("Matched " + passed + "/7   Button clicks " + clicks + "/0   setSelectionRange " +
+    typeof field.setSelectionRange);
+  if (clicks || (rows.length === trials.length && current.left)) {
+    lines.push(passed === trials.length && !clicks ? "PASS" : "FAIL");
+  }
+  report.textContent = lines.join("\n");
+}
+document.getElementById("move").addEventListener("keydown", event => {
+  if (event.key !== "a" || event.repeat || rows.length === trials.length) return;
+  const [mode, cancel] = trials[rows.length];
+  current = {first: "", final: "", up: 0, edits: 0, changes: 0, left: false};
+  rows.push(current);
+  if (cancel) event.preventDefault();
+  field.value = "AöZ";
+  field.focus();
+  if ((mode === "caret" || mode === "range") && typeof field.setSelectionRange === "function") {
+    field.setSelectionRange(1, mode === "caret" ? 1 : 2);
+  }
+  show();
+});
+field.addEventListener("keyup", event => {
+  if (!current || event.key !== "a") return;
+  current.up++;
+  current.first = field.value;
+  show();
+});
+field.addEventListener("input", () => {
+  if (!current) return;
+  current.edits++;
+  if (rows.length === 7 && current.edits === 1 && typeof field.setSelectionRange === "function") {
+    field.setSelectionRange(1, 2);
+  }
+  current.final = field.value;
+  show();
+});
+field.addEventListener("change", () => {
+  if (!current) return;
+  current.changes++;
+  current.final = field.value;
+  show();
+});
+field.addEventListener("blur", () => {
+  if (!current) return;
+  current.left = true;
+  current.final = field.value;
+  show();
+});
+document.addEventListener("click", event => {
+  if (event.target.tagName === "BUTTON") { clicks++; show(); }
+});
+show();
+</script>
