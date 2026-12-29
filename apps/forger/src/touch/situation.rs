@@ -32,6 +32,7 @@ pub fn answers(s: &GameState) -> u32 {
 
 pub fn situation(s: &GameState) -> u32 {
     let flag = |on: bool, bit: u32| on as u32 * bit;
+    if s.intro.is_some() { return 0; }
     if s.app_mode != AppMode::InGame {
         return flag(s.menu.writes(), WRITES) | flag(s.app_mode == AppMode::WorldSelect, WORLDS);
     }

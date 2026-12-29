@@ -27,6 +27,7 @@ mod files;
 mod saver;
 mod game;
 mod input;
+mod intro;
 mod options;
 mod keys;
 mod lessons;
@@ -184,7 +185,7 @@ fn main() {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fullscreen = true;
         game::update_canvas_size(s);
-        if s.app_mode == AppMode::InGame && !s.backpack {
+        if s.app_mode == AppMode::InGame && s.intro.is_none() && !s.backpack {
             input::capture_mouse(s);
         }
     });

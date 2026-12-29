@@ -15,6 +15,8 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     }
     v.p.text(x, y + 6, 12, QUIET, t("All eight chapters can be played, with four different ends."));
     y += 36;
+    let replay_y = y;
+    y += 42;
     let told: Vec<_> = s.world_summaries.iter().filter(|w| w.land == crate::land::STORY).collect();
     let room = ((foot - 12 - y) / LINE).max(1) as usize;
     let at = scrolled(m, v, 0, told.len(), room);
@@ -25,6 +27,10 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     bar(v, x + w - 4, y, at, room, told.len());
     if v.button(x + w - 200, foot, 200, t("Begin a new story"), true) {
         out = Some(Action::Story);
+    }
+    // Enter still opens the first save, or starts the first story.
+    if v.button(x, replay_y, w, t("Replay introduction"), false) {
+        out = Some(Action::Replay);
     }
     if v.button(x, foot, 120, t("Back"), false) {
         out = Some(Action::Back);
