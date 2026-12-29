@@ -4,7 +4,8 @@ use super::*;
 
 pub(super) fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     let target: u32 = regs.r10.try_into().ok()?;
-    if target == 0 {
+    // SetFocus(NULL) releases focus on the same surface queried by GetFocus.
+    if target == 0 && nr != SET_FOCUS {
         return None;
     }
     let (a, b, c) = (regs.rdx, regs.r8, regs.r9);

@@ -41,7 +41,149 @@ static void pump(U ms) {
     }
 }
 
-#ifdef HIDDEN_ONLY
+#ifdef TEST_EDGE
+#ifdef REMOVE_RAW
+API H CreateThread(void *, H, U (*)(void *), void *, U, U *);
+API U WaitForSingleObject(H, U);
+API int CloseHandle(H);
+static U unregister(void *p) {
+    (void)p;
+    Device d = {1, 2, 1, 0};
+    if (!RegisterRawInputDevices(&d, 1, sizeof d)) ExitProcess(22);
+    OutputDebugStringA("POINTER_EDGE removed\n");
+    return 0;
+}
+#endif
+// Hide and recenter without clipping. At each prompt the host first moves
+// right by 30 * 100, then left by the same amount on a 1024-wide desktop.
+API H GetFocus(void);
+static int center[2], right, left, measuring, away, back, released, free_move, origin[2];
+static int first_move;
+static H edge_proc(H h, U m, H w, H l) {
+    if (m == 6) { // WM_ACTIVATE
+        if (!(W)w) {
+            if (measuring) ExitProcess(10);
+            away = 1;
+        } else if (away) {
+            back = 1;
+        }
+    }
+    if (m == 0xff) { // WM_INPUT
+#ifdef REMOVE_RAW
+        if (released) ExitProcess(24);
+#endif
+        if (away && !back) ExitProcess(11);
+        U data[12], size = sizeof data;
+        if (GetRawInputData(l, 0x10000003, data, &size, 24) != 48 || data[0] != 0)
+            ExitProcess(12);
+        if (measuring) {
+            int dx = (int)data[9];
+            if (dx > 0) right += dx;
+            else left -= dx;
+        }
+    }
+    if (m == 0x200 && (released || (measuring && !first_move))) { // WM_MOUSEMOVE
+        int p[2] = {(int16_t)l, (int16_t)(l >> 16)};
+        if (!ClientToScreen(h, p)) ExitProcess(13);
+        int actual[2];
+        if (!GetCursorPos(actual)) ExitProcess(19);
+        char line[128];
+        if (measuring) {
+            wsprintfA(line, "POINTER_EDGE initial %d,%d cursor %d,%d center %d,%d\n",
+                      p[0], p[1], actual[0], actual[1], center[0], center[1]);
+            OutputDebugStringA(line);
+            if (p[0] != center[0] + 100 || p[1] != center[1] ||
+                actual[0] != p[0] || actual[1] != p[1]) ExitProcess(25);
+            first_move = 1;
+            return DefWindowProcW(h, m, w, l);
+        }
+        wsprintfA(line, "POINTER_EDGE move %d,%d cursor %d,%d prior %d,%d\n",
+                  p[0], p[1], actual[0], actual[1], origin[0], origin[1]);
+        OutputDebugStringA(line);
+        if (p[0] == actual[0] && p[1] == actual[1]) {
+            if (released == 1) {
+                origin[0] = actual[0];
+                origin[1] = actual[1];
+                released = 2;
+                OutputDebugStringA("POINTER_EDGE first\n");
+            } else if (p[0] == origin[0] + 40 && p[1] == origin[1]) free_move = 1;
+        }
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+static void recenter(void) {
+    if (!SetCursorPos(center[0], center[1])) ExitProcess(5);
+}
+static void sweep(const char *prompt, int failure) {
+    int width = GetSystemMetrics(0);
+    if (width <= 0) ExitProcess(6);
+    for (int i = 0; i < 12; ++i) {
+        recenter();
+        pump(16);
+    }
+    first_move = right = left = 0;
+    measuring = 1;
+    OutputDebugStringA(prompt);
+    U start = GetTickCount();
+    while ((right < 3000 || left < 3000) && GetTickCount() - start < 10000) {
+        pump(16);
+        recenter();
+    }
+    pump(200);
+    if (!first_move) ExitProcess(26);
+    measuring = 0;
+    char line[128];
+    wsprintfA(line, "POINTER_EDGE right %d left %d width %d\n", right, left, width);
+    OutputDebugStringA(line);
+    if (right != 3000 || left != 3000 || right <= 2 * width) ExitProcess(failure);
+    int p[2];
+    if (!GetCursorPos(p) || p[0] != center[0] || p[1] != center[1]) ExitProcess(20);
+}
+void mainCRTStartup(void) {
+    static const W name[] = {'e','d','g','e',0};
+    Class c = {.proc = edge_proc, .inst = GetModuleHandleA(0), .name = name};
+    if (!RegisterClassW(&c)) ExitProcess(1);
+    H h = CreateWindowExW(0, name, name, 0x10cf0000, 100, 80, 640, 480, 0, 0, c.inst, 0);
+    if (!h) ExitProcess(2);
+    pump(1000);
+    Device d = {1, 2, 0x100, h}; // RIDEV_INPUTSINK
+    int r[4];
+    for (int i = 0; i < 400 && GetFocus() != h; ++i) pump(10);
+    if (GetFocus() != h) ExitProcess(3);
+    if (!RegisterRawInputDevices(&d, 1, sizeof d)) ExitProcess(17);
+    if (!GetClientRect(h, r)) ExitProcess(18);
+    center[0] = r[2] / 2;
+    center[1] = r[3] / 2;
+    if (!ClientToScreen(h, center) || ShowCursor(0) != -1) ExitProcess(4);
+    away = back = 0;
+    sweep("POINTER_EDGE before\n", 7);
+    OutputDebugStringA("POINTER_EDGE switch\n");
+    for (int i = 0; i < 1200 && !away; ++i) pump(10);
+    if (!away || back) ExitProcess(8);
+    OutputDebugStringA("POINTER_EDGE away\n");
+    for (int i = 0; i < 1200 && !back; ++i) pump(10);
+    if (!back || GetFocus() != h) ExitProcess(9);
+    sweep("POINTER_EDGE after\n", 14);
+#ifdef REMOVE_RAW
+    H worker = CreateThread(0, 0, unregister, 0, 0, 0);
+    if (!worker || WaitForSingleObject(worker, 3000) || !CloseHandle(worker)) ExitProcess(23);
+#else
+    if (ShowCursor(1) != 0) ExitProcess(15);
+#endif
+    // The owner handles deferred release when it next polls native events.
+    pump(200);
+    if (!GetCursorPos(origin)) ExitProcess(21);
+    released = 1;
+    OutputDebugStringA("POINTER_EDGE released\n");
+    for (int i = 0; i < 1200 && !free_move; ++i) pump(10);
+    if (!free_move) ExitProcess(16);
+#ifdef REMOVE_RAW
+    if (ShowCursor(1) != 0) ExitProcess(15);
+#endif
+    OutputDebugStringA("POINTER_EDGE OK\n");
+    ExitProcess(0);
+}
+#elif defined(HIDDEN_ONLY)
 // WXE keeps the desktop pointer in place. Move only on the MOTION prompts.
 API H GetFocus(void);
 API H GetCapture(void);
@@ -233,6 +375,16 @@ void mainCRTStartup(void) {
     int clip[4];
     if (!GetClipCursor(clip)) ExitProcess(9);
     for (int i = 0; i < 4; ++i) if (clip[i] != area[i]) ExitProcess(9);
+    // A changed clip takes effect before another native mouse event.
+    int smaller[] = {center[0] + 8, center[1] - 16, center[0] + 18, center[1] - 6};
+    int pos[2];
+    if (!ClipCursor(smaller) || !GetCursorPos(pos)) ExitProcess(20);
+    say("narrow");
+    if (pos[0] != smaller[0] || pos[1] != smaller[3] - 1) ExitProcess(21);
+    // Expanding the bounds must not resurrect the old position.
+    if (!ClipCursor(area) || !GetCursorPos(pos) ||
+        pos[0] != smaller[0] || pos[1] != smaller[3] - 1) ExitProcess(22);
+    if (!SetCursorPos(center[0], center[1])) ExitProcess(23);
     armed = 1;
     say("armed");
     for (int i = 0; i < 200 && raw < 2400; ++i) pump(100);

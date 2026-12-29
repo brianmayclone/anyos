@@ -1117,12 +1117,17 @@ static int pointer_captured;
 #ifdef _M_X64
 DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
 static uintptr_t capture_window;
+DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+static u32 hidden_owner;
+// Unlike ClipCursor, an unclipped recenter loop must establish its intent
+// again after focus returns.
+enum { HIDDEN_RAW = 3 };
 
 // The compositor releases the native pointer when focus leaves. The PE
 // may have released its clip or selected a visible cursor in the meantime.
 void wxe_resume_pointer(uintptr_t window) {
     cursor_lock();
-    if (window && pointer_captured && capture_window == window && GetForegroundWindow() == window)
+    if (window && pointer_captured && pointer_captured != HIDDEN_RAW && capture_window == window && GetForegroundWindow() == window)
         set_pointer(3, 0, NULL);
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
 }
@@ -1140,6 +1145,29 @@ static int cursor_visible(uintptr_t handle) {
     }
     return set_pointer(!!handle, 0, NULL);
 }
+#ifdef _M_X64
+// A zero window only releases an obsolete request. Reacquisition
+// always needs a new recenter from the owning foreground thread.
+void wxe_sync_hidden(uintptr_t window, u32 epoch) {
+    cursor_lock();
+    uintptr_t request = wxe_raw_request();
+    if (pointer_captured == HIDDEN_RAW && request != capture_window) {
+        if (GetForegroundWindow() != capture_window) {
+            pointer_captured = 0; // the compositor released it on blur
+        } else if (hidden_owner == GetCurrentThreadId()) {
+            pointer_captured = 0;
+            if (!cursor_visible(display_count < 0 ? 0 : GetCursor())) pointer_captured = HIDDEN_RAW;
+        }
+    }
+    if (window && request == window && !pointer_captured && hidden_epoch == epoch &&
+        (display_count < 0 || !GetCursor()) && GetForegroundWindow() == window && set_pointer(3, 0, NULL)) {
+        pointer_captured = HIDDEN_RAW;
+        capture_window = window;
+        hidden_owner = GetCurrentThreadId();
+    }
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+}
+#endif
 // Relative motion for a program that hides, clips and recenters its pointer.
 // A visible pointer stays where the user has it, except for `on` 2.
 int wxe_capture_pointer(int on) {

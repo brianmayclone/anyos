@@ -717,6 +717,11 @@ impl Controls {
             };
             return Some(1);
         }
+        if op == SET_FOCUS && (target == self.parent || target == 0) {
+            // Move native focus off the child even when the PE clears focus.
+            self.canvas?.focus();
+            return Some(self.focus.replace(target));
+        }
         if op == GET_FOCUS && target == self.parent {
             return Some(self.focus.get());
         }

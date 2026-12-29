@@ -756,6 +756,7 @@ static void finish_window(uintptr_t h, u32 serial) {
         release_binding(b);
     }
     leave();
+    wxe_sync_hidden(0, 0);
     wxe_departed(h);
     if (carrier) WxeDestroyWindow(carrier);
 }

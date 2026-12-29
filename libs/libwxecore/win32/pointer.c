@@ -37,11 +37,26 @@ static int cursor_offset[2];
 // translation local to the foreground window and its input thread.
 static uintptr_t hidden_window;
 static u32 hidden_session;
-static int hidden_offset[2];
+static int hidden_offset[2], hidden_anchor[2];
+// Only the window lock can change the request. The cursor lock reads
+// it again before calling the host, without nesting the two locks.
+static uintptr_t raw_request;
+static int centered;
+uintptr_t wxe_raw_request(void) {
+    return __atomic_load_n(&raw_request, __ATOMIC_ACQUIRE);
+}
+void wxe_reset_raw_request(void) {
+    centered = 0;
+    __atomic_store_n(&raw_request, 0, __ATOMIC_RELEASE);
+}
 void wxe_pointer_blur(uintptr_t window) {
-    if (hidden_window == window) hidden_window = 0;
+    if (hidden_window == window) {
+        hidden_window = 0;
+        wxe_reset_raw_request();
+    }
 }
 void wxe_pointer_recenter(void) {
+    wxe_reset_raw_request();
     hidden_window = 0;
     cursor_offset[0] = cursor_offset[1] = 0;
 }
@@ -88,13 +103,26 @@ static int position_hidden(int *target) {
     native_point(pos);
     wxe_window_lock();
     int own = !cursor_limited && !wxe_window_captured() && wxe_window_thread(h) == GetCurrentThreadId();
+    // A single warp, or one after each absolute move, keeps the physical
+    // pointer free. Repeated idle warps to the client center while reading
+    // raw input need deltas beyond the native window edges.
+    int center = own && wxe_raw_mouse_for(h) && local[0] == rect[2] / 2 && local[1] == rect[3] / 2;
     if (own) {
+        if (!center || hidden_window != h || hidden_session != epoch)
+            wxe_reset_raw_request();
+        if (center && centered && hidden_offset[0] == target[0] - pos[0] &&
+            hidden_offset[1] == target[1] - pos[1])
+            __atomic_store_n(&raw_request, h, __ATOMIC_RELEASE);
+        centered = center;
         hidden_window = h;
         hidden_session = epoch;
         hidden_offset[0] = target[0] - pos[0];
         hidden_offset[1] = target[1] - pos[1];
+        hidden_anchor[0] = local[0] - hidden_offset[0];
+        hidden_anchor[1] = local[1] - hidden_offset[1];
     }
     wxe_window_unlock();
+    if (own) wxe_sync_hidden(h, epoch);
     return own;
 }
 #endif
@@ -122,6 +150,13 @@ int WIN(GetClipCursor, 4) GetClipCursor(int *rect) {
     return 1;
 }
 
+static void confine_point(int *point, const int *area) {
+    for (unsigned i = 0; i < 2; ++i) {
+        if (point[i] < area[i]) point[i] = area[i];
+        if (point[i] >= area[i + 2]) point[i] = area[i + 2] - 1;
+    }
+}
+
 int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
     int area[4];
     if (rect) {
@@ -143,17 +178,16 @@ int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
 #ifndef _M_IX86
     wxe_pointer_recenter();
 #endif
-    if (rect)
+    if (rect) {
         for (unsigned i = 0; i < 4; ++i) cursor_area[i] = area[i];
-    wxe_window_unlock();
-    return 1;
-}
-
-static void confine_point(int *point, const int *area) {
-    for (unsigned i = 0; i < 2; ++i) {
-        if (point[i] < area[i]) point[i] = area[i];
-        if (point[i] >= area[i + 2]) point[i] = area[i + 2] - 1;
+        // Relative input keeps its own position between native events.
+        if (pointer_relative) confine_point(pointer_virtual, cursor_area);
     }
+    wxe_window_unlock();
+#ifdef _M_X64
+    wxe_sync_hidden(0, 0);
+#endif
+    return 1;
 }
 
 #ifdef _M_IX86
@@ -273,6 +307,9 @@ void wxe_confine_mouse(uint64_t *event) {
 // whether the event belongs to a captured pointer.
 int wxe_relative_mouse(uint64_t *event, int *motion) {
     if (event[1] < 0x200 || event[1] > 0x209) return 0;
+#ifdef _M_X64
+    u32 epoch = event[1] == 0x200 && (event[2] >> 16) ? wxe_hidden_epoch() : 0;
+#endif
     wxe_window_lock();
     if (event[1] == 0x200) {
         u32 packed = (u32)event[2] >> 16;
@@ -280,6 +317,21 @@ int wxe_relative_mouse(uint64_t *event, int *motion) {
         pointer_relative = packed && (cursor_limited || pointer_exclusive);
         motion[0] = (signed char)packed;
         motion[1] = (signed char)(packed >> 8);
+#ifdef _M_X64
+        // The first relative packet can replace the desktop fallback with
+        // a parked client point. GetCursorPos now uses that same point.
+        // Preserve the virtual position across this change of origin.
+        if (packed && epoch && hidden_window == event[0] && hidden_session == epoch &&
+            wxe_raw_request() == hidden_window) {
+            int parked[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
+            for (unsigned i = 0; i < 2; ++i) {
+                hidden_offset[i] += hidden_anchor[i] - parked[i] + motion[i];
+                hidden_anchor[i] = parked[i];
+            }
+            wxe_window_unlock();
+            return 1;
+        }
+#endif
         // The cursor rests while DirectInput owns the mouse.
         if (pointer_relative && !pointer_exclusive) {
             pointer_virtual[0] += motion[0];

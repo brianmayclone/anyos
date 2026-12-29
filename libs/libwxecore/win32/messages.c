@@ -1113,7 +1113,9 @@ static void release_queue(void *token) {
             hooks[i] = (EventHook){0};
     discard(tid, 0);
     leave();
-#ifdef _M_IX86
+#ifdef _M_X64
+    wxe_sync_hidden(0, 0);
+#else
     enter();
     release_message_hooks(tid);
     leave();
@@ -1331,6 +1333,7 @@ uintptr_t WIN(SetCapture, 4) SetCapture(uintptr_t h) {
     if (previous != h) wxe_pointer_recenter();
     capture_window = h;
     leave();
+    if (previous != h) wxe_sync_hidden(0, 0);
     if (previous && previous != h)
         SendNotifyMessageW(previous, 0x215, 0, h); // WM_CAPTURECHANGED
     return previous;
@@ -1602,6 +1605,14 @@ static u32 app_pause(u32 pause) {
 static int poll_native(uintptr_t painting, int mail) {
     app_look();
     enter();
+#ifdef _M_X64
+    if (raw_release_owner && raw_release_owner == me()) {
+        raw_release_owner = 0;
+        leave();
+        wxe_sync_hidden(0, 0);
+        enter();
+    }
+#endif
     if (poll_tracking()) {
         leave();
         return POLL_STAGED;
@@ -1696,6 +1707,12 @@ static int poll_native(uintptr_t painting, int mail) {
         // can restore relative motion. No queue lock across the host call.
         if (message == 6 && (u16)event[2] && !(event[2] >> 16))
             wxe_resume_pointer(event[0]);
+        if (message == 6 && !(u16)event[2]) {
+            enter();
+            wxe_pointer_blur(event[0]);
+            leave();
+            wxe_sync_hidden(0, 0);
+        }
         lent_mouse(event);
         relative = wxe_relative_mouse(event, motion);
         wxe_confine_mouse(event);
@@ -1753,7 +1770,6 @@ static int poll_native(uintptr_t painting, int mail) {
         return POLL_STAGED;
     }
 #ifdef _M_X64
-    if (msg == 6 && !(u16)event[2]) wxe_pointer_blur(event[0]);
     if (msg == 5 && event[0]) {
         Window64 *window = binding(event[0]);
         if (window && window->initial_size && !zoom_changed) {

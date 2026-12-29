@@ -149,6 +149,21 @@ checks and an incomplete launch are excluded. This test covers one
 process, with only the owner polling for keys during delivery. It does
 not establish Word behavior or cross-process support.
 
+### Explicit focus on the main window
+
+When a PE32 program calls `SetFocus` on its main window, the UI host focuses
+the canvas and records the window handle for `GetFocus` (#2724).
+`tests/compat/windows_focus.c` checks this before creating any children and
+after moving focus back from a child in both PE32 and PE32+. The probe uses
+explicit calls and leaves desktop activation and Alt+Tab untested.
+
+With the matching kernel and UI host, PE32 can also release focus using
+`SetFocus(NULL)` (#2726). The host returns the previous handle, and
+`GetFocus` returns zero until focus is set again. The same probe covers
+release from a child and the main window, a repeated release without a
+duplicate notification, and reacquisition. It uses one top-level window
+on one thread. Selection between multiple top-level windows remains untested.
+
 ### Key messages with a focused edit control
 
 The single-thread control for #1110 isolates the first key from the
@@ -1115,6 +1130,42 @@ Build `tests/compat/build-pe-pointer-lock.sh hide.exe hidden` for the
 stationary check. For `motion.exe motion`, move the pointer inside the
 window at the base prompt, then ten pixels right at each step prompt.
 The test compares both input paths across two successive recenters.
+When a game changes the clip during relative input, `GetCursorPos` immediately
+returns a point inside the new bounds. The right and bottom edges are exclusive.
+Expanding the clip keeps the adjusted position. The Win64 focus probe checks
+both changes before the first movement (#2719).
+
+Run `bash tests/compat/build-pe-focus.sh clip32.exe clip64.exe --clip`
+to check clipping with a focused child in both widths. Run each executable
+with a stationary mouse. It checks the child handle before and after the
+clip, rejects a rectangle outside the desktop and compares all four edges
+with their original values after release. A nonzero exit identifies the
+failed line in `windows_focus.c`.
+
+Win64 also supports raw mouse input without a clip. A focused foreground
+window that receives raw mouse input can repeatedly set the hidden pointer
+to the center of its client area. When two such calls leave the same offset
+from the physical pointer, WXE asks the compositor for relative motion.
+Individual warps still use a local offset. After a focus change the window
+must establish the request again. Showing the cursor, changing the raw
+mouse target or taking Win32 capture ends this mode.
+
+Build the `edge` variant of `build-pe-pointer-lock.sh` and pass its executable
+to `windows_pointer_focus.py --edge --probe`. On a 1024-pixel desktop the
+probe requests 3000 units in each direction before and after Alt+Tab.
+Each sweep starts with an isolated 100-unit move. Both `WM_MOUSEMOVE`
+converted to screen coordinates and `GetCursorPos` must report the client
+center plus that move. This checks the transition from the initial desktop
+fallback to the first native pointer sample. The probe then shows the cursor and checks free movement using both the window
+message and the position returned by `GetCursorPos`.
+
+The `edge-remove` build uses the same `--edge` sequence. A worker removes
+the raw mouse registration with `RIDEV_REMOVE` while the cursor stays
+hidden. After the worker exits, the owner pumps messages for 200 ms.
+The probe checks that the two moves produce no more raw input and that
+the virtual positions differ by 40 pixels before showing the cursor.
+This tests release after native event processing. It does not measure
+release latency or the physical pointer position.
 
 Cursor and modifier calls name no window. They apply to the window with the
 keyboard, not to the newest one, which is often a hidden helper.

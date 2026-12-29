@@ -56,6 +56,7 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     if (old != h) wxe_pointer_blur(old);
     if (f) f->told = h;
     leave();
+    if (old && old != h) wxe_sync_hidden(0, 0);
     if (h == old && told == h) return old;
     if (told && told != h && IsWindow(told)) SendMessageW(told, 8, h, 0);
     // The handler may have moved the focus or destroyed the new window.

@@ -32,6 +32,14 @@ static RawPointer raw_pointers[WINDOWS];
 enum { RAW_REGISTRATIONS = 128, RAW_SINKS = 0x1100 };
 static RawDevice registration[RAW_REGISTRATIONS];
 
+#ifdef _M_X64
+// WINDOW_CURSOR selects a native surface of the calling thread.
+static u32 raw_release_owner;
+int wxe_raw_mouse_for(uintptr_t window) {
+    return registration[0].usage && (!registration[0].target || registration[0].target == window);
+}
+#endif
+
 static unsigned raw_index(const RawDevice *devices, RawDevice d) {
     if (d.page == 1 && (d.usage == 2 || d.usage == 6))
         return d.usage == 6;
@@ -92,8 +100,21 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
         }
         next[slot] = d.flags & 1 ? (RawDevice){0} : d;
     }
+#ifdef _M_X64
+    int changed = registration[0].usage != next[0].usage || registration[0].target != next[0].target;
+    uintptr_t request = wxe_raw_request();
+    u32 owner = changed && request ? raw_owner(request) : 0;
+    if (changed) wxe_reset_raw_request();
+    if (owner && owner != me()) {
+        raw_release_owner = owner;
+        news_tell(owner);
+    }
+#endif
     __builtin_memcpy(registration, next, sizeof next);
     leave();
+#ifdef _M_X64
+    if (owner && owner == me()) wxe_sync_hidden(0, 0);
+#endif
     // The devices present at registration arrive now (WM_INPUT_DEVICE_CHANGE
     // with GIDC_ARRIVAL and the device).
     for (u32 i = 0; i < n; ++i) {
@@ -307,6 +328,7 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
 
 #ifdef _M_X64
 static void raw_release_thread(u32 tid) {
+    if (raw_release_owner == tid) raw_release_owner = 0;
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (raw_pointers[i].tid == tid)
             raw_pointers[i] = (RawPointer){0};
