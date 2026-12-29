@@ -550,6 +550,27 @@ fn shared_folders_rollback_and_uninstall() {
 }
 
 #[test]
+fn a_product_whose_menu_was_moved_can_be_removed() {
+    use msi::transaction::{transaction_at, verify_at, CHANGED};
+    let root = std::env::temp_dir().join(format!("msi-moved-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("Users")).unwrap();
+    let dir = root.to_str().unwrap();
+    let files = vec![
+        ("Users/Menu/Demo/Demo.lnk".into(), b"link".to_vec()),
+        ("Program Files/Demo/demo.exe".into(), b"program".to_vec()),
+        ("MSI-cache/.wxe-msi".into(), b"receipt".to_vec()),
+    ];
+    let run = |remove| transaction_at(dir, Some("MSI-cache"), &files, &[], remove, |_| true, || true);
+    run(false).unwrap();
+    std::fs::remove_dir_all(root.join("Users/Menu")).unwrap();
+    assert_eq!(verify_at(dir, Some("MSI-cache"), &files, &[]), Err(CHANGED));
+    run(true).unwrap();
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "WXE_STREAM_MSI must include a nonempty checksummed cabinet"]
 fn checked_payload_rejects_late_failure() {
     use std::io::{Read, Seek, SeekFrom};

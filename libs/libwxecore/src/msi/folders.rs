@@ -1,7 +1,7 @@
 //! Type 51 folder references are WXE logical properties. They never refer
 //! to the host environment, raw package paths or caller-provided paths.
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 pub(super) type Aliases<'a> = BTreeMap<&'a str, &'static str>;
 
@@ -110,14 +110,46 @@ pub(super) fn canonical(id: &str) -> Option<&'static str> {
 }
 
 pub(super) fn resolve(s: &str) -> Option<&'static str> {
-    let own = OWN.load(Ordering::Acquire);
     // SAFETY: `use_profile` stores a table that is never released or changed.
-    let own = unsafe { own.as_ref() }.map_or(&[][..], |table| &table[..]);
+    let own = unsafe { OWN.load(Ordering::Acquire).as_ref() }.map_or(&[][..], |table| &table[..]);
+    let own = if FORMER.load(Ordering::Acquire) { SHARED_PROFILE } else { own };
     own.iter().chain(STANDARD).find(|(key, _)| *key == s).map(|p| p.1)
 }
 
 type Table = Vec<(&'static str, &'static str)>;
 static OWN: AtomicPtr<Table> = AtomicPtr::new(core::ptr::null_mut());
+static FORMER: AtomicBool = AtomicBool::new(false);
+
+/// In the receipt of a product: installed with the folders of `STANDARD`.
+pub(super) const RECEIPT: &str = "Places=2";
+
+/// For products from the time when all accounts shared one profile. Removal and
+/// repair have to look for them where they are.
+const SHARED_PROFILE: &[(&str, &str)] = &[
+    ("StartMenuFolder", r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\"),
+    ("ProgramMenuFolder", r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\"),
+    (
+        "AdminToolsFolder",
+        r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Administrative Tools\",
+    ),
+    ("DesktopFolder", r"C:\Users\Default\Desktop\"),
+    ("AppDataFolder", r"C:\Users\Default\AppData\Roaming\"),
+    ("TempFolder", r"C:\Users\Default\AppData\Local\Temp\"),
+];
+
+/// Chooses the folders for the product with this receipt, None for a new one.
+pub(super) fn choose(receipt: Option<&str>) {
+    FORMER.store(receipt.is_some_and(is_former), Ordering::Release);
+}
+
+fn is_former(receipt: &str) -> bool {
+    !receipt.split(';').any(|field| field == RECEIPT)
+}
+
+/// What the receipt of the product in work has to say about its folders.
+pub(super) fn receipt() -> Option<&'static str> {
+    (!OWN.load(Ordering::Acquire).is_null() && !FORMER.load(Ordering::Acquire)).then_some(RECEIPT)
+}
 
 fn in_profile(folder: &str) -> Table {
     let own = |path: &str| path.strip_prefix(r"C:\Users\Default").map(|rest| format!(r"C:\{folder}{rest}"));
@@ -173,6 +205,7 @@ mod tests {
             assert_eq!(get(shared), None);
             assert!(!resolve(shared).unwrap().contains("Default"));
         }
+        assert!(is_former("") && is_former("Main;;SourceDir=C:\\x") && !is_former("Main;;Places=2;SourceDir=C:\\x"));
     }
     #[test]
     fn caller_destinations_stay_below_the_guest_drive() {

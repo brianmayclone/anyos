@@ -385,7 +385,7 @@ pub(super) fn apply_inputs_phased(
                     return Err(CHANGED);
                 }
                 ownership[i] = 0;
-            } else if existing {
+            } else if existing && !matches!(mode, Mode::Remove) {
                 return Err(CHANGED);
             }
         }
@@ -484,6 +484,10 @@ pub(super) fn apply_inputs_phased(
     let mut found = vec![Found::Unchanged; files.len()];
     if existing {
         for (path, count) in &folders {
+            // The user can have moved or removed a folder of the menu.
+            if cache.is_some() && matches!(mode, Mode::Remove) && fs::lstat(path, &mut [0; 7]) != 0 {
+                continue;
+            }
             if check(path, 1).is_none()
                 || (cache.is_none() && fs::read_dir(path).map_err(|_| CHANGED)?.count() != *count)
             {
@@ -594,6 +598,7 @@ pub(super) fn apply_inputs_phased(
         if remove {
             for (path, &owned) in folders.keys().zip(&ownership).rev() {
                 if owned == 0
+                    || (cache.is_some() && fs::lstat(path, &mut [0; 7]) != 0)
                     || (cache.is_some() && fs::read_dir(path).map_err(|_| IO)?.next().is_some())
                 {
                     continue;

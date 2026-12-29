@@ -831,6 +831,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
             return Err(INVALID);
         }
         let (dir, data, selected) = cached(&drive, code, op == 2)?.ok_or(UNKNOWN)?;
+        super::folders::choose(Some(&selected));
         if op != 2 {
             let db = data.with_input(|source| super::query::tables(source, code))?;
             if op == 3 {
@@ -856,7 +857,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 options.source = Some(path.into());
                 continue;
             }
-            if id.starts_with(super::registry::Row::RECEIPT) {
+            if id.starts_with(super::registry::Row::RECEIPT) || field == super::folders::RECEIPT {
                 continue;
             }
             options
@@ -1137,6 +1138,11 @@ fn prepare(
     op: u16,
     drive: &str,
 ) -> Result<super::options::Options, u32> {
+    if op == 1 {
+        let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+        let known = installed_code(db, &pool).map(|code| cached(drive, code, false)).transpose()?.flatten();
+        super::folders::choose(known.as_ref().map(|(_, _, stored)| stored.as_str()));
+    }
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         let search = search(db, &options, drive)?;
         if op == 1 {
@@ -1487,8 +1493,12 @@ fn complete<T: super::staged::Source>(
         || package.scope.is_some()
         || package.source.is_some()
         || !package.rows.is_empty()
+        || super::folders::receipt().is_some()
     {
         selected.push(';');
+    }
+    if let Some(places) = super::folders::receipt() {
+        selected.push_str(&format!(";{places}"));
     }
     // Repair, queries and removal have to find the same destination.
     for (id, path) in &package.overrides {
