@@ -244,41 +244,21 @@ impl ImapClient {
             "UID FETCH {} (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)])",
             range
         );
-        let (untagged, _) = self.command_full(&cmd)?;
-
-        let mut messages = Vec::new();
-        let mut i = 0;
-
-        while i < untagged.len() {
-            let line = &untagged[i];
-            if line.contains("FETCH") {
-                // Read literal header data (may span multiple untagged lines)
-                let mut header_text = String::new();
-                i += 1;
-                while i < untagged.len() {
-                    let hl = &untagged[i];
-                    // End of fetch response: line starts with ")" or is empty
-                    if hl.trim() == ")" || hl.trim().is_empty() {
-                        break;
-                    }
-                    header_text.push_str(hl);
-                    header_text.push('\n');
-                    i += 1;
-                }
-
-                // The literal contains only headers. Size and server flags come from FETCH.
-                let mut msg = mime::parse_headers_only(header_text.as_bytes());
-                msg.uid = extract_fetch_field(line, "UID").and_then(|v| v.parse().ok()).unwrap_or(0);
-                msg.size = extract_fetch_field(line, "RFC822.SIZE").and_then(|v| v.parse().ok()).unwrap_or(0);
-                if let Some(flags) = extract_flags(line) {
-                    msg.flags |= parse_flags(&flags);
-                }
-                messages.push(msg);
+        self.fetch_literals(&cmd, |line, tail, data| {
+            let (prefix, section) = line.rsplit_once("BODY[HEADER.FIELDS ")?;
+            if !section.contains(")] ") {
+                return None;
             }
-            i += 1;
-        }
-
-        Ok(messages)
+            // Only the literal belongs to the MIME parser. Metadata may
+            // appear on either side, outside the list of requested headers.
+            let meta = fetch_metadata(prefix, tail);
+            let uid = meta.uid.filter(|&uid| uid_requested(range, uid))?;
+            let mut msg = mime::parse_headers_only(&data);
+            msg.uid = uid;
+            msg.size = meta.size;
+            msg.flags |= meta.flags;
+            Some(msg)
+        })
     }
 
     /// Fetch the full body of a message by UID.
@@ -295,22 +275,44 @@ impl ImapClient {
     /// The messages are not marked as read.
     pub fn fetch_bodies(&mut self, uids: &str) -> Result<Vec<(u32, Vec<u8>)>, ImapError> {
         let cmd = alloc::format!("UID FETCH {} (UID BODY.PEEK[])", uids);
-        let tag = self.next_tag();
-        let tag_str = alloc::format!("A{:04}", tag);
-        self.send_tagged(&tag_str, &cmd)?;
+        self.fetch_literals(&cmd, |line, tail, data| {
+            let section = line.split_ascii_whitespace().rev().nth(1)?;
+            if section.trim_start_matches('(') != "BODY[]" {
+                return None;
+            }
+            let uid = fetch_metadata(line, tail).uid?;
+            Some((uid, data))
+        })
+    }
 
-        let mut out: Vec<(u32, Vec<u8>)> = Vec::new();
+    /// Both UID FETCH commands request one literal per message. Consume
+    /// exactly its declared bytes before reading the rest of the response.
+    fn fetch_literals<T>(
+        &mut self,
+        cmd: &str,
+        decode: impl Fn(&str, &str, Vec<u8>) -> Option<T>,
+    ) -> Result<Vec<T>, ImapError> {
+        let tag_str = alloc::format!("A{:04}", self.next_tag());
+        self.send_tagged(&tag_str, cmd)?;
+        let mut out = Vec::new();
         loop {
             let line = self.stream_mut()?.recv_line()?;
             let mut fields = line.split_ascii_whitespace();
             if fields.next() == Some(tag_str.as_str()) {
-                crate::applog::trace(&alloc::format!("IMAP S: {} [{} bodies]", line, out.len()));
+                crate::applog::trace(&alloc::format!("IMAP S: {} [{} literals]", line, out.len()));
                 if !fields.next().is_some_and(|status| status.eq_ignore_ascii_case("OK")) {
                     return Err(ImapError::ServerError(line));
                 }
                 return Ok(out);
             }
-            // `* n FETCH (UID u BODY[] {size}` followed by the message.
+            // Status text can also end in braces. It never frames message bytes.
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() != Some("*")
+                || !fields.next().is_some_and(|s| s.parse::<u32>().is_ok())
+                || !fields.next().is_some_and(|s| s.eq_ignore_ascii_case("FETCH"))
+            {
+                continue;
+            }
             let Some(size) = extract_literal_size(&line) else { continue };
             let data = self.stream_mut()?.recv_exact(size)?;
             if data.len() != size {
@@ -319,16 +321,8 @@ impl ImapClient {
             // Consume the whole literal even for unrelated responses. A UID
             // may precede the body or follow it on the closing line.
             let tail = self.stream_mut()?.recv_line()?;
-            let mut fields = line.split_ascii_whitespace();
-            if fields.next() != Some("*") || !fields.nth(1).is_some_and(|s| s.eq_ignore_ascii_case("FETCH")) {
-                continue;
-            }
-            if !line.split_ascii_whitespace().rev().nth(1)
-                .is_some_and(|s| s.trim_start_matches('(').eq_ignore_ascii_case("BODY[]")) {
-                continue;
-            }
-            if let Some(uid) = body_uid(&line).or_else(|| body_uid(&tail)) {
-                out.push((uid, data));
+            if let Some(item) = decode(&line.to_ascii_uppercase(), &tail.to_ascii_uppercase(), data) {
+                out.push(item);
             }
         }
     }
@@ -812,53 +806,62 @@ fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
     SpecialUse::None
 }
 
-fn body_uid(line: &str) -> Option<u32> {
-    let mut fields = line.split_ascii_whitespace();
-    fields.find(|s| s.trim_start_matches('(').eq_ignore_ascii_case("UID"))?;
-    fields.next()?.trim_end_matches(')').parse().ok()
+#[derive(Default)]
+struct FetchMetadata {
+    uid: Option<u32>,
+    size: u64,
+    flags: u32,
 }
 
-fn extract_fetch_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
-    let pattern = alloc::format!("{} ", field);
-    if let Some(pos) = line.find(pattern.as_str()) {
-        let start = pos + pattern.len();
-        let rest = &line[start..];
-        // Find end (space or parenthesis)
-        let end = rest
-            .find(|c: char| c == ' ' || c == ')')
-            .unwrap_or(rest.len());
-        Some(&rest[..end])
-    } else {
-        None
-    }
-}
-
-fn extract_flags(line: &str) -> Option<String> {
-    // Look for FLAGS (...) in the line
-    if let Some(pos) = line.find("FLAGS") {
-        let rest = &line[pos + 5..];
-        if let Some(open) = rest.find('(') {
-            if let Some(close) = rest.find(')') {
-                return Some(String::from(&rest[open + 1..close]));
+/// Only top-level fields identify a message. User-defined flag names may
+/// themselves be UID or RFC822.SIZE followed by a numeric keyword.
+fn fetch_metadata(prefix: &str, tail: &str) -> FetchMetadata {
+    let mut meta = FetchMetadata::default();
+    for line in [prefix, tail] {
+        let mut fields = line.split_ascii_whitespace();
+        while let Some(field) = fields.next() {
+            match field.trim_start_matches('(') {
+                "UID" => {
+                    meta.uid = fields.next().and_then(|v| v.trim_end_matches(')').parse().ok())
+                        .filter(|&uid| uid != 0);
+                }
+                "RFC822.SIZE" => {
+                    meta.size = fields.next().and_then(|v| v.trim_end_matches(')').parse().ok())
+                        .unwrap_or(0);
+                }
+                "FLAGS" => {
+                    for flag in fields.by_ref() {
+                        meta.flags |= match flag.trim_matches(['(', ')']) {
+                            "\\SEEN" => FLAG_SEEN,
+                            "\\ANSWERED" => FLAG_ANSWERED,
+                            "\\FLAGGED" => FLAG_FLAGGED,
+                            "\\DELETED" => FLAG_DELETED,
+                            "\\DRAFT" => FLAG_DRAFT,
+                            _ => 0,
+                        };
+                        if flag.ends_with(')') {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
-    None
+    meta
 }
 
-fn parse_flags(flags_str: &str) -> u32 {
-    let mut flags = 0u32;
-    for flag in flags_str.split_whitespace() {
-        match flag {
-            "\\Seen" => flags |= FLAG_SEEN,
-            "\\Answered" => flags |= FLAG_ANSWERED,
-            "\\Flagged" => flags |= FLAG_FLAGGED,
-            "\\Deleted" => flags |= FLAG_DELETED,
-            "\\Draft" => flags |= FLAG_DRAFT,
-            _ => {}
+/// Callers request individual UIDs, comma lists, or inclusive ranges.
+/// The server resolves the highest UID (*) in an open range.
+fn uid_requested(set: &str, uid: u32) -> bool {
+    set.split(',').any(|part| {
+        if let Some((a, b)) = part.split_once(':') {
+            let bound = |v: &str| if v == "*" { Some(u32::MAX) } else { v.parse().ok() };
+            matches!((bound(a), bound(b)), (Some(x), Some(y)) if (x.min(y)..=x.max(y)).contains(&uid))
+        } else {
+            part == "*" || part.parse::<u32>() == Ok(uid)
         }
-    }
-    flags
+    })
 }
 
 fn extract_number(line: &str) -> u32 {
@@ -887,16 +890,7 @@ fn extract_bracket_number(line: &str, key: &str) -> u32 {
 }
 
 fn extract_literal_size(line: &str) -> Option<usize> {
-    // Look for {NNN} at end of line
-    if let Some(open) = line.rfind('{') {
-        if let Some(close) = line.rfind('}') {
-            if close > open {
-                let num_str = &line[open + 1..close];
-                return num_str.parse().ok();
-            }
-        }
-    }
-    None
+    line.split_ascii_whitespace().next_back()?.strip_prefix('{')?.strip_suffix('}')?.parse().ok()
 }
 
 fn escape_imap(s: &str) -> String {
