@@ -192,7 +192,11 @@ pub(crate) fn folder_title(name: &str) -> &str {
         Some(0) => "Inbox",
         Some(1) => "Sent",
         Some(2) => "Drafts",
-        Some(3) => "Archive folder",
+        // The bare translation key "Archive" is a verb in several languages.
+        Some(3) => return match anyos_std::i18n::t("Archive folder") {
+            "Archive folder" => "Archive",
+            translated => translated,
+        },
         Some(4) => "Trash",
         _ => return name,
     };
