@@ -2,7 +2,7 @@
 """Put Intel's power saving firmware for i915.mod into a system root.
 
     scripts/stage_i915_firmware.py SYSROOT STAMP
-    scripts/stage_i915_firmware.py --remove SYSROOT
+    scripts/stage_i915_firmware.py --remove SYSROOT STAMP
 
 The files come unchanged from linux-firmware, drivers/gpu/intel/linux/firmware.sha256
 names each. Without a network the image stays without them, and the driver

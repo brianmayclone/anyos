@@ -48,6 +48,9 @@ def main():
         result = run(work / "nowhere")
         assert result.returncode == 0 and "WARNING" in result.stderr
         assert not firmware.exists() and not stamp.exists()
+        run(good)
+        subprocess.run([sys.executable, ROOT / "scripts/stage_i915_firmware.py", "--remove", root, stamp], check=True)
+        assert not firmware.exists() and not stamp.exists()  # or the next build would think it is there
     print("i915 firmware: PASS")
 
 

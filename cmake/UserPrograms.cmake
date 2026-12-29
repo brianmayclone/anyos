@@ -1828,7 +1828,8 @@ if(ANYOS_DRIVER_MODULES MATCHES "(^|[/;])i915\\.mod(;|$)")
     COMMENT "Staging Intel's graphics firmware")
   list(APPEND NETWORK_FIRMWARE "${CMAKE_BINARY_DIR}/i915-firmware.stamp")
 else()
-  execute_process(COMMAND ${PYTHON_EXECUTABLE} "${_i915_firmware}" --remove "${SYSROOT_DIR}")
+  execute_process(COMMAND ${PYTHON_EXECUTABLE} "${_i915_firmware}" --remove "${SYSROOT_DIR}"
+    "${CMAKE_BINARY_DIR}/i915-firmware.stamp")
 endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
   file(COPY "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README"
