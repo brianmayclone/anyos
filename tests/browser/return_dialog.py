@@ -51,6 +51,11 @@ class Dialog:
         self._blocked: set[str] = set()
         self._retired: set[tuple[str, str]] = set()
 
+    def bindings(self):
+        """Test observer snapshot. Deliberately omit the return bytes."""
+        return {op: (pending.install, pending.instance)
+                for op, pending in self._pending.items()}
+
     def block_package(self, package):
         """Before replacing any files, revoke all choices for this package."""
         self._blocked.add(package)

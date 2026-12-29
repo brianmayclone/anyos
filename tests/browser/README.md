@@ -1588,6 +1588,14 @@ the package blocked even if the old database entry remains. Only call
 `publish_install` after saving and verifying the complete set of targets
 under a fresh generation. A no-op installation needs neither call.
 
+Run `python3 -B tests/browser/test_return_flow.py -v` to drive the system
+model from the browser contract's actions. The test observes the saved
+instance binding before readiness and checks for unfinished operations
+at the end. Negative controls simulate a missed cancellation, altered
+bytes and package replacement during readiness. Tabs and their navigation
+generations are synthetic objects. The test does not exercise Surf's tab
+storage, process lifetimes in a guest or an IPC channel.
+
 ## Desktop scale and responsive image measurements (#2763)
 
 Run `python3 -B tests/browser/test_density.py -v` for the local fixture
