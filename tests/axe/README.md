@@ -57,6 +57,32 @@ One 198 ms `PRIMARY_WIFI` timeout preceded package registration. This
 run stopped at the empty service list. It did not repeat the earlier
 [manual pairing test](../../docs/axe/2fas.md) or test persistence.
 
+### VLC 3.7.2 stream selection on 0.6.8350 (#2566)
+
+The two 30-second MP4 files both put `moov` before `mdat`. Their video
+tracks use a 1/12288 time base at 12 frames per second. Compare the
+following output for each file, excluding file offsets because the
+second file was remuxed. All 360 H.264 packets matched, including their
+payload hashes, timestamps, durations, sizes and flags.
+
+```sh
+ffprobe -v error -select_streams v -show_packets -show_data_hash sha256 \
+  -show_entries packet=pts,dts,duration,size,flags,data_hash -of compact "$file"
+```
+
+With a standard account, VLC logged these events in order on the
+[paired clips](../../docs/app-compatibility.md#android-apps).
+
+| Launch | Track selection and playback |
+|---|---|
+| More → Streams, HTTP, video only | VLC found the video track but initially skipped it. It reported EOF and removed the MP4 demuxer before `VideoPlayerActivity` started. No video decoder appeared in the log. |
+| More → Streams, HTTP, silent AAC | VLC also skipped video initially. It opened the audio decoder, started `VideoPlayerActivity`, then opened the video decoder and displayed video. |
+| Local file via `axe open-with`, either clip | `VideoPlayerActivity` started before the MP4 demuxer added the video track. Both runs showed advancing frames with `avcodec` and `gles2`. |
+
+Both HTTP requests returned 206. The initial skipped track alone cannot
+predict the result. The launch method changed with the source, so these
+runs do not isolate the cause. Audio output was not measured.
+
 ## Free app catalogs
 
 `libs/libaxe/src/source.rs` lists the sources: F-Droid, IzzyOnDroid, Guardian
