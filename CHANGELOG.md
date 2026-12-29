@@ -12,6 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- Scripts can write into an empty frame of a page. A script on samsung.com stopped with an error there.
 - Required dropdowns now show the correct validity after a script or a click changes the selection. When a page removes the selected option, Surf selects the first available option instead of restoring an earlier scripted choice (#2980).
 
 ### Files and folders

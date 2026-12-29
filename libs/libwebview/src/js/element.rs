@@ -1407,6 +1407,7 @@ mod live_tests;
 pub(super) mod placement;
 mod position;
 mod frame_dom;
+mod frame_writing;
 mod inner_text;
 pub(super) mod live_frame;
 pub(crate) use live_frame::nested::Waiting as WaitingFrame;
