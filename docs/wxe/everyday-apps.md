@@ -211,6 +211,28 @@ Alt+Enter left the window in place. Starting with `kiosk:1` hid the
 desktop and centered the simulation with black margins. We drew dust
 in that mode and exited with Alt+F4 (status 0).
 
+### Battlefield 2 demo single-player check
+
+On 29 December 2026 we ran the 32-bit demo (1.0.2446.12) offline on
+anyOS 0.6.8375 (`6fe6ecbe7f40`) with WXE and wxeui 0.6.8610
+(`78d2cda691`). We copied the installed demo directory and put the
+installer's `d3dx9_24.dll` and `d3dx9_25.dll` beside `BF2.exe` in a
+fresh overlay. We launched the executable directly at 1024×768 with
+software VirGL. The guest had no network adapter.
+
+We chose **Play Singleplayer**, loaded **Gulf of Oman**, selected a spawn
+point and entered the round. After walking forward, the distance marker
+changed from 162 to 159 metres. Firing took the magazine from 30 to 27.
+Reloading restored 30 and reduced the reserve from six magazines to five.
+Escape returned to the menu. After **Quit → Yes**, process 15988 exited
+with status 0. The capture script marked the run as failed because it
+treated any process exit during capture as an error.
+
+An earlier attempt stopped when QEMU did not provide a screenshot.
+We captured the private virtual display directly for the menu and play
+runs. This check covers a short round. It does not retest installation,
+audio, hardware rendering, frame rate or multiplayer (#2285).
+
 ### OpenTTD save and reload
 
 On 29 December 2026 we tested the portable Windows x64 build of OpenTTD

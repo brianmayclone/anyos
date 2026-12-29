@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Rechecked [Battlefield 2 demo single-player controls](docs/wxe/everyday-apps.md#battlefield-2-demo-single-player-check) and exit through the menu with 32-bit WXE and software VirGL (#2285).
+
 - anyMail updates one saved draft at a time and keeps the editor open if it cannot save the draft in the local index (#2666).
 
 - anyMail keeps a newer draft when another window saves or sends an older version. Saving the older edit creates a separate draft (#2665).
