@@ -37,7 +37,7 @@ def prepare(guest, bits):
 
 def probe(guest, bits, phase):
     name = f"pend{bits}-{phase}"
-    guest.command(f"wxe schtasks /create /tn {name} /xml /{name}.xml", expected_status=0)
+    guest.command(f"wxe schtasks /create /tn {name} /xml 'C:\\{name}.xml'", expected_status=0)
     offset = guest.log.stat().st_size
     guest.command(f"wxe schtasks /run /tn {name}", expected_status=0)
     guest.offset = offset
@@ -61,7 +61,7 @@ def main():
         for phase in (1, 2):
             task = out / f"pend{bits}-{phase}.xml"
             task.write_text(TASK.format(bits=bits, phase=phase))
-            files.append((task, f"/{task.name}"))
+            files.append((task, f"{DRIVE}/{task.name}"))
     if args.wxe:
         files.append((args.wxe.resolve(strict=True), "/System/bin/wxe"))
     disk = out / "run.qcow2"
