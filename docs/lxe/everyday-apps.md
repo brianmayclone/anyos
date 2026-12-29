@@ -102,6 +102,31 @@ installed LibreOffice Calc through App Store, then saved, reopened and
 recalculated a sheet. Not covered: 3D acceleration, sound and
 applications outside this list.
 
+## VLC playback on AC97
+
+An earlier test found the right pitch in a recorded tone. On 29 December 2026,
+two fresh App Store installations of VLC 3.0.23-0+deb12u1 showed moving video
+but [interrupted sound](https://github.com/brianmayclone/anyos/issues/2631).
+Both guests ran anyOS 0.6.8375 with NVMe, four virtual CPUs, 4 GiB of RAM and
+AC97. The same 24-second MP4 contained a 480×270 H.264 test pattern at 25 fps
+and a 440 Hz tone encoded as AAC at 44.1 kHz.
+
+FFmpeg `silencedetect=n=-60dB:d=0.03` found no gaps in the source. The table
+counts only internal gaps in the 48 kHz stereo output captured by QEMU.
+The capture durations do not measure elapsed video time.
+
+| Run | Captured audio | Gaps | Total silence | Longest gap |
+|---|---:|---:|---:|---:|
+| Stop requested during playback | 19.375 s | 7 | 3.900 s | 711 ms |
+| Playback left to finish | 18.883 s | 11 | 3.599 s | 739 ms |
+
+The first run timed out on quit. In the second, the video reached at least
+22.72 s. After playback, VLC quit, reopened and quit again with status 0.
+QEMU reported “No medium found” during shutdown of the second guest.
+The separate [lock timeout investigation](https://github.com/brianmayclone/anyos/issues/2563)
+recorded nine and five audio lock timeouts respectively. Their connection to
+the gaps is unknown. The earlier playlist-only run logged three lock timeouts.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
