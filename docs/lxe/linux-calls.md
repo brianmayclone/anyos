@@ -19,7 +19,7 @@ whether the calls that LXE does have behave well enough for them.
 | `landlock_create_ruleset` | Chromium | goes on |
 | `openat2` | Epiphany | goes on |
 | `quotactl`, `readahead` | Firefox | goes on |
-| `personality` | GDB, Maxima 5.46 of Debian 12 | GDB warns, Maxima does not start. LXE has it now |
+| `personality` | GDB, Maxima 5.46 of Debian 12 | GDB warns, Maxima does not start. LXE has it now, but this Maxima then fails for lack of heap |
 | `ptrace` | GDB, strace | **do not work** |
 
 Installing a package with `apt`, compiling and running with Go, Cargo and Java, and
