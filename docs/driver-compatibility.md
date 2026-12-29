@@ -652,13 +652,13 @@ Firmware display and 2D copy and fill after readback. Only the QEMU model with s
 <a id="driver-gpu-bochs"></a>
 ### Bochs VGA
 
-Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM.
+Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM. Win64 softpipe on 1024x768 QEMU VGA (#1330) missed the far pixel before the first fullscreen swap after either 500 or 5000 ms. The second clear reached it. No attribution to the VGA driver.
 
 - **Models** `QEMU Standard VGA`, `Bochs DISPI`
 - **Device IDs** `1234:1111`
 - **License** MIT
 - **Source** [kernel/src/drivers/gpu/bochs_vga.rs](../kernel/src/drivers/gpu/bochs_vga.rs)
-- **Evidence** [tests/graphics/display_modes.py](../tests/graphics/display_modes.py), [tests/graphics/routing.md](../tests/graphics/routing.md), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/compat/windows_wgl.c](../tests/compat/windows_wgl.c), [docs/wxe/ui.md](../docs/wxe/ui.md), [tests/graphics/display_modes.py](../tests/graphics/display_modes.py), [tests/graphics/routing.md](../tests/graphics/routing.md), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-gpu-intel-alder-lake"></a>
 ### Intel Alder Lake integrated graphics

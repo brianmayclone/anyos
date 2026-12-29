@@ -439,6 +439,30 @@ run without the magenta swap produced the same red screen hash. These
 samples do not distinguish a timing effect from a second-swap effect or
 establish behavior on VirGL or in an SDL game (#1330).
 
+To inspect the GL back buffer before each fullscreen swap, build two
+variants of the same probe and run them in order on the same guest.
+
+```sh
+WXE_WGL_READBACK=1 bash tests/compat/build-pe-wgl.sh early.exe
+WXE_WGL_READBACK=1 WXE_WGL_DELAY=1 bash tests/compat/build-pe-wgl.sh late.exe
+```
+
+On clean `6fe6ecbe7f40` with QEMU VGA (1234:1111) and softpipe the
+requested sleep after checking the new rectangles was 500 ms for T6868
+and 5000 ms for T6876. Both read the clear color at GL (8, 8). Before
+the first fullscreen swap, `glReadPixels` at (768, 384) left the
+destination word `0x12345678` untouched with no GL error. Before the
+second swap it returned magenta there. Both processes exited 0 because
+the far sample is diagnostic. The first frame still failed coverage.
+
+GL uses a lower-left origin. Both captures at screen (768, 383) were
+white after the red swap and magenta after the next. The two red PNGs
+were byte-identical across delays, as were the two magenta PNGs.
+Both runs reproduced the red and magenta pixel counts above. The
+discrepancy was observable before the first swap. A longer sleep alone
+did not correct it. The probe does not establish which resize notification
+or subsequent operation changed the buffer.
+
 ### Native VirGL
 
 To work on the library itself, build the [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on

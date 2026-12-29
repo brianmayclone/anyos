@@ -4,7 +4,12 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 options=()
-if [[ ${WXE_WGL_SCANOUT:-0} == 1 ]]; then
+if [[ ${WXE_WGL_READBACK:-0} == 1 ]]; then
+    options+=(-DTEST_SCANOUT -DTEST_READBACK)
+    if [[ ${WXE_WGL_DELAY:-0} == 1 ]]; then
+        options+=(-DTEST_DELAY)
+    fi
+elif [[ ${WXE_WGL_SCANOUT:-0} == 1 ]]; then
     options+=(-DTEST_SCANOUT)
 fi
 if [[ ${WXE_WGL_CORE43:-0} == 1 ]]; then
