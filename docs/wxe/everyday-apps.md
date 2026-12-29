@@ -1065,9 +1065,25 @@ focus and selection, preserved the outer marks and produced exactly one
 four controls requesting `DLGC_WANTARROWS` kept focus and selection
 without a command. All twelve Enter and Space controls also passed.
 
-This checks direct dialog processing in radio-only groups. Delivery
-from the keyboard queue, mixed control groups and installer behavior
-remain untested for arrows.
+The follow-up on the same runtime used the guest message queue.
+Build with `dialog-arrows-key` for automatic radios and
+`dialog-arrows-manual` for manual ones. At successive ready markers
+press Right, Left, Down, Up, Right, Left and Right, once through for A
+and again for W. Each case resets focus and selection. The probe passes
+the original message to the dialog and checks for extra commands over
+750 ms from the first arrow transition.
+
+All four queued programs and both direct controls exited 0. Across the
+queued runs the parent window received 48 down/up pairs. Twenty moves
+in automatic groups changed selection and produced one matching command
+each. Twenty moves in manual groups changed focus while preserving the
+original marks without a command. Eight singleton cases stayed put.
+
+For the last Right press in each pass a subclass requested arrows via
+`WM_GETDLGCODE`. All eight pairs targeted the radio. The dialog handled
+the message and the subclass counted exactly one Right key down per
+case. Focus and selection stayed unchanged without a command. Mixed
+control groups and installer behavior remain untested for arrows.
 
 #### Releasing native focus on PE32+ (#2766)
 
