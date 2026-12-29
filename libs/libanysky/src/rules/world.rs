@@ -161,6 +161,8 @@ pub struct World {
     pub lotse: Lotse,
     /// How the story ended, 0 while it goes on.
     pub ending: u8,
+    /// The isle the player looks at while time passes on the others too.
+    looks: u8,
     /// For tests: build without regard to weight and edge.
     pub anywhere: bool,
 }
@@ -170,7 +172,7 @@ impl World {
         let mut w = World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
-            trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, anywhere: false,
+            trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
             site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
             flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), ending: 0,
         };
@@ -299,6 +301,7 @@ impl World {
         let end = self.now + ms;
         let mut count = 0;
         let here = self.here;
+        self.looks = here;
         while let Some((at, isle, event)) = self.calendar.pop_until(end) {
             self.now = at;
             self.enter(isle);
@@ -335,7 +338,7 @@ impl World {
     fn weather(&mut self) {
         let storm = self.storm_at(self.now);
         if storm != self.storm {
-            if storm == 0 {
+            if storm == 0 && self.here == self.looks {
                 self.say(Note::Calm);
             }
             self.storm = storm;
@@ -347,7 +350,8 @@ impl World {
         // The satellite sees them long before.
         let early = if self.flew(Mission::Satellite) { 600_000 } else { 90_000 };
         let ahead = |t| self.storm_at(t);
-        if storm == 0 && ahead(self.now + early) > 0 && ahead(self.now + early - 5000) == 0 {
+        // The weather of other isles is told to whoever is there.
+        if self.here == self.looks && storm == 0 && ahead(self.now + early) > 0 && ahead(self.now + early - 5000) == 0 {
             self.say(Note::Storm(ahead(self.now + early + 10_000).max(1)));
         }
         self.share_energy();
