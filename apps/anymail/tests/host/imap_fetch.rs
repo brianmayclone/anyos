@@ -545,3 +545,56 @@ fn fetch_accepts_a_complete_line_at_the_limit() {
     );
     assert_eq!(fetch(&wire).unwrap(), b"x");
 }
+
+#[test]
+fn list_does_not_assign_roles_to_partial_matches() {
+    for name in [
+        "Presentations",
+        "Draft review",
+        "Deleted research",
+        "Junkers",
+        "Spam reports",
+        "Archivierung",
+        "Trash/2026",
+        "Sent/Projects",
+        "Projects/INBOX",
+    ] {
+        let wire = format!("* LIST () \"/\" \"{name}\"\r\nA0002 OK done\r\n");
+        let rows = mailbox(&wire).list_folders().unwrap();
+        assert!(rows[0].special_use == imap::SpecialUse::None, "{name}");
+    }
+}
+
+#[test]
+fn list_uses_declared_delimiter_only_for_role_names() {
+    for wire in [
+        "* LIST () NIL \"Work/Sent\"\r\nA0002 OK done\r\n",
+        "* LIST () \".\" \"Work/Sent\"\r\nA0002 OK done\r\n",
+    ] {
+        let rows = mailbox(wire).list_folders().unwrap();
+        assert!(rows[0].special_use == imap::SpecialUse::None);
+    }
+}
+
+#[test]
+fn list_keeps_standard_roles_and_prefers_explicit_flags() {
+    use imap::SpecialUse;
+    for (name, role) in [
+        ("Inbox", SpecialUse::Inbox),
+        ("[Gmail].Sent Mail", SpecialUse::Sent),
+        ("INBOX.Drafts", SpecialUse::Drafts),
+        ("Entwürfe", SpecialUse::Drafts),
+        ("Papierkorb", SpecialUse::Trash),
+        ("Deleted Items", SpecialUse::Trash),
+        ("Junk E-mail", SpecialUse::Spam),
+        ("Archiv", SpecialUse::Archive),
+        ("Sent Items", SpecialUse::Sent),
+    ] {
+        let wire = format!("* LIST () \".\" \"{name}\"\r\nA0002 OK done\r\n");
+        let rows = mailbox(&wire).list_folders().unwrap();
+        assert!(rows[0].special_use == role, "{name}");
+        assert_eq!(rows[0].name, name);
+    }
+    let wire = "* LIST (\\tRaSh) \"/\" \"Sent\"\r\nA0002 OK done\r\n";
+    assert!(mailbox(wire).list_folders().unwrap()[0].special_use == SpecialUse::Trash);
+}

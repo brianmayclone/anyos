@@ -752,7 +752,7 @@ fn quoted_field(input: &str) -> Option<(String, &str)> {
     None
 }
 
-fn list_fields(line: &str) -> Option<(Vec<String>, char, &str)> {
+fn list_fields(line: &str) -> Option<(Vec<String>, Option<char>, &str)> {
     let (kind, fields) = line.strip_prefix("* ")?.split_once(' ')?;
     if !kind.eq_ignore_ascii_case("LIST") {
         return None;
@@ -769,13 +769,13 @@ fn list_fields(line: &str) -> Option<(Vec<String>, char, &str)> {
         if chars.next().is_some() {
             return None;
         }
-        (delimiter, tail.strip_prefix(' ')?)
+        (Some(delimiter), tail.strip_prefix(' ')?)
     } else {
         let (nil, tail) = rest.split_once(' ')?;
         if !nil.eq_ignore_ascii_case("NIL") {
             return None;
         }
-        ('/', tail)
+        (None, tail)
     };
     Some((flags, delimiter, name_field.trim_start()))
 }
@@ -852,11 +852,12 @@ fn parse_list_response(stream: &mut TcpStream, line: String) -> Result<Option<Im
         String::from(atom)
     };
     let has_children = flags.iter().any(|f| f.eq_ignore_ascii_case("\\HasChildren"));
-    let special_use = detect_special_use(&name, &flags);
+    let special_use = detect_special_use(&name, delimiter, &flags);
+    let delimiter = delimiter.unwrap_or('/');
     Ok(Some(ImapFolder { name, delimiter, flags, has_children, special_use }))
 }
 
-fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
+fn detect_special_use(name: &str, delimiter: Option<char>, flags: &[String]) -> SpecialUse {
     // Check flags first (RFC 6154)
     for f in flags {
         match f.to_ascii_lowercase().as_str() {
@@ -869,32 +870,21 @@ fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
         }
     }
 
-    // Fallback: detect by name
-    let lower = to_lower(name);
-    if lower == "inbox" {
+    // INBOX is special only as a complete mailbox name. For other roles
+    // use a known final component, never a substring or an ancestor.
+    if name.eq_ignore_ascii_case("INBOX") {
         return SpecialUse::Inbox;
     }
-    if lower == "sent" || lower.contains("sent") {
-        return SpecialUse::Sent;
+    let leaf = delimiter.and_then(|sep| name.rsplit_once(sep))
+        .map_or(name, |(_, leaf)| leaf);
+    match leaf.to_ascii_lowercase().as_str() {
+        "sent" | "sent items" | "sent mail" | "sent messages" => SpecialUse::Sent,
+        "draft" | "drafts" | "entwurf" | "entwürfe" => SpecialUse::Drafts,
+        "trash" | "papierkorb" | "deleted" | "deleted items" | "deleted messages" => SpecialUse::Trash,
+        "spam" | "junk" | "junk mail" | "junk e-mail" | "junk email" => SpecialUse::Spam,
+        "archive" | "archives" | "archiv" => SpecialUse::Archive,
+        _ => SpecialUse::None,
     }
-    if lower == "drafts" || lower.contains("draft") || lower.contains("entwurf") {
-        return SpecialUse::Drafts;
-    }
-    if lower == "trash"
-        || lower.contains("trash")
-        || lower.contains("papierkorb")
-        || lower.contains("deleted")
-    {
-        return SpecialUse::Trash;
-    }
-    if lower == "spam" || lower == "junk" || lower.contains("spam") || lower.contains("junk") {
-        return SpecialUse::Spam;
-    }
-    if lower == "archive" || lower.contains("archiv") {
-        return SpecialUse::Archive;
-    }
-
-    SpecialUse::None
 }
 
 #[derive(Default)]
@@ -972,16 +962,4 @@ fn escape_imap(s: &str) -> String {
         out.push(c);
     }
     out
-}
-
-fn to_lower(s: &str) -> String {
-    let mut r = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c >= 'A' && c <= 'Z' {
-            r.push((c as u8 + 32) as char);
-        } else {
-            r.push(c);
-        }
-    }
-    r
 }
