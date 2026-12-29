@@ -324,8 +324,7 @@ fn message_transaction(db: &Database, write: impl FnOnce() -> bool) -> bool {
 fn stage_message(db: &Database, folder: &str, row: &MessageSummary, raw: &[u8]) -> bool {
     let encoded = base64::encode_str(raw);
     insert_summary(db, folder, row).is_ok()
-        && stage_message_chunks(db, folder, row.uid, &encoded)
-        && load_message_chunks(db, folder, row.uid).as_ref() == Some(&encoded)
+        && stage_verified_chunks(db, folder, row.uid, &encoded)
 }
 
 /// Save the message index for a folder.
@@ -380,13 +379,19 @@ pub fn load_message(path: &str) -> Option<Vec<u8>> {
                 return Some(base64::decode_str(&encoded));
             }
             if let Some(encoded) = load_legacy_db_message(&db, folder, uid) {
-                let _ = store_message_chunks(&db, folder, uid, &encoded);
-                let _ = db.exec(&alloc::format!(
-                    "DELETE FROM msg_body WHERE folder = {} AND uid = {}",
-                    sql_text(folder),
-                    uid
-                ));
-                let _ = db.flush();
+                // Retire only the exact source we read. A failed conversion must
+                // leave no partial chunks that would shadow it on the next open.
+                let imported = message_transaction(&db, || {
+                    rows_free(&db, folder, uid, &["msg_body_chunk"])
+                        && stage_verified_chunks(&db, folder, uid, &encoded)
+                        && matches!(db.exec(&alloc::format!(
+                            "DELETE FROM msg_body WHERE folder = {} AND uid = {} AND raw_message = {}",
+                            sql_text(folder), uid, sql_text_unbounded(&encoded)
+                        )), Ok(1))
+                });
+                if !imported {
+                    crate::applog::error("", "Mail index: legacy message conversion failed");
+                }
                 return Some(base64::decode_str(&encoded));
             }
 
@@ -396,8 +401,7 @@ pub fn load_message(path: &str) -> Option<Vec<u8>> {
             let encoded = base64::encode_str(&raw);
             let imported = message_transaction(&db, || {
                 rows_free(&db, folder, uid, &["msg_body", "msg_body_chunk"])
-                    && stage_message_chunks(&db, folder, uid, &encoded)
-                    && load_message_chunks(&db, folder, uid).as_ref() == Some(&encoded)
+                    && stage_verified_chunks(&db, folder, uid, &encoded)
             });
             if imported {
                 let _ = anyos_std::fs::unlink(path);
@@ -1127,6 +1131,11 @@ fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) ->
     stage_message_chunks(db, folder, uid, encoded) && db.flush().is_ok()
 }
 
+fn stage_verified_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
+    stage_message_chunks(db, folder, uid, encoded)
+        && load_message_chunks(db, folder, uid).as_deref() == Some(encoded)
+}
+
 /// Leave flushing to the caller so an enclosing transaction can roll back.
 fn stage_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
     if encoded.is_empty() {
@@ -1178,7 +1187,7 @@ fn load_message_chunks(db: &Database, folder: &str, uid: u32) -> Option<String> 
 
     let mut encoded = String::new();
     for row in 0..rows.row_count() {
-        encoded.push_str(&rows.get_text(row, 1).unwrap_or_default());
+        encoded.push_str(&rows.get_text(row, 1)?);
     }
     Some(encoded)
 }
@@ -1193,11 +1202,7 @@ fn load_legacy_db_message(db: &Database, folder: &str, uid: u32) -> Option<Strin
     if rows.row_count() == 0 {
         return None;
     }
-    let encoded = rows.get_text(0, 0).unwrap_or_default();
-    if encoded.is_empty() {
-        return Some(String::new());
-    }
-    Some(encoded)
+    rows.get_text(0, 0)
 }
 
 fn sql_like_pattern(text: &str) -> String {

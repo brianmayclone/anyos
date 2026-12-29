@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps the original message readable if converting its contents from an older database format fails (#2672).
+
 - In anyMail, Ctrl+Enter sends the message while you write in the message body. Enter starts a new paragraph.
 
 - WinMerge 2.16.60.2 can now compare folders in WXE. It used to close before displaying the list of differences.
