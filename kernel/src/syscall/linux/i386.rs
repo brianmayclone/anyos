@@ -304,6 +304,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         330 => LINUX_SYS_DUP3,
         331 => LINUX_SYS_PIPE2,
         340 => LINUX_SYS_PRLIMIT64,
+        337 | 417 => {
+            args[5] = u64::from(number == 337);
+            LINUX_SYS_RECVMMSG
+        }
         345 => LINUX_SYS_SENDMMSG,
         351 => LINUX_SYS_SCHED_SETATTR,
         352 => LINUX_SYS_SCHED_GETATTR,

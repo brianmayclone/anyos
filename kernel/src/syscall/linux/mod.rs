@@ -407,6 +407,7 @@ const LINUX_SYS_PIPE2: u64 = 293;
 const LINUX_SYS_PRLIMIT64: u64 = 302;
 const LINUX_SYS_SYNCFS: u64 = 306;
 const LINUX_SYS_SENDMMSG: u64 = 307;
+const LINUX_SYS_RECVMMSG: u64 = 299;
 const LINUX_SYS_GETCPU: u64 = 309;
 const LINUX_SYS_SCHED_SETATTR: u64 = 314;
 const LINUX_SYS_SCHED_GETATTR: u64 = 315;
@@ -714,6 +715,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_RECVFROM => linux_recvfrom(a1 as u32, a2, a3, a4, a5, a6),
         LINUX_SYS_SENDMSG => linux_sendmsg(a1 as u32, a2, a3),
         LINUX_SYS_RECVMSG => linux_recvmsg(a1 as u32, a2, a3),
+        LINUX_SYS_RECVMMSG => socket::receive_many::receive(a1 as u32, a2, a3, a4, a5, compat32() && a6 == 1),
         LINUX_SYS_SENDMMSG => linux_sendmmsg(a1 as u32, a2, a3, a4),
         LINUX_SYS_SHUTDOWN => linux_shutdown(a1 as u32, a2),
         LINUX_SYS_BIND => linux_bind(a1 as u32, a2, a3),

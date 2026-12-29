@@ -14,6 +14,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_FSTAT => "fstat",
         LINUX_SYS_LSTAT => "lstat",
         LINUX_SYS_PERSONALITY => "personality",
+        LINUX_SYS_RECVMMSG => "recvmmsg",
         LINUX_SYS_EPOLL_PWAIT2 => "epoll_pwait2",
         LINUX_SYS_FCHMODAT2 => "fchmodat2",
         LINUX_SYS_INOTIFY_INIT => "inotify_init",

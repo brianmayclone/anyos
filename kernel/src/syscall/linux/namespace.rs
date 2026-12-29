@@ -402,6 +402,8 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_RECVFROM
         | LINUX_SYS_SENDMSG
         | LINUX_SYS_RECVMSG
+        | LINUX_SYS_RECVMMSG
+        | LINUX_SYS_EPOLL_PWAIT2
         | LINUX_SYS_SENDMMSG
         | LINUX_SYS_SHUTDOWN
         | LINUX_SYS_GETSOCKNAME

@@ -6,6 +6,7 @@ mod blocking;
 mod datagram;
 mod datagram_options;
 mod own;
+pub(super) mod receive_many;
 mod dual_stack;
 mod message;
 mod ipv4_errors;

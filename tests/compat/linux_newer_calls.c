@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Calls that the C library and programs of Debian 13 use first. Passes on Linux.
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -85,10 +86,46 @@ static void events(void) {
     check(signals == 1 && !sigprocmask(SIG_BLOCK, NULL, &open) && sigismember(&open, SIGUSR1));
 }
 
+static int fill(struct mmsghdr *list, struct iovec *parts, char (*text)[8], int n) {
+    memset(list, 0, n * sizeof *list), memset(text, 0, n * 8);
+    for (int i = 0; i < n; i++) {
+        parts[i] = (struct iovec){text[i], 8};
+        list[i].msg_hdr.msg_iov = &parts[i], list[i].msg_hdr.msg_iovlen = 1, list[i].msg_len = 99;
+    }
+    return n;
+}
+
+static void datagrams(void) {
+    struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof at;
+    int in = socket(AF_INET, SOCK_DGRAM, 0), out = socket(AF_INET, SOCK_DGRAM, 0);
+    check(!bind(in, (void *)&at, size) && !getsockname(in, (void *)&at, &size) && !connect(out, (void *)&at, size));
+    struct mmsghdr list[4];
+    struct iovec parts[4];
+    char text[4][8];
+    int n = fill(list, parts, text, 4);
+    fails(recvmmsg(in, list, n, MSG_DONTWAIT, NULL), EAGAIN);
+    check(send(out, "a", 1, 0) == 1 && send(out, "bc", 2, 0) == 2 && send(out, "def", 3, 0) == 3);
+    check(recvmmsg(in, list, 2, 0, NULL) == 2 && list[0].msg_len == 1 && list[1].msg_len == 2);
+    check(!strcmp(text[0], "a") && !strcmp(text[1], "bc") && list[2].msg_len == 99);
+    // The first may wait, the others not.
+    fill(list, parts, text, 4);
+    check(recvmmsg(in, list, n, MSG_WAITFORONE, NULL) == 1 && list[0].msg_len == 3 && !strcmp(text[0], "def"));
+    struct timespec limit = {5, 0}, bad = {0, -1};
+    check(send(out, "x", 1, 0) == 1 && recvmmsg(in, list, n, MSG_WAITFORONE, &limit) == 1);
+    check(limit.tv_sec == 4 && limit.tv_nsec > 0); // the rest of the time
+    fails(recvmmsg(in, list, n, 0, &bad), EINVAL);
+    fails(recvmmsg(99, list, n, 0, NULL), EBADF);
+    fails(recvmmsg(1, list, n, 0, NULL), ENOTSOCK);
+    check(recvmmsg(in, list, 0, 0, NULL) == 0);
+    close(in), close(out);
+}
+
 int main(void) {
     setbuf(stdout, NULL);
     modes();
     events();
+    datagrams();
     puts(failed ? "linux_newer_calls: FAIL" : "linux_newer_calls: PASS");
     return failed;
 }
