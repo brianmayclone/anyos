@@ -64,7 +64,7 @@ pub fn open_settings() {
     search_field.set_text(&st.config.search_url);
     search_field.set_visible(selected == address::ENGINES.len());
     panel.add(&search_field);
-    let chk_suggest = ui_lib::Checkbox::new(i18n::t("Show suggestions of the search engine while typing"));
+    let chk_suggest = ui_lib::Checkbox::new(i18n::t("Suggest searches while typing"));
     chk_suggest.set_position(134, 139);
     chk_suggest.set_size(350, 22);
     chk_suggest.set_state(st.config.search_suggestions as u32);
