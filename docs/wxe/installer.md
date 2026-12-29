@@ -376,6 +376,15 @@ of both SOFTWARE markers, then returned 102 for the remaining SYSTEM
 value `second-value` (#2685). These are successful MSI removals with
 a failed value check. Transaction rollback remains untested.
 
+Since then, a key that both widths share has one count, in the 64-bit list
+(`msi_shared_value.h`). `tests/compat/windows_msi_shared.py` runs the four
+callers in one offline guest. On clean 0.6.8685 the first order still ended
+with 110. The same image with only the `wxe` program replaced passed all four
+orders. The two SOFTWARE values stayed separate, and no count was left at the
+end. Counts from older versions are covered on the build computer by
+`msi_shared_value_host.c`. The value that was there before the installation
+(#2685) still stays after the removal.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with
