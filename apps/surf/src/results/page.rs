@@ -59,12 +59,13 @@ pub(crate) fn handle_nav_done(
                     asked: true,
                     allowed: false,
                 };
-                return show_failure(tab_idx, status_text, refusal);
+                show_failure(tab_idx, status_text, refusal);
+                return log_tab_load_state(tab_idx, "http_error_view");
             }
-            st.tabs[tab_idx].is_loading = false;
-            st.tabs[tab_idx].status_text = status_text;
-            ui::update_status();
-            ui::update_tab_labels();
+            // The form is still live. Restore same-document navigation
+            // and script timers without replaying the submitted request.
+            tab::stay_with_status(tab_idx, status_text);
+            log_tab_load_state(tab_idx, "retained_response");
             return;
         }
     }

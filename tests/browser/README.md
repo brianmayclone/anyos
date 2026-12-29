@@ -164,6 +164,27 @@ requests for one more second. In the guest, only the status text changed
 between the two screenshots. No further request arrived during that interval.
 This check does not exercise manual resubmission or connection loss.
 
+## History after a completed form submission with an HTTP error (#2769)
+
+Run with the same clean guest and optional Surf overlay as above.
+
+```bash
+python3 tests/browser/guest_post_history.py --output build/surf-post-history
+```
+
+The two local forms receive an empty 503 and a three-byte binary 502.
+Each form stays visible with its HTTP status. The test checks the tab phase
+and the native arrows after pushState and script Back. A popstate handler
+checks that the original form is still present. The next link returns the
+same HTTP error on its first GET. Only the explicit retry should reach
+the next page. The server checks the method, path and form data throughout.
+
+On the clean 0.6.8685 base, the original code with phase logging showed
+fetching_document twice and neither Back produced a popstate. With the
+updated executable both submissions ended in interactive, each Back
+produced one popstate, and both GET error views reported failed. The
+server received exactly one POST per form. No images were in flight.
+
 ## Forward after a failed Back or link (#2737)
 
 Use the same image and overlay options as the callback test.

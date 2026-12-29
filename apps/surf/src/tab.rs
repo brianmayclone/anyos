@@ -739,14 +739,17 @@ pub(crate) fn open_typed(text: &str) {
     st.tabs[st.active_tab].webview.scroll_view().focus();
 }
 
-/// The response was a file. The page that was there simply goes on.
+/// The navigation ended without replacing the current document.
 pub(crate) fn stay(index: usize) {
-    let st = crate::state();
-    let tab = &mut st.tabs[index];
+    stay_with_status(index, status("Done"));
+}
+
+pub(crate) fn stay_with_status(index: usize, message: String) {
+    let tab = &mut crate::state().tabs[index];
     tab.is_loading = false;
     tab.history.cancel_traversal();
     tab.js_console_logged_len = tab.webview.js_console().len();
-    tab.status_text = status("Done");
+    tab.status_text = message;
     if let Some(url) = tab.current_url.clone() {
         tab.load_state.mark_interactive();
         let generation = tab.load_state.generation;
@@ -759,6 +762,7 @@ pub(crate) fn stay(index: usize) {
         tab.load_state.mark_failed();
         tab.url_text.clear();
     }
+    let st = crate::state();
     if st.active_tab == index {
         let text = st.tabs[index].url_text.clone();
         crate::ui::follow_address(&text);
