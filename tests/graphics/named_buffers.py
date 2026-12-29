@@ -45,6 +45,7 @@ def main():
     with linux_gui.boot(args, disk, fresh=True) as guest:
         result = guest.command("glprobe")
         check(b"GL profile OpenGL ES " in result, "missing software profile report")
+        check(b"NATIVE_VERTEX_SLOTS_PASS" in result, "missing attribute limit check")
         check(b"NATIVE_NAMED_BUFFERS_PASS" in result, "missing libgl success marker")
     errors = guest_diagnostics(guest.log.read_bytes())
     check(not errors, f"guest diagnostics: {errors}")

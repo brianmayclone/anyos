@@ -530,6 +530,14 @@ probe. `glGetString` reported `OpenGL ES 2.0 (anyOS libgl 2.0)`,
 non-null extension string so a failed query cannot pass the three checks
 for absent extensions.
 
+The [vertex attribute check](../tests/graphics/vertex_slots.rs) ran in a
+later guest on the same base with the same shader page fix. It compiled
+three vertex shaders that sum 16, 17 and 16 distinct `vec4` inputs. Both
+16-input programs linked with all locations 0 through 15 assigned once.
+The 17-input program failed to link. The probe checks link status without
+reading the linker log or drawing geometry. A 473 ms desktop pause preceded
+the probe, which exited with code 0.
+
 ### Texture Objects
 
 ```rust
