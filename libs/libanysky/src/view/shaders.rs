@@ -177,3 +177,47 @@ void main() {
     gl_FragColor = vec4(c.rgb * vColor.rgb, c.a * vColor.a);
 }
 ";
+
+/// The works for computers without a graphics card: light at the corners only.
+pub const PLAIN_VS: &str = "attribute vec3 aPos;
+attribute vec3 aNormal;
+attribute vec4 aPaint;
+uniform mat4 uView;
+uniform vec4 uPlace;
+uniform vec2 uTurn;
+uniform vec3 uSun;
+uniform vec3 uSunColor;
+uniform vec3 uSky;
+uniform float uNight;
+uniform float uDim;
+varying vec3 vBase;
+varying vec3 vSun;
+varying vec3 vUv;
+void main() {
+    vec3 p = vec3(aPos.x * uTurn.x - aPos.z * uTurn.y, aPos.y * uPlace.w, aPos.x * uTurn.y + aPos.z * uTurn.x) + uPlace.xyz;
+    vec3 n = vec3(aNormal.x * uTurn.x - aNormal.z * uTurn.y, aNormal.y, aNormal.x * uTurn.y + aNormal.z * uTurn.x);
+    float glow = aPaint.a <= 1.0 ? 0.0 : (aPaint.a <= 2.0 ? aPaint.a - 1.0 : (aPaint.a - 2.0) * uNight * uDim);
+    vBase = aPaint.rgb * mix(uSky * (0.675 + 0.325 * n.y), vec3(1.25, 1.25, 1.25), glow);
+    vSun = aPaint.rgb * uSunColor * (max(dot(n, uSun), 0.0) * (1.0 - glow));
+    vUv = vec3(p.x * 0.015625, p.z * 0.015625, p.y >= -0.04 ? clamp(1.0 - p.y * 1.6, 0.0, 1.0) : 0.0);
+    gl_Position = uView * vec4(p, 1.0);
+}
+";
+pub const PLAIN_FS: &str = "varying vec3 vBase;
+varying vec3 vSun;
+varying vec3 vUv;
+uniform sampler2D uShade;
+void main() {
+    vec4 shade = texture2D(uShade, vUv.xy);
+    gl_FragColor = vec4(vBase * mix(1.0, shade.g, vUv.z) + vSun * mix(1.0, shade.r, vUv.z), 1.0);
+}
+";
+/// Its sky: colours at the corners of a grid, alpha says how much is cloud.
+pub const HAZE_FS: &str = "varying vec2 vUv;
+varying vec4 vColor;
+uniform sampler2D uCloud;
+void main() {
+    float cloud = texture2D(uCloud, vUv).r;
+    gl_FragColor = vec4(vColor.rgb * (1.0 + (cloud * 1.5 - 0.95) * vColor.a), 1.0);
+}
+";

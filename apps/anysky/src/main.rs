@@ -63,7 +63,7 @@ fn main() {
         return;
     }
     let window = ui::Window::new("anySky", -1, -1, 1000, 620);
-    window.set_min_size(640, 480);
+    window.set_min_size(800, 600);
     let canvas = ui::Canvas::new(1000, 620);
     canvas.set_interactive(true);
     canvas.set_console_input();

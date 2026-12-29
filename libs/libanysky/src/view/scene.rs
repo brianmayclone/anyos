@@ -42,8 +42,10 @@ struct Sprites(Vec<f32>);
 
 pub struct Painter {
     solid: u32,
+    plain: u32,
     signal: u32,
     sky: u32,
+    haze: u32,
     mask: u32,
     flat: u32,
     picture: u32,
@@ -63,7 +65,7 @@ pub struct Painter {
     front: Option<u32>,
     back: Option<u32>,
     pub letters: Letters,
-    /// Fewer people and no smoke, for computers without a graphics card.
+    /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub simple: bool,
 }
 
@@ -104,8 +106,10 @@ impl Painter {
         let signs = letters::SIGN_PAGE as i32;
         Painter {
             solid: gl.program(SOLID_VS, WORKS_FS, SOLID),
+            plain: gl.program(PLAIN_VS, PLAIN_FS, SOLID),
             signal: gl.program(SOLID_VS, SIGNAL_FS, SOLID),
             sky: gl.program(SKY_VS, SKY_FS, PLATE),
+            haze: gl.program(SKY_VS, HAZE_FS, PLATE),
             mask: gl.program(SPRITE_VS, MASK_FS, SPRITE),
             flat: gl.program(PLATE_VS, MASK_FS, PLATE),
             picture: gl.program(PLATE_VS, PICTURE_FS, PLATE),
@@ -188,14 +192,18 @@ impl Painter {
         let bolt = if world.storm > 0 && hash((world.now / 90) as u32) % 29 < u32::from(world.storm) { 0.9 } else { 0.0 };
         let grim = 1.0 - 0.14 * f32::from(world.storm);
         let sun_color = scale(add(mix3([0.20, 0.25, 0.42], [1.05, 0.93, 0.74], day), scale([0.40, 0.08, -0.10], dusk)), grim);
-        let sky = add(scale(add(mix3([0.18, 0.21, 0.33], [0.44, 0.50, 0.60], day), scale([0.10, 0.02, 0.0], dusk)), grim), [bolt * 0.5, bolt * 0.55, bolt * 0.7]);
+        let sky = add(scale(add(mix3([0.27, 0.30, 0.43], [0.44, 0.50, 0.60], day), scale([0.10, 0.02, 0.0], dusk)), grim), [bolt * 0.5, bolt * 0.55, bolt * 0.7]);
         let fog = scale(add(mix3([0.09, 0.11, 0.20], [0.60, 0.50, 0.42], day), scale([0.22, 0.02, -0.12], dusk)), grim);
         let top = scale(mix3([0.02, 0.03, 0.09], [0.24, 0.40, 0.58], day), grim);
 
         gl.begin(cam.size[0] as i32, cam.size[1] as i32);
-        self.sky(gl, cam, [top, fog, sun_color], night, t, if signs { 1.0 } else { 0.0 });
+        if !self.simple {
+            self.sky(gl, cam, [top, fog, sun_color], night, t, if signs { 1.0 } else { 0.0 });
+        } else if !signs {
+            self.haze(gl, cam, [top, fog], t);
+        }
 
-        let program = if signs { self.signal } else { self.solid };
+        let program = if signs { self.signal } else if self.simple { self.plain } else { self.solid };
         gl.state(Blend::Off, true, true, true);
         gl.set(program, "uView", &view);
         gl.set(program, "uEye", &eye);
@@ -335,6 +343,34 @@ impl Painter {
             gl.draw(self.mask, id, 0, signals.count());
         }
         self.front(gl, front);
+    }
+
+    /// The sky with little work for each pixel.
+    fn haze(&mut self, gl: &mut dyn Gl, cam: &Camera, [top, fog]: [V3; 2], t: f32) {
+        const W: usize = 18;
+        const H: usize = 14;
+        let eye = cam.eye();
+        let corner = |i: usize, k: usize| {
+            let (x, y) = (i as f32 / W as f32 * 2.0 - 1.0, k as f32 / H as f32 * 2.0 - 1.0);
+            let ray = normalize(cam.ray(x, y));
+            let far = (eye[1] + 30.0) / (-ray[1]).max(0.03) * 0.0063;
+            let c = mix3(fog, top, (ray[1] * 1.8).clamp(0.0, 1.0));
+            [x, y, eye[0] * 0.0063 + ray[0] * far + t * 0.0012, eye[2] * 0.0063 + ray[2] * far, c[0], c[1], c[2], (ray[1] * -10.0).clamp(0.0, 1.0)]
+        };
+        let mut v = Vec::with_capacity(W * H * 48);
+        for i in 0..W {
+            for k in 0..H {
+                for (a, b) in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)] {
+                    v.extend_from_slice(&corner(i + a, k + b));
+                }
+            }
+        }
+        let id = gl.mesh(self.back, &v, true);
+        self.back = Some(id);
+        gl.state(Blend::Off, false, false, false);
+        gl.bind(0, self.clouds_page);
+        gl.set(self.haze, "uCloud", &[0.0]);
+        gl.draw(self.haze, id, 0, (v.len() / 8) as i32);
     }
 
     fn sky(&mut self, gl: &mut dyn Gl, cam: &Camera, [top, fog, sun]: [V3; 3], night: f32, t: f32, signal: f32) {

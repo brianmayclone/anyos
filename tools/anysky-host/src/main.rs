@@ -14,6 +14,8 @@
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   study name         sell Gear 10              pass seconds: let time pass without pictures
+//!   storm 3            let time pass until a storm of this strength
+//!   simple             as on computers without a graphics card
 //!   icons              all icons as one picture
 //!   map | tell         the island as text
 //!   shot name          writes name.png             time
@@ -149,6 +151,12 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");
                 stage.session.world.orders[good as usize] = Order { deal: Deal::Sell, level: num(2) as u16 };
             }
+            "storm" => {
+                while stage.session.world.storm < num(1) as u8 {
+                    stage.session.world.advance(1000);
+                }
+            }
+            "simple" => stage.session.set_simple(true),
             "map" => map(&stage.session.world),
             "tell" => tell(&stage.session.world),
             "press" => stage.session.input(Input::Press(button(word(1)))),

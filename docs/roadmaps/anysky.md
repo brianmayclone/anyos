@@ -1,6 +1,6 @@
 # anySky: Plan
 
-Stand: 2026-12-29, vierter Entwurf. Noch kein Code. Branch `anySky`.
+Stand: 2026-12-29. Meilensteine 1 bis 3 sind gebaut, siehe [Stand der Arbeit](#stand-der-arbeit). Branch `anySky`.
 Das Spiel entsteht vorerst nur lokal, parallel zu anyOS: keine Tickets auf GitHub, kein Push dieses
 Branches, kein Merge nach `main`. Commits hier tragen deshalb kein `Refs #N`.
 Offene Entscheidungen stehen am Ende. Alle Spielwerte sind Startwerte und werden beim Testen angepasst.
@@ -258,10 +258,9 @@ Lager versorgt, hängt vom Weg ab, wie bei den Marktplätzen in Anno.
 
 | Ort | Inhalt |
 | --- | --- |
-| `libs/libanysky` | alle Regeln: Inseln, Gebäude, Netze, Bewohner, LOTSE, Raumfahrt, Speicherformat. Eigene Mathematik und Zufallswerte. `no_std`, ohne Fenster und Systemaufrufe |
-| `apps/anysky` | Fenster, Eingabe, Darstellung mit `libgl`, Anzeigen, Ton, Dateien |
-| `tools/anysky-host` | rechnet und zeichnet Szenen auf dem Host, ohne anyOS |
-| `tests/anysky` | Tests der Regeln |
+| `libs/libanysky` | `rules`: alle Regeln und das Speicherformat. `view`: Modelle, Shader, Anzeigen. `play`: Werkzeuge, Fenster, Kamera. `no_std`, ohne Systemaufrufe |
+| `apps/anysky` | Fenster, Eingabe, `libgl`, Schrift und Dateien von anyOS |
+| `tools/anysky-host` | dasselbe Spiel unter Linux, dazu Bilder nach einem Script. `tests/` prüft Regeln, Bedienung und Shader |
 
 Waren, Gebäude und Rezepte stehen in Tabellen, nicht im Programmablauf. Ein Test rechnet jede Kette
 nach und meldet Waren ohne Quelle oder ohne Abnehmer. Die App ändert die Welt nur über Befehle,
@@ -322,11 +321,28 @@ genau rechnen, Raten messen, bis zum nächsten vollen oder leeren Lager springen
 
 Nicht in der ersten Version: Mehrspieler, Kampf, Mods, Fassungen für andere Systeme.
 
+## Stand der Arbeit
+
+Gemessen am 2026-12-29:
+
+| Ziel | Ergebnis |
+| --- | --- |
+| 30 FPS ohne 3D bei 800 × 600 | **nicht erreicht:** 12 FPS bei 1000 × 620, leere Insel, VM mit 4 Kernen. Mit 3D (VirGL auf llvmpipe) 43 FPS |
+| 8 Stunden am Stück und in Teilen gleich | erreicht, Byte für Byte |
+| 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
+| Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
+
+Aus Meilenstein 4 gibt es schon Solar, Wind, Turbinen und Stürme. Es fehlen Wasserkraft, Speicher,
+Eisenbahn, Drohnen und weitere Inseln. Dampfwalze und Schlepper sind bisher nur Schmuck.
+Ton, Musik und Übersetzungen fehlen ebenfalls.
+
 ## Testen
 
 - **Regeln:** auf dem Host, ohne anyOS und ohne VM.
-- **Bild:** `tools/anysky-host` soll mit dem Software-Renderer von `libgl` Bilder fester Szenen
-  erzeugen. Ob er sich dafür auf dem Host bauen lässt, klärt Meilenstein 1. Sonst bleibt QEMU.
+- **Bild:** `tools/anysky-host --shots ORDNER [SCRIPT]` zeichnet mit OpenGL ES des Hosts. Die Schritte
+  eines Scripts stehen in `tools/anysky-host/src/main.rs`.
+- **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
+  `tests/shaders.rs` lässt deshalb nur bekannte zu.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.
 
 ## Risiken
