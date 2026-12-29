@@ -10,7 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - anyMail keeps IMAP headers with the right message when a server sends flags separately or lists the message number after the headers. It discards results from failed header downloads (#2619).
 
-- Reproduced [WebBrowser drawing and hit testing outside the clip rectangle](docs/wxe/dlls.md#webbrowser-clipping) in both Windows program widths (#2620).
+- Fixed [WebBrowser drawing and hit testing outside the clip rectangle](docs/wxe/dlls.md#webbrowser-clipping) in both Windows program widths (#2620).
 
 - In Surf, typing into a prefilled text field after a scripted focus change respects the cursor or range set by the page (#2614).
 

@@ -1700,29 +1700,41 @@ where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh
 
 ### WebBrowser clipping
 
+The embedded window covers the intersection of the object and clip rectangles.
+WXE keeps the page size and offsets the content when the host clips its left
+or top edge. An empty intersection hides the child. Expanding it respects
+an explicit OLE hide request.
+
 Build [the windowed probe](../../tests/compat/windows_webbrowser_clip.c) with
-both MinGW targets. Run each executable after `wxe setup` with the desktop at
-100% scale. The test uses a minimal WXE host and a blank page without network
-access. The black host starts at screen position (100, 100) and measures
-340×260. In host coordinates the white browser occupies (20, 20)–(300, 220).
-Three calls to `IOleInPlaceObject::SetObjectRects` keep this position fixed.
-The bottom of the clip rectangle moves from 220 to 100 and back to 220.
+both MinGW targets. Run each executable after `wxe setup` at 100% scale.
+The test uses a blank page in a black 340×260 host at screen position
+(100, 100). The object occupies (20, 20)–(300, 220) in host coordinates.
+Capture the host at each `WebClip` line and check the white rectangle separately
+from the three `WindowFromPoint` results. A browser or descendant counts as 1,
+the host as 0.
 
-At each `WebClip` line capture the screen. The expected white area measures
-280×200, then 280×80, then 280×200. The probe also calls `WindowFromPoint`
-at (80, 60), (80, 160) and (80, 240) relative to the host. A browser or
-descendant counts as 1, the host as 0. Expect `1,1,0`, `1,0,0`, `1,1,0`.
-Exit bits 16, 32 and 64 flag hit-test mismatches in order. The screenshot
-check is separate.
+| Stage | Expected white area in host coordinates | Hits |
+| --- | --- | --- |
+| 0, 2, 5 | (20, 20)–(300, 220) | 1,1,0 |
+| 1 | (20, 20)–(300, 100) | 1,0,0 |
+| 3 | (100, 100)–(300, 220) | 0,0,1 |
+| 4 | None | 0,0,0 |
+| 6 | (40, 100)–(300, 220) | 0,1,0 |
 
-On 29 December 2026 both PE32 and PE32+ returned 32 after deactivation
-on clean anyOS 0.6.8375 (`6fe6ecbe7f40`, offline VGA). All six samples gave
-`1,1,0`. All six host images contained the same white 280×200 rectangle
-(56,000 pixels) and 32,400 black pixels. The middle image should have had
-only 22,400 white pixels. In `win32/webbrowser.c`, `place_move` ignores
-the clip rectangle (#2620). An earlier test host lacked `OnUIDeactivate`
-and failed during teardown (127 and 139). The corrected host supplies it.
-The test does not identify the cause of the launcher symptoms in #2437.
+The points are (80, 60), (80, 160) and (80, 240). Stage 3 uses (80, 160),
+(180, 60) and (180, 160). Stage 6 tests (80, 230) last, inside the clip but
+below the object. Stages 0–5 use `SetObjectRects`. Stage 6 starts again with
+the clip supplied by `GetWindowContext` alone. Exit bits 16, 32 and 64 flag
+hit mismatches in the first three stages and 128 covers later stages.
+The test also checks deactivation, child destruction and site references.
+
+On 29 December 2026 the stock clean 0.6.8375 guest (`6fe6ecbe7f40`) returned
+160 in both widths. The white area stayed at 280×200 through all stages.
+With WXE 0.6.8447 built from `729de85544` plus the clipping change in the
+same guest configuration, both probes returned 0 and all 14 host captures
+matched pixel for pixel. The existing windowless WebBrowser tests passed
+in both widths on both runs. The probe explicitly redraws the host. Live
+WebView2 content and the launcher in #2437 remain untested here.
 
 ## Text services (`msctf.dll`, PE32 and PE32+)
 

@@ -110,7 +110,8 @@ struct Browser {
     int references, state, busy, closing;
     void *site, *place, *frame, *document_frame;
     Hwnd helper, window;
-    Rect area;
+    Rect area, viewport;
+    int hidden; // OLEIVERB_HIDE, independent of clipping
     int extent[2];
     void *sink[POINT_COUNT][SINKS];
     u16 *url, *title, *status, *history[HISTORY];
@@ -228,6 +229,30 @@ static void remember(Browser *b, const u16 *url) {
 }
 static u32 stop(Browser *b);
 static void arrive(Browser *b, u32 generation);
+// The child occupies only the exposed part of the object in host coordinates.
+// The document keeps its original size and origin relative to that child.
+static void position_browser(Browser *b, const Rect *area, const Rect *clip) {
+    b->area = *area;
+    Rect r = *area;
+    if (clip) {
+        if (r.left < clip->left) r.left = clip->left;
+        if (r.top < clip->top) r.top = clip->top;
+        if (r.right > clip->right) r.right = clip->right;
+        if (r.bottom > clip->bottom) r.bottom = clip->bottom;
+    }
+    b->viewport = r.right > r.left && r.bottom > r.top ? r : (Rect){0};
+}
+static int exposed(const Browser *b) {
+    return b->window && !b->hidden && b->viewport.right > b->viewport.left;
+}
+static Rect page_bounds(const Browser *b) {
+    Rect r = b->area;
+    r.left -= b->viewport.left;
+    r.right -= b->viewport.left;
+    r.top -= b->viewport.top;
+    r.bottom -= b->viewport.top;
+    return r;
+}
 #include "web_view.h"
 static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const Variant *target, const Variant *post,
                     const Variant *headers, int entry) {
@@ -329,6 +354,7 @@ static void paint(Browser *b, Hwnd h) {
     uintptr_t dc = BeginPaint(h, ps);
     if (dc && GetClientRect(h, &r)) {
         FillRect(dc, &r, GetSysColorBrush(5));
+        if (b && h == b->window) r = page_bounds(b);
         const Document *d = b ? b->document : NULL;
         if (d && d->touched && d->text) {
             uintptr_t old = SelectObject(dc, GetStockObject(17));
@@ -424,24 +450,27 @@ static u32 activate(Browser *b, void *site, Hwnd parent, const Rect *given, int 
         if ((int)METHOD(place, 8, void **, void **, Rect *, Rect *, void *)(place, &frame, &document, &area, &clip, &info) < 0) {
             frame = document = NULL;
             area = given ? *given : b->area;
+            clip = area;
         }
         b->place = place, b->frame = frame, b->document_frame = document;
-        b->area = area;
-        b->window = CreateWindowExW(0, (uintptr_t)L"Shell Embedding", L"", 0x56000000, area.left, area.top,
-                                    area.right - area.left, area.bottom - area.top, owner, 0, 0, b);
+        position_browser(b, &area, &clip);
+        Rect r = b->viewport;
+        b->window = CreateWindowExW(0, (uintptr_t)L"Shell Embedding", L"", 0x46000000, r.left, r.top,
+                                    r.right - r.left, r.bottom - r.top, owner, 0, 0, b);
         if (!b->window) {
             deactivate(b);
             return FAILED;
         }
         web_parent(b, b->window);
-        web_layout(b);
         if (b->site) METHOD(b->site, 6)(b->site); // ShowObject
     }
-    ShowWindow(b->window, 8);
+    b->hidden = 0;
+    if (exposed(b)) ShowWindow(b->window, 8);
+    web_layout(b);
     if (with_ui && b->place) {
         METHOD(b->place, 7)(b->place); // OnUIActivate
         if (b->frame) METHOD(b->frame, 8, void *, const u16 *)(b->frame, FACE(b, AS_ACTIVE), NULL);
-        if (b->window) SetFocus(b->window);
+        if (exposed(b)) SetFocus(b->window);
     }
     return 0;
 }
@@ -733,7 +762,9 @@ static u32 do_verb(void *s, int verb, const void *message, void *site, int index
     case 0: case -1: case -4: return activate(b, site, parent, area, 1); // primary, show, UI activate
     case -5: return activate(b, site, parent, area, 0);                 // in-place activate
     case -3:                                                           // hide
+        b->hidden = 1;
         if (b->window) ShowWindow(b->window, 0);
+        web_layout(b);
         return 0;
     case -6: return 0; // discard the undo state
     }
@@ -785,10 +816,15 @@ static u32 place_end(void *s) { P; retain(s); deactivate(b); drop(s); return 0; 
 static u32 place_end_ui(void *s) { P; deactivate_ui(b); return 0; }
 static u32 place_move(void *s, const Rect *area, const Rect *clip) {
     P;
-    (void)clip;
     if (!area) return BAD_ARG;
-    b->area = *area;
-    if (b->window) SetWindowPos(b->window, 0, area->left, area->top, area->right - area->left, area->bottom - area->top, 0x14);
+    int was_exposed = exposed(b);
+    position_browser(b, area, clip);
+    Rect r = b->viewport;
+    if (b->window && r.right > r.left) {
+        SetWindowPos(b->window, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, 0x14);
+        InvalidateRect(b->window, NULL, 1);
+    }
+    if (b->window && exposed(b) != was_exposed) ShowWindow(b->window, exposed(b) ? 8 : 0);
     web_layout(b);
     return 0;
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A windowed WebBrowser with fixed bounds and a changing bottom clip.
+// A windowed WebBrowser with fixed bounds and changing clip rectangles.
 // Build with MinGW -Os -static -lole32 -luuid -lgdi32 -luser32.
 #define COBJMACROS
 #include <windows.h>
@@ -8,6 +8,7 @@
 
 static HWND host;
 static RECT bounds = {20, 20, 300, 220};
+static RECT initial_clip;
 static IOleInPlaceSite site;
 static IOleClientSite client;
 static ULONG refs = 1;
@@ -42,7 +43,8 @@ static HRESULT WINAPI context(IOleInPlaceSite *self, IOleInPlaceFrame **frame,
     (void)self;
     *frame = NULL;
     *doc = NULL;
-    *area = *clip = bounds;
+    *area = bounds;
+    *clip = initial_clip;
     info->hwndFrame = host;
     return S_OK;
 }
@@ -55,12 +57,18 @@ static IOleInPlaceSiteVtbl site_methods = {
     .OnUIDeactivate = ui_end, .OnInPlaceDeactivate = ok
 };
 
-static int hit(HWND browser, int y) {
-    POINT p = {80, y};
+static int hit(HWND browser, int x, int y) {
+    POINT p = {x, y};
     if (!ClientToScreen(host, &p)) return -1;
     HWND h = WindowFromPoint(p);
     if (h == host) return 0;
     return h == browser || IsChild(browser, h) ? 1 : -1;
+}
+
+static int deactivate(IOleInPlaceObject *place, HWND browser) {
+    if (IOleInPlaceObject_InPlaceDeactivate(place) != S_OK) return 9;
+    if (IsWindow(browser)) return 10;
+    return 0;
 }
 
 int main(void) {
@@ -79,31 +87,51 @@ int main(void) {
     if (FAILED(CoCreateInstance(&CLSID_WebBrowser, NULL, CLSCTX_INPROC_SERVER,
                                 &IID_IOleObject, (void **)&obj))) return 4;
     if (FAILED(IOleObject_QueryInterface(obj, &IID_IOleInPlaceObject, (void **)&place))) return 5;
-    if (FAILED(IOleObject_DoVerb(obj, OLEIVERB_INPLACEACTIVATE, NULL, &client, 0, host, &bounds))) return 6;
-    if (FAILED(IOleInPlaceObject_GetWindow(place, &browser)) || !browser) return 7;
+    initial_clip = bounds;
     int failures = 0;
-    for (int i = 0; i < 3; ++i) {
-        RECT clip = bounds;
-        if (i == 1) clip.bottom = 100;
-        if (FAILED(IOleInPlaceObject_SetObjectRects(place, &bounds, &clip))) return 8;
+    for (int i = 0; i < 7; ++i) {
+        if (i == 0 || i == 6) {
+            if (i == 6) initial_clip = (RECT){40, 100, 330, 240};
+            if (FAILED(IOleObject_DoVerb(obj, OLEIVERB_INPLACEACTIVATE, NULL, &client, 0, host, &bounds))) return 6;
+            if (FAILED(IOleInPlaceObject_GetWindow(place, &browser)) || !browser) return 7;
+        }
+        // The last stage exercises GetWindowContext alone on reactivation.
+        if (i != 6) {
+            RECT clip = bounds;
+            if (i == 1) clip.bottom = 100;
+            if (i == 3) clip = (RECT){100, 100, 300, 220};
+            if (i == 4) clip = (RECT){310, 20, 330, 220};
+            if (FAILED(IOleInPlaceObject_SetObjectRects(place, &bounds, &clip))) return 8;
+        }
         RedrawWindow(host, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         for (int j = 0; j < 80; ++j) {
             MSG m;
             while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
             if (j == 15) {
-                int top = hit(browser, 60), bottom = hit(browser, 160), outside = hit(browser, 240);
+                static const int expected[][3] = {
+                    {1,1,0}, {1,0,0}, {1,1,0}, {0,0,1}, {0,0,0}, {1,1,0}, {0,1,0}
+                };
+                // Stage 3 tests both clipped edges and a point still inside.
+                int a = i == 3 ? hit(browser, 80, 160) : hit(browser, 80, 60);
+                int b = i == 3 ? hit(browser, 180, 60) : hit(browser, 80, 160);
+                int c = i == 3 ? hit(browser, 180, 160) : hit(browser, 80, i == 6 ? 230 : 240);
                 char line[100];
-                sprintf(line, "WebClip stage=%d hits=%d,%d,%d\n", i, top, bottom, outside);
+                sprintf(line, "WebClip stage=%d hits=%d,%d,%d\n", i, a, b, c);
                 OutputDebugStringA(line);
-                if (top != 1 || bottom != (i != 1) || outside != 0) failures |= 16 << i;
+                if (a != expected[i][0] || b != expected[i][1] || c != expected[i][2])
+                    failures |= i < 3 ? 16 << i : 128;
             }
             Sleep(30);
         }
+        if (i == 5 || i == 6) {
+            int error = deactivate(place, browser);
+            if (error) return error;
+        }
     }
-    IOleInPlaceObject_InPlaceDeactivate(place);
     IOleInPlaceObject_Release(place);
     IOleObject_Release(obj);
-    DestroyWindow(host);
+    if (!DestroyWindow(host)) return 11;
     OleUninitialize();
+    if (refs != 1) return 12;
     return failures;
 }
