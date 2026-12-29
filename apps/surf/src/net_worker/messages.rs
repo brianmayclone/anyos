@@ -44,6 +44,7 @@ pub(crate) enum FetchRequest {
         url: Url,
         cookies: CookieJar,
         generation: u32,
+        step: Arc<AtomicU32>,
     },
     /// Full page navigation (POST): fetch HTML with form body.
     NavigatePost {
@@ -52,6 +53,7 @@ pub(crate) enum FetchRequest {
         posted: http::Posted,
         cookies: CookieJar,
         generation: u32,
+        step: Arc<AtomicU32>,
     },
     /// External CSS stylesheet fetch.
     Css {

@@ -361,15 +361,24 @@ pub struct ConnPool {
     pub(crate) referrer: libwebview::js::Referrer,
     /// How the current request treats files.
     pub(crate) files: Files,
+    /// How far the current request is: 1 connected, 2 answered.
+    pub(crate) step: Option<alloc::sync::Arc<core::sync::atomic::AtomicU32>>,
 }
 
 impl ConnPool {
+    fn reached(&self, step: u32) {
+        if let Some(shared) = &self.step {
+            shared.fetch_max(step, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     pub fn new() -> Self {
         ConnPool {
             entries: Vec::new(),
             dns_cache: Vec::new(),
             referrer: Default::default(),
             files: Files::Read,
+            step: None,
         }
     }
 
@@ -1208,6 +1217,7 @@ fn fetch_once(
                 }
             };
         timing.reused_connection = timing.reused_connection || from_pool;
+        pool.reached(1);
 
         // 2. Build and send the request.
         let body = script.filter(|_| !matches!(method, "GET" | "HEAD" | "OPTIONS")).map(|s| (s.body.as_slice(), None));
@@ -1287,6 +1297,7 @@ fn fetch_once(
         timing.wait_ms = timing
             .wait_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(header_wait_start));
+        pool.reached(2);
 
         // 4. Parse status + headers.
         let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
@@ -1496,6 +1507,7 @@ pub fn fetch_post(
                 }
             };
         timing.reused_connection = timing.reused_connection || from_pool;
+        pool.reached(1);
 
         // Use POST on first request, but follow redirects as GET.
         let request = if redirect_n == 0 {
@@ -1552,6 +1564,7 @@ pub fn fetch_post(
         timing.wait_ms = timing
             .wait_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(header_wait_start));
+        pool.reached(2);
 
         let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
         let (status, _reason) = parse_status_line(header_str);

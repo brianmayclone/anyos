@@ -12,6 +12,7 @@ pub(super) fn navigate(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
         url,
         mut cookies,
         generation,
+        ..
     } = req else { return };
     let Ticket { request_id, submitted_ms, dequeued_ms } = ticket;
     surf_net_log!("navigate: {}://{}{}", url.scheme, url.host, url.path);
@@ -54,6 +55,7 @@ pub(super) fn navigate_post(req: FetchRequest, ticket: Ticket, pool: &mut ConnPo
         posted,
         mut cookies,
         generation,
+        ..
     } = req else { return };
     let Ticket { request_id, submitted_ms, dequeued_ms } = ticket;
     surf_net_log!("navigate POST: {}://{}{}", url.scheme, url.host, url.path);

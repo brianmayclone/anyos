@@ -15,7 +15,7 @@ use crate::script_order::{self, Next, Slot};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const SYSTEM_FONT_REGULAR: u32 = 0;
 const SYSTEM_FONT_BOLD: u32 = 1;
@@ -284,6 +284,8 @@ pub(crate) enum PageLoadPhase {
 
 pub(crate) struct PageLoadState {
     pub(crate) cancelled: Arc<AtomicBool>,
+    /// How far the network has come with the document, see `load_progress::STEPS`.
+    pub(crate) step: Arc<AtomicU32>,
     /// Generation counter for the current navigation.
     pub(crate) generation: u32,
     /// A menu command received while the worker holds this document.
@@ -341,6 +343,7 @@ impl PageLoadState {
             generation: 0,
             print_requested: false,
             cancelled: Arc::new(AtomicBool::new(false)),
+            step: Default::default(),
             replace_history: false,
             revisit: false,
             phase: PageLoadPhase::Idle,
@@ -353,6 +356,7 @@ impl PageLoadState {
     pub(crate) fn begin_navigation(&mut self, generation: u32, replace_history: bool) {
         self.cancelled.store(true, Ordering::Relaxed);
         self.cancelled = Arc::new(AtomicBool::new(false));
+        self.step = Default::default();
         self.generation = generation;
         self.print_requested = false;
         self.replace_history = replace_history;
@@ -525,6 +529,7 @@ pub(crate) struct TabState {
     pub(crate) status_text: String,
     /// Whether this tab is currently loading (navigation in progress).
     pub(crate) is_loading: bool,
+    pub(crate) progress: crate::load_progress::LoadProgress,
     /// Last script destination, dispatch time, and consecutive requests.
     /// User navigation resets this so an automatic reload loop cannot
     /// monopolize the tab or repeatedly discard an in-flight response.
@@ -618,6 +623,7 @@ impl TabState {
             pending_traversal: None,
             status_text: status("Ready"),
             is_loading: false,
+            progress: Default::default(),
             script_navigation: None,
             net_selection: None,
             net_entries: Vec::new(),
@@ -707,7 +713,7 @@ impl TabState {
         } else if !self.url_text.is_empty() {
             &self.url_text
         } else {
-            "New Tab"
+            anyos_std::i18n::t("New Tab")
         };
         String::from(base)
     }
@@ -916,6 +922,7 @@ fn open(url_str: &str, visit: Visit) {
         url,
         cookies,
         generation,
+        step: st.tabs[st.active_tab].load_state.step.clone(),
     });
     crate::ensure_net_poll_timer();
 }
@@ -972,6 +979,7 @@ pub(crate) fn navigate_post(url_str: &str, posted: crate::http::Posted) {
         posted,
         cookies,
         generation,
+        step: st.tabs[st.active_tab].load_state.step.clone(),
     });
     crate::ensure_net_poll_timer();
 }

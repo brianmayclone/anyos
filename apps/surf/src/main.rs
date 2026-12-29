@@ -62,6 +62,8 @@ mod image_priority;
 mod image_size;
 mod keyboard;
 mod key_batch;
+mod load_bar;
+mod load_progress;
 mod local_address;
 mod config;
 mod deflate {
@@ -242,7 +244,6 @@ struct AppState {
     url_shown: String,
     /// Line below the toolbar, coloured while a page loads. It always keeps
     /// its place, so that nothing below it moves.
-    load_line: ui_lib::View,
     tab_bar_view: ui_lib::TabBar,
     content_view: ui_lib::View,
     status_label: ui_lib::Label,
@@ -299,6 +300,8 @@ struct AppState {
     deferred_resize_pending: bool,
     /// Timer ID for theme refresh polling (0 = not running).
     theme_timer: u32,
+    /// Looks after the pages that load, 0 while there are none.
+    load_timer: u32,
     /// Last observed compositor theme state.
     last_theme_light: bool,
     /// User settings (homepage, etc.).
@@ -1053,13 +1056,6 @@ fn main() {
     }
     toolbar.add(&url_field);
 
-    // Line that shows loading (DOCK_TOP, 3px, below toolbar).
-    let load_line = ui_lib::View::new();
-    load_line.set_dock(ui_lib::DOCK_TOP);
-    load_line.set_size(0, 3);
-    load_line.set_color(tc.toolbar_bg);
-    win.add(&load_line);
-
     // Hamburger context menu.
     let menu_items = anyos_std::format!(
         "{}|{}|-|{}|{}|-|{}|{}|-|{}|{}",
@@ -1137,7 +1133,6 @@ fn main() {
             btn_menu,
             url_field,
             url_shown: String::new(),
-            load_line,
             tab_bar_view,
             content_view,
             status_label,
@@ -1170,6 +1165,7 @@ fn main() {
             resize_timer: 0,
             deferred_resize_pending: false,
             theme_timer: 0,
+            load_timer: 0,
             last_theme_light: ui_lib::theme::is_light(),
             config: surf_config,
             bookmarks: surf_bookmarks,

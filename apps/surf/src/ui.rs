@@ -67,8 +67,7 @@ pub(crate) fn update_status() {
     let st = crate::state();
     let text = st.tabs[st.active_tab].status_text.clone();
     st.status_label.set_text(&text);
-
-    show_load_line();
+    crate::load_bar::update();
 }
 
 /// Tabs without a page look like the window. Pages without a background of
@@ -82,13 +81,6 @@ pub(crate) fn color_empty_tabs() {
     }
 }
 
-fn show_load_line() {
-    let st = crate::state();
-    let tc = ui::theme::colors();
-    let loading = st.tabs[st.active_tab].is_loading;
-    st.load_line.set_color(if loading { tc.accent } else { tc.toolbar_bg });
-}
-
 /// Rebuild the tab-bar labels from all open tabs and highlight the active one.
 pub(crate) fn update_tab_labels() {
     let st = crate::state();
@@ -100,25 +92,21 @@ pub(crate) fn update_tab_labels() {
         labels.push_str(&tab_bar_label(tab));
     }
     st.tab_bar_view.set_text(&labels);
-    let color = ui::theme::colors().text_secondary;
+    // Every tab has a symbol, so that its title keeps its place while it loads.
+    let size = ui::dpi::scale_size(16, ui::theme::get_scale_factor());
+    let globe = ui::Icon::system("world", ui::IconType::Outline, ui::theme::colors().text_secondary, size);
     for (i, tab) in st.tabs.iter().enumerate() {
-        let loading = tab.is_loading
-            .then(|| ui::Icon::system("loader-2", ui::IconType::Outline, color, 16))
-            .flatten();
-        if let Some(icon) = loading {
-            st.tab_bar_view.set_tab_icon(i as u32, &icon.pixels, icon.width, icon.height);
-        } else if !tab.favicon_pixels.is_empty() && tab.favicon_w > 0 && tab.favicon_h > 0 {
-            st.tab_bar_view.set_tab_icon(
-                i as u32,
-                &tab.favicon_pixels,
-                tab.favicon_w,
-                tab.favicon_h,
-            );
+        let (own, w, h) = crate::config::scale_icon(&tab.favicon_pixels, tab.favicon_w, tab.favicon_h, size);
+        if !own.is_empty() {
+            st.tab_bar_view.set_tab_icon(i as u32, &own, w, h);
+        } else if let Some(globe) = &globe {
+            st.tab_bar_view.set_tab_icon(i as u32, &globe.pixels, globe.width, globe.height);
         } else {
             st.tab_bar_view.clear_tab_icon(i as u32);
         }
     }
     st.tab_bar_view.set_state(st.active_tab as u32);
+    crate::load_bar::update();
 }
 
 fn tab_bar_label(tab: &crate::tab::TabState) -> String {
@@ -178,7 +166,6 @@ pub(crate) fn apply_theme() {
         .set_system_icon("bookmark", ui::IconType::Outline, tc.text, 20);
     st.btn_menu
         .set_system_icon("menu-2", ui::IconType::Outline, tc.text, 20);
-    show_load_line();
     crate::downloads::apply_theme();
     st.status_label.set_color(tc.toolbar_bg);
     st.status_label.set_text_color(tc.text_secondary);
@@ -278,6 +265,7 @@ pub(crate) fn add_tab() {
     update_devtools();
     crate::resize_active_webview_now();
     show_address("");
+    crate::load_bar::switched();
     st.url_field.focus();
     update_status();
     update_title();
@@ -360,6 +348,7 @@ pub(crate) fn switch_tab(idx: usize) {
     }
     let url_text = st.tabs[st.active_tab].url_text.clone();
     show_address(&url_text);
+    crate::load_bar::switched();
     update_title();
     update_status();
     update_tab_labels();

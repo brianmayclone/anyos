@@ -10,6 +10,7 @@
 
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use libanyui_client as ui_lib;
@@ -1032,6 +1033,10 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
     pool.files = match queued.req {
         FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => http::Files::HandOver,
         _ => http::Files::Read,
+    };
+    pool.step = match &queued.req {
+        FetchRequest::Navigate { step, .. } | FetchRequest::NavigatePost { step, .. } => Some(step.clone()),
+        _ => None,
     };
     let req = queued.req;
 
