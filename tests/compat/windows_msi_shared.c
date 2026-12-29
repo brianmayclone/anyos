@@ -21,9 +21,7 @@ API __declspec(noreturn) void ExitProcess(U);
 static const W product[] = L"{FF7ED672-E765-4711-891B-6E95D0ACF071}";
 static const W path[] = L"SYSTEM\\WxeShared2673", package[] = L"C:\\shared.msi";
 static const W final[] = L"second-value";
-#ifndef TWO_PRODUCTS
 static const W original[] = L"original";
-#endif
 
 static int missing(H key) {
     U n = 0;
@@ -60,24 +58,27 @@ static int software(U view, int present) {
 API void OutputDebugStringA(const char *);
 // WXE diagnostic only. This is the shared_value ID for SYSTEM\WxeShared2673
 // and Marker. The test verdict uses the visible values, never this counter.
-static char counter(U view) {
+static void counter(U view, char *out) {
     H key;
     long status = RegOpenKeyExW(MACHINE,
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\WxeSharedValues", 0, 1 | view, &key);
-    if (status) return status == 2 ? '-' : '?';
     U n = sizeof(U), count = 0, type = 0;
-    status = RegQueryValueExW(key, L"39F5BE1BC163D8E4", 0, &type, &count, &n);
-    if (RegCloseKey(key)) return '?';
-    if (status == 2) return '-';
-    if (status || type != 4 || n != sizeof(U) || count > 9) return '?';
-    return '0' + count;
+    if (!status) {
+        status = RegQueryValueExW(key, L"39F5BE1BC163D8E4", 0, &type, &count, &n);
+        if (RegCloseKey(key)) status = 6;
+    }
+    for (U i = 0; i < 8; ++i) {
+        if (status == 2) out[i] = '-';
+        else if (status || type != 4 || n != sizeof(U)) out[i] = '?';
+        else out[i] = "0123456789ABCDEF"[(count >> (28 - 4 * i)) & 15];
+    }
 }
 
 static void trace(char stage) {
-    char line[] = "CLAIM stage=X x64=X x86=X\n";
+    char line[] = "CLAIM stage=X x64=XXXXXXXX x86=XXXXXXXX\n";
     line[12] = stage;
-    line[18] = counter(0x100);
-    line[24] = counter(0x200);
+    counter(0x100, line + 18);
+    counter(0x200, line + 31);
     OutputDebugStringA(line);
 }
 #else
@@ -112,8 +113,11 @@ void mainCRTStartup(void) {
     static const W guard[] = L"unrelated";
 #ifdef TWO_PRODUCTS
     static const W partner[] = L"{A8ED80E3-0791-437A-B026-F45F43465C6C}";
-    int stage = trailing(GetCommandLineW(), L" --stage");
-    int resume = trailing(GetCommandLineW(), L" --resume");
+    const W *line = GetCommandLineW();
+    int same = trailing(line, L" --stage-same");
+    int different = trailing(line, L" --stage-different");
+    int stage = same || different || trailing(line, L" --stage");
+    int resume = trailing(line, L" --resume");
     CHECK(!(stage || resume) || ORDER_MASK != 3);
     if (resume) {
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
@@ -139,6 +143,12 @@ void mainCRTStartup(void) {
 #else
             const W *start = package, *next = partner_path;
 #endif
+            if (same || different) {
+                const W *seed = same ? final : original;
+                U bytes = same ? sizeof final : sizeof original;
+                CHECK(!RegSetValueExW(key, L"Marker", 0, 1, seed, bytes));
+                CHECK(matches(key, L"Marker", seed, bytes));
+            }
             VIEWS(0, 0);
             trace('0');
             CHECK(!MsiInstallProductW(start, 0));
@@ -170,8 +180,12 @@ void mainCRTStartup(void) {
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
         VIEWS(0, 0);
         trace('4');
-        CHECK(missing(key));
         CHECK(matches(key, L"Keep", guard, sizeof guard));
+        if (!missing(key)) {
+            if (matches(key, L"Marker", original, sizeof original)) ExitProcess(101);
+            if (matches(key, L"Marker", final, sizeof final)) ExitProcess(102);
+            ExitProcess(103);
+        }
     }
 #else
     for (U seeded = 0; seeded <= 1; ++seeded) {

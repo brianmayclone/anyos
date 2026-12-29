@@ -330,8 +330,9 @@ first removal. Read the full Windows exit code.
 Add `-DTRACE_CLAIMS` to the caller for a WXE diagnostic. It reads the
 test value's additional claim count in both SOFTWARE views through
 fresh handles. Stages 0–4 cover the initial state, each installation
-and each removal. A dash means no counter and a question mark means
-the diagnostic could not read a valid single-digit count. The verdict
+and each removal. The trace now prints eight hexadecimal digits per
+DWORD to include the high mixed-content bit. Dashes indicate absence
+and question marks indicate an unreadable or malformed value. The verdict
 uses the visible registry values and feature states independently of
 this diagnostic.
 
@@ -356,8 +357,24 @@ On two separate clean 0.6.8685 overlays, `shared-shared.exe` and
 retained a count of 1 only in the 32-bit view at stages 2, R and 3
 and exited 110 on removal. The latter retained a count of 1 only in
 the 64-bit view and exited 111. These cases cover one existing counter
-at a time. They do not cover simultaneous counters, the mixed-content
-flag or rollback.
+at a time.
+
+For simultaneous counters, use `shared-shared.exe --stage-same` or
+`--stage-different` on separate clean overlays, then sync, restart and
+run `shared-shared.exe --resume`. The caller writes and reads back
+`second-value` or `original` respectively before installing either MSI.
+Only the installers create claims.
+
+On 0.6.8685 both installation phases returned 0. Stages 2 and R showed
+a 32-bit count of 1 in both runs. The 64-bit DWORD was 00000001 for
+the matching seed and 80000001 for the different seed. Removing the
+64-bit writer first left the 32-bit count at 1 and either removed the
+64-bit counter or left 80000000 respectively. After the second removal
+the 32-bit counter was gone in both runs. The mixed bit remained alone
+in the different-seed run. Both callers verified Keep and the absence
+of both SOFTWARE markers, then returned 102 for the remaining SYSTEM
+value `second-value` (#2685). These are successful MSI removals with
+a failed value check. Transaction rollback remains untested.
 
 ## Package sessions
 
