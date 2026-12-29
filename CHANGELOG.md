@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Terminal keeps enough room for 40 columns and eight rows at the default font size when you shrink the window or reopen a small saved profile (#2261).
+
 - anyMail checks that a local rule copy was saved before removing the original. Existing message data without an index entry is preserved (#2661).
 
 - The Win64 [Open dialog test](docs/wxe/everyday-apps.md#win64-multiple-selection-and-file-contents) checks the path and contents of both selected files and [independent streams after dialog reuse](docs/wxe/everyday-apps.md#win64-streams-after-dialog-reuse) (#1219, #1243).

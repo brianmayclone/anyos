@@ -105,7 +105,15 @@ fn main() {
 
     // Load profiles and determine default
     let profiles = load_profiles();
-    let active_profile = find_default_profile(&profiles);
+    let mut active_profile = find_default_profile(&profiles);
+    // Keep room for 40 columns and eight rows at the default font size.
+    // Apply the same lower bound to saved sizes before creating the canvas.
+    let (cw, ch) = cell_dims_for_font(style::DEFAULT_FONT_SIZE);
+    let pad = TEXT_PAD as u32 * 2;
+    let min_w = 40 * cw as u32 + pad + SCROLLBAR_WIDTH;
+    let min_h = 8 * ch as u32 + pad + TAB_STRIP_HEIGHT;
+    active_profile.win_w = active_profile.win_w.max(min_w);
+    active_profile.win_h = active_profile.win_h.max(min_h);
     let init_w = active_profile.win_w;
     let init_h = active_profile.win_h;
     let init_defaults = SessionDefaults {
@@ -116,6 +124,7 @@ fn main() {
     };
 
     let win = anyui::Window::new("Terminal", -1, -1, init_w, init_h);
+    win.set_min_size(min_w, min_h);
 
     let tab_bar = anyui::TabBar::new("Tab 1");
     tab_bar.set_dock(anyui::DOCK_TOP);
@@ -146,7 +155,7 @@ fn main() {
     let (init_cw, init_ch) = cell_dims_for_font(active_profile.font_size);
     let cols = (init_w.saturating_sub(TEXT_PAD as u32 * 2 + SCROLLBAR_WIDTH) / init_cw as u32)
         .max(1) as usize;
-    let rows = (canvas_h.saturating_sub(TEXT_PAD as u32 * 2) / init_ch as u32) as usize;
+    let rows = (canvas_h.saturating_sub(TEXT_PAD as u32 * 2) / init_ch as u32).max(1) as usize;
 
     anyos_std::env::set("COLUMNS", &format!("{}", cols));
     anyos_std::env::set("LINES", &format!("{}", rows));
