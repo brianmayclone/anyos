@@ -532,7 +532,9 @@ impl Screen {
     fn set_form(&self, visible: bool) {
         self.name.set_visible(visible);
         self.field.set_visible(visible);
-        self.back.set_visible(visible && !lock());
+        // With one account there is nobody else, except behind the rescue account.
+        let others = self.count > 1 || self.selected == Some(self.count);
+        self.back.set_visible(visible && others && !lock());
         self.submit.set_visible(visible);
         self.error.set_visible(visible);
         self.hint.set_visible(visible);
