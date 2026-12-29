@@ -228,6 +228,8 @@ pub(crate) fn reading_layout(wide: bool) {
         grid.set_row_height(READING_ROW);
         grid.set_header_height(0);
     } else {
+        grid.set_row_indents(&[]);
+        for row in 0..grid.row_count() {grid.set_cell_icon(row,0,&[],0,0);}
         rebuild(grid);
         grid.set_row_height(32);
         grid.set_header_height(28);

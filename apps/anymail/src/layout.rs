@@ -151,7 +151,9 @@ pub(crate) fn fit(width: u32) {
     };
     // Keep complete rows above the preview in the stacked reading layout.
     let height = p.content_split.get_size().1;
-    let rows = (height.saturating_sub(140) / crate::columns::READING_ROW).max(1);
+    // Share the remaining space with the reader, even on short displays.
+    let row = crate::columns::READING_ROW;
+    let rows = ((height.saturating_sub(46) + row) / (2 * row)).max(1);
     let list_height = if narrow > 0 { rows * crate::columns::READING_ROW } else { 0 };
     if p.narrow != narrow || p.sidebar_min != sidebar_min || p.list_height != list_height {
         p.list_height = list_height;
@@ -192,34 +194,11 @@ pub(crate) fn apply(layout: Layout, persist: bool) {
     }
 
     if layout == Layout::Wide && p.list_height > 0 {
-        p.content_split.set_first_size(p.list_height);
+        p.content_split.set_first_size(p.list_height + 46);
     }
     crate::columns::reading_layout(layout == Layout::Wide);
     if persist {
         crate::refresh_grid();
         save(&crate::app().base_dir, layout);
     }
-}
-
-/// Wrap the search options below the categories before the last checkbox clips.
-pub(crate) fn fit_filters(
-    width: u32,
-    bar: &anyui::View,
-    categories: &anyui::SegmentedControl,
-    body: &anyui::Checkbox,
-    attachments: &anyui::Checkbox,
-) {
-    // Five equal segments leave 110 pixels each for labels such as
-    // "Transaktionen". Share the remaining space between the checkboxes.
-    let (height, text_pos, file_pos) = match width {
-        864.. => (48, (574, 12), (730, 12)),
-        384.. => (78, (12, 45), (202, 45)),
-        _ => (108, (12, 45), (12, 75)),
-    };
-    bar.set_size(width, height);
-    categories.set_size(width.saturating_sub(24).clamp(1, 550), 30);
-    body.set_size(if height == 48 { 144 } else { 170 }, 24);
-    attachments.set_size(width.saturating_sub(file_pos.0 as u32 + 12).min(170), 24);
-    body.set_position(text_pos.0, text_pos.1);
-    attachments.set_position(file_pos.0, file_pos.1);
 }

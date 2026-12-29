@@ -15,3 +15,7 @@ pub(crate) mod preview;
 pub(crate) mod printing;
 pub(crate) mod sidebar;
 pub(crate) mod style;
+pub(crate) mod filters;
+pub(crate) mod mailbar;
+pub(crate) mod suggestions;
+mod row_icons;

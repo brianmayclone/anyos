@@ -713,3 +713,29 @@ fn eq_ci(a: &str, b: &str) -> bool {
     }
     to_lower(a) == to_lower(b)
 }
+
+/// Match decoded, readable body text. Transport headers, MIME boundaries,
+/// inline image payloads and attachment names are not message text.
+pub(crate) fn body_matches(raw: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let matched = |text: &str| text.as_bytes().windows(needle.len())
+        .any(|part| part.eq_ignore_ascii_case(needle));
+    let full = parse_message(raw);
+    matched(&full.text_body)
+        || (!full.html_body.is_empty() && matched(&html_text::html_to_text(&full.html_body)))
+}
+
+#[cfg(test)]
+mod body_search_tests {
+    use super::body_matches;
+
+    #[test]
+    fn only_visible_body_text_matches() {
+        let raw = b"Message-ID: <summer@example.invalid>\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p title='summer'>Fest=69val</p>";
+        assert!(body_matches(raw, b"festival"));
+        assert!(!body_matches(raw, b"summer"));
+        assert!(!body_matches(raw, b""));
+    }
+}

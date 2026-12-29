@@ -10,7 +10,6 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::AtomicBool;
 
 use crate::mail::message::MessageSummary;
 use crate::storage::maildir;
@@ -32,8 +31,6 @@ struct Scan {
     found: usize,
 }
 
-/// "Search message text" is switched on.
-pub(crate) static BODY: AtomicBool = AtomicBool::new(false);
 
 static mut SCAN: Option<Scan> = None;
 
@@ -90,41 +87,7 @@ fn status(done: usize, total: usize, found: usize) {
     ));
 }
 
-/// Case-insensitive (ASCII) substring test; `needle` is already lowercase.
-fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || hay.len() < needle.len() {
-        return false;
-    }
-    let first = needle[0];
-    let last_start = hay.len() - needle.len();
-    let mut i = 0;
-    while i <= last_start {
-        if hay[i].to_ascii_lowercase() == first
-            && hay[i + 1..i + needle.len()]
-                .iter()
-                .zip(&needle[1..])
-                .all(|(h, n)| h.to_ascii_lowercase() == *n)
-        {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn body_matches(raw: &[u8], needle: &[u8]) -> bool {
-    // Plain 7bit/8bit bodies are found directly in the source.
-    if contains_ci(raw, needle) {
-        return true;
-    }
-    // Encoded bodies need decoding first.
-    if contains_ci(raw, b"base64") || contains_ci(raw, b"quoted-printable") {
-        let full = crate::mail::mime::parse_message(raw);
-        return contains_ci(full.text_body.as_bytes(), needle)
-            || contains_ci(full.html_body.as_bytes(), needle);
-    }
-    false
-}
+pub(crate) use crate::mail::mime::body_matches;
 
 /// Timer callback: check the next slice of messages.
 pub(crate) fn tick() {
@@ -155,6 +118,7 @@ pub(crate) fn tick() {
     let (done, total, found) = (s.total - s.queue.len(), s.total, s.found);
     if a.messages.len() != previous {
         crate::ui::list::regroup_body_hits(previous);
+        crate::ui::suggestions::current_hits();
     }
     if s.queue.is_empty() {
         if found != 0 {

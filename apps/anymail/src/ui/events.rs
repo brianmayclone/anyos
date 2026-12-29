@@ -51,6 +51,7 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .item(42, t("Layout: List above Preview (no folders)"), 0)
         .item(43, t("Layout: Folders | List (no preview)"), 0)
         .separator()
+        .item(48, t("Inbox Categories"), 0)
         .item(44, t("Columns..."), 0)
         .separator()
         .item(45, t("Zoom In"), 0)
@@ -100,6 +101,7 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         19 => open_compose(ComposeMode::EditAsNew),
         31 => save_selected_attachment(),
         40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
+        48 => super::filters::change_categories(!app().filters.categories),
         44 => open_column_chooser(),
         45 => zoom_active(10),
         46 => zoom_active(-10),
@@ -129,24 +131,12 @@ pub(crate) fn update_delete(a: &crate::state::AppState) {
     a.menu_bar.update_item(13, flags);
     let archive = if a.current_folder == "Archive" { anyui::MENU_FLAG_DISABLED } else { flags };
     a.menu_bar.update_item(33, archive);
+    a.mailbar.enable_actions(enabled, archive == 0);
 }
 
 pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
-    app().btn_new.on_click(|_| {
-        open_compose(ComposeMode::New);
-    });
-    app().btn_reply.on_click(|_| {
-        open_compose(ComposeMode::Reply);
-    });
-    app().btn_getmail.on_click(|_| {
-        on_get_mail();
-    });
-    let mut show_filters = false;
     menu.on_item_click(move |e| match e.index {
-        0 => {
-            show_filters = !show_filters;
-            app().filter_bar.set_visible(show_filters);
-        }
+        0 => super::filters::change_categories(!app().filters.categories),
         1 => on_mark_junk(),
         2 => open_contacts(),
         4 => open_account_add(),
@@ -159,6 +149,7 @@ pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
 
 pub(crate) fn bind_window(win: &anyui::Window) {
     win.on_key_down(|e| {
+        if e.keycode==anyui::KEY_ESCAPE {app().suggestions.hide();return;}
         if e.ctrl() {
             let c = e.char_code;
             if (c == b'c' as u32 || c == b'C' as u32) && !e.shift() {
@@ -174,7 +165,7 @@ pub(crate) fn bind_window(win: &anyui::Window) {
                     open_compose(ComposeMode::Reply);
                 }
             } else if c == b'f' as u32 || c == b'F' as u32 {
-                app().search_field.focus();
+                app().mailbar.search.focus();
             } else if c == b'm' as u32 || c == b'M' as u32 {
                 on_get_mail();
             } else if c == b'w' as u32 || c == b'W' as u32 {

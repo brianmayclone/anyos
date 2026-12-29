@@ -66,9 +66,11 @@ struct Pane {
     hdr_items: Vec<anyui::Control>,
     header_layout: Option<HeaderLayout>,
     body: anyui::TextEditor,
+    empty: anyui::Label,
+    envelope: anyui::ImageView,
     att: anyui::View,
     att_grid: anyui::DataGrid,
-    att_title: anyui::Label,
+    att_title: anyui::IconButton,
     tiles: Vec<anyui::Control>,
     file_choices: anyui::ContextMenu,
     // Copy of what is shown.
@@ -127,7 +129,11 @@ pub(crate) fn build() -> (anyui::View, usize) {
     panel.add(&att);
     att.set_visible(false);
 
-    let att_title = style::text("", 14, 8, 162, 13, colors.text, true);
+    let att_title = anyui::IconButton::new("");
+    att_title.set_flat_style(true);
+    att_title.set_position(4, 3);
+    att_title.set_font_size(13);
+    att_title.set_text_color(colors.text);
     att.add(&att_title);
     let grid = anyui::DataGrid::new(780, ATT_GRID_H);
     grid.set_position(10, ATT_GRID_Y as i32);
@@ -152,6 +158,18 @@ pub(crate) fn build() -> (anyui::View, usize) {
     body.set_palette([0, 0, 0, 1, 0]);
     body.set_read_only(true);
     panel.add(&body);
+    let empty = anyui::Label::new(t("No message selected"));
+    empty.set_dock(anyui::DOCK_FILL);
+    empty.set_font_size(15);
+    empty.set_text_align(anyui::TEXT_ALIGN_CENTER);
+    empty.set_text_color(colors.text_secondary);
+    panel.add(&empty);
+    let envelope = anyui::ImageView::new(36, 36);
+    envelope.set_system_icon("mail", anyui::IconType::Outline, colors.text_secondary, 36);
+    envelope.set_visible(false);
+    panel.add(&envelope);
+    body.set_visible(false);
+    header_scroll.set_size(800, 0);
 
     let id = html_view::init(&panel, 96);
     while panes().len() <= id {
@@ -165,6 +183,8 @@ pub(crate) fn build() -> (anyui::View, usize) {
         hdr_items: Vec::new(),
         header_layout: None,
         body,
+        empty,
+        envelope,
         att,
         att_grid: grid.clone(),
         att_title,
@@ -232,7 +252,14 @@ fn fit_header(id: usize, p: &mut Pane) {
 pub(crate) fn resize() {
     for id in 0..panes().len() {
         let Some(p) = pane(id) else { continue };
-        if !p.shown || p.last_size == p.panel.get_size() { continue; }
+        let (w,h) = p.panel.get_size();
+        if (w,h) == p.last_size { continue; }
+        if !p.shown {
+            p.last_size = (w,h);
+            p.envelope.set_position((w/2).saturating_sub(18) as i32, (h/2).saturating_sub(56) as i32);
+            p.envelope.set_visible(h >= 126 && w >= 48);
+            continue;
+        }
         fit_header(id, p);
         if !p.attachments.is_empty() { update_att_layout(id); }
     }
@@ -264,9 +291,11 @@ pub(crate) fn clear(id: usize) {
     p.att.set_visible(false);
     html_view::set_footer_height(id, 0);
     p.shown = false;
+    p.last_size = (0,0);
     p.raw.clear();
     html_view::hide(id);
-    p.body.set_visible(true);
+    p.body.set_visible(false);
+    p.empty.set_visible(true);
     p.body.set_text("");
 }
 
@@ -282,6 +311,8 @@ pub(crate) fn show_preview_text(id: usize, from: &EmailAddress, subject: &str, d
     p.html.clear();
     p.text = String::from(text);
     p.shown = true;
+    p.empty.set_visible(false);
+    p.envelope.set_visible(false);
     p.plain_mode = false;
     build_header(id, from, to, &[], subject, date, false);
     set_attachments(id);
@@ -301,6 +332,8 @@ pub(crate) fn show(id: usize, full: &FullMessage) {
     p.attachments = full.attachments.clone();
     p.sender = full.summary.from.address.clone();
     p.shown = true;
+    p.empty.set_visible(false);
+    p.envelope.set_visible(false);
     p.plain_mode = false;
     p.security = full.security.clone();
     p.invite = if full.calendar.is_empty() { None } else { ical::parse(&full.calendar) };
@@ -715,11 +748,16 @@ fn update_att_layout(id: usize) {
         choices.push_str(&format!("{}{}. {}", mark, i + 1, safe_name(&display_name(a, i))));
     }
     p.file_choices.set_text(&choices);
-    let arrow = if open { "v" } else { ">" };
-    p.att_title.set_text(&format!("{} {} ({})", arrow, t("Attachments"), p.attachments.len()));
-    p.att_title.set_tooltip(t("Show or hide the attachment list"));
-    let title_width = if compact { 105 } else { 162 };
-    p.att_title.set_size(title_width, 22);
+    let caption = if compact { format!("{}", p.attachments.len()) }
+        else { format!("{} ({})", t("Attachments"), p.attachments.len()) };
+    let (symbol, hint) = if compact { ("paperclip", "Choose attachment") }
+        else if open { ("layout-grid", "Show attachment tiles") }
+        else { ("list", "Show attachment details") };
+    p.att_title.set_text(&caption);
+    p.att_title.set_tooltip(t(hint));
+    p.att_title.set_system_icon(symbol, anyui::IconType::Outline, colors.text_secondary, 16);
+    let title_width = anyui::measure_text(&caption, 0, 13).0 + 48;
+    p.att_title.set_size(title_width, 28);
     if let Some(button) = &p.att_menu {
         button.set_position(20 + title_width as i32, 3);
     }

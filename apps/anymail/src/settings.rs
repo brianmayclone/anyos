@@ -181,6 +181,12 @@ pub(crate) fn open(start: Page) {
     fetch_chk.set_state(crate::app().config.filter_fetch_bodies as u32);
     p_gen.add(&fetch_chk);
     style::note(&p_gen, t("Applies to filters that look into the message text (headers-only accounts, removed bodies)."), 44, 400, 540);
+    let categories = anyui::Checkbox::new(t("Inbox Categories"));
+    categories.set_position(214, 464);
+    categories.set_size(370, 24);
+    categories.set_state(crate::app().filters.categories as u32);
+    categories.on_checked_changed(|e| crate::ui::filters::change_categories(e.checked));
+    p_gen.add(&categories);
     let b_contacts = Pill::new(&p_gen, 24, 460, 170, 32, t("Address book..."), Kind::Secondary);
 
     // ── Log ───────────────────────────────────────────────────────────

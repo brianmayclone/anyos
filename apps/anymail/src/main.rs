@@ -856,157 +856,14 @@ fn main() {
         sw.saturating_sub(40).clamp(760, 1340), sh.saturating_sub(152).clamp(480, 880));
     win.set_color(colors.window_bg);
 
-    // ── Toolbar (DOCK_TOP) ─────────────────────────────────────────────
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(1100, 46);
-    toolbar.set_color(colors.window_bg);
-    toolbar.set_padding(12, 4, 12, 4);
-    let mailbox_title = toolbar.add_label(t("Inbox"));
-    mailbox_title.set_size(135, 32);
-    mailbox_title.set_padding(0, 5, 0, 0);
-    mailbox_title.set_font(1);
-    mailbox_title.set_font_size(18);
-    mailbox_title.set_text_color(colors.text);
+    let mailbar = ui::mailbar::Mailbar::new();
+    anyui::set_timer(200, ui::mailbar::tick);
 
-    let action = |name: &str, caption: &str, tint| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(34, 34);
-        button.set_system_icon(name, anyui::IconType::Outline, tint, 20);
-        button.set_tooltip(t(caption));
-        button
-    };
-    let gap = || toolbar.add_label("").set_size(14, 30);
-    let btn_getmail = action("refresh", "Get Mail", colors.text_secondary);
-    let btn_new = action("edit", "New Message", colors.accent);
-    gap();
-    let btn_reply = action("arrow-back-up", "Reply", colors.text);
-    gap();
-    let more = action("dots", "More", colors.text);
-    let menu = anyui::ContextMenu::new(&format!("{}|{}|{}|-|{}|{}|{}|{}",
-        t("Show or hide filters"), t("Junk"), t("Contacts"),
-        t("Add Account"), t("Filters"), t("Settings"), t("Internet Accounts")));
-    more.set_context_menu(&menu);
-    let popup = more.clone();
-    more.on_click(move |_| popup.open_popup());
-
-    let spacer = toolbar.add_label("");
-    spacer.set_size(12, 30);
-    let search_field = anyui::SearchField::new();
-    search_field.set_placeholder(t("Search messages..."));
-    search_field.set_size(198, 30);
-    toolbar.add(&search_field);
-    let mut last_width = 0;
-    anyui::set_timer(200, move || {
-        ui::msgpane::resize();
-        let width = app().toolbar.get_size().0;
-        if width != last_width && width > 0 {
-            last_width = width;
-            let title = if width >= 760 { 260 } else { 134 };
-            let search = if width >= 760 { 198 } else { 125 };
-            app().mailbox_title.set_size(title, 32);
-            app().search_field.set_size(search, 30);
-            app().search_field.set_placeholder(anyos_std::i18n::t(if width >= 760 { "Search messages..." } else { "Search" }));
-            spacer.set_size(width.saturating_sub(title + search + 226).max(1), 30);
-        }
-    });
-    win.add(&toolbar);
-
-    // ── Filter Bar (DOCK_TOP) ──────────────────────────────────────────
-    let filter_bar = anyui::View::new();
-    filter_bar.set_dock(anyui::DOCK_TOP);
-    filter_bar.set_color(colors.window_bg);
-    filter_bar.set_padding(8, 6, 8, 6);
-
-
-    let filter_all = anyui::Button::new(t("All Mail"));
-    filter_all.set_position(8, 30);
-    filter_all.set_size(86, 22);
-    filter_bar.add(&filter_all);
-
-    let filter_primary = anyui::Button::new(t("Primary"));
-    filter_primary.set_position(100, 30);
-    filter_primary.set_size(82, 22);
-    filter_bar.add(&filter_primary);
-
-    let filter_transactions = anyui::Button::new(t("Transactions"));
-    filter_transactions.set_position(188, 30);
-    filter_transactions.set_size(98, 22);
-    filter_bar.add(&filter_transactions);
-
-    let filter_updates = anyui::Button::new(t("Updates"));
-    filter_updates.set_position(292, 30);
-    filter_updates.set_size(78, 22);
-    filter_bar.add(&filter_updates);
-
-    let filter_promotions = anyui::Button::new(t("Promotions"));
-    filter_promotions.set_position(376, 30);
-    filter_promotions.set_size(94, 22);
-    filter_bar.add(&filter_promotions);
-
-    let filter_unread = anyui::Button::new(t("Unread"));
-    filter_unread.set_position(640, 30);
-    filter_unread.set_size(70, 22);
-    filter_unread.set_visible(false);
-    filter_bar.add(&filter_unread);
-
-    let filter_starred = anyui::Button::new(t("Starred"));
-    filter_starred.set_position(716, 30);
-    filter_starred.set_size(76, 22);
-    filter_starred.set_visible(false);
-    filter_bar.add(&filter_starred);
-
-    let filter_attach = anyui::Checkbox::new(t("Attachments"));
-    filter_bar.add(&filter_attach);
-
-    // Category filter as a segmented control; the old buttons stay as state
-    // holders but are hidden.
-    for b in [&filter_all, &filter_primary, &filter_transactions, &filter_updates, &filter_promotions] {
-        b.set_visible(false);
-    }
-    let category_seg = anyui::SegmentedControl::new(&format!(
-        "{}|{}|{}|{}|{}",
-        t("All"),
-        t("Primary"),
-        t("Transactions"),
-        t("Updates"),
-        t("Promotions")
-    ));
-    category_seg.set_position(12, 9);
-    filter_bar.add(&category_seg);
-    category_seg.on_active_changed(|e| {
-        app().category_filter = match e.index {
-            1 => CategoryFilter::Primary,
-            2 => CategoryFilter::Transactions,
-            3 => CategoryFilter::Updates,
-            4 => CategoryFilter::Promotions,
-            _ => CategoryFilter::All,
-        };
-        apply_filters();
-    });
-
-    // Search: list search (sender, subject, preview) plus optional scan of
-    // the message texts.
-    let body_check = anyui::Checkbox::new(t("Message text"));
-    filter_bar.add(&body_check);
-
-    filter_bar.set_visible(false);
-    win.add(&filter_bar);
-
-    // ── Status Bar (DOCK_BOTTOM) ───────────────────────────────────────
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(1100, 24);
     status_bar.set_color(colors.sidebar_bg);
     status_bar.set_padding(8, 2, 8, 2);
-
-    let category_summary = anyui::Label::new("");
-    category_summary.set_dock(anyui::DOCK_RIGHT);
-    category_summary.set_size(380, 18);
-    category_summary.set_text_align(anyui::TEXT_ALIGN_RIGHT);
-    category_summary.set_text_color(colors.text_secondary);
-    category_summary.set_font_size(12);
-    status_bar.add(&category_summary);
 
     let status_label = anyui::Label::new(t("Ready"));
     status_label.set_dock(anyui::DOCK_FILL);
@@ -1014,7 +871,7 @@ fn main() {
     status_label.set_font_size(12);
     status_bar.add(&status_label);
 
-    win.add(&status_bar);
+
 
     // ── Main Split (DOCK_FILL) ─────────────────────────────────────────
     // Horizontal: folder tree (20%) | content (80%)
@@ -1039,7 +896,11 @@ fn main() {
     // Message grid (top of right)
     columns::load(&base_dir);
     let msg_grid = columns::build_grid(colors.editor_bg, colors.text);
-    content_split.add(&msg_grid);
+    let list_panel = anyui::View::new();
+    let filters = ui::filters::Filters::new(&list_panel, &base_dir);
+    msg_grid.set_dock(anyui::DOCK_FILL);
+    list_panel.add(&msg_grid);
+    content_split.add(&list_panel);
 
     // Preview pane (bottom of right)
     let (preview_panel, preview_pane) = ui::msgpane::build();
@@ -1051,6 +912,8 @@ fn main() {
     let tab_bar = anyui::TabBar::new("");
     tab_bar.set_dock(anyui::DOCK_TOP);
     tab_bar.set_size(800, 30);
+    right_view.add(&mailbar.view);
+    right_view.add(&status_bar);
     right_view.add(&tab_bar);
     content_split.set_dock(anyui::DOCK_FILL);
     right_view.add(&content_split);
@@ -1073,29 +936,16 @@ fn main() {
             config,
             address_book,
             win: win.clone(),
-            toolbar: toolbar.clone(),
-            filter_bar: filter_bar.clone(),
-            search_field: search_field.clone(),
-            filter_all: filter_all.clone(),
-            filter_primary: filter_primary.clone(),
-            filter_transactions: filter_transactions.clone(),
-            filter_updates: filter_updates.clone(),
-            filter_promotions: filter_promotions.clone(),
-            filter_unread: filter_unread.clone(),
-            filter_starred: filter_starred.clone(),
-            filter_attach: filter_attach.clone(),
-            category_summary: category_summary.clone(),
+            mailbar,
+            suggestions: ui::suggestions::Suggestions::new(&win),
+            filters,
             folder_tree: folder_tree.clone(),
             msg_grid: msg_grid.clone(),
             row_menu: ctx_menu.clone(),
             menu_bar: ui::events::install_menu(&win),
             preview_pane,
             status_label: status_label.clone(),
-            btn_new: btn_new.clone(),
-            btn_reply: btn_reply.clone(),
-            mailbox_title,
             account_worker: None,
-            btn_getmail: btn_getmail.clone(),
             folders: Vec::new(),
             messages: Vec::new(),
             all_messages: Vec::new(),
@@ -1105,9 +955,6 @@ fn main() {
             current_full_msg: None,
             filter_text: String::new(),
             category_filter: CategoryFilter::All,
-            filter_unread_on: false,
-            filter_starred_on: false,
-            filter_attach_on: false,
             check_timer_id: 0,
             sync_poll_timer_id: 0,
             folder_total_count: 0,
@@ -1130,8 +977,7 @@ fn main() {
         }
     }
 
-    ui::events::bind_toolbar(&menu);
-    ui::list::bind_filters(&body_check);
+    ui::list::bind_filters();
     ui::sidebar::bind(&folder_tree, &folder_ctx_menu);
     ui::list::bind_grid(&msg_grid, &folder_tree, &ctx_menu);
     ui::events::bind_window(&win);
@@ -1145,12 +991,13 @@ fn main() {
     anyui::set_timer(1000, || columns::tick(&app().base_dir));
     let fit_window = move || {
         let width = app().win.get_size().0;
-        layout::fit_filters(width, &filter_bar, &category_seg, &body_check, &filter_attach);
         layout::fit(width);
+        app().suggestions.resize(width);
     };
     fit_window();
     app().win.on_resize(move |_| fit_window());
     anyui::set_timer(40, search::tick);
+    anyui::set_timer(80, ui::suggestions::tick);
     anyui::set_timer(1000, outbox::tick);
     anyui::set_timer(3000, vacation::tick);
     anyui::set_timer(20000, snooze::tick);
@@ -1772,7 +1619,7 @@ pub(crate) fn start_sync(target: Option<usize>) {
     // Spawn background thread (128KB stack for network buffers + TLS)
     spawn_detached(sync_worker::sync_worker_entry, 128 * 1024, "mail-sync");
 
-    a.btn_getmail.set_tooltip(anyos_std::i18n::t("Cancel"));
+    a.mailbar.set_fetching(true);
     set_status(anyos_std::i18n::t("Syncing mail..."));
 }
 
@@ -1908,7 +1755,7 @@ fn poll_sync_state() {
     if phase == SyncPhase::Done as u32 {
         ss.phase.store(SyncPhase::Idle as u32, Ordering::Release);
         let a = app();
-        a.btn_getmail.set_tooltip(anyos_std::i18n::t("Get Mail"));
+        a.mailbar.set_fetching(false);
         a.loading_more = false;
         // Auto-apply filter rules on all watched folders.
         {
@@ -1952,7 +1799,7 @@ fn poll_sync_state() {
         let err = ss.error_text.clone();
         ss.release();
         let a = app();
-        a.btn_getmail.set_tooltip(anyos_std::i18n::t("Get Mail"));
+        a.mailbar.set_fetching(false);
         a.loading_more = false;
         set_status(&err);
     }

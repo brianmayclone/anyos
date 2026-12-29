@@ -29,65 +29,15 @@ pub(crate) fn build(background: u32, text: u32, tr: fn(&str) -> &str) -> anyui::
     grid
 }
 
-pub(crate) fn bind_filters(body_check: &anyui::Checkbox) {
-    body_check.on_checked_changed(|e| {
-        // Removing text-only matches can put another message under the
-        // old selection. Clear the preview before rebuilding the shorter list.
-        if !e.checked && !app().filter_text.is_empty() {
-            clear_selection(app());
-        }
-        search::BODY.store(e.checked, core::sync::atomic::Ordering::Relaxed);
-        apply_filters();
-    });
-
-    app().search_field.on_text_changed(|_| {
+pub(crate) fn bind_filters() {
+    app().mailbar.search.on_submit(|_|app().suggestions.hide());
+    app().mailbar.search.on_text_changed(|_| {
         let mut buf = [0u8; 256];
-        let len = app().search_field.get_text(&mut buf);
+        let len = app().mailbar.search.get_text(&mut buf);
         app().filter_text = String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or(""));
-        clear_selection(app());
-        apply_filters();
+        super::suggestions::changed();
     });
 
-    app().filter_all.on_click(|_| {
-        app().category_filter = CategoryFilter::All;
-        apply_filters();
-    });
-
-    app().filter_primary.on_click(|_| {
-        app().category_filter = CategoryFilter::Primary;
-        apply_filters();
-    });
-
-    app().filter_transactions.on_click(|_| {
-        app().category_filter = CategoryFilter::Transactions;
-        apply_filters();
-    });
-
-    app().filter_updates.on_click(|_| {
-        app().category_filter = CategoryFilter::Updates;
-        apply_filters();
-    });
-
-    app().filter_promotions.on_click(|_| {
-        app().category_filter = CategoryFilter::Promotions;
-        apply_filters();
-    });
-
-    app().filter_unread.on_click(|_| {
-        app().filter_unread_on = !app().filter_unread_on;
-        apply_filters();
-    });
-
-    app().filter_starred.on_click(|_| {
-        app().filter_starred_on = !app().filter_starred_on;
-        apply_filters();
-    });
-
-    app().filter_attach.on_checked_changed(|e| {
-        app().filter_attach_on = e.checked;
-        clear_selection(app());
-        apply_filters();
-    });
 }
 
 fn drag_selection() -> Option<super::message_drag::Selection> {
@@ -243,16 +193,6 @@ pub(crate) fn open_column_chooser() {
     });
 }
 
-fn category_label(filter: CategoryFilter) -> &'static str {
-    match filter {
-        CategoryFilter::All => anyos_std::i18n::t("All Mail"),
-        CategoryFilter::Primary => anyos_std::i18n::t("Primary"),
-        CategoryFilter::Transactions => anyos_std::i18n::t("Transactions"),
-        CategoryFilter::Updates => anyos_std::i18n::t("Updates"),
-        CategoryFilter::Promotions => anyos_std::i18n::t("Promotions"),
-    }
-}
-
 fn message_category(summary: &MessageSummary) -> String {
     if summary.category.is_empty() {
         String::from("Primary")
@@ -284,8 +224,7 @@ fn category_color(category: &str) -> u32 {
 
 pub(crate) fn update_category_summary() {
     let a = app();
-    let unread = a.all_messages.iter().filter(|msg| !msg.is_seen()).count();
-    a.category_summary.set_text(&anyos_std::i18n::tf("{} messages   ·   {} unread", &[&a.all_messages.len(), &unread]));
+    a.mailbar.update(&a.current_folder, a.messages.len());
 }
 
 /// As before, changes in the combined view last only until reload. A sync
@@ -307,10 +246,7 @@ pub(crate) fn mark_unified(indices: &[usize], flag: u32, set: bool) {
 /// Category and unread/starred/attachment toggles (without the text query).
 pub(crate) fn passes_flag_filters(m: &MessageSummary) -> bool {
     let a = app();
-    category_matches(m, a.category_filter)
-        && !(a.filter_unread_on && m.is_seen())
-        && !(a.filter_starred_on && !m.is_flagged())
-        && !(a.filter_attach_on && !m.has_attachment())
+    category_matches(m, a.category_filter) && a.filters.matches(a, m)
 }
 
 /// Grid rows are positional. Clear both the marks and the preview before
@@ -329,11 +265,10 @@ pub(crate) fn apply_filters() {
     if a.current_account == usize::MAX {
         clear_selection(a);
     }
-    let query = a.filter_text.clone();
+    let query = a.filter_text.trim().to_ascii_lowercase();
+    let subjects = a.suggestions.subjects();
+    super::filters::fit(a, true);
     let category_filter = a.category_filter;
-    let show_unread = a.filter_unread_on;
-    let show_starred = a.filter_starred_on;
-    let show_attach = a.filter_attach_on;
     let any_snoozed = !extras::get().snoozed.is_empty();
     let snooze_account = a.config.accounts.get(a.current_account).map(|x| x.id.clone()).unwrap_or_default();
     let snooze_folder = a.current_folder.clone();
@@ -350,22 +285,18 @@ pub(crate) fn apply_filters() {
         .iter()
         .filter(|m| !snoozed(m))
         .filter(|m| {
-            if !m.matches_summary(&query) {
+            let matched = if subjects {
+                m.subject.to_ascii_lowercase().contains(&query)
+            } else {
+                m.matches_summary(&query)
+            };
+            if !matched {
                 return false;
             }
             if !category_matches(m, category_filter) {
                 return false;
             }
-            if show_unread && m.is_seen() {
-                return false;
-            }
-            if show_starred && !m.is_flagged() {
-                return false;
-            }
-            if show_attach && !m.has_attachment() {
-                return false;
-            }
-            true
+            a.filters.matches(a,m)
         })
         .cloned()
         .collect();
@@ -374,7 +305,7 @@ pub(crate) fn apply_filters() {
 
     // Optionally look into the message texts of everything the header
     // search did not match.
-    if search::BODY.load(core::sync::atomic::Ordering::Relaxed) && !query.is_empty() {
+    if !subjects && !query.is_empty() {
         let rest: Vec<MessageSummary> = a
             .all_messages
             .iter()
@@ -428,13 +359,7 @@ pub(crate) fn regroup_body_hits(previous: usize) {
 
 /// Body matches arrive after the initial header search and change the visible count.
 pub(crate) fn update_filter_summary() {
-    let a = app();
-    let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
-    let filter_text = anyos_std::i18n::tf(
-        "{}   ·   {} shown   ·   {} unread",
-        &[&category_label(a.category_filter), &a.messages.len(), &unread],
-    );
-    a.category_summary.set_text(&filter_text);
+    update_category_summary();
 }
 
 pub(crate) fn refresh_grid() {
@@ -449,8 +374,8 @@ pub(crate) fn refresh_grid() {
     } else {
         super::sidebar::folder_title(a.current_folder.rsplit('/').next().unwrap_or(""))
     };
-    a.mailbox_title.set_text(folder);
-    a.mailbox_title.set_tooltip(folder);
+    super::sidebar::select_current(a);
+    a.mailbar.update(folder, count);
     a.msg_grid.set_row_count(count as u32);
 
     if count == 0 {
@@ -460,10 +385,12 @@ pub(crate) fn refresh_grid() {
     // Build cell data and colors
     if layout::current() == layout::Layout::Wide {
         let mut ink = Vec::with_capacity(count);
+        let marks = super::row_icons::Icons::new();
+        let mut indents = Vec::with_capacity(count);
         for (row,msg) in a.messages.iter().enumerate() {
             let from = msg.from.display_short();
             let subject = conversation::subject(&msg.subject, msg.thread_depth);
-            let flags = if msg.is_flagged() { "★ " } else if !msg.is_seen() { "•  " } else { "" };
+            indents.push(marks.set(&a.msg_grid, row as u32, msg));
             let date = if msg.date.is_ascii() && msg.date.as_bytes().get(4) == Some(&b'-') {
                 let formatted = crate::dates::shown(&msg.date);
                 String::from(formatted.split_whitespace().next().unwrap_or(""))
@@ -473,11 +400,12 @@ pub(crate) fn refresh_grid() {
             let clean = |text: &str| -> String {
                 text.chars().take(100).map(|c| if c.is_control() { ' ' } else { c }).collect()
             };
-            let cell = format!("{}{}\t{}\n{}\n{}", flags, clean(&from), date,
+            let cell = format!("{}\t{}\n{}\n{}", clean(&from), date,
                 clean(&subject), clean(&msg.preview));
             a.msg_grid.set_cell(row as u32, 0, &cell);
             ink.push(colors.text);
         }
+        a.msg_grid.set_row_indents(&indents);
         a.msg_grid.set_cell_colors(&ink);
         return;
     }
