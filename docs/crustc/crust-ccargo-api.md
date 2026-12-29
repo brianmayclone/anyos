@@ -401,6 +401,25 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Qualified return types from a separate crate
+
+On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+used `acargo build` with `ccargo` 0.2.0 and `anyrc` 0.1.0 for #2498.
+Three programs depended on a separately compiled `core` and defined
+a local `Result<T>` with their own error type. A Display implementation
+returning `fmt::Result` compiled with both `write_str` and `write!` in
+its match arms. A second implementation returning `core::fmt::Result`
+compiled with `write!`. Changing that return type to the local `Result<()>`
+produced the expected mismatch between `error::Error` and `core::fmt::Error`.
+These were compile checks only. Formatting at runtime and physical hardware
+remain untested by these cases.
+
+On the Linux host the compiler also accepted the original
+[`error.rs`](../../libs/stdlib/src/error.rs) in an isolated module.
+The [type checks](../../libs/anyrc_tests/tests/05_typeck.rs) cover a
+later module's integer alias, a local boolean alias with the same name,
+and a module import under another name.
+
 ### Borrowing the rest of a slice
 
 On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
