@@ -766,6 +766,8 @@ uint32_t wxe_mlang_factory(const void *iid, void **out);
 #endif
 int wxe_browser_class(const void *id);
 uint32_t wxe_browser_factory(const void *iid, void **out);
+int wxe_debug_event_class(const void *id);
+uint32_t wxe_debug_event_factory(const void *iid, void **out);
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -857,6 +859,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     }
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_browser_class(id))
         return wxe_browser_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_debug_event_class(id))
+        return wxe_debug_event_factory(iid, out);
 #ifndef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_open_class))
         return file_dialog_factory(iid, out, 0);
