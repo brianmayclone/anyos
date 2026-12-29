@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MediaSource opening</title>
+<style>
+  body { margin: 20px; font: 18px sans-serif }
+  button { padding: 10px 24px; font: inherit }
+  pre { font: 17px monospace; line-height: 28px }
+</style>
+<button>Start</button>
+<p>No bytes are appended. Playback should wait for data.</p>
+<video hidden></video>
+<pre id="trace"></pre>
+<script>
+  const start = document.querySelector('button');
+  const video = document.querySelector('video');
+  const trace = document.getElementById('trace');
+  const source = new MediaSource();
+  const lines = [];
+  function record(name) {
+    const row = [name, video.paused, source.readyState].join(' ');
+    lines.push(row);
+    trace.textContent = 'Step / paused / MediaSource\n' + lines.join('\n');
+    console.log('media-opening', row);
+  }
+  for (const name of ['play', 'waiting', 'loadstart', 'playing', 'error']) {
+    video.addEventListener(name, () => record(name));
+  }
+  source.addEventListener('sourceopen', () => record('sourceopen'));
+  start.addEventListener('click', () => {
+    if (lines.length) return;
+    video.src = URL.createObjectURL(source);
+    record('attached');
+    video.play().then(() => record('resolved'), e => record(e.name));
+    record('called');
+    Promise.resolve().then(() => record('microtask'));
+  });
+</script>

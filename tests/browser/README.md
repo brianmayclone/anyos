@@ -718,3 +718,26 @@ promise resolved. The player submitted 288,000 PCM frames and presented
 177 of 180 video frames with a maximum gap of 128 ms. The frame-loss
 check failed. Running check_audio separately on the captured WAV also
 found one 10 ms block below the activity threshold during playback.
+
+## MediaSource startup order (#2161)
+
+Open [media-opening.html](media-opening.html) offline and click Start.
+The page attaches a new MediaSource and immediately calls play().
+Read each row as the step, the video's paused flag and the source's
+readyState. Expect these seven rows in order.
+
+```text
+attached true closed
+called false closed
+microtask false closed
+play false closed
+waiting false closed
+loadstart false closed
+sourceopen false open
+```
+
+Surf 0.6.8262 (d22bd170e7) with libanyui ad78617fa20d on anyOS
+0.6.7900 (22acbee0c433) produced the same sequence on screen and in
+the console. The page was unchanged four seconds after the first
+post-click screenshot. No bytes were appended, so the test checks
+event order only. The play promise remained pending.
