@@ -67,6 +67,10 @@ mod vegetation;
 pub mod shelter;
 #[path = "mesh/skylight.rs"]
 pub mod skylight;
+#[path = "mesh/oak.rs"]
+mod oak;
+#[path = "mesh/spruce.rs"]
+mod spruce;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -407,6 +411,10 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     }
 
     tunnel::build(world, cx, cz, far, &mut plants.trees);
+    spruce::build(&mut plants.trees, world, cx, cz, far);
+    if far {
+        oak::build(&mut plants.trees, world, cx, cz);
+    }
     if !far {
         shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);

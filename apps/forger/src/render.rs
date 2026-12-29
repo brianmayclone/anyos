@@ -454,7 +454,7 @@ impl Renderer {
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
         if self.post.is_some() && self.leaves && !self.bare {
-            self.foliage.grow(world, eye);
+            self.foliage.grow(world, eye, self.fog_distance >= 190.0);
         } else {
             self.foliage.clear();
         }

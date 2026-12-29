@@ -474,11 +474,12 @@ impl World {
         let ring = |id| matches!(id, block::HEART | block::HEART_ON | block::VESSEL | block::COIL);
         if ring(id) || ring(self.get_block(x, y, z)) {
             // The whole ring is one shape, also across the borders of chunks.
-            for (dx, dz) in [(-4, -4), (4, -4), (-4, 4), (4, 4)] {
-                if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx), chunk_coord(z + dz))) {
-                    chunk.dirty = true;
-                }
-            }
+            self.reach(x, z, 4);
+        }
+        let tree = |id| block::is_leaves(id) || id == block::WOOD_LOG;
+        if tree(id) || tree(self.get_block(x, y, z)) {
+            // The boughs belong to the chunk with the trunk.
+            self.reach(x, z, 4);
         }
         let held = block::is_solid(self.get_block(x, y, z)) || block::is_furniture(self.get_block(x, y, z));
         if held && !block::is_solid(id) {

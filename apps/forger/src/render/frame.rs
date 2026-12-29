@@ -400,8 +400,8 @@ impl Renderer {
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
-        let near = far::morph(self.fog_distance);
-        gl::uniform4f(morph, near[0], near[1], near[2], near[3]);
+        // The exact ground stays as it is.
+        gl::uniform3f(morph, 0.0, 0.0, 0.0);
     }
 
     fn draw_water(&mut self, frame: &Frame, terrain: &Terrain, mirrored: Option<f32>) {

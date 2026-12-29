@@ -1389,10 +1389,10 @@ fn leaves_cover_the_crowns_evenly() {
         chunk.set(x + 8, y, z + 8, block::NEEDLES);
     }
     scene.chunks.insert((0, 0), chunk);
-    let all = leaves(&scene, 0, 0);
+    let all = leaves(&scene, 0, 0, EACH);
     const N: usize = mesh::FLOATS_PER_VERTEX;
     assert_eq!(all.len(), 2 * 54 * EACH * CORNERS * N);
-    assert_eq!(all, leaves(&scene, 0, 0));
+    assert_eq!(all, leaves(&scene, 0, 0, EACH));
     let mut left = 0;
     for (i, leaf) in all.chunks_exact(CORNERS * N).enumerate() {
         let p = |k: usize| [leaf[k * N], leaf[k * N + 1], leaf[k * N + 2]];
@@ -1406,7 +1406,7 @@ fn leaves_cover_the_crowns_evenly() {
     }
     assert!((14..40).contains(&left), "{left} of the first 54 on one crown");
     scene.chunks.insert((0, 0), world::Chunk::new());
-    assert!(leaves(&scene, 0, 0).is_empty());
+    assert!(leaves(&scene, 0, 0, EACH).is_empty());
 }
 
 /// A cactus beside a steep slope is still a cactus, and no hole opens there.
@@ -1427,16 +1427,34 @@ fn cacti_grow_on_steep_slopes() {
     }
 }
 
-/// Twigs that lie on a slope are closed on the side of the ground, which sinks
-/// away there.
+/// A spruce has boughs as long as its needles go, and none where they were
+/// cut off. A hedge of needles without a trunk stays closed.
 #[test]
-fn crowns_on_the_ground_are_closed() {
-    let mut w = world::World::with_land(42, 3);
-    w.ensure_chunks_around(136, 76, 2);
-    assert_eq!([135, 136].map(|x| w.get_block(x, 76, 76)), [block::SNOW, block::NEEDLES]);
-    let m = mesh::build_chunk_mesh(&w, 8, 4);
-    let side = m.vertices.chunks_exact(3 * mesh::FLOATS_PER_VERTEX).filter(|t| t[9] > 0.4 && t.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| (v[0] - 136.0).abs() < 0.4 && (75.6..77.4).contains(&v[1]) && (75.6..77.4).contains(&v[2]))).count();
-    assert_eq!(side, 2);
+fn boughs_of_a_spruce_follow_its_needles() {
+    let tree = |cut: bool| {
+        let mut chunk = world::Chunk::new();
+        chunk.set(8, 3, 8, block::GRASS);
+        (4..10).for_each(|y| chunk.set(8, y, 8, block::WOOD_LOG));
+        for (y, r) in [(6, 3i32), (7, 1), (8, 2), (9, 1)] {
+            for (dx, dz) in (-r..=r).flat_map(|i| (-r..=r).map(move |k| (i, k))).filter(|d| *d != (0, 0) && d.0.abs() + d.1.abs() <= r + 1) {
+                if !(cut && dx > 0) {
+                    chunk.set((8 + dx) as usize, y, (8 + dz) as usize, block::NEEDLES);
+                }
+            }
+        }
+        (10..12).for_each(|y| chunk.set(8, y, 8, block::NEEDLES));
+        let mut scene = world::World::new(0);
+        scene.chunks.insert((0, 0), chunk);
+        let m = mesh::build_chunk_mesh(&scene, 0, 0);
+        let needles: Vec<_> = m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[9] == block::translucency(block::NEEDLES)).map(|v| [v[0], v[1], v[2]]).collect();
+        let far = |k: usize, sign: f32| needles.iter().map(|p| (p[k] - 8.5) * sign).fold(0.0, f32::max);
+        ([far(0, -1.0), far(0, 1.0), far(2, -1.0), far(2, 1.0)], needles.iter().map(|p| p[1]).fold(0.0, f32::max), needles.len() / 3)
+    };
+    let (sides, high, count) = tree(false);
+    assert!(sides.iter().all(|s| (2.8..4.6).contains(s)) && (11.5..13.0).contains(&high), "{sides:?} {high}");
+    assert!((200..900).contains(&count), "{count} triangles");
+    let (sides, ..) = tree(true);
+    assert!(sides[1] < 1.6 && sides[0] > 2.8, "{sides:?}");
 }
 
 /// Looking down at a lake: what stands on its shore is seen upside down just

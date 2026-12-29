@@ -213,7 +213,7 @@ impl Renderer {
     pub(super) fn draw_distant(&self, kind: Kind) {
         let Some(far) = self.far.as_ref().filter(|_| self.wide) else { return };
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
-        let level = |m: far::Morph| gl::uniform4f(morph, m[0], m[1], m[2], m[3]);
+        let level = |m: far::Morph| gl::uniform3f(morph, m[0], m[1], m[2]);
         far.draw(kind, level, |vbo, first, count| self.draw_triangles(vbo, first as i32, count as i32));
     }
 

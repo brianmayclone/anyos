@@ -10,14 +10,14 @@ pub const EACH: usize = 16;
 pub const CORNERS: usize = 6;
 
 /// All leaves in a chunk. They are mixed, so that any first part of them is
-/// spread evenly over all crowns.
-pub fn leaves(world: &World, cx: i32, cz: i32) -> Vec<f32> {
+/// spread evenly over all crowns. `rounds` is how many each face gets.
+pub fn leaves(world: &World, cx: i32, cz: i32, rounds: usize) -> Vec<f32> {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return Vec::new() };
     let mut faces = Vec::new();
     for y in 1..=chunk.max_y {
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             let id = chunk.get(x, y, z);
-            if !block::is_leaves(id) {
+            if !block::is_leaves(id) || id == block::NEEDLES && super::spruce::grown(world, [cx * 16 + x as i32, y as i32, cz * 16 + z as i32]) {
                 continue;
             }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
@@ -31,16 +31,18 @@ pub fn leaves(world: &World, cx: i32, cz: i32) -> Vec<f32> {
     let mut known = Corners::new();
     faces.sort_unstable_by_key(|f| f.0);
     let faces: Vec<_> = faces.into_iter().map(|(seed, at, face, id)| (seed, crown_corners(world, &mut known, at, face), id)).collect();
-    let mut out = Vec::with_capacity(faces.len() * EACH * CORNERS * super::FLOATS_PER_VERTEX);
-    for round in 0..EACH as i32 {
+    let mut out = Vec::with_capacity(faces.len() * rounds * CORNERS * super::FLOATS_PER_VERTEX);
+    for round in 0..rounds as i32 {
         for (seed, corners, id) in &faces {
-            leaf(&mut out, hash(*seed as i32, round, 11), corners, *id);
+            // The first ones are also seen from afar, where few have to do.
+            let large = (1.75 - round as f32 * 0.14).max(0.9);
+            leaf(&mut out, hash(*seed as i32, round, 11), corners, *id, large);
         }
     }
     out
 }
 
-fn leaf(out: &mut Vec<f32>, seed: u32, corners: &[(V3, V3, f32); 4], id: block::Id) {
+fn leaf(out: &mut Vec<f32>, seed: u32, corners: &[(V3, V3, f32); 4], id: block::Id, large: f32) {
     let (a, b) = (unit(seed, 0), unit(seed, 8));
     let more = hash(seed as i32, 5, 7);
     let between = |of: fn(&(V3, V3, f32)) -> V3| {
@@ -53,7 +55,7 @@ fn leaf(out: &mut Vec<f32>, seed: u32, corners: &[(V3, V3, f32); 4], id: block::
     // Leaves hang a bit, twigs of spruce point outwards.
     let (sinks, long, wide) = if needles { (0.1, 0.38, 0.022) } else { (0.35, 0.34, 0.12) };
     let ahead = normalize(add(scale(normal, 0.42), add(scale(any, 1.7), [0.0, -sinks, 0.0])));
-    let size = 0.75 + unit(seed, 16) * 0.6;
+    let size = (0.75 + unit(seed, 16) * 0.6) * large;
     let root = sub(between(|c| c.0), scale(normal, 0.03));
     let side = scale(normalize(cross(ahead, normal)), wide * size);
     let tip = add(root, scale(ahead, long * size));
