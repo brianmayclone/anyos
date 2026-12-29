@@ -86,3 +86,9 @@ macro_rules! serial_println {
         $crate::syscall::write_bytes(b"\n");
     }};
 }
+
+/// Seal a completed shader mapping read-only and executable.
+pub fn protect_code(base: u64, len: u32) -> bool {
+    const SYS_PROTECT_CODE: u32 = 636;
+    syscall3(SYS_PROTECT_CODE, base, u64::from(len), 1) == 0
+}

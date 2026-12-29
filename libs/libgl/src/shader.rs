@@ -317,10 +317,10 @@ impl ShaderStore {
             None => return,
         };
         // JIT-compile both shaders for fast execution
-        // The AXE sandbox has no executable heap. Keep the software IR.
-        #[cfg(feature = "axe")]
+        // Only native x86_64 has both a matching emitter and code mappings.
+        #[cfg(any(feature = "axe", not(target_arch = "x86_64")))]
         let (vs_jit, fs_jit): (Option<JitCode>, Option<JitCode>) = (None, None);
-        #[cfg(not(feature = "axe"))]
+        #[cfg(all(not(feature = "axe"), target_arch = "x86_64"))]
         let (vs_jit, fs_jit) = (
             compiler::backend_jit::compile_jit(&vs_ir),
             compiler::backend_jit::compile_jit(&fs_ir),

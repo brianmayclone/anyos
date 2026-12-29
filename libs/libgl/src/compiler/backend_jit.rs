@@ -32,14 +32,9 @@ use super::ir::{Program, Inst};
 use crate::compiler::backend_sw::TexSampleFn;
 use crate::rasterizer::math::PI;
 
-/// JIT-compiled shader code buffer.
-///
-/// Holds the machine code in an executable heap buffer. The code is valid for
-/// the lifetime of this struct — dropping it frees the buffer.
-pub struct JitCode {
-    /// Machine code buffer (heap-allocated, executable on anyOS).
-    code: Vec<u8>,
-}
+#[path = "shader_code.rs"]
+mod shader_code;
+pub use shader_code::JitCode;
 
 /// Context struct passed to JIT-compiled shader functions.
 ///
@@ -71,20 +66,6 @@ pub struct JitContext {
 
 /// Type of the JIT-compiled function.
 pub type JitFn = unsafe extern "C" fn(ctx: *mut JitContext);
-
-impl JitCode {
-    /// Get the entry point as a callable function pointer.
-    #[inline]
-    pub fn as_fn(&self) -> JitFn {
-        unsafe { core::mem::transmute(self.code.as_ptr()) }
-    }
-
-    /// Return the size of the compiled machine code in bytes.
-    #[inline]
-    pub fn code_len(&self) -> usize {
-        self.code.len()
-    }
-}
 
 // ── JitContext field offsets (repr(C), all pointers are 8 bytes) ──────────
 
@@ -722,7 +703,7 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
     e.pop_r64(RBP);
     e.ret();
 
-    Some(JitCode { code: e.finish()? })
+    JitCode::publish(&e.finish()?)
 }
 
 /// Emit native x86_64 code for a single IR instruction.
