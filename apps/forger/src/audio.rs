@@ -2,6 +2,8 @@
 //! has to be announced by the rules, most of it shows in the world itself.
 
 pub mod sounds;
+pub(crate) mod recording;
+mod soundtrack;
 
 use alloc::vec::Vec;
 
@@ -23,6 +25,8 @@ const PACE: f32 = 2.1;
 pub struct Sound {
     pub(crate) mixer: Mixer,
     pub(crate) talk: crate::voices::Talk,
+    score: soundtrack::Score,
+    ahead: usize,
     ready: Vec<i16>,
     pub random: Random,
     available: bool,
@@ -83,6 +87,8 @@ impl Sound {
         Self {
             mixer: Mixer::new(now),
             talk: Default::default(),
+            score: Default::default(),
+            ahead: AHEAD,
             ready: Vec::new(),
             random: Random(now | 1),
             available: audio::audio_is_available(),
@@ -164,11 +170,13 @@ impl Sound {
         if !self.available {
             return;
         }
-        if self.ready.is_empty() && !self.mixer.silent() {
-            let frames = AHEAD.saturating_sub(audio::audio_pending_frames() as usize).min(4096);
+        if !self.mixer.silent() {
+            let queued = self.ready.len() / 2 + audio::audio_pending_frames() as usize;
+            let frames = self.ahead.saturating_sub(queued);
             if frames >= 256 {
-                self.ready.resize(frames * 2, 0);
-                self.mixer.render(&mut self.ready);
+                let start = self.ready.len();
+                self.ready.resize(start + frames * 2, 0);
+                self.mixer.render(&mut self.ready[start..]);
             }
         }
         if !self.ready.is_empty() {
@@ -188,6 +196,11 @@ pub fn tick(s: &mut GameState) {
         let volume = s.settings.volume as f32 / 100.0;
         a.mixer.volume = volume * volume * 1.4;
         let dt = (now.wrapping_sub(a.then) as f32 / 1000.0).min(0.2);
+        // Desktop audio drains independently while a slow picture is drawn.
+        // Leave the normal short queue in place at interactive frame rates.
+        if cfg!(all(feature = "native", not(target_arch = "wasm32"))) {
+            a.ahead = libsynth::lookahead(a.ahead, now.wrapping_sub(a.then));
+        }
         a.then = now;
         if s.in_world {
             listen(a, s, now, dt);
@@ -199,6 +212,7 @@ pub fn tick(s: &mut GameState) {
             s.sim.bodies.heard.clear();
             surroundings(a, s, 0.5);
         }
+        a.score.tick(s, now, a.available, &mut a.mixer.music);
         a.pump(now);
     }
     s.sound = a;

@@ -1,4 +1,4 @@
-//! The settings in two parts, the picture and the game.
+//! The settings for the picture, the game and sound.
 
 use anyos_std::i18n::t;
 
@@ -13,14 +13,14 @@ const TABS: i32 = 46;
 
 pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let (x, top, w, foot) = page(v, t("Settings"), 74 + TABS + ROWS * ROW + 70);
-    for (part, name) in ["Picture", "Game"].into_iter().enumerate() {
-        if v.button(x + part as i32 * (w / 2 + 4), top, w / 2 - 4, t(name), m.part == part as u8) {
+    for (part, name) in ["Picture", "Game", "Sound"].into_iter().enumerate() {
+        if v.button(x + part as i32 * ((w + 8) / 3), top, (w - 16) / 3, t(name), m.part == part as u8) {
             m.part = part as u8;
         }
     }
     let mut y = top + TABS;
     // Low pictures have the rows closer together, above the buttons.
-    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { ROWS + 1 + 2 * crate::touch::on() as i32 };
+    let rows = if m.part == 0 { ROWS - !s.renderer.rays_available() as i32 } else { 7 + 2 * crate::touch::on() as i32 };
     let step = ((foot - 6 - y) / rows).clamp(30, ROW);
     let mut next = || {
         y += step;
@@ -66,7 +66,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
             changed |= v.switch(x, next(), w, t("Ray tracing"), &mut c.rays);
         }
         changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
-    } else {
+    } else if m.part == 1 {
         let mut day = c.day_length as u32;
         if v.choice(x, next(), w, t("Day length"), t("Short|Normal|Long"), &mut day) {
             c.day_length = [DayLength::Short, DayLength::Normal, DayLength::Long][day as usize % 3];
@@ -75,11 +75,6 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
         changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
         changed |= v.switch(x, next(), w, t("Hints"), &mut c.hints);
-        changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
-        changed |= v.switch(x, next(), w, t("Speech output"), &mut c.speech);
-        if c.speech {
-            changed |= v.slider(x, next(), w, t("Volume of the voices"), &mut c.speech_volume);
-        }
         changed |= v.slider(x, next(), w, t(crate::touch::say("Mouse speed")), &mut c.mouse_speed);
         if crate::touch::on() {
             changed |= v.switch(x, next(), w, t("Adapt to this phone"), &mut c.sparing);
@@ -97,6 +92,16 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
             if v.switch(x, next(), w, t("Fly"), &mut on) {
                 out = Some(Action::Fly(on));
             }
+        }
+    } else {
+        changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
+        changed |= v.switch(x, next(), w, t("Speech output"), &mut c.speech);
+        if c.speech {
+            changed |= v.slider(x, next(), w, t("Volume of the voices"), &mut c.speech_volume);
+        }
+        changed |= v.switch(x, next(), w, t("Music"), &mut c.music);
+        if c.music {
+            changed |= v.slider(x, next(), w, t("Music volume"), &mut c.music_volume);
         }
     }
     if changed {

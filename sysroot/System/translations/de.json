@@ -7911,6 +7911,7 @@
   "This package contains scripts. anyOS did not run them, so some functions may be missing.": "Dieses Paket enthält Skripte. anyOS hat sie nicht ausgeführt, einige Funktionen können deshalb fehlen.",
   "the package contains no application, only files for the system": "das Paket enthält keine App, nur Dateien für das System",
   "Users": "Benutzer",
+  "Music volume": "Musiklautstärke",
   "Music": "Musik",
   "The drive could not store all files.": "Das Laufwerk konnte nicht alle Dateien speichern.",
   "Checking the existing installation": "Vorhandene Installation wird geprüft",
