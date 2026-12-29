@@ -80,6 +80,26 @@ def fast_measurement(guest, picture, offset, tour):
           f"{detail}", flush=True)
 
 
+def check_outage(guest, picture, offset):
+    """The client must rejoin without any input after losing its first server."""
+    guest.wait(rb"forger: server killed, 0\b", 50)
+    picture("outage")
+    guest.wait(rb'forger: serving "Outage" on port 25733,', 40)
+    guest.wait(rb"forger: [^\r\n]+ joined\r?\n", 90)
+    guest.wait(rb"\[forger/fps\][^\r\n]* game=1 ", 20)
+    picture("reconnected")
+    log = guest.log.read_bytes()[offset:]
+    before, _, after = log.partition(b"forger: server killed, 0")
+    names = []
+    for part in (before, after):
+        _, serving, session = part.partition(b'forger: serving "Outage" on port 25733,')
+        joined = re.search(rb"forger: ([^\r\n]+) joined\r?\n", session)
+        check(serving and joined, "expected a guest on each Outage server")
+        names.append(joined[1])
+    check(names[0] == names[1], "the returning player name changed")
+    print("Guest rejoined Outage after server restart", flush=True)
+
+
 def check_trench(log):
     """Check both 3 by 8 floors during the first minute of continuous rain."""
     rows = re.findall(rb"forger: trench (\d+)s open=(\d+) covered=(\d+)\b", log)
@@ -124,6 +144,8 @@ def main():
                         help="walk on the CPU with buffered frame reports (requires scenes and --software)")
     launch.add_argument("--check-fast-tour", action="store_true",
                         help="measure 40 reports across open-world stops (requires scenes and --software)")
+    launch.add_argument("--check-outage", action="store_true",
+                        help="check automatic reconnection after a local server restart (requires scenes)")
     launch.add_argument("--check-trench", action="store_true",
                         help="check one minute of rain in open and roofed trenches (requires scenes)")
     launch.add_argument("--check-line", action="store_true",
@@ -141,9 +163,11 @@ def main():
             cli.error("Fast measurements require --software without --app, --series or --loading")
         args.options = "--showcase --fps-log --quality=fast --seed=164 --hour=11 --size=800x600"
         args.options += " --land=1 --tour --quiet=40" if args.check_fast_tour else " --quiet=20"
+    if (args.check_outage or args.check_trench) and (args.app or args.series or args.loading):
+        cli.error("outage and trench checks take their own views without --app, --series or --loading")
+    if args.check_outage:
+        args.options = "--showcase --fps-log --outage --join=127.0.0.1 --size=800x600"
     if args.check_trench:
-        if args.app or args.series or args.loading:
-            cli.error("--check-trench takes its own views without --app, --series or --loading")
         args.options = "--showcase --fps-log --trench --hour=11 --size=800x600"
     if args.app and (args.check_line or args.check_scene_order):
         cli.error("scene checks require Forger and cannot be combined with --app")
@@ -257,6 +281,9 @@ def main():
             views = [("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))]
             if measure:
                 fast_measurement(guest, picture, launch_offset, args.check_fast_tour)
+                views = []
+            elif args.check_outage:
+                check_outage(guest, picture, launch_offset)
                 views = []
             elif args.check_trench:
                 for second in (30, 60):

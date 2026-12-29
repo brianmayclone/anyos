@@ -1105,7 +1105,22 @@ garbage. In anyOS: `--company --join=127.0.0.1 --password=Eikdal1903` starts a
 server with a password and joins it; any other password is turned away.
 `forger_retry` checks when a guest calls again after a broken connection. In
 anyOS: `--outage --join=127.0.0.1` kills the server after 26 seconds and starts
-it again five seconds later; the guest has to come back without help.
+it again five seconds later. The guest has to come back without help.
+
+Run `forger_guest.py --software --check-outage` with a scenes build in
+a fresh overlay. The test sends no input between the two connections.
+It checks that both servers accept the same player name on port 25733
+and that the client reports an in-game frame interval after the second
+join. The server process stops abruptly in this scenario. An orderly
+shutdown returns the guest to the title menu instead.
+
+On 29 December 2026 both Outage servers accepted the same guest in an
+offline LXE VM (0.6.8375, `6fe6ecbe7f40`, software rendering, scenes
+build `c8d18e2381f2`, libgl `b6507dfb0c5e`). After the second join the
+client showed “Connected again.” The in-game flag stayed set during
+the interruption, so the frame reports alone cannot confirm a connection.
+All four host tests in `forger_retry.rs` passed. This run checks loopback
+recovery only. It does not check recovery of unsaved changes.
 
 `--crowd=14 --join=127.0.0.1 --password=Eikdal1903` starts a server and
 fourteen guests over real connections. They walk, write, break off in the
@@ -1169,7 +1184,7 @@ from the title menu (Down twice, Enter), pressed Tab, typed `127.0.0.1`
 and pressed Enter. Both servers logged a join under the same player name.
 The first client report after rejoining (96 s) had no story yet. At
 99, 102 and 105 seconds the three open tasks matched the list at 24 and
-51 seconds, as did the reported position and zero coal. The screen showed
+51 seconds, as did the player position and zero coal. The screen showed
 **Wood and bread**, **Below the ground** and **The great fish**. Escape
 opened the pause menu and confirmed guest status. The client stayed
 running throughout. This checks manual rejoining over loopback.
