@@ -13,11 +13,31 @@ SilentInstall silent
 SilentUnInstall silent
 InstallDir "C:\NsProbe"
 
+!ifdef BUFFER_MARKERS
+Var markers
+!endif
+
 !macro mark phase
   System::Call 'kernel32::GetTickCount() i .r0'
+!ifdef BUFFER_MARKERS
+  StrCpy $markers "$markers${phase} $0$\r$\n"
+!if "${phase}" == "installed"
+  !insertmacro flushMarkers
+!else if "${phase}" == "removed"
+  !insertmacro flushMarkers
+!endif
+!else
   FileOpen $1 "C:\ns-times.txt" a
   FileSeek $1 0 END
   FileWrite $1 "${phase} $0$\r$\n"
+  FileClose $1
+!endif
+!macroend
+
+!macro flushMarkers
+  FileOpen $1 "C:\ns-times.txt" a
+  FileSeek $1 0 END
+  FileWrite $1 "$markers"
   FileClose $1
 !macroend
 

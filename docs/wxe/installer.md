@@ -836,6 +836,24 @@ The first and repeated runs yielded one and two matches per path
 respectively. A fresh offline run of the same installer on 5ba6077909d8
 again yielded one per path.
 
+### Buffering NSIS timing markers (#2703)
+
+Use `--buffer-markers --binary --launch` to keep the three timestamps
+of each process in memory until its section ends. Each process appends
+its three lines together after the closing timestamp. Section times
+exclude writes to the marker file. Process totals still include them.
+A process that exits early may leave no markers for its section.
+Without the option the probe writes each marker immediately.
+
+On clean 5ba6077909d8 with verbose boot, the buffered installer
+(SHA-256 `d26d9e96acccc3bdc99b0f0b9e4fb569562d43abc29cfc82a93f311c68301dcf`)
+produced six markers. The two exFAT commits for the marker file showed
+44 and 87 bytes. Installation and deletion sections took 619 and 1
+guest ms. Rebuilding with the same binary payload and program reproduced
+both the buffered installer and the previous default installer byte
+for byte. The source payload changes with the script, so use `--binary`
+to compare a fixed payload.
+
 ### NSIS section times on a normal boot (#2703)
 
 Use the saved guest file from the same fresh run. The following command

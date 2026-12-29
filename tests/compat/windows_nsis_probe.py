@@ -165,6 +165,7 @@ def main():
     cli.add_argument("--markers-only", type=Path, help="read saved NSIS section times without starting a guest")
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--binary", action="store_true", help="install a reproducible 1 MiB binary sample")
+    cli.add_argument("--buffer-markers", action="store_true", help="write timestamps after each section")
     cli.add_argument("--launch", action="store_true", help="install and time a PE32 console program")
     cli.add_argument("--dialog", action="store_true", help="install a PE32 dialog program and capture its window")
     cli.add_argument("--wizard", action="store_true", help="show the installer directory page")
@@ -179,7 +180,7 @@ def main():
             cli.error("choose either --dialog or --launch")
         args.launch = True
     if args.markers_only is not None:
-        if args.output or args.binary or args.launch or args.wizard:
+        if args.output or args.binary or args.launch or args.wizard or args.buffer_markers:
             cli.error("--markers-only cannot be combined with guest run options")
         print("Guest section milliseconds only", section_times(args.markers_only.read_bytes()))
         return
@@ -196,6 +197,8 @@ def main():
                if args.binary else source.read_bytes())
     (out / "payload.bin").write_bytes(payload)
     options = ["-DWIZARD"] if args.wizard else []
+    if args.buffer_markers:
+        options.append("-DBUFFER_MARKERS")
     if args.launch:
         build = ["sh", source.with_name("build-pe-nsis-launch.sh"), out / "launch.exe"]
         subprocess.run(build + (["--dialog"] if args.dialog else []), check=True)
