@@ -1,9 +1,11 @@
 //! Mouse and keys, without OpenGL and letters.
 
-use libanysky::play::act::{Act, Tool, GROUPS};
-use libanysky::play::{Button, Input, Key, Session};
+use libanysky::play::act::{Act, Leave, Sure, Tool, Window, GROUPS};
+use libanysky::play::settings::Setting;
+use libanysky::play::shelf::{Folder, Shelf};
+use libanysky::play::{Button, Input, Key, Pocket, Session};
 use libanysky::rules::island::{Ground, Top, PIPE};
-use libanysky::rules::{Kind, World};
+use libanysky::rules::{kinds, save, Kind, World};
 use libanysky::view::gl::{Blend, Gl};
 use libanysky::view::letters::Pen;
 
@@ -139,23 +141,249 @@ fn belts_follow_the_hand() {
 }
 
 #[test]
+fn every_building_has_its_button() {
+    for kind in kinds::ALL.into_iter().filter(|k| *k != Kind::Heart) {
+        assert_eq!(GROUPS.iter().flat_map(|g| g.tools).filter(|t| **t == Tool::Build(kind)).count(), 1, "{kind:?}");
+    }
+}
+
+const WINDOWS: [Window; 17] = [
+    Window::Research, Window::Trade, Window::Help, Window::Isles, Window::Ships, Window::Space, Window::Lotse, Window::Rules, Window::Log,
+    Window::Menu, Window::New, Window::Saves, Window::Name, Window::Settings, Window::Sure(Sure::Delete(1)), Window::Sure(Sure::Leave(Leave::Quit)), Window::Report,
+];
+
+fn all_inside(t: &Table, size: [f32; 2], about: &str) {
+    for (a, act) in t.s.spots.iter().filter(|s| s.1 != Act::Nothing) {
+        assert!(a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= size[0] + 0.5 && a.y + a.h <= size[1] + 0.5, "{act:?} at {a:?} in {size:?}, {about}");
+    }
+}
+
+/// A table with ships, rules, wishes and saved games, so that every list has rows.
+fn full(size: [f32; 2]) -> Table {
+    use libanysky::rules::lotse::{Mode, Rule, Wish};
+    use libanysky::rules::ships::{Class, Ship};
+    use libanysky::rules::Command;
+    let mut t = Table::new(size);
+    let w = &mut t.s.world;
+    w.stock = [150; libanysky::rules::goods::COUNT];
+    w.made = [5; libanysky::rules::goods::COUNT];
+    for (x, kind) in [(24, Kind::Computer), (29, Kind::Bakery), (34, Kind::Pharmacy), (37, Kind::CoreShop)] {
+        w.crowns = 100_000;
+        w.anywhere = true;
+        w.run(Command::Build { kind, x, y: 24, turn: 0 }).unwrap();
+    }
+    for _ in 0..7 {
+        w.ships.push(Some(Ship { class: Class::Freighter, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 25], cargo: [1; 25], level: 0, trips: 0 }));
+    }
+    w.rules = vec![Rule::default(); 6];
+    w.lotse.modes = [Mode::Ask; 6];
+    w.lotse.wishes = vec![Wish { task: 0, isle: 0, what: Command::Switch { building: 1 } }; 5];
+    for _ in 0..8 {
+        t.s.act(Act::Copy);
+    }
+    t
+}
+
+#[test]
 fn every_plate_fits_into_every_window() {
     for size in [[800.0, 600.0], [1024.0, 768.0], [1920.0, 1080.0], [3840.0, 2160.0]] {
-        let mut t = Table::new(size);
-        for group in 0..GROUPS.len() {
-            t.s.group = Some(group);
-            for key in [None, Some('f'), Some('h'), Some('?')] {
-                t.s.window = None;
-                if let Some(c) = key {
-                    t.s.input(Input::Key(Key::Char(c), true));
-                }
+        let mut t = full(size);
+        for larger in 0..6 {
+            t.s.window = None;
+            for group in 0..GROUPS.len() {
+                t.s.group = Some(group);
                 t.frame();
-                for (a, act) in t.s.spots.iter().filter(|s| s.1 != Act::Nothing) {
-                    assert!(a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= size[0] + 0.5 && a.y + a.h <= size[1] + 0.5, "{act:?} at {size:?} window {key:?}");
-                }
+                all_inside(&t, size, &format!("group {group}, plates {larger}"));
             }
+            for w in WINDOWS {
+                t.s.act(Act::Open(w));
+                for page in 0..3 {
+                    t.s.page = page;
+                    t.frame();
+                    all_inside(&t, size, &format!("{w:?}, page {page}, plates {larger}"));
+                }
+                t.s.window = None;
+            }
+            t.s.act(Act::Set(Setting::Size, 1));
         }
     }
+}
+
+#[test]
+fn the_plate_of_every_building() {
+    let size = [800.0, 600.0];
+    let mut t = full(size);
+    for kind in kinds::ALL.into_iter().filter(|k| *k != Kind::Heart) {
+        // Not where they belong, only to look at their plate.
+        let n = t.s.world.all().find(|(_, b)| b.kind != Kind::Heart).unwrap().0;
+        let mut b = libanysky::rules::world::Building::new(kind, 40, 30, 0);
+        b.level = 4;
+        t.s.world.buildings[n as usize] = Some(b);
+        t.s.chosen = Some(n);
+        t.s.window = None;
+        t.frame();
+        assert!(t.s.spots.iter().any(|s| s.1 == Act::Remove), "{kind:?}");
+        all_inside(&t, size, &format!("{kind:?}"));
+    }
+}
+
+/// A folder that several sessions can use, one after the other, and that can be full.
+#[derive(Clone, Default)]
+struct Drawer(std::rc::Rc<std::cell::RefCell<Pocket>>, std::rc::Rc<std::cell::Cell<bool>>, Option<Vec<u8>>);
+impl Folder for Drawer {
+    fn list(&mut self) -> Vec<String> { self.0.borrow_mut().list() }
+    fn read(&mut self, n: &str) -> Option<Vec<u8>> { self.0.borrow_mut().read(n) }
+    fn write(&mut self, n: &str, d: &[u8]) -> bool {
+        // A full disk takes the beginning.
+        if self.1.get() {
+            self.0.borrow_mut().write(n, &d[..d.len() / 2]);
+            return false;
+        }
+        self.0.borrow_mut().write(n, d)
+    }
+    fn rename(&mut self, a: &str, b: &str) -> bool { self.0.borrow_mut().rename(a, b) }
+    fn remove(&mut self, n: &str) -> bool { self.0.borrow_mut().remove(n) }
+    fn now(&self) -> u64 { self.0.borrow().time }
+    fn first(&mut self) -> Option<(u64, Vec<u8>)> { Some((50, self.2.clone()?)) }
+}
+
+fn open(d: &Drawer) -> Table {
+    let mut gl = Blind::default();
+    let s = Session::open(Box::new(d.clone()), &mut gl, &mut Blank, [1280.0, 800.0]);
+    let mut t = Table { gl, s };
+    t.frame();
+    t
+}
+
+#[test]
+fn from_the_start_screen_into_a_game_and_back() {
+    let d = Drawer::default();
+    d.0.borrow_mut().time = 1000;
+    let mut t = open(&d);
+    assert!(t.s.title && t.s.world.count(Kind::House) > 3, "a town lies behind the start screen");
+    t.press(Act::Open(Window::New));
+    t.s.field.clear();
+    "Zum Öl§fass€".chars().for_each(|c| t.s.input(Input::Text(c)));
+    t.s.input(Input::Key(Key::Back, true));
+    // Letters are no orders while a name is written.
+    t.s.input(Input::Key(Key::Char('f'), true));
+    let sky = t.s.sky;
+    t.press(Act::Begin);
+    assert_eq!((t.s.title, t.s.name.as_str(), t.s.world.seed), (false, "Zum Ölfas", sky));
+    for _ in 0..200 {
+        t.frame();
+    }
+    t.s.world.crowns = 4321;
+    let time = t.s.world.now;
+    // The time stands still in the menu.
+    t.s.input(Input::Key(Key::Char('f'), false));
+    t.s.input(Input::Key(Key::Escape, true));
+    t.frame();
+    assert_eq!((t.s.window, t.s.world.now), (Some(Window::Menu), time));
+    t.press(Act::Leave(Leave::Title));
+    assert!(t.s.title);
+    t.press(Act::Leave(Leave::Quit));
+    assert!(t.s.quit);
+
+    d.0.borrow_mut().time = 1030;
+    let mut t = open(&d);
+    t.press(Act::Continue);
+    assert_eq!((t.s.world.crowns, t.s.name.as_str()), (4321, "Zum Ölfas"));
+    assert!((time + 30_000..time + 31_000).contains(&t.s.world.now), "the works ran on for half a minute");
+    // Another one beside it, then back to the first.
+    let first = t.s.game;
+    t.s.act(Act::Open(Window::New));
+    t.s.act(Act::Begin);
+    assert_ne!(t.s.game, first);
+    t.s.act(Act::Open(Window::Saves));
+    t.frame();
+    assert_eq!(t.s.shelf.cards.len(), 2);
+    t.press(Act::Row(first.unwrap()));
+    t.press(Act::Load);
+    assert_eq!((t.s.game, t.s.world.crowns), (first, 4321));
+    // The one that runs cannot be deleted, the other one can.
+    t.s.act(Act::Open(Window::Saves));
+    t.s.act(Act::Delete);
+    assert_eq!(t.s.window, Some(Window::Saves));
+    let other = t.s.shelf.cards.iter().map(|c| c.id).find(|c| Some(*c) != first).unwrap();
+    t.s.row = Some(other);
+    t.frame();
+    t.press(Act::Delete);
+    t.press(Act::Sure(Sure::Delete(other)));
+    assert_eq!(t.s.shelf.cards.iter().map(|c| c.id).collect::<Vec<_>>(), [first.unwrap()]);
+    t.s.act(Act::Row(first.unwrap()));
+    t.s.act(Act::Rename);
+    t.s.field = "Neu".into();
+    t.s.act(Act::Named);
+    assert_eq!((t.s.name.as_str(), t.s.shelf.cards[0].name.as_str()), ("Neu", "Neu"));
+}
+
+#[test]
+fn a_full_or_damaged_disk_loses_nothing() {
+    let d = Drawer::default();
+    d.0.borrow_mut().time = 1000;
+    let mut t = open(&d);
+    t.s.act(Act::Open(Window::New));
+    t.s.act(Act::Begin);
+    let id = t.s.game.unwrap();
+    t.s.world.crowns = 777;
+    assert!(t.s.keep());
+    d.1.set(true);
+    t.s.world.crowns = 888;
+    t.s.act(Act::Leave(Leave::Title));
+    assert_eq!((t.s.title, t.s.window), (false, Some(Window::Sure(Sure::Leave(Leave::Title)))), "asks first");
+    d.1.set(false);
+    // What was there before can still be read.
+    assert_eq!(Shelf::new(Box::new(d.clone())).load(id).unwrap().0.crowns, 777);
+    // If the newest is damaged, the one before it is taken.
+    assert!(t.s.keep());
+    d.0.borrow_mut().files.insert(format!("{id}.anysky"), b"rubbish".to_vec());
+    let mut shelf = Shelf::new(Box::new(d.clone()));
+    shelf.look();
+    assert!(!shelf.cards[0].broken);
+    assert_eq!(shelf.load(id).unwrap().0.crowns, 777);
+    // Without both it is shown and left alone.
+    d.0.borrow_mut().files.remove(&format!("{id}.old"));
+    let mut t = open(&d);
+    assert!(t.s.shelf.cards[0].broken && !t.s.spots.iter().any(|s| s.1 == Act::Continue));
+    t.s.act(Act::Row(id));
+    t.s.act(Act::Load);
+    assert!(t.s.title);
+    t.s.act(Act::Open(Window::New));
+    t.s.act(Act::Begin);
+    assert_eq!(d.0.borrow_mut().read(&format!("{id}.anysky")).unwrap(), b"rubbish");
+}
+
+#[test]
+fn the_first_island_moves_in_once() {
+    let mut w = World::new(9);
+    w.crowns = 999;
+    let d = Drawer(Default::default(), Default::default(), Some(save::write(&mut w)));
+    d.0.borrow_mut().time = 60;
+    let mut t = open(&d);
+    assert_eq!(t.s.shelf.cards.len(), 1);
+    t.press(Act::Continue);
+    assert_eq!((t.s.world.crowns, t.s.world.now / 100), (999, 100));
+    let id = t.s.game.unwrap();
+    t.s.act(Act::Leave(Leave::Title));
+    t.s.act(Act::Row(id));
+    t.s.act(Act::Sure(Sure::Delete(id)));
+    assert_eq!(open(&d).s.shelf.cards.len(), 0, "deleted is deleted");
+}
+
+#[test]
+fn settings_stay_and_strange_ones_do_no_harm() {
+    use libanysky::play::settings::Settings;
+    let d = Drawer::default();
+    let mut t = open(&d);
+    t.press(Act::Open(Window::Settings));
+    t.press(Act::Set(Setting::Music, 1));
+    t.s.act(Act::Set(Setting::Size, 2));
+    t.frame();
+    assert_eq!(t.s.scale, 1.25);
+    assert_eq!(open(&d).s.settings, t.s.settings);
+    let odd = Settings::read("sound=3\nmusic=99\nsize=-1\n=\nfuture=7\nspeed\nkeep=2=2");
+    assert_eq!((odd.get(Setting::Sound), odd.get(Setting::Music), odd.get(Setting::Size)), (3, 4, 0));
 }
 
 #[test]
@@ -174,7 +402,7 @@ fn any_input_is_survived() {
             5 => Input::Release(button),
             6 => Input::Wheel(next(3) as f32 - 1.0),
             7 => Input::Key(Key::Char(char::from(b'a' + next(26) as u8)), next(2) == 0),
-            _ => Input::Key([Key::Tab, Key::Escape, Key::Left, Key::Down, Key::Char('3'), Key::Char('?')][next(6) as usize], next(2) == 0),
+            _ => Input::Key([Key::Tab, Key::Escape, Key::Left, Key::Down, Key::Char('3'), Key::Enter][next(6) as usize], next(2) == 0),
         };
         t.s.input(input);
         if step % 5 == 0 {

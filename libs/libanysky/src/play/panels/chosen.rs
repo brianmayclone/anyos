@@ -15,13 +15,44 @@ impl Draw<'_> {
         let rows = 1.0
             + spec.recipe.as_ref().map_or(0.0, |r| (r.takes.len() + r.gives.len()) as f32 + 1.0)
             + if house { needs(b.level).len() as f32 + 1.0 } else { 0.0 }
-            + f32::from(u8::from(b.kind == Kind::Depot))
+            + f32::from(u8::from(matches!(b.kind, Kind::Depot | Kind::Drones)))
             + if b.kind == Kind::Station { 7.0 } else { 0.0 }
             + f32::from(u8::from(spec.steam > 0 || spec.power > 0))
             + if b.kind == Kind::Boiler { 3.0 } else { 0.0 };
+        // A door to the window that belongs to it.
+        let door = match b.kind {
+            Kind::Dock => Some((Window::Trade, "Handel")),
+            Kind::Yard => Some((Window::Ships, "Luftschiffe")),
+            Kind::Lab => Some((Window::Research, "Forschung")),
+            Kind::Computer => Some((Window::Lotse, "LOTSE")),
+            Kind::Pad => Some((Window::Space, "Raumfahrt")),
+            _ => None,
+        };
+        let store = energy::store(b.kind);
+        let bonus = w.site.bonus(b.kind);
+        let mut notes: Vec<String> = Vec::new();
+        if bonus != 1000 && b.kind != Kind::Tank {
+            notes.push(format!("Guter Standort: {},{} fache Leistung", bonus / 1000, bonus % 1000 / 100));
+        } else if bonus != 1000 {
+            notes.push(String::from("Guter Standort: Algen gedeihen doppelt"));
+        }
+        if b.paused > 0 {
+            notes.push(String::from(if b.paused == 9 { "Angehalten von deiner Regel" } else { "Angehalten von LOTSE" }));
+        }
+        if matches!(b.kind, Kind::Computer | Kind::SynthHall | Kind::Fusion) {
+            let (gives, asks) = w.thinking();
+            notes.push(format!("Rechenleistung: {asks} von {gives} belegt"));
+        }
+        if b.kind == Kind::TractorYard {
+            notes.push(format!("{} von {} Äckern bestellt", b.near.len(), crate::rules::farms::FIELDS));
+        }
+        if b.kind.dynamo() {
+            notes.push(format!("Leistung: {} %", b.rate / 10));
+        }
+        let rows = rows + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 };
         let better = if house { upgrade(b.level) } else { None };
         let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
-        let a = Area::new(self.width() - wide - 8.0 * k, if self.narrow() { 120.0 } else { 92.0 } * k, wide, h);
+        let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 38.0 * k, wide, h);
         self.plate(a);
         let x = a.x + 20.0 * k;
         let mut y = a.y + 14.0 * k;
@@ -67,9 +98,23 @@ impl Draw<'_> {
             self.text(Font::Text, x, y, if short { RED } else { PALE }, &format!("Bedarf im Netz: {demand} von {supply} kW"));
             y += line;
         }
-        if b.kind == Kind::Depot {
+        for note in &notes {
+            self.text(Font::Text, x, y, INK, note);
+            y += line;
+        }
+        if let Some((most, _)) = store {
+            let flow = w.net_of(n, b.kind == Kind::Battery).map_or(0, |t| t.flow);
+            self.text(Font::Text, x, y, INK, &format!("Gespeichert: {} von {} kJ", b.charge, most));
+            y += line;
+            self.p.bar(Area::new(x, y + 3.0 * k, wide - 40.0 * k, 9.0 * k), b.charge as f32 / most as f32, GREEN);
+            y += line;
+            let text = if flow > 0 { format!("Das Netz lädt mit {flow} kW") } else if flow < 0 { format!("Das Netz entnimmt {} kW", -flow) } else { String::from("In Ruhe") };
+            self.text(Font::Text, x, y, PALE, &text);
+            y += line;
+        }
+        if matches!(b.kind, Kind::Depot | Kind::Drones) {
             let busy = b.carts.iter().filter(|c| c.trip != crate::rules::carts::Trip::Idle).count();
-            self.text(Font::Text, x, y, INK, &format!("{busy} von {} Karren unterwegs", b.carts.len()));
+            self.text(Font::Text, x, y, INK, &format!("{busy} von {} {} unterwegs", b.carts.len(), if b.kind == Kind::Depot { "Karren" } else { "Drohnen" }));
             y += line;
         }
         if b.kind == Kind::Station {
@@ -93,10 +138,13 @@ impl Draw<'_> {
             }
         }
         let by = a.y + a.h - 42.0 * k;
+        if let Some((window, name)) = door {
+            self.button(Area::new(x, by - 32.0 * k, wide - 40.0 * k, 26.0 * k), Act::Open(window), false, name);
+        }
         let half = (wide - 46.0 * k) / 2.0;
         if better.is_some() {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Upgrade, w.can_upgrade(n).is_ok(), "Aufwerten");
-        } else if spec.workers > 0 {
+        } else if spec.workers > 0 || b.kind == Kind::SynthHall {
             self.button(Area::new(x, by, half, 26.0 * k), Act::Switch, false, if b.on { "Anhalten" } else { "Anschalten" });
         }
         if b.kind != Kind::Heart {

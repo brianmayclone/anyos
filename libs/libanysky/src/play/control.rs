@@ -1,0 +1,242 @@
+//! What the buttons do: windows, commands to the world, and the way in and
+//! out of saved games.
+
+use alloc::format;
+use alloc::string::String;
+
+use super::act::{Act, Closed, Leave, Sure, Window};
+use super::session::Session;
+use super::settings::Setting;
+use crate::rules::research::TOPICS;
+use crate::rules::{Command, World};
+use crate::view::plates::{GREEN, INK, RED};
+
+impl Session {
+    pub fn act(&mut self, act: Act) {
+        match act {
+            Act::Nothing => {}
+            Act::Group(n) => self.group = if self.group == Some(n) { None } else { Some(n) },
+            Act::Pick(tool) => {
+                match tool.closed(&self.world) {
+                    Some(Closed::Unknown(t)) => return self.toast(format!("Erst erforschen: {}", TOPICS[t as usize].name), RED),
+                    Some(Closed::Only(site)) => return self.toast(format!("Das geht nur auf der Insel: {}", site.place().name), RED),
+                    Some(Closed::NoAir) => return self.toast(String::from("Hier oben gibt es keine Luft"), RED),
+                    None => {}
+                }
+                self.tool = if self.tool == Some(tool) { None } else { Some(tool) };
+                self.window = None;
+            }
+            Act::Open(w) => self.open_window(w),
+            Act::Close => self.close_window(),
+            Act::Speed(n) => self.speed = n,
+            Act::View => self.signal = !self.signal,
+            Act::Do(command) => {
+                if let Command::SellShip { ship } = command {
+                    self.ship = self.ship.filter(|n| *n != ship);
+                }
+                self.run(command);
+            }
+            Act::Switch | Act::Upgrade | Act::Train(_) | Act::SellTrain | Act::Remove => self.at_chosen(act),
+            Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
+            Act::Place(site) => self.place = site,
+            Act::Ship(n) => self.ship = Some(n),
+            Act::Entry(n) => self.entry = n,
+            Act::Visit(k) => {
+                self.world.visit(k);
+                (self.chosen, self.tool, self.window) = (None, None, None);
+                self.look_home();
+            }
+            Act::Continue => {
+                if let Some(id) = self.shelf.cards.iter().find(|c| !c.broken).map(|c| c.id) {
+                    self.leave(Leave::Load(id));
+                }
+            }
+            Act::Begin => self.leave(Leave::New),
+            Act::OtherSky => self.other_sky(),
+            Act::Row(id) => self.row = Some(id),
+            Act::Load => {
+                if let Some(id) = self.row {
+                    self.leave(Leave::Load(id));
+                }
+            }
+            Act::Delete => {
+                match self.row {
+                    Some(id) if self.game == Some(id) && !self.title => self.toast(String::from("Dieses Spiel läuft gerade"), RED),
+                    Some(id) => self.window = Some(Window::Sure(Sure::Delete(id))),
+                    None => {}
+                }
+            }
+            Act::Rename => {
+                if let Some(c) = self.shelf.cards.iter().find(|c| Some(c.id) == self.row && !c.broken) {
+                    self.field = c.name.clone();
+                    self.window = Some(Window::Name);
+                }
+            }
+            Act::Named => self.named(),
+            Act::Keep => {
+                if self.keep() {
+                    self.toast(String::from("Gesichert"), GREEN);
+                }
+                self.row = self.game;
+            }
+            Act::Copy => {
+                let name = self.shelf.name();
+                if self.shelf.save(None, &name, &mut self.world).is_none() {
+                    self.toast(String::from("Das Spiel kann nicht gesichert werden"), RED);
+                } else {
+                    self.toast(format!("Kopie angelegt: {name}"), GREEN);
+                }
+            }
+            Act::Leave(l) => self.leave(l),
+            Act::Sure(Sure::Delete(id)) => {
+                self.shelf.remove(id);
+                self.row = None;
+                self.window = Some(Window::Saves);
+            }
+            Act::Sure(Sure::Leave(l)) => self.go(l),
+            Act::Set(s, by) => {
+                self.settings.turn(s, by);
+                if s == Setting::Rate && self.window != Some(Window::Settings) {
+                    // Only a look, not worth a file.
+                    return;
+                }
+                let settings = self.settings.clone();
+                if !self.shelf.keep_settings(&settings) {
+                    self.toast(String::from("Die Einstellungen können nicht gesichert werden"), RED);
+                }
+            }
+        }
+    }
+
+    fn at_chosen(&mut self, act: Act) {
+        let Some(building) = self.chosen else { return };
+        match act {
+            Act::Switch => self.run(Command::Switch { building }),
+            Act::Upgrade => self.run(Command::Upgrade { building }),
+            Act::Train(large) => self.run(Command::Train { station: building, large }),
+            Act::SellTrain => self.run(Command::SellTrain { station: building }),
+            _ => {
+                let Some([x, y]) = self.world.building(building).map(|b| [b.x, b.y]) else { return };
+                if self.run(Command::Clear { x, y }) {
+                    self.chosen = None;
+                }
+                true
+            }
+        };
+    }
+
+    fn open_window(&mut self, w: Window) {
+        if self.window == Some(w) {
+            return self.close_window();
+        }
+        (self.window, self.tool, self.page) = (Some(w), None, 0);
+        match w {
+            Window::New => {
+                self.field = self.shelf.name();
+                self.other_sky();
+            }
+            Window::Saves => {
+                self.shelf.look();
+                self.row = self.game.filter(|_| !self.title).or(self.shelf.cards.first().map(|c| c.id));
+            }
+            Window::Isles => self.place = self.world.site,
+            Window::Ships if self.ship.is_none_or(|n| self.world.ship(n).is_none()) => {
+                self.ship = (0..self.world.ships.len() as u16).find(|n| self.world.ship(*n).is_some());
+            }
+            Window::Log => self.entry = crate::rules::story::PAGES.iter().rposition(|p| (p.open)(&self.world)).unwrap_or(0),
+            _ => {}
+        }
+    }
+
+    /// To where one came from.
+    fn close_window(&mut self) {
+        self.window = match self.window {
+            Some(Window::Name | Window::Sure(Sure::Delete(_))) => Some(Window::Saves),
+            Some(Window::Settings | Window::Saves | Window::New | Window::Sure(_)) if !self.title => Some(Window::Menu),
+            _ => None,
+        };
+    }
+
+    fn other_sky(&mut self) {
+        // The time alone would give neighbours.
+        let more = (self.clock * 1000.0) as u32 ^ self.shelf.now() as u32;
+        self.sky = crate::math::hash(self.sky ^ more) % 1_000_000;
+    }
+
+    fn named(&mut self) {
+        let name = super::shelf::clean(self.field.trim());
+        if name.is_empty() {
+            return self.toast(String::from("Der Name darf nicht leer sein"), RED);
+        }
+        let done = if !self.title && self.row == self.game {
+            self.name = name;
+            self.keep()
+        } else {
+            self.row.is_some_and(|id| self.shelf.rename(id, &name))
+        };
+        if !done {
+            self.toast(String::from("Der Name kann nicht gesichert werden"), RED);
+        }
+        self.window = Some(Window::Saves);
+    }
+
+    /// Save the game that is played.
+    pub fn keep(&mut self) -> bool {
+        if self.title {
+            return true;
+        }
+        self.unsaved = 0.0;
+        match self.shelf.save(self.game, &self.name, &mut self.world) {
+            Some(id) => {
+                self.game = Some(id);
+                true
+            }
+            None => {
+                self.toast(String::from("Das Spiel kann nicht gesichert werden"), RED);
+                false
+            }
+        }
+    }
+
+    /// Save first, and ask when that is not possible.
+    fn leave(&mut self, l: Leave) {
+        if self.keep() {
+            self.go(l);
+        } else {
+            self.window = Some(Window::Sure(Sure::Leave(l)));
+        }
+    }
+
+    fn go(&mut self, l: Leave) {
+        match l {
+            Leave::Title => self.show_title(),
+            Leave::Quit => self.quit = true,
+            Leave::New => {
+                let name = super::shelf::clean(self.field.trim());
+                self.name = if name.is_empty() { self.shelf.name() } else { name };
+                self.turn_to(World::new(self.sky));
+                (self.title, self.game) = (false, None);
+                self.group = Some(1);
+                self.keep();
+                let text = format!("Willkommen in {}", self.name);
+                self.toast(text, INK);
+            }
+            Leave::Load(id) => {
+                let Some((world, away)) = self.shelf.load(id) else {
+                    return self.toast(String::from("Dieses Spiel ist nicht lesbar und bleibt, wie es ist"), RED);
+                };
+                self.name = self.shelf.cards.iter().find(|c| c.id == id).map_or_else(String::new, |c| c.name.clone());
+                self.turn_to(world);
+                (self.title, self.game) = (false, Some(id));
+                self.welcome_back(away);
+            }
+        }
+    }
+
+    pub(super) fn show_title(&mut self) {
+        self.turn_to(super::title::world());
+        (self.title, self.game) = (true, None);
+        self.shelf.look();
+        super::title::look(&mut self.cam, 0.0);
+    }
+}

@@ -2,86 +2,131 @@
 
 use super::*;
 
+/// From the right to the left.
+const SWITCHES: [(&str, Act); 12] = [
+    ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View), ("Logbuch", Act::Open(Window::Log)), ("LOTSE", Act::Open(Window::Lotse)),
+    ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Forschung", Act::Open(Window::Research)),
+    ("×4", Act::Speed(4)), ("×2", Act::Speed(2)), ("×1", Act::Speed(1)), ("II", Act::Speed(0)),
+];
+
 impl Draw<'_> {
     pub(super) fn top(&mut self) {
         let k = self.k;
         let w = &self.s.world;
         let h = 46.0 * k;
-        // In narrow windows the buttons get a row of their own.
-        let below = self.narrow();
-        let bar = Area::new(-8.0 * k, -12.0 * k, self.width() + 16.0 * k, h + 14.0 * k);
-        self.p.fill(Area::new(0.0, h + 2.0 * k, self.width(), 4.0 * k), [0.0, 0.0, 0.0, 0.35]);
+        let narrow = self.narrow();
+        let high = self.head();
+        let bar = Area::new(-8.0 * k, -12.0 * k, self.width() + 16.0 * k, high + 14.0 * k);
+        self.p.fill(Area::new(0.0, high + 2.0 * k, self.width(), 4.0 * k), [0.0, 0.0, 0.0, 0.35]);
         self.p.iron(bar);
         self.p.frame(bar, false);
         self.spots.push((bar, Act::Nothing));
         let mut x = 12.0 * k;
         let (y1, y2) = (6.0 * k, 22.0 * k);
-        let mut pair = |d: &mut Self, name: &str, value: &str, c: Color, least: f32| {
-            let a = d.text(Font::Small, x, y1, PALE, name);
-            let b = d.text(Font::Text, x, y2, c, value);
-            x += a.max(b).max(least * k) + 16.0 * k;
-        };
-        pair(self, "Kronen", &number(w.crowns), GOLD, 52.0);
+        let orbit = w.site == Site::Orbit;
+        let mut pairs: Vec<(&str, String, Color, f32)> = Vec::new();
+        pairs.push(("Kronen", number(w.crowns), GOLD, 52.0));
         for (level, name) in LEVELS.iter().enumerate() {
             let (people, jobs) = (w.people(level as u8 + 1), w.jobs(level as u8));
             if level > 0 && people == 0 && jobs == 0 {
                 continue;
             }
-            pair(self, name, &format!("{people} / {jobs}"), if people < jobs { RED } else { INK }, 54.0);
+            pairs.push((name, format!("{people} / {jobs}"), if people < jobs { RED } else { INK }, 54.0));
         }
         let (tons, most) = w.weight();
         let sum = |power: bool| w.nets.iter().filter(|n| n.power == power).fold((0, 0), |a, n| (a.0 + n.supply, a.1 + n.demand));
-        for (name, (supply, demand)) in [("Dampf", sum(false)), ("Strom", sum(true)), ("Last", (most, tons))] {
-            if supply == 0 && demand == 0 {
-                continue;
-            }
-            let r = 16.0 * k;
+        let (load, unit) = if orbit { ("Wärme", "kW") } else { ("Last", "t") };
+        let dials: Vec<(&str, i32, i32, String)> = [("Dampf", sum(false), "kW"), ("Strom", sum(true), "kW"), (load, (most, tons), unit)]
+            .into_iter()
+            .filter(|(_, (supply, demand), _)| *supply > 0 || *demand > 0)
+            .map(|(name, (supply, demand), unit)| (name, supply, demand, format!("{demand} / {supply} {unit}")))
+            .collect();
+        let r = 16.0 * k;
+        let wide = |d: &Self, name: &str, value: &str| d.l.width(Font::Small, name).max(d.l.width(Font::Text, value));
+        // Where there is no room for the numbers the dials stand alone.
+        let words: f32 = pairs.iter().map(|p| wide(self, p.0, &p.1).max(p.3 * k) + 16.0 * k).sum();
+        let all: f32 = words + dials.iter().map(|d| 2.4 * r + wide(self, d.0, &d.3) + 16.0 * k).sum::<f32>();
+        let room = self.width() - 20.0 * k - if narrow { 0.0 } else { self.switches() };
+        for (name, value, c, least) in &pairs {
+            self.text(Font::Small, x, y1, PALE, name);
+            self.text(Font::Text, x, y2, *c, value);
+            x += wide(self, name, value).max(least * k) + 16.0 * k;
+        }
+        for (name, supply, demand, text) in &dials {
             let short = demand > supply;
-            self.p.gauge([x + r, 22.0 * k], r, demand as f32 / supply.max(1) as f32 * 0.8, short);
-            let unit = if name == "Last" { "t" } else { "kW" };
-            let a = self.text(Font::Small, x + 2.4 * r, y1, PALE, name);
-            let b = self.text(Font::Text, x + 2.4 * r, y2, if short { RED } else { INK }, &format!("{demand} / {supply} {unit}"));
-            x += 2.4 * r + a.max(b) + 16.0 * k;
+            self.p.gauge([x + r, 22.0 * k], r, *demand as f32 / (*supply).max(1) as f32 * 0.8, short);
+            if all <= room {
+                self.text(Font::Small, x + 2.4 * r, y1, PALE, name);
+                self.text(Font::Text, x + 2.4 * r, y2, if short { RED } else { INK }, text);
+                x += 2.4 * r + wide(self, name, text) + 16.0 * k;
+            } else {
+                if self.hot(Area::new(x, 4.0 * k, 2.0 * r, 2.2 * r)) {
+                    self.late = Some((x.min(self.width() - 180.0 * k), h + 4.0 * k, format!("{name}: {text}")));
+                }
+                x += 2.0 * r + 8.0 * k;
+            }
         }
 
         self.ornaments(x, h);
-        let by = if below { h + 8.0 * k } else { 8.0 * k };
+        let by = if narrow { h + 3.0 * k } else { 8.0 * k };
         let mut x = self.width() - 10.0 * k;
         let bh = 28.0 * k;
-        let mut right = |d: &mut Self, text: &str, act: Act, on: bool| {
-            let w = d.l.width(Font::Text, text) + 16.0 * k;
+        for (text, act) in SWITCHES {
+            let w = self.l.width(Font::Text, text) + 16.0 * k;
             x -= w;
-            d.button(Area::new(x, by, w, bh), act, on, text);
+            let on = match act {
+                Act::Open(w) => self.s.window == Some(w) || (w == Window::Isles && matches!(self.s.window, Some(Window::Ships | Window::Space))) || (w == Window::Lotse && self.s.window == Some(Window::Rules)),
+                Act::View => self.s.signal,
+                Act::Speed(n) => self.s.speed == n,
+                _ => false,
+            };
+            self.button(Area::new(x, by, w, bh), act, on, text);
             x -= 5.0 * k;
-        };
-        right(self, "?", Act::Open(Window::Help), self.s.window == Some(Window::Help));
-        right(self, "Signal", Act::View, self.s.signal);
-        right(self, "Handel", Act::Open(Window::Trade), self.s.window == Some(Window::Trade));
-        right(self, "Forschung", Act::Open(Window::Research), self.s.window == Some(Window::Research));
-        for (n, name) in [(4, "×4"), (2, "×2"), (1, "×1"), (0, "II")] {
-            right(self, name, Act::Speed(n), self.s.speed == n);
         }
-        // Weather and storm warning below the bar.
+        if narrow {
+            self.text(Font::Text, 14.0 * k, by + 5.0 * k, GOLD, w.site.place().name);
+        }
+        self.weather();
+    }
+
+    /// Weather and storm warning below the bar.
+    fn weather(&mut self) {
+        let k = self.k;
+        let w = &self.s.world;
         let now = w.now;
-        let (begin, end, strength) = weather::next_storm(w.seed, now);
-        let name = ["", "Schwacher Sturm", "Sturm", "Schwerer Sturm"][strength as usize & 3];
-        let (text, c) = if now >= begin && now < end { (format!("{name}: noch {}", clock(end - now)), RED) } else if begin - now < 180_000 { (format!("{name} in {}", clock(begin - now)), GOLD) } else {
-            let day = now / weather::DAY + 1;
-            (format!("Tag {day}, {}, Wind {} kW", if weather::sun(now) > 0 { "hell" } else { "Nacht" }, weather::wind(w.seed, now)), INK)
+        let name = |n: u8| ["", "Schwacher Sturm", "Sturm", "Schwerer Sturm"][n as usize & 3];
+        let early = if w.flew(Mission::Satellite) { 600_000 } else { 180_000 };
+        let (text, c) = match w.next_storm() {
+            None => (format!("Orbit, Sonne {} %", w.sun() / 10), INK),
+            Some((begin, end, n)) if now >= begin && now < end => (format!("{}: noch {}", name(n), clock(end - now)), RED),
+            Some((begin, _, n)) if begin - now.min(begin) < early => (format!("{} in {}", name(n), clock(begin - now.min(begin))), GOLD),
+            _ => (format!("Tag {}, {}, Wind {} kW", now / weather::DAY + 1, if w.sun() > 0 { "hell" } else { "Nacht" }, w.wind()), INK),
         };
+        let text = if self.narrow() { text } else { format!("{}: {text}", w.site.place().name) };
         let wide = self.l.width(Font::Small, &text) + 20.0 * k;
-        let a = Area::new(self.width() - wide - 8.0 * k, if below { by + bh } else { h } + 6.0 * k, wide, self.high(Font::Small) + 10.0 * k);
+        let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 6.0 * k, wide, self.high(Font::Small) + 10.0 * k);
         self.plate(a);
         self.text(Font::Small, a.x + 10.0 * k, a.y + 5.0 * k, c, &text);
-        if self.s.show_fps {
-            self.text(Font::Small, a.x, a.y + a.h + 4.0 * k, INK, &format!("{:.0} FPS", self.s.fps));
+        if self.s.settings.get(Setting::Rate) == 1 {
+            let text = format!("{:.0} Bilder/s", self.s.fps);
+            let x = a.x - self.l.width(Font::Small, &text) - 10.0 * k;
+            self.text(Font::Small, x, a.y + 5.0 * k, INK, &text);
         }
+    }
+
+    /// How wide all switches at the right are.
+    pub(super) fn switches(&self) -> f32 {
+        SWITCHES.iter().map(|s| self.l.width(Font::Text, s.0) + 21.0 * self.k).sum::<f32>() + 10.0 * self.k
+    }
+    /// How high the bar above is. In narrow windows the switches get a row of their own.
+    pub(super) fn head(&self) -> f32 {
+        if self.narrow() { 80.0 * self.k } else { 46.0 * self.k }
     }
 
     /// Works between the numbers and the buttons, as far as there is room.
     pub(super) fn ornaments(&mut self, left: f32, h: f32) {
         let k = self.k;
-        let right = self.width() - if self.narrow() { 6.0 } else { 408.0 } * k;
+        let right = self.width() - if self.narrow() { 6.0 * k } else { self.switches() };
         let (mid, y) = ((left + right) / 2.0, h / 2.0 - 1.0 * k);
         if right - left > 120.0 * k {
             self.p.piece(Part::Tube, [mid, y], 1.0);
@@ -93,33 +138,47 @@ impl Draw<'_> {
         }
     }
 
+    /// What is in stock. With names as long as there is room for all rows.
     pub(super) fn stock(&mut self) {
         let k = self.k;
         let w = &self.s.world;
-        let show: Vec<Good> = goods::ALL.into_iter().filter(|g| w.stock[*g as usize] > 0 || w.made[*g as usize] > 0).collect();
-        let row = 22.0 * k;
-        let a = Area::new(8.0 * k, 54.0 * k, self.stock_width(), row * show.len() as f32 + 26.0 * k);
-        self.plate(a);
+        let show = self.shown();
         let room = w.room();
+        let row = 22.0 * k;
+        let small = self.small_stock();
+        let columns = if small { 2 } else { 1 };
+        let a = Area::new(8.0 * k, self.head() + 8.0 * k, self.stock_width(), row * show.len().div_ceil(columns) as f32 + 26.0 * k);
+        self.plate(a);
         for (i, good) in show.into_iter().enumerate() {
-            let y = a.y + 13.0 * k + i as f32 * row;
+            let wide = (a.w - 22.0 * k) / columns as f32;
+            let line = Area::new(a.x + 11.0 * k + (i % columns) as f32 * wide, a.y + 13.0 * k + (i / columns) as f32 * row, wide, row);
             let n = w.stock[good as usize];
-            self.p.icon(good_icon(good), Area::new(a.x + 14.0 * k, y, 20.0 * k, 20.0 * k), 1.0);
+            self.p.icon(good_icon(good), Area::new(line.x + 3.0 * k, line.y, 20.0 * k, 20.0 * k), 1.0);
             let c = if n == 0 { RED } else if n >= room { GOLD } else { INK };
-            self.text(Font::Text, a.x + 39.0 * k, y + 1.0 * k, if n == 0 { PALE } else { INK }, good.name());
+            if !small {
+                self.text(Font::Text, line.x + 28.0 * k, line.y + 1.0 * k, if n == 0 { PALE } else { INK }, good.name());
+            }
             let count = format!("{n}");
-            let wide = self.l.width(Font::Text, &count);
-            self.text(Font::Text, a.x + a.w - 15.0 * k - wide, y + 1.0 * k, c, &count);
-            let line = Area::new(a.x, y, a.w, row);
+            self.text(Font::Text, line.x + wide - 4.0 * k - self.l.width(Font::Text, &count), line.y + 1.0 * k, c, &count);
             if self.hot(line) {
-                let text = format!("{}: {n} von {room}", good.name());
-                self.hint(a.x + a.w + 6.0 * k, y, &text);
+                self.late = Some((a.x + a.w + 6.0 * k, line.y, format!("{}: {n} von {room}", good.name())));
             }
         }
     }
-
+    fn shown(&self) -> Vec<Good> {
+        // What was only ever made elsewhere is of no interest here.
+        let w = &self.s.world;
+        let used = |g: Good| w.all().any(|(_, b)| b.kind.spec().recipe.as_ref().is_some_and(|r| r.takes.iter().chain(r.gives).any(|t| t.0 == g)));
+        goods::ALL.into_iter().filter(|g| w.stock[*g as usize] > 0 || (w.made[*g as usize] > 0 && used(*g))).collect()
+    }
+    fn small_stock(&self) -> bool {
+        self.shown().len() as f32 * 22.0 * self.k + self.head() + 34.0 * self.k > self.p.size[1] - 140.0 * self.k
+    }
     /// Wide enough for every name and a number beside it.
     pub(super) fn stock_width(&self) -> f32 {
+        if self.small_stock() {
+            return 2.0 * (self.l.width(Font::Text, "0000") + 32.0 * self.k) + 22.0 * self.k;
+        }
         let name = goods::ALL.iter().map(|g| self.l.width(Font::Text, g.name())).fold(0.0f32, f32::max);
         name + self.l.width(Font::Text, "0000") + 64.0 * self.k
     }
@@ -127,8 +186,8 @@ impl Draw<'_> {
     pub(super) fn goal(&mut self) {
         let k = self.k;
         let Some((n, goal)) = goals::next(&self.s.world) else { return };
-        // In narrow windows the buttons are beside it.
-        let a = Area::new(14.0 * k + self.stock_width(), 54.0 * k, if self.narrow() { 192.0 } else { 300.0 } * k, 0.0);
+        // The chosen building needs room at the other side.
+        let a = Area::new(14.0 * k + self.stock_width(), self.head() + 8.0 * k, (self.width() - self.stock_width() - 330.0 * k).clamp(200.0 * k, 300.0 * k), 0.0);
         // Measure first: the plate must lie below its text.
         let mut probe = Plates::new(self.p.size, k);
         let high = probe.block(self.l, Font::Small, [0.0; 2], a.w - 34.0 * k, INK, goal.text);
@@ -141,10 +200,13 @@ impl Draw<'_> {
 
     pub(super) fn toasts(&mut self) {
         let k = self.k;
-        let mut y = 124.0 * k;
+        // Not above the name of a window, but beside its foot.
+        let aside = self.s.window.is_some();
+        let step = self.high(Font::Text) + 18.0 * k;
+        let mut y = if aside { self.p.size[1] - 130.0 * k - step * self.s.toasts.len() as f32 } else if self.s.title { 24.0 * k } else { self.head() + 78.0 * k };
         for (text, c, left) in self.s.toasts.iter().rev() {
             let w = self.l.width(Font::Text, text) + 28.0 * k;
-            let a = Area::new((self.width() - w) / 2.0, y, w, self.high(Font::Text) + 12.0 * k);
+            let a = Area::new(if aside { 8.0 * k } else { (self.width() - w) / 2.0 }, y, w, self.high(Font::Text) + 12.0 * k);
             self.p.plate(a);
             self.text(Font::Text, a.x + 14.0 * k, a.y + 6.0 * k, [c[0], c[1], c[2], left.min(1.0)], text);
             y += a.h + 6.0 * k;

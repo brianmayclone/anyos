@@ -8,15 +8,13 @@ mod gl;
 mod store;
 
 use alloc::rc::Rc;
-use alloc::string::String;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use anyos_std::sys::uptime_ms;
 use libanysky::play::{Button, Input, Key, Session};
-use libanysky::rules::World;
 use libanysky::view::letters::Pen;
-use libanysky::view::plates::RED;
 use libanyui_client as ui;
 
 anyos_std::entry!(main);
@@ -44,6 +42,8 @@ fn key(k: &ui::KeyEvent) -> Option<Key> {
         ui::KEY_TAB => Key::Tab,
         ui::KEY_SPACE => Key::Space,
         ui::KEY_DELETE => Key::Delete,
+        ui::KEY_ENTER => Key::Enter,
+        ui::KEY_BACKSPACE => Key::Back,
         ui::KEY_F1 => Key::Char('?'),
         ui::KEY_F3 => Key::Rate,
         code => {
@@ -54,8 +54,10 @@ fn key(k: &ui::KeyEvent) -> Option<Key> {
     })
 }
 
-/// How often the island is written, in milliseconds.
-const KEEP: u32 = 60_000;
+/// The letter that was typed, if it was one.
+fn letter(k: &ui::KeyEvent) -> Option<char> {
+    char::from_u32(k.char_code).filter(|c| *c >= ' ' && k.modifiers & (ui::MOD_CTRL | ui::MOD_ALT) == 0)
+}
 
 fn main() {
     if !ui::init() || !libfont_client::init() || !libgl_client::init() {
@@ -76,15 +78,9 @@ fn main() {
     let mut pen = Fonts([regular, font("/System/fonts/inter-bold.ttf").unwrap_or(regular)]);
 
     let mut size = [canvas.get_stride().max(320), canvas.get_height().max(240)];
-    let store = store::Store::new();
-    let old = store.load();
     let mut screen = gl::Screen::new(size);
-    let (world, away) = old.map_or_else(|| (World::new(uptime_ms() ^ store::now() as u32), None), |(w, away)| (w, Some(away)));
-    let mut session = Session::new(world, &mut screen, &mut pen, size.map(|n| n as f32));
-    session.set_simple(!libgl_client::get_hw_backend());
-    if let Some(away) = away {
-        session.welcome_back(away);
-    }
+    let mut session = Session::open(Box::new(store::Disk::new()), &mut screen, &mut pen, size.map(|n| n as f32));
+    session.weak = !libgl_client::get_hw_backend();
 
     let inputs: Rc<RefCell<Vec<Input>>> = Rc::default();
     let push = |inputs: &Rc<RefCell<Vec<Input>>>| {
@@ -110,14 +106,16 @@ fn main() {
     let send = push(&inputs);
     canvas.on_wheel(move |d| send(Input::Wheel(d as f32)));
     let send = push(&inputs);
-    window.on_key_down(move |k| key(k).into_iter().for_each(|k| send(Input::Key(k, true))));
+    window.on_key_down(move |k| {
+        key(k).into_iter().for_each(|k| send(Input::Key(k, true)));
+        letter(k).into_iter().for_each(|c| send(Input::Text(c)));
+    });
     let send = push(&inputs);
     window.on_key_up(move |k| key(k).into_iter().for_each(|k| send(Input::Key(k, false))));
 
     let session = Rc::new(RefCell::new(session));
-    let store = Rc::new(store);
-    let (last_session, last_store) = (session.clone(), store.clone());
-    let (mut last, mut kept) = (uptime_ms(), uptime_ms());
+    let last_session = session.clone();
+    let mut last = uptime_ms();
     ui::set_timer(16, move || {
         let mut s = session.borrow_mut();
         let new = [canvas.get_stride().max(320), canvas.get_height().max(240)];
@@ -130,6 +128,8 @@ fn main() {
         let mut down: Vec<Key> = Vec::new();
         for i in list {
             match i {
+                // Only the letters before the mark go one after the other.
+                Input::Key(Key::Back, true) => s.input(i),
                 Input::Key(k, true) if s.holds(k) || down.contains(&k) => {}
                 Input::Key(k, true) => {
                     down.push(k);
@@ -149,15 +149,14 @@ fn main() {
             // The library keeps the picture until the next one is finished.
             canvas.copy_pixels_from(unsafe { core::slice::from_raw_parts(picture, (size[0] * size[1]) as usize) });
         }
-        if now.wrapping_sub(kept) >= KEEP {
-            kept = now;
-            if !store.save(&s.world) {
-                s.toast(String::from("Die Insel kann nicht gespeichert werden"), RED);
-            }
+        if s.quit {
+            ui::quit();
         }
     });
     ui::run();
-    if !last_store.save(&last_session.borrow().world) {
-        anyos_std::println!("anySky: the island could not be saved");
+    // The window may have been closed in the middle of a game.
+    let mut s = last_session.borrow_mut();
+    if !s.quit && !s.keep() {
+        anyos_std::println!("anySky: the game could not be saved");
     }
 }

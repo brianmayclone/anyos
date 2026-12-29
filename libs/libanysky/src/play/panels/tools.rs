@@ -28,7 +28,7 @@ impl Draw<'_> {
         for (i, tool) in g.tools.iter().enumerate() {
             let c = Area::new(a.x + 10.0 * k + i as f32 * (size + gap), a.y + 9.0 * k, size, size);
             let hot = self.hot(c);
-            let open = tool.topic().is_none_or(|t| self.s.world.knows(t)) || (*tool == Tool::Cable && self.s.world.knows(crate::rules::research::Topic::Turbines));
+            let open = tool.closed(&self.s.world).is_none();
             self.p.slot(c, hot, self.s.tool == Some(*tool));
             self.p.icon(tool.icon(), c.inner(6.0 * k), if open { 1.0 } else { 0.28 });
             self.spots.push((c, Act::Pick(*tool)));
@@ -49,7 +49,11 @@ impl Draw<'_> {
         let (title, line) = (self.high(Font::Title), self.high(Font::Text) + 6.0 * k);
         let mut probe = Plates::new(self.p.size, k);
         let words = probe.block(self.l, Font::Text, [0.0; 2], wide - 40.0 * k, INK, tool.text());
-        let locked = tool.topic().filter(|t| !self.s.world.knows(*t) && !(tool == Tool::Cable && self.s.world.knows(crate::rules::research::Topic::Turbines)));
+        let locked = tool.closed(&self.s.world).map(|c| match c {
+            Closed::Unknown(t) => format!("Erst erforschen: {}", TOPICS[t as usize].name),
+            Closed::Only(site) => format!("Nur auf der Insel: {}", site.place().name),
+            Closed::NoAir => String::from("Hier oben gibt es keine Luft"),
+        });
         let rows = spec.map_or(0.0, |(_, s)| 2.0 + f32::from(u8::from(s.recipe.is_some()))) + f32::from(u8::from(locked.is_some()));
         let h = title + words + rows * line + 32.0 * k;
         let a = Area::new((self.width() - wide) / 2.0, bottom - h, wide, h);
@@ -75,8 +79,8 @@ impl Draw<'_> {
             self.cost(x, y, s.crowns, s.goods, true);
             y += line;
         }
-        if let Some(t) = locked {
-            self.text(Font::Text, x, y, RED, &format!("Erst erforschen: {}", TOPICS[t as usize].name));
+        if let Some(text) = locked {
+            self.text(Font::Text, x, y, RED, &text);
         }
     }
 }

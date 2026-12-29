@@ -5,17 +5,24 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::act::{Act, Tool, Window, GROUPS};
+use super::act::{Act, Closed, Leave, Sure, Tool, Window, GROUPS};
 use super::session::Session;
-use crate::rules::energy::BOILER;
+use super::settings::{self, Setting};
+use super::shelf;
+use crate::rules::energy::{self, BOILER};
 use crate::rules::goods::{self, Good};
-use crate::rules::kinds::{holds, wants, Kind};
+use crate::rules::kinds::{self, holds, wants, Kind};
 use crate::rules::people::{beds, needs, upgrade, LEVELS};
 use crate::rules::rails::Train;
 use crate::rules::research::{topic, TOPICS};
 use crate::rules::trade::{asks, Deal};
-use crate::rules::{goals, weather, World};
-use crate::math::{floor, sin};
+use crate::rules::lotse::{self, Mode, Rule};
+use crate::rules::ships::{self, Class};
+use crate::rules::sites::{self, Site};
+use crate::rules::space::{self, Mission};
+use crate::rules::trade::Order;
+use crate::rules::{goals, story, weather, Command, Refused, World};
+use crate::math::{cos, floor, mix, sin};
 use crate::view::dress::Part;
 use crate::view::letters::{Font, Letters};
 use crate::view::plates::*;
@@ -23,6 +30,9 @@ use crate::view::plates::*;
 mod bar;
 mod books;
 mod chosen;
+mod isles;
+mod mind;
+mod start;
 mod tools;
 
 type Spots = Vec<(Area, Act)>;
@@ -39,19 +49,39 @@ struct Draw<'a> {
 
 pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
     let mut d = Draw { s, l, k: p.scale, p, spots, late: None };
-    d.top();
-    d.stock();
-    d.goal();
-    d.tools();
-    d.chosen();
-    d.toasts();
+    if s.title {
+        if s.window.is_none() {
+            d.start();
+        }
+    } else {
+        d.top();
+        d.stock();
+        if s.settings.get(Setting::Goals) == 1 {
+            d.goal();
+        }
+        d.tools();
+        d.chosen();
+    }
     match s.window {
         Some(Window::Research) => d.research(),
         Some(Window::Trade) => d.trade(),
         Some(Window::Report) => d.report(),
         Some(Window::Help) => d.help(),
+        Some(Window::Isles) => d.isles(),
+        Some(Window::Ships) => d.ships(),
+        Some(Window::Space) => d.space(),
+        Some(Window::Lotse) => d.lotse(),
+        Some(Window::Rules) => d.rules(),
+        Some(Window::Log) => d.log(),
+        Some(Window::Menu) => d.menu(),
+        Some(Window::New) => d.new_game(),
+        Some(Window::Saves) => d.saves(),
+        Some(Window::Name) => d.rename(),
+        Some(Window::Settings) => d.settings(),
+        Some(Window::Sure(what)) => d.sure(what),
         None => {}
     }
+    d.toasts();
     if let Some((x, y, text)) = d.late.take() {
         d.hint(x, y, &text);
     }
@@ -74,7 +104,7 @@ impl Draw<'_> {
     }
 
     fn narrow(&self) -> bool {
-        self.width() < 1080.0 * self.k
+        self.width() < 1500.0 * self.k
     }
 
     fn high(&self, font: Font) -> f32 {
@@ -106,6 +136,38 @@ impl Draw<'_> {
         self.spots.push((a, act));
     }
 
+    /// Windows that belong together, one beside the other.
+    fn tabs(&mut self, a: Area, list: &[(&str, Window)]) {
+        let k = self.k;
+        let mut x = a.x;
+        for (name, w) in list {
+            let wide = self.l.width(Font::Text, name) + 28.0 * k;
+            let on = self.s.window == Some(*w);
+            self.button(Area::new(x, a.y, wide, 25.0 * k), if on { Act::Nothing } else { Act::Open(*w) }, on, name);
+            x += wide + 5.0 * k;
+        }
+    }
+    /// Buttons to turn pages, at the lower right corner. Returns the page.
+    fn pages(&mut self, a: Area, pages: usize) -> usize {
+        let k = self.k;
+        let page = self.s.page.min(pages.max(1) - 1);
+        if pages > 1 {
+            let y = a.y + a.h - 25.0 * k;
+            let x = a.x + a.w - 160.0 * k;
+            self.button(Area::new(x, y, 34.0 * k, 25.0 * k), if page > 0 { Act::Page(-1) } else { Act::Nothing }, false, "<");
+            self.centered(Font::Text, Area::new(x + 34.0 * k, y, 92.0 * k, 25.0 * k), INK, &format!("Seite {} / {pages}", page + 1));
+            self.button(Area::new(x + 126.0 * k, y, 34.0 * k, 25.0 * k), if page + 1 < pages { Act::Page(1) } else { Act::Nothing }, false, ">");
+        }
+        page
+    }
+    /// A button that cannot be used now says why below the mouse.
+    fn deed(&mut self, a: Area, act: Act, why: Result<(), Refused>, text: &str) {
+        self.button(a, act, why.is_ok(), text);
+        if let (Err(why), true) = (why, self.hot(a)) {
+            let wide = self.l.width(Font::Text, why.text()) + 28.0 * self.k;
+            self.late = Some((a.x.min(self.width() - wide), a.y - 34.0 * self.k, String::from(why.text())));
+        }
+    }
     fn hint(&mut self, x: f32, y: f32, text: &str) {
         let k = self.k;
         let a = Area::new(x, y, self.l.width(Font::Text, text) + 20.0 * k, self.high(Font::Text) + 10.0 * k);
@@ -207,7 +269,7 @@ impl Draw<'_> {
         if free > 110.0 * k {
             self.p.piece(Part::Tube, [name.x + name.w + free / 2.0, a.y + 31.0 * k], 1.0);
         }
-        self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin((self.s.world.now % 600_000) as f32 * 0.0021), false);
+        self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin(self.s.clock * 2.1), false);
         if foot > 20.0 {
             let y = b - 22.0 * k;
             self.p.piece(Part::Knob, [l + 60.0 * k, y], 1.0);

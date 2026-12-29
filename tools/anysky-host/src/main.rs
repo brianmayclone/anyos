@@ -1,7 +1,7 @@
 //! anySky on Linux.
 //!
-//!   anysky-host                              play, the island is kept in the file `island.anysky`
-//!   anysky-host --play other.anysky          play another island
+//!   anysky-host                              play, games are kept in the folder `saves`
+//!   anysky-host --play folder                play with the games of another folder
 //!   anysky-host --shots folder [script]      no window: do what the script says
 //!
 //! A script has one step a line:
@@ -18,6 +18,9 @@
 //!   noon               let time pass until it is bright and calm
 //!   storm 3            let time pass until a storm of this strength
 //!   show Tractor x y z turn roll    also LargeEngine, SmallEngine, Track, Ship: put it there
+//!   title              the start screen, with some saved games
+//!   open Settings      a window             act Continue: some of the buttons
+//!   type text          into a name plate
 //!   bare               without the plates in front
 //!   simple             as on computers without a graphics card
 //!   icons              all icons as one picture
@@ -27,16 +30,18 @@
 mod demo;
 mod gl;
 mod pen;
+mod play;
 
 use std::path::Path;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
-use libanysky::play::act::{Act, Tool};
-use libanysky::play::{Button, Input, Key, Session};
+use libanysky::play::act::{Act, Leave, Tool, Window};
+use libanysky::play::shelf::Shelf;
+use libanysky::play::{Button, Input, Key, Pocket, Session};
 use libanysky::rules::island::{Ground, Top};
 use libanysky::rules::research::{topic, TOPICS};
 use libanysky::rules::trade::{Deal, Order};
-use libanysky::rules::{goals, goods, kinds, save, World};
+use libanysky::rules::{goals, Command, goods, kinds, save, World};
 
 struct Stage {
     host: gl::Host,
@@ -158,7 +163,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 stage.session.tool = None;
                 stage.session.act(Act::Pick(tool));
             }
-            "study" => stage.session.act(Act::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap())),
+            "study" => stage.session.act(Act::Do(Command::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap()))),
             "sell" => {
                 let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");
                 stage.session.world.orders[good as usize] = Order { deal: Deal::Sell, level: num(2) as u16 };
@@ -191,8 +196,32 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 };
                 stage.session.show(craft, [num(2), num(3), num(4)], num(5), num(6));
             }
+            "title" => {
+                let mut pocket = Pocket { time: 1_800_000_000, ..Pocket::default() };
+                pocket.files.insert("settings.txt".into(), b"moved=1\n".to_vec());
+                let mut shelf = Shelf::new(Box::new(pocket));
+                for (name, mut world) in [("Morgenwerk", World::new(3)), ("Kesselheim", demo::town()), ("Wolkenschmiede", demo::sky())] {
+                    world.advance(400_000);
+                    shelf.save(None, name, &mut world);
+                }
+                stage.session = Session::open(shelf.into_folder(), &mut stage.host, &mut stage.pen, stage.size);
+            }
+            "open" => stage.session.act(Act::Open(match word(1) {
+                "Research" => Window::Research, "Trade" => Window::Trade, "Help" => Window::Help, "Isles" => Window::Isles, "Ships" => Window::Ships,
+                "Space" => Window::Space, "Lotse" => Window::Lotse, "Rules" => Window::Rules, "Log" => Window::Log, "Menu" => Window::Menu,
+                "New" => Window::New, "Saves" => Window::Saves, "Settings" => Window::Settings,
+                name => panic!("line {}: no such window: {name}", n + 1),
+            })),
+            "act" => stage.session.act(match word(1) {
+                "Continue" => Act::Continue, "Begin" => Act::Begin, "Rename" => Act::Rename, "Named" => Act::Named, "Delete" => Act::Delete, "Close" => Act::Close,
+                "Title" => Act::Leave(Leave::Title), "Page" => Act::Page(1), "Load" => Act::Load,
+                "Place" => Act::Place(libanysky::rules::sites::ALL[num(2) as usize]),
+                "Ship" => Act::Ship(num(2) as u16),
+                name => panic!("line {}: no such button: {name}", n + 1),
+            }),
+            "type" => line.trim_start()[5..].chars().for_each(|c| stage.session.input(Input::Text(c))),
             "bare" => stage.session.bare = true,
-            "simple" => stage.session.set_simple(true),
+            "simple" => stage.session.weak = true,
             "map" => map(&stage.session.world),
             "tell" => tell(&stage.session.world),
             "press" => stage.session.input(Input::Press(button(word(1)))),
@@ -282,88 +311,11 @@ shot signal
 time
 ";
 
-fn play(path: &str) {
-    let now = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let old = std::fs::read(path).ok().map(|data| save::read(&data).unwrap_or_else(|| panic!("{path} is damaged and is left alone")));
-    let away = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(0, |d| d.as_millis() as u64);
-    let known = old.is_some();
-    let (mut w, mut h) = (1280usize, 800usize);
-    let mut stage = Stage::new(old.unwrap_or_else(|| World::new(now() as u32)), [w as f32, h as f32]);
-    if known {
-        stage.session.welcome_back(away);
-    }
-    let options = minifb::WindowOptions { resize: true, ..Default::default() };
-    let mut window = minifb::Window::new("anySky", w, h, options).expect("no window");
-    window.set_target_fps(60);
-    let keep = |s: &mut Session| {
-        let new = format!("{path}.new");
-        if let Err(e) = std::fs::write(&new, save::write(&mut s.world)).and_then(|()| std::fs::rename(&new, path)) {
-            eprintln!("{path}: {e}");
-        }
-    };
-    let (mut last, mut saved) = (Instant::now(), Instant::now());
-    let mut held = [false; 3];
-    let mut keys: Vec<minifb::Key> = Vec::new();
-    while window.is_open() {
-        let s = &mut stage.session;
-        if window.get_size() != (w, h) {
-            (w, h) = window.get_size();
-            (w, h) = (w.max(320), h.max(240));
-            stage.size = [w as f32, h as f32];
-            s.input(Input::Size(w as f32, h as f32));
-        }
-        if let Some((x, y)) = window.get_mouse_pos(minifb::MouseMode::Pass) {
-            s.input(Input::Move(x, y));
-        }
-        for (i, (b, own)) in [(minifb::MouseButton::Left, Button::Left), (minifb::MouseButton::Right, Button::Right), (minifb::MouseButton::Middle, Button::Middle)].into_iter().enumerate() {
-            let down = window.get_mouse_down(b);
-            if down != held[i] {
-                held[i] = down;
-                s.input(if down { Input::Press(own) } else { Input::Release(own) });
-            }
-        }
-        if let Some((_, y)) = window.get_scroll_wheel().filter(|w| w.1 != 0.0) {
-            s.input(Input::Wheel(y));
-        }
-        let down = window.get_keys();
-        for k in down.iter().filter(|k| !keys.contains(k)) {
-            key(*k).into_iter().for_each(|k| s.input(Input::Key(k, true)));
-        }
-        for k in keys.iter().filter(|k| !down.contains(k)) {
-            key(*k).into_iter().for_each(|k| s.input(Input::Key(k, false)));
-        }
-        keys = down;
-        let dt = last.elapsed().as_secs_f32();
-        last = Instant::now();
-        stage.frame(dt);
-        let picture: Vec<u32> = stage.host.picture().chunks_exact(4).map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2])).collect();
-        window.update_with_buffer(&picture, w, h).unwrap();
-        if saved.elapsed().as_secs() >= 60 {
-            saved = Instant::now();
-            keep(&mut stage.session);
-        }
-    }
-    keep(&mut stage.session);
-}
-
-fn key(k: minifb::Key) -> Option<Key> {
-    use minifb::Key as K;
-    Some(match k {
-        K::Left => Key::Left, K::Right => Key::Right, K::Up => Key::Up, K::Down => Key::Down,
-        K::Escape => Key::Escape, K::Tab => Key::Tab, K::Space => Key::Space, K::Delete => Key::Delete,
-        K::W => Key::Char('w'), K::A => Key::Char('a'), K::S => Key::Char('s'), K::D => Key::Char('d'),
-        K::Q => Key::Char('q'), K::E => Key::Char('e'), K::R => Key::Char('r'), K::X => Key::Char('x'),
-        K::F => Key::Char('f'), K::H => Key::Char('h'), K::F1 => Key::Char('?'), K::F3 => Key::Rate,
-        K::Key1 => Key::Char('1'), K::Key2 => Key::Char('2'), K::Key3 => Key::Char('3'), K::Key4 => Key::Char('4'), K::Key5 => Key::Char('5'),
-        _ => return None,
-    })
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => play("island.anysky"),
-        Some("--play") if args.len() == 2 => play(&args[1]),
+        None => play::play(Path::new("saves"), Path::new("island.anysky")),
+        Some("--play") if args.len() == 2 => play::play(Path::new(&args[1]), &Path::new(&args[1]).join("island.anysky")),
         Some("--shots") if args.len() >= 2 => {
             let folder = Path::new(&args[1]);
             std::fs::create_dir_all(folder).unwrap();
@@ -371,7 +323,7 @@ fn main() {
             run_script(&mut Stage::new(World::new(1), [1280.0, 800.0]), folder, &text);
         }
         _ => {
-            eprintln!("anysky-host [--play file | --shots folder [script]]");
+            eprintln!("anysky-host [--play folder | --shots folder [script]]");
             std::process::exit(2);
         }
     }

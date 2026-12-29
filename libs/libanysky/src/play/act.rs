@@ -1,8 +1,9 @@
 //! What buttons on the screen do.
 
-use crate::rules::goods::Good;
+use super::settings::Setting;
 use crate::rules::research::Topic;
-use crate::rules::Kind;
+use crate::rules::sites::Site;
+use crate::rules::{Command, Kind, World};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -17,15 +18,50 @@ pub enum Tool {
     Rail,
 }
 
+/// Something that is asked about before it is done.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sure {
+    Delete(u32),
+    /// Leave although the game could not be saved.
+    Leave(Leave),
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Leave {
+    Title,
+    Quit,
+    Load(u32),
+    New,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Window {
     Research,
     Trade,
     Report,
     Help,
+    /// The isles, the ships between them and the way to the stars.
+    Isles,
+    Ships,
+    Space,
+    Lotse,
+    Rules,
+    Log,
+    Menu,
+    New,
+    Saves,
+    Name,
+    Settings,
+    Sure(Sure),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+impl Window {
+    /// The time of the game stands still behind these.
+    pub fn halts(self) -> bool {
+        matches!(self, Window::Menu | Window::New | Window::Saves | Window::Name | Window::Settings | Window::Sure(_))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     /// Only keeps the click from reaching the island.
     Nothing,
@@ -35,15 +71,36 @@ pub enum Act {
     Close,
     Speed(u32),
     View,
-    Study(Topic),
-    Deal(Good),
-    Level(Good, i16),
+    /// Anything the rules know.
+    Do(Command),
+    /// The chosen building.
     Switch,
     Upgrade,
     Remove,
     /// A train for the chosen station.
     Train(bool),
     SellTrain,
+    /// Turn pages in the window.
+    Page(i8),
+    /// Look at a place on the map, at a ship or at a page of the log.
+    Place(Site),
+    Ship(u16),
+    Entry(usize),
+    Visit(u8),
+    // Start screen, saved games and settings.
+    Continue,
+    Begin,
+    OtherSky,
+    Row(u32),
+    Load,
+    Delete,
+    Rename,
+    Named,
+    Keep,
+    Copy,
+    Leave(Leave),
+    Sure(Sure),
+    Set(Setting, i8),
 }
 
 pub struct Group {
@@ -56,12 +113,13 @@ use crate::rules::goods::COUNT as GOODS;
 use crate::view::plates::TOOL_ICONS;
 use Tool::*;
 
-pub static GROUPS: [Group; 5] = [
-    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Platform, Clear] },
-    Group { name: "Versorgung", icon: GOODS + Kind::House as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::Weaver), Build(Kind::Lab), Build(Kind::Lifter)] },
+pub static GROUPS: [Group; 6] = [
+    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Platform, Clear] },
+    Group { name: "Versorgung", icon: GOODS + Kind::House as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith)] },
-    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Pipe, Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Cable] },
-    Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::CoreShop)] },
+    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
+    Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage)] },
+    Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
 ];
 
 impl Tool {
@@ -117,4 +175,25 @@ impl Tool {
             _ => None,
         }
     }
+    /// Why it is of no use for now: what must be found out first, or where it belongs.
+    pub fn closed(self, world: &World) -> Option<Closed> {
+        // Turbines need cables as much as wind wheels do.
+        let known = self.topic().is_none_or(|t| world.knows(t)) || (self == Cable && world.knows(Topic::Turbines));
+        if !known {
+            return self.topic().map(Closed::Unknown);
+        }
+        let Build(kind) = self else { return None };
+        match kind.spec().only {
+            Some(site) if site != world.site => Some(Closed::Only(site)),
+            _ if world.site == Site::Orbit && kind.earthly() => Some(Closed::NoAir),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Closed {
+    Unknown(Topic),
+    Only(Site),
+    NoAir,
 }

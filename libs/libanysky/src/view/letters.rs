@@ -17,13 +17,15 @@ pub trait Pen {
 }
 
 pub const PAGE: usize = 1024;
-const OTHER: &str = "äöüÄÖÜß·×–„“…→";
+const OTHER: &str = "äöüÄÖÜß·×–„“…→←»«";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Font {
     Small,
     Text,
     Title,
+    /// Only the letters of the name of the game.
+    Huge,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -35,7 +37,7 @@ pub struct Glyph {
 
 pub struct Letters {
     glyphs: BTreeMap<(Font, char), Glyph>,
-    pub height: [f32; 3],
+    pub height: [f32; 4],
     pub scale: f32,
     pub pixels: Vec<u8>,
 }
@@ -59,19 +61,20 @@ impl Letters {
             }
         }
         let mut glyphs = BTreeMap::new();
-        let mut height = [0.0; 3];
+        let mut height = [0.0; 4];
         let (mut x, mut y, mut row) = (80, 0, 74);
-        for (font, bold, size) in [(Font::Small, false, 12.0), (Font::Text, false, 14.0), (Font::Title, true, 18.0)] {
+        for (font, bold, size) in [(Font::Small, false, 12.0), (Font::Text, false, 14.0), (Font::Title, true, 18.0), (Font::Huge, true, 50.0)] {
             let size = (size * scale + 0.5) as u16;
             let mut high = 0;
-            for c in (' '..='~').chain(OTHER.chars()) {
+            let name = font == Font::Huge;
+            for c in (' '..='~').chain(OTHER.chars()).filter(|c| !name || "anySky".contains(*c)) {
                 let mut one = String::new();
                 one.push(c);
                 let [w, h] = pen.measure(bold, size, &one);
                 // The exact step shows only over a longer distance.
                 let ten: String = core::iter::once('|').chain(core::iter::repeat_n(c, 10)).chain(core::iter::once('|')).collect();
                 let step = (pen.measure(bold, size, &ten)[0] - pen.measure(bold, size, "||")[0]) as f32 / 10.0;
-                let (w, h) = (w.clamp(1, 120) + 2, h.clamp(1, 160) + 1);
+                let (w, h) = (w.clamp(1, 160) + 2, h.clamp(1, 240) + 1);
                 high = high.max(h - 1);
                 if x + w >= PAGE as i32 {
                     (x, y, row) = (0, y + row + 1, 0);

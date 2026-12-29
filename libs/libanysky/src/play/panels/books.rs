@@ -6,11 +6,19 @@ impl Draw<'_> {
     pub(super) fn research(&mut self) {
         let k = self.k;
         let w = &self.s.world;
-        let note = if w.count(Kind::Lab) == 0 { "Dafür brauchst du ein Labor." } else { "" };
-        let a = self.window(760.0, 420.0, "Forschung", note);
-        let (cw, ch) = ((a.w - 20.0 * k) / 3.0, 78.0 * k);
-        for (i, t) in TOPICS.iter().enumerate() {
+        let labs = w.everyone().filter(|b| b.kind == Kind::Lab).count();
+        let a = self.window(760.0, 424.0, "Forschung", if labs == 0 { "Dafür brauchst du ein Labor." } else { "" });
+        const PAGE: usize = 12;
+        let page = self.pages(a, TOPICS.len().div_ceil(PAGE));
+        let status = match w.studying {
+            Some((t, _, until)) => format!("{}: noch {}", TOPICS[t as usize].name, clock(until.saturating_sub(w.now))),
+            None => format!("{} von {} erforscht. Bis zu 4 Labore forschen gemeinsam.", w.known.count_ones(), TOPICS.len()),
+        };
+        self.text(Font::Text, a.x, a.y + a.h - 22.0 * k, PALE, &status);
+        let (cw, ch) = ((a.w - 20.0 * k) / 3.0, 90.0 * k);
+        for (i, t) in TOPICS.iter().enumerate().skip(page * PAGE).take(PAGE) {
             let Some(id) = topic(i as u8) else { continue };
+            let i = i % PAGE;
             let c = Area::new(a.x + (i % 3) as f32 * (cw + 10.0 * k), a.y + (i / 3) as f32 * (ch + 7.0 * k), cw, ch);
             let known = w.knows(id);
             let open = t.after.is_none_or(|t| w.knows(t));
@@ -21,19 +29,19 @@ impl Draw<'_> {
                 self.p.fade(c.inner(4.0 * k), [0.13, 0.22, 0.13, 1.0], [0.09, 0.15, 0.09, 1.0]);
             }
             let dim = if open || known { INK } else { [0.48, 0.43, 0.36, 1.0] };
-            let x = c.x + 9.0 * k;
-            self.text(Font::Text, x, c.y + 5.0 * k, if known { GREEN } else if open { GOLD } else { dim }, t.name);
-            self.p.block(self.l, Font::Small, [x, c.y + 22.0 * k], cw - 14.0 * k, dim, t.text);
+            let x = c.x + 11.0 * k;
+            self.text(Font::Text, x, c.y + 7.0 * k, if known { GREEN } else if open { GOLD } else { dim }, t.name);
+            self.p.block(self.l, Font::Small, [x, c.y + 26.0 * k], cw - 20.0 * k, dim, t.text);
             if let Some((_, since, until)) = busy {
-                self.p.bar(Area::new(x, c.y + 58.0 * k, cw - 18.0 * k, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, [0.45, 0.9, 0.5, 1.0]);
+                self.p.bar(Area::new(x, c.y + 68.0 * k, cw - 22.0 * k, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, [0.45, 0.9, 0.5, 1.0]);
             } else if known {
-                self.text(Font::Small, x, c.y + 55.0 * k, GREEN, "Erforscht");
+                self.text(Font::Small, x, c.y + 66.0 * k, GREEN, "Erforscht");
             } else if let Some(after) = t.after.filter(|_| !open) {
-                self.text(Font::Small, x, c.y + 55.0 * k, dim, &format!("Nach: {}", TOPICS[after as usize].name));
+                self.text(Font::Small, x, c.y + 66.0 * k, dim, &format!("Nach: {}", TOPICS[after as usize].name));
             } else {
-                self.cost(x, c.y + 54.0 * k, t.crowns, t.goods, false);
+                self.cost(x, c.y + 64.0 * k, t.crowns, t.goods, false);
             }
-            self.spots.push((c, if open && !known { Act::Study(id) } else { Act::Nothing }));
+            self.spots.push((c, if open && !known { Act::Do(Command::Study(id)) } else { Act::Nothing }));
         }
     }
 
@@ -41,24 +49,50 @@ impl Draw<'_> {
         let k = self.k;
         let w = &self.s.world;
         let a = self.window(620.0, 424.0, "Handel", "");
-        let hint = if w.count(Kind::Dock) == 0 { "Ohne Lufthafen kommt niemand." } else { "Alle 3 Minuten legt ein Luftschiff an und nimmt oder bringt bis zu 40 Stück je Ware." };
-        self.text(Font::Small, a.x, a.y - 4.0 * k, if w.count(Kind::Dock) == 0 { RED } else { PALE }, hint);
-        let row = 27.0 * k;
-        for (i, good) in goods::ALL.into_iter().enumerate() {
-            let y = a.y + 18.0 * k + i as f32 * row;
+        let hint = if w.site == Site::Orbit { "Kein Händler fliegt so hoch. Die Raketenfähre bringt, was hier fehlt." } else if w.count(Kind::Dock) == 0 { "Ohne Lufthafen kommt niemand." } else { "Alle 3 Minuten legt ein Luftschiff an und nimmt oder bringt bis zu 40 Stück je Ware." };
+        self.text(Font::Small, a.x, a.y - 2.0 * k, if w.count(Kind::Dock) == 0 { RED } else { PALE }, hint);
+        const PAGE: usize = 13;
+        let page = self.pages(a, goods::COUNT.div_ceil(PAGE));
+        let row = 28.0 * k;
+        for (i, good) in goods::ALL.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
+            let y = a.y + 20.0 * k + i as f32 * row;
             let o = w.orders[good as usize];
             self.p.icon(good_icon(good), Area::new(a.x, y, 22.0 * k, 22.0 * k), 1.0);
             self.text(Font::Text, a.x + 30.0 * k, y + 2.0 * k, INK, good.name());
             self.text(Font::Text, a.x + 134.0 * k, y + 2.0 * k, PALE, &format!("{}", w.stock[good as usize]));
-            let name = match o.deal { Deal::None => "–", Deal::Sell => "Verkaufen über", Deal::Buy => "Kaufen bis" };
-            self.button(Area::new(a.x + 186.0 * k, y, 128.0 * k, 23.0 * k), Act::Deal(good), o.deal != Deal::None, name);
+            let (name, next) = match o.deal { Deal::None => ("–", Deal::Sell), Deal::Sell => ("Verkaufen über", Deal::Buy), Deal::Buy => ("Kaufen bis", Deal::None) };
+            let order = |deal, level| Act::Do(Command::Trade { good, order: Order { deal, level } });
+            self.button(Area::new(a.x + 186.0 * k, y, 128.0 * k, 24.0 * k), order(next, o.level), o.deal != Deal::None, name);
             if o.deal != Deal::None {
-                self.button(Area::new(a.x + 324.0 * k, y, 28.0 * k, 23.0 * k), Act::Level(good, -10), false, "–");
-                self.centered(Font::Text, Area::new(a.x + 352.0 * k, y, 48.0 * k, 23.0 * k), INK, &format!("{}", o.level));
-                self.button(Area::new(a.x + 400.0 * k, y, 28.0 * k, 23.0 * k), Act::Level(good, 10), false, "+");
+                self.button(Area::new(a.x + 324.0 * k, y, 28.0 * k, 24.0 * k), order(o.deal, o.level.saturating_sub(10)), false, "–");
+                self.centered(Font::Text, Area::new(a.x + 352.0 * k, y, 48.0 * k, 24.0 * k), INK, &format!("{}", o.level));
+                self.button(Area::new(a.x + 400.0 * k, y, 28.0 * k, 24.0 * k), order(o.deal, (o.level + 10).min(2000)), false, "+");
             }
             let price = match o.deal { Deal::Buy => format!("{} Kronen", asks(good)), _ => format!("{} Kronen", good.price()) };
             self.text(Font::Text, a.x + 446.0 * k, y + 2.0 * k, GOLD, &price);
+        }
+    }
+
+    /// The story so far: titles at the left, the page at the right.
+    pub(super) fn log(&mut self) {
+        let k = self.k;
+        let w = &self.s.world;
+        let a = self.window(700.0, 330.0, "Logbuch", "");
+        let list: Vec<usize> = (0..story::PAGES.len()).filter(|n| (story::PAGES[*n].open)(w)).collect();
+        for (i, n) in list.iter().enumerate() {
+            let c = Area::new(a.x, a.y + i as f32 * 27.0 * k, 218.0 * k, 25.0 * k);
+            self.button(c, Act::Entry(*n), self.s.entry == *n, story::PAGES[*n].title);
+        }
+        let entry = self.s.entry.min(story::PAGES.len() - 1);
+        let x = a.x + 240.0 * k;
+        let wide = a.w - 246.0 * k;
+        self.text(Font::Title, x, a.y + 4.0 * k, GOLD, story::PAGES[entry].title);
+        let mut y = a.y + 36.0 * k;
+        y += self.p.block(self.l, Font::Text, [x, y], wide, INK, story::text(w, entry)) + 20.0 * k;
+        if w.ending > 0 && entry + 1 == story::PAGES.len() {
+            self.p.block(self.l, Font::Small, [x, y], wide, PALE, "Die Geschichte ist erzählt. Die Inseln laufen weiter, solange du willst.");
+        } else if entry == *list.last().unwrap_or(&0) {
+            self.p.block(self.l, Font::Small, [x, y], wide, PALE, "Die nächste Seite schreibt sich, wenn die Inseln weiter wachsen.");
         }
     }
 
@@ -81,7 +115,7 @@ impl Draw<'_> {
 
     pub(super) fn help(&mut self) {
         let k = self.k;
-        const KEYS: [(&str, &str); 11] = [
+        const KEYS: [(&str, &str); 13] = [
             ("Linke Taste", "wählen, bauen, Wege und Leitungen ziehen, Insel schieben"),
             ("Rechte Taste", "ziehen dreht den Blick, klicken legt das Werkzeug weg"),
             ("Mausrad", "näher und weiter"),
@@ -90,11 +124,13 @@ impl Draw<'_> {
             ("R", "Gebäude drehen"),
             ("Tab", "Signalansicht: Grün läuft, Bernstein wartet, Rot steht"),
             ("X", "abreißen"),
-            ("F und H", "Forschung und Handel"),
-            ("1 bis 5", "Gruppen der Werkzeuge"),
+            ("F, H, K", "Forschung, Handel, Karte der Inseln"),
+            ("L und B", "LOTSE und das Logbuch"),
+            ("1 bis 6", "Gruppen der Werkzeuge"),
             ("Leertaste", "Zeit anhalten"),
+            ("Escape", "zurück, zuletzt ins Menü"),
         ];
-        let a = self.window(620.0, 276.0, "Bedienung", "");
+        let a = self.window(620.0, 326.0, "Bedienung", "");
         for (i, (key, text)) in KEYS.iter().enumerate() {
             let y = a.y + i as f32 * 25.0 * k;
             self.text(Font::Text, a.x, y, GOLD, key);

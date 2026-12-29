@@ -1,18 +1,21 @@
 //! One player at one island.
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::act::{Act, Tool, Window};
-use super::{Button, Input, Key};
+use super::settings::{Setting, Settings};
+use super::shelf::{Folder, Shelf};
+use super::{Button, Input, Key, Pocket};
 use crate::math::floor;
 use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::island::{Ground, Top, CABLE, PIPE};
 use crate::rules::research::TOPICS;
-use crate::rules::trade::{Deal, Order};
+use crate::rules::sites::Site;
 use crate::rules::world::Note;
 use crate::rules::{Command, Refused, World};
 use crate::view::camera::Camera;
@@ -46,16 +49,42 @@ pub struct Session {
     held: Vec<Button>,
     keys: Vec<Key>,
     /// The last field a line was pulled over.
-    pulled: Option<[i32; 2]>,
+    pub(super) pulled: Option<[i32; 2]>,
     turned: f32,
     pub toasts: VecDeque<(String, Color, f32)>,
     /// Where buttons were in the last picture.
     pub spots: Vec<(Area, Act)>,
     pub report: Option<Report>,
     pub scale: f32,
-    rest: f32,
+    pub(super) rest: f32,
     pub fps: f32,
-    pub show_fps: bool,
+
+    /// The start screen. The world behind it belongs to nobody.
+    pub title: bool,
+    pub shelf: Shelf,
+    pub settings: Settings,
+    /// Number and name of the game that is played.
+    pub game: Option<u32>,
+    pub name: String,
+    /// Real seconds since it was saved.
+    pub(super) unsaved: f32,
+    /// The player wants to leave, everything is saved.
+    pub quit: bool,
+    /// Without a graphics card.
+    pub weak: bool,
+
+    // What the windows show.
+    pub page: usize,
+    pub place: Site,
+    pub ship: Option<u16>,
+    pub entry: usize,
+    /// The game chosen in the list.
+    pub row: Option<u32>,
+    /// What is typed into a name plate, and the sky of a new game.
+    pub field: String,
+    pub sky: u32,
+    /// Seconds since the start, for lights and gears.
+    pub clock: f32,
 }
 
 /// How large plates and letters are in a window of this size.
@@ -63,24 +92,45 @@ pub fn scale_for(size: [f32; 2]) -> f32 {
     (floor((size[1] / 800.0).min(size[0] / 1180.0) * 4.0) / 4.0).clamp(1.0, 3.0)
 }
 
+/// No larger than this, or the plates would not fit into the window.
+fn most_scale(size: [f32; 2]) -> f32 {
+    (floor((size[1] / 600.0).min(size[0] / 800.0) * 4.0) / 4.0).clamp(1.0, 3.0)
+}
+
 impl Session {
+    /// Play this world at once. Whatever is saved is gone afterwards.
     pub fn new(world: World, gl: &mut dyn Gl, pen: &mut dyn Pen, size: [f32; 2]) -> Session {
-        let scale = scale_for(size);
+        let shelf = Shelf::new(Box::new(Pocket::default()));
+        Session::with(world, shelf, Settings::default(), gl, pen, size)
+    }
+
+    /// Begin at the start screen with the games in this folder.
+    pub fn open(folder: Box<dyn Folder>, gl: &mut dyn Gl, pen: &mut dyn Pen, size: [f32; 2]) -> Session {
+        let mut shelf = Shelf::new(folder);
+        let mut settings = shelf.settings();
+        shelf.look();
+        shelf.move_in(&mut settings);
+        let mut s = Session::with(super::title::world(), shelf, settings, gl, pen, size);
+        s.show_title();
+        s
+    }
+
+    fn with(world: World, shelf: Shelf, settings: Settings, gl: &mut dyn Gl, pen: &mut dyn Pen, size: [f32; 2]) -> Session {
+        let scale = settings.scale().unwrap_or(scale_for(size)).min(most_scale(size));
         let mut cam = Camera::new();
         cam.size = size;
         Session {
             bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, group: Some(1), window: None, chosen: None,
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
-            toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0, show_fps: false,
+            toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
+            title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
+            page: 0, place: Site::Home, ship: None, entry: 0, row: None, field: String::new(), sky: 1, clock: 0.0,
         }
     }
 
     /// Put an engine or a ship somewhere, to look at it.
     pub fn show(&mut self, craft: Craft, at: [f32; 3], turn: f32, roll: f32) {
         self.painter.shown.push((craft, at, turn, roll));
-    }
-    pub fn set_simple(&mut self, simple: bool) {
-        self.painter.set_simple(simple);
     }
 
     /// Let the time pass that the game was closed, and tell about it.
@@ -95,6 +145,24 @@ impl Session {
         }
     }
 
+    /// Show another world.
+    pub(super) fn turn_to(&mut self, mut world: World) {
+        // So that nobody takes it for the one before.
+        world.changed = self.world.changed.wrapping_add(1);
+        world.notes.clear();
+        self.world = world;
+        (self.tool, self.chosen, self.window, self.report, self.pulled) = (None, None, None, None, None);
+        (self.speed, self.signal, self.rest, self.unsaved) = (1, false, 0.0, 0.0);
+        (self.page, self.place, self.ship, self.entry) = (0, Site::Home, None, 0);
+        self.toasts.clear();
+        self.look_home();
+    }
+    pub(super) fn look_home(&mut self) {
+        let size = self.cam.size;
+        self.cam = Camera::new();
+        self.cam.size = size;
+    }
+
     pub fn toast(&mut self, text: String, color: Color) {
         if self.toasts.back().is_some_and(|t| t.0 == text && t.2 > 2.5) {
             return;
@@ -105,7 +173,7 @@ impl Session {
         self.toasts.push_back((text, color, 5.0));
     }
 
-    fn refuse(&mut self, why: Refused) {
+    pub(super) fn refuse(&mut self, why: Refused) {
         let text = match why {
             Refused::Missing(good) => format!("Es fehlt {}", good.name()),
             _ => String::from(why.text()),
@@ -125,18 +193,18 @@ impl Session {
 
     pub fn ghost(&self) -> Option<Ghost> {
         let tool = self.tool?;
-        if self.spots.iter().any(|s| s.0.has(self.mouse)) {
+        if self.title || self.spots.iter().any(|s| s.0.has(self.mouse)) {
             return None;
         }
         let at = self.below()?;
         let [x, y] = at;
         let w = &self.world;
-        let open = |t: Tool| t.topic().is_none_or(|t| w.knows(t));
+        let open = |t: Tool| t.closed(w).is_none();
         Some(match tool {
             Tool::Build(kind) => {
                 let [x, y] = self.corner(kind, at);
                 let s = kind.spec();
-                let fits = w.can_build(kind, x, y, self.turn).is_ok() && w.crowns >= s.crowns && s.goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
+                let fits = open(tool) && w.can_build(kind, x, y, self.turn).is_ok() && w.crowns >= s.crowns && s.goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
                 Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
             }
             Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, fits: w.can_lay_platform(x, y).is_ok() },
@@ -160,6 +228,9 @@ impl Session {
             Input::Move(x, y) => {
                 let d = [x - self.mouse[0], y - self.mouse[1]];
                 self.mouse = [x, y];
+                if self.title {
+                    return;
+                }
                 if self.held.contains(&Button::Right) || self.held.contains(&Button::Middle) {
                     self.cam.goal.1 -= d[0] * 0.006;
                     self.cam.goal.2 += d[1] * 0.005;
@@ -196,7 +267,13 @@ impl Session {
                     self.pulled = None;
                 }
             }
-            Input::Wheel(d) => self.cam.goal.3 *= if d > 0.0 { 0.87 } else { 1.15 },
+            Input::Wheel(d) if !self.title => self.cam.goal.3 *= if (d > 0.0) == (self.settings.get(Setting::Wheel) == 0) { 0.87 } else { 1.15 },
+            Input::Wheel(_) => {}
+            Input::Text(c) => {
+                if self.types() && super::shelf::fits(c) && self.field.chars().count() < super::shelf::LONGEST {
+                    self.field.push(c);
+                }
+            }
             Input::Key(key, down) => {
                 self.keys.retain(|k| *k != key);
                 if down {
@@ -212,30 +289,61 @@ impl Session {
         self.keys.contains(&key)
     }
 
+    /// A name is being written, so letters are no orders.
+    pub fn types(&self) -> bool {
+        matches!(self.window, Some(Window::New | Window::Name))
+    }
+
     fn key(&mut self, key: Key) {
         match key {
-            Key::Escape => self.back(),
+            Key::Rate => return self.act(Act::Set(Setting::Rate, 1)),
+            Key::Escape => return self.back(),
+            Key::Back => {
+                self.field.pop();
+                return;
+            }
+            Key::Enter => return match self.window {
+                Some(Window::New) => self.act(Act::Begin),
+                Some(Window::Name) => self.act(Act::Named),
+                Some(Window::Report) => self.act(Act::Close),
+                None if self.title => self.act(Act::Continue),
+                _ => {}
+            },
+            _ => {}
+        }
+        if self.types() || self.title {
+            return;
+        }
+        match key {
             Key::Tab => self.act(Act::View),
             Key::Space => self.act(Act::Speed(if self.speed == 0 { 1 } else { 0 })),
-            Key::Rate => self.show_fps = !self.show_fps,
             Key::Delete => self.act(Act::Pick(Tool::Clear)),
             Key::Char(c) => match c {
                 'r' => self.turn = (self.turn + 1) % 4,
                 'x' => self.act(Act::Pick(Tool::Clear)),
                 'f' => self.act(Act::Open(Window::Research)),
                 'h' => self.act(Act::Open(Window::Trade)),
+                'k' => self.act(Act::Open(Window::Isles)),
+                'l' => self.act(Act::Open(Window::Lotse)),
+                'b' => self.act(Act::Open(Window::Log)),
                 '?' => self.act(Act::Open(Window::Help)),
-                '1'..='5' => self.act(Act::Group(c as usize - '1' as usize)),
+                '1'..='6' => self.act(Act::Group(c as usize - '1' as usize)),
                 _ => {}
             },
             _ => {}
         }
     }
 
-    /// One step back: tool, window, choice.
+    /// One step back: tool, window, choice, and then the menu.
     fn back(&mut self) {
-        if self.tool.take().is_none() && self.window.take().is_none() {
-            self.chosen = None;
+        if self.tool.take().is_some() {
+            return;
+        }
+        if self.window.is_some() {
+            return self.act(Act::Close);
+        }
+        if self.chosen.take().is_none() && !self.title && !self.keys.is_empty() && self.keys.last() == Some(&Key::Escape) {
+            self.window = Some(Window::Menu);
         }
     }
 
@@ -243,6 +351,9 @@ impl Session {
         // The last one drawn lies on top.
         if let Some((_, act)) = self.spots.iter().rev().find(|s| s.0.has(self.mouse)).copied() {
             return self.act(act);
+        }
+        if self.title {
+            return;
         }
         let Some([x, y]) = self.below() else { return };
         self.pulled = Some([x, y]);
@@ -265,7 +376,7 @@ impl Session {
         self.chosen = self.below().and_then(|[x, y]| self.world.field(x, y).building.checked_sub(1));
     }
 
-    fn run(&mut self, command: Command) -> bool {
+    pub(super) fn run(&mut self, command: Command) -> bool {
         match self.world.run(command) {
             Ok(()) => true,
             Err(why) => {
@@ -330,70 +441,6 @@ impl Session {
         self.pulled = Some(at);
     }
 
-    pub fn act(&mut self, act: Act) {
-        match act {
-            Act::Nothing => {}
-            Act::Group(n) => {
-                self.group = if self.group == Some(n) { None } else { Some(n) };
-            }
-            Act::Pick(tool) => {
-                if tool.topic().is_some_and(|t| !self.world.knows(t)) && !(tool == Tool::Cable && self.world.knows(crate::rules::research::Topic::Turbines)) {
-                    let name = TOPICS[tool.topic().map_or(0, |t| t as usize)].name;
-                    return self.toast(format!("Erst erforschen: {name}"), RED);
-                }
-                self.tool = if self.tool == Some(tool) { None } else { Some(tool) };
-                self.window = None;
-            }
-            Act::Open(w) => {
-                self.window = if self.window == Some(w) { None } else { Some(w) };
-                self.tool = None;
-            }
-            Act::Close => self.window = None,
-            Act::Speed(n) => self.speed = n,
-            Act::View => self.signal = !self.signal,
-            Act::Study(topic) => {
-                self.run(Command::Study(topic));
-            }
-            Act::Deal(good) => {
-                let o = self.world.orders[good as usize];
-                let deal = match o.deal { Deal::None => Deal::Sell, Deal::Sell => Deal::Buy, Deal::Buy => Deal::None };
-                self.run(Command::Trade { good, order: Order { deal, ..o } });
-            }
-            Act::Level(good, d) => {
-                let o = self.world.orders[good as usize];
-                self.run(Command::Trade { good, order: Order { level: o.level.saturating_add_signed(d).min(2000), ..o } });
-            }
-            Act::Switch => {
-                if let Some(building) = self.chosen {
-                    self.run(Command::Switch { building });
-                }
-            }
-            Act::Upgrade => {
-                if let Some(building) = self.chosen {
-                    self.run(Command::Upgrade { building });
-                }
-            }
-            Act::Train(large) => {
-                if let Some(station) = self.chosen {
-                    self.run(Command::Train { station, large });
-                }
-            }
-            Act::SellTrain => {
-                if let Some(station) = self.chosen {
-                    self.run(Command::SellTrain { station });
-                }
-            }
-            Act::Remove => {
-                if let Some(b) = self.chosen.and_then(|n| self.world.building(n)) {
-                    let (x, y) = (b.x, b.y);
-                    if self.run(Command::Clear { x, y }) {
-                        self.chosen = None;
-                    }
-                }
-            }
-        }
-    }
-
     fn read_notes(&mut self) {
         for note in core::mem::take(&mut self.world.notes) {
             match note {
@@ -418,17 +465,28 @@ impl Session {
         if real > 0.0 {
             self.fps += (1.0 / real.max(0.001) - self.fps) * 0.1;
         }
-        let scale = scale_for(self.cam.size);
+        self.clock += dt;
+        self.painter.set_simple(match self.settings.get(Setting::Picture) { 0 => self.weak, n => n == 2 });
+        let scale = self.settings.scale().unwrap_or(scale_for(self.cam.size)).min(most_scale(self.cam.size));
         if scale != self.scale {
             self.scale = scale;
             self.painter.set_letters(gl, Letters::new(pen, scale));
         }
         // Whole milliseconds, what is left counts next time.
-        let run = real.clamp(0.0, 2.0) * 1000.0 * self.speed as f32 + self.rest;
+        let speed = if self.window.is_some_and(Window::halts) && !self.title { 0 } else { self.speed } as f32;
+        let run = real.clamp(0.0, 2.0) * 1000.0 * speed + self.rest;
         self.rest = run - floor(run);
         self.world.advance(run as u64);
+        if self.title {
+            self.world.notes.clear();
+            super::title::look(&mut self.cam, self.clock);
+        }
         self.read_notes();
-        let step = self.cam.far * 0.75 * dt;
+        self.unsaved += real.max(0.0);
+        if !self.title && self.settings.keep().is_some_and(|t| self.unsaved >= t) {
+            self.keep();
+        }
+        let step = if self.types() || self.title { 0.0 } else { self.cam.far * 0.75 * [0.55, 1.0, 1.7, 2.6][usize::from(self.settings.get(Setting::Speed) & 3)] * dt };
         let has = |keys: &[Key], list: [Key; 2]| keys.iter().any(|k| list.contains(k));
         for (list, x, y) in [([Key::Left, Key::Char('a')], -1.0, 0.0), ([Key::Right, Key::Char('d')], 1.0, 0.0), ([Key::Up, Key::Char('w')], 0.0, -1.0), ([Key::Down, Key::Char('s')], 0.0, 1.0)] {
             if has(&self.keys, list) {
@@ -436,12 +494,12 @@ impl Session {
             }
         }
         for (key, k) in [('q', 1.8), ('e', -1.8)] {
-            if self.keys.contains(&Key::Char(key)) {
+            if step > 0.0 && self.keys.contains(&Key::Char(key)) {
                 self.cam.goal.1 += k * dt;
             }
         }
         self.cam.step(dt);
-        let goal = if self.signal { 0.0 } else { 1.0 };
+        let goal = if if self.title { super::title::signals(self.clock) } else { self.signal } { 0.0 } else { 1.0 };
         self.fade += (goal - self.fade).clamp(-dt * 3.0, dt * 3.0);
         for t in self.toasts.iter_mut() {
             t.2 -= dt;
@@ -463,6 +521,6 @@ impl Session {
             super::panels::draw(self, &self.painter.letters, &mut plates, &mut spots);
         }
         self.spots = spots;
-        self.painter.draw(gl, &self.world, &self.cam, dt * self.speed as f32, 1.0 - self.fade, self.chosen, ghost.as_ref(), &plates);
+        self.painter.draw(gl, &self.world, &self.cam, dt * speed, 1.0 - self.fade, self.chosen, ghost.as_ref(), &plates);
     }
 }
