@@ -707,8 +707,7 @@ fn sys_net_dhcp_inner(buf_ptr: u64, generation: Option<u64>) -> u32 {
     crate::net::health::leased(answer.is_ok());
     match answer {
         Ok(result) => {
-            if !crate::net::apply_dhcp(&result) { return u32::MAX; }
-            crate::net::lease::confirmed(&result);
+            if !crate::net::lease::obtained(&result) { return u32::MAX; }
             if buf_ptr != 0 {
                 let mut out = [0u8; 16];
                 out[0..4].copy_from_slice(&result.ip.0);

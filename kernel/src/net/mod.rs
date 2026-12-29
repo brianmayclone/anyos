@@ -195,6 +195,7 @@ fn current_profile(mac: [u8; 6], wifi: bool) -> interfaces::IfaceConfig {
 
 fn apply_profile(cfg: &mut NetConfig, profile: &interfaces::IfaceConfig) {
     if profile.method == interfaces::IfaceMethod::Static {
+        lease::forget(cfg.mac);
         changes::ipv4(cfg, profile.address, profile.netmask);
         cfg.ip = profile.address;
         cfg.mask = profile.netmask;
@@ -278,33 +279,26 @@ mod profile_tests {
     }
 }
 
-pub(crate) fn apply_dhcp(result: &dhcp::DhcpResult) -> bool {
-    let mut cfg = NET_CONFIG.lock();
-    if result.generation != physical_generation() {
-        drop(cfg);
-        return links::apply(result.generation, result.ip, result.mask, result.gateway, result.dns);
-    }
-    changes::ipv4(&cfg, result.ip, result.mask);
-    cfg.ip = result.ip;
-    cfg.mask = result.mask;
-    cfg.gateway = result.gateway;
-    cfg.dns = result.dns;
-    true
-}
+/// Address, network, router and name server
+type Settings = [Ipv4Addr; 4];
 
-/// An address ended. Nothing happens if there is another one by now.
-fn drop_address(generation: u64, ip: Ipv4Addr) {
-    let none = Ipv4Addr::ZERO;
+/// Decide about the settings of an adapter and change them under the lock that
+/// guards them. `None` if the adapter changed its role by now.
+fn change_ipv4<T>(
+    generation: u64,
+    decide: impl FnOnce(types::MacAddr, Settings) -> (Option<Settings>, T),
+) -> Option<T> {
     let mut cfg = NET_CONFIG.lock();
     if generation != physical_generation() {
         drop(cfg);
-        if links::config(generation).is_some_and(|c| c.ip == ip) {
-            links::apply(generation, none, none, none, none);
-        }
-    } else if cfg.ip == ip {
-        changes::ipv4(&cfg, none, none);
-        (cfg.ip, cfg.mask, cfg.gateway, cfg.dns) = (none, none, none, none);
+        return links::change(generation, decide);
     }
+    let (new, result) = decide(cfg.mac, [cfg.ip, cfg.mask, cfg.gateway, cfg.dns]);
+    if let Some(new) = new {
+        changes::ipv4(&cfg, new[0], new[1]);
+        [cfg.ip, cfg.mask, cfg.gateway, cfg.dns] = new;
+    }
+    Some(result)
 }
 /// Hardware address of the next station from this adapter to `dst`
 fn next_station(generation: u64, dst: Ipv4Addr) -> Option<types::MacAddr> {
@@ -335,9 +329,13 @@ pub(crate) fn physical_config_identity() -> (NetConfig, bool, u64) {
     (copy, physical_wifi(), physical_generation())
 }
 
-/// Update network configuration (e.g. after DHCP).
+/// Set the network configuration by hand.
 pub fn set_config(ip: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Ipv4Addr) {
     let mut cfg = NET_CONFIG.lock();
+    // Another router alone, as from `route`, leaves the address with its server.
+    if (cfg.ip, cfg.mask, cfg.dns) != (ip, mask, dns) {
+        lease::forget(cfg.mac);
+    }
     changes::ipv4(&cfg, ip, mask);
     cfg.ip = ip;
     cfg.mask = mask;

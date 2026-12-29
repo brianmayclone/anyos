@@ -50,10 +50,12 @@ struct Server {
     /// Kind, target, ciaddr and whether the options 50 or 54 were there
     asked: Vec<(u8, Ipv4Addr, [u8; 4], bool)>,
     answers: Vec<Vec<u8>>,
+    /// Happens while the guest waits for the answer
+    meanwhile: Option<fn()>,
 }
 impl Server {
     const fn new() -> Self {
-        Self { mood: Mood::Yes, time: Some(3600), dns: 1, asked: Vec::new(), answers: Vec::new() }
+        Self { mood: Mood::Yes, time: Some(3600), dns: 1, asked: Vec::new(), answers: Vec::new(), meanwhile: None }
     }
 }
 
@@ -62,14 +64,23 @@ fn uptime_ms() -> u64 { NOW.load(SeqCst) }
 fn next_station(_: u64, _: Ipv4Addr) -> Option<MacAddr> { Some(MacAddr::BROADCAST) }
 fn poll() {}
 fn wait_for_poll_progress() {}
-fn apply_dhcp(r: &dhcp::DhcpResult) -> bool {
-    *ADDRESS.lock().unwrap() = [r.ip, r.mask, r.gateway, r.dns];
-    true
-}
-fn drop_address(_: u64, ip: Ipv4Addr) {
+fn change_ipv4<T>(
+    generation: u64,
+    decide: impl FnOnce(MacAddr, [Ipv4Addr; 4]) -> (Option<[Ipv4Addr; 4]>, T),
+) -> Option<T> {
     let mut address = ADDRESS.lock().unwrap();
-    assert_eq!(address[0], ip);
-    *address = [Ipv4Addr::ZERO; 4];
+    if generation != physical_generation() {
+        return None;
+    }
+    let (new, result) = decide(MAC, *address);
+    *address = new.unwrap_or(*address);
+    Some(result)
+}
+/// Settings by hand, as `set_config` does it
+fn by_hand(dns: u8) {
+    let mut address = ADDRESS.lock().unwrap();
+    lease::forget(MAC);
+    address[3].0[3] = dns;
 }
 mod links {
     use super::*;
@@ -87,6 +98,10 @@ mod udp {
     pub fn bind(_: u16) -> bool { !BOUND.swap(true, SeqCst) }
     pub fn unbind(_: u16) { BOUND.store(false, SeqCst) }
     pub fn recv(_: u16) -> Option<Datagram> {
+        let meanwhile = SERVER.lock().unwrap().meanwhile.take();
+        if let Some(run) = meanwhile {
+            run();
+        }
         SERVER.lock().unwrap().answers.pop().map(|data| Datagram { src_port: 67, data })
     }
     pub fn send_raw(from: Ipv4Addr, to: Ipv4Addr, _: MacAddr, _: u16, _: u16, q: &[u8], _: u64) -> bool {
@@ -126,8 +141,7 @@ fn begin(time: Option<u32>, mood: Mood) -> MutexGuard<'static, ()> {
     SERVER.lock().unwrap().time = time;
     NOW.store(1_000_000, SeqCst);
     let answer = dhcp::discover(None).unwrap();
-    apply_dhcp(&answer);
-    lease::confirmed(&answer);
+    assert!(lease::obtained(&answer));
     let mut server = SERVER.lock().unwrap();
     server.mood = mood;
     server.asked.clear();
@@ -230,10 +244,53 @@ fn addresses_without_an_end_stay() {
     assert_eq!(at(1 << 32), Outcome::Same);
     assert_eq!(asked(), 0);
     drop(_one);
-    // Somebody set another address by hand.
+    // Somebody set the same address by hand, with another name server.
     let _one = begin(Some(3600), Mood::Yes);
-    ADDRESS.lock().unwrap()[0] = HOME;
+    by_hand(7);
     assert_eq!(at(9999), Outcome::Same);
     assert_eq!(asked(), 0);
-    assert_eq!(ADDRESS.lock().unwrap()[0], HOME);
+    let address = *ADDRESS.lock().unwrap();
+    assert_eq!((address[0], address[3].0[3]), (IP, 7));
+}
+
+#[test]
+fn settings_made_while_it_waits_win() {
+    for mood in [Mood::Yes, Mood::No] {
+        let _one = begin(Some(3600), mood);
+        let mut server = SERVER.lock().unwrap();
+        server.dns = 9;
+        server.meanwhile = Some(|| by_hand(7));
+        drop(server);
+        assert_eq!(at(1800), Outcome::Same, "{mood:?}");
+        let address = *ADDRESS.lock().unwrap();
+        assert_eq!((address[0], address[3].0[3]), (IP, 7), "{mood:?}");
+        assert_eq!(at(9999), Outcome::Same);
+        assert_eq!(asked(), 1);
+    }
+}
+
+#[test]
+fn a_new_lease_of_the_same_address_wins() {
+    let _one = begin(Some(3600), Mood::No);
+    SERVER.lock().unwrap().meanwhile = Some(|| {
+        let times = Times::new(Some(100_000), None, None);
+        let (mask, asked) = (Ipv4Addr([255, 255, 255, 0]), uptime_ms());
+        let generation = physical_generation();
+        assert!(lease::obtained(&dhcp::DhcpResult {
+            generation, ip: IP, mask, gateway: HOME, dns: HOME, server_ip: HOME, mac: MAC, asked, times,
+        }));
+    });
+    assert_eq!(at(1800), Outcome::Same);
+    assert_eq!(ADDRESS.lock().unwrap()[0], IP);
+    assert_eq!(at(9999), Outcome::Same, "the new times count");
+    assert_eq!(asked(), 1);
+}
+
+#[test]
+fn a_router_set_by_hand_stays() {
+    let _one = begin(Some(3600), Mood::Yes);
+    ADDRESS.lock().unwrap()[2].0[3] = 77;
+    assert_eq!(at(1800), Outcome::Same);
+    assert_eq!(asked(), 1);
+    assert_eq!(ADDRESS.lock().unwrap()[2].0[3], 77);
 }
