@@ -43,6 +43,13 @@ static CHANGES: AtomicU32 = AtomicU32::new(0);
 pub(super) struct NameChange(());
 
 impl NameChange {
+    /// For a name that did not exist before, the last one. Before it, other
+    /// ways to write the same path, or the name that it replaces.
+    pub(super) fn creating(paths: &[&str]) -> Result<Self, i32> {
+        paths.last().map_or(Ok(()), |path| case_names::creating(path))?;
+        Ok(Self::begin(paths))
+    }
+
     pub(super) fn begin(paths: &[&str]) -> Self {
         CHANGES.fetch_add(1, Ordering::SeqCst);
         for (i, path) in paths.iter().enumerate() {
@@ -107,13 +114,18 @@ pub(super) fn linux_translate_at_raw(dirfd: i32, path: &str) -> Result<String, i
         if !linux_path_under_rootfs(&root, &base) {
             return Err(EACCES);
         }
-        let relative = linux_rootfs_relative(&root, &base);
-        let absolute = crate::fs::path::normalize(&alloc::format!("/{}/{}", relative, path));
+        let absolute = crate::fs::path::normalize(&alloc::format!("{}/{}", linux_strip_rootfs(&base), path));
         return Ok(linux_translate_absolute_path(&absolute));
     }
     Ok(crate::fs::path::normalize(&alloc::format!(
-        "{}/{}", base, path
+        "{}/{}", base, visible_to_native(&base, path)
     )))
+}
+
+/// Part of a path that a program has named, for a place in or below `base`.
+pub(super) fn visible_to_native(base: &str, path: &str) -> String {
+    let path = String::from(path);
+    if case_names::apart(base) { case_names::native(path) } else { path }
 }
 
 pub(super) fn linux_translate_path(path: &str) -> String {
@@ -152,7 +164,11 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
     let suffix = bound.as_deref().unwrap_or(abs);
     let mut path = String::with_capacity(root.len() + suffix.len());
     path.push_str(root);
-    path.push_str(suffix);
+    if suffix.contains(".~") {
+        path.push_str(&visible_to_native(root, suffix));
+    } else {
+        path.push_str(suffix);
+    }
     path
 }
 
@@ -238,7 +254,9 @@ pub(super) fn linux_resolve_translated_path(
         0,
         &mut personal,
     );
-    if personal { return result; }
+    if personal || case_names::ambiguous(&normalized) {
+        return result;
+    }
     linux_resolve_cache_put(
         removals,
         generation,
@@ -382,6 +400,7 @@ fn linux_resolve_translated_path_inner(
         if !candidate.ends_with('/') {
             candidate.push('/');
         }
+        let start = candidate.len();
         case_names::push(cases.as_deref(), rootfs, &mut candidate, component, marked);
         // They begin at `/Users` or `/home/lxe-UID/Downloads`.
         *personal |= matches!(idx, 0 | 2) && user_folders::shared(&candidate);
@@ -391,20 +410,28 @@ fn linux_resolve_translated_path_inner(
             }
             return Err(ENOENT);
         }
-        match crate::fs::vfs::lstat(&candidate) {
+        let found = if rootfs.is_empty() {
+            crate::fs::vfs::lstat(&candidate)
+        } else {
+            case_names::exactly(&mut candidate, start, component)
+        };
+        match found {
             Ok(st) if st.is_symlink && (!is_last || follow_last) => {
                 let target = crate::fs::vfs::readlink(&candidate).map_err(fs_errno)?;
                 if target.contains('\0') { return Err(EINVAL); }
                 let parent = linux_parent_path(&candidate);
                 let next = if mounts::current().is_some() {
                     let local = linux_strip_rootfs(&parent);
-                    let dest = linux_resolve_link_target("/", &local, &target, &components[idx + 1..]);
+                    let dest = linux_resolve_link_target("/", &local, &target, &[]);
+                    let rest = components[idx + 1..].join("/");
+                    let dest = crate::fs::path::normalize(&linux_join_path(&dest, &case_names::shown_path(rest)));
                     let translated = linux_translate_absolute_path(&dest);
                     if !linux_path_under_rootfs(rootfs, &translated) {
                         return Err(EACCES);
                     }
                     crate::fs::path::normalize(&translated)
                 } else {
+                    let target = visible_to_native(rootfs, &target);
                     linux_resolve_link_target(rootfs, &parent, &target, &components[idx + 1..])
                 };
                 if user_folders::link_refused(&candidate, st.uid, &next) {
@@ -425,11 +452,11 @@ fn linux_resolve_translated_path_inner(
                 return if is_last { Ok(candidate) } else { Err(ENOTDIR) };
             }
             Err(crate::fs::vfs::FsError::NotFound) if is_last && allow_missing_final => {
-                if cacheable { linux_negative_path_cache_put(removals, generation, rootfs, &candidate); }
+                if cacheable && !case_names::ambiguous(&candidate) { linux_negative_path_cache_put(removals, generation, rootfs, &candidate); }
                 return Ok(candidate);
             }
             Err(crate::fs::vfs::FsError::NotFound) => {
-                if cacheable { linux_negative_path_cache_put(removals, generation, rootfs, &candidate); }
+                if cacheable && !case_names::ambiguous(&candidate) { linux_negative_path_cache_put(removals, generation, rootfs, &candidate); }
                 return Err(ENOENT);
             }
             Err(e) => return Err(fs_errno(e)),

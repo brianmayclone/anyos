@@ -309,6 +309,7 @@ impl ExFatFs {
         }
         let set = Self::set_with_name(source, name, found.contiguous && !chained);
         let entry = FoundEntry {
+            spelling: spelling(name.iter().copied()),
             contiguous: found.contiguous && !chained, file_entry_offset: 0, secondary_count: set[1], ..found
         };
         Ok((set, entry))

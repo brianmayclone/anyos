@@ -21,6 +21,7 @@ pub(crate) mod links_test;
 pub(crate) mod order_test;
 mod live;
 mod lookup;
+use lookup::spelling;
 mod growth;
 mod order;
 mod overwrite;
@@ -158,6 +159,8 @@ struct FoundEntry {
     unwritten: bool,
     /// ValidDataLength. Content behind it reads as zeros.
     valid_length: u64,
+    /// See `lookup::spelling`.
+    spelling: u128,
     first_cluster: u32,
     data_length: u64,
     attributes: u16,
@@ -1849,6 +1852,7 @@ impl ExFatFs {
             let collected = Self::collect_name(buf, i, secondary_count, name_length);
             if Self::names_equal_utf16(&collected, target_name) {
                 return Some(FoundEntry {
+                    spelling: spelling(collected.iter().copied()),
                     unwritten: swap::unwritten_stream(attributes, data_length, &buf[s..]),
                     valid_length: u64::from_le_bytes(buf[s + 8..s + 16].try_into().unwrap()),
                     first_cluster,
@@ -1921,6 +1925,7 @@ impl ExFatFs {
                     dir_cluster,
                     &name,
                     FoundEntry {
+                        spelling: spelling(collected.iter().copied()),
                         unwritten: swap::unwritten_stream(attributes, data_length, &buf[s..]),
                         valid_length: u64::from_le_bytes(buf[s + 8..s + 16].try_into().unwrap()),
                         first_cluster,
@@ -2023,7 +2028,7 @@ impl ExFatFs {
 
             if attributes & links::ATTR_LINK != 0 {
                 let name = FoundEntry {
-                    unwritten: false, valid_length: 0, first_cluster: 0, data_length: 0, attributes,
+                    spelling: 0, unwritten: false, valid_length: 0, first_cluster: 0, data_length: 0, attributes,
                     contiguous: false, file_entry_offset: i, secondary_count,
                     uid, gid, mode, times: FileTimes::default(),
                 };
@@ -2257,7 +2262,7 @@ impl ExFatFs {
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
                         return Ok(ResolvedEntry {
-                            dos_attrs: case_pairs::marks(found.attributes),
+                            dos_attrs: self.marks_of(&found, current_cluster, component),
                             inode,
                             file_type: ft,
                             size: found.data_length,
@@ -2291,6 +2296,13 @@ impl ExFatFs {
         dir_cluster: u32,
         name: &str,
     ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes, u8), FsError> {
+        self.lookup_component(dir_cluster, name, true)
+    }
+
+    /// `last` also tells about the letter case, see `case_pairs::OTHER_CASE`.
+    pub(crate) fn lookup_component(
+        &self, dir_cluster: u32, name: &str, last: bool,
+    ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes, u8), FsError> {
         match self.entry_named(dir_cluster, name)? {
             Some(found) => {
                 self.validate_found_entry_cluster(&found, name)?;
@@ -2312,7 +2324,7 @@ impl ExFatFs {
                     found.gid,
                     found.mode,
                     found.times,
-                    case_pairs::marks(found.attributes),
+                    if last { self.marks_of(&found, dir_cluster, name) } else { 0 },
                 ))
             }
             None => Err(FsError::NotFound),
@@ -3246,6 +3258,7 @@ impl ExFatFs {
             return Err(FsError::InvalidPath);
         }
         let entry = FoundEntry {
+            spelling: spelling(name.encode_utf16()),
             unwritten: false,
             valid_length: 0,
             first_cluster,
@@ -3578,6 +3591,7 @@ impl ExFatFs {
                     parent_cluster,
                     name,
                     FoundEntry {
+                        spelling: found.spelling,
                         unwritten: false,
                         valid_length: valid,
                         first_cluster: new_cluster,
@@ -3779,6 +3793,7 @@ impl ExFatFs {
             return Err(FsError::InvalidPath);
         }
         let entry = FoundEntry {
+            spelling: spelling(name.encode_utf16()),
             unwritten: false,
             valid_length: 0,
             first_cluster,

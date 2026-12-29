@@ -414,7 +414,9 @@ impl ExFatFs {
         let valid_length = self.valid_for_entry(file.first_cluster, file.data_length);
         set[40..48].copy_from_slice(&valid_length.to_le_bytes());
         seal(&mut set);
-        let entry = FoundEntry { file_entry_offset: 0, secondary_count: set[1], valid_length, ..*file };
+        let entry = FoundEntry {
+            spelling: spelling(name.encode_utf16()), file_entry_offset: 0, secondary_count: set[1], valid_length, ..*file
+        };
         self.insert_entry_set(shard, &name, &set, entry)?;
         self.link_counts.get_mut().insert(id, count);
         Ok(())
@@ -441,6 +443,7 @@ impl ExFatFs {
         let mut set = Self::build_entry_set_from_utf16(&utf16, 0, 0, 0, false, 0, 0, 0);
         make_name(&mut set, id, Stream::of(&object), object.mode);
         let entry = FoundEntry {
+            spelling: spelling(name.encode_utf16()),
             unwritten: false,
             valid_length: 0,
             first_cluster: 0,
@@ -731,6 +734,7 @@ impl ExFatFs {
                 continue;
             }
             let file = FoundEntry {
+                spelling: 0,
                 unwritten: false,
                 valid_length: stream.len,
                 first_cluster: stream.first,

@@ -237,7 +237,7 @@ fn bind_path(ptr: u64) -> Result<String, i32> {
 
 fn canonical(path: &str) -> Result<String, i32> {
     let root = current_linux_rootfs();
-    let physical = format!("{}{}", root, path);
+    let physical = format!("{}{}", root, case_names::native(String::from(path)));
     let resolved = linux_resolve_translated_path(&physical, true, false)?;
     // A symlink source or destination needs mount-point pinning. Decline
     // aliases instead of accidentally mounting a different path.

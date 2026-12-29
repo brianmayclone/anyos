@@ -17,6 +17,7 @@ pub(crate) use protected::{DOCK, DRIVER_ASSISTANCE, NOTIFYD, SESSIONHOST, VDAGEN
 mod mounts;
 pub(crate) mod nameless;
 mod esp;
+pub(crate) mod exact;
 mod fat_drive;
 mod smb;
 mod extent;
@@ -1435,7 +1436,7 @@ fn execute_detached_open(
                     follow::not_a_link(r.is_symlink)?;
                     // Reading asks only after a refusal, whether LXE maintains it.
                     r.check_open_access(required).or_else(|e| match path::write_parent(&exfat, q, "") {
-                        Ok(entry) if entry.maintained => Ok(()),
+                        Ok(entry) if entry.maintained && !matches!(e, FsError::AlreadyExists) => Ok(()),
                         _ => Err(e),
                     })?;
                     // Check the actual exFAT entry before opening for write
@@ -2128,6 +2129,7 @@ pub(crate) struct ResolvedEntry {
 impl ResolvedEntry {
     /// Check the same entry that will be opened, before truncating it.
     fn check_open_access(&self, required: u16) -> Result<(), FsError> {
+        let required = self.exactly(required)?;
         use crate::fs::permissions::check_permission;
         if required != 0
             && self.file_type == FileType::Regular
@@ -2510,12 +2512,7 @@ pub(crate) fn open_mapped(path: &str, on_disk: bool, flags: FileFlags) -> Result
 pub(crate) fn open_posix(
     path: &str, flags: FileFlags, mode: Option<u16>,
 ) -> Result<FileDescriptor, FsError> {
-    use crate::fs::permissions::{PERM_MODIFY, PERM_READ};
-    let mut required = if flags.read { PERM_READ } else { 0 };
-    if flags.write || flags.truncate {
-        required |= PERM_MODIFY;
-    }
-    open_routed(path, flags, mode, required)
+    open_routed(path, flags, mode, exact::needed(flags))
 }
 
 /// Open a file that the caller may read. A link counts as the file it leads
@@ -6025,7 +6022,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
-    links::following(path, |path| stat_backing(path, follow_last))
+    exact::stat(path, |place| stat_backing(place, follow_last))
 }
 
 fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {

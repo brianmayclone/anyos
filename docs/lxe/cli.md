@@ -384,18 +384,27 @@ stored name. `/var/lib/lxe/case-names` in the Linux root lists the
 directories that contain such names. The prebuilt image treats directories
 the same way, for example `Sys` and `sys` of Perl.
 
-A file that a Linux or Android program makes itself also gets a place of its
-own, if making it would otherwise fail because of a name in other letters.
-This covers symbolic and hard links and `open` with `O_CREAT | O_EXCL`, as used
-by `tar`, `dpkg` and the setup of Termux. The folder then carries a mark on the
-volume, which moves with it. Folders in which others may make files too, such as
-`/tmp`, get none: there the second name still fails. The mark stays when the
-owner opens the folder to others later. They could then make the stored name of
-a file, and Linux programs would open theirs instead. Use a new folder to share.
+Files that a Linux program makes itself are kept apart too, such as those of
+`apt-get`, `git` or `make`: writing `readme` beside a `README` makes a second
+file, and `README` keeps its content. The folder then carries a mark on the
+volume, which moves with it. Other programs of anyOS see the stored name.
 
-A plain `open` is not separated: writing `readme` still opens an existing
-`README`, and `mkdir Sub` finds an existing `sub`. The separate streaming path
+Folders in which others may make files too, such as `/tmp`, get no mark, and
+neither does the top folder of the Linux root. There the second name fails with
+EEXIST. The mark stays when the owner opens the folder to others later. They
+could then make the stored name of a file, and Linux programs would open theirs
+instead. Use a new folder to share.
+
+Only the letters A to Z fold, `Ä` and `ä` always were two names. If two programs
+rename or link to two such names at the same moment, one can still replace the
+other. Creating files does not have this limit. The package tool does not know
+the mark: if a package has a file whose name differs only in letter case from
+one that a program made, it can still replace it. The separate streaming path
 for large data-only archives does not separate names either.
+
+Android programs get a second file only where making it would otherwise fail:
+symbolic and hard links and `open` with `O_CREAT | O_EXCL`, as used by the setup
+of Termux. A plain `open` still finds the file with the other spelling.
 
 To check the long icon links in Bookworm, run
 

@@ -190,7 +190,7 @@ fn resolve_exfat_inner(
     while let Some((idx, component)) = components.next() {
         let is_last = components.peek().is_none();
         let (inode, file_type, size, is_symlink, uid, gid, mode, times, dos_attrs) =
-            exfat.lookup_in_dir(current_cluster, component).map_err(|e| {
+            exfat.lookup_component(current_cluster, component, is_last).map_err(|e| {
                 // Only a final component can be a file.
                 if is_last && write_leaf.is_none_or(str::is_empty) { e } else { e.as_parent() }
             })?;

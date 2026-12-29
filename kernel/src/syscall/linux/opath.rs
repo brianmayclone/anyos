@@ -214,7 +214,10 @@ pub(super) fn child_directory(fd: u32, name: &str, flags: u64) -> Result<u32, i3
         return Err(ENOSYS);
     }
     let mut path = linux_join_path(&base, "");
-    case_names::push(case_names::of(&root).as_deref(), &root, &mut path, name, case_names::marked(&base));
+    let (start, name) = (path.len(), visible_to_native(&root, name));
+    case_names::push(case_names::of(&root).as_deref(), &root, &mut path, &name, case_names::marked(&base));
+    // Never another folder whose name differs in letter case. An error shows below.
+    let _ = case_names::exactly(&mut path, start, &name);
     // The disk spelling alone cannot represent a redirected Linux folder.
     let visible = linux_strip_rootfs(&path);
     if linux_translate_absolute_path(&visible) != path || !tmpfs::native_path(&path) {

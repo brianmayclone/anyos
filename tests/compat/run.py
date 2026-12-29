@@ -91,6 +91,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
     shutil.copyfile(HERE / "planned_tasks.sh", opt / "planned_tasks.sh")
     shutil.copyfile(HERE / "linux_restart.sh", opt / "linux_restart.sh")
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
+    (opt / "case-found").mkdir()  # as another program of anyOS leaves it
+    (opt / "case-found/foo.~0~").write_text("L")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for name in ("linux_x11_fullscreen", "linux_x11_embed"):
@@ -103,7 +105,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                 "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_restart_io", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_proc_fd_stat", "linux_nameless", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot", "linux_fork_dontneed",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_leader", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
-                "linux_table_registers", "linux_fork_storm", "linux_dontfork", "linux_open_limit"):
+                "linux_table_registers", "linux_fork_storm", "linux_dontfork", "linux_open_limit", "linux_case_new"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", "-pthread", HERE / "linux_sysv.c",
@@ -1149,6 +1151,13 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                     guest.passes(b"linux_hard_link: PASS", "lxe run /opt/linux_hard_link " + mode,
                                  "hard links: " + mode)
                 if not args.pressure:
+                    guest.passes(b"linux_case_new: PASS", "lxe run /opt/linux_case_new" + (" again" if reboot else ""),
+                                 "files whose names differ only in letter case")
+                    if not reboot:
+                        guest.passes(b"linux_case_new: PASS user", "lxe run --user /opt/linux_case_new user",
+                                     "the same for files of an ordinary user")
+                        guest.passes(b"linux_case_new: PASS found", "lxe run /opt/linux_case_new found /opt/case-found",
+                                     "a file that was there with the name of a second one")
                     guest.passes(b"linux_restart: PASS", "lxe run /bin/sh /opt/linux_restart.sh " + ("check" if reboot else "leave"),
                                  "temporary files and process numbers after a restart")
                 # It returns 0 only on success. Leaves the file for the next boot.

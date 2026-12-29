@@ -13,6 +13,8 @@ def main():
     cli = parser()
     cli.add_argument("--check-readlink", action="store_true",
                      help="check the stored symlink target before and after the upgrade (#2410)")
+    cli.add_argument("--check-mutations", action="store_true",
+                     help="check directory rename and exclusive creation in the package (#2410)")
     args = cli.parse_args()
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
@@ -29,6 +31,7 @@ def main():
     (contents / "opt/early").write_text("new payload")
     target = "usr/share/caseprobe/include"
     (contents / target).mkdir(parents=True)
+    (contents / target).chmod(0o755)  # as in packages of Debian, whatever the umask here
     (contents / target / "Xpaint.h").write_bytes(b"A" * 623)
     (contents / target / "xpaint.h").write_bytes(b"B" * 4490)
     # Files of coreutils with the same names in other letters stay as they are.
@@ -73,8 +76,12 @@ def main():
         inject_esp_kernel((base / "anyos-uefi.img").resolve(), disk, args.kernel.resolve())
     with boot(args, disk, fresh=True, online=False) as guest:
         install = "lxe apt install -y caseprobe"
-        for _ in range(2):  # again over the files of the first time
+        for attempt in range(2):  # again over the files of the first time
             guest.command(install)
+            if args.check_mutations and attempt == 0:
+                guest.passes(b"linux_case_names: PASS mutations",
+                             "lxe run /opt/linux_case_names /usr/share/caseprobe --mutations",
+                             "move package directory and create another spelling")
             install = f"lxe pkg install {cache}/caseprobe_1_caseprobe.deb"
             assert b"PASS" in guest.command(f"lxe run /opt/linux_case_names /{target}")
             for name in ("head", "sort"):

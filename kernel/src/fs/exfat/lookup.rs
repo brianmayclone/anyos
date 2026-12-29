@@ -28,6 +28,18 @@ impl Missed {
     }
 }
 
+/// Names are found in any letter case. This tells whether two that mean the
+/// same file are written the same way: a bit for every small letter. A name
+/// that is longer has the highest bit, and equal ones can still differ.
+pub(super) fn spelling(units: impl Iterator<Item = u16>) -> u128 {
+    units.enumerate().fold(0, |bits, (at, unit)| match at {
+        0..127 => bits | u128::from((0x61..=0x7A).contains(&unit)) << at,
+        _ => bits | LONG,
+    })
+}
+
+const LONG: u128 = 1 << 127;
+
 impl ExFatFs {
     pub(super) fn entry_named(&self, dir: u32, name: &str) -> Result<Option<FoundEntry>, FsError> {
         if let Some(found) = self.dir_cache_lookup(dir, name) {
@@ -51,6 +63,32 @@ impl ExFatFs {
             }
         }
         Ok(found)
+    }
+
+    /// What the VFS learns about an entry beside its type, see `case_pairs`.
+    pub(super) fn marks_of(&self, found: &FoundEntry, dir: u32, name: &str) -> u8 {
+        let other = self.spelled_otherwise(found, dir, name);
+        case_pairs::marks(found.attributes) | if other { case_pairs::OTHER_CASE } else { 0 }
+    }
+
+    /// Whether the name of the entry differs from this one in letter case. Also
+    /// if the disk does not answer: a program must not write to a wrong file.
+    pub(crate) fn other_case(&self, dir: u32, name: &str) -> bool {
+        self.entry_named(dir, name).map_or(true, |found| found.is_some_and(|found| self.spelled_otherwise(&found, dir, name)))
+    }
+
+    fn spelled_otherwise(&self, found: &FoundEntry, dir: u32, name: &str) -> bool {
+        let wanted = spelling(name.encode_utf16());
+        if found.spelling != wanted {
+            return true;
+        }
+        wanted & LONG != 0 && !self.read_dir_raw(dir).is_ok_and(|raw| {
+            self.find_entry_in_buf(&raw, name).is_some_and(|entry| {
+                let at = entry.file_entry_offset;
+                let on_disk = Self::collect_name(&raw, at, entry.secondary_count, raw[at + 35].into());
+                on_disk.into_iter().map(allowed_unit).eq(name.encode_utf16().map(allowed_unit))
+            })
+        })
     }
 
     /// A change that failed on the disk can have happened in part. Forget what

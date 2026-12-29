@@ -343,9 +343,27 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
             return open_tty(linux_flags);
         }
     }
-    let change = file_flags.create.then(|| NameChange::begin(&[&resolved_path]));
-    let opened = crate::fs::vfs::open_posix(&resolved_path, file_flags, mode);
+    let change = match file_flags.create.then(|| NameChange::creating(&[&resolved_path])).transpose() {
+        Ok(change) => change,
+        Err(errno) => return linux_err(errno),
+    };
+    let mut opened = if file_flags.create && case_names::apart(&resolved_path) {
+        crate::fs::vfs::exact::open(&resolved_path, file_flags, mode)
+    } else {
+        crate::fs::vfs::open_posix(&resolved_path, file_flags, mode)
+    };
     drop(change);
+    if matches!(opened, Err(crate::fs::vfs::FsError::AlreadyExists)) {
+        // Another program was faster with a name that differs in letter case.
+        if let Some(path) = case_names::stored_path(&resolved_path) {
+            resolved_path = path;
+            let _names = match NameChange::creating(&[&resolved_path]) {
+                Ok(names) => names,
+                Err(errno) => return linux_err(errno),
+            };
+            opened = crate::fs::vfs::exact::open(&resolved_path, file_flags, mode);
+        }
+    }
     let global_id = match opened {
         Ok(id) => id,
         Err(e) => {
@@ -1017,7 +1035,7 @@ fn linux_renameat_impl(
         Err(errno) => return linux_err(errno),
     };
     let mut new_path = match linux_translate_at_path(new_dirfd, new_ptr).and_then(namespace_entry) {
-        Ok(path) => path,
+        Ok(path) => case_names::respelled(&old_path, path),
         Err(errno) => return linux_err(errno),
     };
     if let Some(own) = case_names::own_place_after(&old_path, &new_path) {
@@ -1041,7 +1059,11 @@ fn linux_renameat_impl(
     {
         return exists_already(&new_path);
     }
-    let _names = NameChange::begin(&[&old_path, &new_path]);
+    if let Err(errno) = case_names::moving(&old_path) { return linux_err(errno); }
+    let _names = match NameChange::creating(&[&old_path, &new_path]) {
+        Ok(names) => names,
+        Err(errno) => return linux_err(errno),
+    };
     let replaced = opath::Leaving::before(&new_path);
     #[cfg(target_arch = "x86_64")]
     let renamed = crate::fs::vfs::shm::rename(&old_path, &new_path);
@@ -1122,7 +1144,10 @@ fn link_file(old_path: &str, new_path: &str, nofollow: bool) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     if mounts::crosses_mount(&old_resolved, &new_resolved) || tmpfs::different_volumes(&old_resolved, &new_resolved) { return linux_err(18); }
-    let _names = NameChange::begin(&[new_path, &new_resolved]);
+    let _names = match NameChange::creating(&[new_path, &new_resolved]) {
+        Ok(names) => names,
+        Err(errno) => return linux_err(errno),
+    };
     // A copy would break inode identity and charge the mount twice.
     if let Some((volume, _)) = tmpfs::volume(&old_resolved) {
         return match volume.link_file(&old_resolved, &new_resolved) {
@@ -1271,7 +1296,10 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
     if fifo::metadata(link_path).is_some() || socket::unix::metadata(link_path).is_some() {
         return linux_err(EEXIST);
     }
-    let names = NameChange::begin(&[link_path]);
+    let names = match NameChange::creating(&[link_path]) {
+        Ok(names) => names,
+        Err(errno) => return linux_err(errno),
+    };
     match crate::fs::vfs::create_symlink(link_path, target) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(link_path);
@@ -1317,7 +1345,10 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
     if fifo::metadata(&resolved).is_some() || socket::unix::metadata(&resolved).is_some() {
         return linux_err(EEXIST);
     }
-    let _names = NameChange::begin(&[path, &resolved]);
+    let _names = match NameChange::creating(&[path, &resolved]) {
+        Ok(names) => names,
+        Err(errno) => return linux_err(errno),
+    };
     match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
         Ok(()) => {
             socket::unix::new_folder(&resolved);
@@ -2255,8 +2286,9 @@ fn directory_listing(
         }
         listing.push((name, kind, ino));
     }
-    listing.extend(pipes.into_iter().map(|(name, ino)| (name, 1, Some(ino as u64))));
-    listing.extend(sockets.into_iter().map(|(name, ino)| (name, 12, Some(ino as u64))));
+    let shown = |mut name: String| { name.truncate(case_names::shown(&name).len()); name };
+    listing.extend(pipes.into_iter().map(|(name, ino)| (shown(name), 1, Some(ino as u64))));
+    listing.extend(sockets.into_iter().map(|(name, ino)| (shown(name), 12, Some(ino as u64))));
     let listing = alloc::sync::Arc::new(listing);
     crate::fs::vfs::set_listing(global_id, listing.clone());
     Ok((path, listing))

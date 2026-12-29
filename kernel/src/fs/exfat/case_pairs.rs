@@ -6,6 +6,8 @@ use super::*;
 const ATTR_CASE_PAIRS: u16 = 0x1000;
 /// The same for the VFS, beside the DOS bits.
 pub(crate) const CASE_PAIRS: u8 = 0x80;
+/// Not stored: the lookup used another letter case than the entry.
+pub(crate) const OTHER_CASE: u8 = 0x40;
 
 pub(super) fn marks(attributes: u16) -> u8 {
     let pairs = attributes & ATTR_CASE_PAIRS != 0;
