@@ -287,6 +287,14 @@ capture had no internal gaps. Its active span was 24.011896 s. Both VLC
 exits returned zero and guest diagnostics passed. The frame samples
 show movement but do not measure audio and video synchronization.
 
+The audio-only repeat used the same 1,035 AAC packets and timestamps.
+The 24.182667 s capture contained no internal gaps. Its last 15,246
+stereo frames (317.625 ms) were silent. The active span of 23.865042 s
+fell 135 ms short of the 24 s target, outside the shared check's 30 ms
+tolerance. Both VLC exits returned zero and guest diagnostics passed,
+but the duration check failed. The recording alone cannot distinguish
+a timing change from omitted audio.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
