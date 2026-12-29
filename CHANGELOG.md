@@ -2,7 +2,9 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## Next version
+## 0.6.8798 (2026-12-29)
+
+Focus: Extend. Android from its free sources, more games, and new drivers to try ([how releases follow each other](docs/releases.md)).
 
 ### Desktop and apps
 
@@ -30,18 +32,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Downloads on RTL8139C+ adapters can continue past the first 64 transmitted frames.
 - `ifconfig --health` shows network activity over three seconds without listing network addresses.
 
-### Startup and battery
-
-- AMD systems can finish starting when the processor blocks access to its clock controls.
-- On Intel HWP and AMD CPPC systems, the balanced profile adjusts CPU speed requests to workload, battery use and temperature. Run `sysinfo --power` to see the current settings.
-- On supported Intel and AMD processors without HWP or CPPC, anyOS can use SpeedStep or AMD P-states to adjust CPU speed.
-- `sysinfo --sensors` shows available CPU, chipset and NVMe temperatures and fan readings.
-- Removing a battery no longer appears as a sudden rise in power use.
-
-## 0.6.8685 (2026-12-29)
-
-Focus: Extend. Android from its free sources, more games, and new drivers to try ([how releases follow each other](docs/releases.md)).
-
 ### Android
 
 - **Android apps are back on x86-64.** Install them from the Store or open a signed APK in Finder. anyOS now includes Android 14 built from source.
@@ -51,6 +41,8 @@ Focus: Extend. Android from its free sources, more games, and new drivers to try
 
 ### Games
 
+- **Forger** opens its campaign with a flight through the valley and a narrator, always with subtitles. The orders of the campaign ask for much less, new campaigns start in green or cool country with coal near the station, and people in the village help you when you get stuck. Spoken recordings come with the versions for other systems, not with anyOS yet.
+- To play Forger together, every computer needs protocol 43: this version of anyOS, or Forger 0.6 elsewhere.
 - New **Forger** worlds have volcanoes, flowing lava and limestone caves. Lava cut off from its source flows downhill without multiplying. Rain fills new trenches. A roof keeps them dry, and an outlet drains them. Forger leaves older saves untouched if it cannot verify a backup before converting them.
 - Tame spiders, search your bag or change seasons with commands like `/season winter`. Campaign tasks stay visible beside the map.
 - **Endless Sky** for Windows reached its menu on [all 20 restarts](docs/wxe/everyday-apps.md#restart-comparison-on-anyos-068213). A separate test confirmed that it saved the landing location and payment despite warnings about missing identifiers. **OpenTTD 16.0** reopened saved maps after a cold boot. In **ClassiCube**, we started single-player from the launcher using the Inter font.
@@ -88,14 +80,19 @@ Focus: Extend. Android from its free sources, more games, and new drivers to try
 - In **Linux** apps, Ctrl+left click opens the xterm menu without closing the terminal. The xclock app supports analog and digital clocks. Apps can draw dashed lines and rectangles. LibreOffice Calc reopened an ODS spreadsheet and recalculated its formula.
 - In a Linux OBS Studio test, **Stop Recording** saved the screen recording with line input. Ctrl+C left an incomplete file. In VM tests, audio in the Linux version of VLC sometimes cut out.
 
-### Battery and idle activity
+### Startup, battery and sensors
 
+- AMD systems can finish starting when the processor blocks access to its clock controls.
+- On Intel HWP and AMD CPPC systems, the balanced profile adjusts CPU speed requests to workload, battery use and temperature. Run `sysinfo --power` to see the current settings.
+- On supported Intel and AMD processors without HWP or CPPC, anyOS can use SpeedStep or AMD P-states to adjust CPU speed.
+- `sysinfo --sensors` shows available CPU, chipset and NVMe temperatures and fan readings.
+- Removing a battery no longer appears as a sudden rise in power use.
 - More laptops show the remaining battery charge. Surf on x86-64 now waits for incoming HTTPS data without checking every 10 milliseconds.
 - The print, keyring and Linux services woke up **82% less often** in a [five-minute idle VM test](tests/services/README.md). Their first response after a pause took longer. We did not measure battery life.
 
 ### Other fixes and tools
 
-- The system no longer stops responding when the thread that reads and writes a SATA disk changes processors just before it goes to sleep.
+- The system no longer stops responding when a program crashes while it writes to a SATA disk, or when the thread that serves the disk changes processors just before it goes to sleep.
 - Menus cover the text beneath them and use consistent icons for common commands. Long suggestions and keyboard selections stay inside their fields.
 - The desktop retries loading the saved display scale before login. Scrolling over a drawing area no longer sends an extra mouse press.
 - Paint opens files whose paths contain spaces or umlauts. Markdown Viewer keeps headings, tables and code blocks readable in narrow windows.
