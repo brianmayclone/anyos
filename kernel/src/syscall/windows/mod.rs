@@ -676,9 +676,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         stalls::enter(pd, nr, a1, a2);
     }
 
-    // Keep the pre-crash sequence visible without serializing every tick
-    // of an idle GUI thread on the serial port. A zero-timeout handle
-    // probe can run on every message poll. Sample blocking waits.
+    // Count calls before gating individual lines so summaries remain available.
     if crate::drivers::serial::is_verbose() && !matches!(
         nr,
         WXE_PRIV_HEAP_ALLOC..=WXE_PRIV_HEAP_SIZE
@@ -695,7 +693,9 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
             | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
-    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1, a2) {
+    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1, a2)
+        && crate::boot::WXE_TRACE.load(core::sync::atomic::Ordering::Relaxed)
+    {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,

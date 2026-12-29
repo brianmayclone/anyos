@@ -19,9 +19,9 @@ import time
 import threading
 
 try:
-    from .serial_log import serial_log
+    from .serial_log import serial_log, stage_log_control
 except ImportError:  # not imported as a part of the package
-    from serial_log import serial_log
+    from serial_log import serial_log, stage_log_control
 
 HERE = Path(__file__).resolve().parent
 HELD_TIME = 1700000000  # Last change of the file in the test packages.
@@ -115,11 +115,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-fno-stack-protector", HERE / "linux_open_limit32.c", "-o", opt / "linux_open_limit32"], check=True)
     repo = HERE.parents[1]
     for detailed, name in enumerate(("quiet", "loud")):
-        subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
-                        "-I", repo / "include", f"-DDETAILED={detailed}", "-c", HERE / "native-log.c",
-                        "-o", work / "native.o"], check=True)
-        subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
-                        work / "native.o", "-o", root / f"System/bin/{name}"], check=True)
+        stage_log_control(root, work, name, detailed)
     for bits in (32, 64):
         (root / f"System/etc/quiet-locks{bits}").write_text(
             f"quiet\nwxe run /System/bin/locks{bits}.exe > /tmp/locks{bits} && echo locks passed >> /tmp/locks{bits}\n"

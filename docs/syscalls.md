@@ -853,7 +853,7 @@ Terminal "bg" → send_signal(tid, SIGCONT=18)
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 282 | `shutdown` | cmd | — | Power management. cmd: 0=shutdown, 1=reboot. Add 2 if the caller has drawn the last picture itself |
-| 283 | `set_serial_verbose` | enable | 0 | Enable (1) or disable (0) verbose serial output, or ask (2) whether it is enabled. When enabled, driver and subsystem debug messages are printed to serial console |
+| 283 | `set_serial_verbose` | enable | 0 | Enable (1) or disable (0) verbose serial output, or ask (2) whether it is enabled. Mode 3 enables verbosity and sampled individual WXE service records. Mode 4 ends those records without changing verbosity. The x86 boot option `wxe_trace` also enables mode 3. Routine `wxe svc` lines default to off. Verbose summaries and error diagnostics keep their previous behavior. |
 
 ## Debug / Trace
 

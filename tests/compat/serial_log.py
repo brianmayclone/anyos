@@ -14,6 +14,7 @@ import os
 import queue
 import select
 import signal
+import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -92,3 +93,14 @@ def serial_log(log):
             os.close(pipe)
         if errors:
             raise errors[0]
+
+
+def stage_log_control(root, work, name, detailed):
+    """Build the native serial control for one authorized guest test."""
+    here = Path(__file__).resolve().parent
+    repo = here.parents[1]
+    subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
+                    "-I", repo / "include", f"-DDETAILED={detailed}", "-c", here / "native-log.c",
+                    "-o", work / "native.o"], check=True)
+    subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
+                    work / "native.o", "-o", root / f"System/bin/{name}"], check=True)

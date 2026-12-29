@@ -64,6 +64,9 @@ pub static SETUP_MODE: AtomicBool = AtomicBool::new(false);
 /// for the Phase 4b run-queue lock split. Opt-in only; never runs by default.
 pub static SCHED_STRESS: AtomicBool = AtomicBool::new(false);
 
+/// Include sampled per-call records in verbose Windows service diagnostics.
+pub static WXE_TRACE: AtomicBool = AtomicBool::new(false);
+
 /// Get the boot mode (0 = BIOS, 1 = UEFI).
 pub fn boot_mode() -> u8 {
     BOOT_MODE.load(Ordering::Relaxed)

@@ -9,13 +9,14 @@ import subprocess
 import tempfile
 
 from linux_gui import boot
-from run import check, stage_image
+from run import stage_log_control, check, stage_image
 
 HERE = Path(__file__).resolve().parent
 
 
 def stage(root, disk, build):
     shutil.copytree(build / "sysroot", root, symlinks=True)
+    stage_log_control(root, disk.parent, "wxetrace", 3)
     for script, binary in (("build-pe.sh", "hello.exe"), ("build-pe32.sh", "i386.exe")):
         subprocess.run([HERE / script, root / "System/bin" / binary], check=True)
     with (disk.parent / "stage.log").open("w") as log:
@@ -32,6 +33,7 @@ def verify(args, disk, gpu):
     config.output.mkdir()
     config.host_gpu = gpu
     with boot(config, disk, fresh=True) as guest:
+        guest.command("wxetrace")
         guest.command("wxe setup")
         if gpu:
             info = guest.command("gpuinfo --grid", 120)

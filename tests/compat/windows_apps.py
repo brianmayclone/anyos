@@ -15,7 +15,7 @@ import zipfile
 from PIL import Image, ImageChops
 from common_base import overlay
 from qmp_mouse import pointer
-from run import Guest, check
+from run import stage_log_control, Guest, check
 
 APPS = ("notepad", "wordpad", "calculator", "minipaint")
 FINISHED = rb"wxe run: process \d+ exited with|\[FATAL\]|EXCEPTION:|PANIC"
@@ -92,6 +92,7 @@ def image(args, work, apps):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         root = Path(tmp) / "fixtures"
         (root / "System/bin").mkdir(parents=True)
+        stage_log_control(root, Path(tmp), "wxetrace", 3)
         for app in apps:
             dest = root / f"System/bin/{app}.exe"
             if app == "pathprobe":
@@ -445,6 +446,7 @@ def run_app(args, disk, app):
                 sock.connect(path)
                 guest = Guest(proc, sock, log, args.tcg)
                 guest.login(False)
+                guest.command("wxetrace")
                 check(b"wxe: ready at" in guest.command("wxe setup"), "wxe setup failed")
                 editor = app in ("notepad", "wordpad")
                 if args.guard_documents and editor:

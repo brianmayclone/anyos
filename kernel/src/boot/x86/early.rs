@@ -93,6 +93,10 @@ fn parse_boot_params(boot_info: &BootInfo) {
                     SETUP_MODE.store(true, Ordering::Relaxed);
                     serial_println!("Setup mode enabled (ISO installer)");
                 }
+                "wxe_trace" => {
+                    crate::boot::WXE_TRACE.store(true, Ordering::Relaxed);
+                    crate::drivers::serial::set_verbose(true);
+                }
                 "lxe_trace" | "lxetrace" => {
                     crate::syscall::linux::set_trace_enabled(true);
                     serial_println!("LXE syscall trace enabled via boot params");
