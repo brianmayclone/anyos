@@ -55,6 +55,12 @@ mod task {
         pub fn current_tid() -> u32 {
             1
         }
+        pub fn try_wake_thread(_: u32) -> bool {
+            true
+        }
+        pub fn deferred_wake(_: u32) {}
+        pub fn prepare_to_block_until(_: u32) {}
+        pub fn schedule() {}
     }
 }
 
@@ -177,6 +183,7 @@ mod ethernet {
 }
 
 trait NetworkDriver: Send {
+    fn place(&self) -> Option<(u8, u8, u8)>;
     fn name(&self) -> &str;
     fn transmit(&mut self, data: &[u8]) -> bool;
     fn get_mac(&self) -> [u8; 6];
