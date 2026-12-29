@@ -117,6 +117,12 @@ The default values under `PowderToySave\shell\open\command` and
 and the respective arguments `"file://%1"` and `"%1"` were present, but
 the executable path was empty.
 
+A second fresh guest reproduced both empty paths. Both installations
+created a 206-byte `The Powder Toy.lnk` in the Start menu. In the second
+guest, a separate process loaded the shortcut with `IPersistFile::Load`,
+but `IShellLinkW::GetPath` returned `S_FALSE` (1). We did not launch the
+shortcut or open a file through the shell.
+
 The [game's path lookup](https://github.com/The-Powder-Toy/The-Powder-Toy/blob/v100.1.400/src/common/platform/Windows.cpp#L199-L216)
 starts with a one-character buffer for `GetModuleFileNameW` and retries
 on `ERROR_INSUFFICIENT_BUFFER`. We did not trace that call in the game.
