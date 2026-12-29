@@ -312,6 +312,8 @@ After a [division by zero](wxe/ui.md#processor-fault-in-the-first-window-thread)
 both hosts also exited cleanly and the Windows parent read `0xc0000094`.
 With [tray icons on both threads](wxe/ui.md#tray-icons-on-separate-ui-threads),
 only the worker icon disappeared on normal return. A process fault removed both.
+On both widths the surviving icon delivered left clicks to the main window
+before and after its color changed.
 
 On 0.6.8213 the [child creation probe](wxe/dlls.md#child-windows-across-threads) passed both same-thread cases on PE32. A worker creating a child of the main thread’s window got error 1400 before opening its own window and 1407 afterwards. PE32+ passed all four cases (#2452).
 

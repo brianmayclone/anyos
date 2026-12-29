@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|sibling|raise|divide|tray|tray-divide]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
@@ -11,6 +11,7 @@ case ${3:-destruction} in
     raise) probe=windows_ui_sibling.c; defines=(-DSIBLING_RAISE) ;;
     divide) probe=windows_ui_sibling.c; defines=(-DSIBLING_DIVIDE) ;;
     tray) probe=windows_ui_sibling.c; defines=(-DSIBLING_TRAY) ;;
+    tray-click) probe=windows_ui_sibling.c; defines=(-DSIBLING_TRAY -DSIBLING_CLICK) ;;
     tray-divide) probe=windows_ui_sibling.c; defines=(-DSIBLING_TRAY -DSIBLING_DIVIDE) ;;
     *) echo "Unknown thread test" >&2; exit 2 ;;
 esac

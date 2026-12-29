@@ -51,9 +51,21 @@ static void notify(HWND h, DWORD op, DWORD argb) {
     DWORD color[256];
     for (unsigned i = 0; i < 256; ++i) color[i] = argb;
     data.uFlags = NIF_ICON;
+#ifdef SIBLING_CLICK
+    if (op == NIM_ADD) {
+        data.uFlags |= NIF_MESSAGE;
+        data.uCallbackMessage = WM_APP + 17;
+    }
+#endif
     data.hIcon = CreateIcon(NULL, 16, 16, 1, 32, mask, (BYTE *)color);
     CHECK(data.hIcon && Shell_NotifyIconW(op, &data));
     CHECK(DestroyIcon(data.hIcon));
+#ifdef SIBLING_CLICK
+    if (op == NIM_ADD) {
+        data.uVersion = NOTIFYICON_VERSION_4;
+        CHECK(Shell_NotifyIconW(NIM_SETVERSION, &data));
+    }
+#endif
 }
 #endif
 
@@ -80,6 +92,28 @@ static DWORD WINAPI owner(void *arg) {
     return 37;
 #endif
 }
+
+#ifdef SIBLING_CLICK
+static void click(HWND window, const char *marker) {
+    const UINT events[] = {WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT};
+    DWORD start = GetTickCount();
+    unsigned seen = 0;
+    pump(500);
+    OutputDebugStringA(marker);
+    while (seen < 3) {
+        MSG m;
+        CHECK(GetTickCount() - start < 15000);
+        if (!PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            Sleep(10);
+        } else if (m.message == WM_APP + 17) {
+            CHECK(m.hwnd == window && HIWORD(m.lParam) == 17);
+            CHECK(LOWORD(m.lParam) == events[seen]);
+            CHECK(LOWORD(m.wParam) != 0 && HIWORD(m.wParam) < 32);
+            ++seen;
+        } else DispatchMessageW(&m);
+    }
+}
+#endif
 
 static void capture(const char *marker) {
     pump(500);
@@ -139,13 +173,21 @@ int main(void) {
     DWORD code;
     CHECK(GetExitCodeThread(thread, &code) && code == 37);
     CHECK(CloseHandle(thread) && CloseHandle(ready) && CloseHandle(finish));
+#ifdef SIBLING_CLICK
+    click(h, "SIBLING_ALONE\n");
+#else
     capture("SIBLING_ALONE\n");
+#endif
     CHECK(IsWindowVisible(h) && GetWindowThreadProcessId(h, NULL) == GetCurrentThreadId());
     paint(h, RGB(40, 90, 210));
 #ifdef SIBLING_TRAY
     notify(h, NIM_MODIFY, 0xff285ad2);
 #endif
+#ifdef SIBLING_CLICK
+    click(h, "SIBLING_REPAINT\n");
+#else
     capture("SIBLING_REPAINT\n");
+#endif
 #ifdef SIBLING_TRAY
     notify(h, NIM_DELETE, 0);
 #endif

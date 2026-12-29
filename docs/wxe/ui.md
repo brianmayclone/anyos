@@ -209,6 +209,22 @@ The normal return run logged a 214 ms PRIMARY_WIFI spin timeout during
 the PE32+ case (#2563) and desktop stalls of 454 and 440 ms. The fault
 run logged stalls of 412, 406 and 406 ms before the first popup.
 
+A separate run on the same clean build checked version 4 callbacks after
+the worker returned. Build both programs with
+
+```sh
+bash tests/compat/build-pe-child-thread.sh click32.exe click64.exe tray-click
+```
+
+Run each without arguments. Left-click the surviving icon once at
+`SIBLING_ALONE` and again at `SIBLING_REPAINT` within 15 seconds of each
+stage. The guest received pointer input at (946, 12) on green and then
+blue. On PE32 and PE32+ the main window received `WM_LBUTTONDOWN`,
+`WM_LBUTTONUP` and `NIN_SELECT` in order for ID 17 both times. The probe
+checks a nonzero x coordinate and y below 32. Both programs and all
+eight native hosts exited 0. This covers left clicks after normal thread
+return, with no timing measurement.
+
 ## Display scaling
 
 Run `wxe init` after upgrading to regenerate USER32, GDI32 and wxegdi.
