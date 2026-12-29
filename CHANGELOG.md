@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail waits for IMAP confirmation before treating a message as saved on the server (#2643).
+
 - Clicking a radio button in Surf focuses it before the click handler runs. Arrow keys then move within its group (#2640).
 
 - In Surf, Tab enters a radio group at the selected option. Arrow keys move the selection within that group and skip disabled options (#2635).

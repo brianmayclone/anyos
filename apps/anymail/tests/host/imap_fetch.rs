@@ -39,9 +39,13 @@ mod tcp_stream {
             // Mutation tests interleave expected commands with replies.
             // Any extra command after a rejection fails immediately.
             if self.0.starts_with(b"> ") {
+                self.0.drain(..2);
                 let expected = self.recv_line()?;
-                assert_eq!(&expected[2..], cmd);
+                assert_eq!(expected, cmd);
                 return Ok(());
+            }
+            if cmd.is_empty() && self.0.starts_with(b"! end") {
+                return Err(ConnError::Eof);
             }
             assert!(
                 cmd == "A0001 CAPABILITY"
@@ -56,6 +60,10 @@ mod tcp_stream {
             self.recv_line_with_end().map(|(line, _)| line)
         }
         pub fn recv_line_with_end(&mut self) -> Result<(String, bool), ConnError> {
+            assert!(
+                !self.0.starts_with(b"> "),
+                "expected a write before reading"
+            );
             // Match the socket adapter: a TLS EOF or the length limit
             // can return bytes without a terminating line feed.
             if self.0.is_empty() {
@@ -78,8 +86,23 @@ mod tcp_stream {
             Ok(self.0.drain(..n.min(self.0.len())).collect())
         }
         pub fn close(&mut self) {}
-        pub fn send_all(&self, _: &[u8]) -> Result<(), ConnError> {
-            unreachable!()
+        pub fn send_all(&mut self, data: &[u8]) -> Result<(), ConnError> {
+            // Model a transport that accepted a prefix before disconnecting.
+            // Any retry must fail the next expected-write check.
+            if self.0.starts_with(b"! partial ") {
+                self.0.drain(..10);
+                assert!(!self.0.is_empty() && self.0.len() < data.len());
+                assert!(data.starts_with(&self.0));
+                self.0.clear();
+                return Err(ConnError::Eof);
+            }
+            if self.0.starts_with(b"! write") {
+                return Err(ConnError::Eof);
+            }
+            assert!(self.0.starts_with(b"> bytes "));
+            self.0.drain(..8);
+            assert_eq!(self.recv_exact(data.len())?, data);
+            Ok(())
         }
         pub fn wait_readable(&self, _: u32) -> Result<bool, ConnError> {
             unreachable!()
@@ -920,4 +943,108 @@ fn folder_updates_drop_interrupted_responses() {
             assert!(client.selected_folder.is_none());
         });
     }
+}
+
+const APPEND_DATA: &str = "ä\r\nA0002 OK body\r\n\0";
+
+fn append_client(wire: &str) -> imap::ImapClient {
+    let mut client = mailbox(&format!(
+        "> A0002 APPEND \"Sent Mail\" (\\Seen) {{{}}}\r\n{wire}",
+        APPEND_DATA.len()
+    ));
+    client.selected_folder = Some("INBOX".into());
+    client
+}
+
+fn append_test_message(client: &mut imap::ImapClient) -> Result<(), imap::ImapError> {
+    client.append("Sent Mail", "\\Seen", APPEND_DATA.as_bytes())
+}
+
+fn append_exchange(status: &str) -> String {
+    format!("+ ready\r\n> bytes {APPEND_DATA}> \r\n{status}")
+}
+
+#[test]
+fn append_allows_notifications_before_and_after_the_literal() {
+    let wire = append_exchange("* 9 EXISTS\r\nA0002 OK saved\r\n");
+    let mut client = append_client(&format!("* 8 EXISTS\r\n{wire}"));
+    append_test_message(&mut client).unwrap();
+    assert!(client.is_connected());
+}
+
+#[test]
+fn append_checks_the_exact_tag() {
+    let mut client = append_client(&append_exchange("A00020 OK other\r\nA0002 NO refused\r\n"));
+    assert!(
+        matches!(append_test_message(&mut client), Err(imap::ImapError::ServerError(line)) if line == "A0002 NO refused")
+    );
+}
+
+#[test]
+fn append_ignores_status_words_in_success_text() {
+    let mut client = append_client(&append_exchange("A0002 ok [APPENDUID 4 9] NO error\r\n"));
+    append_test_message(&mut client).unwrap();
+}
+
+#[test]
+fn append_preserves_selection_after_completed_rejections() {
+    for reply in ["A0002 no refused\r\n", "A0002 bAd failed\r\n"] {
+        for wire in [String::from(reply), append_exchange(reply)] {
+            let mut client = append_client(&wire);
+            assert!(matches!(
+                append_test_message(&mut client),
+                Err(imap::ImapError::ServerError(_))
+            ));
+            assert!(client.is_connected());
+            assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
+        }
+    }
+}
+
+#[test]
+fn append_never_writes_before_a_complete_continuation() {
+    for wire in ["+ ready", "+bad\r\n", "* BYE closing\r\n+ ready\r\n"] {
+        let mut client = append_client(wire);
+        assert!(append_test_message(&mut client).is_err());
+        assert!(!client.is_connected());
+        assert!(client.selected_folder.is_none());
+    }
+}
+
+#[test]
+fn append_drops_interrupted_transfers() {
+    for wire in [
+        String::from("+ ready\r\n! write"),
+        String::from("+ ready\r\n! partial ä\r\nA000"),
+        format!("+ ready\r\n> bytes {APPEND_DATA}! end"),
+        append_exchange(""),
+        append_exchange("A0002 OK incomplete"),
+    ] {
+        let mut client = append_client(&wire);
+        assert!(append_test_message(&mut client).is_err());
+        assert!(!client.is_connected());
+        assert!(client.selected_folder.is_none());
+    }
+}
+
+#[test]
+fn append_rejects_a_second_continuation() {
+    let mut client = append_client(&append_exchange("+ again\r\nA0002 OK done\r\n"));
+    assert!(append_test_message(&mut client).is_err());
+    assert!(!client.is_connected());
+}
+
+#[test]
+fn append_needs_a_write_before_success() {
+    let mut client = append_client("A0002 OK premature\r\n");
+    assert!(append_test_message(&mut client).is_err());
+    assert!(!client.is_connected());
+}
+
+#[test]
+fn append_allows_an_empty_message_with_a_bare_continuation() {
+    let mut client =
+        mailbox("> A0002 APPEND \"Drafts\" () {0}\r\n+\r\n> bytes > \r\nA0002 OK saved\r\n");
+    client.append("Drafts", "", b"").unwrap();
+    assert!(client.is_connected());
 }

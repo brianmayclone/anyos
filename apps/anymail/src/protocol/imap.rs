@@ -525,27 +525,29 @@ impl ImapClient {
             flags,
             message.len()
         );
-        let tag = self.next_tag();
-        let tag_str = alloc::format!("A{:04}", tag);
-
-        self.send_tagged(&tag_str, &cmd)?;
-
-        // Server sends continuation request "+"
-        let cont = self.stream_mut()?.recv_line()?;
-        if !cont.starts_with('+') {
-            return Err(ImapError::ServerError(cont));
+        let mut sent = false;
+        self.checked_command(&cmd, |stream, line, complete| {
+            let line = require_line(line, complete)?;
+            // Untagged mailbox updates may arrive on either side of the
+            // continuation. Only a complete continuation permits a write.
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() == Some("*") && fields.next().is_some_and(|s| s.eq_ignore_ascii_case("BYE")) {
+                return Err(ImapError::ServerError(line));
+            }
+            if line.starts_with('+') {
+                if sent || !(line == "+" || line.starts_with("+ ")) {
+                    return Err(ImapError::ParseError(String::from("Unexpected APPEND continuation")));
+                }
+                stream.send_all(message)?;
+                stream.send_line("")?;
+                sent = true;
+            }
+            Ok(())
+        })?;
+        if !sent {
+            self.discard_stream();
+            return Err(ImapError::ParseError(String::from("APPEND completed before message data")));
         }
-
-        // Send literal message data
-        self.stream_mut()?.send_all(message)?;
-        self.stream_mut()?.send_line("")?;
-
-        // Read tagged response
-        let resp = self.read_tagged_response(&tag_str)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-
         Ok(())
     }
 
@@ -648,10 +650,8 @@ impl ImapClient {
         cmd: &str,
         read: impl FnMut(&mut TcpStream, String, bool) -> Result<(), ImapError>,
     ) -> Result<(), ImapError> {
-        let tagged = self.command_each(cmd, TcpStream::recv_line_with_end, read).inspect_err(|_| {
-            self.stream = None;
-            self.selected_folder = None;
-        })?;
+        let tagged = self.command_each(cmd, TcpStream::recv_line_with_end, read)
+            .inspect_err(|_| self.discard_stream())?;
         require_ok(tagged)
     }
 
@@ -678,14 +678,9 @@ impl ImapClient {
         }
     }
 
-    fn read_tagged_response(&mut self, tag: &str) -> Result<String, ImapError> {
-        loop {
-            let line = self.stream_mut()?.recv_line()?;
-            if line.starts_with(tag) {
-                crate::applog::trace(&alloc::format!("IMAP S: {}", line));
-                return Ok(line);
-            }
-        }
+    fn discard_stream(&mut self) {
+        self.stream = None;
+        self.selected_folder = None;
     }
 }
 
