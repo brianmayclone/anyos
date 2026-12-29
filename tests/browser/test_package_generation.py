@@ -128,3 +128,43 @@ class Generations(unittest.TestCase):
         fresh, = self.catalog.choices(TARGET)
         self.assertNotEqual(fresh.generation, self.original.generation)
         self.assertEqual(replace(fresh, generation=self.original.generation), self.original)
+
+    def test_removed_app_id_can_move_to_another_package_before_and_after_reload(self):
+        second = replace(APP, name='replacement')
+        dialog = Dialog(Session(1000, 1), 10, catalog=self.catalog, lifetime=10, clock=lambda: 0)
+        pending = dialog.picker(TARGET)
+        self.assertEqual(self.install(None), 'removed')
+        loaded = Installer(Installations(), deepcopy(self.state))
+        for installer in (self.installer, loaded):
+            with self.subTest(reloaded=installer is loaded):
+                self.assertEqual(installer.change(second.name, lambda: second,
+                                                  lambda _: True, lambda: second), 'installed')
+                fresh, = installer.catalog.choices(TARGET)
+                self.assertEqual(fresh.package, second.name)
+                self.assertNotEqual(fresh.generation, self.original.generation)
+        self.assertIsNone(pending.decide(0, True))
+        self.assertEqual(loaded.catalog.choices(TARGET), self.catalog.choices(TARGET))
+
+    def test_failed_removal_keeps_app_id_reserved_across_reload(self):
+        second = replace(APP, name='replacement')
+        result = self.installer.change(APP.name, lambda: None, lambda _: False, self.fail)
+        self.assertEqual(result, 'blocked')
+        loaded = Installer(Installations(), deepcopy(self.state))
+        self.assertFalse(loaded.restore(APP.name, APP))
+        for installer in (self.installer, loaded):
+            with self.subTest(reloaded=installer is loaded):
+                self.assertEqual(installer.change(second.name, lambda: second,
+                                                  lambda _: True, lambda: second), 'blocked')
+                self.assertNotIn(second.name, installer.state.committed)
+                self.assertEqual(installer.catalog.choices(TARGET), ())
+
+    def test_removal_requires_blocking_and_preserves_unrelated_apps(self):
+        self.assertFalse(self.catalog.remove_package(APP.name))
+        other = Package('other', '1', '/Other', (('B', 'Other', TARGET),))
+        self.assertEqual(self.installer.change(other.name, lambda: other,
+                                              lambda _: True, lambda: other), 'installed')
+        self.assertEqual(self.installer.change(APP.name, lambda: None,
+                                              lambda _: True, self.fail), 'removed')
+        self.assertEqual(set(self.catalog.installed), {'B'})
+        self.assertFalse(self.catalog.publish_install(APP.name, self.original.generation, APP.targets))
+        self.assertEqual([app.app for app in self.catalog.choices(TARGET)], ['B'])

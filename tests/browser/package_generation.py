@@ -55,9 +55,18 @@ class Installer:
         if not save(package):
             return 'blocked'
         if package is None:
+            if not self.catalog.remove_package(name):
+                return 'blocked'
             self.state.committed.pop(name, None)
+            self.state.blocked.remove(name)
             return 'removed'
         if package.name != name or not package.path or package != verify():
+            return 'blocked'
+        # A failed uninstall still owns its IDs, including on cold start
+        # when the blocked package is absent from the live catalog.
+        ids = {app for app, _, _ in package.targets}
+        if any(app in ids for owner, (_, installed) in self.state.committed.items()
+               if owner != name for app, _, _ in installed.targets):
             return 'blocked'
         self.state.serial += 1
         generation = str(self.state.serial)
