@@ -94,6 +94,13 @@ The multiplayer test connects the server and clients in memory. The same
 pit fills and dries on the same ticks with 1,199 distant unloaded digs.
 Unloading a bank pauses the calculation until the bank returns.
 
+A separate host test keeps all 1,200 pits loaded. At 60 steps per second,
+four more pits receive water on each step. Rain stops halfway through
+the five-second round. The last pit records 2.5 seconds of rain and five
+seconds of loss on stone. A second test fills a closed 12 × 8 layer,
+then extends it by one cell without opening the rim. All 97 cells drain
+even as rain continues.
+
 Only newly excavated ground participates. The simulation visits up to four
 cells per step and considers up to 96 connected cells per layer. Larger
 open areas drain. Water rises in whole blocks up to four deep. Frost
