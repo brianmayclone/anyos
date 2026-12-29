@@ -596,3 +596,27 @@ after 155, 64 and 96 ms. The corresponding script opens occurred after
 1770, 1009 and 1191 ms. The open record has no process ID. These intervals
 measure event order only. Visibility time, installation and removal are
 outside the scope of this startup test.
+
+### Comparing visible wizard frames (#2703)
+
+After checking a run's verify-later.png by eye, repeat the same command with
+a fresh output directory and append `--reference /path/to/verify-later.png`.
+This optional mode requires Pillow. Keep the fixture, language, display
+and theme unchanged. The comparison uses the central 480 by 448 RGB pixels
+of the 1024 by 768 desktop. It excludes the clock, dock and leftmost text
+caret in the Inno fixture. A match before
+launch fails the probe.
+
+The host starts its monotonic clock immediately before sending Return.
+After each nonmatching screenshot it waits 150 ms before the next capture.
+The output gives the start of the last nonmatching capture and the end
+of the first matching capture in elapsed host milliseconds. If the first
+post-launch capture matches, the lower bound is zero. Compare before.png
+with match.png. Short-lived intermediate frames can be missed. Sampling
+adds overhead and the guest process timestamps use a different clock.
+
+On clean 5ba6077909d8 the two host samples bracketed the reference match
+at 2833 to 3131 ms for the Inno 6.7.0 PE32 test license page and 5687 to
+5897 ms for the InstallShield demo compatibility notice. Each later frame
+still matched its reference region. Each range covers one launch only.
+These samples do not establish when the controls became responsive.

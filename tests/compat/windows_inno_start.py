@@ -8,6 +8,7 @@ import time
 from common_base import ROOT, overlay
 from linux_gui import boot, parser
 from run import check
+from windows_setup_frame import add_reference, launch
 
 DRIVE = "/System/var/wxe/drive_c/"
 LAUNCHER = rb"\[(\d+)\] wxe spawn: '/System/var/wxe/drive_c/startprobe\.exe' -> T(\d+) \((pe32\+?),"
@@ -32,6 +33,7 @@ def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--fixture", type=Path, required=True, help="trusted interactive test setup EXE")
+    add_reference(cli)
     args = cli.parse_args()
     base = args.base.resolve(strict=True)
     meta = json.loads((base / "manifest.json").read_text())
@@ -47,7 +49,7 @@ def main():
     with boot(args, disk, qmp=str(out / "qmp"), fresh=True, online=False, cpus=4) as guest:
         guest.delay = .07
         guest.command("wxe setup", timeout=120)
-        guest.enter("wxe run " + DRIVE + "startprobe.exe")
+        launch(guest, "wxe run " + DRIVE + "startprobe.exe", args.reference)
         guest.wait(CHILD, timeout=45)
         # No keyboard or mouse input to the wizard. Inspect the screenshots separately.
         guest.screenshot("first")

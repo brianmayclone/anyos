@@ -8,6 +8,7 @@ import time
 from common_base import ROOT, overlay
 from linux_gui import boot, parser
 from run import check
+from windows_setup_frame import add_reference, launch
 
 DISC = "/System/var/wxe/drive_c/Disc/"
 FILES = ("setup.exe", "setup.ini", "setup.inx", "setup.ibt", "engine32.cab",
@@ -36,6 +37,7 @@ def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--media", type=Path, required=True, help="directory with the demo setup.exe")
+    add_reference(cli)
     args = cli.parse_args()
     base = args.base.resolve(strict=True)
     meta = json.loads((base / "manifest.json").read_text())
@@ -57,7 +59,7 @@ def main():
     with boot(args, disk, qmp=str(out / "qmp"), fresh=True, online=False, cpus=4) as guest:
         guest.delay = .07
         guest.command("wxe setup", timeout=120)
-        guest.enter("wxe run " + DISC + "setup.exe")
+        launch(guest, "wxe run " + DISC + "setup.exe", args.reference)
         for _ in range(2):
             guest.wait(START, timeout=60)
         guest.wait(SCRIPT, timeout=60)
