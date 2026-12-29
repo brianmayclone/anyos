@@ -518,6 +518,12 @@ with the shader page fix from `01fb29d60260`. This checks CPU buffer
 operations and the three extension queries. Desktop GL conformance and
 physical GPU sharing remain untested.
 
+A second guest on the same base used its installed libgl. Both the probe
+and the library matched their expected SHA-256 values on the retained disk.
+The probe passed and exited with code 0. The overall run failed because
+the kernel logged a 196 ms wait on `PRIMARY_WIFI` before the probe started
+(#2563). The desktop also reported pauses of 2,501 and 703 ms before launch.
+
 ### Texture Objects
 
 ```rust
