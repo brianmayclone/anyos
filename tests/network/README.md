@@ -214,10 +214,12 @@ Omit `--wire` to run with restricted networking and skip the host echo.
 Whoever polls the network delivers the frames of all programs. A program that
 is ended in the middle of that must not take the network with it.
 `ended_receiver.py` ends four receiving programs in each round and then asks
-for a file again. It reports how often the receive worker took over.
+for a file again. It reports how often the receive worker took over. Both
+tests run on an overlay of `build/common-base/clean`, `--kernel` puts another
+kernel into it.
 
 ```sh
-python3 tests/network/ended_receiver.py --build build --nic e1000 --rounds 500
+python3 tests/network/ended_receiver.py --nic e1000 --rounds 500
 ```
 
 ## Endurance
@@ -228,5 +230,5 @@ byte is compared. Adapters: `virtio-net-pci`, `e1000`, `e1000e`, `igb`,
 `pcnet`, `rtl8139`. No emulator has a RTL8168, so this says nothing about it.
 
 ```sh
-python3 tests/network/soak.py --build build --nic e1000e
+python3 tests/network/soak.py --nic e1000e
 ```

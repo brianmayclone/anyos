@@ -1,6 +1,6 @@
 """End programs while they receive, and check that the network goes on.
 
-    python3 tests/network/ended_receiver.py --build <build or shared base>
+    python3 tests/network/ended_receiver.py [--build build/common-base/clean]
         [--kernel anyos_kernel.elf] [--nic e1000] [--rounds 500]
 """
 
@@ -15,6 +15,7 @@ from probe_disk import Files, make_disk
 
 def main():
     parser = guest_parser(__doc__)
+    parser.set_defaults(build=REPO / "build/common-base/clean")
     parser.add_argument("--rounds", type=int, default=500)
     parser.add_argument("--work", type=Path, default=REPO / "build")
     args = parser.parse_args()

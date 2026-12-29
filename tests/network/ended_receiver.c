@@ -57,7 +57,9 @@ __attribute__((noreturn, used)) static void start(void) {
         uint32_t ids[CHILDREN];
         for (int i = 0; i < CHILDREN; i++) {
             ids[i] = call(SYS_FORK, 0, 0, 0);
-            if (!ids[i]) {
+            if (ids[i] == UINT32_MAX) {
+                failed = 1;
+            } else if (!ids[i]) {
                 /* Without end, until somebody ends it */
                 for (;;)
                     fetch('b');
@@ -65,11 +67,16 @@ __attribute__((noreturn, used)) static void start(void) {
         }
         call(SYS_SLEEP, 20 + round * 7 % 41, 0, 0);
         for (int i = 0; i < CHILDREN; i++) {
+            if (ids[i] == UINT32_MAX)
+                continue;
             call(SYS_KILL, ids[i], 9, 0);
             call(SYS_WAITPID, ids[i], 0, 0);
         }
         /* A second attempt: one frame may be lost with the ended program. */
-        failed = !fetch('s') && !fetch('s');
+        if (failed)
+            report("fork", round + 1);
+        else if (!fetch('s') && !fetch('s'))
+            failed = 1;
         if (failed || round % 100 == 99 || round + 1 == ROUNDS)
             report(failed ? "dead" : "good", round + 1);
     }
