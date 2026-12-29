@@ -49,6 +49,85 @@ The results below distinguish the two paths.
 | [ClassiCube 1.4.0](https://github.com/brianmayclone/anyos/issues/1406) | Win64 ZIP | [Direct single-player launch](#classicube-140) rendered a textured world, accepted mouse and keyboard input and reloaded a saved level. | The [launcher comparison](#classicube-launcher-on-anyos-068375) reached single-player with updated WXE. Multiplayer untested. |
 | [The Powder Toy 100.1.400](https://github.com/brianmayclone/anyos/issues/2584) | Standalone Win64 executable | [Paused and resumed a simulation](#the-powder-toy-1001400), then saved and reloaded dust after a restart. | No audio samples. Both open commands lack the executable path. Shell launch untested. |
 
+### Xonotic 0.8.6 on software VirGL
+
+For [#1453](https://github.com/brianmayclone/anyos/issues/1453) we used
+fresh offline overlays of anyOS 0.6.8685 (`5ba6077909d8`) with WXE from
+`da3eccdccc04`, four virtual CPUs and 4 GiB of RAM. We extracted 25 files
+from the official ZIP, including the Win64 binaries and data packages
+except the separate music package. The selected entries passed ZIP CRC
+checks. We did not verify the full archive.
+
+After `wxe setup` we ran the following command in the guest.
+
+```sh
+wxe run --status /System/var/wxe/drive_c/xon/xonotic.exe -window -width 640 -height 480 -nosound -nojoy +name Tester +cl_allow_uid2name 0 +cl_allow_uidranking 0 +cl_showfps 1 +bot_number 3 +gametype dm +map warfare
+```
+
+In earlier attempts the statistics prompt blocked play, timed inputs
+arrived during loading, and Escape led to spectator mode. In the final
+run we waited for **Join** in the Warfare deathmatch dialog and pressed
+Enter. The game reported that Tester was playing alongside three bots.
+Holding W for 1.4 seconds moved the view down the corridor. With the
+left mouse button held, ammunition fell from 15 to 13 and then 12.
+Escape opened the game menu and Alt+F4 returned to the terminal with
+exit status 0. The terminal reported failures reading and writing player
+statistics in this offline guest.
+
+A horizontal PS/2 input of 60 units left both corridor lights within
+one pixel of their earlier horizontal bounds. This sample does not
+establish camera control. The kernel reported two waits of 195 and
+188 ms at `PRIMARY_WIFI`. The longest desktop stall was 1.997 seconds.
+The relationship between these observations is unknown. This run
+did not measure frame rate or audio.
+
+We repeated the camera check on a fresh overlay with the same WXE,
+replacing `+bot_number 3` with `+bot_number 0 +r_speeds 1`. After joining
+we selected QEMU mouse 2 and sampled the corridor after five seconds.
+We sent horizontal moves of +60, +60, −60 and −60, then eight moves of
++100 and eight of −100. We spaced moves within each burst by 130 ms
+and took a picture two seconds after each of the six groups.
+
+In the 1024×768 captures we counted pixels with all RGB channels above
+200. The ceiling light and two wall lights initially occupied x ranges
+685–717, 609–615 and 786–792. Each horizontal boundary stayed within
+one pixel of its initial value through all six groups and four more
+seconds at rest. Holding W for 1.3 seconds brought the player into a
+different part of the corridor. Escape opened the menu and Alt+F4
+returned status 0. No sustained turn was visible at the sample times.
+We did not trace mouse delivery inside the game or motion between samples.
+
+### SuperTuxKart 1.5 on software VirGL
+
+For [#1452](https://github.com/brianmayclone/anyos/issues/1452) we used
+two fresh offline overlays of anyOS 0.6.8685 (`5ba6077909d8`) with WXE
+from `da3eccdccc04`, four virtual CPUs and 4 GiB of RAM. We extracted
+`data` and `build-x86_64/bin` from the official Windows ZIP, skipping
+OGG and PDB files. All 5,480 selected files passed their ZIP CRC checks.
+We did not verify the full archive or run the installer.
+
+After `wxe setup` we ran `supertuxkart.exe` with `--windowed
+--screensize=800x600 --no-sound --disable-polling --render-driver=gl`.
+In the second guest, clicking **No** at the Internet prompt brought up
+**Offline Account** with an empty local name. We closed the form without
+creating an account. Each race started in a separate process with
+`--race-now --track=lighthouse --laps=1 --numkarts=1`.
+
+Both karts crossed the line with Up and turned with Up and Right. In
+the second run the left edge of the red minimap marker moved from
+x=448 to 508 and then 526 in the captured frame. We counted pixels
+with red above 220 and both green and blue below 40 in the rectangle
+from (410, 615) through (571, 719), inclusive. The first run still
+showed the race four seconds after a short Escape press. In the second,
+holding Escape for 500 ms showed **Paused** in two samples six seconds
+apart. A second press returned to the track. All four processes exited
+with status 0 after Alt+F4.
+
+The kernel reported waits of 210 ms in the first guest and 190 and
+180 ms in the second at the `PRIMARY_WIFI` lock. Desktop stalls reached
+5.917 and 3.548 seconds respectively. The cause remains open. These runs
+do not establish smooth playback, sound, a complete lap or multiplayer.
+
 ### ClassiCube launcher on anyOS 0.6.8375
 
 On 29 December 2026 we repeated the [ClassiCube 1.4.0](#classicube-140)
