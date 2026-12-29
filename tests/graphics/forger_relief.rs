@@ -409,3 +409,16 @@ fn the_shore_of_a_pond_ends_at_what_stands_beside_it() {
     let meets = (-6..=6).flat_map(|i| (-6..=6).map(move |k| (i, k))).filter(|&(i, k)| round(i, k) < 10).all(|(i, k)| Slope::of(&w, x + i, z + k).is_none_or(|s| s.shared == [true; 4]));
     assert!(meets);
 }
+
+#[test]
+fn plants_and_crowns_leave_a_cliff_as_it_is() {
+    for on in [block::FERN, block::LEAVES, block::NEEDLES] {
+        let mut w = wild();
+        let [x, z] = columns(&w).into_iter().find(|[x, z]| matches!(Column::of(&w, *x, *z), Column::Open(_))).unwrap();
+        let before = Column::of(&w, x, z);
+        w.set_block(x, before.cell().unwrap() + 1, z, on);
+        assert_eq!(Column::of(&w, x, z), before);
+    }
+    let top = |id| relief::surface([(9, block::FERN), (8, id), (7, block::STONE)].into_iter());
+    assert_eq!([block::MOSS, block::LIMESTONE, block::BRICK].map(top), [8, 8, 0]);
+}
