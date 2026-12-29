@@ -53,6 +53,7 @@ fn build_aml() {
                     "-mgeneral-regs-only",
                     "-mcmodel=kernel",
                     "-DUACPI_USE_BUILTIN_STRING",
+                    "-DUACPI_GPE_OBSERVER=anyos_event_source",
                     "-DUACPI_DEFAULT_LOOP_TIMEOUT_SECONDS=2",
                     "-DUACPI_DEFAULT_MAX_CALL_STACK_DEPTH=64",
                     "-I",

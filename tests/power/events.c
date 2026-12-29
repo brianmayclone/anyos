@@ -35,6 +35,15 @@ void anyos_power_event(uacpi_u32 kind, uacpi_u32 value)
     seen[events].kind = kind;
     seen[events++].value = value;
 }
+static unsigned buttons[2], sources[256];
+static uint8_t handler_kinds[256];
+void anyos_event_source(uacpi_u16 number, uacpi_u8 handler, uacpi_u8 edge)
+{
+    assert(number < 256);
+    ++sources[number];
+    handler_kinds[number] = (uint8_t)(handler << 1 | (edge != 0));
+}
+void anyos_event_button(uacpi_u32 sleep) { ++buttons[sleep]; }
 void anyos_connect_sci(void) { connected = 1; }
 uacpi_u32 anyos_ec_query(void)
 {
@@ -261,6 +270,10 @@ int main(int argc, char **argv)
     controller(0x99); /* and one without a method */
     assert(events == 2 && !queries);
     events = 0;
+    /* Every event was counted with its source: the button in the fixed
+     * registers, the one behind event 5 and the controller behind event 6. */
+    assert(buttons[0] == 1 && !buttons[1] && sources[5] == 1 && sources[6] == 10);
+    assert(handler_kinds[5] >> 1 == 1 && handler_kinds[6] == (2 << 1 | 1));
 
     assert(event_bus.levels == 5 && anyos_panel_level() == 50);
     assert(anyos_panel_set(80) && anyos_panel_level() == 75);

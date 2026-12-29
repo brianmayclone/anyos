@@ -246,7 +246,8 @@ native planner through a private stream.
 The x86 kernel builds the include and source directories from
 [uACPI 7.0.0](https://github.com/uACPI/uACPI/tree/686a9a52d9ad72690406d7cada82801377d5e2fa).
 anyOS adds the opt-in `UACPI_FLAG_AML_LOAD_FATAL` in `uacpi.h` and `uacpi.c`
-so input discovery can stop on an incomplete firmware namespace.
+so input discovery can stop on an incomplete firmware namespace, and the
+optional `UACPI_GPE_OBSERVER` in `event.c`, which names the source of an event.
 The [MIT license](uacpi/LICENSE) accompanies the sources.
 
 ## virtio-win

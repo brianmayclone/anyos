@@ -824,6 +824,13 @@ out:
     return ret;
 }
 
+#ifdef UACPI_GPE_OBSERVER
+// Told about every event that is about to be handled, usually in an interrupt
+extern void UACPI_GPE_OBSERVER(
+    uacpi_u16 idx, uacpi_u8 handler_type, uacpi_u8 triggering
+);
+#endif
+
 static uacpi_interrupt_ret dispatch_gpe(
     uacpi_namespace_node *device_node, struct gp_event *event,
     enum gpe_dispatcher dispatcher
@@ -847,6 +854,10 @@ static uacpi_interrupt_ret dispatch_gpe(
     // Either someone else got to it first, or there's nothing to handle
     if (!did_claim)
         return int_ret;
+
+#ifdef UACPI_GPE_OBSERVER
+    UACPI_GPE_OBSERVER(event->idx, handler_type, triggering);
+#endif
 
     /*
      * For raw handlers we don't do any management whatsoever, we just let the

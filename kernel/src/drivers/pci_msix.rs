@@ -39,6 +39,7 @@ impl Msix {
         let mut messages = Vec::new();
         while messages.len() < wanted.min(entries) {
             let Some(vector) = pci_msi::alloc_vector() else { break };
+            pci_msi::set_owner(vector, device);
             pci_msi::register_msi_handler(vector, handler);
             messages.push((vector, crate::arch::x86::apic::lapic_id()));
         }

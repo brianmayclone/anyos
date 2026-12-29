@@ -333,6 +333,17 @@ firmware, physical CPU frequency, or energy savings. The KUnit case
 `power_msr_fault_recovery` checks the two exception sites and rejects
 unrelated faults. It reads the TSC and never writes an MSR.
 
+### What keeps the processors from resting
+
+`sysinfo --power` measures one second and names the interrupts, the firmware
+events and the threads that end idle time. `events.c` checks that each event is
+counted with its source, `ec.rs` the answers of the controller, `wakeups.rs`
+the record, and KUnit (`firmware_events`) an artificial storm and its line in
+the log. In a virtual machine with eight CPUs and the desktop, GL Demo without a
+graphics card showed its seven `gl_worker` threads with 680 to 780 starts per
+second each. No physical computer has run this yet: neither a real event storm
+nor a deeper idle state has been seen with it.
+
 ### CPU performance policy
 
 Run `rustc --edition 2021 --test tests/power/policy.rs -o build/policy-test`

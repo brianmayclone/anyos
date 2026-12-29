@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod wakeups;
+
 anyos_std::entry!(main);
 
 fn profile(id: u32) -> &'static str {
@@ -119,6 +121,7 @@ fn power() {
         "Capabilities HWP={} CPPC={} APERF/MPERF={} hypervisor={}",
         caps & 1 != 0, caps & 2 != 0, caps & 4 != 0, caps & 8 != 0
     );
+    wakeups::print();
 }
 
 fn main() {

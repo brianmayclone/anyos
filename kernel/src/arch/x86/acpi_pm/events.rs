@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Events of the firmware on their way to the desktop: buttons, lid, power
 //! adapter and special keys. `drivers/platform/acpi_events.h` recognizes them.
+use super::watch;
 use crate::{
     arch::x86::{ioapic, irq, pit},
     fs::vfs,
@@ -23,7 +24,7 @@ const UNKNOWN: u32 = 18;
 const SPEEDS: u32 = 19;
 
 extern "C" {
-    fn anyos_sci();
+    fn anyos_sci() -> u32;
     fn anyos_run_work() -> u32;
     fn anyos_events_start() -> u32;
     fn anyos_events_summary() -> u32;
@@ -45,6 +46,9 @@ static LAST_KEY: Spinlock<(u32, u64)> = Spinlock::new((0, 0));
 pub(crate) fn wake() {
     anyos_power_wake();
 }
+pub(super) fn worker() -> u32 {
+    WORKER.load(Ordering::Acquire)
+}
 /// Does the power worker carry out requests?
 pub(crate) fn ready() -> bool {
     READY.load(Ordering::Acquire)
@@ -59,7 +63,7 @@ extern "C" fn anyos_power_wake() {
     }
 }
 fn interrupt(_: u8) {
-    unsafe { anyos_sci() }
+    watch::WATCH.interrupt(unsafe { anyos_sci() } != 0);
 }
 #[no_mangle]
 extern "C" fn anyos_connect_sci() {
@@ -73,7 +77,12 @@ extern "C" fn anyos_connect_sci() {
 }
 #[no_mangle]
 extern "C" fn anyos_ec_query() -> u32 {
-    super::acpi_ec::query(&mut super::EcPorts).map_or(0, u32::from)
+    let answer = super::acpi_ec::query(&mut super::EcPorts);
+    watch::WATCH.answer(answer, pit::real_ms_since_boot());
+    match answer {
+        super::acpi_ec::Answer::Event(number) => number.into(),
+        _ => 0,
+    }
 }
 #[no_mangle]
 extern "C" fn anyos_power_event(kind: u32, value: u32) {
@@ -215,6 +224,7 @@ pub(super) fn start() -> bool {
 pub(super) fn run() {
     PENDING.store(false, Ordering::Release);
     unsafe { anyos_run_work() };
+    watch::round();
     super::backlight::work();
 }
 /// Run what came in and sleep until something new happens or `ms` are over.

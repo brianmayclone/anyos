@@ -235,10 +235,11 @@ uacpi_status uacpi_kernel_uninstall_interrupt_handler(uacpi_interrupt_handler ha
     __atomic_store_n(&sci_handler, NULL, __ATOMIC_RELEASE);
     return UACPI_STATUS_OK;
 }
-void anyos_sci(void)
+/* Zero if nobody knew what the interrupt was about */
+uint32_t anyos_sci(void)
 {
     uacpi_interrupt_handler run = __atomic_load_n(&sci_handler, __ATOMIC_ACQUIRE);
-    if (run) run(sci_context);
+    return run && run(sci_context) != UACPI_INTERRUPT_NOT_HANDLED;
 }
 
 // Work waits for the power worker, the only user of the namespace. During

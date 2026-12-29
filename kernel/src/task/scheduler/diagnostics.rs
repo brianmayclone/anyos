@@ -24,6 +24,27 @@ pub(crate) fn live_task_count() -> usize {
     }).count())
 }
 
+/// Threads that ended the rest of a CPU: ID, last CPU, and how often.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn idle_starts() -> Vec<(u32, usize, u32)> {
+    let mut found = Vec::new();
+    loop {
+        let needed = {
+            let guard = SCHEDULER.lock();
+            let Some(sched) = guard.as_ref() else { return found };
+            // Nothing may allocate under the lock.
+            if found.capacity() >= sched.threads.len() {
+                found.extend(sched.threads.iter()
+                    .filter(|t| !t.is_idle && t.idle_starts != 0)
+                    .map(|t| (t.tid, t.last_cpu, t.idle_starts)));
+                return found;
+            }
+            sched.threads.len()
+        };
+        found.reserve(needed + 16);
+    }
+}
+
 /// Snapshot of a thread's state for the `ps` / sysinfo syscall.
 pub struct ThreadInfo {
     pub tid: u32,

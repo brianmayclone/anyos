@@ -107,6 +107,16 @@ impl fmt::Display for Counts {
     }
 }
 
+/// Words per CPU in `numbers`
+pub(super) const WORDS: usize = STATES + NO_IRQ + 1;
+
+/// Microseconds in each state, then how often each source ended a wait.
+pub(super) fn numbers(cpu: usize) -> impl Iterator<Item = u64> {
+    let (counts, hz) = (&CPUS[cpu], pit::tsc_hz().max(1));
+    let time = counts.cycles.iter().map(move |c| (c.load(Relaxed) as u128 * 1_000_000 / hz as u128) as u64);
+    time.chain(counts.wakes.iter().map(|w| w.load(Relaxed)))
+}
+
 /// Called by existing deferred maintenance outside the scheduler lock.
 pub(crate) fn report() {
     const MINUTE: u64 = 60 * pit::TICK_HZ as u64;
@@ -148,5 +158,8 @@ pub(crate) static SUITE: crate::kunit::TestSuite = crate::kunit::TestSuite {
     cases: &[crate::kunit::TestCase {
         name: "completed_waits",
         run: test_counts,
+    }, crate::kunit::TestCase {
+        name: "firmware_events",
+        run: crate::arch::x86::acpi_pm::watch::test,
     }],
 };

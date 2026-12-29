@@ -117,6 +117,7 @@ pub(super) fn enable(
         let mut active = false;
         if i < wanted.min(4) {
             if let Some(vector) = pci_msi::alloc_vector() {
+                pci_msi::set_owner(vector, p);
                 let address = 0xfee0_0000 | u32::from(apic::lapic_id()) << 12;
                 TARGETS[vector as usize].store(line as *const Line as usize | i, Ordering::Release);
                 pci_msi::register_msi_handler(vector, handler);

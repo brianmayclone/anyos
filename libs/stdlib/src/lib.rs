@@ -130,6 +130,8 @@ pub mod driver_visit;
 #[cfg(not(feature = "host"))]
 pub mod wifi_trial;
 #[cfg(not(feature = "host"))]
+pub mod wakeups;
+#[cfg(not(feature = "host"))]
 pub mod graphics_trial;
 #[cfg(not(feature = "host"))]
 pub mod power;

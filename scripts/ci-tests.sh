@@ -55,11 +55,13 @@ cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
 build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml build/ci-tests/i2c_several_ssdt.aml build/ci-tests/i2c_limit.aml
 rustc --edition 2021 --test tests/power/listed.rs -o build/ci-tests/listed
 build/ci-tests/listed
+rustc --edition 2021 --test tests/power/wakeups.rs -o build/ci-tests/wakeups
+build/ci-tests/wakeups
 iasl -p build/ci-tests/control tests/power/control.asl
 cc -std=gnu11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include tests/power/control.c third_party/uacpi/source/*.c -o build/ci-tests/control
 build/ci-tests/control build/ci-tests/control.aml
 iasl -p build/ci-tests/events tests/power/events.asl
-cc -std=gnu11 -O2 -Ithird_party/uacpi/include tests/power/events.c third_party/uacpi/source/*.c -o build/ci-tests/events
+cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/events.c third_party/uacpi/source/*.c -o build/ci-tests/events
 build/ci-tests/events build/ci-tests/events.aml
 rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
 build/ci-tests/backlight

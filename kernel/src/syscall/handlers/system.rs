@@ -699,6 +699,15 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         // Version of this kernel. The system can be newer if an update could
         // not replace the kernel.
         26 => copy_text(option_env!("ANYOS_VERSION").unwrap_or(""), buf_ptr, buf_size),
+        // The length of the record, which is only written if it fits.
+        #[cfg(target_arch = "x86_64")]
+        27 => {
+            let record = crate::arch::x86::power::wakeups::record();
+            if buf_size as usize >= record.len() && !copy_to_user_bytes(buf_ptr, &record, record.len()) {
+                return u32::MAX;
+            }
+            record.len() as u32
+        }
         _ => u32::MAX,
     }
 }

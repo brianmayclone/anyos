@@ -3502,6 +3502,10 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             sched.threads[next_idx].state.set(ThreadState::Running);
             sched.threads[next_idx].frozen = false;
             sched.threads[next_idx].woken_at = None;
+            if outgoing_is_idle {
+                let starts = &mut sched.threads[next_idx].idle_starts;
+                *starts = starts.wrapping_add(1);
+            }
             sched.threads[next_idx].last_cpu = cpu_id;
             sched.adopt_affinity_if_movable(next_idx, cpu_id);
 
