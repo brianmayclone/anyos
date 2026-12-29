@@ -165,8 +165,8 @@ fn find_scroll_blit_damage_walk(
         return;
     }
 
-    if canvas_part(&controls[idx]).is_some() || crate::controls::scroll_view::bar_state(&controls[idx]).1 {
-        // A canvas has news, or another view's scrollbar is fading. The fast path paints only the
+    if changed_part(&controls[idx]).is_some() || crate::controls::scroll_view::bar_state(&controls[idx]).1 {
+        // A part of a control has news, or another view's scrollbar is fading. The fast path paints only the
         // strips of the scrolled view.
         *rejected = true;
         return;
@@ -207,7 +207,7 @@ fn subtree_has_dirty_in_rect(
             let b = controls[child_idx].base();
             let abs_x = parent_abs_x + b.x;
             let abs_y = parent_abs_y + b.y;
-            if (b.dirty || canvas_part(&controls[child_idx]).is_some())
+            if (b.dirty || changed_part(&controls[child_idx]).is_some())
                 && rects_intersect(abs_x, abs_y, b.w, b.h, rect.0, rect.1, rect.2, rect.3) {
                 return true;
             }
@@ -391,7 +391,7 @@ pub(crate) fn collect_dirty_rects(
     }
 
     if !b.dirty {
-        if let Some((x, y, w, h)) = canvas_part(&controls[idx]) {
+        if let Some((x, y, w, h)) = changed_part(&controls[idx]) {
             cw.dirty = true;
             cw.dirty_rect = Some(union_rect(cw.dirty_rect, abs_x + x, abs_y + y, w, h));
         }
@@ -432,8 +432,12 @@ pub(crate) fn collect_dirty_rects(
     }
 }
 
-/// Part of a canvas that a program changed without touching the rest.
-fn canvas_part(control: &Box<dyn Control>) -> Option<(i32, i32, u32, u32)> {
+/// Part of a control that changed while the rest is up to date: what a program
+/// painted on a canvas, or the rings of busy tabs.
+pub(crate) fn changed_part(control: &Box<dyn Control>) -> Option<(i32, i32, u32, u32)> {
+    if let Some(bar) = control::cast_ref::<crate::controls::tabbar::TabBar>(control, ControlKind::TabBar) {
+        return bar.busy.changed_part();
+    }
     control::cast_ref::<crate::controls::canvas::Canvas>(control, ControlKind::Canvas)?.changed_part()
 }
 

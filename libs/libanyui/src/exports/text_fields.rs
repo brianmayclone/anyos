@@ -147,6 +147,19 @@ pub extern "C" fn anyui_textfield_select_all(id: ControlId) {
     }
 }
 
+/// Progress of a task behind the text of a field, 0 to 1000. It only moves
+/// forward and fades out at 1000. Larger values let it fade out where it is.
+/// Without `glide` it takes its new state at once, for another task.
+#[no_mangle]
+pub extern "C" fn anyui_textfield_set_progress(id: ControlId, value: u32, glide: u32) {
+    if let Some(field) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) {
+        let value = (value <= controls::field_progress::FULL).then_some(value);
+        if field.progress.set(value, glide != 0) {
+            field.text_base.base.mark_dirty();
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_textfield_set_read_only(id: ControlId, read_only: u32) {
     let st = state();

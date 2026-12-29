@@ -122,6 +122,8 @@ pub mod chrome;
 pub mod mark;
 #[path = "../libs/libanyui/src/controls/label.rs"]
 mod label;
+#[path = "../libs/libanyui/src/controls/field_progress.rs"]
+mod field_progress;
 #[path = "../libs/libanyui/src/controls/textfield.rs"]
 pub mod textfield;
 #[path = "../libs/libanyui/src/text_hit.rs"]
@@ -234,6 +236,7 @@ mod draw {
             Rect::new(0, 0, s.1, s.2),
         );
     }
+    pub(crate) fn blend_at(s: &Surface, x: i32, y: i32, color: u32) { fill_rect(s, x, y, 1, 1, color) }
     pub fn draw_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32) {}
     pub fn draw_shadow_rounded_rect(
         _: &Surface,

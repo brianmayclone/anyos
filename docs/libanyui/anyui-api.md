@@ -615,7 +615,13 @@ fn set_password_mode(&self, enabled: bool)
 fn select_all(&self)                              // Select all text in the field
 fn on_text_changed(&self, f: impl FnMut(&TextChangedEvent) + 'static)
 fn on_submit(&self, f: impl FnMut(&SubmitEvent) + 'static)   // Enter key
+fn set_progress(&self, value: Option<u32>)        // 0 to 1000 behind the text
+fn switch_progress(&self, value: Option<u32>)     // the same at once, for other content
 ```
+
+The progress glides forward to its value and never moves back. At 1000 it
+fills the field and fades out, `None` lets it fade out where it is, as after a
+failure. Nothing runs while it rests.
 
 Use `set_text()` / `get_text()` from Control base to read/write content.
 
@@ -1333,6 +1339,7 @@ fn on_tab_close(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 fn set_pinned(&self, count: u32, menu: &ContextMenu)   // the first tabs stay in view and show a pin
 fn pressed_tab(&self) -> Option<usize>                 // the tab that a context menu belongs to
 fn on_double_click(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)  // Double-click on a tab
+fn set_tab_busy(&self, index: u32, busy: bool)         // a turning ring in place of the icon
 ```
 
 ### Toolbar

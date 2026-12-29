@@ -67,6 +67,13 @@ impl TabBar {
         }
     }
 
+    /// A tab that is at work shows a small turning ring in place of its icon.
+    pub fn set_tab_busy(&self, index: u32, busy: bool) {
+        if let Some(set) = lib().tabbar_set_busy {
+            set(self.container.ctrl.id, index, busy as u32);
+        }
+    }
+
     /// The tab that was pressed last. The context menu belongs to it.
     pub fn pressed_tab(&self) -> Option<usize> {
         let tab = lib().tabbar_get_pressed.map_or(u32::MAX, |get| get(self.container.ctrl.id));

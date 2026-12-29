@@ -10,6 +10,7 @@ use crate::event_loop::damage::{
     sync_rendered_scroll_offsets,
 };
 use crate::event_loop::painting::render_tree;
+use crate::event_loop::damage::changed_part;
 use crate::event_loop::tree::clear_dirty;
 use crate::state::AnyuiState;
 
@@ -42,7 +43,7 @@ pub(crate) fn advance_motion(st: &mut AnyuiState, now: u32) {
             }
             let step = ctrl.advance_motion(now);
             active |= step.active;
-            if crate::controls::scroll_view::bar_state(ctrl).1 {
+            if crate::controls::scroll_view::bar_state(ctrl).1 || changed_part(ctrl).is_some() {
                 st.needs_repaint = true;
             }
             if step.changed {

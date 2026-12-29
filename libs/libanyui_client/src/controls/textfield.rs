@@ -85,6 +85,23 @@ impl TextField {
         (lib().textfield_set_max_length)(self.ctrl.id, max_len);
     }
 
+    /// Progress of a task behind the text, 0 to 1000. It glides forward, never
+    /// back, and fades out at 1000. None lets it fade out where it is.
+    pub fn set_progress(&self, value: Option<u32>) {
+        self.show_progress(value, true);
+    }
+
+    /// The field now belongs to another task, which has come this far.
+    pub fn switch_progress(&self, value: Option<u32>) {
+        self.show_progress(value, false);
+    }
+
+    fn show_progress(&self, value: Option<u32>, glide: bool) {
+        if let Some(set) = lib().textfield_set_progress {
+            set(self.ctrl.id, value.map_or(u32::MAX, |value| value.min(1000)), glide as u32);
+        }
+    }
+
     pub fn on_text_changed(&self, mut f: impl FnMut(&TextChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(&TextChangedEvent { id }));
         (lib().on_change_fn)(self.ctrl.id, thunk, ud);

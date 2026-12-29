@@ -362,3 +362,5 @@ anyui_marshal_set_text
     anyui_deferred_tab
     anyui_radiobutton_set_pass_enter
     anyui_datagrid_remap_selection
+    anyui_tabbar_set_busy
+    anyui_textfield_set_progress
