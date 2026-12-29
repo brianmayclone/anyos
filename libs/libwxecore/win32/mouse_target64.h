@@ -33,7 +33,8 @@ static uintptr_t hit_window(uintptr_t parent, const u32 pos[2], u32 flags, u32 t
             (int)pos[0] < bounds[0] || (int)pos[1] < bounds[1] ||
             (int)pos[0] >= bounds[2] || (int)pos[1] >= bounds[3] ||
             ((flags & 1) && !IsWindowVisible(h)) || ((flags & 2) && !IsWindowEnabled(h)) ||
-            ((flags & SKIP_TRANSPARENT) && parent && passes_pointer(h, (const int *)pos, bounds)))
+            ((flags & SKIP_TRANSPARENT) && parent && GetWindowThreadProcessId(h, NULL) == GetCurrentThreadId() &&
+             passes_pointer(h, (const int *)pos, bounds)))
             continue;
         hit = h;
         highest = ranks[i];

@@ -108,6 +108,10 @@ pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, con
                 });
                 break (WM_SIZE, size_state(surface), l);
             }
+            if message == WM_ACTIVATE {
+                // Alt was held to change the window, its end opens no menu.
+                state(pd, s.shm, |s| s.alt_alone = false);
+            }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
                 record_input(pd);
             }
