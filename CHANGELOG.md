@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
 - macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569).
+- macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569). Alacritty and kitty now open a window with a shell (#2224).
 
 ## 0.6.8798 (2026-12-29)
 

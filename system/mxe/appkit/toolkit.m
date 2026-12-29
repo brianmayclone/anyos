@@ -58,6 +58,9 @@ NUMBER(NSUInteger, sharingType, setSharingType, numberWithUnsignedInteger, 1) - 
 + (NSButton *)standardWindowButton:(NSUInteger)b forStyleMask:(NSWindowStyleMask)m { return nil; }
 NUMBER(BOOL, preventsApplicationTerminationWhenModal, setPreventsApplicationTerminationWhenModal, numberWithBool, YES) NUMBER(BOOL, showsToolbarButton, setShowsToolbarButton, numberWithBool, YES)
 - (NSString *)tabbingIdentifier { return objc_getAssociatedObject(self, @selector(tabbingIdentifier)); } - (void)setTabbingIdentifier:(NSString *)i { objc_setAssociatedObject(self, @selector(tabbingIdentifier), i, OBJC_ASSOCIATION_COPY); }
+// The dock of anyOS shows the title of the window.
+- (NSString *)miniwindowTitle { return objc_getAssociatedObject(self, @selector(miniwindowTitle)) ?: self.title; }
+- (void)setMiniwindowTitle:(NSString *)t { objc_setAssociatedObject(self, @selector(miniwindowTitle), t, OBJC_ASSOCIATION_COPY_NONATOMIC); }
 - (NSImage *)miniwindowImage { return objc_getAssociatedObject(self, @selector(miniwindowImage)); } - (void)setMiniwindowImage:(NSImage *)i { objc_setAssociatedObject(self, @selector(miniwindowImage), i, OBJC_ASSOCIATION_RETAIN); }
 + (CGFloat)minFrameWidthWithTitle:(NSString *)t styleMask:(NSWindowStyleMask)m { return ceil([t sizeWithAttributes:[NSDictionary dictionaryWithObject:[NSFont boldSystemFontOfSize:13] forKey:NSFontAttributeName]].width) + (m & NSWindowStyleMaskTitled ? 120 : 0); }
 @end
