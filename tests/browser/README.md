@@ -1038,3 +1038,14 @@ A 19,200-frame window passed with zeros and failed with a sample of −101.
 On a repeat with the same build, both pause markers reported 3 s.
 The audio file supplied zero new frames between the markers. The test
 failed before resume. This leaves the sound during the pause unknown.
+
+The test now checks the complete seek and hold timestamps, so 3.1 s
+cannot satisfy a 3 s marker. It saves the pause samples at the second
+marker and evaluates them with the other quality checks after playback.
+
+In the next run Surf paused at 1.081 s. Both markers read 3 s, 400 ms
+apart. Playback resumed and ended at 6 s with a duration of 6 s.
+Screenshots showed frames 141 and 179. Surf presented 123 frames,
+dropped none, reported a maximum gap of 57 ms and submitted 199,392
+PCM frames. The whole capture passed the tone check at 439.73 Hz over
+4.159 s. The run failed because the pause window again had zero frames.

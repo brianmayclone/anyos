@@ -404,7 +404,7 @@ def check_motion(args):
     check(sum(diff[30:]) > 2000, "no visible motion")
 
 
-def check_quality(args, match):
+def check_quality(args, match, pause_samples=None):
     """Report independent failures together once the guest capture is complete."""
     failures = []
 
@@ -429,6 +429,7 @@ def check_quality(args, match):
     for name, verify in [
         ("fullscreen", check_fullscreen if args.fullscreen else None),
         ("motion", check_motion),
+        ("AC97 pause", (lambda _: check_pause_audio(pause_samples)) if args.seek else None),
         ("AC97", lambda opts: check_audio(opts.audio_capture, opts.seek, opts.stall,
                                           opts.volume, opts.silent_autoplay, opts.loop)),
     ]:
@@ -545,14 +546,14 @@ def main():
                     mouse((960, 692), "left-down", (910, 662), (828, 610), "left-up")
                 time.sleep(.3)
                 guest.screenshot("resized")
+            pause_samples = None
             if args.seek:
-                guest.wait(rb"clip-still true 3", 15)
+                guest.wait(rb"clip-still true 3(?:\.0+)?\s", 15)
                 offset = args.audio_capture.stat().st_size
-                guest.wait(rb"clip-still-end true 3", 5)
+                guest.wait(rb"clip-still-end true 3(?:\.0+)?\s", 5)
                 with args.audio_capture.open("rb") as capture:
                     capture.seek(offset)
-                    samples = array.array("h", capture.read())
-                check_pause_audio(samples)
+                    pause_samples = array.array("h", capture.read())
             if not args.fullscreen:
                 for n in range(2):
                     time.sleep(1.2)
@@ -601,7 +602,8 @@ def main():
                     check(b"clip-buffers true true 2 2 2 2" in log,
                           "missing live source buffers or track activation events")
                 if args.seek:
-                    check(b"clip-paused true 1" in log and b"clip-seeked true 3" in log
+                    check(re.search(rb"clip-paused true 1(?:\.\d+)?\s", log)
+                          and re.search(rb"clip-seeked true 3(?:\.0+)?\s", log)
                           and b"clip-resumed false" in log, "pause/seek/resume failed")
                 if args.progressive:
                     ranges = re.findall(rb"clip-range ([0-9.]+) ([0-9.]+) ([0-9.]+)", log)
@@ -621,7 +623,7 @@ def main():
                           "missing full buffered range before endOfStream")
             time.sleep(.5)
         print(match[0].decode().strip())
-        check_quality(args, match)
+        check_quality(args, match, pause_samples)
 
 
 if __name__ == "__main__":
