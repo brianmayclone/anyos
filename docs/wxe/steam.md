@@ -284,5 +284,23 @@ on an RTX 5090. We could not verify the game renderer or frame rate.
   blocks with an audio signal. Steam also ran. The audio source and the
   game's exit status remain unknown.
 
+### Episode 1 and 2 process checks
+
+On 29 December a further episode 1 launch started Steam and the first game
+process exited with status 0. A second game process owned the helper that
+displayed an 800×450 window. Of 55,277 samples for the game, 22,597 were
+in `wxe-d3d9.dll`. At the 75-second check, pointing at **New Game**
+highlighted it. We clicked it but could not confirm the next scene. The
+VM recorded 23 one-second blocks with an audio signal of unknown origin.
+
+We then repeated each episode on a fresh overlay with the WXE Direct3D 11,
+Direct3D 12 and Vulkan packages from `3c4ba1bc25`. The kernel and WXE
+remained at `6bd942b9b97b`. We verified the same twelve files as in the
+[Arma 2 comparison](#arma-2-offline). In both runs the initial 32-bit game
+process exited with status 0 after 64-bit Steam started. The window helper
+for a 694×411 window belonged to Steam in each case. Neither 210-second
+observation confirmed a second game process, a game menu or an audio signal.
+These results do not establish that the package update caused the difference.
+
 The earlier Steam tests remain the source for installation, saving, loading
 and frame rates in the compatibility list.
