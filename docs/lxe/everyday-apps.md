@@ -295,6 +295,18 @@ tolerance. Both VLC exits returned zero and guest diagnostics passed,
 but the duration check failed. The recording alone cannot distinguish
 a timing change from omitted audio.
 
+The repeated 400 to 1600 Hz WAV sweep had a 24.000354 s active span
+and no internal gaps. Both channels matched. The native control's phase
+check failed with 24,002 rising crossings and a maximum error of 1.962769
+cycles. The first two crossings (−2 to 1 and 0 to 2) preceded the first
+sample with absolute value at least 32 at frame 17, counting from zero.
+
+A separate calculation used the crossing from −9 to 58 at frames 16 and
+17 as the reference. The remaining 24,000 crossings including that one
+gave a maximum phase error of 0.011499 cycles, still above the 0.01 limit.
+The original check was unchanged. These measurements do not establish
+that VLC added two periods of sound or explain the shorter AAC playback.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
