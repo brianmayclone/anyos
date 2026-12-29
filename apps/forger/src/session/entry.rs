@@ -70,8 +70,8 @@ pub fn join(s: &mut GameState, address: &str, password: &str, trust: bool) -> bo
 fn stopped(why: Failed) -> String {
     String::from(t(match why {
         Failed::Stranger => "Another version of the game runs there, or no game at all.",
-        Failed::Version { older: true } => "The server has an older version of the game. Its owner has to update it.",
-        Failed::Version { older: false } => "The server has a newer version of the game. Update yours to join.",
+        Failed::Version { older: true } => "The server is older. Please update Forger on the server.",
+        Failed::Version { older: false } => "The server is newer. Please update Forger on this device.",
         Failed::Broken => "The connection was disturbed. Try it again.",
         Failed::Changed => "This is not the server you know from this address. Somebody may pretend to be it. Join again only if you know why.",
         Failed::Password => "This game asks for a password.",

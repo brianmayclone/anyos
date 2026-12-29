@@ -24,6 +24,37 @@ fn greeting(version: u16) -> Vec<u8> {
     out
 }
 
+/// Keep the two version bytes together, even across a TCP read boundary.
+/// The stream reports the first differing byte, but the update message
+/// needs the complete number. Always pass the original bytes to the stream.
+#[derive(Default)]
+struct Greeting {
+    heard: Vec<u8>,
+}
+
+impl Greeting {
+    fn receive(&mut self, stream: &mut Stream, bytes: &[u8], version: u16) -> Result<Vec<u8>, Failed> {
+        let needed = GREETING.len() + 2 - self.heard.len();
+        if needed == 0 {
+            return stream.receive(bytes).map_err(|_| Failed::Broken);
+        }
+        let take = needed.min(bytes.len());
+        self.heard.extend_from_slice(&bytes[..take]);
+        if !self.heard.starts_with(GREETING) && !GREETING.starts_with(&self.heard) {
+            return Err(Failed::Stranger);
+        }
+        if take < needed {
+            return Ok(Vec::new());
+        }
+        let peer = u16::from_le_bytes([self.heard[GREETING.len()], self.heard[GREETING.len() + 1]]);
+        stream.receive(&self.heard).map_err(|wrong| match wrong {
+            Wrong::Stranger => Failed::Version { older: peer < version },
+            Wrong::Broken => Failed::Broken,
+        })?;
+        stream.receive(&bytes[take..]).map_err(|_| Failed::Broken)
+    }
+}
+
 /// A name without anything that could deceive others.
 pub fn tidy(name: &str) -> String {
     let kept: String = name.chars().filter(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '_' | '.')).collect();
@@ -114,6 +145,8 @@ const WELCOME: u8 = 3;
 
 /// The gate as one connection to the server sees it.
 pub struct Keeper {
+    greeting: Greeting,
+    version: u16,
     stream: Stream,
     pub ip: Ip,
     sign: bool,
@@ -135,7 +168,7 @@ pub enum Passed {
 
 impl Keeper {
     pub fn new(ip: Ip, own: Key, once: Key, version: u16) -> Self {
-        Self { stream: Stream::new(false, own, once, &greeting(version)), ip, sign: false, inside: None, input: Vec::new(), age: 0.0 }
+        Self { greeting: Greeting::default(), version, stream: Stream::new(false, own, once, &greeting(version)), ip, sign: false, inside: None, input: Vec::new(), age: 0.0 }
     }
 
     /// Bytes for the network.
@@ -161,10 +194,12 @@ impl Keeper {
     }
 
     pub fn receive(&mut self, bytes: &[u8], title: &str, secret: Option<&Secret>, access: &mut Access, playing: usize, now: u64) -> Passed {
-        let plain = match self.stream.receive(bytes) {
+        let plain = match self.greeting.receive(&mut self.stream, bytes, self.version) {
             Ok(plain) => plain,
-            Err(Wrong::Stranger) => return Passed::Out("another version or no game"),
-            Err(Wrong::Broken) => return Passed::Out("broken data"),
+            Err(Failed::Version { older: true }) => return Passed::Out("older client, please update Forger on the client"),
+            Err(Failed::Version { older: false }) => return Passed::Out("newer client, please update Forger on the server"),
+            Err(Failed::Stranger) => return Passed::Out("another version or no game"),
+            Err(_) => return Passed::Out("broken data"),
         };
         if self.inside.is_some() {
             return Passed::Bytes(plain);
@@ -249,8 +284,7 @@ pub struct Caller {
     pub inside: bool,
     pub sign: Option<Sign>,
     version: u16,
-    /// The first bytes of the server: who it is and in which version.
-    heard: Vec<u8>,
+    greeting: Greeting,
 }
 
 impl Caller {
@@ -267,15 +301,7 @@ impl Caller {
             inside: false,
             sign: None,
             version,
-            heard: Vec::new(),
-        }
-    }
-
-    /// Who speaks there, if it is not the same game as here.
-    fn stranger(&self) -> Failed {
-        match self.heard.strip_prefix(GREETING) {
-            Some(&[low, high]) => Failed::Version { older: u16::from_le_bytes([low, high]) < self.version },
-            _ => Failed::Stranger,
+            greeting: Greeting::default(),
         }
     }
 
@@ -300,9 +326,7 @@ impl Caller {
 
     /// Bytes from the network, those of the game come out.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<u8>, Failed> {
-        let more = (GREETING.len() + 2 - self.heard.len()).min(bytes.len());
-        self.heard.extend(&bytes[..more]);
-        let plain = self.stream.receive(bytes).map_err(|w| if w == Wrong::Stranger { self.stranger() } else { Failed::Broken })?;
+        let plain = self.greeting.receive(&mut self.stream, bytes, self.version)?;
         if self.inside {
             return Ok(plain);
         }
