@@ -147,6 +147,7 @@ pub mod ui;
 #[cfg(not(feature = "host"))]
 pub mod user_dirs;
 #[cfg(not(feature = "host"))]
+pub mod account_name;
 pub mod users;
 
 // ── Global app state macro ──────────────────────────────────────────────────
