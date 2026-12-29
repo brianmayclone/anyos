@@ -360,7 +360,7 @@ fn debug_for(row: &mut PollDebug, address: u8) {
 }
 
 /// Bring the lights of the keyboards in line, one keyboard per call.
-fn update_lights() {
+pub(super) fn update_lights() {
     let state = crate::drivers::input::keyboard::modifiers();
     let lights = state.num_lock as u8 | (state.caps_lock as u8) << 1;
     let mut devices = HID_DEVICES.lock();
@@ -388,12 +388,12 @@ fn update_lights() {
 
 /// The detailed log tells when keys and movements had to wait. A key that is
 /// pressed and released meanwhile may get lost.
-fn note_pause(devices: usize) {
+fn note_pause(xhci: bool, devices: usize) {
     use core::sync::atomic::{AtomicU32, Ordering};
     /// When they were asked last, 0 without any
-    static LAST: AtomicU32 = AtomicU32::new(0);
+    static LAST: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     let now = crate::arch::x86::pit::get_ticks();
-    let last = LAST.swap(if devices == 0 { 0 } else { now.max(1) }, Ordering::Relaxed);
+    let last = LAST[xhci as usize].swap(if devices == 0 { 0 } else { now.max(1) }, Ordering::Relaxed);
     let pause = now.wrapping_sub(last);
     if last != 0 && pause >= 50 {
         crate::serial_verbose_println!("[USB-HID] nobody asked for {} ms", pause);
@@ -401,13 +401,18 @@ fn note_pause(devices: usize) {
 }
 
 /// Poll all registered HID devices via interrupt IN transfers.
-/// Called from the USB poll thread at ~10ms intervals.
-pub fn poll_all() {
-    update_lights();
+/// Called every 10 ms, for those at xHCI controllers by a thread of their own.
+/// Returns whether there are any.
+pub(super) fn poll_all(xhci: bool) -> bool {
+    let mine = |d: &HidDevice| (d.controller == ControllerType::Xhci) == xhci;
     let mut devs = HID_DEVICES.lock();
-    note_pause(devs.len());
+    let count = devs.iter().filter(|d| mine(d)).count();
+    note_pause(xhci, count);
     for idx in 0..devs.len() {
         let dev = &mut devs[idx];
+        if !mine(dev) {
+            continue;
+        }
         let mut buf = [0u8; 1024];
         let max = (dev.int_max_packet as usize).min(buf.len());
 
@@ -541,6 +546,7 @@ pub fn poll_all() {
             }
         }
     }
+    count != 0
 }
 
 // ── Boot Protocol Report Parsing ───────────────

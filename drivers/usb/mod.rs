@@ -405,7 +405,8 @@ pub extern "C" fn poll_thread() {
     loop {
         let (classes, ports) = schedule.due(get_ticks());
         if classes {
-            hid::poll_all();
+            hid::update_lights();
+            hid::poll_all(false);
             gamepad::poll();
             guest::poll();
             cdc_acm::poll_all();
@@ -422,6 +423,19 @@ pub extern "C" fn poll_thread() {
         let now = get_ticks();
         let wait = schedule.sleep_ms(now, activity);
         crate::task::scheduler::sleep_until(now.wrapping_add(wait));
+    }
+}
+
+/// Keyboards and mice at xHCI controllers. The other worker may be busy for
+/// seconds with a device that does not answer. The older controllers stay with
+/// it, as they keep their lock while they set up a device.
+pub extern "C" fn input_thread() {
+    use crate::arch::x86::pit::get_ticks;
+    loop {
+        let start = get_ticks();
+        let pause = if hid::poll_all(true) { 10u32 } else { 100 };
+        let wait = pause.saturating_sub(get_ticks().wrapping_sub(start)).max(1);
+        crate::task::scheduler::sleep_until(get_ticks().wrapping_add(wait));
     }
 }
 
