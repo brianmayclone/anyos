@@ -23,6 +23,30 @@ Gerät auswählen. Das ausgegebene Verzeichnis enthält serielle Logs,
 QEMU-Logs und die tatsächlichen PCM-Aufnahmen. Meldungen über fehlende
 AC’97-Eingänge sind bei der reinen WAV-Ausgabe zu erwarten.
 
+## WAV mit 24 Bit über den Codec
+
+Der einfache WAV-Leser unterstützt PCM mit 8 oder 16 Bit. Bei 24 Bit
+muss `play` vor der ersten Ausgabe an den Codec abgeben. Bei einem
+Ausgabefehler nach Teilannahme darf die Wiedergabe nicht neu beginnen.
+Diesen Fehlerfall prüft der Hosttest in `wav.rs`.
+
+```sh
+python3 tests/audio/pcm24.py --build build/common-base/current --nvme --output build/pcm24
+```
+
+Der Gasttest braucht ein neues Ausgabeverzeichnis. Mit `--player DATEI`
+ersetzt er nur im privaten Overlay das installierte `play`. Die Quelle
+enthält eine Sekunde Stereo mit 750 Hz bei 48 kHz. Die Aufnahme muss auf
+beiden Kanälen übereinstimmen und 750 steigende Nulldurchgänge im Abstand
+von je 64 Frames enthalten. Ab dem ersten Durchgang müssen mindestens
+48.000 Frames vorliegen. Jede der 749 weiteren Perioden muss an jedem
+Abtastpunkt bis auf vier Stufen der 16-Bit-Ausgabe mit der ersten
+übereinstimmen. Vor und nach dem Ton sind nur Nullframes erlaubt.
+
+Mit `python3 tests/audio/test_pcm24.py` lassen sich die Grenzen ohne VM
+prüfen. Ein um 24 Frames gekürzter Ton muss auch dann durchfallen, wenn
+angehängte Stille die ursprüngliche Länge wiederherstellt.
+
 ## Messung
 
 Jeder Gast spielt zuerst 1,8 Sekunden Stereo mit 48 kHz und 16 Bit ab.

@@ -98,7 +98,21 @@ const BLOCK_BYTES: usize = 16 * 1024;
 /// Queue a PCM WAV (8/16-bit, mono/stereo). Waits for free output space
 /// but returns once the final block is queued. Poll audio_pending_frames to drain.
 pub fn play_wav(data: &[u8]) -> Result<(), &'static str> {
-    let wav = parse_wav(data)?;
+    play_parsed_wav(&parse_wav(data)?)
+}
+
+/// Try native WAV playback before using another decoder. Only parser rejection
+/// returns Ok(false), before any output. An error may follow partial playback
+/// and must not trigger a retry from the beginning.
+pub fn try_play_wav(data: &[u8]) -> Result<bool, &'static str> {
+    let Ok(wav) = parse_wav(data) else {
+        return Ok(false);
+    };
+    play_parsed_wav(&wav)?;
+    Ok(true)
+}
+
+fn play_parsed_wav(wav: &WavInfo<'_>) -> Result<(), &'static str> {
     if !audio_is_available() {
         return Err("No audio device available");
     }
@@ -108,7 +122,7 @@ pub fn play_wav(data: &[u8]) -> Result<(), &'static str> {
         }
         Ok(())
     } else {
-        convert_wav(&wav)
+        convert_wav(wav)
     }
 }
 

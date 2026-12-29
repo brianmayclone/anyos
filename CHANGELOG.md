@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- `play` reports a WAV output failure and stops playback without starting the file again (#2641).
+
 - Win64 programs can load XInput and detect that no controller is connected (#2710).
 
 - Win64 games resume relative mouse movement after Alt+Tab if the original window still holds the pointer lock (#2705).
