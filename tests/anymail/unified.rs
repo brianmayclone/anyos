@@ -14,6 +14,7 @@ mod pop3_delivery;
 #[path = "pop3_delivery.rs"]
 mod pop3_test;
 mod pop3_wire;
+use pop3_wire as protocol;
 #[path = "../../apps/anymail/src/ui/message_drag.rs"]
 mod message_drag;
 #[path = "../../apps/anymail/src/mail/message.rs"]
@@ -140,6 +141,8 @@ fn main() {
     pop3_test::check(&base);
     pop3_wire::check();
     pop3_wire::check_lists();
+    pop3_wire::check_rows();
+    anyos_std::println!("MAIL_POP3_ROWS_OK");
     anyos_std::println!("MAIL_POP3_LISTS_OK");
     check_pop3_bytes(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");

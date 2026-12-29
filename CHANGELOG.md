@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail rejects malformed POP3 listings and repeated message numbers before downloading messages. Different numbers can still share a POP3 identifier (#2697).
+
 - anyMail rejects incomplete POP3 greetings and message lists, including a final dot without a line ending (#2694).
 
 - anyMail preserves raw POP3 message bytes and long lines, and discards incomplete downloads before saving them or requesting deletion (#2692).

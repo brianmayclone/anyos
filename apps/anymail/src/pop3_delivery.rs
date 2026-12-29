@@ -5,9 +5,7 @@
 use crate::mail::{message::MessageSummary, mime};
 use crate::maildir;
 
-pub fn valid_id(number: u32, uidl: &str) -> bool {
-    number != 0 && (1..=70).contains(&uidl.len()) && uidl.bytes().all(|b| b.is_ascii_graphic())
-}
+use crate::protocol::pop3::valid_id;
 
 pub fn deliver(
     base: &str, account: &str, number: u32, uidl: &str, raw: &[u8],

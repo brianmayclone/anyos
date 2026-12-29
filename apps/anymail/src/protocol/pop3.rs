@@ -50,6 +50,17 @@ pub struct Pop3Client {
     stream: Option<TcpStream>,
 }
 
+pub(crate) fn valid_id(number: u32, uidl: &str) -> bool {
+    number != 0 && (1..=70).contains(&uidl.len()) && uidl.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn decimal(field: &str) -> Option<u32> {
+    if !field.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    field.parse().ok()
+}
+
 impl Pop3Client {
     pub fn new() -> Self {
         Self { stream: None }
@@ -118,55 +129,48 @@ impl Pop3Client {
 
     /// LIST - Get message sizes.
     pub fn list(&mut self) -> Result<Vec<Pop3Message>, Pop3Error> {
-        let resp = self.send_command("LIST")?;
-        if !resp.starts_with("+OK") {
-            return Err(Pop3Error::ServerError(resp));
-        }
-
-        let mut messages = Vec::new();
-        loop {
-            let line = self.read_line()?;
-            if line == "." {
-                break;
-            }
-
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let num: u32 = parts[0].parse().unwrap_or(0);
-                let size: u32 = parts[1].parse().unwrap_or(0);
-                messages.push(Pop3Message {
-                    num,
-                    size,
-                    uidl: String::new(),
-                });
-            }
-        }
-
-        Ok(messages)
+        self.listing("LIST", |num, fields| {
+            let size = decimal(fields.split_ascii_whitespace().next()?)?;
+            Some(Pop3Message { num, size, uidl: String::new() })
+        })
     }
 
     /// UIDL - Get unique IDs for all messages.
     pub fn uidl(&mut self) -> Result<Vec<(u32, String)>, Pop3Error> {
-        let resp = self.send_command("UIDL")?;
+        self.listing("UIDL", |num, id| valid_id(num, id).then(|| (num, String::from(id))))
+    }
+
+    fn listing<T>(
+        &mut self, command: &str, parse: impl Fn(u32, &str) -> Option<T>,
+    ) -> Result<Vec<T>, Pop3Error> {
+        let resp = self.send_command(command)?;
         if !resp.starts_with("+OK") {
             return Err(Pop3Error::ServerError(resp));
         }
 
-        let mut result = Vec::new();
+        // Session numbers must be unambiguous. Identical message copies may
+        // share a UIDL, so check numbers independently of the payload.
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut rows = Vec::new();
         loop {
             let line = self.read_line()?;
             if line == "." {
-                break;
+                return Ok(rows);
             }
-
-            let parts: Vec<&str> = line.splitn(2, ' ').collect();
-            if parts.len() >= 2 {
-                let num: u32 = parts[0].parse().unwrap_or(0);
-                result.push((num, String::from(parts[1])));
-            }
+            let row = line.split_once(' ').and_then(|(number, fields)| {
+                let num = decimal(number)?;
+                if num == 0 || !seen.insert(num) {
+                    return None;
+                }
+                parse(num, fields)
+            });
+            let Some(row) = row else {
+                // There may still be unread data before the terminating dot.
+                self.stream = None;
+                return Err(Pop3Error::ServerError(alloc::format!("Invalid {command} listing")));
+            };
+            rows.push(row);
         }
-
-        Ok(result)
     }
 
     /// TOP - Get message headers (and optionally first N lines of body).

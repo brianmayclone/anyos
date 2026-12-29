@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 #[path = "../../apps/anymail/src/protocol/pop3.rs"]
-mod pop3;
+pub(crate) mod pop3;
 
 #[path = "../../apps/anymail/src/protocol/tcp_stream"]
 mod tcp_stream {
@@ -199,3 +199,57 @@ fn greeting_requires_a_complete_status() { check_greeting(); }
 fn uidl_requires_a_complete_list() { check_list("UIDL"); }
 #[test]
 fn list_requires_a_complete_list() { check_list("LIST"); }
+
+fn reject_row(command: &str, row: &str) {
+    let mut client = client(&alloc::format!("{command}:+OK\r\n1 42\r\n{row}\r\n3 7\r\n.\r\n"));
+    let rejected = if command == "UIDL" { client.uidl().is_err() } else { client.list().is_err() };
+    assert!(rejected, "{command} accepted {row:?}");
+    assert!(!client.is_connected());
+    assert!(client.dele(1).is_err());
+    client.quit();
+}
+
+fn check_numbers(command: &str) {
+    for row in ["2", "", "2 ", "0 1", "+2 1", "-2 1", "x 1", "4294967296 1", "2\t1", "1 7", "01 42"] {
+        reject_row(command, row);
+    }
+}
+
+fn check_ids() {
+    for row in ["2 a b", "2  two", "2 x\t", "2 ä", "2 \x7f", &alloc::format!("2 {}", "a".repeat(71))] {
+        reject_row("UIDL", row);
+    }
+    let long = "!~".repeat(35);
+    // Identical copies can have the same UIDL under different numbers.
+    let mut client = client(&alloc::format!("UIDL:+OK\r\n2 A\r\n1 a\r\n3 A\r\n4 {long}\r\n.\r\n+OK\r\n"));
+    assert_eq!(client.uidl().unwrap(), [(2, "A".into()), (1, "a".into()), (3, "A".into()), (4, long)]);
+    client.noop().unwrap();
+}
+
+fn check_sizes() {
+    for row in ["2 x", "2 -1", "2 +1", "2 12x", "2 4294967296"] {
+        reject_row("LIST", row);
+    }
+    let mut client = client("LIST:+OK\r\n2 0\r\n1 4294967295 extra info\r\n.\r\n+OK\r\n");
+    let rows = client.list().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].num, rows[0].size), (2, 0));
+    assert_eq!((rows[1].num, rows[1].size), (1, u32::MAX));
+    client.noop().unwrap();
+}
+
+pub fn check_rows() {
+    check_numbers("UIDL");
+    check_numbers("LIST");
+    check_ids();
+    check_sizes();
+}
+
+#[test]
+fn uidl_numbers_are_unique_and_positive() { check_numbers("UIDL"); }
+#[test]
+fn list_numbers_are_unique_and_positive() { check_numbers("LIST"); }
+#[test]
+fn uidl_checks_the_complete_identifier() { check_ids(); }
+#[test]
+fn list_checks_the_size_field() { check_sizes(); }

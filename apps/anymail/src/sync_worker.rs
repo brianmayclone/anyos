@@ -1010,8 +1010,7 @@ fn sync_pop3_async(
     // Filter new messages
     let new_uidls: Vec<&(u32, String)> = uidls
         .iter()
-        .filter(|(num, uidl)| crate::pop3_delivery::valid_id(*num, uidl)
-            && !existing_ids.iter().any(|id| id == uidl))
+        .filter(|(_, uidl)| !existing_ids.iter().any(|id| id == uidl))
         .collect();
 
     // Lazy loading: only fetch most recent N
