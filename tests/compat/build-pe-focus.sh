@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-focus.sh PE32.exe PE32+.exe [--clip]
+# usage: build-pe-focus.sh PE32.exe PE32+.exe [focus|--clip|dialog|dialog-key|dialog-post|dialog-space]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -9,11 +9,26 @@ declare -A names=(
     [user32]='RegisterClassW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4 IsWindow@4 SetFocus@4 GetFocus@0'
 )
 flags=()
-case ${3:-} in
+probe=windows_focus.c
+case ${3:-focus} in
+    focus) ;;
     --clip)
         flags=(-DTEST_CLIP)
         names[user32]+=' ClipCursor@4 GetClipCursor@4 ShowCursor@4 SetCursorPos@8 GetCursorPos@4' ;;
-    '') ;;
+    dialog|dialog-key|dialog-post|dialog-space)
+        probe=windows_dialog_enter.c
+        names[user32]+=' SendMessageW@16 EnableWindow@8 IsDialogMessageW@8 IsDialogMessageA@8'
+        if [[ $3 != dialog ]]; then
+            flags=(-DTEST_ENTER_KEY)
+            if [[ $3 == dialog-post ]]; then
+                flags+=(-DTEST_POST_RETURN)
+                names[user32]+=' PostMessageW@16'
+            elif [[ $3 == dialog-space ]]; then
+                flags+=(-DTEST_SPACE)
+            fi
+            names[kernel32]+=' OutputDebugStringA@4 Sleep@4 GetTickCount@0'
+            names[user32]+=' PeekMessageW@20 TranslateMessage@4 DispatchMessageW@4'
+        fi ;;
     *) echo "unknown focus mode: $3" >&2; exit 2 ;;
 esac
 for bits in 32 64; do
@@ -25,6 +40,6 @@ for bits in 32 64; do
         llvm-dlltool -m $machine -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     done
     clang "${flags[@]}" --target=$target-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -fno-builtin -fshort-wchar -mno-stack-arg-probe \
-        -Wall -Wextra -Wno-missing-field-initializers -Wno-missing-braces -Wno-int-conversion -Werror -c "$(dirname "$0")/windows_focus.c" -o "$tmp/main.obj"
+        -Wall -Wextra -Wno-missing-field-initializers -Wno-missing-braces -Wno-int-conversion -Werror -c "$(dirname "$0")/$probe" -o "$tmp/main.obj"
     lld-link /machine:$link /safeseh:no /nodefaultlib /entry:mainCRTStartup /subsystem:windows /out:"$out" "$tmp/main.obj" "$tmp"/*.lib
 done
