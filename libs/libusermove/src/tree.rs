@@ -16,6 +16,8 @@ pub struct Source<'a> {
     /// For a second file with the same name.
     pub tag: &'a str,
     pub owners: Owners<'a>,
+    /// What belongs to nobody with an account moves, too.
+    pub strangers: bool,
 }
 
 pub struct Mover<'a, F> {
@@ -51,7 +53,7 @@ impl<'a, F: Files> Mover<'a, F> {
     /// Something of the administrator goes from the root into its home folder and
     /// still belongs to root. What others have put there does not become its own.
     pub(crate) fn setting(&mut self, tag: &str, name: &str) {
-        self.single(&Source { path: "/", to: "", tag, owners: Owners::Root }, "", "", name);
+        self.single(&Source { path: "/", to: "", tag, owners: Owners::Root, strangers: true }, "", "", name);
     }
 
     /// Only `name` in the folder `from`.
@@ -105,6 +107,9 @@ impl<'a, F: Files> Mover<'a, F> {
             steps.push(Step::Content { from: path, to: None, inside: format!("{inside}/{name}") });
             return;
         };
+        if heir.is_none() && !source.strangers {
+            return;
+        }
         let folder = match to {
             Some(to) => Some(to.into()),
             None => self.folder(source.to, source.tag, heir, inside),

@@ -265,9 +265,9 @@ fn run(disk: &Disk) -> Outcome {
     let mut mover = Mover::new(disk);
     for to in libuserdirs::FOLDERS {
         let path = format!("{LINUX}/{to}");
-        mover.take(&Source { path: &path, to, tag: "Linux", owners: Owners::One(&people[1]) });
+        mover.take(&Source { path: &path, to, tag: "Linux", owners: Owners::One(&people[1]), strangers: true });
         let path = format!("{WINDOWS}/{to}");
-        mover.take(&Source { path: &path, to, tag: "Windows", owners: Owners::Each(&people) });
+        mover.take(&Source { path: &path, to, tag: "Windows", owners: Owners::Each(&people), strangers: true });
     }
     mover.outcome
 }

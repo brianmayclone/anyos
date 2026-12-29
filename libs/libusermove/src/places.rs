@@ -8,6 +8,9 @@ pub struct Places<'a> {
     pub linux: &'a str,
     /// Drive C
     pub windows: &'a str,
+    /// This file is there when the one Windows profile of all accounts has been
+    /// divided. What setup programs and services write there later stays.
+    pub divided: &'a str,
 }
 
 /// Everything, for all accounts. Costs a few looks into empty folders if there
@@ -23,13 +26,18 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
     }
     let all = Owners::Each(people);
     // First, because it knows what to do with shortcuts on the desktop.
-    mover.profile(places.windows, people);
+    let strangers = matches!(files.look(places.divided), Ok(None));
+    let before = mover.outcome.left.len();
+    mover.profile(places.windows, people, strangers);
     let profiles = people.iter().map(|person| person.account.home()).chain([windows::FORMER]);
     for profile in profiles {
         for to in FOLDERS {
             let path = format!("{}{profile}/{to}", places.windows);
-            mover.take(&Source { path: &path, to, tag: "Windows", owners: all });
+            mover.take(&Source { path: &path, to, tag: "Windows", owners: all, strangers });
         }
+    }
+    if strangers && mover.outcome.left.len() == before && !files.write(places.divided, "", 0) {
+        mover.leave(places.divided);
     }
     mover.root(all);
     mover.outcome
@@ -50,7 +58,7 @@ impl<'a, F: Files> Mover<'a, F> {
                 continue;
             }
             let path = format!("/{name}");
-            self.take(&Source { path: &path, to, tag: "System", owners: all });
+            self.take(&Source { path: &path, to, tag: "System", owners: all, strangers: true });
             if self.folder_at(&path).is_some() && self.files.list(&path).is_some_and(|names| names.is_empty()) {
                 self.files.remove(&path);
             }
@@ -135,7 +143,7 @@ impl<'a, F: Files> Mover<'a, F> {
         }
         // Files of root in the folder of an account are its own, too: programs
         // make them with the rights of the administrator.
-        self.take(&Source { path: &path, to: "Videos", tag: "Mac", owners: Owners::One(person) });
+        self.take(&Source { path: &path, to: "Videos", tag: "Mac", owners: Owners::One(person), strangers: true });
         if self.files.list(&path).is_some_and(|names| names.is_empty()) {
             self.files.remove(&path);
         }
@@ -149,7 +157,7 @@ impl<'a, F: Files> Mover<'a, F> {
         }
         let owners = Owners::One(person);
         for to in FOLDERS {
-            self.take(&Source { path: &format!("{home}/{to}"), to, tag: "Linux", owners });
+            self.take(&Source { path: &format!("{home}/{to}"), to, tag: "Linux", owners, strangers: true });
         }
         // Desktops name the folders in the language of the user.
         let settings = format!("{home}/.config/user-dirs.dirs");
@@ -159,7 +167,7 @@ impl<'a, F: Files> Mover<'a, F> {
         for (to, name) in translated(&text) {
             let path = format!("{home}/{name}");
             if self.folder_at(&path).is_some() {
-                self.take(&Source { path: &path, to, tag: "Linux", owners });
+                self.take(&Source { path: &path, to, tag: "Linux", owners, strangers: true });
                 let empty = self.files.list(&path).is_some_and(|names| names.is_empty());
                 done &= empty && self.files.remove(&path);
             }

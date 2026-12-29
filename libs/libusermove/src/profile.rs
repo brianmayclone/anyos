@@ -24,7 +24,7 @@ fn sorting(inside: &str) -> bool {
 }
 
 impl<F: Files> Mover<'_, F> {
-    pub(crate) fn profile(&mut self, drive: &str, people: &[Person]) {
+    pub(crate) fn profile(&mut self, drive: &str, people: &[Person], strangers: bool) {
         let old = format!("{drive}{}", windows::FORMER);
         if !matches!(self.files.look(&old), Ok(Some(found)) if found.kind == Kind::Folder) {
             return;
@@ -37,7 +37,7 @@ impl<F: Files> Mover<'_, F> {
         let Some(rest) = (if let [one] = normal[..] { Some(one) } else { heirs.iter().find(|heir| heir.owner == 0) }) else { return };
         let owners = Owners::Programs { heirs: &heirs, rest: *rest };
 
-        let source = Source { path: &old, to: "", tag: "Windows", owners };
+        let source = Source { path: &old, to: "", tag: "Windows", owners, strangers };
         let desktop = format!("{old}/Desktop");
         for name in self.files.list(&desktop).unwrap_or_default() {
             let ending = name.len().checked_sub(4).and_then(|at| name.get(at..));
@@ -100,10 +100,29 @@ impl<F: Files> Mover<'_, F> {
             }
         }
         let path = format!("{from}/{name}");
+        if !source.strangers && !self.used(source.owners, &path) {
+            return;
+        }
         if source.owners.of_tree(self.files, &path) == Ok(Belongs::Several) && !self.settle(source.owners, &path) {
             return self.leave(&path);
         }
         self.single(source, from, inside, name);
+    }
+
+    /// Whether an account has a file in it.
+    fn used(&self, owners: Owners, path: &str) -> bool {
+        let Owners::Programs { heirs, .. } = owners else { return true };
+        let mut paths = Vec::from([String::from(path)]);
+        while let Some(path) = paths.pop() {
+            match self.files.look(&path) {
+                // The system makes the folders of every profile.
+                Ok(Some(found)) if found.kind == Kind::Folder =>
+                    paths.extend(self.files.list(&path).unwrap_or_default().iter().map(|name| format!("{path}/{name}"))),
+                Ok(Some(found)) if heirs.iter().any(|heir| heir.owner == found.owner) => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Several accounts share the folder. What belongs to nobody gets its owner

@@ -168,7 +168,8 @@ pub fn take_over(recovering: bool, status: impl Fn(&str)) {
     };
     let start = anyos_std::sys::uptime_ms();
     status("Preparing your files…");
-    let places = Places { linux: "/System/var/lxe/rootfs", windows: "/System/var/wxe/drive_c" };
+    let places = Places { linux: "/System/var/lxe/rootfs", windows: "/System/var/wxe/drive_c", divided: "/System/var/windows-profiles-divided" };
+    let _ = fs::mkdir("/System/var");
     let outcome = libusermove::run(&System, &places, &people);
     if outcome.moved == 0 && outcome.left.is_empty() {
         return;

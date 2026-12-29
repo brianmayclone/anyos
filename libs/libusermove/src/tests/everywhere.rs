@@ -3,7 +3,7 @@ use super::*;
 
 fn start(disk: &Disk) -> Outcome {
     disk.leads.set(true);
-    crate::run(disk, &Places { linux: "/lxe", windows: "/wxe" }, &people())
+    crate::run(disk, &Places { linux: "/lxe", windows: "/wxe", divided: "/System/divided" }, &people())
 }
 
 const APP: &str = "/lxe/home/axe-1000/org.app/media";
@@ -52,7 +52,7 @@ fn check(disk: &Disk, when: &str) {
         "/Users/root/Music/song.mp3: /Users/root/Music/song.mp3 59999", "/Users/root/.history: /.history 0",
         "/Users/root/.config/surf/set: /.config/surf/set 0", "/Users/root/.config/mac/set: /Users/root/.config/mac/set 0",
         "/Users/root/From other accounts/System/.config/theirs/x: /.config/theirs/x 1001",
-        "/System/env: PATH=/System/bin\nexport A=/\n 0", "/Users/root/Videos/clip.mov: /Movies/clip.mov 59999",
+        "/System/divided:  0", "/System/env: PATH=/System/bin\nexport A=/\n 0", "/Users/root/Videos/clip.mov: /Movies/clip.mov 59999",
         "/.anyos-upgrade/pending: /.anyos-upgrade/pending 0", "/Stuff/a: /Stuff/a 0",
         "/Users/root/Videos/film.mov: /Users/root/Movies/film.mov 59999",
         "/Users/root/Downloads/deb.deb: /lxe/home/lxe-0/Downloads/deb.deb 59999",
@@ -141,7 +141,7 @@ fn programs() -> Disk {
 
 /// Which account has the file, `-` if it is where it was.
 fn places(disk: &Disk, people: &[Person]) -> BTreeMap<String, String> {
-    let outcome = crate::run(disk, &Places { linux: "/lxe", windows: "/wxe" }, people);
+    let outcome = crate::run(disk, &Places { linux: "/lxe", windows: "/wxe", divided: "/System/divided" }, people);
     assert!(outcome.left.is_empty(), "{:?}", outcome.left);
     disk.all().into_iter().filter(|line| line.starts_with("/wxe") && !line.ends_with('/')).map(|line| {
         let (path, rest) = line.split_once(": ").unwrap();
@@ -181,7 +181,7 @@ fn programs_survive_a_power_failure_at_every_step() {
     for step in 1.. {
         let disk = programs();
         disk.power.set(Some(step));
-        crate::run(&disk, &Places { linux: "/lxe", windows: "/wxe" }, &people());
+        crate::run(&disk, &Places { linux: "/lxe", windows: "/wxe", divided: "/System/divided" }, &people());
         let finished = !disk.dead();
         disk.power.set(None);
         assert_eq!(places(&disk, &people()), want, "step {step}");
@@ -189,4 +189,32 @@ fn programs_survive_a_power_failure_at_every_step() {
             break;
         }
     }
+}
+
+#[test]
+fn what_services_write_later_stays_with_them() {
+    let disk = programs();
+    disk.file("/wxe/Users/Default/Documents/old report.txt", 900);
+    places(&disk, &people());
+    // Services go on using the former profile, as the user of setup programs.
+    let later = ["AppData/Roaming/Editor/service.ini", "AppData/Local/Service/state", "Documents/report.txt", "Desktop/Service.lnk"];
+    for path in later {
+        disk.file(&format!("{PROFILE}/{path}"), 900);
+    }
+    // An account has used an older version in between.
+    disk.file(&format!("{PROFILE}/AppData/Local/Later/set"), 1000);
+    let outcome = crate::run(&disk, &Places { linux: "/lxe", windows: "/wxe", divided: "/System/divided" }, &people());
+    assert_eq!((outcome.moved, outcome.left.len()), (1, 0));
+    assert!(later.iter().all(|path| disk.id(&format!("{PROFILE}/{path}")).is_some()));
+    assert!(disk.id("/wxe/Users/anna/AppData/Local/Later/set").is_some());
+}
+
+#[test]
+fn a_new_installation_begins_with_divided_profiles() {
+    let disk = Disk::new();
+    let start = |disk: &Disk| crate::run(disk, &Places { linux: "/lxe", windows: "/wxe", divided: "/System/divided" }, &people());
+    disk.folder("/System", 0);
+    start(&disk);
+    disk.file(&format!("{PROFILE}/AppData/Local/Service/state"), 900);
+    assert_eq!(start(&disk).moved, 0);
 }
