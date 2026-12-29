@@ -35,7 +35,7 @@ const uint8_t *host_firmware(const char *name, size_t *size)
 void host_frame(const uint8_t *p, uint32_t n, uint16_t mhz, int8_t dbm, bool decrypted) { abort(); }
 void host_scan_done(bool aborted) { abort(); }
 void host_sent(uint32_t cookie, bool ack) { abort(); }
-void host_link_lost(void) { abort(); }
+void host_link_lost(bool restart) { abort(); }
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main(void)

@@ -186,18 +186,31 @@ pub fn start_scan() -> bool {
 }
 
 pub fn report_bss(id: u64, frame: &[u8], rssi: i8, channel: u8) {
+    record_bss(id, frame, rssi, channel, false);
+}
+
+/// For drivers that must join on the exact frequency of a cached frame.
+/// An adjacent-channel report must not displace a usable observation.
+pub(crate) fn report_on_channel(id: u64, frame: &[u8], rssi: i8, channel: u8) -> bool {
+    record_bss(id, frame, rssi, channel, true)
+}
+
+fn record_bss(id: u64, frame: &[u8], rssi: i8, channel: u8, exact: bool) -> bool {
     if frame.len() < 36
         || !matches!(frame[0], 0x80 | 0x50)
         || frame[10..16] != frame[16..22]
         || frame[16] & 1 != 0
         || frame[16..22] == [0; 6]
     {
-        return;
+        return false;
     }
     let Some(ie) = Beacon::parse(u16::from_le_bytes([frame[34], frame[35]]), &frame[36..]) else {
-        return;
+        return false;
     };
-    let Some(name) = ie.ssid else { return };
+    if exact && ie.channel.is_some_and(|advertised| advertised != channel) {
+        return false;
+    }
+    let Some(name) = ie.ssid else { return false };
     let mut bss = BssInfo {
         bssid: frame[16..22].try_into().unwrap(),
         ssid: [0; 32],
@@ -209,21 +222,29 @@ pub fn report_bss(id: u64, frame: &[u8], rssi: i8, channel: u8) {
     bss.ssid[..name.len()].copy_from_slice(name);
     let mut m = current();
     if id != m.generation || !matches!(m.state, WifiState::Scanning) {
-        return;
+        return false;
     }
     if let Some(old) = m.results.iter_mut().find(|r| r.bssid == bss.bssid) {
-        // A missing PHY report must not erase a measurement from this scan.
-        if bss.rssi == i8::MIN && old.channel == bss.channel && old.security == bss.security {
-            bss.rssi = old.rssi;
-        }
         if name.is_empty() && old.security == bss.security {
             bss.ssid = old.ssid;
             bss.ssid_len = old.ssid_len;
         }
+        // A missing PHY report can reuse a measurement for the same
+        // network only. Compare the resolved name, including its length.
+        if bss.rssi == i8::MIN
+            && old.channel == bss.channel
+            && old.security == bss.security
+            && old.ssid[..old.ssid_len] == bss.ssid[..bss.ssid_len]
+        {
+            bss.rssi = old.rssi;
+        }
         *old = bss;
     } else if m.results.len() < SCAN_LIMIT {
         m.results.push(bss);
+    } else {
+        return false;
     }
+    true
 }
 
 pub fn complete_scan(id: u64) {

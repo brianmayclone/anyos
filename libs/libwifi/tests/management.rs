@@ -587,3 +587,103 @@ mod net {
 }
 #[cfg(feature = "station")]
 mod ax201;
+
+#[path = "../../../drivers/network/wlan/cache.rs"]
+mod cache;
+use std::vec::Vec;
+struct Frame {
+    mpdu: Vec<u8>,
+    dbm: i8,
+}
+
+#[test]
+fn retain_accepted_beacon() {
+    let _guard = session();
+    let id = scan();
+    let mut heard = Vec::new();
+    let good = beacon(AP, NAME, 6);
+    let frame = |mpdu| Frame { mpdu, dbm: -33 };
+    cache::remember(id, &mut heard, frame(good.clone()), 6);
+    let mut bad = good.clone();
+    bad[10] ^= 2;
+    cache::remember(id, &mut heard, frame(bad), 6);
+    assert_eq!(heard[0].mpdu, good, "rejected frame replaced beacon");
+    for idx in 1..SCAN_LIMIT {
+        let [lo, hi] = (idx as u16).to_le_bytes();
+        let other = [2, 1, 0, 0, hi, lo];
+        cache::remember(id, &mut heard, frame(beacon(other, NAME, 1)), 1);
+    }
+    assert_eq!(heard.len(), SCAN_LIMIT);
+    let update = beacon(AP, NAME, 11);
+    cache::remember(id, &mut heard, frame(update.clone()), 11);
+    assert_eq!(wifi::get_scan_results()[0].channel, 11);
+    assert_eq!(heard[0].mpdu, update);
+    wifi::complete_scan(id);
+    cache::remember(id, &mut heard, frame(good), 6);
+    assert_eq!(heard[0].mpdu, update);
+    assert_eq!(heard.len(), SCAN_LIMIT);
+}
+
+#[test]
+fn keep_on_channel_observation() {
+    let _guard = session();
+    let id = scan();
+    let mut heard = Vec::new();
+    let frame = |channel, dbm| Frame {
+        mpdu: beacon(AP, NAME, channel),
+        dbm,
+    };
+    cache::remember(id, &mut heard, frame(6, -45), 6);
+    cache::remember(id, &mut heard, frame(6, -80), 5);
+    assert_eq!(heard[0].dbm, -45, "adjacent report replaced usable frame");
+    assert_eq!(wifi::get_scan_results()[0].rssi, -45);
+    cache::remember(id, &mut heard, frame(11, -60), 6);
+    assert_eq!(wifi::get_scan_results()[0].channel, 6);
+    cache::remember(id, &mut heard, frame(11, -61), 11);
+    assert_eq!(wifi::get_scan_results()[0].channel, 11);
+    assert_eq!(heard[0].dbm, -61);
+    cache::remember(id, &mut heard, frame(0, -55), 1);
+    assert_eq!(wifi::get_scan_results()[0].channel, 1);
+    assert_eq!(heard[0].dbm, -55);
+    wifi::report_bss(id, &beacon(OTHER, NAME, 6), -40, 5);
+    assert_eq!(wifi::get_scan_results()[1].channel, 6);
+}
+
+#[test]
+fn exact_receive_frequency_grid() {
+    // Invert the channel mapping independently for the two supported ranges.
+    // Whether the device permits a join is checked separately.
+    let mut expected = vec![None; 1 << 16];
+    for ch in 1..=13 {
+        expected[2407 + 5 * ch] = Some(ch as u8);
+    }
+    expected[2484] = Some(14);
+    for ch in 36..=177 {
+        expected[5000 + 5 * ch] = Some(ch as u8);
+    }
+    for (mhz, channel) in expected.into_iter().enumerate() {
+        assert_eq!(cache::channel(mhz as u16), channel, "frequency mismatch at {mhz}");
+    }
+}
+
+#[test]
+fn rssi_follows_the_network_name() {
+    let _guard = session();
+    let id = scan();
+    let mut heard = Vec::new();
+    let mut report = |name: &[u8], dbm| {
+        let frame = Frame { mpdu: beacon(AP, name, 6), dbm };
+        cache::remember(id, &mut heard, frame, 6);
+        wifi::get_scan_results()[0].rssi
+    };
+    assert_eq!(report(b"lab\0", -25), -25);
+    assert_eq!(report(b"", i8::MIN), -25);
+    assert_eq!(report(b"lab\0", i8::MIN), -25);
+    assert_eq!(report(NAME, i8::MIN), i8::MIN, "inherited another SSID's signal");
+    assert_eq!(report(b"lap", -30), -30);
+    assert_eq!(report(NAME, i8::MIN), i8::MIN);
+    wifi::report_bss(id, &beacon(OTHER, NAME, 6), -60, 6);
+    wifi::complete_scan(id);
+    assert!(wifi::connect(NAME, b""));
+    assert_eq!(RADIO.trace().selected.as_ref().unwrap().bssid, OTHER);
+}

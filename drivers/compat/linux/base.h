@@ -184,6 +184,7 @@ static inline int fls64(u64 v) { return v ? 64 - __builtin_clzll(v) : 0; }
 #define cpu_to_le16(x) ((__le16)(x))
 #define cpu_to_le32(x) ((__le32)(x))
 #define cpu_to_le64(x) ((__le64)(x))
+#define __le16_to_cpu(x) le16_to_cpu(x)
 #define le16_to_cpu(x) ((u16)(x))
 #define le32_to_cpu(x) ((u32)(x))
 #define le64_to_cpu(x) ((u64)(x))
@@ -469,6 +470,7 @@ struct completion { unsigned done; };
 #define reinit_completion(c) ((c)->done = 0)
 #define complete(c) ((c)->done++)
 #define complete_all(c) ((c)->done = UINT_MAX / 2)
+unsigned long lx_wait_until(struct completion *, u64 end_us);
 unsigned long lx_wait_done(struct completion *, unsigned long ms);
 #define wait_for_completion_timeout(c, t) lx_wait_done(c, t)
 #define wait_for_completion(c) lx_wait_done(c, 60000)
