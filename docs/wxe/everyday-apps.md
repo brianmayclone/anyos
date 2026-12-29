@@ -97,6 +97,33 @@ different part of the corridor. Escape opened the menu and Alt+F4
 returned status 0. No sustained turn was visible at the sample times.
 We did not trace mouse delivery inside the game or motion between samples.
 
+#### Xonotic camera with updated WXE input
+
+We rebuilt WXE from `50e0903ac086` including the relative mouse changes
+in `d64248d746`. We replaced only WXE in the earlier 0.6.8685 setup
+and repeated the six groups of horizontal moves on a fresh offline
+overlay. The game reported that Tester was playing. The spawn differed
+from the previous run, so we measured three lights in this view and
+read the direction vector from the game's `r_speeds` display.
+
+Across the initial sample, six input groups and final idle sample,
+the horizontal direction varied between (−0.707, +0.707) and
+(−0.708, +0.706). The vertical component stayed at 0.000. The three
+lights initially covered x=504–538, 687–689 and 720–724 with the
+same RGB threshold as above. Each boundary shifted by at most one
+pixel. Holding W for 1.3 seconds changed the scene and left no hits
+in any of the three rectangles. We used half-open rectangles from
+(480, 398) to (562, 427), (670, 526) to (704, 554) and (711, 526)
+to (738, 554) in the 1024×768 captures.
+
+The guest cursor log showed (500, 390) at rest and (523, 390) by
+the end of the last burst. These sparse samples show guest pointer
+movement. Delivery to Xonotic remains unverified. No sustained turn
+was visible. Check relative input delivery with the matching kernel
+and window helper next. The process exited with status 0. The guest
+reported one 194 ms spin timeout and three desktop stalls of up to
+1.084 seconds.
+
 #### Xonotic sound on Warfare
 
 On another fresh overlay we repeated the zero-bot run with the same
