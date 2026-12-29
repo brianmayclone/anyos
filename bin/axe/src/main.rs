@@ -11,6 +11,7 @@ mod keeper;
 mod microphone;
 mod library;
 mod nearby;
+mod own;
 mod picture;
 mod repo;
 mod running;

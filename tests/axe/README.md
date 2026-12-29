@@ -904,3 +904,14 @@ Android version line. The two files contain synthetic data.
 | 0.5.6143 | Passed | Matched | Preserved | Preserved | 20,326 ms |
 | 0.5.5874 | Passed | Matched | Preserved | Preserved | 37,601 ms |
 | 0.5.5768 | Passed | Matched | Preserved | Preserved | 13,691 ms |
+
+## own
+
+An app keeps files in Pictures, Download and DCIM. In anyOS they have to be in
+`/Users/NAME/Pictures`, `Downloads` and `Pictures/DCIM`. Put a file
+`Downloads/taken.txt` there first: it stays as it is, the one of the app is
+called `taken (1).txt`. The first start ends with `OWN_DONE FIRST good`, its
+second process with `OWN_DONE OTHER good`. Then delete
+`Pictures/Own/user deletes this.txt`, write `newer` into `Pictures/Own/old.txt`
+and open the app again: `OWN_DONE SECOND good`. The lines with `speed` tell how
+long 500 small files take.

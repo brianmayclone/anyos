@@ -15,6 +15,7 @@ libhttp_client = { path = "../../libs/libhttp_client" }
 libopen = { path = "../../libs/libopen" }
 anyos_std = { path = "../../libs/stdlib" }
 libdesktop = { path = "../../libs/libdesktop" }
+libuserdirs = { path = "../../libs/libuserdirs" }
 libaxe = { path = "../../libs/libaxe" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libsyscall = { path = "../../libs/libsyscall" }

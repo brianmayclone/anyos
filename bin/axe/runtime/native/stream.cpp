@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "shared.h"
 #include "camera.h"
 #include "display.h"
 #include "layers.h"
@@ -267,6 +268,7 @@ jboolean host_connect(JNIEnv *, jclass) {
     whole = true;
   }
   std::thread(present).detach();
+  axe_shared_start();
   return true;
 }
 void host_attach(JNIEnv *, jclass, jint fd) {
@@ -386,6 +388,12 @@ void axe_send(uint32_t type, const char *text) {
   memcpy(message.data() + sizeof m, text, m.length);
   std::lock_guard<std::mutex> g(out_mutex);
   transfer(out_fd, message.data(), message.size(), false);
+}
+bool axe_pass(uint32_t type, int fd) {
+  if (out_fd < 0) return false;
+  const axe_message m = {type, 0};
+  std::lock_guard<std::mutex> g(out_mutex);
+  return send_with(out_fd, &m, sizeof m, fd);
 }
 void axe_record(bool on) { axe_send(AXE_RECORD, on ? "1" : "0"); }
 bool axe_hold_output() { return hold_output(); }

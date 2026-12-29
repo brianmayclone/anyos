@@ -2,6 +2,7 @@
 #include "process.h"
 #include "binder.h"
 #include "isolate.h"
+#include "shared.h"
 #include "stream.h"
 
 #include <android/log.h>
@@ -61,7 +62,7 @@ std::vector<std::string> sized(int width, int height) {
 // Start this program again as another process of the app. Returns its number.
 // It reaches the desktop over the stream `screen`, or not at all with -1.
 int axe_spawn(const char *name, bool isolated, int screen, int width, int height) {
-  enum { THERE = 200, SCREEN = 201 };
+  enum { THERE = 200, SCREEN = 201, FILES = 202 };
   int pair[2];
   if (!axe_binder_first() || command.empty() || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -1;
   int size = 1 << 20;
@@ -71,10 +72,13 @@ int axe_spawn(const char *name, bool isolated, int screen, int width, int height
                                      "AXE_BINDER_SELF=" + std::to_string(number)};
   std::vector<char *> env, args;
   std::vector<std::string> wired;
+  // An isolated process has no files.
+  const int files = isolated ? -1 : axe_shared_for_child();
   for (char **e = environ; *e; e++)
     if (strncmp(*e, "AXE_IN_FD=", 10) && strncmp(*e, "AXE_OUT_FD=", 11)) env.push_back(*e);
   for (auto &v : values) env.push_back(v.data());
   if (screen >= 0) for (const char *n : {"AXE_IN_FD=", "AXE_OUT_FD="}) wired.push_back(n + std::to_string(SCREEN));
+  if (files >= 0) wired.push_back("AXE_FILES_FD=" + std::to_string(FILES));
   for (auto &v : wired) env.push_back(v.data());
   std::vector<std::string> now = sized(width, height);
   for (auto &a : now) args.push_back(a.data());
@@ -87,7 +91,7 @@ int axe_spawn(const char *name, bool isolated, int screen, int width, int height
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
     for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
-    if (dup2(pair[1], THERE) != THERE || (screen >= 0 && dup2(screen, SCREEN) != SCREEN)) syscall(__NR_exit_group, 127);
+    if (dup2(pair[1], THERE) != THERE || (screen >= 0 && dup2(screen, SCREEN) != SCREEN) || (files >= 0 && dup2(files, FILES) != FILES)) syscall(__NR_exit_group, 127);
     if (const char *problem = isolated ? axe_isolate(THERE) : nullptr) {
       // Rather no process than one with the rights of the app.
       dprintf(2, "AXE_ISOLATION_FAILED %s: %s\n", problem, strerror(errno));
@@ -98,6 +102,7 @@ int axe_spawn(const char *name, bool isolated, int screen, int width, int height
   }
   const int e = pid < 0 ? errno : 0;
   close(pair[1]);
+  if (files >= 0) close(files);
   if (e) { WARN("%s does not start: %s", name, strerror(e)); close(pair[0]); return -1; }
   axe_binder_attach(number, pair[0], pid, isolated);
   return number;

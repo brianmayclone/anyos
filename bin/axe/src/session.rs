@@ -116,6 +116,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
     let a = app();
     match kind {
         message::BUFFER => receive_buffer(data)?,
+        message::FILES if !a.descriptors.is_empty() => crate::own::connect(a.descriptors.remove(0)),
         message::FRAME => receive_frame(data)?,
         message::TITLE => {
             let title = text(data, 80);
@@ -406,6 +407,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
     let _web = web::Service::start(&mut args, online, installed.as_ref());
+    crate::own::prepare(package);
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
         return Err(crate::apps::NO_RUNTIME.into());

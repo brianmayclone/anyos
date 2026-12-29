@@ -472,6 +472,7 @@ dependencies = [
  "libopen",
  "libsyscall",
  "libtls",
+ "libuserdirs",
  "libwebwire",
  "libzip",
 ]
