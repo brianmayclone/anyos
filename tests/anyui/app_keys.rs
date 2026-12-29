@@ -71,6 +71,7 @@ fn text_field_reserves_only_plain_and_reverse_tab_with_a_key_handler() {
     assert!(tab(&mut field, 0));
     assert!(tab(&mut field, MOD_SHIFT));
     assert!(!tab(&mut field, MOD_CTRL));
+    assert!(!tab(&mut field, MOD_CTRL | MOD_SHIFT));
     assert!(!tab(&mut field, MOD_ALT | MOD_SHIFT));
     field.capture_tab = false;
     assert!(!tab(&mut field, MOD_SHIFT));

@@ -183,10 +183,12 @@ pub(crate) fn key_pressed(
     }
 
     if !handled {
+        // Leave Ctrl+Tab in either direction to the window shortcut.
         // Remote consoles need Tab for their own focus traversal.
         // Decide before queuing callbacks so a following Space
         // in the same event batch cannot activate a host button.
         if keycode == control::KEY_TAB
+            && modifiers & control::MOD_CTRL == 0
             && !focused
                 .and_then(|id| control::find_idx(&st.controls, id))
                 .and_then(|idx| crate::as_canvas_ref(&st.controls[idx]))
