@@ -37,6 +37,10 @@ def parse_args():
     mode.add_argument("--kill-pending", action="store_true", help="terminate a pending requester and deny a fresh request")
     mode.add_argument("--kill-input", action="store_true", help="terminate the recording child during capture")
     mode.add_argument("--exit-input", action="store_true", help="exit during capture without an explicit stop")
+    mode.add_argument("--numbered-pause", action="store_true", help="measure source index gap across stale input discard")
+    mode.add_argument("--numbered-input", action="store_true", help="check frame sequence through a short pause")
+    mode.add_argument("--brief-input", action="store_true", help="read buffered input after a short pause")
+    mode.add_argument("--pause-input", action="store_true", help="pause input reads beyond the stale data deadline")
     mode.add_argument("--input-only", action="store_true", help="capture synthetic input without output DMA")
     mode.add_argument("--replace-input", dest="sequence", action="store_const", const="replace",
                       help="record in the parent after terminating the recording child")
@@ -59,7 +63,9 @@ def parse_args():
                      help="match idle commands against the test-only gain trace")
     cli.add_argument("--monitor", type=Path, help="check the sound menu on a 1024x768 gain-trace fixture")
     args = cli.parse_args()
-    args.capture_only = args.input_only or args.exit_input or args.kill_input or bool(args.sequence)
+    args.pause_input = args.pause_input or args.numbered_pause
+    args.brief_input = args.brief_input or args.numbered_input
+    args.capture_only = args.input_only or args.brief_input or args.pause_input or args.exit_input or args.kill_input or bool(args.sequence)
     args.expect_idle = args.deny_only or args.kill_pending
     if (args.capture_only or args.expect_idle) and args.gain_trace:
         cli.error("--gain-trace requires a final output stop")
@@ -88,6 +94,9 @@ def main():
     if args.power_kernel:
         inject_esp_kernel(base / DISK, disk, args.power_kernel)
     devices = microphone(args.output / "sound")
+    if args.numbered_input or args.numbered_pause:
+        from hda_sequence import numbered_frames
+        (args.output / "sound/tone.raw").write_bytes(numbered_frames(48000 * 60))
     devices[devices.index("intel-hda")] += ",debug=2"
     devices += ["-trace", "enable=hda_audio_overrun"]
     args.adjust_qemu = lambda command: command + devices
@@ -144,10 +153,14 @@ def main():
                 guest.wait(b"HDA exiting without capture stop", 30)
                 guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=0\b", 10)
                 print("Capture owner exited", tid)
-            elif args.input_only or args.deny_only:
+            elif args.input_only or args.brief_input or args.pause_input or args.deny_only:
                 mode = "refuse" if args.deny_only else "input"
+                if args.pause_input or args.brief_input:
+                    mode = "pause" if args.pause_input else "brief"
+                if args.numbered_input or args.numbered_pause:
+                    mode = "gap" if args.numbered_pause else "numbered"
                 guest.enter("hdaprobe " + mode)
-                answer(guest, mouse, args.output, "synthetic", allow=args.input_only)
+                answer(guest, mouse, args.output, "synthetic", allow=not args.deny_only)
                 guest.wait(f"PASS HDA {mode} only".encode(), 30)
             elif args.rapid:
                 guest.enter("hdaprobe rapid")
@@ -190,12 +203,14 @@ def main():
         return
     if args.capture_only:
         verify_input_only(trace.splitlines(), runs=2 if args.sequence in ("reopen", "replace") else 1,
-                          guest_log=log)
+                          guest_log=log, pause=args.pause_input, brief=args.brief_input,
+                          numbered_pause=args.numbered_pause)
         verify_input_release(tail, (args.output / "sound/played.raw").stat().st_size)
         check(not diagnostics, "guest diagnostics")
         print("PASS HDA capture and stop without playback")
         return
-    verify_capture(trace.splitlines(), (args.output / "sound/played.raw").read_bytes(), deny=args.deny or args.rapid)
+    verify_capture(trace.splitlines(), (args.output / "sound/played.raw").read_bytes(),
+                   deny=args.deny or args.rapid, guest_log=log)
     check(not diagnostics, "guest diagnostics")
     mode_name = "rapid output only" if args.rapid else ("denied input" if args.deny else "duplex")
     print("PASS HDA playback, reopen and stop with", mode_name)

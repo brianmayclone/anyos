@@ -13,6 +13,26 @@ STOP_RECORD = "st #0: stop 1"
 TRACE = [PLAY, STOP_PLAY, RECORD, PLAY, STOP_PLAY, STOP_RECORD, PLAY, STOP_PLAY]
 
 
+class SequenceTest(unittest.TestCase):
+    def test_source_gap_includes_whole_ring_laps(self):
+        from hda_sequence import verify_gap
+        log = b"HDA pause frames=12288 elapsed=310 empty\nHDA source gap after=12288 missing=18000\n"
+        verify_gap(log, 6464)
+        for bad in (log + log, log.replace(b"18000", b"18001"), log.replace(b"after=12288", b"after=12287")):
+            with self.assertRaises(ValueError):
+                verify_gap(bad, 6464)
+
+    def test_sign_and_counter_carries(self):
+        import struct
+        from hda_sequence import numbered_frames
+        data = numbered_frames(65538)
+        for i, (left, right) in enumerate(struct.iter_unpack("<hh", data)):
+            self.assertEqual((abs(left) - 4096) * 128 + (right - 8) // 16, i)
+            self.assertEqual(left > 0, i % 48 < 24)
+        with self.assertRaises(ValueError):
+            numbered_frames(48000 * 60 + 1)
+
+
 class TerminationTest(unittest.TestCase):
     def test_require_matched_child_and_parent_exit(self):
         lines = [b"spawn: '/System/bin/hdaprobe' -> T21 (flat)",
@@ -119,6 +139,15 @@ class InputOnlyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_input_only(["read OUT4 CTL : 0x2"] + full)
 
+    def test_backlog_and_extra_read_are_distinct(self):
+        log = b"HDA synthetic frames=60000 edges=1250\n"
+        with self.assertRaisesRegex(ValueError, "input backlog 62464"):
+            verify_input_only([self.start, "read IN0 LPIB: 0xf400", self.stop], guest_log=log)
+        reads = [f"read IN0 LPIB: {n % 65536:#x}" for n in range(4096, 237569, 4096)]
+        with self.assertRaisesRegex(ValueError, "reached 240000 bytes before read 60"):
+            verify_input_only([self.start] + reads + ["read IN0 LPIB: 0xa980"] * 2 + [self.stop],
+                              guest_log=log)
+
     def test_read_limit_and_order(self):
         def run(positions):
             return [self.start] + [f"read IN0 LPIB: {n % 65536:#x}" for n in positions] + [self.stop]
@@ -136,6 +165,48 @@ class InputOnlyTest(unittest.TestCase):
                 verify_input_only(first + second, runs=2, guest_log=bad)
         with self.assertRaises(ValueError):
             verify_input_only(second + first, runs=2, guest_log=report)
+
+    def test_paused_read_is_explicit_and_bounded(self):
+        log = b"HDA pause frames=12288 elapsed=310 empty\nHDA synthetic frames=60416 edges=1259\n"
+        def trace(skip):
+            positions = [4096 * i for i in range(1, 13)]
+            positions += [4096 * i + skip for i in range(12, 60)]
+            return [self.start] + [f"read IN0 LPIB: {n % 65536:#x}" for n in positions] + [self.stop]
+        verify_input_only(trace(57344), guest_log=log, pause=True)
+        for bad in (log.replace(b"310", b"300"), log.replace(b"12288", b"12287"),
+                    log.replace(b"60416", b"60415"), log + log):
+            with self.assertRaises(ValueError):
+                verify_input_only(trace(57344), guest_log=bad, pause=True)
+        for skip in (0, 61444):
+            with self.assertRaises(ValueError):
+                verify_input_only(trace(skip), guest_log=log, pause=True)
+
+    def test_unchanged_cursor_needs_numbered_whole_lap(self):
+        positions = [4096 * i for i in range(1, 60)]
+        positions.insert(12, positions[11])
+        lines = [self.start] + [f"read IN0 LPIB: {n % 65536:#x}" for n in positions] + [self.stop]
+        log = b"HDA pause frames=12288 elapsed=310 empty\nHDA synthetic frames=60416 edges=1259\n"
+        for missing in (0, 16383, 16384, 16385, 32768):
+            report = log + f"HDA source gap after=12288 missing={missing}\n".encode()
+            with self.subTest(missing=missing):
+                if missing in (16384, 32768):
+                    self.assertEqual(verify_input_only(lines, guest_log=report, numbered_pause=True), 0)
+                else:
+                    with self.assertRaises(ValueError):
+                        verify_input_only(lines, guest_log=report, numbered_pause=True)
+        with self.assertRaises(ValueError):
+            verify_input_only(lines, guest_log=log, numbered_pause=True)
+
+    def test_brief_pause_resumes_at_copy_limit(self):
+        log = b"HDA brief frames=12288 elapsed=100 bytes=4096\nHDA synthetic frames=60416 edges=1259\n"
+        positions = [4096 * i for i in range(1, 60)]
+        positions[12] += 4096
+        lines = [self.start] + [f"read IN0 LPIB: {n % 65536:#x}" for n in positions] + [self.stop]
+        verify_input_only(lines, guest_log=log, brief=True)
+        for old, new in ((b"100", b"300"), (b"100", b"99"), (b"4096", b"0"),
+                         (b"4096", b"4092"), (b"12288", b"12289")):
+            with self.assertRaises(ValueError):
+                verify_input_only(lines, guest_log=log.replace(old, new), brief=True)
 
     def test_wraps_and_minimum(self):
         verify_input_only([self.start] + self.lap * 4 + [self.stop])
@@ -200,6 +271,26 @@ class CaptureTest(unittest.TestCase):
             if event == STOP_PLAY:
                 self.lines.append("read OUT4 LPIB: 0x9600")  # 9600 stereo frames
             self.lines.append(event.replace("123 bytes", "131072 bytes"))
+
+    def test_duplex_counts_are_independent(self):
+        lines = []
+        for line in self.lines:
+            if line.startswith("st #0: start"):
+                lines.append(InputOnlyTest.start)
+            elif line == STOP_RECORD:
+                lines += [f"read IN0 LPIB: {n % 65536:#x}" for n in range(4096, 237569, 4096)]
+                lines += ["read IN0 LPIB: 0xa980", InputOnlyTest.stop]
+            else:
+                lines.append(line)
+        log = b"HDA synthetic frames=60000 edges=1250\n"
+        verify_capture(lines, self.data, guest_log=log)
+        wrong = log.replace(b"60000", b"60001")
+        with self.assertRaisesRegex(ValueError, "capture reads disagree"):
+            verify_capture(lines, self.data, guest_log=wrong)
+        with self.assertRaisesRegex(ValueError, "burst lengths"):
+            verify_capture(lines, self.data[:-4], guest_log=log)
+        with self.assertRaisesRegex(ValueError, "capture reads disagree.*burst lengths"):
+            verify_capture(lines, self.data[:-4], guest_log=wrong)
 
     def test_exact_dma_minimum(self):
         verify_capture(self.lines, self.data)

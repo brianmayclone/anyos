@@ -12,34 +12,77 @@ def stream_events(lines):
     return events
 
 
-def verify_input_only(lines, *, runs=1, guest_log=None):
-    """Require sufficient cursor progress separately for each input DMA run."""
+def verify_input_only(lines, *, runs=1, guest_log=None, pause=False, brief=False, numbered_pause=False):
+    skipped = verify_input_runs(lines, runs=runs, guest_log=guest_log, duplex=False,
+                                pause=pause or numbered_pause, brief=brief)
+    if numbered_pause:
+        from hda_sequence import verify_gap
+        verify_gap(guest_log, skipped)
+    elif pause and not skipped:
+        raise ValueError("unchanged cursor requires a numbered source")
+    return skipped
+
+
+def verify_input_runs(lines, *, runs, guest_log, duplex, pause=False, brief=False):
+    """Check input independently of OUT4, which duplex tests validate separately."""
     from playback import hda_cursors
 
     events = [line[line.index("st #"):].strip() for line in lines
               if re.search(r"st #\d+: (start|stop)\b", line)]
+    if duplex:
+        events = [event for event in events if not event.startswith("st #4: ")]
     if runs < 1 or events != ["st #0: start 2 (ring buf 65536 bytes)", "st #0: stop 2"] * runs:
-        raise ValueError("unexpected capture-only DMA sequence")
+        raise ValueError("unexpected input DMA sequence")
     # A stray RUN write can be visible even when QEMU never starts a stream.
     stops = 0
     for line in lines:
         if "st #0: stop " in line:
             stops += 1
         ctl = re.search(r"(?:read|write) +((?:IN|OUT)\d+) CTL +: 0x([0-9a-fA-F]+)", line)
+        if ctl and duplex and ctl[1] == "OUT4":
+            continue
         if ctl and int(ctl[2], 16) & 2 and (ctl[1] != "IN0" or stops == runs):
             raise ValueError("unexpected stream RUN during capture")
     copied = []
+    pause_seen = False
+    skipped = 0
+    brief_checked = False
+    if brief:
+        short = re.findall(rb"^HDA brief frames=(\d+) elapsed=(\d+) bytes=(\d+)\r?$", guest_log or b"", re.M)
+        if pause or runs != 1 or len(short) != 1 or not 100 <= int(short[0][1]) < 300:
+            raise ValueError("missing or invalid short pause")
+    if pause:
+        marks = re.findall(rb"^HDA pause frames=(\d+) elapsed=(\d+) empty\r?$", guest_log or b"", re.M)
+        if runs != 1 or len(marks) != 1 or int(marks[0][1]) <= 300:
+            raise ValueError("missing or invalid input pause")
 
     def advance(ring, produced, reads):
         # One cursor read per guest read. A full lap between samples or a
         # time-based discard cannot be reconstructed from LPIB alone.
         if reads == 0:
             copied.append(0)
-        tail = copied[-1]
+        nonlocal skipped, brief_checked, pause_seen
+        tail = copied[-1] + skipped
         available = produced - tail
-        if not 0 <= available <= ring - 4096 or tail >= 60000 * 4:
-            raise ValueError("unexplained input backlog or read after probe limit")
-        copied[-1] += min(available, 4096, ring - tail % ring)
+        if pause and not pause_seen and copied[-1] >= 12000 * 4:
+            if copied[-1] != int(marks[0][0]) * 4 or not 0 <= available <= ring - 4096:
+                raise ValueError("unexpected pause boundary or backlog")
+            # Whole laps leave the cursor unchanged. Only the source can confirm them.
+            pause_seen = True
+            skipped = available
+            print("HDA paused read", reads + 1, "observed skipped bytes", skipped)
+            return
+        if not 0 <= available <= ring - 4096:
+            raise ValueError(f"input backlog {available} outside safe range at read {reads + 1}")
+        if copied[-1] >= 60000 * 4:
+            raise ValueError(f"input replay reached {tail} bytes before read {reads + 1}")
+        count = min(available, 4096, ring - tail % ring)
+        if brief and not brief_checked and copied[-1] >= 12000 * 4:
+            if copied[-1] != int(short[0][0]) * 4 or count == 0 or count != int(short[0][2]):
+                raise ValueError("unexpected short pause read")
+            brief_checked = True
+            print("HDA resumed read", reads + 1, "available", available, "copied", count)
+        copied[-1] += count
 
     try:
         totals, overruns = hda_cursors(lines, capture=True,
@@ -51,10 +94,13 @@ def verify_input_only(lines, *, runs=1, guest_log=None):
     if guest_log is not None:
         # The supervisor also quotes its child's report after the wait status.
         frames = re.findall(rb"^HDA synthetic frames=(\d+) edges=\d+\r?$", guest_log, re.M)
+        if (pause and not pause_seen) or (brief and not brief_checked):
+            raise ValueError("missing paused read")
         if copied != [int(n) * 4 for n in frames] or any(n < 240000 for n in copied):
             raise ValueError(f"capture reads disagree: {copied} bytes, {frames} frames")
-        print("HDA copied bytes", copied, "pending at last read", [a-b for a,b in zip(totals, copied)])
-    print("HDA input LPIB bytes", *totals, "no output DMA")
+        print("HDA copied bytes", copied, "pending at last read", [a-b-skipped for a,b in zip(totals, copied)])
+    print("HDA input LPIB bytes", *totals, "duplex" if duplex else "no output DMA")
+    return skipped
 
 
 def verify(lines, *, deny=False):
@@ -84,7 +130,7 @@ def verify_output(data):
             raise ValueError("unexpected HDA waveform")
 
 
-def verify_capture(lines, data, *, deny=False):
+def verify_capture(lines, data, *, deny=False, guest_log=None):
     """Report DMA and sink failures independently, including split streams."""
     from playback import hda_cursors
 
@@ -100,6 +146,11 @@ def verify_capture(lines, data, *, deny=False):
             errors.append("missing or short output DMA run")
         if overruns:
             errors.append("codec overrun")
+    if not deny and guest_log is not None:
+        try:
+            verify_input_runs(lines, runs=1, guest_log=guest_log, duplex=True)
+        except ValueError as exc:
+            errors.append(str(exc))
     for test, arg, options in ((verify, lines, {"deny": deny}), (verify_output, data, {})):
         try:
             test(arg, **options)
