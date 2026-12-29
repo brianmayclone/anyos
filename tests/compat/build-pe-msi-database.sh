@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetFileAttributesW CreateFileW WriteFile CloseHandle DeleteFileW >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess OutputDebugStringA GetFileAttributesW CreateFileW WriteFile CloseHandle DeleteFileW >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiCloseHandle @8 NONAME' \
    'MsiDatabaseOpenViewW @32 NONAME' 'MsiDoActionW @34 NONAME' 'MsiOpenDatabaseW @92 NONAME' \
    'MsiRecordGetStringW @118 NONAME' 'MsiViewExecute @159 NONAME' \

@@ -311,11 +311,27 @@ For an independent SOFTWARE control, add `-D SOFTWARE_CONTROL=1` to
 both wixl calls and `-DSOFTWARE_CONTROL` to the two-product caller.
 Both packages also write Marker under `HKLM\SOFTWARE\WxeShared2673`.
 The 64-bit view receives `x64` and the 32-bit view receives `x86-partner`.
-Four new clean overlays reproduced the exit codes in the table.
-Fresh handles confirmed that each SOFTWARE value appeared only in its
-own view and disappeared when its product was removed. All four runs
-checked both views through the first removal. Only the two passing
-runs reached the second removal and confirmed both values absent.
+The first SOFTWARE control used line numbers as error codes. Its
+exit 110 could also mean that a later check on Keep had failed.
+Use the revised probe, which reports line failures as 256 plus the
+source line and reserves 110 and 111 for a missing Marker after the
+first removal. Read the full Windows exit code.
+
+Add `-DTRACE_CLAIMS` to the caller for a WXE diagnostic. It reads the
+test value's additional claim count in both SOFTWARE views through
+fresh handles. Stages 0–4 cover the initial state, each installation
+and each removal. A dash means no counter and a question mark means
+the diagnostic could not read a valid single-digit count. The verdict
+uses the visible registry values and feature states independently of
+this diagnostic.
+
+Four new clean overlays with the same MSI files confirmed the table
+with the revised codes. The two SOFTWARE values stayed separate through
+every completed step. Neither view had a counter at stages 0 and 1.
+At stage 2 only the second writer's view held a count of 1. In both
+failures it still held 1 at stage 3 even though Marker was missing.
+In the two passing runs neither view held a counter after either
+removal. Only these runs reached stage 4.
 
 ## Package sessions
 

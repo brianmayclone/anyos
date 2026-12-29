@@ -16,7 +16,7 @@ API long RegQueryValueExW(H, const W *, U *, U *, void *, U *);
 API long RegCloseKey(H);
 API long RegDeleteKeyW(H, const W *);
 API __declspec(noreturn) void ExitProcess(U);
-#define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
+#define CHECK(x) do { if (!(x)) ExitProcess(256u + __LINE__); } while (0)
 #define MACHINE ((H)(intptr_t)(int)0x80000002)
 static const W product[] = L"{FF7ED672-E765-4711-891B-6E95D0ACF071}";
 static const W path[] = L"SYSTEM\\WxeShared2673", package[] = L"C:\\shared.msi";
@@ -56,6 +56,34 @@ static int software(U view, int present) {
 #define VIEWS(x64, x86) ((void)0)
 #endif
 
+#ifdef TRACE_CLAIMS
+API void OutputDebugStringA(const char *);
+// WXE diagnostic only. This is the shared_value ID for SYSTEM\WxeShared2673
+// and Marker. The test verdict uses the visible values, never this counter.
+static char counter(U view) {
+    H key;
+    long status = RegOpenKeyExW(MACHINE,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\WxeSharedValues", 0, 1 | view, &key);
+    if (status) return status == 2 ? '-' : '?';
+    U n = sizeof(U), count = 0, type = 0;
+    status = RegQueryValueExW(key, L"39F5BE1BC163D8E4", 0, &type, &count, &n);
+    if (RegCloseKey(key)) return '?';
+    if (status == 2) return '-';
+    if (status || type != 4 || n != sizeof(U) || count > 9) return '?';
+    return '0' + count;
+}
+
+static void trace(char stage) {
+    char line[] = "CLAIM stage=X x64=X x86=X\n";
+    line[12] = stage;
+    line[18] = counter(0x100);
+    line[24] = counter(0x200);
+    OutputDebugStringA(line);
+}
+#else
+#define trace(stage) ((void)0)
+#endif
+
 void mainCRTStartup(void) {
     H key;
     U disposition;
@@ -86,11 +114,14 @@ void mainCRTStartup(void) {
         const W *start = package, *next = partner_path;
 #endif
         VIEWS(0, 0);
+        trace('0');
         CHECK(!MsiInstallProductW(start, 0));
         VIEWS(start == package, start == partner_path);
+        trace('1');
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(!MsiInstallProductW(next, 0));
         VIEWS(1, 1);
+        trace('2');
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(MsiQueryFeatureStateW(first, L"Main") == 3);
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
@@ -100,12 +131,14 @@ void mainCRTStartup(void) {
         CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
         CHECK(matches(key, L"Keep", guard, sizeof guard));
         VIEWS(reverse, !reverse);
+        trace('3');
         if (missing(key)) ExitProcess(110 + reverse);
         CHECK(matches(key, L"Marker", final, sizeof final));
         CHECK(!MsiConfigureProductExW(last, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
         VIEWS(0, 0);
+        trace('4');
         CHECK(missing(key));
         CHECK(matches(key, L"Keep", guard, sizeof guard));
     }
