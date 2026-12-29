@@ -3,6 +3,24 @@
 use super::DataGrid;
 
 impl DataGrid {
+    pub(super) fn resize_selection(&mut self) {
+        self.ensure_selection_bits();
+        // A shorter grid can still use the same last byte.
+        let tail = self.row_count % 8;
+        if tail != 0 {
+            self.selected_rows[self.row_count / 8] &= (1 << tail) - 1;
+        }
+        if self.base.state as usize >= self.row_count {
+            self.base.state = u32::MAX;
+        }
+        self.anchor_row = self.anchor_row.filter(|&row| row < self.row_count);
+    }
+
+    pub(super) fn ensure_selection_bits(&mut self) {
+        let bytes_needed = (self.row_count + 7) / 8;
+        self.selected_rows.resize(bytes_needed, 0);
+    }
+
     /// Move selection state by data row. Validate the entire mapping before
     /// changing the grid, even for rows without a selection bit.
     pub(crate) fn remap_selection(&mut self, positions: &[u32]) -> bool {

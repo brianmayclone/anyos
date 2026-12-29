@@ -906,24 +906,6 @@ impl DataGrid {
         self.selection_mode = mode;
     }
 
-    fn resize_selection(&mut self) {
-        self.ensure_selection_bits();
-        // A shorter grid can still use the same last byte.
-        let tail = self.row_count % 8;
-        if tail != 0 {
-            self.selected_rows[self.row_count / 8] &= (1 << tail) - 1;
-        }
-        if self.base.state as usize >= self.row_count {
-            self.base.state = u32::MAX;
-        }
-        self.anchor_row = self.anchor_row.filter(|&row| row < self.row_count);
-    }
-
-    fn ensure_selection_bits(&mut self) {
-        let bytes_needed = (self.row_count + 7) / 8;
-        self.selected_rows.resize(bytes_needed, 0);
-    }
-
     pub fn is_row_selected(&self, row: usize) -> bool {
         if row >= self.row_count {
             return false;
