@@ -1849,14 +1849,15 @@ static int poll_native(uintptr_t painting, int mail) {
                    : msg == 0x200                 ? 2
                    : msg > 0x200 && msg <= 0x20e  ? 4
                                                   : 0x108;
-    queue[count++] = (Message){.tid = me(), .category = category,
+    const u32 ticks = GetTickCount();
+    if (!raw_only(msg))
+        queue[count++] = (Message){.tid = me(), .category = category,
 #ifdef _M_X64
-                               .released = pressed ? up : 0,
+                                   .released = pressed ? up : 0,
 #endif
-                               .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3],
-                                        .ticks = GetTickCount()}};
+                                   .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3], .ticks = ticks}};
 #ifdef _M_X64
-    if (category < 8) last_input_ticks = queue[count - 1].data.ticks;
+    if (category < 8) last_input_ticks = ticks;
 #endif
     // WM_INPUT and the matching legacy event describe the same sample.
     for (u32 i = start; i < count; ++i) {

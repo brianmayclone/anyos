@@ -1174,6 +1174,15 @@ keyboard, not to the newest one, which is often a hidden helper.
 `RIDEV_DEVNOTIFY` is accepted. The mouse and the keyboard arrive once after
 the registration and never leave.
 
+`RIDEV_NOLEGACY` works for the mouse and the keyboard on both architectures.
+Such a program gets `WM_INPUT` and no `WM_KEY*`, `WM_SYSKEY*`, `WM_CHAR` or
+mouse messages. `GetAsyncKeyState` still reports the keys. Raw input also
+carries Alt and F10. `RIDEV_CAPTUREMOUSE`, `RIDEV_APPKEYS` and
+`RIDEV_NOHOTKEYS` are accepted without an effect of their own, because the
+desktop decides about activation and shortcuts. `RIDEV_PAGEONLY` and
+`RIDEV_EXCLUDE` are refused with `ERROR_NOT_SUPPORTED`. Test:
+`tests/compat/windows_raw_only.py`.
+
 ## Sizes set after the creation
 
 A resizable window with a title bar that a program enlarges beyond the work

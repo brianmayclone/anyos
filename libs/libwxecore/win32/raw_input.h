@@ -30,6 +30,10 @@ static RawPointer raw_pointers[WINDOWS];
 // of whether a matching device is currently connected. Reserve the first
 // two slots for the mouse and keyboard so dispatch stays constant-time.
 enum { RAW_REGISTRATIONS = 128, RAW_SINKS = 0x1100 };
+// RIDEV_NOLEGACY and the flags that need it: RIDEV_CAPTUREMOUSE for the
+// mouse, RIDEV_APPKEYS for the keyboard. RIDEV_NOHOTKEYS has the value of
+// RIDEV_CAPTUREMOUSE and stands alone.
+enum { RAW_ONLY = 0x30, RAW_CAPTURE = 0x200, RAW_APPKEYS = 0x400 };
 static RawDevice registration[RAW_REGISTRATIONS];
 int wxe_raw_mouse(void) { return registration[0].usage != 0; }
 
@@ -52,6 +56,24 @@ static unsigned raw_index(const RawDevice *devices, RawDevice d) {
             empty = i;
     }
     return empty;
+}
+// 0, or the error for the flags of one registration.
+static u32 raw_flags_error(RawDevice d) {
+    const int mouse = d.page == 1 && d.usage == 2, keys = d.page == 1 && d.usage == 6;
+    const u32 only = d.flags & RAW_ONLY;
+    if (d.flags & ~(1u | RAW_SINKS | 0x2000u | RAW_ONLY | RAW_CAPTURE | RAW_APPKEYS)) return 50;
+    // RIDEV_EXCLUDE and RIDEV_PAGEONLY address whole pages.
+    if (only && only != RAW_ONLY) return 50;
+    if (only && !mouse && !keys) return 87;
+    if (d.flags & RAW_CAPTURE && !keys && !(mouse && only)) return 1004;
+    if (d.flags & RAW_APPKEYS && !(keys && only)) return 1004;
+    return 0;
+}
+// The program asked for this input as WM_INPUT alone. Queue lock held.
+static int raw_only(u32 msg) {
+    const int keys = msg >= 0x100 && msg <= 0x109;
+    return (keys || (msg >= 0x200 && msg <= 0x20e)) && registration[keys].usage &&
+           (registration[keys].flags & RAW_ONLY) == RAW_ONLY;
 }
 typedef struct {
     uintptr_t target;
@@ -79,14 +101,16 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(87);
         }
-        // No legacy suppression. RIDEV_DEVNOTIFY asks for news of devices as
-        // well; the merged ones never leave. RIDEV_INPUTSINK and
+        // RIDEV_DEVNOTIFY asks for news of devices as well; the merged ones
+        // never leave. The desktop decides which window a click activates, so
+        // RIDEV_CAPTUREMOUSE changes nothing. RIDEV_INPUTSINK and
         // RIDEV_EXINPUTSINK deliver to a hidden window, but only while a
         // window of this program has the input: no program reads what the
         // user types into another one.
-        if (d.flags & ~(1u | RAW_SINKS | 0x2000u)) {
+        const u32 refused = raw_flags_error(d);
+        if (refused) {
             leave();
-            return fail(50);
+            return fail(refused);
         }
         if (d.target && !raw_owner(d.target)) {
             leave();
@@ -268,7 +292,7 @@ static void raw_removed(uintptr_t token) {
 }
 // `motion` is set while the pointer reports relative motion.
 static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
-    int key = msg == 0x100 || msg == 0x101;
+    int key = msg == 0x100 || msg == 0x101 || msg == 0x104 || msg == 0x105; // Alt and F10 are system keys
     int wheel = msg == 0x20a;
     if (!key && !wheel && (msg < 0x200 || msg > 0x208 || msg == 0x203 || msg == 0x206))
         return;
@@ -286,7 +310,7 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
         input.key.scan = (l >> 16) & 255;
         input.key.vk = w;
         input.key.message = msg;
-        input.key.flags = (msg == 0x101) | (((l >> 24) & 1) << 1);
+        input.key.flags = (msg & 1) | (((l >> 24) & 1) << 1);
     } else {
         static const u32 button[] = {0, 1, 2, 0, 4, 8, 0, 16, 32};
         // RI_MOUSE_WHEEL carries the signed delta in the high word.
