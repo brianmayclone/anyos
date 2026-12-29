@@ -105,6 +105,33 @@ LLVM and runs both programs from the guest terminal.
   clears the warning for that control. This protects the shortcut only.
   Direct writes and autosave remain possible, so use test files.
 
+## Independent windows after a thread returns
+
+The [sibling probe](../../tests/compat/windows_ui_sibling.c) creates two
+top-level popups in one process on different threads (#900). Build with
+`bash tests/compat/build-pe-child-thread.sh sib32.exe sib64.exe sibling`.
+Install both in `/System/bin`, run `wxe setup` and launch each with
+`wxe run`. Capture the desktop at each marker. Each popup is 240 × 160.
+
+| SIBLING marker | Left at (80, 96) | Right at (400, 96) |
+| --- | --- | --- |
+| BOTH | RGB (200, 30, 50) | RGB (30, 190, 60) |
+| ALONE | Background | RGB (30, 190, 60) |
+| REPAINT | Background | RGB (40, 90, 210) |
+| DONE | Background | Background |
+
+On 29 December 2026 both programs returned 0 on a clean offline anyOS
+0.6.8375 overlay (`6fe6ecbe7f40`, four vCPUs, 4 GiB, VGA). All 38,400
+pixels of each visible popup matched at the indicated stages. The worker
+returned 37 without calling `DestroyWindow`. Its native host exited 0
+between BOTH and ALONE. The main thread retained its visible window,
+checked ownership, painted it blue and destroyed it. Its host exited 0
+between REPAINT and DONE. This ordering held for both PE32 and PE32+.
+
+The PE32+ run also logged a 947 ms desktop stall. The test makes no
+timing claim. It covers normal thread return with a live sibling.
+An unhandled exception, forced termination and tray icons are separate cases.
+
 ## Display scaling
 
 Run `wxe init` after upgrading to regenerate USER32, GDI32 and wxegdi.

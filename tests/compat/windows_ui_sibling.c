@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// Compare native output at each marker. The first owner deliberately
+// returns without destroying its popup. No child windows or injected fault.
+#include <windows.h>
+#define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
+
+static HANDLE ready, finish;
+static const WCHAR name[] = L"SiblingProbe";
+
+static void pump(DWORD duration) {
+    DWORD start = GetTickCount();
+    do {
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        Sleep(10);
+    } while (GetTickCount() - start < duration);
+}
+
+static HWND open_popup(int x) {
+    HWND h = CreateWindowExW(0, name, name, WS_POPUP, x, 96, 240, 160,
+                             NULL, NULL, GetModuleHandleW(NULL), NULL);
+    CHECK(h);
+    ShowWindow(h, SW_SHOW);
+    pump(300);
+    CHECK(IsWindowVisible(h));
+    return h;
+}
+
+static void paint(HWND h, COLORREF color) {
+    RECT area = {0, 0, 240, 160};
+    HDC dc = GetDC(h);
+    HBRUSH brush = CreateSolidBrush(color);
+    CHECK(dc && brush && FillRect(dc, &area, brush));
+    CHECK(ReleaseDC(h, dc) && DeleteObject(brush));
+}
+
+static DWORD WINAPI owner(void *arg) {
+    (void)arg;
+    HWND h = open_popup(80);
+    paint(h, RGB(200, 30, 50));
+    CHECK(SetEvent(ready));
+    CHECK(WaitForSingleObject(finish, 20000) == WAIT_OBJECT_0);
+    return 37;
+}
+
+static void capture(const char *marker) {
+    pump(500);
+    OutputDebugStringA(marker);
+    pump(2500);
+}
+
+int main(void) {
+    WNDCLASSW cls = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL),
+                     .lpszClassName = name};
+    CHECK(RegisterClassW(&cls));
+    ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    finish = CreateEventW(NULL, FALSE, FALSE, NULL);
+    CHECK(ready && finish);
+    HANDLE thread = CreateThread(NULL, 0, owner, NULL, 0, NULL);
+    CHECK(thread && WaitForSingleObject(ready, 15000) == WAIT_OBJECT_0);
+    HWND h = open_popup(400);
+    paint(h, RGB(30, 190, 60));
+    capture("SIBLING_BOTH\n");
+    CHECK(SetEvent(finish));
+    CHECK(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
+    DWORD code;
+    CHECK(GetExitCodeThread(thread, &code) && code == 37);
+    CHECK(CloseHandle(thread) && CloseHandle(ready) && CloseHandle(finish));
+    capture("SIBLING_ALONE\n");
+    CHECK(IsWindowVisible(h) && GetWindowThreadProcessId(h, NULL) == GetCurrentThreadId());
+    paint(h, RGB(40, 90, 210));
+    capture("SIBLING_REPAINT\n");
+    CHECK(DestroyWindow(h));
+    capture("SIBLING_DONE\n");
+    return 0;
+}

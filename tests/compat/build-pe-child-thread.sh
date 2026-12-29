@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|sibling]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 case ${3:-destruction} in
     destruction) probe=windows_child_thread.c ;;
     creation) probe=windows_child_thread_create.c ;;
-    *) echo "Expected creation or destruction" >&2; exit 2 ;;
+    sibling) probe=windows_ui_sibling.c ;;
+    *) echo "Expected creation, sibling or destruction" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 GetLastError@0 GetCurrentThreadId@0 GetModuleHandleW@4 CreateThread@24 CreateEventW@16 SetEvent@4 GetTickCount@0 CloseHandle@4 InterlockedIncrement@4 >"$tmp/kernel32.def"
 printf '%s\n' 'LIBRARY USER32.dll' EXPORTS IsWindow@4 GetWindowThreadProcessId@8 GetParent@4 DestroyWindow@4 DefWindowProcW@16 CreateWindowExW@48 PeekMessageW@20 GetMessageW@16 DispatchMessageW@4 RegisterClassW@4 MsgWaitForMultipleObjects@20 PostQuitMessage@4 SendMessageW@16 PostMessageW@16 >"$tmp/user32.def"
 printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS printf puts fflush >"$tmp/msvcrt.def"
+if [[ $probe == windows_ui_sibling.c ]]; then
+    printf '%s\n' Sleep@4 WaitForSingleObject@8 GetExitCodeThread@8 OutputDebugStringA@4 >>"$tmp/kernel32.def"
+    printf '%s\n' GetDC@4 ReleaseDC@8 FillRect@12 ShowWindow@8 IsWindowVisible@4 >>"$tmp/user32.def"
+    printf '%s\n' 'LIBRARY GDI32.dll' EXPORTS CreateSolidBrush@4 DeleteObject@4 >"$tmp/gdi32.def"
+fi
 printf '%s\n' '__declspec(dllimport) void __stdcall ExitProcess(unsigned);' 'int main(void);' \
     'void __main(void) {}' 'void start(void) { ExitProcess((unsigned)main()); }' >"$tmp/start.c"
 for target in i686 x86_64; do
