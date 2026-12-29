@@ -34,13 +34,14 @@ pub(super) struct Plants<'a> {
     pub sky: Option<Sky>,
     /// Without what is too small to be seen from afar.
     far: bool,
+    corners: Corners,
     pub trees: Vec<f32>,
     pub detail: Vec<f32>,
 }
 
 impl<'a> Plants<'a> {
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, corners: Corners::new(), trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -65,7 +66,7 @@ impl<'a> Plants<'a> {
                 return None;
             }
             block::LEAVES | block::NEEDLES => {
-                crown(&mut self.trees, world, [x, y, z], cell);
+                crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
                 return None;
             }
             block::WOOD_LOG => {
@@ -97,43 +98,89 @@ impl<'a> Plants<'a> {
     }
 }
 
-// Adjacent faces must choose identical positions. At a convex corner pull
-// the surface toward occupied cells. The sum also gives a smooth normal.
-// Land is only shown with its neighbours there. Pin contact with other solids to the original grid.
-fn corner(world: &World, [x, y, z]: [i32; 3], face: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let p = [x as f32, y as f32, z as f32];
-    let mut inward = [0.0; 3];
-    let mut count = 0;
-    let mut last = [0; 3];
-    for i in 0..8 {
-        let [dx, dy, dz] = [i & 1, (i >> 1) & 1, (i >> 2) & 1];
-        match world.get_block(x + dx - 1, y + dy - 1, z + dz - 1) {
-            block::AIR => {}
-            block::LEAVES | block::NEEDLES => {
-                for (j, d) in [dx, dy, dz].into_iter().enumerate() {
-                    inward[j] += d as f32 * 2.0 - 1.0;
-                }
-                count += 1;
-                last = [x + dx - 1, y + dy - 1, z + dz - 1];
+/// Corners of crowns that are known already. Several faces share each of them.
+pub(super) struct Corners(Vec<Option<([i32; 3], Option<Corner>)>>);
+
+/// Place and normal of a corner.
+type Corner = ([f32; 3], [f32; 3]);
+
+const KNOWN: usize = 1024;
+
+impl Corners {
+    pub fn new() -> Self {
+        Self(alloc::vec![None; KNOWN])
+    }
+
+    fn at(&mut self, world: &World, at: [i32; 3], face: [f32; 3]) -> Corner {
+        let own = &mut self.0[hash(at[0], at[1], at[2]) as usize % KNOWN];
+        let found = match own {
+            Some((of, corner)) if *of == at => *corner,
+            _ => {
+                let corner = corner(world, at);
+                *own = Some((at, corner));
+                corner
             }
-            _ => return (p, face),
+        };
+        found.unwrap_or((at.map(|c| c as f32), face))
+    }
+}
+
+/// How much the two cells on each side of a corner count, along one axis.
+const NEAR: [f32; 4] = [0.125, 0.375, 0.375, 0.125];
+/// Share of leaves around a corner on the surface of a crown.
+const SURFACE: f32 = 0.46;
+/// Farthest way of a corner along one axis. Beyond the middle of a leaf the
+/// crown would turn inside out.
+const WAY: f32 = 0.44;
+
+// Adjacent faces must choose identical positions. Leaves are blocks, a crown
+// is the soft shape around them: every corner moves to where the leaves near
+// it get half as dense. The way there is also the normal. Contact with other
+// solids stays on the grid.
+fn corner(world: &World, [x, y, z]: [i32; 3]) -> Option<Corner> {
+    let mut inward = [0.0; 3];
+    let (mut dense, mut needles, mut count, mut last) = (0.0, 0.0, 0, [0; 3]);
+    for i in 0..64 {
+        let d = [i & 3, i >> 2 & 3, i >> 4];
+        let at = [x + d[0] as i32 - 2, y + d[1] as i32 - 2, z + d[2] as i32 - 2];
+        let close = d.iter().all(|d| *d == 1 || *d == 2);
+        let id = world.get_block(at[0], at[1], at[2]);
+        if id == block::AIR {
+            continue;
+        }
+        if !block::is_leaves(id) {
+            if close {
+                return None;
+            }
+            continue;
+        }
+        let weight = NEAR[d[0]] * NEAR[d[1]] * NEAR[d[2]];
+        dense += weight;
+        needles += if id == block::NEEDLES { weight } else { 0.0 };
+        for (to, d) in inward.iter_mut().zip(d) {
+            *to += weight * (d as f32 - 1.5);
+        }
+        if close {
+            count += 1;
+            last = at;
         }
     }
+    let long = math::length(inward).max(1e-4);
+    let to = inward.map(|v| v / long);
+    let most = to.iter().fold(0.0, |m: f32, v| m.max(v.abs()));
+    let sharp = count == 1 && inward[1] < 0.0 && tip(world, last);
+    let way = ((SURFACE - dense) * 2.6).clamp(-0.3, WAY / most);
+    // The top of a spruce runs into a point.
+    let (off, loose) = if sharp { ([0, 1, 2].map(|j| (last[j] - [x, y, z][j]) as f32 * 0.92 + 0.46), 0.06) } else { (to.map(|v| v * way), 0.16) };
     let h = hash(x, y, z);
-    let strength = match count {
-        1 if inward[1] < 0.0 && tip(world, last) => 0.46,
-        1 => 0.30,
-        2 => 0.11,
-        3 => 0.045,
-        _ => 0.0,
-    };
-    let loose = if strength > 0.4 { 0.06 } else { 0.32 };
-    let point =
-        [0, 1, 2].map(|j| p[j] + inward[j] * strength + (unit(h, j as u32 * 8) - 0.5) * loose);
-    // Light runs around a crown, its faces are not meant to be seen.
-    let out = math::length(inward);
-    let normal = if out < 0.5 { face } else { [0, 1, 2].map(|j| face[j] * 0.22 - inward[j] / out) };
-    (point, normal)
+    let mut point = [0, 1, 2].map(|j| [x, y, z][j] as f32 + off[j] + (unit(h, j as u32 * 8) - 0.5) * loose);
+    // Branches of a spruce hang at their ends, some longer than others.
+    if !sharp {
+        let end = (1.0 - to[1] * to[1]).max(0.0) * needles / dense.max(1e-4);
+        let reach = (unit(h, 24) - 0.35) * 0.5 * end;
+        point = [point[0] - to[0] * reach, point[1] - 0.38 * end, point[2] - to[2] * reach];
+    }
+    Some((point, to.map(|v| -v)))
 }
 
 /// The last needles at the top of a tree, with nothing around them.
@@ -144,9 +191,10 @@ fn tip(world: &World, [x, y, z]: [i32; 3]) -> bool {
 
 // Negative U selects explicit UVs in the block shader. One tile per curved
 // patch avoids sliding and stretching when a normal crosses the main axis.
-fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell) {
-    let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
-    let corners = crown_corners(world, block_pos, cell.face);
+fn crown(out: &mut Vec<f32>, world: &World, known: &mut Corners, block_pos: [i32; 3], cell: MaskCell) {
+    // The picture of its top would end at the edge of every block.
+    let (u0, v0, u1, v1) = textures::block_uv(cell.block_id);
+    let corners = crown_corners(world, known, block_pos, cell.face);
     let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
     for i in [0, 1, 2, 0, 2, 3] {
         let (p, normal, light) = corners[i];
@@ -163,7 +211,7 @@ fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell)
 
 /// Place, normal and light of the corners of a face of a crown,
 /// counterclockwise from outside.
-pub(super) fn crown_corners(world: &World, block_pos: [i32; 3], face: usize) -> [([f32; 3], [f32; 3], f32); 4] {
+pub(super) fn crown_corners(world: &World, known: &mut Corners, block_pos: [i32; 3], face: usize) -> [([f32; 3], [f32; 3], f32); 4] {
     let n = FACE_NORMALS[face];
     let (u, v) = if n[1] != 0.0 {
         ([1.0, 0.0, 0.0], [0.0, 0.0, -n[1]])
@@ -173,8 +221,8 @@ pub(super) fn crown_corners(world: &World, block_pos: [i32; 3], face: usize) -> 
     [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| {
         let lattice =
             [0, 1, 2].map(|i| block_pos[i] + ((1.0 + n[i] + a * u[i] + b * v[i]) * 0.5) as i32);
-        let (p, normal) = corner(world, lattice, n);
-        let color = 0.86 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.26;
+        let (p, normal) = known.at(world, lattice, n);
+        let color = 0.9 + normal[1] * 0.14 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.16;
         (p, normal, color)
     })
 }
