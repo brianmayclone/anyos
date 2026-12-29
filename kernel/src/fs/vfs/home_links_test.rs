@@ -3,7 +3,7 @@
 use super::*;
 use super::extent_test::on_test_root;
 use crate::kunit::TestContext;
-use crate::task::{abi::AbiPersonality, scheduler};
+use crate::task::{abi::AbiPersonality, scheduler, users};
 
 const OTHER: u16 = 41;
 const WRITE: FileFlags = FileFlags { write: true, truncate: true, ..FileFlags::READ_ONLY };
@@ -61,10 +61,14 @@ fn run() -> Result<[bool; 9], FsError> {
     let late = has("/shared/file", b"old") && matches!(lstat("/shared/new"), Err(FsError::NotFound)) && has("/open", b"old") && matches!(lstat("/new"), Err(FsError::NotFound));
     let kept = mkdir(&below("shared/folder")).is_err() && mkdir(&below("tree/folder")).is_err() && delete(&below("tree/open")).is_err()
         && rename(&below("tree/open"), &below("moved")).is_err() && has("/open", b"old");
-    let name = "/Users/root/Downloads/a";
+    let uid = users::next_uid();
+    let added = uid != 0 && users::add_user("links", "", uid, uid, "", "/Users/links");
+    let name = "/Users/links/Downloads/a";
     let mac = crate::syscall::linux::in_program("", name) == name;
-    let linux = crate::syscall::linux::in_program("/System/var/lxe/rootfs", name).ends_with("/rootfs/home/lxe-0/Downloads/a")
+    let home = alloc::format!("/System/var/lxe/rootfs/home/lxe-{uid}/Downloads/a");
+    let linux = added && crate::syscall::linux::in_program("/System/var/lxe/rootfs", name) == home
         && crate::syscall::linux::in_program("/System/var/axe/root", name) == name;
+    if added { users::remove_user(uid); }
     scheduler::set_thread_identity(tid, OTHER, OTHER);
     let own = leads("out").as_deref() == Ok("/open") && leads("tree/open").as_deref() == Ok("/open");
     scheduler::set_thread_identity(tid, 0, 0);
