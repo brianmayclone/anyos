@@ -164,6 +164,15 @@ brightness key after 20 seconds and closes the lid after 45. The lid opens
 again with the next battery reading, one minute later. Use the monitor
 command `system_powerdown` for the power button and `sendkey a` to wake.
 
+For an automated check of the notification history, use a fresh English
+test session with the same `desktop.aml` table. Build [banners.rs](banners.rs)
+as `alertcheck` with `tests/compat/guest_probe.py` and add it to `/System/bin`
+in a private overlay. Log in before the first drop and run `alertcheck`.
+Allow up to 115 seconds. After 12 consecutive readings of 70% while charging,
+the probe checks the titles, messages and order of both warnings in the
+session history (newest first). Expect `PASS battery history 14%, 4%, charging 70%`.
+Check the actual appearance of the banners separately.
+
 ## Battery changes in a running guest
 
 Compile the table with `iasl -p build/power/changing tests/power/changing.asl`.
