@@ -180,7 +180,7 @@ impl ImapClient {
 
     /// List folders.
     pub fn list_folders(&mut self) -> Result<Vec<ImapFolder>, ImapError> {
-        let mut folders = self.literal_command(r#"LIST "" "*""#, parse_list_response)?;
+        let mut folders = self.checked_lines(r#"LIST "" "*""#, parse_list_response)?;
         folders.sort_by(|a, b| {
             (a.special_use != SpecialUse::Inbox, &a.name)
                 .cmp(&(b.special_use != SpecialUse::Inbox, &b.name))
@@ -193,7 +193,7 @@ impl ImapClient {
         let cmd = alloc::format!("SELECT \"{}\"", escape_imap(folder));
         // A new SELECT deselects the previous mailbox even if it fails.
         self.selected_folder = None;
-        let untagged = self.command_ok(&cmd)?;
+        let untagged = self.checked_lines(&cmd, |_, line| Ok(Some(line)))?;
 
         let mut status = FolderStatus {
             exists: 0,
@@ -288,7 +288,7 @@ impl ImapClient {
         cmd: &str,
         decode: impl Fn(&str, &str, Vec<u8>) -> Option<T>,
     ) -> Result<Vec<T>, ImapError> {
-        self.literal_command(cmd, |stream, line| {
+        self.checked_lines(cmd, |stream, line| {
             // Status text can also end in braces. It never frames message bytes.
             let mut fields = line.split_ascii_whitespace();
             if fields.next() != Some("*")
@@ -643,13 +643,6 @@ impl ImapClient {
         Ok(tagged)
     }
 
-    /// Discard partial data if the server did not complete the command.
-    fn command_ok(&mut self, cmd: &str) -> Result<Vec<String>, ImapError> {
-        let (lines, tagged) = self.command_full(cmd)?;
-        require_ok(tagged)?;
-        Ok(lines)
-    }
-
     /// Send a command and return (untagged_lines, tagged_response).
     fn command_full(&mut self, cmd: &str) -> Result<(Vec<String>, String), ImapError> {
         let mut lines = Vec::new();
@@ -661,7 +654,7 @@ impl ImapClient {
         Ok((lines, tagged))
     }
 
-    fn literal_command<T>(
+    fn checked_lines<T>(
         &mut self,
         cmd: &str,
         read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,

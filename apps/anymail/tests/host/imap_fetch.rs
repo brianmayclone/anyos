@@ -665,3 +665,51 @@ fn search_rejection_after_long_results_discards_hits_only() {
     assert!(client.is_connected());
     assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
 }
+
+#[test]
+fn select_rejects_an_unterminated_completion() {
+    for suffix in ["", "\r"] {
+        let wire = format!("* 8 EXISTS\r\nA0002 OK selected{suffix}");
+        let mut client = mailbox(&wire);
+        client.selected_folder = Some("Archive".into());
+        assert!(client.select("INBOX").is_err());
+        assert!(client.selected_folder.is_none());
+        assert!(!client.is_connected());
+    }
+}
+
+#[test]
+fn select_does_not_read_a_tag_in_a_continued_notice() {
+    let wire = format!(
+        "* OK {}A0002 OK prose\r\nA0002 NO refused\r\n",
+        "x".repeat(65532)
+    );
+    let mut client = mailbox(&wire);
+    assert!(client.select("INBOX").is_err());
+    assert!(client.selected_folder.is_none());
+    assert!(!client.is_connected());
+}
+
+#[test]
+fn select_drops_connection_if_interrupted_after_counts() {
+    let mut client = mailbox("* 8 EXISTS\r\n* 2 RECENT\r\n");
+    client.selected_folder = Some("Archive".into());
+    assert!(client.select("INBOX").is_err());
+    assert!(client.selected_folder.is_none());
+    assert!(!client.is_connected());
+}
+
+#[test]
+fn select_keeps_connection_after_complete_rejection() {
+    for status in ["NO", "bad"] {
+        let wire = format!("* 8 EXISTS\r\nA0002 {status} refused\r\n");
+        let mut client = mailbox(&wire);
+        client.selected_folder = Some("Archive".into());
+        assert!(matches!(
+            client.select("INBOX"),
+            Err(imap::ImapError::ServerError(_))
+        ));
+        assert!(client.selected_folder.is_none());
+        assert!(client.is_connected());
+    }
+}
