@@ -954,10 +954,12 @@ single-window controls passed.
 
 For focus queries and releases with a zero target the kernel now
 prefers the calling thread's visible foreground window. During
-activation it can use the sole visible window. If neither identifies
-a window, the previous creation-order fallback remains. An explicit
-handle still selects its own surface. Pointer history does not decide
-keyboard focus.
+activation it can use the sole visible window. If neither rule
+identifies a window, it prefers the last live surface that handled
+a focus request on the thread, including a release. The final fallback
+is the newest live surface. With none left, the call returns zero.
+An explicit handle still selects its own surface. Pointer history
+does not decide keyboard focus.
 
 We repeated the four programs with the same WXE, WXEUI and libanyui
 on clean 0.6.8685, changing the private kernel with #2726 to include
@@ -984,6 +986,27 @@ Both widths verified worker exit 37 and exited 0. Neither thread
 attached its input queue or passed the other thread's handle to
 SetFocus. This run did not exercise the fallback for a thread with
 several visible windows and no foreground window.
+
+A further test gave the foreground to another GUI thread. The original
+thread had either two visible top-level windows or only hidden windows.
+In both cases it focused a radio before creating a newer hidden helper.
+The test checked visibility separately in each variant. An earlier
+build accidentally produced identical executables for the two layouts
+and was excluded.
+
+Before remembering the last surface both layouts failed the same way. PE32+ reported the
+radio from GetFocus and as the previous focus returned by SetFocus(NULL).
+PE32 reported NULL for both. Both widths then reported NULL, but after
+destroying the helper the original radio reappeared as the focus.
+The exits were 8 on PE32+ and 11 on PE32. The foreground thread kept
+its own radio until it cleared its own focus.
+
+With the revised kernel and the same four executables, both widths
+reported the original radio before clearing focus and returned it
+as the previous focus. Focus stayed NULL after the helper was destroyed.
+All four exited 0. The eight earlier control programs also exited 0
+in the same guest. We did not force a concurrent window close during
+a focus request.
 
 ### OpenTTD save and reload
 

@@ -82,6 +82,8 @@ pub(super) struct WindowState {
     pending_char: Option<(u32, u32)>,
     staged_paint: bool,
     last_polled: bool,
+    /// Last surface to handle SetFocus on this thread, including a release.
+    focus_root: bool,
     modifiers: u32,
     /// Position, buttons and order of the last mouse message.
     pointer: Option<(u32, u32, u64)>,
@@ -217,17 +219,26 @@ fn input_window(pd: u64, for_focus: bool) -> Option<WindowState> {
         });
         let mut visible = None;
         let mut several = false;
+        let mut remembered = None;
+        let mut newest = None;
         for w in own() {
             if !helpers::is_user_range_accessible(w.address, PIXELS as u64) { continue; }
             let surface = unsafe { &*(w.address as *const Surface) };
-            if for_focus && (!surface_shown(surface) || surface.closed.load(Ordering::Acquire) != 0) {
-                continue;
+            if for_focus {
+                if surface.closed.load(Ordering::Acquire) != 0 { continue; }
+                newest.get_or_insert(w);
+                if w.focus_root { remembered = Some(w); }
+                if !surface_shown(surface) { continue; }
             }
             if surface.foreground.load(Ordering::Acquire) != 0 { return Some(*w); }
-            if for_focus { several |= visible.replace(*w).is_some(); }
+            if for_focus { several |= visible.replace(w).is_some(); }
         }
         // Activation may still be in flight when the first child gets focus.
-        if for_focus { return if several { None } else { visible }; }
+        if for_focus {
+            // A background thread can have several visible windows or none.
+            // Keep a release on the same live surface as the last focus request.
+            return visible.filter(|_| !several).or(remembered).or(newest).copied();
+        }
         own().filter(|w| w.pointer.is_some()).max_by_key(|w| w.pointer.map(|p| p.2)).copied()
     })?
 }
@@ -661,7 +672,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         s = input_window(pd, false).unwrap_or(s);
     } else if target == 0 && matches!(nr, GET_FOCUS | SET_FOCUS) {
         // A newer hidden helper must not take the visible window's focus query or release.
-        s = input_window(pd, true).unwrap_or(s);
+        let Some(window) = input_window(pd, true) else { return 0 };
+        s = window;
     }
     if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS | CHILD_LAYER) {
         if let Some(result) = renderer_child(pd, nr, regs) { return result; }
@@ -1324,6 +1336,19 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
         }
         GET_WINDOW if arg == s.shm as u64 => s.procedure,
+        SET_FOCUS => {
+            let Some(previous) = command(s, surface, nr, regs) else { return 0 };
+            if s.close_sent || surface.closed.load(Ordering::Acquire) != 0 { return previous; }
+            // A zero reply can also mean the host did not know the child.
+            if arg == 0 || arg == u64::from(s.shm) || surface.child_visibility(arg as u32).is_some() {
+                desktop(pd, |d| {
+                    for w in d.windows.iter_mut().filter(|w| w.owner == s.owner) {
+                        w.focus_root = w.shm == s.shm;
+                    }
+                });
+            }
+            previous
+        }
         GET_FOCUS => request(surface, s.shm, GET_FOCUS, &[], "").unwrap_or(0) as u64,
         IS_ENABLED if arg == s.shm as u64 => (s.creation[6] & 0x0800_0000 == 0) as u64,
         // GetDC(NULL) shares the calling UI thread’s display context.

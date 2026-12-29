@@ -5,7 +5,7 @@
 DISPATCH_IMPORT uintptr_t WxeSetFocus(uintptr_t);
 // The focus in the top-level window of the given window. 0 stands for the
 // thread's foreground surface, or its only visible one during activation.
-// Ambiguous requests fall back to the newest surface.
+// Otherwise prefer the last focus request, then the newest live surface.
 DISPATCH_IMPORT uintptr_t WxeGetFocus(uintptr_t);
 typedef struct {
     u32 tid;
