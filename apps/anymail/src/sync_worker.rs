@@ -476,12 +476,7 @@ fn sync_imap_async(
                                     maildir::message_path(base_dir, &account.id, folder_name, uid);
                                 maildir::save_message(&msg_path, &body_data);
 
-                                // Parse for preview
-                                let full = crate::mail::mime::parse_message(&body_data);
-                                if s.preview.is_empty() && !full.text_body.is_empty() {
-                                    let preview: String = full.text_body.chars().take(100).collect();
-                                    s.preview = preview;
-                                }
+                                crate::mail::mime::parse_message(&body_data).update_summary(&mut s);
                             }
                             s.category = maildir::classify_message(&s, folder_name);
 
@@ -657,6 +652,7 @@ fn full_sync_folder(
     ss.phase.store(SyncPhase::FetchingBodies as u32, Ordering::Release);
     let total = todo.len();
     let mut i = 0usize;
+    let mut flags_changed = false;
     while i < todo.len() {
         if ss.cancel_requested.load(Ordering::Relaxed) {
             break;
@@ -707,14 +703,20 @@ fn full_sync_folder(
             let Some(m) = batch.iter().find(|m| m.uid == uid) else { continue };
             maildir::save_message(&maildir::message_path(base_dir, &account.id, folder_name, uid), &body);
             used += m.size.max(1);
+            let full = crate::mail::mime::parse_message(&body);
             if m.preview.is_empty() {
-                let full = crate::mail::mime::parse_message(&body);
-                if !full.text_body.is_empty() {
-                    let preview: String = full.text_body.chars().take(100).collect();
+                let preview = full.list_preview();
+                if !preview.is_empty() {
                     maildir::update_preview(base_dir, &account.id, folder_name, uid, &preview);
                 }
             }
+            if full.body_flags(m.flags) != m.flags {
+                flags_changed |= maildir::update_attachment_flag(base_dir, &account.id, folder_name, m, &full);
+            }
         }
+    }
+    if flags_changed {
+        deliver_reload(&account.id, folder_name, server_total);
     }
 }
 
@@ -912,15 +914,7 @@ fn sync_exchange_async(
             if remote.flagged {
                 summary.flags |= FLAG_FLAGGED;
             }
-            if summary.preview.is_empty() {
-                let full = crate::mail::mime::parse_message(&data);
-                if !full.text_body.is_empty() {
-                    summary.preview = full.text_body.chars().take(100).collect();
-                }
-                if !full.attachments.is_empty() {
-                    summary.flags |= crate::mail::message::FLAG_HAS_ATTACHMENT;
-                }
-            }
+            crate::mail::mime::parse_message(&data).update_summary(&mut summary);
             summary.category = maildir::classify_message(&summary, folder_name);
 
             let msg_path = maildir::message_path(base_dir, &account.id, folder_name, uid);
@@ -1006,8 +1000,8 @@ fn sync_pop3_async(
 
     // Load existing INBOX index
     let idx_path = maildir::index_path(base_dir, &account.id, "INBOX");
-    let mut existing = maildir::load_index(&idx_path);
-    let existing_ids: Vec<String> = existing.iter().map(|m| m.message_id.clone()).collect();
+    let existing_ids: Vec<String> = maildir::load_index(&idx_path)
+        .into_iter().map(|m| m.message_id).collect();
 
     // Filter new messages
     let new_uidls: Vec<&(u32, String)> = uidls
@@ -1051,34 +1045,19 @@ fn sync_pop3_async(
 
         match client.retr(*msg_num) {
             Ok(data) => {
-                // Parse headers for summary
-                let mut summary = crate::mail::mime::parse_headers_only(&data);
-                summary.uid = *msg_num;
-                summary.message_id = uidl.clone();
-                summary.size = data.len() as u64;
-
-                // Parse full for preview
-                let full = crate::mail::mime::parse_message(&data);
-                if summary.preview.is_empty() && !full.text_body.is_empty() {
-                    let preview: String = full.text_body.chars().take(100).collect();
-                    summary.preview = preview;
-                }
-                summary.category = maildir::classify_message(&summary, "INBOX");
-
-                // Save .eml
-                let msg_path = maildir::message_path(base_dir, &account.id, "INBOX", *msg_num);
-                maildir::save_message(&msg_path, &data);
-
-                // Learn contacts
+                let Some(summary) = crate::pop3_delivery::deliver(
+                    base_dir, &account.id, *msg_num, uidl, &data, account.leave_on_server,
+                    |number| {
+                        if client.dele(number).is_err() {
+                            crate::applog::warn("", "POP3: server deletion failed");
+                        }
+                    },
+                ) else {
+                    crate::applog::warn("", "POP3: message not added to local inbox");
+                    continue;
+                };
                 crate::app().address_book.learn_from_addresses(&summary.to);
-
-                batch.push(summary.clone());
-                existing.push(summary);
-
-                // Delete from server if configured
-                if !account.leave_on_server {
-                    let _ = client.dele(*msg_num);
-                }
+                batch.push(summary);
 
                 // Deliver batch
                 if batch.len() >= DELIVERY_BATCH {
@@ -1091,9 +1070,6 @@ fn sync_pop3_async(
 
     // Deliver remaining
     deliver_message_batch(&account.id, "INBOX", &mut batch, true, total_on_server);
-
-    // Save index
-    maildir::save_index(&idx_path, &existing);
 
     client.quit();
 }

@@ -38,6 +38,8 @@ static uacpi_bool optional_zero(uacpi_namespace_node *node, const char *name)
 }
 
 #include "../../../../../drivers/platform/acpi_power.h"
+#include "../../../../../drivers/platform/acpi_thermal.h"
+#include "../../../../../drivers/platform/acpi_speeds.h"
 #ifndef UACPI_REDUCED_HARDWARE
 #include "../../../../../drivers/platform/acpi_events.h"
 #include "../../../../../drivers/platform/acpi_sleep.h"
@@ -46,8 +48,10 @@ static uacpi_bool optional_zero(uacpi_namespace_node *node, const char *name)
 /* Record only devices whose _INI ran successfully. The namespace itself is
    loaded, but unrelated firmware devices may already have live OS drivers. */
 struct initialization {
-    uacpi_namespace_node *done[32];
+    uacpi_namespace_node *done[64];
     unsigned count;
+    uacpi_namespace_node *powered[32];
+    unsigned powered_count;
     uacpi_namespace_node *gpio;
     struct pad_info gpio_resources;
 };
@@ -57,7 +61,7 @@ static uacpi_bool initialize_device(struct initialization *state, uacpi_namespac
     if (!node || !usable(node)) return UACPI_FALSE;
     for (unsigned i = 0; i < state->count; ++i)
         if (state->done[i] == node) return UACPI_TRUE;
-    if (state->count == 32) return UACPI_FALSE;
+    if (state->count == 64) return UACPI_FALSE;
     uacpi_status st = uacpi_execute_simple(node, "_INI");
     if (st != UACPI_STATUS_OK && st != UACPI_STATUS_NOT_FOUND) return UACPI_FALSE;
     state->done[state->count++] = node;
@@ -239,6 +243,33 @@ static uacpi_bool gpio_info(struct initialization *state, uacpi_namespace_node *
         out->shared_parent == state->gpio_resources.shared_parent;
 }
 
+/* The pin that tells of new reports. Without a usable one the device is asked
+   at intervals, so a pin that is not understood costs only some power. */
+static uacpi_bool amd_line(struct initialization *state, uacpi_namespace_node *node,
+                           uacpi_resource_gpio_connection *g, struct pad_info *out,
+                           uacpi_namespace_node **controller)
+{
+    struct pad_info target = *out;
+    if (g->direction != UACPI_CONSUMER || g->intr.triggering != UACPI_TRIGGERING_LEVEL ||
+        (g->intr.polarity != UACPI_POLARITY_ACTIVE_LOW &&
+         g->intr.polarity != UACPI_POLARITY_ACTIVE_HIGH) ||
+        g->intr.sharing != UACPI_EXCLUSIVE ||
+        g->pin_table_length != 1 || !g->source.string || g->vendor_data_length ||
+        uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, controller) != UACPI_STATUS_OK ||
+        !amd_gpio_info(*controller, &target))
+        return UACPI_FALSE;
+    uacpi_u64 length = target.regions[0][1];
+    target.active_high = g->intr.polarity == UACPI_POLARITY_ACTIVE_HIGH;
+    target.pin = g->pin_table[0];
+    target.gpio = 1;
+    if (target.pin == 63 || target.pin >= 190 || (target.pin + 1u) * 4 > length ||
+        !initialize_device(state, *controller) || !amd_gpio_info(*controller, &target) ||
+        target.regions[0][1] != length)
+        return UACPI_FALSE;
+    *out = target;
+    return UACPI_TRUE;
+}
+
 static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *node,
                             struct pad_info *out, uacpi_namespace_node **bus_out,
                             uacpi_namespace_node **gpio_out)
@@ -256,12 +287,13 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
                 c->common.sharing != UACPI_EXCLUSIVE || c->common.vendor_data_length ||
                 c->addressing_mode != UACPI_I2C_7BIT ||
                 c->slave_address < 8 || c->slave_address > 0x77 ||
-                (c->connection_speed != 100000 && c->connection_speed != 400000) ||
+                c->connection_speed < 100000 ||
                 !c->common.source.string ||
                 uacpi_namespace_node_resolve_from_aml_namepath(node, c->common.source.string, &bus) != UACPI_STATUS_OK)
                 goto done;
             out->address = (uacpi_u8)c->slave_address;
-            out->hz = c->connection_speed;
+            /* Every device that is allowed to be faster also works slower. */
+            out->hz = c->connection_speed < 400000 ? 100000 : 400000;
         } else if (r->type == UACPI_RESOURCE_TYPE_EXTENDED_IRQ) {
             if (irq) goto done;
             if (irq_valid(&r->extended_irq, UACPI_FALSE)) out->gsi = r->extended_irq.irqs[0];
@@ -270,9 +302,11 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
         } else if (r->type == UACPI_RESOURCE_TYPE_GPIO_CONNECTION) {
             uacpi_resource_gpio_connection *g = &r->gpio_connection;
             uacpi_namespace_node *controller = UACPI_NULL;
+            /* Pins for reset or power belong to the methods of the device. */
+            if (g->type != UACPI_GPIO_CONNECTION_INTERRUPT) continue;
             if (!out->amd_base) {
                 struct pad_info target = *out;
-                if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT) goto done;
+                if (irq) goto done;
                 irq = UACPI_TRUE;
                 if (g->source.string &&
                     uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, &controller) != UACPI_STATUS_OK)
@@ -290,27 +324,13 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
                 }
                 continue;
             }
-            if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT ||
-                g->direction != UACPI_CONSUMER || g->intr.triggering != UACPI_TRIGGERING_LEVEL ||
-                (g->intr.polarity != UACPI_POLARITY_ACTIVE_LOW &&
-                 g->intr.polarity != UACPI_POLARITY_ACTIVE_HIGH) ||
-                g->intr.sharing != UACPI_EXCLUSIVE ||
-                g->pin_table_length != 1 || !g->source.string || g->vendor_data_length ||
-                uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, &controller) != UACPI_STATUS_OK ||
-                !amd_gpio_info(controller, out))
-                goto done;
-            out->active_high = g->intr.polarity == UACPI_POLARITY_ACTIVE_HIGH;
-            out->pin = g->pin_table[0];
-            {
-                uacpi_u64 length = out->regions[0][1];
-                if (out->pin == 63 || out->pin >= 190 || (out->pin + 1u) * 4 > length ||
-                    !initialize_device(state, controller) || !amd_gpio_info(controller, out) ||
-                    out->regions[0][1] != length)
-                    goto done;
-            }
-            out->gpio = 1;
-            *gpio_out = controller;
+            if (irq) goto done;
             irq = UACPI_TRUE;
+            if (amd_line(state, node, g, out, &controller)) {
+                *gpio_out = controller;
+            } else {
+                out->poll = 1;
+            }
         } else goto done;
     }
     uacpi_u8 arbitrated = 0;
@@ -327,10 +347,15 @@ done:
     return ok;
 }
 
-struct scan {
-    struct pad_info *out;
+/* More than any known notebook has: touchpad, touchscreen, pen and sensors */
+#define MAX_DEVICES 8
+struct found_device {
+    struct pad_info info;
     uacpi_namespace_node *pad, *bus, *gpio;
-    uacpi_bool ambiguous;
+};
+struct scan {
+    struct found_device devices[MAX_DEVICES];
+    unsigned count;
     struct initialization initialized;
 };
 
@@ -364,15 +389,16 @@ static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node
         !uacpi_device_matches_pnp_id(node, ids) ||
         !resources(&scan->initialized, node, &info, &bus, &gpio))
         return UACPI_ITERATION_DECISION_CONTINUE;
-    if (scan->pad) {
-        scan->ambiguous = UACPI_TRUE;
-        return UACPI_ITERATION_DECISION_BREAK;
+    /* Never have two workers send commands to the same target. */
+    for (unsigned i = 0; i < scan->count; ++i) {
+        const struct pad_info *prev = &scan->devices[i].info;
+        if (prev->amd_base == info.amd_base && prev->slot == info.slot &&
+            prev->function == info.function && prev->address == info.address)
+            return UACPI_ITERATION_DECISION_CONTINUE;
     }
-    *scan->out = info;
-    scan->pad = node;
-    scan->bus = bus;
-    scan->gpio = gpio;
-    return UACPI_ITERATION_DECISION_CONTINUE;
+    scan->devices[scan->count++] = (struct found_device){info, node, bus, gpio};
+    return scan->count == MAX_DEVICES ? UACPI_ITERATION_DECISION_BREAK
+                                      : UACPI_ITERATION_DECISION_CONTINUE;
 }
 
 struct power_resource {
@@ -430,6 +456,17 @@ static uacpi_status power(uacpi_namespace_node *node)
     return st == UACPI_STATUS_NOT_FOUND ? UACPI_STATUS_OK : st;
 }
 
+/* Several devices can share a controller. It is switched on once. */
+static uacpi_status power_once(struct initialization *state, uacpi_namespace_node *node)
+{
+    for (unsigned i = 0; i < state->powered_count; ++i)
+        if (state->powered[i] == node) return UACPI_STATUS_OK;
+    uacpi_status st = power(node);
+    if (st == UACPI_STATUS_OK && state->powered_count < 32)
+        state->powered[state->powered_count++] = node;
+    return st;
+}
+
 /* Only dependencies provided by this path are available. Check the entire
    dependency package before making any device power changes. */
 static uacpi_status dependencies(uacpi_namespace_node *node,
@@ -468,13 +505,62 @@ static uacpi_status discovery_failure(const char *phase, uacpi_status status)
     return status;
 }
 
-uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
-                                     uacpi_u8 *usb4)
+/* Switch one device on and ask for its descriptor register. */
+static uacpi_status prepare(struct scan *scan, struct found_device *d, uacpi_bool recheck)
+{
+    struct pad_info *out = &d->info;
+    uacpi_bool line = d->gpio && !out->poll;
+    uacpi_status st;
+    if (line) {
+        st = dependencies(d->gpio, UACPI_NULL, UACPI_NULL);
+        if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML GPIO _DEP failed", st);
+    }
+    st = dependencies(d->bus, d->gpio, UACPI_NULL);
+    if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML I2C _DEP failed", st);
+    st = dependencies(d->pad, d->gpio, d->bus);
+    if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML device _DEP failed", st);
+    if (line) {
+        st = power_once(&scan->initialized, d->gpio);
+        if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML GPIO power failed", st);
+    }
+    st = power_once(&scan->initialized, d->bus);
+    if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML I2C power failed", st);
+    st = power_once(&scan->initialized, d->pad);
+    if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML device power failed", st);
+    /* Some devices can only report their HID descriptor register in D0. */
+    if (!descriptor(d->pad, &out->descriptor))
+        return discovery_failure("I2C-HID: AML descriptor _DSM failed", UACPI_STATUS_AML_INVALID_RESOURCE);
+    if (!recheck && !out->amd_base) return UACPI_STATUS_OK;
+    // Dynamic _CRS methods can select a different bus or IRQ after D0.
+    struct pad_info current = {.amd_base = out->amd_base, .arbitrated = out->arbitrated};
+    uacpi_namespace_node *bus = UACPI_NULL, *gpio = UACPI_NULL;
+    uacpi_bool same = usable(d->pad) &&
+        resources(&scan->initialized, d->pad, &current, &bus, &gpio) &&
+        bus == d->bus && gpio == d->gpio && current.pin == out->pin &&
+        current.active_high == out->active_high &&
+        current.gpio == out->gpio && current.poll == out->poll && current.slot == out->slot &&
+        current.function == out->function && current.shared_parent == out->shared_parent &&
+        current.address == out->address &&
+        current.hz == out->hz && current.gsi == out->gsi;
+    for (unsigned i = 0; same && i < GPIO_WINDOWS; ++i)
+        same = current.regions[i][0] == out->regions[i][0] &&
+            current.regions[i][1] == out->regions[i][1];
+    for (unsigned i = 0; same && i < sizeof current.controller; ++i)
+        same = current.controller[i] == out->controller[i];
+    return same ? UACPI_STATUS_OK :
+        discovery_failure("I2C-HID: AML resource recheck failed", UACPI_STATUS_AML_INVALID_RESOURCE);
+}
+
+/* Fills `out` with up to `capacity` devices. One that fails does not keep the
+   others away. The result is only an error if there is none at all. */
+uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_u32 capacity,
+                                     uacpi_u32 *found, uacpi_u8 *usb4)
 {
     uacpi_status st;
-    const char *phase = "I2C-HID: AML device enumeration failed";
-    struct scan scan = {.out = out};
-    *found = UACPI_FALSE;
+    /* Discovery runs once, on the small stack of a kernel thread. */
+    static struct scan scan;
+    scan = (struct scan){0};
+    *found = 0;
     keyboard_result = KBD_NONE;
     uacpi_context_set_loop_timeout(2);
     uacpi_context_set_max_call_stack_depth(32);
@@ -493,76 +579,22 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
         if (usb4) *usb4 = usb4_osc_probe();
         quz_collect();
     }
-    if (!out) goto done;
+    if (!out || !capacity) goto done;
     // The interpreter is ready at NAMESPACE_LOADED. Calling the full
     // namespace initializer here would touch devices already in use.
     st = uacpi_namespace_for_each_child(uacpi_namespace_root(), candidate, UACPI_NULL,
                                         UACPI_OBJECT_DEVICE_BIT, 32, &scan);
-    if (st != UACPI_STATUS_OK) goto done;
-    if (scan.ambiguous) {
-        st = UACPI_STATUS_ALREADY_EXISTS;
+    if (st != UACPI_STATUS_OK) {
+        discovery_failure("I2C-HID: AML device enumeration failed", st);
         goto done;
     }
-    if (!scan.pad) goto done;
-    if (scan.gpio && !out->poll) {
-        phase = "I2C-HID: AML GPIO _DEP failed";
-        st = dependencies(scan.gpio, UACPI_NULL, UACPI_NULL);
-        if (st != UACPI_STATUS_OK) goto done;
+    uacpi_status first = UACPI_STATUS_OK;
+    for (unsigned i = 0; i < scan.count && *found < capacity; ++i) {
+        uacpi_status one = prepare(&scan, &scan.devices[i], degraded);
+        if (one == UACPI_STATUS_OK) out[(*found)++] = scan.devices[i].info;
+        else if (first == UACPI_STATUS_OK) first = one;
     }
-    phase = "I2C-HID: AML I2C _DEP failed";
-    st = dependencies(scan.bus, scan.gpio, UACPI_NULL);
-    if (st != UACPI_STATUS_OK) goto done;
-    phase = "I2C-HID: AML touchpad _DEP failed";
-    st = dependencies(scan.pad, scan.gpio, scan.bus);
-    if (st != UACPI_STATUS_OK) goto done;
-    if (scan.gpio && !out->poll) {
-        phase = "I2C-HID: AML GPIO power failed";
-        st = power(scan.gpio);
-        if (st != UACPI_STATUS_OK) goto done;
-    }
-    phase = "I2C-HID: AML I2C power failed";
-    st = power(scan.bus);
-    if (st != UACPI_STATUS_OK) goto done;
-    phase = "I2C-HID: AML touchpad power failed";
-    st = power(scan.pad);
-    if (st != UACPI_STATUS_OK) goto done;
-    /* Some devices can only report their HID descriptor register in D0. */
-    phase = "I2C-HID: AML descriptor _DSM failed";
-    if (!descriptor(scan.pad, &out->descriptor)) {
-        st = UACPI_STATUS_AML_INVALID_RESOURCE;
-        goto done;
-    }
-    if (out->amd_base || degraded) {
-        phase = "I2C-HID: AML resource recheck failed";
-        // Dynamic _CRS methods can select a different bus or IRQ after D0.
-        struct pad_info current = {.amd_base = out->amd_base, .arbitrated = out->arbitrated};
-        uacpi_namespace_node *bus = UACPI_NULL, *gpio = UACPI_NULL;
-        if (!usable(scan.pad) ||
-            !resources(&scan.initialized, scan.pad, &current, &bus, &gpio) ||
-            bus != scan.bus || gpio != scan.gpio || current.pin != out->pin ||
-            current.active_high != out->active_high ||
-            current.gpio != out->gpio || current.poll != out->poll || current.slot != out->slot ||
-            current.function != out->function || current.shared_parent != out->shared_parent ||
-            current.address != out->address ||
-            current.hz != out->hz || current.gsi != out->gsi) {
-            st = UACPI_STATUS_AML_INVALID_RESOURCE;
-            goto done;
-        }
-        for (unsigned i = 0; i < GPIO_WINDOWS; ++i) {
-            if (current.regions[i][0] != out->regions[i][0] ||
-                current.regions[i][1] != out->regions[i][1]) {
-                st = UACPI_STATUS_AML_INVALID_RESOURCE;
-                goto done;
-            }
-        }
-        for (unsigned i = 0; i < sizeof current.controller; ++i) {
-            if (current.controller[i] != out->controller[i]) {
-                st = UACPI_STATUS_AML_INVALID_RESOURCE;
-                goto done;
-            }
-        }
-    }
-    *found = UACPI_TRUE;
+    if (!*found) st = first;
 done:
     /* The power worker is the sole namespace user after this handoff. */
     /* A secondary table that failed does not take the main table with it.
@@ -570,5 +602,5 @@ done:
      * with it battery, lid and possibly the keyboard. */
     if (power_bus.requested) power_bus.retained = UACPI_TRUE;
     else uacpi_state_reset();
-    return st == UACPI_STATUS_OK ? st : discovery_failure(phase, st);
+    return st;
 }

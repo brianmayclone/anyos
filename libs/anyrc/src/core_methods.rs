@@ -16,18 +16,20 @@ const SIGNED: &str = include_str!("core_methods/signed.rs");
 const LETTER: &str = include_str!("core_methods/letter.rs");
 const BOOL: &str = include_str!("core_methods/bool.rs");
 const CHAR: &str = include_str!("core_methods/char.rs");
+const LOWERCASE: &str = include_str!(concat!(env!("OUT_DIR"), "/lowercase.rs"));
+const LOWERCASE_ITER: &str = include_str!("core_methods/lowercase.rs");
 const OPTION: &str = include_str!("core_methods/option.rs");
 const RESULT: &str = include_str!("core_methods/result.rs");
 
 const MODULE: &str = "__anyrc_core";
 
 /// Unsigned type, signed type and width. 128 bits do not fit into a register yet.
-const WIDTHS: [(&str, &str, &str); 5] = [
-    ("u8", "i8", "8"),
-    ("u16", "i16", "16"),
-    ("u32", "i32", "32"),
-    ("u64", "i64", "64"),
-    ("usize", "isize", "64"),
+const WIDTHS: [(&str, &str, usize); 5] = [
+    ("u8", "i8", 8),
+    ("u16", "i16", 16),
+    ("u32", "i32", 32),
+    ("u64", "i64", 64),
+    ("usize", "isize", 64),
 ];
 
 fn implementation(own: &str, parts: &[&str]) -> String {
@@ -35,7 +37,7 @@ fn implementation(own: &str, parts: &[&str]) -> String {
     format!("trait Methods_{own} {{}}\nimpl Methods_{own} for {own} {{\n{methods}\n}}\n")
 }
 
-fn source(package: &str) -> String {
+fn source(package: &str, lowercase: bool, chars: bool) -> String {
     let mut text = format!("mod {MODULE}_{package} {{\n");
     for (unsigned, signed, width) in WIDTHS {
         let letter = if unsigned == "u8" { LETTER } else { "" };
@@ -43,12 +45,17 @@ fn source(package: &str) -> String {
             let part = implementation(own, &parts)
                 .replace("Unsigned", unsigned)
                 .replace("Signed", signed)
-                .replace("WIDTH", &format!("{width}u32"));
+                .replace("WIDTH", &format!("{width}u32"))
+                .replace("BYTES", &(width / 8).to_string());
             text.push_str(&part);
         }
     }
     text.push_str(&implementation("bool", &[BOOL]));
-    text.push_str(&implementation("char", &[LETTER, CHAR]));
+    if chars { text.push_str(include_str!("core_methods/chars.rs")); }
+    if lowercase {
+        text.push_str(LOWERCASE_ITER);
+    }
+    text.push_str(&implementation("char", &[LETTER, CHAR, if lowercase { LOWERCASE } else { "" }]));
     text.push_str(OPTION);
     text.push_str(RESULT);
     text.push_str("}\n");
@@ -63,7 +70,9 @@ pub fn add(krate: &mut crate::ast::Crate, package: Option<&str>, interner: &mut 
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let mut core = Parser::new(&source(&package), interner).parse_crate();
+    let lowercase = interner.lookup("to_lowercase").is_some();
+    let chars = interner.lookup("chars").is_some();
+    let mut core = Parser::new(&source(&package, lowercase, chars), interner).parse_crate();
     krate.items.append(&mut core.items);
 }
 

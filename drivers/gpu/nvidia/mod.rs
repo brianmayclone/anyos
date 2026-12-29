@@ -1,3 +1,4 @@
+// Built into the x86-64 kernel as nvidia_fb::compute.
 //! NV C96F / CEC0 submission for an exclusively leased Blackwell SM 12.0
 //! compute channel. Provisioning (GSP, VM, TSG, context, notifier) belongs
 //! to the device manager, not to the display probe or the calling process.

@@ -5,7 +5,7 @@ use crate::{
     t,
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use libdevices::names;
+use libdevices::{names, products};
 use anyos_std::{display, sys};
 
 pub struct Device {
@@ -14,6 +14,7 @@ pub struct Device {
     pub name: String,
     pub binding: Binding,
     pub eject: Option<u8>,
+    pub transport: Option<u8>,
     pub hardware: Option<model::Hardware>,
     /// All identifiers of a PCI device, for Windows packages
     pub board: Option<libinf::Hardware>,
@@ -33,6 +34,7 @@ impl Device {
             name: name.into(),
             binding,
             eject: None,
+            transport: None,
             hardware: None,
             board: None,
             properties: Vec::new(),
@@ -52,16 +54,6 @@ impl Device {
             format!("{vendor:04X}:{product:04X}"),
         );
         self.add(class_label, format!("{a:02X}:{b:02X}:{c:02X}"));
-    }
-}
-
-/// What the device is and who made it, for one that nothing else names
-fn pci_name(p: &sys::PciDeviceInfo) -> String {
-    let (english, german) = names::role(p.class);
-    let role = t(english, german);
-    match names::maker(p.vendor) {
-        Some(maker) => format!("{maker} {role}"),
-        None => format!("{role} · {:04X}:{:04X}", p.vendor, p.product),
     }
 }
 
@@ -135,24 +127,18 @@ fn hardware(devices: &mut Vec<Device>) {
         let packaged = windows.as_ref().map(|w| &w[0]).filter(|n| !n.is_empty());
         let name = if let Some(name) = packaged {
             name.clone()
-        } else if let Some(product) = platform_details::product(p) {
+        } else if let Some(product) = products::product(p) {
             String::from(product)
         } else if matches!(p.driver.as_str(), "" | "Driver module") {
-            pci_name(p)
+            products::name(p)
         } else {
             p.driver.clone()
         };
         let mut d = Device::new(
             format!("pci-{address}"),
-            match (p.vendor, p.product) {
-                (0x8086, 0x02ef) => Class::System,
-                // Management Engine
-                (0x8086, _) if p.class[..2] == [7, 0x80] => Class::System,
-                (0x10ec, 0x522a) => Class::Storage,
-                _ => model::pci(p.class),
-            },
+            products::class(p),
             name,
-            p.binding.into(),
+            products::binding(p),
         );
         platform_details::add(&mut d, p);
         d.hardware = Some(model::Hardware::Pci {
@@ -394,6 +380,7 @@ fn hardware(devices: &mut Vec<Device>) {
                     name,
                     Binding::Detected,
                 );
+                d.transport = Some(row[4]);
                 if row[1] != 0 && row[3] & 1 != 0 && matches!(row[4], 1..=4) {
                     d.eject = Some(row[1]);
                 }
@@ -512,30 +499,7 @@ fn platform(devices: &mut Vec<Device>) {
         );
         devices.push(d);
     }
-    for sensor in sys::thermal_read(64) {
-        let source = match sensor.src_type {
-            0 => "Intel CPU",
-            1 => "AMD CPU",
-            2 => "LM75",
-            3 => "SMBus",
-            4 => "Intel PCH",
-            5 => "Intel Processor Thermal (PCI)",
-            _ => continue,
-        };
-        let name = format!("{} {}", source, sensor.src_id);
-        let mut d = Device::new(name.clone(), Class::Sensors, name, Binding::Detected);
-        let v = sensor.temp_x10.unsigned_abs();
-        d.add(
-            t("Temperature", "Temperatur"),
-            format!(
-                "{}{}.{:01} °C",
-                if sensor.temp_x10 < 0 { "−" } else { "" },
-                v / 10,
-                v % 10
-            ),
-        );
-        devices.push(d);
-    }
+    devices.extend(sys::thermal_read(64).into_iter().filter_map(temperature));
     for output in display::list(32).iter().filter(|o| o.is_connected()) {
         let path = format!("/dev/monitor{}", output.id);
         let index = devices
@@ -566,6 +530,34 @@ fn platform(devices: &mut Vec<Device>) {
             text(&output.manufacturer_str()),
         );
     }
+}
+
+pub(super) fn temperature(sensor: sys::ThermalEntry) -> Option<Device> {
+    let source = match sensor.src_type {
+        0 => "Intel CPU",
+        1 => "AMD CPU",
+        2 => "LM75",
+        3 => "SMBus",
+        4 => "Intel PCH",
+        5 => "Intel Processor Thermal (PCI)",
+        6 => "NVMe",
+        7 => t("Firmware sensor", "Firmware-Sensor"),
+        8 => t("Graphics card", "Grafikkarte"),
+        _ => return None,
+    };
+    let name = format!("{} {}", source, sensor.label().1.unwrap_or(sensor.src_id));
+    let mut d = Device::new(name.clone(), Class::Sensors, name, Binding::Detected);
+    let v = sensor.temp_x10.unsigned_abs();
+    d.add(
+        t("Temperature", "Temperatur"),
+        format!(
+            "{}{}.{:01} °C",
+            if sensor.temp_x10 < 0 { "−" } else { "" },
+            v / 10,
+            v % 10
+        ),
+    );
+    Some(d)
 }
 
 pub fn scan() -> Vec<Device> {

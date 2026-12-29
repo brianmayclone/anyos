@@ -431,6 +431,10 @@ static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, in
     if (h) {
         enter();
         Window64 *b = binding(h);
+        // The native host handles tab traversal, but GWL_STYLE lives here.
+        if (m == 0xf1 && w <= 1 && b && b->tid == me() && !b->proc &&
+            (b->style & 15) == 9 && is_button((uintptr_t)b->class_name, 1))
+            b->style = (b->style & ~0x10000u) | ((u32)w << 16);
         if (b && !b->proc && b->edit && (m == 0x317 || m == 0x318)) {
             uintptr_t font = b->font;
             u32 style = b->style;

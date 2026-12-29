@@ -3,29 +3,30 @@
 use super::{Result, Source};
 use libupdate::{
     journal::{self, Place},
-    manifest::{Manifest, KERNEL},
+    manifest::{self, Manifest, BIOS, EFI, KERNEL},
     replacement::{announce, matches, parents, prepare, publish, stat, Change},
 };
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{
     fs::{self, File},
-    println,
+    println, sys,
 };
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const HERE: Place = Place { root: "", boot: "/boot" };
 const LOCK: &str = "/System/.sysupdate";
 const CACHE: &str = "/System/.sysupdate/transfer";
-const EFI: &str = "/boot/System/kernel.bin";
-const BIOS: &str = "/boot/System/krnl64";
 
 fn kernel_path() -> Result<&'static str> {
-    for path in [EFI, BIOS, KERNEL] {
-        if stat(path)?.is_some() {
-            return Ok(path);
-        }
+    let mut hardware = [0u8; 96];
+    if sys::sysinfo(4, &mut hardware) != hardware.len() as u32 {
+        return Err("unsupported");
     }
-    Err("unsupported")
+    let mut there = [false; 3];
+    for (path, there) in [EFI, BIOS, KERNEL].into_iter().zip(&mut there) {
+        *there = stat(path)?.is_some();
+    }
+    manifest::kernel_path(hardware[72] == 1, there)
 }
 
 static PROGRESS: AtomicU32 = AtomicU32::new(0);

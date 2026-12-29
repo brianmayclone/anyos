@@ -36,6 +36,8 @@ class Local(BaseHTTPRequestHandler):
 def make_disk(args, work, port):
     root = work / "root"
     shutil.copytree(args.build / "sysroot", root, symlinks=True)
+    # A shared base is read-only.
+    subprocess.run(["chmod", "-R", "u+w", root], check=True)
     obj = work / "tcp.o"
     subprocess.run([
         "clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
@@ -59,7 +61,7 @@ def pack_disk(args, work, root):
     return disk
 
 
-def measure(args, disk, command="tcpbench"):
+def measure(args, disk, command="tcpbench", timeout=150, during=None):
     log = disk.parent / "guest.serial"
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "monitor")
@@ -67,7 +69,7 @@ def measure(args, disk, command="tcpbench"):
             args.qemu, "-enable-kvm", "-cpu", "host", "-m", "1024M", "-smp", str(args.smp),
             "-display", "none", "-vga", "std",
             "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
-            "-drive", f"id=disk0,if=none,format=raw,file={disk},snapshot=on",
+            "-drive", f"id=disk0,if=none,format=raw,file={disk},snapshot=on,cache=unsafe",
             "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
             "-netdev", "user,id=n0", "-device", f"{args.nic},netdev=n0",
             "-no-reboot", "-serial", f"file:{log}",
@@ -83,7 +85,9 @@ def measure(args, disk, command="tcpbench"):
                 sock.connect(path)
                 guest = Guest(proc, sock, log, False)
                 guest.login(False)
-                return guest.command(command, timeout=150)
+                if during:
+                    during(guest)
+                return guest.command(command, timeout=timeout)
             finally:
                 proc.terminate()
                 proc.wait(10)
@@ -94,7 +98,7 @@ def guest_parser(description):
     parser.add_argument("--build", type=Path, default=REPO / "build")
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
-    parser.add_argument("--nic", choices=["virtio-net-pci", "e1000", "igb"], default="virtio-net-pci")
+    parser.add_argument("--nic", choices=["virtio-net-pci", "e1000", "e1000e", "igb", "pcnet", "rtl8139"], default="virtio-net-pci")
     parser.add_argument("--smp", type=int, default=4)
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     return parser
@@ -104,7 +108,7 @@ def main():
     parser = guest_parser(__doc__)
     parser.add_argument("--max-gaps", type=int, help="fail if local TCP gap count exceeds this limit")
     args = parser.parse_args()
-    work = Path(tempfile.mkdtemp(prefix="tcp-download-", dir=args.build))
+    work = Path(tempfile.mkdtemp(prefix="tcp-download-", dir=REPO / "build"))
     print("Logs in", work, flush=True)
     payload = bytes((p * 37 ^ p >> 8 ^ p >> 16) & 255 for p in range(SIZE))
     with ThreadingHTTPServer(("127.0.0.1", 0), Local) as server:

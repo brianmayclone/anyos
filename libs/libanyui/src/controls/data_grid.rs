@@ -1,5 +1,8 @@
 //! DataGrid — full-featured data grid with sorting, resizing, reordering.
 
+#[path = "data_grid_remap.rs"]
+mod remap;
+
 use crate::sort_key::sort_key;
 use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
@@ -336,6 +339,10 @@ impl DataGrid {
     // ── Cell data API ──────────────────────────────────────────────
 
     pub fn set_data_from_encoded(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            self.set_row_count(0);
+            return;
+        }
         self.cell_data.clear();
         self.row_count = 0;
         let col_count = self.columns.len().max(1);
@@ -354,7 +361,7 @@ impl DataGrid {
             self.row_count += 1;
         }
         self.clamp_scroll();
-        self.ensure_selection_bits();
+        self.resize_selection();
         self.rebuild_sort();
         self.base.mark_dirty();
     }
@@ -370,7 +377,7 @@ impl DataGrid {
         }
         self.row_count = count;
         self.clamp_scroll();
-        self.ensure_selection_bits();
+        self.resize_selection();
         self.rebuild_sort();
         self.base.mark_dirty();
     }
@@ -899,11 +906,6 @@ impl DataGrid {
         self.selection_mode = mode;
     }
 
-    fn ensure_selection_bits(&mut self) {
-        let bytes_needed = (self.row_count + 7) / 8;
-        self.selected_rows.resize(bytes_needed, 0);
-    }
-
     pub fn is_row_selected(&self, row: usize) -> bool {
         if row >= self.row_count {
             return false;
@@ -1278,6 +1280,8 @@ impl Control for DataGrid {
 
         let col_count = self.columns.len();
         let summary = hdr_h == 0 && col_count == 1;
+        let selection = if b.style.active_bg != 0 { b.style.active_bg } else { tc.selection };
+        let selection_text = if b.style.active_text != 0 { b.style.active_text } else { 0xffffffff };
         let plain = self.base.style.plain_list;
 
         // ── Data rows (scrolled) ──
@@ -1296,7 +1300,7 @@ impl Control for DataGrid {
                 let selected = self.is_row_selected(data_row);
                 if (summary || plain) && (selected || Some(vis_row) == self.hovered_row) {
                     let inset = crate::theme::scale(5);
-                    let color = if selected { tc.selection } else { tc.control_hover };
+                    let color = if selected { selection } else { tc.control_hover };
                     crate::draw::fill_rounded_rect(
                         &data_clip, x + inset as i32, row_y + 2,
                         data_view_w.saturating_sub(2 * inset), rh_u.saturating_sub(4),
@@ -1311,7 +1315,7 @@ impl Control for DataGrid {
                         data_view_w.saturating_sub(2 * inset),
                         rh_u.saturating_sub(1),
                         crate::theme::scale(6).min(rh_u / 3),
-                        if selected { tc.selection } else { tc.control_hover },
+                        if selected { selection } else { tc.control_hover },
                     );
                 } else if !summary && !plain && vis_row % 2 == 1 {
                     crate::draw::fill_rect(&data_clip, x, row_y, data_view_w, rh_u, tc.alt_row_bg);
@@ -1357,7 +1361,7 @@ impl Control for DataGrid {
                                 col_x + lead_pad(disp_col) + row_indent + crate::theme::scale_i32(DISCLOSURE_WIDTH / 2 - 2),
                                 row_y + rh_s / 2,
                                 if open == 2 { super::chrome::Symbol::Down } else { super::chrome::Symbol::Right },
-                                if selected { 0xFFFFFFFF } else { tc.text_secondary },
+                                if selected { selection_text } else { tc.text_secondary },
                             );
                         }
                         row_indent + crate::theme::scale_i32(DISCLOSURE_WIDTH)
@@ -1374,7 +1378,7 @@ impl Control for DataGrid {
                             // A blue folder would vanish on the blue of a
                             // selected row, so icons are lighter there.
                             let light: Vec<u32>;
-                            let pixels = if selected && !plain && !summary {
+                            let pixels = if selected && !plain && b.style.active_bg == 0 {
                                 light = icon.pixels.iter().map(|&p| lighter(p)).collect();
                                 &light
                             } else {
@@ -1393,7 +1397,7 @@ impl Control for DataGrid {
                     }
                     let mark = self.cell_marks.get(cell_idx).copied().unwrap_or(0) as u32;
                     if mark != 0 && col.align == CellAlign::Left {
-                        let ink = if selected { 0xFFFFFFFF } else { super::mark::color(mark) };
+                        let ink = if selected { selection_text } else { super::mark::color(mark) };
                         let side = super::mark::side(fs);
                         let x = col_x + lead_pad(disp_col) + icon_offset;
                         super::mark::draw(&cell_clip, mark, x, row_y + (rh_s - side as i32) / 2, side, ink);
@@ -1443,7 +1447,7 @@ impl Control for DataGrid {
                         } else if editing_this_cell {
                             tc.text
                         } else if selected {
-                            0xFFFFFFFF
+                            selection_text
                         } else {
                             tc.text
                         };
@@ -1528,9 +1532,9 @@ impl Control for DataGrid {
                             let top = row_y + (rh_s - lines.clone().count() as i32 * step) / 2;
                             let left = text_x + crate::theme::scale_i32(8);
                             let right = col_x + col_w_s as i32 - cell_pad;
-                            let muted = if selected { 0xffffffff } else { tc.text_secondary };
+                            let muted = if selected { selection_text } else { tc.text_secondary };
                             for (i, mut line) in lines.enumerate() {
-                                let color = if selected { 0xffffffff }
+                                let color = if selected { selection_text }
                                     else if i > 1 { muted } else { default_color };
                                 let ty = top + i as i32 * step;
                                 let mut end = right;
@@ -1952,9 +1956,10 @@ impl Control for DataGrid {
                     self.clear_selection();
                     self.set_row_selected(data_row, true);
                     self.anchor_row = Some(data_row);
-                    self.base.state = data_row as u32;
-                    self.base.mark_dirty();
                 }
+                // Context actions use the clicked row even within a multi-selection.
+                self.base.state = data_row as u32;
+                self.base.mark_dirty();
                 return EventResponse::CHANGED;
             }
         }

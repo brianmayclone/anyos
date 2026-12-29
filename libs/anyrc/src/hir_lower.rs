@@ -682,6 +682,7 @@ impl<'a> LoweringContext<'a> {
                 *span,
             ),
             ast::Pattern::TupleStruct(path, ps, span) => HirPattern::TupleStruct(
+                self.alloc_hir_id(),
                 self.lower_path(path),
                 ps.iter().map(|p| self.lower_pattern(p)).collect(),
                 *span,

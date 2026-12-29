@@ -50,6 +50,17 @@ pub struct Pop3Client {
     stream: Option<TcpStream>,
 }
 
+pub(crate) fn valid_id(number: u32, uidl: &str) -> bool {
+    number != 0 && (1..=70).contains(&uidl.len()) && uidl.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn decimal(field: &str) -> Option<u32> {
+    if !field.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    field.parse().ok()
+}
+
 impl Pop3Client {
     pub fn new() -> Self {
         Self { stream: None }
@@ -57,15 +68,13 @@ impl Pop3Client {
 
     /// Connect to a POP3 server.
     pub fn connect(&mut self, host: &str, port: u16, use_tls: bool) -> Result<String, Pop3Error> {
-        let mut stream = TcpStream::connect(host, port, use_tls)?;
-
-        // Read greeting
-        let greeting = stream.recv_line()?;
+        self.stream = None;
+        self.stream = Some(TcpStream::connect(host, port, use_tls)?);
+        let greeting = self.read_status()?;
         if !greeting.starts_with("+OK") {
+            self.stream = None;
             return Err(Pop3Error::ServerError(greeting));
         }
-
-        self.stream = Some(stream);
         Ok(greeting)
     }
 
@@ -112,63 +121,56 @@ impl Pop3Client {
             return Err(Pop3Error::ServerError(resp));
         }
 
-        let parts: Vec<&str> = resp.split_whitespace().collect();
-        let count = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-        let size = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-        Ok((count, size))
+        let mut fields = resp.split_ascii_whitespace().skip(1);
+        let count = fields.next().and_then(decimal);
+        let size = fields.next().and_then(decimal);
+        count.zip(size).ok_or_else(|| Pop3Error::ServerError(String::from("Invalid STAT response")))
     }
 
     /// LIST - Get message sizes.
     pub fn list(&mut self) -> Result<Vec<Pop3Message>, Pop3Error> {
-        let resp = self.send_command("LIST")?;
-        if !resp.starts_with("+OK") {
-            return Err(Pop3Error::ServerError(resp));
-        }
-
-        let mut messages = Vec::new();
-        loop {
-            let line = self.stream_mut()?.recv_line()?;
-            if line == "." {
-                break;
-            }
-
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let num: u32 = parts[0].parse().unwrap_or(0);
-                let size: u32 = parts[1].parse().unwrap_or(0);
-                messages.push(Pop3Message {
-                    num,
-                    size,
-                    uidl: String::new(),
-                });
-            }
-        }
-
-        Ok(messages)
+        self.listing("LIST", |num, fields| {
+            let size = decimal(fields.split_ascii_whitespace().next()?)?;
+            Some(Pop3Message { num, size, uidl: String::new() })
+        })
     }
 
     /// UIDL - Get unique IDs for all messages.
     pub fn uidl(&mut self) -> Result<Vec<(u32, String)>, Pop3Error> {
-        let resp = self.send_command("UIDL")?;
+        self.listing("UIDL", |num, id| valid_id(num, id).then(|| (num, String::from(id))))
+    }
+
+    fn listing<T>(
+        &mut self, command: &str, parse: impl Fn(u32, &str) -> Option<T>,
+    ) -> Result<Vec<T>, Pop3Error> {
+        let resp = self.send_command(command)?;
         if !resp.starts_with("+OK") {
             return Err(Pop3Error::ServerError(resp));
         }
 
-        let mut result = Vec::new();
+        // Session numbers must be unambiguous. Identical message copies may
+        // share a UIDL, so check numbers independently of the payload.
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut rows = Vec::new();
         loop {
-            let line = self.stream_mut()?.recv_line()?;
+            let line = self.read_line()?;
             if line == "." {
-                break;
+                return Ok(rows);
             }
-
-            let parts: Vec<&str> = line.splitn(2, ' ').collect();
-            if parts.len() >= 2 {
-                let num: u32 = parts[0].parse().unwrap_or(0);
-                result.push((num, String::from(parts[1])));
-            }
+            let row = line.split_once(' ').and_then(|(number, fields)| {
+                let num = decimal(number)?;
+                if num == 0 || !seen.insert(num) {
+                    return None;
+                }
+                parse(num, fields)
+            });
+            let Some(row) = row else {
+                // There may still be unread data before the terminating dot.
+                self.stream = None;
+                return Err(Pop3Error::ServerError(alloc::format!("Invalid {command} listing")));
+            };
+            rows.push(row);
         }
-
-        Ok(result)
     }
 
     /// TOP - Get message headers (and optionally first N lines of body).
@@ -243,35 +245,54 @@ impl Pop3Client {
     }
 
     fn send_command(&mut self, cmd: &str) -> Result<String, Pop3Error> {
-        self.stream_mut()?.send_line(cmd)?;
-        let resp = self.stream_mut()?.recv_line()?;
-        Ok(resp)
+        if let Err(error) = self.stream_mut()?.send_line(cmd) {
+            self.stream = None;
+            return Err(error.into());
+        }
+        self.read_status()
     }
 
-    /// Read a multi-line response terminated by a "." line.
-    /// Handles byte-stuffing (lines starting with ".." become ".").
+    fn read_status(&mut self) -> Result<String, Pop3Error> {
+        let line = self.read_line()?;
+        match line.split(' ').next() {
+            Some("+OK" | "-ERR") => Ok(line),
+            _ => {
+                self.stream = None;
+                Err(Pop3Error::ServerError(line))
+            }
+        }
+    }
+
+    /// A prefix at EOF or the text limit cannot end a response. Discard
+    /// the stream so a later command cannot consume a leftover list row.
+    fn read_line(&mut self) -> Result<String, Pop3Error> {
+        let error = match self.stream_mut()?.recv_line_with_end() {
+            Ok((line, true)) => return Ok(line),
+            Ok((_, false)) => ConnError::RecvFailed,
+            Err(error) => error,
+        };
+        self.stream = None;
+        Err(error.into())
+    }
+
+    /// Read dot-stuffed RETR and TOP data without passing MIME bytes through text.
     fn read_multiline_response(&mut self) -> Result<Vec<u8>, Pop3Error> {
         let mut data = Vec::new();
-
         loop {
-            let line = self.stream_mut()?.recv_line()?;
-
-            if line == "." {
-                break;
+            let start = data.len();
+            if let Err(error) = self.stream_mut()?.recv_raw_line(&mut data) {
+                // A later command must never consume the remainder of this response.
+                self.stream = None;
+                return Err(error.into());
             }
-
-            // Byte-stuffing: ".." at start becomes "."
-            let actual_line = if line.starts_with("..") {
-                &line[1..]
-            } else {
-                &line
-            };
-
-            data.extend_from_slice(actual_line.as_bytes());
-            data.push(b'\r');
-            data.push(b'\n');
+            let line = &data[start..];
+            if line == b".\r\n" || line == b".\n" {
+                data.truncate(start);
+                return Ok(data);
+            }
+            if line.starts_with(b"..") {
+                data.remove(start);
+            }
         }
-
-        Ok(data)
     }
 }

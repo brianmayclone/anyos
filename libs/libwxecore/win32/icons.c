@@ -2,6 +2,7 @@
 // USER32 application icons. Resource directories are packed little-endian,
 // including DWORDs at odd multiples of two. Decode in the PE process.
 #include "resource.h"
+#include "pointer.h"
 #include "icon_bits.h"
 #include "image_list_object.h"
 #ifndef _M_IX86
@@ -1034,6 +1035,15 @@ static void cursor_lock(void) {
         __asm__ volatile("pause");
 }
 #ifdef _M_X64
+// Every return to a visible pointer ends the previous virtual position.
+// Read this under the cursor lock, outside the window lock.
+static u32 hidden_epoch = 1;
+u32 wxe_hidden_epoch(void) {
+    cursor_lock();
+    u32 epoch = display_count < 0 || !GetCursor() ? hidden_epoch : 0;
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    return epoch;
+}
 DISPATCH_IMPORT int GetCursorPos(int *);
 typedef struct {
     u32 size, flags;
@@ -1104,6 +1114,24 @@ static int set_pointer(u32 mode, u32 shape, const u32 *pixels) {
 // Set while the native pointer is hidden and reports relative motion. With 2,
 // DirectInput owns it and no cursor of the program brings it back.
 static int pointer_captured;
+#ifdef _M_X64
+DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
+static uintptr_t capture_window;
+DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+static u32 hidden_owner;
+// Unlike ClipCursor, an unclipped recenter loop must establish its intent
+// again after focus returns.
+enum { HIDDEN_RAW = 3 };
+
+// The compositor releases the native pointer when focus leaves. The PE
+// may have released its clip or selected a visible cursor in the meantime.
+void wxe_resume_pointer(uintptr_t window) {
+    cursor_lock();
+    if (window && pointer_captured && pointer_captured != HIDDEN_RAW && capture_window == window && GetForegroundWindow() == window)
+        set_pointer(3, 0, NULL);
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+}
+#endif
 static int cursor_visible(uintptr_t handle) {
     // Programs repeat SetCursor(NULL) on every motion. That keeps the lock.
     if (pointer_captured == 2 || (!handle && pointer_captured)) return 1;
@@ -1117,6 +1145,29 @@ static int cursor_visible(uintptr_t handle) {
     }
     return set_pointer(!!handle, 0, NULL);
 }
+#ifdef _M_X64
+// A zero window only releases an obsolete request. Reacquisition
+// always needs a new recenter from the owning foreground thread.
+void wxe_sync_hidden(uintptr_t window, u32 epoch) {
+    cursor_lock();
+    uintptr_t request = wxe_raw_request();
+    if (pointer_captured == HIDDEN_RAW && request != capture_window) {
+        if (GetForegroundWindow() != capture_window) {
+            pointer_captured = 0; // the compositor released it on blur
+        } else if (hidden_owner == GetCurrentThreadId()) {
+            pointer_captured = 0;
+            if (!cursor_visible(display_count < 0 ? 0 : GetCursor())) pointer_captured = HIDDEN_RAW;
+        }
+    }
+    if (window && request == window && !pointer_captured && hidden_epoch == epoch &&
+        (display_count < 0 || !GetCursor()) && GetForegroundWindow() == window && set_pointer(3, 0, NULL)) {
+        pointer_captured = HIDDEN_RAW;
+        capture_window = window;
+        hidden_owner = GetCurrentThreadId();
+    }
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+}
+#endif
 // Relative motion for a program that hides, clips and recenters its pointer.
 // A visible pointer stays where the user has it, except for `on` 2.
 int wxe_capture_pointer(int on) {
@@ -1124,8 +1175,14 @@ int wxe_capture_pointer(int on) {
     uintptr_t shown = display_count < 0 ? 0 : GetCursor();
     int ok = 1;
     if (on) {
+#ifdef _M_X64
+        uintptr_t window = GetForegroundWindow();
+#endif
         ok = (!shown || on == 2) && set_pointer(3, 0, NULL);
         pointer_captured = ok ? on : 0;
+#ifdef _M_X64
+        capture_window = ok && GetForegroundWindow() == window ? window : 0;
+#endif
     } else if (pointer_captured) {
         int owned = pointer_captured;
         pointer_captured = 0;
@@ -1140,6 +1197,9 @@ int WIN(ShowCursor, 4) ShowCursor(int show) {
     int previous = display_count;
     int count = (int)((u32)previous + (show ? 1u : ~0u));
     display_count = count;
+#ifdef _M_X64
+    if (count == 0 && previous < 0 && GetCursor()) ++hidden_epoch;
+#endif
     if ((count < 0) != (previous < 0) && GetCursor())
         cursor_visible(count >= 0 ? GetCursor() : 0);
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
@@ -1161,6 +1221,9 @@ uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
     uintptr_t old = 0;
     if (display_count < 0 || cursor_visible(handle))
         old = __atomic_exchange_n(&cursor, handle, __ATOMIC_RELAXED);
+#ifdef _M_X64
+    if (!old && handle && display_count >= 0 && GetCursor()) ++hidden_epoch;
+#endif
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return old;
 }

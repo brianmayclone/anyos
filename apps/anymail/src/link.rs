@@ -3,7 +3,7 @@
 //! Link handling for mail HTML: `mailto:` parsing (RFC 6068) and the
 //! anti-phishing checks that decide whether a click needs confirmation.
 
-use anyos_std::{String, Vec};
+use alloc::{string::String, vec::Vec};
 
 /// Prefill for a new message taken from a `mailto:` link.
 #[derive(Default)]
@@ -40,7 +40,13 @@ pub(crate) fn is_mailto(url: &str) -> bool {
     ascii_lower(url.trim()).starts_with("mailto:")
 }
 
-pub(crate) fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str) -> String {
+    // mailto keeps malformed escapes as text.
+    let bytes = percent_bytes(s, false).unwrap_or_default();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn percent_bytes(s: &str, file_path: bool) -> Option<Vec<u8>> {
     let b = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -49,15 +55,52 @@ pub(crate) fn percent_decode(s: &str) -> String {
             let hi = (b[i + 1] as char).to_digit(16);
             let lo = (b[i + 2] as char).to_digit(16);
             if let (Some(h), Some(l)) = (hi, lo) {
-                out.push((h * 16 + l) as u8);
+                let byte = (h * 16 + l) as u8;
+                if file_path && byte == b'/' {
+                    return None;
+                }
+                out.push(byte);
                 i += 3;
                 continue;
             }
         }
+        if file_path && b[i] == b'%' {
+            return None;
+        }
         out.push(b[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    Some(out)
+}
+
+/// Native file lists already contain paths. A percent sign is literal here.
+pub(crate) fn dropped_paths(bytes: &[u8]) -> impl Iterator<Item = &str> {
+    bytes.split(|&b| b == 0)
+        .filter_map(|path| core::str::from_utf8(path).ok())
+        .filter(|path| !path.is_empty())
+}
+
+/// Each URI identifies a local file. Decode exactly once after separating
+/// lines and authority, so an escaped character cannot become a delimiter.
+pub(crate) fn dropped_file_uris(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
+    bytes.split(|&b| b == b'\n').filter_map(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let uri = core::str::from_utf8(line).ok()?;
+        let (scheme, rest) = uri.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case("file") || rest.contains(['?', '#']) {
+            return None;
+        }
+        let slash = rest.find('/')?;
+        let host = &rest[..slash];
+        if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+            return None;
+        }
+        let path = String::from_utf8(percent_bytes(&rest[slash..], true)?).ok()?;
+        if path.chars().any(char::is_control) || path.ends_with('/') {
+            return None;
+        }
+        Some(path)
+    })
 }
 
 /// Header values must stay on one line (no header injection).

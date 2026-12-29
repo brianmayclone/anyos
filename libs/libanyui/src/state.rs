@@ -59,15 +59,7 @@ pub(crate) struct CompWindow {
     pub back_buffer: Vec<u32>,
     /// Saved logical size before fullscreen (for restore on exit).
     pub saved_logical_size_fs: Option<(u32, u32)>,
-    /// Cached compositor-owned window-frame x in physical pixels.
-    /// Updated on EVT_WINDOW_MOVED; queried by Window::get_position().
-    /// Stored in *physical* coords because the underlying compositor
-    /// API (`compositor::get_window_position`) and existing callers in
-    /// event_loop already work in physical, and the libanyui_client
-    /// `get_position` FFI returns physical too — converting on read
-    /// would break those call sites.
-    pub frame_x: i32,
-    pub frame_y: i32,
+    pub origin: crate::window_room::Origin,
 }
 
 impl CompWindow {
@@ -265,6 +257,7 @@ pub(crate) struct AnyuiState {
     // ── Event tracking ──────────────────────────────────────────────
     /// Currently focused control (receives keyboard events).
     pub focused: Option<ControlId>,
+    pub deferred: crate::event_loop::deferred::Deferred,
     /// Currently pressed control (mouse button held down).
     pub pressed: Option<ControlId>,
     /// Currently hovered control (mouse cursor is over).

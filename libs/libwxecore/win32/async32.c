@@ -11,6 +11,7 @@ extern u32 __stdcall GetThreadId(u32);
 extern u32 __stdcall GetProcessHeap(void);
 extern void *__stdcall HeapAlloc(u32, u32, u32);
 extern int __stdcall HeapFree(u32, u32, void *);
+extern int __stdcall PostQueuedCompletionStatus(u32, u32, u32, u32);
 extern u32 __stdcall CreateEventW(const u32 *, int, int, const u16 *);
 extern int __stdcall SetEvent(u32);
 extern int __stdcall ResetEvent(u32);
@@ -67,6 +68,10 @@ int wxe_overlapped(u32 h, const void *data, u32 n, u32 *done, void *overlap, int
     Overlapped *ov = overlap;
     if (ov->event && !ResetEvent(ov->event)) return 0;
     int ok = positioned(h, data, n, done, ov, write);
+    // The lowest bit of the event keeps a transfer away from the port.
+    uint64_t binding[2] = {0};
+    if (ok && !(ov->event & 1) && !wxe_call(0x2a4, h, 4, U(binding), 0) && binding[0])
+        PostQueuedCompletionStatus((u32)binding[0], ov->bytes, (u32)binding[1], U(ov));
     if (ov->event) {
         u32 error = GetLastError();
         SetEvent(ov->event);

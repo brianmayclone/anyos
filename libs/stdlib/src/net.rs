@@ -92,6 +92,9 @@ pub fn adapters() -> alloc::vec::Vec<Adapter> {
     })
     .collect()
 }
+pub mod health;
+pub use health::{health, Health};
+
 /// Switch one adapter on or off. For root and the desktop user.
 pub fn set_adapter_enabled(mac: [u8; 6], on: bool) -> bool {
     let mut request = [0u8; 7];

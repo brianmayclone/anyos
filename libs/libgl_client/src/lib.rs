@@ -634,7 +634,7 @@ pub fn has_extension(name: &str) -> bool {
     }
     // SAFETY: libgl returns a constant string that ends with a zero.
     let list = unsafe { core::ffi::CStr::from_ptr(list.cast()) };
-    list.to_str().is_ok_and(|list| list.split(' ').any(|n| n == name))
+    list.to_str().is_ok_and(|list| list.split_ascii_whitespace().any(|n| n == name))
 }
 
 /// Define a level of the bound texture from blocks of 4 x 4 texels. Level

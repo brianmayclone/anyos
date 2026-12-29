@@ -1,7 +1,7 @@
 /* A program that shows a web page with the service `webview`, as Android and
- * Mac apps do. Checks the picture, a click, scrolling and a script.
+ * Mac apps do. Checks the picture, a click, scrolling, a script and resizing.
  *
- * usage: web_view SOCKET [PICTURE.bmp]    (a name with @ is an abstract one)
+ * usage: web_view SOCKET [PICTURE.bmp | --expect-denied]    (a name with @ is an abstract one)
  *
  * cc -static -O2 -Wall -Ilibs/libwebwire/include tests/compat/web_view.c */
 #define _GNU_SOURCE
@@ -19,17 +19,21 @@
 
 #include "webwire.h"
 
-enum { WIDTH = 400, HEIGHT = 300, VIEW = 1 };
+enum { VIEW = 1, CLOSED_TASK = 10 };
+static uint32_t width = 400, height = 300;
 
 static int peer;
 static uint32_t stride, count, memory_number;
 static uint32_t *pixels;
+static size_t mapped;
 static uint32_t shown;                  /* the last picture */
-static char title[256];
+static char title[256], destination[256];
+static uint32_t replace;
 static int32_t scroll_y;
 static uint32_t content_height;
 static char result[4096];
-static int answered;
+static int answered, script_failed;
+static uint32_t expected_unsupported;
 
 static void fail(const char *what)
 {
@@ -95,13 +99,19 @@ static void take_memory(const uint32_t *content)
     if (!rights || rights->cmsg_type != SCM_RIGHTS)
         fail("no descriptor");
     memcpy(&fd, CMSG_DATA(rights), sizeof fd);
+    if (pixels) {
+        if (content[0] == memory_number)
+            fail("resize reused the memory number");
+        if (munmap(pixels, mapped))
+            fail("munmap");
+    }
     memory_number = content[0];
-    if (content[1] != WIDTH || content[2] != HEIGHT)
+    if (content[1] != width || content[2] != height || content[3] % 4 || content[3] < width * 4)
         fail("size of the memory");
     stride = content[3] / 4;
     count = content[4];
-    size_t size = (size_t)content[3] * HEIGHT * count;
-    pixels = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+    mapped = (size_t)content[3] * height * count;
+    pixels = mmap(NULL, mapped, PROT_READ, MAP_SHARED, fd, 0);
     if (pixels == MAP_FAILED)
         fail("mmap");
     /* Otherwise the service could be made to write beyond the end. */
@@ -110,11 +120,20 @@ static void take_memory(const uint32_t *content)
     close(fd);
 }
 
-static const uint32_t *text(const uint32_t *at, char *to, size_t room)
+/* Text lengths may follow an odd number of UTF-8 bytes. */
+static uint32_t text(const char **at, const char *end, char *to, size_t room)
 {
-    size_t size = *at++;
-    snprintf(to, room, "%.*s", (int)size, (const char *)at);
-    return (const uint32_t *)((const char *)at + size);
+    uint32_t size;
+    if ((size_t)(end - *at) < sizeof size)
+        fail("missing text length");
+    memcpy(&size, *at, sizeof size);
+    *at += sizeof size;
+    if (size > (size_t)(end - *at) || size >= room)
+        fail("invalid text length");
+    memcpy(to, *at, size);
+    to[size] = 0;
+    *at += size;
+    return size;
 }
 
 /* Handle one message. Returns its kind. */
@@ -127,6 +146,9 @@ static int next(void)
     if (head[0] > sizeof content)
         fail("long message");
     get(content, head[0]);
+    const char *at = (const char *)content, *end = at + head[0];
+    if (head[2] != VIEW)
+        fail("wrong view");
     switch (head[1] & 0xffff) {
     case WEBWIRE_REPORT_MEMORY:
         take_memory(content);
@@ -138,34 +160,66 @@ static int next(void)
         break;
     case WEBWIRE_REPORT_STATE: {
         char address[256];
-        uint32_t rest[8];
-        memcpy(rest, text(text(content, address, sizeof address), title, sizeof title), sizeof rest);
+        uint32_t rest[7];
+        text(&at, end, address, sizeof address);
+        text(&at, end, title, sizeof title);
+        if ((size_t)(end - at) < sizeof rest)
+            fail("short state");
+        memcpy(rest, at, sizeof rest);
         scroll_y = rest[4];
         content_height = rest[6];
         break;
     }
     case WEBWIRE_REPORT_SCRIPT_RESULT: {
-        const uint32_t *error = text(content, result, sizeof result);
-        if (*error)
-            text(error, result, sizeof result);
+        char error[sizeof result];
+        text(&at, end, result, sizeof result);
+        script_failed = text(&at, end, error, sizeof error) != 0;
+        if (script_failed)
+            strcpy(result, error);
         answered = head[3];
         break;
     }
+    case WEBWIRE_REPORT_NAVIGATION:
+        text(&at, end, destination, sizeof destination);
+        if (head[3] || head[1] >> 16 || end - at != sizeof replace)
+            fail("navigation header or size");
+        memcpy(&replace, at, sizeof replace);
+        break;
     case WEBWIRE_REPORT_UNSUPPORTED:
-        fail("unsupported");
+        if (!expected_unsupported || head[3] != expected_unsupported || head[1] >> 16 != WEBWIRE_ANSWER)
+            fail("unsupported");
+        break;
     }
     return head[1] & 0xffff;
 }
 
-/* The program reads a picture and gives it back at once. */
-static void await_color(int x, int y, uint32_t color, const char *what)
+static void picture_read(void)
+{
+    ask(WEBWIRE_REQUEST_PICTURE_READ, 0, (uint32_t[]){memory_number, shown}, 2, NULL, 0);
+}
+
+/* Release intervening pictures while waiting for a different report. */
+static int next_report(void)
+{
+    int kind;
+    while ((kind = next()) == WEBWIRE_REPORT_PICTURE)
+        picture_read();
+    return kind;
+}
+
+static void save(const char *path);
+
+static void await_color(uint32_t x, uint32_t y, uint32_t color, const char *what, const char *path)
 {
     double start = now();
     for (;;) {
         if (next() != WEBWIRE_REPORT_PICTURE)
             continue;
-        uint32_t seen = pixels[(shown * HEIGHT + y) * stride + x];
-        ask(WEBWIRE_REQUEST_PICTURE_READ, 0, (uint32_t[]){memory_number, shown}, 2, NULL, 0);
+        uint32_t seen = pixels[(shown * height + y) * stride + x];
+        /* The service may reuse this picture as soon as we acknowledge it. */
+        if (seen == color && path)
+            save(path);
+        picture_read();
         if (seen == color)
             break;
         if (now() - start > 10000) {
@@ -181,7 +235,7 @@ static const char *script(const char *source)
     static uint32_t task = 100;
     ask(WEBWIRE_REQUEST_RUN_SCRIPT, ++task, NULL, 0, &source, 1);
     while (answered != (int)task)
-        next();
+        next_report();
     return result;
 }
 
@@ -190,12 +244,99 @@ static void save(const char *path)
     FILE *file = fopen(path, "wb");
     if (!file)
         fail(path);
-    uint32_t row = WIDTH * 4, header[] = {54 + row * HEIGHT, 0, 54, 40, WIDTH, HEIGHT, 1 | 32 << 16, 0, 0, 0, 0, 0, 0};
+    uint32_t row = width * 4, header[] = {54 + row * height, 0, 54, 40, width, height, 1 | 32 << 16, 0, 0, 0, 0, 0, 0};
     fwrite("BM", 1, 2, file);
     fwrite(header, sizeof header, 1, file);
-    for (int y = HEIGHT; y--;)
-        fwrite(pixels + (shown * HEIGHT + y) * stride, row, 1, file);
+    for (int y = height; y--;)
+        fwrite(pixels + (shown * height + y) * stride, row, 1, file);
     fclose(file);
+}
+
+static void reopen(void)
+{
+    const char *query = "document.title";
+    ask(WEBWIRE_REQUEST_CLOSE, 0, NULL, 0, NULL, 0);
+    expected_unsupported = CLOSED_TASK;
+    ask(WEBWIRE_REQUEST_RUN_SCRIPT, CLOSED_TASK, NULL, 0, &query, 1);
+    /* Drain reports of the old view before reusing its number. */
+    for (;;) {
+        int kind = next_report();
+        if (kind == WEBWIRE_REPORT_UNSUPPORTED)
+            break;
+        if (kind != WEBWIRE_REPORT_STATE)
+            fail("closed view still answered");
+    }
+    expected_unsupported = 0;
+    if (munmap(pixels, mapped))
+        fail("release closed view");
+    pixels = NULL;
+    count = 0;
+
+    width = 240;
+    height = 120;
+    const char *page[] = {"<title>New</title><body style='background:#ff00ff'>New page", "", "text/html"};
+    ask(WEBWIRE_REQUEST_OPEN, 0, (uint32_t[]){width, height, 1000, 0xffffffff}, 4, NULL, 0);
+    ask(WEBWIRE_REQUEST_LOAD_TEXT, 0, NULL, 0, page, 3);
+    await_color(10, 90, 0xffff00ff, "reopened picture", NULL);
+    if (scroll_y || strcmp(title, "New") ||
+        strcmp(script("[location.href, document.querySelector('button') === null]"),
+               "[\"about:blank\",true]"))
+        fail("reopened page");
+    printf("reopened: %s %s\n", title, result);
+}
+
+static void resize_page(uint32_t new_width, uint32_t new_height, uint32_t color)
+{
+    /* Exercise a new mapping with padding at the end of each row. */
+    width = new_width;
+    height = new_height;
+    ask(WEBWIRE_REQUEST_RESIZE, 0, (uint32_t[]){width, height, 1000}, 3, NULL, 0);
+    while (next_report() != WEBWIRE_REPORT_MEMORY) {}
+    if (stride <= width)
+        fail("resize did not exercise padded rows");
+    printf("resized width: %u pixels, stride: %u pixels\n", width, stride);
+    await_color(width - 1, height - 1, color, "resized corner", NULL);
+}
+
+static void unsupported_type(void)
+{
+    const char *page[] = {"<title>Other</title><script>document.title='Ran'</script>", "", "text/plain"};
+    const uint16_t kinds[] = {WEBWIRE_REQUEST_LOAD_TEXT, WEBWIRE_REQUEST_LOAD_STATIC};
+    for (int i = 0; i < 2; i++) {
+        expected_unsupported = 20 + i;
+        ask(kinds[i], expected_unsupported, NULL, 0, page, 3);
+        if (next_report() != WEBWIRE_REPORT_UNSUPPORTED)
+            fail("expected unsupported content type");
+        expected_unsupported = 0;
+        if (strcmp(script("document.title"), "\"New\"") || script_failed)
+            fail("unsupported type replaced the document");
+        printf("text/plain: request %u unsupported, title %s\n", kinds[i], result);
+    }
+}
+
+static void static_page(void)
+{
+    const char *page[] = {
+        "<title>Static</title><style>body{background:#008080}"
+        "@media (min-width: 300px){body{background:#800080}}</style><body>"
+        "<script>document.title='Ran'</script>", "", "text/html"};
+    ask(WEBWIRE_REQUEST_LOAD_STATIC, 0, NULL, 0, page, 3);
+    await_color(10, 90, 0xff008080, "static picture", NULL);
+    script("document.title = 'Changed'");
+    if (!script_failed || strcmp(title, "Static"))
+        fail("scripts on a static page");
+    printf("static: %s, %s\n", title, result);
+
+    resize_page(301, 121, 0xff800080);
+    script("document.title");
+    if (!script_failed || strcmp(title, "Static"))
+        fail("scripts after static resize");
+    printf("static resized: %s, %s\n", title, result);
+
+    ask(WEBWIRE_REQUEST_LOAD_TEXT, 0, NULL, 0, page, 3);
+    if (strcmp(script("document.title"), "\"Ran\"") || script_failed)
+        fail("script on the next page");
+    printf("scripted: %s\n", result);
 }
 
 int main(int argc, char **argv)
@@ -219,11 +360,24 @@ int main(int argc, char **argv)
         address.sun_path[0] = 0;
     else
         length++;
+    int other_user = argc == 3 && !strcmp(argv[2], "--expect-denied");
+    if (other_user && (setuid(1000) || getuid() != 1000 || geteuid() != 1000))
+        fail("change client uid");
     /* The service may still be starting. */
     for (int i = 0;; i++) {
         peer = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (connect(peer, (struct sockaddr *)&address, length) == 0)
+        if (peer < 0)
+            fail("socket");
+        if (connect(peer, (struct sockaddr *)&address, length) == 0) {
+            if (other_user)
+                fail("unexpected connection from another user");
             break;
+        }
+        if (other_user && errno == EACCES) {
+            close(peer);
+            puts("WEBVIEW_DENIED uid=1000 euid=1000 EACCES");
+            return 0;
+        }
         if (i == 100)
             fail("connect");
         close(peer);
@@ -232,27 +386,48 @@ int main(int argc, char **argv)
     ask(WEBWIRE_REQUEST_HELLO, 0, (uint32_t[]){WEBWIRE_VERSION}, 1, NULL, 0);
     if (next() != WEBWIRE_REPORT_WELCOME)
         fail("welcome");
-    ask(WEBWIRE_REQUEST_OPEN, 0, (uint32_t[]){WIDTH, HEIGHT, 1000, 0xffffffff}, 4, NULL, 0);
+    ask(WEBWIRE_REQUEST_OPEN, 0, (uint32_t[]){width, height, 1000, 0xffffffff}, 4, NULL, 0);
     ask(WEBWIRE_REQUEST_LOAD_TEXT, 0, NULL, 0, page, 3);
-    await_color(10, 5, 0xffff0000, "first picture");
+    await_color(10, 5, 0xffff0000, "first picture", NULL);
     printf("since the start: %.1f ms\n", now() - start);
     if (strcmp(title, "Page of a program"))
         fail(title);
 
     for (uint32_t action = 0; action < 3; action++)
         ask(WEBWIRE_REQUEST_POINTER, 0, (uint32_t[]){action, 0, 20000, 20000, 1000}, 5, NULL, 0);
-    await_color(10, 5, 0xff00ff00, "click");
-    if (argc > 2)
-        save(argv[2]);
+    await_color(10, 5, 0xff00ff00, "click", argc > 2 ? argv[2] : NULL);
     if (strcmp(script("[document.querySelector('button').textContent, location.href, 6 * 7]"),
                "[\"Pressed\",\"https://example.test/app/\",42]"))
         fail(result);
     printf("script: %s\n", result);
     script("document.body.style.background = '#0000ff'");
     ask(WEBWIRE_REQUEST_SCROLL, 0, (uint32_t[]){0, 100, 1}, 3, NULL, 0);
-    await_color(10, 5, 0xff0000ff, "scroll");
+    await_color(10, 5, 0xff0000ff, "scroll", NULL);
     if (scroll_y != 100 || content_height != 1200)
         fail("place of the page");
-    puts("WEBVIEW_OK");
+    resize_page(417, 317, 0xff0000ff);
+    if (strcmp(script("document.querySelector('button').textContent"), "\"Pressed\""))
+        fail("resize lost the document");
+    reopen();
+    unsupported_type();
+    static_page();
+    ask(WEBWIRE_REQUEST_WATCH_NAVIGATION, 30, (uint32_t[]){1}, 1, NULL, 0);
+    script("location.replace('https://example.test/next')");
+    if (script_failed)
+        fail("navigation script");
+    while (!destination[0])
+        next_report();
+    if (strcmp(destination, "https://example.test/next") || replace != 1 ||
+        strcmp(script("document.title"), "\"Ran\""))
+        fail("navigation proposal");
+    printf("navigation: %s replace=%u title=%s\n", destination, replace, result);
+    const char *offline[] = {
+        "<title>Waiting</title><script>fetch('item').then(() => document.title='Loaded',"
+        "() => document.title='Offline')</script>", "https://example.test/", "text/html"};
+    ask(WEBWIRE_REQUEST_LOAD_TEXT, 0, NULL, 0, offline, 3);
+    if (strcmp(script("document.title"), "\"Offline\"") || script_failed)
+        fail("fetch without a broker");
+    printf("offline: %s\n", result);
+    printf("WEBVIEW_OK uid=%u euid=%u\n", (unsigned)getuid(), (unsigned)geteuid());
     return 0;
 }

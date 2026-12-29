@@ -5,6 +5,11 @@
     qemu ... -device '{"driver":"vfio-user-pci","addr":"e.0",
               "socket":{"type":"unix","path":"/tmp/vmd.sock"}}'
 
+Use --smart increasing with nvme_pair.rs or --smart reject-first or late-first with
+nvme_recovery.rs. With --smart reset-first, nvme_reset.rs reads sector zero
+on a private 128 MiB model disk to trigger a controller restart. SMART completions take at least 50 ms. Without the option
+the controller continues to reject Get Log Page immediately.
+
 The function is served over the vfio-user protocol. Its hidden bus has an empty
 root port and one with the drive. Nothing has addresses at the start. The drive
 answers only through a window that its bridge forwards, and reaches memory only
@@ -19,6 +24,7 @@ import select
 import socket
 import struct
 import sys
+import time
 
 from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, VERSION, WRITE, answer
 
@@ -73,12 +79,14 @@ class Drive(Header):
         self.file = os.open(path, os.O_RDWR)
         self.sectors = os.fstat(self.file).st_size // 512
         self.reach = reach  # address, size -> memory of the computer
+        self.smart = None
         self.stats = collections.Counter()
         self.reset()
 
     def reset(self):
         self.registers = {0x00: 63 | 1 << 16 | 20 << 24, 0x04: 0x20, 0x08: 0x10400}
         self.queues, self.done = {}, {}
+        self.pending = None
 
     def write(self, at, data):
         super().write(at, data)
@@ -107,6 +115,11 @@ class Drive(Header):
                 self.registers[0x1C] = 1
                 log("drive enabled")
             else:
+                if self.smart == "reset-first" and self.pending and self.pending[3] is not None:
+                    address, expected = self.pending[3]
+                    if bytes(self.reach(address, 512)) != expected:
+                        raise RuntimeError("SMART buffer changed before halt")
+                    log("SMART buffer unchanged at halt", time.monotonic())
                 self.reset()
         return 0
 
@@ -115,11 +128,29 @@ class Drive(Header):
         while queue and queue[2] != tail:
             command = bytes(self.reach(queue[0] + queue[2] * 64, 64))
             queue[2] = (queue[2] + 1) % queue[1]
+            if (self.smart == "reset-first" and self.pending and number != 0
+                    and command[0] == 2 and struct.unpack_from("<Q", command, 40)[0] == 0
+                    and self.stats["smart"] == 1 and not self.stats["stalled"]):
+                self.stats["stalled"] += 1
+                log("Withholding first sector read during SMART", time.monotonic())
+                continue
             status, result = self.run(number, command)
             done = self.done[queue[3]]
             entry = struct.pack("<IIHHHH", result, 0, queue[2], number, struct.unpack_from("<H", command, 2)[0],
                                 status << 1 | done[3])
-            self.reach(done[0] + done[2] * 16, 16)[:] = entry
+            slot = done[0] + done[2] * 16
+            if self.smart and number == 0 and command[0] == 2:
+                assert self.pending is None
+                delay = 0.05
+                if self.stats["smart"] == 1:
+                    delay = {"late-first": 14, "reset-first": 90}.get(self.smart, delay)
+                buffer = None
+                if delay > 1:
+                    address = struct.unpack_from("<Q", command, 24)[0]
+                    buffer = (address, bytes(self.reach(address, 512)))
+                self.pending = (time.monotonic() + delay, slot, entry, buffer)
+            else:
+                self.reach(slot, 16)[:] = entry
             done[2] = (done[2] + 1) % done[1]
             done[3] ^= done[2] == 0
 
@@ -140,7 +171,18 @@ class Drive(Header):
         first, second = struct.unpack_from("<QQ", c, 24)
         words = struct.unpack_from("<6I", c, 40)
         if queue == 0:
-            if code == 6:
+            if self.smart and code == 2 and words[0] == 0x7f8002:
+                assert struct.unpack_from("<I", c, 4)[0] == 0xffffffff
+                self.stats["smart"] += 1
+                kelvin = 299 + self.stats["smart"]
+                # Even a plausible DMA payload must be ignored on error.
+                refused = self.smart == "reject-first" and self.stats["smart"] == 1
+                log("SMART", kelvin, "K", "refused" if refused else "ok", time.monotonic())
+                page = bytearray(512)
+                struct.pack_into("<H", page, 1, kelvin)
+                self.reach(first, 512)[:] = page
+                return (2 if refused else 0), 0
+            elif code == 6:
                 page = bytearray(4096)
                 if words[0] & 255 == 1:
                     page[4:24] = b"TEST0001".ljust(20)
@@ -272,6 +314,7 @@ def main():
     p.add_argument("--bus", type=int, choices=(0, 128, 224), default=224)
     p.add_argument("--socket", required=True)
     p.add_argument("--disk", required=True)
+    p.add_argument("--smart", choices=("increasing", "reject-first", "late-first", "reset-first"))
     args = p.parse_args()
     if os.path.exists(args.socket):
         os.unlink(args.socket)
@@ -280,10 +323,27 @@ def main():
     listener.listen(1)
     log("ready")
     device = Vmd(args.id, args.bus, args.disk)
+    device.drive.smart = args.smart
     connection = listener.accept()[0]
     try:
-        while select.select([connection], [], [])[0] and answer(connection, device):
-            pass
+        while True:
+            pending = device.drive.pending
+            timeout = None
+            if pending:
+                due, slot, entry, buffer = pending
+                timeout = due - time.monotonic()
+                if timeout <= 0:
+                    if buffer is not None:
+                        address, expected = buffer
+                        if bytes(device.reach(address, 512)) != expected:
+                            raise RuntimeError("SMART buffer changed before completion")
+                        log("Delayed SMART buffer unchanged")
+                    device.reach(slot, 16)[:] = entry
+                    device.drive.pending = None
+                    log("SMART completion", time.monotonic())
+                    continue
+            if select.select([connection], [], [], timeout)[0] and not answer(connection, device):
+                break
     except (EOFError, ConnectionError):
         pass
     log("sectors:", dict(device.drive.stats), "refused:", dict(device.refused))

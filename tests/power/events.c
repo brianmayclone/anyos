@@ -210,11 +210,13 @@ int main(int argc, char **argv)
     checksum(&fadt, sizeof fadt, 9);
     ec[0x21] = 1;
 
-    uacpi_bool found;
+    uacpi_u32 found;
     anyos_request_power();
-    assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
     assert(!(pm[4] & 1)); /* looking alone takes nothing over */
+    assert(!anyos_power_none()); /* not searched yet */
     assert(anyos_power_init(read_ec, write_ec));
+    assert(!anyos_power_none());
     assert(anyos_events_start() == 1);
     assert(pm[4] & 1);
     assert(anyos_lid_state() == 2);
@@ -240,6 +242,14 @@ int main(int argc, char **argv)
     expect(EVENT_MIC_MUTE, 0x101b);
     controller(0x26);
     expect(EVENT_ADAPTER, 0);
+    /* The firmware allows fewer speeds, then even fewer, then all again. */
+    assert(!anyos_speed_limit());
+    static const uacpi_u32 allowed[] = {0x1a00, 0x1200, 0};
+    for (unsigned i = 0; i < 3; i++) {
+        controller(0x30 + i);
+        expect(EVENT_SPEEDS, 0);
+        assert(anyos_speed_limit() == allowed[i]);
+    }
     ec[0x21] = 0;
     controller(0x2a);
     expect(EVENT_LID, 0);
@@ -257,6 +267,19 @@ int main(int argc, char **argv)
     assert(anyos_panel_set(0) && anyos_panel_level() == 10);
     assert(anyos_panel_set(100) && anyos_panel_level() == 100);
     uacpi_state_reset();
-    puts("PASS power button, controller queries, lid, adapter, ThinkPad keys and brightness");
+
+    /* A search that never took place says nothing. */
+    memset(&power_bus, 0, sizeof power_bus);
+    assert(!anyos_power_init(read_ec, write_ec) && !anyos_power_none());
+    /* A computer whose firmware names no devices at all */
+    struct acpi_sdt_hdr empty = {.signature = "DSDT", .length = sizeof empty, .revision = 2};
+    checksum(&empty, sizeof empty, 9);
+    memcpy(dsdt, &empty, dsdt_len = sizeof empty);
+    anyos_request_power();
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
+    assert(!anyos_power_none());
+    assert(!anyos_power_init(read_ec, write_ec) && anyos_power_none());
+    uacpi_state_reset();
+    puts("PASS power button, controller queries, lid, adapter, allowed speeds, ThinkPad keys and brightness");
     return 0;
 }

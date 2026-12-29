@@ -45,6 +45,8 @@ mod caption;
 mod launcher_layout;
 #[path = "../libs/libdesktop/src/window_previews.rs"]
 mod window_previews;
+#[path = "../libs/libdesktop/src/wheel.rs"]
+mod wheel;
 /// One shared region per number, mapped below 4 GiB like in the guest.
 pub mod ipc {
     use std::sync::Mutex;

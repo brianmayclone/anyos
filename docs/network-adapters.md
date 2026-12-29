@@ -26,3 +26,23 @@ the target, not by the address that was asked.
 Verified in a VM with VirtIO and an Intel 82576 (Windows driver) in separate
 networks, TCP in both directions, cable pulled, adapter unplugged and switched
 off; and with a cable beside a physical RTL8922AE (Windows driver).
+
+## When the network stopped
+
+`ifconfig --health` waits three seconds and shows what still moves in that
+time. The output fits on one picture and has no addresses, hardware addresses
+or names of networks. How to read it:
+
+| What it shows | What it means |
+|---|---|
+| `interrupts` stands still, `unread` above 0 | The chip has frames, but its interrupt does not arrive |
+| `interrupts` and `received` stand still, `unread` 0 | The chip receives nothing: power saving, cable or a chip that hangs |
+| `received` grows, the router does not answer | Frames arrive, but our own do not get out, or the address is no longer valid |
+| `unsent` grows | The chip does not send any more |
+| `busy yes` with `waiting` growing | A program stopped in the middle of the delivery |
+| `taken back` above 0 | That happened, and the reception went on by itself |
+
+The native Realtek RTL8168 and RTL8125 driver families and the Windows NDIS
+bridge report interrupts and queue lengths. Only those native Realtek drivers
+report the three registers for state, allowed events and command. The RTL8139C+
+driver does not report chip counters.

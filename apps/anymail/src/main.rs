@@ -21,6 +21,7 @@ mod columns;
 mod compose_win;
 mod conversation;
 mod dates;
+mod date_label;
 mod delivery;
 mod dialogs;
 mod extras;
@@ -34,6 +35,8 @@ mod outbox;
 mod mail;
 mod layout;
 mod message_source;
+mod move_batch;
+mod pop3_delivery;
 mod msgview;
 mod search;
 mod secure;
@@ -63,7 +66,6 @@ use libanyui_client::IconType;
 use libanyui_client::Widget;
 
 use crate::mail::message::*;
-use crate::mail::rfc2822::EmailAddress;
 use crate::protocol::imap::{ImapClient, ImapFolder, SpecialUse};
 use crate::protocol::pop3::Pop3Client;
 use crate::protocol::smtp::SmtpClient;
@@ -599,7 +601,7 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
 }
 
 /// Download a body that is not stored locally (headers-only accounts, or
-/// bodies removed by the storage limit) and keep it for next time.
+/// bodies removed by the storage limit). The caller handles caching.
 fn fetch_body_on_demand(account: &Account, folder: &str, uid: u32) -> Option<Vec<u8>> {
     if !account.is_imap() {
         return None;
@@ -609,9 +611,7 @@ fn fetch_body_on_demand(account: &Account, folder: &str, uid: u32) -> Option<Vec
     let ok = client.select(&account.remote_folder(folder)).is_ok();
     let body = if ok { client.fetch_body(uid).ok() } else { None };
     client.logout();
-    let body = body?;
-    maildir::save_message(&maildir::message_path(&app().base_dir, &account.id, folder, uid), &body);
-    Some(body)
+    body
 }
 
 /// Apply the offline limits (size, age) of every IMAP account.
@@ -857,169 +857,14 @@ fn main() {
         sw.saturating_sub(40).clamp(760, 1340), sh.saturating_sub(152).clamp(480, 880));
     win.set_color(colors.window_bg);
 
-    // ── Toolbar (DOCK_TOP) ─────────────────────────────────────────────
-    let toolbar = anyui::Toolbar::new();
-    toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(1100, 46);
-    toolbar.set_color(colors.window_bg);
-    toolbar.set_padding(12, 4, 12, 4);
-    let mailbox_title = toolbar.add_label(t("Inbox"));
-    mailbox_title.set_size(135, 32);
-    mailbox_title.set_padding(0, 5, 0, 0);
-    mailbox_title.set_font(1);
-    mailbox_title.set_font_size(18);
-    mailbox_title.set_text_color(colors.text);
+    let mailbar = ui::mailbar::Mailbar::new();
+    anyui::set_timer(200, ui::mailbar::tick);
 
-    let action = |name: &str, caption: &str, tint| {
-        let button = toolbar.add_icon_button("");
-        button.set_size(34, 34);
-        button.set_system_icon(name, anyui::IconType::Outline, tint, 20);
-        button.set_tooltip(t(caption));
-        button
-    };
-    let gap = || toolbar.add_label("").set_size(14, 30);
-    let btn_getmail = action("refresh", "Get Mail", colors.text_secondary);
-    let btn_new = action("edit", "New Message", colors.accent);
-    gap();
-    let btn_archive = action("archive", "Archive", colors.text);
-    let btn_delete = action("trash", "Delete", colors.text);
-    gap();
-    let btn_reply = action("arrow-back-up", "Reply", colors.text);
-    let btn_reply_all = action("corner-up-left", "Reply All", colors.text);
-    let btn_forward = action("mail-forward", "Forward", colors.text);
-    gap();
-    let more = action("dots", "More", colors.text);
-    let menu = anyui::ContextMenu::new(&format!("{}|{}|{}|-|{}|{}|{}|{}",
-        t("Show or hide filters"), t("Junk"), t("Contacts"),
-        t("Add Account"), t("Filters"), t("Settings"), t("Internet Accounts")));
-    more.set_context_menu(&menu);
-    let popup = more.clone();
-    more.on_click(move |_| popup.open_popup());
-
-    let spacer = toolbar.add_label("");
-    spacer.set_size(12, 30);
-    let search_field = anyui::SearchField::new();
-    search_field.set_placeholder(t("Search messages..."));
-    search_field.set_size(198, 30);
-    toolbar.add(&search_field);
-    let mut last_width = 0;
-    anyui::set_timer(200, move || {
-        ui::msgpane::resize();
-        let width = app().toolbar.get_size().0;
-        if width != last_width && width > 0 {
-            last_width = width;
-            let title = if width >= 760 { 135 } else { 80 };
-            let search = if width >= 760 { 198 } else { 125 };
-            app().mailbox_title.set_size(title, 32);
-            app().search_field.set_size(search, 30);
-            app().search_field.set_placeholder(anyos_std::i18n::t(if width >= 760 { "Search messages..." } else { "Search" }));
-            spacer.set_size(width.saturating_sub(title + search + 396).max(1), 30);
-        }
-    });
-    win.add(&toolbar);
-
-    // ── Filter Bar (DOCK_TOP) ──────────────────────────────────────────
-    let filter_bar = anyui::View::new();
-    filter_bar.set_dock(anyui::DOCK_TOP);
-    filter_bar.set_size(1100, 48);
-    filter_bar.set_color(colors.window_bg);
-    filter_bar.set_padding(8, 6, 8, 6);
-
-
-    let filter_all = anyui::Button::new(t("All Mail"));
-    filter_all.set_position(8, 30);
-    filter_all.set_size(86, 22);
-    filter_bar.add(&filter_all);
-
-    let filter_primary = anyui::Button::new(t("Primary"));
-    filter_primary.set_position(100, 30);
-    filter_primary.set_size(82, 22);
-    filter_bar.add(&filter_primary);
-
-    let filter_transactions = anyui::Button::new(t("Transactions"));
-    filter_transactions.set_position(188, 30);
-    filter_transactions.set_size(98, 22);
-    filter_bar.add(&filter_transactions);
-
-    let filter_updates = anyui::Button::new(t("Updates"));
-    filter_updates.set_position(292, 30);
-    filter_updates.set_size(78, 22);
-    filter_bar.add(&filter_updates);
-
-    let filter_promotions = anyui::Button::new(t("Promotions"));
-    filter_promotions.set_position(376, 30);
-    filter_promotions.set_size(94, 22);
-    filter_bar.add(&filter_promotions);
-
-    let filter_unread = anyui::Button::new(t("Unread"));
-    filter_unread.set_position(640, 30);
-    filter_unread.set_size(70, 22);
-    filter_unread.set_visible(false);
-    filter_bar.add(&filter_unread);
-
-    let filter_starred = anyui::Button::new(t("Starred"));
-    filter_starred.set_position(716, 30);
-    filter_starred.set_size(76, 22);
-    filter_starred.set_visible(false);
-    filter_bar.add(&filter_starred);
-
-    let filter_attach = anyui::Button::new(t("Attach"));
-    filter_attach.set_position(798, 30);
-    filter_attach.set_size(74, 22);
-    filter_attach.set_visible(false);
-    filter_bar.add(&filter_attach);
-
-    // Category filter as a segmented control; the old buttons stay as state
-    // holders but are hidden.
-    for b in [&filter_all, &filter_primary, &filter_transactions, &filter_updates, &filter_promotions] {
-        b.set_visible(false);
-    }
-    let category_seg = anyui::SegmentedControl::new(&format!(
-        "{}|{}|{}|{}|{}",
-        t("All Mail"),
-        t("Primary"),
-        t("Transactions"),
-        t("Updates"),
-        t("Promotions")
-    ));
-    category_seg.set_position(12, 9);
-    category_seg.set_size(466, 30);
-    filter_bar.add(&category_seg);
-    category_seg.on_active_changed(|e| {
-        app().category_filter = match e.index {
-            1 => CategoryFilter::Primary,
-            2 => CategoryFilter::Transactions,
-            3 => CategoryFilter::Updates,
-            4 => CategoryFilter::Promotions,
-            _ => CategoryFilter::All,
-        };
-        apply_filters();
-    });
-
-    // Search: list search (sender, subject, preview) plus optional scan of
-    // the message texts.
-    let body_check = anyui::Checkbox::new(t("Message text"));
-    body_check.set_position(492, 12);
-    body_check.set_size(170, 24);
-    filter_bar.add(&body_check);
-
-    filter_bar.set_visible(false);
-    win.add(&filter_bar);
-
-    // ── Status Bar (DOCK_BOTTOM) ───────────────────────────────────────
     let status_bar = anyui::View::new();
     status_bar.set_dock(anyui::DOCK_BOTTOM);
     status_bar.set_size(1100, 24);
     status_bar.set_color(colors.sidebar_bg);
     status_bar.set_padding(8, 2, 8, 2);
-
-    let category_summary = anyui::Label::new("");
-    category_summary.set_dock(anyui::DOCK_RIGHT);
-    category_summary.set_size(380, 18);
-    category_summary.set_text_align(anyui::TEXT_ALIGN_RIGHT);
-    category_summary.set_text_color(colors.text_secondary);
-    category_summary.set_font_size(12);
-    status_bar.add(&category_summary);
 
     let status_label = anyui::Label::new(t("Ready"));
     status_label.set_dock(anyui::DOCK_FILL);
@@ -1027,7 +872,7 @@ fn main() {
     status_label.set_font_size(12);
     status_bar.add(&status_label);
 
-    win.add(&status_bar);
+
 
     // ── Main Split (DOCK_FILL) ─────────────────────────────────────────
     // Horizontal: folder tree (20%) | content (80%)
@@ -1038,6 +883,8 @@ fn main() {
     // Left panel: Folder tree
     let (sidebar_panel, folder_tree, folder_ctx_menu) =
         ui::sidebar::build_panel(&colors, t, open_account_add);
+    folder_tree.set_style(anyui::STYLE_ACTIVE_BG, colors.control_bg);
+    folder_tree.set_style(anyui::STYLE_ACTIVE_TEXT, colors.text);
     main_split.add(&sidebar_panel);
     // The folder context menu is attached to the tree (`set_context_menu`) and must
     // not be added here: a SplitView only lays out its first two children, so it
@@ -1052,7 +899,13 @@ fn main() {
     // Message grid (top of right)
     columns::load(&base_dir);
     let msg_grid = columns::build_grid(colors.editor_bg, colors.text);
-    content_split.add(&msg_grid);
+    msg_grid.set_style(anyui::STYLE_ACTIVE_BG, ui::style::selection());
+    msg_grid.set_style(anyui::STYLE_ACTIVE_TEXT, colors.text);
+    let list_panel = anyui::View::new();
+    let filters = ui::filters::Filters::new(&list_panel, &base_dir);
+    msg_grid.set_dock(anyui::DOCK_FILL);
+    list_panel.add(&msg_grid);
+    content_split.add(&list_panel);
 
     // Preview pane (bottom of right)
     let (preview_panel, preview_pane) = ui::msgpane::build();
@@ -1064,6 +917,8 @@ fn main() {
     let tab_bar = anyui::TabBar::new("");
     tab_bar.set_dock(anyui::DOCK_TOP);
     tab_bar.set_size(800, 30);
+    right_view.add(&mailbar.view);
+    right_view.add(&status_bar);
     right_view.add(&tab_bar);
     content_split.set_dock(anyui::DOCK_FILL);
     right_view.add(&content_split);
@@ -1086,33 +941,16 @@ fn main() {
             config,
             address_book,
             win: win.clone(),
-            toolbar: toolbar.clone(),
-            filter_bar: filter_bar.clone(),
-            search_field: search_field.clone(),
-            filter_all: filter_all.clone(),
-            filter_primary: filter_primary.clone(),
-            filter_transactions: filter_transactions.clone(),
-            filter_updates: filter_updates.clone(),
-            filter_promotions: filter_promotions.clone(),
-            filter_unread: filter_unread.clone(),
-            filter_starred: filter_starred.clone(),
-            filter_attach: filter_attach.clone(),
-            category_summary: category_summary.clone(),
+            mailbar,
+            suggestions: ui::suggestions::Suggestions::new(&win, preview_pane),
+            filters,
             folder_tree: folder_tree.clone(),
             msg_grid: msg_grid.clone(),
             row_menu: ctx_menu.clone(),
             menu_bar: ui::events::install_menu(&win),
             preview_pane,
             status_label: status_label.clone(),
-            btn_new: btn_new.clone(),
-            btn_reply: btn_reply.clone(),
-            btn_reply_all: btn_reply_all.clone(),
-            btn_forward: btn_forward.clone(),
-            btn_delete: btn_delete.clone(),
-            mailbox_title,
             account_worker: None,
-            btn_archive: btn_archive.clone(),
-            btn_getmail: btn_getmail.clone(),
             folders: Vec::new(),
             messages: Vec::new(),
             all_messages: Vec::new(),
@@ -1122,9 +960,6 @@ fn main() {
             current_full_msg: None,
             filter_text: String::new(),
             category_filter: CategoryFilter::All,
-            filter_unread_on: false,
-            filter_starred_on: false,
-            filter_attach_on: false,
             check_timer_id: 0,
             sync_poll_timer_id: 0,
             folder_total_count: 0,
@@ -1147,8 +982,7 @@ fn main() {
         }
     }
 
-    ui::events::bind_toolbar(&menu);
-    ui::list::bind_filters(&body_check);
+    ui::list::bind_filters();
     ui::sidebar::bind(&folder_tree, &folder_ctx_menu);
     ui::list::bind_grid(&msg_grid, &folder_tree, &ctx_menu);
     ui::events::bind_window(&win);
@@ -1160,9 +994,16 @@ fn main() {
     app().sync_poll_timer_id = sync_poll_timer;
     anyui::set_timer(500, oauth_tick);
     anyui::set_timer(1000, || columns::tick(&app().base_dir));
-    app().win.on_resize(|_| layout::fit(app().win.get_size().0));
-    layout::fit(app().win.get_size().0);
+    let fit_window = move || {
+        let a = app();
+        let width = a.win.get_size().0;
+        layout::fit(width, a.messages.len(), a.config.accounts.len() > 1);
+        a.suggestions.resize(width);
+    };
+    fit_window();
+    app().win.on_resize(move |_| fit_window());
     anyui::set_timer(40, search::tick);
+    anyui::set_timer(80, ui::suggestions::tick);
     anyui::set_timer(1000, outbox::tick);
     anyui::set_timer(3000, vacation::tick);
     anyui::set_timer(20000, snooze::tick);
@@ -1256,9 +1097,9 @@ fn load_folder_messages() {
 /// Parse the selected list entry again for use outside the preview pane.
 fn load_selected_full() -> Option<FullMessage> {
     let a = app();
-    let msg = a.messages.get(a.selected_msg_idx?)?;
-    let raw = message_source::bytes(a, msg)?;
-    Some(message_source::parse(&raw, msg))
+    let idx = a.selected_msg_idx?;
+    let raw = message_source::bytes(a, idx)?;
+    Some(message_source::parse(&raw, &a.messages[idx]))
 }
 
 /// Mailbox actions work on the list selection; refuse them while a message
@@ -1292,11 +1133,12 @@ fn on_message_selected(row: u32) {
 
     a.selected_msg_idx = Some(idx);
     ui::events::update_delete(a);
-    let msg = &a.messages[idx];
+    let had_attachment = a.messages[idx].has_attachment();
 
     // Load the full message for the preview pane.
     let pane = a.preview_pane;
-    if let Some(raw) = message_source::bytes(a, msg) {
+    if let Some(raw) = message_source::bytes(a, idx) {
+        let msg = &a.messages[idx];
         let full = message_source::parse(&raw, msg);
         ui::msgpane::show(pane, &full);
         if msg.size != raw.len() as u64 && !raw.is_empty() {
@@ -1308,6 +1150,7 @@ fn on_message_selected(row: u32) {
         }
         a.current_full_msg = Some(full);
     } else {
+        let msg = &a.messages[idx];
         ui::msgpane::show_preview_text(pane, &msg.from, &msg.subject, &msg.date, &msg.to, &msg.preview);
         a.current_full_msg = None;
     }
@@ -1316,6 +1159,8 @@ fn on_message_selected(row: u32) {
     // Mark as read if not already
     if !msg.is_seen() {
         mark_message_seen(idx);
+    } else if had_attachment != msg.has_attachment() {
+        refresh_grid();
     }
 }
 
@@ -1388,50 +1233,37 @@ fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: 
 
     let account = a.config.accounts[a.current_account].clone();
     let current_folder = a.current_folder.clone();
-    let remote_result = if account.is_imap()
-        && current_folder != "Drafts"
-        && current_folder != "Sent"
-        && current_folder != target_folder
+    let imap = account.is_imap() && !matches!(current_folder.as_str(), "Drafts" | "Sent");
+    if current_folder == target_folder
+        || (imap && account.remote_folder(&current_folder) == account.remote_folder(target_folder))
     {
-        remote_imap_move_many(&account, &current_folder, &uids, target_folder).err()
-    } else if account.is_exchange() && current_folder != target_folder {
-        let mut err = None;
-        for &uid in &uids {
-            if let Err(e) = protocol::exchange::move_message(&account, &a.base_dir, uid, target_folder) {
-                err = Some(e);
-            }
-        }
-        err
-    } else {
-        None
-    };
-
-    if current_folder != target_folder {
-        let target_path = maildir::index_path(&a.base_dir, &account.id, target_folder);
-        let mut target_messages = maildir::load_index(&target_path);
-        target_messages.retain(|m| !uids.contains(&m.uid));
-        for &uid in &uids {
-            let Some(src) = a.all_messages.iter().find(|m| m.uid == uid) else { continue };
-            let mut moved = src.clone();
-            moved.flags |= extra_flags;
-            moved.category = maildir::classify_message(&moved, target_folder);
-            target_messages.push(moved);
-            maildir::move_message(&a.base_dir, &account.id, &current_folder, target_folder, uid);
-        }
-        maildir::save_index(&target_path, &target_messages);
+        return;
     }
-
-    a.all_messages.retain(|m| !uids.contains(&m.uid));
-    save_current_index();
-    a.selected_msg_idx = None;
-    a.current_full_msg = None;
-    ui::msgpane::clear(a.preview_pane);
-    apply_filters();
-    let text = bulk_status(status_text, uids.len());
-    if let Some(err) = remote_result {
-        set_status(&format!("{} ({})", text, err));
-    } else {
-        set_status(&text);
+    let base = a.base_dir.clone();
+    let dest = move_batch::Destination {
+        base: &base, account: &account.id, from: &current_folder, to: target_folder,
+    };
+    let before = a.all_messages.len();
+    let result = dest.move_selected(&mut a.all_messages, &uids, extra_flags, || {
+        if imap {
+            remote_imap_move_many(&account, &current_folder, &uids, target_folder)?;
+        }
+        Ok(())
+    }, |uid| {
+        if account.is_exchange() {
+            protocol::exchange::move_message(&account, &base, uid, target_folder)?;
+        }
+        Ok(())
+    });
+    // A later storage error may follow earlier successful moves.
+    if a.all_messages.len() != before {
+        save_current_index();
+        ui::list::clear_selection(a);
+        apply_filters();
+    }
+    match result {
+        Ok(()) => set_status(&bulk_status(status_text, uids.len())),
+        Err(err) => set_status(&err),
     }
 }
 
@@ -1534,15 +1366,20 @@ fn on_archive() {
 
 /// Save the selected message as an `.eml` file.
 fn export_selected_message() {
+    if let Some(id) = msgview::active_pane() {
+        return ui::msgpane::export_eml(id);
+    }
     let a = app();
     let Some(idx) = a.selected_msg_idx else { return };
-    let Some(msg) = a.messages.get(idx) else { return };
-    let raw = message_source::bytes(a, msg);
+    let raw = message_source::bytes(a, idx);
     let Some(raw) = raw else {
         set_status(anyos_std::i18n::t("Message body is not available."));
         return;
     };
-    let name = export_file_name(&msg.subject);
+    save_eml(export_file_name(&a.messages[idx].subject), raw);
+}
+
+fn save_eml(name: String, raw: Vec<u8>) {
     if let Some(dest) = anyui::FileDialog::save_file(&name) {
         match anyos_std::fs::write_bytes(&dest, &raw) {
             Ok(_) => set_status(&format!("{} {}", anyos_std::i18n::t("Message exported to"), dest)),
@@ -1552,7 +1389,8 @@ fn export_selected_message() {
 }
 
 fn save_selected_attachment() {
-    ui::msgpane::save_selected_attachment(app().preview_pane);
+    let pane = msgview::active_pane().unwrap_or_else(|| app().preview_pane);
+    ui::msgpane::save_selected_attachment(pane);
 }
 
 /// `<subject>.eml` with characters that are unsafe in file names replaced.
@@ -1787,7 +1625,7 @@ pub(crate) fn start_sync(target: Option<usize>) {
     // Spawn background thread (128KB stack for network buffers + TLS)
     spawn_detached(sync_worker::sync_worker_entry, 128 * 1024, "mail-sync");
 
-    a.btn_getmail.set_tooltip(anyos_std::i18n::t("Cancel"));
+    a.mailbar.set_fetching(true);
     set_status(anyos_std::i18n::t("Syncing mail..."));
 }
 
@@ -1923,7 +1761,7 @@ fn poll_sync_state() {
     if phase == SyncPhase::Done as u32 {
         ss.phase.store(SyncPhase::Idle as u32, Ordering::Release);
         let a = app();
-        a.btn_getmail.set_tooltip(anyos_std::i18n::t("Get Mail"));
+        a.mailbar.set_fetching(false);
         a.loading_more = false;
         // Auto-apply filter rules on all watched folders.
         {
@@ -1945,7 +1783,7 @@ fn poll_sync_state() {
         let mut text = format!(
             "{} ({})",
             anyos_std::i18n::t("Mail check complete"),
-            now_string()
+            anyos_std::i18n::date_time(&anyos_std::timezone::now())
         );
         if errors > 0 || warns > 0 {
             text.push_str(" - ");
@@ -1967,7 +1805,7 @@ fn poll_sync_state() {
         let err = ss.error_text.clone();
         ss.release();
         let a = app();
-        a.btn_getmail.set_tooltip(anyos_std::i18n::t("Get Mail"));
+        a.mailbar.set_fetching(false);
         a.loading_more = false;
         set_status(&err);
     }
@@ -3513,20 +3351,6 @@ fn get_field_text(field: &anyui::Control) -> String {
     let mut buf = [0u8; 1024];
     let len = field.get_text(&mut buf);
     String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or(""))
-}
-
-fn format_to_list(addrs: &[EmailAddress]) -> String {
-    let mut s = String::new();
-    for (i, a) in addrs.iter().enumerate() {
-        if i > 0 {
-            s.push_str(", ");
-        }
-        s.push_str(a.display_short());
-    }
-    if s.is_empty() {
-        s.push_str(anyos_std::i18n::t("(none)"));
-    }
-    s
 }
 
 fn to_lower(s: &str) -> String {

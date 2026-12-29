@@ -99,6 +99,9 @@ pub struct GameSettings {
     pub mouse_speed: u32,
     /// Volume of the game, 0 to 100.
     pub volume: u32,
+    /// People of the story are heard, and how loud, 0 to 100.
+    pub speech: bool,
+    pub speech_volume: u32,
     pub show_fps: bool,
     /// Leave out details where a phone gets too slow, only with fingers.
     pub sparing: bool,
@@ -108,6 +111,8 @@ pub struct GameSettings {
     pub weather: bool,
     /// Show the next task.
     pub tasks: bool,
+    /// People of the story help whoever gets stuck.
+    pub hints: bool,
     /// Load newer versions by itself, where the game can.
     pub updates: bool,
     /// Steps of the introduction that are over, one bit each.
@@ -138,11 +143,14 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
+    default_bool("config/speech", true),
+    default_int("config/speech_volume", 90),
     default_bool("config/show_fps", false),
     default_bool("config/sparing", true),
     default_int("config/pace", 30),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
+    default_bool("config/hints", true),
     default_bool("config/updates", true),
     default_int("config/lessons", 0),
     default_int("config/bag_width", 0),
@@ -154,7 +162,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    12,
+    13,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -221,10 +229,13 @@ impl GameSettings {
             },
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
             volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
+            speech: schema().read_bool("config/speech").unwrap_or(true),
+            speech_volume: schema().read_i64("config/speech_volume").unwrap_or(90).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
             sparing: schema().read_bool("config/sparing").unwrap_or(true),
             pace: schema().read_i64("config/pace").unwrap_or(30).clamp(30, 60) as u32,
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
+            hints: schema().read_bool("config/hints").unwrap_or(true),
             updates: schema().read_bool("config/updates").unwrap_or(true),
             lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
             bag: BAG.map(|path| schema().read_i64(path).unwrap_or(0).clamp(0, 16384) as i32),
@@ -277,11 +288,20 @@ impl GameSettings {
         if self.tasks != old.tasks {
             let _ = schema().write_bool("config/tasks", self.tasks);
         }
+        if self.hints != old.hints {
+            let _ = schema().write_bool("config/hints", self.hints);
+        }
         if self.updates != old.updates {
             let _ = schema().write_bool("config/updates", self.updates);
         }
         if self.volume != old.volume {
             let _ = schema().write_i64("config/volume", self.volume as i64);
+        }
+        if self.speech != old.speech {
+            let _ = schema().write_bool("config/speech", self.speech);
+        }
+        if self.speech_volume != old.speech_volume {
+            let _ = schema().write_i64("config/speech_volume", self.speech_volume as i64);
         }
         if self.sparing != old.sparing {
             let _ = schema().write_bool("config/sparing", self.sparing);

@@ -17,7 +17,7 @@ static uint32_t read_byte(uint8_t offset)
         reads_of_info += ec[0x10] == 1;
         return ((ec[0x10] == 1 ? capacity : charge) >> (8 * (offset - 0x12))) & 255;
     }
-    assert(offset == 0x20 || offset == 0x21);
+    assert(offset >= 0x20 && offset <= 0x22);
     return ec[offset];
 }
 static uint32_t write_byte(uint8_t offset, uint8_t value)
@@ -34,9 +34,9 @@ int main(int argc, char **argv)
     assert(argc == 2);
     dsdt_len = load_table(argv[1], dsdt);
     tables(0, 0);
-    uacpi_bool found;
+    uacpi_u32 found;
     anyos_request_power();
-    assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
     assert(anyos_power_init(read_byte, write_byte));
     struct power_pack packs[8];
     uint32_t ac;
@@ -82,7 +82,50 @@ int main(int argc, char **argv)
     refuse_write = false;
     assert(anyos_power_read(packs, &ac) == 1);
     assert(!anyos_power_stalled() && packs[0].remaining == 1000 + POWER_INFO_SAMPLES - 1);
+    // Speeds: used while all processors state the same.
+    struct speed_state speeds[SPEED_STATES];
+    assert(anyos_speed_states(speeds, 2) == 3);
+    assert(speeds[0].mhz == 2667 && speeds[0].control == 21 && speeds[2].control == 9);
+    assert(!anyos_speed_states(speeds, 3)); // more run than the firmware names
+    static const char *broken[] = {"\\_SB.CPU1.NEXT", "\\_SB.CPU1.LESS", "\\_SB.CPU1.PORT"};
+    for (unsigned i = 0; i < 3; i++) { // other value, unreadable list, status in a port
+        assert(uacpi_execute_simple(NULL, broken[i]) == UACPI_STATUS_OK);
+        assert(!anyos_speed_states(speeds, 2));
+        assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.GOOD") == UACPI_STATUS_OK);
+        assert(anyos_speed_states(speeds, 2) == 3);
+    }
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU2.SHOW") == UACPI_STATUS_OK);
+    assert(!anyos_speed_states(speeds, 2)); // a processor without _PSS
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU2.HIDE") == UACPI_STATUS_OK);
+    assert(anyos_speed_states(speeds, 2) == 3);
+    // CPU0 has no limit, the other one names none, or it cannot be read.
+    assert(!anyos_speed_limit());
+    static const char *unknown[] = {"\\_SB.CPU1.FAIL", "\\_SB.CPU1.LESS", "\\_SB.CPU1.PORT"};
+    for (unsigned i = 0; i < 3; i++) { // no number, a number without a list, status in a port
+        assert(uacpi_execute_simple(NULL, unknown[i]) == UACPI_STATUS_OK);
+        assert(anyos_speed_limit() == SPEEDS_UNREADABLE);
+    }
+    assert(uacpi_execute_simple(NULL, "\\_SB.CPU1.GOOD") == UACPI_STATUS_OK);
+    assert(!anyos_speed_limit());
+    // Thermal zones: one answers, one always fails, one has no sensor.
+    uacpi_u32 heat[THERMAL_ZONES];
+    assert(anyos_thermal_init() == 3);
+    ec[0x22] = 47;
+    for (unsigned sample = 0; sample < 5; sample++) {
+        assert(anyos_thermal_read(heat) == 3);
+        assert(heat[0] == 3202 && !heat[1] && !heat[2]);
+        assert(thermal_zones.failures[1] == (sample < 3 ? sample + 1 : 3));
+    }
+    // A stalled controller must not count against the zone.
+    ec[0x22] = POWER_UNKNOWN;
+    for (unsigned sample = 0; sample < 5; sample++) {
+        assert(anyos_thermal_read(heat) == 3 && !heat[0] && anyos_power_stalled());
+    }
+    ec[0x22] = 200; // not plausible
+    assert(anyos_thermal_read(heat) == 3 && !heat[0]);
+    ec[0x22] = 60;
+    assert(anyos_thermal_read(heat) == 3 && heat[0] == 3332);
     uacpi_state_reset();
-    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery");
+    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery, speeds, thermal zones");
     return 0;
 }

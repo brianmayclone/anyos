@@ -105,6 +105,275 @@ LLVM and runs both programs from the guest terminal.
   clears the warning for that control. This protects the shortcut only.
   Direct writes and autosave remain possible, so use test files.
 
+## Keyboard focus on attached threads
+
+The probe for #1110 uses a popup and a second thread with a message
+queue but no windows. The second build puts the focus on an edit control
+inside the popup. Build both with the MinGW headers in `MINGW_INCLUDE`.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh focus32.exe focus64.exe focus
+bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-edit
+```
+
+Run each program separately. Press and release K once after each debug
+marker, `FOCUS_BEFORE`, `FOCUS_ATTACHED` and `FOCUS_AFTER`. The owner
+checks the target HWND and the order of the key down and up messages.
+The observer checks for an empty active window and focus before joining
+and after leaving. While attached it must see the active popup. A null
+focus before the middle key sets bit 0 and a null focus afterwards sets
+bit 1. Bits 2–3, 4–5 and 6–7 record messages addressed to the popup
+while the owner reports focus on its edit control. Each pair covers
+key down and key up in that order. A different nonzero focus on the
+observer, an unexpected message target or another failed check exits with
+256 plus the source line number.
+
+On 29 December 2026 a clean offline guest at `6fe6ecbe7f40` (0.6.8375,
+four vCPUs, 4 GiB) received a 50 ms K press from the VM monitor after
+each reached marker. All four programs failed their zero-exit target.
+The line-based codes in this table refer to the original probe in
+`6cf6fded81`.
+
+| Program | Exit | Observation |
+| --- | ---: | --- |
+| focus64 | 3 | The observer saw the active popup and null focus both times while attached. The owner retained focus and received all three K pairs at the popup. |
+| edit64 | 302 | The K message order check failed before attachment. |
+| focus32 | 290 | The owner saw the active popup but did not read it back as focused before the first key. |
+| edit32 | 302 | The K message order check failed before attachment. |
+
+Only focus64 reached attachment and detachment. The edit failures do
+not distinguish an initial key up from a second key down. They do not
+establish which HWND would receive a complete pair. A 413 ms desktop
+stall was logged during edit32. Earlier exploratory runs with different
+checks and an incomplete launch are excluded. This test covers one
+process, with only the owner polling for keys during delivery. It does
+not establish Word behavior or cross-process support.
+
+### Explicit focus on the main window
+
+When a PE32 program calls `SetFocus` on its main window, the UI host focuses
+the canvas and records the window handle for `GetFocus` (#2724).
+`tests/compat/windows_focus.c` checks this before creating any children and
+after moving focus back from a child in both PE32 and PE32+. The probe uses
+explicit calls and leaves desktop activation and Alt+Tab untested.
+
+With the matching kernel and UI host, PE32 can also release focus using
+`SetFocus(NULL)` (#2726). The host returns the previous handle, and
+`GetFocus` returns zero until focus is set again. The same probe covers
+release from a child and the main window, a repeated release without a
+duplicate notification, and reacquisition. It uses one top-level window
+on one thread. Selection between multiple top-level windows remains untested.
+
+### Key messages with a focused edit control
+
+The single-thread control for #1110 isolates the first key from the
+attachment test. Build with
+`bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-keys`.
+Send one K without Shift after `FOCUS_KEYS`. The owner dispatches messages
+without calling `TranslateMessage` and continues polling for 750 ms after
+the first K down or up. Bit 0 records a popup target, bit 1 a sequence
+error and bit 2 a count other than two. The text readback is separate.
+
+On the same clean build, a fresh guest received a 50 ms key press per
+program. In PE32+ and PE32 the initially empty edit retained focus and
+`GetWindowTextW` returned one lowercase k followed by NUL. Both queues
+yielded only `WM_KEYUP` for K, addressed to the popup. Both programs
+exited 7. The earlier order failure is reproducible without a second
+thread. The trace covers messages removed by the program, leaving the
+internal handling of key down open. A 508 ms desktop stall preceded both
+launches.
+
+### EDIT with and without TranslateMessage
+
+For #2650, repeat the single-thread test in a fresh guest with both
+modes. Only the second pair imports and calls `TranslateMessage` before
+each dispatch. Both log any `WM_CHAR` removed by the message pump.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-keys
+bash tests/compat/build-pe-child-thread.sh trans32.exe trans64.exe focus-translate
+```
+
+| WXE on clean 0.6.8375 | TranslateMessage | K messages removed | WM_CHAR observed | Edit text | Exit |
+| --- | --- | --- | --- | --- | ---: |
+| PE32+ | No | Popup key up only | None | k | 7 |
+| PE32+ | Yes | Popup key up only | None | k | 7 |
+| PE32 | No | Popup key up only | None | k | 7 |
+| PE32 | Yes | Popup key up only | None | k | 7 |
+
+The offline run on `6fe6ecbe7f40` used the same 50 ms key press and
+750 ms observation window in all four cases. A 443 ms desktop stall
+preceded the first launch. These results cover WXE only. The message
+pump cannot identify where the edit processed the character internally.
+
+### Moving focus without keyboard input
+
+Build with
+`bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-switch`.
+Run each executable without sending any keys. The owner creates two
+visible edit controls under one popup. Two events order the observer’s
+reads around the owner's call to `SetFocus` on the second control.
+The observer checks the active popup at both reads. Bits 0 and 1 mark
+null focus on the first and second read respectively. Bit 2 marks a
+stale first control on the second read. Other unexpected handles fail
+a separate check. After detachment the observer must see neither an
+active window nor focus and the owner must still see the second control.
+
+Both builds exited 3 in a fresh offline guest on clean `6fe6ecbe7f40`
+(0.6.8375, four vCPUs, 4 GiB). The owner saw the first control before
+and during attachment, then the second during and after attachment.
+Both observers saw the active popup but reported null focus twice.
+The checks before attachment and after detachment passed. The guest
+logged a 497 ms desktop stall before the first launch. This reproduces
+the focus discrepancy in both executable formats independently of the
+K message order in the single-thread test.
+
+### Input queues across process boundaries
+
+For #1110 build both programs with the names below, put them together
+and run each without arguments in the guest.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh link32.exe link64.exe attach
+wxe run /System/bin/link64.exe
+wxe run /System/bin/link32.exe
+```
+
+Every thread creates a queue and posts itself the same message with its
+own thread ID. A local worker attaches, removes its own message once,
+detaches with the IDs reversed and returns 38. The parent keeps its
+message queued while running children of both widths. Each child tries
+`AttachThreadInput` with both ID orders for attachment and detachment,
+checks error 87 for all four calls and removes its own message once.
+Its exit status echoes the parent's thread ID with bit 28 set. The parent
+checks that status and consumes its own message exactly once at the end.
+
+On 29 December 2026 both parents returned 0 on clean `6fe6ecbe7f40`
+(0.6.8375, offline, four vCPUs, 4 GiB). Both local workers returned 38.
+All four parent and child combinations rejected cross-process attachment
+and detachment as expected for WXE. This test uses posted thread messages.
+It leaves the keyboard focus issue above open.
+
+## Independent windows after a thread returns
+
+The [sibling probe](../../tests/compat/windows_ui_sibling.c) creates two
+top-level popups in one process on different threads (#900). Build with
+`bash tests/compat/build-pe-child-thread.sh sib32.exe sib64.exe sibling`.
+Install both in `/System/bin`, run `wxe setup` and launch each with
+`wxe run`. Capture the desktop at each marker. Each popup is 240 × 160.
+
+| SIBLING marker | Left at (80, 96) | Right at (400, 96) |
+| --- | --- | --- |
+| BOTH | RGB (200, 30, 50) | RGB (30, 190, 60) |
+| ALONE | Background | RGB (30, 190, 60) |
+| REPAINT | Background | RGB (40, 90, 210) |
+| DONE | Background | Background |
+
+On 29 December 2026 both programs returned 0 on a clean offline anyOS
+0.6.8375 overlay (`6fe6ecbe7f40`, four vCPUs, 4 GiB, VGA). All 38,400
+pixels of each visible popup matched at the indicated stages. The worker
+returned 37 without calling `DestroyWindow`. Its native host exited 0
+between BOTH and ALONE. The main thread retained its visible window,
+checked ownership, painted it blue and destroyed it. Its host exited 0
+between REPAINT and DONE. This ordering held for both PE32 and PE32+.
+
+The PE32+ run also logged a 947 ms desktop stall. The test makes no
+timing claim. It covers normal thread return with a live sibling.
+This case does not force thread termination.
+
+### Unhandled application exception in a window owner
+
+Build with `bash tests/compat/build-pe-child-thread.sh raise32.exe raise64.exe raise`.
+Use the same setup. Both popups must be visible at SIBLING_BOTH.
+The worker then logs SIBLING_RAISE and calls `RaiseException` with
+application code `0xe0000042`. There is no handler. A return from the
+call exits with 201. A surviving main thread that completes its wait
+logs SIBLING_SURVIVED and returns 202.
+
+In a fresh overlay of the same image on 29 December 2026 both processes
+ended with the expected 3758096450 (`0xe0000042`). In each case the
+compositor reported reaping the worker's native host. Its individual
+exit code was absent from the log. The main thread's native host exited
+with 0. Both 240 × 160 areas matched their initial colors before the
+exception. Two seconds after the command completed, neither area
+contained any pixels of its respective test color.
+
+This case covers process-wide termination after an application exception.
+Only the normal return case above tests repainting by a surviving thread.
+
+### Processor fault in the first window thread
+
+Build with `bash tests/compat/build-pe-child-thread.sh div32.exe div64.exe divide`.
+Install both in `/System/bin` and run each with a trailing plus argument,
+for example `wxe run /System/bin/div32.exe +`. The Windows parent starts
+the same executable without the plus and checks its process exit code.
+After SIBLING_BOTH the child worker logs SIBLING_DIVIDE and executes an
+x86 integer division with a zero divisor. The program installs no handler.
+
+On 29 December 2026 both parents returned 0 on a fresh offline overlay
+of the same 0.6.8375 image. This requires `GetExitCodeProcess` to report
+`0xc0000094` for the child. Both worker faults appeared in the guest log.
+All four native hosts exited 0. Each popup had 38,400 pixels of its
+expected color before the fault and zero of that color in the same area
+two seconds after the command completed.
+
+An earlier direct launch without the Windows parent failed our initial
+exit check in both widths. The native launcher reported 136 while the
+WXE exception log recorded `0xc0000094`. Both windows disappeared in each
+run. The first direct run also logged a 174 ms PRIMARY_WIFI spin timeout
+before SIBLING_DIVIDE and the guest reported desktop stalls of 1,121
+and 720 ms (#2563). We did not measure cleanup latency.
+
+### Tray icons on separate UI threads
+
+The same probe can associate a 16 × 16 icon with each popup through
+`Shell_NotifyIconW`. Both windows use ID 17. The worker leaves its icon
+registered. Build the two cases with the following commands.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh tray32.exe tray64.exe tray
+bash tests/compat/build-pe-child-thread.sh trap32.exe trap64.exe tray-divide
+```
+
+Run the tray programs without arguments and the trap programs with the
+trailing `+` as above. On 29 December 2026 both cases ran in separate
+offline overlays of clean 0.6.8375 (`6fe6ecbe7f40`, four vCPUs, 4 GiB).
+The first 32 screen rows showed these results in both executable formats.
+
+| Marker | Worker icon | Main thread icon |
+| --- | --- | --- |
+| BOTH in either case | Red at (912, 4) | Green at (938, 4) |
+| ALONE after worker return | Gone | Green |
+| REPAINT after NIM_MODIFY | Gone | Blue |
+| DONE after NIM_DELETE | Gone | Gone |
+| Two seconds after the fault case completed | Gone | Gone |
+
+Each visible square contained exactly 256 pixels of the corresponding
+popup color. The two tray programs exited 0 after checking worker status
+37. Both trap parents exited 0 after checking child status `0xc0000094`.
+All four native hosts per process (two popups and two tray hosts) exited
+0 in each run. Click callbacks and cleanup latency were not tested.
+
+The normal return run logged a 214 ms PRIMARY_WIFI spin timeout during
+the PE32+ case (#2563) and desktop stalls of 454 and 440 ms. The fault
+run logged stalls of 412, 406 and 406 ms before the first popup.
+
+A separate run on the same clean build checked version 4 callbacks after
+the worker returned. Build both programs with
+
+```sh
+bash tests/compat/build-pe-child-thread.sh click32.exe click64.exe tray-click
+```
+
+Run each without arguments. Left-click the surviving icon once at
+`SIBLING_ALONE` and again at `SIBLING_REPAINT` within 15 seconds of each
+stage. The guest received pointer input at (946, 12) on green and then
+blue. On PE32 and PE32+ the main window received `WM_LBUTTONDOWN`,
+`WM_LBUTTONUP` and `NIN_SELECT` in order for ID 17 both times. The probe
+checks a nonzero x coordinate and y below 32. Both programs and all
+eight native hosts exited 0. This covers left clicks after normal thread
+return, with no timing measurement.
+
 ## Display scaling
 
 Run `wxe init` after upgrading to regenerate USER32, GDI32 and wxegdi.
@@ -179,6 +448,109 @@ Without the tools CMake prints a warning and leaves the library out, as
 GDI forwards pixel format selection and buffer swaps to the loaded
 `opengl32.dll`. The WXE window host presents the resulting DIB surface on a
 successful swap.
+
+### WGL symbol lookup
+
+Compile [windows_wgl_imports.c](../../tests/compat/windows_wgl_imports.c)
+with both i686 and x86_64 MinGW GCC using `-Os -static`. After `wxe setup`,
+run each executable with `wxe run` without app-local DLLs. The probe checks
+`CreateCompatibleDC` first (exit 1 on failure), then collects failures in
+a bit mask. On 29 December 2026 the offline clean guest 0.6.8375
+(`6fe6ecbe7f40`) resolved the control in both programs (#1175).
+
+| Lookup | Exit bit value | PE32 | PE32+ |
+| --- | ---: | --- | --- |
+| GDI ChoosePixelFormat | 2 | Error 127 | Found |
+| GDI DescribePixelFormat | 4 | Error 127 | Found |
+| GDI SetPixelFormat | 8 | Error 127 | Found |
+| GDI GetPixelFormat | 16 | Error 127 | Found |
+| GDI SwapBuffers | 32 | Error 127 | Found |
+| Load opengl32.dll | 64 | Error 126 | Loaded |
+| Four WGL exports and glGetString | 128 | Skipped | All found |
+
+The PE32 exit of 126 sums the first six bits in the table. The loader
+error has the same number by coincidence. PE32+ exited 0 after resolving
+`wglCreateContext`, `wglMakeCurrent`, `wglGetProcAddress`,
+`wglDeleteContext` and `glGetString`. The combined check failed.
+The probe creates no context and makes no rendering or client claim.
+
+### First WGL swap after entering fullscreen
+
+Build the standard Win64 probe with `bash tests/compat/build-pe-wgl.sh plain.exe`.
+For a second executable, run
+`WXE_WGL_SCANOUT=1 bash tests/compat/build-pe-wgl.sh color.exe`.
+After `wxe setup`, run both without application-local DLLs. Capture the guest
+screen during the four-second hold after each `WGLScan` marker. Compare
+the area covered by each clear color separately from the exit status.
+
+On 29 December 2026 both programs printed `softpipe` and exited 0 on the
+offline clean VGA guest 0.6.8375 (`6fe6ecbe7f40`). The color probe kept
+the DC and context current. The client and window rectangles covered
+1024×768 in fullscreen. Its checks at (8, 8) passed after each swap.
+
+| Marker | Expected extent | Bounds of exact color in guest screen | Matching pixels |
+| --- | --- | --- | ---: |
+| blue | 320×200 | 320×200 at (50, 88) | 63,942 |
+| red | 1024×768 | 320×200 at (0, 0) | 63,890 |
+| magenta | 1024×768 | 1024×768 at (0, 0) | 786,322 |
+| green | 320×200 | 320×200 at (50, 88) | 63,942 |
+
+The strict full-area color comparison failed in all four captures. Blue
+and green differed only in the bottom nine rows of the client. Magenta
+differed only within 11×18 pixels at the top left. The first fullscreen
+swap left (800, 600) white. The second reached it with magenta. A prior
+run without the magenta swap produced the same red screen hash. These
+samples do not distinguish a timing effect from a second-swap effect or
+establish behavior on VirGL or in an SDL game (#1330).
+
+To inspect the GL back buffer before each fullscreen swap, build two
+variants of the same probe and run them in order on the same guest.
+
+```sh
+WXE_WGL_READBACK=1 bash tests/compat/build-pe-wgl.sh early.exe
+WXE_WGL_READBACK=1 WXE_WGL_DELAY=1 bash tests/compat/build-pe-wgl.sh late.exe
+```
+
+On clean `6fe6ecbe7f40` with QEMU VGA (1234:1111) and softpipe the
+requested sleep after checking the new rectangles was 500 ms for T6868
+and 5000 ms for T6876. Both read the clear color at GL (8, 8). Before
+the first fullscreen swap, `glReadPixels` at (768, 384) left the
+destination word `0x12345678` untouched with no GL error. Before the
+second swap it returned magenta there. Both processes exited 0 because
+the far sample is diagnostic. The first frame still failed coverage.
+
+GL uses a lower-left origin. Both captures at screen (768, 383) were
+white after the red swap and magenta after the next. The two red PNGs
+were byte-identical across delays, as were the two magenta PNGs.
+Both runs reproduced the red and magenta pixel counts above. The
+discrepancy was observable before the first swap. A longer sleep alone
+did not correct it. The probe does not establish which resize notification
+or subsequent operation changed the buffer.
+
+A follow-up on the same clean VGA baseline changed one step between
+the 500 ms sleep and the first fullscreen clear. Build each variant
+with `WXE_WGL_RESIZE=viewport bash tests/compat/build-pe-wgl.sh viewport.exe`,
+substituting each mode and filename below. Each mode enables the back-buffer
+samples and screen markers. All three used the original DC and GL context.
+
+| Mode | Operation | GL (768, 384) before first swap | Red pixels after first swap |
+| --- | --- | --- | ---: |
+| `viewport` | Set glViewport to the full client | Untouched | 63,890 |
+| `current` | Call wglMakeCurrent with the current pair | Untouched | 63,890 |
+| `rebind` | Unbind with wglMakeCurrent(0, 0), then bind the pair | Red | 786,322 |
+
+Only the third capture reached (768, 383) with red. Its 110 differing
+pixels were confined to the top-left 11×18 rectangle. All three second
+swaps reached that pixel with magenta. In Mesa 25.0.7,
+`stw_make_current` can return early for an unchanged context and
+framebuffers. Binding after detachment passes through
+`stw_framebuffer_update`. The probe does not trace these internal calls
+or identify a missing window notification.
+
+T8228, T8236 and T8244 exited 0. The guest run failed separately on two
+`PRIMARY_WIFI` spin timeouts of 176 and 180 ms following the first two
+green markers (#2563). The desktop also reported pauses of 768 and
+458 ms. No causal link to the resize was established.
 
 ### Native VirGL
 
@@ -662,10 +1034,77 @@ with their container (they are hidden).
 
 Its digits and the decimal key arrive as `VK_NUMPAD0` to `VK_NUMPAD9` and
 `VK_DECIMAL`, with their scan codes and the character of the keyboard layout.
-Num Lock is `VK_NUMLOCK`, and `GetKeyState` and `GetKeyboardState` tell
-whether it is on. While it is off, the keys are cursor keys. On a US layout
+Num Lock is `VK_NUMLOCK`. On PE32+, `GetKeyState` and `GetKeyboardState`
+report its toggle state. While it is off, the keys are cursor keys. On a US layout
 the slash of the number pad is reported as the slash of the main block.
 `windows_numpad.c` checks the codes with key presses in a guest.
+
+### Caps Lock and Num Lock snapshots
+
+Set `MINGW_INCLUDE` to the MinGW header directory and run
+`bash tests/compat/build-pe-numpad.sh lock32.exe lock64.exe locks`.
+Start each program with Caps Lock off and Num Lock on. Send two separate
+key presses at each marker, releasing the first before the second.
+
+| Marker | Keys | Expected input |
+| --- | --- | --- |
+| LOCK_CAPS_ON | Caps Lock, K | Uppercase K |
+| LOCK_CAPS_OFF | Caps Lock, K | Lowercase k |
+| LOCK_NUM_OFF | Num Lock, keypad 7 | VK_HOME |
+| LOCK_NUM_ON | Num Lock, keypad 7 | VK_NUMPAD7 and character 7 |
+
+The probe compares the low bit from `GetKeyState` and the corresponding
+byte from `GetKeyboardState` before input and after each step. Bits 0 and
+1 flag a mismatch in these calls for Caps Lock, bits 2 and 3 for Num Lock.
+Each bit accumulates across the five snapshots. The 256-byte array has
+a guard on each side. Other failures exit with 256 plus the source line.
+
+On 29 December 2026 both programs received the expected input on clean
+`6fe6ecbe7f40` (0.6.8375, offline, four vCPUs, 4 GiB). PE32+ exited 0.
+PE32 exited 15, with at least one mismatch in every group. The PE32
+implementation in `win32/messages.c` returns the down bit but discards
+the toggle bit. `win32/window_misc32.h` also builds each array byte from
+the down state alone. Scroll Lock and Word were outside this test (#1090, #2658).
+
+### Scroll Lock delivery and toggle bits
+
+Build with `bash tests/compat/build-pe-numpad.sh scroll32.exe scroll64.exe scroll`.
+Run each executable with Caps Lock off. Send Num Lock at both
+`LOCK_NUM_FIRST` and `LOCK_NUM_SECOND`, then Scroll Lock at
+`LOCK_SCROLL_FIRST` and `LOCK_SCROLL_SECOND`. After each lock key,
+release it and type a lowercase k. The probe checks the K down and up
+messages and the translated character, and requires both Num Lock
+messages in each control interval.
+
+For each Scroll Lock press the probe records missing `VK_SCROLL` down
+and up messages in bits 0 and 1. Bits 2 and 3 record a wrong toggle
+bit in `GetKeyState` and `GetKeyboardState` respectively. The second
+press uses bits 4 through 7 in the same order. Both APIs should invert
+their initial low bit on the first press and restore it on the second.
+
+On 29 December 2026 both programs exited 63 (0x3f) on clean
+`6fe6ecbe7f40` (0.6.8375, offline, four vCPUs, 4 GiB). QEMU accepted
+all 16 key requests with a 50 ms hold. Both Num Lock controls and all
+four K checks passed in each program. Neither program saw a Scroll Lock
+down or up message in either interval. Both toggle bits remained at
+their initial values. The test stops each interval at the K check and
+does not by itself locate the loss (#2659).
+
+For a native control, build with
+`bash tests/compat/build-native-lock-keys.sh lockkeys` using the anyOS
+toolchain and host anyelf. Start `lockkeys` in the same guest configuration.
+Once its window appears, press and release Num Lock twice, Scroll Lock
+twice and K once. The test passes each native key event through
+`virtual_key` from `bin/wxeui/src/keys.rs`. Exit 0 requires two presses
+and two releases for each lock key and all eight correct translations.
+
+On the same clean build, T20247 exited 81. Both Num Lock presses and
+releases mapped to 0x90, and the K release ended the test. The native
+window received two presses and two releases with code 0x46. None
+mapped to `VK_SCROLL` (0x91). The translator has an explicit entry for
+0x45 and none for 0x46. This reproduces a translation gap in isolation.
+The native probe does not exercise the Windows message queue or show
+whether adding the mapping would also correct the toggle bits.
 
 ## Pointer of games
 
@@ -678,6 +1117,56 @@ inside the clip. Turning does not end at the edge of the screen. The pointer
 returns to the desktop when the program shows it, ends the clip or loses the
 focus. `windows_pointer_lock.c` needs relative mouse motion from outside,
 such as `input-send-event` of QEMU.
+
+On Win64 a foreground window with keyboard focus can also reposition a
+hidden pointer inside its client area without clipping or capture. WXE
+keeps an offset for the owning thread. Each new position is relative to
+the latest native point. Legacy mouse messages and `GetCursorPos` include
+the offset while raw input keeps the original motion. Showing the pointer
+or losing focus ends this translation. The desktop pointer still moves
+and can reach the edge of the window.
+
+Build `tests/compat/build-pe-pointer-lock.sh hide.exe hidden` for the
+stationary check. For `motion.exe motion`, move the pointer inside the
+window at the base prompt, then ten pixels right at each step prompt.
+The test compares both input paths across two successive recenters.
+
+When a game changes the clip during relative input, `GetCursorPos` immediately
+returns a point inside the new bounds. The right and bottom edges are exclusive.
+Expanding the clip keeps the adjusted position. The Win64 focus probe checks
+both changes before the first movement (#2719).
+
+Run `bash tests/compat/build-pe-focus.sh clip32.exe clip64.exe --clip`
+to check clipping with a focused child in both widths. Run each executable
+with a stationary mouse. It checks the child handle before and after the
+clip, rejects a rectangle outside the desktop and compares all four edges
+with their original values after release. A nonzero exit identifies the
+failed line in `windows_focus.c`.
+
+Win64 also supports raw mouse input without a clip. A focused foreground
+window that receives raw mouse input can repeatedly set the hidden pointer
+to the center of its client area. When two such calls leave the same offset
+from the physical pointer, WXE asks the compositor for relative motion.
+Individual warps still use a local offset. After a focus change the window
+must establish the request again. Showing the cursor, changing the raw
+mouse target or taking Win32 capture ends this mode.
+
+Build the `edge` variant of `build-pe-pointer-lock.sh` and pass its executable
+to `windows_pointer_focus.py --edge --probe`. On a 1024-pixel desktop the
+probe requests 3000 units in each direction before and after Alt+Tab.
+Each sweep starts with an isolated 100-unit move. Both `WM_MOUSEMOVE`
+converted to screen coordinates and `GetCursorPos` must report the client
+center plus that move. This checks the transition from the initial desktop
+fallback to the first native pointer sample. The probe then shows the cursor and checks free movement using both the window
+message and the position returned by `GetCursorPos`.
+
+The `edge-remove` build uses the same `--edge` sequence. A worker removes
+the raw mouse registration with `RIDEV_REMOVE` while the cursor stays
+hidden. After the worker exits, the owner pumps messages for 200 ms.
+The probe checks that the two moves produce no more raw input and that
+the virtual positions differ by 40 pixels before showing the cursor.
+This tests release after native event processing. It does not measure
+release latency or the physical pointer position.
 
 Cursor and modifier calls name no window. They apply to the window with the
 keyboard, not to the newest one, which is often a hidden helper.

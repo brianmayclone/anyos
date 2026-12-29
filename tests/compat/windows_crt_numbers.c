@@ -26,6 +26,9 @@ CRT(int) _crt_at_quick_exit(int(__cdecl *)(void));
 CRT(void) quick_exit(int);
 API(int) MFCreateSourceReaderFromURL(const W *, void *, void **);
 API(int) MFPCreateMediaPlayer(const W *, int, U, void *, void *, void **);
+API(int) MFStartup(U, U);
+API(int) MFShutdown(void);
+API(int) MFCreateAttributes(void **, U);
 API(int) MFCreateMediaType(void **);
 API(U) OleUIInsertObjectW(void *);
 __declspec(dllimport) _Noreturn void __stdcall ExitProcess(U);
@@ -53,10 +56,20 @@ void mainCRTStartup(void) {
     CHECK(9, fesetround(5) && !fesetround(0) && nearbyint(-half) == -2);
     CHECK(10, llabs(-5000000000) == 5000000000);
     CHECK(11, same(_ltow(-1234, text, 10), L"-1234") && same(_ltow(255, text, 16), L"ff"));
-    CHECK(12, MFCreateSourceReaderFromURL(L"a.mp4", 0, &out) < 0 && !out);
+    // Check WXE's unsupported Media Foundation calls independently of playback.
+    const int not_impl = (int)0x80004001, pointer = (int)0x80004003;
+    CHECK(22, MFStartup(0x00020070, 0) == not_impl);
+    CHECK(23, MFCreateAttributes(&out, 4) == not_impl && !out);
+    CHECK(24, MFCreateAttributes(0, 4) == pointer && MFCreateMediaType(0) == pointer);
     out = &out;
-    CHECK(13, MFPCreateMediaPlayer(L"a.mp4", 0, 0, 0, 0, &out) < 0 && !out);
-    CHECK(14, MFPCreateMediaPlayer(0, 0, 0, 0, 0, 0) < 0 && MFCreateMediaType(&out) < 0);
+    CHECK(12, MFCreateSourceReaderFromURL(L"a.mp4", 0, &out) == not_impl && !out);
+    CHECK(25, MFCreateSourceReaderFromURL(L"a.mp4", 0, 0) == pointer);
+    out = &out;
+    CHECK(13, MFPCreateMediaPlayer(L"a.mp4", 0, 0, 0, 0, &out) == not_impl && !out);
+    CHECK(26, MFPCreateMediaPlayer(0, 0, 0, 0, 0, 0) == not_impl);
+    out = &out;
+    CHECK(14, MFCreateMediaType(&out) == not_impl && !out);
+    CHECK(27, MFShutdown() == 0);
     CHECK(15, OleUIInsertObjectW(0) == 101 && OleUIInsertObjectW(text) != 1);
     int now = 0, day = 86400 * 366, parts[9], *t = _gmtime32(&day); // 2 January 1971
     CHECK(18, t && t[3] == 2 && !t[4] && t[5] == 71 && _difftime32(day, 86400) == 86400. * 365);

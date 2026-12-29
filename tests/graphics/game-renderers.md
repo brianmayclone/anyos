@@ -16,6 +16,26 @@ renderer named only in a test report. Missing build numbers remain unknown.
 | Minetest 5.5.1 and SuperTuxKart 1.5, WXE (#1512) | 0.5.7397, `8843abd6e97d` | [AMD VirGL](../../docs/wxe/everyday-apps.md#28-december-2026) for walking in a world and steering across the starting line. No full lap. |
 | Warzone 2100 4.3.3-3, LXE (#1991, #1993) | Base `ed7c0327fb4e`, private LXEGUI fix | [Fast Play](../../docs/lxe/everyday-apps.md#warzone-2100-433) worked with software OpenGL and with VirGL after the BC7 upload fix. The separate Vulkan graphics service run used no card. |
 
+## 0 A.D. window edges
+
+The [LXE VirGL comparison for #1327](https://github.com/brianmayclone/anyos/issues/1327#issuecomment-7883471435)
+used UEFI base `06f15fd3c489` (repository version 0.4.1473) with private
+kernel and compositor builds. This identifies the base of the edge test
+only. The separate Acropolis Bay play report does not specify a build.
+
+During camera motion, the test compared the raw display output with the
+wallpaper before video encoding. A match required at least 18 exact
+wallpaper pixels per 24-pixel row on at least four rows. Seven captures
+matched on the left and six on the right, with ten distinct captures
+affected out of 400. After `2b0ef7b020` staged the strips in scratch
+memory before writing them to the display, neither side matched in
+400 captures.
+
+The [host regression](../compositor_pixels.rs) checks the completed
+pixels of twelve incremental frames against full repaints in RAM.
+It cannot observe intermediate writes during scanout. The report
+leaves software rendering under WXE unverified.
+
 ## Steam games under WXE
 
 The [game reports](../../docs/app-compatibility.md) name the paths below.

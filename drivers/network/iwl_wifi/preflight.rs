@@ -69,6 +69,12 @@ impl Family {
     }
 }
 
+/// Only a per-adapter choice can authorize this controller, even on a
+/// diagnostic boot. Linux v6.12 iwlwifi/pcie/drv.c lists two SO-GF boards.
+pub(super) fn trial_only(device: u16) -> bool {
+    device == 0x7f70
+}
+
 pub(super) fn pci_family(device: u16) -> Option<Family> {
     Some(match device {
         0x02f0 | 0x06f0 => Family::Ax201,
@@ -76,7 +82,7 @@ pub(super) fn pci_family(device: u16) -> Option<Family> {
         0x34f0 | 0x3df0 | 0x4df0 | 0x43f0 | 0xa0f0 => Family::Ax201QuB,
         0x2723 => Family::Ax200,
         0x2725 => Family::Ax210,
-        0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0 => Family::Ax211,
+        0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 | 0x7af0 | 0x7f70 => Family::Ax211,
         0x2526 => Family::Ac9260,
         _ => return None,
     })
@@ -113,6 +119,9 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
         || matches!(subsystem >> 16, 0x1551 | 0x1552 | 0x1691 | 0x1692)
     {
         return Err("ambiguous subsystem");
+    }
+    if trial_only(device) && !matches!(subsystem, 0x16718086 | 0x16728086) {
+        return Err("unsupported SO-GF subsystem");
     }
     // These IDs describe the integrated MAC, not the board. Only Intel AX201
     // SKUs explicitly paired with an HR radio in Linux v6.8 iwlwifi/pcie/drv.c.
@@ -218,8 +227,9 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         (Family::Ax201, 0x35, 0x10a) if rev & 15 == 1 && rf & (1 << 28) == 0 => {
             Ok(candidate.family)
         }
+        // SO-GF with CSR_HW_RFID_IS_CDB is AX411 (Linux v6.12 iwlwifi/pcie/drv.c).
+        (Family::Ax211, 0x37, 0x10d) if rf & (1 << 28) == 0 => Ok(candidate.family),
         (Family::Ax210, 0x42, 0x10d)
-        | (Family::Ax211, 0x37, 0x10d)
         | (Family::Ax200, 0x34, 0x10a)
         | (Family::Ac9260, 0x32, 0x105) => Ok(candidate.family),
         _ => Err("MAC or RF family mismatch"),
@@ -362,7 +372,7 @@ pub(super) fn soc(device: u16) -> [u32; 2] {
         0x34f0 | 0x3df0 | 0x4df0 => [3 << 2, 1820],
         0x43f0 | 0xa0f0 => [2 << 2 | LOW_LATENCY, 12000],
         // The reference handles the AX210 card like the integrated MAC.
-        0x2725 | 0x7af0 => [1 << 2, 500],
+        0x2725 | 0x7af0 | 0x7f70 => [1 << 2, 500],
         0x51f0 | 0x51f1 | 0x54f0 | 0x7a70 => [2 << 2 | LOW_LATENCY, 12000],
         _ => [DISCRETE, 0],
     }

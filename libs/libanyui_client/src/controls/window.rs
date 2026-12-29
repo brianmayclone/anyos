@@ -28,6 +28,14 @@ pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
 pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
 
 impl Window {
+    /// Cached physical origin of the client area after placement or a move. Older runtimes report the frame after a move.
+    pub fn content_position(&self) -> (i32, i32) {
+        let Some(position) = lib().window_content_position else { return self.get_position() };
+        let (mut x, mut y) = (0, 0);
+        position(self.id(), &mut x, &mut y);
+        (x, y)
+    }
+
     /// Wrap an existing top-level window control ID.
     pub fn from_id(id: u32) -> Self {
         Self {

@@ -5,69 +5,122 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+- Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
+- In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
+- Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
+- Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
+- Linux programs can read the correct symbolic link when package entries differ only in letter case.
+- Sound keeps working for all programs if one of them crashes at the moment it starts to play.
+- The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
+- Symbols in folder lists and other trees now grow with the display scale.
+- System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
+- Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
+- Notifications are sharp at display scales above 100 %.
+- Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
+- `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
+- The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
+- Notebooks with Intel processors of the second to about the seventh Core generation now keep to a lower clock when their firmware asks for it, for example with a weak power adapter. This has not run on a physical computer yet.
+- Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
+- On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
+- A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
 
-- **Android updates resume after an interruption.** If the unpacked files have a version marker but lack the launcher, anyOS unpacks them again. If there is too little space for both versions, the old files stay in place and anyOS reports how much space to free.
+## 0.6.8798 (2026-12-29)
 
-- In anyMail, changing folders clears the previous selection and preview. Delete follows the marked messages. Mail menus group destructive actions at the bottom.
+Focus: Extend. Android from its free sources, more games, and new drivers to try ([how releases follow each other](docs/releases.md)).
 
-- The [Windows compatibility list](docs/wxe/everyday-apps.md#slaps-and-beans-2) now covers **Slaps And Beans 2**. The preinstalled game reached the opening raft scene offline. Another launch showed only a corner of the menu.
+### Desktop and apps
 
-- Linux users can start [Bubblewrap](https://github.com/brianmayclone/anyos/issues/2481) with an empty root (`--tmpfs /`). In a private user namespace, LXE can mount a temporary file system over an existing mount when there are no other mounts below it.
+- In anyMail, press Ctrl+Enter in the message body to send. Enter starts a new paragraph.
+- New messages with apostrophes in the text now keep their preview and attachment icon in anyMail.
+- Dragging mail moves it to the folder where you release the mouse. Dropping on empty space or changing the selection cancels the move.
+- anyMail keeps the original message readable if saving or converting it fails. With POP3, it preserves long lines and only asks the server to delete a message after saving it in the inbox.
+- Surf displays line breaks correctly in older HTML files and keeps the download name when a server sends an empty alternative name.
+- The mouse wheel works before the first click in a focused window. In a virtual machine, moving and scrolling together now scrolls at the new pointer position.
+- Mouse Test shows both columns at 200% on a 1024×768 screen. Shell keeps room for at least 40 columns and eight rows at the default font size.
+- If WAV playback fails, `play` reports the error and stops.
 
-- [Mines for Windows](docs/wxe/everyday-apps.md#additional-applications-and-games) restored the uncovered cells and a flag after saving, restarting and loading under WXE (#2550).
+### Windows and Android apps
 
-- [Fifteen](docs/wxe/everyday-apps.md#additional-applications-and-games) for Windows ran under WXE in an offline VM. Reloading a saved puzzle after restarting the game preserved undo and redo (#2547).
+- WinMerge 2.16.60.2 now opens the list of differences when comparing folders.
+- Win64 games can resume mouse capture after Alt+Tab. Minetest 5.5.1 now starts with a level view.
+- Win64 programs that use XInput can now detect when no controller is connected.
+- Both 32-bit and 64-bit Windows installers can create private folders.
+- In the text console, Notepad and graphical Windows apps now explain that they require a desktop.
+- AXE updates remove obsolete package files and keep locally modified copies.
 
-- The kernel records the connecting process and user before sending the first TCP packet for a Linux IPv4 connection (#2258).
+### Network
 
-- On x86-64, `dmesg` shows how often each processor wakes from idle, which interrupt was observed first and how long the processor waited. Search for `idle cpu=`.
+- Network reception resumes if a program is stopped while receiving packets.
+- Downloads on RTL8139C+ adapters can continue past the first 64 transmitted frames.
+- `ifconfig --health` shows network activity over three seconds without listing network addresses.
 
-- In Forger, the map leaves room for campaign tasks and their completion messages. Close the map to read the conversation and choose an answer.
+### Android
 
-- **anyMail leaves more space for writing.** Click To or press Ctrl+Shift+C to show Cc and Bcc. Addresses already entered stay visible. Formatting appears on request, and the Message menu contains the signature, receipt and security options. The subject becomes the window title.
+- **Android apps are back on x86-64.** Install them from the Store or open a signed APK in Finder. anyOS now includes Android 14 built from source.
+- Apps can play and record AAC audio. The Store and Finder now ask for the same permissions. Camera and audio input each need your approval.
+- Interrupted Android setup resumes automatically. If space runs out, anyOS keeps the old files and tells you how much space to free.
+- **Web pages inside Android apps are unavailable.** Some [apps that require WebView](docs/axe/apps.md#known-limits) close at startup. Google sign-in is unavailable too.
 
-- Autocomplete fields now highlight text selected with the keyboard, including the visible part of a long address.
+### Games
 
-- Fixed a race in the [WXE message loop test](docs/wxe/waiting.md#tests) that could signal an extra event and report a false timeout failure (#2354).
+- **Forger** opens its campaign with a flight through the valley and a narrator, always with subtitles. The orders of the campaign ask for much less, new campaigns start in green or cool country with coal near the station, and people in the village help you when you get stuck. Spoken recordings come with the versions for other systems, not with anyOS yet.
+- To play Forger together, every computer needs protocol 43: this version of anyOS, or Forger 0.6 elsewhere.
+- New **Forger** worlds have volcanoes, flowing lava and limestone caves. Lava cut off from its source flows downhill without multiplying. Rain fills new trenches. A roof keeps them dry, and an outlet drains them. Forger leaves older saves untouched if it cannot verify a backup before converting them.
+- Tame spiders, search your bag or change seasons with commands like `/season winter`. Campaign tasks stay visible beside the map.
+- **Endless Sky** for Windows reached its menu on [all 20 restarts](docs/wxe/everyday-apps.md#restart-comparison-on-anyos-068213). A separate test confirmed that it saved the landing location and payment despite warnings about missing identifiers. **OpenTTD 16.0** reopened saved maps after a cold boot. In **ClassiCube**, we started single-player from the launcher using the Inter font.
+- In offline tests, players could move, fire and reload in the [Battlefield 2 demo](docs/wxe/everyday-apps.md#battlefield-2-demo-single-player-check), switch characters in Slaps And Beans 2 and use the keyboard and mouse in Back to the Future episodes 3 and 4. Dialogue choices worked in episode 5.
+- **Arma 2** installs through Steam but still crashes during startup in [offline tests](docs/wxe/steam.md#arma-2-offline).
 
-- Long suggestions stay inside autocomplete fields. Widening the field or shortening the text brings the start back into view when it fits.
+### Wi-Fi and drivers
 
-- `mxe uninstall` now reports when it removed an app but could not update its file associations.
+- **Device Manager** offers a one-boot Wi-Fi trial for selected Intel cards and Realtek RTL8852BE and RTL8852CE cards. Restart again to restore your previous choice. **These new drivers have not been tested on physical cards.**
+- You can also schedule or cancel a [one-boot Intel graphics test](tests/graphics/i915-trial.md) on eligible x86-64 systems (8086:9B41). Only a simulated device has been tested.
+- Device Manager can show NVMe drive temperatures under **Sensors** and list more laptop fans. The firmware still controls fan speed.
+- One unresponsive device no longer prevents other I²C touchpads from starting. On affected AMD laptops, anyOS waits for firmware permission to use the controller.
 
-- **Print and page setup dialogs** now report cancellation if they cannot open or the window that opened them closes. Other windows can keep their own dialogs open.
+### Surf
 
-- **Word for Windows now lists nine font families.** In a scripted test, Word used JetBrains Mono NL for Courier New and kept the columns aligned in the PDF. PowerPoint still left text out of exported PDFs.
+- Press **Ctrl+P** to print a web page or save selected pages as a PDF. The site’s print layout leaves the screen view unchanged.
+- Use **Tab** and **Shift+Tab** to move between links, buttons and text fields. At either end, focus returns to the address bar. A website can open a second tab and exchange messages with it.
+- Animated drawings in embedded pages now follow the site's colors and visibility settings. Right and middle clicks no longer activate page buttons. Typing replaces text selected by a page script.
 
-- Added Realtek RTL8852BE and RTL8852CE PCIe driver sources and offline firmware checks. Automatic driver selection stays unchanged (#1898, #1867).
+### Office and mail
 
-- **Menu bars and context menus use the same symbols for frequent commands** such as Open, Save and Delete. Less common commands stay plain, with their labels lined up. Programs built with the updated menu bar keep their symbols when they use a different language from the desktop.
-- The [app list](docs/app-compatibility.md) and the guides now show the 0.6 status of the compatibility layers. LXE is a release candidate. WXE, AXE and MXE are in beta.
+- **anyMail replies from the account that received the message**, including in the combined inbox. Reply All lists each address once and keeps names like “Müller, Anna” together.
+- Click **To** or press **Ctrl+Shift+C** to show Cc and Bcc. Filled fields stay visible. The **Message** menu includes Reply All, Forward, Move to Archive and Delete.
+- Reopened drafts keep their account, conversation and sender alias when available. If you change the same draft in two windows, the window you save from last creates a separate copy. Further saves update that copy. Closing an unchanged window creates no copy. If saving fails, you can keep editing and try again.
+- New HTML messages have text previews. anyMail checks for attachments when it downloads a message during sync, on opening or for a filter. You can save files from messages without text. Filenames keep accents and semicolons. When saving several files, anyMail numbers later ones to avoid conflicts.
+- anyMail handles long IMAP searches and checks for conflicts before moving messages within one account. Filters verify local copies before removing originals. If an import fails, anyMail keeps the original folder list or `.eml` file available.
+- **Setup of Microsoft Office for Windows gets past error 1603.** In an offline test with the German 64-bit version, a stopped installation [continued to the end](docs/wxe/installer.md#office-integration-and-shared-registry-values). Test programs then created, saved and reopened a file each in Word, Excel and PowerPoint. Outlook reached its license page. We have not yet confirmed a complete installation from the internet. PowerPoint can still omit text from PDFs.
 
-- The macOS installer no longer adds a second period when you cancel administrator approval.
+### Windows, Mac and Linux programs
 
-- The battery indicator reads the remaining charge when the firmware names a value in its reply.
+- Linux support is a release candidate. Windows, Mac and Android support are in beta. See [tested programs](docs/app-compatibility.md).
+- **Windows** programs can exchange file lists on drive C through the anyOS clipboard. Finder can share files with other programs. More games recognize keyboard input. 64-bit programs can change the screen resolution.
+- [Visual Studio Community 2026](docs/wxe/README.md#visual-studio-community-2026) installed in one test. As administrator, we built and ran a C# console project and ran it again after reopening it. Setup sometimes stopped before workload selection. We corrected a crash of 32-bit programs that is the likely cause. The IDE still reports an error on exit.
+- The Store now offers **Logseq 2.0.4 for Mac**. In offline ARM64 tests, the Mac versions of **Thunderbird 162.0** and **calibre 9.21.0** reached setup. Installation, mail and book management remain untested.
+- In **Linux** apps, Ctrl+left click opens the xterm menu without closing the terminal. The xclock app supports analog and digital clocks. Apps can draw dashed lines and rectangles. LibreOffice Calc reopened an ODS spreadsheet and recalculated its formula.
+- In a Linux OBS Studio test, **Stop Recording** saved the screen recording with line input. Ctrl+C left an incomplete file. In VM tests, audio in the Linux version of VLC sometimes cut out.
 
-- Surf can open a second tab when you click a web button. The two pages can exchange messages and the new tab can close itself. A local test app received a redirect through the browser. Signing in to an account is still unverified.
-- Surf now applies page colors and visibility rules to SVG drawings inside embedded pages. This removes stray black dots in the public Turnstile test widget.
-- Embedded pages in Surf now receive the end events for CSS animations and transitions even after their last timer has fired.
+### Startup, battery and sensors
 
-- **The App Store now offers Logseq 2.0.4 for macOS.** You can write journal entries and read them again after reopening the app.
+- AMD systems can finish starting when the processor blocks access to its clock controls.
+- On Intel HWP and AMD CPPC systems, the balanced profile adjusts CPU speed requests to workload, battery use and temperature. Run `sysinfo --power` to see the current settings.
+- On supported Intel and AMD processors without HWP or CPPC, anyOS can use SpeedStep or AMD P-states to adjust CPU speed.
+- `sysinfo --sensors` shows available CPU, chipset and NVMe temperatures and fan readings.
+- Removing a battery no longer appears as a sudden rise in power use.
+- More laptops show the remaining battery charge. Surf on x86-64 now waits for incoming HTTPS data without checking every 10 milliseconds.
+- The print, keyring and Linux services woke up **82% less often** in a [five-minute idle VM test](tests/services/README.md). Their first response after a pause took longer. We did not measure battery life.
 
-- **Markdown Viewer** leaves room for headings, tables, quotes and code blocks when you narrow the window or return from the source view.
+### Other fixes and tools
 
-- **Rain fills new trenches in Forger.** A roof keeps a hole dry. Sand lets water through faster than clay. Dig an outlet to drain a trench. Existing excavations stay as they were when you load an older world.
-
-- **Forger keeps pond reflections at the right height** when a nearby river rises. You can also see the river's reflection from below the rim of a higher basin. The railway tour now starts with the train in view.
-
-- Device Manager can try a built-in Intel Wi-Fi driver or a Realtek RTL8852BE (B852) or RTL8852CE (C852) driver for one start. The previous driver selection stays in place for later starts.
-
-- **anyMail replies from the account that received the message.** In the combined inbox, two accounts could use the same message number. The preview and replies now follow the selected message, including in tabs and separate windows. The search count also includes matches in the message body.
-
-- A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.
-
-- **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
-- Rust programs built with `acargo` can use `checked_shl` and `checked_shr` on integers up to 64 bits, and `then_some` on booleans. Signed integers up to 64 bits also support `saturating_add_unsigned`, which caps the sum at the signed maximum.
-- **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It also recognises the remaining slice in patterns such as `[first, rest @ ..]`.
+- The system no longer stops responding when a program crashes while it writes to a SATA disk, or when the thread that serves the disk changes processors just before it goes to sleep.
+- Menus cover the text beneath them and use consistent icons for common commands. Long suggestions and keyboard selections stay inside their fields.
+- The desktop retries loading the saved display scale before login. Scrolling over a drawing area no longer sends an extra mouse press.
+- Paint opens files whose paths contain spaces or umlauts. Markdown Viewer keeps headings, tables and code blocks readable in narrow windows.
+- Closing a window also cancels its print or page setup dialog. Other windows keep their own dialogs open.
+- Terminal keeps space for 40 columns and eight rows at the default font size. Redirecting `dmesg` now preserves the full log. On x86-64, search for `idle cpu=` to see how often each processor woke up.
+- The Rust compiler supports integer square roots and UTF-8 encoding. It also reports unknown methods when a program ignores the result.
 
 ## 0.6.7867 (2026-12-28)
 

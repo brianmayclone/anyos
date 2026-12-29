@@ -15,6 +15,7 @@ use libgl_client as gl;
 // The core, under the names it had when it was a part of this program.
 use libforger::{angling, archery, beacon, block, campaign, circuit, clock, diving, fire, gait, goals, hearth, held, inventory, lab, land, life, machines, math, noise, outside, physics, plants, prints, reactor, relief, research, rest, sim, story, survival, tokamak, weather, world};
 
+mod advice;
 mod audio;
 mod quiet;
 mod caverns;
@@ -27,6 +28,7 @@ mod files;
 mod saver;
 mod game;
 mod input;
+mod intro;
 mod options;
 mod keys;
 mod lessons;
@@ -58,6 +60,7 @@ mod theatre;
 mod touch;
 mod ui;
 mod update;
+mod voices;
 
 use render::Renderer;
 use settings::GameSettings;
@@ -183,7 +186,7 @@ fn main() {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fullscreen = true;
         game::update_canvas_size(s);
-        if s.app_mode == AppMode::InGame && !s.backpack {
+        if s.app_mode == AppMode::InGame && s.intro.is_none() && !s.backpack {
             input::capture_mouse(s);
         }
     });

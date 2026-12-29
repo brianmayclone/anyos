@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Button focus</title>
+<style>body{font:20px sans-serif}div{height:44px}button{width:100px}:focus{outline:3px solid blue}pre{font:16px monospace}</style>
+<p>Activate A B C D, then Space.</p>
+<div><button id="a">A plain</button></div>
+<div><button id="b">B no down</button></div>
+<div><button id="c">C no click</button></div>
+<div><button id="d">D focus B</button></div>
+<pre id="report">Ready</pre>
+<script>
+let trace="";
+function active(){const el=document.activeElement;return el?(el.id||el.tagName):"none"}
+function show(){document.getElementById("report").textContent=trace+"\nactive "+active()}
+for(const id of ["a","b","c","d"]){
+ const item=document.getElementById(id);
+ for(const name of ["mousedown","focus","blur","mouseup","click"]){
+  item.addEventListener(name,e=>{
+   trace+=id+" "+name+" "+active()+(name==="click"?"\n":" | ");
+   if((id==="b" && name==="mousedown")||(id==="c" && name==="click"))e.preventDefault();
+   if(id==="d" && name==="click")document.getElementById("b").focus();
+   if(name==="click")setTimeout(show,150);
+  });
+ }
+}
+</script>

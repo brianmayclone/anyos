@@ -17,6 +17,20 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    pub(super) fn branch_fn_pointer(&self, a: &TyKind, b: &TyKind) -> Option<TyKind> {
+        let (TyKind::FnDef(left, lhs), TyKind::FnDef(right, rhs)) = (a, b) else {
+            return None;
+        };
+        if left == right || !lhs.is_empty() || !rhs.is_empty()
+            || !self.plain_rust_fns.contains(left) || !self.plain_rust_fns.contains(right)
+        {
+            return None;
+        }
+        // Argument coercions at a call site do not make two signatures identical.
+        let pointer = self.fn_def_as_fn_ptr(a)?;
+        (pointer == self.fn_def_as_fn_ptr(b)?).then_some(pointer)
+    }
+
     fn common_fn_item_ty(&mut self, a: &TyKind, b: &TyKind, span: Span) -> Option<TyKind> {
         let a_ptr = self.fn_def_as_fn_ptr(a)?;
         let b_ptr = self.fn_def_as_fn_ptr(b)?;

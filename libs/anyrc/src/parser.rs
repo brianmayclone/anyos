@@ -30,6 +30,12 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        Self::from_tokens(tokens, interner)
+    }
+
+    /// Parse an existing token stream, including its terminating EOF.
+    pub(crate) fn from_tokens(tokens: Vec<Token>, interner: &'a mut Interner) -> Self {
+        debug_assert!(matches!(tokens.last().map(|t| &t.kind), Some(TokenKind::Eof)));
         Self {
             tokens,
             pos: 0,
@@ -296,17 +302,17 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 self.bump();
-                let span = self.span_from(start);
                 if let InfixOp::Range(inclusive) = op {
                     let rhs = if self.at_expr_start() {
                         Some(Box::new(self.parse_expr_bp(r_bp)))
                     } else {
                         None
                     };
-                    lhs = Expr::Range(Some(Box::new(lhs)), rhs, inclusive, span);
+                    lhs = Expr::Range(Some(Box::new(lhs)), rhs, inclusive, self.span_from(start));
                     continue;
                 }
                 let rhs = self.parse_expr_bp(r_bp);
+                let span = self.span_from(start);
                 lhs = match op {
                     InfixOp::Binary(binop) => {
                         Expr::Binary(binop, Box::new(lhs), Box::new(rhs), span)

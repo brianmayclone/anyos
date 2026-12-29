@@ -15,6 +15,7 @@ use crate::task::scheduler;
 use alloc::{boxed::Box, vec::Vec};
 use core::sync::atomic::{fence, AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
+mod health;
 mod queue;
 mod ranges;
 use queue::{Queue, LOST, SLOTS};
@@ -128,6 +129,9 @@ struct Admin {
     tail: u16,
     head: u16,
     phase: bool,
+    health: health::Health,
+    // Optional, dedicated to this drive for its entire life, including resets.
+    log_page: Option<u64>,
 }
 
 enum Interrupts {
@@ -185,6 +189,20 @@ fn drives() -> impl Iterator<Item = &'static Drive> {
 fn drive(disk: u8) -> Option<&'static Drive> {
     drives().find(|d| d.disk == disk)
 }
+pub(crate) fn request_temperatures() {
+    for drive in drives() {
+        let _ = drive.temperature(true);
+    }
+}
+
+pub(crate) fn disks() -> impl Iterator<Item = u8> {
+    drives().map(|d| d.disk)
+}
+
+pub(crate) fn temperature(disk: u8) -> Option<i32> {
+    drive(disk)?.temperature(false)
+}
+
 /// An NVMe drive has this disk number.
 pub(crate) fn owns(disk: u8) -> bool {
     drive(disk).is_some()
@@ -294,6 +312,8 @@ impl Drive {
         true
     }
     fn halt(&self) -> bool {
+        // Drain a telemetry submitter that entered before recovering was set.
+        let _admin = self.admin.lock();
         let config = self.read32(REG_CC);
         if config & CC_EN != 0 {
             self.write32(REG_CC, config & !CC_EN);
@@ -313,6 +333,8 @@ impl Drive {
                 unsafe { core::ptr::write_bytes(physmap::ptr::<u8>(page), 0, 4096) };
             }
             (admin.tail, admin.head, admin.phase) = (0, 0, true);
+            // Only a confirmed halt makes an unanswered command obsolete.
+            admin.health = health::Health::default();
             fence(Ordering::SeqCst);
             // The mask registers are not for drives with a message table.
             match &*self.interrupts.lock() {
@@ -328,25 +350,37 @@ impl Drive {
         self.ready(true)
     }
 
-    fn admin(&self, mut command: Command) -> Option<Completion> {
-        let mut admin = self.admin.lock();
+    fn submit_admin(&self, admin: &mut Admin, mut command: Command) {
         command.id = admin.tail;
-        let bell = |head: u16, value| self.write32(0x1000 + u64::from(head) * self.stride, u32::from(value));
         unsafe {
             physmap::ptr::<Command>(admin.commands + u64::from(admin.tail) * 64).write_volatile(command);
         }
         admin.tail = (admin.tail + 1) % ADMIN_QUEUE_SIZE;
         fence(Ordering::SeqCst);
-        bell(0, admin.tail);
+        self.write32(0x1000, u32::from(admin.tail));
+    }
+
+    fn poll_admin(&self, admin: &mut Admin) -> Option<Completion> {
+        let at = physmap::ptr::<Completion>(admin.answers + u64::from(admin.head) * 16);
+        let answer = unsafe { read_completion(at, admin.phase) }?;
+        admin.head = (admin.head + 1) % ADMIN_QUEUE_SIZE;
+        if admin.head == 0 {
+            admin.phase = !admin.phase;
+        }
+        self.write32(0x1000 + self.stride, u32::from(admin.head));
+        Some(answer)
+    }
+
+    fn admin(&self, command: Command) -> Option<Completion> {
+        let mut admin = self.admin.lock();
+        // Synchronous commands only run at startup, before telemetry.
+        if admin.health.pending() {
+            return None;
+        }
+        self.submit_admin(&mut admin, command);
         let start = now();
         loop {
-            let at = physmap::ptr::<Completion>(admin.answers + u64::from(admin.head) * 16);
-            if let Some(answer) = unsafe { read_completion(at, admin.phase) } {
-                admin.head = (admin.head + 1) % ADMIN_QUEUE_SIZE;
-                if admin.head == 0 {
-                    admin.phase = !admin.phase;
-                }
-                bell(1, admin.head);
+            if let Some(answer) = self.poll_admin(&mut admin) {
                 return (answer.status >> 1 == 0).then_some(answer);
             }
             if now().wrapping_sub(start) >= 5000 * MS {
@@ -355,6 +389,39 @@ impl Drive {
             }
             core::hint::spin_loop();
         }
+    }
+
+    /// Never wait for the queue or for the drive. A later refresh can
+    /// collect the reply if the other sensors finish before the SSD does.
+    fn temperature(&self, request: bool) -> Option<i32> {
+        let mut admin = self.admin.try_lock()?;
+        let page = admin.log_page?;
+        self.active.fetch_add(1, Ordering::SeqCst);
+        let _active = Active(self);
+        if self.paused.load(Ordering::SeqCst) || self.recovering.load(Ordering::Acquire)
+            || !self.alive.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        let time = now() / MS;
+        let data = physmap::ptr::<u8>(page);
+        if admin.health.pending() {
+            if let Some(answer) = self.poll_admin(&mut admin) {
+                admin.health.complete(time, answer.sq_id, answer.id, answer.status >> 1 == 0, || {
+                    // SMART composite temperature occupies bytes 1 and 2.
+                    unsafe { u16::from_le_bytes([data.add(1).read_volatile(), data.add(2).read_volatile()]) }
+                });
+            }
+        }
+        let id = admin.tail;
+        if request && admin.health.begin(time, id) {
+            unsafe { core::ptr::write_bytes(data, 0, 512) };
+            self.submit_admin(&mut admin, Command {
+                opcode: 0x02, nsid: u32::MAX, prp1: page, cdw10: health::LOG,
+                ..Command::zeroed()
+            });
+        }
+        admin.health.value(time)
     }
 
     /// The drive forgets its queues with every start.
@@ -1037,7 +1104,8 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
         model: [0; 40],
         max_sectors: MAX_COMMAND_SECTORS,
         volatile_cache: true,
-        admin: Mutex::new(Admin { commands: page()?, answers: page()?, tail: 0, head: 0, phase: true }),
+        admin: Mutex::new(Admin { commands: page()?, answers: page()?, tail: 0, head: 0, phase: true,
+            health: health::Health::default(), log_page: None }),
         interrupts: Spinlock::new(Interrupts::None),
         queues,
         used: AtomicUsize::new(0),
@@ -1093,6 +1161,8 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
         drive.halt();
         return Err("Create I/O queues failed");
     }
+    // A sensor allocation failure must not prevent disk access.
+    drive.admin.lock().log_page = page().ok();
     DRIVES[place].store(drive as *const Drive as *mut Drive, Ordering::Release);
     crate::serial_println!(
         "NVMe: {} MiB, {} queues, {} sectors per command",

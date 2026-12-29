@@ -8,11 +8,29 @@
 //! - Content-Type parameters (charset, boundary, name)
 //! - Inline and attachment dispositions
 
+#[path = "html_text.rs"]
+pub(crate) mod html_text;
+
 use super::message::{self, Attachment, FullMessage, MessageSummary};
 use super::rfc2822::EmailAddress;
 use super::{base64, quoted_printable, rfc2047, rfc2822};
 use alloc::string::String;
 use alloc::vec::Vec;
+
+pub(crate) fn header_address(value: &str) -> EmailAddress {
+    let mut addr = rfc2822::parse_address(value);
+    addr.name = rfc2047::decode_header(&addr.name);
+    addr
+}
+
+/// Split before decoding names. An encoded comma is text.
+pub(crate) fn header_addresses(value: &str) -> Vec<EmailAddress> {
+    let mut addresses = rfc2822::parse_address_list(value);
+    for addr in &mut addresses {
+        addr.name = rfc2047::decode_header(&addr.name);
+    }
+    addresses
+}
 
 /// Parsed Content-Type header.
 struct ContentType {
@@ -80,40 +98,41 @@ struct MimePart {
 
 /// Parse a raw RFC 2822 message into a FullMessage.
 pub fn parse_message(raw: &[u8]) -> FullMessage {
+    parse_for_display(raw, raw)
+}
+
+/// Read the visible MIME parts while retaining the original bytes for source and export.
+pub(crate) fn parse_for_display(original: &[u8], shown: &[u8]) -> FullMessage {
     let mut msg = FullMessage::new();
-    msg.raw = Vec::from(raw);
+    msg.raw = Vec::from(original);
 
     // Split headers and body
-    let (headers_bytes, body_bytes) = split_headers_body(raw);
+    let (headers_bytes, body_bytes) = split_headers_body(shown);
     let headers_str = lossy_utf8(headers_bytes);
 
     // Parse headers
     let headers = unfold_headers(&headers_str);
     let mut content_type = ContentType::new();
     let mut transfer_encoding = String::from("7bit");
+    let mut attachment = false;
 
     for (name, value) in &headers {
         let name_lower = to_lower(name);
         match name_lower.as_str() {
             "from" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.summary.from = rfc2822::parse_address(&decoded);
+                msg.summary.from = header_address(value);
             }
             "to" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.summary.to = rfc2822::parse_address_list(&decoded);
+                msg.summary.to = header_addresses(value);
             }
             "cc" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.cc = rfc2822::parse_address_list(&decoded);
+                msg.cc = header_addresses(value);
             }
             "bcc" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.bcc = rfc2822::parse_address_list(&decoded);
+                msg.bcc = header_addresses(value);
             }
             "reply-to" => {
-                let decoded = rfc2047::decode_header(value);
-                msg.reply_to = rfc2822::parse_address_list(&decoded);
+                msg.reply_to = header_addresses(value);
             }
             "subject" => {
                 msg.summary.subject = rfc2047::decode_header(value);
@@ -141,18 +160,27 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
             "content-transfer-encoding" => {
                 transfer_encoding = String::from(value.trim());
             }
+            "content-disposition" => {
+                attachment = parse_content_disposition(value).is_attachment();
+            }
             _ => {}
         }
     }
 
-    msg.summary.size = raw.len() as u64;
+    msg.summary.size = original.len() as u64;
 
+    // A truncated message cannot disprove the attachment hint from its headers.
+    msg.attachment_scan_complete = headers_bytes.len() < shown.len();
     // Parse body based on content type
     if content_type.is_multipart() {
-        let parts = split_multipart(body_bytes, &content_type.boundary);
+        let (parts, complete) = split_multipart(body_bytes, &content_type.boundary);
+        msg.attachment_scan_complete &= complete;
         for part_bytes in &parts {
             process_part(part_bytes, &mut msg);
         }
+    } else if attachment {
+        // A message can consist of a single attachment without a multipart wrapper.
+        process_part(shown, &mut msg);
     } else {
         // Single-part message
         let decoded_body = decode_body(body_bytes, &transfer_encoding);
@@ -173,7 +201,7 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         msg.summary.preview = preview.replace('\n', " ").replace('\r', "");
     } else if !msg.html_body.is_empty() {
         // Strip HTML tags for preview
-        msg.summary.preview = strip_html_tags(&msg.html_body, 150);
+        msg.summary.preview = html_text::preview(&msg.html_body, 150);
     }
 
     // Set attachment flag
@@ -197,10 +225,10 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
         let name_lower = to_lower(name);
         match name_lower.as_str() {
             "from" => {
-                summary.from = rfc2822::parse_address(&rfc2047::decode_header(value));
+                summary.from = header_address(value);
             }
             "to" => {
-                summary.to = rfc2822::parse_address_list(&rfc2047::decode_header(value));
+                summary.to = header_addresses(value);
             }
             "subject" => {
                 summary.subject = rfc2047::decode_header(value);
@@ -219,9 +247,12 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
             }
             "content-type" => {
                 // Check for multipart/mixed (likely has attachments)
-                if find_ci(value, "multipart/mixed").is_some() {
+                if value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("multipart/mixed") {
                     has_attachment = true;
                 }
+            }
+            "content-disposition" => {
+                has_attachment |= parse_content_disposition(value).is_attachment();
             }
             _ => {}
         }
@@ -232,6 +263,15 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
         summary.flags |= message::FLAG_HAS_ATTACHMENT;
     }
 
+    summary
+}
+
+/// Keep the serialized thread headers and the local folder metadata together.
+pub(crate) fn draft_summary(raw: &[u8], uid: u32, date: String) -> MessageSummary {
+    let mut summary = parse_headers_only(raw);
+    summary.uid = uid;
+    summary.date = date;
+    summary.flags |= message::FLAG_DRAFT | message::FLAG_SEEN;
     summary
 }
 
@@ -315,10 +355,10 @@ fn parse_content_type(value: &str) -> ContentType {
             match k_lower.as_str() {
                 "charset" => ct.charset = String::from(v.as_str()),
                 "boundary" => ct.boundary = String::from(v.as_str()),
-                "name" => ct.name = String::from(v.as_str()),
                 _ => {}
             }
         }
+        ct.name = filename_param(&params, "name");
     }
 
     ct
@@ -327,7 +367,21 @@ fn parse_content_type(value: &str) -> ContentType {
 fn parse_params(params_str: &str) -> Vec<(String, String)> {
     let mut result = Vec::new();
 
-    for param in params_str.split(';') {
+    // A quoted file name may contain a semicolon or an escaped quote.
+    let mut quoted = false;
+    let mut escaped = false;
+    for param in params_str.split(|c| {
+        if escaped {
+            escaped = false;
+        } else if quoted && c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else {
+            return c == ';' && !quoted;
+        }
+        false
+    }) {
         let param = param.trim();
         if let Some(eq) = param.find('=') {
             let key = param[..eq].trim();
@@ -343,64 +397,68 @@ fn parse_params(params_str: &str) -> Vec<(String, String)> {
     result
 }
 
-fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
+fn filename_param(params: &[(String, String)], key: &str) -> String {
+    let mut plain = "";
+    for (k, v) in params {
+        if eq_ci(k, key) {
+            plain = v.as_str();
+        } else if k.strip_suffix('*').is_some_and(|base| eq_ci(base, key)) {
+            // An extended name takes precedence regardless of parameter order.
+            if let Some(name) = rfc2047::decode_param_value(v) {
+                return name;
+            }
+        }
+    }
+    rfc2047::decode_header(plain)
+}
+
+fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> (Vec<&'a [u8]>, bool) {
     let mut parts = Vec::new();
-    let delim = alloc::format!("--{}", boundary);
-    let end_delim = alloc::format!("--{}--", boundary);
-    let body_str = lossy_utf8(body);
-
-    let mut in_part = false;
-    let mut part_start = 0;
-
-    let lines: Vec<&str> = body_str.split('\n').collect();
-    let mut offset = 0;
-
-    for line in &lines {
-        let trimmed = line.trim_end_matches('\r');
-        let line_len = line.len() + 1; // +1 for \n
-
-        if trimmed == end_delim.as_str() {
-            if in_part && part_start < offset {
-                // Remove trailing \r\n before delimiter
-                let mut end = offset;
-                if end > 0 && body[end - 1] == b'\n' {
-                    end -= 1;
-                }
-                if end > 0 && body[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                if part_start < end {
-                    parts.push(&body[part_start..end]);
-                }
-            }
-            break;
-        }
-
-        if trimmed == delim.as_str() {
-            if in_part && part_start < offset {
-                let mut end = offset;
-                if end > 0 && body[end - 1] == b'\n' {
-                    end -= 1;
-                }
-                if end > 0 && body[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                if part_start < end {
-                    parts.push(&body[part_start..end]);
-                }
-            }
-            in_part = true;
-            part_start = offset + line_len;
-        }
-
-        offset += line_len;
+    if boundary.is_empty() {
+        return (parts, false);
     }
 
-    parts
+    // MIME boundaries are lines in the wire bytes. Converting a part to
+    // Unicode before slicing would change offsets for 8-bit and binary data.
+    let delimiter = alloc::format!("--{}", boundary);
+    let mut start = None;
+    let mut opened = 0;
+    let mut offset = 0;
+    for line in body.split_inclusive(|&b| b == b'\n') {
+        let line_start = offset;
+        offset += line.len();
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(tail) = line.strip_prefix(delimiter.as_bytes()) else {
+            continue;
+        };
+        let closing = tail.strip_prefix(b"--");
+        if !closing.unwrap_or(tail).iter().all(|&b| matches!(b, b' ' | b'\t')) {
+            continue;
+        }
+
+        if let Some(first) = start {
+            let part = &body[first..line_start];
+            // Only the line break introducing the boundary belongs to it.
+            let part = part.strip_suffix(b"\r\n").or_else(|| part.strip_suffix(b"\n")).unwrap_or(part);
+            if !part.is_empty() {
+                parts.push(part);
+            }
+        }
+        if closing.is_some() {
+            let complete = !parts.is_empty() && parts.len() == opened;
+            return (parts, complete);
+        }
+        opened += 1;
+        start = Some(offset);
+    }
+
+    (parts, false)
 }
 
 fn process_part(part_data: &[u8], msg: &mut FullMessage) {
     let (headers_bytes, body_bytes) = split_headers_body(part_data);
+    msg.attachment_scan_complete &= headers_bytes.len() < part_data.len();
     let headers_str = lossy_utf8(headers_bytes);
     let headers = unfold_headers(&headers_str);
 
@@ -435,7 +493,8 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
 
     // Recurse into nested multipart
     if content_type.is_multipart() {
-        let sub_parts = split_multipart(body_bytes, &content_type.boundary);
+        let (sub_parts, complete) = split_multipart(body_bytes, &content_type.boundary);
+        msg.attachment_scan_complete &= complete;
         for sub in &sub_parts {
             process_part(sub, msg);
         }
@@ -467,10 +526,11 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
         };
 
         msg.attachments.push(Attachment {
-            filename: rfc2047::decode_header(&filename),
+            filename,
             content_type: content_type.media_type.clone(),
             data: decoded.clone(),
             size: decoded.len() as u64,
+            inline_resource: !content_id.is_empty() && !disposition.is_attachment(),
             content_id,
         });
     } else if content_type.is_html() {
@@ -499,6 +559,7 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
             content_type: content_type.media_type.clone(),
             data: decoded.clone(),
             size: decoded.len() as u64,
+            inline_resource: !content_id.is_empty() && !disposition.is_attachment(),
             content_id,
         });
     }
@@ -511,12 +572,7 @@ fn parse_content_disposition(value: &str) -> ContentDisposition {
         disp.disposition = String::from(d.trim());
     }
     if let Some(params_str) = parts.next() {
-        let params = parse_params(params_str);
-        for (k, v) in &params {
-            if eq_ci(k, "filename") {
-                disp.filename = String::from(v.as_str());
-            }
-        }
+        disp.filename = filename_param(&parse_params(params_str), "filename");
     }
     disp
 }
@@ -602,33 +658,6 @@ fn guess_extension(media_type: &str) -> &'static str {
     ""
 }
 
-fn strip_html_tags(html: &str, max_len: usize) -> String {
-    let mut result = String::new();
-    let mut in_tag = false;
-
-    for ch in html.chars() {
-        if result.len() >= max_len {
-            break;
-        }
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => {
-                if ch == '\n' || ch == '\r' || ch == '\t' {
-                    if !result.ends_with(' ') {
-                        result.push(' ');
-                    }
-                } else {
-                    result.push(ch);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    result
-}
-
 fn lossy_utf8(data: &[u8]) -> String {
     match core::str::from_utf8(data) {
         Ok(s) => String::from(s),
@@ -685,8 +714,28 @@ fn eq_ci(a: &str, b: &str) -> bool {
     to_lower(a) == to_lower(b)
 }
 
-fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
-    let h = to_lower(haystack);
-    let n = to_lower(needle);
-    h.find(&n)
+/// Match decoded, readable body text. Transport headers, MIME boundaries,
+/// inline image payloads and attachment names are not message text.
+pub(crate) fn body_matches(raw: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let matched = |text: &str| text.as_bytes().windows(needle.len())
+        .any(|part| part.eq_ignore_ascii_case(needle));
+    let full = parse_message(raw);
+    matched(&full.text_body)
+        || (!full.html_body.is_empty() && matched(&html_text::html_to_text(&full.html_body)))
+}
+
+#[cfg(test)]
+mod body_search_tests {
+    use super::body_matches;
+
+    #[test]
+    fn only_visible_body_text_matches() {
+        let raw = b"Message-ID: <summer@example.invalid>\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p title='summer'>Fest=69val</p>";
+        assert!(body_matches(raw, b"festival"));
+        assert!(!body_matches(raw, b"summer"));
+        assert!(!body_matches(raw, b""));
+    }
 }

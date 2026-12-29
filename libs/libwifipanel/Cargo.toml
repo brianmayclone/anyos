@@ -1,0 +1,12 @@
+[package]
+name = "libwifipanel"
+version = "0.1.0"
+edition = "2021"
+description = "Shared Wi-Fi selection and connection state for desktop panels"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libkeyring = { path = "../libkeyring" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(netmon_test_radio)'] }

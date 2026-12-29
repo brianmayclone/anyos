@@ -159,7 +159,7 @@ impl Header {
             let menu = menu.clone();
             Rc::new(move |id| {
                 match id {
-                    1 => save_draft(&ui, &state, false),
+                    1 => { save_or_warn(&ui, &state, false); }
                     2 => add_attachment(&ui, &state),
                     3 => schedule_dialog(&ui, &state),
                     4 => return send(&ui, &state),
@@ -212,6 +212,8 @@ impl Header {
         self.to.on_click(move |_| click(5));
         let click = action.clone();
         format.on_click(move |_| click(6));
+        let submit = action.clone();
+        ui.editor.on_submit(move |_| submit(4));
         let header = self.clone();
         ui.win.on_resize(move |_| header.fit(&ui));
         // Text controls consume Ctrl+C even when Shift is held. Only

@@ -101,3 +101,10 @@ fn push_feature(buf: &mut [u8], mut p: usize, enabled: bool, label: &str) -> usi
     buf[p..p + b.len()].copy_from_slice(b);
     p + b.len()
 }
+/// Rows to show in some lines, and how many are left out. If any are, the last
+/// line has to say so.
+pub fn fit(rows: usize, lines: i32) -> (usize, usize) {
+    let lines = lines.max(0) as usize;
+    let shown = if rows <= lines { rows } else { lines.saturating_sub(1) };
+    (shown, rows - shown)
+}

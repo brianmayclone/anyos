@@ -3,10 +3,46 @@
 #![no_main]
 
 use libgl_client as gl;
+mod vertex_slots;
 anyos_std::entry!(main);
 
+fn check_profile() {
+    const GL_SHADING_LANGUAGE_VERSION: u32 = 0x8B8C;
+    const GL_EXTENSIONS: u32 = 0x1F03;
+    let handle = dynlink::dl_open("/Libraries/libgl.so").expect("libgl");
+    let symbol = dynlink::dl_sym(&handle, "glGetString").expect("glGetString");
+    // SAFETY: libgl exports this C signature and returns static NUL-terminated strings.
+    let get: extern "C" fn(u32) -> *const u8 = unsafe { core::mem::transmute(symbol) };
+    let query = |name| {
+        let ptr = get(name);
+        assert!(!ptr.is_null());
+        unsafe { core::ffi::CStr::from_ptr(ptr.cast()) }.to_str().expect("GL string")
+    };
+    let version = query(gl::GL_VERSION);
+    let shading = query(GL_SHADING_LANGUAGE_VERSION);
+    let renderer = query(gl::GL_RENDERER);
+    anyos_std::println!("GL profile {} / {} / {}", version, shading, renderer);
+    assert_eq!(version.strip_prefix("OpenGL ES ").unwrap().split_whitespace().next(), Some("2.0"));
+    assert_eq!(shading, "GLSL ES 1.00");
+    assert_eq!(renderer, "anyOS Software Rasterizer");
+    // A null extension string would make all client-side negative checks pass.
+    let extensions = query(GL_EXTENSIONS);
+    let empty_name = gl::has_extension("");
+    anyos_std::println!("GL extension bytes {} empty name {}", extensions.len(), empty_name);
+    assert!(!empty_name);
+    assert!(!gl::has_extension("GL_EXT_texture_array"));
+    assert_eq!(gl::get_error(), 0);
+}
+
 fn main() {
-    assert!(gl::init() && gl::gl_init_software(32, 32));
+    assert!(gl::init() && gl::gl_init_software(vertex_slots::SIDE, vertex_slots::SIDE));
+    check_profile();
+    vertex_slots::check();
+    // Individual buffer entry points do not imply desktop GL support.
+    for name in ["GL_ARB_direct_state_access", "GL_ARB_compute_shader",
+                 "GL_ARB_shader_storage_buffer_object"] {
+        assert!(!gl::has_extension(name));
+    }
     let api = gl::NamedBuffers::load().expect("named buffers");
     let mut ids = [0; 2];
     api.create(&mut ids);

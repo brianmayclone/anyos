@@ -49,10 +49,13 @@ fn play(path: &str) -> Result<(), &'static str> {
     }
     let file = fs::File::open(path).map_err(|_| "cannot open the file")?;
     println!("Playing {}...", path);
-    // Fall back to the codecs for WAV files with other sample formats.
-    match wave(&file).map(|data| audio::play_wav(&data)) {
-        Some(Ok(())) => {}
-        _ => decode(file)?,
+    // An output error may follow partial playback. Only retry other formats.
+    let played = match wave(&file) {
+        Some(data) => audio::try_play_wav(&data)?,
+        None => false,
+    };
+    if !played {
+        decode(file)?;
     }
     // Both native DMA rings hold less than 700 ms of PCM.
     let start = sys::uptime_ms();

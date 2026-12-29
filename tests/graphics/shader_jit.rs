@@ -22,12 +22,54 @@ mod rasterizer {
 
 use ir::{Guard, Inst, Program};
 
-extern "C" {
-    fn mmap(at: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
-    fn munmap(at: *mut u8, len: usize) -> i32;
+// Exercise the production code's mapping lifetime. Keep fault injection local
+// to each test thread so the random programs can run at the same time.
+mod syscall {
+    use std::cell::Cell;
+
+    extern "C" {
+        #[link_name = "mmap"]
+        fn map(at: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+        fn mprotect(at: *mut u8, len: usize, prot: i32) -> i32;
+        #[link_name = "munmap"]
+        fn unmap(at: *mut u8, len: usize) -> i32;
+    }
+
+    const READ: i32 = 1;
+    const WRITE: i32 = 2;
+    const EXEC: i32 = 4;
+    const PRIVATE_ANONYMOUS: i32 = 0x22;
+    thread_local! {
+        pub static FAIL_MAP: Cell<bool> = const { Cell::new(false) };
+        pub static FAIL_PROTECT: Cell<bool> = const { Cell::new(false) };
+        pub static ACTIVE: Cell<Option<(u64, u32)>> = const { Cell::new(None) };
+    }
+
+    pub fn mmap(size: u32) -> u64 {
+        if FAIL_MAP.replace(false) {
+            return u64::MAX;
+        }
+        let addr = unsafe {
+            map(core::ptr::null_mut(), size as usize, READ | WRITE, PRIVATE_ANONYMOUS, -1, 0)
+        } as u64;
+        assert_ne!(addr, u64::MAX);
+        assert_eq!(ACTIVE.replace(Some((addr, size))), None);
+        addr
+    }
+
+    pub fn protect_code(addr: u64, size: u32) -> bool {
+        assert_eq!(ACTIVE.get(), Some((addr, size)));
+        !FAIL_PROTECT.replace(false)
+            && unsafe { mprotect(addr as *mut u8, size as usize, READ | EXEC) == 0 }
+    }
+
+    pub fn munmap(addr: u64, size: u32) -> u64 {
+        assert_eq!(ACTIVE.take(), Some((addr, size)));
+        assert_eq!(unsafe { unmap(addr as *mut u8, size as usize) }, 0);
+        0
+    }
 }
 
-const ROOM: usize = 1 << 20;
 type Regs = Box<[[f32; 4]; ir::MAX_REGS]>;
 
 fn sample(unit: u32, u: f32, v: f32) -> [f32; 4] {
@@ -44,7 +86,6 @@ fn both(p: &Program, start: &Regs) -> [(Regs, [f32; 4]); 2] {
     let uniforms = [[0.25, -3.0, 7.5, 1.0], [2.0, 0.0, -0.0, 0.5]];
     let varyings = [[0.1, 0.9, -1.5, 1.0], [4.0, 3.0, 2.0, 1.0]];
     let jit = backend_jit::compile_jit(p).expect("compiles");
-    assert!(jit.code_len() < ROOM);
     let mut regs = start.clone();
     let mut color = [0.0, 0.0, 0.0, 1.0];
     let mut context = backend_jit::JitContext {
@@ -59,19 +100,46 @@ fn both(p: &Program, start: &Regs) -> [(Regs, [f32; 4]); 2] {
         tex_sample: sample as usize,
         discarded: 0,
     };
-    // SAFETY: the mapping is large enough, may be executed and is given back.
-    unsafe {
-        let code = mmap(core::ptr::null_mut(), ROOM, 7, 0x22, -1, 0);
-        assert_ne!(code as isize, -1);
-        core::ptr::copy_nonoverlapping(jit.as_fn() as *const u8, code, jit.code_len());
-        let run: backend_jit::JitFn = core::mem::transmute(code);
-        run(&mut context);
-        munmap(code, ROOM);
-    }
+    // SAFETY: the compiled program and its register storage outlive the call.
+    unsafe { (jit.as_fn())(&mut context) };
+    drop(jit);
+    assert_eq!(syscall::ACTIVE.get(), None);
     let mut exec = backend_sw::ShaderExec::new(p.num_regs, 2);
     exec.regs = **start;
     exec.execute(p, &[], &uniforms, Some(&varyings), sample);
     [(regs, color), (Box::new(exec.regs), exec.frag_color)]
+}
+
+#[test]
+fn large_programs_run_to_the_last_instruction() {
+    let mut start: Regs = Box::new([[0.0; 4]; ir::MAX_REGS]);
+    start[1] = [1.0; 4];
+    for (count, minimum) in [(400, 4096), (5000, 47 * 1024)] {
+        let mut code = vec![Inst::Add(0, 0, 1); count];
+        code.push(Inst::StoreFragColor(0));
+        let p = program(code, vec![], 2);
+        let jit = backend_jit::compile_jit(&p).expect("large shader");
+        assert!(jit.code_len() > minimum);
+        let (addr, size) = syscall::ACTIVE.get().unwrap();
+        assert_eq!(jit.as_fn() as usize as u64, addr);
+        assert!(size as usize >= jit.code_len());
+        drop(jit);
+        assert_eq!(syscall::ACTIVE.get(), None);
+        let [got, expected] = both(&p, &start);
+        assert_eq!(got.1, [count as f32; 4]);
+        assert_eq!(got, expected);
+    }
+}
+
+#[test]
+fn failed_mapping_or_protection_leaves_no_code() {
+    let p = program(vec![Inst::StoreFragColor(0)], vec![], 1);
+    for fault in [&syscall::FAIL_MAP, &syscall::FAIL_PROTECT] {
+        fault.set(true);
+        assert!(backend_jit::compile_jit(&p).is_none());
+        assert!(!fault.get());
+        assert_eq!(syscall::ACTIVE.get(), None);
+    }
 }
 
 struct Dice(u32);

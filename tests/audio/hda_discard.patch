@@ -1,0 +1,14 @@
+--- a/kernel/src/drivers/audio/hda/input.rs
++++ b/kernel/src/drivers/audio/hda/input.rs
+@@ -124,8 +124,11 @@
+     let mut available = (head + BYTES - dma.tail) % BYTES;
+     // Keep at least one full DMA page between the copy and the writer.
+     if elapsed > 300 || available > BYTES - BUF_SIZE {
++        let tail = dma.tail;
+         dma.tail = head;
+         dma.last = now;
++        drop(guard);
++        serial_verbose_println!("HDA discard elapsed={} tail={} head={}", elapsed, tail, head);
+         return Some(0);
+     }
+     available = available.min(out.len()).min(BYTES - dma.tail) & !3;

@@ -215,8 +215,8 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::ColumnSpan => copy!(columns.span_all),
         Property::ColumnRule | Property::ColumnRuleWidth | Property::ColumnRuleStyle | Property::ColumnRuleColor =>
             copy!(columns.rule),
-        Property::BreakBefore => copy!(columns.break_before, columns.avoid_before),
-        Property::BreakAfter => copy!(columns.break_after, columns.avoid_after),
+        Property::BreakBefore => copy!(columns.break_before, columns.page_before, columns.avoid_before),
+        Property::BreakAfter => copy!(columns.break_after, columns.page_after, columns.avoid_after),
         Property::BreakInside => copy!(columns.keep_together),
         Property::RowGap => copy!(row_gap, columns.row_gap_pct),
         Property::ColumnGap => copy!(column_gap, columns.zero_gap, columns.gap_pct),

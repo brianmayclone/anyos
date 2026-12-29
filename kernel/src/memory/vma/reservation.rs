@@ -99,19 +99,121 @@ impl Drop for Page {
     }
 }
 
-pub(crate) struct SharedPages(Spinlock<Vec<Page>>);
+/// Pages of a section. Entries exist in pieces from the first use, a large
+/// section costs little until then.
+struct Pages {
+    pieces: Vec<Vec<Page>>, // empty: every page is as at the start
+    count: usize,
+    committed: bool,
+    #[cfg(feature = "kunit")]
+    fail_next_piece: bool,
+}
+
+const PIECE: usize = 512;
+
+impl Pages {
+    fn reserved(&self, index: usize) -> bool {
+        match self.pieces[index / PIECE].get(index % PIECE) {
+            Some(page) => matches!(page, Page::Reserved),
+            None => !self.committed,
+        }
+    }
+
+    /// End of the pages from `index` on that are alike, at most `limit`.
+    fn alike(&self, index: usize, limit: usize) -> usize {
+        let reserved = self.reserved(index);
+        let mut at = index;
+        while at < limit && self.reserved(at) == reserved {
+            // An untouched piece needs only one look.
+            let untouched = self.pieces[at / PIECE].is_empty();
+            at = if untouched { (at / PIECE + 1) * PIECE } else { at + 1 };
+        }
+        at.min(limit)
+    }
+
+    fn entry(&mut self, index: usize) -> Option<&mut Page> {
+        if index >= self.count {
+            return None;
+        }
+        let piece = &mut self.pieces[index / PIECE];
+        if piece.is_empty() {
+            #[cfg(feature = "kunit")]
+            if core::mem::take(&mut self.fail_next_piece) {
+                return None;
+            }
+            piece.try_reserve_exact(PIECE).ok()?;
+            let committed = self.committed;
+            piece.resize_with(PIECE, || if committed { Page::Committed } else { Page::Reserved });
+        }
+        piece.get_mut(index % PIECE)
+    }
+}
+
+pub(crate) struct SharedPages {
+    pages: Spinlock<Pages>,
+    // Views outlive the handle of the section, and so does its room.
+    _room: Option<crate::fs::vfs::shm::Room>,
+}
+
 impl SharedPages {
+    #[cfg(feature = "kunit")]
+    pub(super) fn fail_next_piece(&self) {
+        self.pages.lock().fail_next_piece = true;
+    }
+
     pub(crate) fn new(size: u64) -> Option<Arc<Self>> {
-        let n = usize::try_from(size.div_ceil(4096)).ok()?;
-        let mut pages = Vec::new();
-        pages.try_reserve_exact(n).ok()?;
-        pages.resize_with(n, || Page::Reserved);
-        Some(Arc::new(Self(Spinlock::new(pages))))
+        Self::filled(size, None)
+    }
+
+    /// Every page may be used at once and gets its frame on the first access.
+    pub(crate) fn committed(size: u64) -> Option<Arc<Self>> {
+        Self::filled(size, Some(crate::fs::vfs::shm::Room::new(size)?))
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn frame(&self, index: usize, mut free: impl FnMut() -> usize) -> Option<PhysAddr> {
+        use crate::memory::{pager, physical, virtual_mem};
+        let mut pages = self.pages.lock();
+        let large = pages.committed;
+        let state = pages.entry(index)?;
+        match state {
+            Page::Reserved => None,
+            Page::Resident(frame) => Some(*frame),
+            Page::Committed => {
+                // Private allocations can consume the room left when the section
+                // was created. Shared frames cannot be swapped out again.
+                if large && free() <= pager::reserve_frames() {
+                    return None;
+                }
+                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+                // Other frame users need not hold the VMA registry lock.
+                // Return our frame if a concurrent allocation crossed the limit.
+                if (large && free() < pager::reserve_frames()) || !virtual_mem::zero_frame(frame) {
+                    physical::free_frame(frame);
+                    return None;
+                }
+                *state = Page::Resident(frame);
+                Some(frame)
+            }
+        }
+    }
+
+    fn filled(size: u64, room: Option<crate::fs::vfs::shm::Room>) -> Option<Arc<Self>> {
+        let count = usize::try_from(size.div_ceil(4096)).ok()?;
+        let mut pieces = Vec::new();
+        pieces.try_reserve_exact(count.div_ceil(PIECE)).ok()?;
+        pieces.resize_with(count.div_ceil(PIECE), Vec::new);
+        let pages = Spinlock::new(Pages {
+            pieces, count, committed: room.is_some(),
+            #[cfg(feature = "kunit")]
+            fail_next_piece: false,
+        });
+        Some(Arc::new(Self { pages, _room: room }))
     }
 }
 
 #[derive(Clone)]
-struct SharedView {
+pub(super) struct SharedView {
     pages: Arc<SharedPages>,
     offset: usize,
 }
@@ -163,6 +265,11 @@ fn discard_pages(pd: PhysAddr, start: u64, end: u64) {
 }
 
 impl Region {
+    /// The pages of a section, for a caller that lets go of them later.
+    pub(super) fn take_view(&mut self) -> Option<SharedView> {
+        self.shared.take()
+    }
+
     fn protection(&self, addr: u64) -> (u32, u64) {
         let i = self.changes.partition_point(|&(base, _)| base <= addr);
         let current = if i == 0 { self.initial } else { self.changes[i - 1].1 };
@@ -220,23 +327,8 @@ impl Region {
                 .contains(addr)
                 .then_some((access(self.protection(addr).0), None));
         };
-        use crate::memory::{physical, virtual_mem};
         let index = view.offset + ((addr - self.base) / 4096) as usize;
-        let mut pages = view.pages.0.lock();
-        let state = pages.get_mut(index)?;
-        let frame = match state {
-            Page::Reserved => return None,
-            Page::Resident(frame) => *frame,
-            Page::Committed => {
-                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
-                if !virtual_mem::zero_frame(frame) {
-                    physical::free_frame(frame);
-                    return None;
-                }
-                *state = Page::Resident(frame);
-                frame
-            }
-        };
+        let frame = view.pages.frame(index, crate::memory::physical::free_frame_count)?;
         Some((if self.initial == 4 { 3 } else { 1 }, Some(frame)))
     }
 }
@@ -251,7 +343,7 @@ pub(crate) fn map_shared(
     narrow: bool,
 ) -> Option<u64> {
     let offset = usize::try_from(offset / 4096).ok()?;
-    if offset.checked_add((size / 4096) as usize)? > pages.0.lock().len() {
+    if offset.checked_add((size / 4096) as usize)? > pages.pages.lock().count {
         return None;
     }
     reserve_region(
@@ -425,7 +517,19 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
         }
         let first = view.offset + ((start - r.base) / 4096) as usize;
         let limit = view.offset + ((end - r.base) / 4096) as usize;
-        for page in &mut view.pages.0.lock()[first..limit] {
+        let mut pages = view.pages.pages.lock();
+        if pages.committed {
+            return true;
+        }
+        // Prepare every piece before making any change visible in any view.
+        // On failure the new entries still describe the original reserved pages.
+        for piece in first / PIECE..=(limit - 1) / PIECE {
+            if pages.entry(piece * PIECE).is_none() {
+                return false;
+            }
+        }
+        for index in first..limit {
+            let page = &mut pages.pieces[index / PIECE][index % PIECE];
             if matches!(page, Page::Reserved) {
                 *page = Page::Committed;
             }
@@ -480,12 +584,9 @@ pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, u32, bool
     if let Some(view) = &r.shared {
         let first = view.offset + ((page - r.base) / 4096) as usize;
         let limit = view.offset + ((r.end - r.base) / 4096) as usize;
-        let pages = view.pages.0.lock();
-        let reserved = matches!(pages[first], Page::Reserved);
-        let count = pages[first..limit]
-            .iter()
-            .take_while(|p| matches!(p, Page::Reserved) == reserved)
-            .count();
+        let pages = view.pages.pages.lock();
+        let reserved = pages.reserved(first);
+        let count = pages.alike(first, limit) - first;
         return Some((
             r.base,
             page + count as u64 * 4096,

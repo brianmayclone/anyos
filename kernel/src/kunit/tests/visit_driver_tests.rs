@@ -38,7 +38,7 @@ fn services(ctx: &mut TestContext) {
     for name in ["ak_alloc", "ak_pci_at", "ak_map_range", "ak_irq_open", "ak_log_from"] {
         ctx.expect_true(lookup(name).is_some(), name);
     }
-    for name in ["ak_file", "ak_acpi", "ak_backlight", "ak_display", "ak_display_begin", "ak_screen", "ak_device_new", "ak_user_hold", "ak_none"] {
+    for name in ["ak_file", "ak_acpi", "ak_backlight", "ak_gpu_temperature", "ak_display", "ak_display_begin", "ak_screen", "ak_device_new", "ak_user_hold", "ak_none"] {
         ctx.expect_true(lookup(name).is_none(), name);
     }
 }

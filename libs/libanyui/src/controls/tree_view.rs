@@ -242,6 +242,15 @@ impl TreeView {
         self.nodes.get(self.hovered_node?)?.menu
     }
 
+    /// Resolve a local logical point against the visible rows at this instant.
+    pub(crate) fn node_at(&self, x: i32, y: i32) -> Option<usize> {
+        if x < 0 || x as u32 >= self.base.w || y < 1 || y as u32 >= self.base.h.saturating_sub(1) {
+            return None;
+        }
+        let row = (y as u32 - 1 + self.scroll_y as u32) / self.row_height.max(1);
+        self.visible_nodes().nth(row as usize)
+    }
+
     /// Get the currently hovered visible node index.
     pub fn hovered(&self) -> Option<usize> {
         self.hovered_node
@@ -345,6 +354,12 @@ fn recoloured_symbol(pixels: &[u32], color: u32) -> Option<Vec<u32>> {
     pixels.iter().all(same).then(|| pixels.iter().map(|p| p & 0xFF00_0000 | color).collect())
 }
 
+/// Programs hand over a symbol for 100 % or one that already has the size of
+/// the display. The first grows with the text, the second stays as it is.
+fn drawn_icon_side(given: u32, scaled: u32, room: u32) -> u32 {
+    given.max(scaled.min(room))
+}
+
 impl Control for TreeView {
     fn recolor(&mut self, change: &crate::theme::PaletteChange) {
         for node in &mut self.nodes {
@@ -392,8 +407,10 @@ impl Control for TreeView {
         }
 
         let logical_height = self.content_height();
-        let inner_y = y + 1; // inside border
-        let inner_h = h.saturating_sub(2) as i32;
+        let origin = ay + b.y + 1;
+        let scale = crate::theme::scale_factor();
+        let (inner_y, inner_h) = crate::dpi::span(origin, b.h.saturating_sub(2), scale);
+        let rows = clipped.with_clip(x, inner_y, w, inner_h);
         let s_scrollbar_w = if logical_height > self.base.h.saturating_sub(2) {
             crate::theme::scale_i32(8)
         } else {
@@ -405,12 +422,13 @@ impl Control for TreeView {
         let first = self.scroll_y as usize / self.row_height.max(1) as usize;
         for (vis_idx, node_idx) in self.visible_nodes().enumerate().skip(first) {
             let top = vis_idx as u32 * self.row_height;
-            let row_y = inner_y + crate::theme::scale(top) as i32 - s_scroll_y;
-            let s_row_h = crate::theme::scale(top + self.row_height) - crate::theme::scale(top);
+            // Match pointer conversion even at fractional scale and after scrolling.
+            let (row_y, s_row_h) =
+                crate::dpi::span(origin + top as i32 - self.scroll_y, self.row_height, scale);
             let rh = s_row_h as i32;
 
             // Skip rows outside the visible viewport
-            if row_y >= inner_y + inner_h {
+            if row_y >= inner_y + inner_h as i32 {
                 break;
             }
 
@@ -429,7 +447,7 @@ impl Control for TreeView {
                     (false, _, bg) => bg,
                 };
                 crate::draw::fill_rounded_rect(
-                    &clipped,
+                    &rows,
                     x + inset as i32,
                     row_y,
                     w.saturating_sub(2 * inset + s_scrollbar_w as u32),
@@ -446,7 +464,7 @@ impl Control for TreeView {
                 let arrow = if node.expanded { super::chrome::Symbol::Down }
                     else { super::chrome::Symbol::Right };
                 super::chrome::draw_symbol(
-                    &clipped, x_offset + crate::theme::scale_i32(8), row_y + rh / 2,
+                    &rows, x_offset + crate::theme::scale_i32(8), row_y + rh / 2,
                     arrow, if is_selected { tc.toggle_thumb } else { tc.text_secondary },
                 );
             }
@@ -459,15 +477,11 @@ impl Control for TreeView {
                     .then(|| recoloured_symbol(pixels, tc.toggle_thumb))
                     .flatten();
                 let pixels = light.as_deref().unwrap_or(pixels);
-                let icon_y = row_y + (rh - node.icon_h as i32) / 2;
-                crate::draw::blit_argb(
-                    &clipped,
-                    x_offset,
-                    icon_y,
-                    node.icon_w as u32,
-                    node.icon_h as u32,
-                    pixels,
-                );
+                let (icon_w, icon_h) = (node.icon_w as u32, node.icon_h as u32);
+                let width = drawn_icon_side(icon_w, crate::theme::scale(icon_w), s_icon_size);
+                let height = drawn_icon_side(icon_h, crate::theme::scale(icon_h), s_icon_size);
+                let icon_y = row_y + (rh - height as i32) / 2;
+                crate::draw::blit_argb_scaled(&rows, x_offset, icon_y, width, height, icon_w, icon_h, pixels);
                 x_offset += s_icon_size as i32 + crate::theme::scale_i32(4);
             }
 
@@ -486,7 +500,7 @@ impl Control for TreeView {
                 let font_id: u16 = if node.style & 1 != 0 { 1 } else { 0 };
                 let text_y = crate::draw::caption_y(row_y, s_row_h, font_id, fs);
                 crate::draw::draw_text_ex(
-                    &clipped, x_offset, text_y, text_color, &node.text, font_id, fs,
+                    &rows, x_offset, text_y, text_color, &node.text, font_id, fs,
                 );
             }
         }
@@ -538,8 +552,7 @@ impl Control for TreeView {
     }
 
     fn handle_click(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
-        let row = (ly - 1 + self.scroll_y).max(0) as usize / self.row_height.max(1) as usize;
-        let Some(node_idx) = self.visible_nodes().nth(row) else {
+        let Some(node_idx) = self.node_at(lx, ly) else {
             return EventResponse::CONSUMED;
         };
         let node_depth = self.nodes[node_idx].depth;
@@ -652,9 +665,8 @@ impl Control for TreeView {
         EventResponse::CONSUMED
     }
 
-    fn handle_mouse_move(&mut self, _lx: i32, ly: i32) -> EventResponse {
-        let row = (ly - 1 + self.scroll_y).max(0) as usize / self.row_height.max(1) as usize;
-        let new_hover = self.visible_nodes().nth(row);
+    fn handle_mouse_move(&mut self, lx: i32, ly: i32) -> EventResponse {
+        let new_hover = self.node_at(lx, ly);
         if new_hover != self.hovered_node {
             self.hovered_node = new_hover;
             self.base.mark_dirty();

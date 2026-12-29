@@ -119,6 +119,23 @@ static int has_extension(const char *list, const char *name) {
 }
 #endif
 
+#ifdef TEST_READBACK
+// Sample the current back buffer before GDI or a swap can change its size.
+// A clipped read may leave the sentinel untouched without raising an error.
+static void sample_back(H driver, void (*readback)(int, int, int, int, U, U, void *),
+                        int sw, int sh, U rgb) {
+    U (*error)(void) = GetProcAddress(driver, "glGetError");
+    if (!error || error() || sw < 640 || sh < 400) ExitProcess(52);
+    U near_pixel = 0, far_pixel = 0x12345678;
+    readback(8, 8, 1, 1, 0x1908, 0x1401, &near_pixel);
+    readback(sw * 3 / 4, sh / 2, 1, 1, 0x1908, 0x1401, &far_pixel);
+    if (error() || (near_pixel & 0xffffff) != rgb) ExitProcess(53);
+    if (far_pixel == 0x12345678) OutputDebugStringA("WGLBack near=ok far=untouched");
+    else if ((far_pixel & 0xffffff) == rgb) OutputDebugStringA("WGLBack near=ok far=ok");
+    else OutputDebugStringA("WGLBack near=ok far=other");
+}
+#endif
+
 void mainCRTStartup(void) {
 #ifdef TEST_ZINK
     if (!SetEnvironmentVariableW(L"VK_DRIVER_FILES", L"C:\\game\\venus.json")) ExitProcess(30);
@@ -263,6 +280,9 @@ void mainCRTStartup(void) {
     if (!SwapBuffers(dc)) ExitProcess(11);
     U pixel = GetPixel(dc, 8, 8);
     if (pixel != 0xff8000 && pixel != 0xff7f00) ExitProcess(13);
+#ifdef TEST_SCANOUT
+    OutputDebugStringA("WGLScan blue");
+#endif
     Sleep(4000);
 
     // SDL enters desktop fullscreen by replacing its top-level frame,
@@ -277,13 +297,47 @@ void mainCRTStartup(void) {
         !GetWindowRect(h, r) || r[0] || r[1] || r[2] != sw || r[3] != sh ||
         !ClientToScreen(h, p) || p[0] || p[1])
         ExitProcess(22);
+#ifdef TEST_DELAY
+    Sleep(5000);
+#else
     Sleep(500);
-    // Keep the DC and GL context current throughout both transitions.
+#endif
+    // Change one operation before the first fullscreen clear, keeping the
+    // original DC and GL context. The default probe keeps them current.
+#ifdef TEST_VIEWPORT
+    void (*viewport)(int, int, int, int) = GetProcAddress(driver, "glViewport");
+    if (!viewport) ExitProcess(54);
+    viewport(0, 0, sw, sh);
+    OutputDebugStringA("WGLResize viewport");
+#elif defined(TEST_CURRENT)
+    if (!current(dc, rc)) ExitProcess(55);
+    OutputDebugStringA("WGLResize current");
+#elif defined(TEST_REBIND)
+    if (!current(0, 0) || !current(dc, rc)) ExitProcess(56);
+    OutputDebugStringA("WGLResize rebind");
+#endif
     // A window can resize without a BeginPaint call between swaps.
     color(1.0f, 0.0f, 0.0f, 1.0f);
     clear(0x4000);
+#ifdef TEST_READBACK
+    sample_back(driver, readback, sw, sh, 0xff);
+#endif
     if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff)
         ExitProcess(27);
+#ifdef TEST_SCANOUT
+    OutputDebugStringA("WGLScan red");
+    Sleep(4000);
+    // Compare the first swap after resizing with another at the same size.
+    color(1.0f, 0.0f, 1.0f, 1.0f);
+    clear(0x4000);
+#ifdef TEST_READBACK
+    sample_back(driver, readback, sw, sh, 0xff00ff);
+#endif
+    if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00ff)
+        ExitProcess(51);
+    OutputDebugStringA("WGLScan magenta");
+    Sleep(4000);
+#endif
     if ((U)SetWindowLongW(h, -16, style) != popup ||
         !SetWindowPos(h, 0, 50, 60, w, height, 0x114))
         ExitProcess(23);
@@ -295,6 +349,10 @@ void mainCRTStartup(void) {
     clear(0x4000);
     if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00)
         ExitProcess(28);
+#ifdef TEST_SCANOUT
+    OutputDebugStringA("WGLScan green");
+    Sleep(4000);
+#endif
     // A clipped popup can also request monitor coverage by maximizing.
     const U clipped = popup | 0x06000000;
     if ((U)SetWindowLongW(h, -16, clipped) != style ||

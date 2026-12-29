@@ -71,11 +71,17 @@ struct Levels {
     input: Option<(InputSource, u8)>,
 }
 impl Levels {
-    fn read() -> Option<Self> {
+    fn read(menu_open: bool) -> Option<Self> {
         let captures = audio::capture_requests();
         let usb = audio::usb_request();
         let has_audio = audio::audio_is_available();
-        let input = audio::input_gain(None);
+        // The closed speaker icon only needs output volume. Input-only
+        // devices and permission dialogs still need the source and gain.
+        let input = if menu_open || !has_audio || usb.is_some() || captures.iter().any(Option::is_some) {
+            audio::input_gain(None)
+        } else {
+            None
+        };
         if !has_audio && input.is_none() && captures.iter().all(Option::is_none) && usb.is_none() {
             return None;
         }
@@ -280,7 +286,7 @@ fn main() {
                 let text = t("Plug this device in again");
                 client.show_notification(text, &plain(&name, 47), None, 10_000);
             }
-            let next = Levels::read();
+            let next = Levels::read(popup.is_some());
             let theme = anyos_std::ui::window::get_theme() != 0;
             if next != levels || light != theme {
                 let old = levels.map_or([None; 4], |v| v.captures);
@@ -355,10 +361,18 @@ fn main() {
                 drag = None;
                 if let Some(win) = popup.take() {
                     client.destroy_window(&win);
-                } else if let Some(win) = Popup::open(&client, WIDTH, v.height()) {
-                    draw(&win, v, light);
-                    client.present(&win);
-                    popup = Some(win);
+                } else {
+                    // Refresh before sizing the menu, including after hotplug.
+                    let mut current = v;
+                    if current.has_audio {
+                        current.input = audio::input_gain(None);
+                    }
+                    if let Some(win) = Popup::open(&client, WIDTH, current.height()) {
+                        levels = Some(current);
+                        draw(&win, current, light);
+                        client.present(&win);
+                        popup = Some(win);
+                    }
                 }
                 continue;
             }

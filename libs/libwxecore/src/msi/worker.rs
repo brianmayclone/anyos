@@ -1461,7 +1461,7 @@ fn package_path(directory: &str, code: &str, response: &mut Vec<u8>) -> Result<(
 }
 
 fn complete<T: super::staged::Source>(
-    package: super::Package<T>,
+    mut package: super::Package<T>,
     source: Input<'_>,
     op: u16,
     existing: Option<(String, String, String)>,
@@ -1539,6 +1539,7 @@ fn complete<T: super::staged::Source>(
             None => Err(1606),
         };
     }
+    super::registry::shared_assignments(&mut package.registry);
     if verify {
         super::staged::apply(&package, &drive, &selected, source, Mode::Verify, || false)
             .map_err(|_| FAILED)?;

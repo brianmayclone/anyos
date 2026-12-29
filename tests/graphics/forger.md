@@ -38,9 +38,43 @@ Open the map with M, close with M, open it again and press Esc.
 
 The map left the Wood and bread task and five completion messages readable
 on its right. The legend remained clear. Esc returned to Mara’s dialogue.
+
+A second run used a 2048 × 1536 desktop with German text and the same
+800 × 600 window. We launched the game at 100%, 150% and 200% in both
+light and dark mode. For each of the six starts we captured the story,
+pressed M to show the map and pressed Esc to return to the story. The
+“Der letzte Zug” task and the “Nachbarn” completion message stayed to
+the right of the map at all six settings. Esc restored the story panel.
+These checks cover the game content inside the window.
+
 The host test in `forger_places.rs` checks widths from 384 to 1600.
-It also checks centring without a task panel. The VM run did not cover an
-empty task list, a numbered choice or touch input.
+It also checks centring without a task panel.
+
+### Map over a choice and with no open tasks
+
+On 29 December 2026 we tested two synthetic starting positions in the
+same guest version on a 1024 × 768 desktop. Build with `--features scenes`.
+Use `--showcase --fps-log --size=800x600` and one of the following options
+per launch. The software renderer reported `hw=0` and 400 × 300.
+
+- `--story=coal` gives Mara the coal and leaves her question unanswered.
+  Press M, then 1 while the map covers the question. Esc brought back
+  both choices. Pressing 2 then selected the engine (“Die Lok”) and
+  opened the empty house task (“Ein leeres Haus”).
+- `--story=complete` marks all tasks done. Press M. The 384-pixel map
+  started at x=208 in the 800-pixel window, leaving equal margins.
+  With the task panel visible it started at x=136. The same 360 × 226
+  area inside the map matched pixel for pixel in all three captures.
+  In desktop coordinates, compare (198, 217) to (558, 443) before and
+  after pressing 1 with (270, 217) to (630, 443) in the second launch.
+  The right and bottom edges are exclusive.
+
+These scenes exercise keyboard input and layout. They skip campaign
+progression. Touch input remains untested.
+
+The two map starts used the same executable and library listed in the
+[software trench check](#software-trench-check). Both map starts reached
+the frame log.
 
 ## Rain in trenches
 
@@ -49,6 +83,20 @@ empty task list, a numbered choice or touch input.
 `--showcase --fps-log --trench --hour=11`. Each trench is three blocks wide,
 eight long and two deep. Compare the logged water counts and the pictures
 at the start, halfway through and after both layers fill.
+
+Use `--check-trench` in `forger_guest.py` with a scenes build to check
+the first minute automatically. The runner captures the view after the first frame
+report and takes pictures after the 30 and 60 second reports. It requires
+21 samples at three-second intervals. The open trench must start dry,
+reach 24 blocks and finish with 48 without losing water between samples.
+The covered trench must stay dry at every sample. The check allows the
+two layers to fill at different times across runs.
+
+On 29 December 2026 the software run on LXE 0.6.8375
+(`6fe6ecbe7f40`, scenes build `c8d18e2381f2`, libgl `b6507dfb0c5e`)
+reached 24 blocks at 21 seconds and 48 at 39 seconds. All 21 covered
+counts were zero. The three pictures showed the open trench dry, partly
+filled and full. This run used a single local game.
 
 On 28 December 2026, build `83f9fb3da4` ran under VirGL in the x86-64
 anyOS 0.6.7900 VM based on `22acbee0c433`. The open trench held 0 water
@@ -64,10 +112,181 @@ The multiplayer test connects the server and clients in memory. The same
 pit fills and dries on the same ticks with 1,199 distant unloaded digs.
 Unloading a bank pauses the calculation until the bank returns.
 
+A separate host test keeps all 1,200 pits loaded. At 60 steps per second,
+four more pits receive water on each step. Rain stops halfway through
+the five-second round. The last pit records 2.5 seconds of rain and five
+seconds of loss on stone. A second test fills a closed 12 × 8 layer,
+then extends it by one cell without opening the rim. All 97 cells drain
+even as rain continues.
+
 Only newly excavated ground participates. The simulation visits up to four
 cells per step and considers up to 96 connected cells per layer. Larger
 open areas drain. Water rises in whole blocks up to four deep. Frost
 pauses the cycle. This does not add a walkable ice surface to a trench.
+
+### Software trench check
+
+On 29 December 2026 two fresh offline guests on `22acbee0c433`
+(anyOS 0.6.7900, four vCPUs, 4 GiB) ran Forger `0b56d483b1` with
+`scenes`. Use a 1024 × 768 desktop, `--software` and game options
+`--showcase --fps-log --trench --hour=11 --size=800x600`.
+
+| Input | SHA256 |
+| --- | --- |
+| Forger executable supplied to the overlay | `1eeccbc3c71d4412af09a6dd36dab6af017e5be71447a00eafedef0b8c119bf7` |
+| `/Libraries/libgl.so` read from the base image | `cdfe836af85e3d9a1ddc4812d44a84175a82e663f7f1fa13121f2a6a712e3e01` |
+
+Both runs regenerated materials, loaded libgl at `0x04ae5000` and
+reported zero water blocks in each trench at 0 s. After the first draw
+messages, two graphics workers in the first run and three in the second
+reported signal 139, as did Forger. All reports gave `0x104448000` as
+the instruction pointer. The first fault lines at 33,808 and 34,797 ms
+of guest uptime contain interleaved output. Neither run reached the
+first frame log. Neither run measured water levels beyond 0 s.
+The earlier VirGL result used a different game build.
+
+#### Fragment shader entry fault (#2611)
+
+The same software run with `--pond` in place of `--trench` and a run
+with both switches omitted also stopped at `0x104448000` before the
+first frame log. The guests used VirtIO GPU `1af4:1050` without 3D.
+
+Keeping the guest, trench, textures and executable above, we changed
+only libgl. With the library from the 0.6.8350 trial, the first readable
+fault at 40,947 ms had RIP and fault address `0x104448000`, error
+`0x15` and page table entry `0x8000000111120067`. The page was present
+with execution disabled.
+
+A diagnostic build logged program 5's fragment shader at that exact
+address with 47,032 bytes of code in a 65,536-byte allocation. At
+41,188 ms the instruction fetch failed at offset zero, before crossing
+a page boundary. No shader disposal was logged before the fault.
+
+| libgl build | SHA256 |
+| --- | --- |
+| 0.6.8350 trial | `e70d77a93eb1c82027609a805e96798484feb26d17ab5b452687c1c63ef09727` |
+| Diagnostic | `e43358d5e2966be411ca216e7384112b503ed9f544450c0e8f90d28266eb1c83` |
+| Separate executable shader pages | `b6507dfb0c5ea32e5781f5b9a389b60a83ad0bef5dde60e423be5f6a7335e13c` |
+
+With separate executable pages, Forger still regenerated materials.
+The 47,032-byte fragment shader compiled. The first frame log showed 47 FPS at 400 × 300 with `hw=0`.
+The guest produced 67 frame logs without a crash. The open trench held
+24 water blocks at 24 s and 48 from 42 s through 72 s. All 25 samples
+of the covered trench reported zero.
+
+#### Release file comparison
+
+We used fresh overlays of the same `22acbee0c433` base. We replaced
+the kernel with the 0.6.8350 trial kernel and supplied all five trial
+textures. We verified these inputs against the release manifest. Both
+scenes read `materials.tex` successfully. The remaining system came
+from the older guest, so this check does not cover booting the full ISO.
+
+| Trial input | SHA256 |
+| --- | --- |
+| Kernel | `a447d2556ea7e8f8bcdf338207eff6e7b36f04b0650bff25259bf6419844d592` |
+| Trial Forger executable | `1ef05f45e3d9df72221e2a037f664559128b987ce5756b69076befc277a54e79` |
+
+For each row we changed only libgl from the trial version to the
+separate code pages build above (libgl commit `01fb29d60260`).
+Both libraries reported a 47,032-byte fragment shader.
+
+| Forger and options | Trial libgl | Updated libgl |
+| --- | --- | --- |
+| Scenes executable with the trench options above | Instruction fetch failed at `0x101648000` before the first frame log | 70 frame logs. The open trench held 24 water blocks at 21 s and 48 from 42 s through 72 s. All 25 covered samples were zero. |
+| Trial executable with `--showcase --fps-log --hour=11 --size=800x600` | Instruction fetch failed at `0x101848000` before the first frame log | 16 frame logs and a visible shoreline with the game controls. |
+
+Both updated runs used software rendering at 400 × 300. Each reported
+0 FPS once after rendering one frame in more than a second. The trench
+run took 1,498 ms for that frame and reported 47 FPS next. The shoreline
+run took 1,410 ms and then reported 44, 58, 57 and 54 FPS. The cause
+of these delays remains open.
+
+#### Shared guest 0.6.8375
+
+We repeated the trench pair on the newer shared LXE base
+`6fe6ecbe7f40` with its own kernel, the same scenes executable and
+the same five texture hashes as the trial. Both runs loaded
+`materials.tex`. With the base libgl (SHA256
+`c2b8d0491e71b7468da015ec27bba7df1cbd0c26f10d8ca88136859b5a423196`),
+three reports showed signal 139 at `0x101648000` before the first
+frame log. Replacing only libgl with the same updated build produced
+71 software frame logs. The open trench reached 24 water blocks at 21 s
+and held 48 from 42 s through 72 s. All 25 covered samples were zero.
+
+## Fast and Balanced on the CPU (#2303)
+
+On 29 December 2026 we ran the same riverside view in two fresh overlays
+of LXE guest 0.6.8375 (`6fe6ecbe7f40`, VirtIO GPU `1af4:1050`). Both
+used the five base textures, libgl from #2611 (SHA256
+`b6507dfb0c5ea32e5781f5b9a389b60a83ad0bef5dde60e423be5f6a7335e13c`)
+and the same Forger build with the `scenes` feature (SHA256
+`3cd987a8eec74783acecb10d7f906e5a0f75de7826fd3b882190fccdb0ecb58c`).
+
+Run `tests/graphics/forger_guest.py` with `--software --series 5 --seconds 7`
+and `--options "--showcase --fps-log --seed=164 --hour=11 --size=800x600"`.
+For the second run add `--quality=fast` inside the options string. Check
+`fog_dist` in the first draw report to distinguish the presets. Both
+used software rendering (`hw=0`) at 400×300 in the 800×600 window.
+
+| Preset | fog_dist | Frames | Elapsed (ms) | Mean FPS | Intervals below 30 FPS | Longest frame (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Balanced (default) | 38 | 1,662 | 43,481 | 38.22 | 6 of 40 | 2,115 |
+| Fast | 26 | 2,022 | 40,431 | 50.01 | 1 of 40 | 392 |
+
+Each mean divides total frames by total elapsed seconds across all 40
+game reports. Balanced includes one frame in 2,004 ms logged as 0 FPS.
+The desktop reported stalls of 2,032 and 1,950 ms during the two longest
+Balanced intervals. Fast averaged above the 30 FPS target but dropped to
+28 frames in 1,062 ms in one interval. One run per preset with a stationary
+camera leaves sustained performance during movement and the effect of
+host load open.
+
+### Walking at the river
+
+Use the same overlays and inputs as above with `--software --check-fast-walk`
+in place of the series and options arguments. This check selects Fast and
+sets `--quiet=20`. After the first frame report it sends W, S, W and S for
+2.3 seconds each at five-second intervals. It uses only the 20 buffered
+game reports between the quiet markers and takes the picture afterwards.
+The check requires movement of more than half a block in both directions
+on the same horizontal axis. It reports slow intervals without imposing a
+frame rate threshold on shared hosts.
+
+On 29 December 2026 the player reached Z −9.20, returned to 0.45, reached
+−9.32 and returned to 0.29. Of 19 consecutive position changes, 11 exceeded
+half a block along Z. The guest rendered 900 frames in 20,159 ms, averaging
+44.65 FPS including pauses between keys. The longest frame took 67 ms.
+One interval fell just below 30 FPS with 30 frames in 1,002 ms. This
+short walk leaves sustained performance across other terrain open. The
+stationary runs above kept logging enabled, so the timings also differ in
+how the guest handled serial output.
+
+### Open-world tour
+
+With the same seven input files and LXE base, use
+`--software --check-fast-tour` instead of the walk. This selects Fast,
+seed 164, hour 11 and `--land=1 --tour --quiet=40`. The camera jumps to a
+stop every four seconds. The check requires at least three distinct X/Z
+positions. Both Fast checks verify elapsed times against consecutive
+timestamps starting with the warm-up report and check each integer FPS
+value against the frame count and duration.
+
+On 29 December 2026 the software path (`hw=0`, 400×300) recorded nine
+distinct horizontal positions. We compared the X/Z pair at the end of
+each interval with the preceding report, including the warm-up position
+for the first comparison. Only the 40 buffered intervals count toward FPS.
+
+| X/Z compared with previous report | Intervals | Frames | Elapsed (ms) | Mean FPS | Longest frame (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Changed | 10 | 578 | 10,068 | 57.41 | 44 |
+| Unchanged | 30 | 1,701 | 30,228 | 56.27 | 61 |
+| All | 40 | 2,279 | 40,296 | 56.56 | 61 |
+
+The lowest interval reported 39 FPS. Individual frames took up to 61 ms,
+so the interval rates alone cannot establish smooth frame pacing. The
+final screenshot shows a village. The coordinates do not identify the
+region at every stop or isolate the cost of loading terrain.
 
 ## Host checks
 
@@ -141,6 +360,134 @@ In the backpack, craft one log into four planks, two stones into two bricks, thr
 The client and server share the world snapshot and compact block encoding in `libs/libforger/src/snapshot.rs`. The app converts snapshots and the world index to JSON in `save/format.rs`. Only `save.rs` chooses paths, keeps the original before upgrading an older save, and asks `files` to replace a file. The host test `forger_saves` covers the old block list, format 2, backups and rejected files. Set `WORLDS` to a comma-separated list of additional saves to exercise them in memory.
 
 Launch without `--showcase` for the persistent world test. Create a named world with **Überleben** enabled. Verify empty initial supplies, gravity, fall damage, health recovery on land and the air meter underwater. A rescue returns the player to the starting area and retains the inventory. Mine two blocks and move beyond several chunk boundaries. Return to the hole, save via Esc and reopen the same world. Check the edits, position, mode and inventory. Older saves without a mode load in building mode.
+
+#### World format checks
+
+Forger expects a JSON object. A missing `format` field identifies a
+legacy world. If present, its parsed numeric value must equal a supported
+version. The host test also covers `1.0` and `2e0`, checks that only legacy
+worlds get an original copy and verifies that rejected inputs leave no
+extra files.
+
+Use a disposable guest overlay for this check. The `scenes` build tries
+to save each world it opens. Put one synthetic `world.json` per ID under
+`/.forger/worlds/<id>/` in the test guest and run
+`--showcase --fps-log --open=wide,part,empty,zero,array,newer,two,alt04`.
+Use `{"format":4294967298,"seed":42,"blocks":"-3,68,2,1;"}` for `wide`.
+Replace the version with `2.5`, `null`, `0`, `3` and `2` for `part`, `empty`,
+`zero`, `newer` and `two` respectively. Use `[]` for `array` and a legacy
+world with an unversioned list of block edits for `alt04`.
+
+On 29 December 2026 two fresh LXE overlays of `6fe6ecbe7f40` (0.6.8375,
+software graphics) used identical world files, textures and libgl. Before
+#2634, Forger opened and rewrote the first five inputs. After the change
+it refused all five. Both builds refused version 3. In each rejected
+case the guest compared the original file with the bytes read back after
+the save attempt and reported `opened=false` and `untouched=true`.
+Both builds opened and saved version 2 and the unversioned world.
+The latter had 2,500 block edits and a byte-identical backup. All seven
+host tests passed, including an exact comparison of the 2,500 edits after
+saving and reloading in memory.
+
+A third overlay ran `--open=one,one,two,two,alt04,alt04` in one process.
+For `one`, use version 1 with a single entry in `modifications` at
+`(-3,68,2)` with block ID 1. Both versions 1 and 2 retained that edit
+(hash `a5389620`). The legacy world retained 2,500 edits (hash
+`9e7b5e45`) and an inventory total of 558. For version 1 and the unversioned
+world, `copy=true` on first open compares the backup with the original
+bytes. On reopening, `copy=false` compares that backup with the converted
+file. The host test separately verifies preservation of the first backup.
+
+#### Legacy world backups
+
+Before converting a format 1 world, Forger writes `world.format1.json`
+and reads it back. A previous backup can differ from the current save.
+Forger accepts it if it still loads in the original format. If the path
+is blocked or the backup cannot be read as a legacy world, loading stops
+before the game receives a writable snapshot.
+
+To reproduce #2638, use separate copies of the `one` fixture above. At
+the backup path put a directory containing a file, an empty file, a file
+ending after `{"format":1,"seed":` or an earlier valid world. Include a
+world without a backup and a format 2 control. Use `--showcase --fps-log`
+with `--open=` and a comma-separated list of the IDs. Repeat each blocked
+ID twice to check that retrying still leaves the original bytes intact.
+
+On 29 December 2026 the original build on LXE 0.6.8375
+(`6fe6ecbe7f40`, software graphics) rewrote the 69-byte world as 4,925
+bytes when a directory blocked its backup. In a fresh overlay with the
+updated build, both attempts left all 69 bytes unchanged. The empty
+and truncated backup cases also returned `opened=false untouched=true`
+on both attempts. With a free backup path, the first save kept an exact
+copy and the converted world reopened with edit hash `a5389620`. The
+earlier valid backup and format 2 controls both allowed saving.
+
+All ten host tests passed. They separately checked that the earlier
+backup stayed byte-identical, that a write failure allowed a later retry
+and that a read error after writing prevented conversion. The guest cases
+used prepared files and directories. They did not simulate a power loss
+or concurrent writers.
+
+For a keyboard check, list two copies of the legacy world in
+`worlds/index.json`. Block the backup path of the first with a directory
+and leave the second free. On the same guest and build, starting with
+`--fps-log --size=800x600`, Enter opened **Worlds** and three Tab presses
+selected the first world. Two presses of Enter each produced a backup
+error in the log. The list stayed open with “The world could not be
+loaded.” Down selected the second world. The message remained visible
+until Enter opened that world and the **Look around** tutorial appeared.
+This checks recovery by choosing another world in the same process.
+
+A separate guest on the same base checked recovery of the **same world**.
+For ID `short`, place the 19-byte truncated backup above beside the
+69-byte format 1 world. Run `--showcase --fps-log --open=short,short`.
+Both attempts left all 69 bytes unchanged. After Alt+F4 (exit 0), move
+the truncated backup aside in the guest and repeat the command.
+
+The second process kept a byte-identical copy before conversion and
+reopened the 4,921-byte save. Both successful reads reported one edit
+with hash `a5389620`. On the second read, `copy=false` compares the
+original backup with the converted save. This test used one VM session
+and an explicit rename. Forger did not remove the damaged backup.
+
+The separate Forger port at `ef848931c532` imported the complete anyOS
+source selection from `5439f8562811` with `tools/fetch_anyos.py --from`.
+The port's file adapter returns `std::io::Result`, so its missing-file
+check uses `ErrorKind::NotFound`. Both offline checks passed with warnings.
+
+```sh
+cargo check --offline --locked --target x86_64-unknown-linux-gnu -p forger -p forger_server
+cargo check --offline --locked --target wasm32-wasip1-threads -p forger --no-default-features --features native
+```
+
+The keyboard test ran on anyOS. The Linux client and WebAssembly checks
+cover compilation only.
+
+#### Linux server backup and restart
+
+Build the same imported tree with `cargo build --offline --locked --target
+x86_64-unknown-linux-gnu -p forger_server`. In the private test copy we
+restricted the platform adapter to loopback and disabled broadcasts.
+The three save and file modules matched the compilation checks above.
+
+Give each case a fresh home and index one world named `Fixture`. Start
+`forger-server --world=Fixture --port=25479` twice per home, keeping
+the files between starts. For each successful start, send `--after=1
+--tell=save` and then `--after=1 --tell=stop` from the same home.
+
+On 29 December 2026 both starts exited 1 for each of five format 1
+backup failures. The backup path held a directory with a sentinel, a
+32-byte prefix, an empty file or a file with mode 000. In the fifth case
+the path was free but the world directory had mode 0555. Each attempt
+left the 69-byte source and existing backup contents intact. The separate
+format 4294967298 case also exited 1 twice and kept all 53 bytes.
+
+With a free writable path the server kept an exact copy of the format 1
+world. With a valid earlier backup (seed 72) it preserved that copy while
+converting the seed 71 world. The format 2 control created no backup.
+All six successful starts exited 0. Each saved world contained the
+format 2 edit `-3,68,2,1;` and matched its own first save byte for byte
+after the second stop. These were separate processes on one host.
 
 #### Terrain, trees and ground cover
 
@@ -548,6 +895,33 @@ extra steps, so it stays with the clock.
 `forger_lava` how lava flows, cools, burns and meets water, and a whole eruption.
 `forger_net.rs` checks that a guest goes to a volcano and sees it erupt.
 
+### Detached lava (#2653)
+
+With `scenes`, run `--showcase --fps-log --spill --hour=17 --size=800x600`.
+At two seconds three individual lava blocks drop into stepped channels.
+Water borders the last channel. Check the sum of `liquid` and `basalt`
+in every spill report from that point onward. It should stay at three
+through cooling. The advance is the furthest horizontal displacement
+across the channels, in blocks.
+
+In the original simulation the very first step turned one falling block
+into two and a stack of three into four. Four host cases now count lava
+and basalt at each of 450 steps. They cover a staircase, a stack meeting
+water, cutting a channel and isolating a pocket on an active slope.
+The stack must produce exactly one hiss. The existing steam effect
+requires at least 20 spray units per burst.
+
+This is a whole-block model. Natural lakes and craters remain sources.
+Supply links and time left before hardening are local to the running
+simulation. Saves retain block changes.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40, software rendering with libgl from
+01fb29d60260), all 25 samples from 2 through 80 seconds accounted for
+three blocks. The first basalt appeared next to water at 7 seconds.
+The furthest drop advanced eight blocks by 8 seconds. The first reports
+with two and three basalt blocks came at 35 and 50 seconds respectively.
+The snapshots show the deposits. They do not resolve the steam burst.
+
 ## Hunting
 
 `--showcase --hunt` stands before a herd of deer and boars, draws the bow with the
@@ -758,7 +1132,22 @@ garbage. In anyOS: `--company --join=127.0.0.1 --password=Eikdal1903` starts a
 server with a password and joins it; any other password is turned away.
 `forger_retry` checks when a guest calls again after a broken connection. In
 anyOS: `--outage --join=127.0.0.1` kills the server after 26 seconds and starts
-it again five seconds later; the guest has to come back without help.
+it again five seconds later. The guest has to come back without help.
+
+Run `forger_guest.py --software --check-outage` with a scenes build in
+a fresh overlay. The test sends no input between the two connections.
+It checks that both servers accept the same player name on port 25733
+and that the client reports an in-game frame interval after the second
+join. The server process stops abruptly in this scenario. An orderly
+shutdown returns the guest to the title menu instead.
+
+On 29 December 2026 both Outage servers accepted the same guest in an
+offline LXE VM (0.6.8375, `6fe6ecbe7f40`, software rendering, scenes
+build `c8d18e2381f2`, libgl `b6507dfb0c5e`). After the second join the
+client showed “Connected again.” The in-game flag stayed set during
+the interruption, so the frame reports alone cannot confirm a connection.
+All four host tests in `forger_retry.rs` passed. This run checks loopback
+recovery only. It does not check recovery of unsaved changes.
 
 `--crowd=14 --join=127.0.0.1 --password=Eikdal1903` starts a server and
 fourteen guests over real connections. They walk, write, break off in the
@@ -802,3 +1191,27 @@ In anyOS, `--together --join=127.0.0.1` starts a server with the campaign and
 joins it as a guest. The guest walks to Jorin and brings ore and coal, the task
 is done and the next one begins. Then the server gets the order to stop, and a
 second one has to open the same port and know the tasks that are done.
+
+On 29 December 2026 a single offline LXE guest (0.6.8375, `6fe6ecbe7f40`,
+software rendering, scenes build `c8d18e2381f2`, libgl `b6507dfb0c5e`)
+ran this check with `--showcase --fps-log --size=800x600` added. The
+first Eikdal server started with one completed task. The guest reported
+60 coal at 21 seconds and zero at 24 seconds. The screen showed
+“Task done: An engine without rails” and listed “Below the ground”.
+
+The first server saved and exited with status 0. The next server opened
+Eikdal on the same port (25733) and reported two completed tasks in
+chapter 1. This verifies the count after a server process restart.
+The client returned to the title menu with “The server is closing.”
+No second join was observed in that run.
+
+A fresh guest with the same seven input hashes repeated the scenario.
+Once the second server was serving Eikdal, we opened **Play together**
+from the title menu (Down twice, Enter), pressed Tab, typed `127.0.0.1`
+and pressed Enter. Both servers logged a join under the same player name.
+The first client report after rejoining (96 s) had no story yet. At
+99, 102 and 105 seconds the three open tasks matched the list at 24 and
+51 seconds, as did the player position and zero coal. The screen showed
+**Wood and bread**, **Below the ground** and **The great fish**. Escape
+opened the pause menu and confirmed guest status. The client stayed
+running throughout. This checks manual rejoining over loopback.

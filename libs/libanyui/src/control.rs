@@ -382,6 +382,8 @@ pub struct ControlStyle {
     pub plain_list: bool,
     pub flat: bool,
     pub mark: u32,
+    pub trailing_icon: bool,
+    pub shadow_inset: u32,
 }
 
 impl ControlStyle {
@@ -402,6 +404,8 @@ impl ControlStyle {
             STYLE_PLAIN_LIST => self.plain_list = value != 0,
             STYLE_FLAT => self.flat = value != 0,
             STYLE_MARK => self.mark = value,
+            STYLE_TRAILING_ICON => self.trailing_icon = value != 0,
+            STYLE_SHADOW_INSET => self.shadow_inset = value.min(32),
             _ => {}
         }
     }
@@ -426,6 +430,10 @@ pub const STYLE_PLAIN_LIST: u32 = 13;
 pub const STYLE_FLAT: u32 = 14;
 /// Symbol in front of a caption, see `controls/mark.rs`. Zero hides it.
 pub const STYLE_MARK: u32 = 15;
+/// Put the icon after an IconButton caption.
+pub const STYLE_TRAILING_ICON: u32 = 16;
+/// View inset reserved for a soft shadow, in logical pixels.
+pub const STYLE_SHADOW_INSET: u32 = 17;
 
 impl Default for TextStyle {
     fn default() -> Self {

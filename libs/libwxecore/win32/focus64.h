@@ -4,7 +4,8 @@
 // caller and is sent here, outside the queue lock.
 DISPATCH_IMPORT uintptr_t WxeSetFocus(uintptr_t);
 // The focus in the top-level window of the given window. 0 stands for the
-// newest one of the thread, which can be a hidden helper.
+// thread's foreground surface, or its only visible one during activation.
+// Otherwise prefer the last focus request, then the newest live surface.
 DISPATCH_IMPORT uintptr_t WxeGetFocus(uintptr_t);
 typedef struct {
     u32 tid;
@@ -53,8 +54,10 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     enter();
     FocusState *f = focus_state();
     uintptr_t told = f ? f->told : 0;
+    if (old != h) wxe_pointer_blur(old);
     if (f) f->told = h;
     leave();
+    if (old && old != h) wxe_sync_hidden(0, 0);
     if (h == old && told == h) return old;
     if (told && told != h && IsWindow(told)) SendMessageW(told, 8, h, 0);
     // The handler may have moved the focus or destroyed the new window.
@@ -64,7 +67,9 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     leave();
     if (!current) return old;
     if (h && !IsWindow(h)) return fail(1400);
-    if (h) WxeSetFocus(h);
+    // NULL selects the same surface as an unaddressed query. Release native
+    // focus only if that surface still reports the control we just left.
+    if (h || (old && WxeGetFocus(0) == old)) WxeSetFocus(h);
     uintptr_t host = WxeGetFocus(h);
     enter();
     if ((f = focus_state())) f->kept = host != h, f->host = host;

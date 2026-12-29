@@ -8,7 +8,8 @@ an image: scripts/build_axe_tree.py takes the finished part, see prebuilt.py.
 scripts/android/README.md says how to make a new one. Then these name its place:
   ANYOS_ANDROID_SOURCE    sources with the changes of scripts/android
   ANYOS_ANDROID_OUTPUT    target/product/axe of the build output
-  ANYOS_ANDROID_WITHOUT   codecs to leave out: aac,aacenc,avc,hevc,amr
+  ANYOS_ANDROID_WITHOUT   codecs to leave out of aac,aacenc,avc,hevc,amr.
+                          The default avc,hevc,amr is what anyOS offers.
 """
 import inspect
 import os
@@ -20,6 +21,7 @@ import sys
 from zipfile import ZipFile
 
 import android_licenses
+import android_private
 import axe_start_image
 import build_axe_tree as axe
 import prebuilt
@@ -35,7 +37,7 @@ PROFILES = ("art/build/boot/boot-image-profile.txt", "frameworks/base/boot/boot-
 
 
 def without():
-    chosen = sorted(filter(None, os.getenv("ANYOS_ANDROID_WITHOUT", "").split(",")))
+    chosen = sorted(filter(None, os.getenv("ANYOS_ANDROID_WITHOUT", "avc,hevc,amr").split(",")))
     if unknown := set(chosen) - set(CODECS):
         raise SystemExit(f"Unknown codecs: {', '.join(sorted(unknown))}")
     return chosen
@@ -51,7 +53,7 @@ def boot_jars():
 def name():
     recipe = sorted(p for p in RECIPE.rglob("*") if p.is_file() and p.suffix != ".md")
     return "android-" + axe.key(RELEASE, *map(inspect.getsource, (modules, collect, complete, leave_out, start_image, licenses)),
-                                *map(inspect.getsource, (axe.assemble, axe.tidy, android_licenses)), *without(), *boot_jars(),
+                                *map(inspect.getsource, (axe.assemble, axe.tidy, android_licenses, android_private)), *without(), *boot_jars(),
                                 axe.RUNTIME / "ld.config.txt", *recipe)
 
 
@@ -233,10 +235,12 @@ def build(work, out, jobs=6):
     complete(output, tree)
     for codec in without():
         leave_out(tree, codec)
+    identifiers = android_private.clean(tree, source, output)
     start_image(source, root, tree, work, jobs)
     axe.tidy(tree)
     (out / "licenses").mkdir()
     licenses(source, output, out / "licenses")
+    android_private.check(out, identifiers)
 
 
 def main():

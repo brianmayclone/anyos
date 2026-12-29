@@ -76,9 +76,14 @@ pub struct GameState {
     pub deal: Option<(crate::life::village::Speech, u32)>,
     pub goals: crate::goals::Goals,
     /// The story, in a world that has one.
+    pub intro: Option<crate::intro::Intro>,
     pub campaign: Option<crate::campaign::Campaign>,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
+    /// What somebody of the story calls out.
+    pub called: Option<crate::voices::Called>,
+    /// Help for whoever gets stuck in the story.
+    pub advice: crate::advice::Advice,
     /// The first steps of somebody new.
     pub lessons: crate::lessons::Lessons,
     /// How often it was said how a lift works.
@@ -220,8 +225,11 @@ impl GameState {
             diary: None,
             deal: None,
             goals: crate::goals::Goals::default(),
+            intro: None,
             campaign: None,
             goals_in: 0,
+            called: None,
+            advice: Default::default(),
             lessons,
             lift_hints: 0,
             chat: None,
@@ -363,7 +371,6 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
-    crate::theatre::greet(s);
 }
 
 /// Meshes of all land that is there.
@@ -386,6 +393,8 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.backpack = false;
     s.lab = None;
     s.orders = false;
+    s.called = None;
+    s.advice = Default::default();
     s.deal = None;
     s.sheet = None;
     s.diary = None;
@@ -423,7 +432,8 @@ pub fn enter_as_guest(s: &mut GameState, survival: bool, pos: crate::math::V3) {
 
 /// Everything of the world and the player that is kept.
 pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
-    if s.current_world_id.is_empty() || !s.in_world {
+    // A new campaign is already on disk. A film has no game progress to save.
+    if s.intro.is_some() || s.current_world_id.is_empty() || !s.in_world {
         return None;
     }
     let helper = s.sim.life.creatures.iter().find(|c| {

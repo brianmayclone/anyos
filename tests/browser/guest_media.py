@@ -47,17 +47,40 @@ def stage(args):
     return disk
 
 
+def check_buffer_holds(log, indexed_mp4):
+    tracks = {b"/audio.webm", b"/video.mp4" if indexed_mp4 else b"/video.webm"}
+    holds = re.findall(rb"clip-held (\S+) (\S+) (\S+)", log)
+    check(len(holds) == 2 and {track for _, _, track in holds} == tracks,
+          "expected one buffering check per track")
+    for start, end, track in holds:
+        check(re.fullmatch(rb"\d+(?:\.\d+)?", start) and 2 < float(start) < 4 and start == end,
+              f"invalid buffering clock for {track.decode('ascii')}: {start!r} to {end!r}")
+
+
+def check_pause_audio(samples):
+    # Allow for capture buffering by collecting 400 ms for a 300 ms minimum.
+    frames, partial = divmod(len(samples), 2)
+    check(not partial, "incomplete AC97 stereo frame during pause")
+    check(frames >= 14_400, f"short AC97 pause capture: {frames} frames, need 14400 at 48 kHz")
+    peak = max(map(abs, samples))
+    print(f"Pause check: {frames} AC97 stereo frames, peak {peak}")
+    check(peak <= 100, "non-silent output during pause")
+
+
 def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
-        samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
+        samples = array.array("h", wav.readframes(wav.getnframes()))
+    if silent_autoplay:
+        frames, partial = divmod(len(samples), 2)
+        check(not partial and frames >= 5.9 * 48000, "missing muted PCM packets")
+        peak = max(map(abs, samples))
+        print(f"Muted AC97 capture: {frames} stereo frames, peak {peak}")
+        check(peak <= 100, "script unmuted autoplay without a click")
+        return
+    samples = samples[::2]
     # Remove silence due to AC97 startup and shutdown only.
     active = [i for i in range(0, len(samples), 480) if max(map(abs, samples[i:i+480])) > 100]
-    if silent_autoplay:
-        check(len(samples) >= 5.9 * 48000, "missing muted PCM packets")
-        check(not active, "script unmuted autoplay without a click")
-        print("Verified silent AC97 playback without user activation")
-        return
     if volume:
         # Measure well inside each plateau so the JS update interval and
         # prequeued device buffer do not affect the amplitude comparison.
@@ -95,7 +118,8 @@ def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False, indexed_mp4=False):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False, indexed_mp4=False,
+               retry_play=False):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -115,24 +139,32 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     const v = document.querySelector("video");
                     console.log("clip-empty", v.readyState === v.HAVE_NOTHING,
                                 v.networkState === HTMLMediaElement.NETWORK_EMPTY, Number.isNaN(v.duration));
+                    let starts = 0;
                     const readiness = [];
                     for (const stage of ["loadedmetadata","loadeddata","canplay"]) {
                         v.addEventListener(stage, () => readiness.push(stage));
                     }
                     v.addEventListener("playing", () => {
+                        starts++;
                         console.log("clip-loaded", readiness.join(","), v.readyState >= v.HAVE_CURRENT_DATA);
                         console.log("clip-source", v.currentSrc.startsWith("blob:") ?
                             v.currentSrc === v.src : v.currentSrc === location.origin + "/media.webm");
                     });
                     v.addEventListener("click", () => {
+                        console.log("clip-click", v.paused, v.currentTime, starts);
                         v.play().then(() => console.log("clip-start", v.paused));
                     });
-                    v.addEventListener("timeupdate", () => console.log("clip-time", v.currentTime));
+                    v.addEventListener("timeupdate", () => {
+                        console.log("clip-time", v.currentTime, v.duration);
+                        if (Number.isFinite(v.duration) && v.currentTime > v.duration)
+                            console.log("clip-past-end", v.currentTime, v.duration);
+                    });
                     v.addEventListener("ended", () => {
                         const q = v.getVideoPlaybackQuality();
                         console.log("clip-frames", v.videoWidth, v.videoHeight,
                                     q.totalVideoFrames, q.droppedVideoFrames);
-                        console.log("clip-end", v.paused, v.currentTime);
+                        console.log("clip-end", v.paused, v.currentTime, v.duration,
+                                    Number.isFinite(v.duration) && v.currentTime <= v.duration);
                     });
                     console.log("clip-ready", v.canPlayType("video/webm"));
                     </script>"""
@@ -250,7 +282,7 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                                 setTimeout(() => {
                                     const held = v.currentTime;
                                     setTimeout(() => {
-                                        console.log("clip-held", held, v.currentTime);
+                                        console.log("clip-held", held, v.currentTime, url);
                                         releaseTail();
                                     }, 300);
                                 }, 3700);
@@ -304,6 +336,12 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                                 return;
                             }
                     """)
+                if retry_play:
+                    body += b"""<script>
+                    v.addEventListener("error", () => console.log("clip-media-error"));
+                    v.play().then(() => console.log("clip-unexpected-start"), e =>
+                        console.log("clip-blocked", e.name, v.paused, v.error === null, v.currentTime));
+                    </script>"""
                 if silent_autoplay:
                     body += b"""<script>
                     v.muted = true;
@@ -328,7 +366,7 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     v.addEventListener("seeked", () => {
                         console.log("clip-seeked", v.paused, v.currentTime);
                         setTimeout(() => console.log("clip-still", v.paused, v.currentTime), 200);
-                        setTimeout(() => console.log("clip-still-end", v.paused, v.currentTime), 500);
+                        setTimeout(() => console.log("clip-still-end", v.paused, v.currentTime), 600);
                         setTimeout(() => v.play().then(() => console.log("clip-resumed", v.paused)), 800);
                     });
                     </script>"""
@@ -357,6 +395,68 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
             thread.join()
 
 
+def check_fullscreen(args):
+    full, restored, resized = [
+        Image.open(args.output / f"verify-{name}.png").convert("RGB")
+        for name in ("fullscreen", "windowed", "resized")]
+    # The 16:9 test pattern fills the width of the 4:3 screen.
+    for y in (40, 720):
+        check(max(full.crop((0, y, 1024, y + 1)).convert("L").getextrema()) < 12,
+              "expected black fullscreen letterboxing")
+    for x in (24, 1000):
+        check(max(full.getpixel((x, 250))) > 180, "video did not reach screen edge")
+    check(restored.getpixel((888, 250))[1] > 170, "video missing after Escape")
+    check(ImageChops.difference(restored, resized).crop((878, 66, 951, 104)).getbbox(),
+          "resize after fullscreen did not move the browser border")
+
+
+def check_motion(args):
+    shots = ("fullscreen", "fullscreen-later") if args.fullscreen else (0, 1)
+    a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
+    diff = ImageChops.difference(a, b).convert("L").histogram()
+    check(sum(diff[30:]) > 2000, "no visible motion")
+
+
+def check_quality(args, match, pause_samples=None):
+    """Report independent failures together once the guest capture is complete."""
+    failures = []
+
+    def require(ok, message):
+        if not ok:
+            failures.append(message)
+
+    shown, dropped, duration, frames, gap = map(int, match.groups())
+    require(5900 <= duration <= 6100, "playback duration mismatch")
+    if args.seek:
+        require(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
+        require(dropped <= 2 and gap <= 100, "stutter outside seek")
+    else:
+        require(shown + dropped == (360 if args.loop else 180) and dropped <= 2, "video frame loss")
+        if args.stall:
+            # The page withholds the data for at least 300 ms.
+            require(300 <= gap <= 2200, "expected one buffering pause")
+        else:
+            require(gap <= 100, "video stutter")
+        require(frames == (576000 if args.loop else 288000), "audio frame count mismatch")
+
+    for name, verify in [
+        ("fullscreen", check_fullscreen if args.fullscreen else None),
+        ("motion", check_motion),
+        ("AC97 pause", (lambda _: check_pause_audio(pause_samples)) if args.seek else None),
+        ("AC97", lambda opts: check_audio(opts.audio_capture, opts.seek, opts.stall,
+                                          opts.volume, opts.silent_autoplay, opts.loop)),
+    ]:
+        if verify is None:
+            continue
+        try:
+            verify(args)
+        except (RuntimeError, OSError, EOFError, wave.Error) as error:
+            failures.append(f"{name}: {error}")
+        else:
+            print(f"{name} passed")
+    check(not failures, "; ".join(failures))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", choices=["current", "clean", "lxe"], default="current")
@@ -383,7 +483,9 @@ def main():
                         help="Enter an already playing video through a trusted DOM click")
     parser.add_argument("--loop", action="store_true", help="Repeat once, disable loop in seeked and verify both passes")
     parser.add_argument("--indexed-mp4", action="store_true",
-                        help="Play indexed fragmented H.264 with a WebM Opus track before fetching the tail")
+                        help="Play indexed fragmented H.264 with a WebM Opus track before appending the final bytes")
+    parser.add_argument("--retry-play", action="store_true",
+                        help="Check that a denied audible play can be retried on click")
     args = parser.parse_args()
     args.progressive |= args.indexed_mp4
     if args.loop:
@@ -404,7 +506,9 @@ def main():
         parser.error("--stall and --seek measure separate interruptions")
     args.progressive |= args.stall
     args.mse |= args.late_end or args.seek or args.progressive
-    args.javascript |= args.mse or args.fullscreen or args.volume or args.silent_autoplay
+    if args.retry_play and (args.mse or args.silent_autoplay or args.fullscreen or args.volume or args.loop):
+        parser.error("--retry-play requires the ordinary embedded clip")
+    args.javascript |= args.retry_play or args.mse or args.fullscreen or args.volume or args.silent_autoplay
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
@@ -413,7 +517,7 @@ def main():
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
                              args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay,
-                             args.page_fullscreen, args.blob, args.loop, args.indexed_mp4)
+                             args.page_fullscreen, args.blob, args.loop, args.indexed_mp4, args.retry_play)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -422,6 +526,9 @@ def main():
             guest.key("ret")
             if args.embedded:
                 guest.wait(rb"clip-ready maybe" if args.javascript else rb"mark_interactive_no_blocking_scripts", 30)
+                if args.retry_play:
+                    guest.wait(rb"clip-blocked NotAllowedError true true 0\s", 10)
+                    check(b"clip-loaded " not in guest.log.read_bytes(), "playing before click")
                 guest.screenshot("ready")
                 if not args.silent_autoplay:
                     with pointer(guest, qmp) as mouse:
@@ -452,15 +559,14 @@ def main():
                     mouse((960, 692), "left-down", (910, 662), (828, 610), "left-up")
                 time.sleep(.3)
                 guest.screenshot("resized")
+            pause_samples = None
             if args.seek:
-                guest.wait(rb"clip-still true 3", 15)
+                guest.wait(rb"clip-still true 3(?:\.0+)?\s", 15)
                 offset = args.audio_capture.stat().st_size
-                guest.wait(rb"clip-still-end true 3", 5)
+                guest.wait(rb"clip-still-end true 3(?:\.0+)?\s", 5)
                 with args.audio_capture.open("rb") as capture:
                     capture.seek(offset)
-                    samples = array.array("h", capture.read())
-                check(max(map(abs, samples), default=0) <= 100, "non-silent output during pause")
-                print("Verified paused timeline and AC97 output over a 300 ms interval")
+                    pause_samples = array.array("h", capture.read())
             if not args.fullscreen:
                 for n in range(2):
                     time.sleep(1.2)
@@ -469,7 +575,7 @@ def main():
                        rb"pcm_frames=(\d+) max_gap_ms=(\d+)\s")
             match = re.search(pattern, guest.wait(pattern, 30))
             if args.javascript:
-                guest.wait(rb"clip-end true 6", 5)
+                guest.wait(rb"clip-end true [^\r\n]+ (?:true|false)\s", 5)
                 if args.mse:
                     guest.wait(rb"clip-reset abort,emptied,timeupdate 0 closed 0 0 true", 5)
                 log = guest.log.read_bytes()
@@ -479,10 +585,27 @@ def main():
                 shown, dropped = map(int, match.groups()[:2])
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
                       "decoder dimensions or frame counters disagree with the native clock")
+                if args.retry_play:
+                    check(log.count(b"clip-click ") == 1 and re.search(rb"clip-click true 0 0\s", log)
+                          and log.count(b"clip-loaded ") == 1
+                          and log.index(b"clip-click ") < log.index(b"clip-loaded "),
+                          "expected the video to remain paused at zero until the click")
+                    check(log.count(b"clip-blocked ") == 1 and log.count(b"clip-start false") == 1
+                          and b"clip-unexpected-start" not in log and b"clip-media-error" not in log,
+                          "expected one autoplay rejection and one successful retry without media errors")
                 check(b"clip-source true" in log, "incorrect selected media URL")
                 check(b"clip-empty true true true" in log, "invalid initial media state")
                 check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
                       "decoder metadata or readiness event missing before playing")
+                # Muxed WebM may include a few milliseconds of encoder delay.
+                end = re.search(rb"clip-end true ([0-9.]+) ([0-9.]+) (true|false)\s", log)
+                check(end and 5.9 <= float(end[1]) <= 6.1, "incorrect final currentTime")
+                check(end[3] == b"true" and 5.9 <= float(end[2]) <= 6.1,
+                      "ended exceeded the finite clip duration or lost duration metadata")
+                print(end[0].decode().strip())
+                durations = re.findall(rb"clip-time [0-9.]+ ([0-9.]+)\s", log[:end.start()])
+                check(any(5.9 <= float(d) <= 6.1 for d in durations), "missing finite clip duration")
+                check(b"clip-past-end " not in log, "timeupdate exceeded finite duration")
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
                 check(log.index(b"clip-loaded ") < log.index(b"clip-start false"),
                       "play promise settled before the playing event")
@@ -492,7 +615,8 @@ def main():
                     check(b"clip-buffers true true 2 2 2 2" in log,
                           "missing live source buffers or track activation events")
                 if args.seek:
-                    check(b"clip-paused true 1" in log and b"clip-seeked true 3" in log
+                    check(re.search(rb"clip-paused true 1(?:\.\d+)?\s", log)
+                          and re.search(rb"clip-seeked true 3(?:\.0+)?\s", log)
                           and b"clip-resumed false" in log, "pause/seek/resume failed")
                 if args.progressive:
                     ranges = re.findall(rb"clip-range ([0-9.]+) ([0-9.]+) ([0-9.]+)", log)
@@ -505,44 +629,13 @@ def main():
                         prefix = re.search(rb"clip-prefix /?" + re.escape(track) + rb" (\d+) (\d+)", log)
                         check(prefix and 0 < int(prefix[1]) < int(prefix[2]), "missing progressive playback")
                 if args.stall:
-                    held = re.search(rb"clip-held ([0-9.]+) ([0-9.]+)", log)
-                    check(held and 2 < float(held[1]) < 4 and held[1] == held[2], "clock advanced while buffering")
+                    check_buffer_holds(log, args.indexed_mp4)
                 if args.late_end:
                     check(re.search(rb"clip-before-end [0-9.]+ 6(?:\.0+)?\s", log),
                           "missing full buffered range before endOfStream")
             time.sleep(.5)
         print(match[0].decode().strip())
-        shown, dropped, duration, frames, gap = map(int, match.groups())
-        check(5900 <= duration <= 6100, "playback duration mismatch")
-        if args.seek:
-            check(117 <= shown <= 132 and 187200 <= frames <= 211200, "seek did not skip 2 seconds")
-            check(dropped <= 2 and gap <= 100, "stutter outside seek")
-        else:
-            check(shown + dropped == (360 if args.loop else 180) and dropped <= 2, "video frame loss")
-            if args.stall:
-                # The page withholds the data for at least 300 ms.
-                check(300 <= gap <= 2200, "expected one buffering pause")
-            else:
-                check(gap <= 100, "video stutter")
-            check(frames == (576000 if args.loop else 288000), "audio frame count mismatch")
-        if args.fullscreen:
-            full, restored, resized = [
-                Image.open(args.output / f"verify-{name}.png").convert("RGB")
-                for name in ("fullscreen", "windowed", "resized")]
-            # The 16:9 test pattern fills the width of the 4:3 screen.
-            for y in (40, 720):
-                check(max(full.crop((0, y, 1024, y + 1)).convert("L").getextrema()) < 12,
-                      "expected black fullscreen letterboxing")
-            for x in (24, 1000):
-                check(max(full.getpixel((x, 250))) > 180, "video did not reach screen edge")
-            check(restored.getpixel((888, 250))[1] > 170, "video missing after Escape")
-            check(ImageChops.difference(restored, resized).crop((878, 66, 951, 104)).getbbox(),
-                  "resize after fullscreen did not move the browser border")
-        shots = ("fullscreen", "fullscreen-later") if args.fullscreen else (0, 1)
-        a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
-        diff = ImageChops.difference(a, b).convert("L").histogram()
-        check(sum(diff[30:]) > 2000, "no visible motion")
-        check_audio(args.audio_capture, args.seek, args.stall, args.volume, args.silent_autoplay, args.loop)
+        check_quality(args, match, pause_samples)
 
 
 if __name__ == "__main__":

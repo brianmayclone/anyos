@@ -341,7 +341,12 @@ impl<'a> TypeChecker<'a> {
         None
     }
 
-    pub(super) fn iterator_item_from_next_method(&self, actual_ty: &TyKind, def_id: DefId) -> Option<TyKind> {
+    pub(super) fn iterator_item_from_next_method(
+        &mut self,
+        direct_call: Option<HirId>,
+        actual_ty: &TyKind,
+        def_id: DefId,
+    ) -> Option<TyKind> {
         let methods = self.impl_methods_by_type.get(&def_id)?;
         let next_sym = self.interner.lookup("next")?;
         for (method_name, method_def_id) in methods {
@@ -369,6 +374,15 @@ impl<'a> TypeChecker<'a> {
                 ret_ty.clone()
             };
             if let Some(item_ty) = self.option_inner_ty(&ret_ty) {
+                // Keep the concrete next call separate from the expression producing the iterator.
+                if matches!(param_tys.as_slice(), [TyKind::Ref(owner, crate::ast::Mutability::Mut)]
+                    if owner.as_ref() == actual_ty)
+                    && !self.generic_fn_param_indices.contains_key(method_def_id)
+                {
+                    if let Some(loop_id) = direct_call {
+                        self.generic_call_substs.insert(loop_id, (*method_def_id, Vec::new()));
+                    }
+                }
                 return Some(item_ty);
             }
         }

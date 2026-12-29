@@ -137,6 +137,7 @@ impl Widget for Control {
 }
 
 impl Control {
+    pub fn insert_textfield_char(&self, _ch: char) -> bool { false }
     pub fn from_id(id: u32) -> Self {
         Control { id }
     }
@@ -193,6 +194,7 @@ impl Control {
     pub fn set_textfield_read_only(&self, _enabled: bool) {}
     pub fn textfield_select_all(&self) {}
     pub fn set_textfield_cursor(&self, _pos: u32) {}
+    pub fn textfield_selection(&self) -> Option<(u32, u32)> { None }
     pub fn set_textfield_selection(&self, _start: u32, _end: u32) {}
     pub fn set_textfield_max_length(&self, _max_len: u32) {}
     pub fn set_textarea_read_only(&self, _enabled: bool) {}
@@ -476,6 +478,10 @@ impl Widget for Window {
 }
 
 impl Window {
+    pub fn content_position(&self) -> (i32, i32) {
+        self.get_position()
+    }
+
     pub fn new(_title: &str, _x: i32, _y: i32, _w: u32, _h: u32) -> Self {
         Window {
             container: Container {
@@ -533,6 +539,7 @@ impl Widget for TextField {
 }
 
 impl TextField {
+    pub fn set_capture_tab(&self, _enabled: bool) -> bool { false }
     pub fn new() -> Self {
         TextField {
             ctrl: Control { id: next_id() },
@@ -623,6 +630,7 @@ impl Widget for RadioButton {
 }
 
 impl RadioButton {
+    pub fn set_pass_enter(&self, _enabled: bool) -> bool { false }
     pub fn new(_label: &str) -> Self {
         RadioButton {
             ctrl: Control { id: next_id() },

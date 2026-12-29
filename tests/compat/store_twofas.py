@@ -14,7 +14,8 @@ import time
 
 from PIL import Image
 
-os.environ.update(ANYOS_VM_PREVIEW="1", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis")
+os.environ["ANYOS_VM_PREVIEW"] = "1"
+os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Android/2FAS")
 from axe_store import CLOSE_APP, FIRST_ACTION, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer

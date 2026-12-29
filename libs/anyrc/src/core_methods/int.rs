@@ -53,6 +53,15 @@ fn rotate_left(self, by: u32) -> Own {
     if by == 0 { self } else { ((bits << by) | (bits >> (WIDTH - by))) as Own }
 }
 fn rotate_right(self, by: u32) -> Own { self.rotate_left(WIDTH - by % WIDTH) }
+fn to_le_bytes(self) -> [u8; BYTES] {
+    let mut bytes = [0u8; BYTES];
+    let mut index = 0usize;
+    while index < BYTES {
+        bytes[index] = ((self as Unsigned) >> (index * 8)) as u8;
+        index = index + 1;
+    }
+    bytes
+}
 fn swap_bytes(self) -> Own {
     let mut left = self as Unsigned;
     let mut result: Unsigned = 0;
@@ -66,6 +75,19 @@ fn swap_bytes(self) -> Own {
 }
 fn to_be(self) -> Own { self.swap_bytes() }
 fn to_le(self) -> Own { self }
+fn isqrt(self) -> Own {
+    // These methods are injected after macro expansion, so panic! would be ignored.
+    if self < 0 { unsafe { asm!("ud2"); } }
+    if self < 2 { return self; }
+    // Start above the root without adding one to a potentially maximal input.
+    let mut root: Own = self / 2 + 1;
+    let mut next: Own = (root + self / root) / 2;
+    while next < root {
+        root = next;
+        next = (root + self / root) / 2;
+    }
+    root
+}
 fn ilog10(self) -> u32 {
     let mut left = self;
     let mut result: u32 = 0;

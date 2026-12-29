@@ -123,6 +123,17 @@ fn main() {
 
 ### Lifecycle Functions
 
+On an anyOS text boot, the client returns `false` from `init()` before
+loading the library. Direct callers of the C export `anyui_init` receive
+zero. In either case, return to the console before creating controls or
+calling `shutdown()`.
+
+Rebuild applications that linked an older client and check the result of
+`init()`. The client linked into Notepad in 0.6.8685 ignores a zero result
+from the library and continues to create controls. Replacing only the
+library left that executable with an `anyui not initialized` panic in the
+[text boot test](../../tests/compat/README.md#textkonsole).
+
 ```rust
 fn init() -> bool           // Load libanyui.so, resolve symbols. Returns false on failure.
 fn run()                    // Blocking event loop. Returns when quit() is called.
@@ -653,8 +664,15 @@ Radio button with label. Mutual exclusion not enforced by widget.
 
 ```rust
 RadioButton::new(label: &str) -> Self
+fn set_pass_enter(&self, enabled: bool) -> bool
 fn on_checked_changed(&self, f: impl FnMut(&CheckedChangedEvent) + 'static)
 ```
+
+By default, Enter and Space both select the focused radio button.
+Call `set_pass_enter(true)` to let the window handle Enter, for example
+to activate a dialog's default command. Space still selects the radio
+button. Pass `false` to restore the default. The method returns `false`
+if the library lacks the optional export or the control is invalid.
 
 ### Slider
 
@@ -913,9 +931,22 @@ fn get_mouse(&self) -> (i32, i32, u32)   // (x, y, button_state)
 fn on_click(&self, f: impl FnMut(&ClickEvent) + 'static)
 fn on_mouse_down(&self, f: impl FnMut(i32, i32, u32) + 'static)
 fn on_mouse_up(&self, f: impl FnMut(i32, i32, u32) + 'static)
+fn on_wheel(&self, f: impl FnMut(i32) + 'static)
+fn wheel_delta(id: u32) -> i32
 fn on_mouse_move(&self, f: impl FnMut(i32, i32) + 'static)  // Cursor movement
 fn on_draw(&self, f: impl FnMut(i32, i32, u32) + 'static)   // Drag events (requires set_interactive(true))
 ```
+
+With the pointer unlocked, `get_mouse()` reports the local coordinates
+and button state of each mouse press, release, move or wheel event during
+its callback, even when several events arrive together. With pointer lock,
+motion reports relative deltas and button events use the canvas center.
+
+A positive wheel delta means up and a negative delta means down.
+Registering `on_wheel` or a raw `EVENT_SCROLL` handler prevents an extra
+mouse press. For an unlocked pointer without a wheel handler, an
+unconsumed wheel event still produces a legacy mouse-down with button 2
+for down or 3 for up.
 
 ### DataGrid
 
@@ -959,6 +990,7 @@ fn selected_row(&self) -> u32                    // u32::MAX if none
 fn set_selected_row(&self, row: u32)             // Also scrolls to row
 fn is_row_selected(&self, row: u32) -> bool
 fn set_row_selected(&self, row: u32, on: bool)   // Leaves the other rows as they are
+fn remap_selection(&self, positions: &[u32]) -> bool
 
 // Sorting
 fn sort(&self, column: u32, direction: u32)      // SORT_NONE/ASCENDING/DESCENDING
@@ -979,6 +1011,17 @@ fn set_connector_column(&self, col: u32)         // Which column to draw connect
 fn on_selection_changed(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 fn on_submit(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)  // Enter or double-click
 ```
+
+When the application reorders its data, pass the new data index of each
+old row to `remap_selection`. For example, after inserting a new first row
+above three rows, grow the grid to four rows and pass `&[1, 2, 3]`. Marks,
+focus and the Shift anchor follow their original rows independently.
+
+Grow the grid before remapping and shrink it afterwards. Use `u32::MAX` for
+a removed row. Old rows omitted at the end of the mapping lose their state.
+New rows start unmarked. Repeated destinations, out-of-range indices and
+mappings longer than the current grid are rejected. On failure or with an
+older library the call returns `false` and leaves the selection unchanged.
 
 #### ColumnDef (Builder)
 
@@ -1802,7 +1845,17 @@ fn clipboard_set_bytes(data: &[u8])         // Copy raw bytes to clipboard
 fn clipboard_get(buf: &mut [u8]) -> u32     // Read clipboard; returns bytes read (0 if empty)
 fn clipboard_set_secret(text: &[u8])        // Copy a password: clipboard histories leave it out
 fn clipboard_get_marked(buf: &mut [u8]) -> (u32, bool) // Like clipboard_get, and whether the text must not be kept
+fn clipboard_sequence() -> Option<u32>
+fn clipboard_set_uri_list(data: &[u8]) -> bool
+fn clipboard_uri_list() -> Option<Vec<u8>>
 ```
+
+File lists use format 1. Use `libdesktop::uri_list` to encode absolute local
+paths with percent escapes and CRLF line endings. The entire list must fit
+in 65,536 bytes. The setter reports submission only. The getter returns
+`None` for text, confidential text, an empty clipboard or an unavailable API.
+The sequence changes even when the new content is identical. A missing
+sequence cannot establish ownership of an earlier local operation.
 
 Example:
 
@@ -2191,7 +2244,7 @@ End-to-end latency: **4-9ms** (vs 18-53ms with fixed timer).
 | Timeline | `on_shown_changed`, `on_pointed`, `on_selected` |
 | IconButton | `on_click` |
 | Tag | `on_click` |
-| Canvas | `on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_draw` |
+| Canvas | `on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_wheel`, `on_draw` |
 | DataGrid | `on_selection_changed`, `on_submit` |
 | TextEditor | `on_text_changed`, `on_key_down` |
 | TreeView | `on_selection_changed`, `on_node_clicked`, `on_enter` |

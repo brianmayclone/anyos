@@ -1,6 +1,6 @@
 # Releases: Extend, Stabilize, Optimize
 
-anyOS releases follow one pattern, **E-S-O**. Each release has one focus, and
+anyOS releases normally follow one pattern, **E-S-O**. Each release has one focus, and
 three releases make a cycle:
 
 | Release | Focus | What goes in |
@@ -11,6 +11,15 @@ three releases make a cycle:
 
 After Optimize the next cycle begins with Extend.
 
+## One combined release after 0.6.8798
+
+The next Stable release combines **Stabilize and Optimize**, including
+drivers. Fix crashes, hangs and data loss first, then programs that install
+but fail to run. Measure speed against 0.6.8798 using the
+[performance comparison plan](performance.md). Keep a fallback for fast
+paths and preserve data safety. Both sets of completion criteria below
+apply. The following cycle starts with **Extend**.
+
 ## Stable and Testing
 
 There are two kinds of downloads:
@@ -18,7 +27,7 @@ There are two kinds of downloads:
 | | **Stable** | **Testing** |
 |---|---|---|
 | For whom | Everyone | People who want to try a correction or a new feature early, on a computer without important data |
-| Contents | One finished step of the cycle | The state between two steps, for example support for a certain notebook |
+| Contents | A completed release focus or the combined step above | The state between two steps, for example support for a certain notebook |
 | Tests | All, including a new installation and an update | The kernel's own tests and a start of the installer. The notes say what else was tested and what was not |
 | On GitHub | Marked **Latest** | Marked **Pre-release**, with *Testing* in the title |
 | System Update | Offers it | Never offers it. From a Testing version it leads to the next Stable one, because that has a higher number |
@@ -74,7 +83,9 @@ focus in the first line, for example "Focus: Stabilize".
 | 0.5.7339 (2026-12-28) | Extend |
 | 0.5.7570 (2026-12-28) | Stabilize |
 | 0.6.7867 (2026-12-28) | Optimize |
-| Next release | Extend |
+| 0.6.8798 (2026-12-29) | Extend |
+| Next Stable | Stabilize and Optimize |
+| Following Stable | Extend |
 
 The pattern was decided after 0.5.6640, so the first cycle does not start with
 Extend.

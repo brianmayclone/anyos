@@ -15,7 +15,8 @@ typedef struct {
 } Stat;
 struct Stream {
     const struct {
-        void *query, *add;
+        void *query;
+        U (__stdcall *add)(Stream *);
         U (__stdcall *release)(Stream *);
         U (__stdcall *read)(Stream *, void *, U, U *);
         U (__stdcall *write)(Stream *, const void *, U, U *);
@@ -46,6 +47,9 @@ API U StgCreateDocfile(const W *, U, U, Storage **);
 API U CreateFileW(const W *, U, U, void *, U, U, U);
 API int ReadFile(U, void *, U, U *, void *);
 API int CloseHandle(U);
+API U GetFileAttributesW(const W *);
+API U GetLastError(void);
+API int DeleteFileW(const W *);
 enum { MODE = 0x1012 }; // STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE
 static const W path[] = L"C:\\test.stg";
 
@@ -205,6 +209,39 @@ static void check_file(void) {
         if (header[i] != signature[i]) ExitProcess(42);
 }
 
+static void check_delete_on_release(void) {
+    static const W temporary[] = L"C:\\scratch.stg";
+    Storage *root = NULL;
+    Stream *child = NULL;
+    U done = 0;
+    if (StgCreateDocfile(temporary, MODE | 0x04000000u, 0, &root) || !root) ExitProcess(110);
+    if (root->v->create(root, L"Data", MODE, 0, 0, &child) || !child) ExitProcess(111);
+    root->v->release(root);
+    if (child->v->write(child, "X", 1, &done) || done != 1) ExitProcess(112);
+    if (GetFileAttributesW(temporary) == UINT32_MAX) ExitProcess(113);
+    child->v->release(child);
+    if (GetFileAttributesW(temporary) != UINT32_MAX || GetLastError() != 2) ExitProcess(114);
+}
+
+// An ordinary exclusive document must survive until explicitly deleted.
+static void check_exclusive_delete(void) {
+    static const W name[] = L"C:\\exclusive.stg";
+    Storage *root = NULL;
+    Stream *stream = NULL, *clone = NULL;
+    if (StgCreateDocfile(name, MODE, 0, &root) || !root) ExitProcess(120);
+    if (root->v->create(root, L"Index", MODE, 0, 0, &stream) || !stream) ExitProcess(121);
+    stream->v->add(stream);
+    root->v->release(root);
+    stream->v->release(stream);
+    if (DeleteFileW(name) || GetLastError() != 32) ExitProcess(122);
+    if (stream->v->clone(stream, &clone) || !clone || clone == stream) ExitProcess(123);
+    stream->v->release(stream);
+    if (DeleteFileW(name) || GetLastError() != 32) ExitProcess(124);
+    clone->v->release(clone);
+    if (!DeleteFileW(name)) ExitProcess(125);
+    if (GetFileAttributesW(name) != UINT32_MAX || GetLastError() != 2) ExitProcess(126);
+}
+
 void mainCRTStartup(void) {
     Storage *file = (Storage *)1;
     if (StgCreateDocfile(path, MODE, 1, &file) != 0x80030057 || file) ExitProcess(10);
@@ -228,5 +265,7 @@ void mainCRTStartup(void) {
     if (file->v->commit(file, 0)) ExitProcess(15);
     if (file->v->release(file)) ExitProcess(16);
     check_file();
+    check_delete_on_release();
+    check_exclusive_delete();
     ExitProcess(0);
 }

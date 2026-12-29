@@ -36,6 +36,12 @@ mod date_time_picker;
 mod split_view;
 #[path = "../libs/libanyui/src/controls/list_box.rs"]
 mod list_box;
+#[path = "../libs/libanyui/src/controls/tree_view.rs"]
+mod tree_view;
+#[path = "anyui/tree_icons.rs"]
+mod tree_icon_tests;
+#[path = "anyui/tree_drop.rs"]
+mod tree_drop_tests;
 #[path = "../libs/libanyui/src/controls/timeline/mod.rs"]
 mod timeline;
 #[path = "../libs/libanyui/src/controls/text_columns.rs"]
@@ -75,6 +81,12 @@ mod text_headings;
 mod text_overview;
 #[path = "../libs/libanyui/src/controls/text_editor.rs"]
 mod text_editor;
+#[path = "../libs/libanyui/src/controls/rich_text_img.rs"]
+mod rich_text_img;
+#[path = "../libs/libanyui/src/controls/rich_text_doc.rs"]
+mod rich_text_doc;
+#[path = "../libs/libanyui/src/controls/rich_text_editor.rs"]
+mod rich_text_editor;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
 #[path = "anyui/long_text.rs"]
@@ -155,17 +167,25 @@ mod slider;
 mod controls {
     pub use crate::{chrome, mark, textfield};
     pub use crate::{expander,groupbox};
-    pub(crate) use crate::scroll_view;
+    pub(crate) use crate::{rich_text_img, scroll_view};
 }
 mod compositor {
     thread_local! {
         static CLIP: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        static HTML: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     }
     pub fn clipboard_get() -> Option<Vec<u8>> {
         Some(CLIP.with(|c| c.borrow().clone()))
     }
     pub fn clipboard_set(bytes: &[u8]) {
         CLIP.with(|c| *c.borrow_mut() = bytes.to_vec());
+        HTML.with(|h| *h.borrow_mut() = None);
+    }
+    pub fn clipboard_get_html() -> Option<Vec<u8>> {
+        HTML.with(|h| h.borrow().clone())
+    }
+    pub fn clipboard_set_html(bytes: &[u8]) {
+        HTML.with(|h| *h.borrow_mut() = Some(bytes.to_vec()));
     }
 }
 #[path = "../libs/libanyui/src/controls/radio_group.rs"]
@@ -245,6 +265,11 @@ mod draw {
             let offset = (y as usize + row) * s.1 as usize + x as usize;
             unsafe { std::ptr::copy_nonoverlapping(line.as_ptr(), s.0.add(offset), w as usize) }
         }
+    }
+    pub fn blit_argb_scaled(s: &Surface, x: i32, y: i32, w: u32, h: u32, from_w: u32, from_h: u32, pixels: &[u32]) {
+        let scaled: Vec<u32> = (0..h).flat_map(|row| (0..w).map(move |col| (row, col)))
+            .map(|(row, col)| pixels[(row * from_h / h * from_w + col * from_w / w) as usize]).collect();
+        blit_argb(s, x, y, w, h, &scaled);
     }
     // Predictable font metrics verify sizing without depending on the DLL.
     pub fn measure_text_ex(text: &[u8], font_id: u16, size: u16) -> (u32, u32) {

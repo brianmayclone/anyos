@@ -33,14 +33,26 @@ pub struct Row {
     /// Index into the input slice.
     pub index: usize,
     /// Nesting level inside the conversation (0 = first message).
-    pub depth: usize,
+    pub depth: u8,
     /// Number of messages in the conversation (same for all its rows).
     pub size: usize,
 }
 
-/// Strip reply/forward prefixes and fold case.
-pub fn normalize_subject(subject: &str) -> String {
+/// Render the indentation from the same visible rows used for sorting.
+pub fn subject(text: &str, depth: u8) -> String {
+    if depth == 0 {
+        return String::from(text);
+    }
+    let mut label = "  ".repeat(depth as usize);
+    label.push_str("↳ ");
+    label.push_str(text);
+    label
+}
+
+/// Record prefix removal separately, since case folding can change byte length.
+fn normalize_subject(subject: &str) -> (String, bool) {
     let mut s = subject.trim();
+    let mut prefixed = false;
     loop {
         let lower = s.as_bytes();
         let mut cut = 0;
@@ -53,6 +65,7 @@ pub fn normalize_subject(subject: &str) -> String {
         if cut == 0 {
             break;
         }
+        prefixed = true;
         s = s[cut..].trim_start();
     }
     let mut out = String::with_capacity(s.len());
@@ -61,7 +74,7 @@ pub fn normalize_subject(subject: &str) -> String {
             out.push(l);
         }
     }
-    out
+    (out, prefixed)
 }
 
 fn find(root: &mut [usize], mut i: usize) -> usize {
@@ -95,38 +108,28 @@ pub fn group(keys: &[Key]) -> Vec<Row> {
         }
     }
 
-    // Header links.
+    // Both ends of a resolved link belong to an existing conversation,
+    // even if the child has only References and no In-Reply-To header.
+    let mut linked = alloc::vec![false; n];
     for (i, k) in keys.iter().enumerate() {
-        if let Some(&p) = by_id.get(k.in_reply_to) {
-            if !k.in_reply_to.is_empty() {
-                union(&mut root, i, p);
-            }
-        }
-        for r in k.references.split_whitespace() {
-            if let Some(&p) = by_id.get(r) {
-                union(&mut root, i, p);
+        let ids = core::iter::once(k.in_reply_to).chain(k.references.split_whitespace());
+        for id in ids {
+            if let Some(&parent) = by_id.get(id) {
+                union(&mut root, i, parent);
+                linked[i] = true;
+                linked[parent] = true;
             }
         }
     }
 
-    // Subject fallback only for messages without any resolvable link, so
-    // two unrelated threads with the same subject stay separate.
-    let mut linked = alloc::vec![false; n];
-    for (i, k) in keys.iter().enumerate() {
-        let mut l = by_id.contains_key(k.in_reply_to) && !k.in_reply_to.is_empty();
-        l |= k.references.split_whitespace().any(|r| by_id.contains_key(r));
-        l |= keys.iter().any(|o| {
-            !o.in_reply_to.is_empty() && o.in_reply_to == k.message_id && !k.message_id.is_empty()
-        });
-        linked[i] = l;
-    }
+    // Only messages without a resolved link can join by subject.
     let mut by_subject: BTreeMap<String, usize> = BTreeMap::new();
     for (i, k) in keys.iter().enumerate() {
-        let norm = normalize_subject(k.subject);
+        let (norm, prefixed) = normalize_subject(k.subject);
         if norm.is_empty() {
             continue;
         }
-        let reply = k.subject.trim().len() != norm.len() || !k.in_reply_to.is_empty();
+        let reply = prefixed || !k.in_reply_to.is_empty();
         match by_subject.get(&norm) {
             Some(&j) if !linked[i] && (reply || !linked[j]) => union(&mut root, i, j),
             Some(_) => {}
@@ -204,7 +207,7 @@ fn emit(
         return;
     }
     emitted[pos] = true;
-    rows.push(Row { index: c[pos], depth: depth.min(6), size });
+    rows.push(Row { index: c[pos], depth: depth.min(6) as u8, size });
     for child in 0..c.len() {
         if parent[child] == Some(pos) {
             emit(c, parent, child, depth + 1, size, emitted, rows);
@@ -222,9 +225,9 @@ mod tests {
 
     #[test]
     fn normalizes_prefixes() {
-        assert_eq!(normalize_subject("Re: AW: Fwd: Hello"), "hello");
-        assert_eq!(normalize_subject("  RE:hello "), "hello");
-        assert_eq!(normalize_subject("Result"), "result");
+        assert_eq!(normalize_subject("Re: AW: Fwd: Hello"), (String::from("hello"), true));
+        assert_eq!(normalize_subject("  RE:hello "), (String::from("hello"), true));
+        assert_eq!(normalize_subject("Result"), (String::from("result"), false));
     }
 
     #[test]
@@ -264,6 +267,59 @@ mod tests {
         let rows = group(&keys);
         assert_eq!(rows[0], Row { index: 2, depth: 0, size: 1 });
         assert_eq!(rows[1].size, 2);
+    }
+
+    #[test]
+    fn references_only_threads_keep_separate_roots() {
+        let keys = [
+            k("<a>", "", "", "Plan", "01"),
+            k("<b>", "", "<a>", "Re: Plan", "02"),
+            k("<c>", "", "", "Plan", "03"),
+            k("<d>", "", "<missing> <c>", "Re: Plan", "04"),
+        ];
+        assert_eq!(group(&keys), [
+            Row { index: 2, depth: 0, size: 2 },
+            Row { index: 3, depth: 1, size: 2 },
+            Row { index: 0, depth: 0, size: 2 },
+            Row { index: 1, depth: 1, size: 2 },
+        ]);
+    }
+
+    #[test]
+    fn subjects_follow_visible_ancestors_even_with_only_references() {
+        let keys = [
+            k("<c>", "", "<a> <b>", "Last", "03"),
+            k("<b>", "<a>", "", "Middle", "02"),
+            k("<a>", "", "", "First", "01"),
+        ];
+        let labels = |visible: &[Key]| group(visible).into_iter()
+            .map(|r| subject(visible[r.index].subject, r.depth))
+            .collect::<Vec<_>>();
+        assert_eq!(labels(&keys), ["First", "  ↳ Middle", "    ↳ Last"]);
+        assert_eq!(labels(&keys[..2]), ["Middle", "  ↳ Last"]);
+        assert_eq!(labels(&keys[..1]), ["Last"]);
+    }
+
+    #[test]
+    fn changing_utf8_length_does_not_make_a_subject_a_reply() {
+        let keys = [
+            k("<a>", "", "", "Straße", "01"),
+            k("<b>", "<a>", "", "Re: Straße", "02"),
+            k("<c>", "", "", "STRAẞE", "03"),
+        ];
+        assert_eq!(group(&keys)[0], Row { index: 2, depth: 0, size: 1 });
+    }
+
+    #[test]
+    fn empty_subjects_need_a_header_link() {
+        let keys = [
+            k("<a>", "", "", "", "01"),
+            k("<b>", "", "<a>", "", "02"),
+            k("<c>", "", "", "", "03"),
+        ];
+        let rows = group(&keys);
+        assert_eq!(rows[0], Row { index: 2, depth: 0, size: 1 });
+        assert_eq!(rows[2], Row { index: 1, depth: 1, size: 2 });
     }
 
     #[test]

@@ -23,7 +23,7 @@ Clobbers: RCX (user RIP), R11 (user RFLAGS). `INT 0x80` serves 32-bit Linux prog
 - **Positive value**: Success with data (fd, tid, byte count, etc.)
 - **0xFFFFFFFF** (`u32::MAX`): Error / not found
 - **0xFFFFFFFE** (`u32::MAX - 1`): Special (e.g. `STILL_RUNNING` for `try_waitpid`)
-- **0xFFFFFFFD** (`u32::MAX - 2`): `PERM_NEEDED` — app requires user permission approval before spawning
+- **0xFFFFFFFD** (`u32::MAX - 2`): `PERM_NEEDED` when starting an app, `STOPPED` when checking a specific TID without blocking
 
 ---
 
@@ -34,17 +34,32 @@ Clobbers: RCX (user RIP), R11 (user RFLAGS). `INT 0x80` serves 32-bit Linux prog
 | 1 | `exit` | status | — | Terminate current process with exit code |
 | 6 | `getpid` | — | tid | Get current thread ID |
 | 7 | `yield` | — | 0 | Yield CPU time slice to scheduler |
-| 8 | `sleep` | ms | 0 | Sleep for N milliseconds (blocks thread) |
+| 8 | `sleep` | ms | 0 | Block the calling thread for the requested milliseconds, rounded down to timer ticks with a minimum of one tick. Zero returns immediately. |
 | 9 | `sbrk` | increment (i32) | old_brk | Grow/shrink process heap; returns previous break address |
 | 10 | `fork` | — | child_tid (parent) / 0 (child) | Fork current process. Child gets copy of address space, returns 0. Parent returns child TID |
 | 11 | `exec` | path_ptr, args_ptr | never returns / 0xFFFFFFFF | Replace current process image with new program. On failure returns error |
-| 12 | `waitpid` | tid, child_tid_ptr, options | exit_code | Block until process exits; returns its exit code. tid=0xFFFFFFFF: wait for any child (writes actual child TID to child_tid_ptr if non-zero). options bit 0 = WNOHANG (return immediately if no child exited) |
+| 12 | `waitpid` | tid, child_tid_ptr, options | exit code or status | Wait for a specific TID or use `0xFFFFFFFF` for any child. Only the latter writes the returned child TID to an optional `u32` buffer. Set bit 0 of `options` for a nonblocking check. |
 | 13 | `kill` | tid, sig | 0 or error | Send signal to thread. sig=0 or 9→SIGKILL (force-kill), 20→SIGTSTP (stop), 18→SIGCONT (continue), others→queued for delivery. Only root reaches programs of other users. A program may always stop what it started |
-| 29 | `try_waitpid` | tid | code, 0xFFFFFFFD, 0xFFFFFFFE, or 0xFFFFFFFF | Non-blocking: exit code if done, `STOPPED` (0xFFFFFFFD) if stopped by signal, `STILL_RUNNING` (0xFFFFFFFE) if alive, `NOT_FOUND` (0xFFFFFFFF) if invalid |
+| 29 | `try_waitpid` | tid | exit code or status | Check a specific TID without blocking. Reading an exit code consumes it. |
 | 247 | `getppid` | — | parent_tid | Get parent process/thread ID |
 | 713 | `task_limit` | operation, value | count, limit or status | Query or lower the caller's inherited task budget. |
 
-Operation 0 returns the current ceiling, or `u32::MAX` when unlimited.
+For a specific TID, nonblocking `waitpid` and `try_waitpid` return
+`0xFFFFFFFD` for a stopped thread, `0xFFFFFFFE` for a running thread and
+`0xFFFFFFFF` if the TID or exit status is unavailable. When checking for
+any child, nonblocking `waitpid` returns `0xFFFFFFFE` if children remain
+but none has exited, or `0xFFFFFFFF` if there are no children left to
+wait for. Neither result writes a child TID.
+
+A native parent can register for a child's exit before a fault by blocking
+in `waitpid` or polling a running child. A nonblocking any-child wait
+that returns `0xFFFFFFFE` registers all its live child processes.
+The parent can collect a fault status (`128 + signal`) once, even after
+the normal cleanup interval for detached processes. A poll by another
+thread does not register the parent. This applies to native user processes
+and excludes shared-address-space threads and unwatched helpers.
+
+For `task_limit`, operation 0 returns the current ceiling, or `u32::MAX` when unlimited.
 Operations 1 and 2 return the group's live task count and denied creations,
 both zero outside a group. Operation 3 enters a child group with the requested
 positive, strictly lower ceiling. It returns zero on success or `u32::MAX`
@@ -70,22 +85,29 @@ resources.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 27 | `spawn` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | tid or 0xFFFFFFFF | Spawn process from filesystem path with optional pipe I/O redirection |
-| 28 | `getargs` | buf_ptr, buf_size | bytes_written | Get the command line of the current process, up to 4095 bytes. A smaller buffer gets only its beginning. |
-| 314 | `detach` | child_tid | 0 or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller. With child_tid 0 the caller gets the processes that its Linux programs leave behind from now on. Those it already has go on without it if they have a session of their own. The result is the number of the others, which end with the caller |
-| 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | child TID or 0xFFFFFFFF | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
-| 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | child TID or 0xFFFFFFFF | Start a child in a terminal. Its output 1 or 2 (`fd`), or both with 3, goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |
-| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | child TID or 0xFFFFFFFF | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
+| 27 | `spawn` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | TID or status | Start a program by path. Pass `0xFFFFFFFF` for `stdout_pipe` and 0 for `stdin_pipe` to inherit the caller’s streams. |
+| 28 | `getargs` | buf_ptr, buf_size | bytes written | Copy up to `buf_size` bytes of the calling thread’s command line without adding a NUL. An empty command line or a failed copy returns zero. |
+| 314 | `detach` | child_tid | 0, count or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller. With child_tid 0 the caller gets the processes that its Linux programs leave behind from now on. Those it already has go on without it if they have a session of their own. The result is the number of the others, which end with the caller |
+| 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | TID or status | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
+| 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | TID or status | Start a child in a terminal. Its output 1 or 2 (`fd`), or both with 3, goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |
+| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | TID or status | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
-| 715 | `axe_spawn` | path_ptr, args_ptr, input_pipe, output_pipe | tid or 0xFFFFFFFF | Start a program of the Android runtime of the system |
-| 716 | `axe_activity` | package_ptr, offset, len, input_pipe, output_pipe | tid or 0xFFFFFFFF | Start a built-in Android package by its name |
-| 717 | `axe_window` | input_pipe, frame_pipe, package_id, notices | tid or 0xFFFFFFFF | Start a registered Android package with a window |
 | 738 | `local_only` | set | 0 or 1 | With `set` 1 the process and everything that it starts from then on listen only for TCP connections of the same user on this computer. That cannot be taken back, also not by `exec`, `fork` or another user ID. It is no sandbox and restricts nothing else. Listening at any other address of the computer fails with `EACCES` for Linux programs, and listening at all addresses becomes 127.0.0.1 or ::1. A UDP port takes datagrams of the same user on this computer and answers from where the process has sent something before. The answer is 1 if the rule holds for the caller |
 | 739 | `tcp_listen_local` | port, backlog | listener_id or 0xFFFFFFFF | `tcp_listen` for one listener that takes only connections of the same user on this computer. The caller itself stays unrestricted |
 | 731 | `wxe_adopt` | counts_out (3 × u32) | 0 or error | Give files that older Windows installations closed for others to `windows-setup`: `Windows`, `Program Files`, `Program Files (x86)` and `ProgramData` on drive C:. Files with several names, symbolic links and the settings of users stay. Stores the number of changed files, of files with several names and of folders that could not be read. Root only. With 0 instead of the address anyone can ask how far the start of the system is with the libraries of Windows programs, this and the automatic services (0 not begun, 1 busy, 2 finished or its thread has ended), 3 says that the calling thread begins with it and 1 that it is finished (both root only), 2 asks whether Windows code takes the caller for an administrator (1 for root and `windows-setup`). |
 | 734 | `wxe_registry` | call_ptr | Number, or bit 31 with an error of Windows | Reads and changes the registry of Windows programs for native parts of WXE. The structure and operations are in `kernel/src/syscall/windows/hives/mod.rs`, see [Registry](wxe/registry.md). |
 | 727 | `mxe_spawn` | args_ptr, args_len, env_ptr, env_len | tid or 0xFFFFFFFF | Start a macOS program in `/System/mxe/bin/mxe-host` with the working directory and terminal or pipes of the caller. Both blocks hold NUL-terminated strings: program path and arguments (up to 64 KiB), NAME=VALUE entries (up to 32 KiB). Requires CAP_PROCESS |
+
+`spawn`, `spawn_streams`, `spawn_redirected` and `spawn_files` return
+`0xFFFFFFFF` on error. For an app bundle they can also return
+`0xFFFFFFFD` when a [permission dialog](#permission-flow) is needed.
+If a single-instance app is already running for the same user, the
+kernel requests focus and returns its existing TID. Its parent and
+streams stay unchanged.
+
+Numbers 715–717 are reserved. Earlier versions used them to start Android programs.
+AXE now starts its launcher through [`lxe_spawn`](architecture.md#from-the-double-click-to-the-first-instruction).
 
 ## Threading
 
@@ -96,7 +118,7 @@ resources.
 | 725 | `cpu_affinity` | 0, writable u64 pointer or 1, mask low u32, mask high u32 | 0 or error | Read or replace the calling process CPU set. Bit 0 selects CPU 0. Reject empty sets and offline CPUs. |
 | 726 | `power` | op, value | value, 0 or error | Built-in display and sleep. 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open), 3 sleep and 4 display dark (desktop or root only), 5/6 read and 7/8 replace the two settings words of `anyos_std::power::Policy` |
 | 736 | `driver_visit` | op, ptr, len | value, 0 on error | The visit of Remote Driver Assistance, only in versions built with `ANYOS_DRIVER_ASSISTANCE`, otherwise always 0. 0 answers 1 + restarts that are left (0 without a visit). 1 begins one with up to 4096 bytes of data (only the app, after `Action::DriverVisit`). 2 reads and 3 replaces the data, 5 restarts the computer (only the program of the visit). 4 ends it (that program, or the desktop before a sign-in); for the desktop it returns when the drivers of the visit are gone, and restarts the computer if one of them stays). 6 starts the program with the account `driver-visit` and answers its TID (only the desktop before a sign-in). Only the program of the visit: 7 text that a permission for a driver has to name, 8 tries a signed driver, 9 states of the drivers, 10 what one of them printed, 11 unloads one, 12 the developer is connected, so that restarts count anew. 14 reads the configuration space of the PCI device whose bus, slot and function the data begin with, 15 an ACPI table (signature and number), 16 lets the next start test the graphics driver with this name, once. 17 text that a permission to stay has to name, 18 offers a driver that runs to stay, 19 the answer of the person (length 1 keeps them, once an administrator has agreed), 23 asks an administrator for that (1 waiting, 2 allowed, 3 denied). For all: 20 the drivers that stayed (name, device, state, reason). Only `driverctl` once an administrator has agreed: 21 removes the one with this name, 22 lets a blocked one load again. 7 to 11 and 16 to 18 only with `ANYOS_VISIT_DRIVERS`, 13 answers 1 with it, 17 to 23 only with `ANYOS_KEPT_DRIVERS` |
-| 172 | `set_critical` | — | 0 | Mark thread as critical (won't be killed on process exit) |
+| 172 | `set_critical` | — | 0 or 0xFFFFFFFF | Mark the calling thread as critical. During stack pointer recovery the scheduler puts it back on the ready queue. This does not detach it from its process. |
 
 ## Memory Management
 
@@ -117,7 +139,7 @@ resources.
 | 3 | `read` | fd, buf_ptr, len | bytes_read | Read from file descriptor (0=stdin, 3+=files) |
 | 4 | `open` | path_ptr, flags, — | fd or error | Combine flags for write (1), append (2), create (4), truncate (8), close on exec (16), synchronous writes (32) and a nonblocking exclusive advisory lock (64). The lock requires an existing file and cannot be combined with create or truncate. |
 | 5 | `close` | fd | 0 or error | Close file descriptor |
-| 105 | `lseek` | fd, offset (i32), whence | new_position | Seek in file. Whence: 0=SET, 1=CUR, 2=END |
+| 105 | `lseek` | fd, offset (i32), whence | new_position or error | Seek from the start (0), current position (1) or end (2). Positions above `u32::MAX` return `u32::MAX`. Use `lseek64` for the full position. |
 | 106 | `fstat` | fd, buf_ptr | 0 or error | Writes type, size, position and modification time as four little-endian `u32` values (16 bytes total). Size and position saturate at `u32::MAX`. |
 | 107 | `ftruncate` | fd, length | 0 or error | Truncate open file to given length |
 | 108 | `isatty` | fd | 1 or 0 | Returns 1 for a terminal and 0 for a file or pipe, including redirected standard streams. With no descriptor table entry, descriptors 0 through 2 default to 1. |
@@ -169,32 +191,38 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 23 | `readdir` | path_ptr, buf_ptr, buf_size | entry_count | List directory entries. Each entry: 64 bytes (type, name_len, flags, size, name) |
-| 89 | `readdir_long` | path_ptr, buf_ptr, buf_size | entry_count | Like `readdir` with long names. Each entry: 264 bytes [type:u8, flags:u8, name_len:u16, size:u32, name:256] |
-| 24 | `stat` | path_ptr, buf_ptr | 0 or error | Get file status (follows symlinks). Output: 24 bytes [type, size, flags, uid, gid, mode] |
-| 25 | `getcwd` | buf_ptr, buf_size | length | Get current working directory path |
-| 26 | `chdir` | path_ptr | 0 or error | Change working directory |
+| 23 | `readdir` | path_ptr, buf_ptr, buf_size | entry_count or error | Each 64-byte entry contains type (u8), name length (u8), flags (u8), one padding byte, size (u32) and a 56-byte field holding up to 55 name bytes plus NUL. |
+| 89 | `readdir_long` | path_ptr, buf_ptr, buf_size | entry_count or error | Each 264-byte entry contains type (u8), flags (u8), name length (u16), size (u32) and up to 256 name bytes. A full name field has no trailing NUL. |
+| 24 | `stat` | path_ptr, buf_ptr | 0 or error | Follow symlinks. Supply 28 bytes for type, size, flags, uid, gid, mode and modification time, each a little-endian `u32`. A null buffer skips the output. |
+| 25 | `getcwd` | buf_ptr, buf_size | length or error | Get the current thread’s working directory. Allow space for the trailing NUL, which the length excludes. The kernel uses at most 4096 bytes including the NUL. |
+| 26 | `chdir` | path_ptr | 0 or error | Set the current thread’s working directory. |
 | 90 | `mkdir` | path_ptr | 0 or error | Create directory |
 | 91 | `unlink` | path_ptr | 0 or error | Delete file |
 | 92 | `truncate` | path_ptr | 0 or error | Truncate file to zero bytes |
 | 96 | `symlink` | target_ptr, link_path_ptr | 0 or error | Create symbolic link |
-| 97 | `readlink` | path_ptr, buf_ptr, buf_size | bytes_read | Read symlink target path |
-| 98 | `lstat` | path_ptr, buf_ptr | 0 or error | Like stat but does NOT follow final symlink |
+| 97 | `readlink` | path_ptr, buf_ptr, buf_size | bytes_read or error | Copy up to `buf_size` bytes of the symlink target. The kernel adds a NUL only if space remains. The count excludes it. |
+| 98 | `lstat` | path_ptr, buf_ptr | 0 or error | Use the same 28-byte layout as `stat`. Leave the final symlink unresolved. Bit 0 of flags identifies a symlink. |
 | 99 | `rename` | old_path_ptr, new_path_ptr | 0 or error | Rename/move file or directory |
-| 109 | `statfs` | path_ptr, path_len, buf_ptr | 0 or error | Get filesystem statistics. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
+| 109 | `statfs` | path_ptr, unused, buf_ptr | 0 or error | Pass a NUL-terminated path. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
 | 224 | `chmod` | path_ptr, mode (u16) | 0 or error | Change file permission mode (owner or root only) |
 | 225 | `chown` | path_ptr, uid, gid | 0 or error | Change file owner/group (root only) |
 | 732 | `window_news` | op, seen, ms | number or 0 | For the window host of a Windows program. `op`: 0 = number of news of this thread, 1 = sleep until that is no longer `seen` or `ms` have passed (100 at most), 2 = wake the thread that owns the window of this host, 3 = 1 if all windows that the program created earlier are on the desktop, 4 = the desktop has the window of this host. A caller that hosts no window wakes nobody |
 | 730 | `file_size` | path_ptr or fd, how, size_out | 0 or error | Store the size of a file as u64. `how`: 0 = path, 1 = path without following a symbolic link at its end, 2 = fd. `stat`, `lstat`, `fstat` and `readdir` say 0xFFFFFFFF for larger files |
 | 729 | `set_file_time` | path_ptr, seconds (u32) | 0 or error | Set when a file was last changed and read, in seconds since 1970 UTC. 0 means now. Owner or root only. A symbolic link at the end of the path is not followed |
 
+`readdir` and `readdir_long` return the number of complete entries written. A null
+buffer or a buffer too small for one entry requests the total count instead.
+Denied read permission returns zero. Name lengths count bytes. Multi-byte
+fields are little-endian. Type 0 means a regular file, 1 a directory and 2
+a device. Bit 0 of flags identifies a symlink.
+
 ## Mount System
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 93 | `mount` | mount_path_ptr, device_path_ptr, fs_type | 0 or error | Mount filesystem. fs_type: 0=FAT/exFAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=removed, never use it again, 8=SquashFS, 9=iSCSI, 10=NVMe/TCP. Types 9/10 take target URIs and require network and filesystem capabilities; see [network block mounts](network-block-storage.md). Device string is numeric device_id for FAT/exFAT/CoreFS, device path for ISO9660, or `//ip/share` for SMB. |
+| 93 | `mount` | mount_path_ptr, device_path_ptr, fs_type | 0 or error | Mount filesystem. fs_type: 0=FAT/exFAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=removed, never use it again, 8=SquashFS, 9=iSCSI, 10=NVMe/TCP. Types 9/10 take target URIs and require network and filesystem capabilities; see [network block mounts](network-block-storage.md). FAT/exFAT accepts a numeric device ID or device path. ISO9660 accepts an absolute path to an image file. Use `//ip/share` for SMB. |
 | 94 | `umount` | mount_path_ptr | 0 or error | Unmount filesystem |
-| 95 | `list_mounts` | buf_ptr, buf_len | bytes_written | List mounted filesystems ("mount_path\tfs_type\n" format) |
+| 95 | `list_mounts` | buf_ptr, buf_len | bytes_written or error | Each row is `mount_path\tfs_type\tdev_id\n` with a decimal device ID. The count excludes the final NUL. A short buffer can end mid-row. |
 | 721 | `smb_dfs` | input, len, output, capacity | bytes or error | Request [DFS referrals](smb.md) from an IPv4 server. Input is four address bytes followed by a UTF-8 path starting with one backslash. Output is a raw MS-DFSC response up to 65536 bytes. Requires network. |
 | 723 | `smb_mount_private` | request, len, [output, capacity] | 0 mounted, referral length or error | Mount a signed SMB share for the calling UID. Input is a little-endian u64 nonce, four IPv4 bytes, then NUL-separated UTF-8 host, share, login and password without a final NUL. For a folder, append NUL and the UTF-8 suffix beginning with / and supply an output buffer of 8 to 65536 bytes. A signed referral returns data without mounting or connecting to the target. Input limit 4096 bytes. Requires network and filesystem. The reserved suffix `@shares` instead queries IPC$/SRVSVC without mounting and returns newline-separated UTF-8 share names plus a final NUL in the output buffer (32 to 65536 bytes). Guest login may be empty. Wipe the buffer after the call. |
 
@@ -253,18 +281,27 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 45 | `pipe_create` | name_ptr | pipe_id (>0) | Create named pipe |
-| 46 | `pipe_read` | pipe_id, buf_ptr, len | bytes_read | Read from pipe (returns 0 if empty) |
-| 47 | `pipe_close` | pipe_id | 0 | Destroy pipe and free buffer |
-| 48 | `pipe_write` | pipe_id, buf_ptr, len | bytes_written | Write to pipe |
-| 49 | `pipe_open` | name_ptr | pipe_id or 0 | Open existing pipe by name |
-| 180 | `pipe_list` | buf_ptr, buf_size | pipe_count | List open pipes. Each entry: 80 bytes [id, buffered_bytes, name] |
-| 332 | `pipe_wait_readable` | pipe_id | 1, 0 or u32::MAX | Wait for input without consuming bytes. Returns 0 at drained EOF and u32::MAX on close or replacement. Retry the nonblocking read after readiness. |
+| 45 | `pipe_create` | name_ptr | pipe_id or 0 | Create a pipe or replace one with the same stored name. A name reserved for another program returns 0. |
+| 46 | `pipe_read` | pipe_id, buf_ptr, len | bytes read or `u32::MAX` | Read without blocking. An empty pipe returns 0 even if more data may arrive. |
+| 47 | `pipe_close` | pipe_id | 0 | Destroy the pipe and discard buffered data if the caller has read access. |
+| 48 | `pipe_write` | pipe_id, buf_ptr, len | bytes written or `u32::MAX` | Write up to 64 KiB. Check the count before sending the rest. |
+| 49 | `pipe_open` | name_ptr | pipe_id or 0 | Look up an existing pipe by its exact stored name. |
+| 180 | `pipe_list` | buf_ptr, buf_size | total pipe count | Copy as many complete 80-byte records as fit. The total includes records that did not fit. |
+| 331 | `pipe_set_eof` | pipe_id | 0 | Mark a named pipe as finished. Blocking stdin readers (streams/pipeline stages) get EOF (0) once buffered data is drained. Also set automatically for a thread's stdout pipe when it exits |
+| 332 | `pipe_wait_readable` | pipe_id | 1, 0 or `u32::MAX` | Wait without consuming data. Returns 1 for buffered data, 0 when empty after EOF or reader exit, and `u32::MAX` if closed or replaced. Another reader may consume the data first. |
+
+Use NUL-terminated names of at most 63 bytes. Each `pipe_list` record
+starts with two little-endian `u32` values, the pipe ID and the buffered
+byte count. A 64-byte NUL-padded name and eight zero bytes follow.
+A null buffer requests the count alone.
 
 Named pipes hold up to 256 KiB. Each native `pipe_read` or `pipe_write`
 transfers at most 64 KiB. An atomic write that would exceed the available
 space returns zero and leaves the FIFO intact. For a valid nonempty buffer
-both calls return `u32::MAX` if the pipe no longer exists.
+both calls return `u32::MAX` if the pipe no longer exists or access is denied.
+
+With a null buffer or a length of zero, both calls return 0 before
+checking the pipe ID.
 
 The kernel stages short messages of up to 256 bytes on the stack. Polling an
 empty pipe needs no heap allocation, even with a large destination. For a
@@ -288,26 +325,44 @@ unmaps the region or exits.
 
 ## Event Bus
 
+Each event contains five native-endian `u32` words (20 bytes). The first
+word identifies the event type. A subscription filter of 0 accepts every
+broadcast type. Any other filter matches that word exactly. Each subscription
+queues up to 512 events in arrival order and drops the oldest on overflow.
+
+Both poll calls remove the next event before copying it. They return 0 when
+there is no event, 1 on success and `u32::MAX` if the copy fails. Passing a
+null buffer discards the event and returns 1 if one was available.
+
 ### System Events
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 60 | `evt_sys_subscribe` | filter | sub_id | Subscribe to system events matching filter bitmask |
-| 61 | `evt_sys_poll` | sub_id, buf_ptr (20 bytes) | 1 or 0 | Poll next system event. Returns 1 if event written to buf |
+| 60 | `evt_sys_subscribe` | filter | sub_id | Subscribe to system events |
+| 61 | `evt_sys_poll` | sub_id, buf_ptr | 1, 0 or u32::MAX | Remove the next system event |
 | 62 | `evt_sys_unsubscribe` | sub_id | 0 | Unsubscribe from system events |
 
 ### Module Channels
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 63 | `evt_chan_create` | name_ptr, name_len | channel_id | Create named event channel |
+| 63 | `evt_chan_create` | name_ptr, name_len | channel_id or 0 on copy failure | Create or reuse a channel. The ID is the djb2 hash of up to 256 bytes from the start of the name |
 | 64 | `evt_chan_subscribe` | chan_id, filter | sub_id | Subscribe to channel events |
-| 65 | `evt_chan_emit` | chan_id, event_ptr (20 bytes) | 0, or u32::MAX if refused | Broadcast event to all channel subscribers. On `compositor`, `dock`, `displayd`, `fontd` and `sessionhost` only the service gets what programs send |
-| 66 | `evt_chan_poll` | chan_id, sub_id, buf_ptr | 1 or 0 | Poll next event from a channel subscription of this process |
-| 67 | `evt_chan_unsubscribe` | chan_id, sub_id | 0 | Unsubscribe from channel |
+| 65 | `evt_chan_emit` | chan_id, event_ptr | 0 or u32::MAX | Broadcast to matching subscribers. On `compositor`, `dock`, `displayd`, `fontd` and `sessionhost` only service subscriptions receive client broadcasts |
+| 66 | `evt_chan_poll` | chan_id, sub_id, buf_ptr | 1, 0 or u32::MAX | Remove the next event from a subscription of this process |
+| 67 | `evt_chan_unsubscribe` | chan_id, sub_id | 0 | Remove this process's subscription |
 | 68 | `evt_chan_destroy` | chan_id | 0 | Remove the subscriptions of this process. The channel ends with the last one |
-| 69 | `evt_chan_emit_to` | chan_id, sub_id, event_ptr | 0 | Unicast event to specific subscriber |
-| 70 | `evt_chan_wait` | chan_id, sub_id, timeout_ms | 1 or 0 | Blocking wait for channel event with timeout |
+| 69 | `evt_chan_emit_to` | chan_id, sub_id, event_ptr | 0 or u32::MAX | Send directly to one subscriber regardless of its broadcast filter |
+| 70 | `evt_chan_wait` | chan_id, sub_id, timeout_ms | 1 or 0 | Check readiness without consuming an event |
+
+Both emit calls return `u32::MAX` for an unreadable or refused event.
+A return of 0 does not guarantee delivery, even if a target was specified.
+
+Pass 0 to `evt_chan_wait` for an immediate check. A timeout of `u32::MAX`
+requests a single 60-second wait. The call returns 1 when events are queued
+and 0 on timeout, an unavailable subscription or a wake with an empty queue.
+Use `evt_chan_poll` to retrieve events. Another reader may have drained the
+queue by the time you poll.
 
 ## Display / GPU
 
@@ -390,15 +445,49 @@ by a little-endian ticket and UID, and 6 to reply. Failure returns
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 30 | `time` | buf_ptr (8 bytes) | 0 | Get the time in UTC: [year_lo, year_hi, month, day, hour, min, sec, ahead]. `ahead` (i8) is how many quarters of an hour the hardware clock is ahead of UTC |
-| 31 | `uptime` | — | ticks | System uptime in PIT ticks |
+| 30 | `time` | buf_ptr (8 bytes) | 0 or 0xFFFFFFFF | Write UTC as `[year_lo, year_hi, month, day, hour, min, sec, ahead]`. The signed byte `ahead` gives the hardware clock offset from UTC in 15-minute units. A null pointer succeeds without writing. |
+| 31 | `uptime` | — | ticks (u32) | Read the timer tick count. Divide by `tick_hz` to convert ticks to seconds. |
 | 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a hardware record. Commands 7 and 8 report NUMA and unmatched PCI types. Command 9 accepts a TID in the first four bytes of a 72-byte buffer and writes its immutable 64-byte application ID, UID at offset 64 and capability mask at offset 68; unknown TIDs return `u32::MAX`. Command 10 returns 1 for a caller whose direct, live parent is the protected system AI executable with the same UID and 0 otherwise. On x86-64, 11 returns USB media modes, 12 returns [ACPI power sources](../tests/power/README.md), and 13 returns up to 256 default USB interfaces depending on buffer size. Command 21 requires setup mode and system access on x86-64. Bits 0–6 report PS/2 polling, keyboard data, invalid status, discarded AUX, IRQ1 activity, keyboard enabled and AUX enabled. Bit 7 reports a keyboard make byte since the first query. Bits 19–21 report that an I²C touchpad was found, is ready and has moved the pointer, bits 22 and 23 a USB keyboard and a USB pointer, and bit 24 a key or movement from any device since the first query. Command 22 writes the commit the kernel was built from in hexadecimal, followed by `+` and a checksum when its sources were changed, and returns the length, or 0 when it is unknown. Command 20 returns the USB inventory revision without writing a buffer. Compare revisions for equality only. Command 24 counts as activity once: bit 0 of the second argument keeps the display on and bit 1 the computer awake, until the next idle time ends. Commands 11, 13 and 20 require device access. Command 13 returns the record count. Each 32-byte record contains little-endian vendor and product IDs at offsets 0 and 2, address, port, interface number, class, subclass, protocol and controller at 4–10, driver binding at 11 (1 for bound), then the NUL-padded class name at 12. |
 | 33 | `dmesg` | buf_ptr, buf_size | bytes_written | Read kernel log ring buffer |
-| 34 | `tick_hz` | — | hz | Get PIT tick frequency in Hz |
-| 35 | `uptime_ms` | — | ms | System uptime in milliseconds (TSC-based, sub-ms precision) |
-| 36 | `sleep_us` | microseconds | 0 | Sleep for N microseconds (high-resolution sleep) |
+| 34 | `tick_hz` | — | Hz | Return the number of timer ticks per second, currently 1000 on x86-64 and AArch64. |
+| 35 | `uptime_ms` | — | ms (u32) | Read elapsed time in whole milliseconds. The counter wraps after about 49.7 days. |
+| 36 | `sleep_us` | microseconds | 0 | Block for the whole milliseconds. For any remaining microseconds, busy-wait on x86-64 with a calibrated TSC or yield otherwise. Zero returns immediately. |
 | 526 | `word` | address, op, value, ms | see text | Sleep on a 32-bit word in memory. Op 0 waits while the word contains `value`, for at most `ms` milliseconds, or without a limit for `0xFFFFFFFF`. It returns 0 if the word changed or another thread woke it, 1 when the time is over and 2 after a signal. Callers read the word again in every case. Op 1 wakes up to `value` waiting threads, `ms` is 0, and returns how many. A word in shared memory is the same for every program that maps it, Linux programs with `futex` included. An invalid address or argument returns `u64::MAX`. 64-bit programs only |
-| 37 | `set_time` | buf_ptr (8 bytes) | 0 or error | Set the time in UTC. Input as `time` writes it, year 2000–2099, `ahead` −48 to 56. The hardware clock is only written if it does not already show this time plus `ahead`. Times since boot do not change |
+| 37 | `set_time` | buf_ptr (8 bytes) | 0 or 0xFFFFFFFF | Use the eight-byte UTC record from `time`, with year 2000–2099 and `ahead` from −48 to 56. This call leaves uptime unchanged. |
+
+On x86-64, `set_time` adds the signed offset to UTC to obtain the target
+hardware clock reading. It rewrites the clock only when the difference
+exceeds one second. On AArch64, `time` currently returns 1970-01-01
+00:00:00 UTC with zero offset. A successful `set_time` on that platform
+validates the input but leaves the clock unchanged.
+
+### CPU power information
+
+`sysinfo(25, buf, 40)` returns 40 bytes on success. The `sysinfo --power`
+command requires that exact return value and exits with status 1 if the
+record is unavailable. Commands 5 and 6 retain their existing formats.
+The record contains ten little-endian 32-bit words, unsigned except for
+the temperature.
+
+| Word | Meaning | Values |
+|------|---------|--------|
+| 0 | User profile | 0 saver, 1 balanced, 2 performance |
+| 1 | Active driver | 0 passive, 1 Intel HWP, 2 Intel legacy, 3 AMD P-state, 4 hypervisor, 5 AMD CPPC |
+| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without clock control. Driver 2: 0 lowest clock, 1 highest without turbo, 2 highest. Driver 3: 0 low, 1 normal, 2 high, what the policy wants |
+| 3 | Power source | 0 unknown, 1 mains, 2 battery |
+| 4 | Busiest CPU load | 0–100 percent, or `u32::MAX` when unavailable |
+| 5 | CPU temperature | Signed tenths of a degree Celsius, or `i32::MIN` when unavailable |
+| 6 | Software thermal limit | 1 while heat takes back speed that would be requested otherwise, else 0 |
+| 7 | Load band | 0 normal, 1 idle, 2 sustained |
+| 8 | CPU 0 frequency | MHz over the last APERF/MPERF interval, or 0 when unavailable |
+| 9 | Capabilities | Bit 0 HWP, bit 1 CPPC, bit 2 APERF/MPERF, bit 3 hypervisor |
+
+Word 2 describes the policy requested from the processor. With driver 3 the
+processor may have fewer steps: of two states, normal is the fastest one, and
+before family 17h all three are. Words 2 and 6 can then differ although the
+requested state stays the same. Only word 8
+reports a frequency measurement. The capability bits alone cannot establish
+whether a valid interval was sampled.
 
 ## Swap Control
 
@@ -506,6 +595,28 @@ the selection, using the same approval as above for `WiFi-Test-bb-ss-f`
 (hexadecimal, lower case). Results are 0 for unsupported, 1 for available,
 2 for pending, 3 for selected on this boot, or a negative error.
 Selection says nothing about a successful connection.
+
+### One local i915 test boot on x86-64
+
+`devioctl(9, 0x071C, arg)` requires `CAP_DEVICE` and a 12-byte buffer.
+Bytes 0–2 are the PCI bus, slot and function. Byte 3 is the operation.
+Bytes 4–11 hold an unsigned little-endian request number.
+
+* Query with all bytes zero. Result 0 means unavailable. Results 1, 2 and
+  3 also return the PCI address and the result in byte 3. They mean available,
+  pending and selected for this boot respectively. Only pending has a nonzero
+  request number. Selection precedes linking and does not prove display output.
+* Operation 1 requests one test with number zero. Operation 2 cancels only
+  the stored address and number, even after the card disappears. Both return
+  0 on success. Only driverctl may change the choice, with install or removal
+  approval respectively for `i915-Test-bb-ss-f-nnnnnnnnnnnnnnnn` in lower-case hex.
+* Negative results include −16 for a conflicting or stale request and −5 for
+  uncertain storage. Recheck the selection after an error.
+
+The only candidate is a single Intel display function 8086:9B41, function 0.
+The next persistent boot must durably clear the request before the trial.
+A changed board, revision, address, module or conflicting boot option skips it.
+Setup and temporary overlays leave the stored request alone.
 
 ### Bluetooth on x86-64
 
@@ -770,7 +881,7 @@ Terminal "bg" → send_signal(tid, SIGCONT=18)
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 282 | `shutdown` | cmd | — | Power management. cmd: 0=shutdown, 1=reboot. Add 2 if the caller has drawn the last picture itself |
-| 283 | `set_serial_verbose` | enable | 0 | Enable (1) or disable (0) verbose serial output, or ask (2) whether it is enabled. When enabled, driver and subsystem debug messages are printed to serial console |
+| 283 | `set_serial_verbose` | enable | 0 | Enable (1) or disable (0) verbose serial output, or ask (2) whether it is enabled. Mode 0 also clears WXE tracing, so enabling verbosity with 1 does not restore it. Mode 3 enables verbosity and sampled individual WXE service records. Mode 4 ends those records without changing verbosity. The x86 boot option `wxe_trace` also enables mode 3. Routine `wxe svc` lines default to off. Verbose summaries and error diagnostics keep their previous behavior. |
 
 ## Debug / Trace
 
@@ -835,10 +946,25 @@ Text-mode console syscalls for headless / nogui mode. These bypass the composito
 | 293 | `con_get_size` | — | cols<<16 \| rows | Get console dimensions. High 16 bits = columns, low 16 bits = rows |
 | 294 | `con_set_mode` | flags | previous_flags | Set console mode flags. Bit 0 (0x01): hide cursor. Bit 1 (0x02): disable auto-scroll. Returns previous flags |
 | 295 | `con_resize` | cols<<16 \| rows | new_packed_size or 0 | Resize the text console. Recomputes cell width/height and repaints. Returns new packed size (same format as `con_get_size`), or 0 on error |
-| 296 | `pty_set_winsize` | input_pipe_id, (cols<<16)\|rows | 0 or error | Set the size of the terminal that belongs to the input pipe |
-| 297 | `pty_takes_interrupt` | input_pipe_id | 1 or 0 | 1 while a Linux program, a Windows console program or one with `pty_keys` runs in the PTY with this input pipe. A terminal then writes Ctrl+C (0x03) into the pipe. Otherwise it ends the program itself |
-| 298 | `pty_keys` | on (1 or 0) | (cols<<16)\|rows, 0 without a PTY | The caller's own terminal passes on single keys without echo, for example for a password. Ends with the calling thread. `anyos_std::users::read_password` uses it |
-| 737 | `pty_hang_up` | input_pipe_id, tell | programs that still run, 0xFFFFFFFF for the terminal of another process | The window of a terminal closes. With `tell` 1 the Windows programs in it get CTRL_CLOSE_EVENT, or end if they have no handler. With 0 it only counts them. The terminal waits up to 5 seconds and then ends them itself. Linux and native programs are not counted. Only the process that shows the terminal may call it. Requires CAP_PIPE |
+
+## Pseudoterminals (PTYs)
+
+A terminal frontend identifies a PTY by its named input pipe. A program
+running inside the terminal uses `pty_keys` on its own PTY. Packed sizes
+store columns in the high 16 bits and rows in the low 16 bits.
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 296 | `pty_set_winsize` | input_pipe_id, packed_size | packed_size or 0 | Return the requested size even if unchanged. A change triggers `SIGWINCH`. A missing PTY or a zero pipe ID, row count or column count returns 0 |
+| 297 | `pty_takes_interrupt` | input_pipe_id | 1 or 0 | Return 1 when a Linux program or Windows console program runs in the PTY or single-key mode is active |
+| 298 | `pty_keys` | on | packed_size or 0 without a PTY | A nonzero value enables single-key input without echo. The owning thread can disable it with 0. The mode also ends when that thread exits |
+| 737 | `pty_hang_up` | input_pipe_id, tell | Windows program count or u32::MAX | Requires `CAP_PIPE`. A missing PTY or a caller that does not own its master returns `u32::MAX`. On x86-64, a nonzero `tell` also sends `CTRL_CLOSE_EVENT` to the counted programs |
+
+The [shell](../bin/sh/src/terminal.rs) forwards Ctrl+C as byte `0x03` when
+`pty_takes_interrupt` returns 1. Otherwise it ends the running program.
+On window closure the shell calls `pty_hang_up` once with `tell = 1`, then
+checks with `tell = 0` at 50 ms intervals for up to 100 iterations before
+calling `kill`. The syscall itself returns the count taken before notification.
 
 ## Platform / Thermal / ACPI / I2C
 
@@ -846,10 +972,10 @@ Hardware platform syscalls. Only functional on x86_64.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 320 | `thermal_read` | buf_ptr, max_count | entry_count | Read all thermal sensors. Each entry: 8 bytes [source_type:u8 (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor), source_id:u8, pad:u16, temp_c_x10:i32 LE (0.1 C units)] |
+| 320 | `thermal_read` | buf_ptr, max_count | entry_count | Read all thermal sensors. Each entry: 8 bytes [source_type:u8 (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor, 6=Nvme, 7=AcpiZone, the thermal zones of the firmware as of their last reading, 8=GraphicsCard as its driver reported in the last 20 s), source_id:u8, pad:u16, temp_c_x10:i32 LE (0.1 C units)] |
 | 321 | `thermal_cpu` | — | temp or 0xFFFFFFFF | Read CPU temperature in 0.1 C units. Returns `u32::MAX` if no CPU thermal sensor |
 | 322 | `acpi_sleep` | state | 0 or error | 0=nothing, 3=sleep in the deepest state this computer can leave again, 5=power off |
-| 323 | `acpi_perf` | cmd, arg | result | CPU P-state frequency ratio. cmd: 0=get current ratio (returns ratio), 1=set ratio to arg (returns 0) |
+| 323 | `acpi_perf` | cmd, arg | result | Read the Intel ratio or AMD P-state index with cmd 0. Root can set it with cmd 1 and arg, only with drivers 2 and 3 of `sysinfo(25)` and only to a value that the processor states. Speeds from a list of the firmware cannot be set. A successful write returns 0. An unavailable register, invalid command or denied write returns 0xFFFFFFFF. |
 | 324 | `i2c_read` | addr, reg | byte_value or error | Read byte from I2C device at 7-bit address, register offset. Returns 0-255 or `u32::MAX` on error |
 | 325 | `i2c_write` | addr, reg, value | 0 or error | Write byte to I2C device at 7-bit address, register offset |
 | 326 | `i2c_detect` | addr | 1 or 0 | Probe I2C device presence at 7-bit address. Returns 1 if ACK, 0 if absent |
@@ -863,7 +989,6 @@ Monitor EDID and display mode enumeration. Only functional on x86_64.
 | 327 | `monitor_count` | — | count | Get number of detected monitors |
 | 328 | `monitor_info` | monitor_id, buf_ptr | 0 or error | Get packed monitor info (92 bytes). Fields: id, gpu_output, manufacturer, model_name, serial, dimensions_mm, gamma, native resolution, color depth, chromaticity |
 | 329 | `monitor_edid` | monitor_id, buf_ptr, buf_len | bytes_written or 0 | Copy raw EDID bytes to user buffer |
-| 331 | `pipe_set_eof` | pipe_id | 0 | Mark a named pipe as finished. Blocking stdin readers (streams/pipeline stages) get EOF (0) once buffered data is drained. Also set automatically for a thread's stdout pipe when it exits |
 | 330 | `monitor_modes` | monitor_id, buf_ptr, buf_len | mode_count | List supported display modes. Each mode: 16 bytes [width:u32, height:u32, refresh_hz_100:u32, flags:u32]. flags bit 0=preferred, bit 1=interlaced |
 
 ## Hardware Virtualization (VT-x / AMD-V)
@@ -957,3 +1082,15 @@ original ABI.
 fields of operation 34, then preferred, fixed address, enabled, and the names of
 interface and driver). Operation 38 switches one adapter by its hardware address,
 for root and the desktop user. See [network-adapters.md](network-adapters.md).
+
+`SYS_NET_CONFIG` operation 39 writes 80 little-endian `u32` about the health of
+the network, open to all because it has no addresses or names. 0 is the version
+of this layout (1), then: frames received, milliseconds since the last one,
+frames sent, milliseconds since the last one, frames that no adapter took,
+whether somebody delivers right now, frames that wait for it, deliveries taken
+back from ended programs, known neighbours, milliseconds since the router
+answered, milliseconds since the last DHCP lease, failed DHCP attempts.
+`0xFFFFFFFF` means never. From 16 on there are 8 numbers for each adapter in the
+order of operation 37: whether the driver reports any, interrupts, received
+frames nobody fetched, frames waiting to be sent, and three registers of the
+chip. Use `anyos_std::net::health`.

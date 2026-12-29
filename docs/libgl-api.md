@@ -1,6 +1,6 @@
 # anyOS OpenGL Library (libgl) API Reference
 
-The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. When a compatible GPU is detected (VMware SVGA II or VirtIO GPU with virgl), libgl loads the appropriate userspace driver for hardware-accelerated 3D. Otherwise, it falls back to the built-in software rasterizer, producing an ARGB framebuffer that can be displayed on any anyOS surface (e.g. anyui Canvas).
+The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. For normal initialization, libgl tries Vulkan according to the graphics settings, then a compatible virtual GPU driver. If neither starts, the built-in software rasterizer produces an ARGB framebuffer for an anyOS surface such as an anyui Canvas.
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libgl.so")`
 **Exports:** [list](../libs/libgl/exports.def)
@@ -194,7 +194,7 @@ libs/libgl/src/
   simd.rs                SSE-accelerated Vec4 (wraps __m128)
   fxaa.rs                FXAA post-processing
   drv_loader.rs          GPU driver HAL — ELF loader + drv_* symbol resolution
-  svga3d.rs              SVGA3D GPU command generation (legacy, superseded by svga3d.drv)
+  svga3d.rs              Legacy SVGA3D command generation (unused by the current loader)
   syscall.rs             Minimal syscalls (sbrk, exit, dll_load, gpu_query_type)
   compiler/
     mod.rs               Compile pipeline orchestration
@@ -205,7 +205,7 @@ libs/libgl/src/
     lower.rs             AST -> IR lowering (with running uniform offset)
     backend_sw.rs        IR interpreter (register file: [f32; 4] per register)
     backend_jit.rs       x86_64 SSE JIT compiler (IR -> native machine code)
-    backend_dx9.rs       IR -> DX9 SM 2.0 bytecode (SVGA3D)
+    backend_dx9.rs       Legacy IR -> DX9 SM 2.0 bytecode
   rasterizer/
     mod.rs               Pipeline orchestration, fast-path dispatch
     vertex.rs            Vertex attribute fetching from VBOs
@@ -294,7 +294,7 @@ Architecture:
 
 **SW Backend** (`compiler/backend_sw.rs`) — Interprets IR instructions against a register file. Fallback when JIT compilation fails. Executes per-vertex (vertex shader) and per-fragment (fragment shader). Uses polynomial math approximations from `rasterizer/math.rs`.
 
-**DX9 Backend** (`compiler/backend_dx9.rs`) — Translates IR to DX9 Shader Model 2.0 bytecode for SVGA3D GPU acceleration (Phase 2).
+**DX9 Backend** (`compiler/backend_dx9.rs`) — Translates IR to DX9 Shader Model 2.0 bytecode for SVGA3D. The current [shader path](../libs/libgl/src/shader.rs) selects SPIR-V or TGSI for driver rendering and never calls this translator.
 
 #### IR Opcodes (~35)
 
@@ -493,13 +493,84 @@ Unmap before drawing
 unless the range is persistent. A live writable mapping uses transient
 uploads so subsequent draws see current bytes. This path does not share
 a coherent allocation with a physical GPU. This subset does not change
-the reported GL version. [Native guest probe](../tests/graphics/named_buffers.rs)
-uses the software context and the installed shared library. With a built
-sysroot, run the probe in a temporary anyOS image with
+the reported GL version.
+
+The [native guest probe](../tests/graphics/named_buffers.rs) loads libgl
+in software mode and checks that it does not advertise full ARB direct
+state access, compute shaders or shader storage buffer objects. Run it
+on the [shared VM base](compat-vms.md) with a fresh output directory.
 
 ```sh
 python3 tests/graphics/named_buffers.py --output build/gl-buffer-check
 ```
+
+The runner uses `build/common-base/current` by default. To select a
+different published base, pass its directory with `--build`. If FATtools
+is installed outside the checkout, add its directory to `PYTHONPATH`. To try a
+local library, pass `--sysroot` pointing to a tree with `Libraries/libgl.so`.
+Only the probe and that optional file go into the private overlay.
+A successful run removes the overlay and keeps the serial log. A failed
+run keeps the overlay too. Use `--image` for a prepared disk that already
+contains `/System/bin/glprobe`.
+
+On 29 December 2026 the probe passed on `6fe6ecbe7f40` (0.6.8375)
+with the shader page fix from `01fb29d60260`. This checks CPU buffer
+operations and the three extension queries. Desktop GL conformance and
+physical GPU sharing remain untested.
+
+A second guest on the same base used its installed libgl. Both the probe
+and the library matched their expected SHA-256 values on the retained disk.
+The probe passed and exited with code 0. The overall run failed because
+the kernel logged a 196 ms wait on `PRIMARY_WIFI` before the probe started
+(#2563). The desktop also reported pauses of 2,501 and 703 ms before launch.
+
+A third run on the same base with the shader page fix passed the extended
+probe. `glGetString` reported `OpenGL ES 2.0 (anyOS libgl 2.0)`,
+`GLSL ES 1.00` and `anyOS Software Rasterizer`. The probe now requires a
+non-null extension string so a failed query cannot pass the three checks
+for absent extensions.
+
+The [vertex attribute check](../tests/graphics/vertex_slots.rs) ran in a
+later guest on the same base with the same shader page fix. It compiled
+three vertex shaders that sum 16, 17 and 16 distinct `vec4` inputs. Both
+16-input programs linked with all locations 0 through 15 assigned once.
+The 17-input program failed to link. That run checked link status without
+reading the linker log or drawing geometry. A 473 ms desktop pause preceded
+the probe, which exited with code 0.
+
+A follow-up on the same setup drew 16 strips both before and after the
+failed link. Each input has a distinct weight in the vertex shader. The
+vertex buffer divides its values by that weight. All 16 inputs contribute
+to clip W, while one slot at a time supplies X and Y. Each 32×32 software
+frame had exactly two white columns in the expected position and a black
+background. All 32,768 pixels matched. Desktop pauses of 1,558 and 624 ms
+preceded the probe, which exited with code 0. This checks the software
+framebuffer only.
+
+### Mixed vertex attribute bindings
+
+The last `glBindAttribLocation` request for a name applies at the next
+link. The linker reserves requested slots for declared inputs before
+assigning automatic locations. A name missing from the shader consumes
+no slot. Query automatic locations with `glGetAttribLocation`.
+
+For #2637 the same guest probe on `6fe6ecbe7f40` requested slots 0 and
+then 1 for `input15` among 16 active vec4 inputs. Before the fix,
+`input0`, `input1` and `input15` received 0, 1 and 0. With the fix they
+received 0, 2 and 1. Both 16-input programs passed all pixel checks around
+the failed 17-input link. The test requires distinct locations and checks
+the explicit assignment without prescribing the automatic order.
+The two guests reported desktop pauses of 407 and 1,676 ms respectively
+before launch. A separate run also verified that a later request for slot
+2 left slot 1 active until the program linked again, then returned slot 2.
+These checks cover software rendering with single-slot inputs.
+
+A further comparison used the same probe binary on both guests. Before
+index validation, requesting slot 16 returned no GL error and the probe
+failed. With validation, both 16 and 4,294,967,295 raised
+`GL_INVALID_VALUE` immediately. The next link retained slot 1 and a later
+valid request moved the input to slot 2 on relink. Both strip series and
+the buffer tests passed. Both guests logged desktop pauses before launch.
 
 ### Texture Objects
 
@@ -1148,42 +1219,31 @@ The following GLSL features are **not yet supported** and will be added in futur
 
 ## Hardware-Accelerated 3D (GPU Driver HAL)
 
-libgl supports hardware-accelerated 3D rendering via loadable userspace GPU drivers (`.drv` shared libraries). The driver is selected automatically at init based on the detected GPU hardware.
+During `gl_init`, the [loader](../libs/libgl/src/drv_loader.rs) tries these paths in order.
 
-```
-libgl.so
-  |-- Software Rasterizer (always available)
-  |   |-- JIT Backend (x86_64 SSE native code)
-  |   |-- SW Backend (IR interpreter fallback)
-  |   |-- Fast-Path Rasterizer (textured + vertex-lit)
-  |
-  |-- GPU Driver HAL (drv_loader.rs)
-        |-- gl_init() → SYS_GPU_QUERY_TYPE → "svga3d" / "virgl" / "none"
-        |-- dl_open("/System/Drivers/gpu/{type}.drv")
-        |-- Resolves 21 drv_* symbols via ELF hash table
-        |
-        |-- svga3d.drv (VMware SVGA II)
-        |     Translates drv_* → SVGA3D FIFO commands (cmd IDs 1040-1099)
-        |     Shader format: DX9 Shader Model 2.0 bytecode
-        |
-        |-- virgl.drv (VirtIO GPU)
-              Translates drv_* → Gallium3D/virgl command buffers
-              Shader format: TGSI tokens
-              Submitted via VIRTIO_GPU_CMD_SUBMIT_3D
+1. `libgpu::load_vulkan()` selects `vulkan.drv` if the [graphics settings](graphics-api.md#libgl-over-vulkan) and device allow it. This path uses SPIR-V.
+2. `libgpu::load()` queries the kernel for the renderer name and checks the corresponding plugin. For example, `virgl.drv` advertises `TGSI_GRAPHICS` and accepts TGSI shaders. The loader also requires hardware 3D, readback, resize and texture operations.
+3. If neither driver starts, libgl renders in software using its JIT or IR interpreter.
 
-  First, if a graphics card does the work (see graphics-api.md for the setting):
-        |-- vulkan.drv (Vulkan)
-              Shader format: SPIR-V, see graphics-api.md
-```
+### VMware SVGA II
+
+The [kernel driver](../kernel/src/drivers/gpu/vmware_svga.rs) reports
+`svga3d` only when the device advertises `SVGA_CAP_3D`. Even then,
+[libgpu](../libs/libgpu/src/lib.rs) checks the plugin separately.
+The [SVGA3D exports](../drivers/gpu/svga3d/exports.def) omit
+`drv_features_v1`, so the loader reads zero feature bits and
+`Adapter::graphics()` declines the plugin. The display can still use
+the FIFO and device cursor. The [QEMU comparison](../tests/graphics/virgl.md)
+recorded `hw=0` with `-vga vmware`. Native VMware 3D remains unverified.
 
 ### Driver API
 
-Each `.drv` exports `extern "C"` symbols covering lifecycle, resource management, shaders, render state, uniforms, drawing, and sync/present. `GpuDrv` in [`libs/libgpu`](../libs/libgpu/src/lib.rs) lists them.
+The application 3D interface uses `extern "C"` symbols covering lifecycle, resource management, shaders, render state, uniforms, drawing, and sync/present. `GpuDrv` in [`libs/libgpu`](../libs/libgpu/src/lib.rs) lists them.
 
 ### Driver Location
 
 Drivers are installed to `sysroot/System/Drivers/gpu/`:
-- `svga3d.drv` — VMware SVGA II 3D backend (`drivers/gpu/svga3d/`)
+- `svga3d.drv` — legacy VMware plugin, ineligible for the current libgl rendering path (`drivers/gpu/svga3d/`)
 - `virgl.drv` — VirtIO GPU virgl backend (`drivers/gpu/virgl/`)
 - `vulkan.drv` — Vulkan, used when a graphics card does the work (`drivers/gpu/vulkan/`), see [graphics-api.md](graphics-api.md#libgl-over-vulkan)
 
@@ -1200,6 +1260,6 @@ Drivers are installed to `sysroot/System/Drivers/gpu/`:
 
 ### QEMU Configuration
 
-- **VMware SVGA3D**: `-vga vmware` (default SVGA II, 3D supported)
+- **VMware SVGA II** — `-vga vmware` for the emulated display. The documented 3D test used software rendering.
 - **VirtIO GPU + virgl**: `-vga virtio -display gtk,gl=on`
 - **Software only**: `-vga std` (Bochs VGA, no .drv loaded)

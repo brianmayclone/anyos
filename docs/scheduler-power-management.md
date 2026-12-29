@@ -189,17 +189,46 @@ Behavior:
 
 - On battery, `Balanced` leans further towards energy on processors that choose
   their clock themselves. The highest clock stays available for longer work.
+  After a second of rest it also gives up the turbo until there is work again.
+- On mains, `Balanced` keeps the turbo at rest too, so that short work after a
+  pause is not slowed down.
+- A computer without a battery whose firmware calls it a desktop, workstation
+  or server counts as running on mains, once the firmware was searched for
+  batteries. Until then, the source is unknown.
 - Intel HWP writes `MSR_HWP_REQUEST` with min/max ratio and EPP-style profile
   hints.
-- Intel legacy writes a fixed ratio to `MSR_PERF_CTL` when HWP is unavailable:
-  the highest turbo ratio, or half the base ratio in the power saver profile.
+- Intel processors without HWP, or with HWP switched off by the firmware, use
+  SpeedStep. `MSR_PERF_CTL` only gets the lowest ratio, the base ratio or the
+  highest turbo ratio that the processor states, read on each
+  core. If a core does not state its own, it gets that of the first one. This applies to the listed
+  Core and Xeon models from Sandy Bridge to Raptor Lake. Nothing is written if
+  SpeedStep is off, a value is implausible or the model is not listed. Atoms
+  are left alone, because on some the register also sets the voltage.
+- While the firmware allows fewer speeds (`_PPC`), for example with a weak power
+  adapter, SpeedStep stays at or below that ratio, also when the administrator
+  sets one. anyOS reads the limit at the start, when the firmware reports a
+  change and after sleep, and uses the lowest one that any processor states. A limit
+  that cannot be read, or whose entry in `_PSS` holds more than a ratio, leaves
+  the last one in place, and at the start the list is then not used. Processors with HWP or CPPC and AMD states limit themselves.
+- The first Core i generation keeps the multiplier in other bits. For its models
+  with two cores (Arrandale, Clarkdale) anyOS takes the values from the
+  firmware's list (`_PSS`), and only if every processor states the same list,
+  it holds nothing but multipliers and its base clock fits `MSR_PLATFORM_INFO`. Otherwise the clock stays as the
+  firmware left it. anyOS does not announce itself with `_PDC`, so firmware that
+  loads the list only afterwards has none. Models with four cores or more
+  (Nehalem, Gulftown) are not controlled.
 - AMD processors with CPPC (CPUID 8000_0008h EBX bit 27) get a minimum, a
   maximum and a speed/energy preference and select their clock themselves.
-- Other AMD processors get a fixed state in `MSR_AMD_PSTATE_CTRL`: P0, which
-  permits the boost, or P2 in the power saver profile. Both only apply when the
-  system is not a hypervisor guest.
-- Without autonomous selection nothing raises the clock under load. Balanced
-  must therefore never choose a fixed state below the highest.
+- Other AMD processors get a state in `MSR_AMD_PSTATE_CTRL`, from state 0 to
+  the slowest one that the processor states (`C001_0061h`). The fastest one
+  permits the boost. Lower ones are used from family 17h with at least three
+  states, of two only the slower one for rest. Older families stay at the
+  fastest state in every profile.
+- These two do not raise the clock under load. The CPU monitor does it every
+  100 ms. Balanced uses the lowest clock only on battery and after a second
+  without work, the highest clock without turbo for normal work on battery and
+  the turbo for lasting work. On mains power it keeps the highest clock, and
+  the one without turbo from 90 °C until 80 °C.
 - KVM/hypervisor mode records the host-facing CPU surface and reports frequency
   using TSC/APERF data, but does not perform unsafe host P-state writes unless a
   safe synthetic backend is added later.

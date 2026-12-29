@@ -78,13 +78,22 @@ fn apply_window_size() {
         a.canvas_w = w;
         a.canvas_h = h;
         a.active_profile.win_w = w;
-        a.active_profile.win_h = h + TAB_STRIP_HEIGHT;
+        a.active_profile.win_h = anyui::Control::from_id(a.win_id).get_size().1;
     }
     a.update_pane_sizes();
     let (new_cols, new_rows) = a.content_cols_rows();
     anyos_std::env::set("COLUMNS", &format!("{}", new_cols));
     anyos_std::env::set("LINES", &format!("{}", new_rows));
     render_to_canvas(a, &canvas);
+}
+
+fn open_tab() {
+    let a = app();
+    a.new_tab();
+    a.update_pane_sizes();
+    update_tab_labels();
+    redraw();
+    get_canvas().focus();
 }
 
 fn main() {
@@ -105,7 +114,15 @@ fn main() {
 
     // Load profiles and determine default
     let profiles = load_profiles();
-    let active_profile = find_default_profile(&profiles);
+    let mut active_profile = find_default_profile(&profiles);
+    // Keep room for 40 columns and eight rows at the default font size.
+    // Apply the same lower bound to saved sizes before creating the canvas.
+    let (cw, ch) = cell_dims_for_font(style::DEFAULT_FONT_SIZE);
+    let pad = TEXT_PAD as u32 * 2;
+    let min_w = 40 * cw as u32 + pad + SCROLLBAR_WIDTH;
+    let min_h = 8 * ch as u32 + pad + TAB_STRIP_HEIGHT;
+    active_profile.win_w = active_profile.win_w.max(min_w);
+    active_profile.win_h = active_profile.win_h.max(min_h);
     let init_w = active_profile.win_w;
     let init_h = active_profile.win_h;
     let init_defaults = SessionDefaults {
@@ -116,14 +133,16 @@ fn main() {
     };
 
     let win = anyui::Window::new("Terminal", -1, -1, init_w, init_h);
+    win.set_min_size(min_w, min_h);
 
     let tab_bar = anyui::TabBar::new("Tab 1");
     tab_bar.set_dock(anyui::DOCK_TOP);
     tab_bar.set_size(init_w, TAB_STRIP_HEIGHT);
+    tab_bar.set_visible(false);
     win.add(&tab_bar);
 
     // Canvas (DOCK_FILL) for terminal rendering
-    let canvas_h = init_h.saturating_sub(TAB_STRIP_HEIGHT);
+    let canvas_h = init_h;
     let canvas = anyui::Canvas::new(init_w, canvas_h);
     canvas.set_dock(anyui::DOCK_FILL);
     canvas.set_interactive(true);
@@ -146,7 +165,7 @@ fn main() {
     let (init_cw, init_ch) = cell_dims_for_font(active_profile.font_size);
     let cols = (init_w.saturating_sub(TEXT_PAD as u32 * 2 + SCROLLBAR_WIDTH) / init_cw as u32)
         .max(1) as usize;
-    let rows = (canvas_h.saturating_sub(TEXT_PAD as u32 * 2) / init_ch as u32) as usize;
+    let rows = (canvas_h.saturating_sub(TEXT_PAD as u32 * 2) / init_ch as u32).max(1) as usize;
 
     anyos_std::env::set("COLUMNS", &format!("{}", cols));
     anyos_std::env::set("LINES", &format!("{}", rows));
@@ -318,16 +337,20 @@ fn main() {
     canvas.set_context_menu(&ctx_menu);
     ctx_menu.on_item_click(context_menu::chosen);
 
-    // "+" button to create new tab
-    tab_bar.on_new_tab(|| {
-        let a = app();
-        a.new_tab();
-        a.update_pane_sizes();
-        update_tab_labels();
-        redraw();
-        get_canvas().focus();
-    });
-    tab_bar.show_plus(!own_console);
+    if !own_console {
+        const NEW_TAB: u32 = 1;
+        let add = anyui::TitleAction::new(NEW_TAB, "plus", anyos_std::i18n::t("New Tab"));
+        if win.set_title_actions(&[add]) {
+            win.on_title_action(|id| {
+                if id == NEW_TAB {
+                    open_tab();
+                }
+            });
+        } else {
+            // Previous AnyUI versions still offer the menu and keyboard shortcut.
+            tab_bar.on_new_tab(open_tab);
+        }
+    }
 
     canvas.on_mouse_down(pointer::pressed);
 

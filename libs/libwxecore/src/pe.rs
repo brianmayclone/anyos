@@ -11,6 +11,7 @@ const IMAGE_NT_OPTIONAL_HDR64_MAGIC: u16 = 0x20B;
 pub struct PeInfo {
     pub machine: u16,
     pub sections: u16,
+    pub section_table: u64,
     pub optional_magic: u16,
     pub is_dll: bool,
     pub subsystem: u16,
@@ -117,6 +118,7 @@ pub fn inspect_reader(
     Ok(PeInfo {
         machine,
         sections,
+        section_table: pe_offset + 24 + optional_size as u64,
         optional_magic,
         is_dll: read_u16(&nt, 22)? & IMAGE_FILE_DLL != 0,
         subsystem: read_u16(header, 68)?,

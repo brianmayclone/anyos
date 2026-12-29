@@ -30,3 +30,4 @@ NetValidatePasswordPolicyFree=forward:wxegdi.dll!NetValidatePasswordPolicyFree
 DavGetUNCFromHTTPPath=forward:wxegdi.dll!DavGetUNCFromHTTPPath
 DavFlushFile=forward:wxegdi.dll!DavFlushFile
 DavGetExtendedError=forward:wxegdi.dll!DavGetExtendedError
+Netbios=forward:wxegdi.dll!Netbios

@@ -319,12 +319,16 @@ u32 WIN(StgCreateDocfile, 16) StgCreateDocfile(const u16 *path, u32 mode, u32 re
     *out = NULL;
     if (reserved) return 0x80030057;
     if (!path || !*path) return 0x800300fc;
+    // The backing handle stays open while a child storage or cursor retains the root.
+    const u32 delete_on_release = 0x04000000u;
+    u32 attrs = (mode & delete_on_release) ? 0x04000000u : 0; // FILE_FLAG_DELETE_ON_CLOSE
+    mode &= ~delete_on_release;
     if ((mode & ~0x1000u) != 0x12) return 0x800300ff;
     Document *d = allocate(sizeof *d);
     if (!d) return NO_MEMORY;
     d->handle = (Doc){doc_methods, 1, 0, d, NULL, 0};
     d->remaining = CFB_PAYLOAD_LIMIT;
-    u32 hr = SHCreateStreamOnFileEx(path, mode, 0, 1, NULL, &d->file);
+    u32 hr = SHCreateStreamOnFileEx(path, mode, attrs, 1, NULL, &d->file);
     if (!hr) hr = doc_commit(&d->handle, 0);
     if (hr) {
         if (d->file) disk_release(d->file);

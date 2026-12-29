@@ -22,6 +22,8 @@ pub extern "C" fn start() {
         FREQ_PIPE_ID = freq_pipe;
     }
 
+    #[cfg(target_arch = "x86_64")]
+    let mut monitor = crate::arch::x86::power::monitor::Monitor::new();
     let mut prev_total = scheduler::total_sched_ticks();
     let mut prev_idle = scheduler::idle_sched_ticks();
 
@@ -45,6 +47,9 @@ pub extern "C" fn start() {
 
         prev_total = total;
         prev_idle = idle;
+
+        #[cfg(target_arch = "x86_64")]
+        monitor.sample(sleep_ticks);
 
         // Write cpu_pct as 4 bytes LE to the pipe (overwrite: clear then write)
         pipe::clear(pipe_id);

@@ -172,6 +172,18 @@ pub(crate) fn populate_folder_tree() {
             });
         }
     }
+    select_current(a);
+}
+
+/// Rebuilding a tree clears the visual selection even when the mailbox stays open.
+pub(crate) fn select_current(a: &crate::state::AppState) {
+    if let Some(node) = a.folders.iter().find(|f|
+        f.account_idx == a.current_account && f.folder_name == a.current_folder
+    ) {
+        if a.folder_tree.selected() != node.node_id {
+            a.folder_tree.set_selected(node.node_id);
+        }
+    }
 }
 
 /// The standard folders in the language of the user. Others keep their name.
@@ -180,7 +192,11 @@ pub(crate) fn folder_title(name: &str) -> &str {
         Some(0) => "Inbox",
         Some(1) => "Sent",
         Some(2) => "Drafts",
-        Some(3) => "Archive folder",
+        // The bare translation key "Archive" is a verb in several languages.
+        Some(3) => return match anyos_std::i18n::t("Archive folder") {
+            "Archive folder" => "Archive",
+            translated => translated,
+        },
         Some(4) => "Trash",
         _ => return name,
     };

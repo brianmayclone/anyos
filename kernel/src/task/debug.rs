@@ -858,7 +858,7 @@ pub fn set_registers(tid: u32, new: &Regs) -> bool {
 
 /// Apply what a debugger may change. Nothing here can leave user mode.
 pub(super) fn edit(regs: &mut Regs, new: &Regs) -> bool {
-    let compat = regs.cs == 0x1b;
+    let compat = regs.cs & 0xffff == 0x1b;
     let end = if compat { 1 << 32 } else { USER_END };
     if new.rip >= end || new.rsp >= end {
         return false;

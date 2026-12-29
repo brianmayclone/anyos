@@ -47,12 +47,133 @@ integration packages. After the [registry fix](https://github.com/brianmayclone/
 the client reported **100%** progress. A worker still exited unexpectedly. Word and Excel reached initialization in
 separate runs. Neither has opened an editor.
 
-[Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)
-needs .NET Framework, whose original setup [installs in WXE](managed.md). The
-bootstrapper then downloads and starts the Visual Studio Installer, which loads
-the product catalog. Installing the workloads and launching the IDE remain
-open. For a tested
-editor, see [Visual Studio Code in the App Store](../lxe/vendor-desktops.md).
+## Visual Studio Community 2026
+
+On 29 December 2026 we repeated the [installation and C# project test](https://github.com/brianmayclone/anyos/issues/570)
+without signing in. The original [Framework setup](managed.md) ran first.
+The two installer files below were identical across all three runs.
+
+| File | SHA-256 |
+| --- | --- |
+| `vs_community.exe` | `7c8f3de867c57aa86d7f0b159420173b2ed8fece62848e90ffcf093759dd0890` |
+| `ndp48.exe` | `0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40` |
+
+We ran the original Community bootstrapper on a fresh copy of
+the clean system with networking enabled for setup. Each guest had four
+virtual CPUs, 8 GiB of RAM, a 26 GiB private NVMe overlay and a 1600 × 900
+desktop. The .NET Framework 4.8 installer ran with `/q /norestart`. Both
+installers used WXE's compatibility build 17763.
+
+| Base | WXE SHA-256 prefix | .NET exit | Bootstrapper |
+| --- | --- | --- | --- |
+| 6fe6ecbe7f40 | 62b9fecb2123 | 0 | 0xc0000028 before workload selection |
+| 22acbee0c433 | 2b7682686022 | 0 | 0, workload selection shown |
+| 6fe6ecbe7f40 | b7f8f7e7080c | 0 | 0, workload selection shown |
+
+The first and third WXE builds used commit 78d2cda691. The first used the base window host
+and the third used wxeui b8fe1620bae3. The second used the earlier
+system whose kernel and WXE sources match v0.6.7867. We stopped that
+control at workload selection. The first failure included a stack
+overflow in a PE32 worker. Its exact cause remains open.
+
+The third run selected .NET desktop development with Development tools
+for .NET and .NET Framework 4.8 development tools. We continued past
+the unsupported OS warning and allowed the installer to fetch PowerShell 7.
+The setup log recorded completion after an ngen warning. The installer
+still displayed Cleaning up when we started the IDE separately.
+
+The installer later listed Community 18.13.2 under Installed and reported
+all installations up to date. The setup worker T22672 exited with 0.
+The interactive IDE launches ran as administrator in the same guest.
+
+| IDE process | Result | End status |
+| --- | --- | --- |
+| T101264 | Skipped sign-in and chose Start Visual Studio after personalization. The process ended before the project chooser appeared. | `0x88980003` |
+| T113188 | Created the C# console project Probe2912 for .NET 10, changed Program.cs and saved it. Ctrl+Shift+B reported one successful build and no failures. Ctrl+F5 ran T126548 with exit 0. | Alt+F4 ended the IDE with `0x88980003` |
+| T129020 | Reopened Probe2912.slnx from the recent list in a new IDE process. The editor showed the saved text. Ctrl+F5 ran T137320 with exit 0. | File → Exit ended the IDE with `0x88980003` |
+
+Both consoles displayed `Hello, World 2912!`. We read back the solution,
+project and source after saving, after reopening and with the VM off.
+All three reads matched. The [IDE exit error](https://github.com/brianmayclone/anyos/issues/2671)
+remains open. We did not test breakpoints, the designer or a standard account.
+
+The serial log contained 51 lines with `SPIN TIMEOUT`. Of the 48 intact
+reports, 34 concerned PRIMARY_WIFI, 13 VMA_REGISTRY and one NET. The
+test does not establish a link to the IDE exits.
+
+### Visual Studio on the 0.6.8685 candidate
+
+On 29 December 2026 we installed Community 18.13.2 on a fresh 26 GiB
+NVMe overlay of the clean image at `5ba6077909d8`. The guest used the
+image's kernel, WXE (`6237f08f4f3b`) and wxeui (`d3be37985326`).
+We used the same .NET Framework 4.8 and Community installers listed above.
+
+The installer logged `'ngen.exe eqi 1' failed with exit code 0` and then
+`Completed install`. While the installer still held its lock, the IDE
+showed “Cannot run when setup is in progress” and exited with 0 (T49160).
+After the lock was released we could start the IDE, even though the
+installer still showed “Cleaning up”. It later listed Community as up
+to date. Both setup processes (T11740 and T11416) exited with 0.
+Neither `0xc0000028` nor `0xc00000fd` appeared in this run's serial log.
+
+After skipping sign-in, we created the .NET 10 console project
+`Probe8685` as administrator, edited Program.cs and saved it. The build
+succeeded with no failures. Ctrl+F5 printed `Hello, World 8685!` and
+exited with 0 (T61744). We reopened the solution from the recent list in
+a new IDE process and repeated the run with the same output and exit
+code (T62804). The solution, project and source matched byte for byte
+after saving, after reopening and with the VM off.
+
+The IDE still ended with `0x88980003` after personalization (T56556),
+on Alt+F4 (T60136) and on File → Exit (T62108). The guest logged ten
+`VMA_REGISTRY` timeouts of 187–312 ms. Their connection to the IDE
+exits is unknown. We did not test the debugger.
+
+### Repeated workload selection checks
+
+Ten additional guests on 6fe6ecbe7f40 used the same two installer files
+listed above. These checks stopped at workload selection. They did not
+repeat the full installation.
+
+| WXE SHA-256 prefix | wxeui SHA-256 prefix | Workload selection and exit 0 |
+| --- | --- | --- |
+| 2b7682686022 | 6fbcbcaadc59 | 4 of 4 |
+| b7f8f7e7080c | b8fe1620bae3 | 3 of 4 |
+| 62b9fecb2123 | 18f6f2d6bfa2 | 2 of 2 |
+
+The fourth attempt with the pair used for the successful installation
+ended with 0xc0000028 before selection. Its log contained neither a stack
+overflow nor a SPIN TIMEOUT. Six other guests logged SPIN TIMEOUT.
+The cause of the intermittent failure remains open.
+
+### Resuming a 32-bit thread after RaiseException
+
+The [PE32 regression test](../../tests/compat/windows_raise_resume32.c)
+suspends its own worker, saves its context and redirects it to a function
+that calls `RaiseException`. The handler restores the interrupted computation.
+Build it with `bash tests/compat/build-pe-raise-resume32.sh resume.exe`
+and run it with WXE in a fresh guest.
+
+On clean base `6fe6ecbe7f40`, both runs used the same test executable
+(`1e363d03f26b`) and wxeui (`b8fe1620bae3`). WXE `b7f8f7e7080c` exited
+with `0xc0000028` on the first change of stack pointer. With the fix in
+`972f3aae50`, WXE `c8b42b7dbd2e` completed 300 such changes. The worker
+checked the carry flag and x87 value and accumulated 2,100 using XMM5.
+Two single runs covered an unchanged stack pointer and restoration from
+the legacy x87 image alone. Each returned 7. The test printed
+`RAISE32 PASS` and exited with 0.
+
+### Workload selection after the PE32 change
+
+In ten fresh guests on the same clean base, WXE `c8b42b7dbd2e` and
+wxeui `b8fe1620bae3` reached workload selection ten times. Both the .NET
+installer and `vs_community.exe` exited with 0 in every run. Three regions
+of each selection screen matched the reference image exactly. Neither
+`0xc0000028` nor `0xc00000fd` appeared in the ten serial logs.
+
+Guests 3 and 9 separately reported `SPIN TIMEOUT` (188 and 175 ms).
+The series stopped at selection. It did not repeat the full installation
+or establish the cause of the earlier intermittent failure.
 
 ## Windows Installer packages
 
@@ -262,16 +383,24 @@ with the InstallShield 11 driver from the trial.
 
 PE32 [structured storage](https://github.com/brianmayclone/anyos/issues/2040)
 supports creating a named, direct-mode compound document with exclusive
-read/write access. The writer stores up to 64 root streams with a combined
-payload of 4 MiB. It writes CFB version 3 and uses the mini stream for
+read/write access. The writer limits streams and nested storages to 8192
+entries in total and stream data to 4 MiB. It writes CFB version 3 and uses the mini stream for
 entries smaller than 4096 bytes. Call `IStorage::Commit` to check for
-write errors before releasing the document. Reopening documents, nested
-storages and transactions are still unsupported.
+write errors before releasing the document. Reopening documents from disk and
+transactions are still unsupported.
+
+Each stream cursor retains its parent storage. Releasing the root alone
+leaves the exclusive handle open while a cursor or its clone survives.
+An explicit delete then fails with sharing violation 32. After the last
+release an ordinary document can be deleted. A named document created
+with `STGM_DELETEONRELEASE` is removed on final handle close.
 
 Run `python3 tests/compat/test_cfb_writer.py -v` with the Python
 `olefile` package installed for independent readback. Build the guest
 test with `tests/compat/build-pe-storage32.sh build/storage32.exe`.
-Run it in a disposable overlay because it replaces `C:\test.stg`.
+Run it in a disposable overlay. It replaces `C:\test.stg` and uses
+`C:\scratch.stg` and `C:\exclusive.stg` for deletion checks. Only
+`C:\test.stg` should remain for independent readback.
 
 PE32 supports single-use local COM factories on a pumping STA for an
 explicit `CLSCTX_LOCAL_SERVER` request from a second process under the

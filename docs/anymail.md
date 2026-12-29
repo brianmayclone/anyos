@@ -6,11 +6,23 @@ anyMail zeigt im breiten Layout links die Postfächer, in der Mitte die Nachrich
 
 Beim ersten Start öffnet sich die Kontowahl. Für Microsoft 365 und Exchange Server gelten die [Hinweise zur Einrichtung](entra.md). Zum Ausprobieren können Administratoren einmalig ein lokales Beispielpostfach auswählen.
 
-Die Symbolleiste gruppiert Abrufen und Verfassen, Archivieren und Löschen sowie Antworten und Weiterleiten. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** lassen sich Filter einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
+In der Symbolleiste kannst du Nachrichten abrufen, eine neue Nachricht verfassen und dem Absender antworten. Im Menü **Nachricht** findest du auch **Allen antworten**, **Weiterleiten**, **Ins Archiv verschieben** und **Löschen**. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** lassen sich Filter einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
 
-Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen. Anhänge haben ein eigenes Menü zum Öffnen und Speichern. Ein Klick auf die Überschrift des Anhangbereichs öffnet die vollständige Liste.
+Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen. Anhänge haben ein eigenes Menü zum Öffnen und Speichern. Ein Klick auf die Überschrift zeigt alle Anhänge als Liste oder in einer niedrigen Vorschau als Auswahlmenü. Auch **+2** oder eine andere Zahl öffnet das Menü. Ein Häkchen kennzeichnet ausgewählte Dateien. Ein weiterer Klick hebt die Auswahl der jeweiligen Datei auf.
 
 Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
+
+## Suche und Filter
+
+Die Suche im aktuellen Ordner berücksichtigt Betreff, Vorschautext und die Nachrichtenkennungen im Feld `References`. Bei Absendern und Empfängern im Feld **An** sucht anyMail sowohl im Namen als auch in der E-Mail-Adresse. **Cc** und **Bcc** gehören nicht zu dieser Suche.
+
+Über **…** in der Symbolleiste öffnest du die Filterleiste. **Anhänge** beschränkt die Ergebnisse auf Nachrichten mit Anhang. **Nachrichtentext** durchsucht zusätzlich lokal gespeicherte Nachrichten ab einer Suchlänge von drei Bytes. Dabei können weitere Treffer erscheinen und sich in bestehende Unterhaltungen einordnen.
+
+## Drucken
+
+**Datei → Drucken…** oder **Strg+P** öffnet den Druckdialog für die ausgewählte Nachricht oder den aktiven Tab. In einem eigenen Nachrichtenfenster druckt **Strg+P** dessen Inhalt. Du kannst im Dialog auch eine PDF-Datei speichern.
+
+Die Ausgabe enthält die Kopfzeilen und den Nachrichtentext. Bei reinen HTML-Nachrichten wird der Text aus dem HTML übernommen. Anhänge werden gezählt und bleiben separate Dateien.
 
 ## Tastaturkürzel
 
@@ -32,28 +44,37 @@ Buchstaben wirken unabhängig von Groß- und Kleinschreibung.
 | `Strg+U` | Quelltext der gewählten Nachricht öffnen |
 | `Strg+W` | Aktiven Nachrichten-Tab schließen |
 | `Strg+Tab` / `Strg+Umschalt+Tab` | Nächster / vorheriger Tab |
-| `Strg++` / `Strg+=` | Vorschau vergrößern (10 Schritte) |
-| `Strg+-` | Vorschau verkleinern |
-| `Strg+0` | Zoom der Vorschau zurücksetzen |
+| `Strg++` / `Strg+=` | Schrift in der Vorschau oder im aktiven Tab vergrößern |
+| `Strg+-` | Schrift in der Vorschau oder im aktiven Tab verkleinern |
+| `Strg+0` | Zoom der Vorschau oder des aktiven Tabs zurücksetzen |
 | `J` / `↓` | Nächste Nachricht wählen |
 | `K` / `↑` | Vorherige Nachricht wählen |
 | `Enter` | Gewählte Nachricht in einem Tab öffnen |
 | `R` | Antworten |
 | `A` | Archivieren |
-| `S` | Stern setzen (nur wenn noch nicht gesetzt) |
+| `S` | Stern setzen oder entfernen |
 | `U` | Als ungelesen markieren |
 | `Entf` | Löschen |
 | `F5` | Neue Mails abrufen |
 | `F2` | Kontoeinstellungen öffnen |
 
-Ohne `Strg` gedrückte Buchstaben sind Einzeltasten-Kürzel im Stil von Gmail
-und Thunderbird. `S` setzt nur den Stern und entfernt ihn nicht wieder.
+Die Listenkürzel `J`, `K`, `↑`, `↓`, `Enter`, `S`, `U`, `A` und `Entf` gelten im
+Postfach. Wenn du eine Nachricht in einem eigenen Tab liest, bleibt die
+Auswahl im Postfach unverändert. Über den Postfach-Tab kommst du zurück zur
+Liste. Mit `R` antwortest du direkt auf die Nachricht im aktiven Tab.
 
 ### Nachrichtenfenster
 
 | Kürzel | Aktion |
 |---|---|
 | `Strg+W` | Fenster schließen |
+| `Strg++` / `Strg+=` | Schrift vergrößern |
+| `Strg+-` | Schrift verkleinern |
+| `Strg+0` | Zoom zurücksetzen |
+
+Die Vorschau, jeder Tab und jedes Nachrichtenfenster haben einen eigenen
+Zoomwert. Jeder Schritt ändert ihn um zehn Prozentpunkte zwischen 50 und
+200 Prozent. `Strg+0` stellt 100 Prozent ein.
 
 ### Verfassen
 

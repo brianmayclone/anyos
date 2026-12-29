@@ -105,7 +105,7 @@ The change takes effect immediately and applies to the signed-in user.
 | [`fan_layout.rs`](../system/compositor/dock/src/fan_layout.rs) | Places of the cards, arrow keys. No drawing |
 | [`fan.rs`](../system/compositor/dock/src/fan.rs) | Window, input, animation and drawing of the cards |
 | [`window_previews.rs`](../libs/libdesktop/src/window_previews.rs) | Exchange with the compositor, used by both sides |
-| [`settings.rs`](../system/compositor/dock/src/settings.rs) | Settings, shared with the Settings app |
+| [`libconf_schema::dock`](../libs/libconf_schema/src/dock.rs) | Settings, shared with the Settings app |
 
 The launcher is a slot with the path `/System/compositor/launcher`. It is never
 saved with the pinned programs. `place_launcher()` puts it in front or takes it

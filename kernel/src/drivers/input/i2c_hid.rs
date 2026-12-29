@@ -1,21 +1,26 @@
-//! Single-controller native HID-over-I2C. Firmware discovery runs in the worker.
-//! One worker exclusively owns the mapped controller and HID decoder.
-//! The interrupt only masks the active-low line and publishes work.
+//! HID over I2C: touchpads on multiple controllers.
+//!
+//! The first worker asks the firmware for all devices. Each one then has its
+//! own worker, so that a silent device does not keep the others waiting.
+//! `bus.rs` shares the controllers among them, `line.rs` has the interrupts.
 #[path = "../../../../drivers/input/amd_pad.rs"]
 mod amd_pad;
 #[path = "../../../../drivers/input/amd_platform.rs"]
 mod amd_platform;
+mod bus;
 mod designware;
 mod event;
+mod line;
 mod lpss;
 pub(crate) mod window;
+pub(crate) use bus::used_addresses;
 pub(crate) mod gpio;
 use super::pointer::{precision, Kind, Pointer};
-use crate::arch::x86::{ioapic, pad_aml, pit};
-use crate::drivers::{hal, nt::spb, pci, pci_msi};
+use crate::arch::x86::{pad_aml, pit};
+use crate::drivers::pci;
 use crate::sync::spinlock::Spinlock;
-use crate::arch::x86::pad_host::DeviceMapping;
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{sync::Arc, vec::Vec};
+use line::InputLine;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // Diagnostic only. The boot hint never authorizes mapping or PCI writes.
@@ -24,56 +29,96 @@ pub(crate) fn note_firmware_bar(nonzero: bool) {
     FIRMWARE_BAR.store(if nonzero { 2 } else { 1 }, Ordering::Relaxed);
 }
 
-static GSI: AtomicU32 = AtomicU32::new(u32::MAX);
-static LINE: event::Line = event::Line::new();
-static ONLINE: AtomicBool = AtomicBool::new(false);
-
-pub fn is_available() -> bool {
-    ONLINE.load(Ordering::Acquire)
+/// A device that the firmware describes
+struct Pad {
+    device: pad_aml::Device,
+    /// A worker serves it.
+    working: AtomicBool,
+    /// Try once more after this attempt.
+    again: AtomicBool,
+    /// The worker leaves it alone, because the computer goes to sleep.
+    resting: AtomicBool,
+    /// It has worked since its worker started.
+    served: AtomicBool,
+    online: AtomicBool,
+    /// Not a touchpad
+    other: AtomicBool,
 }
+static PADS: Spinlock<Vec<Arc<Pad>>> = Spinlock::new(Vec::new());
+/// Those whose worker is about to start
+static STARTING: Spinlock<Vec<Arc<Pad>>> = Spinlock::new(Vec::new());
+
+fn any(test: impl Fn(&Pad) -> bool) -> bool {
+    PADS.lock().iter().any(|p| test(p))
+}
+fn on(flag: &AtomicBool) -> bool {
+    flag.load(Ordering::Acquire)
+}
+
+/// Touchpads that work
 pub fn device_count() -> usize {
-    usize::from(is_available())
+    PADS.lock().iter().filter(|p| on(&p.online) && !on(&p.other)).count()
+}
+pub fn is_available() -> bool {
+    device_count() != 0
 }
 
-/// Touchpad that the firmware describes, and whether a worker serves it
-static FOUND: Spinlock<Option<pad_aml::Device>> = Spinlock::new(None);
-static WORKING: AtomicBool = AtomicBool::new(false);
-/// The touchpad has worked since its worker started
-static SERVED: AtomicBool = AtomicBool::new(false);
-/// Fresh starts in a row for a touchpad that fails right away again
+/// Fresh starts in a row for a device that fails right away again
 const RESTARTS: u32 = 5;
 const STABLE_S: u32 = 10;
 
-/// A driver from Windows now serves an I2C controller. Look for the touchpad
-/// there if the built-in driver could not reach it.
+/// A driver from Windows now serves an I2C controller. Look for the devices
+/// there if the built-in driver could not reach them.
 pub(crate) fn bus_ready() {
-    if FOUND.lock().is_some() && !WORKING.swap(true, Ordering::AcqRel) {
-        crate::task::scheduler::spawn(again, 50, "i2c_hid");
+    let pads = PADS.lock().clone();
+    for pad in pads.iter().filter(|p| p.device.amd_base.is_none()) {
+        // A worker that is busy looks at this when it is done.
+        pad.again.store(true, Ordering::Release);
+        start(pad);
     }
 }
-extern "C" fn again() {
-    let target = FOUND.lock().clone();
-    if let Some(t) = target {
-        serve(t);
+fn start(pad: &Arc<Pad>) {
+    if !pad.working.swap(true, Ordering::AcqRel) {
+        pad.again.store(false, Ordering::Release);
+        STARTING.lock().push(pad.clone());
+        if crate::task::scheduler::spawn(attend, 50, "i2c_hid") == 0 {
+            // Workers take the next pending entry, not a particular device.
+            // Remove one pending entry if no thread was created for it.
+            if let Some(unserved) = STARTING.lock().pop() {
+                unserved.working.store(false, Ordering::Release);
+            }
+            crate::serial_println!("I2C-HID: could not start an input worker");
+        }
     }
-    WORKING.store(false, Ordering::Release);
+}
+extern "C" fn attend() {
+    let next = STARTING.lock().pop();
+    if let Some(pad) = next {
+        loop {
+            serve(&pad);
+            pad.working.store(false, Ordering::Release);
+            if !pad.again.swap(false, Ordering::AcqRel) || pad.working.swap(true, Ordering::AcqRel) {
+                break;
+            }
+        }
+    }
     crate::task::scheduler::exit_current(0);
 }
-/// The computer is about to sleep without power for its devices. The worker
-/// leaves the touchpad alone and starts it again afterwards.
+
+/// The computer is about to sleep without power for its devices. The workers
+/// leave them alone and start them again afterwards.
 static HOLD: AtomicBool = AtomicBool::new(false);
-static RESTING: AtomicBool = AtomicBool::new(false);
-static REMEMBERED: Spinlock<Option<designware::Snapshot>> = Spinlock::new(None);
-/// Has the touchpad itself moved the pointer or clicked?
+/// Has a touchpad itself moved the pointer or clicked?
 static MOVED: AtomicBool = AtomicBool::new(false);
 pub(crate) fn moved() -> bool {
     MOVED.load(Ordering::Relaxed)
 }
+/// The firmware describes something that is a touchpad, or may be one.
 pub(crate) fn found() -> bool {
-    FOUND.lock().is_some()
+    any(|p| !on(&p.other))
 }
 pub(crate) fn working() -> bool {
-    WORKING.load(Ordering::Acquire)
+    any(|p| on(&p.working))
 }
 pub(crate) fn rest() {
     HOLD.store(true, Ordering::Release);
@@ -85,49 +130,43 @@ pub(crate) fn rest() {
     }
 }
 pub(crate) fn rested() -> bool {
-    !working() || RESTING.load(Ordering::Acquire)
+    !any(|p| on(&p.working) && !on(&p.resting))
 }
 pub(crate) fn wake() {
     HOLD.store(false, Ordering::Release);
 }
 
-fn serve(t: pad_aml::Device) {
+fn serve(pad: &Pad) {
     let mut short = 0;
-    SERVED.store(false, Ordering::Release);
+    pad.served.store(false, Ordering::Release);
     loop {
         let start = pit::get_ticks();
-        let _ = run(t.clone());
-        ONLINE.store(false, Ordering::Release);
-        if HOLD.load(Ordering::Acquire) {
-            while HOLD.load(Ordering::Acquire) {
-                RESTING.store(true, Ordering::Release);
+        let _ = run(pad);
+        pad.online.store(false, Ordering::Release);
+        if on(&HOLD) {
+            while on(&HOLD) {
+                pad.resting.store(true, Ordering::Release);
                 sleep(5);
             }
-            RESTING.store(false, Ordering::Release);
+            pad.resting.store(false, Ordering::Release);
             continue;
         }
-        // One failed transfer must not cost the touchpad. If it has worked,
+        // One failed transfer must not cost the device. If it has worked,
         // start it again, also when a new start does not succeed at once.
-        if !SERVED.load(Ordering::Acquire) {
+        if !on(&pad.served) {
             break;
         }
         let stable = pit::TICK_HZ * STABLE_S;
         short = if pit::get_ticks().wrapping_sub(start) >= stable { 0 } else { short + 1 };
+        let address = pad.device.address;
         if short > RESTARTS {
-            crate::serial_println!("I2C-HID: touchpad keeps failing, giving up");
+            crate::serial_println!("I2C-HID: device {:#04x} keeps failing, giving up", address);
             break;
         }
-        crate::serial_println!("I2C-HID: touchpad stopped, starting it again");
+        crate::serial_println!("I2C-HID: device {:#04x} stopped, starting it again", address);
         sleep(100 << short);
     }
-    crate::serial_verbose_println!("I2C-HID: input path inactive");
-}
-/// The controller belongs to a driver from Windows, which may still start.
-fn windows(slot: u8, function: u8) -> bool {
-    pci::devices().iter().any(|p| {
-        (p.bus, p.device, p.function) == (0, slot, function)
-            && hal::pci_driver_name(p).is_some_and(|n| n.starts_with("Windows:"))
-    })
+    crate::serial_verbose_println!("I2C-HID: device {:#04x} is not served any more", pad.device.address);
 }
 
 pub(crate) fn has_controller() -> bool {
@@ -146,324 +185,13 @@ pub(crate) fn owns(p: &pci::PciDevice) -> bool {
     p.bus == 0 && designware::intel_i2c(p.vendor_id, p.device_id)
 }
 
-fn unclaimed_controller(slot: u8, function: u8) -> Option<pci::PciDevice> {
-    let device = pci::devices().into_iter().find(|p| {
-        p.bus == 0 && p.device == slot && p.function == function
-            && designware::intel_i2c(p.vendor_id, p.device_id)
-    })?;
-    // Optional PCI drivers are loaded before the deferred AML worker starts.
-    // Never access a controller already owned by another driver.
-    if hal::bound_pci_devices().iter().any(|p| {
-        (p.bus, p.device, p.function) == (device.bus, device.device, device.function)
-    }) {
-        return None;
-    }
-    Some(device)
-}
-
 /// Called by the AML candidate scan before invoking device power methods.
 #[no_mangle]
 extern "C" fn anyos_pad_bus_supported(slot: u8, function: u8) -> u8 {
     if cfg!(feature = "acpi-pad-guest-test") {
         return 1;
     }
-    u8::from(unclaimed_controller(slot, function).is_some() || windows(slot, function))
-}
-
-#[derive(Clone, Copy)]
-struct PciConfig { slot: u8, function: u8 }
-
-impl lpss::Config for PciConfig {
-    fn read(&self, offset: u8) -> u32 {
-        pci::pci_config_read32(0, self.slot, self.function, offset)
-    }
-    fn write32(&self, offset: u8, value: u32) -> bool {
-        matches!(offset, 0x10 | 0x14)
-            && pci::config_access(0, self.slot, self.function, offset, 4, Some(value)).is_some()
-    }
-    fn write16(&self, offset: u8, value: u16) -> bool {
-        pci::config_access(0, self.slot, self.function, offset, 2, Some(value.into())).is_some()
-    }
-    fn wait_ms(&self, ms: u32) { sleep(ms); }
-}
-
-struct Controller(DeviceMapping, #[allow(dead_code)] Option<lpss::Lease<PciConfig>>,
-    Option<designware::LpssState>);
-
-impl Drop for Controller {
-    fn drop(&mut self) {
-        // Release our core before unmapping or disabling PCI decoding.
-        if let Some(state) = self.2.take() {
-            state.restore(self);
-        }
-    }
-}
-impl designware::Registers for Controller {
-    fn read(&mut self, reg: u32) -> u32 {
-        unsafe { core::ptr::read_volatile((self.0.base() + u64::from(reg)) as *const u32) }
-    }
-    fn write(&mut self, reg: u32, value: u32) {
-        unsafe { core::ptr::write_volatile((self.0.base() + u64::from(reg)) as *mut u32, value) }
-    }
-    fn millis(&self) -> u64 {
-        pit::real_ms_since_boot()
-    }
-}
-
-/// Start addresses of all memory registers and bridge windows, and the last
-/// page of each window
-pub(crate) fn used_addresses() -> Vec<u64> {
-    let mut used = Vec::new();
-    for d in pci::devices() {
-        let read = |off| pci::pci_config_read32(d.bus, d.device, d.function, off);
-        let count = match d.header_type & 127 {
-            0 => 6,
-            1 => {
-                for off in [0x20, 0x24] {
-                    let window = read(off);
-                    let wide = off == 0x24 && window & 1 != 0;
-                    let base = u64::from(window & 0xfff0) << 16
-                        | if wide { u64::from(read(0x28)) << 32 } else { 0 };
-                    let end = u64::from(window | 0xfffff)
-                        | if wide { u64::from(read(0x2c)) << 32 } else { 0 };
-                    if base != 0 && base < end { used.extend([base, end & !4095]); }
-                }
-                2
-            }
-            _ => continue,
-        };
-        let mut i = 0;
-        while i < count {
-            let low = read(0x10 + 4 * i);
-            i += 1;
-            if low & 1 != 0 { continue; }
-            let mut base = u64::from(low & !15);
-            if low & 6 == 4 && i < count {
-                base |= u64::from(read(0x10 + 4 * i)) << 32;
-                i += 1;
-            }
-            if base != 0 { used.push(base); }
-        }
-    }
-    used
-}
-
-/// Firmware may leave the controller without an address and expect the
-/// system to choose one. Try places that nothing else can occupy.
-fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
-    let mut used = used_addresses();
-    used.extend(crate::arch::x86::pad_host::ecam_base());
-    // Intel host bridge: end of memory below (TOLUD) and above 4 GiB (TOUUD)
-    let host = |off| pci::pci_config_read32(0, 0, 0, off);
-    if host(0) as u16 != 0x8086 {
-        return None;
-    }
-    let high = u64::from(host(0xac)) << 32 | u64::from(host(0xa8));
-    match FIRMWARE_BAR.load(Ordering::Relaxed) {
-        0 => {}
-        state => crate::serial_verbose_println!("LPSS BAR0 before UEFI exit={}",
-            if state == 1 { "unassigned" } else { "nonzero" }),
-    }
-    // What the firmware had used itself comes first, if it was recorded.
-    let earlier = crate::boot_info::lpss_bar()
-        .filter(|a| id == 0x51e8_8086 && cfg.slot == 0x15 && !used.iter().any(|u| u & !4095 == *a));
-    let free = window::candidates(used.iter().copied(), host(0xbc), high);
-    for address in earlier.into_iter().chain(free.into_iter().flatten()) {
-        let Some(mapping) = DeviceMapping::new(address, 4096) else {
-            crate::serial_verbose_println!("I2C-HID: {:#x} is not free", address);
-            continue;
-        };
-        // Nothing may answer there yet.
-        let now = unsafe { core::ptr::read_volatile((mapping.base() + 0xfc) as *const u32) };
-        if !matches!(now, 0 | u32::MAX) {
-            crate::serial_verbose_println!("I2C-HID: {:#x} is in use", address);
-            continue;
-        }
-        let lease = match lpss::Lease::restore(cfg, id, address) {
-            Ok(lease) => lease,
-            Err(error) => {
-                crate::serial_verbose_println!("I2C-HID: address {:#x} refused {:?}", address, error);
-                continue;
-            }
-        };
-        let mut controller = Controller(mapping, Some(lease), None);
-        match wake_core(&mut controller, id) {
-            Ok(()) => {
-                crate::serial_verbose_println!("I2C-HID: assigned address {:#x}", address);
-                return Some(controller);
-            }
-            Err(reason) => {
-                crate::serial_verbose_println!("I2C-HID: no answer at {:#x}: {}", address, reason);
-            }
-        }
-    }
-    None
-}
-
-/// Release a core that is still in reset, and see whether it answers.
-fn wake_core(controller: &mut Controller, id: u32) -> Result<(), &'static str> {
-    use designware::Registers;
-    if controller.read(0x204) == 0 {
-        controller.2 = Some(designware::start_lpss(controller, (id >> 16) as u16)?);
-    }
-    if controller.read(0xfc) == 0x4457_0140 { Ok(()) } else { Err("wrong device type") }
-}
-
-fn controller(p: &pci::PciDevice) -> Option<Controller> {
-    if !designware::intel_i2c(p.vendor_id, p.device_id) {
-        return None;
-    }
-    let cfg = PciConfig { slot: p.device, function: p.function };
-    crate::serial_verbose_println!("I2C-HID: LPSS {:04x} command={:04x} BAR={:08x}/{:08x}",
-        p.device_id, pci::pci_config_read16(0, p.device, p.function, 4), p.bars[0], p.bars[1]);
-    let id = u32::from(p.vendor_id) | (u32::from(p.device_id) << 16);
-    let mut controller = if p.bars[..2] == [4, 0] {
-        assign(cfg, id)?
-    } else {
-        let address = match lpss::checked_bar(&cfg, id, &p.bars) {
-            Ok(address) => address,
-            Err(error) => {
-                crate::serial_verbose_println!("I2C-HID: LPSS PCI validation {:?} BAR0={:#x}/{:#x}",
-                    error, p.bars[0], p.bars[1]);
-                return None;
-            }
-        };
-        let Some(mapping) = DeviceMapping::new(address, 4096) else {
-            crate::serial_verbose_println!("I2C-HID: LPSS BAR mapping denied {:#x}", address);
-            return None;
-        };
-        let lease = match lpss::Lease::acquire(cfg, id, &p.bars) {
-            Ok(lease) => lease,
-            Err(error) => {
-                crate::serial_verbose_println!("I2C-HID: LPSS PCI access failed {:?}", error);
-                return None;
-            }
-        };
-        crate::serial_verbose_println!("I2C-HID: LPSS PCI access enabled {:#x}", address);
-        Controller(mapping, Some(lease), None)
-    };
-    let dw = &mut controller;
-    use designware::Registers;
-    let (ty, en, status, dma, high, low, reset) = (dw.read(0xfc), dw.read(0x6c),
-        dw.read(0x70), dw.read(0x88), dw.read(0x1c), dw.read(0x20), dw.read(0x204));
-    crate::serial_verbose_println!(
-        "I2C-HID: DW type={:08x} en={:x} sts={:x} dma={:x} scl={:x}/{:x} rst={:x}",
-        ty, en, status, dma, high, low, reset);
-    Some(controller)
-}
-
-/// The worker owns the controller exclusively. Input arrives via the existing
-/// pointer event path; exposing unrestricted bus transactions here would
-/// interfere with HID command and report handling.
-struct HidBusDriver;
-
-impl hal::Driver for HidBusDriver {
-    fn name(&self) -> &str {
-        "Intel LPSS I2C HID"
-    }
-    fn driver_type(&self) -> hal::DriverType {
-        hal::DriverType::Bus
-    }
-    fn init(&mut self) -> Result<(), hal::DriverError> {
-        if is_available() {
-            Ok(())
-        } else {
-            Err(hal::DriverError::NotInitialized)
-        }
-    }
-    fn read(&self, _offset: usize, _buf: &mut [u8]) -> Result<usize, hal::DriverError> {
-        Err(hal::DriverError::NotSupported)
-    }
-    fn write(&self, _offset: usize, _buf: &[u8]) -> Result<usize, hal::DriverError> {
-        Err(hal::DriverError::NotSupported)
-    }
-    fn ioctl(&mut self, _cmd: u32, _arg: u32) -> Result<u32, hal::DriverError> {
-        Err(hal::DriverError::NotSupported)
-    }
-}
-
-fn irq(_: u8) {
-    ioapic::mask(GSI.load(Ordering::Acquire));
-    LINE.notify();
-}
-
-enum InputLine {
-    Direct(u32),
-    Amd(amd_platform::Pin),
-    Gpio(gpio::ClaimedLine),
-    Poll(event::Interval),
-}
-
-impl InputLine {
-    fn claim(interrupt: &pad_aml::Interrupt) -> Option<Self> {
-        match interrupt {
-            pad_aml::Interrupt::Poll => Some(Self::Poll(event::Interval::new())),
-            // Still reserved from an earlier attempt
-            pad_aml::Interrupt::Direct(gsi) if GSI.load(Ordering::Acquire) == *gsi => {
-                Some(Self::Direct(*gsi))
-            }
-            pad_aml::Interrupt::Direct(gsi) => {
-                let vector = pci_msi::alloc_vector()?;
-                if !ioapic::claim_level_low(*gsi, vector) {
-                    pci_msi::free_vector(vector);
-                    return None;
-                }
-                GSI.store(*gsi, Ordering::Release);
-                pci_msi::register_msi_handler(vector, irq);
-                Some(Self::Direct(*gsi))
-            }
-            pad_aml::Interrupt::Gpio(target) if matches!(&target.controller, b"AMDI0030" | b"AMDI0031" | b"AMD0030\0") => {
-                Some(Self::Amd(amd_platform::Pin::claim(target)?))
-            }
-            pad_aml::Interrupt::Gpio(target) => {
-                Some(Self::Gpio(gpio::ClaimedLine::claim(*target)?))
-            }
-        }
-    }
-    fn arm(&mut self) {
-        match self {
-            Self::Direct(gsi) => {
-                LINE.arm();
-                ioapic::unmask(*gsi);
-            }
-            Self::Amd(pin) => pin.armed = true,
-            Self::Gpio(line) => line.arm(),
-            Self::Poll(_) => {}
-        }
-    }
-    fn take(&mut self) -> Option<bool> {
-        match self {
-            Self::Direct(_) => Some(LINE.take()),
-            Self::Amd(pin) => pin.take(),
-            Self::Gpio(line) => line.take(),
-            Self::Poll(interval) => Some(interval.due(pit::real_ms_since_boot())),
-        }
-    }
-    /// Take the answer to a read. While polling, most of them are empty.
-    /// None if the touchpad has been silent for too long.
-    fn polled(&mut self, input: Option<&[u8]>) -> Option<bool> {
-        match self {
-            Self::Poll(interval) => interval.answer(pit::real_ms_since_boot(), input),
-            _ => input.map(|_| true),
-        }
-    }
-    fn mask(&mut self) {
-        match self {
-            Self::Direct(gsi) => ioapic::mask(*gsi),
-            Self::Amd(pin) => pin.armed = false,
-            Self::Gpio(line) => line.mask(),
-            Self::Poll(_) => {}
-        }
-    }
-}
-
-impl Drop for InputLine {
-    fn drop(&mut self) {
-        // The IOAPIC currently has no synchronized release of a vector.
-        // Keep direct claims masked and reserved until reboot, including
-        // when reset fails and a late interrupt is still queued.
-        self.mask();
-    }
+    u8::from(bus::unclaimed_controller(slot, function).is_some() || bus::windows(slot, function))
 }
 
 fn sleep(ms: u32) {
@@ -471,7 +199,8 @@ fn sleep(ms: u32) {
     crate::task::scheduler::sleep_until(pit::get_ticks().wrapping_add(ticks));
 }
 
-fn run(t: pad_aml::Device) -> Option<()> {
+fn run(pad: &Pad) -> Option<()> {
+    let t = &pad.device;
     if let Some(base) = t.amd_base {
         crate::serial_verbose_println!("I2C-HID: AMD FCH at {:#x} address={:#04x} descriptor={:#06x} hz={}",
             base, t.address, t.descriptor, t.hz);
@@ -507,65 +236,13 @@ fn run(t: pad_aml::Device) -> Option<()> {
         return None;
     }
     crate::serial_verbose_println!("I2C-HID: checking controller access");
-    let place = (0, t.slot, t.function);
-    let foreign = t.amd_base.is_none() && windows(t.slot, t.function);
-    let (pci_device, mut bus) = if foreign {
-        // Drivers start one after another, so this may take a while.
-        for _ in 0..300 {
-            if spb::ready(place) || HOLD.load(Ordering::Acquire) {
-                break;
-            }
-            sleep(100);
-        }
-        if !spb::ready(place) {
-            crate::serial_println!("I2C-HID: the Windows driver of the controller offers no bus");
-            return None;
-        }
-        crate::serial_println!("I2C-HID: using the bus of the Windows driver");
-        (None, None)
-    } else if let Some(base) = t.amd_base {
-        if !anyos_pad_amd_platform() {
-            return None;
-        }
-        (None, Some(Controller(DeviceMapping::new(u64::from(base), 4096)?, None, None)))
-    } else {
-        let Some(pci) = unclaimed_controller(t.slot, t.function) else {
-            crate::serial_verbose_println!("I2C-HID: LPSS controller no longer unclaimed");
-            return None;
-        };
-        let bus = controller(&pci)?;
-        (Some(pci), Some(bus))
-    };
-    if let Some(bus) = bus.as_mut() {
-        let mut known = REMEMBERED.lock();
-        match known.as_ref() {
-            Some(snapshot) => {
-                if !designware::revive(bus, snapshot) {
-                    crate::serial_println!("I2C-HID: controller settings are not back yet");
-                }
-            }
-            None => *known = designware::remember(bus, t.amd_base.is_none()),
-        }
-    }
-    let mut arbiter = if t.arbitrated {
-        t.amd_base?;
-        Some(amd_platform::Port::open()?)
-    } else {
-        None
-    };
-    let mut transfer = |tx: &[u8], rx: &mut [u8]| {
-        let Some(bus) = bus.as_mut() else {
-            return spb::transfer(place, t.address, t.hz, tx, rx).then_some(());
-        };
-        let mut op = || designware::transfer(bus, t.address, t.hz, tx, rx);
-        match arbiter.as_mut() {
-            Some(port) => port.transfer(op),
-            None => op(),
-        }.then_some(())
-    };
+    let bus = bus::Use::open(t, || on(&HOLD))?;
     crate::serial_verbose_println!("I2C-HID: reading HID descriptor");
     let mut hid = [0u8; 30];
-    event::waking(|| transfer(&t.descriptor.to_le_bytes(), &mut hid), || sleep(1))?;
+    event::waking(
+        || bus.transfer(t.address, t.hz, &t.descriptor.to_le_bytes(), &mut hid),
+        || sleep(1),
+    )?;
     let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
     let rd_len = usize::from(word(4));
     let input_len = usize::from(word(10));
@@ -581,19 +258,15 @@ fn run(t: pad_aml::Device) -> Option<()> {
     }
     crate::serial_verbose_println!("I2C-HID: claiming input line");
     let mut line = InputLine::claim(&t.interrupt).unwrap_or_else(|| {
-        crate::serial_println!("I2C-HID: the interrupt cannot be used, polling the touchpad");
+        crate::serial_println!("I2C-HID: the interrupt cannot be used, polling the device");
         InputLine::Poll(event::Interval::new())
     });
-    let result = run_device(&mut line, &hid, &mut transfer, pci_device.as_ref());
+    let result = run_device(pad, &bus, &mut line, &hid);
     line.mask();
-    if ONLINE.swap(false, Ordering::AcqRel) {
-        if let Some(pci) = &pci_device {
-            hal::unregister_pci_binding(pci);
-        }
-    }
+    pad.online.store(false, Ordering::Release);
     let [lo, hi] = command.to_le_bytes();
     // Return to HID sleep state if initialization or event handling failed.
-    let _ = transfer(&[lo, hi, 1, 8], &mut []);
+    let _ = bus.transfer(t.address, t.hz, &[lo, hi, 1, 8], &mut []);
     result
 }
 
@@ -604,11 +277,13 @@ const BAD: u32 = 16;
 const PAUSE_MS: u64 = 100;
 
 fn run_device(
+    pad: &Pad,
+    bus: &bus::Use,
     line: &mut InputLine,
     hid: &[u8; 30],
-    transfer: &mut impl FnMut(&[u8], &mut [u8]) -> Option<()>,
-    pci_device: Option<&pci::PciDevice>,
 ) -> Option<()> {
+    let t = &pad.device;
+    let transfer = |tx: &[u8], rx: &mut [u8]| bus.transfer(t.address, t.hz, tx, rx);
     let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
     let rd_len = usize::from(word(4));
     let input_len = usize::from(word(10));
@@ -691,6 +366,7 @@ fn run_device(
     let known = Pointer::parse(&report)
         .filter(|p| p.kind == Kind::Touchpad && p.bytes() + 2 <= input_len);
     let Some(mut pointer) = known else {
+        pad.other.store(true, Ordering::Release);
         crate::serial_println!("I2C-HID: {:04x}:{:04x} sends reports of an unknown kind ({} bytes)",
             word(20), word(22), rd_len);
         // It describes the model, nothing about its owner.
@@ -721,11 +397,10 @@ fn run_device(
             let _ = transfer(command, &mut []);
         }
     }
-    ONLINE.store(true, Ordering::Release);
-    SERVED.store(true, Ordering::Release);
-    if let Some(pci) = pci_device {
-        hal::register_pci_binding(Box::new(HidBusDriver), pci.clone());
-    }
+    pad.other.store(false, Ordering::Release);
+    pad.online.store(true, Ordering::Release);
+    pad.served.store(true, Ordering::Release);
+    bus.works();
     crate::serial_println!("[OK] I2C-HID touchpad initialized");
     let mut buttons = 0;
     let mut errors = 0;
@@ -807,30 +482,37 @@ fn run_device(
     None
 }
 
+/// Ask the firmware for the devices and start a worker for each.
 pub extern "C" fn worker() {
-    let target = match pad_aml::discover() {
-        Ok(None) => {
-            crate::serial_verbose_println!("I2C-HID: no supported ACPI touchpad resources");
-            None
+    match pad_aml::discover() {
+        Ok(devices) if devices.is_empty() => {
+            crate::serial_verbose_println!("I2C-HID: no supported ACPI input device");
         }
-        Ok(target) => target,
+        Ok(devices) => {
+            let pads: Vec<_> = devices
+                .into_iter()
+                .map(|device| {
+                    let off = || AtomicBool::new(false);
+                    Arc::new(Pad {
+                        device,
+                        working: off(),
+                        again: off(),
+                        resting: off(),
+                        served: off(),
+                        online: off(),
+                        other: off(),
+                    })
+                })
+                .collect();
+            *PADS.lock() = pads.clone();
+            pads.iter().for_each(start);
+        }
         Err(status) => {
             if status == 0x0eff_0004 {
                 crate::serial_verbose_println!("I2C-HID: AML discovery failed (0x0EFF0004, incompatible object type)");
             } else {
                 crate::serial_verbose_println!("I2C-HID: AML discovery failed ({:#010x})", status);
             }
-            None
-        }
-    };
-    if let Some(t) = target {
-        WORKING.store(true, Ordering::Release);
-        *FOUND.lock() = Some(t.clone());
-        serve(t.clone());
-        WORKING.store(false, Ordering::Release);
-        // A driver that started in the meantime found this worker busy.
-        if t.amd_base.is_none() && spb::ready((0, t.slot, t.function)) {
-            bus_ready();
         }
     }
     crate::task::scheduler::exit_current(0);

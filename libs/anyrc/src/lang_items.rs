@@ -241,6 +241,10 @@ pub const PRELUDE_VALUES: &[KnownItem] = &[
         local_name: "handle_alloc_error",
         full_path: "alloc::alloc::handle_alloc_error",
     },
+    KnownItem {
+        local_name: "__anyrc_vec_repeat",
+        full_path: "__anyrc_vec_repeat",
+    },
 ];
 
 pub const PRIMITIVE_TYPES: &[&str] = &[

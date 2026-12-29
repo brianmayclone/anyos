@@ -36,7 +36,7 @@ pub(crate) use script_cache::days_from_civil;
 // Public types
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Url {
     pub scheme: String, // "http"
     pub host: String,

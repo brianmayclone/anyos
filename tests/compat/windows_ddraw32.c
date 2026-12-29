@@ -12,6 +12,7 @@ API void *GetProcAddress(U, const char *);
 API int FreeLibrary(U);
 typedef int(__stdcall *Callback)(const U *, char *, char *, void *, U);
 API U DirectDrawEnumerateExA(Callback, void *, U);
+API U DirectDrawCreate(const U *, Object **, void *);
 API U DirectDrawCreateEx(const U *, Object **, const U *, void *);
 static const U iid[] = {0x15e65ec0, 0x11d23b9c, 0x60002fb9, 0x5bea9797};
 static const U invalid[] = {0, 0, 0, 0};
@@ -31,6 +32,30 @@ static int __stdcall mode(U *desc, void *context) {
         ExitProcess(2);
     ++current[31];
     return 0;
+}
+// Programs that only want to know the display and its memory still use the
+// first versions.
+static void old_versions(void) {
+    static const U second[] = {0xb3a6f3e0, 0x11cf2b43, 0xaa00dea2, 0x5633b900};
+    static const U fourth[] = {0x9c59509a, 0x11d139bd, 0xc0004a8c, 0xc530d94f};
+    Object *first = 0, *d = 0, *same = 0;
+    if (DirectDrawCreate(0, &first, 0) || !first || !DirectDrawCreate(0, 0, 0))
+        ExitProcess(14);
+    static U mode[32] = {108}, caps[96] = {380}, identity[269];
+    mode[27] = caps[95] = identity[266] = 123;
+    if (METHOD(first, 12, U *)(first, mode) || !mode[2] || !mode[3] || mode[18] != 32 || mode[21] != 32 ||
+        mode[0] != 108 || mode[27] != 123 || METHOD(first, 11, U *, U *)(first, 0, caps) || !caps[15] || caps[95] != 123)
+        ExitProcess(15);
+    U kind = 0x4040, total = 0, left = 0;
+    if (METHOD(first, 0, const U *, Object **)(first, second, &d) || !d || d == first ||
+        METHOD(d, 23, U *, U *, U *)(d, &kind, &total, &left) || total != caps[15] || left > total || DROP(d))
+        ExitProcess(16);
+    if (METHOD(first, 0, const U *, Object **)(first, fourth, &d) || METHOD(d, 27, U *, U)(d, identity, 0) ||
+        !identity[0] || identity[266] != 123 || DROP(d))
+        ExitProcess(17);
+    if (METHOD(first, 0, const U *, Object **)(first, iid, &d) || METHOD(d, 0, const U *, Object **)(d, iid, &same) ||
+        same != d || DROP(d) != 1 || DROP(same) || !METHOD(first, 0, const U *, Object **)(first, invalid, &d) || d || DROP(first))
+        ExitProcess(18);
 }
 void mainCRTStartup(void) {
     U dll = LoadLibraryA("ddraw.dll"), count = 0;
@@ -80,5 +105,6 @@ void mainCRTStartup(void) {
         ExitProcess(12);
     if (MEMORY(other)(other, caps, 0, &left) || left != total || DROP(other) || !FreeLibrary(dll))
         ExitProcess(13);
+    old_versions();
     ExitProcess(0);
 }

@@ -224,6 +224,7 @@ dependencies = [
  "libjs",
  "libkeyring",
  "libmailcrypt",
+ "libprint",
  "libtls",
  "libwebview",
  "libzip_client",
@@ -463,10 +464,13 @@ dependencies = [
  "libaxe",
  "libdesktop",
  "libhttp_client",
+ "libhttps",
+ "libhttpwire",
  "libkeyring",
  "libopen",
  "libsyscall",
  "libtls",
+ "libwebwire",
  "libzip",
 ]
 
@@ -837,6 +841,7 @@ dependencies = [
  "libconf",
  "libconf_schema",
  "libdesktop",
+ "libdisplay_client",
  "libfont_client",
  "libgpu",
  "libimage_client",
@@ -1550,6 +1555,7 @@ dependencies = [
  "libnoise",
  "libphysics_client",
  "libsynth",
+ "libvideo",
 ]
 
 [[package]]
@@ -2439,6 +2445,14 @@ name = "libpublicsuffix"
 version = "0.1.0"
 
 [[package]]
+name = "librdp_config"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf_schema",
+]
+
+[[package]]
 name = "libregex"
 version = "0.1.0"
 
@@ -2628,6 +2642,7 @@ dependencies = [
  "libjs",
  "libmailcrypt",
  "libpixel",
+ "libprint",
  "libpublicsuffix",
  "libstd",
  "libtls",
@@ -2652,6 +2667,14 @@ dependencies = [
  "ccm",
  "wpa_core",
  "zeroize",
+]
+
+[[package]]
+name = "libwifipanel"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libkeyring",
 ]
 
 [[package]]
@@ -2935,6 +2958,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -2987,6 +3011,7 @@ dependencies = [
  "libpixel",
  "librender_client",
  "libtraypanel",
+ "libwifipanel",
 ]
 
 [[package]]
@@ -3397,6 +3422,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libconf_schema",
+ "librdp_config",
  "libsvc",
  "libvideo_encoder",
 ]
@@ -3689,7 +3715,9 @@ dependencies = [
  "libkeyring",
  "libopen",
  "libpixel",
+ "librdp_config",
  "libtls",
+ "libwifipanel",
 ]
 
 [[package]]
@@ -3917,6 +3945,7 @@ dependencies = [
  "libfont_client",
  "libimage_client",
  "libpixel",
+ "libprint",
  "libpublicsuffix",
  "libsvg_client",
  "libtls",

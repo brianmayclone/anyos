@@ -33,7 +33,7 @@ pub mod diary;
 #[path = "ui/chart.rs"]
 pub mod chart;
 #[path = "ui/tale.rs"]
-mod tale;
+pub mod tale;
 #[path = "ui/deal.rs"]
 mod deal;
 #[path = "ui/death.rs"]
@@ -274,6 +274,7 @@ pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek
 fn draw_seek(p: &Painter, table: &Table, page: u8, seek: &Seek, age: u32) -> i32 {
     let [(x, wide), shows @ ..] = seek_places(table, page);
     let y = table.y + SEEK.0;
+    crate::touch::field([x, y, wide, SEEK.1], seek.writes, &seek.text, seek::MOST);
     p.fill(x, y, wide, SEEK.1, 7, 0x70000000);
     p.frame(x, y, wide, SEEK.1, 7, 1.0, if seek.writes { ACCENT } else { 0x48FFFFFF });
     // The end of what is written stays in view.
@@ -597,7 +598,7 @@ pub fn draw_company(s: &crate::state::GameState) {
     }
     draw_line(s);
     deal::draw(s);
-    let tale = if s.sheet.is_none() { tale::draw(s) } else { None };
+    let tale = if s.sheet.is_none() { tale::draw(s).or_else(|| tale::called(s)) } else { None };
     let tasks = s.settings.tasks && s.lessons.next().is_none() && s.diary.is_none()
         && s.campaign.as_ref().is_some_and(|c| s.sheet.is_none() || c.story.open().next().is_some());
     let (left, beside) = place::map_left(w, chart::SIZE, tasks.then(|| tale::task_left(w)));

@@ -24,6 +24,7 @@ mod layout;
 mod notice;
 mod picture;
 mod protocol;
+mod web;
 
 pub use describe::{describe, Accepted, Description};
 pub use files::SHARE;
@@ -77,7 +78,6 @@ struct State {
     failure: String,
     clipboard: String,
     scale: u32,
-    wheel: i32,
     frame: u32,
     /// When the first frame came, and whether the frames are visible.
     first: u32,
@@ -390,7 +390,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     crate::apps::prepare_start()?;
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
-    let args = format!(
+    let mut args = format!(
         "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}{}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
@@ -405,6 +405,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         if libaxe::messages() == Some(true) { " +MESSAGES=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
+    let _web = web::Service::start(&mut args, online, installed.as_ref());
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
         return Err(crate::apps::NO_RUNTIME.into());
@@ -437,7 +438,6 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             failure: String::new(),
             clipboard: String::new(),
             scale,
-            wheel: 0,
             frame: 0,
             first: 0,
             shown: false,

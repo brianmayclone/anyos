@@ -649,15 +649,10 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
     let st = state();
     let tab = &mut st.tabs[index];
     tab.start_at_top();
-    tab.webview.navigate_clear();
+    tab.clear_document_images_and_view();
     tab.is_loading = false;
     let text = ui::format_url(&url);
-    if !libwebview::url_privacy::sign_in(&text) && tab.history.get(tab.history_pos) != Some(&text) {
-        tab.history.truncate(tab.history_pos + 1);
-        tab.history.push(text.clone());
-        tab.history_pos = tab.history.len() - 1;
-        tab.places.added(tab.history_pos);
-    }
+    tab.record_history(&text);
     tab.show_place(false);
     tab.url_text = libwebview::url_privacy::display_url(&text);
     tab.current_url = Some(url);

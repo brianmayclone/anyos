@@ -90,3 +90,41 @@ impl WebView {
         moved && self.renderer.selection().is_some()
     }
 }
+
+impl WebView {
+    /// Canvas downs carry the pressed buttons. A release always reports zero,
+    /// so a second button makes the end of a primary gesture ambiguous.
+    pub fn primary_pointer_target(
+        &mut self, x: i32, y: i32, scroll: i32, buttons: u32, time: u32,
+    ) -> Option<usize> {
+        let mouse = self.js_runtime.mouse_pointer.get();
+        match buttons {
+            1 => {
+                self.set_press_time(time);
+                self.mouse_button_click_target(x, y, scroll, true)
+            }
+            0 if mouse.pressed => self.mouse_button_click_target(x, y, scroll, false),
+            _ => {
+                self.cancel_primary_pointer(x, y, scroll);
+                None
+            }
+        }
+    }
+
+    /// Discard incomplete gestures on focus loss or a gap in input.
+    pub fn cancel_primary_pointer(&mut self, x: i32, y: i32, scroll: i32) {
+        let mouse = self.js_runtime.mouse_pointer.get();
+        if !mouse.pressed {
+            return;
+        }
+        let target = mouse.capture.or(self.selector_state.active_node);
+        self.js_runtime.mouse_pointer.set(js::MousePointer::default());
+        self.selection_release();
+        self.last_press = (0, 0, 0, 0);
+        self.set_active_node(None);
+        if let Some(id) = target {
+            let at = hover::MouseAt { x, y, scroll, pressed: false, clicks: 0 };
+            self.dispatch_mouse_event_if_listened(id, "pointercancel", &at.pointer(false, None));
+        }
+    }
+}

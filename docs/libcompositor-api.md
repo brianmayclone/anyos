@@ -233,6 +233,12 @@ Read the current clipboard contents. Returns the actual byte count written to `o
 | out_format | `*mut u32` | Receives the clipboard format (0 = text/plain, 1 = text/uri-list, 3 = text/plain that must not be kept, such as a password) |
 | **Returns** | `u32` | Actual byte count (0 if empty) |
 
+### `clipboard_sequence(channel_id, sub_id) -> u32`
+
+Optional entry 34. Check `num_exports >= 34` before calling it. This reads
+the desktop clipboard change counter without requesting clipboard data.
+Zero means the sequence is unavailable, including on timeout.
+
 ### `get_window_position(channel_id, sub_id, window_id, out_x, out_y) -> u32`
 
 Get a window's content area screen position. Returns 1 on success, 0 on failure/timeout.
@@ -301,7 +307,7 @@ pub struct Event {
 | `EVT_KEY_UP` | 0x3002 | win | keycode | char_value | modifiers |
 | `EVT_MOUSE_DOWN` | 0x3003 | win | x | y | button |
 | `EVT_MOUSE_UP` | 0x3004 | win | x | y | button |
-| `EVT_MOUSE_SCROLL` | 0x3005 | win | x | y | delta_y |
+| `EVT_MOUSE_SCROLL` | 0x3005 | win | signed wheel delta | modifiers | position or pointer lock |
 | `EVT_RESIZE` | 0x3006 | win | new_width | new_height | — |
 | `EVT_WINDOW_CLOSE` | 0x3007 | win | — | — | — |
 | `EVT_MENU_ITEM` | 0x3008 | win | item_id | — | — |
@@ -315,6 +321,13 @@ pub struct Event {
 | `EVT_NOTIFICATION_DISMISSED` | 0x3011 | — | notification_id | — | — |
 
 Mouse coordinates are relative to the window client area.
+
+For ordinary wheel input, the focused window receives the event when its
+content is under the pointer. The delta is positive for up by default.
+In `arg3`, bit 31 indicates pointer lock. Otherwise bit 30 marks a position
+in physical pixels, with x in bits 0–14 and y in bits 15–29. Zero means no
+position was supplied, as with older compositors. The point (0, 0) therefore
+has bit 30 set. Use `libdesktop::wheel::decode` to read the position.
 
 ### EVT_FRAME_ACK — VSync Callback
 

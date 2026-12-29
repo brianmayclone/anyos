@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// HGLOBAL formats stay within this process, text is shared with anyOS.
+// Text and file lists are shared with anyOS. Other formats stay local.
 // A change outside of the process, visible in the sequence counter of the
 // compositor, replaces them once the reading thread closes the clipboard.
 #ifdef _M_IX86
@@ -14,8 +14,9 @@ size_t GlobalSize(void *);
 int IsWindow(uintptr_t);
 #endif
 #include "clipboard_text.h"
+#include "clipboard_files.h"
 static u32 clipboard_thread, clipboard_native, clipboard_changes;
-// Text of anyOS that nobody asked for yet, and own text to hand over.
+// Pending desktop read and preferred format to publish on CloseClipboard.
 static int clipboard_unread, clipboard_unsent;
 static uintptr_t clipboard_window, clipboard_owner;
 enum { CLIP_FORMATS = 32 };
@@ -89,7 +90,7 @@ static void clipboard_keep(u32 format, void *data, u32 native, u32 changes, int 
     if (data) GlobalFree(data);
 }
 
-// Fetches the text of anyOS when somebody asks for it.
+// Fetch the single desktop item on first use.
 static void clipboard_fetch(void) {
     clipboard_refresh(0);
     enter();
@@ -100,6 +101,11 @@ static void clipboard_fetch(void) {
     void *text = desktop_text();
     if (text) {
         clipboard_keep(CF_UNICODE, text, native, changes, 0);
+        return;
+    }
+    void *files = desktop_files();
+    if (files) {
+        clipboard_keep(CF_HDROP, files, native, changes, 0);
         return;
     }
     enter();
@@ -179,7 +185,7 @@ uintptr_t WIN(SetClipboardData, 8) SetClipboardData(u32 format, void *data) {
     // No delayed rendering or GDI handles. GlobalSize validates the
     // supplied handle without dereferencing application memory.
     if (!data || !(format == 1 || format == 7 || format == 8 || format == 13 ||
-                   format == 15 || format == 16 || format == 17 ||
+                   format == CF_HDROP || format == 16 || format == 17 ||
                    (format >= 0xc000 && format <= 0xffff)))
         return fail(50);
     if (!GlobalSize(data)) return fail(6);
@@ -213,7 +219,9 @@ uintptr_t WIN(SetClipboardData, 8) SetClipboardData(u32 format, void *data) {
     void *old = slot->data;
     *slot = (ClipboardEntry){format, data, 0};
     ++clipboard_changes;
-    if (text_format(format)) clipboard_unsent = 1;
+    // A file list takes precedence over a text rendering of the same selection.
+    if (format == CF_HDROP) clipboard_unsent = CF_HDROP;
+    else if (text_format(format) && !clipboard_unsent) clipboard_unsent = CF_UNICODE;
     leave();
     while (stales) GlobalFree(stale[--stales]);
     if (old && old != data) GlobalFree(old);
@@ -244,21 +252,21 @@ int WIN(OpenClipboard, 4) OpenClipboard(uintptr_t h) {
     return error ? fail(error) : 1;
 }
 
-// Own text becomes the text of anyOS. The clipboard is still open, so that
-// nobody else of this process changes it meanwhile.
+// Keep the clipboard open during the transfer so the handles stay valid.
 static void clipboard_publish(void) {
     enter();
-    int unsent = clipboard_unsent && clipboard_thread == me();
-    if (unsent) clipboard_unsent = 0;
+    u32 format = clipboard_thread == me() ? clipboard_unsent : 0;
+    if (format) clipboard_unsent = 0;
     leave();
-    if (!unsent) return;
-    clipboard_convert(CF_UNICODE);
-    void *text = NULL;
+    if (!format) return;
+    if (format == CF_UNICODE) clipboard_convert(CF_UNICODE);
+    void *data = NULL;
     enter();
     for (unsigned i = 0; i < CLIP_FORMATS; ++i)
-        if (clipboard_formats[i].data && clipboard_formats[i].format == CF_UNICODE) text = clipboard_formats[i].data;
+        if (clipboard_formats[i].format == format) data = clipboard_formats[i].data;
     leave();
-    u32 sequence = text ? publish_text(text) : 0;
+    if (!data) return;
+    u32 sequence = format == CF_HDROP ? publish_files(data) : publish_text(data);
     if (!sequence) return;
     enter();
     // The program sees one number from its last change on.

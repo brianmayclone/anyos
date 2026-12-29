@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #define WXE_HOST_TEST
+// The raster fixture calls the color callback using the host C ABI.
+#if !defined(_WIN32) && !defined(__stdcall)
+#define __stdcall
+#endif
 #include "../../libs/libwxecore/gdi.c"
 #include "../../libs/libwxecore/win32/text_cache.c"
 

@@ -1,3 +1,4 @@
+// Built into the x86-64 kernel as nvidia_fb::identity.
 //! Read-only GeForce inventory. PCI selects a possible chip, not a queue
 //! implementation. BAR0 BOOT0 must independently confirm the die.
 //! See docs/gpu-generations.md for the register sources.

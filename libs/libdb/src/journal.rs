@@ -80,8 +80,12 @@ fn read_full(fd: u32, bytes: &mut [u8]) -> bool {
     true
 }
 
-fn seek(fd: u32, page: u32) -> DbResult<()> {
-    let offset = i32::try_from(page as u64 * PAGE_SIZE as u64).map_err(|_| io("Database too large"))?;
+fn page_offset(page: u32) -> DbResult<i32> {
+    i32::try_from(page as u64 * PAGE_SIZE as u64).map_err(|_| io("Database too large"))
+}
+
+pub(crate) fn seek_page(fd: u32, page: u32) -> DbResult<()> {
+    let offset = page_offset(page)?;
     if syscall::lseek(fd, offset, syscall::SEEK_SET) == u32::MAX {
         return Err(io("Seek failed"));
     }
@@ -100,7 +104,7 @@ fn write_pages<'a>(db: u32, pages: impl Iterator<Item = Change<'a>>) -> DbResult
     let mut next = u32::MAX;
     for (page, data) in pages {
         if page != next {
-            seek(db, page)?;
+            seek_page(db, page)?;
         }
         write_all(db, data)?;
         next = page + 1;
@@ -141,6 +145,12 @@ impl Journal {
         if changes.is_empty() {
             return Ok(());
         }
+        // Sequential writes skip seeks. Check the entire range before
+        // making a journal that recovery could not replay.
+        if total_pages == 0 || changes.iter().any(|(page, _)| *page >= total_pages) {
+            return Err(io("Page outside database"));
+        }
+        page_offset(total_pages - 1)?;
         let fd = self.open()?;
         self.sequence = self.sequence.wrapping_add(1);
         let mut head = head(self.sequence, changes.len() as u32, total_pages);
@@ -229,7 +239,7 @@ impl Journal {
             if !read_full(fd, &mut record) {
                 return Err(io("Read failed"));
             }
-            seek(db, number(&record, 0))?;
+            seek_page(db, number(&record, 0))?;
             write_all(db, &record[4..])?;
         }
         sync(db)?;

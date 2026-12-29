@@ -109,3 +109,83 @@ fn vendor_table_match_does_not_authorize_another_board() {
         assert_eq!(policy(0x8086, id), Disabled);
     }
 }
+
+/// Model the boot record only, after the vendor preflight has accepted a card.
+/// No disk, firmware or automatic reconnection is involved.
+#[test]
+fn interrupted_trials_need_a_fresh_choice_on_every_supported_family() {
+    for (vendor, devices) in [
+        (
+            0x8086,
+            &[
+                0x2723, 0x02f0, 0x06f0, 0x34f0, 0x3df0, 0x4df0, 0x43f0, 0xa0f0, 0x2725, 0x51f0,
+                0x51f1, 0x54f0, 0x7a70, 0x7af0, 0x7f70,
+            ][..],
+        ),
+        (0x10ec, &[0xb852, 0xc852][..]),
+    ] {
+        for &device in devices {
+            let subsystem = if device == 0x7f70 { 0x1671 } else { 0x0074 };
+            let card = Adapter {
+                ids: [vendor, device, vendor, subsystem],
+                ..CARD
+            };
+            if vendor == 0x10ec {
+                assert_eq!(startup::policy(vendor, device), startup::Startup::Trial);
+            }
+            let mut pending = card.record().to_vec();
+            let mut boot = || {
+                let request = pending.clone();
+                take(
+                    &request,
+                    || {
+                        pending.clear();
+                        true
+                    },
+                    true,
+                    [card].into_iter(),
+                )
+            };
+            assert_eq!(boot(), Some(card));
+            assert_eq!(boot(), None);
+            assert_eq!(
+                take(&card.record(), || false, true, [card].into_iter()),
+                None
+            );
+            assert_eq!(
+                take(&card.record(), || true, true, [card].into_iter()),
+                Some(card)
+            );
+        }
+    }
+}
+
+#[test]
+fn replacing_a_7f70_board_at_the_same_address_spends_the_choice() {
+    let board = |subsystem| Adapter {
+        ids: [0x8086, 0x7f70, 0x8086, subsystem],
+        ..CARD
+    };
+    for (chosen, replacement) in [
+        (board(0x1671), board(0x1672)),
+        (board(0x1672), board(0x1671)),
+    ] {
+        let record = chosen.record();
+        let mut cleared = false;
+        let result = take(
+            &record,
+            || {
+                cleared = true;
+                true
+            },
+            true,
+            [replacement].into_iter(),
+        );
+        assert!(cleared);
+        assert_eq!(result, None);
+        assert_eq!(
+            take(&record, || true, true, [chosen].into_iter()),
+            Some(chosen)
+        );
+    }
+}

@@ -185,13 +185,13 @@ impl<'a> Tokenizer<'a> {
     fn read_string(&mut self) -> DbResult<Token> {
         self.advance(); // skip opening '
         let start = self.pos;
-        while self.pos < self.input.len() && self.input[self.pos] != b'\'' {
-            // Handle escaped quotes ('')
-            if self.input[self.pos] == b'\'' && self.pos + 1 < self.input.len()
-                && self.input[self.pos + 1] == b'\''
-            {
-                self.pos += 2;
-                continue;
+        while self.pos < self.input.len() {
+            if self.input[self.pos] == b'\'' {
+                // Two quotes in a row stand for one inside the text.
+                if self.input.get(self.pos + 1) != Some(&b'\'') {
+                    break;
+                }
+                self.pos += 1;
             }
             self.pos += 1;
         }
@@ -349,6 +349,22 @@ impl Parser {
             msg.push_str(", got ");
             msg.push_str(&format_token(&tok));
             Err(DbError::Parse(msg))
+        }
+    }
+
+    /// Nothing may follow a change. A condition that was not understood must
+    /// not be dropped: the change would then apply to every row.
+    fn expect_end(&mut self) -> DbResult<()> {
+        if self.peek() == &Token::Semi {
+            self.advance();
+        }
+        match self.peek() {
+            Token::Eof => Ok(()),
+            other => {
+                let mut msg = String::from("Unexpected text after the statement: ");
+                msg.push_str(&format_token(other));
+                Err(DbError::Parse(msg))
+            }
         }
     }
 
@@ -740,7 +756,7 @@ impl Parser {
         } else {
             None
         };
-        if self.peek() == &Token::Semi { self.advance(); }
+        self.expect_end()?;
 
         Ok(Statement::Update { table, assignments, where_clause })
     }
@@ -758,7 +774,7 @@ impl Parser {
         } else {
             None
         };
-        if self.peek() == &Token::Semi { self.advance(); }
+        self.expect_end()?;
 
         Ok(Statement::Delete { table, where_clause })
     }

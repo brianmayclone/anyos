@@ -242,3 +242,8 @@ impl Nav {
         }
     }
 }
+
+/// Low-emphasis selection for the reading list and categories.
+pub(crate) fn selection() -> u32 {
+    if anyui::theme::is_light() { 0xffe2f0ff } else { 0xff263f59 }
+}

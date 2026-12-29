@@ -47,6 +47,7 @@ pub(crate) const SYS_PRINT_RPC: u32 = 718;
 pub(crate) const SYS_CAMERA: u32 = 719;
 pub(crate) const SYS_SCREEN_RECORD: u32 = 733;
 pub(crate) const SYS_PIPE2: u32 = 240;
+pub(crate) const SYS_DUP2: u32 = 242;
 pub(crate) const SYS_LXE_UNIX: u32 = 712;
 pub(crate) const SYS_WXE_SPAWN: u32 = 711;
 pub(crate) const SYS_WXE_ADOPT: u32 = 731;

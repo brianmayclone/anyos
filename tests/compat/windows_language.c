@@ -7,6 +7,8 @@ typedef uintptr_t H;
 typedef uint32_t U;
 typedef uint16_t C;
 #define API __declspec(dllimport) __stdcall
+API U GetLastError(void);
+API void SetLastError(U);
 API U GetUserDefaultLCID(void);
 API C GetUserDefaultLangID(void);
 API C GetUserDefaultUILanguage(void);
@@ -36,6 +38,15 @@ void mainCRTStartup(void) {
     if (CompareStringW(user, 1, L"Test", -1, L"tEST", -1) != 2 ||
         CompareStringW(0x40c, 0, L"a", -1, L"b", -1) != 1 || CompareStringW(0xffff, 0, L"a", -1, L"b", -1))
         ExitProcess(4);
+    if (CompareStringW(0x400, 1, L"Test", -1, L"tEST", -1) != 2 ||
+        CompareStringW(0x800, 0, L"a", -1, L"b", -1) != 1 ||
+        CompareStringW(0x10400, 0, L"Z", 1, L"a", 1) != 3) ExitProcess(11);
+    SetLastError(0);
+    if (CompareStringW(0x400, 0x80000000, L"a", 1, L"a", 1) || GetLastError() != 1004)
+        ExitProcess(12);
+    SetLastError(0);
+    if (CompareStringW(0x1ffff, 0, L"a", 1, L"a", 1) || GetLastError() != 87)
+        ExitProcess(13);
     if (!FormatMessageW(0x1200, 0, 5, ui, text, 64, 0)) ExitProcess(5);
     H found = FindResourceW(0, (const C *)7, (const C *)10);
     const char *data = found ? LockResource(LoadResource(0, found)) : 0;

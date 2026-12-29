@@ -9,6 +9,8 @@ pub mod dhcp;
 pub mod dns;
 pub mod ethernet;
 mod forward;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod health;
 pub mod icmp;
 pub mod icmpv6;
 pub mod interfaces;
@@ -35,7 +37,7 @@ pub(crate) mod primary_rx;
 pub(crate) mod worker;
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_arch = "x86_64")]
-pub(crate) use primary_rx::{poll_primary_rx, switch_idle};
+pub(crate) use primary_rx::{poll_primary_rx, recover, switch_idle};
 use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
 /// Global network configuration protected by a spinlock.
@@ -57,11 +59,15 @@ pub struct NetIoStats {
 pub fn record_rx_frame(bytes: usize) {
     RX_PACKETS.fetch_add(1, Ordering::Relaxed);
     RX_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+    #[cfg(target_arch = "x86_64")]
+    health::RECEIVED.now();
 }
 
 pub fn record_tx_frame(bytes: usize) {
     TX_PACKETS.fetch_add(1, Ordering::Relaxed);
     TX_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+    #[cfg(target_arch = "x86_64")]
+    health::SENT.now();
 }
 
 pub fn io_stats() -> NetIoStats {

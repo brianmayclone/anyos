@@ -11,6 +11,7 @@ use anyos_std::collections::{HashMap, HashSet};
 use core::cell::RefCell;
 
 mod callables;
+mod scalar_methods;
 mod slice_methods;
 mod assoc_calls;
 mod collect;
@@ -97,6 +98,8 @@ const SYNTH_PROC_MACRO_DELIMITER_DEF_ID: DefId = DefId(0x7F00_0006);
 
 pub struct TypeckResult {
     pub expr_types: HashMap<HirId, TyKind>,
+    /// Calls resolved to a primitive conversion after ordinary method lookup.
+    pub(crate) primitive_conversions: HashSet<HirId>,
     pub local_types: HashMap<DefId, TyKind>,
     pub struct_defs: HashMap<DefId, Vec<(Symbol, TyKind)>>,
     pub fn_sigs: HashMap<DefId, (Vec<TyKind>, TyKind)>,
@@ -203,10 +206,14 @@ pub struct TypeChecker<'a> {
     resolve: &'a ResolveResult,
 
     expr_types: HashMap<HirId, TyKind>,
+    primitive_conversions: HashSet<HirId>,
     local_types: HashMap<DefId, TyKind>,
     immutable_bindings: HashSet<DefId>,
     shared_slice_conversions: Vec<(TyKind, Span)>,
+    vector_repetitions: Vec<(TyKind, Span)>,
     fn_sigs: HashMap<DefId, (Vec<TyKind>, TyKind)>,
+    // FnPtr stores only parameters and return type, without ABI or safety.
+    plain_rust_fns: HashSet<DefId>,
     struct_defs: HashMap<DefId, Vec<(Symbol, TyKind)>>,
     /// Inherent impl methods keyed by the concrete self type DefId.
     impl_methods_by_type: HashMap<DefId, Vec<(Symbol, DefId)>>,
@@ -331,10 +338,13 @@ impl<'a> TypeChecker<'a> {
             interner,
             resolve,
             expr_types: HashMap::new(),
+            primitive_conversions: HashSet::new(),
             local_types: HashMap::new(),
             immutable_bindings: HashSet::new(),
             shared_slice_conversions: Vec::new(),
+            vector_repetitions: Vec::new(),
             fn_sigs: HashMap::new(),
+            plain_rust_fns: HashSet::new(),
             struct_defs: HashMap::new(),
             impl_methods_by_type: HashMap::new(),
             impl_self_ty_by_method: HashMap::new(),
@@ -593,6 +603,7 @@ impl<'a> TypeChecker<'a> {
         }
         self.collect_qualified_const_names(&krate.items, &mut Vec::new());
         self.collect_all_const_values(&krate.items);
+        self.collect_module_type_aliases(&krate.items);
 
         // Pass 1: collect signatures
         for item in &krate.items {
@@ -604,6 +615,7 @@ impl<'a> TypeChecker<'a> {
             self.check_item(item);
         }
         self.report_unknown_lengths();
+        self.check_vector_repetitions();
         // The target may be inferred only by a later use of the Result.
         for (target, span) in core::mem::take(&mut self.shared_slice_conversions) {
             if let TyKind::Ref(inner, Mutability::Mut) = self.resolve_ty_full(target) {
@@ -636,6 +648,7 @@ impl<'a> TypeChecker<'a> {
             layouts: self.layouts(),
             variant_field_names: self.variant_field_names(),
             expr_types,
+            primitive_conversions: core::mem::take(&mut self.primitive_conversions),
             local_types,
             struct_defs: core::mem::take(&mut self.struct_defs),
             fn_sigs: self.fn_sigs.clone(),
@@ -848,7 +861,11 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn check_expr(&mut self, expr: &HirExpr) -> TyKind {
-        let ty = self.check_expr_inner(expr);
+        self.check_and_record_expr(expr, None)
+    }
+
+    fn check_and_record_expr(&mut self, expr: &HirExpr, expected: Option<&TyKind>) -> TyKind {
+        let ty = self.check_expr_inner(expr, expected);
         self.expr_types.insert(expr.id, ty.clone());
         ty
     }
@@ -1004,7 +1021,7 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        let ty = self.check_expr(expr);
+        let ty = self.check_and_record_expr(expr, Some(expected));
         if let (TyKind::Adt(expected_def, _), TyKind::FnDef(actual_def, _)) = (
             self.shallow_resolve(expected.clone()),
             self.shallow_resolve(ty.clone()),
@@ -1107,7 +1124,7 @@ impl<'a> TypeChecker<'a> {
             .unwrap_or(TyKind::Error)
     }
 
-    fn check_expr_inner(&mut self, expr: &HirExpr) -> TyKind {
+    fn check_expr_inner(&mut self, expr: &HirExpr, expected: Option<&TyKind>) -> TyKind {
         match &expr.kind {
             HirExprKind::Lit(lit) => match lit {
                 Literal::Int(_) => self.fresh_infer(InferKind::Integer),
@@ -1231,31 +1248,8 @@ impl<'a> TypeChecker<'a> {
 
             HirExprKind::Call(callee, args) => {
                 if let HirExprKind::Path(path) = &callee.kind {
-                    match self.path_to_string(path).as_str() {
-                        "core::cmp::min" | "core::cmp::max" | "cmp::min" | "cmp::max"
-                            if args.len() == 2 =>
-                        {
-                            let lhs_ty = self.check_expr(&args[0]);
-                            let rhs_ty = self.check_expr(&args[1]);
-                            self.unify(&lhs_ty, &rhs_ty, args[1].span);
-                            return lhs_ty;
-                        }
-                        "core::str::from_utf8" if args.len() == 1 => {
-                            let arg_ty = self.check_expr(&args[0]);
-                            let expected = TyKind::Ref(
-                                Box::new(TyKind::Slice(Box::new(TyKind::Uint(UintTy::U8)))),
-                                Mutability::Immutable,
-                            );
-                            self.unify(&expected, &arg_ty, args[0].span);
-                            if let Some(result_ty) = self.result_of(TyKind::Ref(
-                                Box::new(TyKind::Str),
-                                Mutability::Immutable,
-                            )) {
-                                return result_ty;
-                            }
-                            return self.fresh_infer(InferKind::General);
-                        }
-                        _ => {}
+                    if let Some(ty) = self.check_builtin_call(path, callee, args) {
+                        return ty;
                     }
                     if let Some(ret_ty) =
                         self.check_assoc_fn_call_on_path(path, args, expr.span, callee, None)
@@ -1282,6 +1276,9 @@ impl<'a> TypeChecker<'a> {
                         {
                             let arg_tys =
                                 args.iter().map(|a| self.check_expr(a)).collect::<Vec<_>>();
+                            if intrinsic_path == "__anyrc_vec_repeat" {
+                                return self.vec_repeat_type(&arg_tys, expr.span);
+                            }
                             if args.is_empty()
                                 && matches!(
                                     intrinsic_path.as_str(),
@@ -1332,7 +1329,7 @@ impl<'a> TypeChecker<'a> {
                                 _ => (enum_def_id, Vec::new()),
                             };
                             let variant_name = if let HirExprKind::Path(path) = &callee.kind {
-                                path.segments.last().map(|segment| segment.ident)
+                                self.resolve.variant_name(callee.id, path)
                             } else {
                                 None
                             };
@@ -1672,13 +1669,17 @@ impl<'a> TypeChecker<'a> {
                 let then_ty = self.check_block(then_block);
                 if let Some(else_e) = else_expr {
                     let else_ty = self.check_expr(else_e);
-                    self.unify_with_context(
-                        &then_ty,
-                        &else_ty,
-                        expr.span,
-                        "checking if branch types",
-                    );
-                    then_ty
+                    if let Some(pointer) = self.branch_fn_pointer(&then_ty, &else_ty) {
+                        pointer
+                    } else {
+                        self.unify_with_context(
+                            &then_ty,
+                            &else_ty,
+                            expr.span,
+                            "checking if branch types",
+                        );
+                        then_ty
+                    }
                 } else {
                     TyKind::Unit
                 }
@@ -2843,21 +2844,7 @@ impl<'a> TypeChecker<'a> {
                     return ty;
                 }
 
-                // Do not lower an unresolved integer, character or boolean
-                // method to a unit constant after exhausting trait lookup.
-                let scalar = match &inner_ty {
-                    TyKind::Int(n) => Some(format!("{n:?}").to_ascii_lowercase()),
-                    TyKind::Uint(n) => Some(format!("{n:?}").to_ascii_lowercase()),
-                    TyKind::Char => Some(String::from("char")),
-                    TyKind::Bool => Some(String::from("bool")),
-                    _ => None,
-                };
-                if let Some(name) = scalar {
-                    let msg = format!("no method named `{method_str}` for type `{name}`");
-                    self.error(expr.span, &msg);
-                    return TyKind::Error;
-                }
-                self.fresh_infer(InferKind::General)
+                self.check_scalar_method(expr, &base_ty, &inner_ty, expected)
             }
 
             HirExprKind::Closure(..) => self.check_closure(expr, Vec::new(), None),
@@ -2901,7 +2888,7 @@ impl<'a> TypeChecker<'a> {
                             TyKind::Int(IntTy::I64)
                         }
                     }
-                    _ => self.iterable_elem_ty(iter, iter_ty),
+                    _ => self.iterable_elem_ty(expr.id, iter, iter_ty),
                 };
                 self.bind_pattern(pat, elem_ty);
                 self.loop_break_tys.push(Vec::new());

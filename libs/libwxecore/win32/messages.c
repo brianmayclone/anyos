@@ -588,6 +588,15 @@ enum {
     DWL_DLGPROC = 4,
     DWL_USER = 8
 };
+// GetNextDlgTabItem reads this style from the PE32 owner table.
+void wxe_radio_tab_stop(u32 h, u32 checked) {
+    enter();
+    Owner *o = find_window(h);
+    if (o && o->tid == me() && o->info.button && (o->info.style & 15) == 9)
+        o->info.style = (o->info.style & ~0x10000u) | (checked << 16);
+    leave();
+}
+
 // Copy the current procedure under the queue lock, then invoke it with
 // the lock released. The kernel knows only the original class procedure.
 u32 wxe_button_dialog_code(u32 hwnd) {
@@ -1052,8 +1061,10 @@ static void discard(u32 tid, uintptr_t h) {
 }
 #ifdef _M_IX86
 static void power_release_window(uintptr_t);
+#include "device_notify.h"
 static void release_owner(Owner *owner) {
     power_release_window(owner->h);
+    device_release_window(owner->h);
     raw_destroy(owner->h);
     if (owner->resource_bitmap)
         wxe_delete_bitmap(owner->resource_bitmap);
@@ -1111,7 +1122,9 @@ static void release_queue(void *token) {
             hooks[i] = (EventHook){0};
     discard(tid, 0);
     leave();
-#ifdef _M_IX86
+#ifdef _M_X64
+    wxe_sync_hidden(0, 0);
+#else
     enter();
     release_message_hooks(tid);
     leave();
@@ -1329,6 +1342,7 @@ uintptr_t WIN(SetCapture, 4) SetCapture(uintptr_t h) {
     if (previous != h) wxe_pointer_recenter();
     capture_window = h;
     leave();
+    if (previous != h) wxe_sync_hidden(0, 0);
     if (previous && previous != h)
         SendNotifyMessageW(previous, 0x215, 0, h); // WM_CAPTURECHANGED
     return previous;
@@ -1558,16 +1572,22 @@ enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT, POLL_MAIL = 4 };
 #include "double_click.h"
 void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #include "key_target.h"
+#include "radio_click.h"
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
-#ifdef _M_X64
 #include "app_activation.h"
 // Called with the queue lock held. All top-level windows of the thread hear it.
 static void tell_activation(int active, u32 other) {
     for (u32 i = 0; i < WINDOWS; ++i) {
+#ifdef _M_IX86
+        const Owner *b = &owners[i];
+        const int top = !(b->info.style & 0x40000000u) && b->info.parent != UINT32_MAX - 2;
+#else
         const Window64 *b = &bindings[i];
-        if (!b->h || b->tid != me() || child_parent(b) || b->parent == MESSAGE_ONLY || !queue_room(3)) continue;
+        const int top = !child_parent(b) && b->parent != MESSAGE_ONLY;
+#endif
+        if (!b->h || b->tid != me() || !top || !queue_room(3)) continue;
         queue[count++] = (Message){.tid = me(), .category = 0x108,
                                    .data = {.h = b->h, .msg = 0x1c, .w = active, .l = other, .ticks = GetTickCount()}};
     }
@@ -1591,14 +1611,18 @@ static u32 app_pause(u32 pause) {
     leave();
     return rest < pause ? rest : pause;
 }
-#else
-static void app_look(void) {}
-static u32 app_pause(u32 pause) { return pause; }
-#endif
 // With `mail` a call from another program comes before the input.
 static int poll_native(uintptr_t painting, int mail) {
     app_look();
     enter();
+#ifdef _M_X64
+    if (raw_release_owner && raw_release_owner == me()) {
+        raw_release_owner = 0;
+        leave();
+        wxe_sync_hidden(0, 0);
+        enter();
+    }
+#endif
     if (poll_tracking()) {
         leave();
         return POLL_STAGED;
@@ -1689,12 +1713,24 @@ static int poll_native(uintptr_t painting, int mail) {
             }
             leave();
         }
+        // Only a native WM_ACTIVATE for the original foreground window
+        // can restore relative motion. No queue lock across the host call.
+        if (message == 6 && (u16)event[2] && !(event[2] >> 16))
+            wxe_resume_pointer(event[0]);
+        if (message == 6 && !(u16)event[2]) {
+            enter();
+            wxe_pointer_blur(event[0]);
+            leave();
+            wxe_sync_hidden(0, 0);
+        }
         lent_mouse(event);
         relative = wxe_relative_mouse(event, motion);
         wxe_confine_mouse(event);
         capture_mouse(event);
     }
 #endif
+    if (status == 1 && event[1] == 0x111 && event[2] <= 0xffff && event[3])
+        radio_click(event[0], event[3]);
     if (status == 1) close_command(event);
     if (status == 1 && event[1] == 7) {
         enter();
@@ -1713,11 +1749,18 @@ static int poll_native(uintptr_t painting, int mail) {
     }
     // Mouse lParam is client relative, but MSG.pt and GetMessagePos use
     // screen coordinates. Convert before taking the queue lock.
+    // A logical warp affects legacy messages, never the physical
+    // positions used to compute raw input deltas.
+    uintptr_t raw_position = status == 1 ? event[3] : 0;
     int point[2] = {0, 0};
     int mouse = status == 1 && event[1] >= 0x200 && event[1] <= 0x20e;
     if (mouse) {
         point[0] = (int16_t)event[3];
         point[1] = (int16_t)(event[3] >> 16);
+#ifdef _M_X64
+        wxe_translate_hidden(event[0], point);
+        event[3] = (u16)point[0] | ((u32)point[1] << 16);
+#endif
         if (event[1] != 0x20a && event[1] != 0x20e)
             mouse = ClientToScreen(event[0], point);
     }
@@ -1786,17 +1829,15 @@ static int poll_native(uintptr_t painting, int mail) {
     if (active) release_keys(me(), up, 1);
 #endif
     u32 start = count;
-#ifdef _M_X64
     if (msg == 6 && !(u16)event[2]) app_left(slot, me(), GetTickCount());
     else if (msg == 6 && app_entered(slot, me())) tell_activation(1, 0); // the thread before is not known
-#endif
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
     if (msg == 6 && queue_room(2))
         queue[count++] = (Message){.tid = me(), .category = 0x108,
                                    .data = {.h = event[0], .msg = 0x86, .w = (u16)event[2] != 0,
                                             .ticks = GetTickCount()}};
-    raw_event(event[0], msg, event[2], event[3], relative ? motion : NULL);
+    raw_event(event[0], msg, event[2], raw_position, relative ? motion : NULL);
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
                    : msg >= 0x100 && msg <= 0x109 ? 1
@@ -2337,19 +2378,20 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
     leave();
     return 0;
 }
+#include "raw_buffer.h"
 extern u32 wxe_view_observers;
 void wxe_view_poll(u32 thread, u32 ticks);
 #ifdef _M_X64
 #include "menubar64.h"
 #endif
+void wxe_present_pending(void);
 static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 modal) {
     if (!out)
         return fail(87);
     if (!ensure_queue())
         return 0;
-#ifdef _M_X64
+    wxe_present_pending();
     device_poll();
-#endif
     if (__atomic_load_n(&wxe_view_observers, __ATOMIC_ACQUIRE))
         wxe_view_poll(me(), GetTickCount());
     int mail = 1;
@@ -2543,9 +2585,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             if (status != 258)
                 return status;
         }
-#ifdef _M_X64
         if ((mask & 0x40) && device_poll()) return n;
-#endif
         if ((mask & 0x40) && wxe_pump_activation()) return n;
         if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
             return n;

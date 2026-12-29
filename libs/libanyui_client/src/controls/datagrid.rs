@@ -242,6 +242,17 @@ impl DataGrid {
         (lib().datagrid_is_row_selected)(self.ctrl.id, row) != 0
     }
 
+    /// Map each old data row to its new index, or u32::MAX for removal.
+    /// Grow the grid before this call and shrink it afterwards. Supply all
+    /// old rows. Omitted rows lose their state, new rows start unmarked.
+    /// Invalid mappings and older
+    /// libraries return false without changing the selection.
+    pub fn remap_selection(&self, positions: &[u32]) -> bool {
+        let Some(remap) = lib().datagrid_remap_selection else { return false };
+        let Ok(count) = u32::try_from(positions.len()) else { return false };
+        remap(self.ctrl.id, positions.as_ptr(), count) != 0
+    }
+
     /// Add a row to the selection or take it out; the others stay.
     pub fn set_row_selected(&self, row: u32, on: bool) {
         match lib().datagrid_set_row_selected {

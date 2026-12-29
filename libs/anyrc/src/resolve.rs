@@ -27,6 +27,20 @@ pub struct ResolveResult {
     pub captures: HashMap<HirId, Vec<DefId>>,
 }
 
+impl ResolveResult {
+    /// An imported constructor can be spelled differently from its variant.
+    pub(crate) fn variant_name(&self, id: HirId, path: &HirPath) -> Option<Symbol> {
+        self.resolutions.get(&id)
+            .and_then(|def| self.imported_variant_name(*def))
+            .or_else(|| path.segments.last().map(|segment| segment.ident))
+    }
+
+    pub(crate) fn imported_variant_name(&self, def: DefId) -> Option<Symbol> {
+        self.variant_to_enum.get(&def)?;
+        self.imported_value_names.get(&def).copied()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Namespace {
     Type,
@@ -498,7 +512,7 @@ impl<'a> Resolver<'a> {
                     self.define(local_name, ns, def_id);
                     if ns == Namespace::Value {
                         if let Some(&canonical_name) = full_path.last() {
-                            self.imported_value_names.insert(def_id, canonical_name);
+                            self.imported_value_names.entry(def_id).or_insert(canonical_name);
                         }
                     }
                     // Also define in the other namespace for cross-ns usage
@@ -908,7 +922,6 @@ impl<'a> Resolver<'a> {
                 if let Some(def_id) = direct {
                     return Some((def_id, ns));
                 }
-                // Try enum variant
                 if ns == Namespace::Value {
                     // Try type ns for the segment - might be an enum/struct
                     let direct_ty = if i == 0 && start_idx == 0 {
@@ -925,8 +938,8 @@ impl<'a> Resolver<'a> {
                 }
                 return None;
             } else {
-                // Non-last segment: must be a module
-                let mod_def_id = if i == 0 && start_idx == 0 {
+                // An enum can own the final variant just as a module owns an item.
+                let owner = if i == 0 && start_idx == 0 {
                     self.lookup_from_scope(scope, seg, Namespace::Type)
                 } else {
                     self.scopes[scope]
@@ -934,9 +947,13 @@ impl<'a> Resolver<'a> {
                         .get(&(seg, Namespace::Type))
                         .copied()
                 };
-                if let Some(mod_def_id) = mod_def_id {
-                    if let Some(&mod_scope) = self.module_scopes.get(&mod_def_id) {
+                if let Some(owner) = owner {
+                    if let Some(&mod_scope) = self.module_scopes.get(&owner) {
                         scope = mod_scope;
+                    } else if ns == Namespace::Value && start_idx + i + 2 == path.len() {
+                        let info = self.enum_variants.get(&owner)?;
+                        let variant = info.variants.get(&path[start_idx + i + 1])?;
+                        return Some((*variant, Namespace::Value));
                     } else {
                         return None;
                     }

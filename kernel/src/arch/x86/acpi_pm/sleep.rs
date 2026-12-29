@@ -49,6 +49,18 @@ pub(crate) fn wake() -> bool {
     true
 }
 
+/// Did somebody wake the computer while it was still going to sleep? The lid
+/// and the buttons wait for this thread to look at them.
+pub(super) fn woken() -> bool {
+    events::run();
+    called()
+}
+/// The same without looking at new events. For the last moment, when only one
+/// CPU runs, without interrupts, and nobody can call `wake` any more.
+pub(crate) fn called() -> bool {
+    WOKEN.load(Ordering::Acquire)
+}
+
 extern "C" {
     fn anyos_sleep_prepare(state: u32) -> u32;
     fn anyos_sleep_enter(state: u32) -> u32;
@@ -97,7 +109,6 @@ pub(super) fn work() {
     }
     let start = pit::real_ms_since_boot();
     crate::serial_println!("[sleep] going to sleep");
-    crate::fs::vfs::sync_all();
     WOKEN.store(false, Ordering::Release);
     ASLEEP.store(true, Ordering::Release);
     backlight::dark(true);
@@ -110,7 +121,8 @@ pub(super) fn work() {
         calm = if frost::moving() { 0 } else { calm + 1 };
     }
     // Before timers of applications stop: one of them may sleep in a call
-    // that holds a file system.
+    // that holds a file system. While they still write, this takes seconds.
+    crate::fs::vfs::sync_all();
     if deep::sleep() {
         return woke(start);
     }
@@ -140,6 +152,7 @@ pub(super) fn work() {
 fn woke(start: u64) {
     // The last reading may be old. Applications expect a current one.
     super::sample(super::DYNAMIC.load(Ordering::Relaxed));
+    crate::arch::x86::power::read_firmware_limit();
     // What was pressed to wake it is not meant for an application.
     while keyboard::read_event().is_some() {}
     while mouse::read_event().is_some() {}

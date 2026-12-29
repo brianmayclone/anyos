@@ -19,6 +19,7 @@ if(ANYOS_AXE_RUNTIME AND ANYOS_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_NAME
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${AXE_LICENSES}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${AXE_TREE}/licenses" "${AXE_LICENSES}"
     DEPENDS scripts/build_axe_tree.py scripts/build_android.py scripts/build_android_kit.py scripts/build_a64.py scripts/build_axe.py scripts/build_axe_lavapipe.py
+            scripts/android_licenses.py scripts/android_private.py scripts/check_private.py
             scripts/build_axe_services.py scripts/axe_start_image.py scripts/pack_android.py scripts/prebuilt.tsv ${AXE_SOURCES}
     COMMENT "Building and packing Android 14 for AXE"
     JOB_POOL heavy

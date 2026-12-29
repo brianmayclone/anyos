@@ -7,6 +7,7 @@
 //                              to be the first ones, without a gap.
 //   registry_store.exe full    fills the disk and changes keys until that fails
 //   registry_store.exe kept    after a restart: finds them, gives the room back
+//   registry_store.exe reopen  checks a deleted handle after the name is reused
 #include <stdint.h>
 typedef uintptr_t H;
 typedef uint16_t W;
@@ -143,6 +144,56 @@ static void tell(const char *head, unsigned n) {
     *p++ = '\n';
     WriteFile(GetStdHandle((unsigned)-11), line, (unsigned)(p - line), &n, 0);
 }
+
+// Keep this independent of the keys used by the restart tests.
+static void reopen(void) {
+    static const W path[] = L"Software\\WXEReopenProbe";
+    H old, replacement;
+    unsigned made, initial = 11, seven = 7, current = 42, result = 0, type = 0, bytes = sizeof result;
+    CHECK(!RegCreateKeyExW(USER, path, 0, 0, 0, 0xf003f, 0, &old, &made) && made == 1);
+    CHECK(!RegSetValueExW(old, L"x", 0, 4, &initial, sizeof initial));
+    CHECK(!RegDeleteTreeW(USER, path));
+    CHECK(RegQueryValueExW(old, L"x", 0, 0, &result, &bytes) == 1018);
+    CHECK(!RegCreateKeyExW(USER, path, 0, 0, 0, 0xf003f, 0, &replacement, &made) && made == 1);
+    CHECK(!RegSetValueExW(replacement, L"x", 0, 4, &current, sizeof current));
+
+    // Exercise all three operations even if the first one unexpectedly succeeds.
+    bytes = sizeof result;
+    long query = RegQueryValueExW(old, L"x", 0, 0, &result, &bytes);
+    unsigned observed = result;
+    long set = RegSetValueExW(old, L"x", 0, 4, &seven, sizeof seven);
+    unsigned after = 0, kind = 0, size = sizeof after;
+    long middle = RegQueryValueExW(replacement, L"x", 0, &kind, &after, &size);
+    int unchanged = !middle && kind == 4 && size == sizeof after && after == current;
+    long remove = RegDeleteValueW(old, L"x");
+    CHECK(!RegCloseKey(old));
+    bytes = sizeof result;
+    result = 0;
+    long readback = RegQueryValueExW(replacement, L"x", 0, &type, &result, &bytes);
+    CHECK(!RegCloseKey(replacement) && !RegDeleteTreeW(USER, path));
+    if (query != 1018 || set != 1018 || remove != 1018 || !unchanged || readback ||
+        type != 4 || bytes != sizeof result || result != current) {
+        tell("old query: ", query);
+        if (!query) tell("old value: ", observed);
+        tell("old set: ", set);
+        tell("new query after set: ", middle);
+        if (!middle) {
+            tell("type after set: ", kind);
+            tell("bytes after set: ", size);
+            tell("value after set: ", after);
+        }
+        tell("old delete: ", remove);
+        tell("new query: ", readback);
+        if (!readback) tell("new value: ", result);
+    }
+    tell("registry reopen bits ", 8 * sizeof(H));
+    CHECK(query == 1018);
+    CHECK(set == 1018);
+    CHECK(unchanged);
+    CHECK(remove == 1018);
+    CHECK(!readback && type == 4 && bytes == sizeof result && result == current);
+}
+
 static const W POWER[] = L"Software\\WXEPowerProbe";
 static void step(W *out, unsigned n) {
     const W *head = L"Step ";
@@ -270,6 +321,7 @@ void __stdcall entry(void) {
     while (*command) ++command;
     fill();
     if (command[-1] == 'e') write(); // write
+    else if (command[-1] == 'n') reopen();
     else if (command[-1] == 's') always();
     else if (command[-1] == 'y') verify();
     else if (command[-1] == 'l') full();

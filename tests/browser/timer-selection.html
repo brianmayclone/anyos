@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Timed text selection</title>
+<style>
+body {font:20px sans-serif}
+input {font:30px sans-serif; width:300px; height:48px}
+pre {font:17px monospace}
+</style>
+<p>Click this text, press Tab and wait one second. Type x over ö.</p>
+<p>Press Left, wait one second, then type y over 🙂.</p>
+<input id="field" value="A🙂öZ">
+<pre id="report">Expected A🙂xZ then AyxZ. Each selection runs after 350 ms.</pre>
+<script>
+const field = document.getElementById("field");
+const report = document.getElementById("report");
+const ranges = [], values = [], releases = [];
+let starts = 0;
+function selectLater(start, end) {
+  setTimeout(() => {
+    field.setSelectionRange(start, end);
+    const a = field.selectionStart, b = field.selectionEnd;
+    const range = typeof a === "number" && typeof b === "number" ? a + ".." + b : "unavailable";
+    ranges.push(range);
+    console.log("timer-selection", start, end, range);
+  }, 350);
+}
+function show() {
+  const lines = [
+    "Expected ranges 3..4 then 1..3. DOM " + ranges.join(", "),
+    "Expected values A🙂xZ then AyxZ",
+    "Input " + values.length + "/2  " + values.join(", "),
+    "Keyup " + releases.length + "/3  " + releases.join(", "),
+    "Focus " + starts + "/1"
+  ];
+  if (releases.includes("y")) {
+    const ok = starts === 1 && ranges.length === 2 &&
+      ranges[0] === "3..4" &&
+      ranges[1] === "1..3" &&
+      values.join(",") === "A🙂xZ,AyxZ" && releases.join(",") === "x,ArrowLeft,y";
+    lines.push(ok ? "PASS" : "FAIL");
+  }
+  report.textContent = lines.join("\n");
+}
+field.addEventListener("focus", () => {
+  if (++starts === 1) selectLater(3, 4);
+});
+field.addEventListener("input", () => {
+  values.push(field.value);
+  show();
+});
+field.addEventListener("keyup", event => {
+  if (!["x", "ArrowLeft", "y"].includes(event.key)) return;
+  releases.push(event.key);
+  if (event.key === "ArrowLeft" && releases[0] === "x") selectLater(1, 3);
+  show();
+});
+</script>

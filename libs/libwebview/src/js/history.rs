@@ -58,6 +58,30 @@ impl History {
     }
 }
 
+impl crate::WebView {
+    /// Translate Surf's tab offset to a document offset. A callback can be
+    /// the current document route but has no slot in the tab's URL list.
+    /// Count visits, including repeated URLs, before verifying the target.
+    pub fn traverse_visible_document_history_by(&mut self, url: &str, offset: isize) -> bool {
+        let delta = {
+            let history = self.js_runtime.history.borrow();
+            let step = offset.signum();
+            let mut index = history.index;
+            let mut remaining = offset;
+            while remaining != 0 {
+                let Some(next) = index.checked_add_signed(step) else { return false };
+                let Some((route, _)) = history.entries.get(next) else { return false };
+                index = next;
+                if !crate::url_privacy::sign_in(route) {
+                    remaining -= step;
+                }
+            }
+            index as isize - history.index as isize
+        };
+        self.traverse_document_history_by(url, delta)
+    }
+}
+
 // Copy ordinary route data, limiting the amount of work and stack space for
 // graphs with cycles or extensively repeated subtrees. Never retain callbacks.
 pub(super) fn snapshot(value: &JsValue) -> Option<JsValue> {
@@ -398,4 +422,32 @@ fn parsed_and_inserted_bases_survive_history_and_dom_commits() {
         "https://example.test/new/page",
     ];
     assert!(page.js_console().join(" ").contains(&expected.join("|")), "{:?}", page.js_console());
+}
+
+#[test]
+fn tab_offsets_skip_private_routes_but_still_count_repeated_urls() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    let a = "https://example.test/a";
+    let b = "https://example.test/b";
+    page.set_url(a);
+    page.set_html_no_js("<main>Routes</main>");
+    page.execute_js(&[String::from(r#"
+        var seen = [];
+        window.onpopstate = e => seen.push(e.state);
+        history.replaceState(1, "", "/a");
+        history.pushState(2, "", "/callback");
+        history.pushState(3, "", "/signin");
+        history.pushState(4, "", "/b");
+        history.pushState(5, "", "/b");
+    "#)]);
+    assert_eq!(page.take_history_changes().len(), 4);
+    assert!(!page.traverse_visible_document_history_by(a, -1));
+    assert!(!page.traverse_visible_document_history_by(a, isize::MIN));
+    assert!(!page.traverse_visible_document_history_by(b, 0));
+    for (url, offset) in [(b, -1), (a, -1), (b, 2), (a, -2), (b, 1)] {
+        assert!(page.traverse_visible_document_history_by(url, offset));
+        page.tick(16);
+    }
+    page.execute_js(&["console.log(seen.join(','))".into()]);
+    assert!(page.js_console().join(" ").contains("4,1,5,1,4"));
 }

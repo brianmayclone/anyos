@@ -506,8 +506,10 @@ fn get_text_by_id(
     {
         return None;
     }
-    let tb = controls[idx].text_base()?;
-    Some(String::from_utf8_lossy(&tb.text).into_owned())
+    let c = &controls[idx];
+    let tb = c.text_base()?;
+    let name = semantic::caption(c.kind(), &tb.text, &c.base().tooltip_text);
+    Some(String::from_utf8_lossy(name).into_owned())
 }
 
 fn set_text_by_id(

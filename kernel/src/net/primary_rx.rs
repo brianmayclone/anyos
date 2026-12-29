@@ -4,23 +4,20 @@
 //! their own batches can still deliver later frames to TCP first. Hand off
 //! each batch to a single dispatcher, with no locks held during delivery.
 //!
-//! The dispatcher can be the thread of a program, and such a thread may be
-//! ended in the middle of a delivery. Its turn must not outlive it: no frame
-//! but those of `neighbor_reply` would ever arrive again.
+//! The dispatcher is whatever thread happened to poll. A thread that is ended
+//! from outside never runs again, also in the middle of a batch. The receive
+//! worker therefore takes the role back from ended threads.
 
 use super::ethernet;
-use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
 use crate::sync::spinlock::Spinlock;
-use crate::task::scheduler;
+use crate::task::scheduler::current_tid;
 use alloc::vec::Vec;
 
 struct RxQueue {
-    /// Thread that delivers the frames now
+    /// Thread that delivers, or that an interrupt delivers on top of
     dispatcher: Option<u32>,
-    /// Threads that deliver frames of neighbors meanwhile
-    helpers: Vec<u32>,
-    /// When these threads were last known to be alive
-    seen: u32,
+    /// The same for replies of neighbours during a delivery
+    control: Vec<u32>,
     pending: Vec<Received>,
     /// Kept for its memory
     batch: Vec<Vec<u8>>,
@@ -30,47 +27,13 @@ type Received = (Option<[u8; 6]>, Vec<u8>);
 
 static RX: Spinlock<RxQueue> = Spinlock::new(RxQueue {
     dispatcher: None,
-    helpers: Vec::new(),
-    seen: 0,
+    control: Vec::new(),
     pending: Vec::new(),
     batch: Vec::new(),
 });
 
 // Keep the software backlog bounded like the VirtIO receive queue.
 const MAX_PENDING: usize = 2048;
-
-impl RxQueue {
-    fn idle(&self) -> bool {
-        self.dispatcher.is_none() && self.helpers.is_empty()
-    }
-
-    /// Take the turn from threads that have ended, ten times a second at most.
-    /// Returns the dispatcher if it was one of them.
-    fn drop_ended(&mut self, now: u32, ended: impl Fn(u32) -> bool) -> Option<u32> {
-        if self.idle() || now.wrapping_sub(self.seen) < (timer_frequency_hz() / 10) as u32 {
-            return None;
-        }
-        self.seen = now;
-        self.helpers.retain(|tid| !ended(*tid));
-        let gone = self.dispatcher.filter(|tid| ended(*tid));
-        if gone.is_some() {
-            self.dispatcher = None;
-        }
-        gone
-    }
-
-    fn drop_ended_threads(&mut self) -> Option<u32> {
-        // Without a thread there is nothing to end. An interrupted thread
-        // counts as running until its interrupt has returned.
-        self.drop_ended(timer_current_ticks(), |tid| tid != 0 && scheduler::thread_is_gone(tid))
-    }
-}
-
-fn report(ended: Option<u32>) {
-    if let Some(tid) = ended {
-        crate::serial_println!("  Network: thread {} ended while it delivered frames, others go on", tid);
-    }
-}
 
 fn neighbor_reply(frame: &[u8]) -> bool {
     // ACK transmission can call arp::resolve or ndp::resolve, both of
@@ -79,12 +42,11 @@ fn neighbor_reply(frame: &[u8]) -> bool {
         || (matches!(frame.get(12..14), Some([0x86, 0xdd])) && frame.get(20) == Some(&58))
 }
 
-/// Returns whether there were frames.
+/// Returns whether an adapter had frames.
 pub(crate) fn poll_primary_rx() -> bool {
-    let (mut packets, ended) = {
+    let mut packets = {
         let mut rx = RX.lock();
-        let ended = rx.drop_ended_threads();
-        if rx.idle() {
+        if rx.dispatcher.is_none() && rx.control.is_empty() {
             crate::drivers::network::refresh_primary_identity();
         }
         let first = rx.pending.len();
@@ -94,42 +56,31 @@ pub(crate) fn poll_primary_rx() -> bool {
         crate::drivers::network::poll_others(|mac, frames| {
             pending.extend(frames.drain(..).map(|frame| (Some(mac), frame)));
         });
-        // An ended dispatcher can leave frames behind.
-        let nothing = if rx.dispatcher.is_some() { first == rx.pending.len() } else { rx.pending.is_empty() };
-        if nothing {
-            drop(rx);
-            report(ended);
+        // Frames can be left from a dispatcher that has ended.
+        if first == rx.pending.len() && (first == 0 || rx.dispatcher.is_some()) {
             return false;
         }
-        // The lock keeps interrupts off, so this thread stays here.
-        let me = scheduler::current_tid();
-        if rx.idle() {
-            rx.seen = timer_current_ticks();
-        }
+        let me = current_tid();
         if rx.dispatcher.is_some() {
             let control: Vec<_> = rx
                 .pending
                 .extract_if(first.., |(_, p)| neighbor_reply(p))
                 .collect();
             rx.pending.truncate(MAX_PENDING);
-            if control.is_empty() {
-                return true;
-            }
-            rx.helpers.push(me);
+            rx.control.push(me);
             drop(rx);
             for (at, frame) in control {
                 ethernet::handle_frame_at(&frame, at);
             }
             let mut rx = RX.lock();
-            if let Some(at) = rx.helpers.iter().position(|tid| *tid == me) {
-                rx.helpers.swap_remove(at);
+            if let Some(at) = rx.control.iter().position(|tid| *tid == me) {
+                rx.control.swap_remove(at);
             }
             return true;
         }
         rx.dispatcher = Some(me);
-        (core::mem::take(&mut rx.pending), ended)
+        core::mem::take(&mut rx.pending)
     };
-    report(ended);
 
     loop {
         for (at, frame) in packets.drain(..) {
@@ -147,31 +98,58 @@ pub(crate) fn poll_primary_rx() -> bool {
     }
 }
 
+/// Whether somebody delivers, and how many frames wait for it.
+pub(super) fn state() -> (bool, usize) {
+    let rx = RX.lock();
+    (rx.dispatcher.is_some(), rx.pending.len())
+}
+
 /// Hold the dispatcher idle throughout the network identity change.
 pub(crate) fn switch_idle(f: impl FnOnce() -> bool) -> bool {
+    let rx = RX.lock();
+    if rx.dispatcher.is_some() || !rx.control.is_empty() || !rx.pending.is_empty() {
+        return false;
+    }
+    f()
+}
+
+/// Take the delivery back from threads that ended in the middle of it.
+/// Returns how many there were.
+pub(crate) fn recover(ended: impl Fn(u32) -> bool) -> usize {
+    // Ask without the lock: `ended` takes the one of the scheduler.
+    let busy: Vec<u32> = {
+        let rx = RX.lock();
+        rx.dispatcher.iter().chain(&rx.control).copied().collect()
+    };
+    let gone: Vec<u32> = busy.into_iter().filter(|tid| ended(*tid)).collect();
+    if gone.is_empty() {
+        return 0;
+    }
+    // An ended thread cannot have begun another delivery in the meantime.
     let mut rx = RX.lock();
-    let ended = rx.drop_ended_threads();
-    let done = rx.idle() && rx.pending.is_empty() && f();
-    drop(rx);
-    report(ended);
-    done
+    if rx.dispatcher.is_some_and(|tid| gone.contains(&tid)) {
+        rx.dispatcher = None;
+    }
+    rx.control.retain(|tid| !gone.contains(tid));
+    gone.len()
 }
 
 #[cfg(feature = "kunit")]
 pub(crate) mod check {
     use super::*;
+    use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+    use crate::task::scheduler;
     use core::sync::atomic::{AtomicU32, Ordering};
 
     static HOLDER: AtomicU32 = AtomicU32::new(0);
 
-    /// Takes the turn, as a dispatcher and as a helper, and keeps it.
+    /// Takes the turn, also for replies of neighbours, and keeps it.
     extern "C" fn hold() {
         {
             let mut rx = RX.lock();
-            let me = scheduler::current_tid();
+            let me = current_tid();
             rx.dispatcher = Some(me);
-            rx.helpers.push(me);
-            rx.seen = timer_current_ticks();
+            rx.control.push(me);
             // Too short for a frame, so nobody else handles it.
             rx.pending.push((None, alloc::vec![0; 8]));
             HOLDER.store(me, Ordering::Release);
@@ -199,19 +177,23 @@ pub(crate) mod check {
         ctx.expect_true(wait(2 * second, || HOLDER.load(Ordering::Acquire) != 0), "the thread has the turn");
         let holder = HOLDER.load(Ordering::Acquire);
         let holds = || RX.lock().dispatcher == Some(holder);
-        wait(second / 2, || {
+        // What the receive worker does, which may run beside this test.
+        let turn = || {
+            recover(scheduler::has_ended);
             poll_primary_rx();
+        };
+        wait(second / 2, || {
+            turn();
             !holds()
         });
         ctx.expect_true(holds(), "and keeps it as long as it lives");
         scheduler::kill_thread(holder);
+        let left = || RX.lock().pending.iter().any(|(_, frame)| frame.len() == 8);
         let free = wait(2 * second, || {
-            poll_primary_rx();
-            !holds()
+            turn();
+            !holds() && !left()
         });
-        ctx.expect_true(free, "others go on after its end");
-        let rx = RX.lock();
-        ctx.expect_true(!rx.helpers.contains(&holder), "it is no helper any more");
-        ctx.expect_true(!rx.pending.iter().any(|(_, frame)| frame.len() == 8), "what it left is delivered");
+        ctx.expect_true(free, "others go on after its end and deliver what it left");
+        ctx.expect_true(!RX.lock().control.contains(&holder), "it is no helper any more");
     }
 }

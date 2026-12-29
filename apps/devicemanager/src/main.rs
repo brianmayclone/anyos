@@ -2,10 +2,12 @@
 #![no_main]
 
 mod inventory;
+mod sensors;
 mod online;
 mod install;
 mod stayed;
 mod wireless;
+mod graphics;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
@@ -67,6 +69,8 @@ struct Manager {
     eject: ui::IconButton,
     retry: ui::IconButton,
     wireless: ui::IconButton,
+    graphics: ui::IconButton,
+    graphics_state: graphics::Status,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -77,6 +81,7 @@ struct Manager {
     rows: Vec<Row>,
     devices: Vec<Device>,
     nodes: Vec<Node>,
+    sensors: sensors::FollowUp,
 }
 
 /// Fits a screen of 1024x768 at 150 %.
@@ -129,6 +134,8 @@ impl Manager {
         win.add(&retry);
         let wireless = action("");
         win.add(&wireless);
+        let graphics = action("");
+        win.add(&graphics);
         let summary = label(13, false);
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
@@ -161,6 +168,8 @@ impl Manager {
             eject,
             retry,
             wireless,
+            graphics,
+            graphics_state: Ok(None),
             report: String::new(),
             summary,
             picture,
@@ -171,18 +180,19 @@ impl Manager {
             rows: Vec::new(),
             devices: Vec::new(),
             nodes: Vec::new(),
+            sensors: sensors::FollowUp::default(),
         }
     }
 
     fn ensure_rows(&mut self) {
-        // A class has five summary rows. A device also has its binding status.
+        // A class has five summary rows plus a possible pending test. A device also has its binding status.
         let count = self
             .devices
             .iter()
             .map(|d| d.properties.len() + 3)
             .max()
             .unwrap_or(0)
-            .max(5);
+            .max(6);
         while self.rows.len() < count {
             let key = label(13, false);
             let value = label(13, true);
@@ -205,6 +215,7 @@ impl Manager {
         place(&self.tree, 14, 60, left, h - 76);
         place(&self.summary, x, 20, right - 90, 22);
         place(&self.wireless, w - 132, 15, 32, 30);
+        place(&self.graphics, w - 132, 15, 32, 30);
         place(&self.copy, w - 93, 15, 32, 30);
         place(&self.refresh, w - 54, 15, 32, 30);
         place(&self.picture, x + 2, 72, 56, 56);
@@ -358,11 +369,17 @@ impl Manager {
                 ));
             }
         }
+        let graphics = graphics::describe(self);
+        let has_trial = trial.is_some() || graphics.is_some();
+        if let Some(field) = graphics {
+            // Keep the selection visible below the device status or class count.
+            fields.insert(1, field);
+        }
         let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);
         self.retry.set_visible(show_retry);
         self.wireless.set_visible(trial.is_some());
-        self.summary.set_size(right - if trial.is_some() { 129 } else { 90 }, 22);
+        self.summary.set_size(right - if has_trial { 129 } else { 90 }, 22);
         let width = right - if show_online || show_retry { 153 } else { 114 };
         self.heading.set_size(width, 31);
         self.caption.set_size(width, 24);
@@ -453,6 +470,10 @@ impl Manager {
             .collect();
         if refresh {
             self.devices = inventory::scan();
+            self.sensors.schedule(&self.devices);
+            if !self.read_only {
+                self.graphics_state = anyos_std::graphics_trial::status();
+            }
             self.ensure_rows();
             // The search field filters the tree only.
             self.report = model::driver_report(
@@ -461,6 +482,9 @@ impl Manager {
                     .filter_map(|d| d.hardware.map(|h| (d.binding, h))),
             );
             self.copy.set_enabled(!self.report.is_empty());
+        }
+        if self.sensors.merge(&mut self.devices) {
+            self.devices.sort_by_key(|d| d.class);
         }
         self.copy
             .set_tooltip(t("Copy all driver issues", "Alle Treiberprobleme kopieren"));
@@ -581,13 +605,16 @@ fn main() {
             .any(|arg| arg == "--read-only");
     let mut m = Manager::new(read_only);
     m.layout();
-    m.populate(true);
+
     let (win, search, tree, refresh, expand) = (m.win, m.search, m.tree, m.refresh, m.expand);
     let (copy, driver, eject) = (m.copy, m.driver, m.eject);
     let state = Rc::new(RefCell::new(m));
+    state.borrow_mut().sensors.bind(&state);
+    state.borrow_mut().populate(true);
     if !read_only {
         online::connect(&state);
         wireless::connect(&state);
+        graphics::connect(&state);
         let s = state.clone();
         driver.on_click(move |_| {
             if !stayed::remove(&s) {
@@ -631,8 +658,9 @@ fn main() {
         m.details();
         m.update_button();
     });
+    let s = state.clone();
     expand.on_click(move |_| {
-        let m = state.borrow();
+        let m = s.borrow();
         let open = !m.expanded();
         for (i, node) in m.nodes.iter().enumerate() {
             if matches!(node, Node::Group(_)) {
@@ -642,8 +670,13 @@ fn main() {
         m.update_button();
         m.details();
     });
-    win.on_close(|_| ui::quit());
+    let s = state.clone();
+    win.on_close(move |_| {
+        s.borrow_mut().sensors.close();
+        ui::quit();
+    });
     ui::run();
+    state.borrow_mut().sensors.close();
 }
 
 fn message(text: &str) {
@@ -669,7 +702,8 @@ fn question(
     let info = label(13, false);
     info.set_text(note);
     info.set_text_color(ui::theme::colors().text_secondary);
-    place(&info, 20, 52, 480, 24);
+    let note_height = if note.contains('\n') { 44 } else { 24 };
+    place(&info, 20, 52, 480, note_height);
     win.add(&info);
     let cancel = ui::Button::new(t("Cancel", "Abbrechen"));
     let ok = ui::Button::new(action);

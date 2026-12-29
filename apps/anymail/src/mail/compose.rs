@@ -8,6 +8,63 @@ use super::{base64, rfc2822};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// A compose window may replace only the version it opened or last saved.
+/// Keep a digest rather than a second copy of the message and attachments.
+pub struct DraftId {
+    account: String,
+    uid: u32,
+    message_id: String,
+    digest: [u8; 32],
+}
+
+impl DraftId {
+    pub fn new(account: &str, uid: u32, raw: &[u8]) -> Self {
+        Self {
+            account: String::from(account),
+            uid,
+            message_id: super::mime::parse_headers_only(raw).message_id,
+            digest: libtls::crypto::sha256::sha256(raw),
+        }
+    }
+
+    pub fn uid_for(&self, account: &str) -> Option<u32> {
+        (self.account == account).then_some(self.uid)
+    }
+
+    pub fn position(
+        &self, account: &str, rows: &[super::message::MessageSummary], stored: Option<&[u8]>,
+    ) -> Option<usize> {
+        let uid = self.uid_for(account)?;
+        let mut matches = rows.iter().enumerate().filter(|(_, row)| row.uid == uid);
+        let (pos, row) = matches.next()?;
+        let bytes = stored?;
+        if matches.next().is_some() || row.message_id != self.message_id || bytes.is_empty()
+            || libtls::crypto::sha256::sha256(bytes) != self.digest
+        {
+            return None;
+        }
+        Some(pos)
+    }
+}
+
+/// Only a resumed draft keeps its reply chain and configured sender alias.
+/// Edit as New starts a separate message with the account's default sender.
+pub fn draft_headers(
+    mode: ComposeMode,
+    full: &FullMessage,
+    account: &str,
+    senders: &[(String, String, String)],
+) -> (Option<usize>, String, String) {
+    if mode != ComposeMode::Draft {
+        return (None, String::new(), String::new());
+    }
+    let summary = &full.summary;
+    let sender = senders.iter().position(|(id, _, address)| {
+        id == account && address.eq_ignore_ascii_case(&summary.from.address)
+    });
+    (sender, summary.in_reply_to.clone(), summary.references.clone())
+}
+
 /// Optional headers of a composed message.
 #[derive(Default)]
 pub struct Extras<'a> {
@@ -167,6 +224,14 @@ pub fn build_message_ex(
     msg.into_bytes()
 }
 
+fn prefixed_subject(subject: &str, prefix: &str) -> String {
+    if subject.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix)) {
+        String::from(subject)
+    } else {
+        alloc::format!("{prefix} {subject}")
+    }
+}
+
 /// Prepare reply headers and quoted body.
 pub fn prepare_reply(
     original: &FullMessage,
@@ -180,34 +245,26 @@ pub fn prepare_reply(
     String,
 ) {
     // To
-    let to = if !original.reply_to.is_empty() {
+    let mut to = if !original.reply_to.is_empty() {
         original.reply_to.clone()
     } else {
         alloc::vec![original.summary.from.clone()]
     };
 
-    // Cc (only for reply all)
-    let cc = if reply_all {
-        let mut cc_list = Vec::new();
-        for addr in &original.summary.to {
-            cc_list.push(addr.clone());
+    let mut cc = Vec::new();
+    if reply_all {
+        // Prefer the reply targets, keeping the first spelling and display name.
+        let mut seen = alloc::collections::BTreeSet::new();
+        to.retain(|addr| seen.insert(addr.address.to_ascii_lowercase()));
+        for addr in original.summary.to.iter().chain(&original.cc) {
+            if seen.insert(addr.address.to_ascii_lowercase()) {
+                cc.push(addr.clone());
+            }
         }
-        for addr in &original.cc {
-            cc_list.push(addr.clone());
-        }
-        cc_list
-    } else {
-        Vec::new()
-    };
+    }
 
     // Subject
-    let subject = if original.summary.subject.starts_with("Re:")
-        || original.summary.subject.starts_with("RE:")
-    {
-        original.summary.subject.clone()
-    } else {
-        alloc::format!("Re: {}", original.summary.subject)
-    };
+    let subject = prefixed_subject(&original.summary.subject, "Re:");
 
     // In-Reply-To
     let in_reply_to = original.summary.message_id.clone();
@@ -233,15 +290,14 @@ pub fn prepare_reply(
     (to, cc, subject, body, in_reply_to, references)
 }
 
+/// Keep files, including zero-byte attachments, separate from editor images.
+pub fn file_attachments(original: &FullMessage) -> Vec<Attachment> {
+    original.attachments.iter().filter(|a| !a.inline_resource).cloned().collect()
+}
+
 /// Prepare forward message.
 pub fn prepare_forward(original: &FullMessage) -> (String, String) {
-    let subject = if original.summary.subject.starts_with("Fwd:")
-        || original.summary.subject.starts_with("FWD:")
-    {
-        original.summary.subject.clone()
-    } else {
-        alloc::format!("Fwd: {}", original.summary.subject)
-    };
+    let subject = prefixed_subject(&original.summary.subject, "Fwd:");
 
     let mut body = String::from("\r\n\r\n---------- Forwarded message ----------\r\n");
     body.push_str("From: ");
@@ -376,31 +432,17 @@ fn write_attachment_part(msg: &mut String, att: &Attachment, inline: bool) {
             col = 0;
         }
     }
-    if col > 0 {
+    if col > 0 || encoded.is_empty() {
         msg.push_str("\r\n");
     }
 }
 
 /// `Name <addr>` with the display name quoted / RFC 2047 encoded as needed.
 pub(crate) fn header_address(a: &EmailAddress) -> String {
-    if a.name.is_empty() {
-        return a.address.clone();
+    if a.name.is_ascii() {
+        return a.to_header_string();
     }
-    let name = if a.name.is_ascii() {
-        let mut q = String::from("\"");
-        for c in a.name.chars() {
-            if c == '"' || c == '\\' {
-                q.push('\\');
-            }
-            if !c.is_control() {
-                q.push(c);
-            }
-        }
-        q.push('"');
-        q
-    } else {
-        super::rfc2047::encode_header(&a.name)
-    };
+    let name = super::rfc2047::encode_header(&a.name);
     alloc::format!("{} <{}>", name, a.address)
 }
 
@@ -472,17 +514,22 @@ fn format_quoted_body(from_name: &str, date: &str, body: &str) -> String {
 
 pub(crate) fn generate_message_id(from_addr: &str) -> String {
     let domain = rfc2822::domain_of(from_addr);
-    let counter = msg_id_counter();
-    alloc::format!("{}.anymail@{}", counter, domain)
+    // A counter alone repeats after every restart and across mail clients.
+    let mut nonce = [0u8; 16];
+    if anyos_std::sys::random(&mut nonce) != nonce.len() as u32 {
+        let mut time = [0u8; 8];
+        anyos_std::sys::time(&mut time);
+        nonce[..8].copy_from_slice(&time);
+        nonce[8..12].copy_from_slice(&anyos_std::sys::uptime_ms().to_le_bytes());
+        nonce[12..].copy_from_slice(&anyos_std::process::getpid().to_le_bytes());
+    }
+    alloc::format!("{:032x}.{}.anymail@{}", u128::from_le_bytes(nonce), msg_id_counter(), domain)
 }
 
-static mut MSG_ID_COUNTER: u32 = 1000;
-
 fn msg_id_counter() -> u32 {
-    unsafe {
-        MSG_ID_COUNTER += 1;
-        MSG_ID_COUNTER
-    }
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(1000);
+    COUNTER.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn rfc2822_date() -> String {

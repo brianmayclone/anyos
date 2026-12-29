@@ -14,9 +14,10 @@ pub(crate) fn history_shortcut(event: &ui::KeyEvent) -> bool {
 
 /// Input that waits until no worker owns the page.
 pub(crate) enum PageInput {
-    Canvas(ui::KeyEvent, bool),
+    CancelSpace,
+    Canvas(u32, ui::KeyEvent, bool),
     /// Control, the node it belonged to, and what happened.
-    Control(u32, usize, ControlInput),
+    Control(u32, usize, ControlInput, Option<ui::DeferredTab>),
 }
 
 /// The key of a shortcut: a capital letter if one was pressed with Ctrl, or
@@ -30,9 +31,13 @@ pub(crate) fn shortcut(event: &ui::KeyEvent) -> u32 {
     }
 }
 
+pub(crate) fn print_shortcut(event: &ui::KeyEvent) -> bool {
+    event.ctrl() && !event.alt() && !event.shift() && shortcut(event) == b'P' as u32
+}
+
 fn is_reserved(event: &ui::KeyEvent) -> bool {
     let shortcut = char::from_u32(shortcut(event)).unwrap_or_default();
-    history_shortcut(event)
+    history_shortcut(event) || print_shortcut(event)
         || event.ctrl()
             && (matches!(shortcut, 'B' | 'D' | 'L' | 'R' | 'T' | 'W')
                 || event.shift() && matches!(shortcut, 'I' | 'J'))
@@ -59,7 +64,22 @@ pub(crate) fn receive_control(control: u32, event_type: u32) -> bool {
     if let Some(tab) = st.tabs.get_mut(index) {
         if let Some(node) = tab.webview.node_id_for_control(control) {
             if tab.pending_keys.len() < 256 {
-                tab.pending_keys.push(PageInput::Control(control, node, input));
+                // Keep later keys out of the editor until the page decides
+                // whether to cancel Tab. No blur or selection change yet.
+                let hold = match &input {
+                    ControlInput::Key { down: true, data }
+                        if tab.js_worker_busy && traversal(data) && tab.webview.captures_tab(control) =>
+                    {
+                        // Without a native hold, never apply a late focus move
+                        // after the field has already accepted the next key.
+                        let Some(token) = ui::Control::from_id(control).defer_tab() else {
+                            return true;
+                        };
+                        Some(token)
+                    }
+                    _ => None,
+                };
+                tab.pending_keys.push(PageInput::Control(control, node, input, hold));
             }
             drain(index);
         }
@@ -95,12 +115,22 @@ pub(crate) fn receive(control: u32, down: bool) {
         return; // Reserved browser shortcuts, delivered separately to the window.
     }
     if tab.pending_keys.len() < 256 {
-        tab.pending_keys.push(PageInput::Canvas(event, down));
+        tab.pending_keys.push(PageInput::Canvas(control, event, down));
     }
     drain(index);
 }
 
+fn traversal(data: &EventData) -> bool {
+    matches!(data, EventData::Keyboard {
+        key_code: 9, ctrl_key: false, alt_key: false, meta_key: false, is_composing: false, ..
+    })
+}
+
 pub(crate) fn drain(index: usize) {
+    drain_prefix(index, usize::MAX);
+}
+
+pub(crate) fn drain_prefix(index: usize, count: usize) {
     let st = crate::state();
     let Some(tab) = st.tabs.get_mut(index) else {
         return;
@@ -112,21 +142,77 @@ pub(crate) fn drain(index: usize) {
     if tab.js_worker_busy || tab.pending_keys.is_empty() {
         return;
     }
-    for input in core::mem::take(&mut tab.pending_keys) {
-        match input {
-            PageInput::Canvas(event, down) => {
-                if let Some(data) = dom_key(event) {
-                    tab.webview.dispatch_canvas_key(down, data);
+    let mut batch = crate::key_batch::KeyBatch::default();
+    let generation = tab.load_state.generation;
+    let mut resume = None;
+    let mut keys = core::mem::take(&mut tab.pending_keys);
+    if count < keys.len() {
+        tab.pending_keys = keys.split_off(count);
+    }
+    for input in keys {
+        let (control, down, data, hold) = match input {
+            PageInput::CancelSpace => {
+                tab.webview.cancel_space_press();
+                continue;
+            }
+            PageInput::Canvas(control, event, down) => {
+                let Some(data) = dom_key(event) else { continue };
+                (control, down, data, None)
+            }
+            PageInput::Control(control, node, input, hold) => {
+                if tab.webview.node_id_for_control(control) != Some(node) {
+                    continue;
+                }
+                match input {
+                    ControlInput::Key { down, data: data @ EventData::Keyboard { key_code: 9, .. } }
+                        if tab.webview.captures_tab(control) => {
+                        (control, down, data, hold)
+                    }
+                    other => {
+                        if matches!(other, ControlInput::Focus | ControlInput::Blur) {
+                            batch.native_focus_changed();
+                        }
+                        if !matches!(other, ControlInput::Key { .. })
+                            || batch.accepts(control, ui::Control::from_id(control).has_focus(), false)
+                        {
+                            tab.webview.control_input(control, other);
+                        }
+                        continue;
+                    }
                 }
             }
-            PageInput::Control(control, node, input) => {
-                if tab.webview.node_id_for_control(control) == Some(node) {
-                    tab.webview.control_input(control, input);
-                }
+        };
+        let traversal = traversal(&data);
+        let focused = ui::Control::from_id(control).has_focus();
+        let prior_space = !focused && matches!(data, EventData::Keyboard { key_code: 32, .. })
+            && batch.prior_space(count != usize::MAX, tab.webview.tile_canvas_ids().iter()
+                .any(|&id| ui::Control::from_id(id).has_focus()));
+        if !batch.accepts(control, focused || prior_space, traversal) {
+            continue;
+        }
+        if let Some(token) = hold {
+            if !token.begin_resume() {
+                continue;
             }
+            resume = Some(token);
+        }
+        let exit = tab.webview.dispatch_canvas_key(down, data);
+        if down && traversal {
+            batch.after_tab(control, exit);
+        }
+        if exit {
+            st.url_field.focus();
         }
     }
-    crate::callbacks::process_dom_event_side_effects(index);
+    let navigated = crate::callbacks::process_dom_event_side_effects(index);
+    if let Some(token) = resume {
+        let st = crate::state();
+        if !navigated && st.active_tab == index
+            && st.tabs.get(index).is_some_and(|t| t.load_state.generation_matches(generation))
+        {
+            token.resume();
+        }
+    }
     crate::ensure_anim_timer();
 }
 

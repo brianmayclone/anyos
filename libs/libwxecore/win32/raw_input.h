@@ -29,8 +29,16 @@ static RawPointer raw_pointers[WINDOWS];
 // Registrations describe requested HID top-level collections, regardless
 // of whether a matching device is currently connected. Reserve the first
 // two slots for the mouse and keyboard so dispatch stays constant-time.
-enum { RAW_REGISTRATIONS = 128 };
+enum { RAW_REGISTRATIONS = 128, RAW_SINKS = 0x1100 };
 static RawDevice registration[RAW_REGISTRATIONS];
+
+#ifdef _M_X64
+// WINDOW_CURSOR selects a native surface of the calling thread.
+static u32 raw_release_owner;
+int wxe_raw_mouse_for(uintptr_t window) {
+    return registration[0].usage && (!registration[0].target || registration[0].target == window);
+}
+#endif
 
 static unsigned raw_index(const RawDevice *devices, RawDevice d) {
     if (d.page == 1 && (d.usage == 2 || d.usage == 6))
@@ -70,9 +78,12 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(87);
         }
-        // No system-wide hooks or legacy suppression. RIDEV_DEVNOTIFY asks
-        // for news of devices as well; the merged ones never leave.
-        if (d.flags & ~0x2001u) {
+        // No legacy suppression. RIDEV_DEVNOTIFY asks for news of devices as
+        // well; the merged ones never leave. RIDEV_INPUTSINK and
+        // RIDEV_EXINPUTSINK deliver to a hidden window, but only while a
+        // window of this program has the input: no program reads what the
+        // user types into another one.
+        if (d.flags & ~(1u | RAW_SINKS | 0x2000u)) {
             leave();
             return fail(50);
         }
@@ -89,8 +100,21 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
         }
         next[slot] = d.flags & 1 ? (RawDevice){0} : d;
     }
+#ifdef _M_X64
+    int changed = registration[0].usage != next[0].usage || registration[0].target != next[0].target;
+    uintptr_t request = wxe_raw_request();
+    u32 owner = changed && request ? raw_owner(request) : 0;
+    if (changed) wxe_reset_raw_request();
+    if (owner && owner != me()) {
+        raw_release_owner = owner;
+        news_tell(owner);
+    }
+#endif
     __builtin_memcpy(registration, next, sizeof next);
     leave();
+#ifdef _M_X64
+    if (owner && owner == me()) wxe_sync_hidden(0, 0);
+#endif
     // The devices present at registration arrive now (WM_INPUT_DEVICE_CHANGE
     // with GIDC_ARRIVAL and the device).
     for (u32 i = 0; i < n; ++i) {
@@ -297,12 +321,14 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
         *s = (RawSlot){.token = token, .tid = tid, .target = target, .input = input};
         queue[count++] = (Message){.tid = tid, .category = 0x400,
             .data = {.h = target, .msg = 0xff, .l = token, .ticks = GetTickCount()}};
+        if (tid != me()) news_tell(tid); // the target waits on a thread of its own
         return;
     }
 }
 
 #ifdef _M_X64
 static void raw_release_thread(u32 tid) {
+    if (raw_release_owner == tid) raw_release_owner = 0;
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (raw_pointers[i].tid == tid)
             raw_pointers[i] = (RawPointer){0};

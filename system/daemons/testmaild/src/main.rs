@@ -3,11 +3,11 @@
 //! testmaild — tiny IMAP + SMTP test server for anyMail.
 //!
 //! Account `test@anyos` / password `test`, IMAP on port 143, SMTP on port 25
-//! (plain text, no TLS). The mailbox lives in memory and starts with two
+//! (plain text, no TLS). The mailbox lives in memory and starts with three
 //! sample mails. Every mail sent through the SMTP port is answered by an
 //! automatic reply in the INBOX of the test account.
 //!
-//! Usage: `testmaild [--imap-port N] [--smtp-port N]`
+//! Usage: `testmaild [--imap-port N] [--smtp-port N] [--examples-de | --examples-en]`
 
 #![no_std]
 #![no_main]
@@ -44,6 +44,7 @@ macro_rules! println {
 mod assets;
 mod imap;
 mod smtp;
+mod examples;
 mod store;
 
 enum Kind {
@@ -158,7 +159,7 @@ fn main() {
     let raw = process::args(&mut args_buf);
     println!("starting, args='{}'", raw);
     if raw.contains("--help") {
-        println!("testmaild - IMAP/SMTP test server for anyMail\n\nUsage: testmaild [--imap-port N] [--smtp-port N]\nAccount: test@anyos / test (plain, no TLS)");
+        println!("testmaild - IMAP/SMTP test server for anyMail\n\nUsage: testmaild [--imap-port N] [--smtp-port N] [--examples-de | --examples-en]\nAccount: test@anyos / test (plain, no TLS)");
         return;
     }
     let imap_port = arg_port(raw, "--imap-port", 143);
@@ -175,7 +176,12 @@ fn main() {
     }
     println!("IMAP :{} SMTP :{} account {} / {}", imap_port, smtp_port, store::ACCOUNT_USER, store::ACCOUNT_PASS);
 
-    let mut store = store::Store::new();
+    let examples = raw.split_ascii_whitespace().find_map(|arg| match arg {
+        "--examples-de" => Some(true),
+        "--examples-en" => Some(false),
+        _ => None,
+    });
+    let mut store = store::Store::new(examples);
     let mut serial = 0u32;
     let mut conns: Vec<Conn> = Vec::new();
 

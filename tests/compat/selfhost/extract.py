@@ -12,6 +12,15 @@ def require(condition, message):
 
 def extract(image, guest_path, output):
     """Stream mkimage's second partition, including fragmented exFAT files."""
+    return _access(image, guest_path, output)
+
+
+def entry_type(image, guest_path):
+    """Return file, directory or None without extracting guest content."""
+    return _access(image, guest_path, None)
+
+
+def _access(image, guest_path, output):
     with image.open("rb") as disk:
         def read(offset, length):
             disk.seek(offset)
@@ -32,7 +41,7 @@ def extract(image, guest_path, output):
         table = read(base + fat * 512, (count + 2) * 4)
         heap = base + heap * 512
 
-        def blocks(first, length, contiguous):
+        def blocks(first, length, contiguous, initialized=None):
             seen = bytearray((count + 7) // 8)
             cluster = first
             while length is None or length > 0:
@@ -41,7 +50,12 @@ def extract(image, guest_path, output):
                 require(not seen[index] & (1 << bit), "cluster loop")
                 seen[index] |= 1 << bit
                 size = 4096 if length is None else min(4096, length)
-                yield read(heap + (cluster - 2) * 4096, size)
+                # Validate the entire allocation without reading the unwritten tail.
+                take = size if initialized is None else min(size, initialized)
+                if take:
+                    yield read(heap + (cluster - 2) * 4096, take)
+                if initialized is not None:
+                    initialized -= take
                 if length is not None:
                     length -= size
                 cluster = cluster + 1 if contiguous else struct.unpack_from("<I", table, cluster * 4)[0]
@@ -68,29 +82,35 @@ def extract(image, guest_path, output):
                     # length. Walk their FAT chain just like the volume root.
                     if entry[4] & 0x10 and not length and not valid and not stream[1] & 2:
                         return (first, None, False), None, True
-                    require(0 < valid <= length <= count * 4096, "empty or invalid stream")
+                    # A file may have no initialized bytes. The final truncate
+                    # supplies zeros between ValidDataLength and DataLength.
+                    require(valid <= length <= count * 4096, "invalid stream length")
+                    require(not (entry[4] & 0x10) or length > 0, "empty directory stream")
                     return (first, length, bool(stream[1] & 2)), valid, bool(entry[4] & 0x10)
-            raise FileNotFoundError(name)
+            return None
 
         current, directory = (root, None, False), True
         for part in guest_path.strip("/").split("/"):
             require(directory and part not in ("", ".", ".."), "invalid guest path")
-            current, valid, directory = lookup(current, part)
+            entry = lookup(current, part)
+            if entry is None:
+                if output is None:
+                    return None
+                raise FileNotFoundError(part)
+            current, valid, directory = entry
             if directory:
                 require(valid == current[1], "partially initialized directory")
+        if output is None:
+            return "directory" if directory else "file"
         require(not directory, "expected a file")
         with output.open("xb") as dest:
             try:
-                for block in blocks(*current):
-                    size = min(valid, len(block))
-                    chunk = block[:size]
-                    if chunk.count(0) == size:
-                        dest.seek(size, 1)
+                for chunk in blocks(*current, initialized=valid):
+                    if chunk.count(0) == len(chunk):
+                        dest.seek(len(chunk), 1)
                     else:
                         dest.write(chunk)
-                    valid -= size
-                    if valid == 0:
-                        break
+                    valid -= len(chunk)
                 require(valid == 0, "incomplete file")
                 dest.truncate(current[1])
                 dest.flush()

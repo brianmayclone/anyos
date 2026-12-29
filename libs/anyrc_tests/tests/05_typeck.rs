@@ -1765,6 +1765,42 @@ fn match_arm_return_and_continue_paths_do_not_poison_numeric_arms() {
 }
 
 #[test]
+fn imported_unit_variant_rejects_another_enum() {
+    assert_type_error(r#"
+        enum A { Count(u32), Ready }
+        enum B { Count(u32), Ready }
+        fn check(value: B) -> u32 {
+            use A::Ready as enabled;
+            match value { enabled => 1, _ => 0 }
+        }
+    "#, "type mismatch");
+}
+
+#[test]
+fn imported_tuple_variant_rejects_another_enum() {
+    assert_type_error(r#"
+        enum A { Count(u32), Ready }
+        enum B { Count(u32), Ready }
+        fn check(value: B) -> u32 {
+            use A::Count as Total;
+            match value { Total(n) => n, _ => 0 }
+        }
+    "#, "type mismatch");
+}
+
+#[test]
+fn imported_variant_checks_borrowed_enum_owner() {
+    assert_type_error(r#"
+        enum A { Count(u32), Ready }
+        enum B { Count(u32), Ready }
+        fn check(value: &B) -> bool {
+            use A::Ready as enabled;
+            match value { enabled => true, _ => false }
+        }
+    "#, "type mismatch");
+}
+
+#[test]
 fn ref_mut_tuple_variant_pattern_on_mut_ref_binds_inner_mut_ref() {
     assert_type_ok(
         r#"
@@ -6439,4 +6475,189 @@ fn match_ref_enum_box_field_coerces_to_inner_ref_arg() {
         }
     "#,
     );
+}
+
+#[test]
+fn explicit_ref_rest_keeps_a_slice_of_strings() {
+    assert_type_ok(r#"
+        fn single(words: &[&str]) -> bool {
+            match *words {
+                ["!", ref rest @ ..] => !single(rest),
+                [word] => !word.is_empty(),
+                _ => false,
+            }
+        }
+    "#);
+}
+
+#[test]
+fn implicit_rest_keeps_a_slice_of_strings() {
+    assert_type_ok(r#"
+        fn single(words: &[&str]) -> bool {
+            match words {
+                [_, rest @ ..] => single(rest),
+                _ => false,
+            }
+        }
+    "#);
+}
+
+#[test]
+fn short_array_cannot_supply_both_ends_of_a_rest_pattern() {
+    assert_type_error(r#"
+        fn part(values: [u8; 1]) -> usize {
+            match values { [_, ref rest @ .., _] => rest.len() }
+        }
+    "#, "array pattern");
+}
+
+#[test]
+fn exact_array_can_have_an_empty_rest() {
+    assert_type_ok(r#"
+        fn part(values: [u8; 2]) -> usize {
+            match values { [_, ref rest @ .., _] => rest.len() }
+        }
+    "#);
+}
+
+#[test]
+fn array_without_a_rest_requires_the_exact_length() {
+    assert_type_error(r#"
+        fn part(values: &[u8; 2]) {
+            match values { [_] => {}, _ => {} }
+        }
+    "#, "array pattern requires exactly 1");
+}
+
+#[test]
+fn slice_rejects_multiple_rests() {
+    assert_type_error(r#"
+        fn part(values: &[u8]) {
+            match *values { [.., ref other @ ..] => {} }
+        }
+    "#, "only one rest");
+}
+
+#[test]
+fn nested_short_array_rejects_two_fixed_elements() {
+    assert_type_error(r#"
+        fn part(values: &&[u8; 1]) -> usize {
+            match values { [_, ref rest @ .., _] => rest.len() }
+        }
+    "#, "array pattern requires at least 2 elements, found 1");
+}
+
+#[test]
+fn nested_slice_keeps_shared_access_at_either_level() {
+    for ty in ["&&mut [u8]", "&mut &[u8]"] {
+        assert_type_error(&format!(r#"
+            fn part(values: {ty}) {{
+                match values {{
+                    [_, rest @ ..] => {{ let p = &mut rest[0]; }}
+                    _ => {{}}
+                }}
+            }}
+        "#), "cannot borrow through a shared reference as mutable");
+    }
+}
+
+#[test]
+fn nested_mutable_slice_allows_reborrowing_the_rest() {
+    assert_type_ok(r#"
+        fn part(values: &mut &mut [u8]) {
+            match values {
+                [_, rest @ ..] => { let p = &mut rest[0]; }
+                _ => {}
+            }
+        }
+    "#);
+}
+
+#[test]
+fn later_qualified_alias_wins_over_local_short_name() {
+    assert_type_ok(r#"
+        mod consumer {
+            use crate::provider as api;
+            type Word = bool;
+            fn direct() -> crate::provider::Word { 12u32 }
+            fn imported() -> api::Word { 34u32 }
+            fn local() -> Word { true }
+        }
+        mod provider { pub type Word = u32; }
+    "#);
+}
+
+#[test]
+fn later_qualified_alias_rejects_the_local_type() {
+    assert_type_error(r#"
+        mod consumer {
+            type Word = bool;
+            fn wrong() -> crate::provider::Word { true }
+        }
+        mod provider { pub type Word = u32; }
+    "#, "type mismatch");
+}
+
+#[test]
+fn if_function_items_require_matching_signatures() {
+    for other in [
+        "fn b(x: bool) -> u32 { 0 }",
+        "fn b(x: u32) -> bool { true }",
+        "fn b() -> u32 { 0 }",
+        r#"extern "C" fn b(x: u32) -> u32 { x }"#,
+    ] {
+        assert_type_error(&format!(r#"
+            fn a(x: u32) -> u32 {{ x }}
+            {other}
+            fn choose(flag: bool) {{ let f = if flag {{ a }} else {{ b }}; }}
+        "#), "type mismatch");
+    }
+}
+
+#[test]
+fn volatile_read_keeps_the_pointee_type() {
+    assert_type_error(r#"
+        fn bad(ptr: *const u32) -> bool { unsafe { core::ptr::read_volatile(ptr) } }
+    "#, "type mismatch");
+}
+
+#[test]
+fn volatile_read_preserves_the_byte_array_length() {
+    assert_type_error(r#"
+        fn bad(ptr: *const u32) {
+            let [a, b] = unsafe { core::ptr::read_volatile(ptr) }.to_le_bytes();
+        }
+    "#, "array pattern requires exactly 2 elements, found 4");
+}
+
+#[test]
+fn volatile_read_checks_the_explicit_element_type() {
+    assert_type_error(r#"
+        fn bad(ptr: *const u32) { unsafe { core::ptr::read_volatile::<u8>(ptr); } }
+    "#, "type mismatch");
+}
+
+#[test]
+fn vec_repeat_length_is_a_runtime_usize() {
+    assert_type_ok("fn f(n: usize) { let bytes: Vec<u8> = vec![1u8; n * 2]; }");
+    assert_type_error("fn f(n: bool) { let bytes = vec![1u8; n]; }", "type mismatch");
+    assert_type_error("fn f(n: usize) { let bytes = [1u8; n]; }", "length of this array");
+    assert_type_error("fn f() { let v = vec![[1u8; 3]; 2]; }", "unsupported element type");
+    assert_type_error("fn f() { let v: Vec<u128> = vec![1; 2]; }", "unsupported element type");
+    assert_type_error("fn f() { let v = vec![1u128; 2]; }", "unsupported element type");
+}
+
+#[test]
+fn nested_array_length_diagnostics_keep_distinct_source_positions() {
+    let src = "fn f(cap: usize, max: usize) {
+        let a = vec![[0u8; cap]];
+        let b = alloc::vec![[0u8; max]];
+        let c = vec![[0u8; cap * max]];
+    }";
+    let (result, _) = typecheck(src);
+    let lengths: Vec<_> = result.errors.iter()
+        .filter(|e| e.message.contains("the length of this array"))
+        .map(|e| &src[e.span.start() as usize..e.span.end() as usize])
+        .collect();
+    assert_eq!(lengths, ["cap", "max", "cap * max"]);
 }

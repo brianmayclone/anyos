@@ -137,6 +137,8 @@ struct LibcompositorExports {
 
     get_clipboard_html:
         extern "C" fn(channel_id: u32, sub_id: u32, out_ptr: *mut u8, out_cap: u32) -> u32,
+    add_sized_status_icon: usize,
+    clipboard_sequence: Option<extern "C" fn(u32, u32) -> u32>,
 }
 
 fn exports() -> &'static LibcompositorExports {
@@ -381,6 +383,37 @@ pub fn clipboard_set(text: &[u8]) {
 /// A text that nobody may keep, such as a password.
 const CLIP_FORMAT_SECRET: u32 = 3;
 
+/// Entry 34 is optional on older systems.
+pub fn clipboard_sequence() -> u32 {
+    let api = exports();
+    if api.num_exports < 34 {
+        return 0;
+    }
+    let st = crate::state();
+    api.clipboard_sequence.map_or(0, |get| get(st.channel_id, st.sub_id))
+}
+
+const URI_LIST: u32 = anyos_std::ui::window::CLIPBOARD_URI_LIST;
+pub const CLIPBOARD_LIMIT: usize = 65536;
+
+pub fn clipboard_set_uri_list(data: &[u8]) {
+    let st = crate::state();
+    (exports().set_clipboard)(st.channel_id, data.as_ptr(), data.len() as u32, URI_LIST);
+}
+
+pub fn clipboard_uri_list() -> Option<alloc::vec::Vec<u8>> {
+    let (mut data, format) = clipboard_item()?;
+    if format == URI_LIST {
+        return Some(data);
+    }
+    if format == CLIP_FORMAT_SECRET {
+        for byte in &mut data {
+            unsafe { core::ptr::write_volatile(byte, 0) };
+        }
+    }
+    None
+}
+
 /// Copy a text that clipboard histories must leave out.
 pub fn clipboard_set_secret(text: &[u8]) {
     let st = crate::state();
@@ -394,8 +427,12 @@ pub fn clipboard_get() -> Option<alloc::vec::Vec<u8>> {
 
 /// The text, and whether it must not be kept.
 pub fn clipboard_get_marked() -> Option<(alloc::vec::Vec<u8>, bool)> {
+    clipboard_item().map(|(data, format)| (data, format == CLIP_FORMAT_SECRET))
+}
+
+fn clipboard_item() -> Option<(alloc::vec::Vec<u8>, u32)> {
     let st = crate::state();
-    let mut buf = alloc::vec![0u8; 65536];
+    let mut buf = alloc::vec![0u8; CLIPBOARD_LIMIT];
     let mut format: u32 = 0;
     let len = (exports().get_clipboard)(
         st.channel_id,
@@ -407,8 +444,8 @@ pub fn clipboard_get_marked() -> Option<(alloc::vec::Vec<u8>, bool)> {
     if len == 0 {
         return None;
     }
-    buf.truncate((len as usize).min(buf.len()));
-    Some((buf, format == CLIP_FORMAT_SECRET))
+    buf.truncate(len as usize);
+    Some((buf, format))
 }
 
 /// Attach an HTML version to the text just set with [`clipboard_set`].

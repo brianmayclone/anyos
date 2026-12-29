@@ -62,6 +62,7 @@ fn main() {
         }
         [action @ ("catalog" | "catalog-cache" | "refresh" | "update")] => store_command(action, "", None),
         [action @ ("install" | "open" | "remove"), package] => store_command(action, package, None),
+        ["launch", id] => finish(launch(id)),
         // Started by lxed
         ["unpack"] => process::exit(unpack::run()),
         ["inspect", path] => match libaxe::inspect_file(path) {
@@ -109,6 +110,22 @@ fn main() {
                 "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | refresh | update | install ID | open ID | open-with ID /PATH | remove ID | inspect FILE.apk | play"
             );
             process::exit(2)
+        }
+    }
+}
+
+/// Store helper. Only the bundle starts "axe open", with the user's decision.
+fn launch(id: &str) -> Result<(), String> {
+    let Some(entry) = store::shortcut(id)? else {
+        println!("AXE_ENTRY_INVALID {}", id);
+        process::exit(2)
+    };
+    let request = process::launch_app_async(&entry, "").ok_or("Could not open the app.")?;
+    loop {
+        match request.poll() {
+            Some(0 | u32::MAX) => return Err("Could not open the app.".into()),
+            Some(_) => return Ok(()),
+            None => process::sleep(50),
         }
     }
 }

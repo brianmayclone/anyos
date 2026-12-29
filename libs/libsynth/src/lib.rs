@@ -1,10 +1,13 @@
 //! Sound effects without recordings: short layers of tones and noise, and
 //! endless ambient noise, mixed to 48 kHz stereo. Needs neither the system
-//! nor memory after `Mixer::new`.
+//! nor memory after `Mixer::new`. Somebody can speak over it, see `Speech`.
 #![no_std]
 extern crate alloc;
 
 use alloc::vec::Vec;
+
+mod speech;
+pub use speech::Speech;
 
 pub const RATE: u32 = 48_000;
 /// Layers heard at the same time. The quietest one makes room.
@@ -136,6 +139,8 @@ pub struct Mixer {
     voices: Vec<Voice>,
     loops: [Option<Loop>; LOOPS],
     pub volume: f32,
+    /// What somebody says, over everything else.
+    pub speech: Speech,
     seed: u32,
 }
 
@@ -160,11 +165,11 @@ fn noise(seed: &mut u32) -> f32 {
 
 impl Mixer {
     pub fn new(seed: u32) -> Self {
-        Self { voices: Vec::with_capacity(VOICES), loops: [None; LOOPS], volume: 1.0, seed: seed | 1 }
+        Self { voices: Vec::with_capacity(VOICES), loops: [None; LOOPS], volume: 1.0, speech: Speech::new(), seed: seed | 1 }
     }
 
     pub fn silent(&self) -> bool {
-        self.voices.is_empty() && self.loops.iter().flatten().all(|l| l.goal == [0.0; 2] && l.now[0] + l.now[1] < 0.0005)
+        self.speech.silent() && self.voices.is_empty() && self.loops.iter().flatten().all(|l| l.goal == [0.0; 2] && l.now[0] + l.now[1] < 0.0005)
     }
 
     pub fn play(&mut self, sound: &[Layer], place: Place) {
@@ -228,10 +233,11 @@ impl Mixer {
                 }
             }
             for (pair, m) in part.chunks_exact_mut(2).zip(mix.iter()) {
+                let (said, others) = self.speech.step();
                 for (sample, x) in pair.iter_mut().zip(m) {
                     // Loud places bend instead of breaking off.
-                    let x = x * self.volume;
-                    *sample = (x / (1.0 + x.abs()) * 32_000.0) as i16;
+                    let x = x * self.volume * others;
+                    *sample = (x / (1.0 + x.abs()) * 32_000.0 + said).clamp(-32_768.0, 32_767.0) as i16;
                 }
             }
         }

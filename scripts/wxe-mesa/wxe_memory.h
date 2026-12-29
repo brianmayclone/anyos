@@ -33,7 +33,7 @@ static VkResult wxe_import_allocation(struct vn_device *dev, struct vn_device_me
         free(bo);
         return result;
     }
-    if (mem->base.base.export_handle_types) {
+    if (mem->base.vk.export_handle_types) {
         HANDLE self = GetCurrentProcess();
         if (!DuplicateHandle(self, win->handle, self, &bo->shared, 0, FALSE,
                              DUPLICATE_SAME_ACCESS)) {

@@ -9,6 +9,29 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "EVENTS", 1) {
     }
     Scope (\_SB) {
         Method (_INI, 0) { If (_OSI ("Windows 2015")) { Store (2015, OSYS) } }
+        // Two processors, the second one starts without a limit of its own
+        Processor (CPU0, 0, 0, 0) {
+            Name (LESS, 0)
+            Method (_PPC, 0) { Return (LESS) }
+            Method (_PCT, 0) { Return (\_SB.REGI) }
+            Method (_PSS, 0) { Return (\_SB.LIST) }
+        }
+        Processor (CPU1, 1, 0, 0) {
+            Name (LESS, 0)
+            Method (_PPC, 0) { Return (LESS) }
+            Method (_PCT, 0) { Return (\_SB.REGI) }
+            Method (_PSS, 0) { Return (\_SB.LIST) }
+        }
+        Name (REGI, Package () {
+            ResourceTemplate () { Register (FFixedHW, 0, 0, 0) },
+            ResourceTemplate () { Register (FFixedHW, 0, 0, 0) }
+        })
+        Name (LIST, Package () {
+            Package () { 2601, 35000, 10, 10, 0x2100, 0x2100 },
+            Package () { 2600, 34000, 10, 10, 0x1A00, 0x1A00 },
+            Package () { 1800, 20000, 10, 10, 0x1200, 0x1200 },
+            Package () { 1200, 12000, 10, 10, 0x0C00, 0x0C00 }
+        })
         Device (PWRB) { Name (_HID, EisaId ("PNP0C0C")) }
         Device (LID) {
             Name (_HID, EisaId ("PNP0C0D"))
@@ -49,6 +72,13 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "EVENTS", 1) {
             Method (_Q15, 0) {
                 \_SB.EC0.HKEY.MHKQ (0x1011)
                 Notify (\_SB.GFX0.LCD0, 0x87)
+            }
+            Method (_Q30, 0) { \_SB.CPU0.LESS = 1 Notify (\_SB.CPU0, 0x80) }
+            Method (_Q31, 0) { \_SB.CPU1.LESS = 2 Notify (\_SB.CPU1, 0x80) }
+            Method (_Q32, 0) {
+                \_SB.CPU0.LESS = 0
+                \_SB.CPU1.LESS = 4 // behind the end of the list
+                Notify (\_SB.CPU0, 0x80)
             }
             Method (_Q26, 0) { Notify (AC, 0x80) }
             Method (_Q2A, 0) { If (REGS) { Notify (LID, 0x80) } }

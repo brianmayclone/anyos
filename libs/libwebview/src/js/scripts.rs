@@ -1,7 +1,72 @@
 //! Finding and running the scripts of a page.
 use super::*;
 
+impl crate::WebView {
+    /// Embedded documents fetch scripts at their parser slots. Modules
+    /// share the document's loader and registry with dynamic imports.
+    pub fn execute_document_scripts(&mut self) {
+        let sources: Vec<String> = self.script_entries().into_iter().map(|entry| match entry {
+            ScriptEntry::Inline { text, .. } => text,
+            _ => FAILED_SCRIPT.into(),
+        }).collect();
+        let limits = ScriptExecutionLimits { max_scripts: usize::MAX, max_script_bytes: None, step_limit: None };
+        self.execute_page_batch(&sources, limits, &[], true);
+    }
+
+    pub(crate) fn execute_page_batch(
+        &mut self, scripts: &[String], limits: ScriptExecutionLimits, slots: &[Option<usize>], fetch: bool,
+    ) -> bool {
+        self.offer_layout();
+        let mut dom = match self.dom_val.take() {
+            Some(d) => d,
+            None => return false,
+        };
+
+        let url = self.current_url.clone();
+        if fetch {
+            self.js_runtime.install_import_map(&dom, &url);
+        }
+        self.js_runtime
+            .execute_with_hook(&dom, &url, scripts, limits, slots, None, fetch);
+
+        // Apply DOM mutations and re-layout.
+        let mut changed = false;
+        if !self.js_runtime.mutations.is_empty() {
+            self.flush_pending_mutations(&mut dom);
+            changed = true;
+        }
+
+        self.dom_val = Some(dom);
+        self.apply_script_selection();
+        if self.update_canvas_pixels() {
+            self.repaint_from_cached_layout();
+            changed = true;
+        }
+        changed
+    }
+}
+
 impl JsRuntime {
+    /// The host resource loader and embedded documents share one map per
+    /// document. Only inline maps participate, in document order.
+    pub(super) fn install_import_map(&mut self, dom: &Dom, page_url: &str) {
+        let vm = self.engine.vm();
+        if vm.import_map.is_some() {
+            return;
+        }
+        let mut map = libjs::vm::modules::ImportMap::default();
+        let base = dom.base_url(page_url);
+        for id in 0..dom.nodes.len() {
+            if dom.tag(id) == Some(Tag::Script)
+                && dom.attr(id, "type").is_some_and(|kind| kind.trim_ascii().eq_ignore_ascii_case("importmap"))
+                && dom.attr(id, "src").is_none() && dom.in_document_tree(id)
+            {
+                map.read(vm, &dom.text_content(id), base.as_deref().unwrap_or(page_url));
+            }
+        }
+        vm.import_map = Some(map);
+    }
+
     /// Collect all `<script>` entries from the DOM in document order.
     ///
     /// Returns a list of [`ScriptEntry`] — either inline text or external URLs.
@@ -35,12 +100,7 @@ impl JsRuntime {
                 attrs,
             } = &dom.nodes[i].node_type
             {
-                // The contents of a template belong to an inert document.
-                let mut parent = dom.nodes[i].parent;
-                while let Some(id) = parent.filter(|&id| dom.tag(id) != Some(Tag::Template)) {
-                    parent = dom.nodes[id].parent;
-                }
-                if parent.is_some() {
+                if !dom.in_document_tree(i) {
                     continue;
                 }
                 // Check type attribute — skip non-JS types.
@@ -136,7 +196,7 @@ impl JsRuntime {
         limits: ScriptExecutionLimits,
         slots: &[Option<usize>],
     ) {
-        self.execute_with_hook(dom, url, scripts, limits, slots, None);
+        self.execute_with_hook(dom, url, scripts, limits, slots, None, false);
     }
 
     pub(crate) fn execute_with_hook(
@@ -147,6 +207,7 @@ impl JsRuntime {
         limits: ScriptExecutionLimits,
         slots: &[Option<usize>],
         mut hook: Option<libjs::StatementHook>,
+        fetch: bool,
     ) {
         if scripts.is_empty() {
             return;
@@ -201,6 +262,7 @@ impl JsRuntime {
             canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
+            printing: self.printing.clone(),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             has_documents: self.has_documents,
@@ -329,7 +391,6 @@ impl JsRuntime {
             let doc = self.engine.vm().get_global("document");
             let external = slot.and_then(|slot| nodes.get(slot)).map(|(id, _)| *id)
                 .filter(|id| dom.tag(*id) == Some(Tag::Script) && dom.attr(*id, "src").is_some());
-            let failed = script == FAILED_SCRIPT;
             let current = match slot.and_then(|slot| nodes.get(slot)) {
                 Some((id, mode)) if !matches!(mode, ScriptMode::Module) && dom.tag(*id) == Some(Tag::Script) => {
                     element::make_element(self.engine.vm(), *id as i64)
@@ -339,6 +400,34 @@ impl JsRuntime {
             if let Some((_, mode)) = slot.and_then(|slot| nodes.get(slot)) {
                 ready::before_script(self.engine.vm(), mode);
             }
+            if fetch {
+                if let Some((id, ScriptMode::Module)) = slot.and_then(|slot| nodes.get(slot)) {
+                    // The module loader delivers load/error once the graph
+                    // settles. Never evaluate module source as a classic script.
+                    doc.set_property("currentScript".into(), JsValue::Null);
+                    webapi::modules::from_document(self.engine.vm(), dom, *id, script);
+                    // The embedded transport is synchronous. Let its promises
+                    // settle before starting the next deferred script.
+                    self.engine.vm().drain_microtasks();
+                    continue;
+                }
+            }
+            // A host-supplied failure must never trigger a second request.
+            let fetched = if fetch && !current.is_null() {
+                external.and_then(|id| {
+                    let src = dom.attr(id, "src")?.trim_ascii();
+                    if src.is_empty() || dom.attr(id, "crossorigin")
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("use-credentials"))
+                    {
+                        return None;
+                    }
+                    element::parser_script(self.engine.vm(), &current, src)
+                })
+            } else {
+                None
+            };
+            let script = fetched.as_ref().map_or(script.as_str(), |source| source.text().as_ref());
+            let failed = script == FAILED_SCRIPT;
             // Only a script the parser waits for can add to the source text.
             let blocking = matches!(slot.and_then(|slot| nodes.get(slot)), Some((_, ScriptMode::Blocking)));
             doc.set_hidden_property("__parserScript".into(), if blocking { current.clone() } else { JsValue::Null });

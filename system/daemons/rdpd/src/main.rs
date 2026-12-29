@@ -9,7 +9,7 @@ use core::fmt::Write;
 use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 use libsvc::ServiceLifecycle;
 
-mod config;
+use librdp_config as config;
 mod desktop;
 mod protocol;
 mod transport;

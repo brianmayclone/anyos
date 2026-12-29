@@ -72,14 +72,15 @@ pub(super) fn offer_clipboard() {
 pub(super) fn connect_window() {
     let a = app();
     a.canvas.set_interactive(true);
-    a.canvas.on_wheel(|delta| app().wheel = delta);
+    a.canvas.on_wheel(|delta| {
+        let a = app();
+        let (x, y, _) = a.canvas.get_mouse();
+        let scale = a.scale as i32;
+        send(event::SCROLL, x * scale / 100, y * scale / 100, delta, 0);
+    });
     a.canvas.on_mouse_down(|x, y, button| {
         let a = app();
-        let scale = a.scale as i32;
-        let delta = core::mem::take(&mut a.wheel);
-        if delta != 0 {
-            send(event::SCROLL, x * scale / 100, y * scale / 100, delta, 0);
-        } else if button & 2 != 0 {
+        if button & 2 != 0 {
             send(event::BACK, 0, 0, 0, 0);
         } else if !a.pressed {
             a.pressed = true;

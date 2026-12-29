@@ -7,7 +7,7 @@
 //!   $HOME/.anymail/accounts/<id>/<folder>/index.json   (legacy import only)
 
 use crate::mail::base64;
-use crate::mail::message::MessageSummary;
+use crate::mail::message::{FullMessage, MessageSummary};
 use crate::mail::rfc2822::EmailAddress;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -115,9 +115,14 @@ pub fn load_index(path: &str) -> Vec<MessageSummary> {
     if is_folder_empty(&db, folder) {
         let legacy = load_legacy_index_json(path);
         if !legacy.is_empty() {
-            save_index(path, &legacy);
-            let migrated = alloc::format!("{}.migrated", path);
-            let _ = anyos_std::fs::rename(path, &migrated);
+            // Keep the JSON authoritative if even one row cannot be imported.
+            let imported = message_transaction(&db, || {
+                legacy.iter().all(|msg| insert_summary(&db, folder, msg).is_ok())
+            });
+            if imported {
+                let migrated = alloc::format!("{}.migrated", path);
+                let _ = anyos_std::fs::rename(path, &migrated);
+            }
             return legacy;
         }
     }
@@ -174,7 +179,7 @@ pub fn load_index(path: &str) -> Vec<MessageSummary> {
 }
 
 /// Insert the head and meta rows of one message.
-fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
+fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) -> Result<(), String> {
     let category = if msg.category.is_empty() {
         classify_message(msg, folder)
     } else {
@@ -191,7 +196,7 @@ fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
         sql_text(&msg.date),
         msg.size as u64
     );
-    let _ = db.exec(&head_sql);
+    db.exec(&head_sql)?;
 
     let meta_sql = alloc::format!(
         "INSERT INTO msg_meta (folder, uid, flags, in_reply_to, references_hdr, preview, category, to_list) VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
@@ -204,7 +209,8 @@ fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
         sql_text(&category),
         sql_text(&serialize_addresses(&msg.to))
     );
-    let _ = db.exec(&meta_sql);
+    db.exec(&meta_sql)?;
+    Ok(())
 }
 
 /// Add messages to the index of a folder without rewriting the rest.
@@ -213,7 +219,7 @@ pub fn append_index(path: &str, messages: &[MessageSummary]) {
     let Some((base, account_id, folder)) = parse_index_path(path) else { return };
     let Some(db) = open_db(base, account_id) else { return };
     for msg in messages {
-        insert_summary(&db, folder, msg);
+        let _ = insert_summary(&db, folder, msg);
     }
     let _ = db.flush();
 }
@@ -246,6 +252,81 @@ pub fn update_preview(base: &str, account_id: &str, folder: &str, uid: u32, prev
     ));
 }
 
+/// A user may have changed read or star flags since the header fetch.
+/// Match the previous flags in the write and retry once with the current row.
+pub fn update_attachment_flag(
+    base: &str,
+    account_id: &str,
+    folder: &str,
+    row: &MessageSummary,
+    full: &FullMessage,
+) -> bool {
+    let Some(db) = open_db(base, account_id) else { return false };
+    let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), row.uid);
+    let write = |flags| {
+        let next = full.body_flags(flags);
+        db.exec(&alloc::format!(
+            "UPDATE msg_meta SET flags = {} WHERE {} AND flags = {}", next, key, flags
+        ))
+    };
+    match write(row.flags) {
+        Ok(0) => {}
+        Ok(_) => return true,
+        Err(_) => return false,
+    }
+    let Ok(rows) = db.query(&alloc::format!("SELECT flags FROM msg_meta WHERE {}", key)) else {
+        return false;
+    };
+    if rows.row_count() != 1 { return false; }
+    let Some(flags) = rows.get_int(0, 0).and_then(|v| u32::try_from(v).ok()) else {
+        return false;
+    };
+    flags == full.body_flags(flags) || matches!(write(flags), Ok(n) if n > 0)
+}
+
+/// Replace or remove one previously verified draft. Keep its index and
+/// body in one transaction, including when a write fails halfway through.
+pub fn change_draft(
+    base: &str, account: &str, uid: u32, replacement: Option<(&MessageSummary, &[u8])>,
+) -> bool {
+    if replacement.is_some_and(|(row, raw)| row.uid != uid || raw.is_empty()) {
+        return false;
+    }
+    let Some(db) = open_db(base, account) else { return false };
+    let folder = "Drafts";
+    let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), uid);
+    let remove = |table| db.exec(&alloc::format!("DELETE FROM {} WHERE {}", table, key));
+    let ok = message_transaction(&db, || {
+        matches!(remove("msg_head"), Ok(1))
+            && matches!(remove("msg_meta"), Ok(1))
+            && remove("msg_body").is_ok()
+            && remove("msg_body_chunk").is_ok()
+            && match replacement {
+                Some((row, raw)) => stage_message(&db, folder, row, raw),
+                None => true,
+            }
+    });
+    if !ok { return false; }
+    let _ = anyos_std::fs::unlink(&message_path(base, account, folder, uid));
+    true
+}
+
+/// Keep the summary and body together even if only one INSERT fails.
+fn message_transaction(db: &Database, write: impl FnOnce() -> bool) -> bool {
+    if db.exec("BEGIN").is_err() { return false; }
+    if !write() || db.exec("COMMIT").is_err() {
+        let _ = db.exec("ROLLBACK");
+        return false;
+    }
+    true
+}
+
+fn stage_message(db: &Database, folder: &str, row: &MessageSummary, raw: &[u8]) -> bool {
+    let encoded = base64::encode_str(raw);
+    insert_summary(db, folder, row).is_ok()
+        && stage_verified_chunks(db, folder, row.uid, &encoded)
+}
+
 /// Save the message index for a folder.
 pub fn save_index(path: &str, messages: &[MessageSummary]) {
     let Some((base, account_id, folder)) = parse_index_path(path) else {
@@ -265,7 +346,7 @@ pub fn save_index(path: &str, messages: &[MessageSummary]) {
     ));
 
     for msg in messages {
-        insert_summary(&db, folder, msg);
+        let _ = insert_summary(&db, folder, msg);
     }
     let _ = db.flush();
 }
@@ -298,36 +379,37 @@ pub fn load_message(path: &str) -> Option<Vec<u8>> {
                 return Some(base64::decode_str(&encoded));
             }
             if let Some(encoded) = load_legacy_db_message(&db, folder, uid) {
-                let _ = store_message_chunks(&db, folder, uid, &encoded);
-                let _ = db.exec(&alloc::format!(
-                    "DELETE FROM msg_body WHERE folder = {} AND uid = {}",
-                    sql_text(folder),
-                    uid
-                ));
-                let _ = db.flush();
+                // Retire only the exact source we read. A failed conversion must
+                // leave no partial chunks that would shadow it on the next open.
+                let imported = message_transaction(&db, || {
+                    rows_free(&db, folder, uid, &["msg_body_chunk"])
+                        && stage_verified_chunks(&db, folder, uid, &encoded)
+                        && matches!(db.exec(&alloc::format!(
+                            "DELETE FROM msg_body WHERE folder = {} AND uid = {} AND raw_message = {}",
+                            sql_text(folder), uid, sql_text_unbounded(&encoded)
+                        )), Ok(1))
+                });
+                if !imported {
+                    crate::applog::error("", "Mail index: legacy message conversion failed");
+                }
                 return Some(base64::decode_str(&encoded));
             }
+
+            // A failed lookup does not prove that the database slot is free.
+            // Never write the fallback bytes back over their only source.
+            let raw = anyos_std::fs::read_to_vec(path).ok()?;
+            let encoded = base64::encode_str(&raw);
+            let imported = message_transaction(&db, || {
+                rows_free(&db, folder, uid, &["msg_body", "msg_body_chunk"])
+                    && stage_verified_chunks(&db, folder, uid, &encoded)
+            });
+            if imported {
+                let _ = anyos_std::fs::unlink(path);
+            }
+            return Some(raw);
         }
     }
-
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut chunk);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    save_message(path, &buf);
-    let _ = anyos_std::fs::unlink(path);
-    Some(buf)
+    anyos_std::fs::read_to_vec(path).ok()
 }
 
 /// Delete a message file from disk.
@@ -448,105 +530,144 @@ pub fn date_minus_days(date: &str, days: u32) -> Option<String> {
     Some(alloc::format!("{:04}-{:02}-{:02}", yr, mm, dd))
 }
 
-pub fn move_message(base: &str, account_id: &str, from_folder: &str, to_folder: &str, uid: u32) {
-    if let Some(db) = open_db(base, account_id) {
-        let _ = db.exec(&alloc::format!(
-            "UPDATE msg_body SET folder = {} WHERE folder = {} AND uid = {}",
-            sql_text(to_folder),
-            sql_text(from_folder),
-            uid
-        ));
-        let _ = db.exec(&alloc::format!(
-            "UPDATE msg_body_chunk SET folder = {} WHERE folder = {} AND uid = {}",
-            sql_text(to_folder),
-            sql_text(from_folder),
-            uid
-        ));
-        let _ = db.flush();
+/// UIDs are folder-local. Check all representations, including a partial
+/// download without a header. Never treat a failed lookup as an empty slot.
+pub fn move_target_free(base: &str, account: &str, from: &str, to: &str, uid: u32) -> bool {
+    let source = sanitize_folder(from);
+    let target = sanitize_folder(to);
+    if source.eq_ignore_ascii_case(&target) || sql_text(&source) == sql_text(&target) {
+        return false;
     }
-
-    let old_path = message_path(base, account_id, from_folder, uid);
-    let new_path = message_path(base, account_id, to_folder, uid);
-    if path_exists(&old_path) {
-        if anyos_std::fs::rename(&old_path, &new_path) != 0 {
-            if let Some(raw) = load_legacy_message_file(&old_path) {
-                save_message(&new_path, &raw);
-                let _ = anyos_std::fs::unlink(&old_path);
-            }
-        }
-    }
+    open_db(base, account).is_some_and(|db| slot_free(&db, base, account, to, uid))
 }
 
-pub fn search_messages(
-    base: &str,
-    account_id: &str,
-    folder: Option<&str>,
-    query: &str,
-) -> Vec<MessageSummary> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-
-    let Some(db) = open_db(base, account_id) else {
-        return Vec::new();
-    };
-
-    let needle = sql_like_pattern(trimmed);
-    let folder_filter = if let Some(folder) = folder {
-        alloc::format!(" AND folder = {}", sql_text(folder))
-    } else {
-        String::new()
-    };
-
-    let head_sql = alloc::format!(
-        "SELECT uid, folder, message_id, from_name, from_addr, subject, date, size FROM msg_head WHERE (subject LIKE {} OR from_name LIKE {} OR from_addr LIKE {}){}",
-        needle, needle, needle, folder_filter
-    );
-    let meta_sql = alloc::format!(
-        "SELECT uid, folder, flags, in_reply_to, references_hdr, preview, category, to_list FROM msg_meta WHERE (preview LIKE {} OR references_hdr LIKE {} OR to_list LIKE {}){}",
-        needle, needle, needle, folder_filter
-    );
-
-    let mut messages = Vec::new();
-    if let Ok(head_rows) = db.query(&head_sql) {
-        for row in 0..head_rows.row_count() {
-            let mut msg = MessageSummary::new();
-            let folder_name = head_rows.get_text(row, 1).unwrap_or_default();
-            msg.uid = head_rows.get_int(row, 0).unwrap_or(0).max(0) as u32;
-            msg.message_id = head_rows.get_text(row, 2).unwrap_or_default();
-            msg.from = EmailAddress::with_name(
-                &head_rows.get_text(row, 3).unwrap_or_default(),
-                &head_rows.get_text(row, 4).unwrap_or_default(),
-            );
-            msg.subject = head_rows.get_text(row, 5).unwrap_or_default();
-            msg.date = head_rows.get_text(row, 6).unwrap_or_default();
-            msg.size = head_rows.get_int(row, 7).unwrap_or(0).max(0) as u64;
-            msg.category = classify_message(&msg, &folder_name);
-            messages.push(msg);
+fn slot_free(db: &Database, base: &str, account: &str, to: &str, uid: u32) -> bool {
+    // A legacy index must be imported before we can safely append a row.
+    for path in [index_path(base, account, to), message_path(base, account, to, uid)] {
+        if !matches!(anyos_std::fs::lstat_result(&path, &mut [0; 7]), Err(anyos_std::error::Error::NotFound)) {
+            return false;
         }
     }
+    rows_free(db, &sanitize_folder(to), uid, &["msg_head", "msg_meta", "msg_body", "msg_body_chunk"])
+}
 
-    if let Ok(meta_rows) = db.query(&meta_sql) {
-        for row in 0..meta_rows.row_count() {
-            let uid = meta_rows.get_int(row, 0).unwrap_or(0).max(0) as u32;
-            let folder_name = meta_rows.get_text(row, 1).unwrap_or_default();
-            if let Some(msg) = messages.iter_mut().find(|m| m.uid == uid) {
-                msg.flags = meta_rows.get_int(row, 2).unwrap_or(0).max(0) as u32;
-                msg.in_reply_to = meta_rows.get_text(row, 3).unwrap_or_default();
-                msg.references = meta_rows.get_text(row, 4).unwrap_or_default();
-                msg.preview = meta_rows.get_text(row, 5).unwrap_or_default();
-                msg.category = meta_rows
-                    .get_text(row, 6)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| classify_message(msg, &folder_name));
-                msg.to = deserialize_addresses(&meta_rows.get_text(row, 7).unwrap_or_default());
+fn rows_free(db: &Database, folder: &str, uid: u32, tables: &[&str]) -> bool {
+    for table in tables {
+        let sql = alloc::format!(
+            "SELECT uid FROM {} WHERE folder = {} AND uid = {} LIMIT 1",
+            table, sql_text(folder), uid
+        );
+        if !db.query(&sql).is_ok_and(|rows| rows.row_count() == 0) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Insert a local rule copy without replacing any existing rows or files.
+/// A failed target write must stop the caller before it deletes the source.
+pub fn copy_to_new_slot(
+    base: &str, account: &str, to: &str, msg: MessageSummary, raw: &[u8],
+) -> Option<MessageSummary> {
+    save_new_message(base, account, to, msg, raw, None)
+}
+
+/// Exchange assigns local IDs across folders. Other accounts allocate a
+/// folder-local ID. In both cases an existing body owns its slot.
+pub fn save_new_message(
+    base: &str, account: &str, to: &str, msg: MessageSummary, raw: &[u8], assigned: Option<u32>,
+) -> Option<MessageSummary> {
+    insert_new_message(base, account, to, msg, raw, assigned, false)
+}
+
+/// The POP3 inbox stores a stable server UIDL in the message ID field.
+pub fn save_inbox_once(
+    base: &str, account: &str, msg: MessageSummary, raw: &[u8],
+) -> Option<MessageSummary> {
+    insert_new_message(base, account, "INBOX", msg, raw, None, true)
+}
+
+fn insert_new_message(
+    base: &str, account: &str, to: &str, mut msg: MessageSummary, raw: &[u8],
+    assigned: Option<u32>, unique_id: bool,
+) -> Option<MessageSummary> {
+    let index = index_path(base, account, to);
+    if path_exists(&index) {
+        // Preserve the normal index migration before choosing the next UID.
+        let _ = load_index(&index);
+    }
+    let db = open_db(base, account)?;
+    let folder = sanitize_folder(to);
+    msg.uid = match assigned {
+        Some(0) => return None,
+        Some(uid) => uid,
+        None => {
+            let rows = db.query(&alloc::format!(
+                "SELECT uid FROM msg_head WHERE folder = {} ORDER BY uid DESC LIMIT 1",
+                sql_text(&folder)
+            )).ok()?;
+            let last = if rows.row_count() == 0 { 0 } else { u32::try_from(rows.get_int(0, 0)?).ok()? };
+            last.checked_add(1)?
+        }
+    };
+    if !slot_free(&db, base, account, to, msg.uid) {
+        return None;
+    }
+    msg.category = classify_message(&msg, to);
+    message_transaction(&db, || {
+        if unique_id {
+            let sql = alloc::format!(
+                "SELECT message_id FROM msg_head WHERE folder = {} AND message_id = {}",
+                sql_text(&folder), sql_text(&msg.message_id)
+            );
+            // libdb matches text without ASCII case. POP3 UIDLs are case-sensitive.
+            let Ok(rows) = db.query(&sql) else { return false };
+            for i in 0..rows.row_count() {
+                let Some(id) = rows.get_text_small(i, 0) else { return false };
+                if id == msg.message_id { return false; }
             }
         }
-    }
+        stage_message(&db, &folder, &msg, raw)
+    }).then_some(msg)
+}
 
-    messages.sort_by_cached_key(|m| (core::cmp::Reverse(crate::mail::rfc2822::sort_key(&m.date)), core::cmp::Reverse(m.uid)));
-    messages
+/// Recheck after remote work. Only the caller removes the source index row.
+pub fn move_to_free_slot(
+    base: &str, account: &str, from: &str, to: &str, msg: &MessageSummary,
+) -> bool {
+    if !move_target_free(base, account, from, to, msg.uid) {
+        return false;
+    }
+    let old_path = message_path(base, account, from, msg.uid);
+    let new_path = message_path(base, account, to, msg.uid);
+    let legacy = match anyos_std::fs::lstat_result(&old_path, &mut [0; 7]) {
+        Ok(_) => true,
+        Err(anyos_std::error::Error::NotFound) => false,
+        Err(_) => return false,
+    };
+    if legacy && !parent_dir(&new_path).is_some_and(mkdir_recursive) {
+        return false;
+    }
+    let Some(db) = open_db(base, account) else { return false };
+    let target = sanitize_folder(to);
+    let mut row = msg.clone();
+    row.category = classify_message(&row, to);
+    if insert_summary(&db, &target, &row).is_err()
+        || move_body_rows(&db, &sanitize_folder(from), &target, row.uid).is_err()
+    {
+        return false;
+    }
+    !legacy || anyos_std::fs::rename(&old_path, &new_path) == 0
+}
+
+fn move_body_rows(db: &Database, from: &str, to: &str, uid: u32) -> Result<(), String> {
+    for table in ["msg_body", "msg_body_chunk"] {
+        db.exec(&alloc::format!(
+            "UPDATE {} SET folder = {} WHERE folder = {} AND uid = {}",
+            table, sql_text(to), sql_text(from), uid
+        ))?;
+    }
+    db.flush()
 }
 
 pub fn classify_message(message: &MessageSummary, folder: &str) -> String {
@@ -826,10 +947,7 @@ fn is_folder_empty(db: &Database, folder: &str) -> bool {
         "SELECT uid FROM msg_head WHERE folder = {} LIMIT 1",
         sql_text(folder)
     );
-    match db.query(&sql) {
-        Ok(result) => result.row_count() == 0,
-        Err(_) => true,
-    }
+    db.query(&sql).is_ok_and(|result| result.row_count() == 0)
 }
 
 fn load_legacy_index_json(path: &str) -> Vec<MessageSummary> {
@@ -954,44 +1072,29 @@ fn sql_text_impl(text: &str, truncate: bool) -> String {
     out
 }
 
-fn load_legacy_message_file(path: &str) -> Option<Vec<u8>> {
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut chunk);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    Some(buf)
+fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
+    // A partial write would take precedence over the complete file fallback.
+    let key = alloc::format!("folder = {} AND uid = {}", sql_text(folder), uid);
+    message_transaction(db, || {
+        db.exec(&alloc::format!("DELETE FROM msg_body WHERE {key}")).is_ok()
+            && db.exec(&alloc::format!("DELETE FROM msg_body_chunk WHERE {key}")).is_ok()
+            && stage_verified_chunks(db, folder, uid, encoded)
+    })
 }
 
-fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
-    let _ = db.exec(&alloc::format!(
-        "DELETE FROM msg_body WHERE folder = {} AND uid = {}",
-        sql_text(folder),
-        uid
-    ));
-    let _ = db.exec(&alloc::format!(
-        "DELETE FROM msg_body_chunk WHERE folder = {} AND uid = {}",
-        sql_text(folder),
-        uid
-    ));
+fn stage_verified_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
+    stage_message_chunks(db, folder, uid, encoded)
+        && load_message_chunks(db, folder, uid).as_deref() == Some(encoded)
+}
 
+/// Leave flushing to the caller so an enclosing transaction can roll back.
+fn stage_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
     if encoded.is_empty() {
-        let _ = db.exec(&alloc::format!(
+        return db.exec(&alloc::format!(
             "INSERT INTO msg_body_chunk (folder, uid, chunk_idx, raw_chunk) VALUES ({}, {}, 0, '')",
             sql_text(folder),
             uid
-        ));
-        return db.flush().is_ok();
+        )).is_ok();
     }
 
     let mut chunk_idx = 0usize;
@@ -1019,7 +1122,7 @@ fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) ->
         start = end;
     }
 
-    db.flush().is_ok()
+    true
 }
 
 fn load_message_chunks(db: &Database, folder: &str, uid: u32) -> Option<String> {
@@ -1035,7 +1138,7 @@ fn load_message_chunks(db: &Database, folder: &str, uid: u32) -> Option<String> 
 
     let mut encoded = String::new();
     for row in 0..rows.row_count() {
-        encoded.push_str(&rows.get_text(row, 1).unwrap_or_default());
+        encoded.push_str(&rows.get_text_small(row, 1)?);
     }
     Some(encoded)
 }
@@ -1050,33 +1153,7 @@ fn load_legacy_db_message(db: &Database, folder: &str, uid: u32) -> Option<Strin
     if rows.row_count() == 0 {
         return None;
     }
-    let encoded = rows.get_text(0, 0).unwrap_or_default();
-    if encoded.is_empty() {
-        return Some(String::new());
-    }
-    Some(encoded)
-}
-
-fn sql_like_pattern(text: &str) -> String {
-    let mut escaped = String::new();
-    for c in truncate_text(text).chars() {
-        match c {
-            '\'' => {
-                escaped.push('\'');
-                escaped.push('\'');
-            }
-            '%' => {
-                escaped.push('\\');
-                escaped.push('%');
-            }
-            '_' => {
-                escaped.push('\\');
-                escaped.push('_');
-            }
-            _ => escaped.push(c),
-        }
-    }
-    alloc::format!("'%{}%'", escaped)
+    rows.get_text(0, 0)
 }
 
 fn truncate_text(text: &str) -> String {

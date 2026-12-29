@@ -170,7 +170,7 @@ impl Life {
             let Some(site) = world.village(floor(p.pos[0]), floor(p.pos[2])) else { continue };
             self.village.trade_routes(world, &site);
             self.village.markets.at(site.pos, Region::Meadow).lit = world.lit(site.pos);
-            let told = world.land == land::STORY;
+            let told = land::campaign(world.land);
             let first = told && world.lines.at_stop(site.pos) == Some(0);
             let old = land::houses(&site).map(|house| Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() });
             let new = self.village.newcomers.iter().copied().filter(|h| h.address.0 == site.pos);

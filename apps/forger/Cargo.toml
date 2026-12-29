@@ -20,6 +20,7 @@ libphysics_client = { path = "../../libs/libphysics_client" }
 libforger = { path = "../../libs/libforger" }
 libnoise = { path = "../../libs/libnoise" }
 libsynth = { path = "../../libs/libsynth" }
+libvideo = { path = "../../libs/libvideo" }
 libconf_schema = { path = "../../libs/libconf_schema" }
 
 [profile.dev]

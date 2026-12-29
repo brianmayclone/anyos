@@ -195,7 +195,7 @@ mod task {
     pub mod scheduler {
         use std::sync::atomic::{AtomicU16, Ordering};
         pub static UID: AtomicU16 = AtomicU16::new(23);
-        pub fn pinned_current_tid() -> u32 { 7 }
+        pub fn current_tid() -> u32 { 7 }
         pub fn thread_is_gone(_: u32) -> bool { true }
         pub fn contention_backoff(attempts: &mut u32) {
             *attempts += 1;

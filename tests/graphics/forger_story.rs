@@ -100,14 +100,66 @@ fn nothing_opens_or_ends_by_itself() {
 fn goods_come_in_loads_and_never_too_many() {
     let mut s = Story::default();
     s.check(&PLENTY);
-    assert_eq!(s.hand(Who::Jorin, |_| 0), Err(Refused::Lacks(block::IRON_ORE, 40)));
-    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 30 } else { 0 }), Ok((block::IRON_ORE, 30)));
-    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 30 } else { 0 }), Ok((block::IRON_ORE, 10)));
-    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 30 } else { 0 }), Err(Refused::Lacks(block::COAL_ORE, 60)));
+    assert_eq!(s.hand(Who::Jorin, |_| 0), Err(Refused::Lacks(block::IRON_ORE, 12)));
+    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 8 } else { 0 }), Ok((block::IRON_ORE, 8)));
+    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 8 } else { 0 }), Ok((block::IRON_ORE, 4)));
+    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 8 } else { 0 }), Err(Refused::Lacks(block::COAL_ORE, 16)));
     assert!(!s.is_done(1));
-    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 60)));
+    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 16)));
     s.check(&NOTHING);
     assert!(s.is_done(1) && s.trust(Who::Jorin) == 1);
+}
+
+#[test]
+fn first_winter_and_both_coal_choices() {
+    for way in [0, 1] {
+        let mut s = Story::default();
+        s.check(&PLENTY);
+        for (who, item, amount) in [
+            (Who::Jorin, block::IRON_ORE, 12), (Who::Jorin, block::COAL_ORE, 16),
+            (Who::Mara, block::WOOD_LOG, 64), (Who::Mara, block::BREAD, 12),
+        ] {
+            assert_eq!(s.hand(who, |_| 500), Ok((item, amount)));
+        }
+        s.check(&NOTHING);
+        s.check(&Facts { depth: 24.0, ..PLENTY });
+        assert!(!s.is_done(3));
+        s.check(&Facts { depth: 25.0, ..PLENTY });
+        assert!(s.is_done(3));
+        assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::COAL_ORE, 40)));
+        assert!(s.decide(COAL, way));
+        s.check(&NOTHING);
+        if way == 0 {
+            assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::IRON, 8)));
+        } else {
+            assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::BRICK, 48)));
+            assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::GLASS, 12)));
+        }
+        s.check(&NOTHING);
+        assert_eq!(s.chapter(), 2);
+    }
+}
+
+#[test]
+fn old_deliveries_count_towards_the_lower_targets() {
+    let mut start = Story::default();
+    start.check(&PLENTY);
+    // Old save records: task, requirement index, little-endian quantity.
+    let mut bytes = start.pack();
+    bytes.extend([1, 0, 30, 0, 1, 1, 20, 0, 2, 0, 50, 0, 2, 1, 14, 0]);
+    let mut s = Story::unpack(&bytes).unwrap();
+    assert_eq!(s.pack(), bytes);
+    // Jorin also accepts fish for an unrelated errand. Offer only the boiler supplies.
+    assert!(s.hand(Who::Jorin, |id| if matches!(id, block::IRON_ORE | block::COAL_ORE) { 500 } else { 0 }).is_err());
+    assert_eq!((s.handed(1, 0), s.handed(1, 1)), (30, 20));
+    s.check(&NOTHING);
+    assert!(s.is_done(0) && s.is_done(1) && !s.is_done(2));
+    assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::WOOD_LOG, 14)));
+    s.check(&NOTHING);
+    let mut restored = Story::unpack(&s.pack()).unwrap();
+    restored.check(&NOTHING);
+    assert!((0..=2).all(|n| restored.is_done(n)));
+    assert_eq!((restored.trust(Who::Jorin), restored.trust(Who::Mara)), (1, 2));
 }
 
 #[test]
@@ -210,11 +262,11 @@ fn villages_along_the_line_are_supplied() {
     assert_eq!(s.business(Taker::Stop(5), |_| 0).map(|t| t.number), Some(97), "nothing but the errand");
     assert_eq!(s.business(Taker::Stop(9), |_| 0).map(|t| t.number), None);
     assert_eq!(s.business(Who::Kasper, |_| 0).map(|t| t.number), Some(20));
-    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Ok((block::COAL_ORE, 120)));
-    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Err(Refused::Lacks(block::GLASS, 24)));
+    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Ok((block::COAL_ORE, 60)));
+    assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Err(Refused::Lacks(block::GLASS, 12)));
     assert_eq!(s.hand(Taker::Stop(4), |id| if id == block::COAL_ORE { 50 } else { 0 }), Ok((block::COAL_ORE, 50)));
     let kept = Story::unpack(&s.pack()).unwrap();
-    assert_eq!((kept.handed(20, 0), kept.handed(20, 6)), (120, 50));
+    assert_eq!((kept.handed(20, 0), kept.handed(20, 6)), (60, 50));
 }
 
 /// Water and a storm are over once they were seen, also after a save.
@@ -248,7 +300,7 @@ fn the_first_light_comes_goes_and_comes_back() {
     assert_eq!(only(&mut s, block::SWITCH, 1), 1);
     assert!(s.decide(POWER, 1));
     assert_eq!(s.check(&NOTHING)[0].number, 35);
-    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 200)));
+    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 96)));
     assert_eq!(s.check(&Facts { works: &|_| 9, power: 199.0, ..NOTHING }).len(), 0);
     assert_eq!(s.check(&Facts { power: 240.0, ..NOTHING })[0].number, 37);
     let light = |s: &mut Story, lit: u16| s.check(&Facts { lit, ..NOTHING }).iter().map(|t| t.number).collect::<Vec<_>>();
@@ -408,7 +460,8 @@ fn the_end_is_told_from_the_first_word_to_the_last_name() {
     use story::curtain::{dark, part, Part};
     let mut seen = Vec::new();
     let mut now = 0;
-    while let Some((p, clear)) = part(now, 11) {
+    let times: Vec<u32> = (0..11).map(|i| if i == 4 { 12_000 } else { story::curtain::LINE }).collect();
+    while let Some((p, clear)) = part(now, &times) {
         assert!((0.0..=1.0).contains(&clear) && (0.0..=1.0).contains(&dark(now)));
         let kind = match p { Part::Title => 0, Part::Line(i) => i + 1, Part::Names(_) => 99 };
         if seen.last() != Some(&kind) {
@@ -419,6 +472,98 @@ fn the_end_is_told_from_the_first_word_to_the_last_name() {
     assert_eq!(seen, (0..=11).chain([99]).collect::<Vec<_>>());
     assert!((60_000..180_000).contains(&now), "{now}");
     assert_eq!((dark(1500), dark(9000)), (1.0, 0.0));
+}
+
+fn facts<'a>(carries: &'a dyn Fn(block::Id) -> u16, stands: &'a dyn Fn(block::Id) -> u16) -> Facts<'a> {
+    Facts { carries, stands, ..NOTHING }
+}
+
+fn stuck(watch: &mut story::advice::Watch, s: &Story, f: &Facts) -> u32 {
+    (0..5000).find(|_| watch.wait(s, f, 0.5)).expect("nobody helps") / 2
+}
+
+#[test]
+fn whoever_gets_stuck_is_helped() {
+    use story::advice::{Watch, PATIENCE};
+    let mut s = Story::default();
+    let mut watch = Watch::default();
+    let nothing = facts(&|_| 0, &|_| 0);
+    // First in general, four minutes later more exactly, never the same twice.
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        assert_eq!(stuck(&mut watch, &s, &nothing), PATIENCE as u32 - 1);
+        let hint = watch.next(&s, &nothing, |_| false).unwrap();
+        assert_eq!(hint.task, 0);
+        said.push(hint.words);
+    }
+    assert_eq!(said.iter().collect::<BTreeSet<_>>().len(), 4);
+    // From then on they come more seldom.
+    stuck(&mut watch, &s, &nothing);
+    assert_eq!(watch.next(&s, &nothing, |_| false).unwrap().words, said[0]);
+    assert!(stuck(&mut watch, &s, &nothing) > PATIENCE as u32 + 100);
+    // With a workbench only the torch is missing.
+    let bench = facts(&|_| 0, &|id| (id == block::WORKBENCH) as u16);
+    assert!(!watch.wait(&s, &bench, 0.5));
+    let mut fresh = Watch::default();
+    let words: Vec<_> = (0..3).map(|_| fresh.next(&s, &bench, |_| false).unwrap().words).collect();
+    assert!(words.iter().any(|w| w.contains("torch")) && !words.iter().any(|w| w.contains("workbench")), "{words:?}");
+    s.check(&facts(&|_| 0, &|_| 2));
+    // Coal that was dug counts before Jorin has it, and leads are only given
+    // where there is something.
+    let bag = |n: u16| move |id: block::Id| if id == block::COAL_ORE { n } else { 0 };
+    let (one, two) = (bag(1), bag(2));
+    let mut watch = Watch::default();
+    watch.wait(&s, &facts(&one, &|_| 0), PATIENCE - 1.0);
+    assert!(!watch.wait(&s, &facts(&two, &|_| 0), 2.0));
+    assert!(!watch.wait(&s, &facts(&one, &|_| 0), 2.0));
+    let none = watch.clone().next(&s, &nothing, |_| false).unwrap().seek;
+    assert_eq!(none, block::AIR);
+    let mut leads = watch.clone();
+    assert!((0..3).any(|_| leads.next(&s, &nothing, |id| id == block::COAL_ORE).unwrap().seek == block::COAL_ORE));
+}
+
+#[test]
+fn every_early_task_has_hints_and_later_ones_have_none() {
+    use story::advice::HINTS;
+    for task in all().filter(|t| !t.side) {
+        let hints: Vec<_> = HINTS.iter().filter(|h| h.task == task.number).collect();
+        assert_eq!(!hints.is_empty(), task.chapter <= 2, "{}", task.name);
+        assert!(hints.is_empty() || hints.len() >= 4, "{}", task.name);
+        assert!(hints.iter().all(|h| Some(h.who) == task.told.map(|t| t.0)), "{}", task.name);
+        // Something is said even when nothing is found close by.
+        assert!(hints.is_empty() || hints[0].seek == block::AIR);
+    }
+}
+
+#[test]
+fn the_closest_ore_that_can_be_reached_is_found() {
+    use story::advice::{direction, Search};
+    let ore = |cells: &'static [([i32; 3], bool)]| move |x: i32, y: i32, z: i32| {
+        if cells.iter().any(|(c, _)| *c == [x, y, z]) { return block::COAL_ORE }
+        if cells.iter().any(|(c, open)| *open && [c[0], c[1] + 1, c[2]] == [x, y, z]) { block::AIR } else { block::STONE }
+    };
+    let find = |cells| {
+        let mut search = Search::new(block::COAL_ORE, [0, 50, 0]);
+        while !search.step(ore(cells)) {}
+        search.found()
+    };
+    assert_eq!(find(&[([3, 50, 0], false), ([20, 45, 9], true), ([0, 40, -30], true)]), Some([20, 45, 9]));
+    assert_eq!(find(&[([3, 50, 0], false)]), Some([3, 50, 0]));
+    assert_eq!(find(&[([90, 50, 0], true)]), None);
+    let ways = [(9, 0), (9, 9), (0, 9), (-9, 9), (-9, 0), (-9, -9), (0, -9), (9, -9)].map(|(x, z)| direction(x, z));
+    assert_eq!(ways, ["to the east", "to the south-east", "to the south", "to the south-west", "to the west", "to the north-west", "to the north", "to the north-east"]);
+}
+
+/// The recordings are named by a tool that must agree with the game.
+#[test]
+fn recordings_have_the_name_the_tool_gives_them() {
+    use story::voices::{key, lasts, villager};
+    assert_eq!(key("Mara", "Größe"), 0xdba15a822e0b2ded);
+    let page = |samples: u64| [&b"OggS\0\0"[..], &samples.to_le_bytes(), &[0; 40]].concat();
+    assert_eq!(lasts(&[page(0), page(48_000 * 7)].concat()), Some(7000));
+    assert_eq!((lasts(b""), lasts(b"OggS"), lasts(&[7; 90])), (None, None, None));
+    let voices: BTreeSet<_> = ["Elske", "Tomas", "Veit", "Alma", "Ida", "Bjarne"].map(villager).into();
+    assert_eq!(voices.len(), 4);
 }
 
 #[test]

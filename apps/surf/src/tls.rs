@@ -57,10 +57,18 @@ fn tcp_recv(fd: u32, buf: &mut [u8]) -> i32 {
             }
             _ => {}
         }
-        if anyos_std::sys::uptime_ms().wrapping_sub(start) >= limit {
+        let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
+        if elapsed >= limit {
             return -1;
         }
-        anyos_std::process::sleep(10);
+        let remaining = limit - elapsed;
+        // Recheck the socket after wakeup, including FIN and reset. Keep the
+        // old backoff for a failed read or a kernel without the wait operation.
+        #[cfg(target_arch = "x86_64")]
+        if avail == 0 && net::tcp_wait_readable(&[sock], remaining.min(1000)) {
+            continue;
+        }
+        anyos_std::process::sleep(remaining.min(10));
     }
 }
 

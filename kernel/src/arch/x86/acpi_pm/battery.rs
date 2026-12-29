@@ -193,9 +193,9 @@ fn keyboard_id(id: &[u8]) -> bool {
 
 // _CID may be one ID or a package of compatible IDs. Only examine complete
 // literal package elements, including every element after a matching ID.
-fn keyboard_cid(mut value: &[u8]) -> Option<bool> {
+fn compatible_id(mut value: &[u8], matches_id: fn(&[u8]) -> bool) -> Option<bool> {
     if value.first() != Some(&0x12) {
-        return Some(keyboard_id(value));
+        return Some(matches_id(value));
     }
     byte(&mut value)?;
     let mut entries = package(&mut value)?;
@@ -206,7 +206,7 @@ fn keyboard_cid(mut value: &[u8]) -> Option<bool> {
         if !matches!(id.first(), Some(0x0c | 0x0d)) {
             return None;
         }
-        found |= keyboard_id(id);
+        found |= matches_id(id);
     }
     (entries.is_empty() && value.is_empty()).then_some(found)
 }
@@ -390,11 +390,12 @@ impl Sources {
             if op != 0x82 {
                 continue;
             }
-            // Reuse the bounded namespace walk. A laptop keyboard may
-            // advertise a vendor HID and a standard compatible ID.
-            if lookup(body, b"_HID").flatten().is_some_and(keyboard_id)
-                || lookup(body, b"_CID").flatten().and_then(keyboard_cid) == Some(true)
-            {
+            let hid = lookup(body, b"_HID").flatten();
+            let cid = lookup(body, b"_CID").flatten();
+            let identifies = |test: fn(&[u8]) -> bool| {
+                hid.is_some_and(test) || cid.and_then(|v| compatible_id(v, test)) == Some(true)
+            };
+            if identifies(keyboard_id) {
                 self.at_keyboard |= match lookup(body, b"_STA") {
                     Some(None) => true,
                     Some(Some(v)) => matches!(number(body, ec, v), Value::Number(n) if n != UNKNOWN && n & 3 == 3),
@@ -402,12 +403,7 @@ impl Sources {
                 };
             }
             let mut parent = &[][..];
-            match lookup(body, b"_HID").flatten() {
-                Some(b"\x0dPNP0C0B\0" | b"\x0c\x41\xd0\x0c\x0b") => {
-                    if let Some(slot) = self.fans.iter_mut().find(|f| f.is_none()) {
-                        *slot = Some(fan::Fan::discover(body, ec));
-                    }
-                }
+            match hid {
                 Some(b"\x0dPNP0C0A\0" | b"\x0c\x41\xd0\x0c\x0a") => {
                     let status = match lookup(body, b"_STA") {
                         Some(None) => Value::Number(0x1f),
@@ -442,6 +438,11 @@ impl Sources {
                 }
                 Some(b"\x0dPNP0C09\0" | b"\x0c\x41\xd0\x0c\x09") if controller(body) => {
                     parent = body
+                }
+                Some([0x0c | 0x0d, ..]) if identifies(fan::id) => {
+                    if let Some(slot) = self.fans.iter_mut().find(|f| f.is_none()) {
+                        *slot = Some(fan::Fan::discover(body, ec));
+                    }
                 }
                 _ => {}
             }

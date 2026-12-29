@@ -30,8 +30,9 @@ pub fn owner<'a>(
     accounts.position(|id| id == source)
 }
 
-/// Account identity comes from the folder index, never a message header.
+/// The folder index supplies the local UID and account, not the MIME headers.
 pub fn from_row(mut full: FullMessage, row: &MessageSummary) -> FullMessage {
+    full.summary.uid = row.uid;
     full.summary.inbox_account = row.inbox_account.clone();
     full
 }
@@ -46,6 +47,16 @@ pub fn sender<'a>(
     match source {
         Some(full) if full.summary.inbox_account.is_some() => owner(&full.summary, accounts),
         _ => Some(current),
+    }
+}
+
+/// Keep local read and star changes when a body replaces a header hint.
+pub fn apply_attachment(rows: &mut [MessageSummary], owner: Option<&str>, uid: u32, flags: u32) {
+    use super::message::FLAG_HAS_ATTACHMENT;
+    for row in rows {
+        if row.uid == uid && row.inbox_account.as_deref() == owner {
+            row.flags = (row.flags & !FLAG_HAS_ATTACHMENT) | (flags & FLAG_HAS_ATTACHMENT);
+        }
     }
 }
 

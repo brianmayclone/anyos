@@ -987,6 +987,16 @@ void test_runtime(void) {
         if (version[i]) ExitProcess(64);
     if (GetVersion() != (version[1] | (version[2] << 8) | ((version[3] & 0x7fff) << 16)))
         ExitProcess(64);
+    // OSVERSIONINFOW ends immediately after the 128 UTF-16 code units.
+    // Keep both extension words poisoned to catch writes for OSVERSIONINFOEXW.
+    static unsigned basic[71];
+    for (unsigned i = 1; i < 71; ++i) basic[i] = 0xabababab;
+    basic[0] = 276;
+    if (!GetVersionExW(basic) || basic[0] != 276 ||
+        basic[69] != 0xabababab || basic[70] != 0xabababab)
+        ExitProcess(64);
+    for (unsigned i = 1; i < 69; ++i)
+        if (basic[i] != version[i]) ExitProcess(64);
     unsigned ansi[40];
     ansi[0] = 276;
     if (GetVersionExA(ansi) || GetLastError() != 87)

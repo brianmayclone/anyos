@@ -76,6 +76,18 @@ pub(super) fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) ->
         let caption = if regs.r8 == 0 { String::new() } else { read_wxe_string(regs.r8, wide)? };
         return create_helper(pd, class_atom, procedure, creation, !message_only, caption);
     }
+    // Message-only windows above need no host. A drawable window needs
+    // the compositor, whose boot library is absent in text mode.
+    if crate::syscall::handlers::sys_desktop_session(8) == 0 {
+        if desktop(pd, |d| !core::mem::replace(&mut d.reported_no_desktop, true)) == Some(true) {
+            crate::syscall::handlers::write_fd_kernel(
+                2,
+                b"wxe run: This program needs a graphical desktop to open a window.\n",
+            );
+        }
+        write_user_u32(last_error_address(), 1459); // ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION
+        return None;
+    }
     if s.host != 0 && desktop(pd, |d| {
         d.windows.iter().filter(|w| w.owner == s.owner && w.quit.is_none()).count()
     })? >= MAX_THREAD_ROOTS {

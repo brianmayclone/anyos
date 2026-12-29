@@ -42,9 +42,9 @@ static __INTPTR_TYPE__ __stdcall proc(H h, U m, H w, H l) {
     }
     return DefWindowProcW(h, m, w, l);
 }
-static unsigned long long spent(void) {
+static U spent(void) {
     unsigned long long t[4] = {0};
-    return GetThreadTimes(GetCurrentThread(), &t[0], &t[1], &t[2], &t[3]) ? (t[2] + t[3]) / 10000 : 0;
+    return GetThreadTimes(GetCurrentThread(), &t[0], &t[1], &t[2], &t[3]) ? (U)(t[2] + t[3]) / 10000 : 0;
 }
 static int pump(const int *until, int rounds) {
     for (int i = 0; i < rounds && !(until && *until); ++i) {
@@ -88,9 +88,9 @@ void start(void) {
     if (!pump(&inactive, 400)) ExitProcess(11);
     int told = went[SECOND];
     H never = CreateEventW(0, 1, 0, 0);
-    unsigned long long before = spent();
+    U before = spent();
     if (MsgWaitForMultipleObjectsEx(1, &never, 1000, 0, 0) != 258) ExitProcess(12);
-    unsigned long long used = spent() - before;
+    U used = spent() - before;
     int gone = pump(&went[SECOND], 400);
     pump(0, 4);
     int all = went[FIRST] == 1 && went[SECOND] == 1 && went[HIDDEN] == 1 && !went[CHILD];

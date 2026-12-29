@@ -15,7 +15,7 @@ imports() {
 options=()
 if [[ ${2:-} == --open || ${2:-} == --save ]]; then
     if [[ $2 == --save ]]; then options+=(-DTEST_SAVE); else options+=(-DTEST_OPEN); fi
-    imports ole32 CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree
+    imports ole32 CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree CreateBindCtx
 fi
 imports kernel32 GetModuleHandleA ExitProcess GetFullPathNameW CreateFileW ReadFile CloseHandle
 imports user32 GetWindowPlacement SetWindowPlacement CreateDialogIndirectParamW DestroyWindow

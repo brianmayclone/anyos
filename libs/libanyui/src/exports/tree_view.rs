@@ -155,6 +155,20 @@ pub extern "C" fn anyui_treeview_get_hovered(id: ControlId) -> u32 {
     u32::MAX
 }
 
+/// The compositor captures the pointer during a drag, so normal hover can be stale.
+#[no_mangle]
+pub extern "C" fn anyui_treeview_drop_node(id: ControlId) -> u32 {
+    let st = state();
+    let Some(drag) = st.incoming_drag.as_ref().filter(|d| d.target_control == Some(id)) else {
+        return u32::MAX;
+    };
+    let (x, y) = control::abs_position(&st.controls, id);
+    st.controls.iter().find(|c| c.id() == id)
+        .and_then(as_tree_view_ref)
+        .and_then(|tree| tree.node_at(drag.pointer_x - x, drag.pointer_y - y))
+        .map_or(u32::MAX, |node| node as u32)
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_treeview_set_selected(id: ControlId, index: u32) {
     let st = state();

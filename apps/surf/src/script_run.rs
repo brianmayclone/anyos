@@ -68,6 +68,7 @@ pub(crate) fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     if state().tabs.iter().any(|tab| tab.popup.is_some() || tab.context.close_requested()) {
         ui_lib::marshal_dispatch(update_auxiliary_tabs, 0);
     }
+    printing::schedule(tab_index);
     media::drain_commands(tab_index);
     apply_title_changes(tab_index);
     apply_history_changes(tab_index);
@@ -317,9 +318,7 @@ pub(crate) fn finish_script_slot(result: js_worker::JsWorkerResult) {
                     let tab = &mut st.tabs[result.tab_index];
                     let added = resources::queue_stylesheets(tab, &base_url, result.tab_index);
                     tab.load_state.on_stylesheets_added(added);
-                    if let Some(dom) = st.tabs[result.tab_index].webview.dom() {
-                        resources::queue_images(dom, &base_url, result.tab_index, false);
-                    }
+                    resources::queue_images(&base_url, result.tab_index, false);
                 }
             }
             queue_iframe_snapshots_for_tab(result.tab_index);
@@ -412,9 +411,7 @@ pub(crate) fn finish_js_timer_job(
                     let tab = &mut st.tabs[tab_index];
                     let added = resources::queue_stylesheets(tab, &base_url, tab_index);
                     tab.load_state.on_stylesheets_added(added);
-                    if let Some(dom) = st.tabs[tab_index].webview.dom() {
-                        resources::queue_images(dom, &base_url, tab_index, false);
-                    }
+                    resources::queue_images(&base_url, tab_index, false);
                 }
             }
             queue_iframe_snapshots_for_tab(tab_index);
@@ -433,7 +430,7 @@ pub(crate) fn next_js_timer_tab(now: u32) -> Option<(usize, i64)> {
     for (index, tab) in st.tabs.iter_mut().enumerate() {
         // The old DOM remains visible until the response arrives. Do not
         // hand it to a timer job tagged with the incoming page's generation.
-        if tab.js_worker_busy || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
+        if tab.js_worker_busy || tab.webview.printing() || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
             continue;
         }
         // Timers of the page and busy frames in it must not hold up scripts
@@ -718,7 +715,7 @@ pub(crate) fn script_work_pending_for_tab(tab_index: usize) -> bool {
     if tab_index >= st.tabs.len() {
         return false;
     }
-    if st.tabs[tab_index].js_worker_busy {
+    if st.tabs[tab_index].js_worker_busy || st.tabs[tab_index].webview.printing() {
         return false;
     }
     if loads_without_scripts(tab_index) {

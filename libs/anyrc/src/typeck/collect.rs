@@ -406,6 +406,24 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// Module aliases must be available to signatures even when their
+    /// defining module follows the caller, as imported interfaces do.
+    pub(super) fn collect_module_type_aliases(&mut self, items: &[HirItem]) {
+        for item in items {
+            match &item.kind {
+                HirItemKind::TypeAlias(_) => self.collect_item(item),
+                HirItemKind::Mod(module) => {
+                    if let Some(children) = &module.items {
+                        self.current_module_path.push(module.name);
+                        self.collect_module_type_aliases(children);
+                        self.current_module_path.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn collect_item_recursive(&mut self, items: &[HirItem]) {
         for item in items {
             self.collect_item(item);
@@ -468,6 +486,11 @@ impl<'a> TypeChecker<'a> {
                     .as_ref()
                     .map(|t| self.hir_ty_to_ty(t))
                     .unwrap_or(TyKind::Unit);
+                if !f.is_unsafe && f.abi.is_none() && f.generics.params.is_empty()
+                    && self.current_self_ty.is_none()
+                {
+                    self.plain_rust_fns.insert(f.def_id);
+                }
                 self.fn_sigs.insert(f.def_id, (params, ret));
                 if !self.current_fn_bounds.is_empty() {
                     let bounds = self.current_fn_bounds.iter().map(|(index, bound)| (*index, bound.clone()));
@@ -578,6 +601,9 @@ impl<'a> TypeChecker<'a> {
                 );
             }
             HirItemKind::TypeAlias(ta) => {
+                if self.type_alias_def_tys.contains_key(&ta.def_id) {
+                    return;
+                }
                 let (old_generics, old_const_generics, old_bounds, old_assoc_bindings, _) =
                     self.push_generic_scope(&ta.generics.params);
                 if let Some(ty) = &ta.ty {

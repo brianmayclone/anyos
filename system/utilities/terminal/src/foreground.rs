@@ -6,7 +6,7 @@ use libanyui_client::{KEY_BACKSPACE, KEY_ENTER};
 use libanyui_client as anyui;
 use libterminal::*;
 
-use crate::{TAB_STRIP_HEIGHT, WINDOW};
+use crate::WINDOW;
 use crate::completion::redraw_input_line;
 use crate::keys::handle_session_key;
 use crate::panes::PaneNode;
@@ -108,7 +108,7 @@ fn resize_for_program(app: &mut TerminalApp) {
     let Some((cols, rows)) = sess.buf.wanted_size.take().filter(|_| alone) else { return };
     let pad = TEXT_PAD as u32 * 2;
     let width = cols as u32 * sess.cell_w as u32 + pad + SCROLLBAR_WIDTH;
-    let height = rows as u32 * sess.cell_h as u32 + pad + TAB_STRIP_HEIGHT;
+    let height = rows as u32 * sess.cell_h as u32 + pad;
     if let Some(window) = unsafe { &*core::ptr::addr_of!(WINDOW) } {
         window.resize(width, height);
     }

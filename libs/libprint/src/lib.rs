@@ -3,56 +3,95 @@
 //! [`text`] and [`picture`] make the pages for the usual cases.
 #![no_std]
 
+extern crate alloc;
+pub mod pages;
+#[cfg(not(feature = "host"))]
 mod queue;
+#[cfg(not(feature = "host"))]
 pub use queue::{submit, tend};
 
+#[cfg(not(feature = "host"))]
 use anyos_std::{format, fs, i18n::t, vec, String, Vec};
+#[cfg(not(feature = "host"))]
 use libanyui_client::{FileDialog, MessageBox, MessageBoxType, PrintDialog, PrintOptions, PrintTarget, Window};
-use libpdfwrite::layout::{self, Glyph, Sheet};
+use libpdfwrite::layout::{self, Glyph};
+#[cfg(not(feature = "host"))]
+use libpdfwrite::layout::Sheet;
 
 /// The fonts of the system in the order in which a letter is looked for:
 /// JetBrains Mono, then Inter.
+#[cfg(not(feature = "host"))]
 const FONTS: [u32; 2] = [4, 0];
+#[cfg(not(feature = "host"))]
 const TEXT_SIZE: f64 = 10.;
 /// Pictures are made smaller than this, about 240 pixels to the inch on A4.
+#[cfg(not(feature = "host"))]
 const MOST_EDGE: usize = 2400;
 
 /// Shows the dialog and returns at once. `make` gets the choice of the user and
 /// gives the PDF file, or nothing if there is no page to print.
+#[cfg(not(feature = "host"))]
 pub fn print(owner: Option<&Window>, title: &str, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
+    print_with_completion(owner, title, make, || {});
+}
+
+/// Like [`print`], with one notification when the dialog and local work are
+/// over. Cancellation, owner loss and errors also finish the request. The
+/// callback can run synchronously. A queued job may still be printing.
+#[cfg(not(feature = "host"))]
+pub fn print_with_completion(
+    owner: Option<&Window>,
+    title: &str,
+    make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static,
+    done: impl FnOnce() + 'static,
+) {
     let name = String::from(title);
     PrintDialog::show(owner, title, PrintOptions::default(), move |choice| {
-        let Some((target, options)) = choice else { return };
-        let path = match target {
-            PrintTarget::Printer => None,
-            PrintTarget::Pdf => {
-                let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
-                match FileDialog::save_file(&format!("{stem}.pdf")) {
-                    Some(path) => Some(path),
-                    None => return,
-                }
-            }
-        };
-        let Some(file) = make(&options) else {
-            return complain("There is no page to print, or there are too many. Choose other pages.");
-        };
-        match path {
-            Some(path) if fs::write_bytes(&path, &file).is_err() => complain("Could not save the file"),
-            Some(_) => {}
-            None => submit(file, options.copies),
-        }
+        handle_choice(&name, choice, make);
+        done();
     });
 }
+
+#[cfg(not(feature = "host"))]
+fn handle_choice(
+    name: &str,
+    choice: Option<(PrintTarget, PrintOptions)>,
+    make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>>,
+) {
+    let Some((target, options)) = choice else { return };
+    let path = match target {
+        PrintTarget::Printer => None,
+        PrintTarget::Pdf => {
+            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+            match FileDialog::save_file(&format!("{stem}.pdf")) {
+                Some(path) => Some(path),
+                None => return,
+            }
+        }
+    };
+    let Some(file) = make(&options) else {
+        return complain("There is no page to print, or there are too many. Choose other pages.");
+    };
+    match path {
+        Some(path) if fs::write_bytes(&path, &file).is_err() => complain("Could not save the file"),
+        Some(_) => {}
+        None => submit(file, options.copies),
+    }
+}
+
+#[cfg(not(feature = "host"))]
 fn complain(text: &'static str) {
     MessageBox::show(MessageBoxType::Alert, t(text), None);
 }
 
+#[cfg(not(feature = "host"))]
 fn sheet(options: &PrintOptions) -> Sheet {
     let (w, h) = options.paper;
     Sheet { size: if options.landscape { (h, w) } else { (w, h) }, range: options.range }
 }
 
 /// Pages of plain text in the font of the console.
+#[cfg(not(feature = "host"))]
 pub fn text(title: &str, text: &str, tab: usize, options: &PrintOptions) -> Option<Vec<u8>> {
     if !libfont_client::init() {
         return None;
@@ -71,6 +110,7 @@ fn outline(font: u32, c: char) -> Option<Glyph> {
 }
 
 /// One page with a picture of `0xAARRGGBB` pixels.
+#[cfg(not(feature = "host"))]
 pub fn picture(title: &str, pixels: &[u32], width: usize, height: usize, options: &PrintOptions) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || pixels.len() / width < height {
         return None;

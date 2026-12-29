@@ -1,10 +1,12 @@
 //! AMD CPU frequency control backend.
 
 use super::{
-    rdmsr, set_active_control, set_driver_kind, set_frequency_limits, wrmsr, PowerProfile,
+    msr, policy::Level, set_active_control, set_driver_kind, set_frequency_limits, PowerProfile,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// Fastest state allowed now and slowest state there is
+const MSR_AMD_PSTATE_LIMIT: u32 = 0xC001_0061;
 const MSR_AMD_PSTATE_CTRL: u32 = 0xC001_0062;
 const MSR_AMD_PSTATE_STATUS: u32 = 0xC001_0063;
 const MSR_AMD_PSTATE_DEF_BASE: u32 = 0xC001_0064;
@@ -16,7 +18,12 @@ const MSR_CPPC_REQUEST: u32 = 0xC001_02B3;
 const DRIVER_AMD_PSTATE: u32 = 3;
 
 /// The processor chooses its clock itself between two limits.
+// Keep this capability stable for CPUs already applying a profile during fallback.
 static CPPC: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn cppc() -> bool {
+    CPPC.load(Ordering::Relaxed)
+}
 
 /// Value of the request register: maximum, minimum, no fixed level, and the
 /// preference between speed (0) and energy (255). Cores of one computer
@@ -27,11 +34,12 @@ fn request(capabilities: u64, profile: PowerProfile, on_battery: bool) -> u64 {
         0 => 0xff,
         known => known,
     };
-    let nominal = level(16).min(highest);
+    let lowest = level(0).min(highest);
+    let nominal = level(16).clamp(lowest, highest);
     // Below this level a slower clock no longer saves energy.
-    let efficient = level(8).min(highest);
+    let efficient = level(8).clamp(lowest, highest);
     let (min, max) = match profile {
-        PowerProfile::PowerSaver => (level(0).min(highest), nominal),
+        PowerProfile::PowerSaver => (lowest, nominal),
         PowerProfile::Balanced => (efficient, highest),
         PowerProfile::Performance => (nominal, highest),
     };
@@ -45,84 +53,163 @@ fn has_cppc() -> bool {
     cpuid(0x8000_0000, 0).0 >= 0x8000_0008 && cpuid(0x8000_0008, 0).1 & 1 << 27 != 0
 }
 
-pub(super) fn init_pstates(hypervisor: bool) {
-    unsafe {
-        if hypervisor {
-            let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
-            set_frequency_limits(tsc_mhz, tsc_mhz);
-            crate::serial_verbose_println!("  AMD: hypervisor detected, using TSC={}MHz", tsc_mhz);
-            return;
-        }
-
-        let pstate0 = rdmsr(MSR_AMD_PSTATE_DEF_BASE);
-        if pstate0 & (1 << 63) != 0 {
-            let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
-            let freq = match pstate_frequency_mhz(pstate0) {
-                0 => tsc_mhz,
-                known => known,
-            };
-            set_frequency_limits(freq, freq);
-            set_active_control(true);
-            set_driver_kind(DRIVER_AMD_PSTATE);
-            crate::serial_verbose_println!("  AMD P-state 0: {}MHz", freq);
-            if has_cppc() {
-                CPPC.store(true, Ordering::Relaxed);
-                crate::serial_verbose_println!(
-                    "  AMD: the processor selects its clock, levels {:#010x}",
-                    rdmsr(MSR_CPPC_CAPABILITIES)
-                );
-            }
-        } else {
-            let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
-            set_frequency_limits(tsc_mhz, tsc_mhz);
-            crate::serial_verbose_println!("  AMD: using TSC={}MHz (no P-state info)", tsc_mhz);
-        }
-    }
+fn cppc_levels() -> Option<u64> {
+    let levels = unsafe { msr::read(MSR_CPPC_CAPABILITIES)? };
+    let highest = levels >> 24 & 0xff;
+    (highest != 0 && (levels & 0xff) <= highest).then_some(levels)
 }
 
-pub(super) fn apply_profile(profile: PowerProfile, on_battery: bool, hypervisor: bool, active_control: bool) -> bool {
-    if hypervisor || !active_control {
+// A second early init after ACPI timer calibration must not retry a failed MSR.
+static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+fn passive() {
+    set_active_control(false);
+    set_driver_kind(0);
+    let mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
+    set_frequency_limits(mhz, mhz);
+}
+
+fn unavailable() {
+    UNAVAILABLE.store(true, Ordering::Relaxed);
+    passive();
+}
+
+pub(super) fn init_pstates() {
+    if UNAVAILABLE.load(Ordering::Relaxed) {
+        return passive();
+    }
+    let Some(pstate0) = (unsafe { msr::read(MSR_AMD_PSTATE_DEF_BASE) }) else {
+        crate::serial_verbose_println!("  AMD: P-state register unavailable, using TSC reference");
+        return unavailable();
+    };
+    if pstate0 & (1 << 63) == 0 {
+        return passive();
+    }
+    if has_cppc() {
+        let Some(levels) = cppc_levels() else {
+            return unavailable();
+        };
+        CPPC.store(true, Ordering::Relaxed);
+        crate::serial_verbose_println!("  AMD: the processor selects its clock, levels {:#010x}", levels);
+    }
+    let freq = match pstate_frequency_mhz(pstate0) {
+        0 => (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32,
+        known => known,
+    };
+    set_frequency_limits(freq, freq);
+    set_driver_kind(DRIVER_AMD_PSTATE);
+    set_active_control(true);
+    crate::serial_verbose_println!("  AMD P-state 0: {}MHz", freq);
+}
+
+pub(super) fn apply_profile(profile: PowerProfile, on_battery: bool) -> bool {
+    if !super::has_active_control() || UNAVAILABLE.load(Ordering::Relaxed) {
         return false;
     }
-    if CPPC.load(Ordering::Relaxed) {
-        unsafe {
-            wrmsr(MSR_CPPC_ENABLE, 1);
-            wrmsr(MSR_CPPC_REQUEST, request(rdmsr(MSR_CPPC_CAPABILITIES), profile, on_battery));
-        }
-        return true;
+    let applied = apply(profile, on_battery).is_some();
+    if !applied {
+        unavailable();
     }
-    // A fixed lower state also switches the boost off. Nothing here raises
-    // the state under load, so only saving energy may choose one.
-    let preferred = match profile {
-        PowerProfile::Performance | PowerProfile::Balanced => 0u32,
-        PowerProfile::PowerSaver => 2u32,
-    };
-
-    unsafe {
-        for offset in 0..=preferred {
-            let idx = preferred - offset;
-            let pstate = rdmsr(MSR_AMD_PSTATE_DEF_BASE + idx);
-            if pstate & (1 << 63) != 0 {
-                wrmsr(MSR_AMD_PSTATE_CTRL, idx as u64);
-                return true;
-            }
-        }
-    }
-    false
+    applied
 }
 
-pub(super) fn current_frequency_mhz(base_mhz: u32, hypervisor: bool) -> u32 {
+/// Number of the state for a speed. State 0 is the fastest and permits the
+/// boost. The processor itself holds back while it only allows slower ones,
+/// so a short limit must not become a lasting request. None if the statement
+/// is not plausible.
+fn state(limits: u64, level: Level) -> Option<u32> {
+    let (fastest, slowest) = (limits as u32 & 7, limits as u32 >> 4 & 7);
+    if fastest > slowest {
+        return None;
+    }
+    Some(match level {
+        // Of only two states, the slower one is for rest.
+        Level::Base if slowest >= 2 => 1,
+        Level::Top | Level::Base => 0,
+        Level::Low => slowest,
+    })
+}
+
+/// Processors without CPPC keep the state they are given.
+pub(super) fn apply_level(level: Level) -> bool {
+    if !super::has_active_control() || UNAVAILABLE.load(Ordering::Relaxed) {
+        return false;
+    }
+    // Older families count their boost states in the definitions as well.
+    let signature = crate::arch::x86::cpuid::cpuid(1, 0).0;
+    let zen = crate::drivers::thermal::amd_family(signature) >= 0x17;
+    let level = if zen { level } else { Level::Top };
+    let applied = unsafe { msr::read(MSR_AMD_PSTATE_LIMIT) }
+        .and_then(|limits| state(limits, level))
+        .is_some_and(write_state);
+    if !applied {
+        unavailable();
+    }
+    applied
+}
+
+/// A state chosen by the administrator, up to the slowest one. A wrong wish is
+/// refused; only a register that does not answer ends the control.
+pub(super) fn set_state(number: u8) -> bool {
+    if !super::has_active_control() || cppc() || UNAVAILABLE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let number = number as u32;
+    let known = unsafe {
+        msr::read(MSR_AMD_PSTATE_LIMIT).and_then(|limits| match state(limits, Level::Low) {
+            Some(slowest) if number <= slowest => msr::read(MSR_AMD_PSTATE_DEF_BASE + number),
+            _ => Some(0),
+        })
+    };
+    let Some(definition) = known else {
+        unavailable();
+        return false;
+    };
+    if definition & 1 << 63 == 0 {
+        return false;
+    }
+    let applied = write_state(number);
+    if !applied {
+        unavailable();
+    }
+    applied
+}
+
+/// Only a state that the processor defines
+fn write_state(number: u32) -> bool {
     unsafe {
-        if hypervisor {
-            return base_mhz;
-        }
-        let status = rdmsr(MSR_AMD_PSTATE_STATUS);
-        let cur_pstate = (status & 0x7) as u32;
-        let pstate_def = rdmsr(MSR_AMD_PSTATE_DEF_BASE + cur_pstate);
-        match pstate_frequency_mhz(pstate_def) {
-            known if known != 0 && pstate_def & (1 << 63) != 0 => known,
-            _ => base_mhz,
-        }
+        msr::read(MSR_AMD_PSTATE_DEF_BASE + number).is_some_and(|s| s & 1 << 63 != 0)
+            && msr::write(MSR_AMD_PSTATE_CTRL, number as u64)
+    }
+}
+
+fn apply(profile: PowerProfile, on_battery: bool) -> Option<()> {
+    if !has_cppc() {
+        return None;
+    }
+    let levels = cppc_levels()?;
+    let ok = unsafe {
+        msr::write(MSR_CPPC_ENABLE, 1)
+            && msr::write(MSR_CPPC_REQUEST, request(levels, profile, on_battery))
+    };
+    ok.then_some(())
+}
+
+pub(super) fn current_frequency_mhz(base_mhz: u32) -> u32 {
+    if !super::has_active_control() || UNAVAILABLE.load(Ordering::Relaxed) {
+        return base_mhz;
+    }
+    let state = unsafe {
+        msr::read(MSR_AMD_PSTATE_STATUS)
+            .and_then(|status| msr::read(MSR_AMD_PSTATE_DEF_BASE + (status & 7) as u32))
+    };
+    let Some(def) = state else {
+        unavailable();
+        return super::max_frequency_mhz();
+    };
+    match pstate_frequency_mhz(def) {
+        known if known != 0 && def & (1 << 63) != 0 => known,
+        _ => base_mhz,
     }
 }
 
@@ -152,6 +239,14 @@ pub(crate) fn test_request(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(request(levels, PowerProfile::Performance, false), 0x7cec, "fast");
     ctx.expect_eq(request(0, PowerProfile::Balanced, false), 0x8000_00ff, "no levels");
     ctx.expect_eq(request(0, PowerProfile::PowerSaver, false), 0xc000_00ff, "no levels, saving");
+    // Three states, the first one allowed, then not allowed for the moment
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x20, l)), [Some(0), Some(1), Some(2)], "states");
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x21, l)), [Some(0), Some(1), Some(2)], "limited"); // still the usual ones
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x10, l)), [Some(0), Some(0), Some(1)], "two states");
+    ctx.expect_eq(state(0, Level::Low), Some(0), "one state");
+    ctx.expect_eq(state(0x12, Level::Top), None, "contradiction");
+    ctx.expect_eq(request(0xec10_2812, PowerProfile::PowerSaver, false),
+        0xc000_1212, "lowest level above nominal");
 }
 
 #[cfg(feature = "kunit")]

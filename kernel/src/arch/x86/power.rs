@@ -18,6 +18,9 @@ pub(crate) use intel::{test_levels as test_intel_levels, test_ratios as test_int
 mod intel;
 pub(crate) mod idle;
 mod kvm;
+pub(crate) mod monitor;
+mod policy;
+pub(crate) mod msr;
 pub(crate) mod quiet;
 
 // ── MSR Constants ───────────────────────────────────────────────────────────
@@ -68,8 +71,7 @@ static MAX_FREQ_MHZ: AtomicU32 = AtomicU32::new(0);
 static BASE_FREQ_MHZ: AtomicU32 = AtomicU32::new(0);
 static MAX_CSTATE: AtomicU32 = AtomicU32::new(1); // default C1
 static ACTIVE_PROFILE: AtomicU32 = AtomicU32::new(PowerProfile::Balanced as u32);
-/// The computer runs on its battery.
-static ON_BATTERY: AtomicBool = AtomicBool::new(false);
+static CPU0_INTERVAL_MHZ: AtomicU32 = AtomicU32::new(0);
 static DRIVER_KIND: AtomicU32 = AtomicU32::new(0);
 static PROFILE_GENERATION: AtomicU32 = AtomicU32::new(1);
 static PER_CPU_PROFILE_GENERATION: [AtomicU32; MAX_CPUS] = {
@@ -217,11 +219,14 @@ pub fn total_frequency_mhz() -> u32 {
 
 /// Sample the executing CPU and publish its current MHz for sysinfo consumers.
 pub fn sample_current_cpu_frequency_mhz() -> u32 {
+    // CPU selection, both counters and their baselines form one sample.
+    let saved = crate::arch::hal::save_and_disable_interrupts();
     let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
     let freq = measure_current_cpu_frequency_mhz(cpu);
     if cpu < MAX_CPUS && freq > 0 {
         PER_CPU_FREQ_MHZ[cpu].store(freq, Ordering::Relaxed);
     }
+    crate::arch::hal::restore_interrupt_state(saved);
     freq
 }
 
@@ -248,10 +253,7 @@ fn measure_current_cpu_frequency_mhz(cpu: usize) -> u32 {
     }
 
     if IS_AMD.load(Ordering::Relaxed) {
-        return amd::current_frequency_mhz(
-            BASE_FREQ_MHZ.load(Ordering::Relaxed),
-            IS_HYPERVISOR.load(Ordering::Relaxed),
-        );
+        return amd::current_frequency_mhz(BASE_FREQ_MHZ.load(Ordering::Relaxed));
     }
 
     // Intel legacy: read current ratio from PERF_STATUS (only if MSR is available)
@@ -294,13 +296,6 @@ pub fn set_profile_id(profile_id: u32) -> bool {
     apply_profile_on_current_cpu()
 }
 
-/// The power adapter was connected or disconnected. Unknown counts as connected.
-pub(super) fn set_on_battery(on: bool) {
-    if ON_BATTERY.swap(on, Ordering::Relaxed) != on {
-        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
-    }
-}
-
 /// How much a processor that chooses its own clock leans towards energy (255)
 /// instead of speed (0). On battery, the balanced profile still reaches the
 /// highest clock, but only for work that lasts.
@@ -314,35 +309,77 @@ fn preference(profile: PowerProfile, on_battery: bool) -> u64 {
 }
 
 pub fn apply_profile_on_current_cpu() -> bool {
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    let applied = apply_local();
+    crate::arch::hal::restore_interrupt_state(saved);
+    applied
+}
+
+fn apply_local() -> bool {
     // Before the settings: a change meanwhile is applied with the next look.
     let generation = PROFILE_GENERATION.load(Ordering::Acquire);
-    let on_battery = ON_BATTERY.load(Ordering::Relaxed);
-    let profile = PowerProfile::from_u32(ACTIVE_PROFILE.load(Ordering::Relaxed))
-        .unwrap_or(PowerProfile::Balanced);
-
-    if HAS_HWP.load(Ordering::Relaxed) && ACTIVE_CONTROL_OK.load(Ordering::Relaxed) {
-        intel::apply_hwp_profile(profile, on_battery);
+    if !has_active_control() || has_hypervisor() {
+        return false;
+    }
+    let chosen = PowerProfile::from_u32(active_profile()).unwrap_or(PowerProfile::Balanced);
+    let (profile, on_battery) = monitor::request(chosen);
+    if driver_kind() == 1 {
+        if !intel::apply_hwp_profile(profile, on_battery) {
+            return false;
+        }
         mark_current_cpu_profile_synced(generation);
         return true;
     }
-    if IS_AMD.load(Ordering::Relaxed) && !IS_HYPERVISOR.load(Ordering::Relaxed) {
-        let applied = amd::apply_profile(
-            profile,
-            on_battery,
-            IS_HYPERVISOR.load(Ordering::Relaxed),
-            ACTIVE_CONTROL_OK.load(Ordering::Relaxed),
-        );
+    if IS_AMD.load(Ordering::Relaxed) {
+        let applied = if amd::cppc() {
+            amd::apply_profile(profile, on_battery)
+        } else {
+            amd::apply_level(monitor::level(chosen))
+        };
         if applied {
             mark_current_cpu_profile_synced(generation);
         }
         return applied;
     }
     if intel::legacy_available() {
-        intel::apply_legacy_profile(profile, BASE_FREQ_MHZ.load(Ordering::Relaxed));
+        if !intel::apply_legacy_level(monitor::level(chosen)) {
+            return false;
+        }
         mark_current_cpu_profile_synced(generation);
         return true;
     }
     false
+}
+
+/// Set the ratio (Intel) or the state (AMD) of this processor. Only a value
+/// that the processor states, and only with a driver that sets clocks itself.
+/// The CPU monitor replaces it when load, heat or power source change.
+pub fn set_fixed_clock(value: u8) -> bool {
+    if has_hypervisor() {
+        return false;
+    }
+    match driver_kind() {
+        DRIVER_INTEL_LEGACY => intel::set_ratio(value),
+        DRIVER_AMD_PSTATE => amd::set_state(value),
+        _ => false,
+    }
+}
+
+/// Speeds that only the firmware states. On the thread that owns the ACPI
+/// interpreter; the processors take them over with their next look.
+pub(crate) fn read_firmware_speeds() {
+    if !has_hypervisor() && driver_kind() == 0 && intel::use_firmware_list() {
+        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
+    }
+    read_firmware_limit();
+}
+
+/// The firmware may allow fewer speeds for a while. On the same thread, at the
+/// start, when it says so and after sleep.
+pub(crate) fn read_firmware_limit() {
+    if !has_hypervisor() && intel::read_firmware_limit() {
+        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
+    }
 }
 
 pub fn sync_profile_on_current_cpu() {
@@ -383,7 +420,7 @@ pub fn init() {
     if max_leaf >= 6 {
         let (eax6, _, ecx6, _) = crate::arch::x86::cpuid::cpuid(6, 0);
         let turbo = eax6 & (1 << 1) != 0;
-        let hwp = eax6 & (1 << 7) != 0;
+        let hwp = !is_amd && eax6 & (1 << 7) != 0;
         let aperf = ecx6 & (1 << 0) != 0;
 
         HAS_TURBO.store(turbo, Ordering::Relaxed);
@@ -412,19 +449,17 @@ pub fn init() {
         // control is not generally writable from the guest. Keep this path
         // read-only unless a backend later proves safe synthetic controls.
     } else if is_amd {
-        amd::init_pstates(hypervisor);
+        amd::init_pstates();
     } else if HAS_HWP.load(Ordering::Relaxed) {
         intel::init_hwp(hypervisor);
     } else {
-        intel::init_legacy_pstate(hypervisor);
+        intel::init_legacy_pstate();
     }
     let _ = apply_profile_on_current_cpu();
 
     // ── Initialize APERF/MPERF baseline ──
     if HAS_APERF_MPERF.load(Ordering::Relaxed) {
-        unsafe {
-            let aperf = rdmsr(MSR_APERF);
-            let mperf = rdmsr(MSR_MPERF);
+        if let Some((aperf, mperf)) = counters() {
             PER_CPU_PREV_APERF[0].store(aperf, Ordering::Relaxed);
             PER_CPU_PREV_MPERF[0].store(mperf, Ordering::Relaxed);
         }
@@ -460,7 +495,18 @@ pub fn init_ap() {
 
 // ── APERF/MPERF Frequency Calculation ───────────────────────────────────────
 
+fn counters() -> Option<(u64, u64)> {
+    let pair = unsafe { msr::read(MSR_APERF).zip(msr::read(MSR_MPERF)) };
+    if pair.is_none() {
+        HAS_APERF_MPERF.store(false, Ordering::Relaxed);
+    }
+    pair
+}
+
 fn aperf_mperf_frequency(cpu: usize) -> u32 {
+    if cpu == 0 {
+        CPU0_INTERVAL_MHZ.store(0, Ordering::Relaxed);
+    }
     let base = BASE_FREQ_MHZ.load(Ordering::Relaxed) as u64;
     if base == 0 {
         return MAX_FREQ_MHZ.load(Ordering::Relaxed);
@@ -469,22 +515,23 @@ fn aperf_mperf_frequency(cpu: usize) -> u32 {
         return base as u32;
     }
 
-    unsafe {
-        let aperf = rdmsr(MSR_APERF);
-        let mperf = rdmsr(MSR_MPERF);
+    let Some((aperf, mperf)) = counters() else { return base as u32 };
 
-        let prev_a = PER_CPU_PREV_APERF[cpu].swap(aperf, Ordering::Relaxed);
-        let prev_m = PER_CPU_PREV_MPERF[cpu].swap(mperf, Ordering::Relaxed);
+    let prev_a = PER_CPU_PREV_APERF[cpu].swap(aperf, Ordering::Relaxed);
+    let prev_m = PER_CPU_PREV_MPERF[cpu].swap(mperf, Ordering::Relaxed);
 
-        let da = aperf.wrapping_sub(prev_a);
-        let dm = mperf.wrapping_sub(prev_m);
+    let da = aperf.wrapping_sub(prev_a);
+    let dm = mperf.wrapping_sub(prev_m);
 
-        if dm == 0 || prev_m == 0 {
-            return base as u32;
-        }
-
-        // actual_freq = base_freq * (aperf_delta / mperf_delta)
-        let freq = base * da / dm;
-        freq as u32
+    if dm == 0 || prev_m == 0 {
+        return base as u32;
     }
+
+    // actual_freq = base_freq * (aperf_delta / mperf_delta)
+    let freq = (base as u128 * da as u128) / dm as u128;
+    let Ok(mhz) = u32::try_from(freq) else { return base as u32 };
+    if cpu == 0 {
+        CPU0_INTERVAL_MHZ.store(mhz, Ordering::Relaxed);
+    }
+    mhz
 }

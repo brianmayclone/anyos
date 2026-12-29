@@ -238,7 +238,8 @@ impl Sim {
         let from = add(middle(cell), [0.0, 0.6, 0.0]);
         self.bodies.chips(LAVA, from, 5, 1.6);
         if self.bodies.sprays.len() < 16 {
-            self.bodies.sprays.push((from, 12, 1.8));
+            // A burst large enough to lift steam as well as droplets.
+            self.bodies.sprays.push((from, 20, 1.8));
         }
     }
 

@@ -146,7 +146,8 @@ if(MXE_READY)
   # Libraries that macOS programs load. They are Mach-O files.
   find_program(MXE_LINKER ld64.lld)
   find_program(MXE_NM llvm-nm)
-  set(MXE_PARTS usr/lib/libc++.1.dylib usr/lib/libc++abi.dylib usr/lib/libobjc.A.dylib usr/lib/libicucore.A.dylib
+  set(MXE_PARTS usr/share/zoneinfo/UTC
+                usr/lib/libc++.1.dylib usr/lib/libc++abi.dylib usr/lib/libobjc.A.dylib usr/lib/libicucore.A.dylib
                 usr/lib/system/libunwind.dylib usr/lib/system/libsystem_blocks.dylib usr/lib/system/libdispatch.dylib)
   foreach(NAME CoreFoundation Foundation CoreGraphics CoreText AppKit)
     list(APPEND MXE_PARTS "System/Library/Frameworks/${NAME}.framework/${NAME}")

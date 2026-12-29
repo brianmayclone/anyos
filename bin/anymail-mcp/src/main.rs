@@ -26,6 +26,7 @@ mod protocol;
 mod storage;
 
 mod organize;
+mod search;
 mod text;
 mod tools;
 mod trust;

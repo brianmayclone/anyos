@@ -9,7 +9,7 @@ use crate::dialogs::tr;
 use crate::event_loop::callbacks::{PendingCallback, fire_event_callback, fire_key_callback};
 use crate::event_loop::drag::maybe_begin_drag;
 use crate::event_loop::menus::{combo_row, dismiss_popup, open_dropdown};
-use crate::event_loop::pointer::{is_point_in_control, locked_viewport_wheel};
+use crate::event_loop::pointer::{canvas_wheel, is_point_in_control, locked_viewport_wheel};
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
@@ -28,18 +28,18 @@ pub(crate) fn continue_scrolling(st: &mut AnyuiState, pending_cbs: &mut Vec<Pend
     }
 }
 
-/// The pointer moved over the window, or outside of it with a button down.
-pub(crate) fn pointer_moved(
+/// A button press can be the first event in a newly opened window.
+/// Remember its position for wheel events, which carry no coordinates.
+fn update_pointer(
     st: &mut AnyuiState,
     win_id: ControlId,
-    comp_window_id: u32,
-    ev: &[u32; 5],
+    (x, y): (u32, u32),
     pending_cbs: &mut Vec<PendingCallback>,
-) {
-    // arg1=local_x, arg2=local_y (physical pixels from compositor).
+) -> (i32, i32) {
+    // The compositor reports physical pixels relative to the content.
     // Convert to logical pixels for the control tree.
-    let mx = crate::theme::unscale_pointer(ev[2] as i32);
-    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    let mx = crate::theme::unscale_pointer(x as i32);
+    let my = crate::theme::unscale_pointer(y as i32);
     st.last_mouse_x = mx;
     st.last_mouse_y = my;
 
@@ -50,6 +50,19 @@ pub(crate) fn pointer_moved(
     if new_hover != old_hover {
         hover_changed(st, old_hover, new_hover, pending_cbs);
     }
+
+    (mx, my)
+}
+
+/// The pointer moved over the window, or outside of it with a button down.
+pub(crate) fn pointer_moved(
+    st: &mut AnyuiState,
+    win_id: ControlId,
+    comp_window_id: u32,
+    ev: &[u32; 5],
+    pending_cbs: &mut Vec<PendingCallback>,
+) {
+    let (mx, my) = update_pointer(st, win_id, (ev[2], ev[3]), pending_cbs);
 
     // Update cursor shape (check SplitView dividers etc.).
     // Skip while a drag is in progress — the drag code owns
@@ -194,10 +207,8 @@ pub(crate) fn button_pressed(
 ) {
     st.caret.wake(crate::syscall::uptime_ms());
     dismiss_tooltip(st);
-    // arg1=local_x, arg2=local_y (physical), arg3=buttons|modifiers<<8.
-    // Convert to logical pixels for the control tree.
-    let mx = crate::theme::unscale_pointer(ev[2] as i32);
-    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    let (mx, my) = update_pointer(st, win_id, (ev[2], ev[3]), pending_cbs);
+    st.tooltip_pending_id = None; // A press cancels even a newly entered control's tooltip.
     let button = ev[4] & 0xFF;
     st.last_modifiers = (ev[4] >> 8) & 0xFF;
 
@@ -716,10 +727,14 @@ pub(crate) fn wheel_turned(
     ev: &[u32; 5],
     pending_cbs: &mut Vec<PendingCallback>,
 ) {
-    // arg1=dz (signed), arg2=modifiers, arg3=0
+    // arg1=dz (signed), arg2=modifiers, arg3=optional content position
     let dz = ev[2] as i32;
     let modifiers = ev[3];
     st.last_modifiers = modifiers;
+
+    if let Some(point) = libdesktop::wheel::decode(ev[4]) {
+        update_pointer(st, win_id, point, pending_cbs);
+    }
 
     // The control under a resting pointer may be gone, for
     // example after a page was built again.
@@ -755,7 +770,7 @@ pub(crate) fn wheel_turned(
                     if resp.consumed {
                         if !resp.fire_change && cur != target_id {
                             if let Some(cb) = locked_viewport_wheel(
-                                &st.controls, idx, target_id, dz,
+                                st, idx, target_id, dz,
                             ) {
                                 pending_cbs.push(cb);
                             }
@@ -791,36 +806,19 @@ pub(crate) fn wheel_turned(
         }
     } // end `if !consumed` for shift-aware horizontal path
 
-    // If scroll was not consumed (e.g. Canvas), still fire
-    // EVENT_SCROLL on the hovered control so apps that
-    // explicitly subscribe via on_scroll_raw receive the
-    // event. Stash the dz on Canvas controls so they can
-    // read the direction via anyui_canvas_get_wheel.
-    // For backwards-compatibility we ALSO synthesise a
-    // mouse_down with button 2 / 3, which is what older
-    // apps (e.g. surf) listen for.
+    // Older canvases use buttons 2 and 3 for wheel input. Deliver that
+    // fallback only when the canvas has no wheel callback.
     if !consumed {
         if let Some(target_id) = st.hovered {
             if let Some(idx) = control::find_idx(&st.controls, target_id) {
-                // Stash the dz on Canvas controls so apps
-                // can read scroll direction via the
-                // anyui_canvas_get_wheel export.
-                if st.controls[idx].kind() == control::ControlKind::Canvas {
-                    if let Some(cv) =
-                        control::cast_mut::<crate::controls::canvas::Canvas>(
-                            &mut st.controls[idx],
-                            control::ControlKind::Canvas,
-                        )
-                    {
-                        cv.last_wheel_dz = dz;
+                if st.controls[idx].kind() == ControlKind::Canvas {
+                    if let Some(cb) = canvas_wheel(st, idx, dz) {
+                        pending_cbs.push(cb);
+                        return;
                     }
+                } else {
+                    fire_event_callback(&st.controls, target_id, control::EVENT_SCROLL, pending_cbs);
                 }
-                fire_event_callback(
-                    &st.controls,
-                    target_id,
-                    control::EVENT_SCROLL,
-                    pending_cbs,
-                );
                 let button = if dz < 0 { 2u32 } else { 3u32 };
                 let (ax, ay) = control::abs_position(&st.controls, target_id);
                 let local_x = st.last_mouse_x - ax;

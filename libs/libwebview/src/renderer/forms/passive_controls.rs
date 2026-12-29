@@ -104,6 +104,7 @@ impl Renderer {
         h: i32,
     ) {
         self.form_controls.push(FormControl {
+            captures_tab: false,
             control_id,
             node_id,
             kind,

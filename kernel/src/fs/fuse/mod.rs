@@ -43,7 +43,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::sync::mutex::Mutex;
+use crate::sync::{mutex::Mutex, spinlock::Spinlock};
 
 pub mod inode_map;
 
@@ -86,7 +86,10 @@ pub enum FuseError {
 /// blockierende VFS-Calls schlafen legt, bis die passende Reply eintrifft.
 /// Im aktuellen Skelett ist die API polling-basiert.
 pub struct FuseSession {
-    inner: Mutex<SessionInner>,
+    /// Ein Spinlock, also ohne Interrupts: Wartende tragen sich ein und legen
+    /// sich schlafen, Antworten tragen sie aus und wecken sie, jeweils in
+    /// einem Schritt. Dazwischen ginge der Weckruf verloren.
+    inner: Spinlock<SessionInner>,
 }
 
 struct SessionInner {
@@ -106,7 +109,7 @@ impl FuseSession {
     /// Konstruiert eine leere Session.
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(SessionInner {
+            inner: Spinlock::new(SessionInner {
                 queue: Vec::new(),
                 replies: BTreeMap::new(),
                 next_unique: 1,
@@ -142,20 +145,18 @@ impl FuseSession {
     /// `take_reply`-Aufruf konsumiert. Weckt ggf. den wartenden Thread
     /// (siehe [`FuseSession::enqueue_and_wait`]).
     pub fn deliver_reply(&self, reply: PendingReply) -> Result<(), FuseError> {
-        let waiter_tid = {
-            let mut inner = self.inner.lock();
-            if inner.closed {
-                return Err(FuseError::SessionClosed);
-            }
-            inner.replies.insert(reply.unique, reply.body);
-            inner.waiters.remove(&reply.unique)
-        };
+        let mut inner = self.inner.lock();
+        if inner.closed {
+            return Err(FuseError::SessionClosed);
+        }
+        inner.replies.insert(reply.unique, reply.body);
+        let waiter = inner.waiters.remove(&reply.unique);
         #[cfg(not(test))]
-        if let Some(tid) = waiter_tid {
+        if let Some(tid) = waiter {
             crate::task::scheduler::wake_thread(tid);
         }
         #[cfg(test)]
-        let _ = waiter_tid;
+        let _ = waiter;
         Ok(())
     }
 
@@ -173,31 +174,21 @@ impl FuseSession {
     /// werden geweckt — sie erhalten beim Fortsetzen
     /// [`FuseError::SessionClosed`].
     pub fn close(&self) {
-        let tids: Vec<u32> = {
-            let mut inner = self.inner.lock();
-            inner.closed = true;
-            let tids: Vec<u32> = inner.waiters.values().copied().collect();
-            inner.waiters.clear();
-            tids
-        };
-        #[cfg(not(test))]
-        for tid in tids {
+        let mut inner = self.inner.lock();
+        inner.closed = true;
+        while let Some((_, tid)) = inner.waiters.pop_first() {
+            #[cfg(not(test))]
             crate::task::scheduler::wake_thread(tid);
+            #[cfg(test)]
+            let _ = tid;
         }
-        #[cfg(test)]
-        let _ = tids;
     }
 
     /// Enqueue a request and block the current thread until the reply
     /// arrives. Returns the reply body.
     ///
-    /// # Invariante gegen Enqueue/Wake-Race
-    /// Weil `deliver_reply` den Waiter-Eintrag erst nach dem Einfügen der
-    /// Reply entfernt, geht kein Wakeup verloren:
-    /// - Reply kommt **vor** `block_current_thread()` → der Take-Check am
-    ///   Ende erfolgreich, kein Blocking.
-    /// - Reply kommt **nach** `block_current_thread()` → `wake_thread` wird
-    ///   aufgerufen, da der Waiter zu dem Zeitpunkt noch eingetragen ist.
+    /// Prüfen, eintragen und schlafen legen geschehen unter demselben
+    /// Spinlock wie das Eintreffen der Reply und das Wecken.
     pub fn enqueue_and_wait(&self, body: Vec<u8>) -> Result<Vec<u8>, FuseError> {
         let unique = {
             let mut inner = self.inner.lock();
@@ -207,16 +198,10 @@ impl FuseSession {
             let unique = inner.next_unique;
             inner.next_unique = inner.next_unique.wrapping_add(1);
             inner.queue.push(PendingRequest { unique, body });
-            #[cfg(not(test))]
-            {
-                let tid = crate::task::scheduler::current_tid();
-                inner.waiters.insert(unique, tid);
-            }
             unique
         };
 
-        // Loop: check for reply, else block. Spurious wakeups / races
-        // (reply landet zwischen insert+block) sind durch re-check abgefangen.
+        // Ein anderer Weckruf lässt den Eintrag stehen, er wird dann erneuert.
         #[cfg(not(test))]
         loop {
             {
@@ -229,8 +214,10 @@ impl FuseSession {
                     inner.waiters.remove(&unique);
                     return Err(FuseError::SessionClosed);
                 }
+                inner.waiters.insert(unique, crate::task::scheduler::current_tid());
+                crate::task::scheduler::prepare_to_block_current();
             }
-            crate::task::scheduler::block_current_thread();
+            crate::task::scheduler::schedule();
         }
 
         #[cfg(test)]

@@ -5,6 +5,7 @@ mod data;
 mod format;
 mod graph;
 mod graphics;
+mod sensors;
 mod icon_cache;
 mod model;
 mod processes;
@@ -45,6 +46,7 @@ struct AppState {
     mem: MemInfo,
     hw: HwInfo,
     graphics: graphics::Graphics,
+    sensors: sensors::Sensors,
     net_totals: Option<NetTotals>,
     tasks: Vec<TaskEntry>,
     groups: Groups,
@@ -108,6 +110,7 @@ fn main() {
             mem: MemInfo::default(),
             hw,
             graphics: graphics::Graphics::default(),
+            sensors: sensors::Sensors::default(),
             net_totals: None,
             tasks: Vec::new(),
             groups: Groups::default(),
@@ -161,12 +164,13 @@ fn main() {
         .item(15, tr("Network"), 0)
         .item(16, tr("System"), 0)
         .item(17, tr("Graphics"), 0)
+        .item(18, tr("Sensors"), 0)
         .end_menu();
     let menu = ui::MenuBar::set(app().win.id(), mb.build());
     menu.on_item(|e| match e.item_id {
         1 => ui::quit(),
         2 => toggle_pause(),
-        10..=17 => select(app(), ResourceView::from_index((e.item_id - 10) as usize)),
+        10..=18 => select(app(), ResourceView::from_index((e.item_id - 10) as usize)),
         _ => {}
     });
     sample(app());
@@ -270,6 +274,7 @@ fn sample(a: &mut AppState) {
     let now = sys::uptime_ms();
     let elapsed = a.last_ms.map_or(0, |t| now.wrapping_sub(t));
     a.graphics.sample(elapsed);
+    a.sensors.sample(now);
     let before = a.cpu.total_sched_ticks;
     let freq = fetch_cpu(&mut a.cpu);
     let dt = a.cpu.total_sched_ticks.wrapping_sub(before);
@@ -342,6 +347,7 @@ fn render(a: &mut AppState) {
         ResourceView::Network => tr("Throughput and connections").into(),
         ResourceView::System => tr("Hardware and display").into(),
         ResourceView::Graphics => a.graphics.label(),
+        ResourceView::Sensors => tr("Temperatures and fans").into(),
         ResourceView::Overview => tf("{} processes   ·   {} running", &[&a.groups.rows.len(), &a.running]),
     };
     a.subtitle.set_text(&format!("{}   ·   {}", label, suffix));

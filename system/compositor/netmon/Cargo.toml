@@ -12,6 +12,7 @@ dynlink = { path = "../../../libs/dynlink" }
 librender_client = { path = "../../../libs/librender_client" }
 libfont_client = { path = "../../../libs/libfont_client" }
 libkeyring = { path = "../../../libs/libkeyring" }
+libwifipanel = { path = "../../../libs/libwifipanel" }
 
 [profile.dev]
 panic = "abort"

@@ -26,8 +26,10 @@ mod sync {
 }
 mod arch {
     pub mod hal {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        pub static TICKS: AtomicU32 = AtomicU32::new(0);
         pub fn timer_current_ticks() -> u32 {
-            0
+            TICKS.load(Ordering::Relaxed)
         }
         pub fn timer_frequency_hz() -> u64 {
             1000
@@ -164,7 +166,12 @@ fn shared_cnvi_ids_reject_other_radios() {
     for device in [0x51f0, 0x51f1, 0x54f0, 0x7a70, 0x7af0] {
         let mut c = config(device);
         let id = candidate(device, |at| c[at as usize / 4]).unwrap();
-        assert!(identify(id, |at| if at == 0x28 { 0x370 } else { 0x10e000 }).is_err());
+        let radio = |rf| identify(id, |at| if at == 0x28 { 0x370 } else { rf });
+        assert_eq!(radio(0x10d000), Ok(Family::Ax211));
+        // SO with GF and concurrent dual-band is AX411, even when the
+        // subsystem is not one of the known Killer IDs.
+        assert!(radio(0x1010d000).is_err(), "CDB accepted on {device:04x}");
+        assert!(radio(0x10e000).is_err());
         c[11] = 0x16918086;
         assert!(candidate(device, |at| c[at as usize / 4]).is_err());
     }
@@ -515,6 +522,7 @@ fn ax201_client_requires_unambiguous_separate_boot_token() {
     assert!(!preflight::scan_requested("ax201=client"));
 }
 
+static CANCELLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 struct Air(std::sync::atomic::AtomicU64);
 impl wifi::Radio for Air {
     fn scan(&self, id: u64) -> bool {
@@ -527,7 +535,11 @@ impl wifi::Radio for Air {
     fn join(&self, id: u64, _: &wifi::BssInfo, _: &[u8]) -> bool {
         self.scan(id)
     }
-    fn cancel(&self, _: u64) {}
+    fn cancel(&self, id: u64) {
+        assert_eq!(id, self.0.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!wifi::is_connected());
+        CANCELLED.store(id, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The only test that uses the shared management state
@@ -575,4 +587,38 @@ fn a_failed_connection_keeps_its_reason_until_the_next_attempt() {
     join();
     wifi::disconnect();
     assert_eq!(wifi::refusal(), Refusal::None);
+    recovery::exercise(&AIR, &beacon, PEER);
+}
+
+#[path = "wifi_recovery.rs"]
+mod recovery;
+
+#[test]
+fn so_gf_trial_requires_an_explicit_board_and_matching_radio() {
+    assert!(!preflight::trial_only(0x7af0));
+    assert!(preflight::trial_only(0x7f70));
+    assert_eq!(preflight::soc(0x7f70), [4, 500]);
+    let mut pci = config(0x7f70);
+    for board in [0x16718086, 0x16728086] {
+        pci[11] = board;
+        let found = candidate(0x7f70, |a| pci[a as usize / 4]).unwrap();
+        assert!(found.station());
+        let radio = |mac, rf| identify(found, |a| if a == 0x28 { mac } else { rf });
+        assert_eq!(radio(0x370, 0x10d000), Ok(Family::Ax211));
+        for (mac, rf) in [
+            (0x430, 0x10d000),
+            (0x370, 0x1010d000),
+            (0x370, 0x10a000),
+            (0x370, 0x10e000),
+        ] {
+            assert!(radio(mac, rf).is_err());
+        }
+        pci[1] |= 4;
+        assert!(preflight::loader_candidate(0x7f70, |a| pci[a as usize / 4]).is_err());
+        pci[1] &= !4;
+    }
+    for board in [0x16711234, 0x16738086, 0x00908086, 0x16918086] {
+        pci[11] = board;
+        assert!(candidate(0x7f70, |a| pci[a as usize / 4]).is_err());
+    }
 }

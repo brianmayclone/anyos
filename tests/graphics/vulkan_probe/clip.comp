@@ -1,0 +1,13 @@
+#version 450
+// SPDX-License-Identifier: MIT
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform texture2DMS source;
+layout(binding = 1, std430) writeonly buffer Samples { uvec4 pixels[]; };
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    uvec4 values;
+    for (int i = 0; i < 4; ++i)
+        values[i] = packUnorm4x8(texelFetch(source, p, i));
+    pixels[p.y * textureSize(source).x + p.x] = values;
+}

@@ -28,7 +28,7 @@ mod event_target;
 mod fetch;
 mod referrer;
 mod http;
-pub(crate) use http::resolve_from_base;
+pub use http::resolve_from_base;
 pub(crate) mod frame_svg;
 pub(crate) mod selector;
 pub use selector::find_first as query_selector;
@@ -62,12 +62,15 @@ mod lists;
 mod page_scroll;
 mod transformed;
 mod ready;
+mod printing;
+pub use printing::PrintJob;
 mod keyframes;
 mod running;
 mod webapi;
 pub mod websocket;
 pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
+mod viewport;
 mod window;
 pub use window::popups::BrowsingContext;
 mod workers;
@@ -505,7 +508,7 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
         "value" | "src" | "href" | "id" | "name" | "type" | "width" | "height" | "max"
         | "viewBox" | "fill" | "stroke" | "strokeWidth" | "strokeLinecap" | "strokeLinejoin"
         | "xmlns" | "role" | "aria-hidden" | "focusable" | "alt" | "decoding" | "loading"
-        | "target" | "rel" | "title" | "download" => {
+        | "rel" | "title" | "download" => {
             mutations.push(DomMutation::SetAttribute {
                 node_id,
                 name: String::from(key),
@@ -700,6 +703,7 @@ pub(super) fn motion_final_style_value(node_id: i64, property: &str) -> Option<S
 /// captured element cannot keep its JS wrapper or a previous document alive.
 #[derive(Clone, Copy, Default)]
 pub(super) struct MousePointer {
+    pub suppress_mouse: bool,
     pub pressed: bool,
     pub capture: Option<usize>,
 }
@@ -746,6 +750,7 @@ struct DomBridge {
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     popup: Option<window::popups::Page>,
+    printing: printing::Requests,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     /// Documents without a browsing context exist.
     has_documents: bool,
@@ -871,6 +876,7 @@ pub enum DomMutation {
     /// A CSSOM edit invalidates the cascade without touching style text nodes.
     StyleSheetChanged,
     PromoteDialog { node_id: i64 },
+    RememberRadioFocus { node_id: i64 },
     SetAttribute {
         node_id: i64,
         name: String,
@@ -1783,6 +1789,7 @@ pub struct JsRuntime {
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     popup: Option<window::popups::Page>,
+    printing: printing::Requests,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     /// Documents without a browsing context exist.
     has_documents: bool,
@@ -1829,6 +1836,7 @@ pub struct JsRuntime {
     /// The viewport without the scrollbar of the page, as last laid out.
     pub(crate) page_width: i32,
     viewport_height: u32,
+    scale_percent: u32,
     owns_realm: bool,
     native_api_initialized: bool,
     native_api_url: String,
@@ -2133,6 +2141,7 @@ impl JsRuntime {
 
     /// Give a control its default value back.
     pub(crate) fn reset_value(&self, dom: &mut Dom, node_id: usize) {
+        self.reset_input_selection(node_id);
         let Some(control) = self.element_wrappers.get(&(node_id as i64)) else { return };
         match control.get_property(element::DEFAULT_VALUE) {
             JsValue::Undefined => {}
@@ -2315,6 +2324,7 @@ impl JsRuntime {
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
             popup: None,
+            printing: Default::default(),
             parent_messages: None,
             has_documents: false,
             event_listeners: Vec::new(),
@@ -2350,6 +2360,7 @@ impl JsRuntime {
             viewport_width: 1024,
             page_width: 1024,
             viewport_height: 768,
+            scale_percent: 100,
             owns_realm: false,
             native_api_initialized: false,
             native_api_url: String::new(),
@@ -2364,37 +2375,6 @@ impl JsRuntime {
             runtime
         };
         runtime
-    }
-
-    pub fn set_viewport(&mut self, width: u32, height: u32) {
-        let (w, h) = (width.max(1), height.max(1));
-        if (w, h) == (self.viewport_width, self.viewport_height) {
-            return;
-        }
-        self.viewport_width = w;
-        self.page_width = w as i32;
-        self.viewport_height = h;
-        self.intersections.borrow_mut().invalidate();
-        if !self.native_api_initialized {
-            return;
-        }
-        let vm = self.engine.vm();
-        let win = vm.get_global("window");
-        for (key, value) in [("innerWidth", w), ("innerHeight", h)] {
-            win.set_property(key.into(), JsValue::Number(value as f64));
-            vm.set_global(key, JsValue::Number(value as f64));
-        }
-        // Layout may still have the document borrowed. Invoke handlers on
-        // the next timer turn with the new geometry available.
-        if self.timers.len() < MAX_PENDING_TIMERS {
-            let id = self.next_timer_id;
-            self.next_timer_id += 1;
-            self.timers.push(PendingTimer {
-                id, callback: native_fn("viewportResize", dispatch_resize),
-                this_arg: win, args: Vec::new(), delay_ms: 0, repeat: false,
-                elapsed_ms: 0, kind: TimerKind::Ordinary,
-            });
-        }
     }
 
     /// Deliver stylesheet completion on the document's event loop. A link
@@ -2480,19 +2460,8 @@ impl JsRuntime {
     /// `specifier`: the address in the page's import map, or the specifier.
     /// None for a name that stands for nothing.
     pub fn mapped_module(&mut self, dom: &Dom, page_url: &str, referrer: &str, specifier: &str) -> Option<String> {
-        let vm = self.engine.vm();
-        if vm.import_map.is_none() {
-            let mut map = libjs::vm::modules::ImportMap::default();
-            for id in 0..dom.nodes.len() {
-                if dom.tag(id) == Some(Tag::Script)
-                    && dom.attr(id, "type").is_some_and(|kind| kind.trim().eq_ignore_ascii_case("importmap"))
-                {
-                    map.read(vm, &dom.text_content(id), page_url);
-                }
-            }
-            vm.import_map = Some(map);
-        }
-        vm.import_map.as_ref()?.find(referrer, specifier)
+        self.install_import_map(dom, page_url);
+        self.engine.vm().import_map.as_ref()?.find(referrer, specifier)
             .or_else(|| is_prefetchable_module_specifier(specifier).then(|| String::from(specifier)))
             // The address itself holds the script.
             .filter(|address| !address.starts_with("data:"))
@@ -2571,6 +2540,7 @@ impl JsRuntime {
             canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
+            printing: self.printing.clone(),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             has_documents: self.has_documents,
@@ -2660,6 +2630,7 @@ impl JsRuntime {
         self.late = Default::default();
         self.parent_messages = None;
         self.popup = None;
+        self.printing = Default::default();
         self.has_documents = false;
         self.event_listeners.clear();
         self.loading = false;

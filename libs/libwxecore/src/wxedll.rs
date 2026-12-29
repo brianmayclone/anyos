@@ -31,7 +31,6 @@ const WXE_PROCESS_BLOCK_BASE: u64 = 0x0000_7FFE_E000_0000;
 const WXE_PEB_BASE: u64 = 0x0000_7FFE_E000_1000;
 // CRT scratch area inside the process block (must match `task::loader::windows`).
 const WXE_CRT_SCRATCH_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x7000;
-const WXE_ERRNO_ADDR: u64 = WXE_CRT_SCRATCH_BASE;
 const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
 /// Pointers to the command lines, which lie outside the process block.
@@ -527,11 +526,11 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:rmdir" => raw_syscall_stub(0x02b4),
         "win32:file:delete-w" => raw_syscall_stub(0x029a),
         "win32:file:replace-w" => raw_syscall_stub(0x029b),
-        "crt:find-first" => priv_syscall_stub(0x0268),
-        "crt:find-first-w" => priv_syscall_stub(0x0269),
-        "crt:find-next" => priv_syscall_stub(0x026a),
-        "crt:find-next-w" => priv_syscall_stub(0x026b),
-        "crt:find-close" => priv_syscall_stub(0x026c),
+        "crt:find-first" => crt_search_stub(0x0268),
+        "crt:find-first-w" => crt_search_stub(0x0269),
+        "crt:find-next" => crt_search_stub(0x026a),
+        "crt:find-next-w" => crt_search_stub(0x026b),
+        "crt:find-close" => crt_search_stub(0x026c),
         "crt:fwrite" => priv_syscall_stub(0x0231),
         "crt:fputc" => priv_syscall_stub(0x0232),
         "win32:system:info" => priv_syscall_stub(0x0229),
@@ -597,7 +596,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "ucrt:memcmp" => crt_leaf("memcmp"),
         "ucrt:initterm" => initterm_stub(false),
         "ucrt:initterm-e" => initterm_stub(true),
-        "ucrt:errno-ptr" => return_u64(WXE_ERRNO_ADDR),
+        "ucrt:errno-ptr" => crt_leaf("_errno"),
         "ucrt:argc-ptr" => return_u64(WXE_ARGC_ADDR),
         "ucrt:argv-ptr" => return_u64(WXE_ARGV_PTR_ADDR),
         "ucrt:wargv-ptr" => return_u64(WXE_CRT_SCRATCH_BASE + 0x18),
@@ -974,6 +973,13 @@ fn snapshot_step(mode: u8) -> Vec<u8> {
     let mut out = vec![0x41, 0xb8, mode, 0, 0, 0]; // mov r8d, mode
     out.extend_from_slice(&raw_syscall_stub(0x02df));
     out
+}
+
+fn crt_search_stub(id: u32) -> Vec<u8> {
+    let mut code = Vec::new();
+    append_syscall(&mut code, id);
+    code.extend_from_slice(&crt_leaf("crt_search_result"));
+    code
 }
 
 fn raw_syscall_stub(id: u32) -> Vec<u8> {

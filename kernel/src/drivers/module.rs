@@ -8,6 +8,7 @@
 //! The C side of the interface is `drivers/module/include/anyos_module.h`.
 #[path = "../../../drivers/module/image.rs"]
 mod image;
+pub(crate) mod graphics_trial;
 pub(super) mod kept;
 pub(crate) mod device;
 pub(crate) mod host;
@@ -55,12 +56,14 @@ pub fn start(params: &str) {
     let has = |mode: &str| params.split_whitespace().any(|p| p == mode);
     // The text mode has its own sign-in, so it ends a visit.
     let test = if has("setup") { None } else { visit::start(!has("nogui")) };
+    let config = if has("nogui") || has("setup") { None } else { configuration() };
+    let mut local = graphics_trial::begin(params, config.as_deref(), test.is_some());
+    let mut names = config.unwrap_or_default();
     if has("nogui") || has("setup") {
         return;
     }
     // A visit can begin at any time and may bring a driver.
     let prepared = prepared || cfg!(feature = "signed-drivers") && window::prepare();
-    let mut names = shipped();
     // The start menu asks for the full driver of a card, for this start only.
     let chosen = params.split_whitespace().find_map(|p| match p {
         "gpu=i915" => Some("i915"),
@@ -70,8 +73,10 @@ pub fn start(params: &str) {
     });
     // A visit can ask for the same, unless the start menu says something else.
     let test = test.filter(|_| !params.split_whitespace().any(|p| p.starts_with("gpu=")));
+    let test = test.or_else(|| local.as_ref().map(|_| graphics_trial::NAME));
     if let Some(name) = test {
-        crate::serial_println!("driver visit: this start tests {}", name);
+        let source = if local.is_some() { "local graphics trial" } else { "driver visit" };
+        crate::serial_println!("{}: this start tests {}", source, name);
         #[cfg(not(test))]
         {
             crate::drivers::gpu::picture::choose(&format!("gpu={name}"));
@@ -105,7 +110,9 @@ pub fn start(params: &str) {
             crate::serial_println!("Module: invalid name in modules.conf");
             continue;
         }
-        match read(name).and_then(|file| link(&file, Origin::Shipped, |_| Ok(()))) {
+        // Keep the exact module bytes whose digest matched the request.
+        let checked = if name == graphics_trial::NAME { local.take() } else { None };
+        match checked.map_or_else(|| read(name), Ok).and_then(|file| link(&file, Origin::Shipped, |_| Ok(()))) {
             Err(why) => crate::serial_println!("Module {}: {}", name, why),
             Ok(image) => live::start(name, image, Origin::Shipped),
         }
@@ -124,9 +131,22 @@ pub fn start(params: &str) {
 
 /// The names in modules.conf.
 fn shipped() -> Vec<String> {
-    let Ok(list) = crate::fs::vfs::read_file_to_vec("/System/etc/modules.conf") else { return Vec::new() };
+    configuration().unwrap_or_default()
+}
+
+/// An absent file means no configured modules. An unreadable one blocks a local trial.
+fn configuration() -> Option<Vec<String>> {
+    use crate::fs::vfs::{self, FsError};
+    const PATH: &str = "/System/etc/modules.conf";
+    let list = match vfs::read_file_to_vec(PATH) {
+        Ok(list) => list,
+        Err(FsError::NotFound) if matches!(vfs::lstat(PATH), Err(FsError::NotFound)) => {
+            return Some(Vec::new());
+        }
+        Err(_) => return None,
+    };
     let list = String::from_utf8_lossy(&list);
-    list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+    Some(list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect())
 }
 
 /// Links a copy that never runs, to see whether the driver fits. Returns the

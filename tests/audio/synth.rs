@@ -67,3 +67,47 @@ fn ambience_swells_and_goes_away() {
     assert!(m.silent());
     m.ambience(99, rain, 1.0, 0.0);
 }
+
+#[test]
+fn speech_is_heard_as_it_is_and_others_step_back() {
+    let mut m = Mixer::new(3);
+    m.speech.begin();
+    m.speech.add((0..4800).map(|i| if i % 2 == 0 { 9000 } else { -9000 }));
+    m.speech.more = false;
+    m.speech.volume = 0.5;
+    let out = play(&mut m, 0.05);
+    assert_eq!((out[0], out[1], out[2]), (4500, 4500, -4500));
+    assert!(m.speech.speaks() && !m.silent());
+    play(&mut m, 0.1);
+    assert!(!m.speech.speaks());
+    let noise = Ambience { band: (100.0, 4000.0), waves: (0.1, 0.0) };
+    m.ambience(0, noise, 0.5, 0.0);
+    play(&mut m, 3.0);
+    let before = loud(&play(&mut m, 0.5), 0);
+    m.speech.begin();
+    m.speech.add((0..RATE * 2).map(|_| 0));
+    play(&mut m, 1.0);
+    let during = loud(&play(&mut m, 0.5), 0);
+    m.speech.hush();
+    play(&mut m, 1.0);
+    let after = loud(&play(&mut m, 0.5), 0);
+    assert!(during < before * 0.55 && after > before * 0.85, "{before} {during} {after}");
+}
+
+#[test]
+fn speech_waits_and_falls_silent() {
+    let mut m = Mixer::new(4);
+    m.speech.begin();
+    m.speech.add((0..RATE).map(|_| 8000));
+    play(&mut m, 0.1);
+    m.speech.held = true;
+    let left = m.speech.left();
+    assert!(play(&mut m, 0.2).iter().all(|&s| s == 0) && m.speech.left() == left);
+    m.speech.held = false;
+    assert!(loud(&play(&mut m, 0.1), 0) > 7000.0);
+    m.speech.hush();
+    play(&mut m, 0.05);
+    assert_eq!(m.speech.left(), 0);
+    m.speech.add((0..100).map(|_| 8000));
+    assert!(!m.speech.speaks() && play(&mut m, 0.1).iter().all(|&s| s == 0));
+}

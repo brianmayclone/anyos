@@ -276,10 +276,15 @@ pub fn pageout(addr: u64, len: u64) -> Result<usize, swap::SwapError> {
     Ok(count)
 }
 
+/// Frames to leave for fault handling and process teardown under pressure.
+pub(super) fn reserve_frames() -> usize {
+    (physical::total_frames() / 8).min(16384)
+}
+
 /// Bounded scan, before returning to user mode. Avoid reclaiming pages
 /// already validated as part of a kernel copy or while holding VM locks.
 pub fn reclaim_if_low(fault: u64) {
-    let low = (physical::total_frames() / 8).min(16384);
+    let low = reserve_frames();
     let free = physical::free_frame_count();
     if free >= 2 * low {
         return;

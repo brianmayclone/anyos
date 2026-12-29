@@ -120,9 +120,8 @@ static void web_close(Browser *b) {
 static void web_layout(Browser *b) {
     WebView *v = b->web;
     if (!v || !v->controller) return;
-    Rect area = {0, 0, b->area.right - b->area.left, b->area.bottom - b->area.top};
-    if (b->window) METHOD(v->controller, 6, Rect)(v->controller, area);
-    METHOD(v->controller, 4, int)(v->controller, b->window && b->on_web);
+    if (exposed(b)) METHOD(v->controller, 6, Rect)(v->controller, page_bounds(b));
+    METHOD(v->controller, 4, int)(v->controller, exposed(b) && b->on_web);
 }
 // The page moves between the control's window and its helper window, so that it
 // survives while the control is not in place.
@@ -131,7 +130,7 @@ static void web_parent(Browser *b, Hwnd parent) {
     if (v && v->controller && parent) METHOD(v->controller, 22, Hwnd)(v->controller, parent);
 }
 static void web_focus(Browser *b) {
-    if (b->on_web && b->web && b->web->controller) METHOD(b->web->controller, 12, int)(b->web->controller, 0);
+    if (exposed(b) && b->on_web && b->web && b->web->controller) METHOD(b->web->controller, 12, int)(b->web->controller, 0);
 }
 static void web_stop(Browser *b) {
     WebView *v = b->web;

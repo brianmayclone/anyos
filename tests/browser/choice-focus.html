@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Label focus</title>
+<style>body{font:20px sans-serif}div{height:44px}:focus{outline:3px solid blue}pre{font:16px monospace}</style>
+<p>Focus First, click the labels, then the last two controls.</p>
+<div><button id="first">First</button></div>
+<div><input type="radio" name="size" id="a"><label for="a" id="la">Radio label</label></div>
+<div><input type="checkbox" id="b"><label for="b" id="lb">Checkbox label</label></div>
+<div><input type="radio" name="size" id="c">Prevent mouse down</div>
+<div><input type="checkbox" id="d">Prevent click</div>
+<pre id="report">Ready</pre>
+<script>
+const ids=["first","a","b","c","d"];
+let focus="",blur="",click="",changes="";
+function active(){const el=document.activeElement;return el?(el.id||el.tagName):"none"}
+function show(){
+ let state="";
+ for(const id of ids)if(document.getElementById(id).checked)state+=id;
+ document.getElementById("report").textContent=["focus "+focus,"blur "+blur,"click "+click,"change "+changes,"checked "+state,"active "+active()].join("\n");
+}
+document.getElementById("c").addEventListener("mousedown",e=>e.preventDefault());
+document.getElementById("d").addEventListener("click",e=>e.preventDefault());
+for(const id of ids){
+ const item=document.getElementById(id);
+ item.addEventListener("focus",()=>{focus+=id;show()});
+ item.addEventListener("blur",()=>{blur+=id;show()});
+ item.addEventListener("click",()=>{click+=id;setTimeout(show,150)});
+ item.addEventListener("change",()=>{changes+=id;show()});
+}
+show();
+</script>

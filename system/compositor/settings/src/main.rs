@@ -33,8 +33,7 @@ mod page_rdp;
 mod page_sound;
 mod page_update;
 mod single_window;
-#[path = "../../../daemons/rdpd/src/config.rs"]
-mod rdp_config;
+use librdp_config as rdp_config;
 mod types;
 mod zone_map;
 mod zone_picker;

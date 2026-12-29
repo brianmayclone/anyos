@@ -53,6 +53,13 @@ static void drawing(void) {
 static NSEvent *key(NSString *k, NSEventModifierFlags f) { return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:0 windowNumber:0 context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:0]; }
 static void rest(void) {
   Target *t = [Target new]; NSMenu *bar = [[NSMenu alloc] initWithTitle:@""], *file = [[NSMenu alloc] initWithTitle:@"File"]; NSMenuItem *top = [bar addItemWithTitle:@"File" action:NULL keyEquivalent:@""]; top.submenu = file; NSMenuItem *o = [file addItemWithTitle:@"Open" action:@selector(hit:) keyEquivalent:@"o"], *n = [file addItemWithTitle:@"No" action:@selector(hit:) keyEquivalent:@"n"], *S = [file addItemWithTitle:@"Save as" action:@selector(hit:) keyEquivalent:@"S"]; o.target = n.target = S.target = t; n.tag = 99; [file addItem:[NSMenuItem separatorItem]];
+  CHECK(o.preferredImageVisibility == NSMenuItemImageVisibilityAutomatic);
+  o.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+  NSMenuItem *copy = [o copy];
+  CHECK(copy.preferredImageVisibility == NSMenuItemImageVisibilityVisible);
+  o.preferredImageVisibility = NSMenuItemImageVisibilityHidden;
+  CHECK(o.preferredImageVisibility == NSMenuItemImageVisibilityHidden && !o.hidden);
+  CHECK(copy.preferredImageVisibility == NSMenuItemImageVisibilityVisible);
   // A submenu knows the menu above it only as long as it hangs there.
   NSMenu *sub = [[NSMenu alloc] initWithTitle:@"Sub"]; __weak NSMenu *gone;
   @autoreleasepool {

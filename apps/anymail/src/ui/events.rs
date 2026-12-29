@@ -10,7 +10,7 @@ use crate::{
 };
 use super::{
     compose::open_compose, list::{open_column_chooser, select_relative_message},
-    logview, preview::{open_selected, zoom_preview, OpenKind},
+    logview, preview::{open_selected, print_active, zoom, zoom_active, OpenKind},
 };
 use libanyui_client as anyui;
 use libanyui_client::Widget;
@@ -21,6 +21,8 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .menu(t("File"))
         .item_with_icon(1, t("Check Mail"), 0, "refresh")
         .separator()
+        .item_with_keys(34, t("Print…"), &alloc::format!("{}+P", t("Ctrl")), 0)
+        .separator()
         .item(30, t("Settings..."), 0)
         .separator()
         .item(2, t("Quit"), 0)
@@ -28,6 +30,7 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .menu(t("Message"))
         .item_with_icon(10, t("Compose"), 0, "edit")
         .item(11, t("Reply"), 0)
+        .item(32, t("Reply All"), 0)
         .item_with_icon(12, t("Forward message"), 0, "mail-forward")
         .item(19, t("Edit as New"), 0)
         .separator()
@@ -38,6 +41,8 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .item(31, t("Save Attachment..."), 0)
         .item(17, t("Close Tab"), 0)
         .separator()
+        .item(33, t("Move to Archive"), anyui::MENU_FLAG_DISABLED)
+        .separator()
         .item(13, t("Delete"), anyui::MENU_FLAG_DISABLED)
         .end_menu()
         .menu(t("View"))
@@ -46,6 +51,7 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .item(42, t("Layout: List above Preview (no folders)"), 0)
         .item(43, t("Layout: Folders | List (no preview)"), 0)
         .separator()
+        .item(48, t("Inbox Categories"), 0)
         .item(44, t("Columns..."), 0)
         .separator()
         .item(45, t("Zoom In"), 0)
@@ -74,12 +80,19 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
     menu_bar.on_item(|e| match e.item_id {
         1 => on_get_mail(),
         2 => anyui::quit(),
+        34 => print_active(),
         10 => open_compose(ComposeMode::New),
         11 => open_compose(ComposeMode::Reply),
         12 => open_compose(ComposeMode::Forward),
+        32 => open_compose(ComposeMode::ReplyAll),
+        33 => on_archive(),
         13 => on_delete(),
         14 => open_selected(OpenKind::Tab),
-        15 => open_selected(OpenKind::Window),
+        15 => {
+            if !msgview::detach_active_tab() {
+                open_selected(OpenKind::Window);
+            }
+        }
         16 => open_selected(OpenKind::Source),
         17 => {
             msgview::close_active_tab();
@@ -88,10 +101,11 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         19 => open_compose(ComposeMode::EditAsNew),
         31 => save_selected_attachment(),
         40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
+        48 => super::filters::change_categories(!app().filters.categories),
         44 => open_column_chooser(),
-        45 => zoom_preview(10),
-        46 => zoom_preview(-10),
-        47 => zoom_preview(0),
+        45 => zoom_active(10),
+        46 => zoom_active(-10),
+        47 => zoom_active(0),
         20 => open_account_setup(false),
         30 => settings::open(settings::Page::Accounts),
         28 => open_account_add(),
@@ -113,37 +127,16 @@ pub(crate) fn update_delete(a: &crate::state::AppState) {
         && a.selected_msg_idx.is_some_and(|i| i < a.messages.len())
         && !msgview::tab_in_front();
     a.row_menu.set_text(&super::list::row_items(enabled, a.current_folder == "Trash"));
-    a.menu_bar.update_item(13, if enabled { 0 } else { anyui::MENU_FLAG_DISABLED });
+    let flags = if enabled { 0 } else { anyui::MENU_FLAG_DISABLED };
+    a.menu_bar.update_item(13, flags);
+    let archive = if a.current_folder == "Archive" { anyui::MENU_FLAG_DISABLED } else { flags };
+    a.menu_bar.update_item(33, archive);
+    a.mailbar.enable_actions(enabled, archive == 0);
 }
 
 pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
-    app().btn_new.on_click(|_| {
-        open_compose(ComposeMode::New);
-    });
-    app().btn_reply.on_click(|_| {
-        open_compose(ComposeMode::Reply);
-    });
-    app().btn_reply_all.on_click(|_| {
-        open_compose(ComposeMode::ReplyAll);
-    });
-    app().btn_forward.on_click(|_| {
-        open_compose(ComposeMode::Forward);
-    });
-    app().btn_delete.on_click(|_| {
-        on_delete();
-    });
-    app().btn_archive.on_click(|_| {
-        on_archive();
-    });
-    app().btn_getmail.on_click(|_| {
-        on_get_mail();
-    });
-    let mut show_filters = false;
     menu.on_item_click(move |e| match e.index {
-        0 => {
-            show_filters = !show_filters;
-            app().filter_bar.set_visible(show_filters);
-        }
+        0 => super::filters::change_categories(!app().filters.categories),
         1 => on_mark_junk(),
         2 => open_contacts(),
         4 => open_account_add(),
@@ -156,10 +149,13 @@ pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
 
 pub(crate) fn bind_window(win: &anyui::Window) {
     win.on_key_down(|e| {
+        if e.keycode==anyui::KEY_ESCAPE {app().suggestions.hide();return;}
         if e.ctrl() {
             let c = e.char_code;
             if (c == b'c' as u32 || c == b'C' as u32) && !e.shift() {
                 html_view::copy_any_selection();
+            } else if c == b'p' as u32 || c == b'P' as u32 {
+                print_active();
             } else if c == b'n' as u32 || c == b'N' as u32 {
                 open_compose(ComposeMode::New);
             } else if c == b'r' as u32 || c == b'R' as u32 {
@@ -169,7 +165,7 @@ pub(crate) fn bind_window(win: &anyui::Window) {
                     open_compose(ComposeMode::Reply);
                 }
             } else if c == b'f' as u32 || c == b'F' as u32 {
-                app().search_field.focus();
+                app().mailbar.search.focus();
             } else if c == b'm' as u32 || c == b'M' as u32 {
                 on_get_mail();
             } else if c == b'w' as u32 || c == b'W' as u32 {
@@ -178,22 +174,25 @@ pub(crate) fn bind_window(win: &anyui::Window) {
                 msgview::cycle_tab(if e.shift() { -1 } else { 1 });
             } else if c == b'u' as u32 || c == b'U' as u32 {
                 open_selected(OpenKind::Source);
-            } else if c == b'+' as u32 || c == b'=' as u32 {
-                zoom_preview(10);
-            } else if c == b'-' as u32 {
-                zoom_preview(-10);
-            } else if c == b'0' as u32 {
-                zoom_preview(0);
+            } else if let Some(delta) = zoom::key(c) {
+                zoom_active(delta);
             }
         } else {
             let k = e.keycode;
             let c = e.char_code;
-            if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
+            if c == b'r' as u32 || c == b'R' as u32 {
+                open_compose(ComposeMode::Reply);
+            } else if k == anyui::KEY_F5 {
+                on_get_mail();
+            } else if k == anyui::KEY_F2 {
+                open_account_setup(false);
+            } else if msgview::tab_in_front() {
+                // The selected row belongs to the hidden mailbox, not the reader.
+                return;
+            } else if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
                 select_relative_message(1);
             } else if c == b'k' as u32 || c == b'K' as u32 || k == anyui::KEY_UP {
                 select_relative_message(-1);
-            } else if c == b'r' as u32 || c == b'R' as u32 {
-                open_compose(ComposeMode::Reply);
             } else if c == b'a' as u32 || c == b'A' as u32 {
                 on_archive();
             } else if c == b's' as u32 || c == b'S' as u32 {
@@ -209,10 +208,6 @@ pub(crate) fn bind_window(win: &anyui::Window) {
                 open_selected(OpenKind::Tab);
             } else if k == anyui::KEY_DELETE {
                 on_delete();
-            } else if k == anyui::KEY_F5 {
-                on_get_mail();
-            } else if k == anyui::KEY_F2 {
-                open_account_setup(false);
             }
         }
     });

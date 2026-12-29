@@ -93,6 +93,10 @@ pub const STYLE_PLAIN_LIST: u32 = 13;
 pub const STYLE_FLAT: u32 = 14;
 /// Symbol in front of a caption, a `Mark`.
 pub const STYLE_MARK: u32 = 15;
+/// Put the icon after an IconButton caption.
+pub const STYLE_TRAILING_ICON: u32 = 16;
+/// View inset reserved for a soft shadow, in logical pixels.
+pub const STYLE_SHADOW_INSET: u32 = 17;
 
 // ── Orientation constants ───────────────────────────────────────────
 
@@ -171,6 +175,7 @@ struct AnyuiLib {
     clear_children_fn: extern "C" fn(u32),
     destroy_window: extern "C" fn(u32),
     resize_window: extern "C" fn(u32, u32, u32),
+    window_content_position: Option<extern "C" fn(u32, *mut i32, *mut i32)>,
     move_window: extern "C" fn(u32, i32, i32),
     minimize_window: extern "C" fn(u32),
     exit_fullscreen: Option<extern "C" fn(u32)>,
@@ -232,6 +237,10 @@ struct AnyuiLib {
     textfield_set_prefix: extern "C" fn(u32, u32),
     textfield_set_postfix: extern "C" fn(u32, u32),
     textfield_set_password: extern "C" fn(u32, u32),
+    textfield_insert_char: Option<extern "C" fn(u32, u32) -> u32>,
+    radiobutton_set_pass_enter: Option<extern "C" fn(u32, u32) -> u32>,
+    textfield_set_capture_tab: Option<extern "C" fn(u32, u32) -> u32>,
+    deferred_tab: Option<extern "C" fn(u32, u32) -> u32>,
     textfield_set_placeholder: extern "C" fn(u32, *const u8, u32),
     textfield_select_all: extern "C" fn(u32),
     textfield_set_read_only: extern "C" fn(u32, u32),
@@ -367,6 +376,7 @@ struct AnyuiLib {
     set_appearance: Option<extern "C" fn(u32, u32)>,
     timeline_get: Option<extern "C" fn(u32, *mut u64, *mut u64) -> u32>,
     datagrid_take_toggled: Option<extern "C" fn(u32) -> u32>,
+    datagrid_remap_selection: Option<extern "C" fn(u32, *const u32, u32) -> u32>,
     datagrid_set_row_selected: Option<extern "C" fn(u32, u32, u32)>,
     datagrid_set_indent_column: extern "C" fn(u32, u32),
     datagrid_get_click_col: extern "C" fn(u32) -> i32,
@@ -435,6 +445,7 @@ struct AnyuiLib {
     treeview_set_expanded: extern "C" fn(u32, u32, u32),
     treeview_get_expanded: extern "C" fn(u32, u32) -> u32,
     treeview_get_selected: extern "C" fn(u32) -> u32,
+    treeview_drop_node: Option<extern "C" fn(u32) -> u32>,
     treeview_get_hovered: extern "C" fn(u32) -> u32,
     treeview_set_selected: extern "C" fn(u32, u32),
     treeview_clear: extern "C" fn(u32),
@@ -494,6 +505,9 @@ struct AnyuiLib {
     clipboard_get: extern "C" fn(*mut u8, u32) -> u32,
     clipboard_set_html: extern "C" fn(*const u8, u32),
     clipboard_get_html: extern "C" fn(*mut u8, u32) -> u32,
+    clipboard_sequence: Option<extern "C" fn() -> u32>,
+    clipboard_set_uri_list: Option<extern "C" fn(*const u8, u32) -> u32>,
+    clipboard_get_uri_list: Option<extern "C" fn(*mut u8, u32) -> u32>,
     clipboard_set_secret: extern "C" fn(*const u8, u32),
     clipboard_get_marked: extern "C" fn(*mut u8, u32, *mut u32) -> u32,
     // Size/Position query
@@ -577,6 +591,10 @@ pub fn init() -> bool {
         return true;
     }
 
+    // Older libanyui builds assume that the compositor is mapped.
+    if anyos_std::process::desktop() == 0 {
+        return false;
+    }
     let handle = match dl_open("/Libraries/libanyui.so") {
         Some(h) => h,
         None => return false,
@@ -612,6 +630,7 @@ pub fn init() -> bool {
             clear_children_fn: resolve(&handle, "anyui_clear_children"),
             destroy_window: resolve(&handle, "anyui_destroy_window"),
             resize_window: resolve(&handle, "anyui_resize_window"),
+            window_content_position: resolve_optional(&handle, "anyui_window_content_position"),
             move_window: resolve(&handle, "anyui_move_window"),
             minimize_window: resolve(&handle, "anyui_minimize_window"),
             exit_fullscreen: resolve_optional(&handle, "anyui_exit_fullscreen"),
@@ -673,6 +692,10 @@ pub fn init() -> bool {
             textfield_set_prefix: resolve(&handle, "anyui_textfield_set_prefix"),
             textfield_set_postfix: resolve(&handle, "anyui_textfield_set_postfix"),
             textfield_set_password: resolve(&handle, "anyui_textfield_set_password"),
+            textfield_insert_char: resolve_optional(&handle, "anyui_textfield_insert_char"),
+            radiobutton_set_pass_enter: resolve_optional(&handle, "anyui_radiobutton_set_pass_enter"),
+            textfield_set_capture_tab: resolve_optional(&handle, "anyui_textfield_set_capture_tab"),
+            deferred_tab: resolve_optional(&handle, "anyui_deferred_tab"),
             textfield_set_placeholder: resolve(&handle, "anyui_textfield_set_placeholder"),
             textfield_select_all: resolve(&handle, "anyui_textfield_select_all"),
             textfield_set_read_only: resolve(&handle, "anyui_textfield_set_read_only"),
@@ -810,6 +833,7 @@ pub fn init() -> bool {
             set_appearance: resolve_optional(&handle, "anyui_set_appearance"),
             timeline_get: resolve_optional(&handle, "anyui_timeline_get"),
             datagrid_take_toggled: resolve_optional(&handle, "anyui_datagrid_take_toggled"),
+            datagrid_remap_selection: resolve_optional(&handle, "anyui_datagrid_remap_selection"),
             datagrid_set_row_selected: resolve_optional(&handle, "anyui_datagrid_set_row_selected"),
             datagrid_set_indent_column: resolve(&handle, "anyui_datagrid_set_indent_column"),
             datagrid_get_click_col: resolve(&handle, "anyui_datagrid_get_click_col"),
@@ -902,6 +926,7 @@ pub fn init() -> bool {
             treeview_set_expanded: resolve(&handle, "anyui_treeview_set_expanded"),
             treeview_get_expanded: resolve(&handle, "anyui_treeview_get_expanded"),
             treeview_get_selected: resolve(&handle, "anyui_treeview_get_selected"),
+            treeview_drop_node: resolve_optional(&handle, "anyui_treeview_drop_node"),
             treeview_get_hovered: resolve(&handle, "anyui_treeview_get_hovered"),
             treeview_set_selected: resolve(&handle, "anyui_treeview_set_selected"),
             treeview_clear: resolve(&handle, "anyui_treeview_clear"),
@@ -960,6 +985,9 @@ pub fn init() -> bool {
             clipboard_get: resolve(&handle, "anyui_clipboard_get"),
             clipboard_set_html: resolve(&handle, "anyui_clipboard_set_html"),
             clipboard_get_html: resolve(&handle, "anyui_clipboard_get_html"),
+            clipboard_sequence: resolve_optional(&handle, "anyui_clipboard_sequence"),
+            clipboard_set_uri_list: resolve_optional(&handle, "anyui_clipboard_set_uri_list"),
+            clipboard_get_uri_list: resolve_optional(&handle, "anyui_clipboard_get_uri_list"),
             clipboard_set_secret: resolve(&handle, "anyui_clipboard_set_secret"),
             clipboard_get_marked: resolve(&handle, "anyui_clipboard_get_marked"),
             // Size/Position query
@@ -1001,7 +1029,9 @@ pub fn init() -> bool {
             tabbar_set_tab_icon: resolve(&handle, "anyui_tabbar_set_tab_icon"),
             _handle: handle,
         };
-        (lib.init)();
+        if (lib.init)() == 0 {
+            return false;
+        }
         LIB = Some(lib);
     }
 
@@ -2373,56 +2403,8 @@ pub fn get_modifiers() -> u32 {
     modifiers
 }
 
-// ══════════════════════════════════════════════════════════════════════
-//  Clipboard API
-// ══════════════════════════════════════════════════════════════════════
-
-/// Copy text to the system clipboard.
-pub fn clipboard_set(text: &str) {
-    (lib().clipboard_set)(text.as_ptr(), text.len() as u32);
-}
-
-/// Copy a byte slice to the system clipboard.
-pub fn clipboard_set_bytes(data: &[u8]) {
-    (lib().clipboard_set)(data.as_ptr(), data.len() as u32);
-}
-
-/// Attach an HTML version to the text just copied with [`clipboard_set`].
-/// Rich text editors paste it formatted; other apps keep seeing the text.
-/// Images may be embedded as `data:` URIs (up to 16 MB).
-pub fn clipboard_set_html(html: &str) {
-    (lib().clipboard_set_html)(html.as_ptr(), html.len() as u32);
-}
-
-/// HTML version of the current clipboard text, if its source provided one.
-pub fn clipboard_get_html() -> Option<alloc::string::String> {
-    let need = (lib().clipboard_get_html)(core::ptr::null_mut(), 0) as usize;
-    if need == 0 {
-        return None;
-    }
-    let mut buf = alloc::vec![0u8; need];
-    let got = (lib().clipboard_get_html)(buf.as_mut_ptr(), need as u32) as usize;
-    buf.truncate(got.min(need));
-    Some(alloc::string::String::from_utf8_lossy(&buf).into_owned())
-}
-
-/// Get text from the system clipboard into a buffer.
-/// Returns the number of bytes written, or 0 if clipboard is empty.
-pub fn clipboard_get(buf: &mut [u8]) -> u32 {
-    (lib().clipboard_get)(buf.as_mut_ptr(), buf.len() as u32)
-}
-
-/// Copy a text that clipboard histories must leave out, such as a password.
-pub fn clipboard_set_secret(text: &[u8]) {
-    (lib().clipboard_set_secret)(text.as_ptr(), text.len() as u32);
-}
-
-/// Like [`clipboard_get`], and whether the text must not be kept.
-pub fn clipboard_get_marked(buf: &mut [u8]) -> (u32, bool) {
-    let mut secret = 0;
-    let len = (lib().clipboard_get_marked)(buf.as_mut_ptr(), buf.len() as u32, &mut secret);
-    (len, secret != 0)
-}
+mod clipboard;
+pub use clipboard::*;
 
 // ══════════════════════════════════════════════════════════════════════
 //  Theme API

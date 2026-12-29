@@ -693,6 +693,7 @@ int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
     if (msg == 0x81 || msg == 1) return msg == 0x81;
     if (msg == 0x46) return 0;
     if (msg == 0x47) return placed(hwnd, PTR(l));
+    if (msg == 0xf1 && w <= 1) wxe_radio_tab_stop(hwnd, w); // BM_SETCHECK
     if (msg == 0x87) return wxe_button_dialog_code(hwnd); // WM_GETDLGCODE
     if (msg == 0x449 && wxe_richedit_target(hwnd)) return edit_stream_in(hwnd, w, PTR(l)); // EM_STREAMIN
     if (msg == 0x170 || msg == 0x171)
@@ -798,20 +799,27 @@ static int push_mnemonic(u32 window, u32 key) {
     return 0;
 }
 
+#include "dialog_arrows.h"
+
 static int dialog_key(u32 window, const u32 *msg) {
     if (msg[1] == 0x106 && dialog_for(window))
         return push_mnemonic(window, msg[2]);
     if (msg[1] != 0x100)
         return 0;
     u32 key = msg[2], target = msg[0];
-    if (key != 9 && key != 13 && key != 27)
+    if (key != 9 && key != 13 && key != 27 && (key < 0x25 || key > 0x28))
         return 0;
     Session *s = dialog_for(window);
     if (s && target == window && s->focus && wxe_dialog_target(window, s->focus))
         target = s->focus;
+    if ((key == 9 || key >= 0x25) && target == window) {
+        u32 focus = GetFocus();
+        if (focus && wxe_dialog_target(window, focus)) target = focus;
+    }
     DialogProc proc = window_proc(target);
     int code = proc && proc != forward ? proc(target, 0x87, key, U(msg)) :
                wxe_button_dialog_code(target); // WM_GETDLGCODE
+    if (key >= 0x25) return radio_arrow(window, target, key, code);
     if ((code & 4) || (key == 9 && (code & 2)))
         return 0; // DLGC_WANTALLKEYS / DLGC_WANTTAB
     if (key == 9) {

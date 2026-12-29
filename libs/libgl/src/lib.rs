@@ -1197,11 +1197,20 @@ pub extern "C" fn glGetAttribLocation(program: GLuint, name: *const GLchar) -> G
 /// Bind an attribute to a specific location.
 #[no_mangle]
 pub extern "C" fn glBindAttribLocation(program: GLuint, index: GLuint, name: *const GLchar) {
+    if index as usize >= state::MAX_VERTEX_ATTRIBS {
+        ctx().set_error(GL_INVALID_VALUE);
+        return;
+    }
     if name.is_null() { return; }
     let name_str = unsafe { cstr_to_str(name) };
     let c = ctx();
     if let Some(p) = c.shaders.get_program_mut(program) {
-        p.attrib_bindings.push((alloc::string::String::from(name_str), index as i32));
+        // Change only the requested binding. The linked locations stay valid until relink.
+        if let Some((_, location)) = p.attrib_bindings.iter_mut().find(|(n, _)| n == name_str) {
+            *location = index as i32;
+        } else {
+            p.attrib_bindings.push((alloc::string::String::from(name_str), index as i32));
+        }
     }
 }
 

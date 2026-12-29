@@ -169,6 +169,7 @@ struct Touch {
 pub(crate) struct Fingers {
     pad: Pad,
     touch: Option<Touch>,
+    palm: bool,
     rest: i32,
     /// Buttons of the surface and of the stick
     surface: u8,
@@ -181,7 +182,7 @@ pub(crate) type Event = (i32, i32, i32, u8);
 
 impl Fingers {
     pub fn new(pad: Pad) -> Self {
-        Self { pad, touch: None, rest: 0, surface: 0, keys: 0, stick: 0 }
+        Self { pad, touch: None, palm: false, rest: 0, surface: 0, keys: 0, stick: 0 }
     }
 
     fn buttons(&self) -> u8 {
@@ -219,9 +220,14 @@ impl Fingers {
         let y = i32::from(low.1) | i32::from(p[1] >> 4) << 8 | i32::from(p[3] & 0x20) << 7;
         let here = (x.clamp(self.pad.low.0, self.pad.high.0), self.pad.high.1 - y.clamp(self.pad.low.1, self.pad.high.1));
         let size = (self.pad.high.0 - self.pad.low.0, self.pad.high.1 - self.pad.low.1);
+        // A palm cancels a tap. Its edge can look like a new finger
+        // before pressure falls, so ignore motion until the contact ends.
+        if width >= 13 || self.palm {
+            self.touch = None;
+            self.palm = pressure >= STAYS;
+        }
         let fingers = match width {
-            // The palm
-            13.. => 0,
+            _ if self.palm => 0,
             _ if pressure < if self.touch.is_some() { STAYS } else { ARRIVES } => 0,
             0 => 2,
             1 => 3,

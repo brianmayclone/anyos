@@ -181,6 +181,12 @@ void *ak_acpi(const char signature[4], unsigned n, size_t *bytes);
  * can still be running then. */
 void ak_backlight(uint32_t (*get)(void), int (*set)(uint32_t percent));
 
+/* The temperature of a graphics card in 0.1 degrees Celsius, edge or whole
+ * chip, no hot spot. pci is domain << 16 | bus << 8 | slot << 3 | function.
+ * Never sleeps. The value is dropped if it is not plausible and forgotten after
+ * 20 seconds, so report again before that. Do not wake a sleeping card for it. */
+void ak_gpu_temperature(uint32_t pci, int32_t decicelsius);
+
 /* The driver can bring this card back after the computer has slept without
  * power (S3). Both may sleep. Applications stand still. suspend returns 0 when
  * the card is ready for it. resume always follows, also when suspend failed or

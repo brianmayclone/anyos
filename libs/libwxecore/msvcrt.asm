@@ -20,6 +20,27 @@ bits 64
     %pop
 %endmacro
 
+%define TEB_ERRNO 0x810             ; Same private offset as the PE32 CRT
+function _errno
+    mov rax,[gs:0x30]              ; NtTib.Self
+    add rax,TEB_ERRNO
+    ret
+endfunction
+
+function crt_search_result
+    cmp rax,-1
+    jne .done
+    mov ecx,[gs:0x68]              ; LastError, unknown errors map to EINVAL
+    cmp ecx,18                     ; file, path, end -> ENOENT (2)
+    ja .invalid
+    lea rdx,[rel .errors]
+    movzx ecx,byte [rdx+rcx]
+    mov [gs:TEB_ERRNO],ecx
+.done: ret
+.invalid: mov dword [gs:TEB_ERRNO],22
+    ret
+.errors: db 22,22,2,2,24,13,22,22,12,22,22,22,22,22,22,22,22,22,2 ; 4,5,8 -> EMFILE,EACCES,ENOMEM
+endfunction
 ; Ordinary C nonlocal returns, using the Win64 256-byte _JUMP_BUFFER.
 ; Frame is preserved for ABI consumers. There is no SEH unwind pass here.
 function _setjmp
@@ -276,8 +297,7 @@ function _get_stream_buffer_pointers
     xor eax,eax
     ret
 .invalid:
-    mov rax,0x7ffee0007000          ; WXE_ERRNO_ADDR
-    mov dword [rax],22
+    mov dword [gs:TEB_ERRNO],22
     mov eax,22
     ret
 endfunction

@@ -227,3 +227,21 @@ fn multibyte_character_literals_preserve_following_tokens() {
         TokenKind::CharLit('🦀'), TokenKind::Lifetime(_)
     ]));
 }
+
+#[test]
+fn string_literals_preserve_unicode_scalars() {
+    assert_eq!(
+        lex(r##""ä\n中🦀" r#"ä\n中🦀"#"##),
+        vec![
+            TokenKind::StringLit("ä\n中🦀".into()),
+            TokenKind::StringLit(r"ä\n中🦀".into()),
+        ]
+    );
+}
+
+#[test]
+fn malformed_escape_does_not_break_the_next_token() {
+    let tokens = lex(r#""\ä" ;"#);
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(tokens[1], TokenKind::Semi);
+}

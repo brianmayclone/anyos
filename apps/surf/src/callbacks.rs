@@ -10,16 +10,17 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Preserve viewport coordinates across a JS worker handoff. Canvas rows can
-/// be recycled or their last mouse position overwritten before it returns.
-#[derive(Clone, Copy)]
-pub(crate) struct CanvasInput {
-    ctrl_id: u32,
-    point: (i32, i32, i32),
-    down: Option<bool>,
-    time: u32,
-    /// What the page looked like, see `WebView::scroll_mark`.
-    mark: i32,
+use crate::pointer::{Action, CanvasInput};
+
+pub(crate) fn leave_page(index: usize) {
+    if let Some(tab) = crate::state().tabs.get_mut(index) {
+        // Drop any deferred field Tab even if we switch back before JS returns.
+        tab.pending_keys.retain(|event| matches!(event,
+            crate::keyboard::PageInput::Control(_, _, libwebview::ControlInput::Text | libwebview::ControlInput::Blur, _)));
+        tab.webview.cancel_space_press();
+        tab.pending_pointer.leave_page();
+        drain_pointer(index);
+    }
 }
 
 pub(crate) fn drain_pointer(index: usize) {
@@ -30,20 +31,25 @@ pub(crate) fn drain_pointer(index: usize) {
         let st = crate::state();
         let Some(tab) = st.tabs.get_mut(index) else { return };
         if st.active_tab != index {
-            tab.pending_pointer.clear();
-            return;
+            tab.pending_pointer.leave_page();
         }
         if tab.js_worker_busy {
             return;
         }
+        let prefix = tab.pending_pointer.take_key_prefix();
+        if prefix > 0 {
+            crate::keyboard::drain_prefix(index, prefix);
+            continue;
+        }
         let Some(input) = tab.pending_pointer.pop_front() else { return };
         let (x, y, scroll) = input.point;
         let scroll = tab.webview.scroll_since(scroll, input.mark);
-        if let Some(down) = input.down {
-            if down {
-                tab.webview.set_press_time(input.time);
-            }
-            let activate = tab.webview.mouse_button_click_target(x, y, scroll, down);
+        if input.action == Action::Cancel {
+            tab.webview.cancel_primary_pointer(x, y, scroll);
+            crate::ensure_anim_timer();
+        } else if let Action::Button(buttons) = input.action {
+            if buttons != 0 { tab.webview.cancel_space_press(); }
+            let activate = tab.webview.primary_pointer_target(x, y, scroll, buttons, input.time);
             crate::ensure_anim_timer();
             if let Some(target) = activate {
                 handle_page_click(input.ctrl_id, Some(((x, y, scroll), target)));
@@ -69,29 +75,37 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
         }
         return;
     }
-    if matches!(_event_type, ui::EVENT_MOUSE_MOVE | ui::EVENT_MOUSE_DOWN | ui::EVENT_MOUSE_UP | ui::EVENT_CLICK) {
+    if matches!(_event_type, ui::EVENT_BLUR | ui::EVENT_MOUSE_MOVE | ui::EVENT_MOUSE_DOWN | ui::EVENT_MOUSE_UP | ui::EVENT_CLICK) {
         let st = crate::state();
         let index = st.active_tab;
         let tab = &mut st.tabs[index];
-        if let Some(point) = tab.webview.canvas_viewport_point(ctrl_id) {
-            let down = match _event_type {
+        if _event_type == ui::EVENT_BLUR {
+            tab.webview.cancel_space_press();
+            if tab.js_worker_busy && tab.pending_keys.len() < 256 {
+                tab.pending_keys.push(crate::keyboard::PageInput::CancelSpace);
+            }
+        }
+        let sample = tab.webview.canvas_viewport_pointer(ctrl_id);
+        if _event_type == ui::EVENT_BLUR || (_event_type == ui::EVENT_MOUSE_UP && sample.is_none()) {
+            if tab.pending_pointer.cancel_for(ctrl_id) {
+                drain_pointer(index);
+                return;
+            }
+        } else if let Some((point, mask)) = sample {
+            let action = match _event_type {
                 ui::EVENT_CLICK => return,
-                ui::EVENT_MOUSE_DOWN => {
-                    ui::Control::from_id(ctrl_id).focus();
-                    Some(true)
-                }
-                ui::EVENT_MOUSE_UP => Some(false),
-                _ => None,
+                ui::EVENT_MOUSE_DOWN if mask != 0 => Action::Button(mask),
+                ui::EVENT_MOUSE_DOWN => Action::Cancel,
+                ui::EVENT_MOUSE_UP => Action::Button(0),
+                _ => Action::Move,
             };
-            let input = CanvasInput { ctrl_id, point, down, time: anyos_std::sys::uptime_ms(), mark: tab.webview.scroll_mark() };
-            let pending = &mut tab.pending_pointer;
-            if down.is_none() && pending.back().is_some_and(|p| p.down.is_none()) {
-                pending.pop_back();
-            }
-            if pending.len() >= 128 {
-                pending.clear();
-            }
-            pending.push_back(input);
+            let input = CanvasInput {
+                ctrl_id, point, action,
+                keys_before: if _event_type == ui::EVENT_MOUSE_DOWN { tab.pending_keys.len() } else { 0 },
+                time: anyos_std::sys::uptime_ms(),
+                mark: tab.webview.scroll_mark(),
+            };
+            tab.pending_pointer.enqueue(input);
             drain_pointer(index);
             return;
         }

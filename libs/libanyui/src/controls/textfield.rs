@@ -9,6 +9,7 @@ pub struct TextField {
     pub(crate) read_only: bool,
     pub(crate) focused: bool,
     pub(crate) password_mode: bool,
+    pub(crate) capture_tab: bool,
     pub(crate) placeholder: Vec<u8>,
 
     /// Optional prefix icon code (rendered at left edge).
@@ -39,6 +40,7 @@ impl TextField {
             read_only: false,
             focused: false,
             password_mode: false,
+            capture_tab: false,
             placeholder: Vec::new(),
             prefix_icon: None,
             postfix_icon: None,
@@ -50,6 +52,31 @@ impl TextField {
             dragging: false,
             max_length: 0,
         }
+    }
+
+    pub(crate) fn insert_char(&mut self, ch: char) -> bool {
+        let (start, end) = self.selection_range();
+        if ch.is_control() || self.read_only
+            || (self.max_length > 0
+                && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8()
+                    > self.max_length)
+        {
+            return false;
+        }
+        self.delete_selection();
+        let pos = self.cursor_pos.min(self.text_base.text.len());
+        let mut utf8 = [0; 4];
+        for (i, &byte) in ch.encode_utf8(&mut utf8).as_bytes().iter().enumerate() {
+            self.text_base.text.insert(pos + i, byte);
+        }
+        self.cursor_pos = pos + ch.len_utf8();
+        self.sel_anchor = self.cursor_pos;
+        self.ensure_cursor_visible();
+        true
+    }
+
+    pub(crate) fn captures_tab(&self) -> bool {
+        self.capture_tab && self.get_event_callback(crate::control::EVENT_KEY).is_some()
     }
 
     pub(crate) fn select_all(&mut self) {
@@ -634,6 +661,11 @@ impl Control for TextField {
         let shift = modifiers & MOD_SHIFT != 0;
         let ctrl = modifiers & MOD_CTRL != 0;
 
+        // Decide before focus traversal, even when more keys are already queued.
+        if keycode == KEY_TAB && modifiers & !MOD_SHIFT == 0 && self.captures_tab() {
+            return EventResponse::CONSUMED;
+        }
+
         // Ctrl+A: select all.
         if ctrl && (char_code == b'a' as u32 || char_code == b'A' as u32) {
             self.sel_anchor = 0;
@@ -705,24 +737,7 @@ impl Control for TextField {
 
         // Printable character input.
         if let Some(ch) = char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control()) {
-            let (start, end) = self.selection_range();
-            if self.read_only
-                || (self.max_length > 0
-                    && self.text_base.text.len().saturating_sub(end - start) + ch.len_utf8()
-                        > self.max_length)
-            {
-                return EventResponse::CONSUMED;
-            }
-            self.delete_selection();
-            let pos = self.cursor_pos.min(self.text_base.text.len());
-            let mut utf8 = [0; 4];
-            for (i, &byte) in ch.encode_utf8(&mut utf8).as_bytes().iter().enumerate() {
-                self.text_base.text.insert(pos + i, byte);
-            }
-            self.cursor_pos = pos + ch.len_utf8();
-            self.sel_anchor = self.cursor_pos;
-            self.ensure_cursor_visible();
-            return EventResponse::CHANGED;
+            return if self.insert_char(ch) { EventResponse::CHANGED } else { EventResponse::CONSUMED };
         }
 
         if keycode == KEY_BACKSPACE {

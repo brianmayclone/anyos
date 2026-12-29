@@ -105,6 +105,7 @@ struct Location {
 mod columns;
 mod selection;
 mod copying;
+mod clipboard;
 use libdesktop::label;
 use libfiles::{transfers, volumes};
 mod unc;
@@ -365,8 +366,7 @@ struct AppState {
     /// Path of the file whose name is being edited
     rename_from: String,
     // Clipboard for file copy/paste
-    clip_files: Vec<String>,
-    clip_is_cut: bool,
+    clipboard: clipboard::Files,
     // Copy/move operation state
     copying: Option<copying::Operation>,
 }
@@ -805,6 +805,7 @@ fn copy_path(idx: usize) {
 
 fn copy_path_text(path: &str) {
     let s = app();
+    s.clipboard.cancel();
     ui::clipboard_set(path);
     s.sb_sel_label.set_text(i18n::t("Path copied"));
 }
@@ -1225,45 +1226,33 @@ fn transfer_to(moving: bool) {
 }
 
 fn copy_selected() {
-    let indices = get_selected_indices();
-    if indices.is_empty() {
-        return;
-    }
-    let s = app();
-    s.clip_files.clear();
-    for &idx in &indices {
-        if idx < s.entries.len() {
-            let name = s.entries[idx].name_str();
-            s.clip_files.push(build_full_path(&s.cwd, name));
-        }
-    }
-    s.clip_is_cut = false;
-    let msg = if s.clip_files.len() == 1 {
-        String::from(i18n::t("Copied"))
-    } else {
-        i18n::tf("{} items copied", &[&(s.clip_files.len())])
-    };
-    s.sb_sel_label.set_text(&msg);
+    put_selection(false);
 }
 
 fn cut_selected() {
-    let indices = get_selected_indices();
-    if indices.is_empty() {
-        return;
-    }
+    put_selection(true);
+}
+
+fn put_selection(cut: bool) {
+    let names = selection::names();
+    if names.is_empty() { return; }
     let s = app();
-    s.clip_files.clear();
-    for &idx in &indices {
-        if idx < s.entries.len() {
-            let name = s.entries[idx].name_str();
-            s.clip_files.push(build_full_path(&s.cwd, name));
-        }
-    }
-    s.clip_is_cut = true;
-    let msg = if s.clip_files.len() == 1 {
-        String::from(i18n::t("Item cut"))
+    let paths: Vec<_> = names.iter().map(|name| build_full_path(&s.cwd, name)).collect();
+    s.clipboard.cancel();
+    let ok = if cut {
+        s.clipboard.cut(ui::clipboard_sequence(), paths)
     } else {
-        i18n::tf("{} items cut", &[&(s.clip_files.len())])
+        clipboard::encode(&paths).is_some_and(|list| {
+            ui::clipboard_set_uri_list(&list) && ui::clipboard_uri_list().as_ref() == Some(&list)
+        })
+    };
+    let msg = match (ok, cut, names.len()) {
+        (false, true, _) => String::from(i18n::t("Move failed")),
+        (false, false, _) => String::from(i18n::t("Copy failed")),
+        (_, true, 1) => String::from(i18n::t("Item cut")),
+        (_, false, 1) => String::from(i18n::t("Copied")),
+        (_, true, n) => i18n::tf("{} items cut", &[&n]),
+        (_, false, n) => i18n::tf("{} items copied", &[&n]),
     };
     s.sb_sel_label.set_text(&msg);
 }
@@ -1279,18 +1268,23 @@ fn refuse_read_only(path: &str) -> bool {
 
 fn paste_entry() {
     let s = app();
-    if s.clip_files.is_empty() {
+    if s.copying.is_some() { return; }
+    let sequence = ui::clipboard_sequence();
+    let Some((sources, moving)) = s.clipboard.sources(sequence, ui::clipboard_uri_list) else {
+        s.sb_sel_label.set_text(i18n::t("Nothing to paste"));
+        return;
+    };
+    let dest_dir = s.cwd.clone();
+    if refuse_read_only(&dest_dir) || moving && sources.iter().any(|path| refused(path)) { return; }
+    if sources.iter().any(|path| fs::lstat(path, &mut [0; 7]) != 0) {
+        s.sb_sel_label.set_text(i18n::t("Paste failed"));
+        return;
+    }
+    if !s.clipboard.unchanged(sequence, ui::clipboard_sequence()) {
         s.sb_sel_label.set_text(i18n::t("Nothing to paste"));
         return;
     }
-
-    let sources = s.clip_files.clone();
-    let is_cut = s.clip_is_cut;
-    let dest_dir = s.cwd.clone();
-
-    if s.copying.is_some() || refuse_read_only(&dest_dir) { return; }
-    if is_cut && sources.iter().any(|path| refused(path)) { return; }
-    copying::start(sources, dest_dir, is_cut);
+    copying::start(sources, dest_dir, moving);
 }
 
 fn confirm_delete() {
@@ -1453,12 +1447,7 @@ fn apply_rename() {
         return;
     }
 
-    // Update clipboard paths if the renamed file was in the clipboard
-    for p in s.clip_files.iter_mut() {
-        if p.as_str() == old_path.as_str() {
-            *p = new_path.clone();
-        }
-    }
+    s.clipboard.renamed(&old_path, &new_path);
 
     close_rename();
     if folder == s.cwd {
@@ -3056,8 +3045,7 @@ fn main() {
             rename_field,
             rename_active: false,
             rename_from: String::new(),
-            clip_files: Vec::new(),
-            clip_is_cut: false,
+            clipboard: clipboard::Files::default(),
             copying: None,
         });
     }

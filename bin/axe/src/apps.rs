@@ -222,6 +222,8 @@ pub struct Record {
     pub code: u64,
     pub signer: String,
     pub digest: String,
+    /// Only filled from the verified base APK, never persisted in the record.
+    pub internet: bool,
     /// Number of APKs beside the first one.
     pub parts: usize,
 }
@@ -238,6 +240,7 @@ impl Record {
             text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('=')).map(String::from)
         };
         let record = Self {
+            internet: false,
             id: get("id")?,
             title: get("title")?,
             version: get("version")?,
@@ -348,7 +351,7 @@ pub fn hand_over(id: &str, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 /// Replace a file only by its complete successor.
-fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
+pub(crate) fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
     let part = format!("{path}.part");
     if info(&part).is_some() && fs::unlink(&part) != 0 {
         return Err("The app could not be saved.".into());
@@ -422,6 +425,7 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     let mut prepared = Prepared {
         size,
         record: Record {
+            internet: false,
             title: id.clone(),
             version: version.chars().filter(|c| !c.is_control()).take(40).collect(),
             code: app.manifest.code,
@@ -522,7 +526,7 @@ pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
 
 /// The record of an app whose package is still what was installed.
 pub fn verified(id: &str) -> Result<Record> {
-    let record = find(id).ok_or("This app is not installed.")?;
+    let mut record = find(id).ok_or("This app is not installed.")?;
     let package = native(&package_file(id));
     if record.parts >= MAX_APKS || info(&part_file(&package, record.parts + 1)).is_some() {
         return Err(DAMAGED.into());
@@ -545,6 +549,7 @@ pub fn verified(id: &str) -> Result<Record> {
     {
         return Err("The app was changed after its installation. Install it again.".into());
     }
+    record.internet = checked.manifest.internet;
     Ok(record)
 }
 

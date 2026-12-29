@@ -1,10 +1,13 @@
+mod casts;
 mod closures;
 mod compare;
 mod instance;
+mod iteration;
 mod patterns;
 mod question;
 mod try_into;
 mod slices;
+mod vectors;
 
 use crate::prelude::*;
 use anyos_std::collections::HashMap;
@@ -540,9 +543,14 @@ impl<'a> MirBuilder<'a> {
         values
     }
 
-    /// Whether this names a function with a body, and not the constructor of a type.
+    /// Functions and compiler intrinsics may also return structs.
     fn is_function(&self, callee: &HirExpr) -> bool {
-        let known = |definition: &DefId| self.typeck.fn_sigs.contains_key(definition);
+        let known = |definition: &DefId| {
+            self.typeck.fn_sigs.contains_key(definition)
+                || self.resolve.intrinsic_fns.get(definition).is_some_and(|path| {
+                    crate::lang_items::PRELUDE_VALUES.iter().any(|item| item.full_path == path)
+                })
+        };
         matches!(self.get_expr_ty(callee), TyKind::FnDef(definition, _) if known(&definition))
             || self.resolve.resolutions.get(&callee.id).is_some_and(known)
     }
@@ -553,7 +561,7 @@ impl<'a> MirBuilder<'a> {
         callee: &HirExpr,
         path: &HirPath,
     ) -> Option<(DefId, usize)> {
-        let variant_name = path.segments.last()?.ident;
+        let variant_name = self.resolve.variant_name(callee.id, path)?;
 
         if let Some(&variant_def_id) = self.resolve.resolutions.get(&callee.id) {
             if let Some(&enum_def_id) = self.resolve.variant_to_enum.get(&variant_def_id) {
@@ -1460,7 +1468,7 @@ impl<'a> MirBuilder<'a> {
                         },
                         _ => self.lower_expr(arg),
                     };
-                    arg_ops.push(arg_op);
+                    arg_ops.push(self.snapshot_repeat_value(callee, i, arg, arg_op));
                 }
 
                 // Check for &T -> &dyn Trait coercion at call site
@@ -1872,13 +1880,7 @@ impl<'a> MirBuilder<'a> {
                 Operand::Copy(self.index_place(base, index, expr.span))
             }
 
-            HirExprKind::Cast(inner, _ty) => {
-                let op = self.lower_expr(inner);
-                let ty = self.get_expr_ty(expr);
-                let tmp = self.alloc_temp(ty.clone(), expr.span);
-                self.emit_assign(Place::local(tmp), Rvalue::Cast(op, ty), expr.span);
-                Operand::Copy(Place::local(tmp))
-            }
+            HirExprKind::Cast(inner, _ty) => self.lower_cast(expr, inner),
 
             HirExprKind::Paren(inner) => self.lower_expr(inner),
             HirExprKind::Unsafe(block) => {
@@ -1899,14 +1901,12 @@ impl<'a> MirBuilder<'a> {
 
                 // Handle .len() on arrays
                 let method_str = self.interner.resolve(*method_name).to_string();
+                if self.typeck.primitive_conversions.contains(&expr.id)
+                    || (method_str == "cast" && args.is_empty() && matches!(recv_ty, TyKind::RawPtr(..)))
+                {
+                    return self.lower_cast(expr, recv);
+                }
                 if let TyKind::RawPtr(inner, _) = &inner_ty {
-                    if method_str == "cast" && args.is_empty() && matches!(recv_ty, TyKind::RawPtr(..)) {
-                        let value = self.lower_expr(recv);
-                        let ty = self.get_expr_ty(expr);
-                        let dest = Place::local(self.alloc_temp(ty.clone(), expr.span));
-                        self.emit_assign(dest.clone(), Rvalue::Cast(value, ty), expr.span);
-                        return Operand::Copy(dest);
-                    }
                     if method_str == "is_null" && args.is_empty() {
                         let recv_op = self.lower_expr(recv);
                         let ty = self.get_expr_ty(expr);
@@ -2607,105 +2607,7 @@ impl<'a> MirBuilder<'a> {
                         self.current_block = loop_exit;
                     }
                     _ => {
-                        // Iterator-based for loop:
-                        // Desugar `for pat in iterable { body }` to:
-                        //   let mut __iter = iterable.into_iter();  // or just iterable
-                        //   loop {
-                        //     match __iter.next() {
-                        //       Some(val) => { let pat = val; body; }
-                        //       None => break;
-                        //     }
-                        //   }
-                        let iter_op = self.lower_expr(iter);
-                        let iter_ty = self.get_expr_ty(iter);
-
-                        // Store iterator in a local
-                        let iter_local = self.alloc_temp(iter_ty.clone(), expr.span);
-                        self.locals[iter_local.0].mutability = Mutability::Mut;
-                        self.emit_assign(Place::local(iter_local), Rvalue::Use(iter_op), expr.span);
-
-                        // Determine element type from typeck's pattern binding when available.
-                        // The `for` expression itself has type `()`, so using its expression type
-                        // here would collapse iterator item payloads to Unit in MIR.
-                        let elem_ty = match pat {
-                            HirPattern::Ident(hir_id, _, _, _, _) => self
-                                .resolve
-                                .resolutions
-                                .get(hir_id)
-                                .and_then(|def_id| self.typeck.local_types.get(def_id))
-                                .cloned()
-                                .unwrap_or_else(|| self.get_expr_ty(expr)),
-                            _ => self.get_expr_ty(expr),
-                        };
-
-                        let loop_header = self.push_block();
-                        let loop_body = self.push_block();
-                        let loop_exit = self.push_block();
-                        self.terminate(Terminator::Goto(loop_header));
-
-                        // Loop header: call .next() on iterator
-                        self.current_block = loop_header;
-
-                        // Call next() — result is an Option-like enum (discriminant + value)
-                        let next_result_ty =
-                            TyKind::Tuple(vec![TyKind::Int(IntTy::I64), elem_ty.clone()]);
-                        let next_result = self.alloc_temp(next_result_ty.clone(), expr.span);
-
-                        // Emit method call: __iter.next()
-                        let next_sym = self.interner.intern("next");
-                        let next_block = self.push_block();
-                        self.terminate(Terminator::Call {
-                            func: Operand::Constant(Constant {
-                                ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
-                                value: ConstValue::MethodRef(next_sym),
-                            }),
-                            args: vec![Operand::Ref(Place::local(iter_local), Mutability::Mut)],
-                            dest: Place::local(next_result),
-                            target: next_block,
-                        });
-                        self.current_block = next_block;
-
-                        // Read discriminant of the Option result
-                        let disc = self.alloc_temp(TyKind::Int(IntTy::I64), expr.span);
-                        self.emit_assign(
-                            Place::local(disc),
-                            Rvalue::Discriminant(Place::local(next_result)),
-                            expr.span,
-                        );
-
-                        // SwitchInt: 0 = Some (has value), 1 = None (done)
-                        self.terminate(Terminator::SwitchInt {
-                            operand: Operand::Copy(Place::local(disc)),
-                            targets: vec![(0, loop_body)],
-                            default: loop_exit,
-                        });
-
-                        // Body block: extract value from Some, bind to pattern
-                        self.current_block = loop_body;
-                        self.loop_stack.push((loop_header, loop_exit));
-
-                        // Extract field 1 (the value inside Some)
-                        if let HirPattern::Ident(hir_id, sym, _, _, _) = pat {
-                            let local = self.alloc_local(elem_ty.clone(), Some(*sym), expr.span);
-                            if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                                self.var_map.insert(def_id, local);
-                            }
-                            self.emit_assign(
-                                Place::local(local),
-                                Rvalue::Use(Operand::Copy(Place {
-                                    local: next_result,
-                                    projections: vec![Projection::Field(1)],
-                                })),
-                                expr.span,
-                            );
-                        }
-
-                        let _ = self.lower_block(body);
-                        self.loop_stack.pop();
-
-                        // Back edge
-                        self.terminate(Terminator::Goto(loop_header));
-                        self.current_block = loop_exit;
+                        self.lower_iterator_loop(expr, pat, iter, body);
                     }
                 }
                 Operand::Constant(Constant {
@@ -3106,7 +3008,7 @@ impl<'a> MirBuilder<'a> {
                     }
 
                     if let Some(enum_def_id) = self.resolve.variant_to_enum.get(def_id).copied() {
-                        let variant_name = path.segments.last().unwrap().ident;
+                        let variant_name = self.resolve.variant_name(expr.id, path).unwrap();
                         if let Some(idx) = self
                             .typeck
                             .enum_variants
@@ -3279,7 +3181,7 @@ impl<'a> MirBuilder<'a> {
             return None;
         };
         let enum_def_id = *enum_def_id;
-        let variant_name = path.segments.last()?.ident;
+        let variant_name = self.resolve.variant_name(expr.id, path)?;
         let idx = self
             .typeck
             .enum_variants

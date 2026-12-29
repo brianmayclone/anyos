@@ -133,8 +133,18 @@ Diese Tests treffen keine Aussage über 3D oder Videokodierung.
 
 Nennt die Firmware den Besitzer des Bildes nicht, sucht anyOS die Karte, in deren
 Speicherbereich das Bild liegt. Findet es keine, zeigt ein neutraler Treiber das Bild in
-seiner einen Größe, ohne eine Karte anzufassen. Den zweiten Grafikchip eines Notebooks
-legt der Startmenüpunkt „Second graphics chip asleep“ (`gpu=rest`) in den PCI-Zustand D3.
+seiner einen Größe, ohne eine Karte anzufassen. Für einen unbenutzten zweiten Grafikchip
+kann der Startmenüpunkt „Second graphics chip asleep“ (`gpu=rest`) D3hot anfordern.
+Dafür muss die Firmware den Bildbesitzer nennen. Der Kernel überspringt aktive,
+gebundene und gemeinsam genutzte Karten. Er prüft die PCI-Fähigkeiten und
+liest nach dem Abschalten des Busmasters das Befehlsregister zurück.
+Bei PCIe liest der Kernel anschließend nochmals die Kennung der PCIe-Fähigkeit
+und den Gerätestatus. Stehen noch Transaktionen aus, entfällt der Wechsel
+nach D3hot. Ist der Status unlesbar oder hat sich die Kennung geändert,
+unterbleiben weitere Schreibzugriffe.
+Bleibt sie in D0, stellt der Kernel das ursprüngliche Befehlsregister nur bei
+unveränderter Gerätekennung, PM-Kopfzeile und bestätigtem Befehlswert wieder her.
+Eine Antwort von `0xffff` bestätigt keinen Schlafzustand.
 Ganz stromlos wird er dadurch nicht, denn dafür müsste ACPI die Leitung abschalten.
 [`two_cards.py`](../tests/drivers/two_cards.py) prüft beides mit nachgebildeten Chips eines
 Dell Precision 7520.
@@ -159,6 +169,81 @@ den Treiberstand und die verfügbaren Speicher- und Aktivitätswerte.
 Übertragene Bytes und eingereichte Befehlsgruppen pro Sekunde ergeben
 keine prozentuale GPU-Auslastung. Für Grafik, Speicher, Kodierung und
 Dekodierung bleiben fehlende Hardwaremesswerte als nicht verfügbar markiert.
+
+### Diagnose der zweiten Grafikkarte
+
+Der Startparameter `gpu=peek` protokolliert einmalig den Zustand der Grafikkarten
+nach dem Start der Treibermodule. Er muss der einzige `gpu=`-Parameter sein.
+Die Diagnose schreibt weder PCI-Konfiguration noch Kartenregister. Sie erteilt
+keine Freigabe für einen Wechsel des Stromzustands. Der normale Start und
+`gpu=rest` bleiben getrennt von dieser Prüfung.
+
+Bei unbekanntem Bildbesitzer, gebundenen Treibern, Verwendung als Rendergerät,
+auf Bus 0 und am Bildbesitzer selbst entfällt die Abfrage. Für eine weitere
+VGA- oder 3D-Karte liest die Diagnose an Funktion 0 den PCI-Stromzustand
+auch bei eingeschaltetem Busmaster oder weiteren Funktionen am Steckplatz.
+Die beiden Stichproben müssen auch bei Position und Inhalt der PM- und
+PCIe-Köpfe übereinstimmen. Bei übereinstimmenden Werten erscheint `later_pm=D0`, `later_pm=D1`, `later_pm=D2` oder
+`later_pm=D3hot`. Bei fehlenden oder widersprüchlichen Daten, unbekanntem Aufbau
+der PCI-Fähigkeiten, aktivem MSI oder MSI-X oder ausstehenden PCIe-Transfers
+erscheint `later_pm=unknown`. Das gilt auch für ausgelassene Abfragen.
+
+Die Eignungsprüfung läuft zuerst. Der danach getrennt gelesene Wert
+`later_pm` kann bei einem Zustandswechsel bereits abweichen. Er zeigt weder den Verbrauch noch
+den späteren Zustand beim Wechsel auf Akku. Die zusätzliche Prüfung auf
+Eignung für D3hot bleibt auf das Modell der Quadro M2200 (`10de:1436`)
+ohne weitere Funktion am Steckplatz beschränkt.
+`bus master` bedeutet, dass die Karte auf den Speicher zugreifen darf. Ob
+tatsächlich ein Auftrag läuft, ist damit offen. Auch `D0 idle sample only`
+ist nur eine Momentaufnahme. Vor D3hot müssen unter anderem die Besitzrechte
+bis zum Aufwecken gesichert und die Abhängigkeiten der Plattform geprüft sein.
+
+Die Hostprobe in `tests/drivers/gpu_idle.rs` läuft mit `rustc --edition 2021 --test`.
+Für die VM-Probe in `tests/drivers/gpu_idle.py` bezeichnet `--build` die gemeinsame
+UEFI-Basis und `--flat` den flachen Testkernel. Für `--loader` eine private
+Testkopie des UEFI-Loaders bauen, deren Eintrag für die Taste V die Parameter
+`verbose gpu=peek` übergibt. Mit `--nvme --output DIR` starten.
+Ohne `--loader` läuft die Gegenprobe mit unverändertem Startmenü.
+
+Mit dem Diagnose-Loader und `--multifunction` setzt die Probe das
+Multifunktionsbit von Funktion 0. Sie erwartet `shared device later_pm=D0`
+und beim Bildbesitzer `later_pm=unknown`. Das Modell stellt keine zweite
+Funktion bereit. Die Probe erfasst MMIO-Zugriffe und prüft, dass bei
+gefülltem seriellem Protokoll kein Schreibzugriff auf PMCSR erfolgt.
+
+Mit `--multifunction --hdmi` ersetzt das Modell die M2200 durch
+`10de:28e0` (3D) und ergänzt `10de:22be` (HD Audio) als Funktion 1
+am selben Steckplatz. Die Prüfung erwartet für die GPU weiterhin
+`shared device later_pm=D0`. Der HDA-Controller meldet keinen Codec.
+Die Probe prüft dessen Rücksetzung und Abschaltung der Befehlsringe.
+Sie liefert keine Aussage zu HDMI-Ton oder zum Verbrauch eines Notebooks.
+
+Für die Gegenprobe mit demselben Funktionspaar die Loaderkopie mit
+`verbose gpu=rest` wählen und `--rest --multifunction --hdmi` setzen.
+Beide Funktionen müssen im PCI-Protokoll stehen. Die Meldung
+`GPU rest: 01:00.0 10de:28e0 skipped (shared device)` benennt die
+ausgeschlossene Grafikkarte. Sie muss in D0 bleiben. Die Meldung
+`no other PCI display function` ist für den Fall vorgesehen, dass neben
+dem bekannten Bildbesitzer keine weitere PCI-Grafikfunktion erkannt wurde.
+Die Option `--pcie` prüft einen tatsächlichen Umschaltversuch und ist
+deshalb nur für die Einzelkarte vorgesehen.
+
+Die Gegenprobe mit einer Grafikkarte mit `--rest --primary-only` und dem privaten
+`gpu=rest`-Loader startet ohne zusätzliche PCI-Grafikkarte. Sie verlangt
+genau eine VGA-Funktion `1234:1111`. Deren PCI-Adresse muss mit dem
+GOP-Besitzer und dem Grafikeintrag nach der Prüfung übereinstimmen.
+Der Steckplatz hängt von der virtuellen Maschine ab.
+
+Für die gesonderte D3hot-Probe im Modell `verbose gpu=rest` in der privaten
+Loaderkopie verwenden und `--rest` angeben. Die Probe erfasst die Zugriffe auf
+das Energiezustandsregister ab Beginn der seriellen Ausgabe. Die Fehlerfälle
+simuliert `rustc --edition 2021 --test tests/drivers/gpu_rest.rs -o gpu_rest`
+mit anschließendem Aufruf von `./gpu_rest`. Für die zweite PCIe-Prüfung
+`tests/drivers/gpu_pending.rs` entsprechend übersetzen und starten.
+In der VM ergänzt `--rest --pcie clear` das Modell um einen freien PCIe-Endpunkt.
+Mit `--rest --pcie pending` meldet er erst beim Abschalten des Busmasters
+eine ausstehende Transaktion. Diese Prüfungen erlauben keine
+Aussage zur Leistungsaufnahme eines Notebooks.
 
 ### AMD
 

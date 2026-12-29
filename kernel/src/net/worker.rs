@@ -6,6 +6,7 @@
 //! on computers without the old interrupt lines the others can be silent too.
 use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
 use crate::task::scheduler::sleep_until;
+use core::sync::atomic::Ordering::Relaxed;
 
 /// How often to look: seldom, and often for a while after a frame that nobody
 /// had announced.
@@ -30,6 +31,11 @@ impl Pace {
 pub extern "C" fn run() {
     let mut pace = Pace { quick: 0 };
     loop {
+        let taken = super::recover(crate::task::scheduler::has_ended);
+        if taken != 0 {
+            super::health::TAKEN_BACK.fetch_add(taken as u32, Relaxed);
+            crate::serial_println!("  Network: a program ended while it received, reception goes on");
+        }
         let found = super::poll_primary_rx();
         // Acknowledgements and repeated segments are due as well.
         super::maintain(&super::namespace::current());

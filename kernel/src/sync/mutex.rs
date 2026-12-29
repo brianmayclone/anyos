@@ -81,7 +81,7 @@ impl<T> Mutex<T> {
 
     #[cold]
     fn wait(&self) -> MutexGuard<'_, T> {
-        let me = crate::task::scheduler::pinned_current_tid() + 1;
+        let me = crate::task::scheduler::current_tid() + 1;
         let mut attempts = 0u32;
         loop {
             let now = crate::arch::hal::timer_current_ticks() as u32;
@@ -117,7 +117,7 @@ impl<T> Mutex<T> {
         if self.owner.load(Ordering::Relaxed) != 0 {
             return None;
         }
-        let tid = crate::task::scheduler::pinned_current_tid();
+        let tid = crate::task::scheduler::current_tid();
         self.owner.compare_exchange(0, u64::from(tid) + 1, Ordering::Acquire, Ordering::Relaxed)
             .ok().map(|_| MutexGuard { mutex: self })
     }

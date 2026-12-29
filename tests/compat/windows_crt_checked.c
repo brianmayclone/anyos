@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The CRT functions with checked arguments that Visual C++ 2015 programs import.
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 typedef uint32_t U;
@@ -18,6 +19,65 @@ static int same(const char *a, const char *b) {
     while (*a && *a == *b) ++a, ++b;
     return *a == *b;
 }
+// Exercise the narrow UCRT entry point with the target ABI's va_list.
+static int checked_print(char *out, size_t capacity, const char *format, ...) {
+    GET(int, __stdio_common_vsprintf_s, uint64_t, char *, size_t, const char *, void *, va_list);
+    CHECK(60, __stdio_common_vsprintf_s);
+    va_list args;
+    va_start(args, format);
+    int result = __stdio_common_vsprintf_s(0, out, capacity, format, 0, args);
+    va_end(args);
+    return result;
+}
+
+static void general_format(void) {
+    // At precision three, rounding 999.5 changes the notation.
+    static const char expected[] = "2.5 0.0001 1e-05 1E+03 2.50 1e+01";
+    char out[sizeof(expected) + 1];
+    out[sizeof(expected) - 1] = out[sizeof(expected)] = '!';
+    int n = checked_print(out, sizeof(expected), "%g %g %g %.*G %#.3g %.0g",
+                          2.5, 0.0001, 0.00001, 3, 999.5, 2.5, 12.0);
+    CHECK(61, n == (int)sizeof(expected) - 1);
+    CHECK(62, !out[sizeof(expected) - 1] && same(out, expected) && out[sizeof(expected)] == '!');
+    // Five bytes hold the digits and exponent, but leave no room for NUL.
+    GET(int *, _errno, void);
+    CHECK(63, _errno);
+    int *error = _errno();
+    CHECK(64, error);
+    *error = 0;
+    out[0] = out[5] = '!';
+    CHECK(65, checked_print(out, 5, "%g", 0.00001) == -1);
+    CHECK(66, !out[0] && out[5] == '!' && *error == 34);
+}
+
+static int checked_scan(const char *src, size_t count, const char *format, ...) {
+    GET(int, __stdio_common_vsscanf, uint64_t, const char *, size_t, const char *, void *, va_list);
+    CHECK(70, __stdio_common_vsscanf);
+    va_list args;
+    va_start(args, format);
+    int result = __stdio_common_vsscanf(0, src, count, format, 0, args);
+    va_end(args);
+    return result;
+}
+
+static void bounded_numbers(void) {
+    // The same digits give different values when the exponent is outside
+    // the counted input or beyond the individual field width.
+    static const char input[] = "16.0 -2.5e2";
+    struct { float value; U guard; } single = {0, 0xa5a5a5a5};
+    struct { double value; U guard; } real = {0, 0x5a5a5a5a};
+    int used = -1;
+    CHECK(71, checked_scan(input, 9, "%f %lf%n", &single.value, &real.value, &used) == 2);
+    CHECK(72, single.value == 16.0f && real.value == -2.5 && used == 9);
+    CHECK(73, checked_scan(input, sizeof(input) - 1, "%*f %lf%n", &real.value, &used) == 1);
+    CHECK(74, real.value == -250.0 && used == 11);
+    CHECK(75, checked_scan(input, sizeof(input) - 1, "%*f %4lf%n", &real.value, &used) == 1);
+    CHECK(76, real.value == -2.5 && used == 9);
+    CHECK(77, checked_scan("8.5 icon", 8, "%f %lf", &single.value, &real.value) == 1);
+    CHECK(78, single.value == 8.5f && real.value == -2.5);
+    CHECK(79, single.guard == 0xa5a5a5a5 && real.guard == 0x5a5a5a5a);
+}
+
 void start(void) {
     crt = LoadLibraryA("ucrtbase.dll");
     CHECK(1, crt);
@@ -109,5 +169,7 @@ void start(void) {
 #else
     (void)count;
 #endif
+    general_format();
+    bounded_numbers();
     ExitProcess(0);
 }

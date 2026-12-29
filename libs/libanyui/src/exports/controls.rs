@@ -586,6 +586,7 @@ pub extern "C" fn anyui_set_focus(id: ControlId) {
     }
     // Focus the new control
     if let Some(idx) = control::find_idx(&st.controls, id) {
+        crate::event_loop::deferred::focus_changed(st, id);
         st.controls[idx].handle_focus();
         st.focused = Some(id);
     }
@@ -624,8 +625,8 @@ pub extern "C" fn anyui_get_size(id: ControlId, out_w: *mut u32, out_h: *mut u32
 
 /// Get the position of a control. Returns via out pointers.
 ///
-/// For Window controls, this returns the **compositor-owned frame
-/// position** (physical pixels) cached in the matching `CompWindow`
+/// For windows keep returning the position as reported (content at creation,
+/// frame after a move). Use anyui_window_content_position for a stable origin
 /// rather than `controls[].base().x/y`. Reasons:
 ///
 /// 1. The window-frame position is owned by the compositor (drag,
@@ -650,7 +651,7 @@ pub extern "C" fn anyui_get_position(id: ControlId, out_x: *mut i32, out_y: *mut
                 .iter()
                 .position(|&w| w == id)
                 .and_then(|wi| st.comp_windows.get(wi))
-                .map(|cw| (cw.frame_x, cw.frame_y))
+                .map(|cw| cw.origin.reported())
                 .unwrap_or((ctrl.base().x, ctrl.base().y))
         } else {
             (ctrl.base().x, ctrl.base().y)
@@ -684,4 +685,19 @@ pub extern "C" fn anyui_get_abs_position(id: ControlId, out_x: *mut i32, out_y: 
             *out_y = y;
         }
     }
+}
+
+/// Let the window handle Enter while Space still selects the radio button.
+#[no_mangle]
+pub extern "C" fn anyui_radiobutton_set_pass_enter(id: ControlId, enabled: u32) -> u32 {
+    let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) else {
+        return 0;
+    };
+    let Some(radio) = control::cast_mut::<controls::radio_button::RadioButton>(
+        ctrl, ControlKind::RadioButton,
+    ) else {
+        return 0;
+    };
+    radio.pass_enter = enabled != 0;
+    1
 }

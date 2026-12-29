@@ -148,6 +148,14 @@ impl network::NetworkDriver for Card {
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
         out.extend(self.0.rx.lock().drain(..));
     }
+    fn health(&self) -> Option<crate::net::health::ChipHealth> {
+        Some(crate::net::health::ChipHealth {
+            interrupts: self.0.domain.line.count.load(Ordering::Relaxed),
+            unread: self.0.rx.lock().len() as u32,
+            unsent: self.0.tx.lock().len() as u32,
+            ..Default::default()
+        })
+    }
 }
 pub(super) fn quarantine(domain: &Domain) {
     let nic = NICS.lock().iter().copied().find(|n| core::ptr::eq(&n.domain, domain));

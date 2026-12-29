@@ -1102,66 +1102,13 @@ pub(super) fn matches_name(pattern: &str, name: &str) -> bool {
     pat.trim_matches('*').is_empty()
 }
 
-fn write_crt_entry(entry: &crate::fs::file::DirEntry, out: u64, wide: bool) -> Option<()> {
-    let mut buf = [0u8; 560];
-    buf[0] = (flags(entry.file_type, entry.mode, entry.dos_attrs) & !FILE_ATTRIBUTE_NORMAL) as u8;
-    buf[8..32].fill(0xff); // directory entries do not carry timestamps
-    buf[32..40].copy_from_slice(&entry.size.to_le_bytes());
-    let size = if wide {
-        for (pair, unit) in buf[40..558]
-            .chunks_exact_mut(2)
-            .zip(entry.name.encode_utf16())
-        {
-            pair.copy_from_slice(&unit.to_le_bytes());
-        }
-        560
-    } else {
-        let len = entry.name.len().min(259);
-        buf[40..40 + len].copy_from_slice(&entry.name.as_bytes()[..len]);
-        304
-    };
-    helpers::copy_to_user_bytes(out, &buf[..size], size).then_some(())
-}
+mod crt_search;
 
 pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
-    let pd = current_process_pd()?;
-    let wide = matches!(op, CRT_FIND_FIRST_W | CRT_FIND_NEXT_W);
-    if op == CRT_FIND_FIRST || op == CRT_FIND_FIRST_W {
-        let path = dos_path_to_native(&read_wxe_string(arg, wide)?)?;
-        let mut search = search_entries(&path).ok()?;
-        write_crt_entry(&search.next()?, out, wide)?;
-        let mut table = WXE_PROCESSES.lock();
-        let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.crt_searches;
-        let i = slots
-            .iter()
-            .position(Option::is_none)
-            .unwrap_or(slots.len());
-        if i >= 32 {
-            return None;
-        }
-        if i == slots.len() {
-            slots.push(None);
-        }
-        slots[i] = Some(search);
-        return Some(CRT_HANDLE + i as u64);
-    }
-    let i = arg.checked_sub(CRT_HANDLE)? as usize;
-    let mut table = WXE_PROCESSES.lock();
-    let slot = table
-        .iter_mut()
-        .find(|p| p.pd == pd)?
-        .crt_searches
-        .get_mut(i)?;
-    if op == CRT_FIND_CLOSE {
-        let search = slot.take()?;
-        drop(table);
-        drop(search);
-    } else {
-        let entry = slot.as_mut()?.next()?;
-        drop(table);
-        write_crt_entry(&entry, out, wide)?;
-    }
-    Some(0)
+    // The table guard in run has gone out of scope before touching the TEB.
+    crt_search::run(op, arg, out).map_err(|error| {
+        write_user_u32(last_error_address(), error);
+    }).ok()
 }
 
 /// The path of something that a program makes, changes or removes.
@@ -1341,6 +1288,10 @@ pub(super) fn make_directory(name: &str, requested: Option<u16>) -> Result<u64, 
     // Programs create a path level by level and rely on 183 for the levels that
     // exist, also below a folder in which they may not create anything.
     let refused = || if path != WXE_DRIVE_C_ROOT && vfs::stat(&path).is_ok() { 183u32 } else { 5 };
+    if vfs::protected::setup_adds(&path) {
+        return vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Create(requested))
+            .map(|_| 1).map_err(file_error);
+    }
     let inherited = checked_parent(&path, true, true)
         .map_err(|e| if matches!(e, FsError::NotFound) { 3 } else { refused() })?;
     if requested.is_some() {
@@ -1467,7 +1418,11 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
     if name.is_empty() {
         return Err(3);
     }
-    let path = edit_path(&name, false)?;
+    let path = valid_path(&name)?;
+    let setup = vfs::protected::setup_adds(&path);
+    if !setup {
+        may_edit(&path, false)?;
+    }
     let mut buf = [0u8; 512];
     let len = crate::task::scheduler::current_thread_cwd(&mut buf);
     if path.as_bytes().eq_ignore_ascii_case(&buf[..len]) {
@@ -1478,6 +1433,10 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
         FsError::NotADirectory => 267,
         _ => file_error(e),
     };
+    if setup {
+        return vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Remove)
+            .map(|_| 1).map_err(removal_error);
+    }
     let stat = vfs::stat(&path).map_err(removal_error)?;
     if stat.is_symlink {
         return Err(5);

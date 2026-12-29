@@ -208,3 +208,25 @@ With `--wire`, the guest also sends a 4096-byte pattern through the virtual
 NIC to an IPv6 echo server bound to host loopback. Both endpoints check
 the bytes. Look for `IPV6_WIRE_OK` and `IPV6_SCOPED_OK` in `verify.log`.
 Omit `--wire` to run with restricted networking and skip the host echo.
+
+## Programs that end while they receive
+
+Whoever polls the network delivers the frames of all programs. A program that
+is ended in the middle of that must not take the network with it.
+`ended_receiver.py` ends four receiving programs in each round and then asks
+for a file again. It reports how often the receive worker took over.
+
+```sh
+python3 tests/network/ended_receiver.py --build build --nic e1000 --rounds 500
+```
+
+## Endurance
+
+`soak.py` sends and receives for 15 minutes with pauses of 5 to 130 seconds
+in between. The first transfer after each pause has to work at once, and every
+byte is compared. Adapters: `virtio-net-pci`, `e1000`, `e1000e`, `igb`,
+`pcnet`, `rtl8139`. No emulator has a RTL8168, so this says nothing about it.
+
+```sh
+python3 tests/network/soak.py --build build --nic e1000e
+```

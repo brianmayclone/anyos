@@ -137,10 +137,16 @@ void start(void) {
     uint16_t name[32];
     CHECK(GetClassNameW(list, name, 32) == 13 && same(name, L"SysListView32"));
 
+    // A report control can ask its header how many columns to remove
+    // before inserting the first one.
+    const U empty_header = SendMessageW(list, 0x101f, 0, 0);
+    CHECK(empty_header && SendMessageW(empty_header, 0x1200, 0, 0) == 0);
+    CHECK(SendMessageW(list, 0x101f, 0, 0) == empty_header);
+
     // Columns
     CHECK(column(0, L"Name", 150) == 0 && column(1, L"Size", 80) == 1 && column(2, L"Date", 90) == 2);
     header = SendMessageW(list, 0x101f, 0, 0);
-    CHECK(header && SendMessageW(header, 0x1200, 0, 0) == 3);
+    CHECK(header == empty_header && SendMessageW(header, 0x1200, 0, 0) == 3);
     CHECK(GetClassNameW(header, name, 32) == 11 && same(name, L"SysHeader32"));
     Column got = {.mask = 7, .text = name, .capacity = 32};
     CHECK(SendMessageW(list, 0x105f, 1, (U)&got) && got.width == 80 && same(name, L"Size"));
@@ -234,11 +240,20 @@ void start(void) {
     CHECK(DestroyWindow(list) && deleted == 40 && !lost);
     closing = 0;
 
+    // An empty icon view needs no header until it switches to report view.
+    list = CreateWindowExW(0, L"SysListView32", NULL, 0x50000000, 0, 0, 400, 300, owner, 9, 0, NULL);
+    CHECK(list && !SendMessageW(list, 0x101f, 0, 0));
+    SendMessageW(list, 0x108e, 1, 0);
+    header = SendMessageW(list, 0x101f, 0, 0);
+    CHECK(header && SendMessageW(header, 0x1200, 0, 0) == 0);
+    CHECK(DestroyWindow(list));
+
     // The program keeps the items of a virtual list
     list = 0, asked = 0;
     list = CreateWindowExW(0, L"SysListView32", NULL, 0x50001001, 0, 0, 400, 300, owner, 8, 0, NULL);
     CHECK(list && column(0, L"Name", 150) == 0 && column(1, L"Size", 80) == 1);
     CHECK(SendMessageW(list, 0x102f, 100000, 0) && SendMessageW(list, 0x1004, 0, 0) == 100000 && insert(0, L"no", 0) == -1);
+    // Item text comes from the owner on demand.
     CHECK(same(text(77777, 1), L"v7b"));
     set(-1, 2, 2);
     CHECK(SendMessageW(list, 0x1032, 0, 0) == 100000 && next(500, 2) == 501);

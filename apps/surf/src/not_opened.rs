@@ -1,5 +1,5 @@
 //! Shown instead of a page that could not be opened: its server gave no
-//! answer or could not prove its identity.
+//! usable document or could not prove its identity.
 //!
 //! The view belongs to Surf, not to a web page: no page can imitate the
 //! button or press it.
@@ -17,6 +17,8 @@ pub(crate) enum Cause {
     Certificate(i32),
     /// There is no page, for the reason in these words.
     Connection(&'static str),
+    /// A GET error response without a displayable document.
+    Http(u16),
 }
 
 /// Why a page was not opened.
@@ -102,7 +104,12 @@ pub(crate) fn update() {
 fn build(refusal: &Refusal) -> ui::View {
     let code = match refusal.cause {
         Cause::Certificate(code) => code,
-        Cause::Connection(reason) => return build_unreachable(refusal, reason),
+        Cause::Connection(reason) => return build_unreachable(refusal, t(reason)),
+        Cause::Http(status) => {
+            let mut reason = crate::tab::status("HTTP error ");
+            crate::ui::push_u32(&mut reason, status as u32);
+            return build_unreachable(refusal, &reason);
+        }
     };
     let page = frame("certificate.ico", &[
         (t("This connection is not private"), HEAD),
@@ -118,11 +125,11 @@ fn build(refusal: &Refusal) -> ui::View {
     page
 }
 
-fn build_unreachable(refusal: &Refusal, reason: &'static str) -> ui::View {
+fn build_unreachable(refusal: &Refusal, reason: &str) -> ui::View {
     let page = frame("warning.ico", &[
         (t("This page could not be opened"), HEAD),
         (&tf("Server: {}", &[&refusal.host]), STRONG),
-        (t(reason), PLAIN),
+        (reason, PLAIN),
     ]);
     // Sending a form twice can order twice.
     let again = if refusal.posted.is_some() { t("Send again") } else { t("Try again") };
@@ -239,7 +246,7 @@ fn answered() {
     let host = core::mem::take(unsafe { &mut *core::ptr::addr_of_mut!(HOST) });
     ANSWER.store(IDLE, Ordering::SeqCst);
     for refusal in crate::state().tabs.iter_mut().filter_map(|tab| tab.not_opened.as_mut()) {
-        if refusal.host == host {
+        if refusal.host == host && !matches!(refusal.cause, Cause::Http(_)) {
             refusal.asked = true;
             refusal.allowed |= answer == TRUSTED;
         }
@@ -253,6 +260,6 @@ pub(crate) fn open_again() {
     let Some(refusal) = st.tabs[st.active_tab].not_opened.take() else { return };
     match refusal.posted {
         Some(posted) => crate::tab::navigate_post(&refusal.url, posted),
-        None => crate::tab::navigate_with_history(&refusal.url, refusal.replace),
+        None => crate::tab::retry_get(&refusal.url, refusal.replace),
     }
 }

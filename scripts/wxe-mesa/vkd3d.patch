@@ -1,41 +1,168 @@
 --- a/libs/d3d12core/main.c
 +++ b/libs/d3d12core/main.c
-@@ -332,12 +332,10 @@ static void load_modules_once(void)
+@@ -316,6 +316,45 @@
+ }
+ #endif
+
++#ifdef _WIN32
++/* anyOS: the Vulkan drivers of the system, loaded without a loader. The first
++ * one hands the work to a graphics card and offers nothing without one. The
++ * second one computes on the processor. */
++enum { CARD, PROCESSOR };
++static unsigned int vulkan_driver;
++
++static bool use_vulkan_driver(unsigned int index)
++{
++    /* Device creation holds the lock. Keep one reference per validated ICD
++     * for the process lifetime, including when both device attempts fail. */
++    static const char * const names[] = { "wxe-vulkan-card.dll", "wxe-vulkan.dll" };
++    static HMODULE modules[ARRAY_SIZE(names)];
++    static PFN_vkGetInstanceProcAddr procs[ARRAY_SIZE(names)];
++
++    if (!modules[index])
++    {
++        PFN_vkGetInstanceProcAddr pfn;
++        HMODULE module = LoadLibraryA(names[index]);
++
++        if (!module)
++            return false;
++        pfn = (void *)GetProcAddress(module, "vk_icdGetInstanceProcAddr");
++        if (!pfn || !pfn(NULL, "vkCreateInstance"))
++        {
++            FreeLibrary(module);
++            return false;
++        }
++        procs[index] = pfn;
++        modules[index] = module;
++    }
++
++    vulkan_module = modules[index];
++    vulkan_vkGetInstanceProcAddr = procs[index];
++    vulkan_driver = index;
++    return true;
++}
++#endif
++
+ static void load_modules_once(void)
+ {
+ #ifdef _WIN32
+@@ -332,31 +371,8 @@
      if (!vulkan_module)
      {
  #ifdef _WIN32
 -        /* If possible, load winevulkan directly in order to bypass
 -         * issues with third-party overlays hooking the Vulkan loader */
-+        /* anyOS: the Vulkan driver of the system, loaded without a loader. */
-         static const char *vulkan_dllnames[] =
-         {
+-        static const char *vulkan_dllnames[] =
+-        {
 -            "winevulkan.dll",
 -            "vulkan-1.dll",
-+            "wxe-vulkan.dll",
-         };
- 
-         unsigned int i;
-@@ -348,7 +346,7 @@ static void load_modules_once(void)
- 
-             if (vulkan_module)
-             {
+-        };
+-
+-        unsigned int i;
+-
+-        for (i = 0; i < ARRAY_SIZE(vulkan_dllnames); i++)
+-        {
+-            vulkan_module = LoadLibraryA(vulkan_dllnames[i]);
+-
+-            if (vulkan_module)
+-            {
 -                vulkan_vkGetInstanceProcAddr = (void*)GetProcAddress(vulkan_module, "vkGetInstanceProcAddr");
-+                vulkan_vkGetInstanceProcAddr = (void*)GetProcAddress(vulkan_module, "vk_icdGetInstanceProcAddr");
- 
-                 if (vulkan_vkGetInstanceProcAddr)
-                     break;
+-
+-                if (vulkan_vkGetInstanceProcAddr)
+-                    break;
+-
+-                FreeLibrary(vulkan_module);
+-                vulkan_module = NULL;
+-            }
+-        }
++        if (!use_vulkan_driver(CARD))
++            use_vulkan_driver(PROCESSOR);
+ #else
+         vulkan_module = dlopen(SONAME_LIBVULKAN, RTLD_LAZY);
+         vulkan_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(vulkan_module, "vkGetInstanceProcAddr");
+@@ -640,7 +656,7 @@
+     return hr;
+ }
+
+-static HRESULT STDMETHODCALLTYPE d3d12core_CreateDeviceFromFactory(
++static HRESULT create_device_with_driver(
+         IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
+         ID3D12DeviceFactory *factory,
+         REFIID iid, void **device)
+@@ -688,7 +704,11 @@
+ #endif
+
+     if (FAILED(hr = vkd3d_create_instance_global(&instance)))
++#ifdef _WIN32
++        goto out_release_adapter;
++#else
+         return hr;
++#endif
+
+     memset(&device_create_info, 0, sizeof(device_create_info));
+     device_create_info.minimum_feature_level = minimum_feature_level;
+@@ -739,6 +759,49 @@
+     return hr;
+ }
+
++static HRESULT STDMETHODCALLTYPE d3d12core_CreateDeviceFromFactory(
++        IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
++        ID3D12DeviceFactory *factory,
++        REFIID iid, void **device)
++{
++#ifdef _WIN32
++    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++    /* All devices share one instance, so the first device decides for good. */
++    static bool decided;
++    IUnknown *probe;
++    HRESULT hr;
++
++    pthread_mutex_lock(&lock);
++    hr = create_device_with_driver(adapter, minimum_feature_level, factory, iid, device);
++    if (SUCCEEDED(hr))
++    {
++        decided = true;
++    }
++    else if (!decided && vulkan_driver == CARD && vulkan_module)
++    {
++        /* Programs ask for high feature levels first. A card without these is
++         * good enough. Only one that makes no device at all is given up. */
++        if (SUCCEEDED(create_device_with_driver(adapter, D3D_FEATURE_LEVEL_11_0, NULL, &IID_IUnknown, (void **)&probe)))
++        {
++            IUnknown_Release(probe);
++            decided = true;
++        }
++        else if (use_vulkan_driver(PROCESSOR))
++        {
++            hr = create_device_with_driver(adapter, minimum_feature_level, factory, iid, device);
++            if (SUCCEEDED(hr))
++                decided = true;
++            else
++                use_vulkan_driver(CARD);
++        }
++    }
++    pthread_mutex_unlock(&lock);
++    return hr;
++#else
++    return create_device_with_driver(adapter, minimum_feature_level, factory, iid, device);
++#endif
++}
++
+ static HRESULT STDMETHODCALLTYPE d3d12core_CreateDevice(d3d12core_interface *core,
+         IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, REFIID iid, void **device)
+ {
 --- a/libs/vkd3d-common/platform.c
 +++ b/libs/vkd3d-common/platform.c
 @@ -299,13 +299,13 @@
      PathCchRemoveFileSpec(exe_path, ARRAY_SIZE(exe_path));
- 
+
      if (FAILED(PathCchCombineEx(path, ARRAY_SIZE(path), exe_path,
 -            L"..\\..\\..\\Engine\\Binaries\\Win64\\CrashReportClient.exe", PATHCCH_NONE)))
 +            L"..\\..\\..\\Engine\\Binaries\\Win64\\CrashReportClient.exe", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
          return VKD3D_APPLICATION_ENGINE_CLASS_UNKNOWN;
      if ((engine_class = get_engine_version_from_exe(path, major, minor, patch, false)))
          return engine_class;
- 
+
      if (FAILED(PathCchCombineEx(path, ARRAY_SIZE(path), exe_path,
 -            L"..\\..\\..\\Engine\\Binaries\\Win64\\UnrealCEFSubProcess.exe", PATHCCH_NONE)))
 +            L"..\\..\\..\\Engine\\Binaries\\Win64\\UnrealCEFSubProcess.exe", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
@@ -49,7 +176,7 @@
 -            L"re_chunk_000.pak", PATHCCH_NONE)))
 +            L"re_chunk_000.pak", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
          return engine_class;
- 
+
      if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
 @@ -348,7 +348,7 @@
       * As a last ditch effort, try to see if Content/Paks folder exists.
@@ -58,5 +185,24 @@
 -            L"..\\..\\Content\\Paks", PATHCCH_NONE)))
 +            L"..\\..\\Content\\Paks", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
          return VKD3D_APPLICATION_ENGINE_CLASS_UNKNOWN;
- 
+
      engine_class = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES
+--- a/libs/vkd3d/device.c
++++ b/libs/vkd3d/device.c
+@@ -10881,12 +10881,14 @@
+     vk_procs = &device->vk_procs;
+     VK_CALL(vkDestroyDevice(device->vk_device, NULL));
+-out_free_instance:
+-    vkd3d_instance_decref(device->vkd3d_instance);
+ out_free_fragment_output_lock:
+     rwlock_destroy(&device->fragment_output_lock);
+ out_free_vertex_input_lock:
+     rwlock_destroy(&device->vertex_input_lock);
+ out_free_mutex:
+     pthread_mutex_destroy(&device->mutex);
++out_free_instance:
++    /* anyOS: also after a failure before the device exists. Otherwise the
++     * instance stays, and the next driver is never asked. */
++    vkd3d_instance_decref(device->vkd3d_instance);
+     return hr;
+ }

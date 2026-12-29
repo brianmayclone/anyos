@@ -39,12 +39,25 @@ fn cstr_debug(bytes: &[u8]) -> &str {
     core::str::from_utf8(&bytes[..len]).unwrap_or("?")
 }
 
+/// A live parent already keeps an ordinary process waitable. Record its
+/// poll separately so detaching can drop it without losing a foreign poll.
+fn register_poll(child: &mut crate::task::thread::Thread, caller: Option<u32>) {
+    if child.is_user && !child.pd_shared && child.abi == crate::task::abi::AbiPersonality::AnyOs
+        && child.parent_tid != 0 && caller == Some(child.parent_tid)
+    {
+        child.parent_poll_tid = child.parent_tid;
+    } else {
+        child.retain_exit_status = true;
+    }
+}
+
 #[inline]
 fn consume_exit_status(thread: &mut crate::task::thread::Thread) -> u32 {
     let code = thread.exit_code.unwrap_or(0);
     thread.exit_code = None;
     thread.exit_waiter_tid = None;
     thread.retain_exit_status = false;
+    thread.parent_poll_tid = 0;
     // Once waitpid/wait4 consumes a status, the child is reaped from the
     // parent's point of view. Keep the Thread object around until the deferred
     // reaper can safely drop its stack, but do not let future wait4(-1) calls
@@ -475,6 +488,15 @@ pub fn waitpid_any() -> (u32, u32) {
             }) {
                 let child_tid = sched.threads[child_idx].tid;
                 let code = consume_exit_status(&mut sched.threads[child_idx]);
+                // Only this blocking call registered on every live sibling.
+                // A later fault must not wake an unrelated wait by the parent.
+                for sibling in &mut sched.threads {
+                    if sibling.parent_tid == current_tid && !sibling.pd_shared
+                        && sibling.exit_waiter_tid == Some(current_tid)
+                    {
+                        sibling.exit_waiter_tid = None;
+                    }
+                }
                 return (child_tid, code);
             }
             // No children at all → ECHILD
@@ -541,7 +563,7 @@ pub fn try_waitpid_any() -> (u32, u32) {
     } else {
         for t in sched.threads.iter_mut() {
             if t.parent_tid == current_tid && !t.pd_shared && t.state != ThreadState::Terminated {
-                t.retain_exit_status = true;
+                register_poll(t, Some(current_tid));
             }
         }
         (u32::MAX - 1, u32::MAX - 1) // STILL_RUNNING equivalent
@@ -558,6 +580,7 @@ pub fn try_waitpid(tid: u32) -> u32 {
         Some(s) => s,
         None => return u32::MAX,
     };
+    let caller = sched.per_cpu[get_cpu_id()].current_tid;
     if let Some(target) = sched.threads.iter_mut().find(|t| t.tid == tid) {
         if target.state == ThreadState::Terminated {
             return if target.exit_code.is_some() {
@@ -569,7 +592,7 @@ pub fn try_waitpid(tid: u32) -> u32 {
         if target.state == ThreadState::Stopped || target.linux_stopped {
             return u32::MAX - 2; // Stopped by signal
         }
-        target.retain_exit_status = true;
+        register_poll(target, caller);
         return u32::MAX - 1; // Still running
     }
     u32::MAX // Not found

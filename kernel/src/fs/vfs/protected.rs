@@ -383,6 +383,55 @@ fn own_grants(path: &str, uid: u16) -> bool {
     parts.next().is_some_and(|dir| dir == alloc::format!("{}", uid)) && parts.all(|p| p != "..")
 }
 
+#[cfg(any(test, feature = "kunit"))]
+pub(crate) mod setup_tests;
+
+enum SetupOperation {
+    CreateDirectory,
+    RemoveDirectory { owner: u16, directory: bool, link: bool },
+    Other,
+}
+
+fn setup_entry(path: &str, uid: u16, manages: bool, op: SetupOperation) -> bool {
+    use crate::task::users::windows_setup::UID;
+    if uid != UID || !manages {
+        return false;
+    }
+    let Some((parent, name)) = path.rsplit_once('/') else { return false };
+    if !parent.eq_ignore_ascii_case(super::windows_shared::DRIVE)
+        || name.is_empty() || name.ends_with(['.', ' ']) || name.contains(['\\', ':', '\0'])
+        || ["Windows", "Program Files", "Program Files (x86)", "ProgramData", "Users"]
+            .iter().any(|reserved| name.eq_ignore_ascii_case(reserved))
+    {
+        return false;
+    }
+    matches!(op, SetupOperation::CreateDirectory |
+        SetupOperation::RemoveDirectory { owner: UID, directory: true, link: false })
+}
+
+/// Only new directories. This is deliberately separate from change and replace.
+pub(crate) fn setup_adds(path: &str) -> bool {
+    use crate::task::users::windows_setup;
+    let uid = crate::task::scheduler::current_thread_uid();
+    uid == windows_setup::UID && setup_entry(path, uid, windows_setup::manages(), SetupOperation::CreateDirectory)
+}
+
+/// Setup may request a private directory, but cannot grant writes to other accounts.
+pub(super) fn setup_mode(requested: Option<u16>) -> u16 {
+    if requested == Some(0xf00) { 0xf00 } else { 0xf11 }
+}
+
+pub(super) fn setup_removes(path: &str, owner: u16, directory: bool, link: bool) -> bool {
+    use crate::task::users::windows_setup;
+    let op = if directory {
+        SetupOperation::RemoveDirectory { owner, directory, link }
+    } else {
+        SetupOperation::Other
+    };
+    setup_entry(path, crate::task::scheduler::current_thread_uid(), windows_setup::manages(), op)
+}
+
+
 /// Whether an approved Windows installation may change this. It gets the shared
 /// parts of drive C:, not the drive itself or the database of WXE beside it.
 /// The rights of the files still count. A sandbox that it starts gets nothing.

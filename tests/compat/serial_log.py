@@ -14,18 +14,50 @@ import os
 import queue
 import select
 import signal
+import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 PIPE_BYTES = 1 << 20
 
 
-def _receive(pipe, blocks, stop):
+def elapsed_ns(log: bytes, timings: list[tuple[int, int]], start_end: int, finish_end: int) -> int:
+    """Map two exclusive marker ends in the original byte log to host elapsed time.
+
+    Use match.end() including the line delimiter for complete lines. Two
+    markers received in the same read cannot resolve a duration.
+    """
+    if not 0 < start_end < finish_end <= len(log):
+        raise ValueError("invalid serial marker offsets")
+    end = last = 0
+    begin = finish = None
+    for position, stamp in timings:
+        if position <= end or stamp < last:
+            raise ValueError("invalid serial timing order")
+        if end < start_end <= position:
+            begin = stamp
+        if end < finish_end <= position:
+            if end < start_end:
+                raise ValueError("serial markers in same read")
+            finish = stamp
+        end, last = position, stamp
+    if end != len(log) or begin is None or finish is None or finish <= begin:
+        raise ValueError("missing or indistinguishable serial timestamps")
+    return finish - begin
+
+
+def _receive(pipe, blocks, stop, timings):
+    position = 0
     while True:
         ended = stop.is_set()
         if select.select([pipe], [], [], 0 if ended else .1)[0]:
-            blocks.put(os.read(pipe, PIPE_BYTES))
+            data = os.read(pipe, PIPE_BYTES)
+            if timings is not None:
+                position += len(data)
+                timings.append((position, time.monotonic_ns()))
+            blocks.put(data)
         elif ended:
             blocks.put(None)
             return
@@ -67,8 +99,12 @@ def _complete_on_sigterm():
 
 
 @contextlib.contextmanager
-def serial_log(log):
-    """Yields the value for "-serial". Leave it only after QEMU has ended."""
+def serial_log(log, *, timings=None):
+    """Yields the value for "-serial". Leave it only after QEMU has ended.
+
+    An optional empty list receives (byte end offset, host monotonic ns)
+    per pipe read. Consume it after the receiver and writer have joined.
+    """
     with _complete_on_sigterm(), tempfile.TemporaryDirectory(prefix="anyos-serial-") as folder, \
             open(log, "wb") as file:
         path = Path(folder) / "line"
@@ -76,7 +112,7 @@ def serial_log(log):
         # Open for both directions: QEMU may come and go, without an end of file.
         pipe = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         blocks, stop, errors = queue.SimpleQueue(), threading.Event(), []
-        threads = [threading.Thread(target=_receive, args=(pipe, blocks, stop), daemon=True),
+        threads = [threading.Thread(target=_receive, args=(pipe, blocks, stop, timings), daemon=True),
                    threading.Thread(target=_store, args=(blocks, file, errors), daemon=True)]
         try:
             with contextlib.suppress(OSError):  # above the limit of the host
@@ -92,3 +128,14 @@ def serial_log(log):
             os.close(pipe)
         if errors:
             raise errors[0]
+
+
+def stage_log_control(root, work, name, detailed):
+    """Build the native serial control for one authorized guest test."""
+    here = Path(__file__).resolve().parent
+    repo = here.parents[1]
+    subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
+                    "-I", repo / "include", f"-DDETAILED={detailed}", "-c", here / "native-log.c",
+                    "-o", work / "native.o"], check=True)
+    subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
+                    work / "native.o", "-o", root / f"System/bin/{name}"], check=True)

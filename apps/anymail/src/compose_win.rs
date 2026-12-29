@@ -48,8 +48,8 @@ struct State {
     attachments: Vec<Attachment>,
     in_reply_to: String,
     references: String,
-    /// UID of this message in the local Drafts folder (once saved).
-    draft_uid: Option<u32>,
+    /// Account and UID of the last local draft.
+    draft: Option<mime_compose::DraftId>,
     /// Content changed since the last save.
     dirty: bool,
     /// Formatting and draft timers owned by this window.
@@ -61,6 +61,15 @@ struct State {
 }
 
 impl State {
+    fn current_draft(&self, base: &str, account: &str) -> Option<u32> {
+        let draft = self.draft.as_ref()?;
+        let uid = draft.uid_for(account)?;
+        let rows = maildir::load_index(&maildir::index_path(base, account, "Drafts"));
+        let raw = maildir::load_message(&maildir::message_path(base, account, "Drafts", uid));
+        let pos = draft.position(account, &rows, raw.as_deref())?;
+        Some(rows[pos].uid)
+    }
+
     // Re-resolve the original identity after an Internet Accounts update.
     // A vanished account must never fall back to another sender at the same index.
     fn account_idx(&self) -> usize {
@@ -105,11 +114,7 @@ fn field_text(c: &anyui::Control) -> String {
 }
 
 fn address_list(c: &anyui::Control) -> Vec<EmailAddress> {
-    let text = field_text(c).replace(';', ",");
-    rfc2822::parse_address_list(&text)
-        .into_iter()
-        .filter(|a| !a.address.is_empty())
-        .collect()
+    rfc2822::parse_address_field(&field_text(c))
 }
 
 fn join_addresses(list: &[EmailAddress]) -> String {
@@ -216,6 +221,7 @@ fn add_attachment_path(ui: &Ui, state: &Shared, path: &str) {
         size: data.len() as u64,
         data,
         content_id: String::new(),
+        inline_resource: false,
     });
     st.dirty = true;
     drop(st);
@@ -287,6 +293,7 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
                     size: data.len() as u64,
                     data,
                     content_id: cid,
+                    inline_resource: true,
                 }
             })
             .collect()
@@ -340,51 +347,38 @@ fn reload_if_showing(account_idx: usize, folder: &str) {
 
 /// Save (or update) the draft. `silent` = auto-save: no status text and no
 /// copy on the IMAP server.
-fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
+fn save_draft(ui: &Ui, state: &Shared, silent: bool) -> bool {
     let built = match build(ui, state, true) {
         Some(b) => b,
-        None => return,
+        None => return false,
     };
-    let (account_idx, old_uid) = {
-        let st = state.borrow();
-        (st.account_idx(), st.draft_uid)
-    };
+    let account_idx = state.borrow().account_idx();
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
         Some(acc) => acc.clone(),
-        None => return,
+        None => return false,
     };
     let base = a.base_dir.clone();
-    let idx_path = maildir::index_path(&base, &account.id, "Drafts");
-    let mut drafts = maildir::load_index(&idx_path);
-    let uid = match old_uid {
-        Some(u) => u,
-        None if account.is_exchange() => crate::protocol::exchange::alloc_local_uid(&base, &account.id),
-        None => drafts.iter().map(|m| m.uid).max().unwrap_or(0) + 1,
+    let current = state.borrow().current_draft(&base, &account.id);
+    let summary = crate::mail::mime::draft_summary(&built.data, 0, crate::now_string());
+    let uid = if let Some(uid) = current {
+        let row = MessageSummary { uid, ..summary };
+        if !maildir::change_draft(&base, &account.id, uid, Some((&row, &built.data))) {
+            return false;
+        }
+        uid
+    } else {
+        // Another window may already have saved a newer version.
+        let assigned = account.is_exchange().then(|| crate::protocol::exchange::alloc_local_uid(&base, &account.id));
+        let Some(saved) = maildir::save_new_message(&base, &account.id, "Drafts", summary, &built.data, assigned) else {
+            return false;
+        };
+        saved.uid
     };
-
-    let mut summary = MessageSummary::new();
-    summary.uid = uid;
-    summary.from = built.from.clone();
-    summary.to = built.to.clone();
-    summary.subject = built.subject.clone();
-    summary.date = crate::now_string();
-    summary.size = built.data.len() as u64;
-    summary.flags = FLAG_DRAFT | FLAG_SEEN;
-    if !state.borrow().attachments.is_empty() {
-        summary.flags |= FLAG_HAS_ATTACHMENT;
-    }
-
-    maildir::save_message(&maildir::message_path(&base, &account.id, "Drafts", uid), &built.data);
-    match drafts.iter_mut().find(|m| m.uid == uid) {
-        Some(slot) => *slot = summary,
-        None => drafts.push(summary),
-    }
-    maildir::save_index(&idx_path, &drafts);
 
     {
         let mut st = state.borrow_mut();
-        st.draft_uid = Some(uid);
+        st.draft = Some(mime_compose::DraftId::new(&account.id, uid, &built.data));
         st.dirty = false;
     }
     if !silent {
@@ -396,27 +390,25 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
         set_status(t("Draft saved"));
     }
     reload_if_showing(account_idx, "Drafts");
+    true
+}
+
+fn save_or_warn(ui: &Ui, state: &Shared, silent: bool) -> bool {
+    if save_draft(ui, state, silent) {
+        return true;
+    }
+    warn(t("Could not save the draft. The message is still open."));
+    false
 }
 
 fn delete_draft(state: &Shared) {
-    let (account_idx, uid) = {
-        let st = state.borrow();
-        (st.account_idx(), st.draft_uid)
-    };
-    let uid = match uid {
-        Some(u) => u,
-        None => return,
-    };
+    let account_idx = state.borrow().account_idx();
     let a = app();
-    if let Some(account) = a.config.accounts.get(account_idx) {
-        let base = a.base_dir.clone();
-        let idx_path = maildir::index_path(&base, &account.id, "Drafts");
-        let mut drafts = maildir::load_index(&idx_path);
-        drafts.retain(|m| m.uid != uid);
-        maildir::save_index(&idx_path, &drafts);
-        maildir::delete_message(&maildir::message_path(&base, &account.id, "Drafts", uid));
-    }
-    state.borrow_mut().draft_uid = None;
+    let Some(account) = a.config.accounts.get(account_idx) else { return };
+    let base = &a.base_dir;
+    let Some(uid) = state.borrow().current_draft(base, &account.id) else { return };
+    if !maildir::change_draft(base, &account.id, uid, None) { return; }
+    state.borrow_mut().draft = None;
     reload_if_showing(account_idx, "Drafts");
 }
 
@@ -446,8 +438,9 @@ fn local_send_dialog(ui: &Ui, state: &Shared) {
     let state = state.clone();
     yes.on_click(move |_| {
         w.destroy();
-        save_draft(&ui, &state, false);
-        close_compose(&ui, &state);
+        if save_or_warn(&ui, &state, false) {
+            close_compose(&ui, &state);
+        }
     });
     win.on_close(|_| {});
 }
@@ -1125,7 +1118,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     let mut in_reply_to = String::new();
     let mut references = String::new();
     let mut attachments: Vec<Attachment> = Vec::new();
-    let mut draft_uid: Option<u32> = None;
+    let mut draft: Option<mime_compose::DraftId> = None;
     // Inline images of a draft: (content id, file bytes).
     let mut inline_res: Vec<(String, Vec<u8>)> = Vec::new();
     let mut reply_below = false;
@@ -1201,12 +1194,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             let (subj, body) = mime_compose::prepare_forward(&source);
             subject = subj;
             body_plain = body;
-            attachments = full
-                .attachments
-                .iter()
-                .filter(|x| x.content_id.is_empty() && !x.data.is_empty())
-                .cloned()
-                .collect();
+            attachments = mime_compose::file_attachments(full);
         }
         ComposeMode::Draft | ComposeMode::EditAsNew => {
             // Edit as New works on the message of a tab/window when given,
@@ -1215,6 +1203,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 Some(f) => f,
                 None => return,
             };
+            let (sender, irt, refs) =
+                mime_compose::draft_headers(mode, full, &account.id, &from_entries);
+            from_sel = sender.unwrap_or(from_sel);
+            in_reply_to = irt;
+            references = refs;
             to_str = join_addresses(&full.summary.to);
             cc_str = join_addresses(&full.cc);
             bcc_str = join_addresses(&full.bcc);
@@ -1224,16 +1217,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             } else {
                 body_plain = full.text_body.clone();
             }
-            attachments = full
-                .attachments
-                .iter()
-                .filter(|x| x.content_id.is_empty() && !x.data.is_empty())
-                .cloned()
-                .collect();
+            attachments = mime_compose::file_attachments(full);
             inline_res = full
                 .attachments
                 .iter()
-                .filter(|x| !x.content_id.is_empty() && !x.data.is_empty())
+                .filter(|x| x.inline_resource && !x.data.is_empty())
                 .map(|x| {
                     (
                         String::from(x.content_id.trim_matches(|c| c == '<' || c == '>')),
@@ -1243,7 +1231,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 .collect();
             // Re-saving replaces this draft instead of adding a copy.
             if mode == ComposeMode::Draft && a.current_folder == "Drafts" {
-                draft_uid = Some(full.summary.uid);
+                draft = Some(mime_compose::DraftId::new(&account.id, full.summary.uid, &full.raw));
             }
         }
     }
@@ -1372,7 +1360,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         attachments,
         in_reply_to,
         references,
-        draft_uid,
+        draft,
         dirty: false,
         timers: None,
         sig_choice,
@@ -1396,24 +1384,14 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         let state = state.clone();
         win.on_drop(move |_| {
             let (bytes, format) = anyui::drag_get_payload();
-            let paths: Vec<String> = if format == anyui::DND_FORMAT_FILES {
-                bytes
-                    .split(|b| *b == 0)
-                    .filter(|p| !p.is_empty())
-                    .map(|p| String::from_utf8_lossy(p).into_owned())
-                    .collect()
+            if format == anyui::DND_FORMAT_FILES {
+                for path in link::dropped_paths(&bytes) {
+                    add_attachment_path(&ui, &state, path);
+                }
             } else if format == anyui::DND_FORMAT_URI_LIST {
-                String::from_utf8_lossy(&bytes)
-                    .lines()
-                    .filter(|line| !line.starts_with('#'))
-                    .filter_map(|line| line.trim().strip_prefix("file://"))
-                    .map(String::from)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            for path in paths {
-                add_attachment_path(&ui, &state, &path);
+                for path in link::dropped_file_uris(&bytes) {
+                    add_attachment_path(&ui, &state, &path);
+                }
             }
         });
     }
@@ -1511,8 +1489,9 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     state.borrow_mut().timers = Some([ui_timer, autosave_timer]);
     // The default close removes the fields before the callback runs.
     win.on_close_request(move |_| {
-        if state.borrow().dirty && !is_empty_compose(&ui, &state) {
-            save_draft(&ui, &state, true);
+        let dirty = state.borrow().dirty;
+        if dirty && !is_empty_compose(&ui, &state) && !save_or_warn(&ui, &state, true) {
+            return;
         }
         close_compose(&ui, &state);
     });

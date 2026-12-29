@@ -13,7 +13,8 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libimage_client = { path = "../../libs/libimage_client" }
 libsvg_client = { path = "../../libs/libsvg_client" }
 libpublicsuffix = { path = "../../libs/libpublicsuffix" }
-libwebview = { path = "../../libs/libwebview" }
+libwebview = { path = "../../libs/libwebview", features = ["printing"] }
+libprint = { path = "../../libs/libprint" }
 libfont_client = { path = "../../libs/libfont_client" }
 libtls = { path = "../../libs/libtls" }
 libzip = { path = "../../libs/libzip", features = ["embedded"] }

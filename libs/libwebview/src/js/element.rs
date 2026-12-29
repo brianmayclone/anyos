@@ -18,6 +18,7 @@ mod attributes;
 mod boxes;
 mod children;
 mod dispatch;
+mod input_selection;
 mod links;
 mod reflected;
 mod script_elements;
@@ -902,11 +903,12 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
         install_reflected_accessors(&mut obj, &["loop"]);
         super::media::install_volume(&mut obj, !read_attribute(vm, node_id, "muted").is_null());
     }
-    // Additional form properties (HTML §4.10).
-    if matches!(tag_name.as_str(), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON" | "FORM") {
-        if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
-            install_reflected_accessors(&mut obj, &["placeholder"]);
-        }
+    if tag_name == "INPUT" { input_selection::install(&mut obj); }
+    if matches!(tag_name.as_str(), "A" | "AREA" | "BASE" | "FORM") {
+        install_reflected_accessors(&mut obj, &["target"]);
+    }
+    if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
+        install_reflected_accessors(&mut obj, &["placeholder"]);
     }
     if tag_name.eq_ignore_ascii_case("select") {
         obj.properties.insert("options".into(), Property::accessor(
@@ -1322,7 +1324,6 @@ const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
     "name",
     "type",
     "alt",
-    "target",
     "rel",
     "title",
     "download",

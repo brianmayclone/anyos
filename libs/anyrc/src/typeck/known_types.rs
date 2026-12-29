@@ -157,8 +157,11 @@ impl<'a> TypeChecker<'a> {
         Some(TyKind::Adt(def_id, vec![ok_ty, err_ty]))
     }
 
-    pub(super) fn iterable_elem_ty(&mut self, iter: &HirExpr, iter_ty: TyKind) -> TyKind {
-        let resolved = match self.shallow_resolve(iter_ty) {
+    pub(super) fn iterable_elem_ty(&mut self, loop_id: HirId, iter: &HirExpr, iter_ty: TyKind) -> TyKind {
+        let iter_ty = self.shallow_resolve(iter_ty);
+        // Only a by-value iterator can use &mut iter_local directly in MIR.
+        let direct_call = matches!(iter_ty, TyKind::Adt(..)).then_some(loop_id);
+        let resolved = match iter_ty {
             TyKind::Ref(inner, mutability) => match self.shallow_resolve(*inner) {
                 TyKind::Array(elem, _) | TyKind::Slice(elem) => {
                     return TyKind::Ref(elem, mutability);
@@ -244,7 +247,7 @@ impl<'a> TypeChecker<'a> {
             other @ TyKind::Adt(def_id, _) => self
                 .lookup_assoc_type_impl(&other, "IntoIterator", "Item")
                 .or_else(|| self.lookup_assoc_type_impl(&other, "Iterator", "Item"))
-                .or_else(|| self.iterator_item_from_next_method(&other, def_id))
+                .or_else(|| self.iterator_item_from_next_method(direct_call, &other, def_id))
                 .unwrap_or(other),
             other => {
                 if let HirExprKind::MethodCall(recv, method_name, _, _) = &iter.kind {
@@ -269,6 +272,103 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
                 other
+            }
+        }
+    }
+
+    pub(super) fn check_builtin_call(
+        &mut self,
+        path: &HirPath,
+        callee: &HirExpr,
+        args: &[HirExpr],
+    ) -> Option<TyKind> {
+        match self.path_to_string(path).as_str() {
+            "core::cmp::min" | "core::cmp::max" | "cmp::min" | "cmp::max"
+                if args.len() == 2 =>
+            {
+                let lhs_ty = self.check_expr(&args[0]);
+                let rhs_ty = self.check_expr(&args[1]);
+                self.unify(&lhs_ty, &rhs_ty, args[1].span);
+                return Some(lhs_ty);
+            }
+            "core::ptr::read_volatile" | "std::ptr::read_volatile" => {
+                self.check_expr(callee);
+                return Some(self.volatile_read_type(callee, args));
+            }
+            "core::str::from_utf8" if args.len() == 1 => {
+                let arg_ty = self.check_expr(&args[0]);
+                let expected = TyKind::Ref(
+                    Box::new(TyKind::Slice(Box::new(TyKind::Uint(UintTy::U8)))),
+                    Mutability::Immutable,
+                );
+                self.unify(&expected, &arg_ty, args[0].span);
+                if let Some(result_ty) = self.result_of(TyKind::Ref(
+                    Box::new(TyKind::Str),
+                    Mutability::Immutable,
+                )) {
+                    return Some(result_ty);
+                }
+                return Some(self.fresh_infer(InferKind::General));
+            }
+            _ => None
+        }
+    }
+
+    fn volatile_read_type(&mut self, callee: &HirExpr, args: &[HirExpr]) -> TyKind {
+        let [arg] = args else {
+            self.error(callee.span, "read_volatile requires one pointer");
+            return TyKind::Error;
+        };
+        let arg_ty = self.check_expr(arg);
+        let element = match self.shallow_resolve(arg_ty) {
+            TyKind::RawPtr(inner, _) | TyKind::Ref(inner, _) => *inner,
+            other if Self::is_deferred_ty(&other) => self.fresh_infer(InferKind::General),
+            _ => {
+                self.error(arg.span, "read_volatile requires a pointer");
+                return TyKind::Error;
+            }
+        };
+        if let HirExprKind::Path(path) = &callee.kind {
+            if let Some(segment) = path.segments.last() {
+                let types = self.type_args_from_segment(segment);
+                match types.as_slice() {
+                    [] => {}
+                    [expected] => self.unify(expected, &element, callee.span),
+                    _ => self.error(callee.span, "read_volatile expects one type argument"),
+                }
+            }
+        }
+        element
+    }
+
+    pub(super) fn vec_repeat_type(&mut self, args: &[TyKind], span: Span) -> TyKind {
+        let [item, count] = args else {
+            self.error(span, "vector repetition requires a value and a length");
+            return TyKind::Error;
+        };
+        self.unify(&TyKind::Uint(UintTy::Usize), count, span);
+        let item = self.shallow_resolve(item.clone());
+        self.vector_repetitions.push((item.clone(), span));
+        let Some(vec_id) = self.lookup_intrinsic_def_by_path("Vec") else {
+            return TyKind::Error;
+        };
+        TyKind::Adt(vec_id, vec![item])
+    }
+
+    // A later type annotation may still determine an integer literal's width.
+    // The emitter copies one register, so only allow exact machine stores
+    // of values that need neither a clone call nor a destructor.
+    pub(super) fn check_vector_repetitions(&mut self) {
+        for (item, span) in core::mem::take(&mut self.vector_repetitions) {
+            let item = self.resolve_ty_full(item);
+            let elem = match &item {
+                TyKind::Array(elem, 1..=8) => elem.as_ref(),
+                _ => &item,
+            };
+            if !matches!(elem, TyKind::Int(_) | TyKind::Uint(_) | TyKind::Char | TyKind::Bool)
+                || !matches!(Layouts::default().exact_size(&item), 1 | 2 | 4 | 8)
+            {
+                self.error(span, "unsupported element type for vector repetition");
             }
         }
     }

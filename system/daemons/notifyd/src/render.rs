@@ -2,10 +2,13 @@
 use crate::{framebuffer::Framebuffer, Notification};
 use alloc::string::String;
 use anyos_std::ui::window::font_measure;
+use libanyui_client::dpi;
 
 pub const BANNER_W: u32 = 340;
 pub const BANNER_H: u32 = 86;
 pub const BANNER_RADIUS: u32 = 17;
+/// Side of the icon of a program.
+pub const ICON: u32 = 32;
 pub const STACK_GAP: u32 = 8;
 pub const MARGIN_TOP: u32 = 8;
 pub const MARGIN_RIGHT: u32 = 12;
@@ -45,7 +48,10 @@ fn fit(text: &str, font: u16, size: u16, width: u32, last: bool) -> (String, &st
     (out, text[end..].trim_start())
 }
 
-pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass: bool) {
+/// Draws the banner with every pixel of the display, `fb` has that size.
+pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass: bool, scale: u32) {
+    let px = |value: i32| dpi::edge(value, scale);
+    let font = |size: u32| dpi::scale_size(size, scale) as u16;
     let (base, border, title, body, muted) = if light {
         (0x00f5f6fb, 0xbcffffff, 0xff161821, 0xff343844, 0xff646878)
     } else {
@@ -54,37 +60,31 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
     let tint = if glass { 0xa8000000 } else { 0xd6000000 };
     crate::panel::paint(
         &mut fb.pixels,
-        BANNER_W,
-        BANNER_H,
-        BANNER_RADIUS,
+        fb.width,
+        fb.height,
+        dpi::scale_size(BANNER_RADIUS, scale),
         base | tint,
         border,
     );
     // Without any icon the initial stands there rather than an empty column.
     let x = 58;
-    let width = BANNER_W - x as u32 - 18;
+    let width = dpi::scale_size(BANNER_W - x as u32 - 18, scale);
     let heading = core::str::from_utf8(&n.title[..n.title_len]).unwrap_or("");
     let message = core::str::from_utf8(&n.msg[..n.msg_len])
         .unwrap_or("")
         .trim();
-    let mut tile = [0; 32 * 32];
+    let side = dpi::scale_size(ICON, scale);
     if let Some(program) = &n.program {
-        tile.copy_from_slice(program);
+        fb.blit_icon(program, px(14), px(27), side);
     } else {
         let color = if light { 0xff256acc } else { 0xff396fd2 };
         let fill = if n.icon.is_some() { border } else { color };
-        crate::panel::paint(&mut tile, 32, 32, 10, fill, fill);
-    }
-    for (dy, row) in tile.chunks_exact(32).enumerate() {
-        let start = (dy + 27) * BANNER_W as usize + 14;
-        for (dst, src) in fb.pixels[start..start + 32].iter_mut().zip(row) {
-            if *src != 0 {
-                *dst = crate::framebuffer::alpha_blend(*src, *dst);
-            }
-        }
+        let mut tile = alloc::vec![0; (side * side) as usize];
+        crate::panel::paint(&mut tile, side, side, dpi::scale_size(10, scale), fill, fill);
+        fb.blit_icon(&tile, px(14), px(27), side);
     }
     if let Some(icon) = &n.icon {
-        fb.blit_icon_16(icon, 22, 35);
+        fb.blit_icon(icon, px(22), px(35), dpi::scale_size(16, scale));
     } else if n.program.is_none() {
         let initial: String = heading
             .trim()
@@ -92,20 +92,20 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
             .take(1)
             .flat_map(char::to_uppercase)
             .collect();
-        let tw = font_measure(1, 16, &initial).0;
-        if tw <= 30 {
+        let tw = font_measure(1, font(16), &initial).0;
+        if tw <= dpi::scale_size(30, scale) {
             fb.draw_text(
                 1,
-                16,
-                30 - tw as i32 / 2,
-                27 + anyos_std::ui::window::font_caption_y(32, 1, 16),
+                font(16),
+                px(30) - tw as i32 / 2,
+                px(27) + anyos_std::ui::window::font_caption_y(side, 1, font(16)),
                 0xffffffff,
                 &initial,
             );
         }
     }
-    let (caption, _) = fit(heading, 1, 14, width - 24, true);
-    let (first, rest) = fit(message, 0, 13, width, false);
+    let (caption, _) = fit(heading, 1, font(14), width - dpi::scale_size(24, scale), true);
+    let (first, rest) = fit(message, 0, font(13), width, false);
     let top = if message.is_empty() {
         34
     } else if rest.is_empty() {
@@ -113,11 +113,11 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
     } else {
         13
     };
-    fb.draw_text(1, 14, x, top, title, &caption);
-    fb.draw_text(0, 17, CLOSE_X, 11, muted, "×");
-    fb.draw_text(0, 13, x, top + 22, body, &first);
+    fb.draw_text(1, font(14), px(x), px(top), title, &caption);
+    fb.draw_text(0, font(17), px(CLOSE_X), px(11), muted, "×");
+    fb.draw_text(0, font(13), px(x), px(top + 22), body, &first);
     if !rest.is_empty() {
-        let (second, _) = fit(rest, 0, 13, width, true);
-        fb.draw_text(0, 13, x, top + 40, body, &second);
+        let (second, _) = fit(rest, 0, font(13), width, true);
+        fb.draw_text(0, font(13), px(x), px(top + 40), body, &second);
     }
 }

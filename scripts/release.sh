@@ -33,7 +33,7 @@ if [[ ${1:-} == --inside ]]; then
         [[ ! -e $module ]] || modules+=("$module")
     done
     cmake -S . -B build -G Ninja -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf" \
-        -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=OFF -DANYOS_KUNIT=OFF -DANYOS_DRIVER_MODULES="$(IFS=";"; echo "${modules[*]}")" \
+        -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=ON -DANYOS_KUNIT=OFF -DANYOS_DRIVER_MODULES="$(IFS=";"; echo "${modules[*]}")" \
         -DANYOS_DRIVER_ASSISTANCE=ON -DANYOS_VISIT_DRIVERS=OFF -DANYOS_IMAGE_SIZE_MIB=4096
     cmake --build build --parallel "${ANYOS_JOBS:-8}" --target iso
     python3 scripts/check_built.py build
@@ -42,7 +42,7 @@ if [[ ${1:-} == --inside ]]; then
     python3 scripts/pack_update.py --check build/sysroot
     for part in share/wxe/{d3d9,d3d11,d3d12,opengl32,wxe_gallium_wgl}.dll share/licenses/mesa/opengl.rst \
         share/licenses/{vkd3d-proton/LICENSE,dxil-spirv/LICENSE.MIT,dxbc-spirv/LICENSE} mxe/bin/mxe-host \
-        share/lxe/vulkan/libvulkan_anyos.so libexec/ntfsresize-bridge \
+        share/lxe/vulkan/libvulkan_anyos.so libexec/ntfsresize-bridge share/axe/android.list \
         Drivers/modules/amdgpu.mod Drivers/modules/amdgpu.licences.txt Drivers/firmware/amdgpu/LICENSE.amdgpu; do
         [[ -s build/sysroot/System/$part ]] || { echo "Missing in the system: $part" >&2; exit 1; }
     done

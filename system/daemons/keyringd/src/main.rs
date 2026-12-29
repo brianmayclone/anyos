@@ -30,7 +30,7 @@ fn main() {
     let mut pending = String::new();
     let mut account_buf = alloc::vec![0; 65540];
     // Answers come fast while there is work. An idle service rests longer.
-    let mut idle = 0u32;
+    let mut idle_since = anyos_std::sys::uptime_ms();
     loop {
         let now = anyos_std::sys::uptime_ms();
         if key.is_none() && tried.is_none_or(|last| now.wrapping_sub(last) >= 5000) {
@@ -42,21 +42,23 @@ fn main() {
             }
             tried = Some(now);
         }
-        if libaccounts::serve(&mut account_buf, |uid, data| accounts(key.as_ref()?, uid, data)) { idle = 0; }
+        if libaccounts::serve(&mut account_buf, |uid, data| accounts(key.as_ref()?, uid, data)) {
+            idle_since = anyos_std::sys::uptime_ms();
+        }
         let mut buf = [0u8; 1024];
         let n = anyos_std::ipc::pipe_read(pipe, &mut buf);
         if n == 0 || n == u32::MAX {
-            idle = idle.saturating_add(1);
-            anyos_std::process::sleep(if idle < 250 { 2 } else { 20 });
+            let quiet = anyos_std::sys::uptime_ms().wrapping_sub(idle_since);
+            anyos_std::process::sleep(idle_delay(quiet));
             continue;
         }
-        idle = 0;
         if let Ok(s) = core::str::from_utf8(&buf[..n as usize]) { pending.push_str(s); }
         while let Some(pos) = pending.find('\n') {
             let line = pending[..pos].to_string(); pending.drain(..=pos);
             handle(&line, key.as_ref());
         }
         if pending.len() > 40_000 { pending.clear(); }
+        idle_since = anyos_std::sys::uptime_ms();
     }
 }
 
@@ -239,4 +241,14 @@ fn accounts(key: &[u8; 32], uid: u16, data: &[u8]) -> Option<String> {
     let next = version.parse::<u64>().ok()?.checked_add(1)?;
     let value = format!("{}\n{}", next, body);
     store(&path, key, aad.as_bytes(), value.as_bytes()).then(|| next.to_string())
+}
+
+fn idle_delay(quiet_ms: u32) -> u32 {
+    match quiet_ms {
+        0..=499 => 2,
+        500..=1999 => 20,
+        2000..=2249 => 40,
+        2250..=2499 => 80,
+        _ => 100,
+    }
 }

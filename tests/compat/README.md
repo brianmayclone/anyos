@@ -51,6 +51,35 @@ Node-Timer und Dateizugriff, lokale CLI-Hilfe von gh sowie ein offline mit
 Cargo gebautes und gestartetes Rust-Projekt. Die Tests benötigen kein
 GitHub-Konto. Sie prüfen keine angemeldeten GitHub-Operationen.
 
+## Textkonsole
+
+[windows_textmode.py](windows_textmode.py) startet offline von einer
+privaten Kopie der gemeinsamen `clean`-Basis. Für #2426 die flache
+Kerneldatei, das Programm `wxeui` und das Sysroot mit neu gebautem Notepad
+und `Libraries/libanyui.so` angeben. Die zusätzliche Probe ruft
+`anyui_init` zweimal direkt auf.
+
+```sh
+mkdir -p build/textmode
+bash tests/compat/build-native-anyui-init.sh build/textmode/uiinit
+python3 tests/compat/windows_textmode.py --output build/textmode/text \
+    --kernel "$KERNEL_BIN" --host "$WXEUI" --native build/sysroot \
+    --init-probe build/textmode/uiinit
+```
+
+Für die Gegenprobe `--desktop` hinzufügen und `--output build/textmode/gui`
+verwenden. Im Textmodus läuft das Konsolenprogramm mit Status 0. Die
+beiden Windows-Fensterproben erhalten Fehler 1459 und enden mit Status 1.
+Die direkte Probe meldet zweimal 0. Notepad erklärt, dass es einen Desktop
+braucht, und endet mit Status 0. Auf dem Desktop liefern beide Aufrufe 1,
+Notepad zeigt ein Fenster und alle Programme enden mit Status 0.
+
+Für einen Versionsvergleich unter `--native` nur eine der beiden Dateien
+durch die entsprechende Datei der Basis ersetzen. In der Textkonsole
+funktionierte das neu gebaute Notepad auch mit der Bibliothek aus 0.6.8685.
+Beim umgekehrten Versuch meldete das alte Notepad `anyui not initialized`
+und endete mit Status 1. Diese Kombination muss die Prüfung ablehnen.
+
 ## Debugger
 
 `debugger.py` startet `dbgserver` im Gast und verbindet den GDB des Hosts. Ein
@@ -88,6 +117,10 @@ ohne Netzwerkverkehr. QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,
 USB-C-Stromversorgung und Display-Ausgabe benötigen separate Hardwaretests.
 
 ## DPI
+
+Der [Startvergleich zur Skalierung](startup_scale.md) zeigt, wie sich die
+Reihenfolge von Konfigurationsdienst und Monitorlayout auf die Anmeldung
+und den Desktop auswirkt.
 
 Für einen Gast mit 2560×1440 bei 150 % (144 DPI) baut der folgende Aufruf
 eine XCB-Anwendung und zwei PE32+-Programme. Die Argumente nach dem

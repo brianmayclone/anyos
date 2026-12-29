@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Build with build-pe-placement.sh output.exe --open. Stage "original text"
-// in /Desktop/zzx.txt and two more .txt files beside it. Cancel the first
+// in /Desktop/zzx.txt and "second file" in /Desktop/zza.txt. Cancel the first
 // dialog. In the next one choose the file type "Text", then open zzx.txt. In
-// the last one, which begins with "Text", select two files and open them.
+// the last one, which begins with "Text", open both files.
 typedef uint16_t W;
 typedef unsigned char B;
 API U CoInitializeEx(void *, U);
 API void CoUninitialize(void);
+API U CreateBindCtx(U, void **);
 API U CoCreateInstance(const B *, void *, U, const B *, void **);
 API void CoTaskMemFree(void *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
@@ -86,18 +87,30 @@ static void check_several(OpenDialog **d, H owner) {
     (*item)->release(item);
     (*copy)->release(copy);
     (*walk)->release(walk);
+    // The picker may return either order. Match each path to its own bytes.
+    U seen = 0;
     for (U i = 0; i < 2; ++i) {
-        if ((*two[i])->name(two[i], 0x80058000, &names[i])) ExitProcess(35);
+        if ((*two[i])->name(two[i], 0x80058000, &names[i]) || !names[i]) ExitProcess(35);
+        U which = 0;
+        for (U k = 0; k < 2; ++k) {
+            const W *path = k ? L"/Desktop/zzx.txt" : L"/Desktop/zza.txt";
+            U j = 0;
+            while (path[j] && path[j] == names[i][j]) ++j;
+            if (!path[j] && !names[i][j]) which = 1u << k;
+        }
+        if (!which || (seen & which)) ExitProcess(37);
+        seen |= which;
         H f = CreateFileW(names[i], 0x80000000, 1, 0, 3, 0, 0);
-        if (f == (H)-1 || !CloseHandle(f)) ExitProcess(36);
+        CoTaskMemFree(names[i]);
+        char data[16] = {0};
+        if (f == (H)-1 || !ReadFile(f, data, sizeof data, &n, 0) || !CloseHandle(f)) ExitProcess(36);
+        const char *expected = which == 1 ? "second file" : "original text";
+        if (n != (which == 1 ? 11u : 13u)) ExitProcess(39);
+        for (U j = 0; j < n; ++j)
+            if (data[j] != expected[j]) ExitProcess(40);
         (*two[i])->release(two[i]);
     }
-    U same = 1;
-    for (n = 0; names[0][n] || names[1][n]; ++n)
-        if (names[0][n] != names[1][n]) { same = 0; break; }
-    if (same || (*array)->release(array)) ExitProcess(37);
-    CoTaskMemFree(names[0]);
-    CoTaskMemFree(names[1]);
+    if ((*array)->release(array)) ExitProcess(37);
 }
 static void check_open(H owner) {
     static const B cls[] = {0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
@@ -137,7 +150,9 @@ static void check_open(H owner) {
     static const B array_iid[] = {0x6d,0xa7,0x3e,0xb6,0x85,0x1f,0x6f,0x45,
                                   0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b};
     if ((*d)->results(d, (void **)&array) || !array) ExitProcess(21);
-    (*selected)->release(selected);
+    Item **direct = selected;
+    if (!direct) ExitProcess(41);
+    if ((*d)->set_options(d, flags | 0x240)) ExitProcess(38); // FORCEFILESYSTEM | ALLOWMULTISELECT
     check_several(d, owner);
     (*d)->release(d);
     if ((*array)->query(array, array_iid, (void **)&again) || again != array ||
@@ -153,7 +168,24 @@ static void check_open(H owner) {
     static const B stream_handler[] = {0xab,0xb3,0xeb,0x1c,0x10,0x7c,0x9a,0x49,
                                        0xa4,0x17,0x92,0xca,0x16,0xc4,0xcb,0x83};
     static const B stream_iid[16] = {0x0c, [8] = 0xc0, [15] = 0x46};
-    ItemStream **stream;
+    // GetResult must survive reuse and release of the dialog, just like GetResults.
+    W *original;
+    if ((*direct)->name(direct, 0x80058000, &original) || !original) ExitProcess(42);
+    for (U i = 0; i < sizeof L"/Desktop/zzx.txt" / sizeof(W); ++i)
+        if (original[i] != L"/Desktop/zzx.txt"[i]) ExitProcess(43);
+    CoTaskMemFree(original);
+    ItemStream **first = 0;
+    if ((*direct)->bind(direct, 0, stream_handler, stream_iid, (void **)&first) || !first)
+        ExitProcess(44);
+    (*direct)->release(direct);
+    // A real IBindCtx is unsupported even for an otherwise valid file.
+    typedef struct { void *unknown[2]; U (*release)(void *); } Binding;
+    Binding **context = 0;
+    if (CreateBindCtx(0, (void **)&context) || !context) ExitProcess(28);
+    ItemStream **stream = (ItemStream **)selected;
+    U result = (*selected)->bind(selected, context, stream_handler, stream_iid, (void **)&stream);
+    (*context)->release(context);
+    if (result != 0x80004001u || stream) ExitProcess(29);
     if (!(*parent)->bind(parent, 0, stream_handler, stream_iid, (void **)&stream) || stream ||
         !(*selected)->bind(selected, 0, stream_handler, dialog, (void **)&stream) || stream ||
         (*selected)->bind(selected, 0, stream_handler, stream_iid, (void **)&stream))
@@ -167,15 +199,23 @@ static void check_open(H owner) {
     CoTaskMemFree(dir);
     H f = CreateFileW(path, 0x80000000, 1, 0, 3, 0, 0);
     CoTaskMemFree(path);
-    char data[16];
+    char data[16] = {0}, from_array[13] = {0}, from_file[16] = {0};
     U count;
-    if ((*stream)->read(stream, data, 13, &count) || count != 13 ||
+    // Reading the direct result must not advance the array item's stream.
+    if ((*first)->read(first, data, 5, &count) || count != 5 ||
+        (*first)->read(first, data + 5, 8, &count) || count != 8) ExitProcess(45);
+    for (U i = 0; i < 13; ++i)
+        if (data[i] != "original text"[i]) ExitProcess(46);
+    data[13] = '!';
+    if ((*first)->read(first, data + 13, 1, &count) != 1 || count || data[13] != '!' ||
+        (*first)->release(first)) ExitProcess(47);
+    if ((*stream)->read(stream, from_array, sizeof from_array, &count) || count != 13 ||
         (*stream)->release(stream)) ExitProcess(25);
     for (U i = 0; i < count; ++i)
-        if (data[i] != "original text"[i]) ExitProcess(26);
-    if (f == (H)-1 || !ReadFile(f, data, sizeof data, &count, 0) || count != 13 ||
+        if (from_array[i] != "original text"[i]) ExitProcess(26);
+    if (f == (H)-1 || !ReadFile(f, from_file, sizeof from_file, &count, 0) || count != 13 ||
         !CloseHandle(f)) ExitProcess(19);
     for (U i = 0; i < count; ++i)
-        if (data[i] != "original text"[i]) ExitProcess(20);
+        if (from_file[i] != "original text"[i]) ExitProcess(20);
     CoUninitialize();
 }

@@ -71,3 +71,16 @@ fn invalid_checksum_and_unrelated_device_ignored() {
     s.discover(&fan(b"FAN0\x08_HID\x0dPNP0C00\0"));
     assert_eq!(s.fans(&mut [0; 16], |_| None), 0);
 }
+
+#[test]
+fn fan_compatible_id_accepts_only_complete_literal_lists() {
+    let mut s = battery::Sources::new();
+    s.discover(&fan(b"FAN0\x08_HID\x0dVEND0001\0\x08_CID\x0dPNP0C0B\0\x08_FST\x12\x07\x03\x00\x00\x0b\x34\x12"));
+    s.discover(&fan(b"FAN1\x08_HID\x0dVEND0002\0\x08_CID\x12\x11\x02\x0dVEND0003\0\x0c\x41\xd0\x0c\x0b"));
+    s.discover(&fan(b"FAN2\x08_HID\x0dVEND0004\0\x08_CID\x12\x07\x02\x0c\x41\xd0\x0c\x0b"));
+    s.discover(&fan(b"FAN3\x08_HID\x0dPNP0C0B\0\x08_CID\x0dPNP0C0B\0"));
+    s.discover(&fan(b"FAN4\x08_HID\x0dVEND0005\0\x08_CID\x0dPNP0C0B\0\x08_STA\x00"));
+    let mut out = [0; 16];
+    assert_eq!(s.fans(&mut out, |_| panic!()), 3);
+    assert_eq!(&out[..3], &[4660, u32::MAX, u32::MAX]);
+}

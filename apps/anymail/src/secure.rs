@@ -592,7 +592,7 @@ fn smime_verify(p7: &[u8], detached: Option<&[u8]>, from: &str, notes: &mut Vec<
 /// `FullMessage::security`.
 pub(crate) fn parse_message(raw: &[u8]) -> FullMessage {
     let (shown, notes) = open(raw);
-    let mut m = crate::mail::mime::parse_message(&shown);
+    let mut m = crate::mail::mime::parse_for_display(raw, &shown);
     m.security = notes
         .into_iter()
         .map(|n| crate::mail::message::SecurityNote { level: n.level as u8, text: n.text })

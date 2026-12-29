@@ -1,6 +1,29 @@
 //! Sizes of windows that do not fit on the screen, in logical pixels. Pure
 //! arithmetic, shared with `tests/window_room.rs`.
 
+/// Physical coordinates from the compositor. Position replies include the
+/// title bar offset, whereas move events identify the outside of the frame.
+#[derive(Clone, Copy)]
+pub(crate) enum Origin {
+    Content(i32, i32),
+    Frame(i32, i32),
+}
+
+impl Origin {
+    pub fn reported(self) -> (i32, i32) {
+        match self {
+            Self::Content(x, y) | Self::Frame(x, y) => (x, y),
+        }
+    }
+
+    pub fn content(self, title_height: i32) -> (i32, i32) {
+        match self {
+            Self::Content(x, y) => (x, y),
+            Self::Frame(x, y) => (x, y.saturating_add(title_height)),
+        }
+    }
+}
+
 pub type Size = (u32, u32);
 
 /// Width of a scrollbar with its edges.

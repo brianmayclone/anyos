@@ -635,6 +635,17 @@ pub fn get_size(window_id: u32) -> Option<(u32, u32)> {
     find_win(window_id).map(|w| (w.surface.width, w.surface.height))
 }
 
+/// Set the minimum content size for mouse resizing, in logical pixels.
+/// Call on the window's owning thread. The compositor limits it to the work area.
+pub fn set_min_size(window_id: u32, width: u32, height: u32) {
+    const CMD_SET_LEAST_SIZE: u32 = 0x104A;
+    let Some(st) = (unsafe { COMP.as_ref() }) else { return };
+    if let Some(win) = st.windows.iter().find(|w| w.ext_id == window_id) {
+        let cmd = [CMD_SET_LEAST_SIZE, win.comp_id, crate::process::getpid(), width, height];
+        crate::ipc::evt_chan_emit(st.channel_id, &cmd);
+    }
+}
+
 /// Blit ARGB pixel data to window content surface.
 pub fn blit(window_id: u32, x: i16, y: i16, w: u16, h: u16, data: &[u32]) -> u32 {
     let win = match find_win(window_id) {

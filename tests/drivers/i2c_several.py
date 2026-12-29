@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Two emulated I2C controllers: a touchpad with an interrupt next to a device
+that never answers, and a second touchpad that has to be polled.
+
+    iasl -p DIR/pads tests/drivers/i2c_several_pads.asl
+    i2c_several.py --disk IMAGE --aml DIR/pads.aml --log LOG
+
+For two functions of the same Skylake PCI device, add -D SKYLAKE to
+iasl and --skylake to this script. On an AMD host use -D AMD and --amd
+for two AMDI0010 controllers with dedicated interrupts. Add --elan to
+use the 04F3:313A HID fixture on the second bus. For an AMDI0019 bus
+without a PSP, use -D AMD -D NO_PSP and --amd --no-psp instead.
+Add --recover to refuse one transfer on each active pad before motion.
+Use --held with --recover to keep contact ID 1 down across the abort.
+It proves nothing about real hardware. See i2c_pad.py for the emulation."""
+import argparse
+import json
+import os
+from contextlib import ExitStack
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'compat'))
+from common_base import check_baseline
+from run import Guest, check, guest_diagnostics
+from serial_log import serial_log
+from vm_process import vm_process
+
+
+def corner(guest, name):
+    """The pixels where the arrow is when it is in the corner of the screen"""
+    path = guest.log.with_name(f'{guest.log.stem}-{name}.ppm')
+    time.sleep(.6)
+    guest.send(f'screendump "{path}"')
+    header, _, pixels = path.read_bytes().partition(b'\n255\n')
+    path.unlink()
+    width = int(header.split()[1])
+    return b''.join(pixels[3 * width * y:3 * (width * y + 12)] for y in range(16))
+
+
+def order(control, *lines):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(control))
+        for line in lines:
+            s.sendall(line.encode() + b'\n')
+            time.sleep(.5)
+
+
+def check_isolation(active, protected):
+    """The same register tracing must see traffic on the working bus."""
+    for trace in (active, protected):
+        check('controller attached' in trace and 'computer gone' not in trace, 'missing or detached model')
+    check(' r ' in active and ' w ' in active, 'missing AMDI0010 register traffic')
+    recovery = active.partition('abort observed 0x2c')[2]
+    if recovery:
+        before_motion = recovery.partition('order finger-cycle')[0]
+        check(' r ' in before_motion and ' w ' in before_motion, 'missing recovery traffic')
+    accesses = [line for line in protected.splitlines() if ' r ' in line or ' w ' in line]
+    check(not accesses, f'AMDI0019 MMIO without PSP: {accesses[:4]}')
+
+
+def check_elan(trace):
+    """Check one initialization, without borrowing reports from a later reset."""
+    check(trace.count('pad reset') == 1, 'expected one ELAN reset')
+    before, _, after = trace.partition('pad reset')
+    mode = after.find('pad report 22 00 33 03 23 00 05 00 03 03 00 precision')
+    switches = after.find('pad report 22 00 35 03 23 00 05 00 05 03 00 precision')
+    check('pad on' in before and 'pad on' not in after[:mode], 'incorrect ELAN power sequence')
+    check(0 <= mode < switches, 'missing or misplaced ELAN mode or switches')
+
+
+def stop(model):
+    model.terminate()
+    try:
+        model.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        model.kill()
+        model.wait()
+
+
+def run(args, work, stack):
+    log = args.log.absolute()
+    log.write_text('')
+    with args.disk.open('rb') as image:
+        fmt = 'qcow2' if image.read(4) == b'QFI\xfb' else 'raw'
+    check_baseline(args.disk, fmt)
+    controls = [work / f'input{i}' for i in range(2)]
+    models, devices = [], []
+    ids = ("a160", "a161") if args.skylake else ("02e8", "02e8")
+    for i, control in enumerate(controls):
+        path = work / f'pad{i}'
+        out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
+        options = ['--plain'] if args.amd else []
+        if args.elan and i == 1:
+            options.append('--elan')
+        model = subprocess.Popen(
+            [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
+             '--socket', path, '--control-socket', control, *options],
+            env=dict(os.environ, PADLOG='1') if args.no_psp else None,
+            stdout=out,
+        )
+        stack.callback(stop, model)
+        models.append(model)
+        controller = f'15.{i}' if args.skylake else f'{15 + i}.0'
+        for address, end in ((controller, ''), (f'{5 + i}.0', '.line')):
+            device = {
+                'driver': 'vfio-user-pci', 'addr': address,
+                'socket': {'type': 'unix', 'path': f'{path}{end}'},
+            }
+            if args.skylake and i == 0 and not end:
+                device['multifunction'] = True
+            devices += ['-device', json.dumps(device)]
+    monitor = work / 'monitor'
+    serial = stack.enter_context(serial_log(log))
+    cmd = [
+        args.qemu, '-machine', 'q35', '-enable-kvm', '-cpu', 'host', '-smp', '2', '-m', '2048',
+        '-display', 'none', '-vga', 'std', '-no-reboot', '-nic', 'none',
+        '-drive', f'if=pflash,readonly=on,format=raw,file={args.firmware}',
+        '-drive', f'if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}',
+        '-device', 'ide-hd,drive=os,bus=ide.0,bootindex=1',
+        '-acpitable', f'file={args.aml}',
+        '-audiodev', 'none,id=audio', '-device', 'intel-hda,addr=8.0',
+        '-device', 'hda-duplex,audiodev=audio',
+        '-serial', serial, '-monitor', f'unix:{monitor},server=on,wait=off', *devices,
+    ]
+    for _ in range(100):
+        check(all(m.poll() is None for m in models), 'model exited during startup')
+        if all(c.exists() for c in controls):
+            break
+        time.sleep(.1)
+    check(all(c.exists() for c in controls), 'models unavailable')
+    proc = stack.enter_context(vm_process(cmd))
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        for _ in range(100):
+            if monitor.exists() or proc.poll() is not None:
+                break
+            time.sleep(.1)
+        sock.connect(str(monitor))
+        guest = Guest(proc, sock, log, False)
+        guest.wait(rb'\[UEFI\] Framebuffer:')
+        # QEMU sends the interrupt of a passed device to the old controller
+        # until its route is off.
+        guest.send('o /4 0xcf8 0x8000f868')
+        guest.send('o /1 0xcfd 0x80')
+        if args.amd:
+            # Slot 6 uses the next Q35 route (PIRQ G, GSI 22).
+            guest.send('o /1 0xcfe 0x80')
+            # Back the ACPI windows with the two QEMU register models.
+            guest.send('stop')
+            for slot, base in ((0x15, 0xfedc3000), (0x16, 0xfedc4000)):
+                guest.send(f'o /4 0xcf8 {0x80000010 | slot << 11:#x}')
+                guest.send(f'o /4 0xcfc {base:#x}')
+            guest.send('cont')
+        guest.offset = 0
+        guest.login(False)
+        check(b'[OK] Intel HDA initialized' in log.read_bytes(), 'HDA did not start')
+        if args.skylake:
+            for fn, ident in enumerate(ids):
+                check(f'PCI 00:15.{fn} 8086:{ident}'.encode() in log.read_bytes(),
+                      f'missing PCI function {fn} ({ident})')
+        if args.amd:
+            for base in (0xfedc3000, 0xfedc4000):
+                check(f'AMD FCH at {base:#x} address=0x2c'.encode() in log.read_bytes(),
+                      f'missing ACPI controller at {base:#x}')
+        found = log.read_bytes().count(b'I2C-HID touchpad initialized')
+        if args.no_psp:
+            controls = controls[:1]
+        check(found == len(controls), f'{found} touchpads instead of {len(controls)}')
+        if args.elan:
+            trace = log.with_name(f'{log.stem}-pad1.log').read_text()
+            check_elan(trace)
+            print('PASS ELAN power sequence, mode and switches', flush=True)
+        print(f'PASS {found} touchpad(s) next to a silent device', flush=True)
+        back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
+        order(controls[0], *back)
+        home = corner(guest, 'home')
+        for i, control in enumerate(controls):
+            if args.held:
+                order(control, 'touch 100 100', 'fail 1', 'touch 2100 2100')
+                check(corner(guest, 'held') == home, f'touchpad {i} jumped across an abort')
+                order(control, 'move 1200 1200', 'lift')
+                check(corner(guest, 'continued') != home, f'touchpad {i} lost motion after abort')
+                order(control, *back)
+                check(corner(guest, 'returned') == home, f'touchpad {i} failed to return after abort')
+                print(f'PASS touchpad {i} held contact across abort and subsequent motion', flush=True)
+            elif args.recover:
+                order(control, 'fail 1')
+            order(control, 'palm-cycle')
+            check(corner(guest, 'resume') == home, f'touchpad {i} jumped across a palm')
+            order(control, 'lift', 'finger-cycle', 'lift')
+            check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
+            order(control, *back)
+            check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')
+            if args.recover:
+                trace = log.with_name(f'{log.stem}-pad{i}.log').read_text()
+                injection = trace.find('injected abort 0x2c')
+                observed = trace.find('abort observed 0x2c', injection)
+                motion = trace.find('order touch 2100 2100' if args.held else 'order finger-cycle', observed)
+                check(trace.count('injected abort 0x2c') == 1 and 0 <= injection < observed < motion,
+                      f'touchpad {i} missing abort before motion')
+                if args.amd and args.elan and i == 1:
+                    check_elan(trace[observed:motion])
+                    print('PASS ELAN mode and switches after AMD transfer abort', flush=True)
+                print(f'PASS touchpad {i} transfer abort and recovery', flush=True)
+        print('PASS palm rejection, motion and return', flush=True)
+        if args.amd:
+            trace = log.read_bytes().splitlines()
+            for irq in (21, 22):
+                check(any(f'I2C-HID: interrupt GSI {irq}'.encode() in line for line in trace),
+                      f'missing GSI {irq}')
+            check(not any(b'I2C-HID:' in line and b'polling' in line for line in trace),
+                  'AMD touchpad fell back to polling')
+            if args.no_psp:
+                check_isolation(*(log.with_name(f'{log.stem}-pad{i}.log').read_text() for i in range(2)))
+                print('PASS no AMDI0019 MMIO without PSP', flush=True)
+            else:
+                print('PASS both AMD lines without polling fallback', flush=True)
+        check(b'panic' not in log.read_bytes().lower(), 'panic')
+    errors = guest_diagnostics(log.read_bytes())
+    check(not errors, str(errors))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--held', action='store_true', help='hold a contact across transfer failure')
+    parser.add_argument('--recover', action='store_true', help='fail one transfer per active pad')
+    parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the second bus')
+    parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
+    platform = parser.add_mutually_exclusive_group()
+    platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')
+    platform.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
+    parser.add_argument('--disk', type=Path, required=True)
+    parser.add_argument('--aml', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--qemu', default='qemu-system-x86_64')
+    parser.add_argument('--firmware', default='/usr/share/OVMF/OVMF_CODE_4M.fd')
+    args = parser.parse_args()
+    if args.held and not args.recover:
+        parser.error('--held requires --recover')
+    if args.no_psp and (not args.amd or args.elan):
+        parser.error('--no-psp requires --amd and excludes --elan')
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        run(args, Path(directory), stack)

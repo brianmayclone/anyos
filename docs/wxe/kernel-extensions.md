@@ -273,6 +273,60 @@ Features such as AVX appear only if the kernel also saves their registers.
 Tests: `tests/compat/windows_shared_data.c` and the kernel tests
 `windows_shared_data` and `windows_shared_data_writers`.
 
+### AVX feature reporting
+
+Compile [windows_vector_features.c](../../tests/compat/windows_vector_features.c)
+with i686 and x86_64 MinGW GCC using `-Os -static` without enabling AVX
+globally. After `wxe setup`, use `wxe run` for both executables in each guest.
+The test compares feature bytes 17, 39, 40 and 41 and the corresponding
+`IsProcessorFeaturePresent` results against guest CPUID and XCR0 (#1948).
+The API reads the same bytes. Only the CPU checks are independent.
+
+On 29 December 2026 three offline guests used clean 0.6.8375
+(`6fe6ecbe7f40`) and identical test files.
+
+| QEMU CPU | OSXSAVE | XCR0 low word | AVX, AVX2, AVX512F | PE32 and PE32+ |
+| --- | --- | --- | --- | --- |
+| `host` | Yes | `0xe7` | All reported | All three paths passed, exit 0 |
+| `host,-avx512f` | Yes | `0x7` | AVX and AVX2 | AVX and AVX2 passed, AVX-512F skipped, exit 0 |
+| `host,-avx,-avx2,-avx512f,-xsave` | No | Not read | All absent | Vector code skipped, exit 0 |
+
+When OSXSAVE is absent, the printed zero for XCR0 is the initial value.
+Each advertised path doubles a separate set of values and checks every
+result. AVX uses `vaddps` on eight floats. AVX2 and AVX-512F use
+`vpaddd` on eight and sixteen 32-bit integers respectively. An incorrect
+result gives exit 6, 7 or 8 in that order. The default run checks arithmetic only.
+
+### Vector registers across thread switches
+
+Pass `switch` to the same executable in a guest with one vCPU and AVX.
+After the arithmetic checks two threads each load a distinct pattern
+into register 0 and increment a shared counter. Neither can finish a
+round before both have loaded the register. One vCPU forces a switch
+between the first load and its readback. The assembly block contains
+no calls. The test checks each lane after every round.
+
+Two additional offline boots on the same clean base used identical
+executables. Both PE32 and PE32+ completed eight rounds with ZMM0
+on `host` and eight with YMM0 on `host,-avx512f`. All four exited 0.
+Desktop pauses of 697 and 482 ms respectively preceded the first
+program in each guest.
+
+A second pair of offline boots used the extended probe on the same
+base. With AVX-512F, both programs also loaded a different 16-bit K5
+mask per thread and round. PE32+ additionally loaded ZMM29 with the
+bitwise complement of the ZMM0 pattern. The probe checked these values
+across the same barrier in all eight rounds. Both programs passed, as
+did the YMM0 controls with AVX-512F disabled. The guest with AVX-512F
+logged a 435 ms desktop pause before the first launch.
+
+Exit 9 indicates an unsuitable CPU count and 15 means AVX is absent.
+Pattern mismatches give exit 12 for YMM0 or ZMM0, 16 for K5 and 17 for
+ZMM29. Codes 10, 11 and 13 cover thread creation, synchronization and
+completion failures. The probe does not measure the number of switches
+or test migration between CPUs, K5 bits above bit 15 or application
+behavior.
+
 ## Memory Layout
 
 WXE uses the same kernel VM infrastructure as anyOS and LXE, but with Windows

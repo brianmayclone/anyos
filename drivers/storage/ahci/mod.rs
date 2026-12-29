@@ -11,6 +11,7 @@ use alloc::boxed::Box;
 use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 pub(crate) mod hotplug;
+mod link;
 mod media;
 pub(crate) mod optical;
 mod polled_slot;
@@ -315,6 +316,21 @@ fn port_base(port: u32) -> u64 {
 #[inline(always)]
 unsafe fn port_read(base: u64, port: u32, reg: u64) -> u32 {
     mmio_read32(base, port_base(port) + reg)
+}
+
+/// Sample only the boot HBA after a successful disk IDENTIFY. The caller
+/// supplies that port's completed DMA data and keeps the HBA mapped.
+unsafe fn report_link_power(base: u64, port: u32, cap: u32, data: &[u8; 512]) {
+    crate::serial_verbose_println!(
+        "  AHCI: port {} link power {}",
+        port,
+        link::Sample::from_identify(
+            cap,
+            port_read(base, port, PORT_CMD),
+            port_read(base, port, PORT_SSTS),
+            data,
+        )
+    );
 }
 
 #[inline(always)]
@@ -1911,6 +1927,7 @@ pub fn init_and_register(pci: &PciDevice) {
                 total_sectors = (*identify.add(60) as u64) | ((*identify.add(61) as u64) << 16);
             }
             let sata_caps = *identify.add(76);
+            report_link_power(mmio_base, active_port, cap, &*dma_ptr::<[u8; 512]>(bounce_phys));
             let hba_ncq_supported = (cap & (1 << 30)) != 0;
             let ncq_supported = hba_ncq_supported && (sata_caps & (1 << 8)) != 0;
             let queue_depth = ((*identify.add(75) & 0x1F) + 1) as u8;
@@ -2094,6 +2111,7 @@ pub fn init_and_register(pci: &PciDevice) {
                 );
             if id_ok {
                 let identify = &*dma_ptr::<[u8; 512]>(e_bounce);
+                report_link_power(mmio_base, extra_port, cap, identify);
                 extra_total_sectors = media::capacity(identify).unwrap_or(0);
                 crate::serial_println!(
                     "  AHCI: port {} disk: {} sectors ({} MiB)",

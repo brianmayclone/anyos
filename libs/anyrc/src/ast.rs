@@ -453,6 +453,16 @@ pub enum Mutability {
     Mut,
 }
 
+impl Mutability {
+    /// An implicit dereference cannot restore write access lost at an outer borrow.
+    pub(crate) fn through(self, outer: Option<Self>) -> Self {
+        match outer {
+            Some(Self::Immutable) => Self::Immutable,
+            _ => self,
+        }
+    }
+}
+
 pub struct Attribute {
     pub path: Path,
     pub args: AttrArgs,

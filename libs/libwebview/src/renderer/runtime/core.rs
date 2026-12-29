@@ -93,6 +93,7 @@ impl Renderer {
             hit_regions: Vec::new(),
             form_controls: Vec::new(),
             link_map: Vec::new(),
+            tab_navigation: false,
             link_cb: None,
             link_cb_ud: 0,
             submit_cb: None,
@@ -190,11 +191,15 @@ impl Renderer {
     }
 
     pub fn tile_hit_coords(&self, ctrl_id: u32) -> Option<(i32, i32)> {
+        self.tile_pointer(ctrl_id).map(|(x, y, _)| (x, y))
+    }
+
+    pub(crate) fn tile_pointer(&self, ctrl_id: u32) -> Option<(i32, i32, u32)> {
         for tc in &self.tile_canvases {
             if tc.active && tc.canvas.id() == ctrl_id {
-                let (mx, my, _) = tc.canvas.get_mouse();
+                let (mx, my, button) = tc.canvas.get_mouse();
                 let doc_y = my + (tc.row * TILE_HEIGHT) as i32;
-                return Some((mx, doc_y));
+                return Some((mx, doc_y, button));
             }
         }
         None

@@ -48,6 +48,14 @@ fn shown(mime: &str) -> bool {
     }
 }
 
+/// Keep the HTTP status visible while rendering the server's error document.
+/// Text follows the same escaped presentation as successful responses.
+pub(crate) fn error_document(status: u16, mime: &str, body: &[u8]) -> bool {
+    (400..600).contains(&status)
+        && !body.is_empty()
+        && (mime == "text/html" || (plain(mime) && shown(mime) && !binary(body)))
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum Verdict {
     Show,
@@ -137,7 +145,8 @@ fn named(headers: &str) -> Option<String> {
         // Many servers encode this one too, although they should not.
         String::from_utf8(percent_decoded(v)).unwrap_or_else(|_| v.into())
     });
-    extended.or_else(simple).filter(|n| !clean(n).is_empty())
+    let usable = |n: &String| !clean(n).is_empty();
+    extended.filter(usable).or_else(|| simple().filter(usable))
 }
 
 /// A file name can never lead into another folder or hide the file.
@@ -345,6 +354,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn error_documents_accept_html_and_displayable_text() {
+        let mime = media_type("Content-Type: Text/Plain; charset=utf-8");
+        assert!(error_document(503, &mime, b"<b>Try again</b>"));
+        assert!(error_document(404, "application/problem+json", b"{}"));
+        assert!(error_document(429, "text/html", b"<p>Later</p>"));
+        for kind in ["", "application/octet-stream", "text/csv", "text/xml", "image/png"] {
+            assert!(!error_document(500, kind, b"message"));
+        }
+        assert!(!error_document(503, &mime, b"bad\0data"));
+        assert!(!error_document(503, &mime, b""));
+        assert!(!error_document(302, &mime, b"redirect"));
+        assert!(!error_document(600, &mime, b"unknown"));
+    }
+
+    #[test]
     fn files_are_saved_and_pages_are_shown() {
         for (headers, expected) in [
             ("Content-Type: text/html; charset=utf-8", Verdict::Show),
@@ -404,6 +428,17 @@ mod tests {
         assert_eq!(clean("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         let long = clean(&alloc::format!("{}.tar", "ä".repeat(200)));
         assert!(long.len() <= 120 && long.ends_with("ä.tar"));
+    }
+
+    #[test]
+    fn unusable_extended_name_keeps_the_plain_filename() {
+        for empty in ["", "%20", "%2E%2E", "%2F", "%00", "%FF"] {
+            let headers = alloc::format!("Content-Disposition: attachment; filename=\"Setup File.msi\"; filename*=UTF-8''{empty}\r\n");
+            assert_eq!(file_name(&headers, "/download", ""), "Setup File.msi", "{empty}");
+        }
+        let headers = "Content-Disposition: attachment; filename=..; filename*=UTF-8''";
+        assert_eq!(file_name(headers, "/download", "link.zip"), "link.zip");
+        assert_eq!(file_name("Content-Type: application/x-msi", "/download", ""), "download");
     }
 
     #[test]

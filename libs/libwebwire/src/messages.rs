@@ -106,6 +106,10 @@ messages! {
         8 RunScript { source: String, }
         /// The program has read this picture, it can be drawn again.
         9 PictureRead { memory: u32, number: u32, }
+        /// Same fields as LoadText. Older services must not run this as LoadText.
+        10 LoadStatic { text: String, base: String, mime: String, }
+        /// Ask for navigation proposals. This never grants network access.
+        11 WatchNavigation { enabled: bool, }
     }
 }
 
@@ -143,5 +147,7 @@ messages! {
         5 ScriptResult { json: String, error: String, }
         /// Answers a task that this version cannot do.
         6 Unsupported {}
+        /// An untrusted destination. The current page stays in place.
+        7 Navigation { address: String, replace: bool, }
     }
 }

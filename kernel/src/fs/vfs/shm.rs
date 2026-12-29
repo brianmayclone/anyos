@@ -25,14 +25,17 @@ fn large_limit() -> usize {
     (physical::total_frames() / 2).max((512 << 20) / PAGE)
 }
 
+/// The most frames one object may take at once.
+fn half_free() -> usize { physical::free_frame_count() / 2 }
+
 #[cfg(feature = "kunit")]
-pub(super) fn large_pages() -> usize { LARGE_PAGES.load(Ordering::Acquire) }
+pub(crate) fn large_pages() -> usize { LARGE_PAGES.load(Ordering::Acquire) }
 
 /// Whether there is room for one more large object of this size.
 pub(crate) fn large_fits(size: u64) -> bool {
     let count = size.div_ceil(PAGE as u64);
     size <= MAX_SHM_BYTES
-        || (count <= (physical::free_frame_count() / 2) as u64
+        || (count <= half_free() as u64
             && count + LARGE_PAGES.load(Ordering::Acquire) as u64 <= large_limit() as u64)
 }
 
@@ -52,6 +55,20 @@ impl Drop for Object {
             LARGE_PAGES.fetch_sub(self.charged_pages, Ordering::Release);
         }
         LIVE.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// Room for a large object whose frames follow with their first use. It counts
+/// towards the limit of all large objects from the start.
+pub(crate) struct Room(#[allow(dead_code)] Object);
+
+impl Room {
+    pub(crate) fn new(size: u64) -> Option<Self> {
+        let mut object = Object::empty();
+        // Nothing is taken yet, but the last quarter stays for others.
+        let most = physical::free_frame_count() / 4 * 3;
+        object.charge(usize::try_from(size.div_ceil(PAGE as u64)).ok()?, most).ok()?;
+        Some(Self(object))
     }
 }
 
@@ -75,7 +92,7 @@ impl Object {
         if !large_fits(size) { return Err(FsError::NoSpace); }
         let count = (size as usize).div_ceil(PAGE);
         let mut object = Self::empty();
-        object.charge(count)?;
+        object.charge(count, half_free())?;
         object.frames.try_reserve_exact(count).map_err(|_| FsError::NoSpace)?;
         for _ in 0..count {
             let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any).ok_or(FsError::NoSpace)?;
@@ -88,8 +105,8 @@ impl Object {
         Ok(object)
     }
 
-    fn charge(&mut self, count: usize) -> Result<(), FsError> {
-        if count > physical::free_frame_count() / 2 {
+    fn charge(&mut self, count: usize, most: usize) -> Result<(), FsError> {
+        if count > most {
             return Err(FsError::NoSpace);
         }
         LARGE_PAGES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
@@ -177,7 +194,7 @@ impl Object {
         if count > self.frames.len() {
             if end > MAX_SHM_BYTES {
                 if end > MAX_SPARSE_BYTES { return Err(FsError::NoSpace); }
-                self.charge(count.saturating_sub(self.charged_pages))?;
+                self.charge(count.saturating_sub(self.charged_pages), half_free())?;
             }
             let frames = &mut self.frames;
             let previous = frames.len();
@@ -265,7 +282,7 @@ impl Object {
         LIVE.fetch_add(1, Ordering::Release);
         let mut object = Self { frames, size, charged_pages: 0 };
         if size > MAX_SHM_BYTES {
-            object.charge(count)?;
+            object.charge(count, half_free())?;
         }
         let mut chunk = alloc::vec![0u8; (size as usize).min(128 << 10)];
         let mut offset = 0;

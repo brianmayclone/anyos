@@ -65,7 +65,7 @@ impl Desktop {
             self.clipboard_html = Vec::new();
         }
         anyos_std::ipc::shm_unmap(shm_id);
-        anyos_std::process::publish_clipboard_change();
+        self.clipboard_sequence = anyos_std::process::publish_clipboard_change();
     }
 
     pub(super) fn take_wallpaper(&mut self, shm_id: u32) {

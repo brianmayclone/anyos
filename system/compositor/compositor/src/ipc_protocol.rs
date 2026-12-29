@@ -68,6 +68,7 @@ pub const RESP_VRAM_WINDOW_FAILED: u32 = 0x2005;
 /// maps it (read-only), copies the data, and unmaps — but does NOT destroy it.
 /// len=0 means clipboard is empty.
 pub const RESP_CLIPBOARD_DATA: u32 = 0x2010;
+pub const RESP_CLIPBOARD_SEQUENCE: u32 = 0x2011;
 
 /// Fullscreen entered: [RESP, window_id, (width << 16) | height, stride, fb_ptr_or_0]
 /// fb_ptr=0 means SHM compositing mode (no direct framebuffer).
@@ -186,6 +187,7 @@ pub const CMD_SET_CLIPBOARD: u32 = 0x1011;
 /// own persistent SHM and responds with RESP_CLIPBOARD_DATA containing the
 /// compositor-owned shm_id. App maps that SHM, copies the data, and unmaps.
 pub const CMD_GET_CLIPBOARD: u32 = 0x1012;
+pub const CMD_CLIPBOARD_SEQUENCE: u32 = 0x104B;
 
 /// Clipboard format of the HTML companion item. Set with CMD_SET_CLIPBOARD
 /// (format 2, after the text) and fetched with CMD_GET_CLIPBOARD where

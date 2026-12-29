@@ -57,9 +57,11 @@ mod bookmarks;
 mod downloads;
 mod plain_document;
 mod callbacks;
+mod pointer;
 mod image_priority;
 mod image_size;
 mod keyboard;
+mod key_batch;
 mod local_address;
 mod config;
 mod deflate {
@@ -91,6 +93,7 @@ mod results;
 mod svg_sprites;
 mod settings;
 mod script_order;
+mod printing;
 mod script_run;
 mod stylesheet_loads;
 mod tab;
@@ -177,7 +180,7 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
     }
     let tab = &st.tabs[tab_index];
     crate::surf_log!(
-        "[surf] state: tab={} reason={} phase={} loading={} pending_css={} pending_script={} pending_module={} deferred_images={} inflight_images={} ready_for_scripts={}",
+        "[surf] state: tab={} reason={} phase={} loading={} pending_css={} pending_script={} pending_module={} deferred_images={} inflight_images={} ready_for_scripts={} early_images={}",
         tab_index,
         reason,
         phase_name(tab.load_state.phase),
@@ -186,8 +189,9 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
         tab.load_state.pending_script_count,
         tab.modules.loading(),
         tab.deferred_images.len(),
-        tab.deferred_images_inflight,
-        tab.ready_for_script_execution()
+        tab.deferred_images_inflight.len(),
+        tab.ready_for_script_execution(),
+        tab.early_images_inflight.len()
     );
 }
 
@@ -224,7 +228,8 @@ struct AppState {
     nav_group: ui_lib::View,
     actions: ui_lib::View,
     btn_bookmarks: ui_lib::IconButton,
-    nav_states: Option<[bool; 3]>,
+    nav_states: Option<[bool; 4]>,
+    menu_bar: Option<ui_lib::MenuBar>,
     btn_back: ui_lib::IconButton,
     btn_forward: ui_lib::IconButton,
     btn_reload: ui_lib::IconButton,
@@ -446,6 +451,7 @@ pub(crate) fn start_anim_timer() {
                 .webview
                 .tick_visual_only(delta_ms as u64)
         };
+        resources::refresh_animated_drawings(active_tab);
         if st.tabs.get(active_tab).is_some_and(|tab| tab.webview.has_effect_events()) {
             schedule_js_runtime_timer();
         }
@@ -557,7 +563,7 @@ pub(crate) fn pump_deferred_images_for_tab(tab_index: usize) {
         if !matches!(tab.load_state.phase, PageLoadPhase::Interactive) {
             return;
         }
-        MAX_DEFERRED_IMAGE_INFLIGHT.saturating_sub(tab.deferred_images_inflight)
+        MAX_DEFERRED_IMAGE_INFLIGHT.saturating_sub(tab.deferred_images_inflight.len())
     };
     if allowance == 0 {
         return;
@@ -576,7 +582,7 @@ fn promote_viewport_deferred_images_for_tab(tab_index: usize) -> usize {
             return 0;
         }
         // A prefetch batch must never borrow a slot reserved for the next scroll.
-        let inflight = st.tabs[tab_index].deferred_images_inflight;
+        let inflight = st.tabs[tab_index].deferred_images_inflight.len();
         if inflight < MAX_DEFERRED_IMAGE_INFLIGHT {
             MAX_DEFERRED_IMAGE_INFLIGHT - inflight
         } else {
@@ -754,6 +760,7 @@ fn apply_history_changes(index: usize) {
     if changes.is_empty() || tab.load_state.phase == tab::PageLoadPhase::FetchingDocument {
         return;
     }
+    let previous = tab.history_position();
     let left = changes.iter().any(|change| !change.replace);
     if left {
         tab.leave_place();
@@ -766,13 +773,11 @@ fn apply_history_changes(index: usize) {
         {
             continue;
         }
-        if !libwebview::url_privacy::sign_in(&change.url) {
-            tab.update_history(&change.url, change.replace);
-        }
+        tab.update_history(&change.url, change.replace);
         tab.current_url = Some(url);
         tab.url_text = libwebview::url_privacy::display_url(&change.url);
     }
-    if left {
+    if left || previous != tab.history_position() {
         tab.show_place(false);
     }
     if index == st.active_tab {
@@ -1124,6 +1129,7 @@ fn main() {
             btn_downloads,
             downloads_bar,
             nav_states: None,
+            menu_bar: None,
             btn_back,
             btn_forward,
             btn_reload,
@@ -1184,6 +1190,10 @@ fn main() {
         .item(1, i18n::t("New Tab"), 0)
         .item(2, i18n::t("Close Tab"), 0)
         .separator()
+        .item_with_icon(printing::MENU_PRINT,
+            &alloc::format!("{}\t{}+P", i18n::t("Print…"), i18n::t("Ctrl")),
+            ui_lib::MENU_FLAG_DISABLED, "printer")
+        .separator()
         .item(3, i18n::t("Quit"), 0)
         .end_menu()
         .menu(i18n::t("Bookmarks"))
@@ -1210,6 +1220,7 @@ fn main() {
                 ui::close_tab(st.active_tab);
             }
             3 => downloads::quit(),
+            printing::MENU_PRINT => printing::current(),
             10 => bookmarks::add_current_page(),
             11 => bookmarks::open_bookmark_manager(),
             22 => media::fullscreen::toggle(),
@@ -1223,6 +1234,7 @@ fn main() {
 
     // ── Button callbacks ─────────────────────────────────────────────────────
     let st = state();
+    st.menu_bar = Some(menu);
     st.btn_back.on_click(|_| {
         tab::go_back();
     });
@@ -1353,6 +1365,8 @@ fn main() {
             let st = state();
             st.url_field.focus();
             st.url_field.select_all();
+        } else if keyboard::print_shortcut(&e) {
+            printing::current();
         } else if ctrl && key == b'R' as u32 {
             tab::reload();
         } else if ctrl && shift && key == b'J' as u32 {

@@ -81,6 +81,14 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::shm_test::test,
         },
         TestCase {
+            name: "large_sections",
+            run: crate::memory::vma::section_test::test,
+        },
+        TestCase {
+            name: "query_system_memory",
+            run: crate::syscall::windows::system_region::test,
+        },
+        TestCase {
             name: "links_have_rights_of_target",
             run: crate::fs::vfs::readable_test::test,
         },

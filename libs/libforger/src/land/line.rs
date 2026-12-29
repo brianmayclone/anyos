@@ -13,7 +13,7 @@ use core::ops::Range;
 
 use super::places::{Kind, Site, INSIDE, SQUARE};
 use super::volcano::{self, Volcano};
-use super::{dice, mix, wild, Column, Origin, Region, STORY};
+use super::{dice, mix, wild, Column, Origin, Region, campaign, EIKDAL};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
 
@@ -66,7 +66,7 @@ pub fn stop(o: Origin, band: i32, k: i32) -> Stop {
     let room = (SQUARE - 2 * INSIDE) as u32;
     let n = dice(o.seed, k, band, 30);
     let mut best: Option<(i32, [i32; 3], u32)> = None;
-    let told = o.land == STORY && band == 0 && k.abs() <= NEAR;
+    let told = campaign(o.land) && band == 0 && k.abs() <= NEAR;
     for i in 0..if told { 120 } else { 20 } {
         let n = mix(n.wrapping_add(i * 6151));
         let row = band * BAND + i as i32 % (2 * ASIDE + 1) - ASIDE;
@@ -227,7 +227,7 @@ impl Leg {
             leg.beds.push((y as i16, way));
         }
         leg.tidy();
-        if o.land == STORY {
+        if campaign(o.land) {
             let home = band == 0;
             leg.laid = match k {
                 0 if home => 0..LEFT,
@@ -455,6 +455,52 @@ impl Lines {
         Some([x, y + 1, z + PASS])
     }
 
+    /// The exposed end of the seam across from the platform at Eikdal.
+    pub fn coal(&self) -> Option<[i32; 3]> {
+        if self.of.land != EIKDAL {
+            return None;
+        }
+        let [x, _, z] = self.home()?;
+        Some([x - 8, self.height(x - 8, z + 4), z + 4])
+    }
+
+    /// A narrow, winding band on the ground, dipping into rock towards the
+    /// south. Keep the existing slope, trees, track and water untouched.
+    pub(super) fn outcrop(&self, x0: i32, z0: i32, chunk: &mut Chunk) {
+        if self.of.land != EIKDAL || (x0 - SQUARE / 2).abs() > 32 {
+            return;
+        }
+        let Some([x, _, z]) = self.coal() else { return };
+        if !(z - 15..=z + 6).contains(&z0) {
+            return;
+        }
+        for dx in -6i32..=6 {
+            let lx = x + dx - x0;
+            if !(0..16).contains(&lx) { continue; }
+            let bend = (dx.abs() + 1) / 3;
+            for dz in 0..=4 {
+                let lz = z + dz + bend - z0;
+                if !(0..16).contains(&lz) { continue; }
+                let (lx, lz) = (lx as usize, lz as usize);
+                let top = self.height(x0 + lx as i32, z0 + lz as i32);
+                for depth in 0..=4 {
+                    let y = (top - depth) as usize;
+                    if !matches!(chunk.get(lx, y, lz), block::GRASS | block::DIRT | block::SNOW | block::STONE | block::GRAVEL) {
+                        continue;
+                    }
+                    let layer = dz - depth;
+                    let id = match layer {
+                        0 | 1 if dx.abs() < 6 => block::COAL_ORE,
+                        -3 if depth >= 3 && dx.abs() < 5 => block::IRON_ORE,
+                        -1..=2 => block::STONE,
+                        _ => continue,
+                    };
+                    chunk.set(lx, y, lz, id);
+                }
+            }
+        }
+    }
+
     /// Name of the next stop for somebody who goes along the rails here, and
     /// how many blocks of rails are left.
     pub fn next(&self, [x, _, z]: [i32; 3], look: [f32; 3]) -> Option<(alloc::string::String, i32)> {
@@ -486,7 +532,7 @@ impl Lines {
     /// Where the line to the north ends: the stop of the next line whose
     /// village is closest to the first one. None in lands without a story.
     pub fn north(&self) -> Option<Stop> {
-        let home = first(self.of).filter(|_| self.of.land == STORY)?.pos;
+        let home = first(self.of).filter(|_| campaign(self.of.land))?.pos;
         let far = |s: &Stop| (s.pos[0] - home[0]).abs() + (s.pos[2] - home[2]).abs();
         (-NEAR..=NEAR).map(|k| stop(self.of, -1, k)).filter(|s| s.village.is_some()).min_by_key(far)
     }
@@ -681,7 +727,7 @@ pub(super) fn quiet(o: Origin, rx: i32, rz: i32, kind: Kind) -> bool {
 
 /// The campaign begins in Eikdal, whatever the land.
 fn title(o: Origin, k: i32, band: i32) -> alloc::string::String {
-    if o.land == STORY && (k, band) == (0, 0) { "Eikdal".into() } else { name(dice(o.seed, k, band, 33)) }
+    if campaign(o.land) && (k, band) == (0, 0) { "Eikdal".into() } else { name(dice(o.seed, k, band, 33)) }
 }
 
 /// A name for a stop, put together from two parts.

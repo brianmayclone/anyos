@@ -11,6 +11,7 @@ use anyos_std::collections::HashSet;
 
 mod calls;
 mod values;
+mod repeat;
 
 /// System V AMD64 argument registers
 const ARG_REGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9];
@@ -1331,7 +1332,13 @@ impl<'a> CodeEmitter<'a> {
                 self.asm.mov_mr(Reg::RDI, 0, Reg::RSI);
                 true
             }
-            "read_volatile" | "read_unaligned" => {
+            "read_volatile" => {
+                let ty = self.projection_value_ty(dest);
+                self.load_typed(Reg::RAX, Reg::RDI, 0, &ty, 8);
+                self.store_place(dest, Reg::RAX);
+                true
+            }
+            "read_unaligned" => {
                 // (src: *const T) -> T — arg in RDI
                 // mov rax, [rdi]
                 self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
@@ -1576,6 +1583,14 @@ impl<'a> CodeEmitter<'a> {
             }
 
             // ── Vec intrinsics ──
+            "__anyrc_vec_index" => {
+                self.emit_vec_index(dest);
+                true
+            }
+            "__anyrc_vec_repeat" => {
+                self.emit_vec_repeat(args, dest);
+                true
+            }
             // Vec layout: [ptr: *mut T, len: usize, capacity: usize] = 24 bytes
             "Vec::new" | "VecDeque::new" => {
                 // Return empty Vec: ptr=0, len=0, cap=0

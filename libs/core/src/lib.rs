@@ -1,6 +1,8 @@
 #![no_std]
 #![allow(dead_code)]
 
+pub mod arch;
+
 pub mod option {
     pub enum Option<T> {
         None,

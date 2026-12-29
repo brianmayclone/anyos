@@ -414,6 +414,57 @@ fn above(w: &World, v: &Volcano, path: &str) {
     std::fs::write(path, out).unwrap();
 }
 
+#[test]
+fn a_single_spill_on_steps_cools_to_one_block() {
+    let mut s = floor();
+    let mut flow = lava::Lava::new(s.world.seed);
+    // A drop onto the first step, with two more steps downhill.
+    for x in 0..=2 {
+        for y in Y - 1 - x..Y {
+            s.world.set_block(x, y, 0, AIR);
+        }
+    }
+    s.world.set_block(0, Y + 2, 0, LAVA);
+    let mut landed = false;
+    for tick in 0..450 {
+        flow.step(&mut s.world, &[], 0.0, 0.2);
+        assert_eq!(count(&s, LAVA) + count(&s, BASALT), 1, "tick {tick}");
+        landed |= s.world.get_block(2, Y - 3, 0) == LAVA;
+    }
+    assert!(landed);
+    assert_eq!(s.world.get_block(0, Y + 2, 0), AIR);
+    assert_eq!((count(&s, BASALT), flow.flowing()), (1, 0));
+}
+
+#[test]
+fn a_stack_in_a_closed_trench_keeps_its_volume_when_quenched() {
+    let mut s = floor();
+    let mut flow = lava::Lava::new(s.world.seed);
+    for x in 0..=4 {
+        for y in Y - 5..Y {
+            s.world.set_block(x, y, 0, AIR);
+        }
+    }
+    // Water beside the bottom cannot touch the stack until it falls.
+    s.world.set_block(2, Y - 5, 1, WATER);
+    for y in Y - 3..Y {
+        s.world.set_block(2, y, 0, LAVA);
+    }
+    let mut hisses = 0;
+    for tick in 0..450 {
+        for sign in flow.step(&mut s.world, &[], 0.0, 0.2) {
+            if let lava::Sign::Hisses(cell) = sign {
+                assert_eq!(cell, [2, Y - 5, 0]);
+                assert_eq!(s.world.get_block(2, Y - 5, 0), BASALT);
+                hisses += 1;
+            }
+        }
+        assert_eq!(count(&s, LAVA) + count(&s, BASALT), 3, "tick {tick}");
+    }
+    assert_eq!(hisses, 1);
+    assert_eq!((count(&s, BASALT), flow.flowing()), (3, 0));
+}
+
 /// A player exposes the side of the lava lake, with more lava below the opening.
 #[test]
 fn digging_into_the_crater_opens_a_stream() {
@@ -471,4 +522,54 @@ fn digging_into_the_crater_opens_a_stream() {
     open(&mut active);
     with(&mut active, &me, 3.0);
     assert_eq!(active.world.get_block(lip + 3, y, z), LAVA, "the full crater also drains");
+}
+
+#[test]
+fn a_cut_channel_cannot_feed_the_lower_slope() {
+    let mut s = floor();
+    let mut flow = lava::Lava::new(s.world.seed);
+    // A natural source behind a two-cell channel with a closed end.
+    for x in 0..3 {
+        s.world.set_block(x, Y - 1, 0, AIR);
+    }
+    s.world.set_block(0, Y - 1, 0, LAVA);
+    s.world.modifications.remove(&(0, Y - 1, 0));
+    for _ in 0..10 {
+        flow.step(&mut s.world, &[], 0.0, 0.2);
+    }
+    assert_eq!(count(&s, LAVA), 2);
+    s.world.set_block(1, Y - 1, 0, STONE);
+    for y in Y - 4..Y - 1 {
+        s.world.set_block(2, y, 0, AIR);
+    }
+    for _ in 0..450 {
+        flow.step(&mut s.world, &[], 0.0, 0.2);
+        assert_eq!(count(&s, LAVA) + count(&s, BASALT), 1);
+    }
+    assert_eq!(s.world.get_block(2, Y - 4, 0), BASALT);
+}
+
+#[test]
+fn an_active_slope_does_not_feed_a_sealed_pocket_or_consume_its_floor() {
+    let mut s = floor();
+    let mut flow = lava::Lava::new(s.world.seed);
+    let v = Volcano { pos: [30, Y - 20, 0], way: [-1.0, 0.0], seed: 164 };
+    for x in 0..=3 {
+        s.world.set_block(x, Y - 1, 0, AIR);
+    }
+    s.world.set_block(0, Y - 1, 0, LAVA);
+    s.world.modifications.remove(&(0, Y - 1, 0));
+    for _ in 0..10 {
+        flow.step(&mut s.world, &[v], 0.0, 0.2);
+    }
+    assert_eq!(count(&s, LAVA), 3);
+    s.world.set_block(1, Y - 1, 0, STONE);
+    // A separate drop sits on an old deposit within the same eruption radius.
+    s.world.set_block(8, Y - 1, 0, BASALT);
+    s.world.set_block(8, Y, 0, LAVA);
+    for _ in 0..450 {
+        flow.step(&mut s.world, &[v], 0.0, 0.2);
+        assert_eq!(count(&s, LAVA) + count(&s, BASALT), 4);
+    }
+    assert_eq!((flow.flowing(), count(&s, BASALT)), (0, 4));
 }

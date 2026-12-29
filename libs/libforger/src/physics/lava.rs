@@ -52,6 +52,12 @@ struct Hot {
     left: f32,
     reach: u8,
     source: Source,
+    /// Previous cell along a channel leading back to a reservoir.
+    upstream: Option<Cell>,
+    /// Last horizontal step, to avoid doubling back on level ground.
+    heading: [i8; 2],
+    /// Seconds before a detached parcel can move again.
+    delay: f32,
 }
 
 pub struct Lava {
@@ -106,7 +112,7 @@ impl Lava {
         });
         for (cell, source) in streams.take(MOST * 4) {
             let left = self.cooling();
-            self.flowing.insert(cell, Hot { left, reach: 0, source });
+            self.flowing.insert(cell, Hot { left, reach: 0, source, upstream: None, heading: [0; 2], delay: 0.0 });
         }
     }
 
@@ -169,6 +175,53 @@ impl Lava {
         signs
     }
 
+    /// Only a continuous hot channel can replenish a moving cell. A cut,
+    /// a cooled section or an unloaded bank interrupts the supply.
+    fn supplied(&self, world: &World, mut cell: Cell) -> bool {
+        for _ in 0..MOST {
+            let Some(from) = self.flowing.get(&cell).and_then(|h| h.upstream) else { return false };
+            if !world.is_loaded(from[0], from[2]) || at(world, from) != LAVA {
+                return false;
+            }
+            if !later(world, from) || crater(world, from) {
+                return true;
+            }
+            cell = from;
+        }
+        false
+    }
+
+    /// One detached voxel can leave one deposit. Prefer the previous
+    /// direction on a terrace, but take a drop whenever the route offers it.
+    fn transfer(&mut self, world: &mut World, cell: Cell, ways: &[(Cell, u8)], signs: &mut Vec<Sign>) -> bool {
+        let mut hot = self.flowing[&cell];
+        let [dx, dz] = hot.heading;
+        let forward = step(cell, [dx as i32, 0, dz as i32]);
+        let back = step(cell, [-(dx as i32), 0, -(dz as i32)]);
+        let start = self.random.next() as usize % ways.len();
+        let choice = ways.iter().find(|(to, _)| *to == forward).or_else(|| {
+            ways[start..].iter().chain(&ways[..start]).find(|(to, _)| {
+                *to != back || self.free(world, step(*to, SIDES[0]), &[])
+            })
+        });
+        let Some(&(to, reach)) = choice else { return false };
+        if cell[1] == to[1] {
+            hot.heading = [(to[0] - cell[0]) as i8, (to[2] - cell[2]) as i8];
+        }
+        // A detached column can topple onto a shelf. Once spread out,
+        // it has no pressure left to drive it across the shelf.
+        hot.reach = if at(world, step(cell, SIDES[0])) == LAVA { 0 } else { reach.min(REACH) };
+        hot.upstream = None;
+        hot.left -= BEAT;
+        hot.delay = BEAT * (1.0 + 2.0 * (1.0 - hot.left / COOLS[1]));
+        self.flowing.remove(&cell);
+        self.flowing.insert(to, hot);
+        world.set_block(cell[0], cell[1], cell[2], AIR);
+        world.set_block(to[0], to[1], to[2], LAVA);
+        self.quench(world, to, signs);
+        true
+    }
+
     /// Fill the next cells, the oldest first.
     fn creep(&mut self, world: &mut World, fed: &[Volcano], signs: &mut Vec<Sign>, queue: &mut VecDeque<Cell>) {
         if queue.is_empty() {
@@ -200,7 +253,7 @@ impl Lava {
                 // From a saved world, or it fell from the sky.
                 let left = self.cooling();
                 let source = if volcano.is_some() { Source::Eruption } else { Source::Ordinary };
-                self.flowing.insert(cell, Hot { left, reach: 0, source });
+                self.flowing.insert(cell, Hot { left, reach: 0, source, upstream: None, heading: [0; 2], delay: 0.0 });
                 counts[source as usize] += 1;
             }
             for side in SIDES {
@@ -209,15 +262,29 @@ impl Lava {
                     signs.push(Sign::Kindles(next));
                 }
             }
+            // Only a replenished stream can remelt a previous deposit.
+            let supplied = natural || self.supplied(world, cell);
+            let melts = if supplied { fed } else { &[] };
             // It waits for the land beside it, else it would leave its way.
-            let falls = self.free(world, step(cell, SIDES[0]), fed);
+            let falls = self.free(world, step(cell, SIDES[0]), melts);
             if !falls && SIDES[2..].iter().any(|s| !world.is_loaded(cell[0] + s[0], cell[2] + s[2])) {
                 queue.push_back(cell);
                 continue;
             }
             let reach = if natural { REACH } else { self.flowing.get(&cell).map_or(0, |h| h.reach) };
-            let ways = self.ways(world, cell, natural, reach, fed, volcano);
+            let ways = self.ways(world, cell, natural, reach, melts, volcano);
             if ways.is_empty() {
+                continue;
+            }
+            if !supplied {
+                if self.flowing[&cell].delay > 0.0 {
+                    queue.push_back(cell);
+                    continue;
+                }
+                if self.transfer(world, cell, &ways, signs) {
+                    filled += 1;
+                    if filled >= FILLS { break }
+                }
                 continue;
             }
             let slope_count = counts[Source::Eruption as usize] + counts[Source::Outlet as usize];
@@ -237,7 +304,7 @@ impl Lava {
             let old = self.flowing.get(&cell).filter(|_| !natural).map(|h| h.left);
             for (to, reach) in ways {
                 let left = self.cooling().min(old.unwrap_or(COOLS[1]));
-                self.flowing.insert(to, Hot { left, reach, source });
+                self.flowing.insert(to, Hot { left, reach, source, upstream: Some(cell), heading: [0; 2], delay: 0.0 });
                 counts[source as usize] += 1;
                 world.set_block(to[0], to[1], to[2], LAVA);
                 filled += 1;
@@ -305,13 +372,27 @@ impl Lava {
     }
 
     fn cool(&mut self, world: &mut World, fed: &[Volcano], rain: f32, signs: &mut Vec<Sign>) {
+        // Propagate loss of supply one link per beat, even in a sealed
+        // pocket. Checking only the parent keeps this pass bounded.
+        let mut cut = Vec::new();
+        for (&cell, hot) in &self.flowing {
+            let Some(from) = hot.upstream else { continue };
+            if !world.is_loaded(from[0], from[2]) { continue }
+            if at(world, from) != LAVA || self.flowing.get(&from).is_some_and(|h| h.upstream.is_none()) {
+                cut.push(cell);
+            }
+        }
+        for cell in cut {
+            self.flowing.get_mut(&cell).unwrap().upstream = None;
+        }
         let mut done = Vec::new();
         for (&cell, hot) in &mut self.flowing {
+            hot.delay = (hot.delay - BEAT).max(0.0);
             // Land nobody is near has only its list of changes.
             let known = world.is_loaded(cell[0], cell[2]);
             if known && at(world, cell) != LAVA {
                 done.push(cell);
-            } else if feeding(cell, fed).is_none() {
+            } else if hot.upstream.is_none() || feeding(cell, fed).is_none() {
                 let open = known && rain > 0.05 && world.top(cell[0], cell[2]) <= cell[1];
                 hot.left -= BEAT * if open { 1.0 + rain * 2.0 } else { 1.0 };
                 if hot.left <= 0.0 {

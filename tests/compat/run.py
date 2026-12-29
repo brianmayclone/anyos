@@ -19,9 +19,9 @@ import time
 import threading
 
 try:
-    from .serial_log import serial_log
+    from .serial_log import serial_log, stage_log_control
 except ImportError:  # not imported as a part of the package
-    from serial_log import serial_log
+    from serial_log import serial_log, stage_log_control
 
 HERE = Path(__file__).resolve().parent
 HELD_TIME = 1700000000  # Last change of the file in the test packages.
@@ -115,11 +115,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-fno-stack-protector", HERE / "linux_open_limit32.c", "-o", opt / "linux_open_limit32"], check=True)
     repo = HERE.parents[1]
     for detailed, name in enumerate(("quiet", "loud")):
-        subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-mno-red-zone",
-                        "-I", repo / "include", f"-DDETAILED={detailed}", "-c", HERE / "native-log.c",
-                        "-o", work / "native.o"], check=True)
-        subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
-                        work / "native.o", "-o", root / f"System/bin/{name}"], check=True)
+        stage_log_control(root, work, name, detailed)
     for bits in (32, 64):
         (root / f"System/etc/quiet-locks{bits}").write_text(
             f"quiet\nwxe run /System/bin/locks{bits}.exe > /tmp/locks{bits} && echo locks passed >> /tmp/locks{bits}\n"
@@ -222,6 +218,27 @@ def hidden_input(guest):
 def check(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def history_sizes(out, done):
+    """Match direct writes and the shell's temporary file during replacement."""
+    shell = re.search(rb"parent=(\d+) ", done)
+    sizes = []
+    directory = None
+    for folder, name, pid, raw, read in re.findall(
+            rb"path=(/[^\r\n]*?/|/)(\.anysh_history|\.copy-(\d+)-\d+) "
+            rb"size=(\d+) (entry_dirty=false)?", out):
+        size = int(raw)
+        if name == b".anysh_history":
+            # A replacement reads the old history before writing a sibling.
+            directory = folder if read else None
+        elif not shell or pid != shell[1] or folder != directory:
+            continue
+        elif size:
+            directory = None
+        if size:
+            sizes.append(size)
+    return sizes
 
 
 class GuestLost(RuntimeError):
@@ -437,16 +454,16 @@ class Guest:
             status = int(re.search(finished, out)[1])
         # The shell saves what it was given. A longer history than expected
         # proves that a key arrived twice.
-        sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)]
+        sizes = history_sizes(out, self.done)
         before = sizes[-2] if len(sizes) > 1 else self.history
-        extra = sizes[-1] - before - len(command) - 1 if sizes and before else 0
+        extra = sizes[-1] - before - len(command.encode()) - 1 if sizes and before else 0
         if status != (expected_status or 0) and extra > 0 and not (windows and b"exited with" in out):
             print(f"typed again ({extra} keys too many):", command, flush=True)
             time.sleep(1)
             self.enter(command)
             out = self.wait(finished, timeout)
             status = int(re.search(finished, out)[1])
-            sizes = [int(size) for size in re.findall(rb"/\.anysh_history size=(\d+) ", out)] or sizes
+            sizes = history_sizes(out, self.done) or sizes
         self.history = sizes[-1] if sizes else 0
         # A Windows program names its result, and the shell has to get the
         # same one. The caller checks whether it is the right result.
@@ -720,6 +737,19 @@ class Guest:
 def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
     name = "selfhost-boot" if built_image else ("reboot" if reboot else "install")
     log = disk.parent / (name + ".log")
+    errors, failures = _boot(args, disk, reboot, name, log, swap_error_lba, built_image)
+    # The earlier snapshot deliberately excludes crash probes. A spin timeout
+    # is never expected, even during those probes or while draining the UART.
+    if b"SPIN TIMEOUT" not in errors:
+        with log.open("rb") as lines:
+            if any(_spin_timeout(line) for line in lines):
+                errors.append(b"SPIN TIMEOUT")
+    if not built_image:
+        print(f"{name} functional checks: {len(failures)} failed, diagnostics {errors!r}", flush=True)
+    return errors + [f"{name}: {failure}" for failure in failures]
+
+
+def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
     with tempfile.TemporaryDirectory() as tmp, serial_log(log) as serial:
         path = str(Path(tmp) / "monitor")
         cpu = (["-cpu", "qemu64,+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt"] if args.tcg
@@ -763,7 +793,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                           "self-hosted userland and SMP detection")
                     guest.screenshot("uname")
                     print("SELFHOST_BOOT_OK", flush=True)
-                    return guest_diagnostics(log.read_bytes())
+                    return guest_diagnostics(log.read_bytes()), []
                 if args.pressure:
                     for _ in range(2):
                         check(b"NATIVE_SHM_OK" in guest.command("shmtest"), "shared mappings")
@@ -1050,8 +1080,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "wait4, waitid and SIGCHLD for a crashed child")
                 guest.passes(b"linux_crash_writers: PASS", "lxe run /opt/linux_crash_writers",
                              "programs that crash while they write files")
-                print(f"{name} functional checks: {len(guest.failures)} failed, diagnostics {errors!r}", flush=True)
-                return errors + [f"{name}: {failure}" for failure in guest.failures]
+                return errors, guest.failures
             finally:
                 if proc.poll() is None:
                     try:
@@ -1059,6 +1088,13 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         proc.wait(timeout=5)
                     except (OSError, subprocess.TimeoutExpired):
                         proc.kill()
+
+
+def _spin_timeout(data):
+    # Serial output from another CPU can split the prefix of report_wait.
+    # Require its complete numeric suffix on one line as fallback evidence.
+    return b"SPIN TIMEOUT" in data or (b"irq_on_entry=" in data and re.search(
+            rb"(?<!\S)wait_ms=[0-9]+ owner_changes=[0-9]+ irq_on_entry=[01](?!\S)", data) is not None)
 
 
 def guest_diagnostics(data, swap_error_lba=None):
@@ -1069,9 +1105,12 @@ def guest_diagnostics(data, swap_error_lba=None):
                           b"", bytes(data), count=1)
     # faults64.exe ends with a fault that nothing handles, on purpose.
     data = re.sub(rb'EXCEPTION:(?=(?:[^\n]*\n){1,30}[^\n]*Name: +"faults64\.exe")', b"", bytes(data))
-    return [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
+    errors = [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
             b"PANIC", b"vfs-writeerr", b"saved size mismatch", b"EXCEPTION:",
-            b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT", b"SPIN TIMEOUT") if error in data]
+            b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT") if error in data]
+    if _spin_timeout(data):
+        errors.append(b"SPIN TIMEOUT")
+    return errors
 
 
 def verify_built_image(args, disk):

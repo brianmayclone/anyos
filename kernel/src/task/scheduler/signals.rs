@@ -490,7 +490,7 @@ pub fn send_signal_to_pty(pty_id: u32, sig: u32) -> u32 {
 
 /// Dequeue the lowest-numbered pending, unblocked signal for the current thread.
 pub fn current_signal_dequeue() -> Option<u32> {
-    if cached_empty(super::accessors::pinned_current_tid()) {
+    if cached_empty(super::accessors::current_tid()) {
         return None;
     }
     let mut guard = SCHEDULER.lock();
@@ -692,13 +692,13 @@ pub fn restore_mask_after_linux_wait(mask: u64) {
 
 #[inline]
 pub(crate) fn no_signal_for_return() -> bool {
-    cached_empty(super::accessors::pinned_current_tid())
+    cached_empty(super::accessors::current_tid())
 }
 
 /// Select under the temporary mask before restoring the original mask for
 /// the signal frame. Reversing this order can lose the interrupt in ppoll.
 pub fn linux_signal_for_return() -> Option<(u32, u64, u64)> {
-    if cached_empty(super::accessors::pinned_current_tid()) {
+    if cached_empty(super::accessors::current_tid()) {
         return None;
     }
     let mut guard = SCHEDULER.lock();
@@ -812,6 +812,7 @@ pub fn detach_child(parent_tid: u32, child_tid: u32) -> u32 {
     if let Some(sched) = guard.as_mut() {
         if let Some(thread) = sched.thread_by_tid_mut(child_tid) {
             if thread.parent_tid == parent_tid {
+                thread.parent_poll_tid = 0;
                 thread.parent_tid = 0;
                 return 0;
             }

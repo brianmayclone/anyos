@@ -11,14 +11,38 @@ including its connection to WXE. A native building block can exist independently
 | D3D9 / 9Ex | Software device, diffuse triangles, depth and stencil, 2D texture storage without sampling | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c, windows_d3d9_32.c, windows_d3d9_texture32.c |
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
 | D3D11 | Levels up to 11_1 with shaders, on DXVK and the [Vulkan interface of anyOS](#direct3d-11-for-pe32-1) | Levels 9_1 to 11_1 with shaders, on DXVK and lavapipe. Without the provider a small device for textures, clear, update, copy and staging map | [Direct3D 11 provider](#direct3d-11-for-pe32) on the processor | Video devices, shared handles, a Vulkan driver for the real GPU | windows_d3d11.h, windows_d3d11_draw.c, windows_d3d11_shaders.c |
-| D3D12 | Missing | Devices, queues, shaders and swap chains in a window, on vkd3d-proton and lavapipe | [Direct3D 12 provider](#direct3d-12-for-pe32) on the processor | PE32, a Vulkan driver for the real GPU | windows_d3d12.c |
+| D3D12 | Missing | Devices, queues, shaders and windowed swap chains with vkd3d-proton | [Direct3D 12 provider](#direct3d-12-for-pe32) with Venus or lavapipe | PE32, reliable DXGI adapter matching | windows_d3d12.c, windows_d3d12_window.c |
 | DXGI | That of DXVK | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, waitable objects for the frame latency, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
 | DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and image brushes, command lists, cubic scaling and further effects. Present: bitmap brushes, layers, stroke styles, blend modes, blur, shadow, atlas, scale and 2D transforms, and application effects that pass or blend their inputs; effects with their own shaders are missing | windows_d2d.h, windows_d2d_paint.c |
 | Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | HLSL through D3DCompiler_47, see [below](#shader-compiler). No Direct3D 9 effects | windows_d3d11_draw.c, windows_d3dcompiler.c |
-| DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
+| DirectInput and XInput | DirectInput 8 keyboard and mouse, disconnected XInput slots | Disconnected XInput slots | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py, windows_xinput.c |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
 | WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue. Also [recording](../capture.md) from the microphone and of the sound of the system | Exclusive mode and more than two channels | windows_wasapi.c, windows_wasapi_capture.c |
+
+## XInput without a controller
+
+WXE provides Win64 libraries for XInput 1.1, 1.2, 1.3, 1.4 and 9.1.0.
+Setup leaves installed DirectX replacements in place. It also preserves
+unrecognized short files, which can still prevent a program from loading
+that DLL. Setup repairs a truncated WXE copy when the header still
+identifies the Win64 DLL and its `.wxexi` code section. The state, vibration
+and capability calls use the same slot check as PE32. Slots 0 through 3
+return `ERROR_DEVICE_NOT_CONNECTED` (1167). Index 4 returns
+`ERROR_BAD_ARGUMENTS` (160). Enabling input cannot connect a controller.
+
+Win64 1.3 and 1.4 also report an empty keystroke queue for any user
+(0xff). For audio, 1.4 exposes `XInputGetAudioDeviceIds` at ordinal 10.
+Earlier versions and 9.1.0 expose `XInputGetDSoundAudioDeviceGuids`.
+See [Microsoft's version comparison](https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-versions).
+Controller discovery, real input and vibration remain unimplemented.
+
+Run `bash tests/compat/build-pe-xinput.sh build/xinput.exe` and copy the
+three outputs to the guest drive C. After `wxe setup`, use `wxe run` with
+each executable. The PE32 control `xinput32.exe` and Win64 `xinput.exe`
+load all five libraries by name. Win64 also compares names and ordinals
+for 1.3 and 1.4. The Win64 control `static.exe` additionally imports
+`XInputGetState` from 1.3 at startup. Expect `XINPUT OK` and exit 0 each time.
 
 ## Direct3D 9 fixed-function rendering
 
@@ -120,8 +144,18 @@ flip models and formats with four bytes per pixel are supported. There is no
 waitable object and no exclusive full screen.
 `bash tests/compat/build-pe-d3d12-window.sh OUT.exe` builds the probe for that.
 
-The shaders run on the processor. A Vulkan driver for the graphics card is still
-missing here, see [#2339](https://github.com/brianmayclone/anyos/issues/2339).
+The first device selects a Vulkan driver for the process. WXE tries
+`wxe-vulkan-card.dll` (Venus) first. If the requested device fails, it
+checks whether that driver can create a device at feature level 11_0.
+A working driver stays selected even if the program asked for a higher
+level. When the card driver is unavailable or cannot create either device,
+WXE tries `wxe-vulkan.dll` (lavapipe). Each validated library stays loaded
+once, so retries can reuse it.
+
+The [VM comparison](../../tests/graphics/wxe-d3d12.md) covers a default
+device and window presentation. When vkd3d-proton cannot match the DXGI
+adapter by LUID or PCI IDs, it uses the first Vulkan device. Selecting a
+particular physical card remains unverified (#2339, #2446).
 
 The build needs the tools of the Direct3D 11 provider and `mingw-w64-tools` for the
 interface compiler `widl`. Results are kept in `~/.cache/anyos/wxe-d3d12`. Without
@@ -157,8 +191,8 @@ to Vulkan. Nothing needs to be copied or selected. There are two Vulkan drivers:
 
 If the card cannot do what Direct3D 11 needs, the program goes on with the processor. This
 happens when it creates its device, see `libs/libwxecore/d3d11/card.c`. The first DXGI
-factory asks the driver for its cards, so that programs see their names and memory. Direct3D
-12 still computes on the processor, also with a card.
+factory asks the driver for its cards, so that programs see their names and memory. The
+[Direct3D 12 provider](#direct3d-12-for-pe32) makes its own driver choice.
 
 DXGI, Direct2D and
 DirectComposition stay with WXE and work on the textures of the provider, so
@@ -216,8 +250,34 @@ sources as for 64-bit programs. LLVM is not needed. Finished builds are kept in
 `tests/graphics/windows_d3d11_shaders.c` checks compute shaders, depth, four samples per
 pixel and memory that is released while commands still use it. The line to build it is
 at its top.
-`tests/graphics/windows_d3d11_limits.c` uses all addresses of the process and gives them
-back, and with `quit` it ends in the middle of its work.
+The [PE32 allocation probe](../../tests/graphics/windows_d3d11_limits.c) checks recovery
+on the same device after a failed allocation or map (#2373). Build it with MinGW.
+
+```sh
+i686-w64-mingw32-gcc-posix -Os -static -s -Wall -Wextra -Werror -o limit32.exe tests/graphics/windows_d3d11_limits.c -ld3d11
+```
+
+Place the program in `C:\t` and run `wxe setup`. In the same guest, run
+`wxe run c:/t/limit32.exe quit` followed by `wxe run c:/t/limit32.exe full`.
+The first process submits 60 copies from six 64 MiB buffers to another
+64 MiB buffer, flushes and terminates without an explicit release or fence.
+The second process allocates and maps 64 MiB buffers until `E_OUTOFMEMORY`.
+After releasing them it uploads a fresh 1 MiB pattern, copies it to a staging
+buffer and checks every word. It repeats this three times on the same device,
+changing the pattern each time. Check the debug output for three recovery
+lines and `D3D11LIMIT PASS`, and both process exits for zero.
+
+On 29 December 2026 both software Venus and VGA guests on base
+`22acbee0c433` (0.6.7900) passed that sequence. Each round reached
+1,664 MiB before error `8007000e` and verified 1,048,576 bytes afterwards.
+Both overlays matched the [published WXE files](../../tests/graphics/wxe-venus-wakeup.md)
+from `3c4ba1bc25` and the executable SHA-256
+`858837cf0cac23b51e9b7034d6bcbcf6e24e17bf8364f097944e06d0aaa04223`.
+Both loaded the SysWOW64 D3D11 and Vulkan providers. Earlier attempts
+stopped at an interrupted console message before starting the second process.
+Desktop stalls were logged in both final guests. This checks data integrity,
+not responsiveness, completion of the first process's copies or full reclamation
+of host memory.
 
 DXVK itself ends the program when `Map` finds no more memory. `dxvk-memory.patch` changes
 this for 32-bit programs, because their addresses run out first: creating a buffer or a
@@ -245,6 +305,53 @@ Each returns 0. `draw.exe` compares shaded triangles pixel by pixel and
 requires the provider, the others run on both devices. `backdrop.exe` also
 leaves a picture for four seconds that has to be compared: green everywhere,
 red and an even mix of both in the lower half of the inner area.
+
+## PE32 system graphics and WMVCore
+
+On 29 December 2026 two separate processes ran after `wxe setup` in an
+offline VGA guest on clean anyOS 0.6.8375 (`6fe6ecbe7f40`). Only the two
+executables were added to `/System/bin`. No local graphics DLLs were supplied.
+
+* [The system Direct3D 11 test](../../tests/graphics/windows_d3d11_system.c)
+  loaded `wxe-dxgi.dll`, `wxe-vulkan.dll` and `wxe-d3d11.dll`. It obtained
+  feature level 11.0, checked all 65,536 pixels of a cleared texture and
+  completed 300 Present calls at 1016×737 (exit 0).
+* [The media library check](../../tests/compat/windows_wmvcore.c) resolved
+  `CreateDXGIFactory1` from `dxgi.dll` (exit 1 if this control fails).
+  `LoadLibraryW(L"WMVCore.dll")` then returned NULL with error 126.
+  The loader reported the failure under `C:\Windows\SysWOW64`. The process
+  returned 2, so the combined check failed. Exit 0 requires both loads.
+
+These checks cover library availability for #2377. They leave the game's
+movie playback, menu animation and frame rate untested.
+
+## Fullscreen mode changes
+
+Build the [swap-chain probe](../../tests/compat/windows_swapchain_fullscreen.c)
+with `bash tests/compat/build-pe-swapchain-fullscreen.sh full32.exe full64.exe`.
+It requests `DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH` at creation and keeps
+that flag when resizing the buffers from the window procedure. Without
+the flag, [DXVK 2.7.1](https://github.com/doitsujin/dxvk/blob/v2.7.1/src/dxgi/dxgi_swapchain.cpp#L744-L755)
+clears the requested dimensions before choosing the closest display mode.
+
+On 28 December 2026 the [PE32 test](https://github.com/brianmayclone/anyos/issues/2437)
+ran in an anyOS 0.6.7941 VM (`f70c638795eb`) with Venus configured on an
+RTX 5090. The original probe exited at line 78 at both 1024×768 and
+1920×1080. At 1920×1080, a diagnostic build without the flag requested
+800×600 and read back 1920×1080. This happened before and after the
+two corrected runs, so the combined test command reported failure.
+
+The corrected PE32 probe and its diagnostic build both exited with 0.
+The latter read back 800×600 when starting windowed and when starting
+fullscreen. Both runs checked that leaving fullscreen restored the
+original display mode and window rectangle. The probe did not identify
+the renderer or run a game.
+
+In a separate offline 4 GiB VM on the same image, the corrected PE32+
+probe started at 1024×768. Both start modes reached 800×600 in fullscreen,
+restored the original desktop mode and window rectangle, then resized
+the window client area to 640×480. All five reported buffer sizes matched
+the client area. The probe exited with 0. This run used no dedicated GPU.
 
 ## Input device identity
 

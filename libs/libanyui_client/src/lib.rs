@@ -16,6 +16,9 @@ pub use anyos_std::dock;
 // same rounding rules as the renderer, including at fractional scales.
 pub use libpixel::dpi;
 
+mod deferred_tab;
+pub use deferred_tab::DeferredTab;
+
 mod mark;
 pub use mark::Mark;
 

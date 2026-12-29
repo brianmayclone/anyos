@@ -340,7 +340,11 @@ static uintptr_t message(uintptr_t h, List *t, u32 m, uintptr_t w, uintptr_t l) 
     case 0x101c: result = remove_column(h, t, w); break;
     case 0x101d: return view_of(h, t) != VIEW_REPORT ? (uintptr_t)layout(h, t).cell_width : has_column(t, i) ? (uintptr_t)t->columns[i].width : 0;
     case 0x101e: result = set_width(h, t, w, (int16_t)l); break;
-    case 0x101f: return t->header;
+    case 0x101f: // LVM_GETHEADER also works before the first column in report view.
+        if (t->header || view_of(h, t) != VIEW_REPORT) return t->header;
+        if (!make_header(h, t) || !(t = list_of(h))) return 0;
+        place_header(h, t);
+        return (t = list_of(h)) ? t->header : 0;
     case 0x1027: return view_of(h, t) == VIEW_ICON || view_of(h, t) == VIEW_SMALL ? 0 : t->top * layout(h, t).per_line;
     case 0x1028: { const Layout a = layout(h, t); return a.page * a.per_line; }
     case 0x102b: { // LVM_SETITEMSTATE

@@ -5,6 +5,7 @@
 #include "provider.h"
 #include "queue_buffers.h"
 #include "swap_buffers.h"
+#include "swap_fullscreen.h"
 #include "swap_present.h"
 
 __declspec(dllimport) uintptr_t GetCurrentProcess(void);
@@ -31,6 +32,7 @@ static Hr swap_query(Swap *s, const Guid *iid, void **out) {
 static unsigned swap_release(Swap *s) {
     unsigned n = __atomic_sub_fetch(&s->base.refs, 1, __ATOMIC_ACQ_REL);
     if (!n) {
+        swap_leave_screen(s);
         tex_release(s->texture);
         swap_drop_ring(s);
         if (s->front) com_release(&s->front->base);
@@ -59,19 +61,6 @@ static Hr swap_desc(Swap *s, SwapDesc *out) {
     __atomic_clear(&s->busy,__ATOMIC_RELEASE);
     return 0;
 }
-// A window that covers the screen takes the place of the exclusive mode.
-static Hr swap_set_fullscreen(Swap *s, int on, void *output) {
-    (void)s;
-    if (!on) return output ? INVALID_CALL : 0;
-    return (Hr)0x887a0022; // DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
-}
-static Hr swap_fullscreen(Swap *s, int *out, void **monitor) {
-    (void)s;
-    if (!out) return INVALID_CALL;
-    *out = 0;
-    if (monitor) *monitor = NULL;
-    return 0;
-}
 static Hr swap_count(Swap *s, unsigned *out) {
     if (!out) return INVALID_CALL;
     *out = __atomic_load_n(&s->frames,__ATOMIC_ACQUIRE);
@@ -82,11 +71,6 @@ static Hr swap_desc1(Swap *s, SwapDesc1 *out) {
     if (!out || swap_desc(s,&d)) return INVALID_CALL;
     *out = (SwapDesc1){d.width,d.height,d.format,0,d.samples,d.quality,d.usage,d.buffers,
                        s->stretch,d.effect,s->alpha,d.flags};
-    return 0;
-}
-static Hr swap_fullscreen_desc(Swap *s, FullscreenDesc *out) {
-    if (!out || !s->desc.window) return INVALID_CALL;
-    *out = (FullscreenDesc){s->desc.numerator,s->desc.denominator,s->desc.scan,s->desc.scaling,1};
     return 0;
 }
 static Hr swap_window(Swap *s, uintptr_t *out) {
@@ -184,7 +168,7 @@ static Hr swap_set_color(Swap *s, unsigned space) { (void)s; return space ? INVA
 const void *const swap_methods[] = {
     swap_query,com_retain,swap_release,com_set_data,com_set_interface,com_get_data,swap_factory,
     swap_device,swap_present,swap_buffer,swap_set_fullscreen,swap_fullscreen,swap_desc,swap_resize,
-    com_unsupported,com_unsupported,com_unsupported,swap_count,
+    swap_resize_target,com_unsupported,com_unsupported,swap_count,
     swap_desc1,swap_fullscreen_desc,swap_window,swap_core_window,swap_present1,swap_mono,
     swap_output,swap_set_background,swap_background,swap_set_rotation,swap_rotation,
     swap_set_source,swap_source,swap_set_latency,swap_latency,swap_waitable,swap_set_matrix,swap_matrix,

@@ -41,6 +41,7 @@ IMPORT void *MapViewOfFile(Handle, unsigned, unsigned, unsigned, size_t);
 IMPORT int UnmapViewOfFile(const void *);
 IMPORT Handle GetProcessHeap(void);
 IMPORT void SetLastError(unsigned);
+IMPORT unsigned GetLastError(void);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
 IMPORT Handle WxeGetSurface(Handle);
@@ -156,6 +157,7 @@ static void release_context(Context *d);
 typedef struct {
   Handle owner;
   unsigned char presenting;
+  unsigned writer;
   Context dc;
   Object bitmap;
   int caret_x, caret_y, caret_width, caret_height, gray;
@@ -330,6 +332,7 @@ void wxe_gdi_destroy(Handle id) {
   release_selection(&slot->dc);
   release(&slot->bitmap.image);
   slot->caret_width = 0;
+  __atomic_store_n(&slot->writer, 0, __ATOMIC_RELEASE);
   __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
   unlock_surface(slot);
 }
@@ -417,11 +420,25 @@ static Rect dc_bounds(const Context *dc, Rect box) {
     box = restrict_bounds(box, dc->app_clip);
   return box;
 }
+#ifndef WXE_HOST_TEST
+#include "gdi_pending.h"
+#endif
 static void changed(Context *d) {
   if (d && d->screen)
     d = context(WxeGetSurface(d->target));
-  if (d && d->window)
+  if (d && d->window) {
+#ifndef WXE_HOST_TEST
+    Surface *surface = find_surface(d->id);
+    if (surface) {
+      unsigned tid = GetCurrentThreadId();
+      if (!d->dirty || __atomic_load_n(&surface->writer, __ATOMIC_RELAXED) != tid) {
+        __atomic_store_n(&surface->writer, tid, __ATOMIC_RELEASE);
+        queue_frame((unsigned)(surface - surfaces));
+      }
+    }
+#endif
     d->dirty = 1;
+  }
   if (d)
     wxe_dib_store(&d->selected[BITMAP]->mirror);
 }
@@ -2057,22 +2074,13 @@ int wxe_font_height(Handle id) {
   return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
 }
 static int fixed_object(const Object *);
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
 #ifndef WXE_HOST_TEST
-IMPORT Handle CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
-IMPORT int GetFileSizeEx(Handle, uint64_t *);
-IMPORT int SetFilePointerEx(Handle, int64_t, uint64_t *, unsigned);
-IMPORT int ReadFile(Handle, void *, unsigned, unsigned *, void *);
-IMPORT int CloseHandle(Handle);
-
-#include "font_file.h"
-unsigned wxe_fixed_data(uint32_t, uint32_t, void *, unsigned);
-EXPORT unsigned GetFontData(Handle dc, uint32_t tag, uint32_t offset,
-                            void *out, unsigned count) {
-  Context *d = context(dc);
-  if (!d) return UINT32_MAX;
-  if (fixed_object(d->selected[FONT])) return wxe_fixed_data(tag, offset, out, count);
-  return wxe_font_data(tag, offset, out, count);
-}
+IMPORT void *malloc(size_t);
+IMPORT void free(void *);
+#include "gdi_font_files.h"
 #endif
 
 // GetObject keeps the logical request. GetTextFace names the physical family.
@@ -2908,9 +2916,6 @@ static int get_object(Handle id, int size, void *out, int wide) {
 }
 EXPORT int GetObjectW(Handle id, int size, void *out) { return get_object(id, size, out, 1); }
 EXPORT int GetObjectA(Handle id, int size, void *out) { return get_object(id, size, out, 0); }
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
 int wxe_text_cached(uintptr_t surface, const u16 *, int, void *, int *hit);
 int wxe_large_text(const u16 *, int, void *);
@@ -2928,8 +2933,6 @@ int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
   return ok;
 }
 #ifndef WXE_HOST_TEST
-IMPORT void *malloc(size_t);
-IMPORT void free(void *);
 #define request_text wxe_text_request
 #include "gdi_text.h"
 #undef request_text

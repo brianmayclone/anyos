@@ -13,6 +13,7 @@ RpcBindingFromStringBindingW=forward:wxegdi.dll!RpcBindingFromStringBindingW
 RpcBindingToStringBindingW=forward:wxegdi.dll!RpcBindingToStringBindingW
 RpcBindingSetOption=forward:wxegdi.dll!RpcBindingSetOption
 RpcBindingInqOption=forward:wxegdi.dll!RpcBindingInqOption
+RpcBindingCopy=forward:wxegdi.dll!RpcBindingCopy
 RpcBindingFree=forward:wxegdi.dll!RpcBindingFree
 RpcBindingSetAuthInfoW=forward:wxegdi.dll!RpcBindingSetAuthInfoW
 RpcBindingSetAuthInfoExW=forward:wxegdi.dll!RpcBindingSetAuthInfoExW

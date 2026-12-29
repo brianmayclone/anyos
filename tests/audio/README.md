@@ -23,6 +23,30 @@ Gerät auswählen. Das ausgegebene Verzeichnis enthält serielle Logs,
 QEMU-Logs und die tatsächlichen PCM-Aufnahmen. Meldungen über fehlende
 AC’97-Eingänge sind bei der reinen WAV-Ausgabe zu erwarten.
 
+## WAV mit 24 Bit über den Codec
+
+Der einfache WAV-Leser unterstützt PCM mit 8 oder 16 Bit. Bei 24 Bit
+muss `play` vor der ersten Ausgabe an den Codec abgeben. Bei einem
+Ausgabefehler nach Teilannahme darf die Wiedergabe nicht neu beginnen.
+Diesen Fehlerfall prüft der Hosttest in `wav.rs`.
+
+```sh
+python3 tests/audio/pcm24.py --build build/common-base/current --nvme --output build/pcm24
+```
+
+Der Gasttest braucht ein neues Ausgabeverzeichnis. Mit `--player DATEI`
+ersetzt er nur im privaten Overlay das installierte `play`. Die Quelle
+enthält eine Sekunde Stereo mit 750 Hz bei 48 kHz. Die Aufnahme muss auf
+beiden Kanälen übereinstimmen und 750 steigende Nulldurchgänge im Abstand
+von je 64 Frames enthalten. Ab dem ersten Durchgang müssen mindestens
+48.000 Frames vorliegen. Jede der 749 weiteren Perioden muss an jedem
+Abtastpunkt bis auf vier Stufen der 16-Bit-Ausgabe mit der ersten
+übereinstimmen. Vor und nach dem Ton sind nur Nullframes erlaubt.
+
+Mit `python3 tests/audio/test_pcm24.py` lassen sich die Grenzen ohne VM
+prüfen. Ein um 24 Frames gekürzter Ton muss auch dann durchfallen, wenn
+angehängte Stille die ursprüngliche Länge wiederherstellt.
+
 ## Messung
 
 Jeder Gast spielt zuerst 1,8 Sekunden Stereo mit 48 kHz und 16 Bit ab.
@@ -155,6 +179,8 @@ Der USB-Code enthält bisher keinen isochronen PCM-Versand.
 ```sh
 rustc --edition 2021 --test tests/audio/mixer.rs -o build/audio-mixer-test
 build/audio-mixer-test
+rustc --edition 2021 --test tests/audio/mixer_wake.rs -o build/audio-mixer-wake-test
+build/audio-mixer-wake-test
 ```
 
 Der Test nutzt die Warteschlangen des Kernels direkt. Er prüft Sättigung,
@@ -318,6 +344,15 @@ eine der Freigaben beendet, laufen die anderen weiter.
 | 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |
+
+Die Befehle 29 bis 31 gehören zur internen Aufnahmeverwaltung des Kernels.
+Die [native Schnittstelle](../../kernel/src/syscall/mod.rs) stellt sie über
+`SYS_AUDIO_CTL` nicht bereit. [LXE](../../kernel/src/syscall/linux/mod.rs)
+übersetzt die Befehle 6 bis 8 und [WXE](../../kernel/src/syscall/windows/mod.rs)
+die Befehle 14 bis 16 in dieser Reihenfolge.
+
+| Kernelintern | Argumente | Ergebnis |
+| --- | --- | --- |
 | 29 | keine | Systemton anfragen, also was alle Programme zusammen abspielen |
 | 30 | Ausgabepuffer, Länge | Wie 12. Liefert nur Ton, den das Gerät schon abgespielt hat, vor der Gesamtlautstärke. 1, wenn nichts spielt. 0 vor der Freigabe oder wenn das Gerät noch Ton schuldet, der dann verspätet kommt |
 | 31 | keine | Eigene Anfrage oder Aufnahme des Systemtons beenden |
@@ -394,3 +429,32 @@ Zusätzliche QEMU-Argumente für diesen Lauf ohne HDA-Gerät
 
 In beiden aktiven Läufen entspricht ein steigender Nulldurchgang etwa
 192 Bytes. Nach dem Ende muss die App jeweils `after=None` melden.
+
+## Native Gegenprobe zu VLC mit AC97 und NVMe (#2631)
+
+Der Test benötigt FFmpeg und die gemeinsame LXE-Basis. Jeder Aufruf legt
+eine eigene Überlagerung an. Der Gast spielt eine 24 Sekunden lange
+Stereo-WAV mit 44,1 kHz über `play` ab. QEMU zeichnet mit 48 kHz auf.
+
+```sh
+python3 tests/audio/continuous.py --build build/common-base/current --nvme --output build/ac97-tone
+python3 tests/audio/continuous.py --build build/common-base/current --nvme --output build/ac97-sweep --sweep
+```
+
+Der erste Aufruf verwendet 440 Hz. Beide Varianten zählen innere
+Stille ab 30 ms bei −60 dB und erlauben nach Abzug der Randstille
+höchstens 30 ms Abweichung von der Solldauer. Die zweite Variante erhöht
+die Frequenz linear von 400 auf 1600 Hz. Für jeden steigenden Nulldurchgang
+mit Index k ab null muss die Phase `400t + 25t²` um weniger als 0,01 Perioden
+von k abweichen. t zählt Sekunden seit dem ersten interpolierten Durchgang.
+Der Test erwartet 24 000 Durchgänge und identische Kanäle.
+
+Auf 6fe6ecbe7f40 (0.6.8375, vier vCPUs, 8086:2415) dauerte der
+440-Hz-Mitschnitt 25,782 s. Die beiden Frequenzverläufe dauerten 24,003 s
+und 33,826 s. Die ersten 471 603 Stereoframes waren bytegleich. Danach
+begann der zweite Mitschnitt erneut bei 400 Hz. Die getrennte Auswertung
+ergab zunächst 6 344 und anschließend 24 000 steigende Nulldurchgänge.
+Die Phasenprüfung des ersten Mitschnitts erfolgte nachträglich.
+Keiner der drei Mitschnitte hatte innere Stille ab 30 ms. Alle drei Läufe
+scheiterten an der Gastdiagnose mit `SPIN TIMEOUT` (#2563). Der Zusammenhang
+mit den Laufzeiten und die Ursache der VLC-Tonlücken bleiben offen.

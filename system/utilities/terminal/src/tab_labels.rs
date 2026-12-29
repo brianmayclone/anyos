@@ -1,6 +1,6 @@
 //! Titles of the tabs and the dialog that renames one.
 
-use anyos_std::String;
+use anyos_std::Vec;
 use libanyui_client::Widget;
 use libanyui_client as anyui;
 use libterminal::*;
@@ -13,16 +13,8 @@ pub(crate) fn update_tab_labels() {
 }
 
 pub(crate) fn set_tab_labels(a: &TerminalApp) {
-    let mut labels = String::new();
-    for (i, tab) in a.tabs.iter().enumerate() {
-        if i > 0 {
-            labels.push('|');
-        }
-        labels.push_str(tab.caption());
-    }
-    let tab_bar = get_tab_bar();
-    tab_bar.set_text(&labels);
-    tab_bar.set_state(a.active_tab as u32);
+    let captions: Vec<_> = a.tabs.iter().map(|tab| tab.caption()).collect();
+    get_tab_bar().set_compact_tabs(&captions, a.active_tab);
 }
 
 /// Reconstruct a Window handle from a raw ID.

@@ -62,7 +62,7 @@ pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
         // The keys with numbers do the same.
         return row_at(x, y).filter(|i| *i < answers(s)).is_some_and(|i| crate::input::typed(s, 0, '1' as u32 + i)) as u32;
     }
-    if s.lessons.next().is_some_and(|(_, lesson)| !s.backpack && ui::lesson::inside(s.canvas_w, lesson, x, y)) {
+    if !crate::theatre::reads(s) && s.lessons.next().is_some_and(|(_, lesson)| !s.backpack && ui::lesson::inside(s.canvas_w, lesson, x, y)) {
         s.lessons.done = crate::lessons::ALL;
         s.settings.keep_lessons(s.lessons.done);
         return 1;
@@ -73,4 +73,18 @@ pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
         return 1;
     }
     0
+}
+
+/// Left, top, width, height, selected, byte limit, then UTF-8 widths.
+/// Zero ends each list of widths and a zero field width ends the fields.
+#[no_mangle]
+pub extern "C" fn forger_field(index: usize, part: usize) -> i32 {
+    if index >= super::COUNT.load(Relaxed) {
+        return 0;
+    }
+    match part {
+        0..=4 => super::FIELDS[index][part].load(Relaxed),
+        5 => super::LIMITS[index].load(Relaxed),
+        _ => super::WIDTHS[index].get(part - 6).map_or(0, |v| v.load(Relaxed) as i32),
+    }
 }

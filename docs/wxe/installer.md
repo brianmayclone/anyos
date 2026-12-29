@@ -129,6 +129,92 @@ return 0. They query the configuration, start the service, install the
 sample, check for the installed file, remove the product and check that
 the file is gone.
 
+## Office integration and shared registry values
+
+On 29 December 2026, two different steps in the German Office 18025
+installation returned Windows Installer error 1603
+([#2673](https://github.com/brianmayclone/anyos/issues/2673)).
+Each run resumed a separate copy of the same stopped installation offline
+on anyOS 0.6.8375 (6fe6ecbe7f40, four virtual CPUs, 6 GiB RAM).
+
+1. The setup service could not create `C:\GAC_MSIL` before copying the
+   first file. The drive root belonged to UID 0 with mode 0xf11. With the
+   kernel change alone, the service created the missing directory as
+   900:900 with mode 0xf11. The drive root kept its original permissions.
+   The two copies of `vstoee100.tlb` contained 20,376 and 19,864 bytes.
+2. The main and German language packages completed their initial writes.
+   On the next call for `C2RInt.16.msi`, verification expected the 174-byte
+   `EventMessageFile` from the 32-bit component. The 64-bit component had
+   written 162 bytes to the same value under `HKLM\SYSTEM`.
+3. With both changes, the repeat call reported an unchanged installation.
+   The integrator proceeded to `sppredist.msi` and exited with code 0.
+   The Click-to-Run helper also exited with code 0. The separate
+   `CA_ActionPaneACEs` action still logged 1603. This run resumed the
+   installation after an interruption, so it provides no exit status for
+   the original deployment tool.
+
+Setup management can create a direct child of the drive root and remove
+its own empty directory. The five standard directories remain reserved.
+The PE32 and PE32+ services built with
+`tests/compat/build-pe-setup-service.sh build/service-probes directories`
+each created a directory, received 183 on a second attempt, wrote one byte,
+received 145 on removal with the file present, then deleted the file and
+removed the empty directory. Both probes exited with code 0.
+
+The extended directory probe also checks the returned access lists for
+a direct child of the drive root. On 29 December 2026 the same two test
+executables ran on three private overlays of clean 0.6.8685 (`5ba6077909d8`).
+
+| Directory test | PE32 exit | PE32+ exit |
+| --- | --- | --- |
+| Unmodified kernel and WXE | 324 | 324 |
+| Kernel preserves private mode ([#2673](https://github.com/brianmayclone/anyos/issues/2673)) | 0 | 324 |
+| Same kernel and [PE32+ attribute handling](https://github.com/brianmayclone/anyos/issues/2680) | 0 | 0 |
+
+Exit 324 means the private directory's access list had an unexpected
+entry count. With both changes, `CreateDirectoryW` preserved `0xf00`
+(full access for setup and root only). The default and a request for
+`0xfff` both produced `0xf11`, adding read access for the setup group
+and everyone. Both widths checked the SIDs and masks. A further run
+also checked an invalid structure size (87), a non-inheriting list (50)
+and an attributes structure without a descriptor (success). These were
+service probes. We did not repeat the Office installation with these changes.
+
+For a second-account check we used a disposable offline overlay of clean
+`6fe6ecbe7f40` with its original wxeui, the same patched kernel and WXE.
+This base offered a standard account. Build both `directory-access` and
+`directory-reader` with `tests/compat/build-pe-setup-service.sh`. Run
+`dirwrite32.exe` and `dirwrite64.exe` as root to start the setup services,
+then sync and reboot the same overlay. Both services left one default and
+one private directory with a one-byte file each. The default
+directory and its file had mode `0xf11`. The private directory and its
+file had mode `0xf00`. All retained UID/GID 900/900.
+
+With UID 1000, `dirread32.exe` and `dirread64.exe` each checked both
+services' files and exited 0. Each reader read `R` from the default file.
+Opening either file for writing or the private file for reading failed
+with access denied (5). In a second run both readers also tried to
+create a new file with `CREATE_NEW` and delete the sample with
+`DeleteFileW` in each directory. Every attempt returned error 5.
+Offline checks before and after the standard login found only
+`sample.txt` in each directory with the original byte (`R` or `P`).
+Both readers again exited 0.
+
+A third run checked directory listing as UID 1000 before the file tests.
+In all four service and reader combinations, `FindFirstFileW` with
+`*.txt` returned the one-byte file `sample.txt` in the default directory.
+`FindNextFileW` reported end of search (18) and `FindClose` succeeded.
+The same pattern in the private directory returned access denied (5)
+on the first call. Both readers passed the listing and file checks.
+
+The MSI worker keeps the last absolute assignment to each value in the
+shared machine SYSTEM branch. It uses that plan for publication, strict
+type and byte verification, rollback and removal. Key creation and relative
+list operations retain their order. Separate software views remain distinct.
+The host tests cover both writing orders and journal rollback. Existing
+claim counts from older installations are unchanged. An older duplicate
+claim may therefore keep a value after removal.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with
@@ -399,3 +485,643 @@ in-process server paths, AppID references, version-independent ProgIDs
 and removal under three feature selections. WXE stages these values
 alongside Registry rows. Remote activation, service identities, icons
 and custom handlers remain unsupported.
+
+## Installer timing conditions (#2703)
+
+Unless marked as a normal boot, the NSIS, InstallShield and Inno Setup
+measurements used clean 5ba6077909d8 with verbose serial output. This includes the host screenshot
+intervals. Each probe calls `linux_gui.boot` with its default
+`boot_keys=("v",)`. During startup `Guest.login` sends V, enabling the
+detailed spawn, file and exit records used by the probes. Logging can
+affect elapsed times.
+
+For a normal boot comparison use `boot_keys=()` and first verify that
+both timing markers remain available. Record the boot mode, clock and
+endpoints separately for each run. A missing log entry alone cannot
+establish that a process failed to start.
+
+### Timing the silent NSIS fixture (#2703)
+
+With makensis on PATH, run
+`python3 tests/compat/windows_nsis_probe.py --nvme --base build/common-base/clean --output build/nsis-first`
+from the repository root. Use a new output directory for each run. The test
+builds its own PE32 installer, starts an offline guest with four virtual CPUs
+and writes a private overlay. By default the installer copies its source as a
+sample file and creates an uninstaller. Add `--binary` to replace the sample
+with 1 MiB of reproducible binary data. Between the two timed processes the
+guest copies the installed file outside the installation directory. After
+removal, sync and VM stop the reader compares that copy byte for byte with
+the input, checks that the original and the uninstaller are absent and reads
+back the six phase markers.
+
+The fixture uses `SetDateSave off` to omit input file timestamps. To
+check repeatability, build with `makensis -DLAUNCH windows_nsis_probe.nsi`
+twice in a directory containing the same `launch.exe` and `payload.bin`.
+Save the first installer separately and change only the modification
+times of those two inputs between builds. Compare the installers with
+`cmp`. With NSIS 3.10, the dialog program and the 1 MiB sample, dates
+of 1 January 2020 and 1 January 2025 produced identical installers.
+With the default timestamp setting the two builds differed.
+
+A separate rebuild for a fresh offline guest on clean 5ba6077909d8
+(NVMe, verbose boot) matched both host builds byte for byte (SHA-256
+`f2da3b92ebd5ec0b3118ba2d4a1b80db285afc66a40c3d10c324201ca86a2456`).
+Setup took 125 ms and removal took 12 ms on the guest clock. The dialog
+matched the inspected reference twice. Both installed files matched their
+inputs and all three installed paths were absent after removal. The earlier
+NSIS measurements below used the default timestamp setting.
+
+Guest times in milliseconds on clean 5ba6077909d8 with NSIS 3.10, NVMe and
+serial logging enabled were as follows.
+
+| Measurement | First run | Repeat |
+| --- | ---: | ---: |
+| Setup process start to .onInit | 80 | 81 |
+| Installation section | 19 | 19 |
+| Setup process start to exit | 129 | 133 |
+| Uninstaller start to un.onInit in its child | 226 | 244 |
+| Removal section | 0 | 0 |
+| Uninstaller start to last process exit | 227 | 245 |
+
+The totals include startup. Section times include writing the opening marker.
+Zero means the two GetTickCount samples fell in the same tick. The launcher
+can exit before the temporary Un.exe begins deleting files. Check both exit
+codes and use the later exit for the total. These two observations cover a
+small silent fixture only. They exclude boot, WXE setup and shell input.
+
+Two further runs with the copy check on the same baseline verified all
+971 source bytes and all 1,048,576 binary bytes. Setup took 132 and 135 ms
+respectively. Removal took 36 and 14 ms, including 35 and 13 ms through
+un.onInit. Most variation occurred before the deletion section. The extra
+copy changes the interval between processes, so these observations do not
+isolate the effect of file size.
+
+### Launching an installed NSIS test program (#2703)
+
+Add `--binary --launch` to the silent fixture command above. This requires
+clang, llvm-dlltool and lld-link. The installer adds a PE32 console program.
+Its first API call reads GetTickCount. It writes that tick to a new file
+before exiting. The probe checks the tick against the program's serial
+start and exit records, compares the installed executable and sample with
+their inputs and checks that removal deleted both and the uninstaller.
+
+Both offline runs used a fresh overlay of clean 5ba6077909d8, NVMe and
+verbose boot (V). The second run reused the first NSIS 3.10 installer
+byte for byte (SHA-256
+`be400a08b793d9b28a3dd715e5fd253e5fe36accafeddac23858350e1e094006`).
+Host cache state was uncontrolled.
+
+| Guest time in milliseconds | First run | Repeat |
+| --- | ---: | ---: |
+| Setup start to .onInit | 186 | 25 |
+| Installation section | 64 | 115 |
+| Setup start to exit | 314 | 141 |
+| Installed program spawn to first GetTickCount | 3 | 2 |
+| Installed program spawn to exit | 5 | 6 |
+| Uninstaller start to un.onInit | 25 | 21 |
+| Deletion section | 1 | 0 |
+| Uninstaller start to last process exit | 27 | 22 |
+
+The repeat reached .onInit 161 ms sooner even though the installation
+section took 51 ms longer. The two runs cannot establish the cause of
+that variation. In each run all four PE32 processes exited with code zero,
+the installed 2,560-byte executable and 1 MiB sample matched their inputs
+and all three installed files were absent after removal. The console
+program has no window, so these times cover no GUI readiness checks.
+
+### Seeing the installed NSIS test dialog (#2703)
+
+Use `--binary --dialog` in place of `--binary --launch` with the same build
+tools and a 1024×768 guest. The first run captures `verify-reference.png`
+and stops before removal. Check that the “anyOS NSIS test” window shows
+“Installed test program is running.” with an OK button. Repeat in a new
+output directory with `--reference` pointing to that inspected image.
+The host needs Pillow. The probe compares the RGB rectangle from (302, 321)
+to (722, 470) exclusive, leaving out the terminal text. It checks the
+match again before clicking OK and then verifies removal.
+
+Each timed run used a fresh offline overlay of clean 5ba6077909d8 with
+NVMe and verbose boot (V). The repeat reused the first timed NSIS 3.10
+installer byte for byte (SHA-256
+`909252ccad1e94c994987bb37b8800d6bb148343661845f38e73cb7c315fdb27`).
+The earlier reference capture used a different installer containing the
+same program. Host cache state was uncontrolled.
+
+| Measurement in milliseconds | First timed run | Repeat |
+| --- | ---: | ---: |
+| Host Return to start of last differing capture | 6,223 | 3,443 |
+| Host Return to end of first matching capture | 7,795 | 3,795 |
+| Guest setup start to exit | 1,811 | 693 |
+| Guest program spawn to first GetTickCount | 0 | 3 |
+| Guest program lifetime including wait for click | 5,032 | 1,783 |
+| Guest uninstaller start to last exit | 362 | 74 |
+
+The host samples bound the observed transition to the reference appearance.
+They do not establish when the window first accepted input or explain the
+variation. Guest times use a separate clock. In both runs the four
+PE32 processes exited with code zero. The separate native `wxeui` helper
+exited with code 1 in each run, the dialog result for OK in
+`bin/wxeui/src/main.rs`. The PE32 program checks for that result before
+exiting. The installed program and 1 MiB sample matched their inputs and
+all three installed files were absent after removal.
+
+### Timing the NSIS installation folder page (#2703)
+
+Use the fixture command with `--wizard --binary --launch` on a 1024×768
+desktop. The first run captures `verify-reference.png` and stops before
+installation. Inspect the “anyOS NSIS probe Setup: Installation Folder”
+page for `C:\NsProbe` and the Install button. Repeat in a new output
+directory with `--reference` pointing to the inspected image. The probe
+checks the rectangle from (239, 223) to (785, 568) exclusive twice before
+clicking Install at (728, 546). The rectangle includes the free space
+display, so a change in disk size may require a new reference.
+
+The reference and timed runs used identical NSIS 3.10 packages (SHA-256
+`460e3e310d6e2eef2a75930d1afbf240f418f467b80b9ca2a890d911f7e746a4`)
+on separate fresh offline overlays of clean 5ba6077909d8 with NVMe and
+verbose boot (V). Host cache state was uncontrolled.
+
+| Measurement in milliseconds | First timed run | Repeat |
+| --- | ---: | ---: |
+| Host Return to start of last differing capture | 2,227 | 1,979 |
+| Host Return to end of first matching capture | 2,581 | 2,310 |
+| Guest setup start to exit, including interaction | 2,024 | 1,729 |
+| Guest init marker to installation section, including page creation and interaction | 1,817 | 1,538 |
+| Guest installation section | 37 | 20 |
+| Guest console program spawn to first GetTickCount | 4 | 2 |
+| Guest console program spawn to exit | 7 | 5 |
+| Guest removal start to Un.exe spawn | 218 | 22 |
+| Guest Un.exe spawn to un.onInit | 59 | 4 |
+| Guest deletion section | 12 | 0 |
+| Guest removal start to last exit | 303 | 27 |
+
+In both runs the click succeeded after the second match. The exact time
+of input readiness is unknown. Host and guest clocks are separate.
+Of the 276 ms difference in removal time, 251 ms occurred before
+un.onInit. These two observations do not establish the cause. The zero
+in the deletion section means both markers fell within one guest tick.
+
+All four PE32 processes exited with code zero in each run. The installed
+executable and 1 MiB sample matched their inputs and all three installed
+paths were absent after removal.
+
+### NSIS uninstaller startup intervals (#2703)
+
+The probe splits `uninstall_to_init` at the recorded spawn of
+`Un.exe`. The two intervals add up to that existing measurement.
+Total removal ends at the later of the two process exits.
+
+Three fresh offline runs used the byte-identical silent installer
+described below on clean 5ba6077909d8 with NVMe and verbose boot.
+All times are guest milliseconds.
+
+| Interval | First | Second | Third |
+| --- | ---: | ---: | ---: |
+| Launcher to worker spawn (`uninstall_to_worker`) | 207 | 204 | 13 |
+| Worker spawn to un.onInit (`worker_to_init`) | 6 | 5 | 2 |
+| Launcher to un.onInit | 213 | 209 | 15 |
+| Total removal | 213 | 210 | 16 |
+
+Of the 197 ms difference in total removal between the first and
+third runs, 194 ms occurred before worker spawn. The measurements
+do not establish why that interval varied.
+
+### Default locale lookup during removal (#2703)
+
+WXE uses one comparison order for all supported locales. For the
+user and system defaults, `CompareStringW` can therefore skip the
+locale name lookup used to validate explicit language IDs.
+
+Between the recorded starts of `remove.exe` and `Un.exe`, each of the
+three baseline logs above contained 227 WXE service records, including
+153 registry store calls (`0x0336`) and 51 desktop language calls
+(`0x0322`). With the same installer and a WXE build containing this
+change on 5ba6077909d8, the interval contained 23 service records,
+including zero of either kind. Counts cover the whole log interval.
+The worker started after 21 guest ms and removal finished after 25 ms.
+This single result falls within the baseline range.
+
+The PE32 and PE32+ language probes and their children returned 109
+for the English desktop. They checked both default selectors, a sort
+order in the upper word, invalid flags and unknown language IDs.
+
+A separate pair of fresh guests on the same base used byte-identical
+installers, payloads, console programs and language probes. The probes
+also checked error 1004 for invalid flags and 87 for an unknown language
+ID after clearing the previous error. Both architectures and their
+children returned 109 on both builds.
+
+| WXE SHA-256 prefix | Service records before worker spawn | Setup / program / removal (guest ms) |
+| --- | ---: | ---: |
+| Original `6237f08f4f3b` | 227 | 159 / 5 / 37 |
+| Optimized `a219ec155fb4` | 23 | 286 / 8 / 24 |
+
+The same 153 registry and 51 language records account for the difference.
+Setup took longer in the optimized run. One pair cannot establish a
+general speed change.
+
+The probe reports total, registry and desktop language service records
+between the two spawn positions in the serial log. These records carry
+no process ID. Other processes may contribute. If the interval contains
+no service records, the probe prints `None` because tracing may be off.
+
+A further fresh baseline run with the same installer again logged
+227 records (153 registry, 51 language). Removal took 2,954 guest ms,
+including 881 ms before worker spawn and 1,085 ms between the delete
+section markers. The service counts alone cannot explain this variation.
+
+### Checking NSIS removal paths (#2703)
+
+After sync and VM stop the probe requires the installation directory
+`C:\NsProbe` to be absent and the Temp directory to exist. It derives
+the temporary uninstaller path from the unique WXE spawn record and
+reports the state of that file and its working directory separately.
+
+A fresh offline run of `--binary --launch` on clean 5ba6077909d8 (NVMe,
+verbose boot, NSIS 3.10, installer SHA-256
+`bf2c434b452d810a8c12d2869de6d2c6e43912b50ca6b417d9f63893bff970d2`)
+completed removal in 213 guest ms. Both uninstaller processes exited
+with code zero. The installation directory was gone, but
+`Temp\~nsu1.tmp\Un.exe` was still readable (133,387 bytes).
+
+Seven earlier stopped overlays showed the same path pattern. The five
+silent runs retained a 133,387-byte executable and the two directory
+page runs retained a 135,032-byte executable. Those seven checks ended at VM stop.
+
+For the 213 ms run, a private copy of the stopped overlay was booted
+once offline without rerunning setup. The guest copied the saved test
+program to a new control file before sync and VM stop. The new file
+matched all 2,560 bytes of the program. `C:\NsProbe` remained absent.
+The temporary directory and `Un.exe` remained present. The executable
+was byte-identical before and after the boot (SHA-256
+`5328ac8ab2caa3b17f156f75cbc0515b953ecf82dc9e7b57429346ae157f81ff`).
+
+All eight stopped overlays contained the same 119-byte
+`C:\Windows\wininit.ini`. Its `[Rename]` section had two `NUL=` lines
+requesting deletion of the temporary directory first and its `Un.exe`
+second. Both paths matched the temporary worker's recorded spawn path
+and parent exactly. The rebooted copy retained the identical file
+(SHA-256 `37837f17b2c90a037641c0e2f7161b7008632de8dcdb0a4442e19a060fb059d9`).
+
+In the 213 ms run, WXE logged two `MoveFileExW` calls (service
+`0x02a8`) with a null destination and flags `0x5`. The first logged
+error 50 for the uninstaller launcher just before creation of
+`wininit.ini`. The file grew from 61 to 119 bytes after the second
+call. On this build, `kernel/src/syscall/windows/files.rs` rejects
+a null destination or a set flag with mask `0x4` (bit 2) before
+reading the source path.
+The log alone cannot assign either source pointer to a path. The
+INI contents establish the deletion requests.
+
+### WXE launch after NSIS removal (#2778)
+
+A second disposable copy of the same post-removal overlay booted
+offline on 5ba6077909d8. The guest moved the previous entry marker
+aside and ran a copy of the saved 2,560-byte PE32 test program as
+`C:\restart.exe` via `wxe run`. The process started at guest tick
+31,263, wrote a fresh marker for tick 31,266 and exited with code 0
+at tick 31,273. The WXE launcher also exited with code 0.
+
+After sync and VM stop, `C:\NsProbe` was still absent. The temporary
+directory remained, and both `Un.exe` and `wininit.ini` matched the
+original overlay byte for byte. The installer and the saved copies
+of the 1 MiB payload and test program also matched. This checks one
+ordinary WXE launch. The test never executed instructions from the INI.
+
+### Repeating the NSIS installation and removal (#2778, #2703)
+
+Another offline copy of the first post-removal overlay ran the same
+installer, console program and uninstaller again after boot. All four
+PE32 processes returned 0. Setup took 130 guest ms, the program ran for
+5 ms and removal took 631 ms. Of those 631 ms, 625 elapsed before the
+temporary worker started. The installed program and 1 MiB payload
+matched the first run byte for byte.
+
+Both runs spawned the worker at `Temp\~nsu1.tmp\Un.exe`. After sync
+and VM stop, `C:\NsProbe` was absent and the worker at that path had
+the same 133,387 bytes. The second run logged an attribute lookup
+error 2 for that path before copying the worker, so matching bytes
+do not establish continuous file presence. `wininit.ini` grew from
+119 to 228 bytes. Its original contents were followed by a second
+copy of the same two `NUL=` lines, with the directory first. The
+test checked the recorded paths only.
+
+Three separate offline overlays on 5ba6077909d8 repeated the same
+installation and removal after boot. The first baseline above had
+only run the NSIS fixture. The other two guests also ran identical
+PE32 and PE32+ language probes after their first removal and before
+the overlays were copied. Service counts cover the interval between
+the starts of `remove.exe` and `Un.exe`.
+
+| Second removal | Original, NSIS only | Original, with probes | Optimized, with probes |
+| --- | ---: | ---: | ---: |
+| Registry store records | 244 | 244 | 0 |
+| Desktop language records | 252 | 252 | 0 |
+| Other service records | 25 | 25 | 25 |
+| Guest ms to worker spawn | 625 | 159 | 105 |
+| Guest ms to last exit | 631 | 187 | 165 |
+
+The two original runs had identical service counts but differed by
+444 ms in total removal time. The 22 ms difference between the two
+runs with language probes does not establish a general speedup.
+All three INI files matched before the repeat (119 bytes) and again
+after it (228 bytes). All three contained duplicate deletion requests.
+
+The probe counts exact `NUL=` lines under `[Rename]` in
+`C:\Windows\wininit.ini` for the worker and directory identified by
+the spawn record. It never follows paths from the INI. A missing file
+reports `None`, while an existing file with no matches yields zero
+counts. These observations do not determine whether removal passed.
+The first and repeated runs yielded one and two matches per path
+respectively. A fresh offline run of the same installer on 5ba6077909d8
+again yielded one per path.
+
+### Buffering NSIS timing markers (#2703)
+
+Use `--buffer-markers --binary --launch` to keep the three timestamps
+of each process in memory until its section ends. Each process appends
+its three lines together after the closing timestamp. Section times
+exclude writes to the marker file. Process totals still include them.
+A process that exits early may leave no markers for its section.
+Without the option the probe writes each marker immediately.
+
+On clean 5ba6077909d8 with verbose boot, the buffered installer
+(SHA-256 `d26d9e96acccc3bdc99b0f0b9e4fb569562d43abc29cfc82a93f311c68301dcf`)
+produced six markers. The two exFAT commits for the marker file showed
+44 and 87 bytes. Installation and deletion sections took 619 and 1
+guest ms. Rebuilding with the same binary payload and program reproduced
+both the buffered installer and the previous default installer byte
+for byte. The source payload changes with the script, so use `--binary`
+to compare a fixed payload.
+
+### NSIS section times on a normal boot (#2703)
+
+Use the saved guest file from the same fresh run. The following command
+only reads the six GetTickCount markers and starts no VM.
+
+```sh
+python3 tests/compat/windows_nsis_probe.py --markers-only build/nsis-first/times.txt
+```
+
+A separate offline run on clean 5ba6077909d8 used no boot keys and kept
+verbose logging off through both commands. The installer matched the
+1 MiB binary run above (SHA-256
+`06ae2676e13997d57c52f9d3fcb9621ac12e06f4389d1466a6d7b4cf3750f283`).
+The installed copy matched the payload byte for byte. The installation
+section spanned ticks 23532 to 23533 and both deletion markers read 23795.
+Zero elapsed ticks only bounds the observation to one clock tick.
+
+Setup and the uninstaller launcher each returned 0. No separate child
+exit was captured. The markers alone cannot establish exit status,
+startup time or total removal time. One normal run cannot isolate the
+cost of verbose logging.
+
+### InstallShield component metadata in an MSI session (#2703)
+
+Run `python3 tests/compat/windows_msi_filter.py --nvme --base build/common-base/clean --output build/filter-first`
+with wixl, msibuild, msiinfo, Clang, llvm-dlltool and lld-link on PATH. Use
+a fresh output directory and a clean guest with serial logging enabled.
+
+This synthetic test adds one ISComponentExtended row to the x86 scheduled
+action fixture. All installation attempts pass PUBLIC_FLAG=1 so that the second DLL
+action checks the value propagated by the first. The OS column must be
+empty for this case. Entering the integer zero sets the high bit in the
+MSI stream. The negative control uses 1 and must fail with 1620 before
+writing the payload. This exercises the component table in an immediate
+action session. It does not run an InstallShield wizard or ScriptBridge.
+
+The probe times each msiexec process from spawn to the start of its WXE
+worker and from spawn to exit. It checks the two selected file sizes,
+excludes the optional file, and requires a second removal to return 1605.
+After sync and shutdown it checks the input package and looks for residual
+payload files and the product marker. Shell input and WXE setup are outside
+the timed interval.
+
+On clean 5ba6077909d8 the baseline took 19 ms to worker start and 43 ms
+through installation. With the component row the times were 9 and 31 ms.
+Both removals took 10 ms in total. These are individual observations in
+one guest, with the baseline first. They cannot establish a speed advantage.
+
+### Inno Setup launcher timing (#2703)
+
+Use a trusted, interactive single-file test installer with a license page
+and no automatic installation. Run one fixture per output directory.
+
+```sh
+python3 tests/compat/windows_inno_start.py --nvme --base build/common-base/clean \
+    --fixture example.exe --output build/inno-example
+```
+
+The offline guest starts the supplied EXE under the name startprobe.exe.
+The test records its SHA-256, the baseline commit and the interval in guest
+milliseconds from the launcher spawn to the extracted startprobe.tmp spawn.
+By default it sends no input to the wizard. Inspect verify-later.png for the
+page shown. Screenshot delays and desktop readiness are outside the interval.
+
+On clean 5ba6077909d8 the three synthetic setups reached their license
+pages with acceptance unselected. The observed child launch times were
+234 ms for the 6.7.0 format (PE32), 241 ms for 7.1.1 (PE32) and 432 ms
+for 7.1.1 (PE32+). Each package ran once in a separate guest. The packages
+differ in size. Installation and removal remain untested for these fixtures.
+
+For the English test fixtures, append `--cancel` to check cancellation.
+This requires Pillow and the default 1024 by 768 desktop. After the launch
+screenshots the probe sends Escape and checks the RGB pixels of the
+Exit Setup prompt, including both buttons, against the inspected dialog.
+It clicks Yes to exit only on an exact match. An unfamiliar dialog stops
+the test. Check verify-escape.png and verify-cancelled.png. The probe identifies the temporary
+setup by its unique image path and process ID. Its exit record may name
+the launcher or list parent 0. The probe requires exit status 2
+from both processes and the corresponding WXE status line. The WXE and
+kernel records can arrive in either order.
+
+On clean 5ba6077909d8 all three fixtures above returned 2 after cancellation.
+Both PE32 temporary processes reported the launcher as parent. The PE32+
+temporary process reported parent 0 in two runs. The test did not accept
+a license or proceed with installation.
+
+With `--cancel` the probe also consumes the native WXE exit status 2
+before issuing `sync`. After a successful sync and VM stop, it compares
+the original installer against its input SHA-256 and checks that the
+temporary executable at the exact recorded spawn path is absent.
+The probe also requires the enclosing Temp directory to exist and
+the setup-specific `is-*.tmp` working directory to be absent.
+
+The three cancellation checks ran on separate fresh offline overlays of clean
+5ba6077909d8 (NVMe, verbose boot). Host cache state was uncontrolled.
+
+| Fixture | Input SHA-256 | Guest ms to child | Parent at child exit |
+| --- | --- | ---: | --- |
+| 6.7.0 PE32 | `f2a11b64e90b6f9a61d9ad45b78598610f62e1ba891e17835fcc4b14f4b84e09` | 253 | Launcher |
+| 7.1.1 PE32 | `b70d98d9611886ee2d7e0b73308bda8b2cead4730f94dc03c998d09912c051ea` | 272 | Launcher |
+| 7.1.1 PE32+ | `267447321b9289939bcbb05e0f3f540ef9ee1cfc7d63a22fd38acb5cff9de24b` | 375 | 0 |
+
+In each run the child, launcher and WXE wrapper returned 2 and the
+subsequent sync returned 0. The WXE status line preceded the launcher
+exit record in both PE32 runs and followed it in the PE32+ run. Both
+file checks passed in each run. Other temporary files and the contents of the parent
+directory were outside the check.
+
+The additional directory check passed on the three saved title-test
+overlays and in three fresh offline runs (clean 5ba6077909d8, NVMe,
+verbose boot). The temporary setup started 233 guest ms after the
+launcher for 6.7.0 PE32, 438 ms for 7.1.1 PE32 and 425 ms for 7.1.1
+PE32+. At child exit the recorded parent was the launcher in both
+PE32 runs and 0 in the PE32+ run. In all three runs the child, launcher
+and WXE wrapper returned 2 and the subsequent sync returned 0.
+The check covers the working directory derived from the recorded
+executable path. It makes no claim about unrelated Temp entries.
+
+### InstallShield 10.50 startup on demo media (#2703)
+
+Use an existing, trusted copy of the Battlefield 2 demo installer from
+June 2005. Point `--media` at the directory containing setup.exe.
+
+```sh
+python3 tests/compat/windows_installshield_start.py --nvme --base build/common-base/clean \
+    --media /path/to/setup --output build/shield-first
+```
+
+The test puts nine setup files on a fresh offline overlay. It omits the
+game payload in data2.cab. It runs setup.exe directly and sends no input
+to the wizard. Both intervals start at the first PE32 setup.exe spawn.
+The first ends at the second setup.exe spawn, the other at the first
+successful open of the source setup.inx after that spawn. Review
+verify-later.png separately to identify the visible page.
+
+Three fresh guests on clean 5ba6077909d8 showed the wizard's Windows XP
+compatibility notice without interaction. The second setup process started
+after 155, 64 and 96 ms. The corresponding script opens occurred after
+1770, 1009 and 1191 ms. The open record has no process ID. These intervals
+measure event order only. Visibility time, installation and removal are
+outside the scope of this startup test.
+
+### InstallShield cancellation and temporary storage (#2703, #2040)
+
+A separate offline check used the same nine files on clean 5ba6077909d8
+with a diagnostic PE32 storage build based on 00335b11bf. After the XP
+notice, press Escape, choose Cancel on the welcome page, confirm Exit Setup
+with Yes and choose Finish on the interrupted setup page. The second setup
+process returned −5015 and the launcher returned 0. After sync and VM stop,
+one 1536-byte empty compound file remained in the user's Temp directory.
+
+The diagnostic recorded the incoming StgCreateDocfile mode, the returned
+root object and entry into final root cleanup. Both control files in
+windows_storage32.c reached cleanup, including the temporary file created
+with 0x04001012. The remaining .rra file was created with 0x1012, which
+does not request STGM_DELETEONRELEASE. No final cleanup record appeared
+for its root through process exit. The flag handling added for #2040
+therefore does not explain this residue. This check covers cancellation only.
+
+On 5ba6077909d8, even verbose serial output samples the DeleteFileW
+and MoveFileExW services (0x029a and 0x02a8) after their first four calls
+each. In two stock cancellations and the diagnostic run above, all four
+initial records for each service preceded the open of the remaining .rra
+file. Later calls could therefore be missing from the trace. Both stock
+runs also logged service 0x029a error 32 for the second setup process,
+without identifying the file.
+
+A further offline cancellation on the same baseline recorded the source
+path, return value and last error directly in the PE32 DeleteFileW and
+MoveFileExW wrappers. The control moved a file, deleted it and received
+error 2 on a second delete. Setup created 60a0.rra with mode 0x1012.
+At guest tick 41324 the kernel reported service 0x029a error 32 for the
+second setup process. The adjacent DeleteFileW record identified 60a0.rra
+and confirmed a sharing violation. No final release of its storage root
+was recorded. After sync and VM stop the same 1536-byte file remained.
+A repeat traced the reference count of the root storage for 5cc8.rra.
+Starting at one, 64 increments and 57 decrements left eight references
+at the failed delete. A further run tracked the source of those references
+for 6b3f.rra. Its root showed the same counts. Each direct stream cursor
+retains the root once until its final release. Of 36 such cursors, 28
+reached final release. The single child storage released its parent.
+The eight remaining cursor references account for the full root count
+when DeleteFileW returned error 32. Neither the root nor its cursors
+logged another release before exit. Both control roots reached zero.
+
+A per-cursor trace on the same baseline first timed out during wizard
+preparation. A fresh run with a 120-second limit reached the expected
+dialog and reproduced the sharing violation for 8c9b.rra. The controls
+exercised creation, reopening and cloning and released all their cursors.
+Setup created 29 direct stream cursors and reopened seven, with no clones.
+Counting each cursor from creation until its final release, including
+address reuse, gave 36 initial references, 117 AddRef calls and 145
+Release calls. All seven reopened cursors reached zero.
+
+The eight remaining cursors came from new index streams. Each started
+at one, rose to two and returned to one. They were the two StrIndex
+pairs (0 and 1, each with its hk counterpart) and the Index and hkIndex
+pairs for IDs 1 and 6. Reference counts alone cannot identify the caller
+responsible for a missing release.
+
+These observations explain why the exclusive handle still blocked
+deletion. They do not establish why the cursors remained open or whether
+the same cancellation leaves a file on Windows.
+
+### Comparing visible wizard frames (#2703)
+
+After checking a run's verify-later.png by eye, repeat the same command with
+a fresh output directory and append `--reference /path/to/verify-later.png`.
+This optional mode requires Pillow. Keep the fixture, language, display
+and theme unchanged. On the 1024 by 768 desktop, InstallShield uses the
+central 480 by 448 RGB pixels. Inno uses (272, 131) to (752, 585) exclusive
+to include the wizard title while excluding the text caret, clock and dock.
+A match before launch fails the probe.
+
+The host starts its monotonic clock immediately before sending Return.
+After each nonmatching screenshot it waits 150 ms before the next capture.
+The output gives the start of the last nonmatching capture and the end
+of the first matching capture in elapsed host milliseconds. If the first
+post-launch capture matches, the lower bound is zero. Compare before.png
+with match.png. Short-lived intermediate frames can be missed. Sampling
+adds overhead and the guest process timestamps use a different clock.
+
+The following historical measurements used the central 480 by 448 pixels
+for both installers. On clean 5ba6077909d8 the host samples bracketed the match
+at 2833 to 3131 ms for the Inno 6.7.0 PE32 test license page and 5687 to
+5897 ms for the InstallShield demo compatibility notice. Each later frame
+still matched its reference region. Each range covers one launch only.
+These samples do not establish when the controls became responsive.
+
+Two further runs combined `--reference` and `--cancel` for the Inno 7.1.1
+fixtures identified by SHA-256 in the cancellation table. Each used a
+fresh offline overlay of clean 5ba6077909d8 with NVMe and verbose boot (V).
+Host cache state was uncontrolled.
+
+| Fixture | Host ms from Return to last differing capture start | Host ms to first matching capture end | Guest ms from launcher to child |
+| --- | ---: | ---: | ---: |
+| 7.1.1 PE32 | 3,088 | 3,406 | 302 |
+| 7.1.1 PE32+ | 4,153 | 4,509 | 672 |
+
+The sampled license page regions were identical across both fixtures.
+Use the installer hash and WXE spawn records to identify the build.
+In each run the previous capture differed and both subsequent captures
+matched. Cancellation returned 2 from the child, launcher and WXE wrapper.
+After sync returned 0 and the VM stopped, the installer hash still matched
+and the temporary executable was absent at its recorded path. Neither run
+accepted the license. A single sample per package cannot isolate the effect
+of executable architecture.
+
+### Checking Inno wizard titles (#2703)
+
+The original rectangle matched all three saved license pages against
+all three references. Including the title preserved the three correct
+matches and rejected all six swapped references. This distinguishes the
+tested window titles. Keep checking the package hash for build identity.
+
+All three fixtures ran with the new rectangle on separate fresh offline
+overlays of clean 5ba6077909d8 (NVMe, verbose boot). Host cache state
+was uncontrolled.
+
+| Fixture | Host ms from Return to last differing capture start | Host ms to first matching capture end | Guest ms from launcher to child |
+| --- | ---: | ---: | ---: |
+| 6.7.0 PE32 | 2,231 | 2,557 | 318 |
+| 7.1.1 PE32 | 2,791 | 3,112 | 245 |
+| 7.1.1 PE32+ | 5,462 | 5,917 | 639 |
+
+Each preceding frame differed from all three references. The first match
+and both later captures matched only the intended reference in each run.
+Cancellation returned 2 from the child, launcher
+and WXE wrapper. Sync returned 0 and both file checks passed in each run.
+No license was accepted. These single runs cannot establish whether the
+change in sampling area affected timing.

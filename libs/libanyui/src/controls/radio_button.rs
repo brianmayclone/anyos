@@ -4,6 +4,7 @@ use crate::control::{
 
 pub struct RadioButton {
     pub(crate) text_base: TextControlBase,
+    pub(crate) pass_enter: bool,
     motion: crate::motion::Tween,
 }
 
@@ -12,6 +13,7 @@ impl RadioButton {
         super::chrome::fit_choice_caption(&mut text_base);
         Self {
             text_base,
+            pass_enter: false,
             motion: Default::default(),
         }
     }
@@ -57,7 +59,9 @@ impl Control for RadioButton {
     }
 
     fn handle_key_down(&mut self, keycode: u32, _char_code: u32, _modifiers: u32) -> EventResponse {
-        if keycode == crate::control::KEY_SPACE || keycode == crate::control::KEY_ENTER {
+        if keycode == crate::control::KEY_SPACE
+            || (keycode == crate::control::KEY_ENTER && !self.pass_enter)
+        {
             self.text_base.base.state = 1;
             EventResponse::CHANGED
         } else {

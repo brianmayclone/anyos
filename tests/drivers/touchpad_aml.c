@@ -183,7 +183,7 @@ void uacpi_kernel_schedule_work(uacpi_work_type type, uacpi_handle h, uacpi_work
 { (void)type; (void)h; fn(ctx); }
 uacpi_status uacpi_kernel_wait_for_work_completion(void) { return UACPI_STATUS_OK; }
 uacpi_u8 anyos_pad_bus_supported(uacpi_u8 slot, uacpi_u8 function)
-{ return slot == 21 && function == 0; }
+{ return slot == 21 && function <= 1; }
 
 uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[GPIO_WINDOWS][2])
 {
@@ -201,10 +201,10 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value,
                            const char *controller)
 {
     struct pad_info info = {0};
-    uacpi_bool found = 0;
+    uacpi_u32 found = 0;
     tables(mode, 1);
     uint8_t offer = 0xff;
-    assert(anyos_firmware_discover(&info, &found, &offer) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(&info, 1, &found, &offer) == UACPI_STATUS_OK);
     assert(offer == (mode ? 2 : 1));
     assert(found);
     assert(info.slot == 21 && info.function == 0);
@@ -219,9 +219,9 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value,
 static void verify_polled(uint8_t address, uint16_t descriptor_value)
 {
     struct pad_info info = {0};
-    uacpi_bool found = 0;
+    uacpi_u32 found = 0;
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.poll && !info.gpio && !info.pin && !info.gsi && !info.regions[0][0]);
     assert(info.slot == 21 && info.function == 0 && info.hz == 400000);
     assert(info.address == address && info.descriptor == descriptor_value);
@@ -234,32 +234,32 @@ uacpi_bool anyos_pad_amd_platform(void) { return amd_host; }
 static void verify_amd(void)
 {
     struct pad_info info = {0};
-    uacpi_bool found = 0;
+    uacpi_u32 found = 0;
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && !found);
     amd_host = 1;
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(!info.arbitrated);
     assert(info.amd_base == 0xfedc3000 && info.address == 0x2c);
     assert(info.descriptor == 0x1234 && info.hz == 400000 && !info.gpio && info.gsi == 25);
     tables(0, 1); // Address changed by _PS0.
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_AML_INVALID_RESOURCE && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_AML_INVALID_RESOURCE && !found);
     size_t i;
     for (i = 36; i + 8 < ssdt_len && memcmp(ssdt + i, "AMDI0010", 8); ++i) {}
     assert(i + 8 < ssdt_len);
     ssdt[i + 5] = '5'; // AMDI0510
     checksum(ssdt, ssdt_len, 9);
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     ssdt[i + 5] = '0';
     ssdt[i + 7] = '9'; // Firmware arbitrated bus.
     checksum(ssdt, ssdt_len, 9);
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.arbitrated && !info.gpio);
     tables(0xff, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.arbitrated && info.gpio && info.pin == 67 && !info.gsi);
     assert(!memcmp(info.controller, "AMDI0030", 8));
     assert(info.regions[0][0] == 0xfed81500 && info.regions[0][1] == 0x300);
@@ -272,7 +272,7 @@ static void verify_amd(void)
     ssdt[polarity + 4] = 1;
     checksum(ssdt, ssdt_len, 9);
     tables(0xff, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.active_high && info.arbitrated && info.gpio && info.pin == 67);
     assert(!memcmp(info.controller, "AMDI0031", 8));
     size_t window;
@@ -282,17 +282,19 @@ static void verify_amd(void)
     ssdt[window + 5] = 4;
     checksum(ssdt, ssdt_len, 9);
     tables(0xff, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.regions[0][1] == 0x400 && info.pin == 67 && info.active_high);
     ssdt[polarity + 4] = 0xff; // _PS0 switches the reported polarity.
     checksum(ssdt, ssdt_len, 9);
     tables(0xff, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_AML_INVALID_RESOURCE && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_AML_INVALID_RESOURCE && !found);
     ssdt[polarity + 4] = 0;
     ssdt[gpio + 7] = '2'; // Do not infer the register layout of unknown devices.
     checksum(ssdt, ssdt_len, 9);
     tables(0xff, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    memset(&info, 0, sizeof info);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.poll && !info.gpio && !info.pin && !info.regions[0][0]);
     ssdt[gpio + 7] = '0';
     ssdt[i + 7] = '0';
     for (i = 36; i + 4 < ssdt_len && memcmp(ssdt + i, "\x00\x30\xdc\xfe", 4); ++i) {}
@@ -300,27 +302,77 @@ static void verify_amd(void)
     ssdt[i] = 1; // Misaligned MMIO.
     checksum(ssdt, ssdt_len, 9);
     tables(1, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && !found);
     amd_host = 0;
+}
+
+/* Several devices at two controllers. Two of them do not work. */
+static void verify_several(void)
+{
+    struct pad_info info[4] = {0};
+    uacpi_u32 found = 0;
+    tables(1, 1);
+    assert(anyos_firmware_discover(info, 4, &found, NULL) == UACPI_STATUS_OK);
+    assert(!(powered & 0x40)); // Unknown _DEP must prevent this device's _PS0.
+    assert(found == 2);
+    for (unsigned i = 0; i < found; ++i) {
+        struct pad_info *d = &info[i];
+        assert(d->slot == 21 && d->function == 1);
+        if (d->address == 0x10) // touchscreen, asked at intervals
+            assert(d->hz == 400000 && d->poll && !d->gpio && d->descriptor == 1);
+        else
+            assert(d->address == 0x28 && d->hz == 100000 && d->gsi == 0x21 && d->descriptor == 0x21);
+    }
+    assert(info[0].address != info[1].address);
+    // No more than there is room for
+    tables(1, 1);
+    assert(anyos_firmware_discover(info, 1, &found, NULL) == UACPI_STATUS_OK && found == 1);
+}
+
+static void verify_limit(void)
+{
+    const unsigned capacities[] = {0, 1, 7, 8, 9};
+    struct pad_info info[10], untouched;
+    memset(&untouched, 0xa5, sizeof untouched);
+    for (unsigned i = 0; i < sizeof capacities / sizeof *capacities; ++i) {
+        unsigned capacity = capacities[i], expected = capacity < 8 ? capacity : 8;
+        memset(info, 0xa5, sizeof info);
+        uacpi_u32 found = 99;
+        tables(1, 1);
+        assert(anyos_firmware_discover(info, capacity, &found, NULL) == UACPI_STATUS_OK);
+        assert(found == expected);
+        if (!capacity) assert(!powered && !gpio_registered);
+        for (unsigned j = 0; j < found; ++j) {
+            assert(info[j].address >= 0x30 && info[j].address <= 0x38);
+            for (unsigned k = 0; k < j; ++k)
+                assert(info[j].address != info[k].address);
+        }
+        for (unsigned j = found; j < 10; ++j)
+            assert(!memcmp(&info[j], &untouched, sizeof untouched));
+    }
 }
 
 int main(int argc, char **argv)
 {
-    assert(argc == 3 || argc == 4);
+    assert(argc == 3 || argc == 6);
     dsdt_len = load_table(argv[1], dsdt);
-    if (argc == 4) {
+    if (argc == 6) {
         ssdt_len = load_table(argv[3], ssdt);
         verify_amd();
+        ssdt_len = load_table(argv[4], ssdt);
+        verify_several();
+        ssdt_len = load_table(argv[5], ssdt);
+        verify_limit();
     }
     ssdt_len = load_table(argv[2], ssdt);
     tables(0xff, 1);
     uint8_t offer = 0xff;
-    uacpi_bool detected = 1;
-    assert(anyos_firmware_discover(NULL, &detected, &offer) == UACPI_STATUS_OK);
+    uacpi_u32 detected = 1;
+    assert(anyos_firmware_discover(NULL, 0, &detected, &offer) == UACPI_STATUS_OK);
     assert(offer == 0 && !detected && !powered && !gpio_registered);
     assert(anyos_keyboard_result() != 1);
     tables(1, 1);
-    assert(anyos_firmware_discover(NULL, &detected, &offer) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &detected, &offer) == UACPI_STATUS_OK);
     assert(offer == 2 && !detected && !powered && !gpio_registered);
     assert(anyos_keyboard_result() == 1);
     size_t disabled;
@@ -329,11 +381,11 @@ int main(int argc, char **argv)
     assert(disabled + 5 < dsdt_len && dsdt[disabled + 5] == 0);
     dsdt[disabled + 5] = 1;
     tables(1, 1);
-    assert(anyos_firmware_discover(NULL, &detected, NULL) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &detected, NULL) == UACPI_STATUS_OK);
     assert(anyos_keyboard_result() != 1);
     dsdt[disabled + 5] = 0;
     tables(0, 1);
-    assert(anyos_firmware_discover(NULL, &detected, NULL) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &detected, NULL) == UACPI_STATUS_OK);
     assert(anyos_keyboard_result() != 1);
     verify_enabled(1, 0x2c, 0x1234, "INTC1055");
     verify_enabled(0, 0x2d, 0x4321, "INTC1055");
@@ -362,21 +414,21 @@ int main(int argc, char **argv)
     detected = 1;
     struct pad_info invalid = {0};
     // Unexpected windows are not opened, so the touchpad's _INI fails.
-    assert(anyos_firmware_discover(&invalid, &detected, NULL) == UACPI_STATUS_OK && !detected);
+    assert(anyos_firmware_discover(&invalid, 1, &detected, NULL) == UACPI_STATUS_OK && !detected);
     assert(!gpio_registered && !powered);
     cnl = 0;
     dsdt[i + 5] = 0;
     struct pad_info info = {0};
-    uacpi_bool found = 1;
+    uacpi_u32 found = 1;
     tables(0xff, 1);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && !found);
     assert(!powered);
     tables(1, 0);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && !found);
     assert(!powered);
     tables(1, 2);
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) != UACPI_STATUS_OK && !found);
     assert(!powered && !gpio_registered && namespace_failure_logged);
     tables(1, 2);
     // Index(One, Zero, NullName) requires a String, Buffer or Package.
@@ -386,7 +438,7 @@ int main(int argc, char **argv)
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_FALSE;
     memset(&info, 0, sizeof info);
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.address == 0x2c && info.descriptor == 0x1234 && powered == 0x81);
     assert(gpio_registered && !namespace_failure_logged);
 
@@ -397,7 +449,7 @@ int main(int argc, char **argv)
     memcpy(broken_ssdt.aml, blocked_read, sizeof blocked_read);
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_FALSE;
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.address == 0x2c && info.descriptor == 0x1234 && powered == 0x81);
 
     // Continue loading later valid SSDTs after the tolerated failure.
@@ -410,7 +462,7 @@ int main(int argc, char **argv)
     memcpy(xsdt.entries + 16, entry, sizeof entry);
     checksum(&xsdt, xsdt.hdr.length, 9);
     found = UACPI_FALSE;
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && found);
     assert(info.address == 0x2c && info.descriptor == 0x1234 && powered == 0x81);
 
     // A completely declared candidate can precede a tolerated failure in
@@ -424,7 +476,7 @@ int main(int argc, char **argv)
     checksum(ssdt, ssdt_len, 9);
     tables(1, 1);
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) == UACPI_STATUS_OK && !found);
     assert(!powered);
     ssdt_len = original_ssdt_len;
     new_len = ssdt_len;
@@ -443,7 +495,7 @@ int main(int argc, char **argv)
     memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) ==
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) ==
            UACPI_STATUS_AML_INVALID_RESOURCE && !found);
     ssdt[change + 5] = 0;
     checksum(ssdt, ssdt_len, 9);
@@ -457,7 +509,7 @@ int main(int argc, char **argv)
     memcpy(dsdt + 4, &new_len, sizeof new_len);
     tables(1, 1);
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) ==
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) ==
            UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE && !found);
     assert(!powered && !gpio_registered && namespace_failure_logged);
     assert(anyos_keyboard_result() != 1);
@@ -472,19 +524,19 @@ int main(int argc, char **argv)
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     broken_ssdt.hdr.checksum ^= 1;
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) != UACPI_STATUS_OK && !found);
     assert(!powered && !gpio_registered);
     tables(1, 2);
     memcpy(broken_ssdt.hdr.signature, "PSDT", 4);
     memcpy(broken_ssdt.aml, incompatible_aml, sizeof incompatible_aml);
     checksum(&broken_ssdt, sizeof broken_ssdt, 9);
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) != UACPI_STATUS_OK && !found);
     assert(!powered && !gpio_registered && namespace_failure_logged);
     tables(1, 1);
     xsdt.hdr.checksum ^= 1;
     found = UACPI_TRUE;
-    assert(anyos_firmware_discover(&info, &found, NULL) != UACPI_STATUS_OK && !found);
+    assert(anyos_firmware_discover(&info, 1, &found, NULL) != UACPI_STATUS_OK && !found);
     assert(!powered && !gpio_registered);
     puts("Dynamic AML discovery tests passed");
     return 0;

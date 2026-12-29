@@ -47,9 +47,9 @@ static int transfer(uintptr_t h, void *data, u32 len, u32 *count, void *overlap,
     }
     int ok = write ? WxeWriteFile(h, data, len, count, overlap)
                    : WxeReadFile(h, data, len, count, overlap);
-    if (ok && attached) {
-        const uintptr_t *op = overlap;
-        // WXE event handles are dense and may legitimately be odd.
+    const uintptr_t *op = overlap;
+    // The lowest bit of the event keeps a transfer away from the port.
+    if (ok && attached && !(op[OV_EVENT] & 1)) {
         PostQueuedCompletionStatus(binding[0], (u32)op[1], binding[1], (uintptr_t)op);
     }
     return ok;

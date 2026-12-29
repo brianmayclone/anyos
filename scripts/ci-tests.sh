@@ -12,6 +12,7 @@ build/ci-tests/linux_base
 failed=()
 # Tests inside the sources. Those in tests/ are found by themselves.
 for file in \
+    apps/anymail/tests/host/lib.rs \
     libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
     kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs \
@@ -35,15 +36,23 @@ fi
 rustc --edition 2021 -Awarnings --test -O --cfg 'feature="ps2-synaptics"' tests/drivers/ps2.rs -o build/ci-tests/ps2_synaptics
 build/ci-tests/ps2_synaptics
 iasl -p build/ci-tests/touchpad tests/drivers/touchpad.asl
+rustc --edition 2021 -Awarnings --test tests/drivers/device_names.rs -o build/ci-tests/device_names
+build/ci-tests/device_names
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid
+rustc --edition 2021 --test -O tests/drivers/i2c_sleep.rs -o build/ci-tests/i2c_sleep
+build/ci-tests/i2c_sleep
 iasl -p build/ci-tests/touchpad_dynamic_dsdt tests/drivers/touchpad_dynamic_dsdt.asl
 iasl -p build/ci-tests/touchpad_amd tests/drivers/touchpad_amd.asl
+iasl -p build/ci-tests/i2c_several_ssdt tests/drivers/i2c_several_ssdt.asl
+iasl -p build/ci-tests/i2c_limit tests/drivers/i2c_limit.asl
 iasl -p build/ci-tests/touchpad_dynamic_ssdt tests/drivers/touchpad_dynamic_ssdt.asl
 iasl -p build/ci-tests/ax201_board tests/drivers/ax201_board.asl
 cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
     tests/drivers/ax201_board.c third_party/uacpi/source/*.c -o build/ci-tests/touchpad_aml
-build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml
+build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml build/ci-tests/i2c_several_ssdt.aml build/ci-tests/i2c_limit.aml
+rustc --edition 2021 --test tests/power/listed.rs -o build/ci-tests/listed
+build/ci-tests/listed
 iasl -p build/ci-tests/control tests/power/control.asl
 cc -std=gnu11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include tests/power/control.c third_party/uacpi/source/*.c -o build/ci-tests/control
 build/ci-tests/control build/ci-tests/control.aml
@@ -83,7 +92,10 @@ python3 -B scripts/team/test_team.py
 python3 tests/lab/rented.py
 python3 tests/compat/test_hardware_tests.py
 python3 tests/axe/start_image.py
+python3 tests/axe/codecs.py
+python3 tests/axe/private_build.py
 python3 tests/build_rules.py
+python3 tests/update_kernel_size.py
 python3 tests/source_structure.py
 python3 tests/private_data.py
 python3 tests/wxe_dll_lists.py

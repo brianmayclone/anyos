@@ -1412,8 +1412,7 @@ static int descriptor_view(const WxeDescriptor *d, WxeDescriptor *view) {
     return 1;
 }
 
-#ifdef _M_IX86
-u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
+u32 wxe_directory_mode(const void *d, u32 *mode) {
     WxeDescriptor sd;
     if (!descriptor_view(d, &sd)) return 1338;
     // Present, defaulted, inheritance hints and protected
@@ -1421,7 +1420,6 @@ u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
     if (sd.owner && !wxe_root_owner(sd.owner)) return 50;
     return wxe_list_mode(sd.dacl, 1, UINT32_MAX, mode);
 }
-#endif
 
 // Trustees given by SID look the same in both character sets.
 u32 WIN(SetEntriesInAclA, 16)
@@ -1510,7 +1508,6 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
     return 1;
 }
 
-#ifndef _M_IX86
 void WIN(BuildExplicitAccessWithNameW, 20)
 BuildExplicitAccessWithNameW(ExplicitAccess *e, const u16 *name, u32 permissions, u32 mode, u32 inheritance) {
     if (e)
@@ -1518,6 +1515,7 @@ BuildExplicitAccessWithNameW(ExplicitAccess *e, const u16 *name, u32 permissions
                               .form = 1, .sid = (const u8 *)name};
 }
 
+#ifndef _M_IX86
 static int current_user_name(const u16 *name) {
     static const char key[] = "CURRENT_USER";
     if (!name) return 0;

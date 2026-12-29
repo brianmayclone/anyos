@@ -284,7 +284,7 @@ pub enum HirPattern {
     Tuple(Vec<HirPattern>, Span),
     Slice(Vec<HirPattern>, Span),
     Struct(HirPath, Vec<HirFieldPat>, bool, Span),
-    TupleStruct(HirPath, Vec<HirPattern>, Span),
+    TupleStruct(HirId, HirPath, Vec<HirPattern>, Span),
     Wildcard(Span),
     Rest(Span),
     Ref(Box<HirPattern>, Mutability, Span),
@@ -295,12 +295,21 @@ pub enum HirPattern {
 }
 
 impl HirPattern {
-    /// Both `..` and `name @ ..` cover the elements between the fixed ends.
-    pub(crate) fn is_slice_rest(&self) -> bool {
-        match self {
-            Self::Rest(_) => true,
-            Self::Ident(_, _, _, Some(sub), _) => matches!(**sub, Self::Rest(_)),
-            _ => false,
+    /// Return the rest pattern without its explicit shared borrow. Both
+    /// checking and lowering must apply that borrow exactly once.
+    pub(crate) fn slice_rest(&self) -> Option<(&Self, Option<Mutability>)> {
+        let (pat, access) = match self {
+            Self::RefBinding(inner, Mutability::Immutable, _) => {
+                (inner.as_ref(), Some(Mutability::Immutable))
+            }
+            _ => (self, None),
+        };
+        match pat {
+            Self::Rest(_) if access.is_none() => Some((pat, access)),
+            Self::Ident(_, _, _, Some(sub), _) if matches!(**sub, Self::Rest(_)) => {
+                Some((pat, access))
+            }
+            _ => None,
         }
     }
 }

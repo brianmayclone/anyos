@@ -26,6 +26,9 @@ mod hda_route;
 mod hda_mic;
 #[path = "../../../../drivers/audio/hda_pci.rs"]
 mod hda_pci;
+#[path = "../../../../drivers/audio/hda_rings.rs"]
+mod hda_rings;
+use hda_rings::{REG_CORBCTL, REG_RIRBCTL, REG_RIRBSTS, RING_RUN};
 use hda_mic::{Microphones, Source};
 use hda_route::{Codec, Route};
 
@@ -107,7 +110,6 @@ const REG_CORBLBASE: u32 = 0x40; // CORB Lower Base Address (32-bit)
 const REG_CORBUBASE: u32 = 0x44; // CORB Upper Base Address (32-bit)
 const REG_CORBWP: u32 = 0x48; // CORB Write Pointer (16-bit)
 const REG_CORBRP: u32 = 0x4A; // CORB Read Pointer (16-bit)
-const REG_CORBCTL: u32 = 0x4C; // CORB Control (8-bit)
 const REG_CORBSIZE: u32 = 0x4E; // CORB Size (8-bit)
 
 // RIRB registers
@@ -115,8 +117,6 @@ const REG_RIRBLBASE: u32 = 0x50; // RIRB Lower Base Address (32-bit)
 const REG_RIRBUBASE: u32 = 0x54; // RIRB Upper Base Address (32-bit)
 const REG_RIRBWP: u32 = 0x58; // RIRB Write Pointer (16-bit)
 const REG_RINTCNT: u32 = 0x5A; // Response Interrupt Count (16-bit)
-const REG_RIRBCTL: u32 = 0x5C; // RIRB Control (8-bit)
-const REG_RIRBSTS: u32 = 0x5D; // RIRB Status (8-bit)
 const REG_RIRBSIZE: u32 = 0x5E; // RIRB Size (8-bit)
 
 // Stream Descriptor registers (output stream 0)
@@ -134,12 +134,6 @@ const SD_BDLPU: u32 = 0x1C; // BDL Pointer Upper (32-bit)
 
 // GCTL bits
 const GCTL_CRST: u32 = 1 << 0; // Controller Reset
-
-// CORBCTL bits
-const CORBCTL_RUN: u8 = 1 << 1; // CORB DMA Engine Run
-
-// RIRBCTL bits
-const RIRBCTL_RUN: u8 = 1 << 1; // RIRB DMA Engine Run
 
 // Stream CTL bits
 const SD_CTL_RUN: u32 = 1 << 1; // Stream Run
@@ -413,8 +407,37 @@ fn wait_reset(mmio: u64, released: bool) -> bool {
     false
 }
 
-// If a codec or stream fails to initialize, leave no running DMA or enabled
-// controller interrupts behind.
+fn restart_rings(state: &mut HdaState) -> Option<u16> {
+    let mmio = state.mmio;
+    let present = reset_link(&state.pci, mmio)?;
+    unsafe {
+        core::ptr::write_bytes(state.corb_virt as *mut u8, 0, 4096);
+        core::ptr::write_bytes(state.rirb_virt as *mut u8, 0, 4096);
+    }
+    (state.corb_wp, state.rirb_rp) = (0, 0);
+    start_rings(mmio, state.corb_phys, state.rirb_phys);
+    Some(present)
+}
+
+fn discover_output(state: &mut HdaState, present: u16) -> Option<(u16, core::ops::Range<u16>)> {
+    if let Some(found) = find_analog_codec(state, present) {
+        return Some(found);
+    }
+    if is_cavs(&state.pci) {
+        serial_println!("HDA: No configured analog output route");
+        return None;
+    }
+    // Emulated codecs may describe no socket at all.
+    state.codec_addr = present.trailing_zeros() as u8;
+    let Some(group) = audio_group(state) else {
+        serial_println!("HDA: No Audio Function Group found");
+        return None;
+    };
+    codec_command(state, group, VERB_SET_POWER);
+    Some((group, children(state, group)?))
+}
+
+// Leave no DMA or interrupts active after failed initialization.
 struct ResetOnFailure(u64);
 
 impl Drop for ResetOnFailure {
@@ -522,7 +545,7 @@ fn start_rings(mmio: u64, corb_phys: u64, rirb_phys: u64) {
         mmio_write16(mmio, REG_CORBWP, 0);
 
         // Start CORB
-        mmio_write8(mmio, REG_CORBCTL, CORBCTL_RUN);
+        mmio_write8(mmio, REG_CORBCTL, RING_RUN);
     }
 
     // ── Configure RIRB ──
@@ -550,7 +573,7 @@ fn start_rings(mmio: u64, corb_phys: u64, rirb_phys: u64) {
         // Advertise and acknowledge each response, keeping the global
         // controller interrupt masked. Some controllers pause the CORB
         // after RINTCNT responses until RIRBSTS has been cleared.
-        mmio_write8(mmio, REG_RIRBCTL, RIRBCTL_RUN | 1);
+        mmio_write8(mmio, REG_RIRBCTL, RING_RUN | 1);
     }
 
     // Short delay for CORB/RIRB to start
@@ -587,13 +610,7 @@ pub(crate) fn power_back() {
     let mmio = state.mmio;
     let failed = ResetOnFailure(mmio);
     prepare_dma(&state.pci);
-    let Some(present) = reset_link(&state.pci, mmio) else { return };
-    unsafe {
-        core::ptr::write_bytes(state.corb_virt as *mut u8, 0, 4096);
-        core::ptr::write_bytes(state.rirb_virt as *mut u8, 0, 4096);
-    }
-    (state.corb_wp, state.rirb_rp) = (0, 0);
-    start_rings(mmio, state.corb_phys, state.rirb_phys);
+    let Some(present) = restart_rings(state) else { return };
     if state.route.is_some() {
         if find_analog_codec(state, present).is_none() {
             serial_println!("HDA: the codec did not come back");
@@ -796,26 +813,33 @@ fn start(pci: &PciDevice, place: Option<u64>) {
         pin_nid: 0,
     };
 
-    let analog = find_analog_codec(&mut state, statests);
-    let legacy = analog.is_none();
+    let Some((mut afg_nid, mut widgets)) = discover_output(&mut state, statests) else { return };
+    if crate::drivers::serial::is_verbose() {
+        match hda_route::idle_support(&mut state, afg_nid) {
+            Ok(Some((states, pair))) => serial_verbose_println!(
+                "HDA: group {} power states={:#010x} D0+D3={}", afg_nid, states, pair
+            ),
+            Ok(None) => serial_verbose_println!("HDA: group {} power states unknown", afg_nid),
+            Err(()) => {
+                // A late solicited reply carries no verb ID. Start a fresh link
+                // before discovering input and never repeat the optional query.
+                serial_println!("HDA: power query failed, restarting link");
+                if !hda_rings::stop_and_ack(
+                    |reg| unsafe { mmio_read8(mmio, reg) },
+                    |reg, value| unsafe { mmio_write8(mmio, reg, value) },
+                ) {
+                    serial_println!("HDA: ring stop unconfirmed, aborting discovery");
+                    return;
+                }
+                state.route = None;
+                let Some(present) = restart_rings(&mut state) else { return };
+                let Some(found) = discover_output(&mut state, present) else { return };
+                (afg_nid, widgets) = found;
+            }
+        }
+    }
+    let legacy = state.route.is_none();
     let (mut dac_nid, mut pin_nid) = (0, 0);
-    let (afg_nid, widgets) = if let Some(found) = analog {
-        found
-    } else if cavs {
-        serial_println!("HDA: No configured analog output route");
-        return;
-    } else {
-        // Emulated codecs may describe no socket at all.
-        state.codec_addr = codec_addr;
-        let Some(group) = audio_group(&mut state) else {
-            serial_println!("HDA: No Audio Function Group found");
-            return;
-        };
-        codec_command(&mut state, group, VERB_SET_POWER);
-        let Some(widgets) = children(&mut state, group) else { return };
-        (group, widgets)
-    };
-
     state.group = afg_nid;
     state.input = hda_mic::find(&mut state, afg_nid, widgets.clone());
     for nid in widgets {

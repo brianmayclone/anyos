@@ -328,18 +328,31 @@ pub(super) fn runs_as_script(headers: &[(String, String)]) -> bool {
     !(["audio/", "image/", "video/"].iter().any(|kind| mime.starts_with(kind)) || mime == "text/csv")
 }
 
-pub(in crate::js) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Option<crate::js::http::Reply>) -> JsValue {
-    let saved = core::mem::replace(&mut vm.current_this, script.clone());
-    let integrity = reflected_attribute(vm, &script, "integrity", "integrity");
+/// Keep the indexed parser's execution and event handling, but use the
+/// same fetch, MIME and integrity checks as a dynamically inserted script.
+pub(in crate::js) fn parser_script(vm: &mut Vm, script: &JsValue, src: &str) -> Option<Prepared> {
+    let url = crate::js::http::resolve_request_url(vm, src);
+    crate::js::http::serialized_origin(&url)?;
+    let reply = prepare_external_script(vm, script, &JsValue::String(url.into()))?.run();
+    checked_source(vm, script, reply)
+}
+
+fn checked_source(vm: &mut Vm, script: &JsValue, reply: Option<crate::js::http::Reply>) -> Option<Prepared> {
+    let integrity = reflected_attribute(vm, script, "integrity", "integrity");
     let integrity = if integrity.is_null() { String::new() } else { integrity.to_js_string() };
-    let source = reply.and_then(|reply| {
+    reply.and_then(|reply| {
         let kind = reply.kind;
         let response = reply.response;
         ((200..300).contains(&response.status)
             && runs_as_script(&response.headers)
             && crate::js::webapi::integrity_matches(&integrity, &response.body, kind != "opaque"))
             .then(|| reply.script.unwrap_or_else(|| Prepared::later(&String::from_utf8_lossy(&response.body))))
-    });
+    })
+}
+
+pub(in crate::js) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Option<crate::js::http::Reply>) -> JsValue {
+    let saved = core::mem::replace(&mut vm.current_this, script.clone());
+    let source = checked_source(vm, &script, reply);
     let event = if let Some(source) = source {
         execute_classic_script(vm, &script, source);
         "load"

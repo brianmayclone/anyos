@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod health;
+
 anyos_std::entry!(main);
 
 fn main() {
@@ -9,6 +11,11 @@ fn main() {
     if raw.contains("--help") {
         anyos_std::println!("ifconfig - Display network interface configuration\n");
         anyos_std::println!("Usage: ifconfig [interface]");
+        anyos_std::println!("       ifconfig --health    why the network stopped, without addresses");
+        return;
+    }
+    if raw.contains("--health") {
+        health::show();
         return;
     }
 

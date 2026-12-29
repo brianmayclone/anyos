@@ -27,6 +27,7 @@ impl ImportMap {
         let JsValue::Object(object) = &scopes else { return };
         for name in object.borrow().keys() {
             let Some(address) = resolve(base, &name) else { continue };
+            let address = keep_slash(address, &name);
             let new = entries(&object.borrow().get(&name), base);
             match self.scopes.iter_mut().find(|(known, _)| *known == address) {
                 Some((_, known)) => add(known, new),

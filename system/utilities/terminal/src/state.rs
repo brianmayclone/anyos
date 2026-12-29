@@ -197,8 +197,8 @@ impl TerminalApp {
             return; // Don't close last tab — handled by caller
         }
         self.tabs.remove(idx).root.for_each_session_mut(closing::begin);
-        if self.active_tab >= self.tabs.len() {
-            self.active_tab = self.tabs.len() - 1;
+        if idx < self.active_tab || self.active_tab == self.tabs.len() {
+            self.active_tab -= 1;
         }
     }
 
@@ -371,13 +371,19 @@ impl TerminalApp {
                     let usable_w = rect.w.saturating_sub(SCROLLBAR_WIDTH as u16);
                     let new_cols = (usable_w.saturating_sub(TEXT_PAD * 2) / cw) as usize;
                     let new_rows = (rect.h.saturating_sub(TEXT_PAD * 2) / ch) as usize;
+                    let reading_history = sess.buf.cursor_row >= sess.buf.scroll_offset + sess.buf.visible_rows;
                     sess.buf.cols = new_cols.max(1);
                     sess.buf.visible_rows = new_rows.max(1);
                     if let Some(fp) = &sess.fg_proc {
                         fit(fp.stdin_pipe, &sess.buf);
                     }
-                    // Clamp scroll_offset so cursor stays visible
-                    sess.buf.clamp_scroll();
+                    // Preserve the first visible history line across changes in strip height.
+                    if reading_history {
+                        let last = sess.buf.lines.len().saturating_sub(sess.buf.visible_rows);
+                        sess.buf.scroll_offset = sess.buf.scroll_offset.min(last);
+                    } else {
+                        sess.buf.clamp_scroll();
+                    }
                 }
             }
         }

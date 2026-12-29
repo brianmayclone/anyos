@@ -7,6 +7,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+mod srcset;
+use srcset::pick_srcset_candidate;
+
 // ---------------------------------------------------------------------------
 // Node identity
 // ---------------------------------------------------------------------------
@@ -34,8 +37,11 @@ pub struct Dom {
     pub(crate) blob_sources: alloc::collections::BTreeMap<NodeId, String>,
     /// `<picture>`, `srcset` and `sizes` choose by the size of the viewport.
     pub(crate) viewport: (i32, i32),
+    /// Display pixels per CSS pixel, as a percentage, for HTML image selection.
+    pub scale_percent: u32,
     /// Width a scrollbar of the page would take.
     pub(crate) gutter: i32,
+    pub(crate) radio_focus: crate::tab_focus::RadioFocus,
     ids: core::cell::RefCell<Ids>,
     shadows: core::cell::RefCell<crate::nodes::ShadowRoots>,
 }
@@ -696,7 +702,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, legacy_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, ids: Default::default(), shadows: Default::default() }
+        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, legacy_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), scale_percent: 100, gutter: 0, radio_focus: Default::default(), ids: Default::default(), shadows: Default::default() }
     }
 
     /// Quirks mode, https://quirks.spec.whatwg.org/
@@ -926,15 +932,9 @@ impl Dom {
     /// The address relative ones start from, if a `<base>` changes it.
     /// <https://html.spec.whatwg.org/#document-base-url>
     pub fn base_url(&self, page: &str) -> Option<String> {
-        let connected = |mut id: NodeId| loop {
-            match self.nodes[id].parent {
-                Some(parent) => id = parent,
-                None => return id == 0,
-            }
-        };
         let href = (0..self.nodes.len())
             .filter(|&id| self.tag(id) == Some(Tag::Base))
-            .filter(|&id| connected(id))
+            .filter(|&id| self.in_document_tree(id))
             .find_map(|id| self.attr(id, "href"))?;
         let url = crate::js::resolve_from_base(page, href.trim());
         (url.starts_with("http://") || url.starts_with("https://") || (url.starts_with("file:") && page.starts_with("file:")))
@@ -1046,7 +1046,7 @@ impl Dom {
                     if let Some(srcset) =
                         first_non_empty_non_data_attr(self, child_id, &["srcset", "data-srcset"])
                     {
-                        if let Some(candidate) = pick_srcset_candidate(srcset, None, || self.source_size(child_id)) {
+                        if let Some(candidate) = pick_srcset_candidate(srcset, None, self.scale_percent, || self.source_size(child_id)) {
                             return Some((candidate, child_id));
                         }
                     }
@@ -1074,7 +1074,7 @@ impl Dom {
         {
             let fallback = first_non_empty_non_data_attr(self, id, &["src"])
                 .filter(|url| supports_image_url(url) && self.attr(id, "srcset").is_some());
-            if let Some(candidate) = pick_srcset_candidate(srcset, fallback, || self.source_size(id)) {
+            if let Some(candidate) = pick_srcset_candidate(srcset, fallback, self.scale_percent, || self.source_size(id)) {
                 return Some((candidate, id));
             }
         }
@@ -1335,13 +1335,19 @@ impl Dom {
 
     // -- private helpers ----------------------------------------------------
 
-    /// The private container of a shadow tree, never a child to scripts.
-    /// Whether the node belongs to the document itself. Removed nodes keep
-    /// their place in the arena, and a template only holds a pattern.
-    pub(crate) fn is_connected(&self, mut id: NodeId) -> bool {
+    /// Shadow descendants are connected but outside the document tree.
+    pub(crate) fn is_connected(&self, id: NodeId) -> bool {
+        self.reaches_document(id, true)
+    }
+
+    pub(crate) fn in_document_tree(&self, id: NodeId) -> bool {
+        self.reaches_document(id, false)
+    }
+
+    fn reaches_document(&self, mut id: NodeId, include_shadow: bool) -> bool {
         while id != 0 {
             let Some(parent) = self.nodes.get(id).and_then(|node| node.parent) else { return false };
-            if self.tag(parent) == Some(Tag::Template) && !self.is_shadow_root(parent) {
+            if self.tag(parent) == Some(Tag::Template) && !(include_shadow && self.is_shadow_root(parent)) {
                 return false;
             }
             id = parent;
@@ -1443,65 +1449,9 @@ impl<'a> ImageSource<'a> {
     }
 }
 
-/// Surf currently exposes devicePixelRatio = 1. Prefer the least density
-/// that meets that ratio, otherwise the highest available below it.
+/// CSS image-set currently uses a fixed 1x target.
 pub(crate) fn density_rank(density: i32) -> (bool, i32) {
-    (density < 1000, (density - 1000).abs())
-}
-
-fn pick_srcset_candidate<'a>(
-    mut srcset: &'a str,
-    fallback: Option<&'a str>,
-    size: impl Fn() -> i32,
-) -> Option<ImageSource<'a>> {
-    let mut best: Option<ImageSource> = None;
-    let mut slot = None;
-    while !srcset.is_empty() {
-        srcset = srcset.trim_start_matches(|c: char| c == ',' || c.is_ascii_whitespace());
-        // URL tokens may contain commas. Only discard a trailing comma
-        // or consume one after the descriptor. This also handles "1x,b 2x".
-        let end = srcset
-            .find(|c: char| c.is_ascii_whitespace())
-            .unwrap_or(srcset.len());
-        let token = &srcset[..end];
-        srcset = &srcset[end..];
-        let url = token.trim_end_matches(',');
-        let desc = if token.len() != url.len() {
-            ""
-        } else {
-            let (desc, rest) = srcset.split_once(',').unwrap_or((srcset, ""));
-            srcset = rest;
-            desc.trim()
-        };
-        if url.is_empty() || !supports_image_url(url) {
-            continue;
-        }
-        if let Some(width) = desc.split_ascii_whitespace().find_map(|part| part.strip_suffix('w')).and_then(parse_positive_int) {
-            let slot = *slot.get_or_insert_with(|| size().max(1));
-            let density = (width as i64 * 1000 / slot as i64).clamp(1, i32::MAX as i64) as i32;
-            if best.is_none_or(|b| density_rank(density) < density_rank(b.density)) {
-                best = Some(ImageSource { url, density });
-            }
-        } else {
-            let density = match desc {
-                "" => 1000,
-                _ => match desc.strip_suffix('x').and_then(parse_density_score) {
-                    Some(d) => d,
-                    None => continue,
-                },
-            };
-            if best.is_none_or(|b| density_rank(density) < density_rank(b.density)) {
-                best = Some(ImageSource { url, density });
-            }
-        }
-    }
-    // HTML treats an ordinary src as implicit 1x for a density list.
-    if slot.is_none() && best.is_some_and(|b| b.density != 1000) {
-        if let Some(url) = fallback {
-            return Some(ImageSource::normal(url));
-        }
-    }
-    best
+    srcset::density_rank(density, 100)
 }
 
 pub(crate) fn supports_image_mime(mime: &str) -> bool {
@@ -2021,36 +1971,6 @@ mod tests {
         assert!(dom.has_tag_name(script_id, "SCRIPT"));
         assert!(dom.has_tag_name(custom_id, "a-img"));
         assert!(!dom.has_tag_name(script_id, "style"));
-    }
-
-    #[test]
-    fn srcset_candidates_allow_commas_inside_urls() {
-        let srcset = "https://images.bild.de/article/hash,fc63157?w=320 320w, https://images.bild.de/article/hash,abc123?w=992 992w";
-
-        assert_eq!(
-            pick_srcset_candidate(srcset, None, || 1024).map(|src| src.url),
-            Some("https://images.bild.de/article/hash,abc123?w=992")
-        );
-    }
-
-    #[test]
-    fn density_list_uses_device_ratio_and_implicit_src() {
-        for (srcset, fallback, expected) in [
-            ("hi.png 2x", Some("fallback.png"), "fallback.png"),
-            (
-                "hi.png 2x, regular.png 1x",
-                Some("fallback.png"),
-                "regular.png",
-            ),
-            ("a.png 0.3x,b.png .6x", None, "b.png"),
-            ("a.png 3x,b.png 1.5x,c.png 0.5x", None, "b.png"),
-            ("bad.png 0x, middle.png 1.5x, ok.png", None, "ok.png"),
-            ("a.png 1x, b.png 1x", None, "a.png"),
-            ("a.avif 1x, b.png 2x", None, "b.png"),
-        ] {
-            let sel = pick_srcset_candidate(srcset, fallback, || 1024).unwrap();
-            assert_eq!(sel.url, expected);
-        }
     }
 
     #[test]

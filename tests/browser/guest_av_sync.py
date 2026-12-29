@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measure how well picture and sound of a video in Surf belong together.
 
-A synthetic clip shows a white picture and plays a tone during the first tenth
-of every second. The test reads one pixel of the guest's screen memory and
+A synthetic clip shows a white picture and plays a tone for 100 ms,
+starting 300 ms into each second. The test reads one pixel of the guest's screen memory and
 watches the sound file grow, both against the clock of the host. Screenshots
 would hold up the guest, so there are none while the clip plays."""
 import argparse
@@ -37,11 +37,14 @@ v.onclick = () => v.play(); v.onended = () => console.log("sync-end"); console.l
 
 
 def make_clip(target):
-    pulse = "lt(mod(t\\,1)\\,0.1)"
+    # Start on black so the first flash has a measurable rising edge.
+    # Integer indices avoid rounding at the edges of later pulses.
+    flash = r"between(mod(n\,30)\,9\,11)"
+    tone = rf"between(mod(n\,{RATE})\,{3 * RATE // 10}\,{4 * RATE // 10 - 1})"
     subprocess.run([
         "ffmpeg", "-v", "error",
-        "-f", "lavfi", "-i", f"color=black:size=480x270:rate=30,drawbox=color=white:t=fill:enable={pulse}",
-        "-f", "lavfi", "-i", f"aevalsrc=0.5*sin(2*PI*1000*t)*{pulse}:s={RATE}",
+        "-f", "lavfi", "-i", f"color=black:size=480x270:rate=30,drawbox=color=white:t=fill:enable={flash}",
+        "-f", "lavfi", "-i", f"aevalsrc=0.5*sin(2*PI*1000*t)*{tone}:s={RATE}",
         "-t", str(SECONDS), "-c:v", "libvpx-vp9", "-threads", "2", "-speed", "6", "-deadline", "realtime",
         "-c:a", "libopus", target], check=True)
 
@@ -113,15 +116,16 @@ def tones(capture, sizes):
     data = capture.read_bytes()[44:]
     samples = array.array("h", data[:len(data) // 4 * 4])[::2]
     found, quiet = [], RATE
-    for at in range(0, len(samples) - 48, 48):
+    for at in range(0, len(samples) - 48 + 1, 48):
         if max(map(abs, samples[at:at + 48])) < 1000:
             quiet += 48
             continue
         if quiet > RATE // 2:
-            # The file grows in blocks. The earliest sight of nearby blocks,
-            # moved by their distance, tells when the sample came.
+            # Only extrapolate back from a write containing the detected
+            # millisecond. An earlier size may predate playback altogether.
             offset = 44 + at * 4
-            near = [t - (size - offset) / (RATE * 4) for t, size in sizes if abs(size - offset) < RATE * 2]
+            near = [t - (size - offset) / (RATE * 4) for t, size in sizes
+                    if 48 * 4 <= size - offset < RATE * 2]
             if near:
                 found.append(min(near))
         quiet = 0
@@ -158,7 +162,7 @@ def main():
         server.shutdown()
         heard = tones(args.audio_capture, sizes)
     if args.trace:
-        args.trace.write_text(json.dumps({"light": light, "heard": heard}))
+        args.trace.write_text(json.dumps({"light": light, "heard": heard, "sizes": sizes}))
     seen = pictures(light)
     print(f"{len(seen)} pictures, {len(heard)} tones, {len(sizes)} samples of the screen")
     distances = []

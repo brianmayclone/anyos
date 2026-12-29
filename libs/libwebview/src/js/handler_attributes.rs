@@ -174,6 +174,26 @@ mod tests {
     }
 
     #[test]
+    fn only_elements_with_a_target_property_shadow_the_window_name() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_html_no_js(r#"<button target="ignored" onclick="console.log(target)">Open</button>
+            <a target="frame" onclick="console.log(target)">Link</a>"#);
+        page.enable_html_clicks("");
+        dispatch(&mut page, "var target='global';");
+        page.execute_js(&[String::from(r#"
+            document.querySelector('a').click();
+            console.log(['button','a','area','base','form','div'].map(tag => {
+                const node = document.createElement(tag);
+                const present = 'target' in node;
+                node.target = 'test';
+                return present + ':' + node.getAttribute('target');
+            }).join(','));
+        "#)]);
+        assert_eq!(page.js_console().join(" "),
+            "global frame false:null,true:test,true:test,true:test,true:test,false:null");
+    }
+
+    #[test]
     fn click_attributes_require_opt_in_and_respect_document_policy() {
         let html = r#"<button onclick="return false">cancel</button>"#;
         let mut page = WebView::new_headless(300, 180);

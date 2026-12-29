@@ -59,6 +59,7 @@ pub(crate) fn perform_logout(
         desktop.popup_parent = None;
         desktop.tray_ipc_events.clear();
         desktop.clipboard_data.clear();
+        desktop.clipboard_sequence = 0;
         desktop.set_menubar_visible(false);
         desktop.reload_wallpaper_and_icons();
         desktop.compositor.damage_all();

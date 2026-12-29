@@ -5,22 +5,27 @@
 typedef uint32_t U;
 typedef uintptr_t H;
 typedef uint16_t W;
+#ifdef _M_IX86
+#define CALL __stdcall
+#else
+#define CALL
+#endif
 #define API __declspec(dllimport)
-API H GetModuleHandleA(const char *);
-API W RegisterClassExW(const void *);
-API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
-API H DefWindowProcW(H, U, H, H);
-API int DestroyWindow(H);
-API H RegisterDeviceNotificationW(H, const void *, U);
-API H RegisterDeviceNotificationA(H, const void *, U);
-API int UnregisterDeviceNotification(H);
-API int PeekMessageW(void *, H, U, U, U);
-API U MsgWaitForMultipleObjectsEx(U, const H *, U, U, U);
-API void OutputDebugStringA(const char *);
-API __declspec(noreturn) void ExitProcess(U);
+API H CALL GetModuleHandleA(const char *);
+API W CALL RegisterClassExW(const void *);
+API H CALL CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
+API H CALL DefWindowProcW(H, U, H, H);
+API int CALL DestroyWindow(H);
+API H CALL RegisterDeviceNotificationW(H, const void *, U);
+API H CALL RegisterDeviceNotificationA(H, const void *, U);
+API int CALL UnregisterDeviceNotification(H);
+API int CALL PeekMessageW(void *, H, U, U, U);
+API U CALL MsgWaitForMultipleObjectsEx(U, const H *, U, U, U);
+API void CALL OutputDebugStringA(const char *);
+API __declspec(noreturn) void CALL ExitProcess(U);
 
 static U arrivals, removals;
-static H proc(H h, U msg, H event, H data) {
+static H CALL proc(H h, U msg, H event, H data) {
     if (msg != 0x219) return DefWindowProcW(h, msg, event, data);
     if (!data) ExitProcess(4);
     U *packet = (U *)data;
@@ -38,7 +43,11 @@ static H proc(H h, U msg, H event, H data) {
 
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(0);
+#ifdef _M_IX86
+    H wc[12] = {48, 0, (H)proc, 0, 0, module, 0, 0, 0, 0, (H)L"DeviceWatch", 0};
+#else
     H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"DeviceWatch", 0};
+#endif
     W atom = RegisterClassExW(wc);
     H h = CreateWindowExW(0, atom, L"USB watch", 0x90000000, 50, 80, 320, 80, 0, 0, module, 0);
     if (!h || !atom) ExitProcess(1);

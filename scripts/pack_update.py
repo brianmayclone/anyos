@@ -30,6 +30,13 @@ PARTS = (
 )
 
 
+# An installed system has 31 MiB for its boot files, and an update keeps the
+# running kernel until the new one is complete: two have to fit, plus the
+# reserve of bin/sysupdate/src/transaction.rs. A bigger one could not be
+# installed any more, and only the next release would show it.
+KERNEL_LIMIT = 15 * 1024 * 1024
+
+
 def complete(root):
     """Stop instead of publishing a system without one of its parts."""
     missing = [name for name in PARTS if not (root / name).is_file() or not (root / name).stat().st_size]
@@ -100,6 +107,8 @@ def package(root, kernel, dest, version, *, manifest_only=False):
             size += len(content)
             if target is not None:
                 target.write(content)
+    if kernel.stat().st_size > KERNEL_LIMIT:
+        raise ValueError(f"The kernel has {kernel.stat().st_size} bytes, updates only have room for {KERNEL_LIMIT}")
     if size > 2**31 - 1 or not kernel.stat().st_size:
         raise ValueError("Invalid payload size or missing kernel")
     retired = root / "System/retired-files"

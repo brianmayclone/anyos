@@ -224,6 +224,48 @@ static int start(void) {
     return running = 1;
 }
 
+// The same ASCII strings fit the ANSI and Unicode entry points.
+// MMSYSERR codes 0..21 and WAVERR codes 32..35 are separate ranges.
+static u32 wave_error_text(u32 error, void *out, u32 capacity, int wide) {
+    static const char *const messages[] = {
+        "No error.", "Multimedia operation failed.", "Invalid audio device ID.",
+        "Audio output is disabled.", "The device is in use.", "Invalid device handle.",
+        "No audio driver is available.", "Insufficient memory.", "Unsupported operation.",
+        "Invalid error number.", "Invalid flags.", "Invalid parameter.",
+        "The handle is busy.", "Invalid alias.", "Invalid registry database.",
+        "Registry key not found.", "Registry read failed.", "Registry write failed.",
+        "Registry deletion failed.", "Registry value not found.", "No driver callback.",
+        "More data is available."
+    };
+    static const char *const wave[] = {
+        "Unsupported audio format.", "Audio is still playing.",
+        "The audio buffer is not prepared.", "The audio device is synchronous."
+    };
+    if (!capacity) return 0;
+    if (!out) return BADPARAM;
+    const char *text;
+    if (error < sizeof messages / sizeof *messages) text = messages[error];
+    else if (error - BADFORMAT < sizeof wave / sizeof *wave) text = wave[error - BADFORMAT];
+    else return 9; // MMSYSERR_BADERRNUM
+    u32 i = 0;
+    while (i + 1 < capacity && text[i]) {
+        if (wide) ((u16 *)out)[i] = (u16)text[i];
+        else ((char *)out)[i] = text[i];
+        ++i;
+    }
+    if (wide) ((u16 *)out)[i] = 0;
+    else ((char *)out)[i] = 0;
+    return 0;
+}
+
+u32 WIN(waveOutGetErrorTextA, 12) waveOutGetErrorTextA(u32 error, char *out, u32 capacity) {
+    return wave_error_text(error, out, capacity, 0);
+}
+
+u32 WIN(waveOutGetErrorTextW, 12) waveOutGetErrorTextW(u32 error, u16 *out, u32 capacity) {
+    return wave_error_text(error, out, capacity, 1);
+}
+
 u32 WIN(waveOutGetNumDevs, 0) waveOutGetNumDevs(void) { return playback_ready() != 0; }
 
 // PCM with 8 and 16 bits, mono and stereo, at 11.025, 22.05, 44.1 and 48 kHz

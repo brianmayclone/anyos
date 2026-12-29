@@ -8,3 +8,9 @@ publish = false
 
 [lib]
 path = "lib.rs"
+
+[features]
+pdf = ["dep:libpdf"]
+
+[dependencies]
+libpdf = { path = "../../../../libs/libpdf", features = ["host"], optional = true }

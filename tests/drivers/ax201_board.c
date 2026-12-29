@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Build as for tests/drivers/touchpad_aml.c. Pass ax201_board.aml first,
-// then the same three path arguments as the touchpad harness.
+// then the same five path arguments as the touchpad harness.
 #define main pad_suite
 #include "touchpad_aml.c"
 #undef main
@@ -14,8 +14,8 @@ static unsigned probe_path(const uint32_t *path, size_t depth, unsigned mode,
     anyos_quz_request(path, depth);
     anyos_quz_request(&other, 1); // only the first radio is served
     tables(mode, 0);
-    uacpi_bool found = false;
-    assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
+    uacpi_u32 found = false;
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
     assert(!found && !powered);
     assert(!anyos_quz_limits(path, depth, NULL, QUZ_BOARD_BYTES));
     assert(!anyos_quz_limits(path, depth, out, 10));
@@ -31,7 +31,7 @@ static unsigned probe(unsigned function, unsigned mode, uint8_t out[QUZ_BOARD_BY
 
 int main(int argc, char **argv)
 {
-    assert(argc == 5 && !quz_parse_wrds(NULL));
+    assert(argc == 7 && !quz_parse_wrds(NULL));
     dsdt_len = load_table(argv[1], dsdt);
     uint8_t data[QUZ_BOARD_BYTES] = {0};
     assert(probe(3, 0, data) == 1); // truncated

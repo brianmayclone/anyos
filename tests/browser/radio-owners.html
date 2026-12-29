@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><title>Radio owners</title>
+<style>body{font:20px sans-serif}form{margin:0;height:40px}:focus{outline:3px solid blue}pre{font:16px monospace}</style>
+<p>Tab, Right x3, Tab, Right, Tab, Right, Tab, Shift+Tab x3.</p>
+<form id="one">One
+<input type="radio" name="size" id="a" checked>A
+<input type="radio" name="size" id="b">B
+<input type="radio" name="mode" id="c" checked>C
+<input type="radio" name="mode" id="d">D
+</form>
+<form id="two">Two
+<input type="radio" name="size" id="f" checked>F
+<input type="radio" name="size" id="g">G
+</form>
+External <input type="radio" form="one" name="size" id="e">E
+<button type="button" id="last">Last</button>
+<pre id="report">Ready</pre>
+<script>
+const ids=["a","b","c","d","f","g","e"];
+let active="",blur="",focus="",click="",input="",change="";
+function report(){
+ let state="";
+ for(const id of ids)if(document.getElementById(id).checked)state+=id;
+ const keys=focus==="abeacdfglastgda" && state==="adg" && click==="beadg" && input===click && change===click;
+ const mouse=focus==="egdb" && active==="egdb" && blur==="egd" && state==="bdg" && click==="egdb" && input===click && change===click;
+ const ok=keys || mouse;
+ document.getElementById("report").textContent=["focus "+focus,"active "+active,"blur "+blur,"checked "+state,"click "+click,"input "+input,"change "+change,ok?"PASS":"Expected keyboard abeacdfglastgda / adg / beadg or mouse egdb / bdg / egdb"].join("\n");
+}
+for(const id of ids.concat(["last"])){
+ const item=document.getElementById(id);
+ item.addEventListener("focus",()=>{focus+=id;active+=document.activeElement.id;report()});
+ item.addEventListener("blur",()=>{blur+=id;report()});
+ item.addEventListener("click",()=>{click+=id;report()});
+ item.addEventListener("input",()=>{input+=id;report()});
+ item.addEventListener("change",()=>{change+=id;report()});
+}
+report();
+</script>

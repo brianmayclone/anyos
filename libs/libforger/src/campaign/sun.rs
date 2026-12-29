@@ -31,16 +31,19 @@ pub struct Sun {
 pub struct Finale {
     pub end: End,
     pub lines: Vec<&'static str>,
+    /// Milliseconds each of them stays. Whoever is read to needs more.
+    pub times: Vec<u32>,
     pub since: u32,
 }
 
 impl Finale {
     pub fn new(story: &Story, end: End) -> Self {
-        Self { end, lines: epilogue::lines(story, end), since: crate::outside::uptime() }
+        let lines = epilogue::lines(story, end);
+        Self { end, times: lines.iter().map(|_| curtain::LINE).collect(), lines, since: crate::outside::uptime() }
     }
 
     pub fn part(&self) -> Option<(curtain::Part, f32)> {
-        curtain::part(self.age(), self.lines.len())
+        curtain::part(self.age(), &self.times)
     }
 
     pub fn age(&self) -> u32 {

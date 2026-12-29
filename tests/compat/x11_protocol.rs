@@ -1763,7 +1763,7 @@ fn core_fonts_are_bounded_and_queryable() {
     put16(&mut open, 8, 5);
     open[12..17].copy_from_slice(b"fixed");
     assert!(state.handle(42, &open).unwrap().is_none());
-    assert!(state.text_fonts.contains(&8));
+    assert!(state.text_fonts.contains_key(&8));
     assert_eq!(state.handle(42, &open).unwrap().unwrap()[1], 14);
     put32(&mut open, 4, 9);
     open[12..17].copy_from_slice(b"nope!");
@@ -1785,7 +1785,7 @@ fn core_fonts_are_bounded_and_queryable() {
     let mut close = req(46, 0, 8);
     put32(&mut close, 4, 8);
     assert!(state.handle(42, &close).unwrap().is_none());
-    assert!(!state.text_fonts.contains(&8));
+    assert!(!state.text_fonts.contains_key(&8));
     assert_eq!(state.handle(42, &close).unwrap().unwrap()[1], 7);
 }
 
@@ -2187,7 +2187,7 @@ fn uxterm_fixed_alias_and_recolor_cursor_lifetime() {
     put16(&mut open, 8, name.len() as u16);
     open[12..12 + name.len()].copy_from_slice(name);
     assert!(state.handle(42, &open).unwrap().is_none());
-    assert!(state.text_fonts.contains(&8));
+    assert!(state.text_fonts.contains_key(&8));
 
     let mut glyph = req(94, 0, 32);
     put32(&mut glyph, 4, 9);
@@ -3119,7 +3119,7 @@ fn drawing_requests_name_their_graphics_contexts() {
     put32(&mut b, 4, 0x200001);
     put32(&mut b, 8, 0x400002);
     put32(&mut b, 12, 0x600003);
-    for (op, wanted) in [(72, [0x400002, 0]), (62, [0x600003, 0]), (57, [0x200001, 0x400002]), (60, [0x200001, 0]), (73, [0, 0]), (55, [0, 0])] {
+    for (op, wanted) in [(72, [0x400002, 0]), (62, [0x600003, 0]), (57, [0x200001, 0x400002]), (58, [0x200001, 0]), (60, [0x200001, 0]), (73, [0, 0]), (55, [0, 0])] {
         b[0] = op;
         assert_eq!(protocol::contexts(&b), wanted);
     }
@@ -3487,3 +3487,6 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
     assert_eq!(place((3, 25)), (3, 53));
     assert_eq!(place((0, 0)), (0, 53));
 }
+
+#[path = "x11_dashes.rs"]
+mod dashes;

@@ -33,7 +33,12 @@ impl EmailAddress {
             self.address.clone()
         } else {
             let mut s = String::from("\"");
-            s.push_str(&self.name);
+            for ch in self.name.chars().filter(|ch| !ch.is_control()) {
+                if matches!(ch, '"' | '\\') {
+                    s.push('\\');
+                }
+                s.push(ch);
+            }
             s.push_str("\" <");
             s.push_str(&self.address);
             s.push('>');
@@ -51,39 +56,56 @@ impl EmailAddress {
     }
 }
 
-/// Parse a single address from a header value.
-/// Handles: `"Name" <addr>`, `Name <addr>`, `<addr>`, `addr`
+/// Match separators outside quoted strings, including escaped quotes.
+fn outside_quotes(separator: impl Fn(char) -> bool) -> impl FnMut(char) -> bool {
+    let mut quoted = false;
+    let mut escaped = false;
+    move |ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else {
+            return !quoted && separator(ch);
+        }
+        false
+    }
+}
+
 pub fn parse_address(input: &str) -> EmailAddress {
     let s = input.trim();
-
-    // "Name" <addr> or Name <addr>
-    if let Some(lt) = s.find('<') {
-        if let Some(gt) = s.find('>') {
-            let addr = &s[lt + 1..gt];
-            let mut name = s[..lt].trim();
-            // Strip quotes
-            if name.starts_with('"') && name.ends_with('"') && name.len() >= 2 {
-                name = &name[1..name.len() - 1];
+    if let Some((name, rest)) = s.split_once(outside_quotes(|ch| ch == '<')) {
+        if let Some((addr, _)) = rest.split_once(outside_quotes(|ch| ch == '>')) {
+            let name = name.trim();
+            if let Some(inner) = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')) {
+                let mut plain = String::new();
+                let mut chars = inner.chars();
+                while let Some(ch) = chars.next() {
+                    plain.push(if ch == '\\' { chars.next().unwrap_or(ch) } else { ch });
+                }
+                return EmailAddress::with_name(&plain, addr);
             }
             return EmailAddress::with_name(name, addr);
         }
     }
-
-    // Just an address
     EmailAddress::new(s)
 }
 
-/// Parse a comma-separated list of addresses.
 pub fn parse_address_list(input: &str) -> Vec<EmailAddress> {
-    let mut addrs = Vec::new();
-    // Simple split on comma (doesn't handle quoted commas, but sufficient for most emails)
-    for part in input.split(',') {
-        let part = part.trim();
-        if !part.is_empty() {
-            addrs.push(parse_address(part));
-        }
-    }
-    addrs
+    input.split(outside_quotes(|ch| ch == ','))
+        .filter(|part| !part.trim().is_empty())
+        .map(parse_address)
+        .collect()
+}
+
+/// Composer fields also accept semicolons and already contain display text.
+pub fn parse_address_field(input: &str) -> Vec<EmailAddress> {
+    input.split(outside_quotes(|ch| ch == ',' || ch == ';'))
+        .map(parse_address)
+        .filter(|addr| !addr.address.is_empty())
+        .collect()
 }
 
 /// Parse an RFC 2822 date string into a sortable timestamp string.

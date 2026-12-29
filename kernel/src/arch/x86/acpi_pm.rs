@@ -6,8 +6,8 @@
 //! Provides:
 //! - C-state entry helpers (C1 via HLT, C2 via P_LVL2 port read).
 //! - Sleep state request (SLP_TYP + SLP_EN written to PM1a_CNT).
-//! - P-state frequency ratio read/write via IA32_PERF_CTL / IA32_PERF_STATUS
-//!   (Intel) or MSR_AMD_PERF_CTL / MSR_AMD_PERF_STATUS (AMD).
+//! - P-state frequency ratio read via IA32_PERF_STATUS (Intel) or
+//!   MSR_AMD_PERF_STATUS (AMD).
 //! - `shutdown()` for S5 power-off with QEMU/Bochs fallback.
 //!
 //! The ACPI tables are mapped using a private virtual window at
@@ -765,63 +765,20 @@ fn enable_acpi_mode(fadt: &Fadt) {
 // ── P-State (Frequency Scaling) ───────────────────────────────────────────────
 
 // Intel SpeedStep MSRs
-const IA32_PERF_CTL: u32 = 0x199;
 const IA32_PERF_STATUS: u32 = 0x198;
 
 // AMD PowerNow MSRs
-const MSR_AMD_PERF_CTL: u32 = 0xC001_0062;
 const MSR_AMD_PERF_STATUS: u32 = 0xC001_0063;
 
-/// Set the CPU frequency ratio.
-///
-/// - Intel: writes `ratio` to bits [15:8] of `IA32_PERF_CTL`.
-/// - AMD:   writes `ratio & 0x07` to bits [2:0] of `MSR_AMD_PERF_CTL`
-///           (P-state index 0–7).
-pub fn set_perf_level(ratio: u8) {
-    use crate::drivers::thermal::cpu_vendor;
-    use crate::drivers::thermal::CpuVendor;
-
+/// Read the current Intel ratio or AMD P-state index when available.
+pub fn get_perf_level() -> Option<u8> {
+    use crate::drivers::thermal::{cpu_vendor, CpuVendor};
     match cpu_vendor() {
-        CpuVendor::Intel => {
-            let val = (ratio as u64) << 8;
-            // Safety: writing IA32_PERF_CTL adjusts CPU frequency; valid on Intel CPUs
-            // with SpeedStep (CPUID 6 EAX bit 5). The power driver already checked this.
-            unsafe {
-                wrmsr(IA32_PERF_CTL, val);
-            }
-        }
-        CpuVendor::Amd => {
-            let pstate_idx = (ratio & 0x07) as u64;
-            unsafe {
-                wrmsr(MSR_AMD_PERF_CTL, pstate_idx);
-            }
-        }
-        CpuVendor::Unknown => {
-            crate::serial_verbose_println!("  ACPI PM: set_perf_level — unknown CPU vendor");
-        }
-    }
-}
-
-/// Read the current CPU frequency ratio.
-///
-/// - Intel: reads bits [15:8] of `IA32_PERF_STATUS`.
-/// - AMD:   reads bits [2:0] of `MSR_AMD_PERF_STATUS` (current P-state index).
-///
-/// Returns the raw ratio/index byte.
-pub fn get_perf_level() -> u8 {
-    use crate::drivers::thermal::cpu_vendor;
-    use crate::drivers::thermal::CpuVendor;
-
-    match cpu_vendor() {
-        CpuVendor::Intel => {
-            let val = unsafe { rdmsr(IA32_PERF_STATUS) };
-            ((val >> 8) & 0xFF) as u8
-        }
-        CpuVendor::Amd => {
-            let val = unsafe { rdmsr(MSR_AMD_PERF_STATUS) };
-            (val & 0x07) as u8
-        }
-        CpuVendor::Unknown => 0,
+        CpuVendor::Intel => unsafe { super::power::msr::read(IA32_PERF_STATUS) }
+            .map(|value| (value >> 8) as u8),
+        CpuVendor::Amd if super::power::has_active_control() =>
+            unsafe { super::power::msr::read(MSR_AMD_PERF_STATUS) }.map(|value| (value & 7) as u8),
+        _ => None,
     }
 }
 
@@ -945,45 +902,6 @@ pub fn acpi_reboot() -> bool {
     }
 }
 
-// ── MSR Helpers ───────────────────────────────────────────────────────────────
-
-/// Read a Model Specific Register.
-///
-/// # Safety
-/// RDMSR with an unsupported MSR causes a #GP fault. Callers must guard with
-/// CPUID capability checks before invoking.
-#[inline]
-unsafe fn rdmsr(msr: u32) -> u64 {
-    let lo: u32;
-    let hi: u32;
-    core::arch::asm!(
-        "rdmsr",
-        in("ecx") msr,
-        out("eax") lo,
-        out("edx") hi,
-        options(nostack, preserves_flags),
-    );
-    ((hi as u64) << 32) | (lo as u64)
-}
-
-/// Write a Model Specific Register.
-///
-/// # Safety
-/// WRMSR with an unsupported MSR causes a #GP fault. Writing incorrect values
-/// can affect CPU frequency, voltage, and power state.
-#[inline]
-unsafe fn wrmsr(msr: u32, value: u64) {
-    let lo = value as u32;
-    let hi = (value >> 32) as u32;
-    core::arch::asm!(
-        "wrmsr",
-        in("ecx") msr,
-        in("eax") lo,
-        in("edx") hi,
-        options(nostack, preserves_flags),
-    );
-}
-
 /// Supply validated tables to the existing static power-source decoder.
 pub fn has_at_keyboard() -> bool {
     SUPPLIES.lock().at_keyboard
@@ -995,6 +913,8 @@ pub fn keyboard_port_only() -> bool {
 
 use core::sync::atomic::{AtomicBool, Ordering};
 static POWER_HINT: AtomicBool = AtomicBool::new(false);
+/// The search is complete, and there is neither a battery nor an adapter.
+static NO_SUPPLY: AtomicBool = AtomicBool::new(false);
 static POWER: Spinlock<Option<(u64, [u32; 5])>> = Spinlock::new(None);
 
 pub(crate) fn has_power_methods() -> bool {
@@ -1013,6 +933,7 @@ fn inspect_aml_table(data: &[u8]) {
 #[path = "../../../../drivers/platform/acpi_ec.rs"]
 mod acpi_ec;
 pub(crate) mod events;
+pub(crate) mod zones;
 pub(crate) mod backlight;
 mod deep;
 pub(crate) mod sleep;
@@ -1065,6 +986,7 @@ extern "C" {
         write: extern "C" fn(u8, u8) -> u32,
     ) -> u32;
     fn anyos_power_stalled() -> u32;
+    fn anyos_power_none() -> u32;
     fn anyos_power_read(packs: *mut [u32; 5], online: *mut u32) -> u32;
     /// Rate, voltage and capacity when new, as of the last reading
     fn anyos_power_details(battery: u32, out: *mut [u32; 3]);
@@ -1134,9 +1056,6 @@ fn sample(dynamic: bool) -> bool {
     };
     if let Some(data) = status {
         let now = super::pit::real_ms_since_boot();
-        // Some firmware has several adapters and reports only one of them. So the
-        // battery must be in use as well (bit 0 of its state).
-        super::power::set_on_battery(data[2] == 0 && data[3] <= 7 && data[3] & 1 != 0);
         *POWER.lock() = Some((now, data));
     }
     stalled
@@ -1163,11 +1082,15 @@ pub(crate) extern "C" fn power_worker() {
     events::allow_methods();
     let dynamic = unsafe { anyos_power_init(read_ec_byte, write_ec_byte) } != 0;
     DYNAMIC.store(dynamic, core::sync::atomic::Ordering::Relaxed);
+    let zones = zones::init();
     let events = events::start();
+    super::power::read_firmware_speeds();
     let fallback = SUPPLIES.lock().static_power();
+    let empty = fallback.sample(|_| None).is_none();
+    NO_SUPPLY.store(empty && unsafe { anyos_power_none() } != 0, Ordering::Release);
     // Only a permanently empty inventory can terminate this worker. A
     // missing runtime sample expires the snapshot, never the polling loop.
-    if !events && !dynamic && fallback.sample(|_| None).is_none() {
+    if !events && !dynamic && !zones && empty {
         return crate::task::scheduler::exit_current(0);
     }
     let mut pause = POLL_MS;
@@ -1178,6 +1101,9 @@ pub(crate) extern "C" fn power_worker() {
         let (start, before) = (super::pit::real_ms_since_boot(), firmware_interrupts());
         let stalled = sample(dynamic);
         let took = super::pit::real_ms_since_boot().wrapping_sub(start);
+        if zones && !stalled {
+            zones::sample();
+        }
         // Leave a controller that missed its deadline alone for longer. The
         // firmware may stop all processors during the readings, so slow ones
         // come less often too, but before the last snapshot expires.
@@ -1197,6 +1123,11 @@ pub(crate) extern "C" fn power_worker() {
         events::wait(pause);
         events::settled();
     }
+}
+
+/// True only after the firmware was searched to the end.
+pub(super) fn no_supply() -> bool {
+    NO_SUPPLY.load(Ordering::Acquire)
 }
 
 /// Sysinfo reads a snapshot. Slow or stuck firmware cannot block callers

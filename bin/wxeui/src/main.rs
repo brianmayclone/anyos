@@ -31,6 +31,10 @@ fn main() {
     if let Some(args) = raw.strip_prefix("virgl ") {
         return virgl::run(args);
     }
+    // Tray, clipboard and dialog requests can arrive without a window.
+    if process::desktop() == 0 {
+        return;
+    }
     if let Some(colors) = raw.strip_prefix("colors ") {
         return palette::run(colors);
     }

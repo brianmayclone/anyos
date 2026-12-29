@@ -238,6 +238,7 @@ anyui_marshal_set_text
     anyui_treeview_get_expanded
     anyui_treeview_get_selected
     anyui_treeview_get_hovered
+    anyui_treeview_drop_node
     anyui_treeview_set_selected
     anyui_treeview_clear
     anyui_treeview_get_scroll
@@ -291,6 +292,7 @@ anyui_marshal_set_text
     anyui_focus_by_tid
     anyui_resize_window
     anyui_move_window
+    anyui_window_content_position
     anyui_minimize_window
     anyui_apply_accent_style
     anyui_set_font_smoothing
@@ -352,3 +354,11 @@ anyui_marshal_set_text
     anyui_texteditor_set_notes_clickable
     anyui_texteditor_take_clicked_note
     anyui_texteditor_set_app_keys
+    anyui_clipboard_sequence
+    anyui_clipboard_set_uri_list
+    anyui_clipboard_get_uri_list
+    anyui_textfield_insert_char
+    anyui_textfield_set_capture_tab
+    anyui_deferred_tab
+    anyui_radiobutton_set_pass_enter
+    anyui_datagrid_remap_selection

@@ -34,6 +34,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_setup_drive_directories",
+            run: crate::fs::vfs::protected::setup_tests::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "exfat_new_owner_for_closed_files",
             run: crate::fs::exfat::adopt_test::test,
         },

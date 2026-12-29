@@ -215,8 +215,8 @@ fn finish() {
     let done = SUCCEEDED.load(Ordering::Relaxed);
     let all = operation.sources.len() as u32;
     let stopped = STOP.load(Ordering::Relaxed) && done < all;
-    if operation.moving && done == all && s.clip_is_cut && s.clip_files == operation.sources {
-        s.clip_files.clear();
+    if operation.moving && done == all {
+        s.clipboard.moved(&operation.sources);
     }
     refresh_current();
     let text = if stopped {

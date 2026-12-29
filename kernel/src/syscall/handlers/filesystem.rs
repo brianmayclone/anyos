@@ -326,11 +326,15 @@ pub fn sys_mkdir(path_ptr: u64) -> u32 {
         Err(e) => return e,
     };
 
-    if !folder_allows(&path, |_| PERM_CREATE) {
+    use crate::fs::vfs;
+    let result = if vfs::protected::setup_adds(&path) {
+        vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Create(None))
+    } else if folder_allows(&path, |_| PERM_CREATE) {
+        vfs::mkdir(&path)
+    } else {
         return u32::MAX;
-    }
-
-    match crate::fs::vfs::mkdir(&path) {
+    };
+    match result {
         Ok(()) => {
             crate::syscall::linux::invalidate_native_paths(&[&path]);
             0
@@ -349,7 +353,17 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
     };
 
     if !folder_allows(&path, needed_to_delete) {
-        return u32::MAX;
+        use crate::fs::vfs;
+        if !vfs::protected::setup_adds(&path) {
+            return u32::MAX;
+        }
+        return match vfs::windows_shared::setup_folder(&path, vfs::windows_shared::SetupFolder::Remove) {
+            Ok(()) => {
+                crate::syscall::linux::invalidate_native_paths(&[&path]);
+                0
+            }
+            Err(e) => fs_err(e),
+        };
     }
 
     // Programs that have the file open keep it, also mapped libraries.

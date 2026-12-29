@@ -37,7 +37,7 @@ does not invalidate a verified save or extraction.
 | 11 | featherpad | 1,077 | 1.3.5-1 | ✓ | ✓ | ✓ | Typed test into a new empty document, saved and reopened the file. Verified its contents in the shell. |
 | 12 | scite | 145 | 5.3.3-1 | ✓ | ✓ | ✓ | Saved and reopened a four-byte document containing test. Verified its contents in the shell. |
 | 13 | lxterminal | 1,689 | 0.4.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
-| 14 | xterm | 10,405 | 379-1 | ✓ | ✓ | ✓ | Ran echo 42 and read 42 in the terminal. The Dock showed a placeholder icon. |
+| 14 | xterm | 10,405 | 379-1 | ✓ | ✓ | ✓ | Ran echo 42 and read 42 in the terminal. The Dock showed a placeholder icon. In an anyOS 0.5.7397 VM, the [menu test](https://github.com/brianmayclone/anyos/issues/2461) first ended with a missing font. With the 0.5.7796 LXE build offering 12-point Latin-1, Ctrl+left-click opened the menu and echo 42 worked again after closing it. |
 | 15 | sakura | 188 | 3.8.6-1 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
 | 16 | xfce4-terminal | 12,428 | 1.0.4-1 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42, saw 42 and a fresh prompt, then exited cleanly. |
 | 17 | galculator | 1,081 | 2.1.4-1.2 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
@@ -101,6 +101,219 @@ fill the work area unscaled. [`store_lxe.py`](../../tests/compat/store_lxe.py)
 installed LibreOffice Calc through App Store, then saved, reopened and
 recalculated a sheet. Not covered: 3D acceleration, sound and
 applications outside this list.
+
+## VLC playback on AC97
+
+An earlier test found the right pitch in a recorded tone. On 29 December 2026,
+two fresh App Store installations of VLC 3.0.23-0+deb12u1 showed moving video
+but [interrupted sound](https://github.com/brianmayclone/anyos/issues/2631).
+Both guests ran anyOS 0.6.8375 with NVMe, four virtual CPUs, 4 GiB of RAM and
+AC97. The same 24-second MP4 contained a 480×270 H.264 test pattern at 25 fps
+and a 440 Hz tone encoded as AAC at 44.1 kHz.
+
+FFmpeg `silencedetect=n=-60dB:d=0.03` found no gaps in the source. The table
+counts only internal gaps in the 48 kHz stereo output captured by QEMU.
+The capture durations do not measure elapsed video time.
+
+| Run | Captured audio | Gaps | Total silence | Longest gap |
+|---|---:|---:|---:|---:|
+| Stop requested during playback | 19.375 s | 7 | 3.900 s | 711 ms |
+| Playback left to finish | 18.883 s | 11 | 3.599 s | 739 ms |
+| Audio only, playback left to finish | 16.516 s | 7 | 3.447 s | 757 ms |
+
+The audio-only MP4 contained the same 1,035 AAC packets as the video, with
+matching SHA-256 digests, presentation times and durations. The gaps therefore
+also occurred without video decoding. VLC quit normally twice in this test.
+QEMU reported six rate control resets during the audio-only run, two in the
+first video run and none in the second. It reported “No medium found” when
+the audio-only guest shut down.
+
+The first run timed out on quit. In the second, the video reached at least
+22.72 s. After playback, VLC quit, reopened and quit again with status 0.
+QEMU reported “No medium found” during shutdown of the second guest.
+The separate [lock timeout investigation](https://github.com/brianmayclone/anyos/issues/2563)
+recorded nine and five audio lock timeouts in the video runs and eleven in
+the audio-only run. Their connection to
+the gaps is unknown. The earlier playlist-only run logged three lock timeouts.
+
+### Uncompressed audio control
+
+VLC and the native `play` command played the same 24-second WAV file in
+separate guests on the same NVMe image with AC97. The file contained a
+440 Hz tone in 16-bit stereo PCM at 44.1 kHz. The same silence test found
+no internal gap in the source or in the 25.782 s native recording. The
+18.066 s VLC recording contained eight internal gaps totalling 2.804 s,
+the longest 583 ms. Both VLC sessions exited normally.
+
+These gaps also occurred without AAC decoding. The native recording ran
+longer than the source, so its lack of gaps does not establish correct timing.
+QEMU logged one rate control reset in the native run and none in the VLC run.
+The VLC guest logged three audio lock timeouts.
+
+VLC also played the 24-second stereo WAV used in the
+native frequency sweep.
+The tone rose from 400 to 1600 Hz. The source had no gaps. The 16.789 s
+capture had eleven internal gaps totalling 3.236 s, the longest 658 ms.
+Both channels matched. The capture had 11,853 rising zero crossings compared
+with 24,000 in the source. Small sign changes before the tone made the first
+crossing unreliable as a phase reference. The count alone cannot show where
+audio went missing. VLC exited normally twice. The guest logged thirteen
+audio lock timeouts. QEMU reported no rate control reset in this run.
+
+### Where silence first appeared
+
+Two private builds of `lxe-sound` added counters to the 440 Hz VLC test.
+In the first run the device accepted all 1,116,000 frames offered at 48 kHz.
+After each of two playback flushes, the count of quiet 10 ms blocks rose
+by 67. The counter checked the left buffer after `device_play` returned
+(absolute sample value at most 32). These snapshots do not locate the exact
+edges of the two gaps in the recording (687 and 684 ms).
+
+The second build also counted left samples with absolute value below 32
+in incoming 16-bit PulseAudio packets, before writing the stream buffer.
+The longest quiet run was one frame in the source and 30,155 frames in
+packet arrival order (684 ms at 44.1 kHz). The same maximum occurred at
+the resampler input. There were 16 playback flushes and no padding for
+forward seeks. The device accepted all 664,320 frames offered. The 13.883 s
+recording had eight internal gaps totalling 3.203 s, the longest 684 ms.
+
+Packet order can differ from playback order across flushes. Quiet samples
+already reached the server, but the counters cannot explain why the client
+sent them or match each gap to a packet. Both runs also logged audio lock
+timeouts, four and seven respectively. The cause remains open.
+
+### Playback timing around flushes
+
+A third private build logged 142 latency queries, seven flushes and 14
+pause or resume commands for one 44.1 kHz stereo stream. Immediately before
+each flush, the unread part of the stream held 45,940 to 76,888 frames
+(1.042 to 1.743 s). The separate device delay in those replies ranged from
+43 to 68 ms. Each flush reset the write position to the read position.
+Together the seven flushes discarded 422,368 buffered frames, including
+any silence. This count cannot be treated as missing source frames.
+
+The server processed a pause after every flush. Six resumes followed
+after 2 to 757 ms. No further resume appeared in the trace. The device
+accepted all 920,640 output frames. The 19.200 s
+capture contained eleven internal gaps totalling 3.633 s, the longest
+685 ms. Four audio lock timeouts were logged. The command order does
+not establish which timing information prompted a flush or which gaps
+correspond to pauses.
+
+### VLC's response to timing drift
+
+A repeat with the same timing counters and verbose VLC logging identified
+two silence insertions by the player. VLC first reported late playback and
+flushed its buffers. After restarting output, it reported early playback
+and played silence. The table pairs events in order. The capture used
+48 kHz stereo with identical channels.
+
+| Late by | Early by | Internal silence in capture |
+|---:|---:|---:|
+| 183.660 ms | 665.002 ms | 31,920 frames (665.000 ms) |
+| 184.423 ms | 682.341 ms | 32,752 frames (682.333 ms) |
+
+Both durations match within one capture frame. The 23.278 s recording
+also ended with 58.750 ms of silence, excluded above. The server logged
+two flushes discarding 93,680 buffered frames in total at 44.1 kHz.
+The device accepted all 1,116,960 frames offered at 48 kHz. Neither the
+client log nor the three audio lock timeout messages establish why the
+timing drift began. The two insertions explain this run's internal gaps.
+Other runs need their own client traces.
+
+### Two runs without internal gaps
+
+Two more guests used identical diagnostic binaries and the same 440 Hz
+WAV. The server sampled the accepted and pending frame counts during
+playback. It logged repeated pairs spanning at least 30 ms. The two
+recordings lasted 24.053 and 24.060 s. Neither had an internal gap or a
+playback flush. In both, the longest internal run below an absolute
+sample value of 32 was one frame per channel.
+
+In the first guest, six samples over 55 ms showed 208,800 frames accepted
+and 3,183 pending. The longest interval between samples was 11.013 ms.
+VLC reported playback 148.665 ms late and started upsampling. Three audio
+lock timeouts failed the guest check despite continuous tone. The repeat
+passed with no repeated pair spanning 30 ms and no logged spin timeout.
+These controls show that a timeout alone does not predict an audible gap.
+The timing drift remains unexplained.
+
+### Rechecking a saved 440 Hz capture
+
+Use the [native control's analyzer](../../tests/audio/continuous.py) on a
+copy of the 48 kHz stereo WAV in a writable directory. Keep the matching
+guest log beside it. From the repository root, pass both paths in order.
+FFmpeg writes a new `.silence.log` beside the WAV.
+
+```sh
+PYTHONPATH=tests/audio python3 - capture.wav install.log <<'PYTHON'
+import sys
+from pathlib import Path
+from continuous import analyze, guest_diagnostics
+
+errors = guest_diagnostics(Path(sys.argv[2]).read_bytes())
+print("Guest diagnostics", errors)
+analyze(Path(sys.argv[1]), sweep=False)
+if errors:
+    raise SystemExit("Guest diagnostics failed")
+PYTHON
+```
+
+For the 24 s tone, the analyzer rejects internal silence of at least
+30 ms at −60 dB or a duration error over 30 ms after trimming edge silence.
+It does not check pitch. Rechecking the last four captures rejected the
+11-gap and two-gap runs. The two continuous captures passed the audio
+check with active spans of 23.991500 and 24.000354 s. Only the latter
+also passed guest diagnostics.
+
+### Repeat with the supplied LXE programs
+
+A fresh guest on the same 0.6.8375 image used the supplied LXE programs
+and the original 440 Hz WAV. VLC installed through App Store, played the
+file, quit, reopened and quit again. Both exits returned zero. The
+24.061167 s recording passed the shared audio check with an active span
+of 24.000354 s and no internal gaps. Guest diagnostics also passed.
+
+The first 1,154,872 stereo PCM frames matched the entire second continuous
+diagnostic recording byte for byte. The remaining 64 frames were zero.
+The earlier run with the supplied programs had eight gaps on the same
+input. The repeat shows that playback can succeed without instrumentation.
+It does not establish a fix.
+
+A separate fresh guest repeated the full H.264 and AAC test with the
+same MP4 that previously produced eleven gaps. The video window showed
+frame 252 at 10.080 s and frame 561 at 22.440 s. The 24.099104 s audio
+capture had no internal gaps. Its active span was 24.011896 s. Both VLC
+exits returned zero and guest diagnostics passed. The frame samples
+show movement but do not measure audio and video synchronization.
+
+The audio-only repeat used the same 1,035 AAC packets and timestamps.
+The 24.182667 s capture contained no internal gaps. Its last 15,246
+stereo frames (317.625 ms) were silent. The active span of 23.865042 s
+fell 135 ms short of the 24 s target, outside the shared check's 30 ms
+tolerance. Both VLC exits returned zero and guest diagnostics passed,
+but the duration check failed. The recording alone cannot distinguish
+a timing change from omitted audio.
+
+The repeated 400 to 1600 Hz WAV sweep had a 24.000354 s active span
+and no internal gaps. Both channels matched. The native control's phase
+check failed with 24,002 rising crossings and a maximum error of 1.962769
+cycles. The first two crossings (−2 to 1 and 0 to 2) preceded the first
+sample with absolute value at least 32 at frame 17, counting from zero.
+
+A separate calculation used the crossing from −9 to 58 at frames 16 and
+17 as the reference. The remaining 24,000 crossings including that one
+gave a maximum phase error of 0.011499 cycles, still above the 0.01 limit.
+The original check was unchanged. These measurements do not establish
+that VLC added two periods of sound or explain the shorter AAC playback.
+
+A separate guest played the same 24 s frequency sweep generated at
+48 kHz instead of 44.1 kHz. The unchanged phase check counted 24,000
+rising crossings with a maximum error of 0.000113 cycles. The channels
+matched, with no internal gaps. The last nonzero frame was at index
+1,151,999 in both source and capture. The capture ended with 3,008
+additional zero frames. Both exits returned zero and guest diagnostics
+passed. This single comparison does not isolate the effect of resampling.
 
 ## Start check with more applications
 

@@ -29,8 +29,17 @@ impl Control for View {
         if self.base.color != 0 {
             let b = self.base();
             let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
-            let radius = crate::theme::scale(b.style.radius).min(p.w.min(p.h) / 2);
-            if radius == 0 {
+            let inset = crate::theme::scale(b.style.shadow_inset).min(p.w.min(p.h) / 2);
+            let radius = crate::theme::scale(b.style.radius).min(p.w.min(p.h) / 2 - inset);
+            if inset != 0 {
+                let (x, y) = (p.x + inset as i32, p.y + inset as i32);
+                let (w, h) = (p.w - 2 * inset, p.h - 2 * inset);
+                if w > 0 && h > 0 {
+                    crate::draw::draw_shadow_rounded_rect(surface, x, y, w, h, radius as i32,
+                        0, inset as i32 / 4, inset as i32 * 3 / 4, 80);
+                    crate::draw::fill_rounded_rect(surface, x, y, w, h, radius, b.color);
+                }
+            } else if radius == 0 {
                 crate::draw::fill_rect(surface, p.x, p.y, p.w, p.h, b.color);
             } else {
                 crate::draw::fill_rounded_rect(surface, p.x, p.y, p.w, p.h, radius, b.color);

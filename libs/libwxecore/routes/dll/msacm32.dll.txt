@@ -1,0 +1,10 @@
+acmGetVersion=forward:wxegdi.dll!acmGetVersion
+acmDriverEnum=forward:wxegdi.dll!acmDriverEnum
+acmFormatSuggest=forward:wxegdi.dll!acmFormatSuggest
+acmStreamOpen=forward:wxegdi.dll!acmStreamOpen
+acmStreamClose=forward:wxegdi.dll!acmStreamClose
+acmStreamReset=forward:wxegdi.dll!acmStreamReset
+acmStreamSize=forward:wxegdi.dll!acmStreamSize
+acmStreamPrepareHeader=forward:wxegdi.dll!acmStreamPrepareHeader
+acmStreamUnprepareHeader=forward:wxegdi.dll!acmStreamUnprepareHeader
+acmStreamConvert=forward:wxegdi.dll!acmStreamConvert

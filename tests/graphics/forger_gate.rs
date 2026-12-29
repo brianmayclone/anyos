@@ -163,3 +163,35 @@ fn invitations_carry_the_key() {
     assert_eq!(invited("10.0.0.7"), Some(("10.0.0.7", None)));
     assert_eq!(invited("10.0.0.7#12"), None);
 }
+
+#[test]
+fn old_and_new_worlds_require_matching_versions_before_joining() {
+    for (client, server) in [(42, 43), (43, 42)] {
+        for split in 0..=8 {
+            let mut h = house("");
+            let mut a = Caller::new(RUNA, [7; 32], client, "Runa", "", None);
+            let mut k = Keeper::new(IP, SERVER, [8; 32], server);
+            let up = std::mem::take(a.out());
+            let down = std::mem::take(k.out());
+            let mut answer = Passed::Bytes(Vec::new());
+            let mut reply = Ok(Vec::new());
+            for part in [&up[..split], &up[split..]] {
+                if !part.is_empty() {
+                    answer = k.receive(part, "", None, &mut h.access, 0, 0);
+                }
+            }
+            for part in [&down[..split], &down[split..]] {
+                if !part.is_empty() {
+                    reply = a.receive(part);
+                }
+            }
+            assert_eq!(reply, Err(Failed::Version { older: server < client }));
+            assert_eq!(answer, Passed::Out(if client < server {
+                "older client, please update Forger on the client"
+            } else {
+                "newer client, please update Forger on the server"
+            }));
+            assert!(k.name().is_none() && !a.inside && a.out().is_empty());
+        }
+    }
+}

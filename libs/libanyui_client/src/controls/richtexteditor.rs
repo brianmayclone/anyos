@@ -1,6 +1,6 @@
 use alloc::string::String;
 use alloc::vec;
-use crate::events::TextChangedEvent;
+use crate::events::{SubmitEvent, TextChangedEvent};
 use crate::{events, lib, Control, Widget, KIND_RICH_TEXT_EDITOR};
 
 leaf_control!(RichTextEditor, KIND_RICH_TEXT_EDITOR);
@@ -243,6 +243,12 @@ impl RichTextEditor {
             match_case as u32,
             1,
         )
+    }
+
+    /// Handle Ctrl+Enter without inserting a paragraph. Plain Enter keeps editing.
+    pub fn on_submit(&self, mut f: impl FnMut(&SubmitEvent) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| f(&SubmitEvent { id }));
+        (lib().on_submit_fn)(self.ctrl.id, thunk, ud);
     }
 
     pub fn on_text_changed(&self, mut f: impl FnMut(&TextChangedEvent) + 'static) {

@@ -35,3 +35,6 @@ pub const fn leaves() -> bool {
 pub const fn shrunk(size: u32) -> u32 {
     size
 }
+
+pub fn clear_fields() {}
+pub fn field(_place: [i32; 4], _chosen: bool, _text: &str, _most: usize) {}

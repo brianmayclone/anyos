@@ -6,6 +6,8 @@ use std::{
 
 fn build_aml() {
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_power.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_thermal.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_speeds.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_events.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_sleep.h");
     println!("cargo:rerun-if-changed=../drivers/network/iwl_wifi/board.h");

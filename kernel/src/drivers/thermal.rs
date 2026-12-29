@@ -12,13 +12,19 @@
 //!
 //! 4. **Intel PCI monitors** via the PCH and processor thermal participant.
 //!
+//! 5. **ACPI thermal zones** via `acpi_pm::zones`, as of their last reading.
+//!
+//! 6. **Graphics cards**, as reported by their drivers (`thermal/cards.rs`).
+//!
 //! All temperatures are reported in units of 0.1 °C (e.g. 450 = 45.0 °C).
 
-use crate::drivers::pci::PciDevice;
+use crate::drivers::{pci::PciDevice, storage::nvme};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 // ── MSR Addresses ─────────────────────────────────────────────────────────────
+
+pub(crate) mod cards;
 
 #[path = "../../../drivers/platform/intel_dts.rs"]
 mod intel_dts;
@@ -55,6 +61,12 @@ pub enum ThermalSource {
     Lm75(u8),
     /// Generic SMBus temperature sensor; inner value = SMBus address.
     Smbus(u8),
+    /// NVMe SMART composite temperature by disk number.
+    Nvme(u8),
+    /// Thermal zone of the firmware
+    AcpiZone(u8),
+    /// Graphics card by the order in which their drivers reported
+    GraphicsCard(u8),
 }
 
 /// A single temperature measurement.
@@ -129,11 +141,13 @@ pub fn init(pci_devices: &[PciDevice]) {
 
 /// Read all registered thermal sources and return a `Vec<ThermalReading>`.
 pub fn read_all() -> Vec<ThermalReading> {
-    let sources = {
+    nvme::request_temperatures();
+    let mut sources = {
         let guard = THERMAL_SOURCES.lock();
         guard.clone()
     };
 
+    sources.extend(nvme::disks().map(ThermalSource::Nvme));
     let mut readings = Vec::with_capacity(sources.len());
     for source in &sources {
         if let Some(temp) = read_source(source) {
@@ -149,6 +163,12 @@ pub fn read_all() -> Vec<ThermalReading> {
     if let Some(temp_c_x10) = crate::drivers::comet::processor_temperature() {
         readings.push(ThermalReading { source: ThermalSource::IntelProcessor, temp_c_x10 });
     }
+    readings.extend(crate::arch::x86::acpi_pm::zones::temperatures().map(|(zone, temp_c_x10)| {
+        ThermalReading { source: ThermalSource::AcpiZone(zone), temp_c_x10 }
+    }));
+    readings.extend(cards::temperatures().map(|(card, temp_c_x10)| {
+        ThermalReading { source: ThermalSource::GraphicsCard(card), temp_c_x10 }
+    }));
     readings
 }
 
@@ -202,6 +222,11 @@ pub fn cpu_vendor() -> CpuVendor {
 fn read_source(source: &ThermalSource) -> Option<i32> {
     match source {
         ThermalSource::IntelProcessor => crate::drivers::comet::processor_temperature(),
+        ThermalSource::Nvme(disk) => nvme::temperature(*disk),
+        ThermalSource::AcpiZone(zone) => crate::arch::x86::acpi_pm::zones::temperatures()
+            .find_map(|(number, temp)| (number == *zone).then_some(temp)),
+        ThermalSource::GraphicsCard(card) => cards::temperatures()
+            .find_map(|(number, temp)| (number == *card).then_some(temp)),
         ThermalSource::IntelPch => crate::drivers::comet::temperature(),
         ThermalSource::IntelCpu(_core) => read_intel_cpu(),
         ThermalSource::AmdCpu(_core) => read_amd_cpu(),
@@ -281,26 +306,10 @@ fn read_lm75(addr: u8) -> Option<i32> {
     Some(temp_x10)
 }
 
-/// Read a Model Specific Register.
-///
-/// # Safety
-/// RDMSR with an invalid MSR causes a General Protection Fault.
-/// Callers guard this with CPUID checks before invoking.
+/// The DTS decoder treats all ones as an unavailable register.
 #[inline]
 pub(crate) fn read_msr(msr: u32) -> u64 {
-    let lo: u32;
-    let hi: u32;
-    // Safety: caller is responsible for checking the MSR exists via CPUID.
-    unsafe {
-        core::arch::asm!(
-            "rdmsr",
-            in("ecx") msr,
-            out("eax") lo,
-            out("edx") hi,
-            options(nostack, preserves_flags),
-        );
-    }
-    ((hi as u64) << 32) | (lo as u64)
+    unsafe { crate::arch::x86::power::msr::read(msr) }.unwrap_or(u64::MAX)
 }
 
 pub(crate) use crate::arch::x86::cpuid::cpuid;

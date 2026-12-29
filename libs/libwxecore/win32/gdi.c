@@ -268,48 +268,6 @@ int WIN(EnumDisplayMonitors, 16) EnumDisplayMonitors(u32 dc, const Rect *clip, M
                          min_i(r.bottom, clip->bottom)};
     return r.left >= r.right || r.top >= r.bottom || callback(1, dc, &r, data);
 }
-// Select a mode for this process. A field that is not given keeps its value.
-static int change_mode(const DisplayModeW *mode, u32 flags) {
-    enum { SUCCESS = 0, FAILED = -1, BAD_MODE = -2, BAD_FLAGS = -4, TEST = 2 };
-    if (flags & ~0x5000001fu) return BAD_FLAGS;
-    u32 wanted = 0;
-    if (mode && mode->fields & 0x1c0000) {
-        Rect r = screen_rect();
-        u32 w = mode->fields & 0x80000 ? mode->width : (u32)r.right;
-        u32 h = mode->fields & 0x100000 ? mode->height : (u32)r.bottom;
-        if ((mode->fields & 0x40000) && mode->bits != 32) return BAD_MODE;
-        if (!w || !h || w > 0xffff || h > 0xffff) return BAD_MODE;
-        if ((mode->fields & 0x400000) && mode->frequency > 1 && mode->frequency != (u32)display_frequency())
-            return BAD_MODE;
-        wanted = w | h << 16;
-        u32 offered = 0;
-        for (u32 i = 0; offered != wanted; ++i)
-            if (!(offered = display_mode_cap(CAP_MODE, i))) return BAD_MODE;
-    }
-    if (flags & TEST) return SUCCESS;
-    return display_mode_cap(CAP_SET_MODE, wanted) ? SUCCESS : FAILED;
-}
-int WIN(ChangeDisplaySettingsExW, 20)
-ChangeDisplaySettingsExW(const u16 *device, const DisplayModeW *mode, u32 window, u32 flags, void *data) {
-    (void)device;
-    (void)window;
-    (void)data;
-    return change_mode(mode, flags);
-}
-int WIN(ChangeDisplaySettingsW, 8) ChangeDisplaySettingsW(const DisplayModeW *mode, u32 flags) {
-    return change_mode(mode, flags);
-}
-int WIN(ChangeDisplaySettingsA, 8) ChangeDisplaySettingsA(const DisplayModeA *mode, u32 flags) {
-    DisplayModeW wide = {0};
-    if (mode) {
-        wide.fields = mode->fields;
-        wide.width = mode->width;
-        wide.height = mode->height;
-        wide.bits = mode->bits;
-        wide.frequency = mode->frequency;
-    }
-    return change_mode(mode ? &wide : NULL, flags);
-}
 #include "../display_settings.h"
 u32 WIN(GdiEntry13, 0) GdiEntry13(void) { return display_uniqueness(screen_rect(), display_frequency()); }
 // Clipping regions and class DCs do not exist here. The flags only narrow
@@ -1114,6 +1072,15 @@ int WIN(GdiFlush, 0) GdiFlush(void) {
     for (Canvas *c = canvas_head; c; c = c->next)
         ok &= flush_canvas(c);
     return ok;
+}
+
+// GdiFlush walks only this thread's canvases and skips clean images.
+u32 __stdcall GetLastError(void);
+void wxe_present_pending(void) {
+    if (!canvas_head) return;
+    u32 error = GetLastError();
+    GdiFlush();
+    SetLastError(error);
 }
 
 typedef struct {

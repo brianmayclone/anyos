@@ -294,25 +294,7 @@ fn drain_packets() -> bool {
             let x = ((raw_x as u64 * screen_w as u64) / 0xFFFF) as i32;
             let y = ((raw_y as u64 * screen_h as u64) / 0xFFFF) as i32;
 
-            // Inject as absolute event into the mouse buffer
-            if dz != 0 {
-                // Scroll event — inject with current position
-                let scroll_event = super::mouse::MouseEvent {
-                    dx: x,
-                    dy: y,
-                    dz,
-                    buttons,
-                    event_type: super::mouse::MouseEventType::Scroll,
-                    output_id: super::mouse::OUTPUT_AGNOSTIC,
-                };
-                let mut buf = super::mouse::MOUSE_BUFFER.lock();
-                if buf.len() < 256 {
-                    buf.push_back(scroll_event);
-                }
-            }
-
-            // Always inject position/button event
-            super::mouse::inject_absolute(x, y, buttons);
+            super::mouse::inject_absolute_with_wheel(x, y, buttons, dz);
         }
 
         // Check if more packets are pending

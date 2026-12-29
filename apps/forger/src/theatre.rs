@@ -16,7 +16,7 @@ use crate::net::telling::Board;
 use crate::session::{place, Session};
 use crate::state::GameState;
 use crate::story::tasks::{self, FEAST};
-use crate::story::{Facts, Story};
+use crate::story::{Facts, Story, Who};
 
 /// Play a scene of the story with everybody who is there. The player at this
 /// machine has the turn. Guests play nothing, their server does.
@@ -68,7 +68,14 @@ fn sound(tone: Tone) -> &'static [libsynth::Layer] {
 /// Show or play what the story tells.
 pub fn perform(s: &mut GameState, cue: Cue) {
     match cue {
-        Cue::Say(who, line) => crate::session::say(s, t(&who), &wording(&line)),
+        Cue::Say(who, line) => {
+            match Who::named(&who) {
+                Some(who) if line.parts.is_empty() => crate::voices::tell(s, who.name(), &line.text, String::new()),
+                _ => crate::session::say(s, t(&who), &wording(&line)),
+            }
+        }
+        // Whoever is heard with words does not mumble.
+        Cue::Near(Tone::Voice, _) if crate::voices::reads(s) => {}
         Cue::Near(tone, volume) => _ = s.sound.as_mut().map(|a| a.near(sound(tone), volume)),
         Cue::At(tone, pos, volume, reach) => _ = s.sound.as_mut().map(|a| a.at(sound(tone), pos, volume, reach)),
         Cue::Hour(hour) => crate::clock::set_day(if s.session.guest().is_some() { s.day_seconds } else { s.settings.day_seconds() }, hour),
@@ -198,11 +205,16 @@ pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
 /// A new world with a story in it. The train is there, but cold and empty.
 pub fn create(name: &str, seed: u32) -> Option<crate::save::WorldSummary> {
     let of = crate::land::for_story(seed);
+    crate::save::create(name, of, true, waiting_train(of), Some(Story::default()))
+}
+
+/// The same cold train waits in the campaign and in the replay.
+pub fn waiting_train(of: crate::land::Origin) -> Vec<crate::physics::train::Train> {
     let mut trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(of.seed, of.land));
     for car in trains.iter_mut().flat_map(|t| &mut t.cars) {
         (car.coal, car.water, car.load) = (0, 0.0, (block::AIR, 0));
     }
-    crate::save::create(name, of, true, trains, Some(Story::default()))
+    trains
 }
 
 /// A new board has come to this guest.

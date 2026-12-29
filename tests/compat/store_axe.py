@@ -11,13 +11,40 @@ import subprocess
 import tempfile
 import time
 
-os.environ.update(ANYOS_VM_PREVIEW="1", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis")
-from axe_store import CATALOG, CLOSE_APP, FIRST_TITLE, Store
+from PIL import Image
+
+os.environ["ANYOS_VM_PREVIEW"] = "1"
+os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "AXE/Aegis")
+from axe_store import CLOSE_APP, FIRST_ACTION, FIRST_TITLE, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
 
 REMOVE = (455, 485)
+
+
+def wait_removed(guest):
+    """Removal updates just the search result, without reloading the catalog."""
+    def result(name):
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
+            check(image.size == (1024, 768), "expected the stock Store layout")
+            # The Store may replace a placeholder icon after the search.
+            def pixels(center, width, height):
+                x, y = center
+                return image.crop((x - width, y - height, x + width, y + height)).convert("RGB").tobytes()
+
+            return pixels(FIRST_TITLE, 72, 10), pixels(FIRST_ACTION, 36, 12)
+
+    title, get = result("found")
+    installed_title, opened = result("installed")
+    check(installed_title == title and opened != get, "expected the same app with a changed action")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        guest.screenshot("removed")
+        if result("removed") == (title, get):
+            return
+        time.sleep(1)
+    raise TimeoutError("Aegis did not return to its original Get row")
 
 
 def exercise(guest, socket):
@@ -36,9 +63,7 @@ def exercise(guest, socket):
         time.sleep(1)
         guest.screenshot("remove")
         store.click(*REMOVE)
-        guest.wait(CATALOG, 90)
-        time.sleep(2)
-        guest.screenshot("removed")
+        wait_removed(guest)
         print("PASS Store catalog, package check, Aegis window and removal")
 
 

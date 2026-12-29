@@ -1921,13 +1921,13 @@ impl Display {
             47 | 48 => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let font = id(b, 4);
-                if self.gc.contains_key(&font) || self.state.text_fonts.contains(&font) {
+                if self.gc.contains_key(&font) || self.state.text_fonts.contains_key(&font) {
                     send(fd, &protocol::fonts::query(&mut self.state, seq, b))?;
                 } else {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=106 | 112 | 119 => {
+            16..=21 | 44..=46 | 49..=50 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=106 | 112 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {
@@ -2274,7 +2274,7 @@ impl Display {
                 }
             }
             // A rejected CreateGC may already have dependent requests in flight.
-            56 | 57 | 59 | 60 if b.len() >= 8 && !self.gc.contains_key(&id(b, 4)) => {
+            56..=60 if b.len() >= 8 && !self.gc.contains_key(&id(b, 4)) => {
                 return send(
                     fd,
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, b[0], id(b, 4)),
@@ -2282,7 +2282,9 @@ impl Display {
             }
             56 if b.len() >= 12 => {
                 if let Some(gc) = self.gc.get_mut(&id(b, 4)) {
-                    gc.change(id(b, 8), &b[12..])?;
+                    if let Err((code, bad)) = gc.change(id(b, 8), &b[12..]) {
+                        return send(fd, &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, 56, bad));
+                    }
                 }
             }
             57 if b.len() == 16 => {
@@ -2293,6 +2295,16 @@ impl Display {
                     };
                     gc.copy_from(self.gc.get(&src).ok_or("missing source GC")?, id(b, 12));
                     self.gc.insert(dst, gc);
+                }
+            }
+            58 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                if b.len() < 12 {
+                    return send(fd, &protocol::error(seq, 16, 58, 0));
+                }
+                let gc = self.gc.get_mut(&id(b, 4)).ok_or("missing graphics context")?;
+                if let Err(code) = gc.set_dashes(b) {
+                    return send(fd, &protocol::error(seq, code, 58, 0));
                 }
             }
             59 if b.len() >= 12 => {
@@ -2433,7 +2445,7 @@ impl Display {
                 let Ok(dest) = self.tree.get_mut(id(b, 4)) else {
                     return send(fd, &protocol::error(seq, 9, b[0], id(b, 4)));
                 };
-                let result = gc.text(dest, b, |font| fonts.contains(&font), |ch, cell| {
+                let result = gc.text(dest, b, |font| fonts.contains_key(&font), |ch, cell| {
                     let mut bytes = [0u8; 4];
                     anyos_std::ui::window::font_render_buf(
                         0, 13, cell, 8, 16, 0, 0, 0xffff_ffff, ch.encode_utf8(&mut bytes),

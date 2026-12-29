@@ -197,6 +197,10 @@ pub(super) fn into_view(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => {}
     }
     let node = this_node_id(vm);
+    reveal(vm, node, &block, &inline, smooth)
+}
+
+pub(super) fn reveal(vm: &mut Vm, node: i64, block: &str, inline: &str, smooth: Option<bool>) -> JsValue {
     let Some([mut x, mut y, width, height]) = element::committed_rect(vm, node).map(|rect| rect.map(f64::from)) else {
         return JsValue::Undefined;
     };
@@ -219,8 +223,8 @@ pub(super) fn into_view(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let element = element::make_element(vm, above);
         let now = [kept(&element, LEFT), kept(&element, TOP)];
         let by = [
-            distance(&inline, x, width, (left + border.0) as f64, across as f64),
-            distance(&block, y, height, (top + border.1) as f64, down as f64),
+            distance(inline, x, width, (left + border.0) as f64, across as f64),
+            distance(block, y, height, (top + border.1) as f64, down as f64),
         ];
         let to = [0, 1].map(|axis| (now[axis] + by[axis]).min(limit[axis]).max(0.));
         scroll(vm, &element, to.map(Some), smooth);
@@ -229,7 +233,7 @@ pub(super) fn into_view(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         fixed |= page_scroll::is_fixed(vm, above);
     }
     if !fixed {
-        page_scroll::show_part(vm, &block, y, height, smooth);
+        page_scroll::show_part(vm, block, y, height, smooth);
     }
     JsValue::Undefined
 }

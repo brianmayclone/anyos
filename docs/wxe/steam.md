@@ -144,6 +144,133 @@ Opening a local TCP listener alone does not establish a working WebUI.
   bytes. One provider worker services the bounded queue and exits when
   there are no outstanding requests.
 
+## Arma 2 offline
+
+On 28 December 2026 the [Arma 2 test](https://github.com/brianmayclone/anyos/issues/2454)
+used anyOS 0.6.7941 with kernel and WXE from `6bd942b9b97b`. The VM had 4 GiB
+of RAM, four virtual CPUs, a 1920×1080 display and no network adapter. Venus
+was configured on an RTX 5090. The game renderer remains unconfirmed.
+
+We ran the preinstalled `arma2.exe` directly from its directory with Steam
+app and game IDs set to 33910. Its manifest listed build 10796005. App 33900
+listed build 10795132 in the same directory, so the exact executable build
+is uncertain. We did not run the Steam setup script or test BattlEye.
+
+By 35 seconds WXE reported exit code `0xc0000005` (access violation).
+We could not confirm a menu, audio signal or Direct3D 9 frame rate.
+A second launch on a fresh overlay returned the same status. This time
+WXE traced a read from address zero to `arma2.exe` at offset `0x2090d4`.
+On 29 December we repeated the direct launch on two fresh overlays of the
+same guest. Both runs read address zero at `arma2.exe+0x2090d4` and exited
+with `0xc0000005`.
+
+| Direct3D 9 setting | Free RAM before launch | Evidence from the game process |
+| --- | ---: | --- |
+| Default | 3,494,352 KiB | Two of 4,394 samples fell in `wxe-d3d9.dll`. The fault followed the DLL load message by 17 ms. |
+| `WXE_D3D9_PROVIDER=builtin` | 3,500,704 KiB | No load message for that DLL. The 4,787-sample summary did not list it. |
+
+The samples show that the default run executed code in the DLL. They do
+not establish that the game created a graphics device or displayed a frame.
+The cause of the read and any link to the earlier memory error remain unknown.
+
+We repeated both settings with the WXE Direct3D 11, Direct3D 12 and Vulkan
+packages from `3c4ba1bc25`. The kernel and WXE stayed at `6bd942b9b97b`.
+Before each boot, we read back the eight replacement DLLs, three package
+IDs and unchanged `d3d9.dll` from the guest filesystem and checked their
+SHA-256 hashes. Both runs again read address zero at `arma2.exe+0x2090d4`
+and exited with `0xc0000005`. The default run recorded two samples in
+`wxe-d3d9.dll` out of 5,148. The built-in run's 4,150-sample summary
+did not list that DLL. Neither run tested the later date and time changes
+in [#2579](https://github.com/brianmayclone/anyos/issues/2579).
+
+### File information lookups
+
+The original PE32 launch log included two unsuccessful dynamic lookups,
+`GetFileInformationByHandleExW` and `SetFileInformationByHandleW`.
+Microsoft documents the names without the trailing W,
+[GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)
+and [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle).
+
+On 29 December 2026 a [separate probe](../../tests/compat/windows_handle_info_names.c)
+ran in an offline 0.6.8213 guest (clean `74d217130575`, four vCPUs,
+4 GiB). Both PE32 and PE32+ returned 0. Both resolved the documented
+names in kernel32 and received error 127 for each extra-W spelling.
+Each process created a new file, set its end to 513 bytes and then
+7 bytes with `FileEndOfFileInfo`, checked both sizes with
+`FileStandardInfo`, closed the handle and deleted the file.
+
+Build with `bash tests/compat/build-pe-createfile2.sh info32.exe info64.exe names`.
+Place both executables in `/System/bin` on a fresh guest, run `wxe setup`,
+then run each separately with `wxe run`. The test requires the name
+`C:\Users\Public\handle-info-test.tmp` to be unused. It does not show
+which fallback the game used or explain the null read on the earlier
+image (#2454).
+
+### Scatter reads into a large section
+
+On 29 December 2026 we ran the [scatter and gather probe](../../tests/compat/windows_scattered_files.c)
+on PE32 and PE32+ in a clean offline anyOS 0.6.8375 VM
+(`6fe6ecbe7f40`, four virtual CPUs, 4 GiB). Both programs returned 0
+with no arguments and again with `1663` as the section size in MiB.
+
+The optional test creates an anonymous section and maps two views of
+its final 64 KiB. Before touching the destination, the program asks
+`ReadFileScatter` to fill five alternating 4 KiB pages in reverse order,
+starting at the last page. It checks completion and the byte count,
+unmaps the writable view and closes the section handle. The read-only
+view must still contain every expected byte and zeros in all gaps.
+
+Build with `bash tests/compat/build-pe-scattered-files.sh scat32.exe scat64.exe`.
+Place both files in `/System/bin` on a fresh guest with no `C:\scattered.tmp`.
+Run `wxe setup`, then `wxe run /System/bin/scat32.exe 1663` and
+`wxe run /System/bin/scat64.exe 1663`. Each should print
+`Scatter into section passed` in the debug log and exit with status 0.
+The test touches only the final view. It does not show how Arma 2 used
+its memory or explain the earlier access violation (#2454).
+
+We extended the probe on clean 0.6.8685 (`5ba6077909d8`) and repeated
+both modes on both architectures. All four processes returned 0. In the
+1,663 MiB runs we checked the full 64 KiB writable view after the initial
+20,480-byte transfer. A second request for five pages started two pages
+before EOF. It completed with 8,192 bytes and signaled the event. In
+scatter order, pages 15, 13, 11, 9 and 7 changed from `abcde` to `decde`.
+The first read through the other view came after unmapping the writable
+view and closing the section handle. It verified every byte, including
+the three untouched destinations and all zero-filled gaps.
+
+### Reading WXE service diagnostics
+
+All eight successful scatter runs above recorded `wxe refused` for service
+`0x02b9` (overlapped read) with error 38 (`ERROR_HANDLE_EOF`). The probe
+deliberately reads at the end of the six-page file and checks for this
+error. The same diagnostic appeared with and without the large section.
+
+The [dispatcher](../../kernel/src/syscall/windows/mod.rs) reports a
+changed, nonzero last error. The [trace filter](../../kernel/src/syscall/windows/trace.rs)
+suppresses repeated combinations of process ID, service and error.
+A diagnostic alone cannot establish that the program failed. Match the
+process ID to the launch and check the program's own outcome. The separate
+verbose `wxe svc` stream omits some calls and carries no process ID.
+
+The retained Arma 2 excerpts lack both kinds of service records. They
+cannot identify the last call before the fault. For a repeat, preserve
+the guest timestamps, service numbers and any reported process IDs and
+error codes alongside the exception. Omit call arguments and file paths.
+
+Run `python3 tests/compat/windows_services.py verify.log` on a local
+serial log or use `-` for standard input. The output preserves line
+numbers and guest ticks where present (`-` otherwise). It keeps process
+IDs for refusals and exits, thread IDs for exceptions and no ID for
+`svc`. It drops arguments, addresses and paths. Only markers at the
+start of a newline-terminated line, optionally after a guest timestamp,
+are considered. Exit 1 means no matching records.
+
+We checked the filter against both scatter logs. It found all eight
+error 38 records and their corresponding successful process exits.
+Across seven separate Battlefield 2 demo setup logs it also found all
+14 access violation records. An exception record alone does not show
+whether the application handled the exception.
+
 ## Library and games
 
 Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
@@ -174,3 +301,123 @@ installation of a game work.
   `bash tests/compat/build-pe-destroy-tree.sh` builds the probe for that.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.
+
+## Age of Empires II HD offline
+
+[Issue #2392](https://github.com/brianmayclone/anyos/issues/2392) covers the
+earlier successful launch through the Steam library. On 28 December 2026 we
+tested the preinstalled Steam build 3062235 (app 221380) without a network
+adapter. Each test used a fresh overlay on anyOS 0.6.7941 with kernel and WXE
+from `6bd942b9b97b`. The VM used a 1920×1080 display and Venus on an RTX 5090.
+
+- Starting `AoK HD.exe` alone showed a dialog asking for Steam.
+- With `-silent -offline -applaunch 221380`, Steam and its web helper ran.
+  The game executable did not appear in the trace within 150 seconds.
+- Starting the executable separately about a minute after requesting offline Steam
+  produced a game trace by 90 seconds. Steam reported no connection.
+
+Neither client test confirmed a game menu by 150 seconds or captured an
+audio signal. We repeated the separate launch on 29 December with the same
+result. In the repeat, 15,081 of 43,815 cumulative samples for `AoK HD.exe`
+fell in `wxe-d3d9.dll`, confirming that the game executed code in that DLL.
+
+The live counter missed Direct3D 9 reports because it searched for `KB`
+after converting the text to lowercase. Recounting the complete lines gave
+49 intervals at 5.4–41.9 fps on 28 December and 48 at 6.2–38.4 fps on
+29 December. The reports carry no process ID, so we cannot assign these
+rates to the game.
+The earlier match, save and load results apply to the library launch.
+
+### File times in directory searches
+
+To investigate the 1601 save dates reported in #2392, build
+[windows_find_time.c](../../tests/compat/windows_find_time.c) with both
+MinGW targets using `-Os -static`. The probe writes one byte to a temporary
+file, sets access and modification times, closes it and opens it again.
+It checks the name and size in both searches before deleting the file.
+
+On 29 December 2026 both PE32 and PE32+ returned 96 on clean anyOS
+0.6.8375 (`6fe6ecbe7f40`). All nonzero times below are at 12:34:56 UTC
+in February 2024. The rows follow the four `FindTime` records in order.
+
+| Query | Creation | Last access | Last write |
+| --- | --- | --- | --- |
+| Reopened handle | 29 Feb | 28 Feb | 29 Feb |
+| `GetFileAttributesExW` | 29 Feb | 28 Feb | 29 Feb |
+| `FindFirstFileW` with the exact path | 29 Feb | 28 Feb | 29 Feb |
+| Directory search with `*` | Zero | Zero | 29 Feb |
+
+Exit bit 16 flags a write time mismatch, 32 an access time mismatch and
+64 a creation time different from the reopened handle. WXE uses the last
+write time as a substitute for creation time in direct queries. The directory
+entry supplies only the last write time, and `write_find_entry` leaves the
+other two fields at zero. Zero represents 1 January 1601 in FILETIME.
+The probe does not establish which field or query the game uses.
+The optional `times` mode of `windows_crt_search32.c` (#2578) expects zero
+for both missing Win32 FILETIME fields and −1 for each corresponding CRT
+timestamp. Review those expectations when changing directory timestamps.
+
+## Back to the Future offline
+
+On 28 and 29 December 2026 we started five preinstalled episodes directly in
+separate offline VMs. Each used anyOS 0.6.7941 with kernel and WXE from
+`6bd942b9b97b`, 4 GiB of RAM and a 1920×1080 display. Venus was configured
+on an RTX 5090. We could not verify the game renderer or frame rate.
+
+- [Episode 1](https://github.com/brianmayclone/anyos/issues/1175) used Steam
+  app 31290, build 19274. [Episode 2](https://github.com/brianmayclone/anyos/issues/2358)
+  used app 94500, build 25495. Both launched Steam. The first WXE process
+  exited with 0 and an 800×450 window appeared in each session. In 150 seconds
+  of observation per episode we could not confirm a game menu. The two VM
+  recordings contained 22 and 18 one-second blocks with an audio signal,
+  respectively. The signal could have come from another process.
+  In a separate episode 1 run, images taken at 45 and 210 seconds showed
+  **New Game**, **Help & Settings** and **Quit**. We made no selection.
+  The VM recorded 14 one-second blocks with an audio signal.
+  In a later episode 2 run, the menu showed **New Game**, **Help & Settings**
+  and **Quit** at 75 seconds. The next 210-second run produced no audio
+  signal or recorded 800×450 window. A 432×126 window appeared, but its
+  contents are unknown.
+- [Episode 3](https://github.com/brianmayclone/anyos/issues/2370) used Steam
+  app 94510, build 25497. We clicked **New Game** and enabled goal alerts.
+  After the opening sequence the character and interaction icons appeared
+  at the Hill Valley south gate. We observed the scene through 185 seconds
+  after selecting the alerts. The VM recorded 172 one-second blocks with
+  an audio signal. On another run, pointing at the car on the billboard
+  showed “Wrecked DeLorean”. Clicking it opened the vehicle view. Escape
+  brought up the pause menu. This run recorded 184 one-second blocks with
+  an audio signal. In a separate menu test, Alt+F4 returned status 1.
+- [Episode 4](https://github.com/brianmayclone/anyos/issues/1175) used Steam
+  app 94520, build 25498. We selected **New Game**, enabled goal alerts and
+  reached the waiting room. On a second visit, clicking the “Squawk Box”
+  opened a close-up. Escape opened the pause menu. The two VM runs recorded
+  212 and 157 one-second blocks with an audio signal. Steam also ran, so
+  the audio source and the game's own exit status remain unconfirmed.
+- [Episode 5](https://github.com/brianmayclone/anyos/issues/2397) used Steam
+  app 94530, build 25499. We reached three dialogue choices. On a repeat,
+  moving the pointer highlighted the first reply and clicking it continued
+  the conversation. The loading symbol was visible before and after pressing
+  Escape, so we could not confirm a pause. This run recorded 162 one-second
+  blocks with an audio signal. Steam also ran. The audio source and the
+  game's exit status remain unknown.
+
+### Episode 1 and 2 process checks
+
+On 29 December a further episode 1 launch started Steam and the first game
+process exited with status 0. A second game process owned the helper that
+displayed an 800×450 window. Of 55,277 samples for the game, 22,597 were
+in `wxe-d3d9.dll`. At the 75-second check, pointing at **New Game**
+highlighted it. We clicked it but could not confirm the next scene. The
+VM recorded 23 one-second blocks with an audio signal of unknown origin.
+
+We then repeated each episode on a fresh overlay with the WXE Direct3D 11,
+Direct3D 12 and Vulkan packages from `3c4ba1bc25`. The kernel and WXE
+remained at `6bd942b9b97b`. We verified the same twelve files as in the
+[Arma 2 comparison](#arma-2-offline). In both runs the initial 32-bit game
+process exited with status 0 after 64-bit Steam started. The window helper
+for a 694×411 window belonged to Steam in each case. Neither 210-second
+observation confirmed a second game process, a game menu or an audio signal.
+These results do not establish that the package update caused the difference.
+
+The earlier Steam tests remain the source for installation, saving, loading
+and frame rates in the compatibility list.

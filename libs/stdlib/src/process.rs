@@ -754,8 +754,9 @@ pub fn publish_desktop_session(active: bool) {
 
 /// Notify native listeners after a clipboard write succeeds. Only the
 /// compositor can advance the active desktop's sequence.
-pub fn publish_clipboard_change() {
-    syscall1(SYS_DESKTOP_SESSION, 6);
+/// Return the new sequence, or zero outside a desktop session.
+pub fn publish_clipboard_change() -> u32 {
+    syscall1(SYS_DESKTOP_SESSION, 6)
 }
 
 /// Place of a window inside a window of another process.

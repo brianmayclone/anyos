@@ -2,6 +2,7 @@
 
 extern crate alloc;
 pub mod bundles;
+pub mod dock;
 
 use alloc::format;
 use alloc::{string::String, vec::Vec};

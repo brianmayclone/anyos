@@ -7,6 +7,7 @@ kernel of the image. --put replaces single files of it with a new build.
 consent of its owner. Without it Mesa draws the virtual 3D card on the
 processor. --software gives the guest a plain card without 3D.
 """
+import math
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,91 @@ from run import check
 # A display of its own: other test runs use some of them at the same time.
 DISPLAY = next(f":{n}" for n in range(187, 287) if not Path(f"/tmp/.X{n}-lock").exists())
 FPS = re.compile(rb"\[forger/fps\][^\r\n]*?fps=(\d+) hw=(\d) game=(\d) size=(\d+x\d+)[^\r\n]*")
+
+
+def fast_measurement(guest, picture, offset, tour):
+    """Quiet starts after the first frame report. Exclude that warm-up interval."""
+    samples = 40 if tour else 20
+    start = f"forger: quiet for {samples} s".encode()
+    end = b"forger: quiet is over"
+    guest.wait(start, 10)
+    if not tour:
+        for key in ("w", "s", "w", "s"):
+            # QEMU queues both the press and the release for the requested duration.
+            guest.send(f"sendkey {key} 2300")
+            time.sleep(5)
+    guest.wait(end, 90 if tour else 45)
+    picture("tour" if tour else "walked")
+    log = guest.log.read_bytes()[offset:]
+    before, _, buffered = log.partition(start)
+    check(b"fog_dist=26)" in log, "expected the Fast preset")
+    warmup = re.findall(rb"\[forger/fps\] t=(\d+)ms", before)
+    check(warmup and end in buffered, "incomplete measurement window")
+    quiet = buffered.partition(end)[0]
+    rows = re.findall(rb"\[forger/fps\] t=(\d+)ms elapsed=(\d+) frames=(\d+) fps=(\d+) "
+                      rb"hw=0 game=1 size=400x300 worst=(\d+).*? at=\(([^)]+)\)", quiet)
+    check(len(rows) == quiet.count(b"[forger/fps]") == samples, "missing or extra buffered software frame reports")
+    ticks, elapsed, frames, rates, worst, positions = zip(*rows)
+    times = [int(warmup[-1]), *map(int, ticks)]
+    check(all(a < b for a, b in zip(times, times[1:])), "frame reports out of order")
+    durations = list(map(int, elapsed))
+    check(min(durations) >= 1000 and all(b - a == dt for a, b, dt in zip(times, times[1:], durations)),
+          "missing or invalid frame interval")
+    check(all(int(n) * 1000 // dt == int(rate) for n, dt, rate in zip(frames, durations, rates)),
+          "frame rate disagrees with frame count and duration")
+    try:
+        points = [tuple(map(float, pos.split(b","))) for pos in positions]
+    except ValueError as exc:
+        raise RuntimeError("invalid player position") from exc
+    check(all(len(p) == 3 and all(map(math.isfinite, p)) for p in points), "invalid player position")
+    if tour:
+        stops = set((x, z) for x, _, z in points)
+        check(len(stops) >= 3, "expected at least three different tour locations")
+        detail = f"{len(stops)} distinct horizontal positions"
+    else:
+        # Require a reversal along the horizontal axis with the largest range.
+        axis = max(tuple(zip(*points))[::2], key=lambda v: max(v) - min(v))
+        steps = [b - a for a, b in zip(axis, axis[1:])]
+        check(min(steps) < -0.5 and max(steps) > 0.5, "expected forward and backward movement")
+        moved = sum(abs(step) > 0.5 for step in steps)
+        detail = f"{moved}/{samples - 1} steps over half a block on the main axis"
+    ms, count = sum(durations), sum(map(int, frames))
+    print(f"Fast {'tour' if tour else 'walk'}: {count} frames in {ms} ms, {1000 * count / ms:.2f} FPS, "
+          f"{sum(int(r) < 30 for r in rates)}/{samples} below 30, worst {max(map(int, worst))} ms, "
+          f"{detail}", flush=True)
+
+
+def check_outage(guest, picture, offset):
+    """The client must rejoin without any input after losing its first server."""
+    guest.wait(rb"forger: server killed, 0\b", 50)
+    picture("outage")
+    guest.wait(rb'forger: serving "Outage" on port 25733,', 40)
+    guest.wait(rb"forger: [^\r\n]+ joined\r?\n", 90)
+    guest.wait(rb"\[forger/fps\][^\r\n]* game=1 ", 20)
+    picture("reconnected")
+    log = guest.log.read_bytes()[offset:]
+    before, _, after = log.partition(b"forger: server killed, 0")
+    names = []
+    for part in (before, after):
+        _, serving, session = part.partition(b'forger: serving "Outage" on port 25733,')
+        joined = re.search(rb"forger: ([^\r\n]+) joined\r?\n", session)
+        check(serving and joined, "expected a guest on each Outage server")
+        names.append(joined[1])
+    check(names[0] == names[1], "the returning player name changed")
+    print("Guest rejoined Outage after server restart", flush=True)
+
+
+def check_trench(log):
+    """Check both 3 by 8 floors during the first minute of continuous rain."""
+    rows = re.findall(rb"forger: trench (\d+)s open=(\d+) covered=(\d+)\b", log)
+    samples = [tuple(map(int, row)) for row in rows[:21]]
+    check([t for t, _, _ in samples] == list(range(0, 61, 3)), "incomplete trench timeline")
+    check(all(roof == 0 for _, _, roof in samples), "water under the glass roof")
+    levels = [water for _, water, _ in samples]
+    check(levels[0] == 0 and levels[-1] == 48 and 24 in levels, "expected two layers of rainwater")
+    check(levels == sorted(levels), "water receded during continuous rain")
+    print(f"Open trench reached 24 blocks at {levels.index(24) * 3}s and 48 at "
+          f"{levels.index(48) * 3}s. Covered trench dry in all {len(samples)} samples.", flush=True)
 
 
 def software_gl():
@@ -54,6 +140,14 @@ def main():
     launch.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     launch.add_argument("--check-scene-order", action="store_true",
                         help="check that --prints sets up before --train and the train runs (requires scenes)")
+    launch.add_argument("--check-fast-walk", action="store_true",
+                        help="walk on the CPU with buffered frame reports (requires scenes and --software)")
+    launch.add_argument("--check-fast-tour", action="store_true",
+                        help="measure 40 reports across open-world stops (requires scenes and --software)")
+    launch.add_argument("--check-outage", action="store_true",
+                        help="check automatic reconnection after a local server restart (requires scenes)")
+    launch.add_argument("--check-trench", action="store_true",
+                        help="check one minute of rain in open and roofed trenches (requires scenes)")
     launch.add_argument("--check-line", action="store_true",
                         help="check the railway tour without an explicit land generator (requires scenes)")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
@@ -63,6 +157,18 @@ def main():
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     cli.add_argument("--vulkan", action="store_true", help="offer Vulkan to the guest (Venus), needs --host-gpu")
     args = cli.parse_args()
+    measure = args.check_fast_walk or args.check_fast_tour
+    if measure:
+        if not args.software or args.app or args.series or args.loading:
+            cli.error("Fast measurements require --software without --app, --series or --loading")
+        args.options = "--showcase --fps-log --quality=fast --seed=164 --hour=11 --size=800x600"
+        args.options += " --land=1 --tour --quiet=40" if args.check_fast_tour else " --quiet=20"
+    if (args.check_outage or args.check_trench) and (args.app or args.series or args.loading):
+        cli.error("outage and trench checks take their own views without --app, --series or --loading")
+    if args.check_outage:
+        args.options = "--showcase --fps-log --outage --join=127.0.0.1 --size=800x600"
+    if args.check_trench:
+        args.options = "--showcase --fps-log --trench --hour=11 --size=800x600"
     if args.app and (args.check_line or args.check_scene_order):
         cli.error("scene checks require Forger and cannot be combined with --app")
     if args.check_line:
@@ -170,9 +276,22 @@ def main():
                         break
                 check(FPS.search(seen), f"Forger did not start, see {guest.log}")
             finally:
-                picture("start")
+                if not measure:
+                    picture("start")
             views = [("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))]
-            if args.series:
+            if measure:
+                fast_measurement(guest, picture, launch_offset, args.check_fast_tour)
+                views = []
+            elif args.check_outage:
+                check_outage(guest, picture, launch_offset)
+                views = []
+            elif args.check_trench:
+                for second in (30, 60):
+                    guest.wait(rf"forger: trench {second}s open=\d+ covered=\d+\r?\n".encode(), 90)
+                    picture(f"rain{second}")
+                check_trench(guest.log.read_bytes()[launch_offset:])
+                views = []
+            elif args.series:
                 views = [(f"series{i}", ()) for i in range(args.series)]
             for name, keys in views:
                 for key in keys:

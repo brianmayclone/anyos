@@ -58,6 +58,16 @@ pub const NEWEST: u8 = 7;
 /// The land of the campaign: like 3, but somebody has taken up the rails, a
 /// viaduct is broken and a tunnel buried, and every stop nearby has a village.
 pub const STORY: u8 = 4;
+/// Campaigns with an exposed coal seam. Free worlds still use NEWEST.
+pub const EIKDAL: u8 = 8;
+
+pub fn campaign(land: u8) -> bool {
+    matches!(land, STORY | EIKDAL)
+}
+
+pub fn known(value: u64) -> u8 {
+    if value == EIKDAL as u64 { EIKDAL } else { value.min(NEWEST as u64) as u8 }
+}
 
 /// What a land is made from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,12 +88,18 @@ impl From<u32> for Origin {
 pub fn for_story(seed: u32) -> Origin {
     let fits = |of: &Origin| {
         let lines = Lines::new(*of);
+        let [x, _, z] = stop(*of, 0, 0).pos;
+        // Check the well, the station and both approaches before planning bridges.
+        if [(0, 0), (0, line::PASS), (-24, line::PASS), (32, line::PASS)].iter()
+            .any(|&(dx, dz)| region(of.seed, x + dx, z + dz) == Region::Desert) {
+            return false;
+        }
         let (gone, buried) = lines.broken();
         gone > 10 && buried > 8 && stop(*of, 0, 0).village.is_some_and(|v| houses(&v).count() >= 4) && (0..=line::NEAR).all(|k| stop(*of, 0, k).village.is_some())
             && lines.home().zip(lines.north()).is_some_and(|(home, north)| (home[0] - north.pos[0]).abs() < line::HOP / 2)
     };
-    let from = |i: u32| Origin { seed: seed.wrapping_add(i), land: STORY };
-    (0..400).map(from).find(fits).unwrap_or(from(0))
+    let from = |i: u32| Origin { seed: seed.wrapping_add(i), land: EIKDAL };
+    (0..400).map(from).find(fits).unwrap_or(Origin { seed: 44, land: EIKDAL })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -309,6 +325,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     if lines.of.land >= karst::SINCE && !shallow {
         karst::furnish(lines, x0, z0, chunk);
     }
+    lines.outcrop(x0, z0, chunk);
     chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
     plant(lines.of, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {

@@ -113,7 +113,7 @@ fn reconcile(entries: &[libaccounts::Account]) -> bool {
         );
         ss.release();
         a.loading_more = false;
-        a.btn_getmail.set_tooltip(anyos_std::i18n::t("Get Mail"));
+        a.mailbar.set_fetching(false);
         crate::search::cancel();
         crate::msgview::close_all_tabs();
         crate::ui::msgpane::clear(a.preview_pane);

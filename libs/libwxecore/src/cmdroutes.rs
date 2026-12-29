@@ -114,7 +114,7 @@ const IMPL: &[(&str, &str)] = &[
     ("_o___p___argc", "ucrt:argc-ptr"),
     ("_o___p___argv", "ucrt:argv-ptr"),
     ("_o__errno", "ucrt:errno-ptr"),
-    ("_o___p__commode", "ucrt:errno-ptr"),
+    ("_o___p__commode", "ucrt:commode"),
     ("_o___acrt_iob_func", "ucrt:iob"),
     ("_o___stdio_common_vswprintf", "ucrt:vswprintf"),
     ("_o___stdio_common_vswprintf_s", "ucrt:vswprintf"),

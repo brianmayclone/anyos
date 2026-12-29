@@ -2,6 +2,89 @@
 
 [Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
 
+## German x64 deployment checks on 29 December 2026
+
+On anyOS 0.6.8685, the Office Deployment Tool completed two fresh installations
+in separate VMs with the original system files. Both returned 0. The German
+64-bit builds were 16.0.18025.20140 from local media with CDN fallback disabled
+and 16.0.20326.20498 downloaded directly from Microsoft. MSI verification passed
+in both runs. The [registry protection warning](https://github.com/brianmayclone/anyos/issues/2678)
+remains open. Neither test signed in or accepted the license agreement.
+
+For both installations, automation saved and reopened a DOCX, an XLSX and a
+PPTX with one blank slide. On 20326, two immediate PowerPoint follow-up calls
+failed at [Presentations.Open](https://github.com/brianmayclone/anyos/issues/2679).
+Two fresh processes opened the same file after a guest restart. All three files
+retained their hashes. Outlook reached the license dialog. Activation and
+manual editing remain untested.
+
+### Earlier deployment attempts on 0.6.8375
+
+The initial NVMe checks used anyOS 0.6.8375 with WXE from b7edaf3f12.
+These checks did not establish a complete installation.
+
+- **Online, 16.0.20326.20498.** The original deployment tool previously
+  stopped with 0xc06d007f while loading RpcBindingCopy. After the
+  [local RPC fix](https://github.com/brianmayclone/anyos/issues/2662),
+  a second Click-to-Run process and OfficeC2RClient started. Setup wrote
+  FileSystemMetadata.xml and displayed the download screen. On two attempts
+  the host process ended with status 143 during the download. Neither
+  guest log showed a setup error before capture stopped. The cause is unknown.
+- **Offline, 16.0.18025.20140.** All 14 media checksums matched and CDN
+  fallback was disabled. The integrator reported error 1603 for
+  [C2RInt.16.msi](https://github.com/brianmayclone/anyos/issues/2673)
+  through attempt 20. The guest reported 6,981 MiB free at one check.
+  We stopped this run after about 16 minutes. The setup service could not create
+  GAC_MSIL. After directory creation succeeded, MSI verification still
+  compared a shared SYSTEM registry value with an earlier assignment.
+
+On a copy of the interrupted offline installation, kernel `c6fc3983f0f5`
+and WXE build `d6d26bbd2346` allowed directory creation and verified the
+final assignment. The integrator and Click-to-Run helper exited with 0.
+The CA_ActionPaneACEs warning (1603) remained. The original deployment
+tool's exit status is unknown.
+
+Without signing in, COM scripts saved a DOCX and an XLSX and reopened both
+after a cold start of a copy of the guest disk. Both file hashes matched
+the originals. PowerPoint saved and reopened a PPTX with one blank slide
+in the same process. Outlook reached the license agreement. The testers
+left it unanswered. Manual editing was untested.
+
+### PowerPoint presentation creation and SaveAs on 29 December 2026
+
+The offline German Office 18025 installation resumed from the stopped
+[MSI test](https://github.com/brianmayclone/anyos/issues/2673). Each
+follow-up booted a copy of the same saved guest with both fixes. The guest
+used anyOS 0.6.8375, four virtual CPUs and 6 GiB of RAM. No account was
+signed in. The test did not accept any prompts.
+
+A first automation attempt with no slides returned 0x80020009 from
+`SaveAs(path, 24)`. After a restart a separate test added one blank slide,
+saved the presentation, closed it and reopened it in the same process.
+That comparison also changed two optional arguments.
+
+The following checks varied the window argument to `Presentations.Add`,
+the number of slides and the optional third argument to `SaveAs`. The
+format was always 24 (PPTX). When supplied, the third argument was 0.
+
+| Creation call | Slides | SaveAs arguments | Outcome |
+| --- | ---: | ---: | --- |
+| Add(0) | 0 | 2 | Saved 29,599 bytes |
+| Add(0) | 1 | 2 | Saved 30,516 bytes |
+| Add(0) | 0 | 3 | Saved 29,583 bytes |
+| Add(0) | 1 | 3 | Saved 30,505 bytes |
+| Add() | 0 | 2 | Saved 29,788 and 29,775 bytes in two boots. A second Add failed in both. |
+| Add() | 0 | 3 | Saved 29,781 bytes. Quit failed. |
+| Add() | 1 requested | 2 or 3 planned | Slides.Add failed in both boots before SaveAs. |
+
+The four Add(0) cases shared one process and the probe exited with 0.
+The other five probes returned 6 twice, 10 once and 21 twice. The [failing calls](https://github.com/brianmayclone/anyos/issues/2674)
+reported 0x80048240 through the Automation exception record.
+A privacy prompt was visible in one capture. Its role remains unconfirmed.
+All seven saved archives passed CRC checks and contained parseable
+presentation XML and the expected number of slide XML files. There
+was no manual editing or visual comparison of slide content.
+
 ## Current desktop results
 
 **Word reaches the document window.** The German x64 build displays a blank page,
@@ -14,8 +97,8 @@ failed to open. Editing and saving a document remain unverified.
 
 [![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
 
-The original installer installs Word, Excel, PowerPoint and Outlook with
-Click-to-Run. All four start in German and show their complete windows in the
+In an earlier deployment, the original installer installed Word, Excel,
+PowerPoint and Outlook with Click-to-Run. All four start in German and show their complete windows in the
 test VM. Word opens an empty document, Excel and PowerPoint reach their start
 pages, and Outlook shows the folders of a profile without an account. **Without
 a license Office does not edit**: it says so in a red bar, and Excel and
@@ -103,8 +186,8 @@ start. A package with one changed byte fails with `0x80096010`. Tests:
 
 ## Installation evidence
 
-The German offline installer published the application files. A launcher run
-reached **100%** and returned zero. Completion of all background work and
+In an earlier run, the German offline installer published the application
+files. A launcher run reached **100%** and returned zero. Completion of all background work and
 license activation remain unverified. The sections below also record earlier
 failures so that individual setup and startup regressions can be reproduced.
 
@@ -489,6 +572,14 @@ milliseconds to limit a call, or use zero or `INFINITE` to remove the limit.
 Run both executables built by `tests/compat/build-pe-rpc-timeout.sh rpc32.exe rpc64.exe`
 under WXE. Exit zero verifies nested dispatch, cancellation and reuse
 of a binding while a late reply is pending.
+
+The same [test](../../tests/compat/windows_rpc_timeout.c) checks
+[`RpcBindingCopy`](https://github.com/brianmayclone/anyos/issues/2662).
+The copied client binding has its own handle and keeps the local endpoint,
+authentication service and timeout. The test changes one binding and frees
+it, then calls the server through the other. It checks both release orders.
+The server checks whether the call uses WINNT authentication. This test
+does not cover network RPC or deployment of Microsoft 365.
 
 For [`RpcServerRegisterIf3`](https://github.com/brianmayclone/anyos/issues/466)
 the kernel captures the interface descriptor during registration and
@@ -1029,6 +1120,38 @@ and remembers the name of a key under the result. With consecutive numbers it
 mixed up `Office` and `Office\Common`, and the programs did not find the
 installed language.
 
+## Program folder registry values
+
+For [#2484](https://github.com/brianmayclone/anyos/issues/2484), build
+`bash tests/compat/build-pe-program-folders.sh dir32.exe dir64.exe`.
+Run `wxe setup` followed by both programs with `wxe run`. Each opens both
+views of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion`, enumerates
+the reported number of values and expects error 259 at the next index.
+The [probe](../../tests/compat/windows_program_folders.c) requires each
+of these six names exactly once. It queries each by name and checks
+`REG_SZ`, the byte count including the UTF-16 terminator and the full path.
+
+| Values | 32-bit view | 64-bit view |
+| --- | --- | --- |
+| ProgramFilesDir and CommonFilesDir | Program Files (x86) | Program Files |
+| ProgramFilesDir (x86) and CommonFilesDir (x86) | Program Files (x86) | Program Files (x86) |
+| ProgramW6432Dir and CommonW6432Dir | Program Files | Program Files |
+
+All paths start at `C:\`. The Common values append `\Common Files`.
+
+On 29 December 2026 both programs exited 0 in two offline overlays on
+clean 0.6.8375 (`6fe6ecbe7f40`). The first had only the test programs.
+The second also contained four legacy value files before the first boot.
+To reproduce it, under `/System/var/wxe/drive_c/Windows/WXERegistry`
+use both `800000023` and `800000026` with the subdirectory
+`KSOFTWARE/KMicrosoft/KWindows/KCurrentVersion`. In each, create
+`VProgramFilesDir~0020(x86)` and `VCommonFilesDir~0020(x86)` with literal
+parentheses. Each file contains a little-endian 32-bit type 1 followed
+by the corresponding NUL-terminated UTF-16LE x86 path. The kernel reported
+eight keys and four values imported with none left behind. The result
+covers this synthetic migration and subsequent queries. It does not
+establish that a Microsoft 365 update completes.
+
 ## Class registrations a program checks at its start
 
 Excel reads the server path below `HKEY_CLASSES_ROOT` with read and write
@@ -1152,6 +1275,51 @@ OLE Automation.
   It learns about these programs through `IExternalConnection`.
 
 Test: `tests/compat/windows_automation_strings.c`.
+
+### Reopen a presentation from independent clients (#2679)
+
+Use a disposable offline guest with PowerPoint installed and no open Office
+sessions. Each client calls `Application.Quit`. Build the PE32+ client on
+the host with `tests/compat/build-pe-powerpoint-open.sh build/open2679.exe`.
+Place it at `/System/bin/open2679.exe` in the guest and put a known good
+one-slide presentation at `C:\Windows\Temp\reopen.pptx`.
+
+Run both clients in a single guest shell command to minimize the gap.
+
+```sh
+wxe run --status /System/bin/open2679.exe && wxe run --status /System/bin/open2679.exe
+```
+
+After the first PowerPoint process exits, run one client as a control.
+
+```sh
+wxe run --status /System/bin/open2679.exe
+```
+
+Each client should open the presentation read-only without a window,
+close it, quit and exit with 0. Check the three client exits and
+the separate `POWERPNT.EXE` launches in the serial log. Exit 17 alone is
+ambiguous. The failing Open call in #2679 produces both
+`ppt-open Open 80020009` and `ppt-open scode 80004005`.
+
+On anyOS 0.6.8685 the same independent-client sequence failed with
+German x64 Office 16.0.18025.20140 and 16.0.20326.20498. The comparison
+used the same earlier client binary on both guests and a one-slide file
+saved by each Office version. The first client succeeded. The second
+failed on Open without a recorded PowerPoint launch. The control started
+a new PowerPoint process and succeeded without rebooting.
+
+A separate diagnostic WXE build traced class registration and activation
+on 16.0.20326.20498. After Quit returned and the first client exited,
+the same PowerPoint process accepted a second activation through its
+still registered multiple-use class factory. It created the dispatch
+interface successfully. Open failed about 4.7 seconds before PowerPoint
+revoked that registration. No running object table lookup was recorded.
+
+In the successful control, PowerPoint revoked the registration before
+the second client started. A new process served the request while the
+previous process was still alive. The trace does not explain why Open
+failed inside PowerPoint during shutdown.
 
 ### Courier New in Word, Excel and PowerPoint
 

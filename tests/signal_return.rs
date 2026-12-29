@@ -88,7 +88,7 @@ fn get_cpu_id() -> usize {
     CPU.get()
 }
 mod accessors {
-    pub fn pinned_current_tid() -> u32 {
+    pub fn current_tid() -> u32 {
         super::tid(super::current_index(super::get_cpu_id()))
     }
 }
@@ -155,6 +155,7 @@ struct Thread {
     priority: u8,
     sleep_remaining: u32,
     parent_tid: u32,
+    parent_poll_tid: u32,
     wake_at_tick: Option<u32>,
     exit_waiter_tid: Option<u32>,
     signal_wait: u64,

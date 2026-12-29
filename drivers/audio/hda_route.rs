@@ -41,6 +41,23 @@ pub(super) const INPUT_AMP: u32 = 0x0D;
 pub(super) const CONNECTION_COUNT: u32 = 0x0E;
 pub(super) const OUTPUT_AMP: u32 = 0x12;
 
+/// Report the advertised D0/D3 pair only. This does not establish that
+/// streams, commands or the codec route are ready for a power transition.
+/// A missing reply leaves the command ring unsafe for subsequent verbs.
+/// An invalid but consumed response only makes the capabilities unknown.
+pub(crate) fn idle_support(codec: &mut impl Codec, group: u16) -> Result<Option<(u32, bool)>, ()> {
+    if !(1..=127).contains(&group) {
+        return Ok(None);
+    }
+    let states = codec.command(group, GET_PARAM | 0x0f).ok_or(())?;
+    // D0..D3cold plus S3D3cold, clock stop and enhanced power states.
+    if states & !0xe000_001f != 0 {
+        return Ok(None);
+    }
+    let required = (1 << 0) | (1 << 3);
+    Ok(Some((states, states & required == required)))
+}
+
 // Widget capabilities
 pub(super) const HAS_INPUT_AMP: u32 = 1 << 1;
 pub(super) const HAS_OUTPUT_AMP: u32 = 1 << 2;

@@ -280,6 +280,10 @@ pub(in crate::js) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: Stri
     let nid = this_node_id(vm);
     if name == "value" && has_own_value(vm, nid) {
         let default = crate::js::live_attribute(vm, nid, "value");
+        let text = value.to_js_string();
+        if reflected_get(vm, "value".into()).to_js_string() != text {
+            input_selection::changed_value(&vm.current_this, &text);
+        }
         detach_value(&vm.current_this, default);
     }
     vm.current_this

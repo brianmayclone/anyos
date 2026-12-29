@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libprint = { path = "../libprint", optional = true }
 anyos_std = { path = "../stdlib" }
 libdns = { path = "../libdns" }
 libanyui_client = { path = "../libanyui_client" }
@@ -23,8 +24,9 @@ p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"
 libpixel = { path = "../libpixel" }
 
 [features]
+printing = ["dep:libprint"]
 debug_surf = []
-host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libwasm/host", "libdns/host", "libtls/host"]
+host = ["libprint?/host", "anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libwasm/host", "libdns/host", "libtls/host"]
 
 [lib]
 name = "libwebview"

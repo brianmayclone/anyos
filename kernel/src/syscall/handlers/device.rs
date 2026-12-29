@@ -193,6 +193,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 authorization::spend(action);
                 result as u32
             }
+            0x071c => graphics_trial(arg),
             0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },
@@ -345,4 +346,34 @@ pub fn sys_set_dll_u32(dll_base_lo: u32, offset: u32, value: u32) -> u32 {
     } else {
         (-22i32) as u32 // EINVAL
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn graphics_trial(arg: u64) -> u32 {
+    use crate::{drivers::module::graphics_trial, syscall::handlers::authorization};
+    let Some(req) = copy_user_bytes(arg, 12, 12) else { return (-14i32) as u32; };
+    let at = [req[0], req[1], req[2]];
+    let number = u64::from_le_bytes(req[4..12].try_into().unwrap());
+    let (action, cancel) = match req[3] {
+        0 if number == 0 && at == [0; 3] => {
+            let (at, state, number) = match graphics_trial::status() {
+                Ok(Some(fields)) => fields,
+                Ok(None) => return 0,
+                Err(code) => return code as u32,
+            };
+            let mut out = [0; 12];
+            out[..3].copy_from_slice(&at);
+            out[3] = state;
+            out[4..].copy_from_slice(&number.to_le_bytes());
+            return if copy_to_user_bytes(arg, &out, 12) { state as u32 } else { (-14i32) as u32 };
+        }
+        1 if number == 0 => (authorization::INSTALL_DRIVER, None),
+        2 if number != 0 => (authorization::REMOVE_DRIVER, Some(number)),
+        _ => return (-22i32) as u32,
+    };
+    let subject = alloc::format!("i915-Test-{:02x}-{:02x}-{}-{:016x}", at[0], at[1], at[2], number);
+    if !authorization::driver_change(action, &subject) { return (-13i32) as u32; }
+    let result = graphics_trial::change(at, cancel);
+    authorization::spend(action);
+    result.err().unwrap_or(0) as u32
 }

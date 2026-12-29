@@ -39,6 +39,54 @@ static __declspec(noinline) int test_realized_background(D2Object *ctx, D2Object
     return !D2_DROP(fill);
 }
 
+// The 4x2 bitmap covers 2x1 DIPs. Each 2x2 block has a single color so
+// the result does not depend on tie breaking for nearest-neighbor sampling.
+static int test_image_dpi(D2Object *ctx, D2Object *tex, D2Object *read, D2Object *immediate) {
+    static const unsigned pixels[] = {
+        0xffff0000,0xffff0000,0xff0000ff,0xff0000ff,
+        0xffff0000,0xffff0000,0xff0000ff,0xff0000ff
+    };
+    static const struct {
+        unsigned format, alpha;
+        float xdpi, ydpi;
+        unsigned options, padding;
+        void *color_context;
+    } props = {87,1,192,192,0,0,NULL};
+    D2Object *image;
+    D2Size size = {4,2};
+    D2_FN(ctx,80,void,unsigned)(ctx,0);
+    D2_FN(ctx,51,void,float,float)(ctx,96,96);
+    if (D2_FN(ctx,57,unsigned,D2Size,const void *,unsigned,const void *,D2Object **)
+            (ctx,size,pixels,16,&props,&image)) return 0;
+    float x = 0, y = 0;
+    D2_FN(image,7,void,float *,float *)(image,&x,&y);
+    if (x != 192 || y != 192) return 0;
+    void (*draw)(D2Object *,D2Object *,const float *,const float *,unsigned,unsigned) =
+        D2_FN(ctx,83,void,D2Object *,const float *,const float *,unsigned,unsigned);
+    D2_BEGIN(ctx);
+    D2_FN(ctx,47,void,const float *)(ctx,(const float[]){0,1,0,1});
+    draw(ctx,image,NULL,NULL,0,0);
+    draw(ctx,image,(const float[]){1,2},(const float[]){1,0,2,1},0,0);
+    D2_DROP(image);
+    if (D2_END(ctx,NULL,NULL)) return 0;
+
+    D2_FN(immediate,47,void,D2Object *,D2Object *)(immediate,read,tex);
+    struct { unsigned *data; unsigned pitch, depth; } view;
+    if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
+            immediate,read,0,1,0,&view)) return 0;
+    int ok = view.data && view.pitch >= 12 && !(view.pitch & 3);
+    static const unsigned expected[] = {
+        0xffff0000,0xff0000ff,0xff00ff00,
+        0xff00ff00,0xff00ff00,0xff00ff00,
+        0xff00ff00,0xff0000ff,0xff00ff00
+    };
+    for (unsigned row = 0; ok && row < 3; ++row)
+        for (unsigned col = 0; col < 3; ++col)
+            if (view.data[row * (view.pitch / 4) + col] != expected[row * 3 + col]) ok = 0;
+    D2_FN(immediate,15,void,D2Object *,unsigned)(immediate,read,0);
+    return ok;
+}
+
 static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned surface_id[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
     static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
@@ -235,9 +283,6 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     D2_DROP(peer);
     D2_DROP(shared);
     if (D2_END(ctx,NULL,NULL) != 0x88990015) return 0;
-    D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
-    D2_DROP(surface);
-    if (D2_DROP(ctx)) return 0;
     desc[7] = 3;
     desc[8] = 0;
     desc[9] = 0x20000;
@@ -254,6 +299,10 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
         view.data[2 * (view.pitch / 4)] != 0xff403f80)
         return 0;
     D2_FN(immediate,15,void,D2Object *,unsigned)(immediate, read, 0);
+    if (!test_image_dpi(ctx,tex,read,immediate)) return 0;
+    D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
+    D2_DROP(surface);
+    if (D2_DROP(ctx)) return 0;
     D2_DROP(immediate);
     D2_DROP(read);
     D2_DROP(tex);
@@ -729,21 +778,41 @@ int test_d2d(int visible) {
         if (!ext_w || !ext_a || !indices || !background || !bk_mode ||
             background(canvas,0x3366aa) == ~0u || !bk_mode(canvas,1) ||
             !ext_w(canvas,0,0,2,whole,0,0,0) || pixel(canvas,159,127) != 0x3366aa) return 2466;
+        uintptr_t (*current_object)(uintptr_t,unsigned) = GetProcAddress(gdi,"GetCurrentObject");
+        unsigned (*get_text)(uintptr_t) = GetProcAddress(gdi,"GetTextColor");
+        unsigned (*get_align)(uintptr_t) = GetProcAddress(gdi,"GetTextAlign");
+        unsigned (*get_bg)(uintptr_t) = GetProcAddress(gdi,"GetBkColor");
+        int (*get_mode)(uintptr_t) = GetProcAddress(gdi,"GetBkMode");
+        if (!current_object || !get_text || !get_align || !get_bg || !get_mode) return 2470;
+        uintptr_t selected_font = current_object(canvas,6);
+        unsigned text_color = get_text(canvas), alignment = get_align(canvas);
+        if (!selected_font || text_color == ~0u || alignment == ~0u) return 2470;
         uint16_t ids[2];
         int advances[] = {50,0,30,0};
         if (indices(canvas,wide,2,ids,0) != 2 ||
             !ext_w(canvas,3,0,0x2014,clip,ids,2,advances) ||
             !ext_a(canvas,3,32,4,clip,ansi,2,advances) ||
             ext_w(canvas,0,0,4,NULL,wide,2,0)) return 2467;
-        unsigned second = 0;
+        if (!ext_w(canvas,100,0,4,clip,wide,2,0)) return 2469;
+        if (current_object(canvas,6) != selected_font || current_object(canvas,7) != sheet ||
+            get_text(canvas) != text_color || get_align(canvas) != alignment ||
+            get_bg(canvas) != 0x3366aa || get_mode(canvas) != 1) return 2471;
+        // Outside the old clip, draw each character at its explicit advance.
+        // Compare both extended runs with these independent TextOutW pixels.
+        if (!text_w(canvas,3,64,wide,1) || !text_w(canvas,53,64,wide+1,1)) return 2472;
+        unsigned first_ink = 0, second_ink = 0;
         for (int y = 0; y < 32; ++y)
-            for (int x = 0; x < 100; ++x) {
-                unsigned c = pixel(canvas,x,y);
-                if (c != pixel(canvas,x,y+32)) return 2468;
-                if (x >= 53 && c != 0x3366aa) ++second;
+            for (int x = 0; x < 160; ++x) {
+                unsigned reference = pixel(canvas,x,y+64);
+                if (reference == ~0u || pixel(canvas,x,y) != reference ||
+                    pixel(canvas,x,y+32) != reference) return 2473;
+                if (x >= 100 && reference != 0x3366aa) return 2474;
+                if (reference != 0x3366aa) {
+                    if (x < 53) ++first_ink;
+                    else ++second_ink;
+                }
             }
-        if (!second || !ext_w(canvas,100,0,4,clip,wide,2,0) ||
-            pixel(canvas,103,10) != 0x3366aa || !text_w(canvas,110,80,wide,2)) return 2469;
+        if (!first_ink || !second_ink) return 2475;
         int (*mode)(uintptr_t) = GetProcAddress(gdi, "GetGraphicsMode");
         int (*change)(uintptr_t,int) = GetProcAddress(gdi, "SetGraphicsMode");
         int (*get)(uintptr_t,float *) = GetProcAddress(gdi, "GetWorldTransform");

@@ -12,6 +12,7 @@ const MOST_MEMORY: usize = 64 << 20;
 #[derive(Default)]
 pub struct Connection {
     greeted: bool,
+    broker: Option<crate::Broker>,
     pages: BTreeMap<u32, Page>,
 }
 
@@ -19,7 +20,17 @@ fn sizes(width: u32, height: u32) -> bool {
     (1..=LARGEST).contains(&width) && (1..=LARGEST).contains(&height) && picture::bytes(&picture::layout(0, width, height)) <= MOST_MEMORY
 }
 
+// An omitted type defaults to HTML. The protocol already supplies UTF-8 text.
+fn html(mime: &str) -> bool {
+    mime.is_empty() || mime.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/html")
+}
+
 impl Connection {
+    /// Only the embedding process can supply this callback, never a client frame.
+    pub fn with_broker(broker: crate::Broker) -> Self {
+        Self { broker: Some(broker), ..Self::default() }
+    }
+
     /// An error ends the connection.
     pub fn receive(&mut self, frame: &Frame, out: &mut Vec<Frame>) -> Result<(), Broken> {
         let request = Request::read(frame)?;
@@ -59,7 +70,9 @@ impl Connection {
             Request::Close(_) => {
                 self.pages.remove(&frame.view);
             }
-            Request::LoadText(text) => page.load(&text),
+            Request::LoadText(text) if html(&text.mime) => page.load(&text.text, &text.base, true, self.broker),
+            Request::LoadStatic(text) if html(&text.mime) => page.load(&text.text, &text.base, false, None),
+            Request::LoadText(_) | Request::LoadStatic(_) => out.push(answer(Unsupported {}.into())),
             Request::Resize(new) => {
                 if !sizes(new.width, new.height) {
                     return Err(Broken);
@@ -70,6 +83,7 @@ impl Connection {
                     out.push(answer(Unsupported {}.into()));
                 }
             }
+            Request::WatchNavigation(watch) => page.watch_navigation(watch.enabled),
             Request::Pointer(event) => page.pointer(&event),
             Request::Scroll(scroll) => page.scroll(&scroll),
             Request::RunScript(script) => out.push(answer(page.script(&script.source).into())),

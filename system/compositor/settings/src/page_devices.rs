@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use anyos_std::i18n;
 use anyos_std::sys;
 use libanyui_client as ui;
+use libdevices::products::{self, Gap};
 use ui::Widget;
 
 use crate::layout;
@@ -128,10 +129,12 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
         count.set_text_color(layout::text_dim());
         row.add(&count);
 
+        let pci = sys::pci_devices().unwrap_or_default();
         let mut details = Vec::new();
         for &gt in GROUP_ORDER {
             let group: Vec<&DeviceInfo> = devices.iter().filter(|d| d.dev_type.min(10) == gt).collect();
             if group.is_empty() { continue; }
+            let names: Vec<String> = group.iter().map(|d| device_name(d, &pci)).collect();
             let title = format!("{}   ·   {}", i18n::t(type_name(gt)), group.len());
             layout::section_title(&panel, &title);
             let card = layout::build_auto_card(&panel);
@@ -140,19 +143,11 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
                 let monitor = if gt == DEV_MONITOR { sys::monitor_info(i as u32) } else { None };
                 let (name, description) = match &monitor {
                     Some(info) => monitor_description(info, i as u32),
-                    None => device_description(&group, i),
+                    None => (numbered(&names, i), driver_text(device)),
                 };
                 let icon = if device_title(device) == "Mouse" { "mouse" } else { type_icon(gt) };
                 device_row(&card, icon, &name, &description);
-                let path = ui::Label::new(&format!("{}    ·    {}", device.path, device.driver));
-                path.set_dock(ui::DOCK_TOP);
-                path.set_size(420, 20);
-                path.set_margin(58, 0, 18, 8);
-                path.set_font_size(12);
-                path.set_text_color(layout::text_dim());
-                path.set_visible(false);
-                details.push(path.id());
-                card.add(&path);
+                details.push(technical_row(&card, &format!("{}    ·    {}", device.path, device.driver)));
                 if let Some(info) = monitor {
                     if info.has_edid != 0 {
                         let extra = ui::Card::new();
@@ -167,35 +162,57 @@ pub fn build(parent: &ui::ScrollView, watch: &mut Option<MediaWatch>) -> u32 {
                 }
             }
         }
+        without_driver(&panel, &pci, &mut details);
         toggle.on_checked_changed(move |event| {
             for &id in &details {
                 ui::Control::from_id(id).set_visible(event.checked);
             }
         });
     }
-    unmatched_pci(&panel);
     parent.add(&panel);
     panel.id()
 }
 
-/// The boot catalogue reports unique PCI identifiers, not device instances.
-/// Keep it separate from the live list of registered drivers.
-fn unmatched_pci(panel: &ui::View) {
-    let len = sys::sysinfo(8, &mut []) as usize;
-    if len == 0 || len > 64 * 1024 || len % 8 != 0 { return; }
-    let mut bytes = alloc::vec![0u8; len];
-    if sys::sysinfo(8, &mut bytes) as usize != len { return; }
-    layout::section_title(panel, i18n::t("No matching PCI driver"));
-    let card = layout::build_auto_card(panel);
-    for (i, row) in bytes.chunks_exact(8).take(32).enumerate() {
-        if i != 0 { layout::build_separator(&card); }
-        let vendor = u16::from_le_bytes([row[0], row[1]]);
-        let product = u16::from_le_bytes([row[2], row[3]]);
-        let title = format!("PCI · {:04X}:{:04X}", vendor, product);
-        let description = format!("{} {:02X}:{:02X}:{:02X} · {} {:02X}",
-            i18n::t("Class"), row[4], row[5], row[6], i18n::t("Revision"), row[7]);
-        device_row(&card, "cpu", &title, &description);
+/// Devices without a driver: first those that people may miss, then those that
+/// need none.
+fn without_driver(panel: &ui::View, pci: &[sys::PciDeviceInfo], details: &mut Vec<u32>) {
+    let (quiet, missing): (Vec<_>, Vec<_>) = pci.iter()
+        .filter_map(|p| Some((p, products::gap(p)?)))
+        .partition(|(_, gap)| matches!(gap, Gap::NotNeeded | Gap::NotUsed));
+    for (title, rows) in [("Without a matching driver", missing), ("Work without a driver", quiet)] {
+        if rows.is_empty() { continue; }
+        layout::section_title(panel, i18n::t(title));
+        let card = layout::build_auto_card(panel);
+        let names: Vec<String> = rows.iter().map(|(p, _)| products::name(p)).collect();
+        for (i, (p, gap)) in rows.iter().enumerate() {
+            if i != 0 { layout::build_separator(&card); }
+            let hint = i18n::t(match gap {
+                Gap::NotNeeded => "No driver needed",
+                Gap::NotUsed => "Not used by anyOS",
+                Gap::SwitchedOff => "The NVIDIA driver is still switched off in this version.",
+                Gap::Thunderbolt => "Thunderbolt devices are not supported yet.",
+                Gap::Failed => "The driver could not start this device.",
+                Gap::Unsupported => "Not supported yet",
+            });
+            let icon = if p.class[0] == 3 { type_icon(DEV_DISPLAY) } else { "cpu" };
+            device_row(&card, icon, &numbered(&names, i), hint);
+            details.push(technical_row(&card, &format!("PCI {:04X}:{:04X}    ·    {} {:02X}:{:02X}:{:02X}    ·    {} {:02X}",
+                p.vendor, p.product, i18n::t("Class"), p.class[0], p.class[1], p.class[2], i18n::t("Revision"), p.revision)));
+        }
     }
+}
+
+/// A line below a device that only "Technical details" shows
+fn technical_row(card: &ui::Card, text: &str) -> u32 {
+    let label = ui::Label::new(text);
+    label.set_dock(ui::DOCK_TOP);
+    label.set_size(420, 20);
+    label.set_margin(58, 0, 18, 8);
+    label.set_font_size(12);
+    label.set_text_color(layout::text_dim());
+    label.set_visible(false);
+    card.add(&label);
+    label.id()
 }
 
 fn device_row(card: &ui::Card, symbol: &'static str, title: &str, subtitle: &str) {
@@ -239,22 +256,31 @@ fn device_title(device: &DeviceInfo) -> &'static str {
     }
 }
 
-/// Name and driver. Only devices with the same name are counted.
-fn device_description(group: &[&DeviceInfo], index: usize) -> (String, String) {
-    let device = group[index];
-    let title = device_title(device);
-    let same = |devices: &[&DeviceInfo]| devices.iter().filter(|d| device_title(d) == title).count();
-    let name = if same(group) > 1 {
-        format!("{} {}", i18n::t(title), same(&group[..=index]))
+/// The name of the PCI device behind it, or else what it is
+fn device_name(device: &DeviceInfo, pci: &[sys::PciDeviceInfo]) -> String {
+    match pci.iter().find(|p| p.path == device.path) {
+        Some(p) => products::name(p),
+        None => String::from(i18n::t(device_title(device))),
+    }
+}
+
+/// Only devices with the same name are counted.
+fn numbered(names: &[String], index: usize) -> String {
+    let name = &names[index];
+    let same = |names: &[String]| names.iter().filter(|n| *n == name).count();
+    if same(names) > 1 {
+        format!("{} {}", name, same(&names[..=index]))
     } else {
-        String::from(i18n::t(title))
-    };
-    let driver = if device.driver.is_empty() || device.driver.eq_ignore_ascii_case("unknown") {
+        name.clone()
+    }
+}
+
+fn driver_text(device: &DeviceInfo) -> String {
+    if device.driver.is_empty() || device.driver.eq_ignore_ascii_case("unknown") {
         String::from(i18n::t("No driver information"))
     } else {
         device.driver.clone()
-    };
-    (name, driver)
+    }
 }
 
 fn monitor_description(info: &sys::MonitorInfoFlat, index: u32) -> (String, String) {

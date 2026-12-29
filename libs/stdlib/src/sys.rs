@@ -730,17 +730,32 @@ pub use crate::keys::*;
 // Thermal sensors
 // =========================================================================
 
-/// Raw entry returned by [`thermal_read_raw`].
+/// Raw entry returned by [`thermal_read`].
 ///
 /// Layout matches the kernel ABI (8 bytes per entry):
-/// - `src_type`: 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor
-/// - `src_id`:   core index or SMBus address
+/// - `src_type`: 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor, 6=Nvme, 7=AcpiZone, 8=GraphicsCard
+/// - `src_id`:   core index, SMBus address or NVMe disk number
 /// - `temp_x10`: temperature in 0.1 °C units (signed)
 #[derive(Debug, Clone, Copy)]
 pub struct ThermalEntry {
     pub src_type: u8,
     pub src_id: u8,
     pub temp_x10: i32,
+}
+
+impl ThermalEntry {
+    /// Name to translate, and the number of the sensor if there can be several
+    pub fn label(&self) -> (&'static str, Option<u8>) {
+        match self.src_type {
+            0 | 1 | 5 => ("Processor", None),
+            2 | 3 => ("Board sensor", Some(self.src_id)),
+            4 => ("Chipset", None),
+            6 => ("NVMe disk", Some(self.src_id)),
+            7 => ("Firmware sensor", Some(self.src_id.saturating_add(1))),
+            8 => ("Graphics card", Some(self.src_id.saturating_add(1))),
+            _ => ("Other sensor", Some(self.src_id)),
+        }
+    }
 }
 
 /// Read all registered thermal sensors.

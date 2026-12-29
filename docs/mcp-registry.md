@@ -164,6 +164,10 @@ it in `/System/bin/pimtest` **only in a disposable test image**. Run
 The host boots an offline snapshot and checks the expected app identity
 before accepting each first-run permission dialog.
 
+The client first starts `mailmcpd` directly and requires exit status 1.
+Failure to start the executable fails the test. The client then starts
+System MCP and verifies that `mail_recent` returns an empty inbox.
+
 The client activates the Contacts app's built-in sample action through
 `ui_invoke`, searches the sample address and reads the resulting contact by
 ID. It creates a local-only mailbox, verifies its visible folder tree,

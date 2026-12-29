@@ -19,6 +19,7 @@
 
 mod broadcasts;
 mod callbacks;
+pub(crate) mod deferred;
 pub(crate) mod damage;
 pub(crate) mod drag;
 mod drawing;
@@ -44,6 +45,7 @@ use crate::event_loop::callbacks::{
 use crate::event_loop::damage::collect_damage;
 use crate::event_loop::drag::finish_drag;
 use crate::event_loop::drawing::{advance_motion, draw_popup, draw_window, lay_out};
+pub(crate) use focus::accepts_input;
 use crate::event_loop::focus::blink;
 use crate::event_loop::menus::menu_events;
 use crate::event_loop::mouse::continue_scrolling;
@@ -73,8 +75,14 @@ pub(crate) fn destroy_window(id: ControlId) {
 /// or the next timer fires. VSync back-pressure uses a shorter timeout.
 pub fn run() {
     loop {
-        if run_once() == 0 {
+        let mut resume = false;
+        if run_frame(&mut resume) == 0 {
             break;
+        }
+
+        // libcompositor may already hold the next key outside the IPC queue.
+        if resume || crate::state().deferred.ready() {
+            continue;
         }
 
         // Compute time until next timer fires
@@ -128,6 +136,10 @@ pub fn run() {
 
 /// Process one frame of events + rendering. Returns 1 if windows remain, 0 if done.
 pub fn run_once() -> u32 {
+    run_frame(&mut false)
+}
+
+fn run_frame(resume: &mut bool) -> u32 {
     let mut pending_cbs: Vec<PendingCallback> = Vec::new();
     let mut windows_to_close: Vec<ControlId> = Vec::new();
 
@@ -155,15 +167,29 @@ pub fn run_once() -> u32 {
 
     // Drain the pending and live events once, then dispatch per window.
     let mut all_events: Vec<[u32; 5]> = Vec::new();
-    {
+    deferred::start_frame(st);
+    if let Some(key) = deferred::take(st) {
+        all_events.push(key);
+        *resume = true;
+    } else {
         let mut tmp = [0u32; 5];
         while compositor::poll_any_event(st.channel_id, st.sub_id, &mut tmp) {
+            if deferred::hold(st, &tmp) {
+                tmp = [0; 5];
+                continue;
+            }
             // The compositor acknowledges an explicit exit with a reply.
             // Route it through the same window and surface restore as Alt+Enter.
             if tmp[0] == compositor::RESP_FULLSCREEN_EXITED {
                 tmp[0] = compositor::EVT_FULLSCREEN_EXIT;
             }
+            // Let the field's callback choose focus before reading the next key.
+            let boundary = keys::tab_boundary(st, &all_events, &tmp);
             all_events.push(tmp);
+            if boundary {
+                *resume = true;
+                break;
+            }
             tmp = [0u32; 5];
         }
     }

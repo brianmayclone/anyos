@@ -2,6 +2,60 @@
 use super::*;
 
 impl WebView {
+    /// Home and End belong to the nearest scrolling area around the focus.
+    pub(crate) fn scroll_to_edge(&mut self, target: usize, end: bool) {
+        use dom::Tag;
+        let Some(dom) = self.dom_val.as_ref() else { return };
+        if self.js_runtime.keyboard_target(dom) != Some(target) {
+            return;
+        }
+        let modal = dom.active_modal();
+        let mut node = Some(target);
+        let mut pane = None;
+        let mut inherit_editing = true;
+        while let Some(id) = node {
+            if matches!(dom.tag(id), Some(Tag::Input | Tag::Textarea | Tag::Select)) {
+                return;
+            }
+            if inherit_editing {
+                if let Some(value) = dom.attr(id, "contenteditable") {
+                    if value.is_empty() || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("plaintext-only") {
+                        return;
+                    }
+                    inherit_editing = !value.eq_ignore_ascii_case("false");
+                }
+            }
+            if pane.is_none() && !matches!(dom.tag(id), Some(Tag::Html | Tag::Body))
+                && self.resolved_styles_cache.get(id).is_some_and(|s| {
+                    matches!(s.overflow_y, style::OverflowVal::Auto | style::OverflowVal::Scroll)
+                })
+            {
+                if let Some(bx) = self.layout_root.as_ref().and_then(|root| overflow_box(root, id)) {
+                    if bx.scroll_limit() > 0 {
+                        pane = Some((id, bx.scroll_limit(), bx.scroll_left));
+                    }
+                }
+            }
+            if modal == Some(id) {
+                break;
+            }
+            node = dom.get(id).parent;
+        }
+        if let Some((id, limit, left)) = pane {
+            self.cancel_smooth_scroll(id);
+            self.set_scroll_offsets_for_node(id, if end { limit } else { 0 }, left);
+            self.refresh_overflow_positions();
+        } else if modal.is_none() {
+            if end {
+                self.complete_deferred_layout();
+            }
+            if self.total_height() > self.viewport_height() as i32 {
+                // The host clamps the request to the current viewport.
+                self.page_scroll_request = Some(if end { i32::MAX } else { 0 });
+            }
+        }
+    }
+
     /// Scroll the innermost vertical overflow region on the hit path. Only
     /// the topmost element participates, so a dialog shields the page below.
     pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {

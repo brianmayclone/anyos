@@ -275,6 +275,18 @@ impl Control for IconButton {
                 ix = ix.max(x + (w as i32 - iw - icon_text_gap - tw as i32) / 2);
             }
             let iy = y + (h as i32 - ih) / 2;
+            let tx = if b.style.trailing_icon {
+                let start = ix;
+                ix = x + w as i32 - iw - (start - x);
+                start
+            } else {
+                ix + iw + icon_text_gap
+            };
+            let caption_width = if b.style.trailing_icon {
+                (ix - icon_text_gap - tx).max(0) as u32
+            } else {
+                w.saturating_sub((tx - x) as u32)
+            };
 
             if !self.icon_pixels.is_empty() {
                 blit_alpha_opacity(
@@ -290,13 +302,13 @@ impl Control for IconButton {
                 crate::icons::draw_icon(surface, ix, iy, icon_id, icon_color);
             }
 
-            let tx = ix + iw + icon_text_gap;
+
             super::chrome::draw_caption(
                 surface,
                 &self.text_base,
                 tx,
                 y,
-                w.saturating_sub((tx - x) as u32),
+                caption_width,
                 h,
                 false,
                 text_color,

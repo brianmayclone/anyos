@@ -3,6 +3,28 @@ use crate::{events, lib, Control, Widget, KIND_TEXTFIELD};
 
 leaf_control!(TextField, KIND_TEXTFIELD);
 
+impl Control {
+    /// Ordered UTF-8 byte offsets, equal at the caret for an empty selection.
+    /// Returns None if the control is missing or is not a text field.
+    pub fn textfield_selection(&self) -> Option<(u32, u32)> {
+        let mut start = 0;
+        let mut end = 0;
+        let ok = (lib().textfield_get_selection)(self.id, &mut start, &mut end);
+        if ok != 0 {
+            Some((start, end))
+        } else {
+            None
+        }
+    }
+
+    /// Insert one printable character into the focused text field at its
+    /// caret or selection. Does not dispatch key or change callbacks.
+    /// Returns false if unavailable or if the field rejects the edit.
+    pub fn insert_textfield_char(&self, ch: char) -> bool {
+        lib().textfield_insert_char.is_some_and(|insert| insert(self.id, ch as u32) != 0)
+    }
+}
+
 impl TextField {
     pub fn new() -> Self {
         let id = (lib().create_control)(KIND_TEXTFIELD, core::ptr::null(), 0);
@@ -44,14 +66,14 @@ impl TextField {
     }
 
     pub fn selection(&self) -> Option<(u32, u32)> {
-        let mut start = 0;
-        let mut end = 0;
-        let ok = (lib().textfield_get_selection)(self.ctrl.id, &mut start, &mut end);
-        if ok != 0 {
-            Some((start, end))
-        } else {
-            None
-        }
+        self.ctrl.textfield_selection()
+    }
+
+    /// Reserve Tab and Shift+Tab for this field's key handler. Off by default.
+    /// Without an on_key_down handler, normal focus traversal still applies.
+    /// Returns false if the library lacks this option or the field is gone.
+    pub fn set_capture_tab(&self, enabled: bool) -> bool {
+        lib().textfield_set_capture_tab.is_some_and(|set| set(self.ctrl.id, enabled as u32) != 0)
     }
 
     pub fn set_password_mode(&self, enabled: bool) {

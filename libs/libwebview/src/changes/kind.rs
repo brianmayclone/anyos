@@ -14,6 +14,7 @@ impl WebView {
         for m in &self.js_runtime.mutations {
             match m {
                 js::DomMutation::SetCookie { .. }
+                | js::DomMutation::RememberRadioFocus { .. }
                 | js::DomMutation::FormSubmit { .. }
                 | js::DomMutation::ChooseFiles { .. }
                 | js::DomMutation::FormReset { .. } => {}

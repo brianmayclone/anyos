@@ -196,6 +196,7 @@ impl View<'_> {
                 }
             }
         }
+        crate::touch::field([x, y, w, 34], chosen, text, most);
         self.p.fill(x, y, w, 34, 8, 0x70000000);
         self.p.frame(x, y, w, 34, 8, 1.0, if chosen { ACCENT } else { 0x48FFFFFF });
         let dots: String = if hidden { text.chars().map(|_| '•').collect() } else { String::new() };

@@ -16,14 +16,7 @@ use libcompositor_client::{
 mod locked;
 mod panel;
 mod status;
-mod wireless;
-use wireless::{View, Wireless};
-
-#[cfg(not(netmon_test_radio))]
-use anyos_std::net as radio;
-#[cfg(netmon_test_radio)]
-#[path = "../../../../tests/wifi/panel_radio.rs"]
-mod radio;
+use libwifipanel::{self as wireless, View, Wireless};
 
 const ICON_ID: u32 = 1;
 const WIDTH: u32 = 320;
@@ -84,7 +77,7 @@ enum Action {
 struct Menu {
     lans: Vec<Adapter>,
     via_wifi: bool,
-    wifi: Wireless,
+    wifi: Wireless<ROWS>,
     /// Adapter whose addresses are shown
     details: Option<usize>,
     light: bool,

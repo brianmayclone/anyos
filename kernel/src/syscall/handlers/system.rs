@@ -694,6 +694,18 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             crate::drivers::awake::touch(buf_ptr as u32);
             0
         }
+        #[cfg(target_arch = "x86_64")]
+        25 => {
+            if buf_ptr == 0 || buf_size < 40 {
+                return u32::MAX;
+            }
+            let mut out = [0u8; 40];
+            let words = crate::arch::x86::power::monitor::status();
+            for (dst, word) in out.chunks_exact_mut(4).zip(words) {
+                dst.copy_from_slice(&word.to_le_bytes());
+            }
+            if copy_to_user_bytes(buf_ptr, &out, 40) { 40 } else { u32::MAX }
+        }
         _ => u32::MAX,
     }
 }
@@ -1276,7 +1288,7 @@ pub(crate) fn reboot_now() -> ! {
 }
 
 /// SYS_SET_SERIAL_VERBOSE (283): Enable or disable verbose serial output.
-/// arg1: 0 = disable (default, kernel-only output), 1 = enable (all driver/subsystem messages).
+/// 0 disables both, 1 enables verbosity, 3 enables both, 4 ends WXE details.
 /// 2 = only ask: returns 1 while it is enabled. Otherwise returns 0 on success.
 pub fn sys_set_serial_verbose(enable: u32) -> u32 {
     if enable == 2 {
@@ -1285,12 +1297,12 @@ pub fn sys_set_serial_verbose(enable: u32) -> u32 {
     if !super::authorization::existing_right() {
         return u32::MAX;
     }
-    let enabled = enable != 0;
-    crate::drivers::serial::set_verbose(enabled);
-    crate::serial_println!(
-        "kernel: serial verbose mode {}",
-        if enabled { "enabled" } else { "disabled" }
-    );
+    if matches!(enable, 0 | 3 | 4) {
+        crate::boot::WXE_TRACE.store(enable == 3, core::sync::atomic::Ordering::Relaxed);
+        if enable == 4 { return 0; }
+    }
+    crate::drivers::serial::set_verbose(enable != 0);
+    crate::serial_println!("kernel: serial verbose mode {}", if enable != 0 { "enabled" } else { "disabled" });
     0
 }
 

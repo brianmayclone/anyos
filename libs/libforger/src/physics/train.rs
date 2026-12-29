@@ -585,11 +585,16 @@ impl Rails {
             i += 1;
         }
         self.trains.retain(|t| !t.cars.is_empty());
+        self.refresh_view();
+        lost
+    }
+
+    /// Show a newly loaded train before the first simulation step.
+    pub fn refresh_view(&mut self) {
         self.seen.clear();
         for t in &self.trains {
             self.seen.extend(t.cars.iter().map(|c| c.see(t.speed)));
         }
-        lost
     }
 
     /// Vehicles without a rail below come off, the others stay.

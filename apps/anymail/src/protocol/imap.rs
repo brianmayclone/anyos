@@ -6,8 +6,7 @@ use super::tcp_stream::{ConnError, TcpStream};
 use crate::mail::message::{
     MessageSummary, FLAG_ANSWERED, FLAG_DELETED, FLAG_DRAFT, FLAG_FLAGGED, FLAG_SEEN,
 };
-use crate::mail::rfc2047;
-use crate::mail::rfc2822;
+use crate::mail::mime;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -181,37 +180,20 @@ impl ImapClient {
 
     /// List folders.
     pub fn list_folders(&mut self) -> Result<Vec<ImapFolder>, ImapError> {
-        let (untagged, _) = self.command_full("LIST \"\" \"*\"")?;
-        let mut folders = Vec::new();
-
-        for line in &untagged {
-            if let Some(folder) = parse_list_response(line) {
-                folders.push(folder);
-            }
-        }
-
-        // Sort: INBOX first, then alphabetically
+        let mut folders = self.checked_lines(r#"LIST "" "*""#, parse_list_response)?;
         folders.sort_by(|a, b| {
-            if a.special_use == SpecialUse::Inbox {
-                return core::cmp::Ordering::Less;
-            }
-            if b.special_use == SpecialUse::Inbox {
-                return core::cmp::Ordering::Greater;
-            }
-            a.name.cmp(&b.name)
+            (a.special_use != SpecialUse::Inbox, &a.name)
+                .cmp(&(b.special_use != SpecialUse::Inbox, &b.name))
         });
-
         Ok(folders)
     }
 
     /// Select a folder (makes it the current folder for operations).
     pub fn select(&mut self, folder: &str) -> Result<FolderStatus, ImapError> {
         let cmd = alloc::format!("SELECT \"{}\"", escape_imap(folder));
-        let (untagged, tagged) = self.command_full(&cmd)?;
-
-        if tagged.contains("NO") || tagged.contains("BAD") {
-            return Err(ImapError::ServerError(tagged));
-        }
+        // A new SELECT deselects the previous mailbox even if it fails.
+        self.selected_folder = None;
+        let untagged = self.checked_lines(&cmd, |_, line| Ok(Some(line)))?;
 
         let mut status = FolderStatus {
             exists: 0,
@@ -222,16 +204,29 @@ impl ImapClient {
         };
 
         for line in &untagged {
-            if line.contains("EXISTS") {
-                status.exists = extract_number(line);
-            } else if line.contains("RECENT") {
-                status.recent = extract_number(line);
-            } else if line.contains("UNSEEN") {
-                status.unseen = extract_number(line);
-            } else if line.contains("UIDVALIDITY") {
-                status.uid_validity = extract_bracket_number(line, "UIDVALIDITY");
-            } else if line.contains("UIDNEXT") {
-                status.uid_next = extract_bracket_number(line, "UIDNEXT");
+            let mut fields = line.split_ascii_whitespace();
+            let (Some("*"), Some(kind), Some(key)) = (fields.next(), fields.next(), fields.next()) else {
+                continue;
+            };
+            if let Ok(count) = kind.parse::<u32>() {
+                if key.eq_ignore_ascii_case("EXISTS") {
+                    status.exists = count;
+                } else if key.eq_ignore_ascii_case("RECENT") {
+                    status.recent = count;
+                }
+            } else if kind.eq_ignore_ascii_case("OK") {
+                // Only bracketed response codes have meaning here. Ignore
+                // numbers and keywords in the server's explanatory text.
+                let Some(value) = fields.next().and_then(|v| v.strip_suffix(']')?.parse().ok()) else {
+                    continue;
+                };
+                if key.eq_ignore_ascii_case("[UNSEEN") {
+                    status.unseen = value;
+                } else if key.eq_ignore_ascii_case("[UIDVALIDITY") {
+                    status.uid_validity = value;
+                } else if key.eq_ignore_ascii_case("[UIDNEXT") {
+                    status.uid_next = value;
+                }
             }
         }
 
@@ -242,104 +237,32 @@ impl ImapClient {
     /// Fetch message headers for a range (e.g., "1:*" or "1:50").
     pub fn fetch_headers(&mut self, range: &str) -> Result<Vec<MessageSummary>, ImapError> {
         let cmd = alloc::format!(
-            "UID FETCH {} (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE)])",
+            "UID FETCH {} (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)])",
             range
         );
-        let (untagged, _) = self.command_full(&cmd)?;
-
-        let mut messages = Vec::new();
-        let mut i = 0;
-
-        while i < untagged.len() {
-            let line = &untagged[i];
-            if line.contains("FETCH") {
-                let mut msg = MessageSummary::new();
-
-                // Extract UID
-                if let Some(uid) = extract_fetch_field(line, "UID") {
-                    msg.uid = uid.trim().parse().unwrap_or(0);
-                }
-
-                // Extract FLAGS
-                if let Some(flags_str) = extract_flags(line) {
-                    msg.flags = parse_flags(&flags_str);
-                }
-
-                // Extract the real message size
-                if let Some(sz) = extract_fetch_field(line, "RFC822.SIZE") {
-                    msg.size = sz.trim().parse().unwrap_or(0);
-                }
-
-                // Read literal header data (may span multiple untagged lines)
-                let mut header_text = String::new();
-                i += 1;
-                while i < untagged.len() {
-                    let hl = &untagged[i];
-                    // End of fetch response: line starts with ")" or is empty
-                    if hl.trim() == ")" || hl.trim().is_empty() {
-                        break;
-                    }
-                    header_text.push_str(hl);
-                    header_text.push('\n');
-                    i += 1;
-                }
-
-                // Parse headers
-                parse_header_fields(&header_text, &mut msg);
-                messages.push(msg);
+        self.fetch_literals(&cmd, |line, tail, data| {
+            let (prefix, section) = line.rsplit_once("BODY[HEADER.FIELDS ")?;
+            if !section.contains(")] ") {
+                return None;
             }
-            i += 1;
-        }
-
-        Ok(messages)
+            // Only the literal belongs to the MIME parser. Metadata may
+            // appear on either side, outside the list of requested headers.
+            let meta = fetch_metadata(prefix, tail);
+            let uid = meta.uid.filter(|&uid| uid_requested(range, uid))?;
+            let mut msg = mime::parse_headers_only(&data);
+            msg.uid = uid;
+            msg.size = meta.size;
+            msg.flags |= meta.flags;
+            Some(msg)
+        })
     }
 
     /// Fetch the full body of a message by UID.
     pub fn fetch_body(&mut self, uid: u32) -> Result<Vec<u8>, ImapError> {
-        let cmd = alloc::format!("UID FETCH {} (BODY.PEEK[])", uid);
-        let tag = self.next_tag();
-        let tag_str = alloc::format!("A{:04}", tag);
-
-        self.send_tagged(&tag_str, &cmd)?;
-
-        // Read until we find the tagged response
-        let mut body_data = Vec::new();
-        let mut reading_literal = false;
-        let mut literal_remaining: usize = 0;
-
-        loop {
-            if reading_literal && literal_remaining > 0 {
-                // Read literal data
-                let chunk = self.stream_mut()?.recv_exact(literal_remaining)?;
-                body_data.extend_from_slice(&chunk);
-                literal_remaining = 0;
-                reading_literal = false;
-                continue;
-            }
-
-            let line = self.stream_mut()?.recv_line()?;
-
-            // Check if this is the tagged response
-            if line.starts_with(&tag_str) {
-                crate::applog::trace(&alloc::format!("IMAP S: {} [body {} bytes]", line, body_data.len()));
-                break;
-            }
-
-            // Check for literal size indicator {NNN}
-            if let Some(lit_size) = extract_literal_size(&line) {
-                reading_literal = true;
-                literal_remaining = lit_size;
-                continue;
-            }
-
-            // Accumulate header lines as body data too
-            if !line.starts_with("*") || body_data.is_empty() {
-                body_data.extend_from_slice(line.as_bytes());
-                body_data.push(b'\n');
-            }
-        }
-
-        Ok(body_data)
+        self.fetch_bodies(&alloc::format!("{}", uid))?
+            .into_iter()
+            .find_map(|(id, body)| (id == uid).then_some(body))
+            .ok_or_else(|| ImapError::ParseError(String::from("Missing body for requested UID")))
     }
 
     /// Fetch the full bodies of several messages with one command.
@@ -348,67 +271,73 @@ impl ImapClient {
     /// The messages are not marked as read.
     pub fn fetch_bodies(&mut self, uids: &str) -> Result<Vec<(u32, Vec<u8>)>, ImapError> {
         let cmd = alloc::format!("UID FETCH {} (UID BODY.PEEK[])", uids);
-        let tag = self.next_tag();
-        let tag_str = alloc::format!("A{:04}", tag);
-        self.send_tagged(&tag_str, &cmd)?;
+        self.fetch_literals(&cmd, |line, tail, data| {
+            let section = line.split_ascii_whitespace().rev().nth(1)?;
+            if section.trim_start_matches('(') != "BODY[]" {
+                return None;
+            }
+            let uid = fetch_metadata(line, tail).uid?;
+            Some((uid, data))
+        })
+    }
 
-        let mut out: Vec<(u32, Vec<u8>)> = Vec::new();
-        loop {
-            let line = self.stream_mut()?.recv_line()?;
-            if line.starts_with(&tag_str) {
-                crate::applog::trace(&alloc::format!("IMAP S: {} [{} bodies]", line, out.len()));
-                return Ok(out);
+    /// Both UID FETCH commands request one literal per message. Consume
+    /// exactly its declared bytes before reading the rest of the response.
+    fn fetch_literals<T>(
+        &mut self,
+        cmd: &str,
+        decode: impl Fn(&str, &str, Vec<u8>) -> Option<T>,
+    ) -> Result<Vec<T>, ImapError> {
+        self.checked_lines(cmd, |stream, line| {
+            // Status text can also end in braces. It never frames message bytes.
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() != Some("*")
+                || !fields.next().is_some_and(|s| s.parse::<u32>().is_ok())
+                || !fields.next().is_some_and(|s| s.eq_ignore_ascii_case("FETCH"))
+            {
+                return Ok(None);
             }
-            // `* n FETCH (UID u BODY[] {size}` followed by the message.
-            let Some(size) = extract_literal_size(&line) else { continue };
-            let mut uid = extract_fetch_field(&line, "UID").and_then(|u| u.trim().parse::<u32>().ok());
-            let data = self.stream_mut()?.recv_exact(size)?;
-            // Rest of the response line; some servers put the UID here.
-            let tail = self.stream_mut()?.recv_line()?;
-            if uid.is_none() {
-                uid = extract_fetch_field(&tail, "UID").and_then(|u| u.trim().parse::<u32>().ok());
+            // An unsolicited flags-only FETCH has no literal.
+            if line.trim_end().ends_with(')') {
+                return Ok(None);
             }
-            if let Some(u) = uid {
-                out.push((u, data));
+            let size = fields.next_back().and_then(literal_size)
+                .ok_or_else(|| ImapError::ParseError(String::from("Invalid FETCH literal length")))?;
+            let data = stream.recv_exact(size)?;
+            if data.len() != size {
+                return Err(ImapError::ParseError(String::from("Incomplete IMAP body")));
             }
-        }
+            // Consume the whole literal even for unrelated responses. A UID
+            // may precede the body or follow it on the closing line.
+            let tail = literal_line(stream)?;
+            if !complete_fetch_tail(&tail) {
+                return Err(ImapError::ParseError(String::from("Incomplete FETCH response")));
+            }
+            Ok(decode(&line.to_ascii_uppercase(), &tail.to_ascii_uppercase(), data))
+        })
     }
 
     /// Search for messages matching criteria.
     /// Common criteria: "UNSEEN", "FLAGGED", "ALL", "SUBJECT \"text\"", etc.
     pub fn search(&mut self, criteria: &str) -> Result<Vec<u32>, ImapError> {
         let cmd = alloc::format!("UID SEARCH {}", criteria);
-        let (untagged, _) = self.command_full(&cmd)?;
-
         let mut uids = Vec::new();
-        for line in &untagged {
-            if line.contains("SEARCH") {
-                // * SEARCH 1 2 3 4 5
-                let rest = if let Some(pos) = line.find("SEARCH") {
-                    &line[pos + 6..]
-                } else {
-                    ""
-                };
-                for tok in rest.split_whitespace() {
-                    if let Ok(uid) = tok.parse::<u32>() {
-                        uids.push(uid);
-                    }
-                }
-            }
-        }
-
+        self.checked_command(&cmd, |stream, line, complete| {
+            read_search_hits(stream, line, complete, &mut uids)
+        })?;
         Ok(uids)
+    }
+
+    /// Updates may send unsolicited flag or count changes. Only the complete
+    /// tagged status confirms that the next step of a move may proceed.
+    fn apply_update(&mut self, cmd: &str) -> Result<(), ImapError> {
+        self.checked_command(cmd, |_, line, complete| require_line(line, complete).map(drop))
     }
 
     /// Store flags on a message (by UID).
     /// action: "+FLAGS" to add, "-FLAGS" to remove, "FLAGS" to set.
     pub fn store_flags(&mut self, uid: u32, action: &str, flags: &str) -> Result<(), ImapError> {
-        let cmd = alloc::format!("UID STORE {} {} ({})", uid, action, flags);
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.store_flags_many(&[uid], action, flags)
     }
 
     /// Mark a message as seen.
@@ -430,11 +359,7 @@ impl ImapClient {
     /// Copy a message to another folder.
     pub fn copy(&mut self, uid: u32, dest_folder: &str) -> Result<(), ImapError> {
         let cmd = alloc::format!("UID COPY {} \"{}\"", uid, escape_imap(dest_folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Move a message to another folder (COPY + STORE \Deleted + EXPUNGE).
@@ -468,11 +393,7 @@ impl ImapClient {
             return Ok(());
         }
         let cmd = alloc::format!("UID STORE {} {} ({})", Self::uid_set(uids), action, flags);
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Move many messages: UID MOVE (RFC 6851) when offered, otherwise
@@ -484,23 +405,18 @@ impl ImapClient {
         let set = Self::uid_set(uids);
         if self.capabilities.iter().any(|c| c.eq_ignore_ascii_case("MOVE")) {
             let cmd = alloc::format!("UID MOVE {} \"{}\"", set, escape_imap(dest_folder));
-            let resp = self.command(&cmd)?;
-            if resp.contains("NO") || resp.contains("BAD") {
-                return Err(ImapError::ServerError(resp));
-            }
-            return Ok(());
+            return self.apply_update(&cmd);
         }
         let cmd = alloc::format!("UID COPY {} \"{}\"", set, escape_imap(dest_folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        self.store_flags_many(uids, "+FLAGS", "\\Deleted")?;
-        self.expunge()
+        self.apply_update(&cmd)?;
+        self.delete_messages(uids)
     }
 
     /// Delete many messages permanently (\Deleted + EXPUNGE).
     pub fn delete_messages(&mut self, uids: &[u32]) -> Result<(), ImapError> {
+        if uids.is_empty() {
+            return Ok(());
+        }
         self.store_flags_many(uids, "+FLAGS", "\\Deleted")?;
         self.expunge()
     }
@@ -576,31 +492,19 @@ impl ImapClient {
 
     /// Expunge deleted messages from the current folder.
     pub fn expunge(&mut self) -> Result<(), ImapError> {
-        let resp = self.command("EXPUNGE")?;
-        if resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update("EXPUNGE")
     }
 
     /// Create a new folder.
     pub fn create_folder(&mut self, folder: &str) -> Result<(), ImapError> {
         let cmd = alloc::format!("CREATE \"{}\"", escape_imap(folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Delete a folder.
     pub fn delete_folder(&mut self, folder: &str) -> Result<(), ImapError> {
         let cmd = alloc::format!("DELETE \"{}\"", escape_imap(folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Rename a folder.
@@ -610,11 +514,20 @@ impl ImapClient {
             escape_imap(old_name),
             escape_imap(new_name)
         );
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
+        self.apply_update(&cmd)
+    }
+
+    /// Append to a rule target, optionally creating a missing mailbox.
+    pub fn append_to_folder(
+        &mut self, folder: &str, flags: &str, message: &[u8], create: bool,
+    ) -> Result<(), ImapError> {
+        match self.append(folder, flags, message) {
+            Err(ImapError::ServerError(line)) if create && suggests_create(&line) => {
+                self.create_folder(folder)?;
+                self.append(folder, flags, message)
+            }
+            result => result,
         }
-        Ok(())
     }
 
     /// Append a message to a folder (e.g., save to Sent or Drafts).
@@ -625,27 +538,29 @@ impl ImapClient {
             flags,
             message.len()
         );
-        let tag = self.next_tag();
-        let tag_str = alloc::format!("A{:04}", tag);
-
-        self.send_tagged(&tag_str, &cmd)?;
-
-        // Server sends continuation request "+"
-        let cont = self.stream_mut()?.recv_line()?;
-        if !cont.starts_with('+') {
-            return Err(ImapError::ServerError(cont));
+        let mut sent = false;
+        self.checked_command(&cmd, |stream, line, complete| {
+            let line = require_line(line, complete)?;
+            // Untagged mailbox updates may arrive on either side of the
+            // continuation. Only a complete continuation permits a write.
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() == Some("*") && fields.next().is_some_and(|s| s.eq_ignore_ascii_case("BYE")) {
+                return Err(ImapError::ServerError(line));
+            }
+            if line.starts_with('+') {
+                if sent || !(line == "+" || line.starts_with("+ ")) {
+                    return Err(ImapError::ParseError(String::from("Unexpected APPEND continuation")));
+                }
+                stream.send_all(message)?;
+                stream.send_line("")?;
+                sent = true;
+            }
+            Ok(())
+        })?;
+        if !sent {
+            self.discard_stream();
+            return Err(ImapError::ParseError(String::from("APPEND completed before message data")));
         }
-
-        // Send literal message data
-        self.stream_mut()?.send_all(message)?;
-        self.stream_mut()?.send_line("")?;
-
-        // Read tagged response
-        let resp = self.read_tagged_response(&tag_str)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-
         Ok(())
     }
 
@@ -717,41 +632,68 @@ impl ImapClient {
 
     /// Send a command and return (untagged_lines, tagged_response).
     fn command_full(&mut self, cmd: &str) -> Result<(Vec<String>, String), ImapError> {
+        let mut lines = Vec::new();
+        let tagged = self.command_each(cmd, |stream| Ok((stream.recv_line()?, true)),
+            |_, line, _| {
+                lines.push(line);
+                Ok(())
+            })?;
+        Ok((lines, tagged))
+    }
+
+    fn checked_lines<T>(
+        &mut self,
+        cmd: &str,
+        read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
+    ) -> Result<Vec<T>, ImapError> {
+        let mut items = Vec::new();
+        self.checked_command(cmd, |stream, line, complete| {
+            if let Some(item) = read(stream, require_line(line, complete)?)? {
+                items.push(item);
+            }
+            Ok(())
+        })?;
+        Ok(items)
+    }
+
+    /// Drop a stream that may still hold part of a response. A completed
+    /// NO or BAD leaves the stream at a response boundary.
+    fn checked_command(
+        &mut self,
+        cmd: &str,
+        read: impl FnMut(&mut TcpStream, String, bool) -> Result<(), ImapError>,
+    ) -> Result<(), ImapError> {
+        let tagged = self.command_each(cmd, TcpStream::recv_line_with_end, read)
+            .inspect_err(|_| self.discard_stream())?;
+        require_ok(tagged)
+    }
+
+    /// The callback consumes any remaining line fragments or literal bytes
+    /// before the next response is checked for the completion tag.
+    fn command_each(
+        &mut self,
+        cmd: &str,
+        read_line: fn(&mut TcpStream) -> Result<(String, bool), ConnError>,
+        mut read: impl FnMut(&mut TcpStream, String, bool) -> Result<(), ImapError>,
+    ) -> Result<String, ImapError> {
         let tag = self.next_tag();
         let tag_str = alloc::format!("A{:04}", tag);
 
         self.send_tagged(&tag_str, cmd)?;
 
-        let mut untagged = Vec::new();
-
         loop {
-            let line = self.stream_mut()?.recv_line()?;
-
-            if line.starts_with(&tag_str) {
-                crate::applog::trace(&alloc::format!(
-                    "IMAP S: {} [{} untagged lines{}]",
-                    line,
-                    untagged.len(),
-                    match untagged.first() {
-                        Some(f) => alloc::format!(", first: {}", f),
-                        None => String::new(),
-                    }
-                ));
-                return Ok((untagged, line));
+            let (line, complete) = read_line(self.stream_mut()?)?;
+            if line.split_ascii_whitespace().next() == Some(tag_str.as_str()) {
+                crate::applog::trace(&alloc::format!("IMAP S: {}", line));
+                return require_line(line, complete);
             }
-
-            untagged.push(line);
+            read(self.stream_mut()?, line, complete)?;
         }
     }
 
-    fn read_tagged_response(&mut self, tag: &str) -> Result<String, ImapError> {
-        loop {
-            let line = self.stream_mut()?.recv_line()?;
-            if line.starts_with(tag) {
-                crate::applog::trace(&alloc::format!("IMAP S: {}", line));
-                return Ok(line);
-            }
-        }
+    fn discard_stream(&mut self) {
+        self.stream = None;
+        self.selected_folder = None;
     }
 }
 
@@ -759,242 +701,289 @@ impl ImapClient {
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
-fn parse_list_response(line: &str) -> Option<ImapFolder> {
-    // * LIST (\HasNoChildren) "/" "INBOX"
-    if !line.starts_with("* LIST") && !line.starts_with("* list") {
+/// SEARCH can exceed the socket line limit. Keep only the current number
+/// between chunks, and never interpret a continuation as a response tag.
+fn read_search_hits(
+    stream: &mut TcpStream,
+    mut line: String,
+    mut complete: bool,
+    uids: &mut Vec<u32>,
+) -> Result<(), ImapError> {
+    let response = line.trim_start().strip_prefix("* ").unwrap_or("").trim_start();
+    let (kind, hits) = response.split_once(|c: char| c.is_ascii_whitespace())
+        .unwrap_or((response, ""));
+    if !kind.eq_ignore_ascii_case("SEARCH") {
+        while !complete {
+            (_, complete) = stream.recv_line_with_end()?;
+        }
+        return Ok(());
+    }
+    let mut data = hits.as_bytes();
+    let mut uid = Some(0u32);
+    loop {
+        for &b in data {
+            if b.is_ascii_whitespace() {
+                uids.extend(uid.filter(|&n| n != 0));
+                uid = Some(0);
+            } else if b.is_ascii_digit() {
+                uid = uid.and_then(|n| n.checked_mul(10)?.checked_add((b - b'0') as u32));
+            } else {
+                uid = None;
+            }
+        }
+        if complete {
+            uids.extend(uid.filter(|&n| n != 0));
+            return Ok(());
+        }
+        (line, complete) = stream.recv_line_with_end()?;
+        data = line.as_bytes();
+    }
+}
+
+fn literal_line(stream: &mut TcpStream) -> Result<String, ImapError> {
+    let (line, complete) = stream.recv_line_with_end()?;
+    require_line(line, complete)
+}
+
+fn require_line(line: String, complete: bool) -> Result<String, ImapError> {
+    if !complete {
+        return Err(ImapError::ParseError(String::from("Incomplete IMAP line")));
+    }
+    Ok(line)
+}
+
+// A response code follows the status directly. Text mentioning the
+// code elsewhere does not mean the requested mailbox is missing.
+fn suggests_create(line: &str) -> bool {
+    let mut fields = line.split_ascii_whitespace().skip(1);
+    fields.next().is_some_and(|s| s.eq_ignore_ascii_case("NO"))
+        && fields.next().is_some_and(|s| s.eq_ignore_ascii_case("[TRYCREATE]"))
+}
+
+fn require_ok(tagged: String) -> Result<(), ImapError> {
+    if tagged.split_ascii_whitespace().nth(1).is_some_and(|s| s.eq_ignore_ascii_case("OK")) {
+        Ok(())
+    } else {
+        Err(ImapError::ServerError(tagged))
+    }
+}
+
+/// Read one quoted field, leaving any subsequent LIST extension data alone.
+fn quoted_field(input: &str) -> Option<(String, &str)> {
+    let mut value = String::new();
+    let mut chars = input.strip_prefix('"')?.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some((value, chars.as_str())),
+            '\\' => match chars.next()? {
+                escaped @ ('"' | '\\') => value.push(escaped),
+                _ => return None,
+            },
+            _ => value.push(c),
+        }
+    }
+    None
+}
+
+fn list_fields(line: &str) -> Option<(Vec<String>, Option<char>, &str)> {
+    let (kind, fields) = line.strip_prefix("* ")?.split_once(' ')?;
+    if !kind.eq_ignore_ascii_case("LIST") {
         return None;
     }
+    let (attributes, rest) = fields.trim_start().strip_prefix('(')?.split_once(')')?;
+    let flags: Vec<String> = attributes.split_ascii_whitespace().map(String::from).collect();
 
-    // Extract flags in parentheses
-    let paren_start = line.find('(')?;
-    let paren_end = line.find(')')?;
-    let flags_str = &line[paren_start + 1..paren_end];
-    let flags: Vec<String> = flags_str
-        .split_whitespace()
-        .map(|s| String::from(s))
-        .collect();
-
-    let has_children = flags.iter().any(|f| f == "\\HasChildren");
-
-    // Extract delimiter
-    let rest = &line[paren_end + 1..].trim_start();
-    let delimiter = if rest.starts_with("\"") {
-        rest.chars().nth(1).unwrap_or('/')
-    } else if rest.starts_with("NIL") {
-        '/'
-    } else {
-        '/'
-    };
-
-    // Extract folder name (last quoted string or last word)
-    let name = if let Some(last_quote_start) = line.rfind('"') {
-        let before = &line[..last_quote_start];
-        if let Some(prev_quote) = before.rfind('"') {
-            String::from(&line[prev_quote + 1..last_quote_start])
-        } else {
-            String::from(&line[last_quote_start + 1..])
+    // The delimiter can be quoted even when the mailbox name is an atom.
+    let rest = rest.trim_start();
+    let (delimiter, name_field) = if rest.starts_with('"') {
+        let (separator, tail) = quoted_field(rest)?;
+        let mut chars = separator.chars();
+        let delimiter = chars.next()?;
+        if chars.next().is_some() {
+            return None;
         }
+        (Some(delimiter), tail.strip_prefix(' ')?)
     } else {
-        // Unquoted name (last word)
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        String::from(*parts.last().unwrap_or(&""))
+        let (nil, tail) = rest.split_once(' ')?;
+        if !nil.eq_ignore_ascii_case("NIL") {
+            return None;
+        }
+        (None, tail)
     };
+    Some((flags, delimiter, name_field.trim_start()))
+}
 
-    // Determine special use
-    let special_use = detect_special_use(&name, &flags);
+/// Check the rest of an open FETCH list or LIST extension. Parentheses
+/// inside quoted strings (for instance an old name) do not affect nesting.
+fn after_list(mut rest: &str) -> Option<&str> {
+    let mut depth = 1;
+    while let Some(c) = rest.chars().next() {
+        if c == '"' {
+            let (_, next) = quoted_field(rest)?;
+            rest = next;
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
 
-    Some(ImapFolder {
-        name,
-        delimiter,
-        flags,
-        has_children,
-        special_use,
+// Any attributes following a literal must be name/value pairs. A value
+// may itself contain spaces, as in FLAGS (\Seen \Flagged).
+fn complete_fetch_tail(mut rest: &str) -> bool {
+    while let Some(field) = rest.strip_prefix(' ') {
+        let Some((name, value)) = field.split_once(' ') else { return false };
+        if name.is_empty() || name.contains(['(', ')']) {
+            return false;
+        }
+        let next = if let Some(list) = value.strip_prefix('(') {
+            after_list(list)
+        } else if value.starts_with('"') {
+            quoted_field(value).map(|(_, next)| next)
+        } else {
+            value.find([' ', ')']).filter(|&i| i > 0 && !value[..i].contains('('))
+                .map(|i| &value[i..])
+        };
+        let Some(next) = next else { return false };
+        rest = next;
+    }
+    rest.trim_end() == ")"
+}
+
+fn parse_list_response(stream: &mut TcpStream, line: String) -> Result<Option<ImapFolder>, ImapError> {
+    let Some((flags, delimiter, field)) = list_fields(&line) else { return Ok(None) };
+    let name = if field.starts_with('{') {
+        // Keep the same size bound as the line reader for quoted names.
+        let size = literal_size(field).filter(|&n| n <= 65536)
+            .ok_or_else(|| ImapError::ParseError(String::from("Invalid LIST name length")))?;
+        let bytes = stream.recv_exact(size)?;
+        if bytes.len() != size {
+            return Err(ImapError::ParseError(String::from("Incomplete LIST name")));
+        }
+        // The remainder may contain LIST extensions such as OLDNAME.
+        let tail = literal_line(stream)?;
+        let complete = tail.is_empty() || tail.strip_prefix(" (")
+            .and_then(after_list).is_some_and(|rest| rest.trim().is_empty());
+        if !complete || bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+            return Err(ImapError::ParseError(String::from("Unexpected data after LIST name")));
+        }
+        String::from_utf8(bytes)
+            .map_err(|_| ImapError::ParseError(String::from("Invalid LIST name encoding")))?
+    } else if field.starts_with('"') {
+        let Some((name, _)) = quoted_field(field) else { return Ok(None) };
+        name
+    } else {
+        let Some(atom) = field.split_ascii_whitespace().next() else { return Ok(None) };
+        String::from(atom)
+    };
+    let has_children = flags.iter().any(|f| f.eq_ignore_ascii_case("\\HasChildren"));
+    let special_use = detect_special_use(&name, delimiter, &flags);
+    let delimiter = delimiter.unwrap_or('/');
+    Ok(Some(ImapFolder { name, delimiter, flags, has_children, special_use }))
+}
+
+fn detect_special_use(name: &str, delimiter: Option<char>, flags: &[String]) -> SpecialUse {
+    // Check flags first (RFC 6154)
+    for f in flags {
+        match f.to_ascii_lowercase().as_str() {
+            "\\sent" => return SpecialUse::Sent,
+            "\\drafts" => return SpecialUse::Drafts,
+            "\\trash" => return SpecialUse::Trash,
+            "\\junk" => return SpecialUse::Spam,
+            "\\archive" | "\\all" => return SpecialUse::Archive,
+            _ => {}
+        }
+    }
+
+    // INBOX is special only as a complete mailbox name. For other roles
+    // use a known final component, never a substring or an ancestor.
+    if name.eq_ignore_ascii_case("INBOX") {
+        return SpecialUse::Inbox;
+    }
+    let leaf = delimiter.and_then(|sep| name.rsplit_once(sep))
+        .map_or(name, |(_, leaf)| leaf);
+    match leaf.to_ascii_lowercase().as_str() {
+        "sent" | "sent items" | "sent mail" | "sent messages" => SpecialUse::Sent,
+        "draft" | "drafts" | "entwurf" | "entwürfe" => SpecialUse::Drafts,
+        "trash" | "papierkorb" | "deleted" | "deleted items" | "deleted messages" => SpecialUse::Trash,
+        "spam" | "junk" | "junk mail" | "junk e-mail" | "junk email" => SpecialUse::Spam,
+        "archive" | "archives" | "archiv" => SpecialUse::Archive,
+        _ => SpecialUse::None,
+    }
+}
+
+#[derive(Default)]
+struct FetchMetadata {
+    uid: Option<u32>,
+    size: u64,
+    flags: u32,
+}
+
+/// Only top-level fields identify a message. User-defined flag names may
+/// themselves be UID or RFC822.SIZE followed by a numeric keyword.
+fn fetch_metadata(prefix: &str, tail: &str) -> FetchMetadata {
+    let mut meta = FetchMetadata::default();
+    for line in [prefix, tail] {
+        let mut fields = line.split_ascii_whitespace();
+        while let Some(field) = fields.next() {
+            match field.trim_start_matches('(') {
+                "UID" => {
+                    meta.uid = fields.next().and_then(|v| v.trim_end_matches(')').parse().ok())
+                        .filter(|&uid| uid != 0);
+                }
+                "RFC822.SIZE" => {
+                    meta.size = fields.next().and_then(|v| v.trim_end_matches(')').parse().ok())
+                        .unwrap_or(0);
+                }
+                "FLAGS" => {
+                    for flag in fields.by_ref() {
+                        meta.flags |= match flag.trim_matches(['(', ')']) {
+                            "\\SEEN" => FLAG_SEEN,
+                            "\\ANSWERED" => FLAG_ANSWERED,
+                            "\\FLAGGED" => FLAG_FLAGGED,
+                            "\\DELETED" => FLAG_DELETED,
+                            "\\DRAFT" => FLAG_DRAFT,
+                            _ => 0,
+                        };
+                        if flag.ends_with(')') {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    meta
+}
+
+/// Callers request individual UIDs, comma lists, or inclusive ranges.
+/// The server resolves the highest UID (*) in an open range.
+fn uid_requested(set: &str, uid: u32) -> bool {
+    set.split(',').any(|part| {
+        if let Some((a, b)) = part.split_once(':') {
+            let bound = |v: &str| if v == "*" { Some(u32::MAX) } else { v.parse().ok() };
+            matches!((bound(a), bound(b)), (Some(x), Some(y)) if (x.min(y)..=x.max(y)).contains(&uid))
+        } else {
+            part == "*" || part.parse::<u32>() == Ok(uid)
+        }
     })
 }
 
-fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
-    // Check flags first (RFC 6154)
-    for f in flags {
-        match f.as_str() {
-            "\\Sent" => return SpecialUse::Sent,
-            "\\Drafts" => return SpecialUse::Drafts,
-            "\\Trash" => return SpecialUse::Trash,
-            "\\Junk" => return SpecialUse::Spam,
-            "\\Archive" | "\\All" => return SpecialUse::Archive,
-            _ => {}
-        }
+fn literal_size(field: &str) -> Option<usize> {
+    let digits = field.strip_prefix('{')?.strip_suffix('}')?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-
-    // Fallback: detect by name
-    let lower = to_lower(name);
-    if lower == "inbox" {
-        return SpecialUse::Inbox;
-    }
-    if lower == "sent" || lower.contains("sent") {
-        return SpecialUse::Sent;
-    }
-    if lower == "drafts" || lower.contains("draft") || lower.contains("entwurf") {
-        return SpecialUse::Drafts;
-    }
-    if lower == "trash"
-        || lower.contains("trash")
-        || lower.contains("papierkorb")
-        || lower.contains("deleted")
-    {
-        return SpecialUse::Trash;
-    }
-    if lower == "spam" || lower == "junk" || lower.contains("spam") || lower.contains("junk") {
-        return SpecialUse::Spam;
-    }
-    if lower == "archive" || lower.contains("archiv") {
-        return SpecialUse::Archive;
-    }
-
-    SpecialUse::None
-}
-
-fn parse_header_fields(header_text: &str, msg: &mut MessageSummary) {
-    let mut current_name = String::new();
-    let mut current_value = String::new();
-
-    for line in header_text.split('\n') {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            continue;
-        }
-
-        // Continuation line
-        if line.starts_with(' ') || line.starts_with('\t') {
-            current_value.push(' ');
-            current_value.push_str(line.trim());
-            continue;
-        }
-
-        // Process previous header
-        if !current_name.is_empty() {
-            apply_header(msg, &current_name, &current_value);
-        }
-
-        // Parse new header
-        if let Some(colon) = line.find(':') {
-            current_name = String::from(&line[..colon]);
-            current_value = String::from(line[colon + 1..].trim());
-        }
-    }
-
-    // Process last header
-    if !current_name.is_empty() {
-        apply_header(msg, &current_name, &current_value);
-    }
-}
-
-fn apply_header(msg: &mut MessageSummary, name: &str, value: &str) {
-    let lower = to_lower(name);
-    match lower.as_str() {
-        "from" => {
-            msg.from = rfc2822::parse_address(&rfc2047::decode_header(value));
-        }
-        "to" => {
-            msg.to = rfc2822::parse_address_list(&rfc2047::decode_header(value));
-        }
-        "subject" => {
-            msg.subject = rfc2047::decode_header(value);
-        }
-        "date" => {
-            msg.date = rfc2822::parse_date(value);
-        }
-        "message-id" => {
-            msg.message_id = String::from(value.trim());
-        }
-        "in-reply-to" => {
-            msg.in_reply_to = String::from(value.trim());
-        }
-        "references" => {
-            msg.references = String::from(value.trim());
-        }
-        _ => {}
-    }
-}
-
-fn extract_fetch_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
-    let pattern = alloc::format!("{} ", field);
-    if let Some(pos) = line.find(pattern.as_str()) {
-        let start = pos + pattern.len();
-        let rest = &line[start..];
-        // Find end (space or parenthesis)
-        let end = rest
-            .find(|c: char| c == ' ' || c == ')')
-            .unwrap_or(rest.len());
-        Some(&rest[..end])
-    } else {
-        None
-    }
-}
-
-fn extract_flags(line: &str) -> Option<String> {
-    // Look for FLAGS (...) in the line
-    if let Some(pos) = line.find("FLAGS") {
-        let rest = &line[pos + 5..];
-        if let Some(open) = rest.find('(') {
-            if let Some(close) = rest.find(')') {
-                return Some(String::from(&rest[open + 1..close]));
-            }
-        }
-    }
-    None
-}
-
-fn parse_flags(flags_str: &str) -> u32 {
-    let mut flags = 0u32;
-    for flag in flags_str.split_whitespace() {
-        match flag {
-            "\\Seen" => flags |= FLAG_SEEN,
-            "\\Answered" => flags |= FLAG_ANSWERED,
-            "\\Flagged" => flags |= FLAG_FLAGGED,
-            "\\Deleted" => flags |= FLAG_DELETED,
-            "\\Draft" => flags |= FLAG_DRAFT,
-            _ => {}
-        }
-    }
-    flags
-}
-
-fn extract_number(line: &str) -> u32 {
-    // "* 42 EXISTS" -> 42
-    for tok in line.split_whitespace() {
-        if let Ok(n) = tok.parse::<u32>() {
-            return n;
-        }
-    }
-    0
-}
-
-fn extract_bracket_number(line: &str, key: &str) -> u32 {
-    // "[UIDVALIDITY 12345]" or "UIDVALIDITY 12345"
-    if let Some(pos) = line.find(key) {
-        let rest = &line[pos + key.len()..];
-        for tok in rest.split(|c: char| !c.is_ascii_digit()) {
-            if !tok.is_empty() {
-                if let Ok(n) = tok.parse::<u32>() {
-                    return n;
-                }
-            }
-        }
-    }
-    0
-}
-
-fn extract_literal_size(line: &str) -> Option<usize> {
-    // Look for {NNN} at end of line
-    if let Some(open) = line.rfind('{') {
-        if let Some(close) = line.rfind('}') {
-            if close > open {
-                let num_str = &line[open + 1..close];
-                return num_str.parse().ok();
-            }
-        }
-    }
-    None
+    digits.parse().ok()
 }
 
 fn escape_imap(s: &str) -> String {
@@ -1006,16 +995,4 @@ fn escape_imap(s: &str) -> String {
         out.push(c);
     }
     out
-}
-
-fn to_lower(s: &str) -> String {
-    let mut r = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c >= 'A' && c <= 'Z' {
-            r.push((c as u8 + 32) as char);
-        } else {
-            r.push(c);
-        }
-    }
-    r
 }

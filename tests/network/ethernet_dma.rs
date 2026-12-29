@@ -50,6 +50,14 @@ static DRIVER: Mutex<Option<Box<dyn NetworkDriver>>> = Mutex::new(None);
 static RECEIVED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 static BUS: Mutex<()> = Mutex::new(());
 
+mod task {
+    pub mod scheduler {
+        pub fn current_tid() -> u32 {
+            1
+        }
+    }
+}
+
 mod memory {
     pub use crate::address;
     pub const FRAME_SIZE: usize = 4096;
@@ -206,7 +214,7 @@ fn partial_ring_or_mapping_failures_release_every_page() {
     // Check unpublished DMA owners directly so test execution order doesn't
     // depend on the permanent per-controller driver singletons below.
     let baseline = PAGES.lock().unwrap().len();
-    for count in [0, 1, 128, 257, 513] {
+    for count in [0, 1, 32, 65, 129] {
         let start = PAGES.lock().unwrap().len();
         *LIMIT.lock().unwrap() = start + count;
         assert!(rtl_ring::Rings::allocate().is_none());
@@ -216,7 +224,7 @@ fn partial_ring_or_mapping_failures_release_every_page() {
     }
     *LIMIT.lock().unwrap() = usize::MAX;
     let start = PAGES.lock().unwrap().len();
-    *MAP_FAILURE.lock().unwrap() = Some(FIRST_FRAME + (start as u64 + 500) * 4096);
+    *MAP_FAILURE.lock().unwrap() = Some(FIRST_FRAME + (start as u64 + 100) * 4096);
     assert!(rtl_ring::Rings::allocate().is_none());
     *MAP_FAILURE.lock().unwrap() = None;
     assert!(PAGES.lock().unwrap()[baseline..]

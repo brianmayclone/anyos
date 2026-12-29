@@ -162,6 +162,31 @@ pub extern "C" fn anyui_get_scale_factor() -> u32 {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn anyui_clipboard_sequence() -> u32 {
+    compositor::clipboard_sequence()
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_clipboard_set_uri_list(data: *const u8, len: u32) -> u32 {
+    if data.is_null() || len == 0 || len as usize > compositor::CLIPBOARD_LIMIT {
+        return 0;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(data, len as usize) };
+    compositor::clipboard_set_uri_list(bytes);
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_clipboard_get_uri_list(out: *mut u8, capacity: u32) -> u32 {
+    if out.is_null() || (capacity as usize) < compositor::CLIPBOARD_LIMIT {
+        return 0;
+    }
+    let Some(data) = compositor::clipboard_uri_list() else { return 0 };
+    unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), out, data.len()) };
+    data.len() as u32
+}
+
 /// Copy text to the system clipboard.
 #[no_mangle]
 pub extern "C" fn anyui_clipboard_set(data: *const u8, len: u32) {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-// PE32: the queries of devices WXE does not provide: waveform capture, MCI, ACM
-// conversion, power schemes and counters. They report "no such device" so that
-// programs use their fallback.
+// PE32: the queries of devices WXE does not provide: waveform capture, MCI,
+// power schemes and counters. They report "no such device" so that programs use
+// their fallback.
 #include "runtime.h"
 
-enum { BAD_DEVICE = 2, BAD_HANDLE = 5, NO_DRIVER = 6 };
+enum { BAD_DEVICE = 2, BAD_HANDLE = 5 };
 u32 WIN(waveInGetNumDevs, 0) waveInGetNumDevs(void) { return 0; }
 #define NO_CAPS(name) u32 WIN(name, 12) name(u32 id, void *caps, u32 n) { return (void)id, (void)caps, (void)n, BAD_DEVICE; }
 NO_CAPS(waveInGetDevCapsA)
@@ -26,22 +26,6 @@ NO_BUFFER(waveInAddBuffer)
 #define NO_MCI(name) u32 WIN(name, 16) name(u32 id, u32 msg, u32 flags, void *p) { return (void)id, (void)msg, (void)flags, (void)p, 266; }
 NO_MCI(mciSendCommandA) // MCIERR_CANNOT_LOAD_DRIVER
 NO_MCI(mciSendCommandW)
-
-// Audio Compression Manager without an installed codec.
-u32 WIN(acmFormatSuggest, 20) acmFormatSuggest(u32 driver, void *in, void *out, u32 n, u32 flags) {
-    return (void)driver, (void)in, (void)out, (void)n, (void)flags, NO_DRIVER;
-}
-u32 WIN(acmStreamOpen, 32) acmStreamOpen(u32 *out, u32 driver, void *from, void *to, void *filter, u32 callback, u32 user, u32 flags) {
-    (void)driver; (void)from; (void)to; (void)filter; (void)callback; (void)user; (void)flags;
-    if (out) *out = 0;
-    return 512; // ACMERR_NOTPOSSIBLE
-}
-u32 WIN(acmStreamSize, 16) acmStreamSize(u32 h, u32 in, u32 *out, u32 flags) {
-    return (void)h, (void)in, (void)out, (void)flags, BAD_HANDLE;
-}
-NO_BUFFER(acmStreamPrepareHeader)
-NO_BUFFER(acmStreamUnprepareHeader)
-NO_BUFFER(acmStreamConvert)
 
 static int unsupported(void) {
     SetLastError(50);

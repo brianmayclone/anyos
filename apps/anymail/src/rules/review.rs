@@ -22,6 +22,26 @@ pub(crate) fn open_preview(rules: Vec<Rule>, owner: &anyui::Window) {
     let a = crate::app();
     let plan = apply::plan_all(&a.base_dir, &rules, &a.config.accounts, &known_folders());
 
+    // A preview can cache bodies even when no rule is applied. Avoid a
+    // folder reload that would discard local flags in the unified inbox.
+    let mut refresh = false;
+    for ((ai, folder, uid), flags) in &plan.attachment_updates {
+        let owner = if a.current_account == usize::MAX && folder == "INBOX" {
+            Some(a.config.accounts[*ai].id.as_str())
+        } else if a.current_account == *ai && a.current_folder == *folder {
+            None
+        } else {
+            continue;
+        };
+        for rows in [&mut a.all_messages, &mut a.messages] {
+            crate::mail::unified::apply_attachment(rows, owner, *uid, *flags);
+        }
+        refresh = true;
+    }
+    if refresh {
+        crate::ui::list::refresh_grid();
+    }
+
     let win = anyui::Window::new(t("Filter preview"), -1, -1, 900, 520);
     win.set_color(crate::tc().window_bg);
     win.set_modal(owner);

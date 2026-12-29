@@ -44,6 +44,17 @@ pub(crate) fn handle_image_done(
         generation
     );
 
+    let active = if from_deferred {
+        &mut st.tabs[tab_index].deferred_images_inflight
+    } else {
+        &mut st.tabs[tab_index].early_images_inflight
+    };
+    if let Some(i) = active.iter().position(|image| {
+        image.generation == generation && image.src == src && image.url == url
+    }) {
+        active.swap_remove(i);
+    }
+
     if let Some(sprite) = src.strip_prefix(svg_sprites::PREFIX) {
         let tab = &mut st.tabs[tab_index];
         if tab.svg_sprites.finish(sprite, body) {
@@ -141,9 +152,6 @@ pub(crate) fn handle_image_done(
             src,
             encoded_len
         );
-    }
-    if from_deferred && st.tabs[tab_index].deferred_images_inflight > 0 {
-        st.tabs[tab_index].deferred_images_inflight -= 1;
     }
     if matches!(
         st.tabs[tab_index].load_state.phase,

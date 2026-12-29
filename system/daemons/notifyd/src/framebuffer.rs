@@ -21,29 +21,24 @@ impl Framebuffer {
         }
     }
 
-    /// Blit a 16×16 ARGB icon at the given position.
-    pub fn blit_icon_16(&mut self, icon: &[u32; 256], dst_x: i32, dst_y: i32) {
-        let stride = self.width as usize;
-        for row in 0..16i32 {
-            let py = dst_y + row;
-            if py < 0 || py >= self.height as i32 {
-                continue;
-            }
-            for col in 0..16i32 {
-                let px = dst_x + col;
-                if px < 0 || px >= self.width as i32 {
-                    continue;
-                }
-                let src = icon[(row * 16 + col) as usize];
-                let a = (src >> 24) & 0xFF;
-                if a == 0 {
-                    continue;
-                }
-                let idx = py as usize * stride + px as usize;
-                if a >= 255 {
-                    self.pixels[idx] = src;
-                } else {
-                    self.pixels[idx] = alpha_blend(src, self.pixels[idx]);
+    /// Start over with this size. Every pixel is transparent.
+    pub fn reset(&mut self, width: u32, height: u32) {
+        *self = Self::new(width, height);
+    }
+
+    /// Draw a square ARGB icon of any size as a square with this side.
+    pub fn blit_icon(&mut self, icon: &[u32], x: i32, y: i32, side: u32) {
+        let from = icon.len().isqrt() as u32;
+        if from == 0 || x < 0 || y < 0 || x as u32 + side > self.width || y as u32 + side > self.height {
+            return;
+        }
+        for row in 0..side {
+            let start = ((y as u32 + row) * self.width + x as u32) as usize;
+            let line = &icon[(row * from / side * from) as usize..][..from as usize];
+            for (col, dst) in self.pixels[start..start + side as usize].iter_mut().enumerate() {
+                let src = line[col * from as usize / side as usize];
+                if src >> 24 != 0 {
+                    *dst = alpha_blend(src, *dst);
                 }
             }
         }

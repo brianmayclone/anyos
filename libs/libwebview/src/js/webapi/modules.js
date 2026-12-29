@@ -35,12 +35,13 @@
   } });
   // For <script type="module">: errors while it runs are reported, but the
   // script still counts as loaded.
-  Object.defineProperty(w, '__runModule', { value: async function (url, script, inline) {
+  Object.defineProperty(w, '__runModule', { value: async function (url, script, inline, parser) {
     try {
       if (url === null) throw new TypeError('The script has no usable address');
       await graph(url);
     } catch (error) {
       console.error(error);
+      if (parser) return done(script, 'error');
       return setTimeout(function () { done(script, 'error'); }, 0);
     }
     try { await evaluate(url); } catch (error) { w.reportError(error); }

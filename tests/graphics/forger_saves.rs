@@ -100,10 +100,17 @@ pub mod fs {
     pub fn mkdir(_: &str) -> u32 {
         0
     }
-    pub fn read_to_string(path: &str) -> Result<String, ()> {
-        DISK.with(|d| d.borrow().get(path).cloned().ok_or(()))
+    pub fn read_to_string(path: &str) -> std::io::Result<String> {
+        let data = DISK.with(|d| d.borrow().get(path).cloned()).ok_or(std::io::ErrorKind::NotFound)?;
+        if UNREADABLE.with(|s| s.borrow().as_str() == path) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(data)
     }
     pub fn write_bytes(path: &str, data: &[u8]) -> Result<(), ()> {
+        if STUCK.with(|s| s.borrow().as_str() == path) {
+            return Err(());
+        }
         DISK.with(|d| d.borrow_mut().insert(path.into(), String::from_utf8(data.to_vec()).unwrap()));
         Ok(())
     }
@@ -120,16 +127,11 @@ pub mod fs {
     pub fn with(part: &str) -> Vec<String> {
         DISK.with(|d| d.borrow().keys().filter(|k| k.contains(part)).cloned().collect())
     }
+    thread_local!(pub static UNREADABLE: RefCell<String> = RefCell::default());
     thread_local!(pub static STUCK: RefCell<String> = RefCell::default());
 }
-mod files {
-    pub fn remove(path: &str) -> bool {
-        crate::fs::unlink(path) == 0 || crate::fs::stat(path, &mut [0; 7]) != 0
-    }
-    pub fn replace(path: &str, data: &[u8], _: bool) -> bool {
-        crate::fs::write_bytes(path, data).is_ok()
-    }
-}
+#[path = "../../apps/forger/src/files.rs"]
+mod files;
 #[path = "../../libs/libforger/src/gait.rs"]
 mod gait;
 
@@ -273,6 +275,9 @@ fn old_worlds_still_open() {
             println!("{} cannot be read", file);
             continue;
         };
+        assert!(save_world_snapshot(&old));
+        let reopened = load_world("old").expect("saved world");
+        assert_eq!(reopened.modifications, old.modifications, "{file}");
         let (mut snapshot, sim) = awake("old");
         println!("{}: {} cells, {} animals, {} trains", file, old.modifications.len(), old.animals.len(), old.trains.len());
         assert_eq!((sim.world.modifications.len(), sim.rails.trains.len()), (old.modifications.len(), old.trains.len()));
@@ -306,12 +311,124 @@ fn older_worlds_keep_the_first_original_and_upgrade_on_save() {
 }
 
 #[test]
+fn a_backup_must_be_readable_after_writing_and_on_retry() {
+    let path = save::world_file_path("verify");
+    let backup = save::original_path("verify", 1);
+    let old = r#"{"seed":71}"#;
+    let later = r#"{"seed":72}"#;
+    fs::write_bytes(&path, old.as_bytes()).unwrap();
+    fs::UNREADABLE.with(|s| *s.borrow_mut() = backup.clone());
+    assert!(load_world("verify").is_none());
+    assert_eq!(text("verify"), old);
+
+    // A later attempt must not replace the first copy on a read error.
+    fs::write_bytes(&path, later.as_bytes()).unwrap();
+    assert!(load_world("verify").is_none());
+    assert_eq!(text("verify"), later);
+    fs::UNREADABLE.with(|s| s.borrow_mut().clear());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+    assert_eq!(load_world("verify").unwrap().summary.seed, 72);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+}
+
+#[test]
+fn an_unusable_backup_is_not_replaced() {
+    let path = save::world_file_path("occupied");
+    let backup = save::original_path("occupied", 1);
+    let old = r#"{"seed":71}"#;
+    fs::write_bytes(&path, old.as_bytes()).unwrap();
+    for other in ["", "{", r#"{"format":2,"seed":72}"#] {
+        fs::write_bytes(&backup, other.as_bytes()).unwrap();
+        assert!(load_world("occupied").is_none());
+        assert_eq!(text("occupied"), old);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), other);
+    }
+}
+
+#[test]
+fn an_old_world_can_be_retried_after_a_failed_backup() {
+    let path = save::world_file_path("retry");
+    let backup = save::original_path("retry", 1);
+    let old = r#"{"format":1,"seed":73}"#;
+    fs::write_bytes(&path, old.as_bytes()).unwrap();
+
+    fs::STUCK.with(|s| *s.borrow_mut() = backup.clone());
+    let blocked = load_world("retry");
+    fs::STUCK.with(|s| s.borrow_mut().clear());
+    assert!(blocked.is_none());
+    assert_eq!(text("retry"), old);
+    assert!(fs::read_to_string(&backup).is_err());
+
+    let world = load_world("retry").unwrap();
+    assert_eq!(world.summary.seed, 73);
+    assert_eq!(text("retry"), old);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+    assert!(save_world_snapshot(&world));
+    assert_eq!(json::Value::parse(&text("retry")).unwrap()["format"].as_u64(), Some(2));
+    assert_eq!(load_world("retry").unwrap().summary.seed, 73);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+}
+
+#[test]
 fn damaged_and_future_worlds_are_left_alone() {
     let path = save::world_file_path("unknown");
-    for input in [r#"{"seed":"#, r#"{"format":3,"seed":42}"#] {
+    let folder = format!("{}/worlds/unknown/", save::data_root());
+    for input in [
+        r#"{"seed":"#,
+        "null", "true", "42", r#""world""#, "[]",
+        r#"{"format":3,"seed":42}"#,
+        r#"{"format":4294967297}"#,
+        r#"{"format":4294967298}"#,
+        r#"{"format":2.5}"#,
+        r#"{"format":0}"#,
+        r#"{"format":-1}"#,
+        r#"{"format":null}"#,
+        r#"{"format":"2"}"#,
+        r#"{"format":false}"#,
+        r#"{"format":[]}"#,
+        r#"{"format":{}}"#,
+    ] {
         fs::write_bytes(&path, input.as_bytes()).unwrap();
-        assert!(load_world("unknown").is_none());
-        assert_eq!(text("unknown"), input);
-        assert!(fs::read_to_string(&save::original_path("unknown", 1)).is_err());
+        assert!(load_world("unknown").is_none(), "{input}");
+        assert_eq!(text("unknown"), input, "{input}");
+        assert_eq!(fs::with(&folder), [path.as_str()], "{input}");
+    }
+}
+
+#[test]
+fn only_legacy_worlds_get_an_original_copy() {
+    for (id, input, legacy) in [
+        ("unversioned", r#"{"seed":71}"#, true),
+        ("legacy", r#"{"format":1,"seed":71}"#, true),
+        ("decimal", r#"{"format":1.0,"seed":71}"#, true),
+        ("current", r#"{"format":2,"seed":71}"#, false),
+        ("exponent", r#"{"format":2e0,"seed":71}"#, false),
+    ] {
+        let path = save::world_file_path(id);
+        fs::write_bytes(&path, input.as_bytes()).unwrap();
+        let world = load_world(id).unwrap();
+        assert_eq!(world.summary.seed, 71, "{input}");
+        assert_eq!(text(id), input);
+        assert!(save_world_snapshot(&world));
+        assert_eq!(load_world(id).unwrap().summary.seed, 71, "{input}");
+        if legacy {
+            assert_eq!(fs::read_to_string(&save::original_path(id, 1)).unwrap(), input);
+        } else {
+            assert_eq!(fs::with(&format!("{}/worlds/{id}/", save::data_root())), [path]);
+        }
+    }
+}
+
+#[test]
+fn an_old_campaign_keeps_its_original_land() {
+    for version in [land::STORY, land::EIKDAL] {
+        let of = land::Origin { seed: 44, land: version };
+        let summary = save::create("Eikdal", of, true, Vec::new(), Some(story::Story::default())).unwrap();
+        let snapshot = load_world(&summary.id).unwrap();
+        assert_eq!(snapshot.summary.land, version);
+        assert!(save_world_snapshot(&snapshot));
+        let back = load_world(&summary.id).unwrap();
+        assert_eq!(back.summary.land, version);
+        assert!(back.story.is_some());
     }
 }

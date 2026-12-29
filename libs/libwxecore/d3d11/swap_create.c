@@ -6,6 +6,7 @@
 #include "provider.h"
 #include "queue_buffers.h"
 #include "swap_buffers.h"
+#include "swap_fullscreen.h"
 #include "window_pixels.h"
 
 __declspec(dllimport) uintptr_t CreateSemaphoreW(void *, int, int, const uint16_t *);
@@ -20,10 +21,12 @@ static Hr swap_create(Object *f, Object *device, Object *real, Object *queue, co
                       unsigned alpha, void **out) {
     uintptr_t dc = d->window ? WxeGetSurface(d->window) : 0;
     if (d->window && !dc) return INVALID_CALL;
+    const int full = d->window && !d->windowed;
     Swap *s = HeapAlloc(GetProcessHeap(),8,sizeof(*s));
     if (!s) return NO_MEMORY;
     s->base = (Object){swap_methods,1};
     s->desc = *d;
+    s->desc.windowed = 1;
     s->dc = dc;
     s->stretch = stretch;
     s->alpha = alpha;
@@ -63,6 +66,7 @@ static Hr swap_create(Object *f, Object *device, Object *real, Object *queue, co
     com_retain(f);
     s->factory = f;
     *out = s;
+    if (full) swap_set_fullscreen(s,1,NULL); // otherwise it stays a window
     return 0;
 }
 static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *d,
@@ -89,7 +93,7 @@ Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
     // The single buffer is preserved across Present. This also supplies
     // the sequential model's content guarantee without a buffer rotation. More
     // buffers only make a queue for the screen, which is not needed here.
-    if (!d->windowed || !dx_color_format(d->format) || d->effect > 1 || (d->flags & ~2u) || d->samples != 1 ||
+    if (!dx_color_format(d->format) || d->effect > 1 || (d->flags & ~2u) || d->samples != 1 ||
         d->quality || !d->buffers || d->buffers > SWAP_BUFFERS || (d->usage & ~(0x10u | USAGE_BACK_BUFFER)) != 0x20) {
         real_release(real);
         return UNSUPPORTED;
@@ -116,7 +120,7 @@ static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *
     // window chain has no use for its alpha channel.
     if (window ? d->alpha == ALPHA_PREMULTIPLIED || d->alpha == ALPHA_STRAIGHT
                : !flips || d->scaling || d->alpha == ALPHA_STRAIGHT) return INVALID_CALL;
-    if (d->stereo || d->quality || d->samples != 1 || output || (full && !full->windowed) ||
+    if (d->stereo || d->quality || d->samples != 1 || output ||
         !dx_color_format(d->format) || d->format != dx_linear_format(d->format) ||
         (d->flags & ~(flips ? 2u | SWAP_WAITABLE : 2u)) || (d->usage & ~(0x30u | USAGE_BACK_BUFFER)) || (!flips && (!d->buffers || d->buffers > SWAP_BUFFERS))) return UNSUPPORTED;
     SwapDesc old = {d->width,d->height,0,0,d->format,0,0,1,0,d->usage,d->buffers,window,1,d->effect,d->flags};
@@ -125,6 +129,7 @@ static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *
         old.denominator = full->denominator;
         old.scan = full->scan;
         old.scaling = full->scaling;
+        old.windowed = full->windowed;
     }
     Object *real = NULL, *queue = NULL;
     if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device)) &&

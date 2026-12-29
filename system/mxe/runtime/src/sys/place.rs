@@ -55,16 +55,19 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
     if name.starts_with(b"/System/Library/") {
         return framework(path);
     }
+    let own = |name: &[u8]| CString::new([crate::dyld::library_root().as_bytes(), name].concat()).ok().filter(|p| exists(p));
     let Some(folder) = FOLDERS.iter().find(|f| name.starts_with(f)) else {
-        // The folders themselves, which anyOS does not have.
-        if !FOLDERS.iter().any(|f| &f[..f.len() - 1] == name) || exists(path) {
+        // Use bundled data and command directories only when absent on the system.
+        if name != b"/usr/share/zoneinfo/UTC" && !FOLDERS.iter().any(|f| &f[..f.len() - 1] == name) {
             return Cow::Borrowed(path);
         }
-        let own = [crate::dyld::library_root().as_bytes(), name].concat();
-        return CString::new(own).ok().filter(|p| exists(p)).map_or(Cow::Borrowed(path), Cow::Owned);
+        let errno = unsafe { *libc::__errno_location() };
+        let missing = !exists(path) && unsafe { *libc::__errno_location() == libc::ENOENT };
+        let found = if missing { own(name) } else { None };
+        unsafe { *libc::__errno_location() = errno };
+        return found.map_or(Cow::Borrowed(path), Cow::Owned);
     };
     let errno = unsafe { *libc::__errno_location() };
-    let own = |name: &[u8]| CString::new([crate::dyld::library_root().as_bytes(), name].concat()).ok().filter(|p| exists(p));
     let tool = &name[folder.len()..];
     let found = own(name).or_else(|| {
         let program: &[u8] = if SHELLS.contains(&tool) { b"/bin/sh" } else if !folder.ends_with(b"sbin/") && TOOLS.contains(&tool) { b"/usr/bin/toybox" } else { return None };

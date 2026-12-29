@@ -256,7 +256,7 @@ static int copy_directory(const char *src_dir, const char *dst_dir) {
 static const char *VALID_CAPS[] = {
     "all", "filesystem", "network", "audio", "display", "device",
     "process", "pipe", "shm", "event", "compositor", "system",
-    "dll", "thread", "manage_perms", "debug", "hypervisor", NULL
+    "dll", "thread", "manage_perms", "debug", "hypervisor", "print", "camera", NULL
 };
 
 static int is_valid_capability(const char *cap) {
@@ -362,9 +362,10 @@ static int validate_info_conf(const char *path, InfoConf *info) {
                     warn("Info.conf:%d: unknown capability '%s'", lineno, tok);
                 tok = strtok(NULL, ",");
             }
-        } else if (strcmp(key, "keywords") == 0) {
-            /* Runner reads these optional localized aliases from Info.conf. */
-            if (!*val) warn("Info.conf:%d: empty keyword list", lineno);
+        } else if (strcmp(key, "keywords") == 0 || strcmp(key, "description") == 0 ||
+                   strcmp(key, "opens") == 0) {
+            /* Runner, Store and confd read these optional fields from Info.conf. */
+            continue;
         } else if (strcmp(key, "working_dir") == 0) {
             strncpy(info->working_dir, val, sizeof(info->working_dir) - 1);
             if (strcmp(val, "bundle") != 0)
@@ -404,9 +405,10 @@ static int validate_info_conf(const char *path, InfoConf *info) {
             "mkappbundle: notice: Info.conf has no 'capabilities' key.\n"
             "  The app will launch with zero permissions and will not prompt\n"
             "  the user for access. Add capabilities=... to grant permissions.\n"
-            "  Available: filesystem, network, audio, display, device, process,\n"
-            "             pipe, shm, event, compositor, system, dll, thread,\n"
-            "             manage_perms, debug, hypervisor, all\n");
+            "  Available: ");
+        for (int i = 0; VALID_CAPS[i]; i++)
+            fprintf(stderr, "%s%s", i ? ", " : "", VALID_CAPS[i]);
+        fputc('\n', stderr);
     }
 
     return errors > 0 ? -1 : 0;

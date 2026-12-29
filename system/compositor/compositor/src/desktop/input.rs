@@ -297,7 +297,7 @@ impl Desktop {
                     last_dx = 0;
                     last_dy = 0;
                 }
-                INPUT_MOUSE_BUTTON => {
+                INPUT_MOUSE_BUTTON | INPUT_MOUSE_SCROLL => {
                     if cursor_moved {
                         if absolute_move {
                             if absolute_translated {
@@ -316,6 +316,11 @@ impl Desktop {
                         last_dx = 0;
                         last_dy = 0;
                         cursor_moved = false;
+                        needs_compose = true;
+                    }
+                    if evt[0] == INPUT_MOUSE_SCROLL {
+                        if self.approval.is_none() { self.handle_scroll(evt[1] as i32); }
+                        continue;
                     }
                     let dx = evt[3] as i32;
                     let dy = evt[4] as i32;
@@ -334,10 +339,6 @@ impl Desktop {
                         self.handle_mouse_button(buttons, down);
                     }
                     needs_compose = true;
-                }
-                INPUT_MOUSE_SCROLL => {
-                    let dz = evt[1] as i32;
-                    if self.approval.is_none() { self.handle_scroll(dz); }
                 }
                 INPUT_KEY_DOWN => {
                     if self.approval.is_some() {
@@ -1221,6 +1222,20 @@ impl Desktop {
         }
     }
 
+    fn wheel_position(&self, id: u32) -> Option<u32> {
+        let (x, y) = (self.mouse_x, self.mouse_y);
+        if self.global_drag.is_some() || self.dragging.is_some() || self.resizing.is_some()
+            || self.btn_pressed.is_some() || self.action_press.is_some()
+            || (self.shortcut_overlay_visible && self.is_point_in_shortcut_overlay(x, y))
+            || self.topmost_window_hit(x, y, false) != Some((id, HitTest::Content))
+        {
+            return None;
+        }
+        let win = self.windows.iter().find(|win| win.id == id)?;
+        let title = if win.is_borderless() { 0 } else { title_bar_height() as i32 };
+        Some(libdesktop::wheel::encode(x - win.x, y - win.y - title))
+    }
+
     fn handle_scroll(&mut self, dz: i32) {
         if self.menu_bar.is_dropdown_open()
             && self.menu_bar.scroll_dropdown(self.mouse_x, self.mouse_y, dz, &mut self.compositor)
@@ -1237,8 +1252,11 @@ impl Desktop {
             };
             let mode = if self.pointer_locked_window() == Some(win_id) {
                 crate::ipc_protocol::POINTER_LOCKED
+            } else if let Some(position) = self.wheel_position(win_id) {
+                position
             } else {
-                0
+                // A covered window may still remember a previous hover target.
+                return;
             };
             self.push_event(
                 win_id,

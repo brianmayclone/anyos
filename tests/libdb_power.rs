@@ -34,6 +34,8 @@ mod syscall {
 
     #[derive(Clone, Default)]
     pub struct File {
+        // The large-file test stores only the tail, starting at this byte.
+        pub start: usize,
         pub now: Vec<u8>,
         pub safe: Vec<u8>,
         /// Written since the last fsync: sector and its content
@@ -113,16 +115,21 @@ mod syscall {
     }
     pub fn file_size(fd: u32) -> u32 {
         with(|d| match d.open.get(fd as usize - 3) {
-            Some(Some(o)) => d.files[&o.0].now.len() as u32,
+            Some(Some(o)) => {
+                let file = &d.files[&o.0];
+                (file.start + file.now.len()) as u32
+            }
             _ => 0,
         })
     }
     pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
         with(|d| {
             let Some(Some((path, at, _))) = d.open.get_mut(fd as usize - 3) else { return u32::MAX };
-            let file = &d.files[path].now;
-            let n = buf.len().min(file.len().saturating_sub(*at));
-            buf[..n].copy_from_slice(&file[*at..*at + n]);
+            let file = &d.files[path];
+            let Some(pos) = at.checked_sub(file.start) else { return u32::MAX };
+            let Some(tail) = file.now.get(pos..) else { return 0 };
+            let n = buf.len().min(tail.len());
+            buf[..n].copy_from_slice(&tail[..n]);
             *at += n;
             n as u32
         })
@@ -138,19 +145,20 @@ mod syscall {
             let used: usize = d.files.values().map(|f| f.now.len()).sum();
             let Some(Some((path, at, true))) = d.open.get_mut(fd as usize - 3) else { return u32::MAX };
             let file = d.files.get_mut(path).unwrap();
-            let end = *at + buf.len();
+            let Some(pos) = at.checked_sub(file.start) else { return u32::MAX };
+            let end = pos + buf.len();
             if end > file.now.len() {
                 if used + end - file.now.len() > d.room {
                     return u32::MAX;
                 }
                 file.now.resize(end, 0);
             }
-            file.now[*at..end].copy_from_slice(buf);
-            for sector in *at / SECTOR..end.div_ceil(SECTOR) {
+            file.now[pos..end].copy_from_slice(buf);
+            for sector in pos / SECTOR..end.div_ceil(SECTOR) {
                 let from = sector * SECTOR;
                 file.loose.push((sector, file.now[from..file.now.len().min(from + SECTOR)].to_vec()));
             }
-            *at = end;
+            *at += buf.len();
             buf.len() as u32
         })
     }
@@ -203,7 +211,7 @@ fn change(db: &mut Database, n: usize) -> bool {
     for k in 0..if group { 12 } else { 1 } {
         let id = n * 20 + k;
         good &= run(db, &format!("INSERT INTO t (id, body) VALUES ({id}, '{}')", text(id)));
-        if id % 5 == 4 {
+        if n > 0 && id % 5 == 4 {
             good &= run(db, &format!("DELETE FROM t WHERE id = {}", id - 20));
         }
         if id % 7 == 3 {
@@ -232,6 +240,23 @@ fn set(f: impl FnOnce(&mut syscall::Disk)) {
 }
 
 const CHANGES: usize = 14;
+
+#[test]
+fn later_groups_delete_matching_ids_from_the_previous_range() {
+    let mut db = fresh();
+    assert!(change(&mut db, 0));
+    assert_eq!(content(&mut db).len(), 12);
+    // Group 2 normally inserts only ID 40. Seed both targets of group 3.
+    for id in [44, 45, 49] {
+        assert!(run(&mut db, &format!("INSERT INTO t (id, body) VALUES ({id}, 'seed')")));
+    }
+    assert!(change(&mut db, 3));
+    let kept: Vec<_> = content(&mut db).into_iter()
+        .filter(|(_, body)| body == "seed")
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(kept, [45]);
+}
 
 #[test]
 fn every_moment_of_a_power_failure() {
@@ -363,4 +388,126 @@ fn a_new_database_does_not_take_over_an_old_journal() {
     let mut db = Database::open(FILE).ok().unwrap();
     assert!(db.tables.is_empty());
     assert!(run(&mut db, "CREATE TABLE t (id INTEGER, body TEXT)"));
+}
+
+#[test]
+fn quoted_preview_updates_only_the_selected_message() {
+    let mut db = Database::open(":memory:").unwrap();
+    assert!(run(&mut db, "CREATE TABLE messages (folder TEXT, uid INTEGER, preview TEXT)"));
+    for (folder, uid, preview) in [("Inbox", 3, "old"), ("Inbox", 2, "neighbor"), ("Archive", 3, "saved")] {
+        assert!(run(&mut db, &format!(
+            "INSERT INTO messages (folder, uid, preview) VALUES ('{folder}', {uid}, '{preview}')"
+        )));
+    }
+    let sql = "UPDATE messages SET preview = 'It''s Tuesday' WHERE folder = 'Inbox' AND uid = 3";
+    assert_eq!(executor::exec(&mut db, parser::parse_sql(sql).unwrap()).unwrap(), 1);
+    db.statement_done().unwrap();
+    let query = parser::parse_sql("SELECT folder, uid, preview FROM messages").unwrap();
+    let result = executor::query(&mut db, query).unwrap();
+    let mut rows: Vec<_> = result.rows.iter().map(|r| match &r.values[..] {
+        [Value::Text(folder), Value::Integer(uid), Value::Text(preview)] =>
+            (folder.as_str(), *uid, preview.as_str()),
+        _ => panic!("unexpected message row"),
+    }).collect();
+    rows.sort();
+    assert_eq!(rows, [("Archive", 3, "saved"), ("Inbox", 2, "neighbor"), ("Inbox", 3, "It's Tuesday")]);
+}
+
+#[test]
+fn opening_a_table_must_not_wrap_its_first_data_page() {
+    let mut db = fresh();
+    assert!(run(&mut db, "INSERT INTO t (id, body) VALUES (7, 'original')"));
+    db.flush().unwrap();
+    let dir = db.tables[0].dir_page as usize * types::PAGE_SIZE;
+    let page = db.tables[0].first_data_page;
+    db.close();
+
+    // A wrapped byte offset would point back at the real data page.
+    let alias = page + ((1_u64 << 32) / types::PAGE_SIZE as u64) as u32;
+    let point_to = |number: u32| set(|disk| {
+        let bytes = &mut disk.files.get_mut(FILE).unwrap().now;
+        bytes[dir + 8..dir + 12].copy_from_slice(&number.to_le_bytes());
+    });
+    for invalid in [alias, 0xeeee_eeee, u32::MAX] {
+        point_to(invalid);
+        assert!(Database::open(FILE).is_err(), "accepted page {invalid}");
+    }
+    point_to(page);
+    let mut db = Database::open(FILE).unwrap();
+    assert_eq!(content(&mut db), [(7, String::from("original"))]);
+}
+
+#[test]
+fn page_seek_requires_a_nonnegative_i32_byte_offset() {
+    let fd = syscall::open(FILE, syscall::O_CREATE | syscall::O_WRITE);
+    let last = i32::MAX as u32 / types::PAGE_SIZE as u32;
+    assert!(journal::seek_page(fd, last).is_ok());
+    assert!(journal::seek_page(fd, last + 1).is_err());
+    assert!(journal::seek_page(fd, u32::MAX).is_err());
+    syscall::close(fd);
+}
+
+#[test]
+fn consecutive_writes_stop_at_the_last_seekable_page() {
+    use types::PAGE_SIZE;
+    let last = i32::MAX as u32 / PAGE_SIZE as u32;
+    let fd = syscall::open(FILE, syscall::O_CREATE | syscall::O_WRITE);
+    set(|disk| disk.files.get_mut(FILE).unwrap().start = last as usize * PAGE_SIZE);
+    let mut journal = journal::Journal::new(FILE);
+    let data = [1; PAGE_SIZE];
+    let other = [2; PAGE_SIZE];
+    let result = journal.commit(fd, &[(last, &data), (last + 1, &other)], last + 2);
+    assert!(result.is_err(), "accepted two pages across the seek limit");
+    assert!(journal.commit(fd, &[(last, &data)], last + 2).is_err());
+    assert!(journal.commit(fd, &[(last + 1, &other)], last + 1).is_err());
+    assert!(journal.commit(fd, &[(u32::MAX, &other)], 0).is_err());
+    assert_eq!(calls(), 0);
+    set(|disk| assert!(!disk.files.contains_key("/config.db-journal")));
+    assert!(!journal.unfinished());
+    journal.commit(fd, &[(last, &data)], last + 1).unwrap();
+    set(|disk| assert_eq!(disk.files[FILE].safe, data));
+    journal::seek_page(fd, last).unwrap();
+    let mut stored = [0; PAGE_SIZE];
+    assert_eq!(syscall::read(fd, &mut stored), PAGE_SIZE as u32);
+    assert_eq!(stored, data);
+    journal.close();
+    syscall::close(fd);
+}
+
+#[test]
+fn sort_by_source_columns_without_returning_them() {
+    let mut db = Database::open_in_memory().unwrap();
+    assert!(run(&mut db, "CREATE TABLE t (id INTEGER, body TEXT)"));
+    for (id, body) in [(2, "alpha"), (1, "zulu"), (2, "beta")] {
+        assert!(run(&mut db, &format!("INSERT INTO t VALUES ({id}, '{body}')")));
+    }
+
+    for (clause, expected) in [
+        ("ORDER BY ID ASC, body DESC", &["zulu", "beta", "alpha"][..]),
+        ("ORDER BY id DESC, body ASC", &["alpha", "beta", "zulu"][..]),
+        ("WHERE id = 2 ORDER BY id, body LIMIT 1 OFFSET 1", &["beta"][..]),
+    ] {
+        let sql = format!("SELECT body FROM t {clause}");
+        let result = executor::query(&mut db, parser::parse_sql(&sql).unwrap()).unwrap();
+        assert_eq!(result.col_names, ["body"]);
+        assert_eq!(result.col_types.len(), 1);
+        assert_eq!(result.rows.len(), expected.len());
+        for (row, text) in result.rows.iter().zip(expected) {
+            assert_eq!(row.values, [Value::Text(String::from(*text))]);
+        }
+    }
+
+    let sql = parser::parse_sql("SELECT DISTINCT id FROM t ORDER BY id DESC").unwrap();
+    let result = executor::query(&mut db, sql).unwrap();
+    assert_eq!(result.rows.len(), 2);
+    assert_eq!(result.rows[0].values, [Value::Integer(2)]);
+    assert_eq!(result.rows[1].values, [Value::Integer(1)]);
+
+    for sql in [
+        "SELECT body FROM t WHERE id = 0 ORDER BY missing",
+        "SELECT DISTINCT body FROM t ORDER BY id",
+    ] {
+        let result = executor::query(&mut db, parser::parse_sql(sql).unwrap());
+        assert!(matches!(result, Err(types::DbError::ColumnNotFound(_))));
+    }
 }

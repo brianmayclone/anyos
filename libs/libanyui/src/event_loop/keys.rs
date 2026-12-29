@@ -11,6 +11,29 @@ use crate::event_loop::menus::{combo_row, dismiss_popup, forward_popup_key, open
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
+/// A queued click or earlier key can change focus before Tab is dispatched.
+/// Only the focused field can consume Tab. This check just bounds the batch.
+pub(super) fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
+    if ev[0] != compositor::EVT_KEY_DOWN || ev[2] != control::KEY_TAB || ev[4] & !control::MOD_SHIFT != 0 {
+        return false;
+    }
+    let Some(wi) = st.comp_windows.iter().position(|w| w.window_id == ev[1]) else {
+        return false;
+    };
+    let window = st.windows[wi];
+    if crate::modal::blocks(&st.modal_stack, st.owners_only, window) {
+        return false;
+    }
+    let may_move = events.iter().any(|e| e[1] == ev[1]
+        && matches!(e[0], compositor::EVT_MOUSE_DOWN | compositor::EVT_KEY_DOWN));
+    st.controls.iter().any(|c| {
+        (may_move || st.focused == Some(c.id()))
+            && control::cast_ref::<crate::controls::textfield::TextField>(c, ControlKind::TextField)
+                .is_some_and(|field| field.captures_tab())
+            && accepts_input(&st.controls, window, c.id())
+    })
+}
+
 /// A key went down.
 pub(crate) fn key_pressed(
     st: &mut AnyuiState,
@@ -76,6 +99,9 @@ pub(crate) fn key_pressed(
             st.controls[idx].base_mut().mark_dirty();
 
             handled = resp.consumed;
+            if handled && keycode == control::KEY_TAB && modifiers & !control::MOD_SHIFT == 0 {
+                super::deferred::arm(st, win_id, focus_id);
+            }
             if resp.consumed || st.controls[idx].kind() == ControlKind::Canvas {
                 fire_key_callback(
                     &st.controls,
@@ -157,10 +183,12 @@ pub(crate) fn key_pressed(
     }
 
     if !handled {
+        // Leave Ctrl+Tab in either direction to the window shortcut.
         // Remote consoles need Tab for their own focus traversal.
         // Decide before queuing callbacks so a following Space
         // in the same event batch cannot activate a host button.
         if keycode == control::KEY_TAB
+            && modifiers & control::MOD_CTRL == 0
             && !focused
                 .and_then(|id| control::find_idx(&st.controls, id))
                 .and_then(|idx| crate::as_canvas_ref(&st.controls[idx]))

@@ -345,3 +345,55 @@ fn an_unloaded_bank_is_not_a_drain() {
     assert_eq!(w.get_block(15, 150, 8), WATER);
     assert!(w.rain.stored[&at] < before);
 }
+
+#[test]
+fn loaded_pits_share_a_bounded_round_across_a_weather_change() {
+    let mut w = World::new(0);
+    // 25 chunks, each with 48 separate pits. At four visits per tick the
+    // last four pits first see the weather after five simulated seconds.
+    for chunk in 0..25 {
+        w.chunks.insert((chunk, 1), world::Chunk::new());
+        w.chunks.insert((chunk, 0), world::Chunk::new());
+        for x in (1..=11).step_by(2).map(|local| chunk * 16 + local) {
+            for z in (1..=15).step_by(2) {
+                w.set_block(x, 79, z, STONE);
+                for (a, b) in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
+                    w.set_block(a, 80, b, STONE);
+                }
+                w.catch_rain([x, 80, z], 0.0);
+            }
+        }
+    }
+    for tick in 1..=300 {
+        w.collect_rain(if tick <= 150 { 1.0 } else { 0.0 }, 1.0 / 60.0);
+        assert_eq!(w.rain.stored.values().filter(|&&v| v > 0.0).count(), tick * 4);
+    }
+    // Four low banks, 2.5 seconds of rain, five seconds of loss on stone.
+    let last = w.rain.stored[&[24 * 16 + 11, 80, 15]];
+    assert!((last - (0.165 * 2.5 - 0.009 * 5.0)).abs() < 0.0001);
+}
+
+#[test]
+fn a_closed_layer_holds_96_cells_and_drains_at_97() {
+    let mut w = World::new(0);
+    w.chunks.insert((0, 0), world::Chunk::new());
+    for x in 0..=14 {
+        for z in 0..=9 {
+            w.set_block(x, 79, z, STONE);
+            if (1..=12).contains(&x) && (1..=8).contains(&z) {
+                w.catch_rain([x, 80, z], 0.0);
+            } else {
+                w.set_block(x, 80, z, STONE);
+            }
+        }
+    }
+    rain(&mut w, 1.0, 12);
+    assert_eq!(w.rain.stored.len(), 96);
+    assert!(w.rain.stored.keys().all(|&[x, y, z]| w.get_block(x, y, z) == WATER));
+    // The extra cell has a floor and three solid sides. The rim stays closed.
+    w.set_block(13, 80, 4, AIR);
+    w.catch_rain([13, 80, 4], 0.0);
+    rain(&mut w, 1.0, 4);
+    assert_eq!(w.rain.stored.len(), 97);
+    assert!(w.rain.stored.keys().all(|&[x, y, z]| w.get_block(x, y, z) == AIR));
+}

@@ -34,6 +34,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
     println!("cargo:rerun-if-changed=win32/bcrypt_ecdsa.h");
     println!("cargo:rerun-if-changed=win32/cng_functions.c");
+    println!("cargo:rerun-if-changed=win32/crt_search32.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
     println!("cargo:rerun-if-changed=win32/http_pool.h");
@@ -359,6 +360,12 @@ pub fn build() {
         "edit_lines",
         "path_prepare",
         "file_changes",
+        "scattered_files",
+        "binary_type",
+        "audio_compression",
+        "app_activation",
+        "hardware_profile",
+        "display_mode",
         "file_streams",
         "winrt_iid",
         "http",
@@ -421,6 +428,7 @@ pub fn build() {
         "legacy_kernel",
         "shell_drop32",
         "system_info",
+        "thread_context32",
         "services",
         "registry",
         "ws2_32",
@@ -855,6 +863,12 @@ pub fn build() {
                 "edit_lines32.obj",
                 "path_prepare32.obj",
                 "file_changes32.obj",
+                "scattered_files32.obj",
+                "binary_type32.obj",
+                "audio_compression32.obj",
+                "app_activation32.obj",
+                "hardware_profile32.obj",
+                "display_mode32.obj",
                 "file_streams32.obj",
                 "http32.obj",
                 "stream32.obj",
@@ -1030,6 +1044,7 @@ pub fn build() {
                 "legacy_kernel32.obj",
                 "/export:_adjust_fdiv,DATA",
                 "system_info32.obj",
+                "thread_context3232.obj",
                 "/export:_setjmp3",
                 "/export:longjmp",
                 "services32.obj",

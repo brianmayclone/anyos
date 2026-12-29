@@ -178,7 +178,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `power_off` | `fn power_off(restart: bool) -> !` | Like `shutdown` and `reboot`, but leaves the last picture of the caller on the screen. |
 | `shutdown` | `fn shutdown() -> !` | Power off the system. Requires `CAP_SYSTEM`. Does not return. |
 | `reboot` | `fn reboot() -> !` | Reboot the system. Requires `CAP_SYSTEM`. Does not return. |
-| `sleep_us` | `fn sleep_us(us: u32)` | Sleep for `us` microseconds. For durations >= 1 ms uses scheduler blocking; for sub-ms uses TSC-based busy-wait. |
+| `sleep_us` | `fn sleep_us(us: u32)` | Block for the whole milliseconds. For the remaining microseconds, the kernel busy-waits on x86-64 with a calibrated TSC or yields otherwise. |
 
 ### Thread
 
@@ -236,7 +236,7 @@ pub struct Child {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Get the current time in UTC. Writes `[year_lo, year_hi, month, day, hour, min, sec, 0]`. Use [`timezone`](#timezone----local-time) for a time that people see. |
+| `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Read UTC as `[year_lo, year_hi, month, day, hour, min, sec, ahead]`. Interpret `buf[7] as i8` as the hardware clock offset in 15-minute units. For local display use [`timezone`](#timezone----local-time). |
 | `uptime` | `fn uptime() -> u32` | System uptime in ticks. Divide by `tick_hz()` for seconds. |
 | `tick_hz` | `fn tick_hz() -> u32` | Timer tick frequency (typically 1000 Hz). |
 | `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes memory data, command 1 writes thread entries, command 2 returns CPU count, and commands 4/7 return hardware/NUMA information. Command 9 resolves immutable application identity using a 72-byte buffer: input TID at 0, application ID at 0..64, UID at 64 and capabilities at 68. |
@@ -257,9 +257,9 @@ pub struct Child {
 | `usb_media_modes` | `fn usb_media_modes() -> Option<Vec<UsbMediaMode>>` | Read up to 32 representative USB audio and camera modes using sysinfo command 11. Requires device access. This passive snapshot does not indicate stream availability or grant recording permission. |
 | `devlist` | `fn devlist(buf: &mut [u8]) -> u32` | List detected devices (64-byte entries). Returns device count. |
 | `get_crash_info` | `fn get_crash_info(tid: u32, buf: &mut [u8]) -> u32` | Retrieve crash report for a terminated thread. Returns bytes written or 0 if none. |
-| `pipe_list` | `fn pipe_list(buf: &mut [u8]) -> u32` | List active pipes (80-byte entries). Returns pipe count. |
-| `set_time` | `fn set_time(buf: &[u8; 8]) -> u32` | Set system date/time via RTC. buf: [year_lo, year_hi, month, day, hour, min, sec, 0]. Returns 0 on success. |
-| `uptime_ms` | `fn uptime_ms() -> u32` | Uptime in milliseconds (TSC-based, sub-ms precision). Wraps at ~49 days. |
+| `pipe_list` | `fn pipe_list(buf: &mut [u8]) -> u32` | Return the total number of named pipes. At most `buf.len() / 80` complete [records](syscalls.md#pipes--named-ipc) fit in the buffer. |
+| `set_time` | `fn set_time(buf: &[u8; 8]) -> u32` | Supply UTC in the same format as `time`. For example, `ahead = 4` means the hardware clock runs one hour ahead of UTC. Returns 0 on success or `u32::MAX` on error. See [platform differences](syscalls.md#system-information). |
+| `uptime_ms` | `fn uptime_ms() -> u32` | Elapsed time in whole milliseconds. Use `end.wrapping_sub(start)` for intervals shorter than one counter cycle (about 49.7 days). |
 | `get_hostname` | `fn get_hostname(buf: &mut [u8]) -> u32` | Get system hostname. Returns bytes written or `u32::MAX`. |
 | `set_hostname` | `fn set_hostname(name: &str) -> u32` | Set system hostname (max 63 bytes). Returns 0 on success. |
 
@@ -301,8 +301,8 @@ Key code prefixes: `KEY_ARROW_PREFIX` (0x10_0000), `KEY_NAV_PREFIX` (0x20_0000),
 
 ```rust
 pub struct ThermalEntry {
-    pub src_type: u8,   // 0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus
-    pub src_id: u8,     // core index or SMBus address
+    pub src_type: u8,   // see `thermal_read` in syscalls.md
+    pub src_id: u8,     // core index, SMBus address or number
     pub temp_x10: i32,  // temperature in 0.1 C units
 }
 ```
@@ -334,7 +334,7 @@ The system clock and all stored times are UTC. A program that shows a time, or a
 | `now() -> DateTime` | Current date and time in the zone of this computer |
 | `now_utc() -> i64` | Seconds since 1970 |
 | `local(utc: i64) -> DateTime` | A stored time, for example of a file, as people see it |
-| `local_time(buf: &mut [u8; 8]) -> u32` | Same record as `sys::time`, in local time |
+| `local_time(buf: &mut [u8; 8]) -> u32` | Convert UTC to local time and set the last byte to zero on successful conversion |
 | `system() -> Zone`, `system_id() -> String` | The chosen zone and its name, such as `Europe/Berlin` |
 | `system_line() -> String` | Name, tab and POSIX rule of the chosen zone, for programs with their own time zone code |
 | `set_system(line: &str) -> bool` | Choose a zone by its line in `/System/timezones.tsv` |
@@ -691,18 +691,41 @@ The **source** is automatically derived from the program's argv[0] (filename aft
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `pipe_create` | `fn pipe_create(name: &str) -> u32` | Create named pipe. Returns pipe_id (always > 0). |
-| `pipe_open` | `fn pipe_open(name: &str) -> u32` | Open existing pipe. Returns pipe_id or 0 if not found. |
-| `pipe_read` | `fn pipe_read(pipe_id: u32, buf: &mut [u8]) -> u32` | Read from pipe. 0=empty, `u32::MAX`=not found. |
-| `pipe_write` | `fn pipe_write(pipe_id: u32, data: &[u8]) -> u32` | Write to pipe. Returns bytes written. |
-| `pipe_close` | `fn pipe_close(pipe_id: u32) -> u32` | Close and destroy pipe. |
-| `pipe_bytes_available_fd` | `fn pipe_bytes_available_fd(fd: u32) -> u32` | Non-blocking check of anonymous pipe FD. >0=bytes ready, 0=empty, `u32::MAX-1`=EOF, `u32::MAX`=not a pipe. |
+| `pipe_create` | `fn pipe_create(name: &str) -> u32` | Create or replace a named pipe. Returns a new ID or 0 for a name reserved for another program. Keep names within 63 bytes. |
+| `pipe_open` | `fn pipe_open(name: &str) -> u32` | Look up a pipe by name. Returns its ID or 0 if absent. |
+| `pipe_read` | `fn pipe_read(pipe_id: u32, buf: &mut [u8]) -> u32` | Read up to 64 KiB without blocking. Returns the byte count, 0 if empty or `u32::MAX` on a missing pipe or denied access. |
+| `pipe_wait_readable` | `fn pipe_wait_readable(pipe_id: u32) -> u32` | Wait for data (1), an empty pipe after EOF or reader exit (0), or closure or replacement (`u32::MAX`). Readiness does not reserve bytes. |
+| `pipe_write` | `fn pipe_write(pipe_id: u32, data: &[u8]) -> u32` | Write up to 64 KiB. Returns the byte count, 0 if there is too little space or `u32::MAX` on a missing pipe or denied access. |
+| `pipe_set_eof` | `fn pipe_set_eof(pipe_id: u32) -> u32` | Mark the writer as finished. Readers can drain buffered bytes. Returns 0. |
+| `pipe_close` | `fn pipe_close(pipe_id: u32) -> u32` | Destroy the pipe if the caller has read access. Returns 0 even if the ID is absent. |
+
+With an empty slice, `pipe_read` and `pipe_write` return 0 before checking
+the pipe ID.
+
+### Anonymous Pipes
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `pipe_bytes_available_fd` | `fn pipe_bytes_available_fd(fd: u32) -> u32` | Poll a read descriptor. Returns the available byte count, `u32::MAX - 1` for drained EOF or `u32::MAX` for an invalid descriptor or one without a pipe read end. |
+
+### Pseudoterminals
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `pty_set_winsize` | `fn pty_set_winsize(input_pipe: u32, cols: u16, rows: u16) -> bool` | Set the size in characters. Returns true for an accepted size, including the current size. Zero in any argument returns false. |
+| `pty_takes_interrupt` | `fn pty_takes_interrupt(input_pipe: u32) -> bool` | Check whether the terminal should forward Ctrl+C to the program. |
+| `pty_hang_up` | `fn pty_hang_up(input_pipe: u32, tell: bool) -> u32` | Count Windows console programs. Pass true once to notify them on x86-64, then false to check again. The wrapper returns 0 for an absent or unowned terminal. |
+| `terminal_keys` | `fn terminal_keys(on: bool) -> Option<(u32, u32)>` | Toggle single-key input without echo in the caller's PTY. Returns `Some((columns, rows))` on success or `None` on failure. |
+| `has_terminal` | `fn has_terminal() -> bool` | Probe for a PTY by enabling single-key mode and then disabling it. This clears a previously active single-key mode. |
+
+See the [PTY system calls](syscalls.md#pseudoterminals-ptys) for the raw
+return values and the shell's handling of window closure.
 
 ### System Event Bus
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `evt_sys_subscribe` | `fn evt_sys_subscribe(filter: u32) -> u32` | Subscribe to system events. filter=0 for all. Returns sub_id. |
+| `evt_sys_subscribe` | `fn evt_sys_subscribe(filter: u32) -> u32` | Use 0 for all events or an exact event type. Returns a subscription ID. |
 | `evt_sys_poll` | `fn evt_sys_poll(sub_id: u32, buf: &mut [u32; 5]) -> bool` | Poll next event. Returns true if received. |
 | `evt_sys_unsubscribe` | `fn evt_sys_unsubscribe(sub_id: u32)` | Unsubscribe. |
 
@@ -710,14 +733,14 @@ The **source** is automatically derived from the program's argv[0] (filename aft
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `evt_chan_create` | `fn evt_chan_create(name: &str) -> u32` | Create named channel. Returns channel_id. |
-| `evt_chan_subscribe` | `fn evt_chan_subscribe(channel_id: u32, filter: u32) -> u32` | Subscribe. Returns sub_id. |
-| `evt_chan_emit` | `fn evt_chan_emit(channel_id: u32, event: &[u32; 5])` | Emit event to all subscribers. |
-| `evt_chan_emit_to` | `fn evt_chan_emit_to(channel_id: u32, sub_id: u32, event: &[u32; 5])` | Emit event to a specific subscriber. |
+| `evt_chan_create` | `fn evt_chan_create(name: &str) -> u32` | Create or reuse a channel. Only the first 256 name bytes contribute to its ID. |
+| `evt_chan_subscribe` | `fn evt_chan_subscribe(channel_id: u32, filter: u32) -> u32` | Use 0 for all broadcasts or an exact event type. Returns a subscription ID. |
+| `evt_chan_emit` | `fn evt_chan_emit(channel_id: u32, event: &[u32; 5])` | Broadcast to eligible subscribers matching the event type. |
+| `evt_chan_emit_to` | `fn evt_chan_emit_to(channel_id: u32, sub_id: u32, event: &[u32; 5])` | Send directly to one subscriber regardless of its broadcast filter. |
 | `evt_chan_poll` | `fn evt_chan_poll(channel_id: u32, sub_id: u32, buf: &mut [u32; 5]) -> bool` | Poll next event. |
 | `evt_chan_unsubscribe` | `fn evt_chan_unsubscribe(channel_id: u32, sub_id: u32)` | Unsubscribe. |
-| `evt_chan_destroy` | `fn evt_chan_destroy(channel_id: u32)` | Destroy channel. |
-| `evt_chan_wait` | `fn evt_chan_wait(channel_id: u32, sub_id: u32, timeout_ms: u32) -> u32` | Block until an event is available or timeout. Returns 1 if events ready, 0 on timeout. `u32::MAX` = wait indefinitely. |
+| `evt_chan_destroy` | `fn evt_chan_destroy(channel_id: u32)` | Remove this process’s subscriptions. Other subscribers keep the channel alive. |
+| `evt_chan_wait` | `fn evt_chan_wait(channel_id: u32, sub_id: u32, timeout_ms: u32) -> u32` | Check readiness without consuming an event. Returns 1 if ready, otherwise 0. Use 0 for an immediate check. `u32::MAX` requests a 60-second wait. |
 
 ### Session Host
 

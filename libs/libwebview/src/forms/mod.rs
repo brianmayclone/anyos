@@ -2,5 +2,6 @@
 use super::*;
 
 mod controls;
+pub(crate) use controls::EditorSelection;
 mod submission;
 pub(crate) mod values;

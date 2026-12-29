@@ -4,6 +4,7 @@
 use crate::sync::spinlock::Spinlock;
 use crate::task::scheduler;
 use alloc::{boxed::Box, vec::Vec};
+#[path = "mixer/streams.rs"]
 mod streams;
 use streams::Streams;
 
@@ -22,9 +23,9 @@ pub fn write(data: &[u8]) -> usize {
     }
     let written = mixer.write(pid, uid, data);
     if written > 0 && mixer.sleeping != 0 {
-        let tid = core::mem::take(&mut mixer.sleeping);
-        drop(mixer);
-        scheduler::wake_thread(tid);
+        // Under the lock, so with interrupts off: a program can crash here,
+        // and nobody else would wake the worker.
+        scheduler::wake_thread(core::mem::take(&mut mixer.sleeping));
     }
     written
 }
@@ -86,7 +87,7 @@ pub extern "C" fn worker() {
         let mut mixer = MIXER.lock();
         if !mixer.busy() {
             // Publish the sleeper and mark blocked under the same queue lock.
-            // Writers always release it before waking the worker.
+            // Writers wake the worker under it too.
             mixer.sleeping = tid;
             scheduler::prepare_to_block_current();
             drop(mixer);

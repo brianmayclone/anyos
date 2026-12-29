@@ -656,6 +656,7 @@ fn count(tid: u32, on: bool) -> u64 {
 
 const GET_CONTEXT: u32 = 0x0008;
 const SET_CONTEXT: u32 = 0x0010;
+const USER_CODE_32: u64 = 0x1b;
 /// The registers, a word that tells whether the thread is inside a system call
 /// or which registers to replace (1 control, 2 general), and optionally the
 /// x87 and SSE state in FXSAVE layout.
@@ -664,9 +665,7 @@ const CONTEXT_BYTES: usize = CONTEXT_REGS + 8 + 512;
 
 fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     use crate::task::{debug::Regs, scheduler::Halt};
-    if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
-        return fail(50, 0);
-    }
+    let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let tid = match resolve(handle, if set { SET_CONTEXT } else { GET_CONTEXT }) {
         Ok((tid, _)) => tid,
         Err(code) => return fail(code, 0),
@@ -676,7 +675,11 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     let new = set.then(|| unsafe { (bytes.as_ptr() as *const Regs).read_unaligned() });
     let parts = bytes[CONTEXT_REGS];
     let with_fpu = bytes[CONTEXT_REGS + 4] != 0;
-    // A thread that reports an exception stands at the exception.
+    // A thread that reports an exception stands at the exception. Its record
+    // has no 32-bit form.
+    if compat && super::debugger::reports(tid) {
+        return fail(50, 0);
+    }
     if let Some(new) = &new {
         let state: &[u8; 512] = bytes[CONTEXT_REGS + 8..].try_into().unwrap();
         let state = with_fpu.then_some(state);
@@ -696,6 +699,15 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     // SuspendThread does not wait. A thread inside a call that does not
     // block may need a moment until it stands still.
     let start = crate::arch::hal::timer_current_ticks();
+    // 32-bit programs enter the system through a short piece of 64-bit code.
+    // There the thread could not go on at another place.
+    if compat && set {
+        match scheduler::halted_registers(tid, None) {
+            Halt::At(regs, false) if regs.cs & 0xffff == USER_CODE_32 => {}
+            Halt::Moving => return fail(31, 0), // read them first, that waits
+            _ => return fail(50, 0),
+        }
+    }
     let (regs, call) = loop {
         let change = new.as_ref().map(|new| (new, parts & 1 != 0, parts & 2 != 0));
         if let Some(regs) = crate::task::debug::unstarted(tid, change) {
@@ -717,6 +729,9 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     }
     if with_fpu && (own || !scheduler::saved_fpu(tid, state)) {
         return fail(50, 0);
+    }
+    if compat && (regs.rip | regs.rsp) >> 32 != 0 {
+        return fail(50, 0); // a 64-bit thread
     }
     // SAFETY: as above, and the buffer has room for it.
     unsafe { (bytes.as_mut_ptr() as *mut Regs).write_unaligned(regs) };

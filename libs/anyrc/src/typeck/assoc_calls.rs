@@ -1071,7 +1071,7 @@ impl<'a> TypeChecker<'a> {
     ) -> Option<(DefId, Vec<TyKind>)> {
         if !matches!(
             ty,
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_)
+            TyKind::Str | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_)
         ) {
             return None;
         }

@@ -3,12 +3,138 @@
 
 anyos_std::entry!(main);
 
+fn profile(id: u32) -> &'static str {
+    match id {
+        0 => "saver",
+        1 => "balanced",
+        2 => "performance",
+        _ => "unknown",
+    }
+}
+
+/// Tenths of a degree
+struct Celsius(i32);
+
+impl core::fmt::Display for Celsius {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let value = self.0.unsigned_abs();
+        write!(f, "{}{}.{} C", if self.0 < 0 { "-" } else { "" }, value / 10, value % 10)
+    }
+}
+
+/// Every temperature and fan that anyOS can read on this computer
+fn sensors() {
+    use anyos_std::{println, sys};
+
+    // NVMe disks answer later. The first call only asks them.
+    let _ = sys::thermal_read(64);
+    anyos_std::process::sleep(200);
+    let temperatures = sys::thermal_read(64);
+    for sensor in &temperatures {
+        match sensor.label() {
+            (name, Some(number)) => println!("{name} {number}: {}", Celsius(sensor.temp_x10)),
+            (name, None) => println!("{name}: {}", Celsius(sensor.temp_x10)),
+        }
+    }
+    if temperatures.is_empty() {
+        println!("No temperature sensor found");
+    }
+    let fans = sys::acpi_fans().unwrap_or_default();
+    for (i, speed) in fans.iter().enumerate() {
+        match speed {
+            Some(rpm) => println!("Fan {}: {rpm} rpm", i + 1),
+            None => println!("Fan {}: speed unavailable", i + 1),
+        }
+    }
+    if fans.is_empty() {
+        println!("No fan reported by the firmware");
+    }
+}
+
+fn power() {
+    use anyos_std::println;
+
+    let mut data = [0u8; 40];
+    if anyos_std::sys::sysinfo(25, &mut data) != data.len() as u32 {
+        println!("CPU power information unavailable");
+        anyos_std::process::exit(1);
+    }
+    let mut words = [0u32; 10];
+    for (word, bytes) in words.iter_mut().zip(data.chunks_exact(4)) {
+        *word = u32::from_le_bytes(bytes.try_into().unwrap());
+    }
+    let [user, driver, request, source, load, temp, limited, band, mhz, caps] = words;
+    // Processors that keep the clock they are given. An AMD processor may have
+    // fewer steps, so its line names only what the policy wants.
+    let fixed = matches!(driver, 2 | 3);
+    let requested = match request {
+        u32::MAX => "none",
+        0 if driver == 3 => "low",
+        1 if driver == 3 => "normal",
+        2 if driver == 3 => "high",
+        0 if fixed => "lowest clock",
+        1 if fixed => "clock without turbo",
+        2 if fixed => "highest clock",
+        _ => profile(request),
+    };
+    let driver = match driver {
+        0 => "passive",
+        1 => "Intel HWP",
+        2 => "Intel legacy",
+        3 => "AMD P-state",
+        4 => "hypervisor",
+        5 => "AMD CPPC",
+        _ => "unknown",
+    };
+    let source = match source {
+        1 => "mains",
+        2 => "battery",
+        _ => "unknown",
+    };
+    let band = match band {
+        0 => "normal",
+        1 => "idle",
+        2 => "sustained",
+        _ => "unknown",
+    };
+    println!("CPU driver={driver} source={source}");
+    println!("User profile={} requested {}={requested}", profile(user), if driver == "AMD P-state" { "policy" } else if fixed { "speed" } else { "profile" });
+    println!("Load band={band} software thermal limit={}", limited == 1);
+    if load <= 100 {
+        println!("Busiest CPU load={load}%");
+    } else {
+        println!("Busiest CPU load=unavailable");
+    }
+    if temp as i32 == i32::MIN {
+        println!("CPU temperature=unavailable");
+    } else {
+        println!("CPU temperature={}", Celsius(temp as i32));
+    }
+    if mhz == 0 {
+        println!("CPU 0 APERF/MPERF interval=unavailable");
+    } else {
+        println!("CPU 0 APERF/MPERF interval={mhz} MHz");
+    }
+    println!(
+        "Capabilities HWP={} CPPC={} APERF/MPERF={} hypervisor={}",
+        caps & 1 != 0, caps & 2 != 0, caps & 4 != 0, caps & 8 != 0
+    );
+}
+
 fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
-        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa]");
+        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa | --power | --sensors]");
         return;
+    }
+
+    if raw.split_ascii_whitespace().any(|arg| arg == "--power") {
+        return power();
+    }
+
+    if raw.split_ascii_whitespace().any(|arg| arg == "--sensors") {
+        return sensors();
     }
 
     if raw.contains("--numa") {

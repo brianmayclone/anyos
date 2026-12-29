@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tab from between radio options</title>
+<style>
+body { font: 20px sans-serif }
+:focus { outline: 3px solid blue }
+</style>
+<p>Click here. Press Tab four times, then Shift+Tab three times.</p>
+<button id="first">First</button>
+<input type="radio" name="size" id="a">A
+<input type="checkbox" id="b">B
+<input type="radio" name="size" id="c">C
+<button id="last">Last</button>
+<pre id="report">Ready</pre>
+<script>
+const path = [];
+let activations = 0;
+function show() {
+  const sequence = path.join(" ");
+  const pass = sequence === "first a b last b a first" && activations === 0;
+  document.getElementById("report").textContent =
+    sequence + "\nActivations " + activations + (pass ? "\nPASS" : "");
+}
+for (const id of ["first", "a", "b", "c", "last"]) {
+  const control = document.getElementById(id);
+  control.addEventListener("focus", () => { path.push(id); show() });
+  control.addEventListener("click", () => { activations++; show() });
+}
+</script>

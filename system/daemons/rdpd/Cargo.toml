@@ -7,6 +7,7 @@ edition = "2021"
 libvideo_encoder = { path = "../../../libs/libvideo_encoder" }
 anyos_std = { path = "../../../libs/stdlib" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
+librdp_config = { path = "../../../libs/librdp_config" }
 libsvc = { path = "../../../libs/libsvc" }
 
 [profile.dev]

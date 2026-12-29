@@ -121,13 +121,13 @@ fn install_event_target_noop_methods(obj: &JsValue) {
 
 /// Create the native `window` host object.
 ///
-/// * `origin` — the page origin (e.g. `"https://example.com"`) used to key
-///   the persistent localStorage file.
+/// Dimensions are CSS pixels at the supplied display scale.
 pub fn make_window(
     vm: &mut Vm,
     document: JsValue,
     viewport_w: u32,
     viewport_h: u32,
+    scale_percent: u32,
 ) -> JsValue {
     let mut obj = JsObject::new();
 
@@ -376,7 +376,7 @@ pub fn make_window(
         String::from("outerHeight"),
         JsValue::Number(viewport_h as f64),
     );
-    obj.set(String::from("devicePixelRatio"), JsValue::Number(1.0));
+    obj.set(String::from("devicePixelRatio"), JsValue::Number(scale_percent as f64 / 100.0));
     obj.set(String::from("pageXOffset"), JsValue::Number(0.0));
     obj.set(String::from("pageYOffset"), JsValue::Number(0.0));
     obj.set(String::from("scrollX"), JsValue::Number(0.0));
@@ -510,7 +510,7 @@ pub fn make_window(
     // Dialogs.
     obj.set("open".into(), native_fn("open", open::window_open));
     obj.set(String::from("close"), native_fn("close", win_noop));
-    obj.set(String::from("print"), native_fn("print", win_noop));
+    obj.set(String::from("print"), native_fn("print", super::printing::request));
     obj.set(
         String::from("confirm"),
         native_fn("confirm", |_, _| JsValue::Bool(false)),

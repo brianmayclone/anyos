@@ -107,6 +107,13 @@ A key, the power button or opening the lid ends both. Try S3 with
 `suspended` in between. On ThinkPads the sleep mode in the firmware setup has
 to be "Linux".
 
+`sleep_soak.py` sleeps and wakes many times while files are written and
+checked, and loads a page each time. `--light` takes the lighter sleep.
+`--early` presses a key while the computer is still going to sleep.
+`--between build/kernel/x86_64-anyos/release/anyos_kernel.elf` wakes it with GDB
+while the firmware prepares and right before the other processors stop. The
+image must hold that kernel.
+
 The session is locked before it sleeps, unless "Password after waking" is
 off in Settings → Power. The menu, Super+L and the lock key lock it too. The
 sign-in program runs as the user of the session and asks for that password
@@ -164,6 +171,113 @@ brightness key after 20 seconds and closes the lid after 45. The lid opens
 again with the next battery reading, one minute later. Use the monitor
 command `system_powerdown` for the power button and `sendkey a` to wake.
 
+For an automated check of the notification history, use a fresh English
+test session with the same `desktop.aml` table. Build [banners.rs](banners.rs)
+as `alertcheck` with `tests/compat/guest_probe.py` and add it to `/System/bin`
+in a private overlay. Log in before the first drop and run `alertcheck`.
+Allow up to 115 seconds. After 12 consecutive readings of 70% while charging,
+the probe checks the titles, messages and order of both warnings in the
+session history (newest first). Expect `PASS battery history 14%, 4%, charging 70%`.
+Check the actual appearance of the banners separately.
+
+To check repeat warnings, compile `iasl -p build/power/rearm tests/power/rearm.asl`
+and boot another fresh English session with `rearm.aml` in place of
+`desktop.aml`. Run `alertcheck rearm` during the initial 63% plateau
+(the first seven firmware samples). Allow 210 seconds. The probe checks
+all eleven changes in order and expects five entries in the history.
+
+| Charge sequence | Expected warnings |
+| --- | --- |
+| 15%, 19%, 14% | Low at 15% only |
+| 5%, 8%, 4% | Critical at 5% only |
+| 9%, 3% | Critical at 3% |
+| 20%, 13%, 5% | Low at 13%, then critical at 5% |
+
+After the adapter connects and the pack charges at 70%, look for
+`PASS battery history rearmed`.
+
+## Battery changes in a running guest
+
+Compile the table with `iasl -p build/power/changing tests/power/changing.asl`.
+Use `tests/compat/guest_probe.py` to build [changing.rs](changing.rs) as
+`packcheck` and add it to `/System/bin` in a private overlay. Boot with
+`-acpitable file=build/power/changing.aml` as the only added power table.
+Run `packcheck` in Terminal and allow up to 115 seconds.
+
+The table advances when the worker reads the adapter before querying the
+battery. The probe checks one full cycle from any starting point. The pack
+discharges at 60% and 40%, reports unknown charge, disappears with the
+adapter connected, then returns charging at 50%. The slot count must stay
+at one. Look for `PASS battery cycle`. Desktop warnings need a separate test.
+
+## Average power from two batteries
+
+Run from the repository root with a fresh output directory and the shared
+LXE image. Allow at least five minutes of guest time.
+
+```sh
+python3 tests/power/meter.py --build build/common-base/current --output build/power/meter-run
+```
+
+The two simulated batteries report no instantaneous power. Each sample
+reduces their remaining energy by 10 and 15 mWh respectively. The test
+reads the six pairs of serial measurements up to the first average. It
+compares that average with the combined energy loss divided by the elapsed
+time in hours, allowing 0.1% for the timestamps. The result depends on the
+sampling interval and says nothing about the power drawn by a real computer.
+
+The host test removes one of two packs in slots 0 and 7. The remaining
+pack loses 500 mWh per minute. Its first average must be 30 W after five
+minutes in either slot. Run `python3 tests/power/test_meter.py` to check
+that duplicate timestamps and missing minute samples fail log validation.
+
+Run the removal check separately with a fresh output directory. Allow
+about eight minutes. The model holds both charges at 40 and 30 Wh and
+removes the second pack after 24 adapter readings. The first average must
+be zero. The test requires six single-pack readings and measures five
+minute intervals from the first of them, allowing 100 ms for timestamp
+skew and up to one extra logging interval. Averages after only four
+minutes of single-pack readings fail even when the value is zero.
+
+```sh
+python3 tests/power/meter.py --remove --build build/common-base/current --output build/power/removal
+```
+
+Run the slot change separately. The model reports one occupied slot on
+every sample. After 24 adapter readings, the 40 Wh pack disappears and
+a 30 Wh pack appears in the other slot in the same sampling cycle.
+Neither pack discharges. Counting packs alone would miss this change.
+The test requires consecutive minute readings and a first average of
+zero after five minutes on the new slot, with the same timing allowance
+as the removal check.
+
+```sh
+python3 tests/power/meter.py --swap --build build/common-base/current --output build/power/swap
+```
+
+To isolate a single empty sample, run the same-slot replacement check.
+After 23 status readings, `_STA` reports an empty slot once. Only a
+subsequent `_BIF` call enables the 30 Wh reading. This makes the
+transition visible in the minute log even though the empty sample
+itself has no log entry. The replacement uses the same slot and units
+as the original 40 Wh pack. The first average must be 0 mW after five
+minutes on the replacement.
+
+```sh
+python3 tests/power/meter.py --empty --build build/common-base/current --output build/power/empty
+```
+
+For the unit change, one pack stays at 10 V in slot 0. Its first
+`_BIF` reports energy units. The next `_BIF` switches both the capacities
+and the remaining charge to current-based units. The two readings
+40,000 mWh and 4,000 mAh represent the same energy at that voltage.
+The first average must be 0 mA after five minutes of readings in mAh.
+An earlier average in either unit fails the check.
+
+```sh
+python3 tests/power/meter.py --units --build build/common-base/current --output build/power/units
+```
+
 ## Firmware tables that fail in part
 
 [partial.asl](partial.asl) stops loading at a region in system memory.
@@ -192,3 +306,59 @@ type nothing is written, since another value means a different kind of sleep.
 The power-off ports of emulators are used in virtual machines only.
 
 Tested in a virtual machine. No physical computer has confirmed it yet.
+
+## AMD boot with unavailable P-state registers
+
+Use a private overlay on the x86-64 LXE image. On an AMD KVM host that
+rejects the first P-state definition register (0xC0010064), select four
+vCPUs and QEMU CPU model `host,-hypervisor,-invtsc,-tsc-deadline`.
+Keep the same firmware, disk and CPU options on both runs. A host that
+returns zero for unknown registers cannot demonstrate fault recovery.
+
+1. With the original 0.6.8685 kernel, check the fault address against
+   the matching ELF. The observed general protection fault occurred
+   in `amd::init_pstates` before the login screen.
+2. With the change, require `AMD: P-state register unavailable`,
+   `AMD=true HV=false driver=0`, a parsed ACPI FADT and the login screen.
+   On this CPU model the timer runs in repeating mode.
+3. Run the Linux futex wait test from #2681 and `linux_short_waits drift 125`.
+   Both passed in the guest. The latter compared the two guest clocks
+   for 125001 ms and reported a difference of 0 microseconds.
+4. Repeat with CPU model `host`. Check the normal hypervisor path
+   with `HV=true driver=4` and run the short-wait tests with a one-shot timer.
+
+The passive fallback reports a TSC reference frequency. ACPI discovery
+continues. The guest test does not establish active clock control by
+firmware, physical CPU frequency, or energy savings. The KUnit case
+`power_msr_fault_recovery` checks the two exception sites and rejects
+unrelated faults. It reads the TSC and never writes an MSR.
+
+### CPU performance policy
+
+Run `rustc --edition 2021 --test tests/power/policy.rs -o build/policy-test`
+and `build/policy-test`. The host model covers policy transitions. KUnit
+checks the layout of the Intel and AMD requests.
+
+On HWP or CPPC hardware, record `sysinfo --power` while idle, under a
+sustained load on one core and after removing the load. Repeat on battery.
+The monitor uses the busiest CPU every 100 ms. Ten samples at or below 10%
+select saving in balanced mode. A sample at 25% or more ends idle. Three
+samples at 75% or more select performance on confirmed mains power. Five
+samples at or below 50% end sustained mode. The monitor samples temperature
+every tenth round. At 90 °C the balanced mode loses its extra speed under
+load until a valid reading at or below 80 °C. A chosen profile stays. These are policy thresholds. Firmware
+remains responsible for cooling and hardware limits.
+
+Processors without HWP and CPPC get one of three clocks that they state
+themselves: `Policy::level` in the host model, `legacy_ratios` and the AMD
+state numbers in KUnit. No physical processor has run this yet.
+
+`sysinfo --sensors` lists all temperatures and fans that can be read. A
+virtual machine usually has none. `control.c` reads thermal zones of simulated
+firmware: one behind the controller, a broken one, one without a sensor. It also
+reads the speeds that processors state, and `listed.rs` checks which lists are
+used for the first Core i generation.
+
+In a VM check that the hypervisor driver reports no adaptive request.
+A missing reading must stay unavailable. Compare responsiveness and
+energy use on the same laptop before drawing conclusions about battery life.

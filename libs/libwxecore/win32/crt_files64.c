@@ -94,7 +94,7 @@ static int give(const Found *in, FoundA *out) {
 CRT int _findnext(intptr_t search, FoundA *out) {
     Found found;
     if (!out || search == -1) return failed(22);
-    return _wfindnext64(search, &found) ? failed(2) : give(&found, out);
+    return _wfindnext64(search, &found) ? -1 : give(&found, out);
 }
 CRT intptr_t _findfirst(const char *pattern, FoundA *out) {
     Found found;
@@ -119,7 +119,7 @@ static int give64(const Found *in, FoundA64 *out) {
 CRT int _findnext64(intptr_t search, FoundA64 *out) {
     Found found;
     if (!out || search == -1) return failed(22);
-    return _wfindnext64(search, &found) ? failed(2) : give64(&found, out);
+    return _wfindnext64(search, &found) ? -1 : give64(&found, out);
 }
 CRT intptr_t _findfirst64(const char *pattern, FoundA64 *out) {
     Found found;

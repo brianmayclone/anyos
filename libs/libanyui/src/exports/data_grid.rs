@@ -479,6 +479,20 @@ pub extern "C" fn anyui_datagrid_set_row_selected(id: ControlId, row: u32, on: u
     });
 }
 
+/// Remap data row indices after a client-side reorder.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_remap_selection(id: ControlId, rows: *const u32, count: u32) -> u32 {
+    with_data_grid(id, |dg| {
+        if count as usize > dg.row_count || (count != 0 && rows.is_null()) {
+            return 0;
+        }
+        let positions = if count == 0 { &[][..] } else {
+            unsafe { core::slice::from_raw_parts(rows, count as usize) }
+        };
+        dg.remap_selection(positions) as u32
+    }).unwrap_or(0)
+}
+
 /// The row whose triangle was used since the last call, or `u32::MAX`.
 #[no_mangle]
 pub extern "C" fn anyui_datagrid_take_toggled(id: ControlId) -> u32 {

@@ -1,5 +1,11 @@
 //! Exercise production ARP/NDP and Ethernet after a simulated link switch.
 extern crate alloc;
+
+mod health {
+    use core::sync::atomic::AtomicU32;
+    pub static NOT_SENT: AtomicU32 = AtomicU32::new(0);
+}
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);

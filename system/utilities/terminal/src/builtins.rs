@@ -90,6 +90,7 @@ impl Shell {
         buf.write_str("\n");
         buf.write_str(anyos_std::i18n::t("  Shortcuts:\n"));
         buf.write_str(anyos_std::i18n::t("    Ctrl+Z        Suspend the process\n"));
+        buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+T  New tab\n"));
         buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+W  Close tab\n"));
         buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+R  Rename tab\n"));
         buf.write_str(anyos_std::i18n::t("    Ctrl+Shift+F  Find\n"));

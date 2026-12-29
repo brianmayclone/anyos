@@ -15,10 +15,11 @@ use super::{
 use crate::{
     drivers::{pci::{self, PciDevice}, pci_msi},
     memory::{address::PhysAddr, virtual_mem},
+    net::health::ChipHealth,
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, vec::Vec};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use rings::{Rings, BUFFER};
 
 pub const GIGABIT_IDS: &[u16] = &[0x8168, 0x8136, 0x8161, 0x8162, 0x8167, 0x8169, 0x2502, 0x2600];
@@ -83,6 +84,7 @@ struct Slot {
     device: Spinlock<Option<Device>>,
     /// Registers for the interrupt handler, which must not take the lock.
     armed: AtomicU64,
+    interrupts: AtomicU32,
     /// Physical address and mapping, kept for the next start.
     mapped: Spinlock<Option<(u64, u64)>>,
     name: &'static str,
@@ -92,6 +94,7 @@ struct Slot {
 static GIGABIT: Slot = Slot {
     device: Spinlock::new(None),
     armed: AtomicU64::new(0),
+    interrupts: AtomicU32::new(0),
     mapped: Spinlock::new(None),
     name: "Realtek RTL8168",
     irq: |_| {
@@ -106,6 +109,7 @@ static GIGABIT: Slot = Slot {
 static MULTIGIG: Slot = Slot {
     device: Spinlock::new(None),
     armed: AtomicU64::new(0),
+    interrupts: AtomicU32::new(0),
     mapped: Spinlock::new(None),
     name: "Realtek RTL8125",
     irq: |_| interrupt(&MULTIGIG, multigig::Chip::events),
@@ -114,6 +118,7 @@ static MULTIGIG: Slot = Slot {
 fn interrupt(slot: &Slot, events: fn(&mut Mmio) -> Option<bool>) {
     let base = slot.armed.load(Ordering::Acquire);
     // Only the selected interface may deliver frames, in the same order as polling.
+    slot.interrupts.fetch_add(1, Ordering::Relaxed);
     if base != 0 && events(&mut Mmio(base)) == Some(true) && super::serves(slot.name) {
         crate::net::poll_primary_rx();
     }
@@ -222,6 +227,17 @@ impl super::NetworkDriver for Handle {
     }
     fn link_up(&self) -> bool {
         self.0.device.lock().as_ref().is_some_and(|d| d.regs.read8(registers::LINK) & 2 != 0)
+    }
+    fn health(&self) -> Option<ChipHealth> {
+        let device = self.0.device.lock();
+        let d = device.as_ref()?;
+        let (unread, unsent) = d.rings.waiting();
+        let (state, allowed) = match d.chip {
+            Chip::Gigabit(_) => gigabit::Chip::state(&d.regs),
+            Chip::Multigig(_) => multigig::Chip::state(&d.regs),
+        };
+        let registers = [state, allowed, d.regs.read8(registers::COMMAND).into()];
+        Some(ChipHealth { interrupts: self.0.interrupts.load(Ordering::Relaxed), unread, unsent, registers })
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = self.0.device.lock().take() else { return false };

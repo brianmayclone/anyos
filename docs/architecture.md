@@ -258,11 +258,11 @@ WXE for Windows, AXE for Android and MXE for macOS.
 | **Starter in the app's folder** | [`bin/lxelaunch`](../bin/lxelaunch) | [`bin/wxelaunch`](../bin/wxelaunch) | [`bin/axelaunch`](../bin/axelaunch) | a copy of `mxe` named `Launch` |
 | **Window host** | [`bin/lxegui`](../bin/lxegui) (X11) | [`bin/wxeui`](../bin/wxeui) | [`session.rs`](../bin/axe/src/session.rs) in `axe` | [`desktop.rs`](../bin/mxe/src/desktop.rs) in `mxe` |
 | **Library** | [`libs/liblxecore`](../libs/liblxecore) | [`libs/libwxecore`](../libs/libwxecore), [`libs/libwxeui`](../libs/libwxeui) | [`libs/libaxe`](../libs/libaxe) | [`libs/libmxecore`](../libs/libmxecore), [`libs/libmacho`](../libs/libmacho), [`libs/libdmg`](../libs/libdmg) |
-| **Kernel: loader** | [`loader/linux.rs`](../kernel/src/task/loader/linux.rs) | [`loader/windows.rs`](../kernel/src/task/loader/windows.rs) and `loader/windows/` | apps: `loader/linux.rs`; Orbit: also [`loader/android.rs`](../kernel/src/task/loader/android.rs) | [`loader/macos.rs`](../kernel/src/task/loader/macos.rs), only for the host |
-| **Kernel: calls** | [`syscall/linux`](../kernel/src/syscall/linux) | [`syscall/windows`](../kernel/src/syscall/windows) | apps: `syscall/linux`; Orbit: [`android.rs`](../kernel/src/syscall/linux/android.rs) in it | [`syscall/macos.rs`](../kernel/src/syscall/macos.rs), then `syscall/linux` |
-| **Start call** | `lxe_spawn` | `wxe_spawn` | apps: `lxe_spawn`; Orbit: `axe_activity` | `mxe_spawn` |
+| **Kernel: loader** | [`loader/linux.rs`](../kernel/src/task/loader/linux.rs) | [`loader/windows.rs`](../kernel/src/task/loader/windows.rs) and `loader/windows/` | [`loader/linux.rs`](../kernel/src/task/loader/linux.rs) | [`loader/macos.rs`](../kernel/src/task/loader/macos.rs), only for the host |
+| **Kernel: calls** | [`syscall/linux`](../kernel/src/syscall/linux) | [`syscall/windows`](../kernel/src/syscall/windows) | [`syscall/linux`](../kernel/src/syscall/linux) | [`syscall/macos.rs`](../kernel/src/syscall/macos.rs), then `syscall/linux` |
+| **Start call** | `lxe_spawn` | `wxe_spawn` | `lxe_spawn` | `mxe_spawn` |
 | **Runtime, source** | Debian packages, own additions in [`bin/lxe/linux`](../bin/lxe/linux) | own DLLs, C files in `libs/libwxecore` | Android system files, own parts in [`bin/axe/runtime`](../bin/axe/runtime) | [`system/mxe`](../system/mxe): the host in `runtime`, the frameworks beside it |
-| **Runtime, in anyOS** | `/System/var/lxe/rootfs` | `/System/var/wxe/drive_c` | `/opt/axe` in the Linux tree; Orbit: `/System/axe` | `/System/mxe` |
+| **Runtime, in anyOS** | `/System/var/lxe/rootfs` | `/System/var/wxe/drive_c` | `/opt/axe` in the Linux tree | `/System/mxe` |
 | **Guide** | [LXE](lxe/README.md), [design](lxe/architecture.md) | [WXE](wxe/README.md), [design](wxe/architecture.md) | [AXE](axe/README.md) | [MXE](mxe/README.md), [design](mxe/architecture.md) |
 
 LXE has a service as well, [`lxed`](../system/daemons/lxed). It makes sure that only one
@@ -277,8 +277,8 @@ Paths beginning with `loader` are below `kernel/src/task`, those with `syscall` 
 - **There is no Mach-O loader in the kernel.** The kernel only starts the MXE host, an
   ordinary ELF program. The host reads the macOS program itself. A damaged program can
   therefore end only its own process. [Reasons](mxe/architecture.md#decision)
-- **Android apps are Linux processes for the kernel.** Only the built-in game Orbit and
-  some tests use the loader and the calls that are named after Android.
+- **Android apps are Linux processes for the kernel.** AXE starts the Android
+  runtime through the same Linux loader as LXE.
 
 ### From the double click to the first instruction
 
@@ -327,8 +327,9 @@ Then the ways part. The files named here are the places to begin reading.
 3. **First instruction:** `linker64` of Android. It loads `app_process64`, which starts
    Android's runtime and our class `org.anyos.axe.Main`.
 
-Orbit goes another way: `axe play` calls `axe_activity`, and the kernel loads the game's
-library itself (`loader/android.rs`).
+The built-in game [Orbit](../bin/axe/orbit) follows the same path. The
+[`axe play` command](../bin/axe/src/main.rs) passes the bundled
+`/opt/axe/tree/system/app/Orbit/Orbit.apk` to `session::run`.
 
 **macOS**
 
@@ -352,7 +353,6 @@ to choose the list of calls.
 | `AnyOs` | native programs | `syscall/mod.rs` |
 | `LinuxX86_64`, `LinuxI386` | LXE and Android apps | `syscall/linux/mod.rs`, `i386.rs` |
 | `WindowsX86_64`, `WindowsI386` | WXE | `syscall/windows/mod.rs` |
-| `AndroidX86_64` | Orbit and tests | `syscall/linux/android.rs`, a short list |
 | `MacX86_64` | the MXE host | `syscall/macos.rs`, a short list |
 
 ---
@@ -720,7 +720,7 @@ The kernel shows the desktop through the `GpuDriver` trait:
 | Graphics card | PCI ID | Features |
 |--------|--------|----------|
 | **Bochs VGA** | 1234:1111 | VESA VBE, DISPI registers, page flipping (double buffer) |
-| **VMware SVGA II** | 15AD:0405 | FIFO command queue, 2D acceleration (rect fill/copy), hardware cursor, **3D via SVGA3D** |
+| **VMware SVGA II** | 15AD:0405 | FIFO command queue, 2D acceleration (rect fill/copy), hardware cursor. The [QEMU test](../tests/graphics/virgl.md) used software 3D. |
 | **VirtualBox VGA** | 80EE:BEEF | VirtualBox guest display adapter |
 | **VirtIO GPU** | 1AF4:1050 | VirtIO graphics device, **3D via virgl** (when `VIRTIO_GPU_F_VIRGL` negotiated) |
 | **Intel HD/UHD/Iris** | 8086:* (class 03:00) | Firmware-inherited framebuffer (UEFI GOP / VBE), Gen 5+ (HD 3000 through Xe) |
@@ -740,14 +740,14 @@ implementation before native compute operations become available. See the
 
 ### 3D graphics
 
-All 3D goes through one interface, which is Vulkan. OpenGL, Direct3D and Metal are
-translated to it. The [graphics interface](graphics-api.md) describes the path, the kernel
-calls and what works on which card.
+The [graphics interface](graphics-api.md) describes how OpenGL, Direct3D and
+Metal use Vulkan and which cards support it.
 
 Native programs use OpenGL through `libgl`. It takes the first way that works:
 
 1. `vulkan.drv`: OpenGL on Vulkan. This is the default with a graphics card.
-2. `svga3d.drv` or `virgl.drv`: older drivers for virtual graphics cards.
+2. A compatible virtual GPU driver such as `virgl.drv`. The legacy
+   [VMware plugin](libgl-api.md#vmware-svga-ii) lacks the required TGSI feature.
 3. The software rasterizer in `libgl`.
 
 These `.drv` files are shared libraries in `/System/Drivers/gpu/`, built from

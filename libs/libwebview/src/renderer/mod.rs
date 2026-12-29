@@ -25,6 +25,8 @@ mod forms;
 mod gpu;
 #[cfg(target_os = "none")]
 pub use gpu::prepare_gpu_paint;
+#[cfg(feature = "printing")]
+pub(crate) mod print;
 mod raster;
 pub(crate) mod raster_utils;
 mod signature;
@@ -138,6 +140,7 @@ pub(crate) struct Renderer {
     pub hit_regions: Vec<HitRegion>,
     pub form_controls: Vec<FormControl>,
     pub link_map: Vec<(u32, String)>,
+    pub(crate) tab_navigation: bool,
     link_cb: Option<ui::Callback>,
     link_cb_ud: u64,
     submit_cb: Option<ui::Callback>,

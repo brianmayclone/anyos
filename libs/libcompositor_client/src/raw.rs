@@ -141,6 +141,8 @@ pub struct LibcompositorExports {
 
     // Entry 33. Check num_exports before use.
     pub add_sized_status_icon: Option<extern "C" fn(u32, u32, *const u32, u32) -> u32>,
+    // Entry 34. Zero means no current sequence is available.
+    pub clipboard_sequence: Option<extern "C" fn(u32, u32) -> u32>,
 }
 
 /// Get a reference to the libcompositor export table.

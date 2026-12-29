@@ -77,13 +77,21 @@ mod nodes;
 mod offscreen;
 mod page_extent;
 mod page_layout;
+mod print_layout;
+pub use print_layout::PrintLayout;
 pub mod sandbox;
 mod scroll_anchor;
 mod scrolling;
 mod selection;
+mod tab_focus;
+#[cfg(all(test, feature = "host"))]
+mod tab_focus_tests;
+#[cfg(all(test, feature = "host"))]
+mod radio_focus_tests;
 mod sheet_nodes;
 mod doctype;
 pub mod dom;
+mod viewport;
 pub mod file_input;
 mod fonts;
 mod platform_fonts;
@@ -219,6 +227,8 @@ pub extern "C" fn font_set_subpixel(_enabled: u32) {}
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_glyph_outline(_font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32 {
+    // The test font has no outline for tilde, even though it has an advance.
+    if letter == b'~' as u32 { return 0; }
     let all = [1000i16, 500, 0, 0, 1, 500, 0, 1, 500, 700, 1, 0, 700, 3];
     let count = if letter == 32 { 2 } else { all.len() };
     if room as usize >= count {
@@ -252,6 +262,7 @@ pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
 /// scripts do not monopolize the UI thread. The state is returned to the
 /// originating `WebView` with `finish_js_execution_state`.
 pub struct JsExecutionState {
+    editor: Option<forms::EditorSelection>,
     dom: dom::Dom,
     runtime: js::JsRuntime,
     url: String,
@@ -288,7 +299,7 @@ impl JsExecutionState {
                 step_limit: None,
             },
             &[slot],
-            hook,
+            hook, false,
         );
     }
 
@@ -732,6 +743,7 @@ pub struct WebView {
     paint_width: i32,
     /// Viewport height in pixels (visible ScrollView area).
     viewport_height: u32,
+    scale_percent: u32,
     total_height_val: i32,
     link_cb: Option<ui::Callback>,
     link_cb_ud: u64,
@@ -742,6 +754,7 @@ pub struct WebView {
     edited_node: Option<usize>,
     /// Key that led to the next change of a text control.
     last_key: String,
+    space_target: Option<usize>,
     /// JavaScript runtime for executing <script> tags.
     js_runtime: js::JsRuntime,
     /// Current page URL — exposed as `window.location` inside JS.
@@ -828,6 +841,7 @@ pub struct WebView {
     /// Pending animation/transition overrides to apply during the next relayout.
     /// Each entry is (node_id, declarations_to_overlay).
     anim_overrides: Vec<(usize, Vec<css::Declaration>)>,
+    svg_motion: inline_svg::motion::Motion,
     /// The same for a layout that is not part of an animation frame.
     running_values: Vec<(usize, Vec<css::Declaration>)>,
     /// Per-node scroll offsets set via JS `element.scrollTop`/`scrollLeft`.
@@ -947,6 +961,7 @@ impl WebView {
             page_width: w as i32,
             paint_width: w as i32,
             viewport_height: h,
+            scale_percent: 100,
             total_height_val: 0,
             link_cb: None,
             link_cb_ud: 0,
@@ -954,6 +969,7 @@ impl WebView {
             submit_cb_ud: 0,
             edited_node: None,
             last_key: String::new(),
+            space_target: None,
             js_runtime: js::JsRuntime::new(),
             current_url: String::new(),
             referrer_policy: Default::default(),
@@ -1003,6 +1019,7 @@ impl WebView {
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
             resolved_selector_state: style::SelectorState::default(),
             anim_overrides: Vec::new(),
+            svg_motion: Default::default(),
             running_values: Vec::new(),
             scroll_offsets: Vec::new(),
             smooth_scrolls: Vec::new(),
@@ -1210,14 +1227,18 @@ impl WebView {
     // Keep storage in completion order for last_stylesheet_imports and
     // last_stylesheet_font_faces. Only the cascade needs document order.
     fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
+        self.sheets_for(css::Medium::Screen, vw, vh)
+    }
+
+    fn sheets_for(&self, medium: css::Medium, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
         let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
         sheets.push(self.default_sheet);
         sheets.extend(self.external_sheets.iter().map(|sheet| &**sheet).filter(|sheet| {
             let link = sheet.source_order.first();
-            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches(vw, vh))
+            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches_for(medium, vw, vh))
         }));
         for (media, sheet) in &self.inline_sheets {
-            if media.matches(vw, vh) {
+            if media.matches_for(medium, vw, vh) {
                 sheets.push(sheet);
             }
         }
@@ -1283,6 +1304,7 @@ impl WebView {
         self.waiting_embedded.clear();
         self.clear_late();
         self.frame_svg = None;
+        self.svg_motion = Default::default();
         self.selection_drag = None;
         self.last_press = (0, 0, 0, 0);
         // Clear rendered UI controls.
@@ -1305,6 +1327,7 @@ impl WebView {
         self.pending_tiles = false;
         self.invalidate_image_usage_cache();
         self.clear_deferred_layout_state();
+        self.space_target = None;
         self.selector_state = style::SelectorState::default();
         if !self.headless {
             self.content_view
@@ -1884,6 +1907,7 @@ impl WebView {
 
     /// Set HTML content and render it.
     pub fn set_html(&mut self, html_text: &str) {
+        self.discard_print();
         debug_surf!("[webview] set_html: {} bytes input", html_text.len());
         #[cfg(feature = "debug_surf")]
         {
@@ -1899,6 +1923,7 @@ impl WebView {
         // Parse HTML → DOM.
         debug_surf!("[webview] html::parse start");
         let mut parsed_dom = html::parse(html_text);
+        self.configure_dom(&mut parsed_dom);
         debug_surf!(
             "[webview] html::parse done: {} nodes",
             parsed_dom.nodes.len()
@@ -1947,8 +1972,6 @@ impl WebView {
         }
 
         // Store DOM for title queries etc.
-        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
         debug_surf!("[webview] set_html complete");
     }
@@ -1959,10 +1982,12 @@ impl WebView {
     /// (e.g. load external resources first, then run JS).
     /// After calling this, use [`script_entries`], [`execute_js`], etc.
     pub fn set_html_no_js(&mut self, html_text: &str) {
+        self.discard_print();
         debug_surf!("[webview] set_html_no_js: {} bytes input", html_text.len());
 
         // Parse HTML → DOM.
         let mut parsed_dom = html::parse(html_text);
+        self.configure_dom(&mut parsed_dom);
 
         // NOTE: We do NOT replace "client-nojs" with "client-js" — see comment
         // in set_html() above for rationale.
@@ -1979,8 +2004,6 @@ impl WebView {
         self.do_layout_and_render(&parsed_dom, None);
 
         // Store DOM.
-        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
     }
 
@@ -1991,12 +2014,14 @@ impl WebView {
     /// complete, avoiding a large unstyled render followed by a second full
     /// render moments later.
     pub fn set_html_dom_only(&mut self, html_text: &str) {
+        self.discard_print();
         debug_surf!(
             "[webview] set_html_dom_only: {} bytes input",
             html_text.len()
         );
 
         let mut parsed_dom = html::parse(html_text);
+        self.configure_dom(&mut parsed_dom);
 
         self.inline_sheets.clear();
         self.inline_sheets_dirty = true;
@@ -2016,8 +2041,6 @@ impl WebView {
         self.dom_only_initial_render_pending = true;
 
         self.prime_inline_stylesheets_from_dom(&parsed_dom);
-        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
     }
 
@@ -2130,41 +2153,25 @@ impl WebView {
         limits: js::ScriptExecutionLimits,
         slots: &[Option<usize>],
     ) -> bool {
-        self.offer_layout();
-        let mut dom = match self.dom_val.take() {
-            Some(d) => d,
-            None => return false,
-        };
-
-        let url = self.current_url.clone();
-        self.js_runtime
-            .execute_indexed_sources(&dom, &url, scripts, limits, slots);
-
-        // Apply DOM mutations and re-layout.
-        let mut changed = false;
-        if !self.js_runtime.mutations.is_empty() {
-            self.flush_pending_mutations(&mut dom);
-            changed = true;
-        }
-
-        self.dom_val = Some(dom);
-        if self.update_canvas_pixels() {
-            self.repaint_from_cached_layout();
-            changed = true;
-        }
-        changed
+        self.execute_page_batch(scripts, limits, slots, false)
     }
 
     /// Move DOM + JavaScript runtime out of the WebView for background script
     /// execution. Rendering can continue from cached layout/tiles while this is
     /// detached, but DOM-backed operations should wait until the state returns.
     pub fn take_js_execution_state(&mut self) -> Option<JsExecutionState> {
+        // The print dialog may finish synchronously or in a nested UI loop.
+        // Leave the realm attached. Worker callers retain their pending batch.
+        if self.printing() {
+            return None;
+        }
         self.offer_layout();
         self.publish_fonts();
         if self.layout_root.is_some() {
             // Preserve URL -> node lookups alongside the geometry below.
             self.ensure_image_usage_cache();
         }
+        let editor = self.snapshot_editor();
         let dom = self.dom_val.take()?;
         let runtime = core::mem::replace(&mut self.js_runtime, js::JsRuntime::stand_in());
         // The layout belongs to the UI even during a worker handoff. Keep
@@ -2172,6 +2179,7 @@ impl WebView {
         self.js_runtime.geometry = runtime.geometry.clone();
         self.js_runtime.storages.session = runtime.storages.session.clone();
         Some(JsExecutionState {
+            editor,
             dom,
             runtime,
             url: self.current_url.clone(),
@@ -2186,6 +2194,10 @@ impl WebView {
         }
         state.runtime.take_arrivals(&mut self.js_runtime);
         self.js_runtime = state.runtime;
+        self.js_runtime.set_scaled_viewport(self.viewport_width(), self.viewport_height, self.scale_percent);
+        let density_changed = state.dom.scale_percent != self.scale_percent;
+        self.configure_dom(&mut state.dom);
+        self.check_editor_snapshot(state.editor);
         self.js_runtime.page_scrolled(self.last_render_scroll_y);
         self.publish_fonts();
         let mut changed = false;
@@ -2199,7 +2211,10 @@ impl WebView {
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);
-        self.pass_viewport();
+        if density_changed {
+            self.relayout();
+            changed = true;
+        }
         if !self.pending_image_updates.is_empty() {
             let mut needs_layout = false;
             for src in core::mem::take(&mut self.pending_image_updates) {
@@ -2217,6 +2232,7 @@ impl WebView {
         }
         self.take_in_embedded();
         changed |= self.apply_late();
+        self.apply_script_selection();
         self.update_child_pixels() || changed
     }
 
@@ -2245,6 +2261,7 @@ impl WebView {
         }
 
         self.dom_val = Some(dom);
+        self.apply_script_selection();
         self.update_child_pixels() || changed
     }
 
@@ -2279,6 +2296,7 @@ impl WebView {
 
         self.dom_val = Some(dom);
         let changed = self.apply_late();
+        self.apply_script_selection();
         self.update_child_pixels() || changed || fired > 0
     }
 
@@ -2622,41 +2640,6 @@ impl WebView {
         true
     }
 
-    fn pass_viewport(&mut self) {
-        let gutter = self.gutter();
-        if let Some(dom) = &mut self.dom_val {
-            dom.gutter = gutter;
-            dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        }
-    }
-
-    /// Resize the viewport and re-layout.
-    pub fn resize(&mut self, w: u32, h: u32) {
-        // Skip if dimensions haven't changed — avoids redundant relayouts.
-        if self.viewport_width == w as i32 && self.viewport_height == h {
-            return;
-        }
-        self.viewport_width = w as i32;
-        self.page_width = self.viewport_width;
-        self.paint_width = self.page_width;
-        self.viewport_height = h;
-        self.prepared_stylesheets = None;
-        self.keyframes_dirty = true;
-        self.js_runtime.set_viewport(w, h);
-        self.pass_viewport();
-        if !self.headless {
-            self.scroll_view.set_size(w, h);
-        }
-
-        // If we have a DOM, re-layout (invalidates cached layout tree).
-        if self.dom_val.is_some() {
-            self.relayout();
-        } else if !self.headless {
-            self.content_view.set_size(w, h.max(1));
-            self.color_page(self.base_background);
-        }
-    }
-
     /// Re-run layout and rendering with current DOM/stylesheets.
     pub fn relayout(&mut self) {
         self.layout_passes += 1;
@@ -2917,6 +2900,7 @@ impl WebView {
                     changed = true;
                 }
                 self.dom_val = Some(dom);
+                if fired > 0 { self.apply_script_selection(); }
             }
         } else if run_js_timers {
             self.js_quiet_timer_ticks = 0;
@@ -2941,6 +2925,10 @@ impl WebView {
             let (any_active, overrides) = self
                 .js_runtime
                 .advance_animations(delta_ms, &self.keyframes, &self.resolved_styles_cache);
+            if let Some(dom) = self.dom_val.as_ref() {
+                let held = self.js_runtime.completed_animations.iter().map(|(id, _, ds)| (*id, ds));
+                self.svg_motion.update(dom, held.chain(overrides.iter().map(|(id, ds)| (*id, ds))));
+            }
             if !overrides.is_empty() {
                 let seen = self.seen_animations(&overrides);
                 if !seen.is_empty() && !self.paint_animation_frame(&seen) {
@@ -3043,11 +3031,13 @@ impl WebView {
     /// Clear all content (remove all controls, reset DOM).
     /// Used on full page navigation to destroy everything.
     pub fn clear(&mut self) {
+        self.discard_print();
         self.renderer.clear_all();
         self.waiting_frames.clear();
         self.waiting_embedded.clear();
         self.clear_late();
         self.frame_svg = None;
+        self.svg_motion = Default::default();
         self.images.clear();
         self.dom_val = None;
         self.layout_root = None;
@@ -3198,12 +3188,14 @@ impl WebView {
         let (_, px, py, count) = self.last_press;
         let clicks = if near((px, py), (x, y.saturating_add(scroll))) { count.max(1) } else { 1 };
         let at = hover::MouseAt { x, y, scroll, pressed: false, clicks };
+        let previous = self.dom_focus();
         let allowed = self.click_once(hit, at);
         if clicks % 2 == 0 {
             if let Some(id) = self.mouse_target(hit) {
                 self.dispatch_mouse_event_if_listened(id, "dblclick", &at.mouse(None));
             }
         }
+        self.sync_click_focus(previous);
         allowed
     }
 
@@ -3228,8 +3220,11 @@ impl WebView {
         let allowed = self.dispatch_dom_event_and_apply(id, "click", &data);
         self.set_video_click_activation(false);
         self.js_runtime.activate_popup(false);
-        if let Some(choice) = choice.filter(|_| allowed) {
-            self.activate_choice(choice, &data);
+        if let Some(choice) = choice.filter(|&node| allowed && self.choice_for(id) == Some(node)) {
+            self.focus_pressed_control(choice);
+            if self.choice_for(id) == Some(choice) {
+                self.activate_choice(choice, &data);
+            }
             return false;
         }
         if allowed && (self.toggle_details(id) || self.click_wants_files(id)) {
@@ -3289,9 +3284,14 @@ impl WebView {
     }
 
     pub fn canvas_viewport_point(&self, id: u32) -> Option<(i32, i32, i32)> {
-        let (x, doc_y) = self.renderer.tile_hit_coords(id)?;
+        self.canvas_viewport_pointer(id).map(|(point, _)| point)
+    }
+
+    /// Read the viewport point and button from the same canvas sample.
+    pub fn canvas_viewport_pointer(&self, id: u32) -> Option<((i32, i32, i32), u32)> {
+        let (x, doc_y, button) = self.renderer.tile_pointer(id)?;
         let scroll = self.scroll_state_y();
-        Some((x, doc_y - scroll, scroll))
+        Some(((x, doc_y - scroll, scroll), button))
     }
 
     pub fn handle_mouse_button_at_viewport(
@@ -3380,6 +3380,7 @@ impl WebView {
             mouse.pressed = down;
             if down {
                 mouse.capture = None;
+                mouse.suppress_mouse = false;
             }
         }
         if let Some(mut id) = mouse.capture {
@@ -3396,17 +3397,9 @@ impl WebView {
         let clicks = if button_change.is_some() { self.last_press.3 } else { 0 };
         let at = hover::MouseAt { x, y, scroll, pressed: mouse.pressed, clicks };
         let Some(down) = button_change else { return self.move_mouse(target, at) };
-        let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
-        let mut changed = false;
-        if let Some(id) = target {
-            changed |= self.dispatch_mouse_event_if_listened(id, pointer_name, &at.pointer(true, None));
-        }
-        if !down {
-            self.js_runtime.mouse_pointer.set(js::MousePointer::default());
-        }
-        if let Some(id) = target {
-            changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &at.mouse(None));
-        }
+        let previous = self.dom_focus();
+        let changed = self.dispatch_button_events(target, down, at);
+        self.sync_click_focus(previous);
         changed
     }
 
@@ -3427,31 +3420,6 @@ impl WebView {
         }
         let _ = self.dispatch_dom_event_and_apply(node_id, event_name, data);
         true
-    }
-
-    /// Route input from a focused rendering canvas to the page's active
-    /// element. Native form widgets handle their own keyboard events.
-    pub fn dispatch_canvas_key(&mut self, down: bool, mut data: js::EventData) {
-        let Some(dom) = self.dom_val.as_ref() else { return };
-        let Some(target) = self.js_runtime.keyboard_target(dom) else { return };
-        let js::EventData::Keyboard { ref mut char_code, .. } = data else { return };
-        let printable = core::mem::take(char_code);
-        let event = if down { "keydown" } else { "keyup" };
-        let allowed = self.dispatch_dom_event_and_apply(target, event, &data);
-        // The space bar clicks when it is released.
-        if !down && allowed && matches!(&data, js::EventData::Keyboard { key_code: 32, .. })
-            && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, target))
-        {
-            self.activate_choice(target, &hover::MouseAt { x: 0, y: 0, scroll: 0, pressed: false, clicks: 0 }.mouse(None));
-        }
-        if down && allowed && printable != 0 {
-            if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
-                *char_code = printable;
-                *which = printable;
-                *key_code = printable;
-            }
-            self.dispatch_dom_event_and_apply(target, "keypress", &data);
-        }
     }
 
     fn dispatch_dom_event_and_apply(
@@ -3508,6 +3476,7 @@ impl WebView {
     }
 
     pub fn set_focused_node(&mut self, node_id: Option<usize>, focus_visible: bool) -> bool {
+        if self.space_target != node_id { self.space_target = None; }
         let focus_visible_node = if focus_visible { node_id } else { None };
         if self.selector_state.focused_node == node_id
             && self.selector_state.focus_visible_node == focus_visible_node
@@ -3524,6 +3493,7 @@ impl WebView {
         if self.selector_state == style::SelectorState::default() {
             return false;
         }
+        self.space_target = None;
         self.selector_state = style::SelectorState::default();
         self.relayout();
         true

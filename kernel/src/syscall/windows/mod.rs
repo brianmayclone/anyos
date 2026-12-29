@@ -88,6 +88,9 @@ mod secrets;
 mod services;
 pub(crate) mod sharing;
 mod small_heap;
+mod region_info;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod system_region;
 mod ui;
 
 /// The answer to a request against `restrict::RULE_FIXED_CODE`
@@ -673,9 +676,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         stalls::enter(pd, nr, a1, a2);
     }
 
-    // Keep the pre-crash sequence visible without serializing every tick
-    // of an idle GUI thread on the serial port. A zero-timeout handle
-    // probe can run on every message poll. Sample blocking waits.
+    // Count calls before gating individual lines so summaries remain available.
     if crate::drivers::serial::is_verbose() && !matches!(
         nr,
         WXE_PRIV_HEAP_ALLOC..=WXE_PRIV_HEAP_SIZE
@@ -692,7 +693,9 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
             | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
-    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1, a2) {
+    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1, a2)
+        && crate::boot::WXE_TRACE.load(core::sync::atomic::Ordering::Relaxed)
+    {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,
@@ -1903,11 +1906,14 @@ fn entry_protection(pte: u64) -> u32 {
     if pte & virtual_mem::page_nx_flag() == 0 { kind << 4 } else { kind }
 }
 
+#[cfg(target_arch = "x86_64")]
+use region_info::{first_occupied, installed_protection};
+use region_info::{write_region, Region, MEM_PRIVATE};
+
 // A page-table hole alone is insufficient: reserved pages and image
 // padding have owners even before any physical pages are populated.
 #[cfg(target_arch = "x86_64")]
 fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
-    use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
     let pd = crate::memory::address::PhysAddr::new(proc_pd);
     crate::memory::vma::released::settle(pd, page, u64::MAX);
     let limit = {
@@ -1923,19 +1929,19 @@ fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
     if page >= limit {
         return 0;
     }
-    let Some(end) = crate::memory::vma::gap_end(pd, page, limit) else { return 0 };
+    let end = crate::memory::vma::gap_end(pd, page, limit).unwrap_or(page);
     let end = {
         let table = WXE_PROCESSES.lock();
         let Some(proc) = table.iter().find(|p| p.pd == proc_pd) else { return 0 };
         proc.modules.iter().map(|m| m.base).filter(|&b| b > page).min().unwrap_or(end).min(end)
     };
-    let end = if foreign::is_foreign(pd) {
-        crate::memory::vma::with_space(pd, || foreign::first_occupied(pd, page, end)).unwrap_or(0)
-    } else {
-        first_occupied_user_page(page, end)
-    };
+    let end = if end > page { first_occupied(pd, page, end) } else { page };
     if end <= page {
-        return 0;
+        // Neither free nor part of an allocation, so it belongs to the system.
+        let free = |at| first_occupied(pd, at, at + PAGE_SIZE) > at && crate::memory::vma::gap_end(pd, at, at + PAGE_SIZE).is_some();
+        let owned = |at| allocated_region(proc_pd, at).is_some() || image_region(proc_pd, at).is_some() || free(at);
+        let (start, end, protection) = system_region::around(page, limit, |at| installed_protection(pd, at), owned);
+        return write_region(out, page, (start, end, protection, protection, MEM_PRIVATE));
     }
     let mut info = [0; 48];
     info[..8].copy_from_slice(&page.to_le_bytes());
@@ -1945,9 +1951,7 @@ fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
     if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 }
 }
 
-fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
-    const MEM_PRIVATE: u32 = 0x20000;
-    let page = address & !(PAGE_SIZE - 1);
+fn allocated_region(pd: u64, page: u64) -> Option<Region> {
     let space = crate::memory::address::PhysAddr::new(pd);
     let region = crate::memory::vma::reservation::query(space, page)
         .map(|(start, end, initial, prot, mapped)| {
@@ -1980,17 +1984,13 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
             (start, end, 4, 4, MEM_PRIVATE)
         })
     });
-    if let Some((allocation, end, initial, protection, kind)) = region {
-        if len < 48 { return 0; }
-        let mut info = [0; 48];
-        info[..8].copy_from_slice(&page.to_le_bytes());
-        info[8..16].copy_from_slice(&allocation.to_le_bytes());
-        info[16..20].copy_from_slice(&initial.to_le_bytes());
-        info[24..32].copy_from_slice(&(end - page).to_le_bytes());
-        info[32..36].copy_from_slice(&(if protection != 0 { 0x1000u32 } else { 0x2000 }).to_le_bytes());
-        info[36..40].copy_from_slice(&protection.to_le_bytes());
-        info[40..44].copy_from_slice(&kind.to_le_bytes());
-        return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
+    region
+}
+
+fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
+    let page = address & !(PAGE_SIZE - 1);
+    if let Some(region) = allocated_region(pd, page) {
+        return if len < 48 { 0 } else { write_region(out, page, region) };
     }
     let Some((allocation, end)) = image_region(pd, address) else {
         #[cfg(target_arch = "x86_64")]
@@ -2003,14 +2003,9 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
     }
     let base = address & !(PAGE_SIZE - 1);
     #[cfg(target_arch = "x86_64")]
-    let image_protection = |page| {
-        use crate::memory::{virtual_mem::foreign, vma};
-        if foreign::is_foreign(space) {
-            vma::with_space(space, || entry_protection(foreign::entry(space, page))).unwrap_or(0)
-        } else {
-            image_protection(page)
-        }
-    };
+    let space = crate::memory::address::PhysAddr::new(pd);
+    #[cfg(target_arch = "x86_64")]
+    let image_protection = |page| installed_protection(space, page);
     // Protection of a page, and the end of the range that surely has it.
     #[cfg(target_arch = "x86_64")]
     let mut extent = {
@@ -2027,9 +2022,6 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
     #[cfg(not(target_arch = "x86_64"))]
     let mut extent = |page| (image_protection(page), page + PAGE_SIZE);
     let (prot, mut next) = extent(base);
-    if prot == 0 {
-        return 0;
-    }
     while next < end {
         let (other, after) = extent(next);
         if other != prot {
@@ -2044,7 +2036,7 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
     info[16..20].copy_from_slice(&0x80u32.to_le_bytes()); // PAGE_EXECUTE_WRITECOPY
     info[24..32].copy_from_slice(&(next - base).to_le_bytes());
     info[32..36].copy_from_slice(&0x1000u32.to_le_bytes()); // MEM_COMMIT
-    info[36..40].copy_from_slice(&prot.to_le_bytes());
+    info[36..40].copy_from_slice(&prot.max(1).to_le_bytes()); // PAGE_NOACCESS
     info[40..44].copy_from_slice(&0x1000000u32.to_le_bytes()); // MEM_IMAGE
     if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) {
         48

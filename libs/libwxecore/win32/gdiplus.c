@@ -353,10 +353,54 @@ int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
 }
 uintptr_t __stdcall CreateDIBSection(uintptr_t, const void *, unsigned, void **, uintptr_t, unsigned);
 int __stdcall DeleteObject(uintptr_t);
+uintptr_t __stdcall CreateCompatibleDC(uintptr_t);
+uintptr_t __stdcall SelectObject(uintptr_t, uintptr_t);
+int __stdcall DeleteDC(uintptr_t);
+
+// Only bitmap targets use a temporary top-down DIB. The caller retains
+// ownership of the original storage, including any padding between rows.
+int gp_image_dc(Graphics *g, uintptr_t *out) {
+    Bitmap *b = g->target;
+    uintptr_t dc = CreateCompatibleDC(0);
+    if (!dc) return NO_MEMORY;
+    u32 header[10] = {40, b->width, -b->height, 0x200001};
+    void *bits = NULL;
+    uintptr_t bitmap = CreateDIBSection(dc, header, 0, &bits, 0, 0);
+    if (!bitmap || !SelectObject(dc, bitmap)) {
+        DeleteDC(dc);
+        if (bitmap) DeleteObject(bitmap);
+        return NO_MEMORY;
+    }
+    g->scratch = bitmap;
+    g->bits = bits;
+    for (int y = 0; y < b->height; ++y)
+        for (int x = 0; x < b->width; ++x)
+            g->bits[y * b->width + x] = *pixel(b, x, y);
+    *out = g->borrowed = dc;
+    return OK;
+}
+int gp_release_image_dc(Graphics *g) {
+    uintptr_t dc = g->borrowed;
+    g->borrowed = 0;
+    Bitmap *b = g->target;
+    int valid = wxe_dc_valid(dc, g->bits, b->width, b->height);
+    if (valid) {
+        for (int y = 0; y < b->height; ++y) {
+            for (int x = 0; x < b->width; ++x) {
+                u32 *dst = pixel(b, x, y), src = g->bits[y * b->width + x];
+                // GDI color output has no alpha. Preserve untouched ARGB.
+                if (*dst != src) *dst = src | 0xff000000u;
+            }
+        }
+    }
+    DeleteDC(dc);
+    DeleteObject(g->scratch);
+    g->scratch = 0;
+    g->bits = NULL;
+    return valid ? OK : FAILURE;
+}
+
 #ifndef _M_IX86
-uintptr_t CreateCompatibleDC(uintptr_t);
-uintptr_t SelectObject(uintptr_t, uintptr_t);
-int DeleteDC(uintptr_t);
 int SaveDC(uintptr_t);
 int RestoreDC(uintptr_t, int);
 
@@ -378,46 +422,17 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
         g->saved = SaveDC(dc);
         if (!g->saved) return FAILURE;
     } else {
-        dc = CreateCompatibleDC(0);
-        if (!dc) return NO_MEMORY;
-        u32 header[10] = {40, b->width, -b->height, 0x200001};
-        void *bits = NULL;
-        uintptr_t bitmap = CreateDIBSection(dc, header, 0, &bits, 0, 0);
-        if (!bitmap || !SelectObject(dc, bitmap)) {
-            DeleteDC(dc);
-            if (bitmap) DeleteObject(bitmap);
-            return NO_MEMORY;
-        }
-        g->scratch = bitmap;
-        g->bits = bits;
-        for (int y = 0; y < b->height; ++y)
-            for (int x = 0; x < b->width; ++x)
-                g->bits[y * b->width + x] = *pixel(b, x, y);
+        return gp_image_dc(g, out);
     }
     *out = g->borrowed = dc;
     return OK;
 }
 int WIN(GdipReleaseDC, 8) GdipReleaseDC(Graphics *g, uintptr_t dc) {
     if (!g || !dc || dc != g->borrowed) return INVALID;
+    if (!g->target->meta && !g->dc) return gp_release_image_dc(g);
     g->borrowed = 0;
     if (g->target->meta) return OK;
-    if (g->dc) return RestoreDC(dc, g->saved) ? OK : FAILURE;
-    Bitmap *b = g->target;
-    int valid = wxe_dc_valid(dc, g->bits, b->width, b->height);
-    if (valid) {
-        for (int y = 0; y < b->height; ++y) {
-            for (int x = 0; x < b->width; ++x) {
-                u32 *dst = pixel(b, x, y), src = g->bits[y * b->width + x];
-                // GDI color output has no alpha. Preserve untouched ARGB.
-                if (*dst != src) *dst = src | 0xff000000u;
-            }
-        }
-    }
-    DeleteDC(dc);
-    DeleteObject(g->scratch);
-    g->scratch = 0;
-    g->bits = NULL;
-    return valid ? OK : FAILURE;
+    return RestoreDC(dc, g->saved) ? OK : FAILURE;
 }
 #endif
 int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {

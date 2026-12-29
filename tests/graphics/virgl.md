@@ -155,6 +155,68 @@ Der Test mit `--ignored --nocapture` misst nur den Vergleich auf der CPU.
 
 ### Fähigkeiten prüfen
 
+Die [vtest-Probe](virpipe_caps.rs) für #504 vergleicht die Kernelabfragen
+mit den Antworten einer `libvirpipe::Session` im selben Prozess.
+Der [Testlauf](virpipe_caps.py) baut `vcaps`, spielt es in ein privates
+Overlay ein und startet QEMU mit SDL im Offscreen-Modus. Er benötigt
+Mesa EGL mit llvmpipe, VirGL mit Capset 2 und isolierten Kontexten sowie
+die [gemeinsame Gastbasis](../../docs/compat-vms.md). Für jeden Lauf ein
+neues Ausgabeverzeichnis wählen.
+
+```sh
+. scripts/toolchain_env.sh
+python3 tests/graphics/virpipe_caps.py --build build/common-base/current \
+    --output build/virpipe-check
+```
+
+Der Test verlangt alle drei PASS-Meldungen, Exit 0 und ein fehlerfreies
+Ergebnis von `guest_diagnostics`. Bei einem Fehler bleibt das Overlay
+erhalten. Mit dem installierten QEMU ohne Venus meldete T24802 auf
+derselben LXE-Basis wie unten beide Erfolge einschließlich 324 Antwortbytes.
+Vor dem Programmstart bei 10069 ms meldete der Desktop bei 4252 ms einen
+Stillstand von 603 ms. Mesa EGL warnte beim Start vor der erzwungenen
+Softwarewahl bei expliziter Geräteauswahl. Der Test fordert llvmpipe an
+und fragt den tatsächlichen Host-Renderer nicht ab.
+
+Auf der LXE-Basis `6fe6ecbe7f40` (0.6.8375, 1af4:1050) mit Software-VirGL
+lieferte der Kernel 352 Wörter für Capset 2. Die Probe las die Anfragen
+in bis zu drei Bytes und schrieb je höchstens 13 Bytes der Antworten.
+Nach drei aktiven Poll-Runden stimmten beide Kopfzeilen und alle 344
+weitergegebenen Wörter von Capset 2 sowie 77 von Capset 1 mit den erwarteten
+Werten überein. Das GLSL-Feld blieb bei 460. Ohne vereinbarte gemeinsame
+Puffer änderte sich Wort 98 von `dff7ffff` auf `5bf5bfff`. Die Probe prüft
+weder einen Mesa-Socket noch die GL-Version eines laufenden Kontexts oder
+die Bildausgabe auf einer physischen GPU.
+
+Die erweiterte Probe prüfte auf derselben Basis zwei Verbindungen im
+Speicher. Beide fragten zunächst die Fähigkeiten ohne Versionsaushandlung
+ab und boten dann nacheinander Version 2, 1 und 2 an. Ohne gemeldete
+Pufferunterstützung antwortete der Server mit 0, 0 und 0. Mit gemeldeter
+Unterstützung antwortete er mit 2, 0 und 2. Dabei wechselte Wort 98 von
+`dbf5bfff` auf `5bf5bfff` und wieder zurück. Alle acht Antwortpaare
+bestanden den Wortvergleich. Die Probe handelt die Unterstützung aus,
+ohne gemeinsame Speicherbereiche anzulegen.
+
+Eine dritte Sitzung prüft die [Texturübertragung](virpipe_pixels.rs)
+über vtest 0. Auf derselben Basis las `vcaps` eine RGBA8-Textur mit 7×5
+Pixeln nach `WAIT` und `GET` vollständig zurück. Dann ersetzte die Probe
+ab (2, 1) ein 3×2-Rechteck mit 16 Bytes je Quellzeile. Für die zweite
+Abfrage folgte `WAIT` auf `GET`. `VIRPIPE_PIXELS_PASS` bestätigt den
+Vergleich aller 324 Antwortbytes. Dazu gehören die beiden Antworten auf
+`WAIT` mit je 12 Bytes, das erste Bild mit 140 Bytes und das zweite mit
+160 Bytes. Die Nachbarpixel blieben unverändert und die vier Füllbytes
+jeder Zeile im zweiten Bild waren null. Die Probe prüft keine Fensterausgabe.
+
+Für #1244 las eine vierte Sitzung auf derselben LXE-Basis dieselbe Textur
+mit 1366×850 Pixeln dreimal über `GET` und anschließendes `WAIT` zurück.
+Jedes Pixel kodiert seine x- und y-Koordinaten. Bei höchstens 4093 Bytes
+je Schreibvorgang können einzelne Pixel auf zwei Aufrufe verteilt sein.
+`VIRPIPE_FRAME_PASS` bestätigte alle 2550 Zeilen mit 5464, 5504 und wieder
+5464 Bytes Zeilenabstand. In der mittleren Antwort waren die 40 Füllbytes
+jeder Zeile null. Zusammen mit den drei Synchronisationsantworten zu je
+12 Bytes ergaben sich 13.967.236 Bytes. T12315 endete mit Code 0.
+Bildwechsel, Ausgabezeit und Leistung auf einer geteilten GPU bleiben offen.
+
 Im Gast zeigt `gpuinfo` Treiber- und Softwarepfade getrennt.
 `gpuinfo --test` prüft zusätzlich echte Renderziele und Rechenergebnisse.
 Bei `libgpu::rays::SphereRenderer` berechnet ein Fragmentprogramm Primärstrahlen,

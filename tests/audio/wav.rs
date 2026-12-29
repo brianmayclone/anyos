@@ -16,6 +16,7 @@ struct Sink {
     calls: usize,
     elapsed: u32,
     response: Option<u32>,
+    after_first_write: Option<u32>,
 }
 
 thread_local!(static SINK: RefCell<Sink> = RefCell::new(Sink::default()));
@@ -62,6 +63,7 @@ mod raw {
             let n = len.min(700) as usize;
             s.pcm
                 .extend_from_slice(unsafe { std::slice::from_raw_parts(arg as *const u8, n) });
+            s.response = s.after_first_write;
             n as u32
         })
     }
@@ -136,9 +138,42 @@ fn broken_pcm_never_reaches_driver() {
         wav(44100, 3, 8, &[0; 6]),
         wav(48000, 1, 24, &[0; 3]),
     ] {
+        assert_eq!(audio::try_play_wav(&invalid), Ok(false));
         assert!(audio::play_wav(&invalid).is_err());
     }
+    assert_eq!(audio::play_wav(b""), Err("WAV too short"));
+    assert_eq!(audio::try_play_wav(b""), Ok(false));
     SINK.with(|s| assert_eq!(s.borrow().calls, 0));
+}
+
+#[test]
+fn accepted_wav_never_requests_fallback_after_output_starts() {
+    // Both inputs produce 256 stereo frames with sample value 256.
+    let pcm = [0, 1, 0, 1].repeat(256);
+    for input in [wav(48000, 2, 16, &pcm), wav(24000, 1, 8, &[129; 128])] {
+        SINK.with(|s| *s.borrow_mut() = Sink::default());
+        assert_eq!(audio::try_play_wav(&input), Ok(true));
+        SINK.with(|s| assert_eq!(s.borrow().pcm, pcm));
+
+        for legacy in [false, true] {
+            SINK.with(|s| {
+                *s.borrow_mut() = Sink {
+                    after_first_write: Some(0),
+                    ..Sink::default()
+                };
+            });
+            if legacy {
+                assert_eq!(audio::play_wav(&input), Err("Audio output stalled"));
+            } else {
+                assert_eq!(audio::try_play_wav(&input), Err("Audio output stalled"));
+            }
+            SINK.with(|s| {
+                let s = s.borrow();
+                assert_eq!(s.pcm, pcm[..700]);
+                assert_eq!(s.elapsed, 2000);
+            });
+        }
+    }
 }
 
 #[test]
@@ -158,5 +193,21 @@ fn invalid_driver_counts_do_not_skip_samples() {
     for invalid in [1, 8, u32::MAX] {
         SINK.with(|s| s.borrow_mut().response = Some(invalid));
         assert!(audio::play_wav(&wav(48000, 2, 16, &[0; 4])).is_err());
+    }
+}
+
+#[test]
+fn invalid_count_after_partial_output_is_a_playback_error() {
+    let pcm = [1, 0, 2, 0].repeat(256);
+    let input = wav(48000, 2, 16, &pcm);
+    for invalid in [1, 328, u32::MAX] {
+        SINK.with(|s| {
+            *s.borrow_mut() = Sink {
+                after_first_write: Some(invalid),
+                ..Sink::default()
+            };
+        });
+        assert_eq!(audio::try_play_wav(&input), Err("Invalid audio write result"));
+        SINK.with(|s| assert_eq!(s.borrow().pcm, pcm[..700]));
     }
 }

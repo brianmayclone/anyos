@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod broker;
 mod fields;
 mod frame;
 mod messages;

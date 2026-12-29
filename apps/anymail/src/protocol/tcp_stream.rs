@@ -9,6 +9,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::net;
 
+mod lines;
+
 // ---------------------------------------------------------------------------
 // TLS via libtls (pure Rust, replaces former BearSSL C FFI)
 // ---------------------------------------------------------------------------
@@ -283,96 +285,40 @@ impl TcpStream {
         Ok(())
     }
 
-    /// Read a single line (terminated by \r\n or \n).
-    /// Returns the line without the trailing newline.
-    pub fn recv_line(&mut self) -> Result<String, ConnError> {
-        let mut line = Vec::with_capacity(512);
+    fn refill(&mut self) -> Result<(), ConnError> {
+        self.read_pos = 0;
+        self.read_len = 0;
 
-        loop {
-            // Check buffered data for newline
-            while self.read_pos < self.read_len {
-                let b = self.read_buf[self.read_pos];
-                self.read_pos += 1;
-
-                if b == b'\n' {
-                    // Strip trailing \r
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-                    // Try UTF-8 first, fall back to Latin-1
-                    return Ok(match core::str::from_utf8(&line) {
-                        Ok(s) => String::from(s),
-                        Err(_) => {
-                            // Latin-1 fallback: decode each byte as Unicode code point
-                            let mut s = String::with_capacity(line.len());
-                            for &b in &line {
-                                s.push(b as char);
-                            }
-                            s
-                        }
-                    });
+        let n = if self.use_tls {
+            let handle = self.tls_handle.ok_or(ConnError::TlsHandshakeFailed)?;
+            let r = tls::recv(handle, &mut self.read_buf);
+            if r < 0 {
+                return Err(ConnError::RecvFailed);
+            }
+            r as usize
+        } else {
+            // Retry with timeout for non-blocking recv
+            let mut retries = 0;
+            let mut n;
+            loop {
+                n = net::tcp_recv(self.socket_id, &mut self.read_buf);
+                if n != 0 {
+                    break;
                 }
-
-                line.push(b);
-
-                // Safety limit
-                if line.len() > 65536 {
-                    return Ok(match core::str::from_utf8(&line) {
-                        Ok(s) => String::from(s),
-                        Err(_) => {
-                            // Latin-1 fallback
-                            let mut s = String::with_capacity(line.len());
-                            for &b in &line {
-                                s.push(b as char);
-                            }
-                            s
-                        }
-                    });
+                anyos_std::process::sleep(1);
+                retries += 1;
+                if retries > 10000 {
+                    return Err(ConnError::Timeout);
                 }
             }
-
-            // Need more data
-            self.read_pos = 0;
-            self.read_len = 0;
-
-            let n = if self.use_tls {
-                let handle = self.tls_handle.ok_or(ConnError::TlsHandshakeFailed)?;
-                let r = tls::recv(handle, &mut self.read_buf);
-                if r < 0 {
-                    return Err(ConnError::RecvFailed);
-                }
-                r as usize
-            } else {
-                // Retry with timeout for non-blocking recv
-                let mut retries = 0;
-                let mut n;
-                loop {
-                    n = net::tcp_recv(self.socket_id, &mut self.read_buf);
-                    if n != 0 {
-                        break;
-                    }
-                    anyos_std::process::sleep(1);
-                    retries += 1;
-                    if retries > 10000 {
-                        return Err(ConnError::Timeout);
-                    }
-                }
-                if n == u32::MAX {
-                    return Err(ConnError::RecvFailed);
-                }
-                n as usize
-            };
-
-            if n == 0 {
-                // Connection closed - return what we have
-                if !line.is_empty() {
-                    return Ok(String::from(core::str::from_utf8(&line).unwrap_or("")));
-                }
-                return Err(ConnError::Closed);
+            if n == u32::MAX {
+                return Err(ConnError::RecvFailed);
             }
+            n as usize
+        };
 
-            self.read_len = n;
-        }
+        self.read_len = n;
+        Ok(())
     }
 
     /// Read all available data until connection closes or a pattern is found.

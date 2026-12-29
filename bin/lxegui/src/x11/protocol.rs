@@ -642,7 +642,7 @@ pub(super) fn reparent(
 pub(super) fn contexts(b: &[u8]) -> [u32; 2] {
     let at = |offset: usize| if b.len() >= offset + 4 { id(b, offset) } else { 0 };
     match b[0] {
-        56 | 59 | 60 => [at(4), 0],
+        56 | 58..=60 => [at(4), 0],
         57 => [at(4), at(8)],
         62 | 63 => [at(12), 0],
         64..=72 | 74..=77 => [at(8), 0],
@@ -903,7 +903,7 @@ pub(super) struct State {
     pub(super) close_down: u8,
     atoms: Rc<RefCell<Vec<Vec<u8>>>>,
     cursor_fonts: BTreeSet<u32>,
-    pub(super) text_fonts: BTreeSet<u32>,
+    pub(super) text_fonts: BTreeMap<u32, &'static [u8]>,
     // CreateCursor copies its mask. Clients may free the pixmap at once.
     cursors: BTreeMap<u32, Cursor>,
     colormaps: BTreeMap<u32, u32>,
@@ -1618,35 +1618,33 @@ impl State {
                 }
                 let font = id(b, 4);
                 let pattern = &b[12..12 + word(b, 8) as usize];
-                if self.cursor_fonts.contains(&font) || self.text_fonts.contains(&font) {
+                if self.cursor_fonts.contains(&font) || self.text_fonts.contains_key(&font) {
                     return Ok(Some(error(seq, 14, 45, font).to_vec()));
                 }
-                let (fonts, limit) = if pattern == b"cursor" {
-                    (&mut self.cursor_fonts, 64)
-                } else if fonts::known(pattern) {
-                    (&mut self.text_fonts, 256)
+                if pattern == b"cursor" {
+                    if self.cursor_fonts.len() >= 64 { return Ok(Some(error(seq, 11, 45, font).to_vec())); }
+                    self.cursor_fonts.insert(font);
+                } else if let Some(face) = fonts::resolve(pattern) {
+                    if self.text_fonts.len() >= 256 { return Ok(Some(error(seq, 11, 45, font).to_vec())); }
+                    self.text_fonts.insert(font, face);
                 } else {
                     return Ok(Some(error(seq, 15, 45, 0).to_vec()));
-                };
-                if fonts.len() >= limit {
-                    return Ok(Some(error(seq, 11, 45, font).to_vec()));
                 }
-                fonts.insert(font);
                 Ok(None)
             }
             46 if b.len() == 8 => {
                 let font = id(b, 4);
-                if self.cursor_fonts.remove(&font) || self.text_fonts.remove(&font) {
+                if self.cursor_fonts.remove(&font) || self.text_fonts.remove(&font).is_some() {
                     Ok(None)
                 } else {
                     Ok(Some(error(seq, 7, 46, font).to_vec()))
                 }
             }
-            49 => Ok(Some(fonts::list(seq, b))),
+            49 | 50 => Ok(Some(fonts::list(self, seq, b))),
             // CreateGlyphCursor accepts any open core font. Xterm uses
             // glyphs from its text face when changing the input cursor.
             94 if b.len() == 32 => {
-                let font = |f| self.cursor_fonts.contains(&f) || self.text_fonts.contains(&f);
+                let font = |f| self.cursor_fonts.contains(&f) || self.text_fonts.contains_key(&f);
                 let (src, mask) = (id(b, 8), id(b, 12));
                 if !font(src) || (mask != 0 && !font(mask)) {
                     return Ok(Some(error(seq, 7, 94, if !font(src) { src } else { mask }).to_vec()));

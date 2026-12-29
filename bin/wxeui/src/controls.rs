@@ -197,6 +197,7 @@ pub struct Controls {
     control_base: u32,
     next_child: u32,
     radio_click: Rc<Cell<u32>>,
+    key_event: crate::window::KeySender,
     focus: Rc<Cell<u32>>,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
@@ -219,7 +220,7 @@ impl Controls {
             .map_or(0, |c| c.hwnd)
     }
 
-    pub fn new(parent: u32, title: &str, scale: u32, control_base: u32) -> Self {
+    pub fn new(parent: u32, title: &str, scale: u32, control_base: u32, key_event: crate::window::KeySender) -> Self {
         Self {
             backdrop: None,
             canvas: None,
@@ -232,6 +233,7 @@ impl Controls {
             menu: false,
             control_base,
             next_child: 0,
+            key_event,
             radio_click: Rc::new(Cell::new(0)),
             focus: Rc::new(Cell::new(0)),
             buf: vec![0; TEXT_CAP],
@@ -357,14 +359,15 @@ impl Controls {
         }
     }
 
-    fn check_radio(&self, index: usize) {
+    fn check_radio(&mut self, index: usize) {
         let parent = self.children[index].parent;
         let first = self.children[..=index].iter()
             .rposition(|c| c.parent == parent && c.group).unwrap_or(0);
-        for (i, ch) in self.children.iter().enumerate().skip(first) {
+        for (i, ch) in self.children.iter_mut().enumerate().skip(first) {
             if ch.parent != parent { continue; }
             if i != first && ch.group { break; }
             if ch.kind == BUTTON && ch.button_type == 9 {
+                ch.tab_stop = i == index;
                 ch.ctrl.set_state((i == index) as u32);
             }
         }
@@ -399,12 +402,13 @@ impl Controls {
         if label {
             return true;
         }
+        let (id, hwnd) = (child.id, child.hwnd);
         match child.button_type {
             3 | 6 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
             9 => self.check_radio(target),
             _ => {}
         }
-        surface.push(WM_COMMAND, child.id & 0xffff, child.hwnd);
+        surface.push(WM_COMMAND, id & 0xffff, hwnd);
         true
     }
 
@@ -717,6 +721,11 @@ impl Controls {
             };
             return Some(1);
         }
+        if op == SET_FOCUS && (target == self.parent || target == 0) {
+            // Move native focus off the child even when the PE clears focus.
+            self.canvas?.focus();
+            return Some(self.focus.replace(target));
+        }
         if op == GET_FOCUS && target == self.parent {
             return Some(self.focus.get());
         }
@@ -862,6 +871,7 @@ impl Controls {
                 // reports, the state changes with BM_SETCHECK.
                 BUTTON if button_type == 4 => {
                     let radio = ui::RadioButton::new(text);
+                    radio.set_pass_enter(true); // The dialog decides its default command.
                     let (id, mark) = (radio.id(), mark.clone());
                     radio.on_checked_changed(move |_| {
                         ui::Control::from_id(id).set_state((mark.get() != 0) as u32);
@@ -880,6 +890,7 @@ impl Controls {
                 }
                 BUTTON if button_type == 9 => {
                     let radio = ui::RadioButton::new(text);
+                    radio.set_pass_enter(true); // The dialog decides its default command.
                     let clicked = self.radio_click.clone();
                     radio.on_checked_changed(move |e| {
                         if e.checked {
@@ -904,6 +915,17 @@ impl Controls {
             };
             if ctrl.id() == 0 {
                 return None;
+            }
+            // A radio consumes Space before it reaches the window. Forward
+            // the press only. Its change callback already reports the click.
+            if kind == BUTTON && matches!(button_type, 4 | 9) {
+                let send = self.key_event.clone();
+                ctrl.on_key_down(move |k| {
+                    if k.keycode == ui::KEY_SPACE {
+                        // Native controls use the root queue. WXE resolves focus.
+                        send(k, true, 0);
+                    }
+                });
             }
             // Labels, group boxes and progress bars never get the keys.
             if matches!(kind, EDIT | RICHEDIT | COMBO | TAB_CONTROL) || (kind == BUTTON && button_type != 7) {
@@ -1317,6 +1339,10 @@ impl Controls {
                     return Some(0);
                 }
                 0xf1 if child.transparent() && b < 2 + matches!(child.button_type, 5 | 6) as u32 => {
+                    // NEXT_DLG_TAB must follow the checked automatic radio.
+                    if child.kind == BUTTON && child.button_type == 9 {
+                        child.tab_stop = b != 0;
+                    }
                     child.mark.set(b);
                     ctrl.set_state((b != 0) as u32);
                     return Some(0);

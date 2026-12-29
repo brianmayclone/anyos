@@ -40,7 +40,11 @@ fn app() -> &'static mut AppState {
 
 fn main() {
     if !anyui::init() {
-        anyos_std::println!("notepad: failed to load libanyui.so");
+        if anyos_std::process::desktop() == 0 {
+            anyos_std::println!("Notepad needs a graphical desktop.");
+        } else {
+            anyos_std::println!("Notepad could not initialize anyUI.");
+        }
         return;
     }
     i18n::init();

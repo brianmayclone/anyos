@@ -6,7 +6,7 @@ out=${1:?output executable}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 LoadLibraryA@4 GetProcAddress@8 FreeLibrary@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY ddraw.dll' EXPORTS DirectDrawCreateEx@16 DirectDrawEnumerateExA@12 >"$work/ddraw.def"
+printf '%s\n' 'LIBRARY ddraw.dll' EXPORTS DirectDrawCreate@12 DirectDrawCreateEx@16 DirectDrawEnumerateExA@12 >"$work/ddraw.def"
 for dll in kernel32 ddraw; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done

@@ -48,6 +48,10 @@ pub fn beside(opts: &str) -> bool {
 }
 
 pub(super) fn outdoor(s: &mut GameState, opts: &str) {
+    // Fast and Balanced share the CPU framebuffer size. Select the actual preset.
+    if value(opts, "--quality=") == Some("fast") {
+        s.settings.graphics_quality = crate::settings::GraphicsQuality::Fast;
+    }
     if has(opts, "--ruin") {
         s.demo = Some(demo::Demo::build(s));
     }
@@ -68,6 +72,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     }
     if has(opts, "--ship") {
         s.demo = Some(demo::ride::ship(s));
+    }
+    if has(opts, "--spill") {
+        s.demo = Some(demo::volcano::spill(s));
     }
     if has(opts, "--volcano") {
         s.demo = Some(demo::volcano::volcano(s));
@@ -195,6 +202,9 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
 }
 
 pub(super) fn later_chapters(s: &mut GameState, opts: &str) {
+    if has(opts, "--story=coal") || has(opts, "--story=complete") {
+        s.demo = Some(demo::lastrail::map_check(s, has(opts, "--story=complete")));
+    }
     if has(opts, "--story=light") {
         s.demo = Some(demo::light::fourth_chapter(s));
     }

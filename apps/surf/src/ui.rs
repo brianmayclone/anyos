@@ -197,11 +197,15 @@ fn update_navigation() {
         tab.can_go_back(),
         tab.can_go_forward(),
         !tab.url_text.is_empty(),
+        crate::printing::available(tab),
     ];
     if st.nav_states != Some(enabled) {
         st.btn_back.set_enabled(enabled[0]);
         st.btn_forward.set_enabled(enabled[1]);
         st.btn_reload.set_enabled(enabled[2]);
+        if let Some(menu) = &st.menu_bar {
+            menu.update_item(crate::printing::MENU_PRINT, if enabled[3] { 0 } else { ui::MENU_FLAG_DISABLED });
+        }
         st.nav_states = Some(enabled);
     }
 }
@@ -215,6 +219,13 @@ pub(crate) fn ensure_theme_timer() {
 
     st.theme_timer = ui::set_timer(500, || {
         let st = crate::state();
+        // A scale change need not change the logical window dimensions.
+        if st.resize_timer == 0 && st.tabs.get(st.active_tab).is_some_and(|tab|
+            tab.webview.scale_percent() != ui::theme::get_scale_factor()
+                && !tab.media.as_ref().is_some_and(crate::media::Player::has_overlay)
+        ) {
+            crate::schedule_active_webview_resize(0);
+        }
         let is_light = ui::theme::is_light();
         if st.last_theme_light != is_light {
             st.last_theme_light = is_light;
@@ -234,6 +245,8 @@ pub(crate) fn ensure_theme_timer() {
 /// Open a new blank tab and make it the active tab.
 pub(crate) fn add_tab() {
     crate::media::fullscreen::leave();
+    let active = crate::state().active_tab;
+    crate::callbacks::leave_page(active);
     let st = crate::state();
     let mut tab = crate::tab::TabState::new();
     tab.webview
@@ -250,7 +263,7 @@ pub(crate) fn add_tab() {
     // It fills the window from its first picture on.
     let (w, h) = st.content_view.get_size();
     if w > 0 && h > 0 {
-        tab.webview.resize(w, h);
+        tab.webview.resize_scaled(w, h, ui::theme::get_scale_factor());
     }
     st.content_view.add(tab.webview.scroll_view());
     tab.webview.scroll_view().set_dock(ui::DOCK_FILL);
@@ -320,6 +333,13 @@ pub(crate) fn update_devtools() {
 /// Make the tab at `idx` the active (visible) tab.
 pub(crate) fn switch_tab(idx: usize) {
     crate::media::fullscreen::leave();
+    if idx >= crate::state().tabs.len() {
+        return;
+    }
+    let active = crate::state().active_tab;
+    if active != idx {
+        crate::callbacks::leave_page(active);
+    }
     let st = crate::state();
     if idx >= st.tabs.len() {
         return;

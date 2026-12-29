@@ -38,6 +38,20 @@ impl Places {
         self.entries[entry] = top;
     }
 
+    /// Keep later scroll positions aligned when a replacement changes
+    /// whether the current page can appear in history.
+    pub fn removed(&mut self, entry: usize) {
+        if entry < self.entries.len() {
+            self.entries.remove(entry);
+        }
+    }
+
+    pub fn inserted(&mut self, entry: usize) {
+        if entry < self.entries.len() {
+            self.entries.insert(entry, Some(0));
+        }
+    }
+
     /// The history got a new entry; those behind it are gone.
     pub fn added(&mut self, entry: usize) {
         self.entries.truncate(entry);

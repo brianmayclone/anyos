@@ -167,7 +167,7 @@ pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
     resolve_from_base(&base_href, url)
 }
 
-pub(crate) fn resolve_from_base(base_href: &str, url: &str) -> String {
+pub fn resolve_from_base(base_href: &str, url: &str) -> String {
     if has_url_scheme(url) || base_href.is_empty() || base_href == "undefined" {
         return String::from(url);
     }

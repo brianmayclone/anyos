@@ -39,7 +39,7 @@ exports! {
     ak_pci_at ak_pci_bars ak_pci_read ak_pci_write ak_irq_open ak_irq_close
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
-    ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
+    ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_gpu_temperature ak_power ak_program_32bit
     ak_display ak_display_begin ak_display_copy ak_display_modes
 }
 
@@ -844,6 +844,12 @@ extern "C" fn ak_backlight(get: Option<GetLevel>, set: Option<SetLevel>) {
     let present = level.is_some();
     *LEVEL.lock() = level;
     register(present.then_some(Driver { get: read, set: write }));
+}
+
+// ---- temperature ----
+
+extern "C" fn ak_gpu_temperature(pci: u32, decicelsius: i32) {
+    crate::drivers::thermal::cards::report(pci, decicelsius);
 }
 
 // ---- picture for the desktop ----

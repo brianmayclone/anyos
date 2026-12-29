@@ -40,20 +40,32 @@ pub(crate) fn handle_nav_done(
 
     // A server error page is a document at the response URL. Dropping
     // it leaves the previous page visible with the wrong address.
+    let mime = http::download::media_type(&response.headers);
     let mut status_text = tab::status("Done");
     if response.status < 200 || response.status >= 400 {
         status_text = tab::status("HTTP error ");
         ui::push_u32(&mut status_text, response.status as u32);
-        let html_error = (400..600).contains(&response.status)
-            && !response.body.is_empty()
-            && http::find_header_value(&response.headers, "content-type")
-                .and_then(|value| value.split(';').next())
-                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"));
-        if !html_error {
-            st.tabs[tab_idx].is_loading = false;
-            st.tabs[tab_idx].status_text = status_text;
-            ui::update_status();
-            ui::update_tab_labels();
+        if !http::download::error_document(response.status, &mime, &response.body) {
+            // Only a GET can be retried here. A completed form submission
+            // has no retained request body and must not turn into a GET.
+            if (400..600).contains(&response.status) && !st.tabs[tab_idx].posted {
+                let target = response.final_url.as_ref().unwrap_or(&original_url);
+                let refusal = not_opened::Refusal {
+                    host: target.host.clone(),
+                    cause: not_opened::Cause::Http(response.status),
+                    url: ui::format_url(target),
+                    posted: None,
+                    replace: false,
+                    asked: true,
+                    allowed: false,
+                };
+                show_failure(tab_idx, status_text, refusal);
+                return log_tab_load_state(tab_idx, "http_error_view");
+            }
+            // The form is still live. Restore same-document navigation
+            // and script timers without replaying the submitted request.
+            tab::stay_with_status(tab_idx, status_text);
+            log_tab_load_state(tab_idx, "retained_response");
             return;
         }
     }
@@ -75,7 +87,6 @@ pub(crate) fn handle_nav_done(
     // Determine base URL (post-redirect URL takes precedence).
     let base_url = response.final_url.unwrap_or(original_url);
     let url_str = ui::format_url(&base_url);
-    let mime = http::download::media_type(&response.headers);
     let body_text = plain_document::wrap(&mime, &body_text, &url_str).unwrap_or(body_text);
     crate::surf_log!(
         "[surf] nav render start: tab={} url={} html_chars={}",
@@ -86,15 +97,10 @@ pub(crate) fn handle_nav_done(
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
     st.tabs[tab_idx].start_at_top();
-    st.tabs[tab_idx].webview.navigate_clear();
+    st.tabs[tab_idx].clear_document_images_and_view();
     st.tabs[tab_idx].clear_scripts();
     // The previous page logged on until its successor arrived.
     st.tabs[tab_idx].js_console_logged_len = 0;
-    st.tabs[tab_idx].deferred_images.clear();
-    st.tabs[tab_idx].requested_image_urls.clear();
-    st.tabs[tab_idx].image_request_aliases.clear();
-    st.tabs[tab_idx].requested_iframe_snapshots.clear();
-    st.tabs[tab_idx].deferred_images_inflight = 0;
     st.tabs[tab_idx].favicon_pixels.clear();
     st.tabs[tab_idx].favicon_w = 0;
     st.tabs[tab_idx].favicon_h = 0;
@@ -153,9 +159,7 @@ pub(crate) fn handle_nav_done(
         .get_title()
         .unwrap_or_else(String::new);
 
-    if !libwebview::url_privacy::sign_in(&url_str) {
-        st.tabs[tab_idx].record_history(&url_str);
-    }
+    st.tabs[tab_idx].record_history(&url_str);
     let revisit = st.tabs[tab_idx].load_state.revisit;
     st.tabs[tab_idx].show_place(revisit);
 
@@ -299,10 +303,10 @@ pub(crate) fn handle_nav_done(
         log_tab_load_state(tab_idx, "after_modulepreload_queue");
     }
 
-    if let Some(dom) = st.tabs[tab_idx].webview.dom() {
+    if st.tabs[tab_idx].webview.dom().is_some() {
         let startup_critical_only =
             pending_stylesheet_count > 0 || st.tabs[tab_idx].load_state.pending_script_count > 0;
-        resources::queue_images(dom, &base_url, tab_idx, startup_critical_only);
+        resources::queue_images(&base_url, tab_idx, startup_critical_only);
         let _ = promote_viewport_deferred_images_for_tab(tab_idx);
     }
     log_tab_load_state(tab_idx, "after_queue_images");
@@ -335,7 +339,7 @@ pub(crate) fn handle_nav_error(
     tab_index: usize,
     error_msg: &'static str,
     unknown_host: bool,
-    mut refusal: Box<not_opened::Refusal>,
+    refusal: Box<not_opened::Refusal>,
     generation: u32,
 ) {
     let st = state();
@@ -349,12 +353,17 @@ pub(crate) fn handle_nav_error(
         crate::surf_log!("[surf] unknown host, searching instead");
         return tab::navigate(&url);
     }
+    show_failure(tab_idx, String::from(i18n::t(error_msg)), *refusal);
+}
+
+fn show_failure(tab_idx: usize, message: String, mut refusal: not_opened::Refusal) {
+    let st = state();
     st.tabs[tab_idx].load_state.mark_failed();
     st.tabs[tab_idx].is_loading = false;
-    st.tabs[tab_idx].status_text = String::from(i18n::t(error_msg));
+    st.tabs[tab_idx].status_text = message;
     refusal.replace = st.tabs[tab_idx].load_state.replace_history;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&refusal.url);
-    st.tabs[tab_idx].not_opened = Some(*refusal);
+    st.tabs[tab_idx].not_opened = Some(refusal);
     if st.active_tab == tab_idx {
         let address = st.tabs[tab_idx].url_text.clone();
         ui::follow_address(&address);

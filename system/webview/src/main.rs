@@ -2,14 +2,15 @@
 //! have no browser of their own. One for each program, started by whoever
 //! starts the program:
 //!
-//!     webview SOCKET
+//!     webview SOCKET [--broker]
 //!
-//! Only programs that the same starter has started may connect. The service
+//! Only programs of the same user and starter may connect. The service
 //! ends with the last connection. What it does with a page is in libwebpage,
 //! the messages are in libwebwire.
 #![no_std]
 #![no_main]
 
+mod broker;
 mod client;
 
 use anyos_std::{net::LxeStream, process, sys, Vec};
@@ -27,11 +28,17 @@ const MOST_CLIENTS: usize = 16;
 
 fn main() {
     let mut buffer = [0u8; 256];
-    let socket = process::args(&mut buffer).trim();
-    let listener = match LxeStream::listen_for_siblings(socket) {
+    let args = process::args(&mut buffer).trim();
+    let (socket, transport) = match args.strip_suffix(" --broker") {
+        Some(name) => (name, Some(broker::start())),
+        None => (args, None),
+    };
+    let listener = match LxeStream::listen_for_own_siblings(socket) {
         Ok(listener) => listener,
         Err(code) => {
-            anyos_std::println!("webview: cannot wait at '{}' ({})", socket, code);
+            if transport.is_none() {
+                anyos_std::println!("webview: cannot wait at '{}' ({})", socket, code);
+            }
             process::exit(1);
         }
     };
@@ -41,7 +48,7 @@ fn main() {
     loop {
         while let Ok(Some(stream)) = listener.accept() {
             if clients.len() < MOST_CLIENTS {
-                clients.push(Client::new(stream));
+                clients.push(Client::new(stream, transport));
                 served = true;
             }
         }

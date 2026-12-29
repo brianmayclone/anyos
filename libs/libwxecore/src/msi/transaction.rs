@@ -15,6 +15,11 @@ pub(crate) const CHANGED: &str =
 pub(crate) const CANCEL: &str = "Cancelled";
 pub(super) const RECEIPT: &str = ".wxe-msi";
 
+fn io_failure(step: &str, path: &str) -> &'static str {
+    fs::write(2, format!("[wxe-msi] {step} failed at {path:?}\n").as_bytes());
+    IO
+}
+
 pub(super) fn check(path: &str, kind: u32) -> Option<usize> {
     let mut st = [0; 7];
     (path.len() < 256 && fs::lstat(path, &mut st) == 0 && st[0] == kind && st[2] & 1 == 0)
@@ -243,11 +248,11 @@ impl Input<'_> {
             _ => (),
         }
         if fs::lstat(path, &mut [0; 7]) == 0 {
-            return Err(IO);
+            return Err(io_failure("file already present", path));
         }
         let fd = fs::open(path, fs::O_CREATE | fs::O_WRITE);
         if fd == u32::MAX {
-            return Err(IO);
+            return Err(io_failure("create file", path));
         }
         let ok = match self {
             Self::Memory(bytes) => bytes.is_empty() || fs::write(fd, bytes) as usize == bytes.len(),
@@ -536,7 +541,7 @@ pub(super) fn apply_inputs_phased(
     let result = (|| {
         if !remove {
             if !hook(Phase::BeforeFolders) {
-                return Err(IO);
+                return Err(io_failure("BeforeFolders", dir));
             }
             // Ordered paths put each parent before its descendants.
             for (path, &owned) in folders.keys().zip(&ownership) {
@@ -544,15 +549,15 @@ pub(super) fn apply_inputs_phased(
                     continue;
                 }
                 if fs::mkdir(path) != 0 {
-                    return Err(IO);
+                    return Err(io_failure("create folder", path));
                 }
                 changed_dirs.push(path);
                 if check(path, 1).is_none() {
-                    return Err(IO);
+                    return Err(io_failure("check new folder", path));
                 }
             }
             if !hook(Phase::BeforeFiles) {
-                return Err(IO);
+                return Err(io_failure("BeforeFiles", dir));
             }
         }
         for &(name, data) in &files {
@@ -600,7 +605,7 @@ pub(super) fn apply_inputs_phased(
             }
         }
         if !hook(Phase::AfterFiles) {
-            return Err(IO);
+            return Err(io_failure("AfterFiles", dir));
         }
         Ok(())
     })();

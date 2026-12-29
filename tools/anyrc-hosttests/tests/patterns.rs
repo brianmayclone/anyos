@@ -2,6 +2,42 @@
 mod common;
 
 common::runs! {
+    imported_variants = 17, r#"
+        mod device { pub enum State { Idle, Ready, Count(u32) } }
+        fn value(state: device::State) -> u32 {
+            match state {
+                device::State::Ready => 10,
+                device::State::Count(n) => n,
+                _ => 0,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            use device::State::{Ready as Active, Count as Total};
+            value(Active) + value(Total(7))
+        }"#;
+    imported_variant_patterns = 127, r#"
+        mod device { pub enum State { Idle, Ready, Count(u32) } }
+        fn value(state: device::State) -> u32 {
+            use device::State::{Ready as Active, Count as Total};
+            match state {
+                Active => 2,
+                Total(n) => n,
+                _ => 1,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            value(device::State::Idle) * 100 + value(device::State::Ready) * 10
+                + value(device::State::Count(7))
+        }"#;
+    imported_variant_lowercase = 13, r#"
+        enum Flag { Off, On }
+        fn value(flag: Flag) -> u32 {
+            use Flag::On as enabled;
+            match flag { enabled => 3, _ => 1 }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            value(Flag::Off) * 10 + value(Flag::On)
+        }"#;
     guard = 21, r#"
         fn kind(v: u32) -> u32 { match v { 0 => 0, n if n > 10 => 2, _ => 1 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { kind(11) * 10 + kind(3) + kind(0) }"#;
@@ -38,6 +74,30 @@ common::runs! {
     tuples = 35, r#"
         fn pick(p: (u32, bool, u32)) -> u32 { match p { (_, false, n) => n, (a, true, 0) => a, (first, ..) => first * 10 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { pick((1, false, 2)) + pick((3, true, 0)) + pick((3, true, 1)) }"#;
+    recursive_string_rest = 1, r#"
+        fn single(words: &[&str]) -> bool {
+            match *words {
+                ["!", ref rest @ ..] => !single(rest),
+                [word] => !word.is_empty(),
+                _ => false,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            (single(&["yes"]) && !single(&["!", "yes"]) && single(&["!", "!", "yes"])
+                && single(&["!"]) && !single(&[""]) && !single(&["a", "b"])) as u32
+        }"#;
+    explicit_rest = 1, r#"
+        fn tail(s: &[u32]) -> u32 {
+            match *s {
+                [_, ref part @ .., _] => {
+                    if part.len() == 0 { 0 } else { part[0] * 10 + part.len() as u32 }
+                }
+                _ => 99,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            (tail(&[1, 5, 6, 8]) == 52 && tail(&[1, 2]) == 0 && tail(&[1]) == 99) as u32
+        }"#;
     middle_slice = 20, r#"
         fn middle(s: &[u32]) -> u32 {
             match s { [_, part @ .., _] => part.len() as u32, _ => 99 }

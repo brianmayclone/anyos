@@ -11,9 +11,11 @@ dynlink = { path = "../../../libs/dynlink" }
 libanyui_client = { path = "../../../libs/libanyui_client" }
 libimage_client = { path = "../../../libs/libimage_client" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
+librdp_config = { path = "../../../libs/librdp_config" }
 libdevices = { path = "../../../libs/libdevices", features = ["icons"] }
 libopen = { path = "../../../libs/libopen" }
 libkeyring = { path = "../../../libs/libkeyring" }
+libwifipanel = { path = "../../../libs/libwifipanel" }
 libtls = { path = "../../../libs/libtls" }
 libdisplay_client = { path = "../../../libs/libdisplay_client" }
 libpixel = { path = "../../../libs/libpixel" }

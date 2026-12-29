@@ -9,7 +9,8 @@ build() {
     local rpc=(RpcServerUseProtseqEpW@16 RpcServerRegisterIf2@28 RpcServerListen@12
         RpcServerUseProtseqEpA@16 RpcServerRegisterIf@12 RpcStringBindingComposeA@24
         RpcBindingFromStringBindingA@8 RpcStringFreeA@4
-        RpcBindingFromStringBindingW@8 RpcBindingFree@4 RpcBindingSetOption@12
+        RpcBindingFromStringBindingW@8 RpcBindingFree@4 RpcBindingCopy@8 RpcBindingSetOption@12
+        RpcBindingToStringBindingW@8 RpcStringFreeW@4 RpcBindingSetAuthInfoW@24 RpcBindingInqAuthClientW@24
         RpcBindingInqOption@12 RpcMgmtStopServerListening@4 RpcMgmtWaitServerListen@0
         RpcServerUnregisterIf@12 I_RpcGetBuffer@4 I_RpcFreeBuffer@4 I_RpcSendReceive@4)
     if [[ $machine == x64 ]]; then

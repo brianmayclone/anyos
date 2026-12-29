@@ -89,6 +89,10 @@ pub fn look_at_goals(s: &mut GameState) {
     if !s.vitals.survival {
         return;
     }
+    // Award the first discovery after the letter closes, including its sound.
+    if crate::theatre::reads(s) {
+        return;
+    }
     let pos = place(s);
     let [x, y, z] = cell(pos);
     let world = &s.sim.world;

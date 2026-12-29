@@ -22,8 +22,14 @@ pub mod diary;
 pub mod errands;
 #[path = "story/pages.rs"]
 pub mod pages;
+#[path = "story/prologue.rs"]
+pub mod prologue;
 #[path = "story/sheets.rs"]
 pub mod sheets;
+#[path = "story/advice.rs"]
+pub mod advice;
+#[path = "story/voices.rs"]
+pub mod voices;
 #[path = "story/tasks.rs"]
 pub mod tasks;
 

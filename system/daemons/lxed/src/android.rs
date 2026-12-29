@@ -38,6 +38,16 @@ fn folder() {
     }
 }
 
+/// A separate unpacker may own the progress file even when the service
+/// has no child. Release its lock before spawning the next unpacker.
+fn clear_previous_error() {
+    let Ok(Some(_guard)) = lock_folder(FOLDER) else { return };
+    let Ok(text) = fs::read_to_string(bundle::STATE) else { return };
+    if matches!(State::parse(&text), Some(State::NoRoom(_) | State::Failed)) {
+        let _ = fs::unlink(bundle::STATE);
+    }
+}
+
 /// After the start of the computer. Without anything to unpack, `axe` only
 /// clears what an interrupted attempt left.
 pub(crate) fn start() {
@@ -45,12 +55,13 @@ pub(crate) fn start() {
         return;
     }
     folder();
-    // What the last attempt said is over.
-    let _ = fs::unlink(bundle::STATE);
+    clear_previous_error();
     STARTED.store(sys::uptime_ms().max(1), Relaxed);
     match process::spawn(PROGRAM, "axe unpack") {
         0 | u32::MAX => {
-            let _ = fs::write_bytes(bundle::STATE, State::Failed.text().as_bytes());
+            if let Ok(Some(_guard)) = lock_folder(FOLDER) {
+                let _ = fs::write_bytes(bundle::STATE, State::Failed.text().as_bytes());
+            }
         }
         tid => UNPACKING.store(tid, Relaxed),
     }
@@ -73,6 +84,9 @@ pub(crate) fn wanted(changing: bool) {
         return;
     }
     if resting() {
+        // The app checks STATE before the retry delay expires. A previous
+        // failure does not describe the request that tick() will start.
+        clear_previous_error();
         LATER.store(true, Relaxed);
     } else {
         start();
@@ -100,13 +114,16 @@ pub(crate) struct Lock {
 
 /// `Ok(None)` if this system has no Android to unpack, `Err` while that runs.
 pub(crate) fn lock(rootfs: &str) -> Result<Option<Lock>, ()> {
-    let exists = |path: &str| fs::lstat(path, &mut [0; 7]) == 0;
-    if !exists(bundle::LIST) {
+    if fs::lstat(bundle::LIST, &mut [0; 7]) != 0 {
         return Ok(None);
     }
-    let folder = format!("{rootfs}/opt");
-    if !exists(&folder) && fs::mkdir(&folder) == 0 {
-        let _ = fs::chmod(&folder, posix::encode(0o755, true));
+    lock_folder(&format!("{rootfs}/opt"))
+}
+
+fn lock_folder(folder: &str) -> Result<Option<Lock>, ()> {
+    let exists = |path: &str| fs::lstat(path, &mut [0; 7]) == 0;
+    if !exists(folder) && fs::mkdir(folder) == 0 {
+        let _ = fs::chmod(folder, posix::encode(0o755, true));
     }
     let path = format!("{folder}/axe.lock");
     if !exists(&path) && fs::write_bytes(&path, b"").is_err() {

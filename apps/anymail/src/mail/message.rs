@@ -20,6 +20,8 @@ pub const FLAG_HAS_ATTACHMENT: u32 = 64;
 pub struct MessageSummary {
     /// Source account of a unified inbox row. Never serialized in folder indexes.
     pub inbox_account: Option<String>,
+    /// Display depth in the filtered conversation list. Never stored in the index.
+    pub thread_depth: u8,
     pub uid: u32,
     pub message_id: String,
     pub from: EmailAddress,
@@ -38,6 +40,7 @@ impl MessageSummary {
     pub fn new() -> Self {
         Self {
             inbox_account: None,
+            thread_depth: 0,
             uid: 0,
             message_id: String::new(),
             from: EmailAddress::new(""),
@@ -51,6 +54,19 @@ impl MessageSummary {
             references: String::new(),
             preview: String::new(),
         }
+    }
+
+    /// Match the visible folder's complete row without querying header and
+    /// metadata tables independently. Keep the existing ASCII case folding.
+    pub fn matches_summary(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let matches = |s: &str| s.as_bytes().windows(query.len())
+            .any(|w| w.eq_ignore_ascii_case(query.as_bytes()));
+        let address = |a: &EmailAddress| matches(&a.name) || matches(&a.address);
+        matches(&self.subject) || address(&self.from) || matches(&self.preview)
+            || matches(&self.references) || self.to.iter().any(address)
     }
 
     pub fn is_seen(&self) -> bool {
@@ -83,7 +99,9 @@ pub struct Attachment {
     pub content_type: String,
     pub data: Vec<u8>,
     pub size: u64,
-    pub content_id: String, // For inline images (cid:xxx)
+    pub content_id: String,
+    /// A Content-ID can also belong to a regular file attachment.
+    pub inline_resource: bool,
 }
 
 /// A fully parsed message with body parts.
@@ -103,6 +121,7 @@ pub struct FullMessage {
     pub text_body: String, // Plain text body
     pub html_body: String, // HTML body (may be empty)
     pub attachments: Vec<Attachment>,
+    pub(crate) attachment_scan_complete: bool,
     pub raw: Vec<u8>, // Raw RFC 2822 source
     /// Text of a `text/calendar` part (invitation), empty if none.
     pub calendar: String,
@@ -128,6 +147,7 @@ impl FullMessage {
             text_body: String::new(),
             html_body: String::new(),
             attachments: Vec::new(),
+            attachment_scan_complete: false,
             raw: Vec::new(),
             calendar: String::new(),
             list_unsubscribe: String::new(),
@@ -137,6 +157,30 @@ impl FullMessage {
             list_id: String::new(),
             security: Vec::new(),
         }
+    }
+
+    /// Reconcile the header hint with the attachment list shown in the message pane.
+    pub fn body_flags(&self, flags: u32) -> u32 {
+        if !self.attachment_scan_complete {
+            return flags;
+        }
+        if self.attachments.is_empty() {
+            flags & !FLAG_HAS_ATTACHMENT
+        } else {
+            flags | FLAG_HAS_ATTACHMENT
+        }
+    }
+
+    pub fn update_summary(&self, summary: &mut MessageSummary) {
+        summary.flags = self.body_flags(summary.flags);
+        if summary.preview.is_empty() {
+            summary.preview = self.list_preview();
+        }
+    }
+
+    /// The MIME parser already selected plain text or stripped HTML for the preview.
+    pub fn list_preview(&self) -> String {
+        self.summary.preview.chars().take(100).collect()
     }
 
     /// Mail that must not get an automatic answer (lists, bulk, robots).
