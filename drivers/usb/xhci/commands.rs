@@ -102,16 +102,17 @@ impl Commands {
     }
 
     /// The ring stands still, and all reports were read. `victim` ran before
-    /// and gets no answer any more, others go on after the next doorbell. False
-    /// if the ring stands somewhere else than at the next one or at `end`.
+    /// and has its answer now, others go on after the next doorbell. False if
+    /// that is not certain: the controller did not say what became of the
+    /// command, or stands elsewhere than at the next one or at `end`.
     ///
     /// The controller keeps its place in the ring. It could not be written to
     /// the register, which only takes multiples of 64 (5.4.5).
     pub(super) fn stopped(&mut self, victim: Ticket, end: u64) -> bool {
-        // Some controllers stand still without a report, as Linux notes.
-        self.complete(victim.entry, ABORTED, 0);
-        let next = self.running().map_or(end, |t| t.entry);
-        self.stopped.take().is_none_or(|at| at == next)
+        let running = self.running();
+        let next = running.map_or(end, |t| t.entry);
+        // Its own report is enough. Then the ring can only stand behind it.
+        running != Some(victim) && self.stopped.take().is_none_or(|at| at == next)
     }
 
     /// Commands wait behind the one that was taken back.

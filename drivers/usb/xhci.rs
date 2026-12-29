@@ -482,6 +482,10 @@ impl XhciController {
     }
 
     fn next_event(&mut self) -> Option<Trb> {
+        // The registers may belong to its successor already, see `recover`.
+        if self.halted {
+            return None;
+        }
         let p = unsafe { (self.event.ptr() as *const Trb).add(self.evt_dequeue) };
         let ctrl = unsafe { core::ptr::addr_of!((*p).ctrl).read_volatile() };
         if ctrl & TRB_C != self.evt_cycle {

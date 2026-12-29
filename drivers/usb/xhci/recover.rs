@@ -39,9 +39,9 @@ fn restart(which: impl Fn(&XhciController) -> bool) {
         fresh.super_speed = old.super_speed;
         fresh.lost = old.lost;
         (fresh.bar, fresh.bdf, fresh.port_base) = (old.bar, old.bdf, old.port_base);
-        // The poll thread sees new connections on ports that it knows as
-        // occupied. It removes the old devices and adds what is there now.
+        // The worker removes the old devices and adds what is there now.
         fresh.ports = old.ports;
+        fresh.ports.iter_mut().for_each(RootPort::restarted);
         let old = core::mem::replace(old, fresh);
         drop(guard);
         if !old.asleep {

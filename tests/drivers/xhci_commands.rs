@@ -18,7 +18,7 @@ struct Controller {
     next: u64,
     end: u64,
     stuck: Option<u64>,
-    /// Stands still without a word
+    /// Does not tell where it stands
     quiet: bool,
 }
 
@@ -47,9 +47,7 @@ impl Controller {
         let value = abort_request(victim.entry);
         assert_eq!((value & 63, value >> 12), (4, RING >> 12));
         if self.stuck.take().is_some() {
-            if !self.quiet {
-                table.complete(self.next, ABORTED, 0);
-            }
+            table.complete(self.next, ABORTED, 0);
             self.next = after(self.next);
         }
         if !self.quiet {
@@ -150,10 +148,23 @@ fn the_oldest_command_is_the_one_that_runs() {
 }
 
 #[test]
+fn without_any_word_about_the_command_the_controller_counts_as_lost() {
+    let mut table = Commands::default();
+    let ticket = table.expect(RING).unwrap();
+    table.stopping();
+    assert!(!table.stopped(ticket, after(RING)));
+    // The place where it stands says nothing about how the command ended.
+    table.complete(after(RING), 24, 0);
+    assert!(!table.stopped(ticket, after(RING)));
+    assert!(!table.answered(ticket));
+}
+
+#[test]
 fn a_ring_that_stands_elsewhere_is_noticed() {
     let mut table = Commands::default();
     let ticket = table.expect(RING).unwrap();
     table.stopping();
+    table.complete(RING, ABORTED, 0);
     table.complete(RING + 64, 24, 0);
     assert!(!table.stopped(ticket, after(RING)));
 }
