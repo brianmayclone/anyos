@@ -35,6 +35,11 @@ Unciv opened at 984×553 and the other three at 420×629.
 * The Store installed Unciv 5.0.9. Quickstart opened the English tutorial
   as Persia in 4000 BC. The map showed two idle units on turn zero.
   The test ended before the first move.
+  In a separate game as France, selecting Skip turn for the warrior
+  selected the settler and reduced the idle count from two to one.
+  After Next unit, the game showed “2 skipping” and offered Next turn.
+  The counter still read zero. The log recorded a 183 ms timeout on
+  the network lock before the Store published the launcher.
 
 ### Store removal on 0.6.8350 (#2218)
 
