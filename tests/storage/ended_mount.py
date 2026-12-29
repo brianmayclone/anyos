@@ -34,7 +34,7 @@ def main():
     disk = make_disk(args, work, Path(__file__).with_suffix(".c"), "endedmount",
                      files=[(image(work), "/ended.iso")], ROUNDS=args.rounds)
     try:
-        measure(args, disk, "endedmount", timeout=args.rounds + 120)
+        measure(args, disk, "endedmount", timeout=args.rounds * 3 + 300)
     finally:
         disk.unlink()
         log = (work / "guest.serial").read_text(errors="replace")

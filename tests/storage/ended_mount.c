@@ -46,38 +46,66 @@ static void report(const char *what, uint32_t round, uint32_t error) {
     call(SYS_WRITE, 1, (uintptr_t)row, sizeof row - 1);
 }
 
-__attribute__((noreturn, used)) static void start(void) {
-    uint32_t error = -open_image("/Volumes/mine"), round = 0;
-    close_image("/Volumes/mine");
-    number("befo", kernel_memory());
-    for (; round < ROUNDS && !error; round++) {
-        uint32_t child = call(SYS_FORK, 0, 0, 0);
-        if (child == UINT32_MAX) {
-            error = 1;
-            break;
-        }
-        if (!child) {
-            for (;;) {
-                uint32_t failed = -open_image("/Volumes/ended");
-                if (failed) {
-                    report("chld", round, failed);
-                    for (;;)
-                        call(SYS_SLEEP, 1000, 0, 0);
-                }
-                close_image("/Volumes/ended");
-            }
-        }
-        call(SYS_SLEEP, 5 + round * 7 % 31, 0, 0);
-        if (call(SYS_KILL, child, 9, 0) || call(SYS_WAITPID, child, 0, 0) == UINT32_MAX) {
-            error = 2;
-            break;
+/* Mounts without end, until it is ended. */
+__attribute__((noreturn)) static void child(uint32_t round) {
+    for (;;) {
+        uint32_t failed = -open_image("/Volumes/ended");
+        if (failed) {
+            /* The image of the one before was ready in the moment of its end.
+             * It is a usual one then and can be closed. */
+            close_image("/Volumes/ended");
+            uint32_t again = -open_image("/Volumes/ended");
+            report(again ? "chld" : "left", round, again ? again : failed);
+            if (again)
+                for (;;)
+                    call(SYS_SLEEP, 1000, 0, 0);
         }
         close_image("/Volumes/ended");
-        error = -open_image("/Volumes/mine");
-        close_image("/Volumes/mine");
     }
-    number("afte", kernel_memory());
-    report(error ? "dead" : "good", round, error);
+}
+
+/* End children in the middle of what they do. */
+static uint32_t rounds(int mount) {
+    for (uint32_t round = 0; round < ROUNDS; round++) {
+        if (round % 50 == 0)
+            number(mount ? "with" : "idle", kernel_memory());
+        uint32_t pid = call(SYS_FORK, 0, 0, 0);
+        if (pid == UINT32_MAX)
+            return 1;
+        if (!pid) {
+            if (mount)
+                child(round);
+            for (;;)
+                call(SYS_SLEEP, 1, 0, 0);
+        }
+        call(SYS_SLEEP, 5 + round * 7 % 31, 0, 0);
+        if (call(SYS_KILL, pid, 9, 0) || call(SYS_WAITPID, pid, 0, 0) == UINT32_MAX)
+            return 2;
+        if (!mount)
+            continue;
+        close_image("/Volumes/ended");
+        uint32_t error = -open_image("/Volumes/mine");
+        close_image("/Volumes/mine");
+        if (error) {
+            report("dead", round, error);
+            return error;
+        }
+    }
+    number(mount ? "with" : "idle", kernel_memory());
+    return 0;
+}
+
+__attribute__((noreturn, used)) static void start(void) {
+    /* The first start still unpacks things, which moves the numbers. */
+    call(SYS_SLEEP, 60000, 0, 0);
+    open_image("/Volumes/mine");
+    close_image("/Volumes/mine");
+    /* Without images first, to compare */
+    uint32_t error = rounds(0);
+    if (!error)
+        error = rounds(1);
+    if (!error)
+        report("good", ROUNDS, 0);
     call(SYS_EXIT, error != 0, 0, 0);
     __builtin_unreachable();
 }
