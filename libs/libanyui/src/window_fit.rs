@@ -22,10 +22,14 @@ pub(crate) fn applies(flags: u32) -> bool {
     flags & NOT_RESIZABLE != 0 && !panel
 }
 
+pub(crate) fn title_height(flags: u32) -> u32 {
+    if flags & WIN_FLAG_BORDERLESS != 0 { 0 } else { 28 }
+}
+
 /// The size of a window whose content has the size `wanted`.
 pub(crate) fn size(wanted: Size, flags: u32) -> Size {
     let area = crate::dialogs::work_area();
-    let title = if flags & WIN_FLAG_BORDERLESS != 0 { 0 } else { 28 };
+    let title = title_height(flags);
     room::view(wanted, (area.2, area.3.saturating_sub(title)))
 }
 

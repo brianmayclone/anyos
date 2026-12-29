@@ -43,3 +43,14 @@ fn a_page_in_the_middle_scrolls_instead_of_the_window() {
     // Never larger than the program asked for
     assert_eq!(elastic((300, 100), 80), (300, 100));
 }
+
+#[test]
+fn moving_a_window_preserves_the_physical_content_origin_convention() {
+    for title in [0, 28, 35, 42, 56] {
+        let reply = Origin::Content(-30, 12 + title);
+        let moved = Origin::Frame(-30, 12);
+        assert_eq!(moved.content(title), reply.content(title));
+        assert_eq!(moved.reported(), (-30, 12));
+        assert_eq!(reply.reported(), (-30, 12 + title));
+    }
+}

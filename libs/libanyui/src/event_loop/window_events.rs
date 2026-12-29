@@ -304,8 +304,7 @@ fn moved(st: &mut AnyuiState, wi: usize, ev: &[u32; 5]) {
     let phys_x = ev[2] as i32;
     let phys_y = ev[3] as i32;
     if wi < st.comp_windows.len() {
-        st.comp_windows[wi].frame_x = phys_x;
-        st.comp_windows[wi].frame_y = phys_y;
+        st.comp_windows[wi].origin = crate::window_room::Origin::Frame(phys_x, phys_y);
     }
 }
 

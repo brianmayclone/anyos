@@ -2946,6 +2946,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libpixel",
 ]
 
 [[package]]

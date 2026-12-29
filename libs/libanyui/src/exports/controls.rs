@@ -625,8 +625,8 @@ pub extern "C" fn anyui_get_size(id: ControlId, out_w: *mut u32, out_h: *mut u32
 
 /// Get the position of a control. Returns via out pointers.
 ///
-/// For Window controls, this returns the **compositor-owned frame
-/// position** (physical pixels) cached in the matching `CompWindow`
+/// For windows keep returning the position as reported (content at creation,
+/// frame after a move). Use anyui_window_content_position for a stable origin
 /// rather than `controls[].base().x/y`. Reasons:
 ///
 /// 1. The window-frame position is owned by the compositor (drag,
@@ -651,7 +651,7 @@ pub extern "C" fn anyui_get_position(id: ControlId, out_x: *mut i32, out_y: *mut
                 .iter()
                 .position(|&w| w == id)
                 .and_then(|wi| st.comp_windows.get(wi))
-                .map(|cw| (cw.frame_x, cw.frame_y))
+                .map(|cw| cw.origin.reported())
                 .unwrap_or((ctrl.base().x, ctrl.base().y))
         } else {
             (ctrl.base().x, ctrl.base().y)

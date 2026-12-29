@@ -21,6 +21,8 @@
 #![no_std]
 #![no_main]
 
+mod coordinates;
+
 use anyos_std::{format, String};
 use libanyui_client as ui;
 use ui::Widget;
@@ -69,7 +71,7 @@ struct AppState {
 
     /// Cached window handle so we can query its position each frame
     /// (the user might drag the window mid-test).
-    win_id: u32,
+    win: ui::Window,
 }
 
 static mut APP: Option<AppState> = None;
@@ -109,9 +111,8 @@ fn click_count_word(n: u32) -> &'static str {
     }
 }
 
-fn record_click(button: u8) {
+fn record_click(s: &mut AppState, button: u8) {
     let now = current_time_ms();
-    let s = app();
     // 500 ms debounce — same window most desktops use for double-click.
     let same_button = s.click.button == button;
     let close_in_time = now.saturating_sub(s.click.last_time_ms) <= 500;
@@ -124,8 +125,7 @@ fn record_click(button: u8) {
     s.click.last_time_ms = now;
 }
 
-fn render_grid() {
-    let s = app();
+fn render_grid(s: &AppState) {
     let canvas = &s.canvas;
     canvas.clear(ui::theme::colors().card_bg);
 
@@ -200,22 +200,18 @@ fn render_grid() {
     }
 }
 
-/// Map a canvas-local point to virtual-desktop coordinates by combining
-/// the window's frame position with the canvas's window-relative
-/// position (queried live from libanyui so layout changes / drags are
-/// reflected each event).
 fn canvas_to_desktop(s: &AppState, cx: i32, cy: i32) -> (i32, i32) {
-    let win: ui::Window = unsafe { core::mem::transmute(s.win_id) };
-    let (wx, wy) = win.get_position();
-    let (cax, cay) = s.canvas.get_abs_position();
-    (wx + cax + cx, wy + cay + cy)
+    coordinates::desktop(
+        s.win.content_position(),
+        s.canvas.get_abs_position(),
+        (cx, cy),
+        ui::theme::get_scale_factor(),
+    )
 }
 
-fn refresh_position_labels() {
-    let s = app();
-    let win: ui::Window = unsafe { core::mem::transmute(s.win_id) };
-    let (wx, wy) = win.get_position();
-    let (ww, wh) = win.get_size();
+fn refresh_position_labels(s: &AppState) {
+    let (wx, wy) = s.win.content_position();
+    let (ww, wh) = s.win.get_size();
 
     s.lbl_win_pos
         .set_text(&anyos_std::i18n::tf("Window pos: ({}, {})", &[&(wx), &(wy)]));
@@ -224,10 +220,6 @@ fn refresh_position_labels() {
     s.lbl_canvas_pos
         .set_text(&anyos_std::i18n::tf("Canvas-local: ({}, {})", &[&(s.cur_x), &(s.cur_y)]));
 
-    // Desktop coords via libanyui's get_abs_position — includes the
-    // window's frame offset (titlebar + borders) plus the canvas's
-    // position inside the window content area, queried live so a window
-    // drag or resize is picked up automatically.
     let (dx, dy) = canvas_to_desktop(s, s.cur_x, s.cur_y);
     s.lbl_desktop_pos
         .set_text(&anyos_std::i18n::tf("Desktop: ({}, {})", &[&(dx), &(dy)]));
@@ -237,7 +229,7 @@ fn refresh_position_labels() {
     // somewhere?" question. Do strict containment ourselves.
     let screens = ui::Screen::list();
     let containing = screens.iter().find(|scr| {
-        dx >= scr.virtual_x && dy >= scr.virtual_y && dx < scr.right() && dy < scr.bottom()
+        coordinates::inside((dx, dy), scr.virtual_x, scr.virtual_y, scr.right(), scr.bottom())
     });
     if let Some(scr) = containing {
         let lx = dx - scr.virtual_x;
@@ -265,8 +257,7 @@ fn refresh_position_labels() {
     }
 }
 
-fn refresh_button_labels() {
-    let s = app();
+fn refresh_button_labels(s: &AppState) {
     let btn = button_label(s.click.button);
     let count = click_count_word(s.click.consecutive);
     if s.click.button == 0 {
@@ -285,25 +276,19 @@ fn handle_mouse_move(cx: i32, cy: i32) {
         s.trail.remove(0);
     }
     s.trail.push((cx, cy));
-    render_grid();
-    refresh_position_labels();
+    render_grid(s);
+    refresh_position_labels(s);
 }
 
 fn handle_mouse_down(cx: i32, cy: i32, button_mask: u32) {
-    // Filter out libanyui's wheel-as-mouse-down synthesised events
-    // (button=2 -> wheel up, button=3 -> wheel down). The proper wheel
-    // event is delivered via the on_wheel handler below; logging the
-    // synthesised down here would double-count and inflate the
-    // consecutive-click counter.
-    if button_mask == 2 || button_mask == 3 {
-        return;
-    }
+    // With on_wheel installed the canvas delivers wheel events separately.
     let s = app();
     s.cur_x = cx;
     s.cur_y = cy;
-    record_click(button_mask as u8);
-    refresh_button_labels();
-    refresh_position_labels();
+    record_click(s, button_mask as u8);
+    render_grid(s);
+    refresh_button_labels(s);
+    refresh_position_labels(s);
 
     // Per-event serial dump for offline analysis.
     let (dx, dy) = canvas_to_desktop(s, cx, cy);
@@ -321,9 +306,6 @@ fn handle_mouse_down(cx: i32, cy: i32, button_mask: u32) {
 }
 
 fn handle_mouse_up(cx: i32, cy: i32, button_mask: u32) {
-    if button_mask == 2 || button_mask == 3 {
-        return;
-    }
     let s = app();
     let (dx, dy) = canvas_to_desktop(s, cx, cy);
     let monitor = monitor_label(dx, dy);
@@ -345,7 +327,7 @@ fn handle_wheel(dz: i32) {
     } else if dz < 0 {
         s.wheel_down_events = s.wheel_down_events.saturating_add(1);
     }
-    refresh_button_labels();
+    refresh_button_labels(s);
     let dir = if dz > 0 {
         "up"
     } else if dz < 0 {
@@ -375,7 +357,7 @@ fn handle_wheel(dz: i32) {
 fn monitor_label(dx: i32, dy: i32) -> String {
     let screens = ui::Screen::list();
     match screens.iter().find(|scr| {
-        dx >= scr.virtual_x && dy >= scr.virtual_y && dx < scr.right() && dy < scr.bottom()
+        coordinates::inside((dx, dy), scr.virtual_x, scr.virtual_y, scr.right(), scr.bottom())
     }) {
         Some(scr) => format!(
             "M{} local=({},{})",
@@ -531,13 +513,14 @@ fn main() {
             lbl_monitor_local,
             lbl_button,
             lbl_wheel,
-            win_id: win.id(),
+            win,
         });
     }
 
-    render_grid();
-    refresh_position_labels();
-    refresh_button_labels();
+    let s = app();
+    render_grid(s);
+    refresh_position_labels(s);
+    refresh_button_labels(s);
 
     // ── Wiring ────────────────────────────────────────────────
     canvas.on_mouse_move(|cx, cy| handle_mouse_move(cx, cy));

@@ -478,6 +478,10 @@ impl Widget for Window {
 }
 
 impl Window {
+    pub fn content_position(&self) -> (i32, i32) {
+        self.get_position()
+    }
+
     pub fn new(_title: &str, _x: i32, _y: i32, _w: u32, _h: u32) -> Self {
         Window {
             container: Container {

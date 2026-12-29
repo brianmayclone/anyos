@@ -292,6 +292,7 @@ anyui_marshal_set_text
     anyui_focus_by_tid
     anyui_resize_window
     anyui_move_window
+    anyui_window_content_position
     anyui_minimize_window
     anyui_apply_accent_style
     anyui_set_font_smoothing

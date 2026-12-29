@@ -7,6 +7,7 @@ use crate::{
     compositor, control, controls, event_loop, modal, motion, syscall, title_bar,
     transition, window_fit,
 };
+use crate::window_room::Origin;
 use crate::control::{Callback, ControlId, ControlKind};
 use crate::state::{
     AnyuiState, CompWindow, FULLSCREEN_FB_PTR, FULLSCREEN_INFO, mark_needs_layout, state,
@@ -194,8 +195,7 @@ pub extern "C" fn anyui_create_window(
         dirty_rect: None,
         back_buffer: alloc::vec![0u32; pixel_count],
         saved_logical_size_fs: None,
-        frame_x: initial_frame_x,
-        frame_y: initial_frame_y,
+        origin: Origin::Content(initial_frame_x, initial_frame_y),
     });
     if (w, h) != wanted {
         window_fit::arrange(st, st.windows.len() - 1, (w, h), wanted);
@@ -335,6 +335,20 @@ pub extern "C" fn anyui_minimize_window(win_id: ControlId) {
     }
 }
 
+/// Physical origin of the window's content, independent of how it was positioned.
+#[no_mangle]
+pub extern "C" fn anyui_window_content_position(id: ControlId, x: *mut i32, y: *mut i32) {
+    let st = state();
+    let Some(i) = st.windows.iter().position(|&w| w == id) else { return };
+    let win = &st.comp_windows[i];
+    let title = crate::theme::scale(window_fit::title_height(win.flags));
+    let (left, top) = win.origin.content(title as i32);
+    unsafe {
+        if !x.is_null() { *x = left; }
+        if !y.is_null() { *y = top; }
+    }
+}
+
 /// Move a window to a new screen position.
 #[no_mangle]
 pub extern "C" fn anyui_move_window(win_id: ControlId, x: i32, y: i32) {
@@ -347,8 +361,7 @@ pub extern "C" fn anyui_move_window(win_id: ControlId, x: i32, y: i32) {
         compositor::move_window(st.channel_id, comp_win_id, phys_x, phys_y);
         // CMD_MOVE_WINDOW does not echo EVT_WINDOW_MOVED. Keep the physical
         // frame origin current for clients translating captured pointer input.
-        st.comp_windows[wi].frame_x = phys_x;
-        st.comp_windows[wi].frame_y = phys_y;
+        st.comp_windows[wi].origin = Origin::Frame(phys_x, phys_y);
     }
 }
 
@@ -418,8 +431,7 @@ pub extern "C" fn anyui_keep_above(id: ControlId, owner_id: ControlId) {
     if let (Some((index, window)), Some((_, owner))) = (native(id), native(owner_id)) {
         compositor::keep_above(st.channel_id, window, owner);
         let (x, y) = compositor::get_window_position(st.channel_id, st.sub_id, window);
-        st.comp_windows[index].frame_x = x;
-        st.comp_windows[index].frame_y = y;
+        st.comp_windows[index].origin = Origin::Content(x, y);
     }
 }
 
