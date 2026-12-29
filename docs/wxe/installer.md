@@ -832,11 +832,12 @@ file checks passed in each run. Other temporary files and the contents of the pa
 directory were outside the check.
 
 The additional directory check passed on the three saved title-test
-overlays and on two fresh offline 7.1.1 runs (clean 5ba6077909d8,
-NVMe, verbose boot). The temporary setup started after 438 guest ms
-for PE32 and 425 guest ms for PE32+. At child exit the recorded parent
-was the launcher for PE32 and 0 for PE32+. In both runs the child,
-launcher and WXE wrapper returned 2 and the subsequent sync returned 0.
+overlays and in three fresh offline runs (clean 5ba6077909d8, NVMe,
+verbose boot). The temporary setup started 233 guest ms after the
+launcher for 6.7.0 PE32, 438 ms for 7.1.1 PE32 and 425 ms for 7.1.1
+PE32+. At child exit the recorded parent was the launcher in both
+PE32 runs and 0 in the PE32+ run. In all three runs the child, launcher
+and WXE wrapper returned 2 and the subsequent sync returned 0.
 The check covers the working directory derived from the recorded
 executable path. It makes no claim about unrelated Temp entries.
 
