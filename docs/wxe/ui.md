@@ -1103,6 +1103,19 @@ returns to the desktop when the program shows it, ends the clip or loses the
 focus. `windows_pointer_lock.c` needs relative mouse motion from outside,
 such as `input-send-event` of QEMU.
 
+On Win64 a foreground window with keyboard focus can also reposition a
+hidden pointer inside its client area without clipping or capture. WXE
+keeps an offset for the owning thread. Each new position is relative to
+the latest native point. Legacy mouse messages and `GetCursorPos` include
+the offset while raw input keeps the original motion. Showing the pointer
+or losing focus ends this translation. The desktop pointer still moves
+and can reach the edge of the window.
+
+Build `tests/compat/build-pe-pointer-lock.sh hide.exe hidden` for the
+stationary check. For `motion.exe motion`, move the pointer inside the
+window at the base prompt, then ten pixels right at each step prompt.
+The test compares both input paths across two successive recenters.
+
 Cursor and modifier calls name no window. They apply to the window with the
 keyboard, not to the newest one, which is often a hidden helper.
 
