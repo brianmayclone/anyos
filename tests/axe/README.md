@@ -607,7 +607,8 @@ once for ARM64, and package it with `Main.java`. It saves, finds, renames and de
 picture, announces a file and then looks for music of the user. With songs in the home
 folder and permission given, it also reads one by address, by path and from native code, and
 checks that it cannot change or delete it. The window shows `Passed`, the log ends with
-`MEDIA_TEST failures=0`.
+`MEDIA_TEST failures=0`. Open a song with it too, once without permission for music and once
+with a song that is in the home folder: it has a path and is in the collection once.
 
 ## Drag and drop
 

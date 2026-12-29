@@ -366,12 +366,23 @@ final class Documents extends ContentProvider {
                 case Document.COLUMN_MIME_TYPE: row.add(type(e.name)); break;
                 case Document.COLUMN_LAST_MODIFIED: row.add(stat.st_mtime * 1000); break;
                 case Document.COLUMN_FLAGS: row.add(e.write ? Document.FLAG_SUPPORTS_WRITE : 0); break;
+                case "_data": row.add(path(e, stat)); break;
                 default: row.add(null);
             }
         } catch (FileNotFoundException | ErrnoException e) {
             android.util.Log.w("AXE", "AXE_NO_FILE " + e.getMessage());
         }
         return c;
+    }
+    /**
+     * Music and videos have a path on Android, and players ask for it. Others go
+     * without: an app that has a path might try to save there. It works only in
+     * the process that holds the file.
+     */
+    private static String path(Entry e, android.system.StructStat stat) {
+        String type = type(e.name);
+        boolean plays = type.startsWith("audio/") || type.startsWith("video/");
+        return plays && android.os.Binder.getCallingPid() == android.os.Process.myPid() ? Gallery.path(e, stat) : null;
     }
     @Override public Uri insert(Uri uri, ContentValues v) { return null; }
     @Override public int delete(Uri uri, String s, String[] a) { return 0; }

@@ -38,7 +38,60 @@ final class Gallery extends ContentProvider {
     private static final String USER = "/data/media/0/anyOS/";
     private static native void show(String path, long size);
     private static int open(String path) {
-        try { return Folders.read(path.substring(USER.length())).detachFd(); } catch (FileNotFoundException e) { return -1; }
+        try { return read(path.substring(USER.length())).detachFd(); } catch (FileNotFoundException x) { return -1; }
+    }
+    /** Files the user has opened with the app, by the path that stands for them. */
+    private static final Map<String, Documents.Entry> opened = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String OPENED = USER + ".opened/";
+    /** One of the user's files. Those the app was given need no further question. */
+    private static ParcelFileDescriptor read(String name) throws FileNotFoundException {
+        Documents.Entry e = opened.get(USER + name);
+        return e != null ? Documents.open(e, "r") : Folders.read(name);
+    }
+    /**
+     * A path for a file the user has opened with the app. As on Android it is
+     * part of the collection too: players look for it there. Null if there is none.
+     */
+    static String path(Documents.Entry e, android.system.StructStat stat) {
+        holder();
+        synchronized (instance) { return instance.opened(e, stat); }
+    }
+    private String opened(Documents.Entry e, android.system.StructStat stat) {
+        for (Map.Entry<String, Documents.Entry> known : opened.entrySet()) if (known.getValue() == e) return known.getKey();
+        if (e.name.indexOf('/') >= 0) return null;
+        String path = null;
+        // Perhaps it is in the collection from the last time, with the number that the app knows.
+        try (Cursor c = table().rawQuery("SELECT _data FROM files WHERE _data LIKE '" + USER + "%' AND _display_name=? AND _size=" + stat.st_size
+                + " AND date_modified=" + stat.st_mtime, new String[] {e.name})) {
+            while (path == null && c.moveToNext()) if (!opened.containsKey(c.getString(0))) path = c.getString(0);
+        }
+        boolean fresh = path == null;
+        if (fresh) path = OPENED + opened.size() + "/anyOS/" + e.name;
+        File f = new File(path);
+        stand(f, stat.st_size, stat.st_mtime);
+        lock(new File(USER));
+        if (!f.isFile()) return null;
+        opened.put(path, e);
+        if (fresh) add(new String[] {path.substring(USER.length()), "0", "" + stat.st_size, "" + stat.st_mtime}, Documents.type(e.name).startsWith("audio/") ? AUDIO : VIDEO);
+        else table().execSQL("UPDATE files SET is_pending=0 WHERE _data=?", new Object[] {path});
+        return path;
+    }
+    /** Whether this file of the user is there already because the app was given it. */
+    private static boolean given(String name, long size, long time) {
+        for (String path : opened.keySet()) {
+            File f = new File(path);
+            if (path.startsWith(OPENED) && f.getName().equals(name) && f.length() == size && f.lastModified() / 1000 == time) return true;
+        }
+        return false;
+    }
+    private static void clear(File f) {
+        File[] all = f.listFiles();
+        if (all != null) {
+            f.setWritable(true);
+            for (File one : all) clear(one);
+        }
+        f.getParentFile().setWritable(true);
+        f.delete();
     }
     private static final int IMAGE = 1, AUDIO = 2, VIDEO = 3;
     /**
@@ -95,6 +148,9 @@ final class Gallery extends ContentProvider {
             reserve(table);
             // Until the user agrees again, those of the last time are out of reach.
             table.execSQL("UPDATE files SET is_pending=1 WHERE _data LIKE '" + USER + "%'");
+            // Those the app was given are gone.
+            table.execSQL("DELETE FROM files WHERE _data LIKE '" + OPENED + "%'");
+            clear(new File(OPENED));
         } catch (android.database.sqlite.SQLiteException e) {
             Log.w("AXE", "AXE_MEDIA " + e);
             if (table != null) table.close();
@@ -241,10 +297,12 @@ final class Gallery extends ContentProvider {
                     String[] e = line.split("\u001f");
                     if (e.length != 4) continue;
                     long[] k = known.remove(USER + e[0]);
+                    if (k == null && given(new File(e[0]).getName(), Long.parseLong(e[2]), Long.parseLong(e[3]))) continue;
                     stand(new File(USER + e[0]), Long.parseLong(e[2]), Long.parseLong(e[3]));
                     if (k != null && k[1] == Long.parseLong(e[2]) && k[2] == Long.parseLong(e[3])) table.execSQL("UPDATE files SET is_pending=0 WHERE _id=" + k[0]);
                     else fresh.add(e);
                 }
+                known.keySet().removeAll(opened.keySet());
                 for (Map.Entry<String, long[]> gone : known.entrySet()) {
                     table.delete("files", "_id=" + gone.getValue()[0], null);
                     File f = new File(gone.getKey());
@@ -305,7 +363,7 @@ final class Gallery extends ContentProvider {
         v.put("generation_added", time);
         v.put("generation_modified", time);
         for (String no : new String[] {"is_pending", "is_trashed", "is_favorite", "is_drm"}) v.put(no, 0);
-        try (ParcelFileDescriptor fd = Folders.read(e[0])) {
+        try (ParcelFileDescriptor fd = read(e[0])) {
             content(fd, f, v, kind);
         } catch (IOException | RuntimeException x) {
             Log.i("AXE", "AXE_MEDIA " + v.getAsString("mime_type") + " " + x);
@@ -674,7 +732,7 @@ final class Gallery extends ContentProvider {
         String user = user(u);
         if (user != null) {
             if (m != ParcelFileDescriptor.MODE_READ_ONLY) throw new FileNotFoundException("This file of the user cannot be changed.");
-            return Folders.read(user);
+            return read(user);
         }
         File f = file(u);
         if (m == ParcelFileDescriptor.MODE_READ_ONLY) return ParcelFileDescriptor.open(f, m);
@@ -707,7 +765,7 @@ final class Gallery extends ContentProvider {
             }
         }
         for (String s : songs) try {
-            return small(s.startsWith(USER) ? Folders.read(s.substring(USER.length())) : ParcelFileDescriptor.open(new File(s), ParcelFileDescriptor.MODE_READ_ONLY), true, 512, 512);
+            return small(s.startsWith(USER) ? read(s.substring(USER.length())) : ParcelFileDescriptor.open(new File(s), ParcelFileDescriptor.MODE_READ_ONLY), true, 512, 512);
         } catch (FileNotFoundException e) { /* the next one */ }
         throw new FileNotFoundException("There is no picture.");
     }
