@@ -219,6 +219,23 @@ mod tests {
     }
 
     #[test]
+    fn implicit_head_end_keeps_preview_and_text_view() {
+        for head in [
+            "<head><title>T</title>",
+            "<HEAD><title>T</title>\n<meta charset='utf-8'>\
+             <!-- <body> --> <style>body { color: red }</style>\
+             <script>let t = '<body>'; hidden()</script>",
+        ] {
+            for body in ["<body><p>Hallo</p></body>", "<p>Hallo</p>", "Hallo"] {
+                let html = format!("{head}{body}");
+                let raw = format!("Content-Type: text/html\r\n\r\n{html}");
+                assert_eq!(mime::parse_message(raw.as_bytes()).list_preview(), "Hallo");
+                assert_eq!(mime::html_text::html_to_text(&html).trim(), "Hallo");
+            }
+        }
+    }
+
+    #[test]
     fn text_view_keeps_full_body_and_block_breaks() {
         let html = format!("<HEAD>Hide</HEAD><style>css</style><!-- <b>note</b> -->\
             <p title='a > b'>A&#x26;B</p><p>{}</p>", "字".repeat(180));

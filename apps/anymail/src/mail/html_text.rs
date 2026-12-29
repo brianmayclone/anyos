@@ -88,7 +88,22 @@ fn extract(html: &str, mut emit: impl FnMut(char) -> bool) {
         emit(ch)
     };
     let mut i = 0;
+    let mut in_head = false;
     while i < b.len() {
+        // The end tag of head is optional. Only inspect text outside comments
+        // and raw elements, so a body tag inside a script cannot end the head.
+        if in_head && b[i] != b'<' {
+            let end = html[i..].find('<').map_or(b.len(), |offset| i + offset);
+            if html[i..end].trim().is_empty()
+                || b[end..]
+                    .get(..7)
+                    .is_some_and(|tag| tag.eq_ignore_ascii_case(b"</head>"))
+            {
+                i = end;
+                continue;
+            }
+            in_head = false;
+        }
         if b[i] == b'<'
             && b.get(i + 1)
                 .is_some_and(|c| c.is_ascii_alphabetic() || matches!(*c, b'/' | b'!' | b'?'))
@@ -108,9 +123,12 @@ fn extract(html: &str, mut emit: impl FnMut(char) -> bool) {
                 .next()
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if !tag.starts_with('/')
-                && matches!(name.as_str(), "style" | "script" | "head" | "title")
-            {
+            if name == "head" {
+                in_head = !tag.starts_with('/');
+                i = j + 1;
+                continue;
+            }
+            if !tag.starts_with('/') && matches!(name.as_str(), "style" | "script" | "title") {
                 let close = alloc::format!("</{}", name);
                 i = j + 1;
                 while i < b.len() {
@@ -125,6 +143,13 @@ fn extract(html: &str, mut emit: impl FnMut(char) -> bool) {
                     i += 1;
                 }
                 continue;
+            }
+            if in_head {
+                if matches!(name.as_str(), "meta" | "base" | "link") {
+                    i = j + 1;
+                    continue;
+                }
+                in_head = false;
             }
             match name.as_str() {
                 "br" | "p" | "div" | "tr" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
