@@ -22,7 +22,7 @@ impl Layout {
         let visible = ((available / 130).max(1) as usize).min(accounts.max(1));
         let cell = (available / visible as u32).min(if compact { 146 } else { 168 });
         let field_width = width.saturating_sub(116).min((width / 4).clamp(280, 344));
-        let form_h = diameter + 168;
+        let form_h = diameter + 190;
         let margin = if height < 400 { 2 } else { 18 };
         let form_y = (height * 48 / 100).min(height.saturating_sub(form_h + margin));
         Self {

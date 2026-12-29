@@ -47,6 +47,7 @@ fn main() {
         let ret = anyos_std::users::chpasswd(username, old_password, new_password);
         if ret == 0 {
             anyos_std::println!("passwd: password updated for '{}'", username);
+            forget_hint(caller_uid, username);
         } else if !is_root {
             anyos_std::println!("passwd: authentication failed or permission denied");
         } else {
@@ -81,9 +82,19 @@ fn main() {
     let ret = anyos_std::users::chpasswd(username, &old_pw, &new_pw);
     if ret == 0 {
         anyos_std::println!("passwd: password updated for '{}'", username);
+        forget_hint(caller_uid, username);
     } else if !is_root {
         anyos_std::println!("passwd: authentication failed or permission denied");
     } else {
         anyos_std::println!("passwd: failed to update password for '{}'", username);
+    }
+}
+
+/// The own hint for the sign-in screen belonged to the old password.
+fn forget_hint(caller: u16, username: &str) {
+    let mut own = [0u8; 32];
+    let len = anyos_std::process::getusername(caller, &mut own) as usize;
+    if own.get(..len) == Some(username.as_bytes()) {
+        let _ = libconf_schema::profile("passwd").write_string("password_hint", "");
     }
 }

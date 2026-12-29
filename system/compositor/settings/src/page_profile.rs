@@ -78,30 +78,21 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     row.add(&manage);
     layout::build_separator(&card);
     let row = layout::build_setting_row(&card, i18n::either("Directory accounts", "Domänenkonten"), false);
-    if uid == 0 {
-        let open = ui::Button::new("AD / LDAP…");
-        open.set_dock(ui::DOCK_RIGHT);
-        open.set_margin(8, 8, 0, 8);
-        open.set_size(130, 28);
-        open.on_click(move |_| {
-            let tid = process::launch_app_quiet_args("/Applications/Settings.app", "settings --directory");
-            if tid == 0 || tid == u32::MAX {
-                let message = i18n::either("Could not open directory accounts.", "Domänenkonten konnten nicht geöffnet werden.");
-                ui::MessageBox::show(ui::MessageBoxType::Alert, message, None);
-            }
-        });
-        row.add(&open);
-    } else {
-        let msg = ui::Label::new(i18n::either("Manage as root", "Als root verwalten"));
-        msg.set_dock(ui::DOCK_RIGHT);
-        msg.set_size(170, 20);
-        msg.set_margin(8, 12, 0, 0);
-        msg.set_text_align(ui::TEXT_ALIGN_RIGHT);
-        msg.set_padding(0, 2, 0, 0);
-        msg.set_font_size(13);
-        msg.set_text_color(layout::text_dim());
-        row.add(&msg);
-    }
+    let open = ui::Button::new("AD / LDAP…");
+    open.set_dock(ui::DOCK_RIGHT);
+    open.set_margin(8, 8, 0, 8);
+    open.set_size(130, 28);
+    open.on_click(|_| {
+        let (program, args) = anyos_std::authorization::as_admin("/Applications/Settings.app/Settings", "settings --directory");
+        let tid = process::spawn(&program, &args);
+        if tid == 0 || tid == u32::MAX {
+            let message = i18n::either("Could not open directory accounts.", "Domänenkonten konnten nicht geöffnet werden.");
+            ui::MessageBox::show(ui::MessageBoxType::Alert, message, None);
+        } else {
+            process::detach(tid);
+        }
+    });
+    row.add(&open);
 
     parent.add(&panel);
     panel.id()
@@ -378,6 +369,8 @@ fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, 
         let username = unsafe { CURRENT_USERNAME.clone() }.unwrap_or_default();
         let rc = users::chpasswd(&username, &old_pw, &new_pw);
         if rc == 0 {
+            // It belonged to the old password.
+            let _ = libconf_schema::profile("settings").write_string("password_hint", "");
             ui::MessageBox::show(
                 ui::MessageBoxType::Info,
                 i18n::t("Password changed."),
