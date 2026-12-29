@@ -862,10 +862,10 @@ the same cancellation leaves a file on Windows.
 After checking a run's verify-later.png by eye, repeat the same command with
 a fresh output directory and append `--reference /path/to/verify-later.png`.
 This optional mode requires Pillow. Keep the fixture, language, display
-and theme unchanged. The comparison uses the central 480 by 448 RGB pixels
-of the 1024 by 768 desktop. It excludes the clock, dock and leftmost text
-caret in the Inno fixture. A match before
-launch fails the probe.
+and theme unchanged. On the 1024 by 768 desktop, InstallShield uses the
+central 480 by 448 RGB pixels. Inno uses (272, 131) to (752, 585) exclusive
+to include the wizard title while excluding the text caret, clock and dock.
+A match before launch fails the probe.
 
 The host starts its monotonic clock immediately before sending Return.
 After each nonmatching screenshot it waits 150 ms before the next capture.
@@ -875,7 +875,8 @@ post-launch capture matches, the lower bound is zero. Compare before.png
 with match.png. Short-lived intermediate frames can be missed. Sampling
 adds overhead and the guest process timestamps use a different clock.
 
-On clean 5ba6077909d8 the two host samples bracketed the reference match
+The following historical measurements used the central 480 by 448 pixels
+for both installers. On clean 5ba6077909d8 the host samples bracketed the match
 at 2833 to 3131 ms for the Inno 6.7.0 PE32 test license page and 5687 to
 5897 ms for the InstallShield demo compatibility notice. Each later frame
 still matched its reference region. Each range covers one launch only.
@@ -899,3 +900,17 @@ After sync returned 0 and the VM stopped, the installer hash still matched
 and the temporary executable was absent at its recorded path. Neither run
 accepted the license. A single sample per package cannot isolate the effect
 of executable architecture.
+
+### Checking Inno wizard titles (#2703)
+
+The original rectangle matched all three saved license pages against
+all three references. Including the title preserved the three correct
+matches and rejected all six swapped references. This distinguishes the
+tested window titles. Keep checking the package hash for build identity.
+
+A fresh offline run of the same 7.1.1 PE32 fixture on clean 5ba6077909d8
+(NVMe, verbose boot) used the new rectangle. The last differing capture
+began 2,791 host ms after Return and the first matching capture finished
+at 3,112 ms. Both later captures matched. The child started 245 guest ms
+after the launcher. Cancellation returned 2 from all three processes,
+sync returned 0 and both file checks passed. No license was accepted.

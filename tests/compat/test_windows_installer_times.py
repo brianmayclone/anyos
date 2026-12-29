@@ -33,6 +33,21 @@ class InstallerTimes(unittest.TestCase):
             with self.subTest(log=log), self.assertRaises(RuntimeError):
                 shield.report(log)
 
+    def test_inno_frame_distinguishes_titles_and_ignores_caret(self):
+        from PIL import Image
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "screen.png"
+            screen = Image.new("RGB", (1024, 768))
+            screen.save(path)
+            expected = region(path, inno.INNO_BOX)
+            screen.putpixel((260, 283), (255, 255, 255))
+            screen.save(path)
+            self.assertEqual(region(path, inno.INNO_BOX), expected)
+            screen.putpixel((512, 142), (255, 255, 255))
+            screen.save(path)
+            self.assertTrue(region(path, inno.INNO_BOX) != expected)
+
     def test_inno_same_tick_still_requires_launcher_first(self):
         launcher = spawn(10, "startprobe.exe", 1)
         child = spawn(10, "Temp/is-X.tmp/startprobe.tmp", 2)

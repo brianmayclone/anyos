@@ -12,6 +12,8 @@ from run import check
 from windows_setup_frame import add_reference, launch
 
 DRIVE = "/System/var/wxe/drive_c/"
+# Include the wizard title. The license text alone can match other builds.
+INNO_BOX = (272, 131, 752, 585)
 LAUNCHER = rb"\[(\d+)\] wxe spawn: '/System/var/wxe/drive_c/startprobe\.exe' -> T(\d+) \((pe32\+?),"
 CHILD = (rb"\[(\d+)\] wxe spawn: '(?P<path>[^'\r\n]+/Temp/is-[^/']+\.tmp/startprobe\.tmp)'"
          rb" -> T(\d+) \((pe32\+?),")
@@ -101,7 +103,7 @@ def main():
     with boot(args, disk, qmp=str(out / "qmp"), fresh=True, online=False, cpus=4) as guest:
         guest.delay = .07
         guest.command("wxe setup", timeout=120)
-        launch(guest, "wxe run " + DRIVE + "startprobe.exe", args.reference)
+        launch(guest, "wxe run " + DRIVE + "startprobe.exe", args.reference, box=INNO_BOX)
         guest.wait(CHILD, timeout=45)
         # Record the wizard before any optional cancellation.
         guest.screenshot("first")
