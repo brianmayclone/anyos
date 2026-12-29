@@ -89,10 +89,62 @@ static int in_a_sandbox(const char *home) {
     return failures;
 }
 
+static int opens(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    return fd < 0 ? errno : close(fd);
+}
+
+// What one account puts into the folder of all must not lead another one to
+// its own files, whoever comes first. Root cannot become the user of the
+// administrator, so these are steps of programs that are started in turn:
+// 1 and 3 by the administrator, 2 and 4 by root, for the first account.
+static int accounts(int step)
+{
+    enum { ADMIN = 59999, USER = 1000 };
+    static const char *links[] = { "/Users/Shared/uf-first", "/Users/Shared/uf-second", "/Users/Shared/uf-bad" };
+    const char *open_file = "/var/tmp/uf-open", *late = "/var/tmp/uf-late", *secret = "/home/lxe-0/Documents/uf-secret";
+    if (step % 2 == 0) {
+        CHECK(opens("/Users") == ENOENT || step == 4);
+        CHECK(!setresgid(USER, USER, USER) && !setresuid(USER, USER, USER));
+    }
+    CHECK(getuid() == (step % 2 ? ADMIN : USER));
+    switch (step) {
+    case 1:
+        CHECK(put(open_file, "open") && !chmod(open_file, 0644));
+        CHECK(put(secret, "secret") && !chmod(secret, 0600));
+        CHECK(opens("/Users/root") == 0 && opens("/Users/brian") == ENOENT && opens(links[0]) == ENOENT);
+        break;
+    case 2:
+        CHECK(opens("/Users/root") == ENOENT && opens("/Users/brian") == 0);
+        CHECK(!symlink(open_file, links[0]) && !symlink(open_file, links[1]) && !symlink(secret, links[2]));
+        CHECK(opens(links[0]) == 0 && opens(links[2]) == EACCES && opens(secret) == EACCES);
+        // The link of the caller itself, to something that comes later
+        CHECK(!symlink(late, "/Users/Shared/uf-late") && opens("/Users/Shared/uf-late") == ENOENT);
+        CHECK(put(late, "late") && opens("/Users/Shared/uf-late") == 0);
+        CHECK(!unlink(late) && !unlink("/Users/Shared/uf-late"));
+        break;
+    case 3:
+        CHECK(opens("/Users/root") == 0 && opens("/Users/brian") == ENOENT);
+        CHECK(opens(open_file) == 0 && opens(secret) == 0);
+        for (int i = 0; i < 3; i++) CHECK(opens(links[i]) == EACCES);
+        CHECK(!unlink(secret) && !unlink(open_file) && put(open_file, "open") && !chmod(open_file, 0644));
+        break;
+    case 4:
+        CHECK(opens("/Users/root") == ENOENT && opens("/Users/brian") == 0);
+        CHECK(opens(links[0]) == 0 && opens(links[1]) == 0);
+        for (int i = 0; i < 3; i++) CHECK(!unlink(links[i]));
+        break;
+    }
+    puts(failures ? "USER ACCOUNTS FAILED" : "USER ACCOUNTS PASS");
+    return failures != 0;
+}
+
 int main(int argc, char **argv) {
     static const char *folders[] = { "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos" };
     char home[64], real[128], path[300], other[300], name[300] = {0};
     struct stat a, b;
+    if (argc > 2 && !strcmp(argv[1], "accounts")) return accounts(atoi(argv[2]));
     if (argc > 2 && !strcmp(argv[1], "seen")) {
         if (!gone(argv[2])) return puts("it is there already"), 1;
         puts("WAITING");

@@ -12,7 +12,7 @@
 //! `/Users` itself shows a program only the folder of its account and `Shared`.
 //! Programs of root do not see it at all, such as the scripts of packages.
 use super::*;
-use crate::fs::vfs::tmpfs::Route;
+use crate::fs::{exfat::one_spelling, vfs::tmpfs::Route};
 use alloc::{format, string::String, sync::Arc};
 use libuserdirs::{linux, Account};
 
@@ -68,17 +68,19 @@ fn current_account() -> Option<Account> {
 /// Whether the caller finds this place below `/Users`. The settings of other
 /// programs stay out of it, as they can hold passwords.
 fn visible(rest: &str) -> bool {
-    let mut parts = rest.split('/');
-    let (name, inside) = (parts.next().unwrap_or(""), parts.next());
+    let mut parts = rest.split('/').filter(|part| !matches!(*part, "" | "."));
     let Some(own) = current_account() else { return false };
-    if name.is_empty() || name.eq_ignore_ascii_case(SHARED) {
-        return true;
-    }
-    own.name().eq_ignore_ascii_case(name) && inside.is_none_or(|inside| !setting(inside))
+    let Some(name) = parts.next() else { return true };
+    same(name, SHARED) || same(name, own.name()) && parts.next().is_none_or(|inside| !setting(inside))
 }
 
 fn setting(name: &str) -> bool {
-    name.starts_with('.') || name.eq_ignore_ascii_case("Library")
+    name.starts_with('.') || same(name, "Library")
+}
+
+/// Whether the volume takes both for one name
+fn same(a: &str, b: &str) -> bool {
+    one_spelling(a) == one_spelling(b)
 }
 
 /// Whether a folder shows this entry. `folder` is a native name.
@@ -124,9 +126,26 @@ pub(super) fn behind(route: Route) -> Route {
 }
 
 /// The one name that a program gets for a path it uses, such as
-/// `/Users/NAME/Downloads`.
-pub(super) fn one_name(local: &str) -> Option<String> {
-    shown(local)
+/// `/Users/NAME/Downloads`. macOS programs and other Linux roots have no such
+/// home folders and keep the name.
+pub(super) fn one_name(root: &str, local: &str) -> Option<String> {
+    if main_root(root) { shown(local) } else { None }
+}
+
+/// The name of a place for programs with this root
+#[cfg(feature = "kunit")]
+pub(crate) fn in_program(root: &str, local: &str) -> String {
+    one_name(root, local).map_or_else(|| String::from(local), |name| format!("{root}{name}"))
+}
+
+/// Whether a link of somebody else leads out of a folder in `/Users`. Both are
+/// native names of the caller, and the rule is about the real places.
+pub(super) fn link_refused(link: &str, owner: u16, target: &str) -> bool {
+    let real = |path: &str| match mounts::private_mount(path) {
+        Some(Route::Disk { backing, .. }) => backing,
+        _ => String::from(path),
+    };
+    crate::fs::vfs::follow::leads_home_out(&real(link), owner, &real(target))
 }
 
 /// The native name below the Linux root for the real path of an open file.

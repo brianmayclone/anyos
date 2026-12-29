@@ -37,6 +37,8 @@ mod memory;
 mod mounts;
 pub(crate) mod loopdev;
 pub(crate) use user_folders::in_home;
+#[cfg(feature = "kunit")]
+pub(crate) use user_folders::in_program;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;

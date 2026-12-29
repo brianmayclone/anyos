@@ -921,6 +921,10 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                              "waiting threads wake for every change")
                 guest.passes(b"USER FOLDERS PASS", "lxe run --user /opt/linux_user_folders root",
                              "the folders of the account in the Linux home folder")
+                for step in range(1, 5):
+                    guest.passes(b"USER ACCOUNTS PASS",
+                                 f"lxe run {'--user ' if step % 2 else ''}/opt/linux_user_folders accounts {step}",
+                                 "accounts are kept apart in /Users")
                 guest.passes(b"linux_thread_name OK", "lxe run /opt/linux_thread_name", "names of threads")
                 # An environment from before the service made the private folders.
                 if not args.pressure:

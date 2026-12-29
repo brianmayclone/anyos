@@ -29,7 +29,7 @@ fn link(name: &str, to: &str, owner: u16) -> Result<(), FsError> {
     set_owner(&below(name), owner, owner)
 }
 
-fn run() -> Result<[bool; 7], FsError> {
+fn run() -> Result<[bool; 9], FsError> {
     for folder in ["/System", "/Users", "/Users/a", "/Users/a/Library", DOWNLOADS] {
         mkdir(folder)?;
     }
@@ -61,11 +61,15 @@ fn run() -> Result<[bool; 7], FsError> {
     let late = has("/shared/file", b"old") && matches!(lstat("/shared/new"), Err(FsError::NotFound)) && has("/open", b"old") && matches!(lstat("/new"), Err(FsError::NotFound));
     let kept = mkdir(&below("shared/folder")).is_err() && mkdir(&below("tree/folder")).is_err() && delete(&below("tree/open")).is_err()
         && rename(&below("tree/open"), &below("moved")).is_err() && has("/open", b"old");
+    let name = "/Users/root/Downloads/a";
+    let mac = crate::syscall::linux::in_program("", name) == name;
+    let linux = crate::syscall::linux::in_program("/System/var/lxe/rootfs", name).ends_with("/rootfs/home/lxe-0/Downloads/a")
+        && crate::syscall::linux::in_program("/System/var/axe/root", name) == name;
     scheduler::set_thread_identity(tid, OTHER, OTHER);
     let own = leads("out").as_deref() == Ok("/open") && leads("tree/open").as_deref() == Ok("/open");
     scheduler::set_thread_identity(tid, 0, 0);
     scheduler::set_thread_abi(tid, AbiPersonality::AnyOs);
-    Ok([out, settings, inside, system, late, kept, own])
+    Ok([out, settings, inside, system, late, kept, own, mac, linux])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -82,6 +86,8 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "nor does a link that appears after the check",
         "nothing is made, moved or removed through one",
         "users follow their own links",
+        "programs of macOS keep the names in /Users",
+        "only the main root of Linux programs has the home folders",
     ];
     match result {
         Some(Ok(checks)) => for (ok, name) in checks.into_iter().zip(names) { ctx.expect_true(ok, name); },
