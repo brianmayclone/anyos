@@ -822,6 +822,11 @@ On clean 0.6.8685 both widths failed at the first delayed request. The same
 image with only the `wxe` program replaced passed both starts, also with a link
 and a file of another user in the folder.
 
+`tests/compat/windows_nsis_restart.py nsprobe.exe --wxe WXE --output NEW` does
+the same with a real NSIS setup in the account of approved installations. After
+the removal, the copy of the uninstaller in Temp was still there. The next start
+deleted it. On clean 0.6.8685 it stayed. Its empty folder is not checked.
+
 ### Repeating the NSIS installation and removal (#2778, #2703)
 
 Another offline copy of the first post-removal overlay ran the same
