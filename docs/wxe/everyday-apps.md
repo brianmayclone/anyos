@@ -941,8 +941,18 @@ Two additional programs activated the second visible window, then
 the first, then the second again. Both widths verified the foreground
 handle at each step. After clearing focus in the first window, the
 second still reported its own radio on return. Both exited 0. These
-tests used one GUI thread. Multiple visible windows without a reported
-foreground window and cross-thread focus changes remain untested.
+tests used one GUI thread.
+
+A separate run used two GUI threads in one process, each with a
+visible window, a radio and a newer hidden helper. The worker brought
+its window to the foreground. The owner checked the foreground handle,
+cleared its own focus and restored it. The worker still reported its
+own radio. It then cleared its focus. The owner still reported its
+radio and the worker still reported NULL. Events ordered these checks.
+Both widths verified worker exit 37 and exited 0. Neither thread
+attached its input queue or passed the other thread's handle to
+SetFocus. This run did not exercise the fallback for a thread with
+several visible windows and no foreground window.
 
 ### OpenTTD save and reload
 
