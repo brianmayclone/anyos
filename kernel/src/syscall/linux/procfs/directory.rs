@@ -129,10 +129,12 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         LINUX_PROC_NET => {
             push_dirent(&mut entries, "tcp", proc_inode(LINUX_PROC_NET_TCP, 0), DT_REG);
             push_dirent(&mut entries, "tcp6", proc_inode(LINUX_PROC_NET_TCP6, 0), DT_REG);
+            push_dirent(&mut entries, "dev", proc_inode(NET_DEV, 0), DT_REG);
         }
         LINUX_PROC_ROOT_DIR => {
             push_dirent(&mut entries, "cgroups", proc_inode(devices::CONTROLLERS, 0), DT_REG);
             push_dirent(&mut entries, "net", proc_inode(LINUX_PROC_NET, 0), DT_DIR);
+            push_dirent(&mut entries, "vmstat", proc_inode(VMSTAT, 0), DT_REG);
             push_dirent(
                 &mut entries,
                 "self",
