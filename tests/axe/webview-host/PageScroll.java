@@ -33,7 +33,7 @@ public class PageScroll extends Queued {
             expect(current.pageScroll(true, false, 300), "listener page step");
             current.scrollTo(y, 300); // outer notification from Android
             expect(current.verticalOffset(300) == 517, "outer echo undid page step");
-        });
+        }, url -> {});
         active[0] = page;
         try {
             request(1);

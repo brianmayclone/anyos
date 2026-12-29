@@ -136,7 +136,7 @@ public final class Provider {
                     if (chrome != null) chrome.onReceivedTitle(view, title);
                 }, progress -> {
                     if (chrome != null) chrome.onProgressChanged(view, progress);
-                }, y -> parent.super_scrollTo(0, y));
+                }, y -> parent.super_scrollTo(0, y), address -> client.onPageFinished(view, address));
                 if (view.getWidth() > 0 && view.getHeight() > 0)
                     page.resize(view.getWidth(), view.getHeight());
             }

@@ -10,7 +10,7 @@ javac -proc:none -cp "$jar" -d "$classes" ./*.java \
     "$root/bin/axe/runtime/java/org/anyos/axe/"{WebPage,WebFailure}.java
 timeout 15 java -cp "$classes:$jar" org.anyos.axe.WebFailureTest
 export AXE_WEB=queued
-for probe in Queued Pictures Rejected DecodeHtml Titles PageScroll; do
+for probe in Queued Pictures Rejected DecodeHtml Titles PageScroll Finished; do
     timeout 15 java -cp "$classes:$jar" "$probe"
 done
 for mode in late static twice picture; do

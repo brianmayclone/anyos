@@ -365,7 +365,12 @@ Use the launcher activity `org.anyos.test.webview.Titles` and
 instance, its URL and the value returned by `getTitle()`.
 The current offline service always sends 1000 thousandths. Expect one
 `onProgressChanged` callback with 100 before the first title. Both title
-callbacks check `getProgress()` and the click must not repeat completion.
+callbacks check `getProgress()`. Expect one `onPageFinished` after the
+initial title on the UI thread, with the explicit base URL. A later
+title or height change must not repeat it. AXE skips `about:blank`
+because the service also reports that address on opening the view.
+The host test replaces the document inside the title callback and
+checks that the old completion is suppressed.
 
 The host reader test supplies intermediate values. AXE rounds down to
 whole percentages, suppresses duplicate percentages and resets progress

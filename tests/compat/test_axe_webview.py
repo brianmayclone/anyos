@@ -106,6 +106,8 @@ class WebViewTest(unittest.TestCase):
     def test_titles(self):
         progress = b"WEBVIEW_PROGRESS_OK 100\r\n"
         first = progress + b"WEBVIEW_TITLE_OK 1 Page of a program\r\n"
+        finished = b"WEBVIEW_FINISHED_OK initial\r\n"
+        first += finished
         height = b"WEBVIEW_HEIGHT_OK before 1200 300\r\nWEBVIEW_HEIGHT_OK after 1200 300\r\n"
         grown = b"WEBVIEW_HEIGHT_OK grown 1560 300\r\n"
         second = height + b"WEBVIEW_TITLE_OK 2 Changed\r\n" + grown
@@ -116,6 +118,7 @@ class WebViewTest(unittest.TestCase):
             web.exercise_titles(guest, None)
             guest.wait.assert_called_once()
             for bad in (first, second + first, first + second * 2, first + second + b"WEBVIEW_FAILED",
+                        first.replace(finished, b"") + second, first + second + finished,
                         first[len(progress):] + second, first + progress + second,
                         first.replace(b"100", b"99") + second,
                         first + second.replace(b"1200", b"300", 1),

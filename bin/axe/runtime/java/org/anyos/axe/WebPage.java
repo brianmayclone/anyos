@@ -36,6 +36,7 @@ public final class WebPage {
     private final ValueCallback<String> titleChanged;
     private final ValueCallback<Integer> progressChanged;
     private final ValueCallback<Integer> scrollChanged;
+    private final ValueCallback<String> finished;
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<Integer, ValueCallback<String>> pending = new ConcurrentHashMap<>();
     private volatile LocalSocket socket;
@@ -47,6 +48,7 @@ public final class WebPage {
         String url;
         String title;
         int progress;
+        boolean completed;
         int contentHeight;
         int scrollY;
         Document(String url) { this.url = url; }
@@ -72,11 +74,13 @@ public final class WebPage {
     }
 
     public WebPage(WebView view, ValueCallback<String> navigation, ValueCallback<String> titleChanged,
-                   ValueCallback<Integer> progressChanged, ValueCallback<Integer> scrollChanged) {
+                   ValueCallback<Integer> progressChanged, ValueCallback<Integer> scrollChanged,
+                   ValueCallback<String> finished) {
         this.navigation = navigation;
         this.titleChanged = titleChanged;
         this.progressChanged = progressChanged;
         this.scrollChanged = scrollChanged;
+        this.finished = finished;
         this.view = view;
         writer.execute(() -> {
             try {
@@ -326,6 +330,7 @@ public final class WebPage {
                     document.url = previous.url;
                     document.title = previous.title;
                     document.progress = previous.progress;
+                    document.completed = previous.completed;
                     document.contentHeight = previous.contentHeight;
                     document.scrollY = previous.scrollY;
                     previous = null;
@@ -369,6 +374,12 @@ public final class WebPage {
                     }
                     // A client may load another document or destroy the view here.
                     if (changed && !closed && owner == document) titleChanged.onReceiveValue(title);
+                    // Open also reports about:blank before any load request.
+                    if (!closed && owner == document && !owner.completed && progress == 1000
+                            && !"about:blank".equalsIgnoreCase(address) && !address.isEmpty()) {
+                        owner.completed = true;
+                        finished.onReceiveValue(address);
+                    }
                 });
                 break;
             }

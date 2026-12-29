@@ -18,7 +18,7 @@ public class Pictures extends Queued {
     }
     public static void main(String[] args) throws Exception {
         wire = new PipedOutputStream(LocalSocket.in);
-        WebPage page = new WebPage(view, link -> { throw new AssertionError(); }, title -> {}, progress -> {}, scroll -> {});
+        WebPage page = new WebPage(view, link -> { throw new AssertionError(); }, title -> {}, progress -> {}, scroll -> {}, url -> {});
         try {
             request(1);
             inject(report(0x10001,4).putInt(1));

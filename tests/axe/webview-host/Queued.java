@@ -34,7 +34,7 @@ public class Queued {
     public static void main(String[] args) throws Exception {
         List<String> got = new ArrayList<>();
         wire = new PipedOutputStream(LocalSocket.in);
-        WebPage page = new WebPage(view, got::add, title -> {}, progress -> {}, scroll -> {});
+        WebPage page = new WebPage(view, got::add, title -> {}, progress -> {}, scroll -> {}, url -> {});
         try {
             request(1);
             inject(report(0x10001,4).putInt(1));

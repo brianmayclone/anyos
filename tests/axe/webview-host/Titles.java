@@ -45,7 +45,7 @@ public class Titles extends Queued {
             expect(offset == active[0].verticalOffset(view.getHeight()), "scroll offset");
             events.add("scroll " + offset);
             if (offset == 900) active[0].load("from scroll", BASE, "text/html", true);
-        });
+        }, url -> {});
         active[0] = page;
         try {
             request(1);
