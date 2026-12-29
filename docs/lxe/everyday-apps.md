@@ -280,6 +280,13 @@ The earlier run with the supplied programs had eight gaps on the same
 input. The repeat shows that playback can succeed without instrumentation.
 It does not establish a fix.
 
+A separate fresh guest repeated the full H.264 and AAC test with the
+same MP4 that previously produced eleven gaps. The video window showed
+frame 252 at 10.080 s and frame 561 at 22.440 s. The 24.099104 s audio
+capture had no internal gaps. Its active span was 24.011896 s. Both VLC
+exits returned zero and guest diagnostics passed. The frame samples
+show movement but do not measure audio and video synchronization.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
