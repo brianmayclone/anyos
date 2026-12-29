@@ -14,7 +14,7 @@ use super::shade::Shade;
 use super::shaders::*;
 use super::shape::{Paint, Shape, FLOATS};
 use super::sprites::{Face, Sprites};
-use super::{buildings, loco, rail, ship, skin, tractor, vehicles};
+use super::{buildings, dress, loco, rail, ship, skin, tractor, vehicles};
 use crate::math::*;
 use crate::rules::island::{place, Ground, Top, CABLE, PIPE, SIDE};
 use crate::rules::world::Building;
@@ -85,6 +85,7 @@ pub struct Painter {
     picture: u32,
     letters_page: u32,
     icons_page: u32,
+    dress_page: u32,
     signs_page: u32,
     clouds_page: u32,
     skin_page: Option<u32>,
@@ -156,6 +157,7 @@ impl Painter {
             picture: gl.program(PLATE_VS, PICTURE_FS, PLATE),
             letters_page: gl.texture(None, [page; 2], &letters.pixels, false),
             icons_page: gl.texture(None, [icons; 2], &plates::icons(), false),
+            dress_page: gl.texture(None, [dress::PAGE as i32; 2], &dress::page(letters.scale), false),
             signs_page: gl.texture(None, [signs; 2], &letters::signs(), true),
             clouds_page: gl.texture(None, [skin::CLOUDS as i32; 2], &skin::clouds(), true),
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
@@ -168,6 +170,7 @@ impl Painter {
     /// Letters for another size of the window.
     pub fn set_letters(&mut self, gl: &mut dyn Gl, letters: Letters) {
         gl.texture(Some(self.letters_page), [letters::PAGE as i32; 2], &letters.pixels, false);
+        gl.texture(Some(self.dress_page), [dress::PAGE as i32; 2], &dress::page(letters.scale), false);
         self.letters = letters;
     }
 
@@ -537,7 +540,7 @@ impl Painter {
         gl.state(Blend::Over, false, false, false);
         let mut first = 0;
         for (page, count) in &front.runs {
-            let (program, texture) = if *page == 0 { (self.flat, self.letters_page) } else { (self.picture, self.icons_page) };
+            let (program, texture) = match page { 0 => (self.flat, self.letters_page), 1 => (self.picture, self.icons_page), _ => (self.picture, self.dress_page) };
             gl.bind(0, texture);
             gl.set(program, "uMask", &[0.0]);
             gl.draw(program, id, first, *count);

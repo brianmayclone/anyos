@@ -222,6 +222,12 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 out.set_color(png::ColorType::Rgba);
                 out.write_header().unwrap().write_image_data(&pixels).unwrap();
             }
+            "dress" => {
+                let side = libanysky::view::dress::PAGE as u32;
+                let mut out = png::Encoder::new(std::fs::File::create(folder.join("dress.png")).unwrap(), side, side);
+                out.set_color(png::ColorType::Rgba);
+                out.write_header().unwrap().write_image_data(&libanysky::view::dress::page(num(1))).unwrap();
+            }
             "time" => {
                 let begin = Instant::now();
                 for _ in 0..60 {

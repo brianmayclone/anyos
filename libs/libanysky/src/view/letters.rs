@@ -36,6 +36,7 @@ pub struct Glyph {
 pub struct Letters {
     glyphs: BTreeMap<(Font, char), Glyph>,
     pub height: [f32; 3],
+    pub scale: f32,
     pub pixels: Vec<u8>,
 }
 
@@ -87,7 +88,7 @@ impl Letters {
             height[font as usize] = high as f32;
         }
         let pixels = page.iter().flat_map(|p| [*p as u8, *p as u8, *p as u8, 255]).collect();
-        Letters { glyphs, height, pixels }
+        Letters { glyphs, height, scale, pixels }
     }
     pub fn glyph(&self, font: Font, c: char) -> Glyph {
         self.glyphs.get(&(font, c)).or_else(|| self.glyphs.get(&(font, '?'))).copied().unwrap_or_default()

@@ -4,11 +4,13 @@
 pub mod actors;
 pub mod buildings;
 pub mod camera;
+pub mod dress;
 pub mod gl;
 pub mod ground;
 pub mod light;
 pub mod loco;
 pub mod letters;
+pub mod photo;
 pub mod plates;
 pub mod rail;
 pub mod scene;

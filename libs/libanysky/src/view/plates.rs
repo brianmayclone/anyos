@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::buildings;
+use super::dress::{self, Part};
 use super::letters::{Font, Letters, WHITE};
 use super::shape::{Shape, FLOATS};
 use super::vehicles;
@@ -23,7 +24,7 @@ pub const FLAT: usize = 8;
 
 pub struct Plates {
     pub v: Vec<f32>,
-    /// Which picture (0 letters, 1 icons) and how many corners, in order.
+    /// Which picture (0 letters, 1 icons, 2 dress) and how many corners, in order.
     pub runs: Vec<(u8, i32)>,
     pub size: [f32; 2],
     pub scale: f32,
@@ -80,30 +81,86 @@ impl Plates {
         let p = [[a[0] + n[0], a[1] + n[1]], [a[0] - n[0], a[1] - n[1]], [b[0] - n[0], b[1] - n[1]], [b[0] + n[0], b[1] + n[1]]].map(|p| (p, uv, c));
         self.corners(0, [p[0], p[1], p[2], p[0], p[2], p[3]]);
     }
-    /// Dark plate in a brass frame with a screw in every corner.
-    pub fn plate(&mut self, a: Area) {
-        let k = self.scale;
-        self.fill(Area::new(a.x + 2.0 * k, a.y + 3.0 * k, a.w, a.h), [0.0, 0.0, 0.0, 0.35]);
-        self.fade(a, [0.72, 0.52, 0.23, 1.0], [0.38, 0.25, 0.10, 1.0]);
-        self.fade(a.inner(k.max(1.0)), [0.90, 0.70, 0.36, 1.0], [0.55, 0.38, 0.16, 1.0]);
-        self.fade(a.inner(2.0 * k), [0.115, 0.095, 0.082, 0.97], [0.075, 0.062, 0.055, 0.97]);
-        if a.w > 60.0 * k && a.h > 40.0 * k {
-            let r = 5.0 * k;
-            for (x, y) in [(a.x + r + k, a.y + r + k), (a.x + a.w - r - k, a.y + r + k), (a.x + r + k, a.y + a.h - r - k), (a.x + a.w - r - k, a.y + a.h - r - k)] {
-                self.dot([x, y], 2.6 * k, [0.80, 0.60, 0.28, 1.0]);
-                self.line([x - 1.6 * k, y - 1.2 * k], [x + 1.6 * k, y + 1.2 * k], k.max(1.0), [0.25, 0.16, 0.07, 1.0]);
+    /// A single piece of the dress, stretched over an area.
+    pub fn part(&mut self, part: Part, a: Area, light: f32) {
+        let p = part.place(self.scale).map(|v| v / dress::PAGE as f32);
+        self.sheet(2, a, p, [light, light, light, 1.0], [light, light, light, 1.0]);
+    }
+    /// The same in its own size, around a middle.
+    pub fn piece(&mut self, part: Part, [x, y]: [f32; 2], light: f32) {
+        let [w, h] = part.size().0.map(|v| v * self.scale);
+        self.part(part, Area::new(floor(x - w / 2.0), floor(y - h / 2.0), floor(w), floor(h)), light);
+    }
+    /// Nine pieces: the corners keep their size, borders and middle grow.
+    fn stretched(&mut self, part: Part, a: Area, middle: bool) {
+        let p = part.place(self.scale);
+        let corner = part.size().1 * self.scale;
+        let c = floor(corner.min(a.w / 2.0).min(a.h / 2.0));
+        let whole = |v: f32| floor(v + 0.5);
+        let (xs, ys) = ([whole(a.x), whole(a.x) + c, whole(a.x + a.w) - c, whole(a.x + a.w)], [whole(a.y), whole(a.y) + c, whole(a.y + a.h) - c, whole(a.y + a.h)]);
+        let k = 1.0 / dress::PAGE as f32;
+        let (us, vs) = ([p[0], p[0] + c, p[2] - c, p[2]].map(|v| v * k), [p[1], p[1] + c, p[3] - c, p[3]].map(|v| v * k));
+        for i in 0..3 {
+            for j in 0..3 {
+                if (middle || (i, j) != (1, 1)) && xs[i + 1] > xs[i] && ys[j + 1] > ys[j] {
+                    self.sheet(2, Area::new(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]), [us[i], vs[j], us[i + 1], vs[j + 1]], [1.0; 4], [1.0; 4]);
+                }
             }
         }
     }
-    pub fn button(&mut self, a: Area, hot: bool, on: bool) {
+    /// Dark glass with a fine green grid, in its corner the drawing of a gear.
+    pub fn glass(&mut self, a: Area) {
         let k = self.scale;
-        let (top, low) = match (on, hot) {
-            (true, _) => ([0.96, 0.74, 0.38, 1.0], [0.74, 0.52, 0.23, 1.0]),
-            (_, true) => ([0.40, 0.29, 0.16, 1.0], [0.28, 0.19, 0.10, 1.0]),
-            _ => ([0.24, 0.185, 0.13, 1.0], [0.155, 0.115, 0.08, 1.0]),
-        };
-        self.fill(a, if on || hot { GOLD } else { [0.50, 0.37, 0.18, 1.0] });
-        self.fade(a.inner(k.max(1.0)), top, low);
+        self.fade(a, [0.070, 0.098, 0.105, 0.97], [0.042, 0.060, 0.066, 0.97]);
+        let grid = [0.25, 0.85, 0.58, 0.075];
+        let step = 30.0 * k;
+        for i in 1..(a.w / step) as usize + 1 {
+            self.fill(Area::new(floor(a.x + i as f32 * step), a.y, k.max(1.0), a.h), grid);
+        }
+        for i in 1..(a.h / step) as usize + 1 {
+            self.fill(Area::new(a.x, floor(a.y + i as f32 * step), a.w, k.max(1.0)), grid);
+        }
+        let most = a.w.min(a.h);
+        if most > 60.0 * k {
+            // Only the quarter that lies on the glass.
+            let r = (most * 0.55).min(100.0 * k);
+            let p = Part::Drawing.place(k).map(|v| v / dress::PAGE as f32);
+            let c = [1.0, 1.0, 1.0, 0.13];
+            self.sheet(2, Area::new(a.x + a.w - r, a.y + a.h - r, r, r), [p[0], p[1], mix(p[0], p[2], 0.72), mix(p[1], p[3], 0.72)], c, c);
+        }
+        if a.w > 150.0 * k && a.h > 60.0 * k {
+            // Light of a window falls across.
+            let uv = [WHITE[0], WHITE[1]];
+            let (h, c) = (a.h.min(a.w * 0.6), [0.75, 0.95, 1.0, 0.035]);
+            let (l, r) = (a.x + a.w * 0.12, a.x + a.w * 0.30);
+            let p = [[l + h * 0.5, a.y], [l, a.y + h], [r, a.y + h], [r + h * 0.5, a.y]].map(|p| (p, uv, c));
+            self.corners(0, [p[0], p[1], p[2], p[0], p[2], p[3]]);
+        }
+    }
+    /// Glass in a brass frame, with brackets where there is room for them.
+    pub fn plate(&mut self, a: Area) {
+        let k = self.scale;
+        self.fill(Area::new(a.x + 3.0 * k, a.y + 4.0 * k, a.w, a.h), [0.0, 0.0, 0.0, 0.35]);
+        self.glass(a.inner(3.0 * k));
+        let large = a.w > 90.0 * k && a.h > 70.0 * k;
+        self.stretched(if large { Part::Frame } else { Part::Thin }, a, false);
+    }
+    /// Dark iron without a frame, for what lies between glass and frame.
+    pub fn iron(&mut self, a: Area) {
+        self.fade(a, [0.165, 0.130, 0.105, 0.99], [0.105, 0.083, 0.070, 0.99]);
+    }
+    pub fn frame(&mut self, a: Area, large: bool) {
+        self.stretched(if large { Part::Frame } else { Part::Thin }, a, false);
+    }
+    pub fn name(&mut self, a: Area) {
+        self.stretched(Part::Name, a, true);
+    }
+    pub fn button(&mut self, a: Area, hot: bool, on: bool) {
+        self.stretched(if on { Part::On } else if hot { Part::Hot } else { Part::Button }, a, true);
+    }
+    /// A square button with a picture in it.
+    pub fn slot(&mut self, a: Area, hot: bool, on: bool) {
+        self.stretched(if on { Part::SlotOn } else if hot { Part::SlotHot } else { Part::Slot }, a, true);
     }
     pub fn dot(&mut self, [x, y]: [f32; 2], r: f32, c: Color) {
         let uv = [WHITE[0], WHITE[1]];
@@ -115,13 +172,11 @@ impl Plates {
     }
     /// A round gauge whose needle shows 0 to 1.
     pub fn gauge(&mut self, [x, y]: [f32; 2], r: f32, value: f32, warn: bool) {
-        self.dot([x, y], r, [0.82, 0.62, 0.29, 1.0]);
-        self.dot([x, y], r * 0.84, [0.90, 0.85, 0.70, 1.0]);
-        let at = |v: f32, d: f32| { let a = PI * (0.80 + 1.4 * v); [x + cos(a) * r * d, y + sin(a) * r * d] };
-        for i in 0..=6 {
-            let v = i as f32 / 6.0;
-            self.line(at(v, 0.62), at(v, 0.80), r * 0.07, if v > 0.8 { [0.75, 0.15, 0.08, 1.0] } else { [0.25, 0.18, 0.12, 1.0] });
-        }
+        self.part(Part::Dial, Area::new(x - r, y - r, 2.0 * r, 2.0 * r), 1.0);
+        self.needle([x, y], r, value, warn);
+    }
+    pub fn needle(&mut self, [x, y]: [f32; 2], r: f32, value: f32, warn: bool) {
+        let at = |v: f32, d: f32| { let a = PI * (0.75 + 1.5 * v); [x + cos(a) * r * d, y + sin(a) * r * d] };
         self.line([x, y], at(value.clamp(0.0, 1.05), 0.72), r * 0.13, if warn { [0.85, 0.12, 0.05, 1.0] } else { [0.12, 0.09, 0.07, 1.0] });
         self.dot([x, y], r * 0.16, [0.55, 0.38, 0.16, 1.0]);
     }
@@ -253,81 +308,10 @@ fn tool_shape(tool: usize) -> Shape {
 }
 
 fn photograph(s: &Shape, page: &mut [u8], n: usize) {
-    const FINE: usize = 2;
-    const W: usize = ICON * FINE;
-    let m = mul(&turned(0, 0.62), &turned(1, -0.6));
-    let corners: Vec<V3> = s.v.chunks_exact(FLOATS).map(|v| point(&m, [v[0], v[1], v[2]])).collect();
-    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for p in &corners {
-        for k in 0..2 {
-            (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]));
-        }
-    }
-    let clear = |v: &[f32]| v[9] >= 3.0;
-    let k = (W as f32 * 0.94) / (hi[0] - lo[0]).max(hi[1] - lo[1]);
-    let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-    let mut depth = vec![f32::MIN; W * W];
-    let mut fine = vec![[0f32; 4]; W * W];
-    let sun = normalize([-0.5, 0.75, 0.65]);
-    let all = || corners.chunks_exact(3).zip(s.v.chunks_exact(3 * FLOATS));
-    for (t, v) in all().filter(|t| !clear(t.1)).chain(all().filter(|t| clear(t.1))) {
-        let p = [t[0], t[1], t[2]].map(|p| [(p[0] - mid[0]) * k + W as f32 / 2.0, W as f32 / 2.0 - (p[1] - mid[1]) * k, p[2]]);
-        let edge = |a: V3, b: V3, x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
-        let area = edge(p[0], p[1], p[2][0], p[2][1]);
-        if area.abs() < 1e-3 {
-            continue;
-        }
-        let limit = |v: f32| (v.max(0.0) as usize).min(W - 1);
-        let span = |i: usize| (limit(p[0][i].min(p[1][i]).min(p[2][i])), limit(p[0][i].max(p[1][i]).max(p[2][i])));
-        let ((x0, x1), (y0, y1)) = (span(0), span(1));
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let w = [edge(p[1], p[2], fx, fy) / area, edge(p[2], p[0], fx, fy) / area, edge(p[0], p[1], fx, fy) / area];
-                if w.iter().any(|w| *w < 0.0) {
-                    continue;
-                }
-                let z = p[0][2] * w[0] + p[1][2] * w[1] + p[2][2] * w[2];
-                if z <= depth[y * W + x] {
-                    continue;
-                }
-                if !clear(v) {
-                    depth[y * W + x] = z;
-                }
-                let normal: V3 = core::array::from_fn(|i| (0..3).map(|c| v[c * FLOATS + 3 + i] * w[c]).sum());
-                let normal = normalize(direction(&m, normal));
-                let light = 0.45 + 0.85 * dot(normal, sun).max(0.0);
-                let metal = v[9].clamp(0.0, 1.0) * if v[9] <= 1.0 { 1.0 } else { 0.0 };
-                let h = normalize(add(sun, [0.0, 0.0, 1.0]));
-                let d = dot(normal, h).max(0.0);
-                let d = d * d * d * d;
-                let shine = d * d * d * metal * 0.7;
-                let light = if v[9] > 1.0 { 1.15 } else { light };
-                if clear(v) {
-                    let k = v[9] - 3.0;
-                    let old = fine[y * W + x];
-                    fine[y * W + x] = core::array::from_fn(|i| if i < 3 { old[i] * (1.0 - k) + v[6 + i] * k * (0.6 + light * 0.4) } else { old[3].max(k) });
-                    continue;
-                }
-                // Coal must not vanish on a dark plate.
-                fine[y * W + x] = [v[6] * light + shine + 0.05, v[7] * light + shine + 0.05, v[8] * light + shine + 0.05, 1.0];
-            }
-        }
-    }
+    let picture = super::photo::take(s, &mul(&turned(0, 0.62), &turned(1, -0.6)), [ICON; 2], 2, 0.94);
     let (ox, oy) = (n % 8 * ICON, n / 8 * ICON);
-    for y in 0..ICON {
-        for x in 0..ICON {
-            let mut c = [0f32; 4];
-            for i in 0..FINE * FINE {
-                let q = fine[(y * FINE + i / FINE) * W + x * FINE + i % FINE];
-                (0..4).for_each(|k| c[k] += q[k] / (FINE * FINE) as f32);
-            }
-            let at = ((oy + y) * ICON_PAGE + ox + x) * 4;
-            let a = c[3].max(0.01);
-            for k in 0..3 {
-                page[at + k] = ((c[k] / a).clamp(0.0, 1.0) * 255.0) as u8;
-            }
-            page[at + 3] = (c[3] * 255.0) as u8;
-        }
+    for (i, c) in picture.iter().enumerate() {
+        let at = ((oy + i / ICON) * ICON_PAGE + ox + i % ICON) * 4;
+        page[at..at + 4].copy_from_slice(&c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
     }
 }
