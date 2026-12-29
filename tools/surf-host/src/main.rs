@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 #[path = "../../../apps/surf/src/http/cookie_date.rs"]
 mod cookie_date;
 mod live;
+mod page_request;
 
 const SURF_HOST_USER_AGENT: &str = libwebview::USER_AGENT;
 const HOST_VIEWPORT_RENDER_PASS_LIMIT: usize = 128;
@@ -3238,7 +3239,6 @@ fn referrer_header(url: &str) -> Option<String> {
     own.get(url).unwrap_or(page).header(url)
 }
 
-/// `embedding` is the address that a frame tells about the page around it.
 fn fetch_page(url: &str, cookies: &mut HostCookieJar, embedding: Option<&str>) -> (String, String) {
     if url == "about:blank" {
         (
@@ -3261,37 +3261,12 @@ fn fetch_page(url: &str, cookies: &mut HostCookieJar, embedding: Option<&str>) -
         let data_path = dir.join(format!("{}.html", key));
         let url_path = dir.join(format!("{}.url", key));
 
-        let mut request = ureq::get(&full_url)
-            .set("User-Agent", SURF_HOST_USER_AGENT)
-            .set(
-                "Accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/webp,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8",
-            )
-            .set("Accept-Language", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7")
-            .set("Upgrade-Insecure-Requests", "1")
-            .set("Sec-Fetch-Dest", if embedding.is_some() { "iframe" } else { "document" })
-            .set("Sec-Fetch-Mode", "navigate");
-        request = match embedding {
-            None => request.set("Sec-Fetch-Site", "none").set("Sec-Fetch-User", "?1"),
-            Some("") => request,
-            Some(page) => request.set("Referer", page),
-        };
-        if let Some(cookie_hdr) = cookies.cookie_header_for_url(&full_url) {
-            eprintln!("[surf-host] sending cookies: {} bytes", cookie_hdr.len());
-            request = request.set("Cookie", &cookie_hdr);
-        }
-
-        match request.call() {
+        match page_request::load(&full_url, cookies, embedding) {
             Ok(response) => {
                 let final_url = response.get_url().to_string();
                 let policy = response.all("referrer-policy").join(",");
                 PAGE_POLICY.with_borrow_mut(|known| *known = format!("Referrer-Policy: {policy}"));
                 let content_type = response.header("Content-Type").map(str::to_string);
-                if let Some(parts) = parse_host_url(&final_url) {
-                    for set_cookie in response.all("set-cookie") {
-                        cookies.store(set_cookie, &parts.host, &parts.path);
-                    }
-                }
                 let mut bytes = Vec::new();
                 let _ = response.into_reader().read_to_end(&mut bytes);
                 let body = decode_html_bytes(&bytes, content_type.as_deref());
