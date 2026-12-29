@@ -147,7 +147,7 @@ size 2000 cmake/UserPrograms.cmake
 size 1700 drivers/gpu/virgl/src/lib.rs
 size 1700 drivers/nt/ndis.rs
 size 2700 drivers/storage/ahci/mod.rs
-size 2100 drivers/usb/xhci.rs
+size 1900 drivers/usb/xhci.rs
 size 1800 kernel/src/arch/x86/virt/svm.rs
 size 2000 kernel/src/arch/x86/virt/vmx.rs
 size 3400 kernel/src/drivers/gpu/virtio_gpu.rs
