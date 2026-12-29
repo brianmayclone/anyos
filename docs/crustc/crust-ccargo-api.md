@@ -401,6 +401,23 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Selecting a function with an if expression
+
+On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+ran [choose_function](../../tools/anyrc-hosttests/tests/calls.rs)
+via `acargo run --format elf` with `ccargo` 0.2.0 and `anyrc` 0.1.0 for #2498.
+Both branches selected a function taking two strings by reference and
+two unsigned integers. The calls returned 12 and 34. The program printed
+`OK` after checking the combined value 1234.
+
+Four [negative cases](../../libs/anyrc_tests/tests/05_typeck.rs) used
+`acargo build`. The compiler rejected mismatches in parameter type,
+return type, argument count and calling convention. The first guest
+fixture omitted `extern "C"` and compiled two compatible Rust functions.
+All five checks passed after correcting the fixture with the same compiler.
+Coverage is limited to safe, non-generic free functions using the default
+Rust ABI. These tests did not start a shell job or run on physical hardware.
+
 ### Qualified return types from a separate crate
 
 On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
