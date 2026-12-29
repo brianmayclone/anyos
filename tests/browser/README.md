@@ -661,3 +661,31 @@ to 3 s. During a 300 ms check the timeline stayed at 3 s and the AC97
 output stayed below the silence threshold. Playback resumed and reached
 the six-second mark with 123 frames presented, none dropped and a maximum
 gap of 71 ms. The capture contained 4.139 s of tone at 439.68 Hz.
+
+## Retry after blocked audible autoplay (#2164, #771)
+
+Run `guest_media.py --retry-play` with the same guest setup as
+`--javascript`. The local page calls play() on an unmuted video before
+the click. The test requires a NotAllowedError, a paused player at time
+zero and no media error. A click retries play() on the same element.
+The ordinary frame, timing and audio checks still apply.
+
+Surf 0.6.8255 (c91166f155) with libanyui f57958debef8 on anyOS 0.6.7900
+(22acbee0c433) passed the rejection and retry checks in all three trials.
+Each retry reached the end of the six-second WebM clip. All five runs,
+including the two direct-click controls, failed the frame-loss check.
+
+| Guest CPUs | Start | Presented / dropped | Maximum gap (ms) | PCM frames submitted |
+| --- | --- | --- | --- | --- |
+| 2 | Retry, first trial | 150 / 30 | 365 | 271680 |
+| 2 | Direct click | 168 / 12 | 325 | 281280 |
+| 2 | Retry | 95 / 85 | 729 | 158327 |
+| 4 | Direct click | 165 / 15 | 278 | 282953 |
+| 4 | Retry | 169 / 11 | 239 | 286080 |
+
+The four-CPU comparison changed the guest CPU count in the local runner.
+In that retry, screenshots showed frames 52 and 111. A separate check
+of the retained AC97 capture measured 439.97 Hz over 5.964 s.
+The worst retry overlapped five desktop stalls of 445 to 723 ms.
+The direct-click controls also lost frames, so these runs cannot isolate
+the cause or establish audio/video synchronization.

@@ -95,7 +95,8 @@ def check_audio(path, seek, stall, volume, silent_autoplay, loop=False):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False, indexed_mp4=False):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob, loop=False, indexed_mp4=False,
+               retry_play=False):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -304,6 +305,12 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                                 return;
                             }
                     """)
+                if retry_play:
+                    body += b"""<script>
+                    v.addEventListener("error", () => console.log("clip-media-error"));
+                    v.play().then(() => console.log("clip-unexpected-start"), e =>
+                        console.log("clip-blocked", e.name, v.paused, v.error === null, v.currentTime));
+                    </script>"""
                 if silent_autoplay:
                     body += b"""<script>
                     v.muted = true;
@@ -384,6 +391,8 @@ def main():
     parser.add_argument("--loop", action="store_true", help="Repeat once, disable loop in seeked and verify both passes")
     parser.add_argument("--indexed-mp4", action="store_true",
                         help="Play indexed fragmented H.264 with a WebM Opus track before fetching the tail")
+    parser.add_argument("--retry-play", action="store_true",
+                        help="Check that a denied audible play can be retried on click")
     args = parser.parse_args()
     args.progressive |= args.indexed_mp4
     if args.loop:
@@ -404,7 +413,9 @@ def main():
         parser.error("--stall and --seek measure separate interruptions")
     args.progressive |= args.stall
     args.mse |= args.late_end or args.seek or args.progressive
-    args.javascript |= args.mse or args.fullscreen or args.volume or args.silent_autoplay
+    if args.retry_play and (args.mse or args.silent_autoplay or args.fullscreen or args.volume or args.loop):
+        parser.error("--retry-play requires the ordinary embedded clip")
+    args.javascript |= args.retry_play or args.mse or args.fullscreen or args.volume or args.silent_autoplay
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
@@ -413,7 +424,7 @@ def main():
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
                              args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay,
-                             args.page_fullscreen, args.blob, args.loop, args.indexed_mp4)
+                             args.page_fullscreen, args.blob, args.loop, args.indexed_mp4, args.retry_play)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -422,6 +433,9 @@ def main():
             guest.key("ret")
             if args.embedded:
                 guest.wait(rb"clip-ready maybe" if args.javascript else rb"mark_interactive_no_blocking_scripts", 30)
+                if args.retry_play:
+                    guest.wait(rb"clip-blocked NotAllowedError true true 0\s", 10)
+                    check(b"clip-loaded " not in guest.log.read_bytes(), "playing before click")
                 guest.screenshot("ready")
                 if not args.silent_autoplay:
                     with pointer(guest, qmp) as mouse:
@@ -479,6 +493,10 @@ def main():
                 shown, dropped = map(int, match.groups()[:2])
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
                       "decoder dimensions or frame counters disagree with the native clock")
+                if args.retry_play:
+                    check(log.count(b"clip-blocked ") == 1 and log.count(b"clip-start false") == 1
+                          and b"clip-unexpected-start" not in log and b"clip-media-error" not in log,
+                          "expected one autoplay rejection and one successful retry without media errors")
                 check(b"clip-source true" in log, "incorrect selected media URL")
                 check(b"clip-empty true true true" in log, "invalid initial media state")
                 check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
