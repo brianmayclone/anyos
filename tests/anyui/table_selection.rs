@@ -56,3 +56,42 @@ fn single_rows_are_added_and_removed_with_ctrl() {
     click(&mut table, 0, MOD_CTRL);
     assert_eq!(selected(&table), [3]);
 }
+
+fn right_click(table: &mut DataGrid, row: i32) {
+    let y = table.header_height as i32 + row * table.row_height as i32 + 4;
+    crate::state().last_modifiers = 0;
+    table.handle_mouse_down(20, y, 2);
+    table.handle_mouse_up(20, y, 2);
+}
+
+#[test]
+fn context_row_changes_focus() {
+    let mut table = table(5);
+    click(&mut table, 0, 0);
+    click(&mut table, 3, MOD_CTRL);
+    right_click(&mut table, 0);
+    assert_eq!(table.base().state, 0);
+}
+
+#[test]
+fn context_row_preserves_selection_and_shift_anchor() {
+    let mut table = table(5);
+    click(&mut table, 0, 0);
+    click(&mut table, 3, MOD_CTRL);
+    right_click(&mut table, 0);
+    assert_eq!(selected(&table), [0, 3]);
+    click(&mut table, 4, MOD_SHIFT);
+    assert_eq!(selected(&table), [3, 4]);
+}
+
+#[test]
+fn context_row_outside_selection_becomes_the_new_anchor() {
+    let mut table = table(5);
+    click(&mut table, 0, 0);
+    click(&mut table, 3, MOD_CTRL);
+    right_click(&mut table, 2);
+    assert_eq!(table.base().state, 2);
+    assert_eq!(selected(&table), [2]);
+    click(&mut table, 1, MOD_SHIFT);
+    assert_eq!(selected(&table), [1, 2]);
+}

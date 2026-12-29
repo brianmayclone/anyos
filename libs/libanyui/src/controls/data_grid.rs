@@ -1952,9 +1952,10 @@ impl Control for DataGrid {
                     self.clear_selection();
                     self.set_row_selected(data_row, true);
                     self.anchor_row = Some(data_row);
-                    self.base.state = data_row as u32;
-                    self.base.mark_dirty();
                 }
+                // Context actions use the clicked row even within a multi-selection.
+                self.base.state = data_row as u32;
+                self.base.mark_dirty();
                 return EventResponse::CHANGED;
             }
         }
