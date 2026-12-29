@@ -1,5 +1,15 @@
 extern crate alloc;
 
+#[cfg(test)]
+extern crate self as libtls;
+#[cfg(test)]
+#[path = "../../../../libs/libtls/src/crypto/sha256.rs"]
+pub mod sha256;
+#[cfg(test)]
+pub mod crypto {
+    pub use crate::sha256;
+}
+
 // Stand in for the guest clock and message-ID sources.
 #[cfg(test)]
 extern crate self as anyos_std;
@@ -624,13 +634,59 @@ mod unified_tests {
 
     #[test]
     fn draft_uid_stays_with_its_account() {
-        let saved = super::compose::DraftId::new("first", 42);
+        let raw = b"Message-ID: <shared>\r\n\r\nDraft";
+        let saved = super::compose::DraftId::new("first", 42, raw);
         assert_eq!(saved.uid_for("first"), Some(42));
         assert_eq!(saved.uid_for("second"), None);
         assert_eq!(saved.uid_for("first"), Some(42));
-        let copy = super::compose::DraftId::new("second", 42);
+        let copy = super::compose::DraftId::new("second", 42, raw);
         assert_eq!(copy.uid_for("first"), None);
         assert_eq!(copy.uid_for("second"), Some(42));
+    }
+
+    #[test]
+    fn draft_position_requires_the_original_bytes_and_account() {
+        let raw = b"Message-ID: <draft>\r\n\r\nFirst";
+        let changed = b"Message-ID: <draft>\r\n\r\nOther";
+        let id = super::compose::DraftId::new("first", 42, raw);
+        let rows = [
+            super::mime::draft_summary(raw, 41, String::new()),
+            super::mime::draft_summary(raw, 42, String::new()),
+        ];
+        assert_eq!(id.position("first", &rows, Some(raw)), Some(1));
+        assert_eq!(id.position("second", &rows, Some(raw)), None);
+        assert_eq!(id.position("", &rows, Some(raw)), None);
+        assert_eq!(id.position("first", &rows, Some(changed)), None);
+        assert_eq!(id.position("first", &rows, None), None);
+        assert_eq!(id.position("first", &rows, Some(b"")), None);
+    }
+
+    #[test]
+    fn draft_position_rejects_missing_replaced_and_duplicate_rows() {
+        let raw = b"Message-ID: <draft>\r\n\r\nBody";
+        let id = super::compose::DraftId::new("first", 42, raw);
+        let row = super::mime::draft_summary(raw, 42, String::new());
+        let mut other = row.clone();
+        other.uid = 43;
+        assert_eq!(id.position("first", &[], Some(raw)), None);
+        assert_eq!(id.position("first", &[other.clone()], Some(raw)), None);
+        other.uid = 42;
+        other.message_id = "<replacement>".into();
+        assert_eq!(id.position("first", &[other.clone()], Some(raw)), None);
+        assert_eq!(id.position("first", &[row.clone(), other], Some(raw)), None);
+        assert_eq!(id.position("first", &[row.clone(), row], Some(raw)), None);
+    }
+
+    #[test]
+    fn draft_without_message_id_requires_matching_nonempty_bytes() {
+        let raw = b"Subject: Draft\r\n\r\nBody";
+        let rows = [super::mime::draft_summary(raw, 42, String::new())];
+        assert!(rows[0].message_id.is_empty());
+        let id = super::compose::DraftId::new("first", 42, raw);
+        assert_eq!(id.position("first", &rows, Some(raw)), Some(0));
+        assert_eq!(id.position("first", &rows, Some(b"Subject: Draft\r\n\r\nEdit")), None);
+        let empty = super::compose::DraftId::new("first", 42, b"");
+        assert_eq!(empty.position("first", &rows, Some(b"")), None);
     }
 
     #[test]

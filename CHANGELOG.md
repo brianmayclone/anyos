@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps a newer draft when another window saves or sends an older version. Saving the older edit creates a separate draft (#2665).
+
 - Mouse Test shows the primary monitor and off-screen positions in the selected language (#2183).
 
 - Windows programs can [copy a local RPC binding](docs/wxe/office.md#local-rpc-checks) and change or free either handle independently (#2662).

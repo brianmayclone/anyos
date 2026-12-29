@@ -8,19 +8,42 @@ use super::{base64, rfc2822};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// A saved draft can only be updated or removed in its own account.
+/// A compose window may replace only the version it opened or last saved.
+/// Keep a digest rather than a second copy of the message and attachments.
 pub struct DraftId {
     account: String,
     uid: u32,
+    message_id: String,
+    digest: [u8; 32],
 }
 
 impl DraftId {
-    pub fn new(account: &str, uid: u32) -> Self {
-        Self { account: String::from(account), uid }
+    pub fn new(account: &str, uid: u32, raw: &[u8]) -> Self {
+        Self {
+            account: String::from(account),
+            uid,
+            message_id: super::mime::parse_headers_only(raw).message_id,
+            digest: libtls::crypto::sha256::sha256(raw),
+        }
     }
 
     pub fn uid_for(&self, account: &str) -> Option<u32> {
         (self.account == account).then_some(self.uid)
+    }
+
+    pub fn position(
+        &self, account: &str, rows: &[super::message::MessageSummary], stored: Option<&[u8]>,
+    ) -> Option<usize> {
+        let uid = self.uid_for(account)?;
+        let mut matches = rows.iter().enumerate().filter(|(_, row)| row.uid == uid);
+        let (pos, row) = matches.next()?;
+        let bytes = stored?;
+        if matches.next().is_some() || row.message_id != self.message_id || bytes.is_empty()
+            || libtls::crypto::sha256::sha256(bytes) != self.digest
+        {
+            return None;
+        }
+        Some(pos)
     }
 }
 
