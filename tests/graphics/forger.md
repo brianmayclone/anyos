@@ -1161,4 +1161,15 @@ The first server saved and exited with status 0. The next server opened
 Eikdal on the same port (25733) and reported two completed tasks in
 chapter 1. This verifies the count after a server process restart.
 The client returned to the title menu with “The server is closing.”
-No second join was observed.
+No second join was observed in that run.
+
+A fresh guest with the same seven input hashes repeated the scenario.
+Once the second server was serving Eikdal, we opened **Play together**
+from the title menu (Down twice, Enter), pressed Tab, typed `127.0.0.1`
+and pressed Enter. Both servers logged a join under the same player name.
+The first client report after rejoining (96 s) had no story yet. At
+99, 102 and 105 seconds the three open tasks matched the list at 24 and
+51 seconds, as did the reported position and zero coal. The screen showed
+**Wood and bread**, **Below the ground** and **The great fish**. Escape
+opened the pause menu and confirmed guest status. The client stayed
+running throughout. This checks manual rejoining over loopback.
