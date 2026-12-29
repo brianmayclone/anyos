@@ -150,6 +150,16 @@ longer than the source, so its lack of gaps does not establish correct timing.
 QEMU logged one rate control reset in the native run and none in the VLC run.
 The VLC guest logged three audio lock timeouts.
 
+VLC also played the 24-second stereo WAV used in the
+native frequency sweep.
+The tone rose from 400 to 1600 Hz. The source had no gaps. The 16.789 s
+capture had eleven internal gaps totalling 3.236 s, the longest 658 ms.
+Both channels matched. The capture had 11,853 rising zero crossings compared
+with 24,000 in the source. Small sign changes before the tone made the first
+crossing unreliable as a phase reference. The count alone cannot show where
+audio went missing. VLC exited normally twice. The guest logged thirteen
+audio lock timeouts. QEMU reported no rate control reset in this run.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
