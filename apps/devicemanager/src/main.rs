@@ -259,7 +259,7 @@ impl Manager {
         self.summary.set_text_color(tc.text_secondary);
         let mut fields: Vec<(&str, String)> = Vec::new();
         let mut state = Binding::Detected;
-        let mut class = None;
+        let (mut class, mut radio) = (None, false);
         let mut trial = None;
         match self.nodes.get(self.tree.selected() as usize) {
             Some(Node::Item(idx)) => {
@@ -295,7 +295,7 @@ impl Manager {
                         });
                     }
                 }
-                class = Some(d.class);
+                (class, radio) = (Some(d.class), d.wireless);
                 state = d.binding;
                 self.heading.set_text(&d.name);
                 if let Some(model::Hardware::Pci {
@@ -329,6 +329,9 @@ impl Manager {
                 trial = wireless::choice(self);
                 if let Some((_, mode)) = trial {
                     fields.push(wireless::describe(self.wireless, mode));
+                    if mode == anyos_std::wifi_trial::State::Selected {
+                        wireless::not_started(d, &mut fields);
+                    }
                 }
                 fields.extend(d.properties.iter().cloned());
             }
@@ -391,8 +394,8 @@ impl Manager {
         self.picture.set_visible(class.is_some());
         if let Some(kind) = class {
             let size = ui::dpi::scale_size(56, ui::theme::get_scale_factor());
-            self.picture
-                .set_pixels(&icons::pixels(kind, state, size), size, size);
+            let drawn = if radio { icons::wireless(state, size) } else { icons::pixels(kind, state, size) };
+            self.picture.set_pixels(&drawn, size, size);
         }
         let count = fields.len() as u32;
         let stride = (viewport_h.saturating_sub(6) / count.max(1)).clamp(24, 52);
@@ -541,10 +544,10 @@ impl Manager {
             let node = self.tree.add_child(parent, &name);
             self.nodes.push(Node::Item(i));
             count += 1;
-            if d.binding.problem() {
-                issues += 1;
+            if d.binding.problem() || d.wireless {
+                issues += u32::from(d.binding.problem());
                 self.tree
-                    .set_node_icon(node, &icons::pixels(d.class, d.binding, size), size, size);
+                    .set_node_icon(node, &d.picture(d.binding, size), size, size);
             } else {
                 self.tree.set_node_icon(node, &icon, size, size);
             }

@@ -1,7 +1,7 @@
 //! Offer a single boot with the built-in wireless driver. The kernel checks
 //! the adapter and records the choice only after administrator approval.
-use super::{model::Hardware, stayed, t, Manager, Node};
-use alloc::{format, rc::Rc, string::String};
+use super::{inventory::Device, model::Hardware, stayed, t, Manager, Node};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::wifi_trial::{self, State};
 use core::cell::RefCell;
 use libanyui_client::{self as ui, Widget};
@@ -52,6 +52,42 @@ pub(super) fn describe(button: ui::IconButton, mode: State) -> (&'static str, St
     button.set_tooltip(hint);
     button.set_enabled(mode != State::Selected);
     (t("Wi-Fi driver", "WLAN-Treiber"), value.into())
+}
+
+/// What a selected test came to, if the built-in driver does not run
+pub(super) fn not_started(d: &Device, fields: &mut Vec<(&'static str, String)>) {
+    let foreign = d.properties.iter().any(|(_, value)| value == t("Windows driver", "Windows-Treiber"));
+    let Some(why) = &d.idle else { return };
+    if let Some(last) = fields.last_mut() {
+        last.1 = if foreign {
+            t("Test not started, the Windows driver runs", "Test nicht gestartet, Windows-Treiber läuft")
+        } else {
+            t("Test not started", "Test nicht gestartet")
+        }
+        .into();
+    }
+    if foreign && !why.is_empty() {
+        fields.push((t("Reason", "Grund"), why.clone()));
+    }
+}
+
+/// The messages of the kernel in plain words. One without a translation stays.
+pub(super) fn reason(message: &str) -> String {
+    let is = |parts: &[&str]| parts.iter().any(|part| message.contains(part));
+    let text = if is(&["switch blocked"]) {
+        t("The radio is switched off", "Der Funk ist ausgeschaltet")
+    } else if is(&["MSI", "DMA busy", "another driver"]) {
+        t("The adapter was still in use at the start", "Der Adapter war beim Start noch in Betrieb")
+    } else if is(&["does not answer", "not D0", "unstable device"]) {
+        t("The adapter does not answer", "Der Adapter antwortet nicht")
+    } else if is(&["board", "WRDS", "subsystem", "family mismatch"]) {
+        t("This model is not supported yet", "Dieses Modell wird noch nicht unterstützt")
+    } else if is(&["image", "firmware file", "Firmware file"]) {
+        t("The firmware file is missing or damaged", "Die Firmwaredatei fehlt oder ist beschädigt")
+    } else {
+        message
+    };
+    text.into()
 }
 
 pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
