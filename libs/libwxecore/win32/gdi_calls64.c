@@ -9,7 +9,6 @@ enum { BAD_HANDLE = 6, UNSUPPORTED = 50, BAD_ARG = 87, CANNOT_COMPLETE = 1003 };
 typedef struct { int x, y; u32 count; const u16 *text; u32 flags; Rect box; int *advances; } PolyText;
 Handle CreatePalette(const void *);
 Handle GetCurrentObject(Handle, u32);
-Handle CreateRoundRectRgn(int, int, int, int, int, int);
 Handle CreatePolygonRgn(const Point *, int, int);
 int CombineRgn(Handle, Handle, Handle, int);
 int DeleteObject(Handle);
@@ -40,13 +39,6 @@ EXPORT int ResizePalette(Handle palette, u32 count) { return (void)palette, (voi
 EXPORT u32 SetSystemPaletteUse(Handle dc, u32 use) { return (void)use, (u32)lacking(dc, UNSUPPORTED); } // SYSPAL_ERROR
 
 // ---- regions ----
-EXPORT Handle CreateEllipticRgn(int l, int t, int r, int b) {
-    int w = r > l ? r - l : l - r, h = b > t ? b - t : t - b;
-    return CreateRoundRectRgn(l, t, r, b, w, h);
-}
-EXPORT Handle CreateEllipticRgnIndirect(const Rect *r) {
-    return r ? CreateEllipticRgn(r->left, r->top, r->right, r->bottom) : (Handle)fail_with(BAD_ARG);
-}
 EXPORT Handle CreatePolyPolygonRgn(const Point *p, const int *counts, int n, int mode) {
     if (!p || !counts || n < 1 || (mode != 1 && mode != 2)) return (Handle)fail_with(BAD_ARG);
     if (n > 1 && mode == 2) return (Handle)fail_with(UNSUPPORTED); // the direction of each part would count

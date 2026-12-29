@@ -34,6 +34,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
+- 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
 
 ## 0.6.9171 (2026-12-29)
 

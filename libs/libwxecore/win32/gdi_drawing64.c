@@ -59,27 +59,6 @@ EXPORT int PolylineTo(Handle dc, const Point *p, u32 count) {
     free(line);
     return ok;
 }
-// The clip of a device context is one rectangle, so a region is filled piece by piece.
-EXPORT int FillRgn(Handle dc, Handle region, Handle brush) {
-    u32 bytes = GetRegionData(region, 0, 0);
-    if (!brush || !bytes) return fail_with(6);
-    u32 *data = malloc(bytes);
-    if (!data) return fail_with(8);
-    int ok = GetRegionData(region, bytes, data) == bytes;
-    const Rect *r = (const Rect *)(const void *)(data + 8); // after the header
-    for (u32 i = 0; ok && i < data[2]; ++i) ok = FillRect(dc, &r[i], brush) != 0;
-    free(data);
-    return ok;
-}
-EXPORT int PaintRgn(Handle dc, Handle region) { return FillRgn(dc, region, GetCurrentObject(dc, 2)); }
-EXPORT int OffsetClipRgn(Handle dc, int dx, int dy) {
-    Handle clip = CreateRectRgn(0, 0, 0, 0);
-    int kind = 0, found = clip ? GetClipRgn(dc, clip) : -1;
-    if (found > 0 && OffsetRgn(clip, dx, dy)) kind = SelectClipRgn(dc, clip);
-    else if (!found) kind = 2; // no clip to move
-    if (clip) DeleteObject(clip);
-    return kind;
-}
 EXPORT int SetMetaRgn(Handle dc) { return GetCurrentObject(dc, 1) ? 2 : 0; } // the clip already bounds later ones
 EXPORT int OffsetViewportOrgEx(Handle dc, int dx, int dy, Point *old) {
     Point at;
