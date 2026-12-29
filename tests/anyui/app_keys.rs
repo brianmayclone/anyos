@@ -3,6 +3,42 @@ use crate::control::{Control, ControlBase, KEY_UP, MOD_ALT, MOD_CTRL, MOD_SHIFT}
 use crate::text_editor::TextEditor;
 
 #[test]
+fn rich_text_ctrl_enter_only_submits_when_requested() {
+    use crate::control::{ControlId, TextControlBase, EVENT_SUBMIT, KEY_ENTER};
+    use crate::rich_text_editor::{RichTextEditor, OP_CAN_UNDO, OP_HAS_SELECTION, OP_SELECT_ALL};
+    extern "C" fn submit(_: ControlId, _: u32, _: u64) {}
+
+    let mut editor = RichTextEditor::new(TextControlBase::new(ControlBase::new(1, 0, 0, 0, 600, 102)));
+    editor.set_plain("Reply");
+    editor.set_cursor_to_end();
+    let plain = editor.handle_key_down(KEY_ENTER, 13, MOD_CTRL);
+    assert!(plain.fire_change && !plain.fire_submit);
+    assert_eq!(editor.to_plain(0), "Reply\n");
+
+    editor.set_event_callback(EVENT_SUBMIT, submit, 0);
+    for modifiers in [0, MOD_SHIFT, MOD_CTRL | MOD_SHIFT, MOD_CTRL | MOD_ALT] {
+        editor.set_plain("Reply");
+        editor.set_cursor_to_end();
+        let response = editor.handle_key_down(KEY_ENTER, 13, modifiers);
+        assert!(response.fire_change && !response.fire_submit);
+        assert_eq!(editor.to_plain(0), "Reply\n");
+    }
+
+    editor.set_html("<b>Reply</b>");
+    editor.edit_op(OP_SELECT_ALL);
+    let before = editor.to_html();
+    for read_only in [false, true] {
+        editor.read_only = read_only;
+        let response = editor.handle_key_down(KEY_ENTER, 13, MOD_CTRL);
+        assert_eq!(response.fire_submit, !read_only);
+        assert!(response.consumed && !response.fire_change && !response.fire_click);
+        assert_eq!(editor.to_html(), before);
+        assert_eq!(editor.edit_op(OP_HAS_SELECTION), 1);
+        assert_eq!(editor.edit_op(OP_CAN_UNDO), 0);
+    }
+}
+
+#[test]
 fn a_text_leaves_chosen_keys_alone() {
     let mut e = TextEditor::new(ControlBase::new(1, 0, 0, 0, 600, 102));
     e.set_text(b"one\ntwo");

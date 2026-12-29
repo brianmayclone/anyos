@@ -79,6 +79,12 @@ mod text_headings;
 mod text_overview;
 #[path = "../libs/libanyui/src/controls/text_editor.rs"]
 mod text_editor;
+#[path = "../libs/libanyui/src/controls/rich_text_img.rs"]
+mod rich_text_img;
+#[path = "../libs/libanyui/src/controls/rich_text_doc.rs"]
+mod rich_text_doc;
+#[path = "../libs/libanyui/src/controls/rich_text_editor.rs"]
+mod rich_text_editor;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
 #[path = "anyui/long_text.rs"]
@@ -159,17 +165,25 @@ mod slider;
 mod controls {
     pub use crate::{chrome, mark, textfield};
     pub use crate::{expander,groupbox};
-    pub(crate) use crate::scroll_view;
+    pub(crate) use crate::{rich_text_img, scroll_view};
 }
 mod compositor {
     thread_local! {
         static CLIP: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        static HTML: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     }
     pub fn clipboard_get() -> Option<Vec<u8>> {
         Some(CLIP.with(|c| c.borrow().clone()))
     }
     pub fn clipboard_set(bytes: &[u8]) {
         CLIP.with(|c| *c.borrow_mut() = bytes.to_vec());
+        HTML.with(|h| *h.borrow_mut() = None);
+    }
+    pub fn clipboard_get_html() -> Option<Vec<u8>> {
+        HTML.with(|h| h.borrow().clone())
+    }
+    pub fn clipboard_set_html(bytes: &[u8]) {
+        HTML.with(|h| *h.borrow_mut() = Some(bytes.to_vec()));
     }
 }
 #[path = "../libs/libanyui/src/controls/radio_group.rs"]

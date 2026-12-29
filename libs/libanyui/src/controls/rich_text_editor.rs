@@ -1880,6 +1880,9 @@ impl Control for RichTextEditor {
         }
 
         if keycode == KEY_ENTER {
+            if modifiers == MOD_CTRL && self.get_event_callback(EVENT_SUBMIT).is_some() {
+                return EventResponse::SUBMIT;
+            }
             self.enter();
             return EventResponse::CHANGED;
         }

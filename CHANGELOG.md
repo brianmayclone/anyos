@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In anyMail, Ctrl+Enter sends the message while you write in the message body. Enter starts a new paragraph.
+
 - WinMerge 2.16.60.2 can now compare folders in WXE. It used to close before displaying the list of differences.
 
 - In the text console, Notepad and Windows programs that try to open a window now explain that they need a graphical desktop. Windows console programs can still run.

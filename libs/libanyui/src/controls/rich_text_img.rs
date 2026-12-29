@@ -109,7 +109,7 @@ fn content_id(data: &[u8]) -> String {
 }
 
 /// Decode a PNG/JPEG/GIF file. `cid` overrides the generated content id.
-#[cfg(not(host_test))]
+#[cfg(not(any(test, host_test)))]
 pub fn decode_image(data: Vec<u8>, cid: Option<&str>) -> Option<ImageData> {
     let mime = sniff_mime(&data)?;
     let info = libimage_client::probe(&data)?;
@@ -149,7 +149,7 @@ pub fn decode_image(data: Vec<u8>, cid: Option<&str>) -> Option<ImageData> {
     })
 }
 
-#[cfg(host_test)]
+#[cfg(any(test, host_test))]
 pub fn decode_image(_data: Vec<u8>, _cid: Option<&str>) -> Option<ImageData> {
     None
 }
