@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Surf, Enter activates focused links and buttons. Space activates a button on release. The focus indicator follows keyboard handlers that move focus (#2595, #2596).
+
 - A [Windows file information test](docs/wxe/steam.md#file-information-lookups) verified the documented function names and file resizing on PE32 and PE32+ (#2454).
 
 - anyMail keeps separate conversations with matching subjects apart when replies link back through References. Case changes such as ẞ to ß no longer count as reply prefixes (#2600).

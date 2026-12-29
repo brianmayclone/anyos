@@ -532,6 +532,27 @@ stall can also delay the tab switch beyond the task, so a first return
 image already showing run 4 cannot establish the order. These checks
 use local documents only.
 
+## Keyboard activation and focus changes (#2595, #2596)
+
+Open [button-keys.html](button-keys.html) offline and click the introductory
+text. Press Tab, Enter, Tab, Space, Tab, Enter, Space, Tab, Space, Enter.
+Check the click history and the highlighted control separately.
+
+- A clicks between Enter down and up. B clicks after Space up.
+- Cancel prevents both key presses. The history stays at ab.
+- Move focuses Target during Space down. Only Target should be highlighted
+  and receive Space up. The history stays at ab until Enter produces abe.
+
+Surf 0.6.8262 with libanyui ad78617fa20d on anyOS 0.6.7900
+(22acbee0c433) produced abe. Replacing A, B and Cancel with local
+fragment links and cancelling link navigation in the click listener
+produced ae. Enter clicked A, Space on B produced no click. Both
+runs highlighted A, A, B, B, Cancel, Cancel, Cancel, Move, Target,
+Target in the ten successive screenshots. The event logs show Space
+down at Move and Space up at Target. These tests cover synchronous
+focus changes during keyboard dispatch. The host tests also check
+disabled controls, orphan releases and cancelled form actions.
+
 ## Wheel and button events (#2568)
 
 Open [wheel.html](wheel.html) locally in a fresh offline guest. Press

@@ -342,16 +342,14 @@ impl WebView {
             Some(n) => n,
             None => return,
         };
-        let dom = match self.dom_val.as_mut() {
-            Some(d) => d,
-            None => return,
-        };
+        let Some(dom) = self.dom_val.as_ref() else { return };
+        if let Some(form) = Self::find_form_for_node_in_dom(dom, node_id) {
+            self.reset_form_by_id(form);
+        }
+    }
 
-        let form_id = match Self::find_form_for_node_in_dom(dom, node_id) {
-            Some(id) => id,
-            None => return,
-        };
-
+    pub(crate) fn reset_form_by_id(&mut self, form_id: usize) {
+        let Some(dom) = self.dom_val.as_mut() else { return };
         // Reset all form controls that are descendants of this form.
         for fc in &self.renderer.form_controls {
             if Self::find_form_for_node_in_dom(dom, fc.node_id) != Some(form_id) {

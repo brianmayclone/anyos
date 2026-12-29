@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Local button checks</title>
+<style>body{font:20px sans-serif}button{width:135px;height:52px}button:focus{background:gold}p{line-height:32px}</style>
+<p>Click this text first. The buttons only count events.</p>
+<button type="button" id="a">A</button>
+<button type="button" id="b">B</button>
+<button type="button" id="c">Cancel</button>
+<button type="button" id="d">Move</button>
+<button type="button" id="e">Target</button>
+<p id="focus">Focus -</p><p id="events">Events -</p><p id="clicks">Clicks -</p>
+<script>
+let historyText = "", actions = "";
+function record(s) {
+  historyText += s + " ";
+  document.getElementById("events").textContent = "Events " + historyText;
+}
+for (const id of ["a","b","c","d","e"]) {
+  const button = document.getElementById(id);
+  button.addEventListener("focus", () => document.getElementById("focus").textContent = "Focus " + id);
+  button.addEventListener("click", () => {
+    record(id+"!");
+    actions += id;
+    document.getElementById("clicks").textContent = "Clicks " + actions;
+  });
+  for (const kind of ["keydown","keyup"]) button.addEventListener(kind, ev => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    record(id + (ev.key === " " ? "S" : "E") + (kind === "keydown" ? "+" : "-"));
+    if (kind === "keydown" && id === "c") ev.preventDefault();
+    if (kind === "keydown" && id === "d" && ev.key === " ") document.getElementById("e").focus();
+  });
+}
+</script>

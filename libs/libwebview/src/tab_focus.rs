@@ -43,9 +43,10 @@ impl WebView {
 
     /// Multiline editors and completion widgets handle Tab themselves.
     pub fn captures_tab(&self, control: u32) -> bool {
-        self.renderer.form_controls.iter().any(|field| {
-            field.control_id == control && field.captures_tab
-        })
+        self.renderer
+            .form_controls
+            .iter()
+            .any(|field| field.control_id == control && field.captures_tab)
     }
 
     fn tab_order(&self, dom: &Dom) -> Vec<(i32, usize)> {
@@ -94,7 +95,11 @@ impl WebView {
     /// Returns true if Tab should move into the surrounding application.
     pub fn dispatch_canvas_key(&mut self, down: bool, mut data: EventData) -> bool {
         let space = matches!(data, EventData::Keyboard { key_code: 32, .. });
-        let pressed = if space { self.space_target.take() } else { None };
+        let pressed = if space {
+            self.space_target.take()
+        } else {
+            None
+        };
         let Some(dom) = self.dom_val.as_ref() else {
             return false;
         };
@@ -123,9 +128,10 @@ impl WebView {
         else {
             return false;
         };
+        let before = self.js_runtime.focused_element(dom);
         let printable = core::mem::take(char_code);
         let event = if down { "keydown" } else { "keyup" };
-        let allowed = self.dispatch_dom_event_and_apply(target, event, &data);
+        let mut allowed = self.dispatch_dom_event_and_apply(target, event, &data);
         if tab && !allowed {
             self.sync_tab_focus();
             return false;
@@ -142,26 +148,17 @@ impl WebView {
                 ),
             );
         }
-        // A release can arrive alone after native focus or a queued Tab changed.
-        let choice = space && allowed && self.dom_val.as_ref().is_some_and(|dom| {
-            Self::is_choice(dom, target) && self.js_runtime.focused_element(dom) == Some(target)
-        });
-        if down && choice {
-            self.space_target = Some(target);
-        }
-        if !down && choice && pressed == Some(target) {
-            self.activate_choice(
-                target,
-                &hover::MouseAt {
-                    x: 0,
-                    y: 0,
-                    scroll: 0,
-                    pressed: false,
-                    clicks: 0,
-                }
-                .mouse(None),
-            );
-        }
+        let activate = matches!(
+            data,
+            EventData::Keyboard {
+                key_code: 13 | 32,
+                is_composing: false,
+                alt_key: false,
+                ctrl_key: false,
+                meta_key: false,
+                ..
+            }
+        );
         if down && allowed && printable != 0 {
             if let EventData::Keyboard {
                 char_code,
@@ -174,9 +171,140 @@ impl WebView {
                 *which = printable;
                 *key_code = printable;
             }
-            self.dispatch_dom_event_and_apply(target, "keypress", &data);
+            allowed = self.dispatch_dom_event_and_apply(target, "keypress", &data);
+        }
+        if allowed && activate && self.keyboard_activatable(target, space) {
+            if down && space {
+                self.space_target = Some(target);
+            } else if (down && !space) || (!down && space && pressed == Some(target)) {
+                self.activate_key_target(target);
+            }
+        }
+        let after = self
+            .dom_val
+            .as_ref()
+            .and_then(|dom| self.js_runtime.focused_element(dom));
+        if after != before {
+            self.cancel_space_press();
+            self.sync_tab_focus();
         }
         false
+    }
+
+    fn keyboard_activatable(&mut self, target: usize, space: bool) -> bool {
+        let Some(dom) = self.dom_val.as_ref() else {
+            return false;
+        };
+        if self.js_runtime.focused_element(dom) != Some(target)
+            || !self.enabled_target(dom, target)
+            || !self
+                .js_runtime
+                .geometry
+                .get(target)
+                .is_some_and(Option::is_some)
+            || !self
+                .resolved_style_ref(target)
+                .is_some_and(|s| s.visibility == Visibility::Visible)
+        {
+            return false;
+        }
+        if dom.tag(target) == Some(Tag::A) {
+            return !space && dom.attr(target, "href").is_some();
+        }
+        dom.tag(target) == Some(Tag::Button)
+            || dom.tag(target) == Some(Tag::Input)
+                && (space && Self::is_choice(dom, target)
+                    || dom.attr(target, "type").is_some_and(|kind| {
+                        ["button", "submit", "reset", "image"]
+                            .iter()
+                            .any(|ty| kind.eq_ignore_ascii_case(ty))
+                    }))
+    }
+
+    fn enabled_target(&self, dom: &Dom, target: usize) -> bool {
+        let field = matches!(dom.tag(target), Some(Tag::Input | Tag::Button));
+        if !self.interactive_target(target) || (field && dom.attr(target, "disabled").is_some()) {
+            return false;
+        }
+        let mut id = target;
+        loop {
+            if dom.attr(id, "hidden").is_some() || dom.attr(id, "inert").is_some() {
+                return false;
+            }
+            let Some(parent) = dom.get(id).parent else {
+                return id == 0;
+            };
+            if field
+                && dom.tag(parent) == Some(Tag::Fieldset)
+                && dom.attr(parent, "disabled").is_some()
+                && dom
+                    .get(parent)
+                    .children
+                    .iter()
+                    .find(|&&c| dom.tag(c) == Some(Tag::Legend))
+                    != Some(&id)
+            {
+                return false;
+            }
+            id = parent;
+        }
+    }
+
+    fn activate_key_target(&mut self, target: usize) {
+        // Keep mouse click counts independent. Never hit-test coordinates
+        // after a listener has changed the layout or closed a dialog.
+        let at = hover::MouseAt {
+            x: 0,
+            y: 0,
+            scroll: 0,
+            pressed: false,
+            clicks: 0,
+        };
+        if !self.click_once(Some(target), at) {
+            return;
+        }
+        let Some(dom) = self.dom_val.as_ref() else {
+            return;
+        };
+        if !self.enabled_target(dom, target) {
+            return;
+        }
+        if dom.tag(target) == Some(Tag::A) {
+            if self.js_runtime.pending_navigation_requests.is_empty() {
+                if let Some(url) = self.link_url_for_node(target) {
+                    let request = super::js::PendingNavigationRequest {
+                        url: url.into(),
+                        replace: false,
+                        download: self.link_download_for_node(target),
+                    };
+                    self.js_runtime.pending_navigation_requests.push(request);
+                }
+            }
+            return;
+        }
+        let Some(form) = Self::find_form_for_node_in_dom(dom, target) else {
+            return;
+        };
+        if self.node_is_submit_button(target) {
+            if self.dispatch_submit_for_node(target)
+                && self.dom_val.as_ref().is_some_and(|dom| {
+                    Self::find_form_for_node_in_dom(dom, target) == Some(form)
+                        && self.enabled_target(dom, target)
+                })
+            {
+                self.js_runtime
+                    .mutations
+                    .push(super::js::DomMutation::FormSubmit {
+                        form_node_id: target,
+                    });
+            }
+        } else if dom
+            .attr(target, "type")
+            .is_some_and(|ty| ty.eq_ignore_ascii_case("reset"))
+            && self.dispatch_dom_event_and_apply(form, "reset", &EventData::None)
+        {
+            self.reset_form_by_id(form);
+        }
     }
 
     fn advance_tab(&mut self, from: usize, reverse: bool) -> bool {

@@ -164,22 +164,100 @@ fn cancelled_tab_keeps_the_focus_chosen_by_keydown() {
     focused(&mut page, "last");
 }
 
-fn space() -> EventData {
+fn activation_key(name: &str, value: u32) -> EventData {
     let mut event = tab(false);
     if let EventData::Keyboard {
         key,
         code,
         key_code,
         which,
+        char_code,
         ..
     } = &mut event
     {
-        *key = " ".into();
-        *code = "Space".into();
-        *key_code = 32;
-        *which = 32;
+        *key = if name == "Space" { " " } else { name }.into();
+        *code = name.into();
+        *key_code = value;
+        *which = value;
+        *char_code = value;
     }
     event
+}
+
+fn space() -> EventData {
+    activation_key("Space", 32)
+}
+
+fn enter() -> EventData {
+    activation_key("Enter", 13)
+}
+
+fn buttons() -> WebView {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js(
+        "<body><button id='a'>A</button><input id='b' type='button' value='B'></body>",
+    );
+    page.execute_js(&["document.addEventListener('click', e => console.log(e.target.id))".into()]);
+    page
+}
+
+#[test]
+fn buttons_click_on_enter_down_and_space_up_only() {
+    let mut page = buttons();
+    for id in ["a", "b"] {
+        page.dispatch_canvas_key(true, tab(false));
+        focused(&mut page, id);
+        page.dispatch_canvas_key(false, enter());
+        page.dispatch_canvas_key(false, space());
+        assert!(page.js_console().is_empty());
+        page.dispatch_canvas_key(true, enter());
+        assert_eq!(page.js_console().join("|"), id);
+        page.dispatch_canvas_key(false, enter());
+        page.dispatch_canvas_key(true, space());
+        assert_eq!(page.js_console().join("|"), id);
+        page.dispatch_canvas_key(false, space());
+        page.dispatch_canvas_key(false, space());
+        assert_eq!(page.js_console().join("|"), format!("{id}|{id}"));
+        page.clear_js_console();
+    }
+}
+
+#[test]
+fn cancelled_keys_do_not_click_buttons() {
+    for (event, key) in [
+        ("keydown", enter()),
+        ("keydown", space()),
+        ("keyup", space()),
+    ] {
+        let mut page = buttons();
+        page.execute_js(&[format!(
+            "document.addEventListener('{event}', e => {{ if (e.key !== 'Tab') e.preventDefault() }})"
+        )]);
+        for id in ["a", "b"] {
+            page.dispatch_canvas_key(true, tab(false));
+            focused(&mut page, id);
+            page.dispatch_canvas_key(true, key.clone());
+            page.dispatch_canvas_key(false, key.clone());
+            assert!(page.js_console().is_empty(), "{event} on {id}");
+        }
+    }
+}
+
+#[test]
+fn changing_focus_or_disabling_a_button_interrupts_activation() {
+    let mut page = buttons();
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "a");
+    page.dispatch_canvas_key(true, space());
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "b");
+    page.dispatch_canvas_key(false, space());
+    assert!(page.js_console().is_empty());
+    page.dispatch_canvas_key(true, space());
+    page.execute_js(&["document.getElementById('b').setAttribute('disabled', '')".into()]);
+    page.dispatch_canvas_key(false, space());
+    page.dispatch_canvas_key(true, enter());
+    assert!(page.js_console().is_empty());
 }
 
 #[test]
@@ -216,4 +294,85 @@ fn cancelling_either_space_event_prevents_choice_activation() {
         page.dispatch_canvas_key(false, space());
         assert!(page.js_console().is_empty(), "{name}");
     }
+}
+
+#[test]
+fn keyboard_click_default_actions_are_cancellable() {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js(
+        "<body><form><button id='go'>Go</button><input id='reset' type='reset'></form></body>",
+    );
+    page.execute_js(&[r#"
+        let cancel = true;
+        document.addEventListener('click', e => {
+            console.log(e.target.id, e.detail);
+            if (cancel) e.preventDefault();
+        });
+        document.addEventListener('submit', e => {
+            console.log('submit', e.submitter.id);
+            e.preventDefault();
+        });
+        document.addEventListener('reset', e => { console.log('reset'); e.preventDefault() });
+    "#
+    .into()]);
+    page.dispatch_canvas_key(true, tab(false));
+    page.dispatch_canvas_key(true, enter());
+    page.execute_js(&["cancel = false".into()]);
+    page.dispatch_canvas_key(true, enter());
+    page.dispatch_canvas_key(true, tab(false));
+    page.dispatch_canvas_key(true, space());
+    page.dispatch_canvas_key(false, space());
+    assert_eq!(
+        page.js_console().join("|"),
+        "go 0|go 0|submit go|reset 0|reset"
+    );
+    assert!(page.drain_form_submits().is_empty());
+}
+
+#[test]
+fn redirected_space_updates_focus_without_clicking_the_destination() {
+    let mut page = buttons();
+    page.dispatch_canvas_key(true, tab(false));
+    page.execute_js(&[
+        "document.getElementById('a').onkeydown = () => document.getElementById('b').focus()"
+            .into(),
+    ]);
+    page.dispatch_canvas_key(true, space());
+    focused(&mut page, "b");
+    page.dispatch_canvas_key(false, space());
+    assert!(page.js_console().is_empty());
+    page.dispatch_canvas_key(true, enter());
+    assert_eq!(page.js_console().join("|"), "b");
+}
+
+#[test]
+fn enter_follows_a_focused_link_unless_cancelled_and_space_does_not_click() {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js("<body><a id='link' href='#local'>Link</a></body>");
+    page.execute_js(&["let cancel = true; document.addEventListener('click', e => {console.log(e.target.id); if(cancel)e.preventDefault()})".into()]);
+    page.dispatch_canvas_key(true, tab(false));
+    page.dispatch_canvas_key(true, space());
+    page.dispatch_canvas_key(false, space());
+    assert!(page.js_console().is_empty());
+    page.dispatch_canvas_key(true, enter());
+    assert_eq!(page.js_console().join("|"), "link");
+    assert!(page.take_pending_navigation_requests().is_empty());
+    page.execute_js(&["cancel = false".into()]);
+    page.dispatch_canvas_key(true, enter());
+    page.dispatch_canvas_key(false, enter());
+    let requests = page.take_pending_navigation_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url, "#local");
+}
+
+#[test]
+fn disabled_fieldset_blocks_buttons_but_links_still_work() {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js("<body><fieldset disabled><button>Skip</button><a id='go' href='#local'>Link</a></fieldset></body>");
+    page.execute_js(&["document.addEventListener('click', e => console.log(e.target.id))".into()]);
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "go");
+    page.dispatch_canvas_key(true, enter());
+    assert_eq!(page.js_console().join("|"), "go");
+    assert_eq!(page.take_pending_navigation_requests().len(), 1);
 }
