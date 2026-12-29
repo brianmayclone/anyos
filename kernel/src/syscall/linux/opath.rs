@@ -544,7 +544,7 @@ pub(super) fn readlink(fd: u32, buf: u64, size: u64) -> u64 {
         return linux_err(EBADF);
     };
     match &f.target {
-        Some(target) => fs::linux_copy_readlink_target(target, buf, size),
+        Some(target) => linux_copy_readlink_target(target, buf, size),
         None => linux_err(ENOENT),
     }
 }
