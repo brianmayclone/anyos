@@ -72,15 +72,16 @@ def notepad(guest, desktop):
         guest.wait(rb"first_present tid=" + tid + rb" win=", 20)
         guest.screenshot("notepad")
         guest.key("alt-f4")
-    else:
-        guest.wait(rb"Notepad needs a graphical desktop\.", 15)
-        guest.screenshot("notepad")
-    guest.offset = start
     # Graphical launches are parented by sessionhost rather than the shell.
+    guest.offset = start
     block = guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=\d+ ", 20)
+    if not desktop:
+        guest.screenshot("notepad")
+    check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC:", block),
+          f"native window fault in Notepad T{tid.decode()}, see {guest.log}")
     check(block.endswith(b" code=0 "), "Notepad did not close normally")
-    check(b"EXCEPTION:" not in block and b"Thread Crash Report" not in block,
-          "native window fault")
+    check(block.count(b"Notepad needs a graphical desktop.") == int(not desktop),
+          "unexpected Notepad diagnostic")
 
 
 def main():

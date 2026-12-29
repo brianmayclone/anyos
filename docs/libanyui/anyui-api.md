@@ -123,6 +123,17 @@ fn main() {
 
 ### Lifecycle Functions
 
+On an anyOS text boot, the client returns `false` from `init()` before
+loading the library. Direct callers of the C export `anyui_init` receive
+zero. In either case, return to the console before creating controls or
+calling `shutdown()`.
+
+Rebuild applications that linked an older client and check the result of
+`init()`. The client linked into Notepad in 0.6.8685 ignores a zero result
+from the library and continues to create controls. Replacing only the
+library left that executable with an `anyui not initialized` panic in the
+[text boot test](../../tests/compat/README.md#textkonsole).
+
 ```rust
 fn init() -> bool           // Load libanyui.so, resolve symbols. Returns false on failure.
 fn run()                    // Blocking event loop. Returns when quit() is called.
