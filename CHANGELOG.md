@@ -4,7 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- Network adapters work again after they were pulled out and plugged back in. A slow adapter or a flood of packets no longer holds up the rest of the computer.
+- Intel and virtual network adapters work again after they were pulled out and plugged back in. A slow adapter or a flood of packets no longer holds up the rest of the computer.
 - The address of the computer is renewed in time. Before, the network could stop when it ran out.
 - An Intel 82576 network card no longer stops receiving under load.
 - A Realtek network chip that has stopped is started again. This has not been seen on a real computer yet.
