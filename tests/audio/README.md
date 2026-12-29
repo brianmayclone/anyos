@@ -403,3 +403,32 @@ Zusätzliche QEMU-Argumente für diesen Lauf ohne HDA-Gerät
 
 In beiden aktiven Läufen entspricht ein steigender Nulldurchgang etwa
 192 Bytes. Nach dem Ende muss die App jeweils `after=None` melden.
+
+## Native Gegenprobe zu VLC mit AC97 und NVMe (#2631)
+
+Der Test benötigt FFmpeg und die gemeinsame LXE-Basis. Jeder Aufruf legt
+eine eigene Überlagerung an. Der Gast spielt eine 24 Sekunden lange
+Stereo-WAV mit 44,1 kHz über `play` ab. QEMU zeichnet mit 48 kHz auf.
+
+```sh
+python3 tests/audio/continuous.py --build build/common-base/current --nvme --output build/ac97-tone
+python3 tests/audio/continuous.py --build build/common-base/current --nvme --output build/ac97-sweep --sweep
+```
+
+Der erste Aufruf verwendet 440 Hz. Beide Varianten zählen innere
+Stille ab 30 ms bei −60 dB und erlauben nach Abzug der Randstille
+höchstens 30 ms Abweichung von der Solldauer. Die zweite Variante erhöht
+die Frequenz linear von 400 auf 1600 Hz. Für jeden steigenden Nulldurchgang
+mit Index k ab null muss die Phase `400t + 25t²` um weniger als 0,01 Perioden
+von k abweichen. t zählt Sekunden seit dem ersten interpolierten Durchgang.
+Der Test erwartet 24 000 Durchgänge und identische Kanäle.
+
+Auf 6fe6ecbe7f40 (0.6.8375, vier vCPUs, 8086:2415) dauerte der
+440-Hz-Mitschnitt 25,782 s. Die beiden Frequenzverläufe dauerten 24,003 s
+und 33,826 s. Die ersten 471 603 Stereoframes waren bytegleich. Danach
+begann der zweite Mitschnitt erneut bei 400 Hz. Die getrennte Auswertung
+ergab zunächst 6 344 und anschließend 24 000 steigende Nulldurchgänge.
+Die Phasenprüfung des ersten Mitschnitts erfolgte nachträglich.
+Keiner der drei Mitschnitte hatte innere Stille ab 30 ms. Alle drei Läufe
+scheiterten an der Gastdiagnose mit `SPIN TIMEOUT` (#2563). Der Zusammenhang
+mit den Laufzeiten und die Ursache der VLC-Tonlücken bleiben offen.

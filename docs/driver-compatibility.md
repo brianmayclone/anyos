@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 10 · VM 44 · Host 76 · Unknown 170
+Hardware 10 · VM 45 · Host 76 · Unknown 169
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -20,7 +20,7 @@ Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `-
 
 | Driver | Basis | Bus | Present | In image | Redistribution | Tested | Stable |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [AC’97 audio](#driver-audio-ac97) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
+| [AC’97 audio](#driver-audio-ac97) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [HD Audio codecs](#driver-free-azalia) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [High Definition Audio](#driver-audio-hda) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Intel cAVS legacy HDA interface](#driver-audio-cavs) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
@@ -28,11 +28,12 @@ Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `-
 <a id="driver-audio-ac97"></a>
 ### AC’97 audio
 
-Legacy audio controller probe. Codec support depends on the controller. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Legacy audio controller probe. Codec support depends on the controller. In QEMU on 0.6.8375 (8086:2415, NVMe), QEMU captured 24.003 s and 33.826 s for the same 24 s sweep played with native play. The second capture contained the opening 9.825 s followed by a full sweep. Neither had internal silence of 30 ms or longer at -60 dB. Both runs failed guest diagnostics with spin timeouts. Cause unknown. No physical hardware test. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `04:01`
 - **License** MIT
 - **Source** [kernel/src/drivers/audio/ac97.rs](../kernel/src/drivers/audio/ac97.rs)
+- **Evidence** [tests/audio/continuous.py](../tests/audio/continuous.py), [tests/audio/README.md](../tests/audio/README.md)
 
 <a id="driver-free-azalia"></a>
 ### HD Audio codecs
