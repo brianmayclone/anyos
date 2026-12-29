@@ -4,17 +4,22 @@
 #include <stdint.h>
 #define COPY_API __declspec(dllimport) __stdcall
 COPY_API int CopyFileW(const uint16_t *, const uint16_t *, int);
-#ifndef _M_IX86
 COPY_API unsigned GetTempPathW(unsigned, uint16_t *);
 COPY_API unsigned GetTempFileNameW(const uint16_t *, const uint16_t *, unsigned, uint16_t *);
 COPY_API uintptr_t CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t);
 COPY_API int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
 COPY_API int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 COPY_API int DeleteFileW(const uint16_t *);
-#endif
 COPY_API int CreateDirectoryW(const uint16_t *, const void *);
 COPY_API int RemoveDirectoryW(const uint16_t *);
 #undef COPY_API
+
+enum { COPY_PAYLOAD_BYTES = 2 * 131072 + 23 };
+
+// Distinguish adjacent 64 KiB blocks as well as positions inside them.
+static unsigned char copy_pattern(unsigned offset) {
+    return (unsigned char)(offset ^ (offset >> 8) ^ (offset >> 16));
+}
 
 #ifndef _M_IX86
 static int storage_query(uintptr_t file) {
@@ -73,7 +78,7 @@ static int file_ids(const uint16_t *src, const uint16_t *dst) {
         !x[2] && !y[2] && !z[2] && legacy(a,info) && info[7] == x[0] && info[12] == x[1] &&
         !query(a, 1, standard, 23) && GetLastError() == 24 &&
         query(a, 1, standard, 24) && standard[3] == 123 && standard[2] == 1 &&
-        standard[1] == 65536 + 23 && standard[0] >= standard[1] &&
+        standard[1] == COPY_PAYLOAD_BYTES && standard[0] >= standard[1] &&
         !query(a, 0, basic, 39) && GetLastError() == 24 && basic[0] == 99 &&
         query(a, 0, basic, 40) && basic[10] == 123 && basic[8] == info[0] &&
         basic[2] == info[3] && basic[3] == info[4] &&
@@ -101,7 +106,7 @@ static int copy_contents(const uint16_t *path, unsigned bytes) {
         if (n > bytes - pos || n > sizeof data)
             break;
         for (unsigned i = 0; i < n; i++, pos++)
-            if (data[i] != (unsigned char)(pos ^ (pos >> 8)))
+            if (data[i] != copy_pattern(pos))
                 goto done;
     }
 done:
@@ -212,9 +217,9 @@ static int test_copy_file(void) {
     uintptr_t h = CreateFileW(src, 0x40000000u, 0, 0, 3, 0, 0);
     if (h == UINTPTR_MAX)
         goto cleanup;
-    static unsigned char payload[65536 + 23];
+    static unsigned char payload[COPY_PAYLOAD_BYTES];
     for (unsigned i = 0; i < sizeof payload; i++)
-        payload[i] = (unsigned char)(i ^ (i >> 8));
+        payload[i] = copy_pattern(i);
     unsigned n;
     int wrote = WriteFile(h, payload, sizeof payload, &n, 0);
     if (!CloseHandle(h) || !wrote || n != sizeof payload)
@@ -243,12 +248,18 @@ static int test_copy_file(void) {
         !copy_contents(dst, 0) || !copy(src, dst, NULL, NULL, NULL, 0) ||
         !copy_contents(dst, sizeof payload))
         goto cleanup;
+    code = 3361;
+    unsigned (*copy2)(const uint16_t *, const uint16_t *, const void *) =
+        GetProcAddress(module, "CopyFile2");
+    if (!copy2 || !DeleteFileW(dst) || copy2(src, dst, NULL) != 0 ||
+        !copy_contents(dst, sizeof payload))
+        goto cleanup;
 #endif
     code = 219;
     if (!test_symbolic_link(src, dst, sizeof payload))
         goto cleanup;
     code = 216;
-    if (!CopyFileW(src, dst, 0) || !copy_contents(dst, sizeof payload) ||
+    if (!copy_keeps_time(src, dst) || !copy_contents(dst, sizeof payload) ||
 #ifndef _M_IX86
         !file_ids(src, dst) ||
 #endif
