@@ -12,7 +12,7 @@
 use super::watch::{notify, Source};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Shared by native pipes, Linux pipes and Unix sockets. A connected socket
 /// pair needs two of them. Only live pipes own a buffer.
@@ -338,6 +338,82 @@ pub(crate) fn wait_fifo_peer(id: u32, read: bool, epoch: u32) -> bool {
         drop(guard);
         scheduler::schedule();
     }
+}
+
+/// Which thread sleeps in `wait_readable` for which pipe, as `tid << 32 | id`.
+/// A thread that is stopped from outside cannot leave the list by itself, and
+/// nobody wants to search all pipes for it. Set only under the lock of `PIPES`.
+static SLEEPERS: [AtomicU64; MAX_BLOCKED] = [const { AtomicU64::new(0) }; MAX_BLOCKED];
+
+fn note_sleeper(tid: u32, id: u32) -> bool {
+    // It may sleep again after a wake that was not for it. Never two notes.
+    forget_sleeper(tid);
+    let free = SLEEPERS.iter().find(|slot| slot.load(Ordering::Relaxed) == 0);
+    free.map(|slot| slot.store(u64::from(tid) << 32 | u64::from(id), Ordering::Release)).is_some()
+}
+
+/// The pipe that this thread has slept for.
+fn forget_sleeper(tid: u32) -> Option<u32> {
+    let slot = SLEEPERS.iter().find(|slot| slot.load(Ordering::Acquire) >> 32 == u64::from(tid))?;
+    Some(slot.swap(0, Ordering::AcqRel) as u32)
+}
+
+/// The thread has ended and does not run any more.
+pub(crate) fn cancel_wait(tid: u32) {
+    if tid == 0 || !SLEEPERS.iter().any(|slot| slot.load(Ordering::Acquire) >> 32 == u64::from(tid)) {
+        return;
+    }
+    let mut guard = PIPES.lock();
+    if let Some(pipe) = forget_sleeper(tid).and_then(|id| find_pipe(&mut guard, id)) {
+        remove_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
+    }
+}
+
+/// Sleep until there is something to read or nothing can come any more, at
+/// most until a tick. `Some(true)` for either of them, `Some(false)` after the
+/// time, `None` when a signal or the end of the thread came first. Any number
+/// of threads may wait: whoever writes wakes them all.
+pub(crate) fn wait_readable(id: u32, until: u32) -> Option<bool> {
+    use crate::{arch::hal, task::scheduler};
+    let tid = scheduler::current_tid();
+    loop {
+        let mut guard = PIPES.lock();
+        let Some(pipe) = find_pipe(&mut guard, id) else {
+            forget_sleeper(tid);
+            return Some(true);
+        };
+        let ready = !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|p| !p.is_empty())
+            || pipe.write_refs == 0 || pipe.shutdown;
+        let now = hal::timer_current_ticks();
+        let left = until.wrapping_sub(now) as i32;
+        let interrupted = scheduler::current_signal_interrupts_io();
+        if ready || left <= 0 || interrupted {
+            remove_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
+            forget_sleeper(tid);
+            return if ready { Some(true) } else if interrupted { None } else { Some(false) };
+        }
+        // Registered and asleep before a writer gets the lock, so its wake
+        // cannot be lost. Without a place in the list, look at every tick.
+        let queued = note_sleeper(tid, id) && add_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
+        if scheduler::arm_signal_sleep(Some(if queued { until } else { now.wrapping_add(1) })) {
+            remove_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
+            forget_sleeper(tid);
+            return None;
+        }
+        drop(guard);
+        scheduler::schedule();
+        scheduler::arm_signal_sleep(None);
+    }
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn sleepers() -> usize {
+    SLEEPERS.iter().filter(|slot| slot.load(Ordering::Acquire) != 0).count()
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn waiting_readers(id: u32) -> usize {
+    find_pipe(&mut PIPES.lock(), id).map_or(0, |pipe| pipe.blocked_reader_count)
 }
 
 pub(crate) fn fifo_info(id: u32) -> Option<FifoInfo> {
