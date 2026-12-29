@@ -1073,7 +1073,23 @@ all 16 key requests with a 50 ms hold. Both Num Lock controls and all
 four K checks passed in each program. Neither program saw a Scroll Lock
 down or up message in either interval. Both toggle bits remained at
 their initial values. The test stops each interval at the K check and
-does not locate the loss between the virtual keyboard and WXE (#1090, #2659).
+does not by itself locate the loss (#2659).
+
+For a native control, build with
+`bash tests/compat/build-native-lock-keys.sh lockkeys` using the anyOS
+toolchain and host anyelf. Start `lockkeys` in the same guest configuration.
+Once its window appears, press and release Num Lock twice, Scroll Lock
+twice and K once. The test passes each native key event through
+`virtual_key` from `bin/wxeui/src/keys.rs`. Exit 0 requires two presses
+and two releases for each lock key and all eight correct translations.
+
+On the same clean build, T20247 exited 81. Both Num Lock presses and
+releases mapped to 0x90, and the K release ended the test. The native
+window received two presses and two releases with code 0x46. None
+mapped to `VK_SCROLL` (0x91). The translator has an explicit entry for
+0x45 and none for 0x46. This reproduces a translation gap in isolation.
+The native probe does not exercise the Windows message queue or show
+whether adding the mapping would also correct the toggle bits.
 
 ## Pointer of games
 

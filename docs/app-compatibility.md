@@ -306,9 +306,11 @@ On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-
 On 0.6.8375 the [lock key probe](wxe/ui.md#caps-lock-and-num-lock-snapshots)
 received the expected letters and number pad keys in both widths. The
 Caps Lock and Num Lock state checks passed on PE32+ and failed on PE32
-in both keyboard state APIs (#2658). The [Scroll Lock test](wxe/ui.md#scroll-lock-delivery-and-toggle-bits)
+in both keyboard state APIs (#1090, #2658). The [Scroll Lock test](wxe/ui.md#scroll-lock-delivery-and-toggle-bits)
 saw no Scroll Lock messages or toggle changes in either width. Num Lock
-messages and the K controls arrived (#2659).
+messages and the K controls arrived. A native window received both Scroll
+Lock presses and releases, but the WXE translator mapped none of them
+to `VK_SCROLL` (#2659).
 
 In the [attached input test](wxe/ui.md#keyboard-focus-on-attached-threads)
 on 0.6.8375 the Win64 observer saw the active popup but read null focus
