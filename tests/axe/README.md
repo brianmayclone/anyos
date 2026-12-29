@@ -44,6 +44,19 @@ On `20e7df3e93` a standard user (UID 1000) installed Aegis Authenticator
 reported successful removal. The log showed one 179 ms timeout on
 `PRIMARY_WIFI`. This run did not test vault setup or offline reinstallation.
 
+### 2FAS first launch on 0.6.8350 (#2218)
+
+A standard user (UID 1000) installed 2FAS Auth 6.1.0 from the Store on
+`20e7df3e93`. On this guest microG asked about receiving messages before
+the first 2FAS page. Choose “Don't allow” in that dialog before advancing
+through the introduction. On the Backup page, choosing “I'll take the
+risk, no backup” opened “Add first service”.
+
+The guest logged two 420×629 windows and two `AXE_WINDOW_CLOSED 0` events.
+One 198 ms `PRIMARY_WIFI` timeout preceded package registration. This
+run stopped at the empty service list. It did not repeat the earlier
+[manual pairing test](../../docs/axe/2fas.md) or test persistence.
+
 ## Free app catalogs
 
 `libs/libaxe/src/source.rs` lists the sources: F-Droid, IzzyOnDroid, Guardian
