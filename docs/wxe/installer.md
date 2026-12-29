@@ -706,8 +706,22 @@ call. On this build, `kernel/src/syscall/windows/files.rs` rejects
 a null destination or a set flag with mask `0x4` (bit 2) before
 reading the source path.
 The log alone cannot assign either source pointer to a path. The
-INI contents establish the deletion requests. Cleanup after a
-subsequent WXE launch remains untested.
+INI contents establish the deletion requests.
+
+### WXE launch after NSIS removal (#2778)
+
+A second disposable copy of the same post-removal overlay booted
+offline on 5ba6077909d8. The guest moved the previous entry marker
+aside and ran a copy of the saved 2,560-byte PE32 test program as
+`C:\restart.exe` via `wxe run`. The process started at guest tick
+31,263, wrote a fresh marker for tick 31,266 and exited with code 0
+at tick 31,273. The WXE launcher also exited with code 0.
+
+After sync and VM stop, `C:\NsProbe` was still absent. The temporary
+directory remained, and both `Un.exe` and `wininit.ini` matched the
+original overlay byte for byte. The installer and the saved copies
+of the 1 MiB payload and test program also matched. This checks one
+ordinary WXE launch. The test never executed instructions from the INI.
 
 ### NSIS section times on a normal boot (#2703)
 
