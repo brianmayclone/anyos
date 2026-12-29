@@ -225,6 +225,7 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) { NSItalicFontMask = 1, NSBoldFo
 @property (nullable) SEL action;
 @property (readonly, strong, nullable) NSFont *selectedFont;
 - (void)setSelectedFont:(NSFont *)f isMultiple:(BOOL)y;
+- (nullable NSArray<NSArray *> *)availableMembersOfFontFamily:(NSString *)family;
 - (NSFont *)convertFont:(NSFont *)f; - (NSFont *)convertFont:(NSFont *)f toSize:(CGFloat)s; - (NSFont *)convertFont:(NSFont *)f toHaveTrait:(NSFontTraitMask)t; - (NSFont *)convertFont:(NSFont *)f toNotHaveTrait:(NSFontTraitMask)t; - (NSFontTraitMask)traitsOfFont:(NSFont *)f;
 - (nullable NSFont *)fontWithFamily:(NSString *)n traits:(NSFontTraitMask)t weight:(NSInteger)w size:(CGFloat)s;
 @end

@@ -47,6 +47,7 @@ static CTFontSymbolicTraits traits(NSFontTraitMask t) { return (t & NSItalicFont
 - (NSInteger)weightOfFont:(NSFont *)f { return [self traitsOfFont:f] & NSBoldFontMask ? 9 : 5; }
 // Each one: the name of the font, that of the style, its weight and its traits.
 - (NSArray *)availableMembersOfFontFamily:(NSString *)family {
+  if (!family) return nil; // Chromium passes on a family that it did not find.
   CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)[NSDictionary dictionaryWithObject:family forKey:(id)kCTFontFamilyNameAttribute]);
   NSArray *all = [(NSArray *)CTFontDescriptorCreateMatchingFontDescriptors(d, NULL) autorelease];
   NSMutableArray *members = [NSMutableArray array];
