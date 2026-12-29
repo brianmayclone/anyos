@@ -1582,6 +1582,14 @@ closure or launch failure and invalidate affected operations before
 changing an installation. The model has no background timer, visual
 dialog or live delivery channel. Surf must check the tab and navigation.
 
+Run `python3 -B tests/browser/test_return_catalog.py -v` for changes
+across simulated logins. Each browser has its own dialog and pending
+operations. Logging out clears every dialog of the same UID and login
+generation without releasing a blocked package. A new login must reuse
+the shared installation catalog.
+This models a login change within one running system. Recovery after
+a reboot still requires durable installer state.
+
 The synthetic installer serializes changes to each package. Call
 `block_package` before the first file replacement. A failed save leaves
 the package blocked even if the old database entry remains. Only call

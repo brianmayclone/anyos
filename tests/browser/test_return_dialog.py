@@ -1,7 +1,7 @@
 """Synthetic host checks of the session dialog model. No browser or guest."""
 import unittest
 
-from return_dialog import Dialog, Install, Session
+from return_dialog import Dialog, Installations, Install, Session
 
 
 TARGET = "sample://app/return"
@@ -14,8 +14,9 @@ SECOND = b"value=three+four"
 class ReturnDialogTests(unittest.TestCase):
     def setUp(self):
         self.tick = 100
-        self.dialog = Dialog(Session(1000, 1), 10, lifetime=10, clock=lambda: self.tick)
-        self.dialog.installed.update(A=A, B=B)
+        self.dialog = Dialog(Session(1000, 1), 10, catalog=Installations(),
+                             lifetime=10, clock=lambda: self.tick)
+        self.dialog.catalog.installed.update(A=A, B=B)
         self.dialog.running["A"] = (A, 21)
 
     def test_same_destination_reverse_completion(self):
@@ -61,7 +62,7 @@ class ReturnDialogTests(unittest.TestCase):
     def test_reinstall_expires_choice_even_with_same_name_and_target(self):
         d = self.dialog
         a = d.confirm(A, TARGET, True)
-        d.installed["A"] = Install("sample.a", "A", "2", "Reader A", TARGET)
+        d.catalog.installed["A"] = Install("sample.a", "A", "2", "Reader A", TARGET)
         self.assertIsNone(d.complete(10, a, TARGET, FIRST))
         self.assertFalse(d.ready(a, 21))
         self.assertIsNone(d.take(a, 21))
@@ -95,7 +96,7 @@ class ReturnDialogTests(unittest.TestCase):
     def test_reinstall_while_dialog_is_visible(self):
         d = self.dialog
         self.assertEqual(d.choices(TARGET), (A, B))
-        d.installed["B"] = Install("sample.b", "B", "2", "Reader B", TARGET)
+        d.catalog.installed["B"] = Install("sample.b", "B", "2", "Reader B", TARGET)
         self.assertIsNone(d.confirm(B, TARGET, True))
 
     def test_only_one_cold_start_per_app(self):
@@ -116,7 +117,7 @@ class ReturnDialogTests(unittest.TestCase):
         stale = d.confirm(B, TARGET, True)
         self.assertEqual(d.complete(10, stale, TARGET, FIRST), ("start", B))
         fresh = Install("sample.b", "B", "2", "Reader B", TARGET)
-        d.installed["B"] = fresh
+        d.catalog.installed["B"] = fresh
         op = d.confirm(fresh, TARGET, True)
         self.assertEqual(d.complete(10, op, TARGET, SECOND), ("start", fresh))
         self.assertFalse(d.started(stale, 22))
@@ -138,7 +139,7 @@ class ReturnDialogTests(unittest.TestCase):
         a = d.confirm(A, TARGET, True)
         d.complete(10, a, TARGET, FIRST)
         self.assertTrue(d.ready(a, 21))
-        del d.installed["A"]
+        del d.catalog.installed["A"]
         self.assertIsNone(d.take(a, 21))
 
     def test_deadline_is_exclusive_and_does_not_move_on_ready(self):
@@ -186,16 +187,16 @@ class ReturnDialogTests(unittest.TestCase):
         self.assertTrue(d.started(b, 22))
         self.assertTrue(d.ready(a, 21))
         self.assertTrue(d.ready(b, 22))
-        d.block_package(A.package)
+        d.catalog.block_package(A.package)
         # A failed database save leaves the old entry on disk.
-        self.assertEqual(d.installed[A.app], A)
+        self.assertEqual(d.catalog.installed[A.app], A)
         self.assertIsNone(d.take(a, 21))
         self.assertEqual(d.choices(TARGET), (B,))
         self.assertIsNone(d.confirm(A, TARGET, True))
         self.assertEqual(d.take(b, 22), SECOND)
         self.assertIsNone(d.take(b, 22))
-        self.assertTrue(d.publish_install(A.package, "2", [(A.app, A.label, TARGET)]))
-        fresh = d.installed[A.app]
+        self.assertTrue(d.catalog.publish_install(A.package, "2", [(A.app, A.label, TARGET)]))
+        fresh = d.catalog.installed[A.app]
         self.assertIsNone(d.confirm(fresh, TARGET, True))  # Old process still running.
         del d.running[A.app]
         self.assertIsNotNone(d.confirm(fresh, TARGET, True))
@@ -203,17 +204,17 @@ class ReturnDialogTests(unittest.TestCase):
     def test_publish_is_atomic_and_requires_a_new_generation(self):
         d = self.dialog
         targets = [(B.app, B.label, TARGET)]
-        self.assertFalse(d.publish_install(B.package, "2", targets))
+        self.assertFalse(d.catalog.publish_install(B.package, "2", targets))
         b = d.confirm(B, TARGET, True)
         self.assertEqual(d.complete(10, b, TARGET, SECOND), ("start", B))
-        d.block_package(B.package)
+        d.catalog.block_package(B.package)
         self.assertFalse(d.started(b, 22))
-        self.assertFalse(d.publish_install(B.package, B.generation, targets))
-        self.assertFalse(d.publish_install(B.package, "2", targets + [("A", "A", TARGET)]))
+        self.assertFalse(d.catalog.publish_install(B.package, B.generation, targets))
+        self.assertFalse(d.catalog.publish_install(B.package, "2", targets + [("A", "A", TARGET)]))
         self.assertEqual(d.choices(TARGET), (A,))
-        self.assertTrue(d.publish_install(B.package, "2", targets))
+        self.assertTrue(d.catalog.publish_install(B.package, "2", targets))
         self.assertIsNone(d.confirm(B, TARGET, True))
-        fresh = d.installed["B"]
+        fresh = d.catalog.installed["B"]
         new = d.confirm(fresh, TARGET, True)
         self.assertEqual(d.complete(10, new, TARGET, SECOND), ("start", fresh))
 

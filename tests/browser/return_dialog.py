@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: MIT
 """In-memory system-side model for the synthetic app return tests.
 
-One object per authenticated login and browser lifetime. The fixture supplies
+Dialogs share an installation catalog across logins. The fixture supplies
 verified installations and non-reused instance IDs. No OS identity, IPC,
 browser integration, program launch or persistent storage is implemented.
 """
 from dataclasses import dataclass, field
 from itertools import count
+from weakref import WeakSet
 
 
 @dataclass(frozen=True)
@@ -33,35 +34,20 @@ class _Operation:
     data: bytes = field(default=b"", repr=False)
 
 
-class Dialog:
-    _numbers = count(1)
+class Installations:
+    """Shared installer facts, independent of user and browser lifetimes."""
 
-    def __init__(self, session: Session, browser: int, *, lifetime: int, clock):
-        if session.uid < 0 or session.generation <= 0 or browser <= 0:
-            raise ValueError("missing login or browser")
-        if lifetime <= 0:
-            raise ValueError("expected a positive lifetime in monotonic ticks")
-        self._clock = clock
-        self._lifetime = lifetime
-        self._session = session
-        self._browser = browser
+    def __init__(self):
         self.installed: dict[str, Install] = {}
-        self.running: dict[str, tuple[Install, int]] = {}
-        self._pending: dict[int, _Operation] = {}
+        self._dialogs = WeakSet()
         self._blocked: set[str] = set()
         self._retired: set[tuple[str, str]] = set()
-
-    def bindings(self):
-        """Test observer snapshot. Deliberately omit the return bytes."""
-        return {op: (pending.install, pending.instance)
-                for op, pending in self._pending.items()}
 
     def block_package(self, package):
         """Before replacing any files, revoke all choices for this package."""
         self._blocked.add(package)
-        for op, pending in list(self._pending.items()):
-            if pending.install.package == package:
-                self.cancel(op)
+        for dialog in self._dialogs:
+            dialog.revoke(package)
         for item in self.installed.values():
             if item.package == package:
                 self._retired.add((package, item.generation))
@@ -85,9 +71,40 @@ class Dialog:
     def choices(self, target):
         """Show only currently verified recipients for this exact destination."""
         return tuple(item for app, item in self.installed.items()
-                     if self._session and item.package not in self._blocked
+                     if item.package not in self._blocked
                      and item.app == app and item.target == target
                      and all((item.package, app, item.generation, item.label, target)))
+
+
+class Dialog:
+    _numbers = count(1)
+
+    def __init__(self, session: Session, browser: int, *, catalog: Installations, lifetime: int, clock):
+        if session.uid < 0 or session.generation <= 0 or browser <= 0:
+            raise ValueError("missing login or browser")
+        if lifetime <= 0:
+            raise ValueError("expected a positive lifetime in monotonic ticks")
+        self._clock = clock
+        self._lifetime = lifetime
+        self._session = session
+        self._browser = browser
+        self.catalog = catalog
+        self.running: dict[str, tuple[Install, int]] = {}
+        self._pending: dict[int, _Operation] = {}
+        catalog._dialogs.add(self)
+
+    def revoke(self, package):
+        for op, pending in list(self._pending.items()):
+            if pending.install.package == package:
+                self.cancel(op)
+
+    def choices(self, target):
+        return self.catalog.choices(target) if self._session else ()
+
+    def bindings(self):
+        """Test observer snapshot. Deliberately omit the return bytes."""
+        return {op: (pending.install, pending.instance)
+                for op, pending in self._pending.items()}
 
     def confirm(self, install, target, approved):
         """Confirm the exact installation shown in the dialog."""
@@ -118,7 +135,7 @@ class Dialog:
             return None
         item = pending.install
         expected = (item, pending.instance) if pending.instance else None
-        if self.installed.get(item.app) != item or self.running.get(item.app) != expected:
+        if item not in self.choices(item.target) or self.running.get(item.app) != expected:
             self.cancel(op)
             return None
         return pending
@@ -171,5 +188,12 @@ class Dialog:
         self._pending.pop(op, None)
 
     def logout(self):
-        self._pending.clear()
-        self._session = None
+        login = self._session
+        if login is None:
+            return
+        for dialog in list(self.catalog._dialogs):
+            if dialog._session == login:
+                dialog._pending.clear()
+                dialog.running.clear()
+                dialog._session = None
+                self.catalog._dialogs.discard(dialog)

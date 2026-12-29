@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from app_return_cases import CASES, Observation, check_case
-from return_dialog import Dialog, Session
+from return_dialog import Dialog, Installations, Session
 from test_return_dialog import A, B, TARGET, FIRST, SECOND
 
 
@@ -24,8 +24,9 @@ class Tab:
 class Flow:
     def __init__(self):
         self.tick = 0
-        self.dialog = Dialog(Session(1000, 1), 10, lifetime=10, clock=lambda: self.tick)
-        self.dialog.installed.update(A=A, B=B)
+        self.dialog = Dialog(Session(1000, 1), 10, catalog=Installations(),
+                             lifetime=10, clock=lambda: self.tick)
+        self.dialog.catalog.installed.update(A=A, B=B)
         self.dialog.running[A.app] = (A, 21)
         self.instances = count(22)
         self.labels = {21: "A1"}
@@ -130,16 +131,16 @@ class Flow:
                 for tab in self.tabs.values():
                     tab.operation = None
             case ["uninstall", app]:
-                d.block_package(d.installed[app].package)
+                d.catalog.block_package(d.catalog.installed[app].package)
             case ["install", app, "same", "ID", "and", "path"]:
-                item = d.installed[app]
-                if not d.publish_install(item.package, "2", [(app, item.label, item.target)]):
+                item = d.catalog.installed[app]
+                if not d.catalog.publish_install(item.package, "2", [(app, item.label, item.target)]):
                     return None
             case ["stop", app]:
                 _, instance = d.running.pop(app)
                 return Observation(timeline=("exited " + self.labels[instance],))
             case ["restart", app, "same", "installation"]:
-                item = d.installed[app]
+                item = d.catalog.installed[app]
                 instance = self.start(item)
                 d.running[app] = (item, instance)
                 return Observation(launches=("start " + app,), timeline=("started " + self.labels[instance],))
@@ -186,7 +187,7 @@ class ReturnFlowTests(unittest.TestCase):
         def revoke(op, instance):
             self.assertEqual(flow.dialog.running["B"], (B, instance))
             self.assertTrue(ready(op, instance))
-            flow.dialog.block_package(B.package)
+            flow.dialog.catalog.block_package(B.package)
             return True
 
         with patch.object(flow.dialog, "ready", revoke):
