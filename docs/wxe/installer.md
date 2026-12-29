@@ -283,7 +283,17 @@ reported the value missing. The unrelated value survived both steps.
 This covers identical data from two packages in the same registry view.
 
 For the [mixed-view check (#2691)](https://github.com/brianmayclone/anyos/issues/2691)
-set `Win64="no"` on the partner component,
+run `tests/compat/build-pe-msi-shared.sh OUTDIR` with an existing empty
+output directory. The script needs wixl, msiinfo, Clang and LLVM tools.
+It checks both packages' Component and Registry rows, builds four
+callers with the SOFTWARE control and claim diagnostics, and prints
+SHA-256 hashes. Put `shared.msi` and `partner.msi` at the root of C:
+on each of four disposable guests. Run one caller per guest. The first
+name in `shared-partner.exe` identifies the package installed first and
+the second identifies the package removed first. Read the full process
+exit code. All four should be zero when both removal orders work.
+
+To build the variants by hand, set `Win64="no"` on the partner component,
 still using `wixl -a x64` for both packages. The two writers then had
 Component attributes 256 (shared) and 0 (partner). The PE32+ caller used
 `-DTWO_PRODUCTS` and `-DORDER_MASK=1` to remove shared first or
