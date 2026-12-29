@@ -2340,7 +2340,7 @@ fn directory_entries<'a>(
     // Normalize before applying the shared getdents/getdents64 offset.
     [(".", 4, None), ("..", 4, None)].into_iter() // DT_DIR
         .chain(entries.iter()
-            .filter(|e| !matches!(e.name.as_str(), "." | ".."))
+            .filter(|e| !matches!(e.name.as_str(), "." | "..") && user_folders::listed(path, &e.name))
             .map(move |e| {
                 let name = if cases { case_names::shown(&e.name) } else { &e.name };
                 let ino = (name != e.name).then(|| linux_dirent_inode(path, &e.name));

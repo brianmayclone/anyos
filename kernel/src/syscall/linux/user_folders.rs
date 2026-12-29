@@ -8,13 +8,17 @@
 //!
 //! The account comes from the name and not from the caller. What a name leads
 //! to is the same for everybody, and the rights there decide who gets in.
+//!
+//! `/Users` itself shows a program only the folder of its account and `Shared`.
+//! Programs of root do not see it at all, such as the scripts of packages.
 use super::*;
 use crate::fs::vfs::tmpfs::Route;
 use alloc::{format, string::String, sync::Arc};
 use libuserdirs::{linux, Account};
 
 const HOMES: &str = "/home/lxe-";
-const USERS: &str = "/Users/";
+const USERS: &str = "/Users";
+const SHARED: &str = "Shared";
 
 fn account(uid: u16) -> Option<Account> {
     let user = crate::task::users::lookup_uid(uid)?;
@@ -29,22 +33,58 @@ fn owner(local: &str) -> Option<Account> {
     account(number)
 }
 
+/// The real place of a Linux name, if that is not in the Linux root.
+fn place(local: &str) -> Option<String> {
+    if below_users(local).is_some() { Some(local.into()) } else { real(local) }
+}
+
 /// The real place of a Linux name in one of the six folders.
 fn real(local: &str) -> Option<String> {
     linux::real(local, &owner(local)?)
 }
 
+/// What follows `/Users` in a Linux name or a real path, without the slash.
+fn below_users(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix(USERS)?;
+    if rest.is_empty() { Some(rest) } else { rest.strip_prefix('/') }
+}
+
 /// The Linux name of a real path in the folders of any account.
 fn shown(path: &str) -> Option<String> {
-    let name = path.strip_prefix(USERS)?.split('/').next()?;
+    let name = below_users(path)?.split('/').next().filter(|name| !name.is_empty())?;
     let own = current_account().filter(|own| own.name().eq_ignore_ascii_case(name));
     let account = own.or_else(|| crate::task::users::owner_of_home(name).and_then(account))?;
     linux::shown(path, &account)
 }
 
 fn current_account() -> Option<Account> {
-    let uid = crate::task::scheduler::current_thread_uid();
-    account(if uid == libuserdirs::LINUX_ADMIN { 0 } else { uid })
+    match crate::task::scheduler::current_thread_uid() {
+        0 => None,
+        libuserdirs::LINUX_ADMIN => account(0),
+        uid => account(uid),
+    }
+}
+
+/// Whether the caller finds this place below `/Users`. The settings of other
+/// programs stay out of it, as they can hold passwords.
+fn visible(rest: &str) -> bool {
+    let mut parts = rest.split('/');
+    let (name, inside) = (parts.next().unwrap_or(""), parts.next());
+    let Some(own) = current_account() else { return false };
+    if name.is_empty() || name.eq_ignore_ascii_case(SHARED) {
+        return true;
+    }
+    own.name().eq_ignore_ascii_case(name) && inside.is_none_or(|inside| !setting(inside))
+}
+
+fn setting(name: &str) -> bool {
+    name.starts_with('.') || name.eq_ignore_ascii_case("Library")
+}
+
+/// Whether a folder shows this entry. `folder` is a native name.
+pub(super) fn listed(folder: &str, name: &str) -> bool {
+    let Some(rest) = folder.strip_prefix(LXE_ROOTFS).and_then(below_users) else { return true };
+    visible(&if rest.is_empty() { String::from(name) } else { format!("{rest}/{name}") })
 }
 
 fn main_root(root: &str) -> bool {
@@ -53,12 +93,18 @@ fn main_root(root: &str) -> bool {
 
 /// Whether a native name can be one of these at all.
 pub(crate) fn in_home(path: &str) -> bool {
-    path.strip_prefix(LXE_ROOTFS).is_some_and(|local| local.starts_with(HOMES))
+    path.strip_prefix(LXE_ROOTFS).is_some_and(|local| local.starts_with(HOMES) || below_users(local).is_some())
 }
 
 /// Where the file system finds a native name below the Linux root.
 pub(super) fn route(root: &str, local: &str) -> Option<Route> {
-    let backing = main_root(root).then(|| real(local)).flatten()?;
+    if !main_root(root) {
+        return None;
+    }
+    if below_users(local).is_some_and(|rest| !visible(rest)) {
+        return Some(Route::Hidden);
+    }
+    let backing = place(local)?;
     Some(Route::Disk { backing, readonly: false, pin: Arc::new(()), _file: None })
 }
 
@@ -66,7 +112,11 @@ pub(super) fn route(root: &str, local: &str) -> Option<Route> {
 pub(super) fn behind(route: Route) -> Route {
     match route {
         Route::Disk { backing, readonly, pin, _file } => {
-            let real = backing.strip_prefix(LXE_ROOTFS).and_then(real);
+            let local = backing.strip_prefix(LXE_ROOTFS);
+            if local.and_then(below_users).is_some_and(|rest| !visible(rest)) {
+                return Route::Hidden;
+            }
+            let real = local.and_then(place);
             Route::Disk { backing: real.unwrap_or(backing), readonly, pin, _file }
         }
         other => other,
@@ -81,16 +131,21 @@ pub(super) fn one_name(local: &str) -> Option<String> {
 
 /// The native name below the Linux root for the real path of an open file.
 pub(super) fn opened_as(root: &str, path: &str) -> Option<String> {
-    main_root(root).then(|| shown(path)).flatten().map(|local| format!("{root}{local}"))
+    if !main_root(root) || below_users(path).is_none() {
+        return None;
+    }
+    let local = shown(path);
+    Some(format!("{root}{}", local.as_deref().unwrap_or(path)))
 }
 
 /// Whether other programs change what lies there. They do not know the caches
 /// of Linux names. `path` is a native name.
 pub(super) fn shared(path: &str) -> bool {
-    path.strip_prefix(LXE_ROOTFS).is_some_and(|local| real(local).is_some())
+    path.strip_prefix(LXE_ROOTFS).is_some_and(|local| place(local).is_some())
 }
 
-/// One of the six folders itself, which keeps its name.
+/// One of the six folders itself, which keeps its name, or a folder of an account.
 pub(super) fn fixed(path: &str) -> bool {
-    path.strip_prefix(LXE_ROOTFS).is_some_and(|local| owner(local).is_some_and(|account| linux::fixed(local, &account)))
+    let Some(local) = path.strip_prefix(LXE_ROOTFS) else { return false };
+    below_users(local).is_some_and(|rest| !rest.contains('/')) || owner(local).is_some_and(|account| linux::fixed(local, &account))
 }

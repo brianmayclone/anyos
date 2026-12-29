@@ -37,6 +37,8 @@ pub fn prepare(config: &LxeConfig, uid: u16, gid: u16) {
     if !close_home(config) {
         return;
     }
+    // The kernel shows the folder of the account there.
+    ensure_dir_recursive(&format!("{}/Users", config.rootfs));
     let home = format!("{}/home", config.rootfs);
     let owner = if uid == 0 { (ADMINISTRATOR, ADMINISTRATOR) } else { (uid, gid) };
     let own = format!("{home}/lxe-{uid}");

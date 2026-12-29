@@ -159,8 +159,28 @@ int main(int argc, char **argv) {
     // The disk knows only one spelling. Nothing may be lost by that.
     CHECK(put("uf-case", "small") && has("UF-CASE", "small") && listed(".", "uf-case") && !listed(".", "UF-CASE"));
     CHECK(open("UF-CASE", O_CREAT | O_EXCL | O_WRONLY, 0600) < 0 && errno == EEXIST);
-    // Only the own account. The rest of the folder belongs to other programs.
-    CHECK(open("/Users/uf-nobody/x", O_CREAT | O_WRONLY, 0600) < 0);
+    // Only the own account and the folder of all, without settings
+    CHECK(listed("/", "Users") && listed("/Users", argv[1]) && listed("/Users", "Shared"));
+    DIR *users = opendir("/Users");
+    for (struct dirent *e; users && (e = readdir(users));) {
+        snprintf(path, sizeof path, "/Users/%s", e->d_name);
+        CHECK(*e->d_name == '.' || !strcmp(e->d_name, argv[1]) || !strcmp(e->d_name, "Shared"));
+    }
+    if (users) closedir(users);
+    for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof path, "/Users/%s", (const char *[]){ "root", "brian", "strati", "uf-nobody" }[i]);
+        if (strcmp(path, real)) CHECK(gone(path) && mkdir(path, 0700));
+    }
+    CHECK(rename(real, "/Users/uf-other") && errno == EBUSY);
+    snprintf(path, sizeof path, "%s/.config", real);
+    CHECK(gone(path) && mkdir(path, 0700));
+    CHECK(put("/Users/Shared/uf-all", "all") && has("/Users/Shared/uf-all", "all") && !unlink("/Users/Shared/uf-all"));
+    snprintf(path, sizeof path, "%s/uf-more", real);
+    if (getuid() != 59999) {
+        // Anything else in the folder of the account keeps its name.
+        CHECK(!mkdir(path, 0700) && !chdir(path) && getcwd(name, sizeof name) && !strcmp(name, path));
+        CHECK(!chdir("..") && listed(".", "uf-more") && !listed(".", ".config") && !rmdir(path));
+    } else CHECK(mkdir(path, 0700));
     CHECK(!chdir("/"));
     int status = 1;
     pid_t child = fork();

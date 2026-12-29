@@ -95,7 +95,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_spawn_registers", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
-                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_thread_name",
+                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_user_folders", "linux_thread_name",
                 "linux_blocking_socket", "linux_connect_closed", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot",
@@ -919,6 +919,8 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                         check(b"failed: pthread_create" in out, "ended for another reason")
                 guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups" + (" few" if args.pressure else ""),
                              "waiting threads wake for every change")
+                guest.passes(b"USER FOLDERS PASS", "lxe run --user /opt/linux_user_folders root",
+                             "the folders of the account in the Linux home folder")
                 guest.passes(b"linux_thread_name OK", "lxe run /opt/linux_thread_name", "names of threads")
                 # An environment from before the service made the private folders.
                 if not args.pressure:

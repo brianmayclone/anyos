@@ -36,3 +36,19 @@ Older versions had these folders and the settings directly in `/`. The first sta
 newer version moves them. Programs of the administrator can still use the old names of
 the six folders, such as `/Documents/a.txt`: the kernel leads them to the new place as
 long as there is no such folder in `/`. The old names appear in no list.
+
+## Linux programs
+
+The kernel changes the names in `kernel/src/syscall/linux/user_folders.rs`, where the
+file system gets the name of a file. Programs keep `/home/lxe-UID/Downloads` in their
+working directory, in `/proc` and in links, also if they open `/Users/NAME/Downloads`
+or live in a sandbox. The rest of `/Users/NAME` keeps its name.
+
+- `/Users` shows only the folder of the own account and `Shared`. Names with a dot in
+  front and `Library` are left out, as settings of other programs can hold passwords.
+- Programs of root, such as the scripts of packages, do not see `/Users`.
+- The six folders cannot be removed or renamed (`EBUSY`).
+- `/home/lxe-UID` keeps empty folders with these names, so that lists show them.
+- Nothing in these folders goes into the caches of Linux names, because other programs
+  change them.
+- `A.txt` and `a.txt` are one file there, as everywhere on the volume.
