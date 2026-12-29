@@ -434,7 +434,34 @@ cargo check --offline --locked --target x86_64-unknown-linux-gnu -p forger -p fo
 cargo check --offline --locked --target wasm32-wasip1-threads -p forger --no-default-features --features native
 ```
 
-These checks cover compilation only. The keyboard test ran on anyOS.
+The keyboard test ran on anyOS. The Linux client and WebAssembly checks
+cover compilation only.
+
+#### Linux server backup and restart
+
+Build the same imported tree with `cargo build --offline --locked --target
+x86_64-unknown-linux-gnu -p forger_server`. In the private test copy we
+restricted the platform adapter to loopback and disabled broadcasts.
+The three save and file modules matched the compilation checks above.
+
+Give each case a fresh home and index one world named `Fixture`. Start
+`forger-server --world=Fixture --port=25479` twice per home, keeping
+the files between starts. For each successful start, send `--after=1
+--tell=save` and then `--after=1 --tell=stop` from the same home.
+
+On 29 December 2026 both starts exited 1 for each of five format 1
+backup failures. The backup path held a directory with a sentinel, a
+32-byte prefix, an empty file or a file with mode 000. In the fifth case
+the path was free but the world directory had mode 0555. Each attempt
+left the 69-byte source and existing backup contents intact. The separate
+format 4294967298 case also exited 1 twice and kept all 53 bytes.
+
+With a free writable path the server kept an exact copy of the format 1
+world. With a valid earlier backup (seed 72) it preserved that copy while
+converting the seed 71 world. The format 2 control created no backup.
+All six successful starts exited 0. Each saved world contained the
+format 2 edit `-3,68,2,1;` and matched its own first save byte for byte
+after the second stop. These were separate processes on one host.
 
 #### Terrain, trees and ground cover
 
