@@ -2553,12 +2553,12 @@ impl ExFatFs {
         &mut self,
         path: &str,
         change: TimeUpdate,
-        checked_permissions: (u16, u16, u16),
+        checked_permissions: Option<(u16, u16, u16)>,
     ) -> Result<FileTimes, FsError> {
         self.patch_metadata(path, |entry, found| {
             // Revalidate the caller's ownership / access check while holding
             // the volume lock, before touching the directory entry.
-            if checked_permissions != (found.uid, found.gid, found.mode) {
+            if checked_permissions.is_some_and(|checked| checked != (found.uid, found.gid, found.mode)) {
                 return Err(FsError::PermissionDenied);
             }
             if !timestamps::apply(entry, change) {

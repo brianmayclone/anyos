@@ -44,6 +44,8 @@ pub(crate) mod follow_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod home_links_test;
 #[cfg(feature = "kunit")]
+pub(crate) mod open_change_test;
+#[cfg(feature = "kunit")]
 pub(crate) mod rename_new_test;
 mod rename_ways;
 pub(crate) use rename_ways::rename_new;
@@ -2475,7 +2477,7 @@ pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescript
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> {
     let _internal = enter::Internal::begin();
-    truncate_backing(path, size)
+    truncate_backing(path, size, None)
 }
 /// Whether this is the volume that the system runs from
 pub(crate) fn system_volume(fs: &ExFatFs) -> bool {
@@ -6475,19 +6477,37 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
-    links::following(path, |path| truncate_backing(path, new_size))
+    links::following(path, |path| truncate_backing(path, new_size, None))
 }
 
-fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+/// An open file, and the name it had when somebody began to change it by name.
+#[derive(Clone, Copy)]
+struct Opened<'a> {
+    slot: FileDescriptor,
+    name: &'a str,
+}
+
+impl Opened<'_> {
+    /// Whether the name is still the one of this file. Holds as long as the
+    /// caller has the gate of the name, a rename or removal needs it, too.
+    fn check(&self) -> Result<(), FsError> {
+        let named = |file: &OpenFile| !file.path_retired && file.path == self.name;
+        let vfs = vfs_lock();
+        let file = vfs.as_ref().and_then(|state| state.open_files.get(self.slot as usize)?.as_ref()).ok_or(FsError::BadFd)?;
+        if named(file) { Ok(()) } else { Err(FsError::NotFound) }
+    }
+}
+
+fn truncate_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(), FsError> {
     #[cfg(target_arch = "x86_64")]
     mapped::finish(path);
-    resize_backing(path, new_size)?;
+    resize_backing(path, new_size, opened)?;
     #[cfg(target_arch = "x86_64")]
     file_pages::truncated(path, new_size);
     Ok(())
 }
 
-fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(), FsError> {
     // Flush every open writer's append buffer for this path BEFORE mutating the
     // directory entry / FAT chain — exactly as rename/stat/read_at already do.
     // Without this, a writer that still holds an unflushed append buffer (with a
@@ -6499,6 +6519,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
         = prepare_detached_stat(path, true)
     {
         let _gate = extent::gate(path);
+        opened.map_or(Ok(()), |opened| opened.check())?;
         extent::settle(path)?;
         // Resolve the current directory entry even after rename. Large
         // zero-fill writes must not hold the global VFS lock.
@@ -6573,6 +6594,11 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     root.truncate(inode, new_size)
 }
 
+fn moved(slot: FileDescriptor, old: &str) -> bool {
+    vfs_lock().as_ref().and_then(|state| state.open_files.get(slot as usize)?.as_ref())
+        .is_some_and(|file| !file.path_retired && file.path != old)
+}
+
 /// Resize an open file description.
 pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.truncate(new_size); }
@@ -6601,15 +6627,25 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
             let object = file.path.clone();
             drop(vfs);
             protected::descriptor(slot_id)?;
-            return truncate_backing(&object, new_size);
+            return truncate_backing(&object, new_size, None);
         }
         (file.path.clone(), file.fs_id, file.mount_pin.clone())
     };
 
-    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
     if matches!(fs_id, 3 | 6) {
-        return Ok(()); // Already updated all matching descriptions.
+        // Opening it for writing gave the right to do this, whatever the
+        // program may do with names. The path is that on the volume, and all
+        // descriptions are updated there.
+        protected::descriptor(slot_id)?;
+        let _internal = enter::Internal::begin();
+        let opened = Some(Opened { slot: slot_id, name: &path });
+        return match links::following(&path, |path| truncate_backing(path, new_size, opened)) {
+            // It has another name since.
+            Err(FsError::NotFound) if moved(slot_id, &path) => ftruncate_to(slot_id, new_size),
+            result => result,
+        };
     }
+    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
 
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -7661,13 +7697,33 @@ pub(crate) fn set_times(
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::set_times(&drive, path, rest, change);
     }
-    with_attributes(path, |path| set_stored_times(path, change, checked_permissions))
+    with_attributes(path, |path| set_stored_times(path, change, Some(checked_permissions), None))
+}
+
+/// The same for a file that is open for writing. This is the right to do it,
+/// whoever owns the file, but never for one that has taken its name since.
+pub(crate) fn set_open_times(slot: FileDescriptor, change: TimeUpdate) -> Result<FileTimes, FsError> {
+    if !opened_for_writing(slot) {
+        return Err(FsError::PermissionDenied);
+    }
+    let path = {
+        let vfs = vfs_lock();
+        let file = vfs.as_ref().and_then(|state| state.open_files.get(slot as usize)?.as_ref()).ok_or(FsError::BadFd)?;
+        if file.path_retired { return Err(FsError::NotFound); }
+        if !matches!(file.fs_id, 3 | 6) { return Err(FsError::NotSupported); }
+        file.path.clone()
+    };
+    protected::descriptor(slot)?;
+    let _internal = enter::Internal::begin();
+    let opened = Some(Opened { slot, name: &path });
+    links::following(&path, |path| set_stored_times(path, change, None, opened))
 }
 
 fn set_stored_times(
     path: &str,
     change: TimeUpdate,
-    checked_permissions: (u16, u16, u16),
+    checked_permissions: Option<(u16, u16, u16)>,
+    opened: Option<Opened>,
 ) -> Result<FileTimes, FsError> {
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false)
@@ -7680,6 +7736,8 @@ fn set_stored_times(
     // A later close must not overwrite an explicit mtime with the timestamp
     // of an earlier buffered write. No global VFS lock during disk I/O.
     sync_open_exfat_path(path, Reach::Others)?;
+    let _gate = opened.is_some().then(|| extent::gate(path));
+    opened.map_or(Ok(()), |opened| opened.check())?;
     let times = driver.lock_inner().set_times(&relative, change, checked_permissions)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {

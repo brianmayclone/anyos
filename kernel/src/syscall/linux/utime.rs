@@ -73,9 +73,7 @@ fn decode(ptr: u64, layout: Layout, time32: bool) -> Result<[(i64, i64); 2], i32
     Ok(result)
 }
 
-/// The path, and whether it is outside of the files of Linux. Then a native
-/// program has handed over the open file.
-fn target(dirfd: i32, path_ptr: u64, flags: u64) -> Result<(String, bool), i32> {
+fn target(dirfd: i32, path_ptr: u64, flags: u64) -> Result<String, i32> {
     let path = if path_ptr == 0 {
         if dirfd == LINUX_AT_FDCWD {
             return Err(EFAULT);
@@ -98,12 +96,7 @@ fn target(dirfd: i32, path_ptr: u64, flags: u64) -> Result<(String, bool), i32> 
         let fd = crate::task::scheduler::current_fd_get(dirfd as u32).ok_or(EBADF)?;
         let base = match fd.kind {
             FdKind::File { global_id } => {
-                let base = vfs::path_for_times(global_id, !path.is_empty()).map_err(fs_errno)?;
-                if path_ptr == 0 && !linux_path_under_rootfs(&current_linux_rootfs(), &base) {
-                    // As good as the owner, but only for this one file.
-                    return if vfs::opened_for_writing(global_id) { Ok((base, true)) } else { Err(EPERM) };
-                }
-                base
+                vfs::path_for_times(global_id, !path.is_empty()).map_err(fs_errno)?
             }
             FdKind::LinuxPath { id } if path_ptr != 0 => {
                 opath::attached_path(id, !path.is_empty())?
@@ -121,7 +114,29 @@ fn target(dirfd: i32, path_ptr: u64, flags: u64) -> Result<(String, bool), i32> 
     if !linux_path_under_rootfs(&current_linux_rootfs(), &translated) {
         return Err(EOPNOTSUPP);
     }
-    Ok((linux_resolve_translated_path(&translated, follow, false)?, false))
+    linux_resolve_translated_path(&translated, follow, false)
+}
+
+fn fields(values: [(i64, i64); 2]) -> Result<TimeUpdate, i32> {
+    let now = crate::time::wall_clock_unix_ns();
+    let mut fields = [None; 2];
+    for (field, (sec, ns)) in fields.iter_mut().zip(values) {
+        let (sec, ns) = match ns {
+            OMIT => continue,
+            NOW => ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as i64),
+            _ => (sec, ns),
+        };
+        *field = Some((u32::try_from(sec).map_err(|_| EOVERFLOW)?, ns as u32));
+    }
+    Ok(TimeUpdate { atime: fields[0].map(|(s, _)| s), mtime: fields[1] })
+}
+
+/// An open file outside of the folders of Linux: a native program has handed
+/// it over, and says with that what may be done with this one file.
+fn handed_over(dirfd: i32) -> Option<u32> {
+    let FdKind::File { global_id } = crate::task::scheduler::current_fd_get(u32::try_from(dirfd).ok()?)?.kind else { return None };
+    let path = vfs::path_for_times(global_id, false).ok()?;
+    (!linux_path_under_rootfs(&current_linux_rootfs(), &path)).then_some(global_id)
 }
 
 fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: bool) -> u64 {
@@ -135,6 +150,12 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
     if values.iter().all(|v| v.1 == OMIT) {
         return 0;
     }
+    if let Some(file) = (path == 0 && flags == 0).then(|| handed_over(dirfd)).flatten() {
+        return match fields(values) {
+            Ok(change) => vfs::set_open_times(file, change).map_or_else(linux_fs_err, |_| 0),
+            Err(e) => linux_err(e),
+        };
+    }
     // futimens uses a NULL path. A tmpfs handle can outlive its name,
     // so the inode must be the authority even after unlink or replacement.
     let ram = if path == 0 && flags == 0 && dirfd >= 0 {
@@ -143,7 +164,6 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
             _ => None,
         }
     } else { None };
-    let mut handed_over = false;
     let (path, st) = if let Some((id, handle)) = &ram {
         let visible = vfs::get_fd_path(*id).ok().filter(|name| {
             vfs::tmpfs::node(name).is_some_and(|node| alloc::sync::Arc::ptr_eq(&node, &handle.node))
@@ -154,10 +174,7 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
         (visible, handle.node.stat())
     } else {
         let name = match target(dirfd, path, flags) {
-            Ok((name, foreign)) => {
-                handed_over = foreign;
-                name
-            }
+            Ok(p) => p,
             Err(e) => return linux_err(e),
         };
         match vfs::lstat(&name) {
@@ -166,7 +183,7 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
         }
     };
     let uid = crate::task::scheduler::current_thread_uid();
-    if uid != 0 && uid != st.uid && !handed_over {
+    if uid != 0 && uid != st.uid {
         if !values.iter().all(|v| v.1 == NOW) {
             return linux_err(EPERM);
         }
@@ -176,22 +193,9 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
         }
     }
 
-    let now = crate::time::wall_clock_unix_ns();
-    let mut fields = [None; 2];
-    for (field, (sec, ns)) in fields.iter_mut().zip(values) {
-        let (sec, ns) = match ns {
-            OMIT => continue,
-            NOW => ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as i64),
-            _ => (sec, ns),
-        };
-        let Ok(seconds) = u32::try_from(sec) else {
-            return linux_err(EOVERFLOW);
-        };
-        *field = Some((seconds, ns as u32));
-    }
-    let change = TimeUpdate {
-        atime: fields[0].map(|(s, _)| s),
-        mtime: fields[1],
+    let change = match fields(values) {
+        Ok(change) => change,
+        Err(e) => return linux_err(e),
     };
     let checked = (st.uid, st.gid, st.mode);
     let result = match (&ram, path.as_deref()) {
