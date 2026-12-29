@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: MIT
+"""In-memory system-side model for the synthetic app return tests.
+
+One object per authenticated login and browser lifetime. The fixture supplies
+verified installations and non-reused instance IDs. No OS identity, IPC,
+browser integration, program launch or persistent storage is implemented.
+"""
+from dataclasses import dataclass, field
+from itertools import count
+
+
+@dataclass(frozen=True)
+class Session:
+    uid: int
+    generation: int
+
+
+@dataclass(frozen=True)
+class Install:
+    package: str
+    app: str
+    generation: str
+    label: str
+    target: str
+
+
+@dataclass
+class _Operation:
+    install: Install
+    instance: int | None
+    phase: str = "confirmed"
+    data: bytes = field(default=b"", repr=False)
+
+
+class Dialog:
+    _numbers = count(1)
+
+    def __init__(self, session: Session, browser: int):
+        if session.uid < 0 or session.generation <= 0 or browser <= 0:
+            raise ValueError("missing login or browser")
+        self._session = session
+        self._browser = browser
+        self.installed: dict[str, Install] = {}
+        self.running: dict[str, tuple[Install, int]] = {}
+        self._pending: dict[int, _Operation] = {}
+
+    def choices(self, target):
+        """Show only currently verified recipients for this exact destination."""
+        return tuple(item for app, item in self.installed.items()
+                     if self._session and item.app == app and item.target == target
+                     and all((item.package, app, item.generation, item.label, target)))
+
+    def confirm(self, install, target, approved):
+        """Confirm the exact installation shown in the dialog."""
+        if approved is not True or install not in self.choices(target):
+            return None
+        live = self.running.get(install.app)
+        if live and (live[0] != install or live[1] <= 0):
+            return None
+        op = next(self._numbers)
+        self._pending[op] = _Operation(install, live[1] if live else None)
+        return op
+
+    def _current(self, op, phase):
+        pending = self._pending.get(op)
+        if not pending or pending.phase != phase:
+            return None
+        item = pending.install
+        expected = (item, pending.instance) if pending.instance else None
+        if self.installed.get(item.app) != item or self.running.get(item.app) != expected:
+            self.cancel(op)
+            return None
+        return pending
+
+    def complete(self, browser, op, target, data):
+        if browser != self._browser:
+            return None
+        pending = self._current(op, "confirmed")
+        if not pending:
+            return None
+        if pending.install.target != target or not isinstance(data, bytes):
+            self.cancel(op)
+            return None
+        if pending.instance is None and any(
+                other.phase == "starting" and other.install == pending.install
+                for other in self._pending.values()):
+            self.cancel(op)
+            return None
+        pending.data = data
+        pending.phase = "bound" if pending.instance else "starting"
+        return ("activate" if pending.instance else "start", pending.install)
+
+    def started(self, op, instance):
+        """Only the trusted launcher reports the instance it actually created."""
+        pending = self._current(op, "starting")
+        if not pending:
+            return False
+        if instance <= 0 or any(i == instance for _, i in self.running.values()):
+            self.cancel(op)
+            return False
+        self.running[pending.install.app] = (pending.install, instance)
+        pending.instance = instance
+        pending.phase = "bound"
+        return True
+
+    def ready(self, op, instance):
+        pending = self._current(op, "bound")
+        if not pending or pending.instance != instance:
+            return False
+        pending.phase = "ready"
+        return True
+
+    def take(self, op, instance):
+        pending = self._current(op, "ready")
+        if not pending or pending.instance != instance:
+            return None
+        return self._pending.pop(op).data
+
+    def cancel(self, op):
+        self._pending.pop(op, None)
+
+    def logout(self):
+        self._pending.clear()
+        self._session = None

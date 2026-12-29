@@ -1556,6 +1556,20 @@ missing callback.
 See the [application return proposal](app-return.md) for callers, ownership
 and additional guest checks.
 
+Run `python3 -B tests/browser/test_return_dialog.py -v` for the
+[system dialog model](return_dialog.py) (#2760). The fixture supplies
+verified installations and unique instance identities for one login
+and browser. Each confirmation binds the displayed installation and
+any running instance. A cold choice produces a start request only on
+return. The launcher reports the new instance before it can signal
+readiness. Taking the bytes consumes the operation even if the reply
+is lost.
+
+The caller must cancel on expiry, tab closure or launch failure and
+invalidate affected operations before changing an installation. The
+model has no timer, visual dialog or live delivery channel. Tab and
+navigation checks remain with the browser.
+
 ## Desktop scale and responsive image measurements (#2763)
 
 Run `python3 -B tests/browser/test_density.py -v` for the local fixture
