@@ -812,6 +812,7 @@ pub fn detach_child(parent_tid: u32, child_tid: u32) -> u32 {
     if let Some(sched) = guard.as_mut() {
         if let Some(thread) = sched.thread_by_tid_mut(child_tid) {
             if thread.parent_tid == parent_tid {
+                thread.parent_poll_tid = 0;
                 thread.parent_tid = 0;
                 return 0;
             }

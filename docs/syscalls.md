@@ -51,6 +51,14 @@ any child, nonblocking `waitpid` returns `0xFFFFFFFE` if children remain
 but none has exited, or `0xFFFFFFFF` if there are no children left to
 wait for. Neither result writes a child TID.
 
+A native parent can register for a child's exit before a fault by blocking
+in `waitpid` or polling a running child. A nonblocking any-child wait
+that returns `0xFFFFFFFE` registers all its live child processes.
+The parent can collect a fault status (`128 + signal`) once, even after
+the normal cleanup interval for detached processes. A poll by another
+thread does not register the parent. This applies to native user processes
+and excludes shared-address-space threads and unwatched helpers.
+
 For `task_limit`, operation 0 returns the current ceiling, or `u32::MAX` when unlimited.
 Operations 1 and 2 return the group's live task count and denied creations,
 both zero outside a group. Operation 3 enters a child group with the requested

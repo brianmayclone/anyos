@@ -367,18 +367,39 @@ impl super::Scheduler {
         true
     }
 
-    /// Tell a Linux parent about the crash, or detach the dead thread.
+    /// Keep the raw fault status only for a native parent that registered
+    /// before the fault. The ordinary wait paths consume it exactly once.
+    fn native_crash_waited(&self, idx: usize) -> bool {
+        use crate::task::abi::AbiPersonality::AnyOs;
+        let child = &self.threads[idx];
+        let parent = child.parent_tid;
+        if !child.is_user || child.abi != AnyOs || child.pd_shared || child.unwatched_helper
+            || parent == 0 || (child.parent_poll_tid != parent && child.exit_waiter_tid != Some(parent))
+        {
+            return false;
+        }
+        self.find_idx(parent).is_some_and(|i| {
+            let t = &self.threads[i];
+            t.is_user && t.abi == AnyOs && t.state != ThreadState::Terminated
+        })
+    }
+
+    fn detach_crashed(&mut self, idx: usize) {
+        let thread = &mut self.threads[idx];
+        thread.exit_waiter_tid = None;
+        thread.retain_exit_status = false;
+        thread.parent_poll_tid = 0;
+        thread.parent_tid = 0;
+    }
+
     fn report_crash(&mut self, idx: usize, code: u32) {
         let waiter = self.threads[idx].exit_waiter_tid;
-        if self.publish_linux_crash(idx, code) {
+        if self.publish_linux_crash(idx, code) || self.native_crash_waited(idx) {
             if let Some(waiter) = waiter {
                 self.wake_thread_inner(waiter);
             }
         } else {
-            let thread = &mut self.threads[idx];
-            thread.exit_waiter_tid = None;
-            thread.retain_exit_status = false;
-            thread.parent_tid = 0;
+            self.detach_crashed(idx);
         }
     }
 
@@ -659,10 +680,8 @@ fn terminate_same_pd_threads_for_fault(
         }
         sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
         // A worker can crash the process. Its status belongs to the leader.
-        if !sched.publish_linux_crash(idx, code) {
-            sched.threads[idx].exit_waiter_tid = None;
-            sched.threads[idx].retain_exit_status = false;
-            sched.threads[idx].parent_tid = 0;
+        if !sched.publish_linux_crash(idx, code) && !sched.native_crash_waited(idx) {
+            sched.detach_crashed(idx);
         }
         if let Some(waiter_tid) = waiter {
             sched.wake_thread_inner(waiter_tid);
@@ -1121,9 +1140,9 @@ pub extern "C" fn bad_rsp_recovery() -> ! {
                         sched.wake_thread_inner(waiter_tid);
                     }
                     sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-                    sched.threads[idx].exit_waiter_tid = None;
-                    sched.threads[idx].retain_exit_status = false;
-                    sched.threads[idx].parent_tid = 0;
+                    if !sched.native_crash_waited(idx) {
+                        sched.detach_crashed(idx);
+                    }
                     killed_thread = true;
                 }
             }

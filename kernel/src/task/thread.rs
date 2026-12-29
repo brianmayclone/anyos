@@ -324,6 +324,9 @@ pub struct Thread {
     /// Prevent automatic reaping even when no blocking waiter exists.
     /// Used by non-blocking `WNOHANG` polling so exit status remains observable.
     pub retain_exit_status: bool,
+    /// Native parent that polled this child. A poll by an unrelated TID sets
+    /// retain_exit_status, but does not register the parent for a fault exit.
+    pub parent_poll_tid: u32,
     /// A helper that answers through a pipe. Nobody asks for its exit status, so
     /// it does not keep its kernel stack for a waiter.
     pub unwatched_helper: bool,
@@ -720,6 +723,7 @@ impl Thread {
             exit_code: None,
             exit_waiter_tid: None,
             retain_exit_status: false,
+            parent_poll_tid: 0,
             unwatched_helper: false,
             keeps_services: false,
             is_user: false,
