@@ -562,11 +562,12 @@ int wxe_draw_caret(Handle h, int x, int y, int width, int height, int gray) {
   s->dc.dirty = 1;
   return wxe_dc_present(h);
 }
+static int present_fitted(Handle id);
 EXPORT int GdiFlush(void) {
   int ok = 1;
   for (unsigned i = 0; i < SURFACES; ++i) {
     Handle id = __atomic_load_n(&surfaces[i].owner, __ATOMIC_ACQUIRE);
-    if (id && id != UINTPTR_MAX && is_display_dc(id) && !wxe_dc_present(id))
+    if (id && id != UINTPTR_MAX && is_display_dc(id) && !present_fitted(id))
       ok = 0;
   }
   return ok;
@@ -613,14 +614,7 @@ void wxe_dc_fit(Handle id) {
   Rect bounds;
   if (context(id) && GetClientRect(id, &bounds)) resize_display_dc(id, bounds, 0);
 }
-// A program can also draw after a new size without BeginPaint. A window that
-// has no pixels yet gets them with its first drawing.
-static void fit_to_window(Handle id) {
-  Context *d = context(id);
-  Rect bounds;
-  if (d && d->selected[BITMAP]->image.bits && GetClientRect(id, &bounds))
-    resize_display_dc(id, bounds, 1);
-}
+#include "gdi_kept.h"
 EXPORT int SaveDC(Handle);
 EXPORT int RestoreDC(Handle, int);
 EXPORT int IntersectClipRect(Handle, int, int, int, int);
@@ -659,11 +653,11 @@ EXPORT int ReleaseDC(Handle window, Handle id) {
       return 0;
     // Desktop and message-only window DCs own no pixels to publish.
     Handle surface = window == 1 ? 0 : WxeGetSurface(window);
-    int ok = surface ? wxe_dc_present(surface) : window == 1 || IsWindow(window);
+    int ok = surface ? present_fitted(surface) : window == 1 || IsWindow(window);
     release_context(&contexts[i]);
     return ok;
   }
-  return window && id && WxeGetSurface(window) == id && wxe_dc_present(id);
+  return window && id && WxeGetSurface(window) == id && present_fitted(id);
 }
 // Kernels predating VREFRESH return zero. Use the nominal anyOS virtual
 // desktop cadence only then. A zero rate breaks frame-time calculations.
@@ -1341,6 +1335,7 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
       !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
       dw <= 0 || dh <= 0)
     return 0;
+  if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
   int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
@@ -1411,6 +1406,7 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   if (alpha >= 0 && (src_mono || dst_mono))
     return 0;
   if (!target) return draws_nothing(id);
+  if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
   int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);

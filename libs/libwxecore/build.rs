@@ -127,7 +127,7 @@ fn main() {
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
     for part in [
-        "pending", "mapping", "shapes", "curves", "frames", "raster", "wgl", "text", "large_text",
+        "pending", "kept", "mapping", "shapes", "curves", "frames", "raster", "wgl", "text", "large_text",
         "draw_ex", "ellipsis", "selected", "font_files", "mono_metrics", "ext_text", "record",
         "dib_brush", "record_text", "extra", "rop", "layered", "unseen",
     ] {

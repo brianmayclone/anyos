@@ -18,6 +18,7 @@ static void queue_frame(unsigned i) {
 }
 
 int wxe_dc_present(Handle);
+static int present_fitted(Handle id);
 // Only the calling thread's pending slots. A released or resized surface
 // can already be clean and a destroyed slot may now belong to another UI.
 void wxe_present_pending(void) {
@@ -37,7 +38,7 @@ void wxe_present_pending(void) {
       Surface *s = &surfaces[i];
       Handle id = __atomic_load_n(&s->owner, __ATOMIC_ACQUIRE);
       if (id && id != UINTPTR_MAX && __atomic_load_n(&s->writer, __ATOMIC_ACQUIRE) == tid &&
-          s->dc.dirty && is_display_dc(id) && !wxe_dc_present(id))
+          s->dc.dirty && is_display_dc(id) && !present_fitted(id))
         queue_frame(i);
     }
   }

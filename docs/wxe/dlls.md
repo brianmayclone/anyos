@@ -344,6 +344,22 @@ exited zero, all 39 screen areas matched and the BLIT counter again
 reached 22. The desktop reported four stalls of 481–814 ms. This run
 checks content and ordering only. It does not measure frame latency.
 
+### A window that grows under a kept DC (#2804)
+
+The kernel only takes a frame that has the present size of its window. A
+program that keeps the DC of a window and never calls `BeginPaint` used to
+keep the old size too, so every later frame was refused. A copy that reaches
+beyond the stored pixels, and a refused frame, now fit them to the client
+area first. A thread that presents under the lock of the window, as DXGI does,
+still loses that one frame and fits the next. A minimized window keeps its pixels. SDL draws like this, and so
+does the loading window of Steam.
+
+[windows_kept_dc.c](../../tests/compat/windows_kept_dc.c) removes the frame of
+a window, whose client area then grows to 700×440, and copies two pictures.
+[windows_kept_dc.py](../../tests/compat/windows_kept_dc.py) checks the screen.
+Without the change both pictures were missing at all four points. The probe
+covers PE32+ only.
+
 ## Layering
 
 ```text

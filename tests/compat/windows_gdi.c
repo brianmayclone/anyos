@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #define WXE_HOST_TEST
 // The raster fixture calls the color callback using the host C ABI.
 #if !defined(_WIN32) && !defined(__stdcall)
@@ -160,17 +161,20 @@ static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param)
   assert(!strcmp(out.device, "\\\\.\\DISPLAY1") && out.info.flags == 1);
   return 1;
 }
+static Rect client = {0, 0, 6, 4};
 int GetClientRect(Handle id, Rect *out) {
   assert(id == visible || id == child_dc_id || id == sibling || id == LAYERED);
-  *out = id == LAYERED ? (Rect){0, 0, 2, 1} : (Rect){0, 0, 6, 4};
+  *out = id == LAYERED ? (Rect){0, 0, 2, 1} : client;
   return 1;
 }
 int SetDIBitsToDevice(Handle id, int x, int y, unsigned w, unsigned h, int sx,
                       int sy, unsigned first, unsigned n, const void *bits,
                       const Header *info, unsigned usage) {
   assert((id == 42 || id == 43) && !x && !y && !sx && !sy && !first && !usage);
-  assert(w == 6 && h == 4 && n == h && info->width == 6 && info->height == -4 &&
-         info->depth == 32);
+  assert(n == h && info->width == (int)w && info->height == -(int)h && info->depth == 32);
+  // Like the kernel, which takes no picture smaller than the window.
+  if ((int)w < client.right || (int)h < client.bottom) return 0;
+  assert((int)w == client.right && (int)h == client.bottom);
   assert(((const Color *)bits)[0] == (id == 42 ? 0xff0000 : 0x563412));
   frames++;
   return h;
@@ -313,7 +317,36 @@ static void test_layered(void) {
   assert(!UpdateLayeredWindow(visible, 0, NULL, extent, dc, origin, 0, blend, 2) && error == 87);
   assert(DeleteDC(dc) && DeleteObject(bitmap));
 }
+// The window grows while the program keeps its DC. Threads that present under
+// the lock of the window lose one frame, the others bring it to the new size.
+static void test_grown_window(void) {
+  int w, h, pitch;
+  Handle dc = GetDC(visible);
+  wxe_dc_fit(dc);
+  assert(FillRect(dc, &(Rect){0, 0, 6, 4}, GetStockObject(0)) && SetPixel(dc, 0, 0, 255) == 255);
+  frames = 0;
+  client = (Rect){0, 0, 9, 7};
+  alarm(5); // a second lock by the same thread would never return
+  void *token = wxe_begin_present(dc);
+  assert(token && !wxe_dc_present(dc) && !frames);
+  wxe_end_present(token);
+  alarm(0);
+  assert(GdiFlush() && frames == 1 && wxe_dc_pixels(dc, &w, &h, &pitch) && w == 9 && h == 7);
+  assert(GetPixel(dc, 5, 3) == 0xffffff);
+  // A copy beyond the old size reaches the new part of the window at once.
+  client = (Rect){0, 0, 12, 7};
+  assert(StretchBlt(dc, 0, 0, 12, 7, dc, 5, 3, 1, 1, SRCCOPY) && GetPixel(dc, 11, 6) == 0xffffff);
+  assert(SetPixel(dc, 0, 0, 255) == 255 && ReleaseDC(visible, dc) && frames == 2);
+  client = (Rect){0}; // minimized
+  wxe_dc_dirty(dc);
+  assert(BitBlt(dc, 12, 0, 1, 1, dc, 0, 0, SRCCOPY) && GetPixel(dc, 11, 6) == 0xffffff);
+  client = (Rect){0, 0, 6, 4};
+  wxe_gdi_destroy(visible);
+  frames = 0;
+  assert(!pixels);
+}
 int main(void) {
+  test_grown_window();
   test_layered();
   test_shapes();
   test_text_collisions();
