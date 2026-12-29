@@ -76,7 +76,28 @@ also passed the length, content, terminator and guard checks.
 PE32 handles the kernel32 path locally in `provider_filename` in
 `win32/runtime.c`, which sets error 122 on truncation. All six programs
 still failed the zero-exit check. The guest logged a separate 948 ms
-desktop stall. Other DLLs and non-ASCII paths remain untested here.
+desktop stall. Other DLLs remain untested here.
+
+### Windows-1252 executable names
+
+Build with `bash tests/compat/build-pe-module-path.sh DIRECTORY ansi`.
+Install `ansi32.exe` and `ansi64.exe` in `/System/bin` and place copies at
+`C:\grün€32.exe` and `C:\grün€64.exe` respectively. Run each ASCII-named
+parent with WXE. It starts the matching copy via `CreateProcessW` with
+the command line `probe.exe #` and returns the child's exit code.
+
+On 29 December 2026 both children started on a fresh offline 0.6.8375
+overlay of `6fe6ecbe7f40`. Each checked code page 1252 and the full
+UTF-16 image path. Both the null handle and the explicit image base
+returned the correct prefixes, lengths and NULs without touching the
+guard at every capacity from 1 through 15. A returned bytes 0xFC and 0x80
+for ü and € respectively. W returned U+00FC and U+20AC.
+
+PE32 returned 170 and PE32+ returned 255. Every short capacity retained
+the old error for W in both widths and A in PE32+. PE32 A set 122.
+The six ASCII controls repeated 170/255, 2/3 and 10/255. All eight
+programs failed the zero-exit check. A separate 434 ms desktop stall
+was logged. This covers single-byte encodable characters only.
 
 ## Retained window DC and BitBlt
 

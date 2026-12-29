@@ -283,6 +283,9 @@ On anyOS 0.6.8375 a [path lookup starting with one character](wxe/dlls.md#trunca
 For [explicit module handles](wxe/dlls.md#executable-and-kernel32-handles),
 PE32 reported error 122 on every truncated kernel32 path in both APIs
 and on truncated EXE paths in A only. PE32+ retained the prior error throughout.
+[EXE names containing ü and €](wxe/dlls.md#windows-1252-executable-names)
+preserved both characters in Windows-1252 and UTF-16 and reproduced
+the same truncation errors as ASCII names.
 
 With WXE 0.6.8378 on anyOS 0.6.8375, [32-bit and 64-bit window copies](wxe/dlls.md#retained-window-dc-and-bitblt) appeared during message retrieval while the display DC remained open. The same test on 0.6.8213 with its original WXE needed ReleaseDC or GdiFlush (#2609).
 
