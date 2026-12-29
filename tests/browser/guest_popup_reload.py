@@ -95,6 +95,7 @@ def exercise(args, server):
         threading.Thread(target=child.serve_forever, daemon=True).start()
         try:
             with boot(args, args.image, fresh=True, online=True, qmp=qmp) as guest, pointer(guest, qmp) as mouse:
+                guest.enter("export SURF_CONSOLE=1")
                 guest.enter(f"/Applications/Surf.app http://10.0.2.2:{server.server_port}/first")
                 for name, point, color in [
                     ("parent", None, "315c98"),

@@ -56,6 +56,7 @@ def exercise(args, server):
 
     qmp = str(args.output / "qmp")
     with boot(args, args.image, fresh=True, online=True, qmp=qmp) as guest, pointer(guest, qmp) as mouse:
+        guest.enter("export SURF_CONSOLE=1")
         guest.enter(f"/Applications/Surf.app http://10.0.2.2:{server.server_port}/first")
         back, forward = (86, 73), (122, 73)
         for name, point, color, arrows, events in [

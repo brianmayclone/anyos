@@ -101,6 +101,7 @@ def main():
             time.sleep(1)
             guest.enter("svc start httpd")
             time.sleep(3)
+            guest.enter("export SURF_CONSOLE=1")
             guest.enter("/Applications/Surf.app " + urls[0] + "/")
             deadline = time.monotonic() + 60
             while b"sign-in arrived " not in (log := guest.log.read_bytes()) and time.monotonic() < deadline:

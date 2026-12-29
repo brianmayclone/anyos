@@ -75,9 +75,41 @@ pub fn diagnostic(message: &str) -> &str {
     }
 }
 
+/// Replace each word that may be an address, a path or the name of a file or
+/// server. Counts, times and versions stay.
+pub fn without_addresses(message: &str) -> String {
+    let word = |word: &str| {
+        let named = word.bytes().any(|b| b.is_ascii_alphabetic() || !b.is_ascii());
+        let dotted = word.split('.').skip(1).any(|part| part.starts_with(|c: char| c.is_alphabetic()));
+        if !(dotted || named && word.contains('/')) {
+            return String::from(word);
+        }
+        // `src=` in front says what was left out.
+        match word.split_once('=') {
+            Some((name, _)) if name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_') => alloc::format!("{name}=[address]"),
+            _ => String::from("[address]"),
+        }
+    };
+    message.split(' ').map(word).collect::<alloc::vec::Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_are_left_out_of_a_line() {
+        for (line, expected) in [
+            ("page request: mail.example/inbox/7", "page request: [address]"),
+            ("image done: tab=0 src=/me/face.png bytes=2445", "image done: tab=0 src=[address] bytes=2445"),
+            ("applied CSS: style.css", "applied CSS: [address]"),
+            ("fetching iframe: node=8 //a.example", "fetching iframe: node=8 [address]"),
+            ("worker thread started (1/4, stack=8388608 bytes)", "worker thread started (1/4, stack=8388608 bytes)"),
+            ("nav done: tab=0 status=403 bytes=5559 in 0.5 s", "nav done: tab=0 status=403 bytes=5559 in 0.5 s"),
+        ] {
+            assert_eq!(without_addresses(line), expected);
+        }
+    }
 
     #[test]
     fn sign_in_urls_are_neither_logged_nor_recorded() {

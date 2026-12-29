@@ -109,6 +109,7 @@ def exercise(args, address, disk, captured):
         time.sleep(1)
         guest.enter("svc start httpd")
         time.sleep(3)
+        guest.enter("export SURF_CONSOLE=1")
         guest.enter("/Applications/Surf.app " + address)
         wait(b"canvas-moved ")
         time.sleep(1)

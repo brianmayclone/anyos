@@ -133,6 +133,10 @@ pub(crate) fn mirror_new_js_console_lines(tab_index: usize) {
     if tab_index >= st.tabs.len() {
         return;
     }
+    if !crate::log_privacy::wanted() {
+        st.tabs[tab_index].js_console_logged_len = st.tabs[tab_index].webview.js_console().len();
+        return;
+    }
     let console_start = st.tabs[tab_index]
         .js_console_logged_len
         .min(st.tabs[tab_index].webview.js_console().len());

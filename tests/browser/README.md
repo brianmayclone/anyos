@@ -597,7 +597,7 @@ Copy [script_timer_handoff.html](script_timer_handoff.html) to
 `/System/handoff.html` on a test disk and navigate to
 `file:///System/handoff.html` in the guest. The page starts a repeating
 timer before twelve ordered inline scripts. It should show
-`HANDOFF_OK ABCDEFGHIJKL` and reach 60 callbacks. In verbose mode the
+`HANDOFF_OK ABCDEFGHIJKL` and reach 60 callbacks. With `SURF_CONSOLE=1` the
 serial log also contains `[surf-js] HANDOFF_OK`. This checks the case
 where the one-shot script pump wakes while a timer owns the JS state.
 After an 800 ms pause, a chain of quiet callbacks requests an animation

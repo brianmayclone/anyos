@@ -28,7 +28,7 @@ pub(crate) fn surf_log_times() -> (u32, u32) {
 pub(crate) fn surf_log_print(args: fmt::Arguments<'_>) {
     let (now_ms, elapsed_ms) = surf_log_times();
     let message = alloc::fmt::format(args);
-    anyos_std::println!("[surf +{}ms @{}ms] {}", elapsed_ms, now_ms, libwebview::url_privacy::diagnostic(&message));
+    anyos_std::println!("[surf +{}ms @{}ms] {}", elapsed_ms, now_ms, log_privacy::clean(&message));
 }
 
 extern "C" fn deferred_kill_timer_cb(userdata: u64) {
@@ -52,6 +52,7 @@ macro_rules! surf_log {
 }
 
 mod address;
+mod log_privacy;
 mod address_field;
 mod bookmarks;
 mod downloads;
@@ -148,17 +149,6 @@ fn debug_text_fingerprint(text: &str) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
-}
-
-fn debug_text_prefix(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    for ch in text.chars().take(max_chars) {
-        match ch {
-            '\n' | '\r' | '\t' => out.push(' '),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn phase_name(phase: PageLoadPhase) -> &'static str {

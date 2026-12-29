@@ -25,7 +25,7 @@ macro_rules! surf_net_log {
         anyos_std::println!(
             "[surf-net {:>8}ms] {}",
             anyos_std::sys::uptime_ms(),
-            libwebview::url_privacy::diagnostic(&alloc::format!($($arg)*))
+            $crate::log_privacy::clean(&alloc::format!($($arg)*))
         )
     };
 }
