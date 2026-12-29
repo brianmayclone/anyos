@@ -1,0 +1,131 @@
+//! Sloping roofs: closed, on the right height, and only where there is a ridge.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../libs/libforger/src/block.rs"]
+mod block;
+#[path = "../../libs/libforger/src/circuit.rs"]
+mod circuit;
+#[path = "../../libs/libforger/src/math.rs"]
+mod math;
+#[path = "../../libs/libforger/src/machines.rs"]
+mod machines;
+#[path = "../../libs/libforger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/mesh.rs"]
+mod mesh;
+#[path = "../../libs/libforger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/render/detail.rs"]
+mod detail;
+#[path = "../../apps/forger/src/render/glow.rs"]
+mod glow;
+#[path = "../../apps/forger/src/render/surface.rs"]
+mod surface;
+#[path = "../../apps/forger/src/render/plane.rs"]
+mod plane;
+#[path = "../../apps/forger/src/render/skies.rs"]
+mod skies;
+#[path = "../../apps/forger/src/textures.rs"]
+mod textures;
+#[path = "../../libs/libforger/src/land.rs"]
+mod land;
+#[path = "../../libs/libforger/src/relief.rs"]
+mod relief;
+#[path = "../../libs/libforger/src/tokamak.rs"]
+mod tokamak;
+#[path = "../../libs/libforger/src/world.rs"]
+mod world;
+
+/// A meadow with something built on it.
+fn meadow(build: impl Fn(&mut world::World)) -> world::World {
+    let mut scene = world::World::new(0);
+    for (cx, cz) in (-1..=1).flat_map(|i| (-1..=1).map(move |k| (i, k))) {
+        let mut chunk = world::Chunk::new();
+        chunk.ground = Some([20; 256]);
+        (0..256).for_each(|i| (18..=20).for_each(|y| chunk.set(i % 16, y, i / 16, block::GRASS)));
+        chunk.survey();
+        scene.chunks.insert((cx, cz), chunk);
+    }
+    build(&mut scene);
+    scene
+}
+
+/// Put a block down as a player does.
+fn put(scene: &mut world::World, x: i32, y: i32, z: i32, id: block::Id) {
+    scene.chunks.get_mut(&(x >> 4, z >> 4)).unwrap().set((x & 15) as usize, y as usize, (z & 15) as usize, id);
+    scene.modifications.insert((x, y, z), id);
+}
+
+/// A gable roof over x from 2 to 12, whose ridge runs along z.
+fn gable(scene: &mut world::World) {
+    for (x, z) in (2i32..=12).flat_map(|x| (3..=12).map(move |z| (x, z))) {
+        let y = 25 + 5 - (x - 7).abs();
+        put(scene, x, y, z, block::BRICK);
+        put(scene, x, y - 1, z, block::BRICK);
+    }
+}
+
+type Corner = [f32; 3];
+
+fn triangles(scene: &world::World) -> Vec<[Corner; 3]> {
+    let out = mesh::build_chunk_mesh(scene, 0, 0);
+    let solid = &out.vertices[..out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX];
+    solid.chunks_exact(mesh::FLOATS_PER_VERTEX * 3).map(|f| [0, 1, 2].map(|i| core::array::from_fn(|k| f[i * mesh::FLOATS_PER_VERTEX + k]))).collect()
+}
+
+/// The highest surface seen from above at a place.
+fn above(all: &[[Corner; 3]], x: f32, z: f32) -> f32 {
+    let mut best = f32::MIN;
+    for [a, b, c] in all {
+        let side = |p: &Corner, q: &Corner| (q[0] - p[0]) * (z - p[2]) - (q[2] - p[2]) * (x - p[0]);
+        let (u, v, w) = (side(b, c), side(c, a), side(a, b));
+        let area = u + v + w;
+        // Only those that look up, as the card draws them.
+        if area < -1e-5 && u <= 0.0 && v <= 0.0 && w <= 0.0 {
+            best = best.max((u * a[1] + v * b[1] + w * c[1]) / area);
+        }
+    }
+    best
+}
+
+#[test]
+fn a_gable_roof_is_a_closed_slope_of_shingles() {
+    let scene = meadow(gable);
+    let all = triangles(&scene);
+    for i in 0..110 * 100 {
+        let (x, z) = (2.05 + (i % 110) as f32 * 0.099, 3.05 + (i / 110) as f32 * 0.099);
+        let slope = 31.0 - (x - 7.5).abs();
+        let high = above(&all, x, z);
+        assert!((slope - 0.03..slope + 0.2).contains(&high), "{x} {z}: {high}, not {slope}");
+    }
+}
+
+#[test]
+fn snow_lies_on_the_slope() {
+    let mut scene = meadow(gable);
+    scene.cover.level = 4;
+    let all = triangles(&scene);
+    for i in 0..40 * 30 {
+        let (x, z) = (4.03 + (i % 40) as f32 * 0.17, 5.03 + (i / 40) as f32 * 0.19);
+        let slope = 31.0 - (x - 7.5).abs();
+        let high = above(&all, x, z) - slope;
+        assert!((0.05..1.1).contains(&high), "{x} {z}: {high}");
+    }
+}
+
+#[test]
+fn stairs_and_flat_roofs_stay_as_they_are_built() {
+    // Stairs up to a floor.
+    let stairs = meadow(|w| (2..=12).for_each(|x| (3..=12).for_each(|z| put(w, x, 23 + (x - 2).min(5), z, block::BRICK))));
+    let flat = meadow(|w| (2..=12).for_each(|x| (3..=12).for_each(|z| put(w, x, 25, z, block::WOOD_PLANKS))));
+    for scene in [stairs, flat] {
+        assert!(mesh::shingles::find(&scene, 0, 0).is_empty());
+    }
+}
+
+#[test]
+fn a_roof_costs_little() {
+    let (bare, roof) = (triangles(&meadow(|_| ())).len(), triangles(&meadow(gable)).len());
+    println!("{} triangles for 110 columns", roof - bare);
+    assert!(roof - bare < 110 * 100);
+}
