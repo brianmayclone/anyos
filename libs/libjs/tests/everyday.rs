@@ -88,3 +88,13 @@ fn words_with_a_meaning_are_divided_as_names() {
     check("(() => { const from = 9, wrap = 2, ratios = 0; return ratios ? 1 : from / wrap | 0 })() + '/'", "4/");
     check("(() => { let n = 0; for (const of of /a(b)/.exec('ab')) n += of.length; return n })()", "3");
 }
+
+#[test]
+fn a_circle_made_by_an_own_property_does_not_hang() {
+    // `defineProperty` goes past the check, and so can data of a page.
+    for (make, link) in [("[]", "[]"), ("{}", "{}"), ("{}", "[]"), ("[]", "() => 1")] {
+        check(&format!("(() => {{ const v = {make}, w = Object.setPrototypeOf({link}, v);
+            Object.defineProperty(v, '__proto__', {{ value: w, configurable: true }});
+            return [Reflect.setPrototypeOf({{}}, w), Reflect.setPrototypeOf([], v)].join() }})()"), "false,false");
+    }
+}
