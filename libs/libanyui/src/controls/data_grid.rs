@@ -339,6 +339,10 @@ impl DataGrid {
     // ── Cell data API ──────────────────────────────────────────────
 
     pub fn set_data_from_encoded(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            self.set_row_count(0);
+            return;
+        }
         self.cell_data.clear();
         self.row_count = 0;
         let col_count = self.columns.len().max(1);
@@ -357,7 +361,7 @@ impl DataGrid {
             self.row_count += 1;
         }
         self.clamp_scroll();
-        self.ensure_selection_bits();
+        self.resize_selection();
         self.rebuild_sort();
         self.base.mark_dirty();
     }
@@ -373,7 +377,7 @@ impl DataGrid {
         }
         self.row_count = count;
         self.clamp_scroll();
-        self.ensure_selection_bits();
+        self.resize_selection();
         self.rebuild_sort();
         self.base.mark_dirty();
     }
@@ -900,6 +904,19 @@ impl DataGrid {
 
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
+    }
+
+    fn resize_selection(&mut self) {
+        self.ensure_selection_bits();
+        // A shorter grid can still use the same last byte.
+        let tail = self.row_count % 8;
+        if tail != 0 {
+            self.selected_rows[self.row_count / 8] &= (1 << tail) - 1;
+        }
+        if self.base.state as usize >= self.row_count {
+            self.base.state = u32::MAX;
+        }
+        self.anchor_row = self.anchor_row.filter(|&row| row < self.row_count);
     }
 
     fn ensure_selection_bits(&mut self) {

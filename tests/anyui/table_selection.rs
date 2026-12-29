@@ -162,3 +162,99 @@ fn an_identity_mapping_preserves_the_anchor_when_rows_are_appended() {
     click(&mut t, 1, MOD_SHIFT);
     assert_eq!(selected(&t), [0, 1]);
 }
+
+fn replace_rows(t: &mut DataGrid, count: usize) {
+    let data = vec!["row"; count].join("\x1e");
+    t.set_data_from_encoded(data.as_bytes());
+    assert_eq!(t.row_count, count);
+}
+
+type Resize = fn(&mut DataGrid, usize);
+const RESIZERS: [Resize; 2] = [DataGrid::set_row_count, replace_rows];
+
+fn dropped_rows_stay_unselected(resize: Resize) {
+    let mut t = table(4);
+    click(&mut t, 3, 0);
+    assert_eq!(selected(&t), [3]);
+    resize(&mut t, 2);
+    assert!(selected(&t).is_empty());
+    resize(&mut t, 4);
+    assert!(selected(&t).is_empty());
+    assert_eq!(t.base().state, u32::MAX);
+    click(&mut t, 1, MOD_SHIFT);
+    assert_eq!(selected(&t), [1]);
+}
+
+#[test]
+fn shrinking_the_row_count_does_not_restore_removed_marks_on_growth() {
+    dropped_rows_stay_unselected(DataGrid::set_row_count);
+}
+
+#[test]
+fn replacing_encoded_data_does_not_restore_removed_marks_on_growth() {
+    dropped_rows_stay_unselected(replace_rows);
+}
+
+#[test]
+fn removed_focus_does_not_clear_a_surviving_shift_anchor() {
+    for resize in RESIZERS {
+        let mut t = table(4);
+        click(&mut t, 0, 0);
+        click(&mut t, 3, MOD_SHIFT);
+        resize(&mut t, 2);
+        assert_eq!(t.base().state, u32::MAX);
+        assert_eq!(selected(&t), [0, 1]);
+        resize(&mut t, 4);
+        click(&mut t, 2, MOD_SHIFT);
+        assert_eq!(selected(&t), [0, 1, 2]);
+    }
+}
+
+#[test]
+fn removed_shift_anchor_does_not_clear_surviving_focus() {
+    for resize in RESIZERS {
+        let mut t = table(4);
+        click(&mut t, 3, 0);
+        click(&mut t, 0, MOD_SHIFT);
+        resize(&mut t, 2);
+        assert_eq!(t.base().state, 0);
+        assert_eq!(selected(&t), [0, 1]);
+        resize(&mut t, 4);
+        click(&mut t, 1, MOD_SHIFT);
+        assert_eq!(selected(&t), [1]);
+    }
+}
+
+#[test]
+fn shrinking_across_selection_bytes_preserves_only_retained_bits() {
+    for resize in RESIZERS {
+        for keep in [7, 8, 9] {
+            let mut t = table(17);
+            t.select_from_program(0);
+            for row in [keep - 1, keep, 15, 16] {
+                t.set_row_selected(row, true);
+            }
+            resize(&mut t, keep);
+            assert_eq!(selected(&t), [0, keep - 1]);
+            resize(&mut t, 17);
+            assert_eq!(selected(&t), [0, keep - 1]);
+            assert_eq!(t.base().state, 0);
+        }
+    }
+}
+
+#[test]
+fn an_empty_grid_forgets_marks_focus_and_anchor_even_at_row_zero() {
+    for resize in RESIZERS {
+        let mut t = table(4);
+        click(&mut t, 0, 0);
+        t.set_row_selected(3, true);
+        resize(&mut t, 0);
+        assert_eq!(t.row_count, 0);
+        assert_eq!(t.base().state, u32::MAX);
+        resize(&mut t, 4);
+        assert!(selected(&t).is_empty());
+        click(&mut t, 2, MOD_SHIFT);
+        assert_eq!(selected(&t), [2]);
+    }
+}
