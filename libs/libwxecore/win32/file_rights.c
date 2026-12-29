@@ -17,6 +17,28 @@ DISPATCH_IMPORT u32 WxeNamedPrincipal(const u16 *, u32 *, u32 *);
 DISPATCH_IMPORT u32 WxeFileRights(const u16 *, u32, u32);
 #define file_mode WxeNamedPrincipal
 static u32 change_mode(const u16 *path, u32 mode) { return WxeFileRights(path, mode, 1); }
+
+DISPATCH_IMPORT int WxeMakeDirectory(const u16 *);
+typedef struct {
+    u32 length;
+    const void *descriptor;
+    int inherit;
+} DirectoryAttributes;
+
+int WIN(WxeCreateDirectory, 8) WxeCreateDirectory(const u16 *path, const DirectoryAttributes *attrs) {
+    if (attrs && attrs->length != sizeof(*attrs)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!attrs || !attrs->descriptor) return WxeMakeDirectory(path);
+    u32 mode;
+    u32 status = wxe_directory_mode(attrs->descriptor, &mode);
+    if (status) {
+        SetLastError(status);
+        return 0;
+    }
+    return WxeFileRights(path, mode, 0);
+}
 #endif
 
 enum { NOBODY, ADMINS, SYSTEM, ROOT, USERS, EVERYONE, CREATOR, GROUP };
