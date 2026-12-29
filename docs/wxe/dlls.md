@@ -4,6 +4,27 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## GDI+ window text
+
+Build [windows_gdip_rows.c](../../tests/compat/windows_gdip_rows.c) with
+both MinGW targets using `-Os -static -lgdiplus -lgdi32 -luser32`. Run each
+after `wxe setup` at 100% scale. At `GdipRows ready`, capture the screen and
+compare three 320×60 rows starting at (100, 100). Each draws the same red
+24-pixel sans-serif text on black, including letters with descenders.
+
+1. Draw on a memory DC backed by a top-down DIB and copy it with `BitBlt`.
+2. Draw on a window DC obtained by the caller.
+3. Draw using `GdipCreateFromHWND`, which obtains a window DC internally.
+
+On 29 December 2026 both programs exited 0 on clean anyOS 0.6.8375
+(`6fe6ecbe7f40`, offline VGA). All six RGB rows were identical. Each
+contained 933 pixels with red above 128 and green and blue below 64.
+The existing `build-pe-gdip-text.sh` tests also returned 0 in both widths.
+
+The program calls `GdiFlush` explicitly. The screen check is separate from
+the exit status. All routes share text drawing code, so agreement alone
+cannot establish correct font metrics or explain the launcher in #2392.
+
 ## Truncated executable paths
 
 On 29 December 2026 the offline anyOS 0.6.8213 guest at `74d217130575`

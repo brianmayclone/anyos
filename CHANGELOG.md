@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Compared [GDI+ text in a bitmap and a visible window](docs/wxe/dlls.md#gdi-window-text) in both Windows program widths (#2392).
+
 - anyMail uses complete IMAP folder names when identifying special folders, so Presentations is no longer mistaken for Sent (#2626).
 
 - [Windows file search tests](docs/wxe/dlls.md#crt-write-times-for-exact-names-and-wildcards) found missing write times in the 64-bit CRT for exact names and wildcards (#2629).
