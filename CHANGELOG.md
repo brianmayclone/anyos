@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- [Visual Studio 2026 compatibility test](docs/wxe/README.md#visual-studio-on-the-068685-candidate) on 0.6.8685 confirmed installation, build and execution of a C# project before and after reopening it. The IDE exit error remains open ([#2671](https://github.com/brianmayclone/anyos/issues/2671)).
+
 - anyMail rejects malformed POP3 listings and repeated message numbers before downloading messages. Different numbers can still share a POP3 identifier (#2697).
 
 - anyMail rejects incomplete POP3 greetings and message lists, including a final dot without a line ending (#2694).

@@ -101,6 +101,34 @@ The serial log contained 51 lines with `SPIN TIMEOUT`. Of the 48 intact
 reports, 34 concerned PRIMARY_WIFI, 13 VMA_REGISTRY and one NET. The
 test does not establish a link to the IDE exits.
 
+### Visual Studio on the 0.6.8685 candidate
+
+On 29 December 2026 we installed Community 18.13.2 on a fresh 26 GiB
+NVMe overlay of the clean image at `5ba6077909d8`. The guest used the
+image's kernel, WXE (`6237f08f4f3b`) and wxeui (`d3be37985326`).
+We used the same .NET Framework 4.8 and Community installers listed above.
+
+The installer logged `'ngen.exe eqi 1' failed with exit code 0` and then
+`Completed install`. While the installer still held its lock, the IDE
+showed “Cannot run when setup is in progress” and exited with 0 (T49160).
+After the lock was released we could start the IDE, even though the
+installer still showed “Cleaning up”. It later listed Community as up
+to date. Both setup processes (T11740 and T11416) exited with 0.
+Neither `0xc0000028` nor `0xc00000fd` appeared in this run's serial log.
+
+After skipping sign-in, we created the .NET 10 console project
+`Probe8685` as administrator, edited Program.cs and saved it. The build
+succeeded with no failures. Ctrl+F5 printed `Hello, World 8685!` and
+exited with 0 (T61744). We reopened the solution from the recent list in
+a new IDE process and repeated the run with the same output and exit
+code (T62804). The solution, project and source matched byte for byte
+after saving, after reopening and with the VM off.
+
+The IDE still ended with `0x88980003` after personalization (T56556),
+on Alt+F4 (T60136) and on File → Exit (T62108). The guest logged ten
+`VMA_REGISTRY` timeouts of 187–312 ms. Their connection to the IDE
+exits is unknown. We did not test the debugger.
+
 ### Repeated workload selection checks
 
 Ten additional guests on 6fe6ecbe7f40 used the same two installer files
