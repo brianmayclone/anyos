@@ -16,6 +16,7 @@ pub fn game_tick() {
     update_canvas_size(s);
 
     match s.app_mode {
+        _ if s.intro.is_some() => run_intro(s),
         AppMode::InGame => run_ingame_tick(s),
         _ if s.in_world => run_paused_tick(s),
         _ => run_menu_preview_tick(s),
@@ -131,6 +132,37 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     }
 }
 
+/// Prepare the next view while this one plays. Keep the start loaded so
+/// skipping a distant shot never leaves the player over an empty landscape.
+fn run_intro(s: &mut crate::state::GameState) {
+    let now = anyos_std::sys::uptime_ms();
+    let Some(view) = crate::intro::next(s, now) else { return };
+    let center = |p: crate::math::V3| (player::floor(p[0]), player::floor(p[2]), 3);
+    let here = center(view.center);
+    let next = center(view.ahead);
+    let (x, z) = s.sim.world.start;
+    s.sim.world.stream_around(&[here, next, (x, z, 2)], 1, |x, z| s.renderer.remove_chunk(x, z));
+    let mesh = |s: &mut crate::state::GameState, (x, z, _): (i32, i32, i32), radius| {
+        mesh_dirty(s, (x >> 4, z >> 4), radius)
+    };
+    for (place, radius) in [(here, 1), (next, 1), (here, 2), (next, 2)] {
+        if mesh(s, place, radius) {
+            break;
+        }
+    }
+    s.renderer.yaw = view.yaw;
+    s.renderer.pitch = view.pitch;
+    s.renderer.fov = crate::render::FOV;
+    s.renderer.movers.eye = view.eye;
+    s.renderer.movers.gaze = crate::render::detail::Gaze {
+        eye: view.eye, yaw: view.yaw, pitch: view.pitch, around: s.renderer.traced.on,
+    };
+    show_movers(s, now);
+    show_weather(s, view.eye, now);
+    s.renderer.render(&s.sim.world, view.eye, s.fb_w, s.fb_h, s.shadows, now);
+    blit_frame_to_canvas(s, false);
+}
+
 /// The world below the menu. It stands still unless others are in it.
 fn run_paused_tick(s: &mut crate::state::GameState) {
     let now = anyos_std::sys::uptime_ms();
@@ -234,7 +266,7 @@ fn learnt(s: &mut crate::state::GameState) {
 
 /// See what somebody new tries. A shown scene teaches nothing.
 fn watch_lessons(s: &mut crate::state::GameState) {
-    if s.demo.is_some() || s.lessons.next().is_none() {
+    if s.demo.is_some() || crate::theatre::reads(s) || s.lessons.next().is_none() {
         return;
     }
     let (x, y, z) = s.player.position();
@@ -682,6 +714,9 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
 }
 
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
+    if let Some(intro) = &s.intro {
+        return crate::intro::draw(&crate::paint::Painter::new(&s.canvas), intro);
+    }
     // Nothing else is shown over the end of the story.
     if let Some(end) = s.campaign.as_ref().and_then(|c| c.sun.finale.as_ref()).filter(|_| draw_hud) {
         return crate::ui::finale::draw(&crate::paint::Painter::new(&s.canvas), s.canvas_w as i32, s.canvas_h as i32, end);
@@ -697,7 +732,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
         if !s.backpack && s.diary.is_none() && s.sheet.is_none() {
             crate::ui::crosshair::draw(&crate::paint::Painter::new(&s.canvas), s.canvas_w as i32 / 2, s.canvas_h as i32 / 2);
         }
-        let lesson = s.lessons.next().filter(|_| s.demo.is_none());
+        let lesson = s.lessons.next().filter(|_| s.demo.is_none() && !crate::theatre::reads(s));
         let mining_block = s.mining_target.map(|target| block::item(target.block_id));
         let (bench, known) = (crate::session::bench(s), crate::theatre::known(s));
         crate::ui::pull(s);

@@ -76,6 +76,7 @@ pub struct GameState {
     pub deal: Option<(crate::life::village::Speech, u32)>,
     pub goals: crate::goals::Goals,
     /// The story, in a world that has one.
+    pub intro: Option<crate::intro::Intro>,
     pub campaign: Option<crate::campaign::Campaign>,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
@@ -220,6 +221,7 @@ impl GameState {
             diary: None,
             deal: None,
             goals: crate::goals::Goals::default(),
+            intro: None,
             campaign: None,
             goals_in: 0,
             lessons,
@@ -363,7 +365,6 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
-    crate::theatre::greet(s);
 }
 
 /// Meshes of all land that is there.
@@ -423,7 +424,8 @@ pub fn enter_as_guest(s: &mut GameState, survival: bool, pos: crate::math::V3) {
 
 /// Everything of the world and the player that is kept.
 pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
-    if s.current_world_id.is_empty() || !s.in_world {
+    // A new campaign is already on disk. A film has no game progress to save.
+    if s.intro.is_some() || s.current_world_id.is_empty() || !s.in_world {
         return None;
     }
     let helper = s.sim.life.creatures.iter().find(|c| {

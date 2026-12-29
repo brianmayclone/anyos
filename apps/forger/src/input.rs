@@ -27,7 +27,7 @@ pub fn listen() {
     canvas.on_wheel(|dz| wheel(state(), dz));
     canvas.on_mouse_delta(|dx, dy| {
         let s = state();
-        if s.app_mode == AppMode::InGame && s.mouse_captured {
+        if s.app_mode == AppMode::InGame && s.intro.is_none() && s.mouse_captured {
             s.player.mouse_move(dx as f32, dy as f32);
         }
     });
@@ -52,6 +52,12 @@ pub fn release_mouse(s: &mut GameState) {
 }
 
 fn key_down(s: &mut GameState, ke: &KeyEvent) {
+    if s.intro.is_some() {
+        if matches!(ke.keycode, libanyui_client::KEY_ESCAPE | libanyui_client::KEY_SPACE | libanyui_client::KEY_ENTER) {
+            crate::intro::finish(s);
+        }
+        return;
+    }
     if s.app_mode != AppMode::InGame {
         if ke.keycode == libanyui_client::KEY_ESCAPE || ke.keycode == keys::F1 && s.app_mode == AppMode::Keys {
             menu::back(s);
@@ -87,7 +93,7 @@ fn key_down(s: &mut GameState, ke: &KeyEvent) {
         menu::show_keys(s);
         return;
     }
-    if ke.keycode == libanyui_client::KEY_ENTER && !s.backpack && s.sheet.is_none() && s.demo.is_none() && s.lessons.next().is_some() {
+    if ke.keycode == libanyui_client::KEY_ENTER && !s.backpack && s.sheet.is_none() && s.demo.is_none() && !theatre::reads(s) && s.lessons.next().is_some() {
         s.lessons.done = lessons::ALL;
         s.settings.keep_lessons(s.lessons.done);
         return;
@@ -193,6 +199,7 @@ fn seek(s: &mut GameState, ke: &KeyEvent) -> bool {
 }
 
 fn key_up(s: &mut GameState, ke: &KeyEvent) {
+    if s.intro.is_some() { return; }
     if s.app_mode != AppMode::InGame {
         return;
     }
@@ -225,6 +232,12 @@ fn key_up(s: &mut GameState, ke: &KeyEvent) {
 }
 
 fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
+    if s.intro.is_some() {
+        if button <= 1 {
+            crate::intro::finish(s);
+        }
+        return;
+    }
     if s.app_mode != AppMode::InGame {
         if button <= 1 {
             s.menu.click();
@@ -276,6 +289,7 @@ fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
 }
 
 fn let_go(s: &mut GameState, button: u32) {
+    if s.intro.is_some() { return; }
     if button == 0 || button == 1 {
         s.mining_active = false;
         game::reset_mining(s);
@@ -287,6 +301,7 @@ fn let_go(s: &mut GameState, button: u32) {
 }
 
 fn wheel(s: &mut GameState, dz: i32) {
+    if s.intro.is_some() { return; }
     if s.app_mode != AppMode::InGame {
         s.menu.wheel(-dz.signum());
     } else if s.vitals.dead.is_some() {

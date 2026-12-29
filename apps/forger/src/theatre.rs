@@ -205,11 +205,16 @@ pub fn with_facts<R>(s: &GameState, f: impl FnOnce(&Facts) -> R) -> R {
 /// A new world with a story in it. The train is there, but cold and empty.
 pub fn create(name: &str, seed: u32) -> Option<crate::save::WorldSummary> {
     let of = crate::land::for_story(seed);
-    let mut trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(of.seed, of.land));
+    crate::save::create(name, of, true, waiting_train(of.seed), Some(Story::default()))
+}
+
+/// The same cold train waits in the campaign and in the replay.
+pub fn waiting_train(seed: u32) -> Vec<crate::physics::train::Train> {
+    let mut trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(seed, crate::land::STORY));
     for car in trains.iter_mut().flat_map(|t| &mut t.cars) {
         (car.coal, car.water, car.load) = (0, 0.0, (block::AIR, 0));
     }
-    crate::save::create(name, of, true, trains, Some(Story::default()))
+    trains
 }
 
 /// A new board has come to this guest.

@@ -81,6 +81,7 @@ enum Action {
     Create,
     /// Begin the campaign.
     Story,
+    Replay,
     World(String),
     /// Ask whether to delete this world.
     Doom(WorldSummary),
@@ -431,10 +432,19 @@ fn perform(s: &mut GameState, action: Action) {
             let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525);
             if let Some(world) = crate::theatre::create(t("The last rail"), seed) {
                 s.world_summaries = crate::save::load_world_summaries();
-                open_world(s, &world.id);
+                load(s, &world.id, true);
             } else {
                 s.menu.status = String::from(t("The world could not be created."));
             }
+        }
+        Action::Replay => {
+            // Recreate the latest campaign's original landscape without opening a save.
+            let seed = s.world_summaries.iter().find(|w| w.land == crate::land::STORY)
+                .map_or_else(|| crate::land::for_story(42).seed, |w| w.seed);
+            let mut preview = crate::save::fresh_world(seed, crate::land::STORY, true);
+            preview.trains = crate::theatre::waiting_train(seed);
+            begin(s, preview);
+            crate::intro::start(s, true);
         }
         Action::World(id) => open_world(s, &id),
         Action::Doom(world) => {
@@ -636,10 +646,23 @@ fn create_world(s: &mut GameState) {
 }
 
 pub(crate) fn open_world(s: &mut GameState, world_id: &str) {
+    load(s, world_id, false);
+}
+
+fn load(s: &mut GameState, world_id: &str, new_story: bool) {
     let Some(snapshot) = crate::save::load_world(world_id) else {
         s.menu.status = String::from(t("The world could not be loaded."));
         return;
     };
+    begin(s, snapshot);
+    if new_story {
+        crate::intro::start(s, false);
+    } else {
+        crate::theatre::greet(s);
+    }
+}
+
+fn begin(s: &mut GameState, snapshot: crate::save::WorldSnapshot) {
     crate::state::load_runtime_world(s, snapshot);
     crate::state::apply_settings(s);
     s.app_mode = AppMode::InGame;
