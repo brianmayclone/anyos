@@ -1075,6 +1075,7 @@ fn build_graphics() {
                 println!("cargo:rerun-if-changed=msi_legacy.h");
                 println!("cargo:rerun-if-changed=msi_selfreg.h");
                 println!("cargo:rerun-if-changed=msi_list_value.h");
+                println!("cargo:rerun-if-changed=msi_shared_value.h");
                 println!("cargo:rerun-if-changed=msi_signature.h");
                 println!("cargo:rerun-if-changed=msi_program.h");
                 println!("cargo:rerun-if-changed=msi_readonly.h");
