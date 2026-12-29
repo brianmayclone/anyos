@@ -581,6 +581,13 @@ The files survived in the administrator's test account. The test did not
 exercise an app import or migrate real accounts. For interrupted unpacking
 and insufficient space, see [the separate recovery tests](../compat/axe_unpack.py).
 
+We also upgraded 0.6.7867 to the 0.6.8350 ISO built from `20e7df3e93`
+with Android part `16739345d7c59ed3eca95400`. On the first cold boot
+in a 4 GiB VM with an NVMe disk, AXE unpacked 670 MB in 32,660 ms.
+The installed version matched the full Android manifest header. Both
+synthetic files retained their contents. This checks file preservation
+only. We did not open either app or migrate an account.
+
 A separate upgrade from 0.5.7570 to 0.6.7945 left 512 MiB free on the
 exFAT volume before the first start. AXE reported a shortfall of 291 MiB.
 After freeing 1 GiB, running `axe unpack` manually installed the expected
