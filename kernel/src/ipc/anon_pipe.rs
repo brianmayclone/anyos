@@ -290,10 +290,8 @@ pub(crate) fn open_fifo(
                 } else {
                     None
                 };
+                wake_all(&wake[..n]);
                 drop(guard);
-                for &tid in &wake[..n] {
-                    crate::task::scheduler::wake_thread(tid);
-                }
                 notify(Source::Data(previous));
                 notify(Source::Room(previous));
                 return Ok((previous, wait));
@@ -483,12 +481,20 @@ pub fn incref_write(pipe_id: u32) {
     try_retain(pipe_id, false, true);
 }
 
+/// For the end of one side, which nothing announces again: call it with PIPES
+/// locked, so with interrupts off. A thread that ended between taking the
+/// waiters off the list and waking them would leave them to their time limit.
+/// Going to sleep takes the locks in the same order.
+fn wake_all(tids: &[u32]) {
+    for &tid in tids {
+        crate::task::scheduler::wake_thread(tid);
+    }
+}
+
 /// Decrement the read-end reference count.
 /// If read_refs drops to 0, wake all blocked writers (they'll get EPIPE).
 /// If both refs are 0, destroy the pipe.
 pub fn decref_read(pipe_id: u32) {
-    let mut writers_to_wake: [u32; MAX_BLOCKED] = [0; MAX_BLOCKED];
-    let mut wake_count = 0;
     // Dropping queued rights may close another pipe. Never do so under PIPES.
     let mut retired = None;
 
@@ -501,11 +507,9 @@ pub fn decref_read(pipe_id: u32) {
             }
             if pipe.read_refs == 0 {
                 // No more readers — wake blocked writers so they see EPIPE
-                wake_count = drain_waiters(
-                    &mut pipe.blocked_writers,
-                    &mut pipe.blocked_writer_count,
-                    &mut writers_to_wake,
-                );
+                let mut wake = [0; MAX_BLOCKED];
+                let n = drain_waiters(&mut pipe.blocked_writers, &mut pipe.blocked_writer_count, &mut wake);
+                wake_all(&wake[..n]);
             }
             if pipe.read_refs == 0 && pipe.write_refs == 0 {
                 LIVE.fetch_sub(1, Ordering::Relaxed);
@@ -514,11 +518,7 @@ pub fn decref_read(pipe_id: u32) {
         }
     }
 
-    // Wake outside the lock
     drop(retired);
-    for i in 0..wake_count {
-        crate::task::scheduler::wake_thread(writers_to_wake[i]);
-    }
     notify(Source::Room(pipe_id));
 }
 
@@ -528,7 +528,7 @@ pub fn decref_read(pipe_id: u32) {
 pub(crate) fn shutdown_channel(id: u32) {
     let mut readers = [0; MAX_BLOCKED];
     let mut writers = [0; MAX_BLOCKED];
-    let (nr, nw) = {
+    {
         let mut guard = PIPES.lock();
         let Some(pipe) = find_pipe(&mut guard, id) else { return; };
         if pipe.shutdown { return; }
@@ -537,10 +537,8 @@ pub(crate) fn shutdown_channel(id: u32) {
         pipe.writes = pipe.writes.wrapping_add(1);
         let nr = drain_waiters(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, &mut readers);
         let nw = drain_waiters(&mut pipe.blocked_writers, &mut pipe.blocked_writer_count, &mut writers);
-        (nr, nw)
-    };
-    for &tid in readers[..nr].iter().chain(&writers[..nw]) {
-        crate::task::scheduler::wake_thread(tid);
+        wake_all(&readers[..nr]);
+        wake_all(&writers[..nw]);
     }
     notify(Source::Data(id));
     notify(Source::Room(id));
@@ -550,8 +548,6 @@ pub(crate) fn shutdown_channel(id: u32) {
 /// If write_refs drops to 0, wake all blocked readers (they'll get EOF = 0 bytes).
 /// If both refs are 0, destroy the pipe.
 pub fn decref_write(pipe_id: u32) {
-    let mut readers_to_wake: [u32; MAX_BLOCKED] = [0; MAX_BLOCKED];
-    let mut wake_count = 0;
     // Dropping queued rights may close another pipe. Never do so under PIPES.
     let mut retired = None;
 
@@ -564,11 +560,9 @@ pub fn decref_write(pipe_id: u32) {
             }
             if pipe.write_refs == 0 {
                 // No more writers — wake blocked readers so they see EOF
-                wake_count = drain_waiters(
-                    &mut pipe.blocked_readers,
-                    &mut pipe.blocked_reader_count,
-                    &mut readers_to_wake,
-                );
+                let mut wake = [0; MAX_BLOCKED];
+                let n = drain_waiters(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, &mut wake);
+                wake_all(&wake[..n]);
             }
             if pipe.read_refs == 0 && pipe.write_refs == 0 {
                 LIVE.fetch_sub(1, Ordering::Relaxed);
@@ -578,9 +572,6 @@ pub fn decref_write(pipe_id: u32) {
     }
 
     drop(retired);
-    for i in 0..wake_count {
-        crate::task::scheduler::wake_thread(readers_to_wake[i]);
-    }
     notify(Source::Data(pipe_id));
 }
 
