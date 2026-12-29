@@ -14,11 +14,13 @@ pub(crate) mod microphone;
 mod commands;
 mod held;
 mod poll;
+mod question;
 pub(crate) mod recover;
 mod legacy;
 mod setup;
 mod link;
 mod switch;
+mod talk;
 pub(super) mod renew;
 mod topology;
 use topology::{Path, RootPort};
@@ -219,8 +221,8 @@ type ResultHC<T> = Result<T, &'static str>;
 
 /// The controller answered and changed nothing.
 const COMMAND_REFUSED: &str = "xHCI: command failed";
-/// The lock is held meanwhile, so this is less than the 5 s of the specification.
-const COMMAND_MS: u32 = 1000;
+const HALTED: &str = "xHCI: halted";
+const GONE: &str = "xHCI: device disconnected";
 const NO_ANSWER: &str = "xHCI: device does not answer";
 /// Time for a device to take its new address. USB 2.0 section 9.2.6.3 grants
 /// 2 ms, many need more.
@@ -320,6 +322,13 @@ impl Ring {
         self.page.0 + self.enqueue as u64 * 16
     }
 
+    /// Where the next parts will be
+    fn entries(&self, places: &mut [u64]) {
+        for (i, place) in places.iter_mut().enumerate() {
+            *place = self.page.0 + ((self.enqueue + i) % (RING_SIZE - 1)) as u64 * 16;
+        }
+    }
+
     /// Keep the first TRB unavailable to hardware until the entire TD is
     /// ready. The last entry links back and toggles the producer cycle.
     fn submit(&mut self, requests: &[Trb]) -> u64 {
@@ -353,6 +362,7 @@ impl Ring {
 
 // Hardware slot IDs, USB addresses and Vec indices may all be reused.
 // A one-time camera grant must outlive none of these attachments.
+static NEXT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 static NEXT_ATTACHMENT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 struct Slot {
@@ -367,6 +377,7 @@ struct Slot {
     /// Of the control endpoint
     packet: u16,
     context: Page,
+    question: Option<(question::Question, Page)>,
     endpoints: [Option<Ring>; 32],
 }
 
@@ -382,6 +393,10 @@ struct XhciController {
     ctx_size: usize,
     cmd: Ring,
     commands: commands::Commands,
+    /// The command that is taken back, since when, and how long that may take
+    abort: Option<(commands::Ticket, talk::Wait, u64)>,
+    /// Tells this controller from itself after a new start
+    generation: u64,
     event: Page,
     evt_dequeue: usize,
     evt_cycle: u32,
@@ -447,6 +462,8 @@ impl XhciController {
             ctx_size,
             cmd: Ring::new()?,
             commands: Default::default(),
+            abort: None,
+            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             event,
             evt_dequeue: 0,
             evt_cycle: 1,
@@ -477,6 +494,9 @@ impl XhciController {
     }
 
     fn doorbell(&self, id: u8, dci: u32) {
+        if self.halted {
+            return;
+        }
         fence(Ordering::Release);
         wr32(self.db_base, 4 * id as u32, dci);
     }
@@ -510,11 +530,11 @@ impl XhciController {
         } else if (event.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT {
             let id = (event.ctrl >> 24) as u8;
             let dci = ((event.ctrl >> 16) & 31) as usize;
-            if let Some(ep) = self
-                .slots
-                .iter_mut()
-                .find(|s| s.id == id)
-                .and_then(|slot| slot.endpoints[dci].as_mut())
+            let mut slot = self.slots.iter_mut().find(|s| s.id == id);
+            if let Some((question, _)) = slot.as_mut().filter(|_| dci == 1).and_then(|s| s.question.as_mut()) {
+                question.complete(event.param, (event.status >> 24) as u8, (event.status & 0x00ff_ffff) as usize);
+            }
+            if let Some(ep) = slot.and_then(|slot| slot.endpoints[dci].as_mut())
             {
                 if let Some(playback) = &mut ep.playback {
                     playback.complete(event.param, (event.status >> 24) as u8);
@@ -558,88 +578,6 @@ impl XhciController {
         Err("xHCI: completion timeout")
     }
 
-    fn command(&mut self, kind: u32, id: u8, param: u64) -> ResultHC<u8> {
-        self.endpoint_command(kind, id, 0, param)
-    }
-
-    fn endpoint_command(&mut self, kind: u32, id: u8, dci: usize, param: u64) -> ResultHC<u8> {
-        self.command_trb(kind, (id as u32) << 24 | (dci as u32) << 16 | kind << 10, param)
-    }
-
-    fn command_trb(&mut self, kind: u32, ctrl: u32, param: u64) -> ResultHC<u8> {
-        if self.halted {
-            return Err("xHCI: halted");
-        }
-        let id = ctrl >> 24;
-        let ticket = self.commands.expect(self.cmd.next_ptr()).ok_or("xHCI: too many commands")?;
-        self.cmd.submit(&[Trb { param, status: 0, ctrl }]);
-        self.doorbell(0, 0);
-        while !self.wait_until(COMMAND_MS, |c| c.commands.answered(ticket)) {
-            // Another one may hang before this one. It goes first.
-            if !self.take_back() {
-                self.switch_off("command does not end");
-                break;
-            }
-        }
-        let answer = self.commands.finish(ticket).filter(|a| a.code != commands::ABORTED);
-        let answer = answer.ok_or("xHCI: command timeout")?;
-        if answer.code != CC_SUCCESS {
-            crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, answer.code);
-            return Err(COMMAND_REFUSED);
-        }
-        Ok(answer.slot)
-    }
-
-    /// Handle what the controller reports until `done`. False after `limit`.
-    fn wait_until(&mut self, limit: u32, done: impl Fn(&Self) -> bool) -> bool {
-        let start = get_ticks();
-        // As in wait_event, the clock may stand still early in the start.
-        for i in 0..32_000_000 {
-            if done(self) {
-                return true;
-            }
-            if self.next_event().is_none() {
-                core::hint::spin_loop();
-            }
-            if i & 0xff == 0 && get_ticks().wrapping_sub(start) >= limit {
-                break;
-            }
-        }
-        done(self)
-    }
-
-    /// Take back the command that runs, see `commands`. False if the controller
-    /// does not even do that. The command can still have ended in the last
-    /// moment, then its answer counts.
-    fn take_back(&mut self) -> bool {
-        let Some(victim) = self.commands.running() else {
-            return true;
-        };
-        crate::serial_println!("  xHCI: command at {:#x} does not end, taken back", victim.entry);
-        self.commands.stopping();
-        let op = self.op_base;
-        if rd32(op, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
-            return false;
-        }
-        wr64(op, OP_CRCR, commands::abort_request(victim.entry));
-        if !self.wait_until(COMMAND_MS, |_| rd32(op, OP_CRCR) & CRCR_RUNNING == 0) {
-            return false;
-        }
-        // Its last answers arrive before it reports to stand still.
-        for _ in 0..RING_SIZE {
-            if self.next_event().is_none() {
-                break;
-            }
-        }
-        if !self.commands.stopped(victim, self.cmd.next_ptr()) {
-            return false;
-        }
-        if self.commands.waiting() {
-            self.doorbell(0, 0);
-        }
-        true
-    }
-
     /// The caller owns the transfer buffer and may reuse it immediately
     /// after return. Disable the slot before abandoning a timed out TD.
     fn disable(&mut self, idx: usize) {
@@ -679,8 +617,15 @@ impl XhciController {
     }
 
     fn transfer(&mut self, idx: usize, dci: usize, td: &[Trb], len: usize) -> ResultHC<usize> {
+        let open = |c: &Self| dci == 1 && c.slots[idx].question.as_ref().is_some_and(|(q, _)| q.end().is_none());
+        if !self.wait_until(talk::LOCKED_MS, |c| c.halted || !open(c)) {
+            return Err("xHCI: control endpoint busy");
+        }
         if self.halted {
-            return Err("xHCI: halted");
+            return Err(HALTED);
+        }
+        if dci == 1 {
+            self.clear_control(idx)?;
         }
         let slot = &mut self.slots[idx];
         let id = slot.id;
@@ -745,28 +690,30 @@ impl XhciController {
                         dci,
                         cc
                     );
-                    if dci == 1 && matches!(cc, CC_STALL | CC_BABBLE | CC_TRANSACTION_ERROR) {
-                        // Rejecting an optional class request halts EP0, and
-                        // so does a device that did not answer. Reset
-                        // the endpoint and skip the failed TD's remaining
-                        // stages, preserving the producer cycle at ring wrap.
-                        // A new SETUP clears the control pipe's device stall.
-                        let ring = self.slots[idx].endpoints[dci].as_ref().unwrap();
-                        let dequeue = ring.next_ptr() | ring.cycle as u64;
-                        self.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
-                        self.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
-                    }
-                    return Err(match cc {
-                        CC_STALL => "xHCI: endpoint stalled",
-                        CC_TRANSACTION_ERROR => NO_ANSWER,
-                        CC_BABBLE => "xHCI: device sent too much",
-                        _ => "xHCI: transfer failed",
+                    return Err(match dci {
+                        1 => self.control_failed(idx, cc)?,
+                        _ => reason(cc),
                     });
                 }
             }
         }
         self.disable(idx);
         Err("xHCI: excessive transfer events")
+    }
+
+    /// Rejecting an optional class request halts EP0, and so does a device that
+    /// did not answer. Reset the endpoint and skip the remaining stages,
+    /// preserving the producer cycle at ring wrap. A new SETUP clears the
+    /// control pipe's device stall. Returns what to tell the caller.
+    fn control_failed(&mut self, idx: usize, code: u8) -> ResultHC<&'static str> {
+        if matches!(code, CC_STALL | CC_BABBLE | CC_TRANSACTION_ERROR) {
+            let id = self.slots[idx].id;
+            let ring = self.slots[idx].endpoints[1].as_ref().ok_or("xHCI: no control endpoint")?;
+            let dequeue = ring.next_ptr() | ring.cycle as u64;
+            self.endpoint_command(TRB_RESET_ENDPOINT, id, 1, 0)?;
+            self.endpoint_command(TRB_SET_DEQUEUE, id, 1, dequeue)?;
+        }
+        Ok(reason(code))
     }
 
     /// The shared control buffer is serialized by XHCI_CTRL. Setup uses
@@ -776,23 +723,8 @@ impl XhciController {
         if n > 4096 || (n > 0 && setup.bm_request_type & DIR_DEVICE_TO_HOST == 0) {
             return Err("xHCI: unsupported control data stage");
         }
-        let mut td = [Trb::default(); 3];
-        td[0] = Trb {
-            param: unsafe { core::ptr::read_unaligned(setup as *const _ as *const u64) },
-            status: 8,
-            ctrl: TRB_SETUP_STAGE << 10 | TRB_IDT | if n > 0 { 3 << 16 } else { 0 },
-        };
-        let mut status = 1;
-        if n > 0 {
-            td[1] = Trb {
-                param: self.data.0,
-                status: n as u32,
-                ctrl: TRB_DATA_STAGE << 10 | TRB_DIR_IN | TRB_ISP,
-            };
-            status = 2;
-        }
-        td[status].ctrl = TRB_STATUS_STAGE << 10 | TRB_IOC | if n == 0 { TRB_DIR_IN } else { 0 };
-        let got = self.transfer(idx, 1, &td[..=status], n)?;
+        let (td, count) = talk::control_parts(setup, self.data.0);
+        let got = self.transfer(idx, 1, &td[..count], n)?;
         Ok(unsafe { core::slice::from_raw_parts(self.data.ptr(), got) })
     }
 
@@ -809,55 +741,8 @@ impl XhciController {
         unsafe {
             core::ptr::copy_nonoverlapping(data.as_ptr(), self.data.ptr(), data.len());
         }
-        let td = [
-            Trb {
-                param: unsafe { core::ptr::read_unaligned(setup as *const _ as *const u64) },
-                status: 8,
-                ctrl: TRB_SETUP_STAGE << 10 | TRB_IDT | 2 << 16,
-            },
-            Trb {
-                param: self.data.0,
-                status: data.len() as u32,
-                ctrl: TRB_DATA_STAGE << 10,
-            },
-            Trb {
-                ctrl: TRB_STATUS_STAGE << 10 | TRB_IOC | TRB_DIR_IN,
-                ..Trb::default()
-            },
-        ];
-        self.transfer(idx, 1, &td, data.len())
-    }
-
-    fn configuration(&mut self, idx: usize, number: u8) -> ResultHC<Vec<u8>> {
-        let kind = DESC_CONFIG | u16::from(number);
-        let head = self.descriptor(idx, kind, 9)?;
-        let total = u16::from_le_bytes([head[2], head[3]]);
-        if head[0] != 9 || !(9..=4096).contains(&total) || head[5] == 0 {
-            return Err("xHCI: invalid configuration");
-        }
-        let header: [u8; 9] = head[..9].try_into().unwrap();
-        let data = self.descriptor(idx, kind, total)?;
-        if data[..9] != header {
-            return Err("xHCI: inconsistent configuration");
-        }
-        Ok(data.to_vec())
-    }
-
-    fn descriptor(&mut self, idx: usize, kind: u16, n: u16) -> ResultHC<&[u8]> {
-        let data = self.control(
-            idx,
-            &SetupPacket {
-                bm_request_type: DIR_DEVICE_TO_HOST,
-                b_request: REQ_GET_DESCRIPTOR,
-                w_value: kind,
-                w_index: 0,
-                w_length: n,
-            },
-        )?;
-        if data.len() < n as usize || data.len() < 2 || data[1] != (kind >> 8) as u8 {
-            return Err("xHCI: invalid USB descriptor");
-        }
-        Ok(data)
+        let (td, count) = talk::control_parts(setup, self.data.0);
+        self.transfer(idx, 1, &td[..count], data.len())
     }
 
     /// Input context entry zero contains Drop/Add flags. Slot is at
@@ -880,13 +765,15 @@ impl XhciController {
             .put32(p + 16, if dci == 1 { 8 } else { mps as u32 });
     }
 
-    fn configure_endpoints(
+    /// Rings for the endpoints, and the input for Configure Endpoint. False
+    /// if there are none.
+    fn prepare_endpoints(
         &mut self,
         idx: usize,
         psi: u32,
         interfaces: &[UsbInterface],
         uas: Option<super::uas::Pipes>,
-    ) -> ResultHC<()> {
+    ) -> ResultHC<bool> {
         self.input.clear();
         let mut flags = 0u32;
         let mut highest = 1;
@@ -941,22 +828,32 @@ impl XhciController {
         }
         if flags != 0 {
             self.slot_input(idx, psi, highest, flags);
-            self.command(TRB_CONFIG_ENDPOINT, self.slots[idx].id, self.input.0)?;
         }
-        Ok(())
+        Ok(flags != 0)
     }
 }
 
 pub(super) fn detach(port: u8) {
-    let mut guard = XHCI_CTRL.lock();
-    if let Some(key) = guard.ports.iter_mut().find(|p| **p == port) {
-        *key = 0;
-    }
-    for ctrl in &mut guard.hosts {
-        if let Some(idx) = ctrl.slots.iter().position(|s| s.port == port && s.addr != 0) {
-            ctrl.disable(idx);
-            break;
+    let device = {
+        let mut guard = XHCI_CTRL.lock();
+        if let Some(key) = guard.ports.iter_mut().find(|p| **p == port) {
+            *key = 0;
         }
+        let found = guard.hosts.iter().enumerate()
+            .find_map(|(i, c)| Some((i, c.slots.iter().find(|s| s.port == port && s.addr != 0)?.attachment)));
+        found.map(|(index, attachment)| talk::Device { host: talk::Host::of(&guard, index), attachment })
+    };
+    if let Some(device) = device {
+        device.give_up();
+    }
+}
+
+fn reason(code: u8) -> &'static str {
+    match code {
+        CC_STALL => "xHCI: endpoint stalled",
+        CC_TRANSACTION_ERROR => NO_ANSWER,
+        CC_BABBLE => "xHCI: device sent too much",
+        _ => "xHCI: transfer failed",
     }
 }
 
@@ -1135,15 +1032,10 @@ pub(crate) fn patient_transfer(addr: u8, ep: u8, phys: u64, len: usize, limit: u
 
 fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
     let dci = endpoint_dci(ep)?;
-    let attachment = {
-        let mut guard = XHCI_CTRL.lock();
-        let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
-        if ctrl.halted {
-            return Err("xHCI halted");
-        }
-        let idx = ctrl.slot(addr)?;
+    let device = talk::Device::find(addr)?;
+    device.with(|ctrl, idx| {
         let slot = &mut ctrl.slots[idx];
-        let (id, attachment) = (slot.id, slot.attachment);
+        let id = slot.id;
         let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
         if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some()
             || !matches!(ring.receive, Receive::Idle)
@@ -1158,32 +1050,22 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
         }]);
         ring.receive = Receive::Waiting { trb, bytes: len };
         ctrl.doorbell(id, dci as u32 | stream << 16);
-        attachment
-    };
-    let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
-    let start = now();
-    // During the start of the system and with interrupts off nobody can sleep.
-    let sleeps = crate::task::scheduler::current_tid() != 0 && crate::arch::hal::interrupts_enabled();
-    let limit = if sleeps { limit } else { limit.min(5000) };
+        Ok(())
+    })?;
+    let wait = talk::Wait::new();
+    let limit = if wait.sleeps { limit } else { limit.min(5000) };
     loop {
-        {
-            let mut guard = XHCI_CTRL.lock();
-            let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
-            for _ in 0..RING_SIZE {
-                if ctrl.next_event().is_none() {
-                    break;
-                }
-            }
-            let idx = ctrl.slot(addr)?;
-            if ctrl.slots[idx].attachment != attachment {
-                return Err("xHCI: attachment changed");
+        let got = device.with(|ctrl, idx| {
+            ctrl.tend();
+            if ctrl.halted {
+                return Err(HALTED);
             }
             let id = ctrl.slots[idx].id;
             let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
             match ring.receive {
                 Receive::Ready(n) => {
                     ring.receive = Receive::Idle;
-                    return Ok(n);
+                    return Ok(Some(n));
                 }
                 Receive::Failed => {
                     // The endpoint stands still. Skip the request, so that the
@@ -1196,20 +1078,19 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
                     }
                     return Err("xHCI: bulk transfer failed");
                 }
-                _ => {}
+                _ => Ok(None),
             }
-            // The controller may still use the memory. Take the device away.
-            if now().saturating_sub(start) >= limit || ctrl.halted {
-                crate::serial_println!("  xHCI: no answer from slot {} for {} ms, given up", id, limit);
-                ctrl.disable(idx);
-                return Err("xHCI: completion timeout");
-            }
+        })?;
+        if let Some(n) = got {
+            return Ok(n);
         }
-        if sleeps && now().saturating_sub(start) >= 2 {
-            crate::task::scheduler::sleep_until(get_ticks().wrapping_add(1));
-        } else {
-            (0..100).for_each(|_| core::hint::spin_loop());
+        // The controller may still use the memory. Take the device away.
+        if wait.passed(limit) {
+            crate::serial_println!("  xHCI: no answer from device {} for {} ms, given up", addr, limit);
+            device.give_up();
+            return Err("xHCI: completion timeout");
         }
+        wait.rest();
     }
 }
 
@@ -1251,13 +1132,7 @@ pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
 }
 
 pub(crate) fn class_control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> ResultHC<()> {
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.owner_mut(addr).ok_or("xHCI not initialized")?;
-    let idx = ctrl.slot(addr)?;
-    if ctrl.control_out(idx, setup, data)? != data.len() {
-        return Err("xHCI: short class write");
-    }
-    Ok(())
+    talk::Device::find(addr)?.ask(setup, data).map(|_| ())
 }
 
 pub fn hid_control_transfer(
@@ -1271,10 +1146,7 @@ pub fn hid_control_transfer(
     if setup.w_length != data_len || (data_len != 0 && !data_in) {
         return Err("xHCI: control length mismatch");
     }
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.owner_mut(dev_addr).ok_or("xHCI not initialized")?;
-    let idx = ctrl.slot(dev_addr)?;
-    Ok(ctrl.control(idx, setup)?.to_vec())
+    talk::Device::find(dev_addr)?.ask(setup, &[])
 }
 /// Translate ACPI's controller-local port numbers into the USB device
 /// registry. Suppress ambiguous or out-of-range firmware associations.
@@ -1693,11 +1565,13 @@ pub(crate) fn try_again() {
 }
 
 fn poll_controller(index: usize, boot: bool) {
-    let (op, ports, base, super_speed) = {
+    let (host, op, ports, base, super_speed) = {
         let mut guard = XHCI_CTRL.lock();
-        let Some(ctrl) = guard.hosts.get_mut(index) else {
+        if index >= guard.hosts.len() {
             return;
-        };
+        }
+        let host = talk::Host::of(&guard, index);
+        let ctrl = &mut guard.hosts[index];
         if ctrl.halted {
             return;
         }
@@ -1706,12 +1580,8 @@ fn poll_controller(index: usize, boot: bool) {
             ctrl.switch_off("stopped by itself");
             return;
         }
-        for _ in 0..RING_SIZE {
-            if ctrl.next_event().is_none() {
-                break;
-            }
-        }
-        (ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed)
+        ctrl.tend();
+        (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed)
     };
     for port in 0..ports {
         let off = portsc_off(port);
@@ -1805,29 +1675,19 @@ fn poll_controller(index: usize, boot: bool) {
         let mut known = None;
         XHCI_CTRL.lock().hosts[index].hello = "not asked";
         if link::greets(psi >= PSI_SUPER, attempts) {
-            let mut guard = XHCI_CTRL.lock();
-            if let Ok(addr) = guard.spare_address() {
-                known = guard.hosts[index].greet(path, psi, addr).ok();
-            }
-            drop(guard);
+            known = setup::greet(host, path, psi).ok();
             status = reset_port(op, off, false);
             let speed = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
             if speed != psi {
                 (psi, known) = (speed, None);
             }
         }
-        let result = {
-            let mut guard = XHCI_CTRL.lock();
-            guard.new_address().and_then(|addr| {
-                let dev = guard.hosts[index].attach(path, psi, addr, known)?;
-                let host = &mut guard.hosts[index];
-                host.ports[port as usize] = RootPort::Bound;
-                host.revived[port as usize] = 0;
-                host.trouble[port as usize] = None;
-                guard.ports[addr as usize] = dev.port;
-                Ok(dev)
-            })
-        };
+        let result = setup::attach(host, path, psi, None, known).and_then(|dev| host.with(|ctrl| {
+            ctrl.ports[port as usize] = RootPort::Bound;
+            ctrl.revived[port as usize] = 0;
+            ctrl.trouble[port as usize] = None;
+            Ok(dev)
+        }));
         // Probes immediately submit control and bulk requests. They must
         // observe the installed slot and acquire XHCI_CTRL themselves.
         match result {

@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: MIT
+//! Commands and questions whose answers are awaited without the lock.
+//!
+//! A device may need seconds or never answer. All others go on meanwhile. After
+//! every wait the device is looked up by its attachment, as it may be gone. The
+//! controller may have been started anew, which its generation tells.
+use super::question::Question;
+use super::*;
+
+/// Linux grants this too, and 4.6.1.2 names it for the end of an abort.
+const COMMAND_MS: u64 = 5000;
+/// For commands under the lock, which nobody else can use meanwhile
+pub(super) const LOCKED_MS: u32 = 1000;
+/// For one question to a device
+const ANSWER_MS: u64 = 1000;
+
+/// A controller as it was when the work began
+#[derive(Clone, Copy)]
+pub(super) struct Host {
+    index: usize,
+    generation: u64,
+}
+
+impl Host {
+    pub(super) fn of(registry: &Controllers, index: usize) -> Self {
+        Self { index, generation: registry.hosts[index].generation }
+    }
+
+    pub(super) fn with<R>(self, action: impl FnOnce(&mut XhciController) -> ResultHC<R>) -> ResultHC<R> {
+        let mut guard = XHCI_CTRL.lock();
+        let ctrl = &mut guard.hosts[self.index];
+        if ctrl.halted || ctrl.generation != self.generation {
+            return Err(HALTED);
+        }
+        action(ctrl)
+    }
+
+    /// `input` is what the command reads. It stays until the answer.
+    pub(super) fn command(self, kind: u32, ctrl: u32, input: Option<Page>) -> ResultHC<u8> {
+        let ticket = self.with(|c| c.send(ctrl | kind << 10, input.as_ref().map_or(0, |p| p.0)))?;
+        let mut wait = Wait::new();
+        loop {
+            let answer = self.with(|c| {
+                c.tend();
+                if c.halted {
+                    return Err(HALTED);
+                }
+                if c.commands.answered(ticket) {
+                    return c.answer(ticket, kind, ctrl >> 24).map(Some);
+                }
+                if wait.passed(COMMAND_MS) {
+                    c.take_back(COMMAND_MS);
+                    // An older one may have hung before this one.
+                    wait = Wait::new();
+                }
+                Ok(None)
+            });
+            match answer {
+                Ok(None) => wait.rest(),
+                Ok(Some(slot)) => return Ok(slot),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+/// How long something takes. Sleeps where that is possible.
+pub(super) struct Wait {
+    start: u64,
+    pub(super) sleeps: bool,
+    rests: core::cell::Cell<u32>,
+}
+
+fn now() -> u64 {
+    crate::arch::x86::pit::elapsed_100ns() / 10_000
+}
+
+impl Wait {
+    pub(super) fn new() -> Self {
+        // During the start of the system and with interrupts off nobody can sleep.
+        let sleeps = crate::task::scheduler::current_tid() != 0 && crate::arch::hal::interrupts_enabled();
+        Self { start: now(), sleeps, rests: Default::default() }
+    }
+
+    pub(super) fn passed(&self, limit: u64) -> bool {
+        // Early in the start the clock may stand still.
+        let still = self.rests.get() >= 2_000_000 && now() == self.start;
+        still || now().saturating_sub(self.start) >= limit
+    }
+
+    pub(super) fn rest(&self) {
+        if self.sleeps && self.passed(2) {
+            crate::task::scheduler::sleep_until(get_ticks().wrapping_add(1));
+        } else {
+            self.rests.set(self.rests.get().saturating_add(1));
+            (0..100).for_each(|_| core::hint::spin_loop());
+        }
+    }
+}
+
+/// A device by its attachment, which is never used again
+#[derive(Clone, Copy)]
+pub(super) struct Device {
+    pub host: Host,
+    pub attachment: u64,
+}
+
+impl Device {
+    pub(super) fn find(addr: u8) -> ResultHC<Self> {
+        let guard = XHCI_CTRL.lock();
+        let index = guard.hosts.iter().position(|c| c.slot(addr).is_ok()).ok_or(GONE)?;
+        let ctrl = &guard.hosts[index];
+        Ok(Self { host: Host::of(&guard, index), attachment: ctrl.slots[ctrl.slot(addr)?].attachment })
+    }
+
+    pub(super) fn with<R>(self, action: impl FnOnce(&mut XhciController, usize) -> ResultHC<R>) -> ResultHC<R> {
+        self.host.with(|ctrl| {
+            let place = ctrl.slots.iter().position(|s| s.attachment == self.attachment && s.addr != 0);
+            action(ctrl, place.ok_or(GONE)?)
+        })
+    }
+
+    /// `data` goes to the device, or the answer has up to `w_length` bytes.
+    /// A device that does not answer is given up, as it could still use the
+    /// memory of the question.
+    pub(super) fn ask(self, setup: &SetupPacket, data: &[u8]) -> ResultHC<Vec<u8>> {
+        let mut page = Some(Page::new()?);
+        let mut wait = Wait::new();
+        // One question at a time
+        while !self.with(|ctrl, idx| ctrl.begin(idx, setup, data, &mut page))? {
+            if wait.passed(2 * ANSWER_MS) {
+                return Err("xHCI: control endpoint busy");
+            }
+            wait.rest();
+        }
+        wait = Wait::new();
+        loop {
+            let end = self.with(|ctrl, idx| {
+                ctrl.tend();
+                if ctrl.halted {
+                    return Err(HALTED);
+                }
+                ctrl.end(idx)
+            });
+            match end {
+                Ok(None) => {}
+                Ok(Some(answer)) => return Ok(answer),
+                Err(error) => return Err(error),
+            }
+            let pulled = self.with(|ctrl, idx| Ok(ctrl.pulled(idx)))?;
+            if pulled || wait.passed(ANSWER_MS) {
+                self.give_up();
+                return Err(if pulled { GONE } else { "xHCI: completion timeout" });
+            }
+            wait.rest();
+        }
+    }
+
+    /// Nobody finds the device from now on. Its memory is free once the
+    /// controller confirmed that it is done with it.
+    pub(super) fn give_up(self) {
+        let Ok(id) = self.with(|ctrl, idx| {
+            ctrl.slots[idx].addr = 0;
+            Ok(ctrl.slots[idx].id)
+        }) else {
+            return;
+        };
+        let done = self.host.command(TRB_DISABLE_SLOT, u32::from(id) << 24, None);
+        let _ = self.host.with(|ctrl| {
+            if done.is_err() {
+                ctrl.switch_off("Disable Slot failed");
+            } else if let Some(idx) = ctrl.slots.iter().position(|s| s.attachment == self.attachment) {
+                ctrl.dcbaa.put64(id as usize * 8, 0);
+                ctrl.slots.swap_remove(idx);
+            }
+            Ok(())
+        });
+    }
+}
+
+impl XhciController {
+    pub(super) fn command(&mut self, kind: u32, id: u8, param: u64) -> ResultHC<u8> {
+        self.endpoint_command(kind, id, 0, param)
+    }
+
+    pub(super) fn endpoint_command(&mut self, kind: u32, id: u8, dci: usize, param: u64) -> ResultHC<u8> {
+        self.command_trb(kind, (id as u32) << 24 | (dci as u32) << 16 | kind << 10, param)
+    }
+
+    fn command_trb(&mut self, kind: u32, ctrl: u32, param: u64) -> ResultHC<u8> {
+        let ticket = self.send(ctrl, param)?;
+        // Twice, as an older one may hang before this one.
+        for _ in 0..3 {
+            if self.wait_until(LOCKED_MS, |c| c.halted || c.commands.answered(ticket)) {
+                break;
+            }
+            self.take_back(u64::from(LOCKED_MS));
+        }
+        if !self.halted && !self.commands.answered(ticket) {
+            // It could still read what the caller is about to change.
+            self.switch_off("command does not end");
+        }
+        self.answer(ticket, kind, ctrl >> 24)
+    }
+
+    pub(super) fn send(&mut self, ctrl: u32, param: u64) -> ResultHC<commands::Ticket> {
+        if self.halted {
+            return Err(HALTED);
+        }
+        let ticket = self.commands.expect(self.cmd.next_ptr()).ok_or("xHCI: too many commands")?;
+        self.cmd.submit(&[Trb { param, status: 0, ctrl }]);
+        // A ring that is about to stop is started by `tend`.
+        if self.abort.is_none() {
+            self.doorbell(0, 0);
+        }
+        Ok(ticket)
+    }
+
+    pub(super) fn answer(&mut self, ticket: commands::Ticket, kind: u32, id: u32) -> ResultHC<u8> {
+        let answer = self.commands.finish(ticket).filter(|a| a.code != commands::ABORTED);
+        let answer = answer.ok_or("xHCI: command timeout")?;
+        if answer.code != CC_SUCCESS {
+            crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, answer.code);
+            return Err(COMMAND_REFUSED);
+        }
+        Ok(answer.slot)
+    }
+
+    /// Handle what the controller reports until `done`. False after `limit`.
+    pub(super) fn wait_until(&mut self, limit: u32, done: impl Fn(&Self) -> bool) -> bool {
+        let start = get_ticks();
+        // As in wait_event, the clock may stand still early in the start.
+        for i in 0..32_000_000 {
+            self.tend();
+            if done(self) {
+                return true;
+            }
+            core::hint::spin_loop();
+            if i & 0xff == 0 && get_ticks().wrapping_sub(start) >= limit {
+                break;
+            }
+        }
+        done(self)
+    }
+
+    /// Hand out what the controller reported, and end an abort.
+    pub(super) fn tend(&mut self) {
+        // Read before the reports: they arrive before the ring stands still.
+        let stands = self.abort.is_some() && rd32(self.op_base, OP_CRCR) & CRCR_RUNNING == 0;
+        for _ in 0..RING_SIZE {
+            if self.next_event().is_none() {
+                break;
+            }
+        }
+        let late = self.abort.as_ref().is_some_and(|(_, wait, limit)| wait.passed(*limit));
+        if !stands && !late {
+            return;
+        }
+        let Some(abort) = self.abort.take() else {
+            return;
+        };
+        let victim = abort.0;
+        if !stands || !self.commands.stopped(victim, self.cmd.next_ptr()) {
+            if !late {
+                // Its report may still be on the way.
+                self.abort = Some(abort);
+                return;
+            }
+            self.switch_off("command does not end");
+        } else if self.commands.waiting() {
+            self.doorbell(0, 0);
+        }
+    }
+
+    /// Begin to take back the command that runs, see `commands`. `tend` ends
+    /// it. A controller that does not even do that is started anew. The command
+    /// can still end in the last moment, then its answer counts.
+    pub(super) fn take_back(&mut self, limit: u64) {
+        let Some(victim) = self.commands.running().filter(|_| self.abort.is_none() && !self.halted) else {
+            return;
+        };
+        if rd32(self.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+            self.switch_off("stopped by itself");
+            return;
+        }
+        crate::serial_println!("  xHCI: command at {:#x} does not end, taken back", victim.entry);
+        self.commands.stopping();
+        self.abort = Some((victim, Wait::new(), limit));
+        wr64(self.op_base, OP_CRCR, commands::abort_request(victim.entry));
+    }
+
+    /// What was prepared as input of a command, for as long as that needs it
+    pub(super) fn take_input(&mut self) -> ResultHC<Page> {
+        Ok(core::mem::replace(&mut self.input, Page::new()?))
+    }
+
+    /// Whether nothing is left in the port of the controller that leads there
+    fn pulled(&self, idx: usize) -> bool {
+        rd32(self.op_base, portsc_off(self.slots[idx].path.root)) & PORTSC_CCS == 0
+    }
+
+    /// False while another question is open.
+    fn begin(&mut self, idx: usize, setup: &SetupPacket, data: &[u8], page: &mut Option<Page>) -> ResultHC<bool> {
+        let bytes = setup.w_length as usize;
+        let from_device = setup.bm_request_type & DIR_DEVICE_TO_HOST != 0;
+        if bytes > 4096 || (!from_device && data.len() != bytes) || (from_device && !data.is_empty()) {
+            return Err("xHCI: unsupported control data stage");
+        }
+        let slot = &mut self.slots[idx];
+        if slot.question.is_some() {
+            return Ok(false);
+        }
+        let own = page.take().ok_or("xHCI: no memory for the question")?;
+        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), own.ptr(), data.len()) };
+        let (td, count) = control_parts(setup, own.0);
+        let ring = slot.endpoints[1].as_mut().ok_or("xHCI: no control endpoint")?;
+        let mut entries = [0; 3];
+        ring.entries(&mut entries[..count]);
+        ring.submit(&td[..count]);
+        slot.question = Some((Question::new(&entries[..count], bytes), own));
+        let id = slot.id;
+        self.doorbell(id, 1);
+        Ok(true)
+    }
+
+    /// After an error of a question the endpoint stands still.
+    pub(super) fn clear_control(&mut self, idx: usize) -> ResultHC<()> {
+        match self.slots[idx].question.as_mut().and_then(|(q, _)| q.clear()) {
+            Some(code) => self.control_failed(idx, code).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    /// The answer, if the question has ended
+    fn end(&mut self, idx: usize) -> ResultHC<Option<Vec<u8>>> {
+        let (question, _) = self.slots[idx].question.as_ref().ok_or("xHCI: no question")?;
+        let Some(end) = question.end() else {
+            return Ok(None);
+        };
+        let cleared = self.clear_control(idx);
+        let Some((_, page)) = self.slots[idx].question.take() else {
+            return Ok(None);
+        };
+        cleared?;
+        match end {
+            Ok(bytes) => {
+                fence(Ordering::Acquire);
+                Ok(Some(unsafe { core::slice::from_raw_parts(page.ptr(), bytes) }.to_vec()))
+            }
+            Err(code) => Err(reason(code)),
+        }
+    }
+}
+
+/// The parts of a control transfer. The setup is in the ring itself, and only
+/// the last part reports its end.
+pub(super) fn control_parts(setup: &SetupPacket, data: u64) -> ([Trb; 3], usize) {
+    let bytes = u32::from(setup.w_length);
+    let input = setup.bm_request_type & DIR_DEVICE_TO_HOST != 0;
+    let kind = match (bytes, input) {
+        (0, _) => 0,
+        (_, true) => 3 << 16,
+        (_, false) => 2 << 16,
+    };
+    let first = Trb {
+        param: unsafe { core::ptr::read_unaligned(setup as *const _ as *const u64) },
+        status: 8,
+        ctrl: TRB_SETUP_STAGE << 10 | TRB_IDT | kind,
+    };
+    let middle = Trb {
+        param: data,
+        status: bytes,
+        ctrl: TRB_DATA_STAGE << 10 | if input { TRB_DIR_IN | TRB_ISP } else { 0 },
+    };
+    let last = Trb {
+        ctrl: TRB_STATUS_STAGE << 10 | TRB_IOC | if bytes == 0 || !input { TRB_DIR_IN } else { 0 },
+        ..Trb::default()
+    };
+    if bytes == 0 { ([first, last, last], 2) } else { ([first, middle, last], 3) }
+}
