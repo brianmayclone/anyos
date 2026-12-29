@@ -131,6 +131,17 @@ the audio-only guest shut down.
 The first run timed out on quit. In the second, the video reached at least
 22.72 s. After playback, VLC quit, reopened and quit again with status 0.
 QEMU reported “No medium found” during shutdown of the second guest.
+
+A later test on the same day used 0.6.8685 with a development kernel. The
+24-second MP4 had a tone that rises steadily, so that each part of a recording
+shows its place in the source. In one session, QEMU wrote the recording to a
+busy drive of the host. Both runs that were recorded there had gaps of up to
+0.69 s and skipped parts of the tone, and the guest logged lock timeouts,
+several of them for sound. In the next session, the recording was in memory.
+Three runs in VLC and one of the WAV file in `play` had no gap and lost
+nothing, and there was no lock timeout. This suggests that the recording of the
+test itself can cause gaps. Record to memory in tests of sound. Other causes
+are not excluded.
 The separate [lock timeout investigation](https://github.com/brianmayclone/anyos/issues/2563)
 recorded nine and five audio lock timeouts in the video runs and eleven in
 the audio-only run. Their connection to
