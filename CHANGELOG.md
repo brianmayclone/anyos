@@ -4,6 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Surf shows how far a page has come behind its address, and a turning ring in tabs that are loading. The address stays readable.
+- The Google sign-in of ChatGPT now reaches the form of Google in Surf. Nothing after that form has been tested.
+- claude.ai opens in Surf again. The program stopped while it loaded the page. The Google button of that page does not work yet, as Google refuses its script to Surf.
+- Surf draws pictures of pages on canvases, and scripts can no longer read pictures of other sites from them.
+- The Event Viewer lists failed requests and uncaught errors of pages in Surf, without addresses, server names or words of the page.
 - LibreOffice Impress starts its slide shows. Escape now reaches Linux programs in full screen, Alt+Enter still leaves it.
 - Linux windows that ask twice to be maximized fill the screen again.
 - Linux programs can use the newer system calls `recvmmsg`, `epoll_pwait2`, `fchmodat2` and `personality`.
