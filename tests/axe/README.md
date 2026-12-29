@@ -51,6 +51,11 @@ Unciv opened at 984×553 and the other three at 420×629.
   A tutorial dialog about happiness covered part of the map. The smiley
   counter showed 0 where it had shown 12 before closing. The test ended
   at this dialog without playing another turn.
+  A repeat offline boot from the same save continued past the dialog.
+  With both units skipping, the display still read 0 (12/335) on turn 1.
+  Selecting Next turn advanced Arabia to turn 2 (3880 BC). Both units
+  were idle again and the display read 12 (24/335). This checks the
+  displayed values only. The reason for the temporary zero is unknown.
 
 ### Store removal on 0.6.8350 (#2218)
 
