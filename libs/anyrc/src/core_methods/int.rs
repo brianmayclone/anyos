@@ -53,6 +53,15 @@ fn rotate_left(self, by: u32) -> Own {
     if by == 0 { self } else { ((bits << by) | (bits >> (WIDTH - by))) as Own }
 }
 fn rotate_right(self, by: u32) -> Own { self.rotate_left(WIDTH - by % WIDTH) }
+fn to_le_bytes(self) -> [u8; BYTES] {
+    let mut bytes = [0u8; BYTES];
+    let mut index = 0usize;
+    while index < BYTES {
+        bytes[index] = ((self as Unsigned) >> (index * 8)) as u8;
+        index = index + 1;
+    }
+    bytes
+}
 fn swap_bytes(self) -> Own {
     let mut left = self as Unsigned;
     let mut result: Unsigned = 0;

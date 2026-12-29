@@ -24,12 +24,12 @@ const RESULT: &str = include_str!("core_methods/result.rs");
 const MODULE: &str = "__anyrc_core";
 
 /// Unsigned type, signed type and width. 128 bits do not fit into a register yet.
-const WIDTHS: [(&str, &str, &str); 5] = [
-    ("u8", "i8", "8"),
-    ("u16", "i16", "16"),
-    ("u32", "i32", "32"),
-    ("u64", "i64", "64"),
-    ("usize", "isize", "64"),
+const WIDTHS: [(&str, &str, usize); 5] = [
+    ("u8", "i8", 8),
+    ("u16", "i16", 16),
+    ("u32", "i32", 32),
+    ("u64", "i64", 64),
+    ("usize", "isize", 64),
 ];
 
 fn implementation(own: &str, parts: &[&str]) -> String {
@@ -45,7 +45,8 @@ fn source(package: &str, lowercase: bool) -> String {
             let part = implementation(own, &parts)
                 .replace("Unsigned", unsigned)
                 .replace("Signed", signed)
-                .replace("WIDTH", &format!("{width}u32"));
+                .replace("WIDTH", &format!("{width}u32"))
+                .replace("BYTES", &(width / 8).to_string());
             text.push_str(&part);
         }
     }

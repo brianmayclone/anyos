@@ -2,6 +2,14 @@
 mod common;
 
 common::runs! {
+    little_endian_bytes = 1, r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let [one] = 251u8.to_le_bytes();
+            let [lo, hi] = (-257i16).to_le_bytes();
+            let [a, b, c, d, e, f, g, h] = 0xfe07060504030201u64.to_le_bytes();
+            (one == 251 && lo == 255 && hi == 254 && a == 1 && b == 2 && c == 3
+                && d == 4 && e == 5 && f == 6 && g == 7 && h == 254) as u32
+        }"#;
     hex_predicate = 1, r#"
         fn check<F: Fn(&u8) -> bool>(value: u8, test: F) -> bool { test(&value) }
         #[no_mangle] pub extern "C" fn probe() -> u32 {
