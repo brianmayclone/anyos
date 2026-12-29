@@ -12,6 +12,9 @@
 //!   key r              also tab, escape, space, delete
 //!   look x y turn tilt far                         camera at once
 //!   field x y          mouse over this field       at x y: click this field
+//!   tool Boiler        take a tool               pull x y x y: use it from field to field
+//!   study name         sell Gear 10              pass seconds: let time pass without pictures
+//!   map | tell         the island as text
 //!   shot name          writes name.png             time
 
 mod demo;
@@ -21,8 +24,12 @@ mod pen;
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
+use libanysky::play::act::{Act, Tool};
 use libanysky::play::{Button, Input, Key, Session};
-use libanysky::rules::{save, World};
+use libanysky::rules::island::{Ground, Top};
+use libanysky::rules::research::{topic, TOPICS};
+use libanysky::rules::trade::{Deal, Order};
+use libanysky::rules::{goals, goods, kinds, save, World};
 
 struct Stage {
     host: gl::Host,
@@ -56,6 +63,33 @@ fn button(name: &str) -> Button {
         "right" => Button::Right,
         "middle" => Button::Middle,
         _ => Button::Left,
+    }
+}
+
+/// The island as letters: rock and deck, roads, first letters of buildings.
+fn map(w: &World) {
+    for y in 12..52 {
+        let line: String = (12..52).map(|x| {
+            let f = w.field(x, y);
+            match (f.building.checked_sub(1).and_then(|n| w.building(n)), f.top, f.ground) {
+                (Some(b), ..) => format!("{:?}", b.kind).chars().next().unwrap(),
+                (_, _, Ground::Sky) => ' ',
+                (_, Top::Free, _) => '.',
+                _ => '=',
+            }
+        }).collect();
+        println!("{y} {line}");
+    }
+}
+
+fn tell(w: &World) {
+    let goal = goals::next(w).map_or(String::from("all goals reached"), |(n, g)| format!("goal {}: {}", n + 1, g.title));
+    println!("{} s, {} crowns, people {} / {} jobs, weight {:?}, {goal}", w.now / 1000, w.crowns, w.people(1) + w.people(2), w.jobs(false) + w.jobs(true), w.weight());
+    println!("   stock: {}", goods::ALL.iter().filter(|g| w.stock[**g as usize] > 0).map(|g| format!("{} {}", g.name(), w.stock[*g as usize])).collect::<Vec<_>>().join(", "));
+    for (n, b) in w.all() {
+        if let Some((text, good)) = goals::trouble(w, n) {
+            println!("   {} at {},{}: {text} {}", b.kind.spec().name, b.x, b.y, good.map_or("", |g| g.name()));
+        }
     }
 }
 
@@ -95,6 +129,27 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 over(stage, num(3), num(4));
                 stage.session.input(Input::Release(Button::Left));
             }
+            "tool" => {
+                let tool = match word(1) {
+                    "Road" => Tool::Road,
+                    "Belt" => Tool::Belt,
+                    "Splitter" => Tool::Splitter,
+                    "Pipe" => Tool::Pipe,
+                    "Cable" => Tool::Cable,
+                    "Platform" => Tool::Platform,
+                    "Clear" => Tool::Clear,
+                    name => Tool::Build(kinds::ALL.into_iter().find(|k| format!("{k:?}") == name).unwrap_or_else(|| panic!("line {}: no such tool: {name}", n + 1))),
+                };
+                stage.session.tool = None;
+                stage.session.act(Act::Pick(tool));
+            }
+            "study" => stage.session.act(Act::Study(topic(TOPICS.iter().position(|t| t.name.starts_with(word(1))).expect("no such topic") as u8).unwrap())),
+            "sell" => {
+                let good = *goods::ALL.iter().find(|g| format!("{g:?}") == word(1)).expect("no such good");
+                stage.session.world.orders[good as usize] = Order { deal: Deal::Sell, level: num(2) as u16 };
+            }
+            "map" => map(&stage.session.world),
+            "tell" => tell(&stage.session.world),
             "press" => stage.session.input(Input::Press(button(word(1)))),
             "release" => stage.session.input(Input::Release(button(word(1)))),
             "click" => {
@@ -137,6 +192,12 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 println!("{:.2} ms a picture, read back included, on {}", begin.elapsed().as_secs_f64() * 1000.0 / 60.0, stage.host.about());
             }
             _ => panic!("line {}: unknown step: {line}", n + 1),
+        }
+        for (text, _, left) in stage.session.toasts.iter_mut() {
+            if *left == 5.0 {
+                println!("line {}: {text}", n + 1);
+                *left -= 0.01;
+            }
         }
     }
 }

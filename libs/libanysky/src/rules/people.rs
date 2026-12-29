@@ -26,6 +26,11 @@ impl World {
             let jobs = self.jobs(level == 1).max(1);
             self.hands[level] = (self.people(level as u8 + 1) * 1000 / jobs).clamp(250, 1000) as u16;
         }
+        for (i, (_, use_)) in NEEDS.iter().enumerate() {
+            let living = self.all().filter(|(_, b)| b.kind == Kind::House && i < needs(b.level).len());
+            // Each house asks for whole pieces.
+            self.kept[i] = living.map(|(_, b)| (u32::from(b.people) * use_).div_ceil(1000).max(1) as i32).sum();
+        }
     }
 
     pub(super) fn live(&mut self, n: u16) {

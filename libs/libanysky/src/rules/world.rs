@@ -118,6 +118,9 @@ pub struct World {
     pub nets: Vec<Net>,
     /// Hands for each job of the two levels, in thousandths.
     pub hands: [u16; 2],
+    /// What carts leave in the depot of the first goods in `NEEDS`, so that
+    /// machines never drink the water of those who work them.
+    pub kept: [i32; 5],
     pub storm: u8,
     pub changed: u32,
     /// For tests: build without regard to weight and edge.
@@ -129,7 +132,7 @@ impl World {
         let mut w = World {
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields: island::home(seed), buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
-            calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 2], storm: 0, changed: 0, anywhere: false,
+            calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 2], kept: [0; 5], storm: 0, changed: 0, anywhere: false,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
             w.stock[good as usize] = n;

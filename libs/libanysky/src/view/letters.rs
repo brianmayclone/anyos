@@ -45,7 +45,8 @@ pub const DOT: [f32; 4] = [8.0 / PAGE as f32, 8.0 / PAGE as f32, 72.0 / PAGE as 
 
 impl Letters {
     pub fn new(pen: &mut dyn Pen, scale: f32) -> Letters {
-        let mut page = vec![0u32; PAGE * PAGE];
+        // Opaque, so that the edges of letters are mixed into the colour.
+        let mut page = vec![0xFF00_0000u32; PAGE * PAGE];
         for y in 0..5 {
             page[y * PAGE..y * PAGE + 5].fill(255);
         }

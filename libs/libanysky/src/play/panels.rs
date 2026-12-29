@@ -58,6 +58,9 @@ impl Draw<'_> {
     fn width(&self) -> f32 {
         self.p.size[0]
     }
+    fn narrow(&self) -> bool {
+        self.width() < 1080.0 * self.k
+    }
     fn high(&self, font: Font) -> f32 {
         self.l.height[font as usize]
     }
@@ -86,6 +89,8 @@ impl Draw<'_> {
         let k = self.k;
         let w = &self.s.world;
         let h = 46.0 * k;
+        // In narrow windows the buttons get a row of their own.
+        let below = self.narrow();
         self.plate(Area::new(-4.0 * k, -6.0 * k, self.width() + 8.0 * k, h + 6.0 * k));
         let mut x = 12.0 * k;
         let (y1, y2) = (6.0 * k, 22.0 * k);
@@ -117,12 +122,13 @@ impl Draw<'_> {
             x += 2.4 * r + a.max(b) + 16.0 * k;
         }
 
+        let by = if below { h + 8.0 * k } else { 8.0 * k };
         let mut x = self.width() - 10.0 * k;
         let bh = 28.0 * k;
         let mut right = |d: &mut Self, text: &str, act: Act, on: bool| {
             let w = d.l.width(Font::Text, text) + 16.0 * k;
             x -= w;
-            d.button(Area::new(x, 8.0 * k, w, bh), act, on, text);
+            d.button(Area::new(x, by, w, bh), act, on, text);
             x -= 5.0 * k;
         };
         right(self, "?", Act::Open(Window::Help), self.s.window == Some(Window::Help));
@@ -141,7 +147,7 @@ impl Draw<'_> {
             (format!("Tag {day}, {}, Wind {} kW", if weather::sun(now) > 0 { "hell" } else { "Nacht" }, weather::wind(w.seed, now)), INK)
         };
         let wide = self.l.width(Font::Small, &text) + 20.0 * k;
-        let a = Area::new(self.width() - wide - 8.0 * k, h + 6.0 * k, wide, self.high(Font::Small) + 10.0 * k);
+        let a = Area::new(self.width() - wide - 8.0 * k, if below { by + bh } else { h } + 6.0 * k, wide, self.high(Font::Small) + 10.0 * k);
         self.plate(a);
         self.text(Font::Small, a.x + 10.0 * k, a.y + 5.0 * k, c, &text);
         if self.s.show_fps {
@@ -327,7 +333,7 @@ impl Draw<'_> {
             + f32::from(u8::from(spec.steam > 0 || spec.power > 0));
         let upgrade = house && b.level == 1;
         let h = self.high(Font::Title) + rows * line + 62.0 * k + if upgrade { line * 2.0 } else { 0.0 };
-        let a = Area::new(self.width() - wide - 8.0 * k, 92.0 * k, wide, h);
+        let a = Area::new(self.width() - wide - 8.0 * k, if self.narrow() { 120.0 } else { 92.0 } * k, wide, h);
         self.plate(a);
         let x = a.x + 14.0 * k;
         let mut y = a.y + 10.0 * k;
@@ -439,15 +445,15 @@ impl Draw<'_> {
             let dim = if open || known { INK } else { [0.48, 0.43, 0.36, 1.0] };
             let x = c.x + 9.0 * k;
             self.text(Font::Text, x, c.y + 5.0 * k, if known { GREEN } else if open { GOLD } else { dim }, t.name);
-            self.text(Font::Small, x, c.y + 24.0 * k, dim, t.text);
+            self.p.block(self.l, Font::Small, [x, c.y + 22.0 * k], cw - 14.0 * k, dim, t.text);
             if let Some((_, since, until)) = busy {
-                self.p.bar(Area::new(x, c.y + 54.0 * k, cw - 18.0 * k, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, [0.45, 0.9, 0.5, 1.0]);
+                self.p.bar(Area::new(x, c.y + 58.0 * k, cw - 18.0 * k, 10.0 * k), (w.now - since) as f32 / (until - since).max(1) as f32, [0.45, 0.9, 0.5, 1.0]);
             } else if known {
-                self.text(Font::Small, x, c.y + 52.0 * k, GREEN, "Erforscht");
+                self.text(Font::Small, x, c.y + 55.0 * k, GREEN, "Erforscht");
             } else if let Some(after) = t.after.filter(|_| !open) {
-                self.text(Font::Small, x, c.y + 52.0 * k, dim, &format!("Nach: {}", TOPICS[after as usize].name));
+                self.text(Font::Small, x, c.y + 55.0 * k, dim, &format!("Nach: {}", TOPICS[after as usize].name));
             } else {
-                self.cost(x, c.y + 50.0 * k, t.crowns, t.goods);
+                self.cost(x, c.y + 54.0 * k, t.crowns, t.goods);
             }
             self.spots.push((c, if open && !known { Act::Study(id) } else { Act::Nothing }));
         }

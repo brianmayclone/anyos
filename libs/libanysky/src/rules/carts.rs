@@ -4,6 +4,7 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::people::NEEDS;
 use super::goods::Good;
 use super::island::{index, inside, place, Top};
 use super::kinds::{holds, wants, Kind};
@@ -166,8 +167,9 @@ impl World {
             };
             for (i, t) in r.takes.iter().enumerate() {
                 let full = wants(b.kind, t.0);
+                let kept = NEEDS.iter().position(|k| k.0 == t.0).map_or(0, |k| self.kept[k]);
                 let gap = full.saturating_sub(b.has[i] + b.coming[i]);
-                let load = i32::from(gap.min(size)).min(self.stock[t.0 as usize]);
+                let load = i32::from(gap.min(size)).min(self.stock[t.0 as usize] - kept);
                 if load > 0 && b.on {
                     offer(1100 * i32::from(gap) / i32::from(full), Some((t.0, load as u16)));
                 }

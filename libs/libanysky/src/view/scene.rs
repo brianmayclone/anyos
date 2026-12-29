@@ -188,8 +188,8 @@ impl Painter {
         let bolt = if world.storm > 0 && hash((world.now / 90) as u32) % 29 < u32::from(world.storm) { 0.9 } else { 0.0 };
         let grim = 1.0 - 0.14 * f32::from(world.storm);
         let sun_color = scale(add(mix3([0.20, 0.25, 0.42], [1.05, 0.93, 0.74], day), scale([0.40, 0.08, -0.10], dusk)), grim);
-        let sky = add(scale(add(mix3([0.13, 0.16, 0.27], [0.44, 0.50, 0.60], day), scale([0.10, 0.02, 0.0], dusk)), grim), [bolt * 0.5, bolt * 0.55, bolt * 0.7]);
-        let fog = scale(add(mix3([0.09, 0.11, 0.20], [0.78, 0.74, 0.68], day), scale([0.22, 0.02, -0.12], dusk)), grim);
+        let sky = add(scale(add(mix3([0.18, 0.21, 0.33], [0.44, 0.50, 0.60], day), scale([0.10, 0.02, 0.0], dusk)), grim), [bolt * 0.5, bolt * 0.55, bolt * 0.7]);
+        let fog = scale(add(mix3([0.09, 0.11, 0.20], [0.60, 0.50, 0.42], day), scale([0.22, 0.02, -0.12], dusk)), grim);
         let top = scale(mix3([0.02, 0.03, 0.09], [0.24, 0.40, 0.58], day), grim);
 
         gl.begin(cam.size[0] as i32, cam.size[1] as i32);

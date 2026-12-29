@@ -124,7 +124,7 @@ void main() {
     float cloud = a * 0.68 + b * 0.32;
     float side = texture2D(uCloud, at * 0.0045 + vec2(uTime * 0.0012 + 0.012, 0.012)).r;
     vec3 deep = uFog * 0.50;
-    vec3 lit = mix(deep, uFog * 1.05 + uSunColor * 0.22, smoothstep(0.30, 0.72, cloud)) + uSunColor * (a - side) * 0.9;
+    vec3 lit = mix(deep, uFog * 1.02 + uSunColor * 0.12, smoothstep(0.30, 0.72, cloud)) + uSunColor * (a - side) * 0.7;
     float sea = smoothstep(0.0, 0.10, -ray.y);
     color = mix(color, lit, sea);
     vec3 dark = vec3(0.0, 0.012, 0.008) + vec3(0.0, 0.05, 0.025) * smoothstep(0.55, 0.75, cloud) * sea;

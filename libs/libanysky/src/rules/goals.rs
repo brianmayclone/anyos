@@ -70,7 +70,9 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
                 return Some(("Wartet auf", Some(t.0)));
             }
             if let Some((_, t)) = r.gives.iter().enumerate().find(|(i, t)| b.done[*i] + t.1 > super::kinds::holds(b.kind, t.0)) {
-                return Some(("Ausgang voll mit", Some(t.0)));
+                // Either nobody needs it or the carts are too few.
+                let full = world.stock[t.0 as usize] >= world.room();
+                return Some(if full { ("Lager voll mit", Some(t.0)) } else { ("Abholung stockt: mehr Lager bauen", None) });
             }
             if b.kind == Kind::Boiler {
                 return Some(("Niemand braucht Dampf", None));
@@ -79,7 +81,7 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
     } else if b.kind == Kind::Dock && world.way_to_depot(n).is_none() {
         return Some(("Keine Straße zum Lager", None));
     }
-    if s.workers > 0 && world.hands[usize::from(s.mechanics)] < 990 {
+    if s.workers > 0 && world.hands[usize::from(s.mechanics)] < 900 {
         return Some((if s.mechanics { "Zu wenig Mechaniker" } else { "Zu wenig Arbeiter" }, None));
     }
     None

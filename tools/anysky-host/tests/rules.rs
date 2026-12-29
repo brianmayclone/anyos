@@ -402,3 +402,24 @@ fn topics_have_their_numbers() {
         assert_eq!(*g as usize, n);
     }
 }
+
+#[test]
+fn machines_leave_water_to_the_residents() {
+    let mut w = World::new(1);
+    let m = SIDE / 2;
+    for x in m - 14..m + 12 {
+        let _ = w.run(Command::Road { x, y: m + 2 });
+    }
+    build(&mut w, Kind::Condenser, m - 4, m);
+    for x in [m - 6, m - 8, m - 10] {
+        build(&mut w, Kind::Tank, x, m);
+    }
+    for x in [m + 2, m + 4, m + 6] {
+        build(&mut w, Kind::House, x, m);
+    }
+    w.stock[Good::Food as usize] = 180;
+    w.advance(20 * MINUTE);
+    // One condenser is far too little for three tanks, and yet nobody is thirsty.
+    assert_eq!(w.people(1), 30);
+    assert!(w.all().filter(|(_, b)| b.kind == Kind::House).all(|(_, b)| b.content & 1 == 1));
+}

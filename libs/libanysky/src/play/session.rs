@@ -9,6 +9,7 @@ use super::act::{Act, Tool, Window};
 use super::{Button, Input, Key};
 use crate::math::floor;
 use crate::rules::goods;
+use crate::rules::island::{Ground, Top, CABLE, PIPE};
 use crate::rules::research::TOPICS;
 use crate::rules::trade::{Deal, Order};
 use crate::rules::world::Note;
@@ -138,8 +139,8 @@ impl Session {
             }
             _ => {
                 let f = w.field(x, y);
-                let free = f.ground != crate::rules::island::Ground::Sky && f.building == 0;
-                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == crate::rules::island::Top::Free);
+                let free = f.ground != Ground::Sky && f.building == 0;
+                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == Top::Free);
                 Ghost { kind: None, at, size: [1, 1], turn: 0, fits }
             }
         })
@@ -272,6 +273,17 @@ impl Session {
             Tool::Clear => Command::Clear { x, y },
             Tool::Build(_) | Tool::Splitter => return,
         };
+        // Lines often begin where another one ends.
+        let f = self.world.field(x, y);
+        let there = match tool {
+            Tool::Road => f.top == Top::Road,
+            Tool::Pipe => f.above & PIPE != 0,
+            Tool::Cable => f.above & CABLE != 0,
+            _ => false,
+        };
+        if there {
+            return;
+        }
         match self.world.run(command) {
             Err(Refused::Taken | Refused::Nothing | Refused::Sky) if to.is_some() || tool == Tool::Clear => {}
             Err(why) => self.refuse(why),
