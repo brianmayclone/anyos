@@ -345,13 +345,14 @@ Gemessen am 2026-12-29:
 
 | Ziel | Ergebnis |
 | --- | --- |
-| 30 FPS ohne 3D bei 800 × 600 | **nicht erreicht:** 12 FPS bei 1000 × 620, leere Insel, VM mit 4 Kernen. Mit 3D (VirGL auf llvmpipe) 43 FPS |
+| 30 FPS ohne 3D bei 800 × 600 | leere Insel **fast erreicht:** 28 FPS bei 1000 × 620, VM mit 4 Kernen. Große Stadt **nicht erreicht:** 17 FPS |
 | 8 Stunden am Stück und in Teilen gleich | erreicht, Byte für Byte |
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-Aus Meilenstein 4 gibt es schon Solar, Wind, Turbinen und Stürme. Es fehlen Wasserkraft, Speicher,
-Eisenbahn, Drohnen und weitere Inseln. Dampfwalze und Schlepper sind bisher nur Schmuck.
+Aus Meilenstein 4 gibt es schon Solar, Wind, Turbinen, Stürme und die Eisenbahn. Es fehlen Wasserkraft,
+Speicher, Drohnen und weitere Inseln. Dampfwalze und Schlepper sind bisher nur Schmuck.
+Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren und Züge warten an Kreuzungen nicht aufeinander.
 Ton, Musik und Übersetzungen fehlen ebenfalls.
 
 ## Testen
@@ -362,22 +363,30 @@ Ton, Musik und Übersetzungen fehlen ebenfalls.
 - **Shader:** `libgl` setzt für unbekannte Funktionen still 0 ein, auch für `step` und `smoothstep`.
   `tests/shaders.rs` lässt deshalb nur bekannte zu.
 - **Fahrzeuge ansehen:** `show LargeEngine x y z drehung rollweg` in einem Script, dazu `SmallEngine`,
-  `Tractor`, `Ship` und `Track`; `bare` blendet die Tafeln aus.
+  `Tractor`, `Ship`, `Track`, `People` und `Finer`; `train drehung neigung abstand` schaut auf den ersten Zug; `bare` blendet die Tafeln aus.
 - **anyOS selbst:** QEMU am Ende jedes Meilensteins, einmal mit und einmal ohne 3D.
 
 ### Stand der Darstellung
 
 Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
 Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
-Beide Loks und das Gleis sind als Modelle fertig, im Spiel fahren sie erst mit den Regeln der Eisenbahn.
+Klares Glas wird nach allem anderen gezeichnet, das fernste zuerst (`view/tanks.rs`). Die Tafeln und
+Fenster sind Schilder aus Messing mit Zeigern, Röhren und Zahnrädern (`view/dress.rs`). Vorlagen dafür:
+`docs/images/anysky-vorlage-tank.png` und `docs/images/anysky-vorlage-menue.png`.
+
+Jedes Modell gibt es in vier Stufen (`view/models.rs`): Was kleiner als ein Bildpunkt ist, fällt weg, was
+außerhalb des Bildes liegt, wird nicht gezeichnet. Die Insel liegt in Kacheln, ein neuer Weg baut nur seine neu.
+Ohne 3D-Karte sind Boden, Häuser und Himmel auf den schnellen Weg von `libgl` zugeschnitten (`SWIFT_FS`).
+Er hängt an den Namen `vLighting` und `vTexCoord`.
 
 | Rechner | Bilder je Sekunde |
 | --- | --- |
-| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 70, mit Zurücklesen |
-| anyOS in QEMU ohne 3D, leere Insel | 8, Ziel 30 |
-| anyOS in QEMU, VirGL auf dem Prozessor gerechnet | 12 |
+| Linux, RTX 2060, große Stadt, 1280 × 800 | etwa 55, mit Zurücklesen |
+| anyOS in QEMU ohne 3D, leere Insel | 28, vorher 14 |
+| anyOS in QEMU ohne 3D, große Stadt | 17 |
+| anyOS in QEMU, VirGL auf dem Prozessor gerechnet, große Stadt | 7 |
 
-Die beiden Werte aus QEMU sind gleichzeitig gemessen, einzeln sind sie eher höher.
+Einzeln gemessen am 2026-12-29 bei 1000 × 620 mit 4 Kernen. Auf echter Hardware unter anyOS noch nicht geprüft.
 
 ## Risiken
 
