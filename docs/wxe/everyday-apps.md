@@ -159,6 +159,42 @@ The kernel reported waits of 210 ms in the first guest and 190 and
 5.917 and 3.548 seconds respectively. The cause remains open. These runs
 do not establish smooth playback, sound, a complete lap or multiplayer.
 
+#### SuperTuxKart collision sounds
+
+We repeated the second run on a fresh overlay with the same WXE and
+removed `--no-sound`. We added 13 CRC-checked OGG files from `data/sfx`
+in the same ZIP. Their stems were `car_accel`, `car_revup`, `crash`,
+`crash2`, `crash3`, `engine_large`, `engine_small`, `horn`, `nitro`,
+`plopp`, `pre_start_race`, `skid` and `start_race`. Music remained absent.
+
+The offline form appeared again. In the race, Up for 2.5 seconds and
+Up with Right for 1.8 seconds moved the marker from x=448 to 480 and
+then 506. The kart reached the fence. Pause hid the marker in both
+samples and resuming restored it at 506. Both processes exited with
+status 0.
+
+OpenAL Soft selected WASAPI. The 48 kHz, 16-bit AC97 recording had
+5,750,934 frames with identical channels. All 59,528 nonzero frames
+fell between the forward and steering screenshots, using WAV file
+sizes at capture time. Peak magnitude was 762. We decoded the effects
+with FFmpeg to mono at 48 kHz and computed the dot product divided by
+both vector lengths at each offset below.
+
+| Effect | Start frame (zero-based) | First 100 ms | Whole effect |
+| --- | ---: | ---: | ---: |
+| crash2 | 4,694,947 | 0.995 | 0.994 |
+| crash | 4,768,163 | 0.821 | 0.692 |
+| crash | 4,797,667 | 0.999 | 0.898 |
+| crash3 | 4,826,819 | 0.997 | 0.995 |
+
+This confirms collision sounds. The start and initial acceleration
+intervals were silent. The game reported missing files for omitted
+effects and music, warned about positional playback of stereo `car_revup`
+and logged five throttling warnings at a queue size of 44. The guest
+reported five spin timeouts and a desktop stall of 5.168 seconds.
+The cause of the missing race audio remains open. Retest with all
+effects before attributing the silence to WXE.
+
 ### ClassiCube launcher on anyOS 0.6.8375
 
 On 29 December 2026 we repeated the [ClassiCube 1.4.0](#classicube-140)
