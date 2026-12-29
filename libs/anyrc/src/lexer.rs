@@ -264,6 +264,21 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    // The first byte was consumed by the literal scanner. Copy the full
+    // scalar from the UTF-8 source, keeping positions in byte offsets.
+    fn push_literal_char(&mut self, text: &mut String, first: u8) {
+        if first.is_ascii() {
+            text.push(first as char);
+            return;
+        }
+        let start = self.pos - 1;
+        while self.peek() & 0xc0 == 0x80 {
+            self.pos += 1;
+        }
+        // An invalid escape can leave us inside a scalar.
+        text.push_str(core::str::from_utf8(&self.src[start..self.pos]).unwrap_or("�"));
+    }
+
     fn lex_string(&mut self) -> String {
         self.pos += 1; // skip opening "
         let mut s = String::new();
@@ -275,7 +290,7 @@ impl<'a> Lexer<'a> {
             match b {
                 b'"' => break,
                 b'\\' => s.push(self.lex_char_escape()),
-                _ => s.push(b as char),
+                _ => self.push_literal_char(&mut s, b),
             }
         }
         s
@@ -343,7 +358,7 @@ impl<'a> Lexer<'a> {
                     s.push('#');
                 }
             } else {
-                s.push(b as char);
+                self.push_literal_char(&mut s, b);
             }
         }
         s
