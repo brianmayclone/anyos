@@ -16,9 +16,30 @@ including its connection to WXE. A native building block can exist independently
 | DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and image brushes, command lists, cubic scaling and further effects. Present: bitmap brushes, layers, stroke styles, blend modes, blur, shadow, atlas, scale and 2D transforms, and application effects that pass or blend their inputs; effects with their own shaders are missing | windows_d2d.h, windows_d2d_paint.c |
 | Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | HLSL through D3DCompiler_47, see [below](#shader-compiler). No Direct3D 9 effects | windows_d3d11_draw.c, windows_d3dcompiler.c |
-| DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
+| DirectInput and XInput | DirectInput 8 keyboard and mouse, disconnected XInput slots | Disconnected XInput slots | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py, windows_xinput.c |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
 | WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue. Also [recording](../capture.md) from the microphone and of the sound of the system | Exclusive mode and more than two channels | windows_wasapi.c, windows_wasapi_capture.c |
+
+## XInput without a controller
+
+WXE provides Win64 libraries for XInput 1.1, 1.2, 1.3, 1.4 and 9.1.0.
+Setup leaves installed DirectX replacements in place. The state, vibration
+and capability calls use the same slot check as PE32. Slots 0 through 3
+return `ERROR_DEVICE_NOT_CONNECTED` (1167). Index 4 returns
+`ERROR_BAD_ARGUMENTS` (160). Enabling input cannot connect a controller.
+
+Win64 1.3 and 1.4 also report an empty keystroke queue for any user
+(0xff). For audio, 1.4 exposes `XInputGetAudioDeviceIds` at ordinal 10.
+Earlier versions and 9.1.0 expose `XInputGetDSoundAudioDeviceGuids`.
+See [Microsoft's version comparison](https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-versions).
+Controller discovery, real input and vibration remain unimplemented.
+
+Run `bash tests/compat/build-pe-xinput.sh build/xinput.exe` and copy the
+three outputs to the guest drive C. After `wxe setup`, use `wxe run` with
+each executable. The PE32 control `xinput32.exe` and Win64 `xinput.exe`
+load all five libraries by name. Win64 also compares names and ordinals
+for 1.3 and 1.4. The Win64 control `static.exe` additionally imports
+`XInputGetState` from 1.3 at startup. Expect `XINPUT OK` and exit 0 each time.
 
 ## Direct3D 9 fixed-function rendering
 

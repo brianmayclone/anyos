@@ -37,6 +37,9 @@ fn describe(files: &[Expected]) -> Option<(String, i64)> {
 }
 
 fn matches((path, content): &Expected) -> bool {
+    if let Some(image) = path.rsplit('/').next().and_then(crate::rootfs::xinput_image) {
+        return crate::rootfs::xinput_ready(path, image) == Some(true);
+    }
     fs::read_to_vec(path).is_ok_and(|bytes| bytes == *content)
 }
 

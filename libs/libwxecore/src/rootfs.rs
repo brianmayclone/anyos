@@ -168,6 +168,11 @@ dhcpcsvc.dll
 avrt.dll
 msacm32.dll
 avicap32.dll
+xinput1_1.dll
+xinput1_2.dll
+xinput1_3.dll
+xinput1_4.dll
+xinput9_1_0.dll
 ";
 
 /// What each generated DLL exports, from `routes/dll`. Put together by `routes.rs`.
@@ -403,12 +408,51 @@ const BASE_DLLS: &[&str] = &[
     "avrt.dll",
     "msacm32.dll",
     "avicap32.dll",
+    "xinput1_1.dll",
+    "xinput1_2.dll",
+    "xinput1_3.dll",
+    "xinput1_4.dll",
+    "xinput9_1_0.dll",
 ];
 
 /// Native path of services.exe if it has an automatic service to start.
 pub fn automatic_services(config: &WxeConfig) -> Option<String> {
     crate::msi::service::automatic(&config.drive_c)
         .then(|| join(&config.system32(), "services.exe"))
+}
+
+// A DirectX installer can supply its own XInput libraries.
+static XINPUT: [(&str, &[u8]); 5] = [
+    ("xinput1_1.dll", include_bytes!(concat!(env!("OUT_DIR"), "/xinput1_1.dll"))),
+    ("xinput1_2.dll", include_bytes!(concat!(env!("OUT_DIR"), "/xinput1_2.dll"))),
+    ("xinput1_3.dll", include_bytes!(concat!(env!("OUT_DIR"), "/xinput1_3.dll"))),
+    ("xinput1_4.dll", include_bytes!(concat!(env!("OUT_DIR"), "/xinput1_4.dll"))),
+    ("xinput9_1_0.dll", include_bytes!(concat!(env!("OUT_DIR"), "/xinput9_1_0.dll"))),
+];
+
+// The linker names our code section .wxexi. Other DLLs can be installed
+// by DirectX and must survive setup, including a change of WXE version.
+fn own_xinput(bytes: &[u8]) -> bool {
+    bytes.len() < 512 || (bytes[..512].windows(8).any(|s| s == b".wxexi\0\0")
+        && crate::pe::inspect(bytes).is_ok_and(|pe| pe.is_dll && pe.machine == 0x8664 && pe.import_rva == 0))
+}
+
+pub(crate) fn xinput_image(name: &str) -> Option<&'static [u8]> {
+    XINPUT.iter().find(|(dll, _)| *dll == name).map(|(_, image)| *image)
+}
+
+pub(crate) fn xinput_ready(path: &str, image: &[u8]) -> Option<bool> {
+    let mut st = [0; 7];
+    if fs::lstat(path, &mut st) != 0 {
+        return Some(false);
+    }
+    if st[0] != 0 {
+        return None;
+    }
+    if st[1] > 64 * 1024 {
+        return Some(true);
+    }
+    fs::read_to_vec(path).ok().map(|bytes| bytes == image || !own_xinput(&bytes))
 }
 
 /// Every file whose content comes from this program and never changes.
@@ -427,6 +471,7 @@ fn expected_files(config: &WxeConfig) -> Vec<Expected> {
         (dll("msi.dll"), MSI_DLL),
         (dll("wxegdi.dll"), WXEGDI),
     ]);
+    files.extend(XINPUT.into_iter().map(|(name, image)| (dll(name), image)));
     files.extend(MSCOREE.into_iter().chain(PROGRAMS).map(|(path, image)| (drive(path), image)));
     files.extend(METADATA_PATHS.iter().map(|path| (drive(path), METADATA)));
     files.extend(DISM_PATHS.iter().map(|path| (drive(path), DISM)));
@@ -831,6 +876,16 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
 
     // Common Win32/CRT DLLs for non-cmd binaries.
     for dll in BASE_DLLS {
+        if let Some(image) = xinput_image(dll) {
+            let path = installed_dll_path(config, dll);
+            ok &= match xinput_ready(&path, image) {
+                Some(true) => true,
+                Some(false) => fs::write_bytes(&path, image).is_ok(),
+                None => false,
+            };
+            seed += 1;
+            continue;
+        }
         // Refreshing WXE must not undo a VC redistributable transaction.
         // Generated forwarders have no import table. Preserve a replacement
         // image with actual imports when rebuilding the route manifest.
