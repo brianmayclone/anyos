@@ -373,7 +373,7 @@ after a worker returned with the clipboard open (#1115). Both widths
 preserved the main thread’s open clipboard when unrelated workers exited.
 In a [separate process test](../tests/compat/windows_clipboard_data.md#opening-the-clipboard-from-a-second-process)
 all four PE32 and PE32+ parent and child combinations allowed the child
-to open the clipboard while the parent held it.
+to open the clipboard while the parent held it (#2656).
 [Sequential replacement](../tests/compat/windows_clipboard_data.md#replacement-after-the-parent-closes-the-clipboard)
 passed all four combinations. The parent read the new text and no longer
 saw its previous owner handle or registered marker.

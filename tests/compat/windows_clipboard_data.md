@@ -283,7 +283,7 @@ were included.
 
 Every child saw a null opening window and successfully opened and closed
 the clipboard. The parent still saw its own opening window after each
-first child exited. These results concern exclusion between processes,
+first child exited. These results concern exclusion between processes (#2656),
 separate from cleanup when a thread exits inside one process (#1115).
 They do not test ownership after emptying, concurrent writes or Word.
 
