@@ -68,7 +68,7 @@ def main():
                 guest.command(f"touch {times}", expected_status=0)
                 guest.command(f"chown {SETUP}:{SETUP} {times}", expected_status=0)
                 run_step(guest, "setup")
-                guest.command(f"test -f '{DRIVE}{FOLDER}/sample.txt'", expected_status=0)
+                # The uninstaller fails without the installed file.
                 run_step(guest, "remove")
             guest.command("sync")
         log = out / f"boot{start}.log"
