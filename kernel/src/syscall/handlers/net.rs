@@ -695,6 +695,10 @@ pub fn sys_net_ping(ip_ptr: u64, seq: u32, timeout: u32) -> u32 {
 ///   4 = REQUEST timed out (no ACK after OFFER)
 ///   u32::MAX = other / unknown error
 pub fn sys_net_dhcp(buf_ptr: u64) -> u32 {
+    // The same as operation 36 of SYS_NET_CONFIG
+    if net_config_needs_root(36) && !caller_is_root() {
+        return DENIED;
+    }
     sys_net_dhcp_inner(buf_ptr, None)
 }
 

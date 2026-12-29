@@ -98,7 +98,7 @@ fn run_dhcp() {
             2 => "network interface is disabled",
             3 => "no response from DHCP server (DISCOVER timed out) -- check that a DHCP server is reachable on the LAN",
             4 => "DHCP server did not confirm lease (no ACK after REQUEST)",
-            _ => "unknown error",
+            _ => "it needs the rights of an administrator, or the adapter changed meanwhile",
         };
         println!("DHCP: Failed -- {}", reason);
         return;

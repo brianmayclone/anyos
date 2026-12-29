@@ -53,7 +53,7 @@ pub static SUITE: TestSuite = TestSuite {
 };
 
 fn test_config_root(ctx: &mut TestContext) {
-    for cmd in [1u32, 6, 8, 11, 13] {
+    for cmd in [1u32, 6, 8, 11, 13, 35, 36, 40] {
         ctx.expect_true(net_config_needs_root(cmd), "state-changing command needs root");
     }
 }
