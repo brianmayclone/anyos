@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [Windows file information test](docs/wxe/steam.md#file-information-lookups) verified the documented function names and file resizing on PE32 and PE32+ (#2454).
+
 - anyMail keeps separate conversations with matching subjects apart when replies link back through References. Case changes such as ẞ to ß no longer count as reply prefixes (#2600).
 
 - [ClassiCube and The Powder Toy](docs/wxe/everyday-apps.md#offline-win64-games-on-anyos-068213) reloaded saved games after restarting under WXE. ClassiCube required `--singleplayer` to skip a dark launcher window (#1406, #2584).

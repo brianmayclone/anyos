@@ -183,6 +183,29 @@ and exited with `0xc0000005`. The default run recorded two samples in
 did not list that DLL. Neither run tested the later date and time changes
 in [#2579](https://github.com/brianmayclone/anyos/issues/2579).
 
+### File information lookups
+
+The original PE32 launch log included two unsuccessful dynamic lookups,
+`GetFileInformationByHandleExW` and `SetFileInformationByHandleW`.
+Microsoft documents the names without the trailing W,
+[GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)
+and [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle).
+
+On 29 December 2026 a [separate probe](../../tests/compat/windows_handle_info_names.c)
+ran in an offline 0.6.8213 guest (clean `74d217130575`, four vCPUs,
+4 GiB). Both PE32 and PE32+ returned 0. Both resolved the documented
+names in kernel32 and received error 127 for each extra-W spelling.
+Each process created a new file, set its end to 513 bytes and then
+7 bytes with `FileEndOfFileInfo`, checked both sizes with
+`FileStandardInfo`, closed the handle and deleted the file.
+
+Build with `bash tests/compat/build-pe-createfile2.sh info32.exe info64.exe names`.
+Place both executables in `/System/bin` on a fresh guest, run `wxe setup`,
+then run each separately with `wxe run`. The test requires the name
+`C:\Users\Public\handle-info-test.tmp` to be unused. It does not show
+which fallback the game used or explain the null read on the earlier
+image (#2454).
+
 ## Library and games
 
 Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
