@@ -5,6 +5,7 @@ certain in a file of the guest: redirect it there, run `sync`, stop the guest
 and read the file with `read()`.
 """
 
+from contextlib import ExitStack
 import struct
 import tempfile
 import types
@@ -17,19 +18,21 @@ class Overlay:
     """A qcow2 file over a raw disk, as `overlay()` makes them."""
 
     def __init__(self, path):
-        self.file = open(path, "rb")
-        magic, _, name, length, self.bits, self.size, crypt, entries, table = struct.unpack(">4sIQIIQIIQ", self.file.read(48))
-        if magic != b"QFI\xfb" or crypt or not name:
-            raise ValueError(f"{path} is not an overlay")
-        self.file.seek(name)
-        backing = Path(path).parent / self.file.read(length).decode()
-        self.base = open(backing, "rb")
-        if self.base.read(4) == b"QFI\xfb":
-            raise ValueError(f"{backing} is not a raw disk")
-        self.file.seek(table)
-        self.first = struct.unpack(f">{entries}Q", self.file.read(8 * entries))
-        self.second = {}
-        self.position = 0
+        with ExitStack() as files:
+            self.file = files.enter_context(open(path, "rb"))
+            magic, _, name, length, self.bits, self.size, crypt, entries, table = struct.unpack(">4sIQIIQIIQ", self.file.read(48))
+            if magic != b"QFI\xfb" or crypt or not name:
+                raise ValueError(f"{path} is not an overlay")
+            self.file.seek(name)
+            backing = Path(path).parent / self.file.read(length).decode()
+            self.base = files.enter_context(open(backing, "rb"))
+            if self.base.read(4) == b"QFI\xfb":
+                raise ValueError(f"{backing} is not a raw disk")
+            self.file.seek(table)
+            self.first = struct.unpack(f">{entries}Q", self.file.read(8 * entries))
+            self.second = {}
+            self.position = 0
+            self._files = files.pop_all()
 
     def __enter__(self):
         return self
@@ -38,8 +41,7 @@ class Overlay:
         pass
 
     def close(self):
-        self.file.close()
-        self.base.close()
+        self._files.close()
 
     def seek(self, position, *_):
         self.position = position
@@ -104,10 +106,6 @@ def read(disk, paths):
                     extract(Image(overlay), path, target)
                 except FileNotFoundError:
                     continue
-                except ValueError as error:
-                    if "empty" not in str(error):
-                        raise
-                    target.write_bytes(b"")
                 found[path] = target.read_bytes()
     finally:
         overlay.close()

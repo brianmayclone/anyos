@@ -1,14 +1,36 @@
 """Reading an overlay gives the same bytes as qemu-img."""
+import io
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from guest_files import Overlay
 
 CLUSTER = 65536
+
+
+class OverlayOpenTest(unittest.TestCase):
+    def test_closes_partial_open(self):
+        header = struct.pack(">4sIQIIQIIQ", b"QFI\xfb", 2, 48, 4, 16, CLUSTER, 0, 1, 52) + b"base"
+        for contents, failure in [
+            ([bytes(48)], ValueError),
+            ([header, FileNotFoundError()], FileNotFoundError),
+            ([header, b"QFI\xfb"], ValueError),
+            ([header, b"raw"], struct.error),  # truncated first-level table
+        ]:
+            with self.subTest(failure=failure, files=len(contents)):
+                opened = [io.BytesIO(b) if isinstance(b, bytes) else b for b in contents]
+                with patch("guest_files.open", side_effect=opened):
+                    with self.assertRaises(failure):
+                        Overlay("disk")
+                for stream in opened:
+                    if isinstance(stream, io.BytesIO):
+                        self.assertTrue(stream.closed)
 
 
 @unittest.skipUnless(shutil.which("qemu-img") and shutil.which("qemu-io"), "needs QEMU")
