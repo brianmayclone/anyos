@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Forger, lava cut off from its source flows downhill without creating extra blocks (#2653).
+
 - anyMail checks all selected messages before a manual move within one account. If a message number is already taken in the destination, the whole selection stays in place (#2657).
 
 - A [Windows keyboard test](docs/wxe/ui.md#caps-lock-and-num-lock-snapshots) found incorrect Caps Lock and Num Lock toggle bits in 32-bit programs even when typing produced the expected input (#2658). Neither 32-bit nor 64-bit programs reported Scroll Lock messages or toggle changes in a separate test (#2659).
