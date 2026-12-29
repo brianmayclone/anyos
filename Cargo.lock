@@ -1856,6 +1856,8 @@ dependencies = [
  "libimage_client",
  "libinstall",
  "libupdate",
+ "libuserdirs",
+ "libusermove",
 ]
 
 [[package]]
@@ -2580,6 +2582,14 @@ dependencies = [
 [[package]]
 name = "libuserdirs"
 version = "0.1.0"
+
+[[package]]
+name = "libusermove"
+version = "0.1.0"
+dependencies = [
+ "libaxe",
+ "libuserdirs",
+]
 
 [[package]]
 name = "libuv"
