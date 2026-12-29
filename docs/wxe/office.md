@@ -11,7 +11,9 @@ Neither run established a complete installation at the time of this check.
   stopped with 0xc06d007f while loading RpcBindingCopy. After the
   [local RPC fix](https://github.com/brianmayclone/anyos/issues/2662),
   a second Click-to-Run process and OfficeC2RClient started. Setup wrote
-  FileSystemMetadata.xml and displayed the download screen.
+  FileSystemMetadata.xml and displayed the download screen. The host
+  process ended with status 143 during the download. The guest log
+  showed no setup error before capture stopped. The cause is unknown.
 - **Offline, 16.0.18025.20140.** All 14 media checksums matched and CDN
   fallback was disabled. The integrator reported error 1603 for
   [C2RInt.16.msi](https://github.com/brianmayclone/anyos/issues/2673)
@@ -120,8 +122,8 @@ start. A package with one changed byte fails with `0x80096010`. Tests:
 
 ## Installation evidence
 
-The German offline installer published the application files. A launcher run
-reached **100%** and returned zero. Completion of all background work and
+In an earlier run, the German offline installer published the application
+files. A launcher run reached **100%** and returned zero. Completion of all background work and
 license activation remain unverified. The sections below also record earlier
 failures so that individual setup and startup regressions can be reproduced.
 
