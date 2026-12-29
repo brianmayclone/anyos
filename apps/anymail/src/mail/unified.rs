@@ -30,8 +30,9 @@ pub fn owner<'a>(
     accounts.position(|id| id == source)
 }
 
-/// Account identity comes from the folder index, never a message header.
+/// The folder index supplies the local UID and account, not the MIME headers.
 pub fn from_row(mut full: FullMessage, row: &MessageSummary) -> FullMessage {
+    full.summary.uid = row.uid;
     full.summary.inbox_account = row.inbox_account.clone();
     full
 }

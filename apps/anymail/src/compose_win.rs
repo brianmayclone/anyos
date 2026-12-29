@@ -48,8 +48,8 @@ struct State {
     attachments: Vec<Attachment>,
     in_reply_to: String,
     references: String,
-    /// UID of this message in the local Drafts folder (once saved).
-    draft_uid: Option<u32>,
+    /// Account and UID of the last local draft.
+    draft: Option<mime_compose::DraftId>,
     /// Content changed since the last save.
     dirty: bool,
     /// Formatting and draft timers owned by this window.
@@ -61,6 +61,10 @@ struct State {
 }
 
 impl State {
+    fn draft_uid(&self) -> Option<u32> {
+        self.draft.as_ref()?.uid_for(&self.account_id)
+    }
+
     // Re-resolve the original identity after an Internet Accounts update.
     // A vanished account must never fall back to another sender at the same index.
     fn account_idx(&self) -> usize {
@@ -343,7 +347,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
     };
     let (account_idx, old_uid) = {
         let st = state.borrow();
-        (st.account_idx(), st.draft_uid)
+        (st.account_idx(), st.draft_uid())
     };
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
@@ -380,7 +384,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
 
     {
         let mut st = state.borrow_mut();
-        st.draft_uid = Some(uid);
+        st.draft = Some(mime_compose::DraftId::new(&account.id, uid));
         st.dirty = false;
     }
     if !silent {
@@ -397,7 +401,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
 fn delete_draft(state: &Shared) {
     let (account_idx, uid) = {
         let st = state.borrow();
-        (st.account_idx(), st.draft_uid)
+        (st.account_idx(), st.draft_uid())
     };
     let uid = match uid {
         Some(u) => u,
@@ -412,7 +416,7 @@ fn delete_draft(state: &Shared) {
         maildir::save_index(&idx_path, &drafts);
         maildir::delete_message(&maildir::message_path(&base, &account.id, "Drafts", uid));
     }
-    state.borrow_mut().draft_uid = None;
+    state.borrow_mut().draft = None;
     reload_if_showing(account_idx, "Drafts");
 }
 
@@ -1121,7 +1125,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     let mut in_reply_to = String::new();
     let mut references = String::new();
     let mut attachments: Vec<Attachment> = Vec::new();
-    let mut draft_uid: Option<u32> = None;
+    let mut draft: Option<mime_compose::DraftId> = None;
     // Inline images of a draft: (content id, file bytes).
     let mut inline_res: Vec<(String, Vec<u8>)> = Vec::new();
     let mut reply_below = false;
@@ -1239,7 +1243,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 .collect();
             // Re-saving replaces this draft instead of adding a copy.
             if mode == ComposeMode::Draft && a.current_folder == "Drafts" {
-                draft_uid = Some(full.summary.uid);
+                draft = Some(mime_compose::DraftId::new(&account.id, full.summary.uid));
             }
         }
     }
@@ -1368,7 +1372,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         attachments,
         in_reply_to,
         references,
-        draft_uid,
+        draft,
         dirty: false,
         timers: None,
         sig_choice,

@@ -8,6 +8,22 @@ use super::{base64, rfc2822};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// A saved draft can only be updated or removed in its own account.
+pub struct DraftId {
+    account: String,
+    uid: u32,
+}
+
+impl DraftId {
+    pub fn new(account: &str, uid: u32) -> Self {
+        Self { account: String::from(account), uid }
+    }
+
+    pub fn uid_for(&self, account: &str) -> Option<u32> {
+        (self.account == account).then_some(self.uid)
+    }
+}
+
 /// Optional headers of a composed message.
 #[derive(Default)]
 pub struct Extras<'a> {

@@ -354,6 +354,30 @@ mod unified_tests {
     }
 
     #[test]
+    fn draft_uid_stays_with_its_account() {
+        let saved = super::compose::DraftId::new("first", 42);
+        assert_eq!(saved.uid_for("first"), Some(42));
+        assert_eq!(saved.uid_for("second"), None);
+        assert_eq!(saved.uid_for("first"), Some(42));
+        let copy = super::compose::DraftId::new("second", 42);
+        assert_eq!(copy.uid_for("first"), None);
+        assert_eq!(copy.uid_for("second"), Some(42));
+    }
+
+    #[test]
+    fn draft_uid_comes_from_the_folder_row() {
+        let raw = b"Subject: Draft\r\nMessage-ID: <same@example.invalid>\r\n\r\nBody";
+        for uid in [42, 73] {
+            let mut row = MessageSummary::new();
+            row.uid = uid;
+            let full = unified::from_row(super::mime::parse_message(raw), &row);
+            assert_eq!(full.summary.uid, uid);
+            assert_eq!(full.summary.subject, "Draft");
+            assert_eq!(full.summary.message_id, "<same@example.invalid>");
+        }
+    }
+
+    #[test]
     fn unified_selection_keeps_the_source_account() {
         let accounts = ["first", "second"];
         let rows = unified::collect(accounts.into_iter(), inbox);
