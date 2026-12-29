@@ -105,6 +105,48 @@ LLVM and runs both programs from the guest terminal.
   clears the warning for that control. This protects the shortcut only.
   Direct writes and autosave remain possible, so use test files.
 
+## Keyboard focus on attached threads
+
+The probe for #1110 uses a popup and a second thread with a message
+queue but no windows. The second build puts the focus on an edit control
+inside the popup. Build both with the MinGW headers in `MINGW_INCLUDE`.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh focus32.exe focus64.exe focus
+bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-edit
+```
+
+Run each program separately. Press and release K once after each debug
+marker, `FOCUS_BEFORE`, `FOCUS_ATTACHED` and `FOCUS_AFTER`. The owner
+checks the target HWND and the order of the key down and up messages.
+The observer checks for an empty active window and focus before joining
+and after leaving. While attached it must see the active popup. A null
+focus before the middle key sets bit 0 and a null focus afterwards sets
+bit 1. Bits 2–3, 4–5 and 6–7 record messages addressed to the popup
+while the owner reports focus on its edit control. Each pair covers
+key down and key up in that order. A different nonzero focus on the
+observer, an unexpected message target or another failed check exits with
+256 plus the source line number.
+
+On 29 December 2026 a clean offline guest at `6fe6ecbe7f40` (0.6.8375,
+four vCPUs, 4 GiB) received a 50 ms K press from the VM monitor after
+each reached marker. All four programs failed their zero-exit target.
+
+| Program | Exit | Observation |
+| --- | ---: | --- |
+| focus64 | 3 | The observer saw the active popup and null focus both times while attached. The owner retained focus and received all three K pairs at the popup. |
+| edit64 | 302 | The K message order check failed before attachment. |
+| focus32 | 290 | The owner saw the active popup but did not read it back as focused before the first key. |
+| edit32 | 302 | The K message order check failed before attachment. |
+
+Only focus64 reached attachment and detachment. The edit failures do
+not distinguish an initial key up from a second key down. They do not
+establish which HWND would receive a complete pair. A 413 ms desktop
+stall was logged during edit32. Earlier exploratory runs with different
+checks and an incomplete launch are excluded. This test covers one
+process, with only the owner polling for keys during delivery. It does
+not establish Word behavior or cross-process support.
+
 ## Independent windows after a thread returns
 
 The [sibling probe](../../tests/compat/windows_ui_sibling.c) creates two

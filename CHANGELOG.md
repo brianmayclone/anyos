@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [Windows input test](docs/wxe/ui.md#keyboard-focus-on-attached-threads) found that a second Win64 thread can see the active window but read null keyboard focus after attaching its input queue (#1110).
+
 - anyMail applies read and star changes together for IMAP rules and stops undoing a rule if the server rejects those changes (#520).
 
 - anyMail rules retry an IMAP copy only when the server reports a missing folder and the rule allows creating it (#2647).

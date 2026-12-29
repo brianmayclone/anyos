@@ -303,6 +303,11 @@ A [Win64 CRT probe](wxe/dlls.md#win64-search-errors) on anyOS 0.6.7900 with WXE 
 
 On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-errors) confirmed separate Win64 error values and correct search end codes. The overall runner failed on three PE32 UCRT lookups that also failed on 0.6.7900. In [28 separate checks](wxe/dlls.md#wxe-regression-checks-for-the-thread-local-error-change), two Direct3D probes failed on an image without the provider and one lock test exceeded its time limit. With the older graphics providers both graphics tests passed, but the PE32 lock test exceeded its limit. A repeat with identical inputs matched all 28 expected codes. With the published graphics packages from `3c4ba1bc25`, both graphics probes and the additional fullscreen check passed twice. The two runs matched 26/28 and 27/28 expected codes. Only lock timing checks failed. In [five more pairs at normal host priority](wxe/dlls.md#lock-timing-at-normal-host-priority), the first Win64 process recorded two late waits. The other nine processes passed. A separate run matched 125 of 127 expected codes, with mismatches in PE32 child-window creation and PE32+ DirectWrite. In a three-test repeat with rebuilt executables, only PE32 child-window creation across threads still failed (error 1400, #2452). A separate comparison traced the old DirectWrite result to nine font callbacks where the test expected one. Updating only the family check restored the expected exit code 37 (#2516). The full repeat matched 126 of 127 expected codes and failed only on PE32 child-window creation (#2452).
 
+In the [attached input test](wxe/ui.md#keyboard-focus-on-attached-threads)
+on 0.6.8375 the Win64 observer saw the active popup but read null focus
+twice. The owner received all three key pairs. PE32 and both edit
+controls failed before attachment (#1110).
+
 On 0.6.8375 the [sibling window probe](wxe/ui.md#independent-windows-after-a-thread-returns)
 passed in PE32 and PE32+. After one thread returned, its popup disappeared
 and the other thread could still repaint its own window (#900).
