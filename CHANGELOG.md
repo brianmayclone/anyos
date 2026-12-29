@@ -6,7 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Added [executable path truncation checks](docs/wxe/dlls.md#truncated-executable-paths) for both Windows program widths (#2605).
 
-- Compared [window updates with and without GdiFlush](docs/wxe/dlls.md#retained-window-dc-and-bitblt) on 32-bit and 64-bit Windows programs (#2609).
+- Compared GetPixel results with [window updates with and without GdiFlush](docs/wxe/dlls.md#retained-window-dc-and-bitblt) on 32-bit and 64-bit Windows programs (#2609).
 
 - anyMail shows an attachment indicator for mixed messages and explicit attachments when downloading only IMAP headers (#2606).
 

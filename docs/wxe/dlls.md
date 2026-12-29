@@ -59,6 +59,23 @@ The four dark captures failed the visual comparison. Releasing the DC
 made the final pattern visible in both widths. The synthetic window does
 not establish which calls the ClassiCube launcher made (#1406).
 
+### Display DC readback before release (#2609)
+
+A separate run on the same guest configuration used the `readback` mode
+of the same build script. It omits `GdiFlush` and reads the destination
+window DC with `GetPixel` after restoring the source bitmap. It checks
+two inside corners of the partial copy, four points immediately outside
+its edges and two points across the horizontal colour boundary. Each
+check runs before and after the 1.5-second message loop for each copy.
+
+Both PE32 and PE32+ passed all 32 reads per process and exited zero.
+At both pre-release markers all 256,000 screen pixels were still RGB
+30/30/30 in each width. After `ReleaseDC` both captures matched the full
+second pattern. The destination already held the expected colours at
+the sampled points while the display still showed the background.
+This test uses the window's own thread and does not exercise a second
+thread, a paint callback or a game.
+
 ## Layering
 
 ```text

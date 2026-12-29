@@ -30,6 +30,22 @@ API(int) DeleteObject(H);
 API(int) DeleteDC(H);
 API(int) GdiFlush(void);
 
+#ifdef READBACK
+API(U) GetPixel(H, int, int);
+static void check_display_dc(H dc, int pass) {
+    // COLORREF has red in the low byte. Check both sides of each copy edge.
+    U inside = pass ? 0x30c0f0 : 0x2840d8;
+    CHECK(GetPixel(dc, 96, 48) == inside);
+    CHECK(GetPixel(dc, 223, 127) == inside);
+    CHECK(GetPixel(dc, 95, 48) == 0x2840d8);
+    CHECK(GetPixel(dc, 96, 47) == 0x2840d8);
+    CHECK(GetPixel(dc, 224, 127) == 0x2840d8);
+    CHECK(GetPixel(dc, 223, 128) == 0x2840d8);
+    CHECK(GetPixel(dc, 0, 199) == 0x2840d8);
+    CHECK(GetPixel(dc, 0, 200) == 0xc06820);
+}
+#endif
+
 static void pump(U ms) {
     U start = GetTickCount();
     do {
@@ -64,7 +80,13 @@ void mainCRTStartup(void) {
 #ifndef PUMP_ONLY
         CHECK(GdiFlush());
 #endif
+#ifdef READBACK
+        check_display_dc(dc, pass);
+#endif
         pump(1500);
+#ifdef READBACK
+        check_display_dc(dc, pass);
+#endif
         OutputDebugStringA(pass ? "DIB_PARTIAL\n" : "DIB_FULL\n");
         pump(2000);
     }

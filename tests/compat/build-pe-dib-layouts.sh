@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-dib-layouts.sh DIRECTORY [window|pump]
+# usage: build-pe-dib-layouts.sh DIRECTORY [window|pump|readback]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -14,9 +14,14 @@ declare -A names=(
 )
 probe=layouts
 flags=()
-if [[ ${2:-} == pump ]]; then flags=(-DPUMP_ONLY); fi
-if [[ ${2:-} == window || ${2:-} == pump ]]; then
-    probe=window
+case ${2:-layouts} in
+    layouts) ;;
+    window) probe=window ;;
+    pump) probe=window; flags=(-DPUMP_ONLY) ;;
+    readback) probe=window; flags=(-DPUMP_ONLY -DREADBACK) ;;
+    *) echo "Expected layouts, window, pump or readback" >&2; exit 2 ;;
+esac
+if [[ $probe == window ]]; then
     names[kernel32]+=' OutputDebugStringA@4 Sleep@4 GetTickCount@0'
     names[user32]+=' RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4 PeekMessageW@20 DispatchMessageW@4'
 fi
