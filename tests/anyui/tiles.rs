@@ -29,7 +29,7 @@ fn tiles_use_the_columns_that_fit() {
 #[test]
 fn a_dragged_tile_moves_and_opens_nothing() {
     let mut grid = grid(4, 1000);
-    grid.set_options(0, true);
+    grid.set_options(0, None, true);
     // A small movement is still a click.
     grid.handle_mouse_down(200, 60, 1);
     grid.handle_mouse_move(203, 60);
@@ -50,6 +50,18 @@ fn a_dragged_tile_moves_and_opens_nothing() {
     grid.handle_mouse_move(200, 210);
     grid.handle_mouse_up(200, 210, 1);
     assert_eq!(grid.take_move(), None, "the cell of the plus is no target");
+}
+
+#[test]
+fn only_tiles_have_a_menu() {
+    let mut grid = grid(3, 1000);
+    grid.base_mut().context_menu = Some(70);
+    grid.set_options(0b10, Some(71), true);
+    let mut menu = |x| {
+        grid.handle_mouse_down(x, 60, 2);
+        grid.menu()
+    };
+    assert_eq!([menu(200), menu(400), menu(800), menu(5)], [Some(70), Some(71), None, None]);
 }
 
 #[test]

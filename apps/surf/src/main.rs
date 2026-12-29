@@ -95,6 +95,7 @@ mod resources;
 mod results;
 mod svg_sprites;
 mod settings;
+mod start_page;
 mod script_order;
 mod printing;
 mod script_run;
@@ -845,6 +846,8 @@ fn run_pending_start_navigation() {
         ui::show_address(&text);
         crate::surf_log!("[surf] startup navigation after initial viewport resize");
         tab::navigate(&url);
+    } else {
+        start_page::update();
     }
 }
 

@@ -28,9 +28,13 @@ pub(crate) fn update() {
     let st = crate::state();
     let now = anyos_std::sys::uptime_ms();
     let mut loading = false;
+    let mut loaded = alloc::vec::Vec::new();
     for (index, tab) in st.tabs.iter_mut().enumerate() {
         let stage = stage(tab);
         let news = tab.progress.follow(now, tab.load_state.generation, stage);
+        if matches!(news, Some(Bar::Full)) {
+            loaded.push(index);
+        }
         loading |= tab.progress.loading();
         st.tab_bar_view.set_tab_busy(index as u32, tab.progress.loading());
         if index == st.active_tab {
@@ -42,6 +46,7 @@ pub(crate) fn update() {
             }
         }
     }
+    loaded.into_iter().for_each(crate::start_page::loaded);
     if loading && st.load_timer == 0 {
         st.load_timer = libanyui_client::set_timer(LOOK_MS, update);
     } else if !loading && st.load_timer != 0 {

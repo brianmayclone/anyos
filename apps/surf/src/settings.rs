@@ -102,9 +102,12 @@ pub fn open_settings() {
     btn_data.on_click(|_| {
         ui_lib::MessageBox::confirm(
             i18n::t("Delete the data of all websites?"),
-            i18n::t("You will be signed out everywhere."),
+            i18n::t("You will be signed out everywhere. The start page forgets the sites you visited."),
             i18n::t("Delete"),
-            || crate::cookie_file::delete_all(&state().cookies),
+            || {
+                crate::cookie_file::delete_all(&state().cookies);
+                crate::start_page::forget_visits();
+            },
         );
     });
     panel.add(&btn_data);

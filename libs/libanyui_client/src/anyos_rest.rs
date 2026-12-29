@@ -552,7 +552,7 @@ struct AnyuiLib {
     // TabBar extensions
     pub(crate) tabbar_set_pinned: Option<extern "C" fn(u32, u32, u32)>,
     pub(crate) tabbar_set_busy: Option<extern "C" fn(u32, u32, u32)>,
-    pub(crate) tile_grid_set_options: Option<extern "C" fn(u32, u32, u32)>,
+    pub(crate) tile_grid_set_options: Option<extern "C" fn(u32, u32, u32, u32)>,
     pub(crate) tile_grid_set_picture: Option<unsafe extern "C" fn(u32, u32, *const u32, u32, u32, u32)>,
     pub(crate) tile_grid_full_height: Option<extern "C" fn(u32, u32) -> u32>,
     pub(crate) tile_grid_take_move: Option<extern "C" fn(u32) -> u32>,

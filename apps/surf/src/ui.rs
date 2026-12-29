@@ -63,6 +63,7 @@ pub(crate) fn update_title() {
 pub(crate) fn update_status() {
     update_navigation();
     crate::not_opened::update();
+    crate::start_page::update();
     update_title();
     let st = crate::state();
     let text = st.tabs[st.active_tab].status_text.clone();
@@ -270,6 +271,12 @@ pub(crate) fn add_tab() {
     update_status();
     update_title();
     update_tab_labels();
+}
+
+/// Open a new tab with this address.
+pub(crate) fn add_tab_with_url(url: &str) {
+    add_tab();
+    crate::tab::open_typed(url);
 }
 
 /// Close the tab at `idx`.

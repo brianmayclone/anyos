@@ -1494,6 +1494,16 @@ the final position. Both runs failed video and audio quality checks.
 The counters explain the PCM deficits in these two runs only. The
 desktop reports overlap the gaps but do not identify their cause.
 
+## Start page (#2170)
+
+```bash
+python3 tests/browser/guest_start_page.py --surf build/Surf --anyui build/libanyui.so --output build/surf-start
+```
+
+Five local sites of one colour each are visited. The new tab must show the
+colours of three, but none of the page with a password field and the one with
+`no-store`. The test then drags, removes and opens tiles and starts Surf anew.
+
 ## Signing in at another site (#2523)
 
 ```bash

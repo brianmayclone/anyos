@@ -18,18 +18,20 @@ impl TileGrid {
         Self { ctrl: Control { id } }
     }
 
-    /// Show tiles with these names. Pictures have to be set again. The first
-    /// `pinned` ones show a pin, `adding` puts a tile with a plus at the end.
-    pub fn set_tiles<'a>(&self, names: impl Iterator<Item = &'a str>, pinned: usize, adding: bool) {
-        let mut text = alloc::string::String::new();
-        for name in names {
+    /// Show tiles with these names, `true` with a pin and `pinned_menu` as the
+    /// context menu. Pictures have to be set again. `adding` puts a tile with a
+    /// plus at the end.
+    pub fn set_tiles<'a>(&self, tiles: impl Iterator<Item = (&'a str, bool)>, pinned_menu: &crate::ContextMenu, adding: bool) {
+        let (mut text, mut pinned) = (alloc::string::String::new(), 0);
+        for (tile, (name, pin)) in tiles.enumerate() {
+            pinned |= (pin as u32).checked_shl(tile as u32).unwrap_or(0);
             let name = name.trim();
             text.extend(if name.is_empty() { "…" } else { name }.chars().map(|c| if c.is_control() { ' ' } else { c }));
             text.push('\n');
         }
         self.ctrl.set_text(&text);
         if let Some(set) = lib().tile_grid_set_options {
-            set(self.ctrl.id, pinned as u32, adding as u32);
+            set(self.ctrl.id, pinned, pinned_menu.id(), adding as u32);
         }
     }
 

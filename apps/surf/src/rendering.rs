@@ -24,6 +24,7 @@ pub(crate) enum RenderWork {
 
 /// Resize the active tab's webview to match the content area.
 pub(crate) fn resize_active_webview_now() {
+    crate::start_page::resize();
     let st = state();
     let (w, h) = st.content_view.get_size();
     if w <= 0 || h <= 0 || st.active_tab >= st.tabs.len() {

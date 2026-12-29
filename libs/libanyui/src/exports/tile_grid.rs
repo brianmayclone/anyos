@@ -6,12 +6,13 @@ fn grid(id: ControlId) -> Option<&'static mut TileGrid> {
     state().controls.iter_mut().find(|c| c.id() == id).and_then(|c| control::cast_mut(c, ControlKind::TileGrid))
 }
 
-/// So many tiles at the start show a pin. `adding` shows a tile with a plus
-/// behind the others.
+/// One bit of `pinned` for each tile that shows a pin, `pinned_menu` is their
+/// context menu, 0 takes that of the others. `adding` shows a tile with a plus
+/// at the end.
 #[no_mangle]
-pub extern "C" fn anyui_tile_grid_set_options(id: ControlId, pinned: u32, adding: u32) {
+pub extern "C" fn anyui_tile_grid_set_options(id: ControlId, pinned: u32, pinned_menu: ControlId, adding: u32) {
     if let Some(grid) = grid(id) {
-        grid.set_options(pinned as usize, adding != 0);
+        grid.set_options(pinned, (pinned_menu != 0).then_some(pinned_menu), adding != 0);
     }
 }
 

@@ -37,8 +37,10 @@ struct Press {
 pub struct TileGrid {
     text_base: TextControlBase,
     pictures: Vec<Option<Picture>>,
-    /// So many tiles at the start show a pin.
-    pinned: usize,
+    /// One bit for each tile that shows a pin.
+    pinned: u32,
+    /// Context menu of tiles with a pin, that of the others without one.
+    pinned_menu: Option<ControlId>,
     adding: bool,
     hovered: Option<usize>,
     /// The tile that the keyboard acts on.
@@ -55,6 +57,7 @@ impl TileGrid {
             text_base,
             pictures: Vec::new(),
             pinned: 0,
+            pinned_menu: None,
             adding: false,
             hovered: None,
             current: 0,
@@ -87,7 +90,12 @@ impl TileGrid {
         Places::new(width).height(self.cells())
     }
 
-    pub fn set_options(&mut self, pinned: usize, adding: bool) {
+    fn is_pinned(&self, tile: usize) -> bool {
+        tile < 32 && self.pinned >> tile & 1 != 0
+    }
+
+    pub fn set_options(&mut self, pinned: u32, pinned_menu: Option<ControlId>, adding: bool) {
+        self.pinned_menu = pinned_menu;
         if (self.pinned, self.adding) != (pinned, adding) {
             (self.pinned, self.adding) = (pinned, adding);
             self.text_base.base.mark_dirty();
@@ -113,7 +121,8 @@ impl TileGrid {
     /// The context menu belongs to tiles, not to the space around them.
     pub fn menu(&self) -> Option<ControlId> {
         let tile = self.text_base.base.state as usize;
-        self.text_base.base.context_menu.filter(|_| tile < self.len())
+        let own = self.pinned_menu.filter(|_| self.is_pinned(tile));
+        own.or(self.text_base.base.context_menu).filter(|_| tile < self.len())
     }
 
     fn select(&mut self, tile: usize) {
@@ -190,7 +199,7 @@ impl TileGrid {
 
         let size = crate::draw::scale_font(NAME_SIZE);
         let measure = |s: &str| crate::draw::text_size_at(s.as_bytes(), size).0;
-        let pin = if tile < self.pinned { scale(14) } else { 0 };
+        let pin = if self.is_pinned(tile) { scale(14) } else { 0 };
         let short = crate::dialogs::layout::shorten(core::str::from_utf8(name).unwrap_or_default(), w - pin, measure);
         let left = middle.0 - (measure(&short) + pin) as i32 / 2;
         let (line, line_h) = (y + h as i32 + scale_i32(places::NAME_GAP as i32), scale(places::NAME));
