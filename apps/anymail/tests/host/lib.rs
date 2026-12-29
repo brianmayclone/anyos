@@ -32,6 +32,53 @@ pub mod mime;
 mod tests {
     use super::*;
 
+    fn attachment_round_trip(name: &str) {
+        let file = message::Attachment {
+            filename: name.into(),
+            content_type: "application/octet-stream".into(),
+            data: vec![0, 1, 255],
+            size: 3,
+            content_id: String::new(),
+        };
+        let from = rfc2822::EmailAddress::new("author@example.invalid");
+        let raw = compose::build_message(&from, &[], &[], "Files", "Hello", "", &[file], "", "");
+        let full = mime::parse_message(&raw);
+        assert_eq!(full.attachments.len(), 1);
+        assert_eq!(full.attachments[0].filename, name);
+        assert_eq!(full.attachments[0].data, [0, 1, 255]);
+    }
+
+    #[test]
+    fn attachment_name_utf8() {
+        attachment_round_trip("Grüße + 50%.txt");
+    }
+
+    #[test]
+    fn attachment_name_quoted_semicolon() {
+        attachment_round_trip("Budget; Q2.txt");
+    }
+
+    #[test]
+    fn attachment_name_parameter_precedence() {
+        let filename = |params: &str| {
+            let raw = format!(
+                "Content-Type: multipart/mixed; boundary=test\r\n\r\n\
+                 --test\r\nContent-Type: application/pdf; name*=UTF-8''%C3%84.pdf\r\n\
+                 Content-Disposition: attachment; {params}\r\n\r\n123\r\n--test--\r\n"
+            );
+            mime::parse_message(raw.as_bytes()).attachments.remove(0).filename
+        };
+        assert_eq!(filename("size=3"), "Ä.pdf");
+        assert_eq!(
+            filename("FILENAME*=utf-8'de'%c3%96+1.pdf; filename=plain.pdf"),
+            "Ö+1.pdf"
+        );
+        for bad in ["UTF-8''%", "UTF-8''%FF", "UTF-8''%00", "UTF-8''", "other''abc"] {
+            assert_eq!(filename(&format!("filename*= {bad}; filename=plain.pdf")), "plain.pdf");
+        }
+        assert_eq!(filename("filename=\"=?UTF-8?Q?=C3=9C.pdf?=\""), "Ü.pdf");
+    }
+
     #[test]
     fn blind_recipients_round_trip_in_drafts_only() {
         use rfc2822::EmailAddress;

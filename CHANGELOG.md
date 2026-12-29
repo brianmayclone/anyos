@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps accented letters and semicolons in attachment names when reopening a message (#2583).
+
 - Device Manager offers a one-boot Wi-Fi test for two Intel 7F70 boards with a matching SO-GF radio. The test has only run in a model (#1898).
 
 - The [Win64 fullscreen and resize checks](docs/wxe/dlls.md#wxe-regression-checks-for-the-thread-local-error-change) passed with the published Direct3D 11 and Vulkan packages on VGA (#2437, #2446).

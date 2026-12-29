@@ -275,6 +275,29 @@ pub fn encode_header(text: &str) -> String {
     out
 }
 
+/// Decode a single UTF-8 RFC 2231 parameter, keeping the plain fallback on error.
+pub fn decode_param_value(value: &str) -> Option<String> {
+    let (charset, rest) = value.split_once('\'')?;
+    let (_, encoded) = rest.split_once('\'')?;
+    if !charset.eq_ignore_ascii_case("utf-8") || encoded.is_empty() {
+        return None;
+    }
+    let mut bytes = encoded.bytes();
+    let mut decoded = Vec::with_capacity(encoded.len());
+    while let Some(b) = bytes.next() {
+        decoded.push(if b == b'%' {
+            (hex_val(bytes.next()?)? << 4) | hex_val(bytes.next()?)?
+        } else {
+            b
+        });
+    }
+    let name = String::from_utf8(decoded).ok()?;
+    if name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(name)
+}
+
 /// Percent-encode a file name for the RFC 2231 `filename*=UTF-8''...` form.
 pub fn encode_param_value(text: &str) -> String {
     let mut out = String::new();

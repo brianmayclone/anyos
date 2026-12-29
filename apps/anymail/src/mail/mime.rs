@@ -315,10 +315,10 @@ fn parse_content_type(value: &str) -> ContentType {
             match k_lower.as_str() {
                 "charset" => ct.charset = String::from(v.as_str()),
                 "boundary" => ct.boundary = String::from(v.as_str()),
-                "name" => ct.name = String::from(v.as_str()),
                 _ => {}
             }
         }
+        ct.name = filename_param(&params, "name");
     }
 
     ct
@@ -327,7 +327,21 @@ fn parse_content_type(value: &str) -> ContentType {
 fn parse_params(params_str: &str) -> Vec<(String, String)> {
     let mut result = Vec::new();
 
-    for param in params_str.split(';') {
+    // A quoted file name may contain a semicolon or an escaped quote.
+    let mut quoted = false;
+    let mut escaped = false;
+    for param in params_str.split(|c| {
+        if escaped {
+            escaped = false;
+        } else if quoted && c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else {
+            return c == ';' && !quoted;
+        }
+        false
+    }) {
         let param = param.trim();
         if let Some(eq) = param.find('=') {
             let key = param[..eq].trim();
@@ -341,6 +355,21 @@ fn parse_params(params_str: &str) -> Vec<(String, String)> {
     }
 
     result
+}
+
+fn filename_param(params: &[(String, String)], key: &str) -> String {
+    let mut plain = "";
+    for (k, v) in params {
+        if eq_ci(k, key) {
+            plain = v.as_str();
+        } else if k.strip_suffix('*').is_some_and(|base| eq_ci(base, key)) {
+            // An extended name takes precedence regardless of parameter order.
+            if let Some(name) = rfc2047::decode_param_value(v) {
+                return name;
+            }
+        }
+    }
+    rfc2047::decode_header(plain)
 }
 
 fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
@@ -467,7 +496,7 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
         };
 
         msg.attachments.push(Attachment {
-            filename: rfc2047::decode_header(&filename),
+            filename,
             content_type: content_type.media_type.clone(),
             data: decoded.clone(),
             size: decoded.len() as u64,
@@ -511,12 +540,7 @@ fn parse_content_disposition(value: &str) -> ContentDisposition {
         disp.disposition = String::from(d.trim());
     }
     if let Some(params_str) = parts.next() {
-        let params = parse_params(params_str);
-        for (k, v) in &params {
-            if eq_ci(k, "filename") {
-                disp.filename = String::from(v.as_str());
-            }
-        }
+        disp.filename = filename_param(&parse_params(params_str), "filename");
     }
     disp
 }
