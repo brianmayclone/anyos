@@ -99,9 +99,10 @@ pub struct GameSettings {
     pub mouse_speed: u32,
     /// Volume of the game, 0 to 100.
     pub volume: u32,
-    /// People of the story are heard, and how loud, 0 to 100.
+    /// Landscape music and its volume, 0 to 100.
     pub music: bool,
     pub music_volume: u32,
+    /// Spoken lines and their volume, 0 to 100.
     pub speech: bool,
     pub speech_volume: u32,
     pub show_fps: bool,
