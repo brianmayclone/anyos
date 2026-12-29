@@ -737,6 +737,27 @@ at 5 and 9 seconds. Firefox 162.0.1 ran the same file on Linux.
 Surf queries the installed video provider for AV1 availability. The
 result can differ between images. These rows test reported support only.
 
+## Playback time at the last frame (#2630)
+
+Run the local `guest_media.py --stall` fixture and a separate `--seek`
+control. Each `clip-time` line reports currentTime and duration in seconds.
+When duration is finite, a timeupdate beyond it fails the test. The host
+tests in `js/media/position_tests.rs` inject a late decoder update directly
+so the check does not depend on guest scheduling.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40), Surf 0.6.8268 reported 6.569 s before
+ending at 6 s. The playback position exposed to the page and the number
+of frames the player presented are separate checks.
+
+On the same baseline, Surf 0.6.8494 reported 22 updates before ending
+in the buffering test. The last was at 5.973 s and the end was at 6 s.
+The first seek reached 3 s from 1.352 s but failed the silence check.
+A repeat sought from 1.074 s to 3 s, held both time and silence for
+300 ms and resumed to 6 s. Neither completed run exceeded its duration.
+Only the host test forced the late update. Playback quality remained
+below the required thresholds, with seven dropped frames in the
+buffering run and 21 in the completed seek run.
+
 ## Local playback with separate video and audio tracks (#771)
 
 The `--progressive` case in [guest_media.py](guest_media.py) generates

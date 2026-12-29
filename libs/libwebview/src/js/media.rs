@@ -693,12 +693,6 @@ impl JsRuntime {
             was_paused = !matches!(video.get_property("paused"), JsValue::Bool(false));
             previous = video.get_property("readyState").to_number() as u8;
             update.frames.apply(video);
-            if !preserve_seek {
-                video.set_property(
-                    "currentTime".into(),
-                    JsValue::Number(update.position_ms as f64 / 1000.),
-                );
-            }
             // A pause command can arrive before any decoder exists. In
             // that case there is no duration or playable frame to expose.
             let duration = if ready > 0 && update.duration_ms > 0 {
@@ -710,6 +704,17 @@ impl JsRuntime {
                 f64::NAN
             };
             video.set_property("duration".into(), JsValue::Number(duration));
+            if !preserve_seek {
+                // A late decoder tick can pass the end while the final frame
+                // is still on screen. Only Ended completes playback.
+                let position = update.position_ms as f64 / 1000.;
+                let time = if duration.is_finite() && duration >= 0. {
+                    position.min(duration)
+                } else {
+                    position
+                };
+                video.set_property("currentTime".into(), JsValue::Number(time));
+            }
             video.set_property(
                 "paused".into(),
                 JsValue::Bool(!matches!(
@@ -760,6 +765,9 @@ impl JsRuntime {
         self.settle_video(pending, if resumed { VideoEvent::Playing } else { event });
     }
 }
+
+#[cfg(all(test, feature = "host"))]
+mod position_tests;
 
 #[cfg(all(test, feature = "host"))]
 mod tests {

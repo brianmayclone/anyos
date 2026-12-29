@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Surf keeps the playback position reported to a page within the known video duration when the last frame arrives late (#2630).
+
 - Compared [GDI+ text in a bitmap and a visible window](docs/wxe/dlls.md#gdi-window-text) in both Windows program widths (#2392).
 
 - anyMail uses complete IMAP folder names when identifying special folders, so Presentations is no longer mistaken for Sent (#2626).

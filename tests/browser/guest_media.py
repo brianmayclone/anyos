@@ -131,7 +131,11 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         console.log("clip-click", v.paused, v.currentTime, starts);
                         v.play().then(() => console.log("clip-start", v.paused));
                     });
-                    v.addEventListener("timeupdate", () => console.log("clip-time", v.currentTime));
+                    v.addEventListener("timeupdate", () => {
+                        console.log("clip-time", v.currentTime, v.duration);
+                        if (Number.isFinite(v.duration) && v.currentTime > v.duration)
+                            console.log("clip-past-end", v.currentTime, v.duration);
+                    });
                     v.addEventListener("ended", () => {
                         const q = v.getVideoPlaybackQuality();
                         console.log("clip-frames", v.videoWidth, v.videoHeight,
@@ -547,7 +551,7 @@ def main():
                        rb"pcm_frames=(\d+) max_gap_ms=(\d+)\s")
             match = re.search(pattern, guest.wait(pattern, 30))
             if args.javascript:
-                guest.wait(rb"clip-end true 6", 5)
+                guest.wait(rb"clip-end true [0-9.]+\s", 5)
                 if args.mse:
                     guest.wait(rb"clip-reset abort,emptied,timeupdate 0 closed 0 0 true", 5)
                 log = guest.log.read_bytes()
@@ -569,6 +573,12 @@ def main():
                 check(b"clip-empty true true true" in log, "invalid initial media state")
                 check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
                       "decoder metadata or readiness event missing before playing")
+                # Muxed WebM may include a few milliseconds of encoder delay.
+                end = re.search(rb"clip-end true ([0-9.]+)\s", log)
+                check(end and 5.9 <= float(end[1]) <= 6.1, "incorrect final currentTime")
+                durations = re.findall(rb"clip-time [0-9.]+ ([0-9.]+)\s", log[:end.start()])
+                check(any(5.9 <= float(d) <= 6.1 for d in durations), "missing finite clip duration")
+                check(b"clip-past-end " not in log, "timeupdate exceeded finite duration")
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
                 check(log.index(b"clip-loaded ") < log.index(b"clip-start false"),
                       "play promise settled before the playing event")
