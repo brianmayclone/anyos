@@ -61,7 +61,7 @@ def pack_disk(args, work, root):
     return disk
 
 
-def measure(args, disk, command="tcpbench", timeout=150, during=None):
+def measure(args, disk, command="tcpbench", timeout=150, during=None, network="user"):
     log = disk.parent / "guest.serial"
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "monitor")
@@ -71,7 +71,7 @@ def measure(args, disk, command="tcpbench", timeout=150, during=None):
             "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
             "-drive", f"id=disk0,if=none,format={'qcow2' if disk.suffix == '.qcow2' else 'raw'},file={disk},snapshot=on,cache=unsafe",
             "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
-            "-netdev", "user,id=n0", "-device", f"{args.nic},netdev=n0",
+            "-netdev", f"{network},id=n0", "-device", f"{args.nic},netdev=n0",
             "-no-reboot", "-serial", f"file:{log}",
             "-monitor", f"unix:{path},server=on,wait=off",
         ]

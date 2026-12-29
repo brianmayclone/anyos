@@ -47,7 +47,7 @@ pub(crate) fn bind_allowed(uid: u16, port: u32) -> bool {
 
 /// `SYS_NET_CONFIG` commands that only root may use.
 pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
-    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36)
+    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36 | 40)
 }
 
 /// `SYS_NET_CONFIG` commands for root or the active desktop user.
@@ -194,6 +194,11 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
             let generation = u64::from_le_bytes(raw[..8].try_into().unwrap());
             sys_net_dhcp_inner(buf_ptr, Some(generation))
+        }
+        // Renew the DHCP address of an adapter if it is time: 0 same, 1 changed, 2 ended
+        40 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
+            crate::net::lease::keep(u64::from_le_bytes(raw[..8].try_into().unwrap())) as u32
         }
         1 => {
             if buf_ptr == 0 {
@@ -703,6 +708,7 @@ fn sys_net_dhcp_inner(buf_ptr: u64, generation: Option<u64>) -> u32 {
     match answer {
         Ok(result) => {
             if !crate::net::apply_dhcp(&result) { return u32::MAX; }
+            crate::net::lease::confirmed(&result);
             if buf_ptr != 0 {
                 let mut out = [0u8; 16];
                 out[0..4].copy_from_slice(&result.ip.0);

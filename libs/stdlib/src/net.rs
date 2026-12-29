@@ -93,6 +93,8 @@ pub fn adapters() -> alloc::vec::Vec<Adapter> {
     .collect()
 }
 pub mod health;
+mod lease;
+pub use lease::{keep_dhcp, Kept};
 pub use health::{health, Health};
 
 /// Switch one adapter on or off. For root and the desktop user.

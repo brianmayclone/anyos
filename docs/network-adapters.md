@@ -15,6 +15,10 @@ address, neighbours and switch in the network menu.
   before the radio. When it is unplugged, loses its link or is switched off,
   another one takes over with the address it already has, within about two
   seconds.
+- **Addresses from DHCP** end after a time that the server names. `networkd`
+  renews them after half of it, first at the same server, later at any. Open
+  connections stay. An address that ended or that the server refuses is removed
+  at once, and a new one is requested. Fixed addresses are left alone.
 - **Tools**: Settings, Network; `ifconfig`; `dhcp eth1` renews one adapter.
   Programs use `net::adapters()` and `net::set_adapter_enabled()`.
 

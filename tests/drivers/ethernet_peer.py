@@ -46,6 +46,10 @@ class Peer:
         data = data.ljust(60, b'\0')
         self.socket.sendall(pack('!I', len(data)) + data)
 
+    def answer(self, kind, client, broadcast):
+        """Kind and more options of a DHCP answer, or None to stay silent"""
+        return {1: 2, 3: 5}[kind], b''
+
     def lease(self):
         previous = self.leases
         self.serve(lambda: self.leases > previous)
@@ -79,15 +83,20 @@ class Peer:
             src, dst = unpack_from('!HH', packet)
             data = packet[8:]
             if dst == 67:
-                kind = {1: 2, 3: 5}[data[242]]
+                answer = self.answer(data[242], data[12:16], frame[:6] == b'\xff' * 6)
+                if not answer:
+                    continue
+                kind, more = answer
                 reply = bytearray(300)
                 reply[:8] = bytes([2]) + data[1:8]
                 reply[16:24] = LEASE + IP
                 reply[28:34] = CLIENT
                 options = (data[236:240] + bytes([53, 1, kind, 54, 4]) + IP +
-                           bytes([1, 4, 255, 255, 255, 0, 3, 4]) + IP + bytes([6, 4]) + IP + bytes([255]))
+                           bytes([1, 4, 255, 255, 255, 0, 3, 4]) + IP + bytes([6, 4]) + IP + more + bytes([255]))
                 reply[236:236 + len(options)] = options
-                self.send(udp(67, 68, reply))
+                # Who asks from its address gets the answer there.
+                answer = pack('!4H', 67, 68, len(reply) + 8, 0) + reply
+                self.send(ip_packet(17, answer, data[12:16] == bytes(4)))
                 if kind == 5:
                     self.leases += 1
             elif dst == 53 and data[12:].startswith(b'\x03nic\x04test\0'):

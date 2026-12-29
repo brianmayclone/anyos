@@ -17,6 +17,7 @@ pub mod interfaces;
 pub mod ipv4;
 pub mod ipv6;
 pub(crate) mod large;
+pub(crate) mod lease;
 pub(crate) mod links;
 pub mod namespace;
 pub mod ndp;
@@ -289,6 +290,32 @@ pub(crate) fn apply_dhcp(result: &dhcp::DhcpResult) -> bool {
     cfg.gateway = result.gateway;
     cfg.dns = result.dns;
     true
+}
+
+/// An address ended. Nothing happens if there is another one by now.
+fn drop_address(generation: u64, ip: Ipv4Addr) {
+    let none = Ipv4Addr::ZERO;
+    let mut cfg = NET_CONFIG.lock();
+    if generation != physical_generation() {
+        drop(cfg);
+        if links::config(generation).is_some_and(|c| c.ip == ip) {
+            links::apply(generation, none, none, none, none);
+        }
+    } else if cfg.ip == ip {
+        changes::ipv4(&cfg, none, none);
+        (cfg.ip, cfg.mask, cfg.gateway, cfg.dns) = (none, none, none, none);
+    }
+}
+/// Hardware address of the next station from this adapter to `dst`
+fn next_station(generation: u64, dst: Ipv4Addr) -> Option<types::MacAddr> {
+    ipv4::neighbor(&links::config(generation)?, dst, generation)
+}
+/// Milliseconds since the start, does not begin again
+fn uptime_ms() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::pit::real_ms_since_boot();
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::hal::timer_current_ticks64()
 }
 
 /// Take a configuration snapshot and its interface identity under one lock.

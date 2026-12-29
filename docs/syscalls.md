@@ -1083,6 +1083,11 @@ fields of operation 34, then preferred, fixed address, enabled, and the names of
 interface and driver). Operation 38 switches one adapter by its hardware address,
 for root and the desktop user. See [network-adapters.md](network-adapters.md).
 
+`SYS_NET_CONFIG` operation 40 renews the DHCP address of the adapter with the
+given generation (8 bytes, little-endian) if it is time for that, for root only.
+0: nothing to do or renewed, 1: other settings than before, 2: the address ended
+and is removed. It waits up to about a second for the server.
+
 `SYS_NET_CONFIG` operation 39 writes 80 little-endian `u32` about the health of
 the network, open to all because it has no addresses or names. 0 is the version
 of this layout (2), then: frames received, milliseconds since the last one,

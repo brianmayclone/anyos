@@ -112,15 +112,19 @@ impl NetworkState {
             || current[23] != self.last_identity[6];
         let address_lost = current[..4] == [0; 4] && self.ip != [0; 4];
         if changed || address_lost {
-            self.ip.copy_from_slice(&current[..4]);
-            self.mask.copy_from_slice(&current[4..8]);
-            self.gateway.copy_from_slice(&current[8..12]);
-            self.dns.copy_from_slice(&current[12..16]);
+            self.adopt(current);
             self.last_identity[..6].copy_from_slice(&current[16..22]);
             self.last_identity[6] = current[23];
             self.last_generation = generation;
         }
         changed || address_lost
+    }
+
+    fn adopt(&mut self, current: &[u8; 32]) {
+        self.ip.copy_from_slice(&current[..4]);
+        self.mask.copy_from_slice(&current[4..8]);
+        self.gateway.copy_from_slice(&current[8..12]);
+        self.dns.copy_from_slice(&current[12..16]);
     }
 
     fn iface_name(&self) -> &str {
@@ -192,6 +196,32 @@ impl Others {
     }
 }
 
+/// Renew addresses in time. One that ended is missing afterwards, and the next
+/// check asks for a new one.
+fn keep_leases(cfg: &NetworkdConfig, state: &mut NetworkState) {
+    let leased = |a: &net::Adapter| a.enabled && a.link && !a.fixed && a.ip != [0; 4];
+    for a in net::adapters().iter().filter(|a| leased(a)) {
+        let text = match net::keep_dhcp(a.generation) {
+            Some(net::Kept::Changed) => "has new settings from its server",
+            Some(net::Kept::Ended) => "lost its address, its time is over",
+            _ => continue,
+        };
+        if cfg.log_events {
+            println!("networkd: {} {}", a.name, text);
+        }
+        let mut current = [0u8; 32];
+        if a.preferred && a.ip == state.ip && net::get_physical_config(&mut current) == 0
+            && current[..4] == state.ip
+        {
+            state.adopt(&current);
+            write_status(state, true);
+            if cfg.reload_dnsd {
+                let _ = libdns::reload();
+            }
+        }
+    }
+}
+
 fn main() {
     println!("networkd: starting");
     register_manifest();
@@ -249,6 +279,7 @@ fn main() {
             last_poll = now;
             periodic_check(&cfg, &mut state, lifecycle.as_mut(), &mut ready_announced);
             others.update(&cfg);
+            keep_leases(&cfg, &mut state);
         }
         let _ = &mut pipe_buf;
         process::sleep(100);
