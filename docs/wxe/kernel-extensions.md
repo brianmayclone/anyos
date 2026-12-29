@@ -282,17 +282,20 @@ The test compares feature bytes 17, 39, 40 and 41 and the corresponding
 `IsProcessorFeaturePresent` results against guest CPUID and XCR0 (#1948).
 The API reads the same bytes. Only the CPU checks are independent.
 
-On 29 December 2026 two offline guests used clean 0.6.8375
+On 29 December 2026 three offline guests used clean 0.6.8375
 (`6fe6ecbe7f40`) and identical test files.
 
 | QEMU CPU | OSXSAVE | XCR0 low word | AVX, AVX2, AVX512F | PE32 and PE32+ |
 | --- | --- | --- | --- | --- |
-| `host` | Yes | `0xe7` | All reported | Eight additions correct, exit 0 |
+| `host` | Yes | `0xe7` | All reported | All three paths passed, exit 0 |
+| `host,-avx512f` | Yes | `0x7` | AVX and AVX2 | AVX and AVX2 passed, AVX-512F skipped, exit 0 |
 | `host,-avx,-avx2,-avx512f,-xsave` | No | Not read | All absent | Vector code skipped, exit 0 |
 
 When OSXSAVE is absent, the printed zero for XCR0 is the initial value.
-Only the AVX path executes vector arithmetic, using a single 256-bit
-`vaddps`. The test does not check AVX2 or AVX-512 instructions, register
+Each advertised path doubles a separate set of values and checks every
+result. AVX uses `vaddps` on eight floats. AVX2 and AVX-512F use
+`vpaddd` on eight and sixteen 32-bit integers respectively. An incorrect
+result gives exit 6, 7 or 8 in that order. The test does not check register
 preservation across thread switches or a particular application.
 
 ## Memory Layout

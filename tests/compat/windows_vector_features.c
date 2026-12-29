@@ -20,6 +20,31 @@ static int add_lanes(void) {
     return 1;
 }
 
+// The 256-bit integer addition requires AVX2. Use a separate function
+// for the 512-bit variant so either path can be skipped independently.
+__attribute__((target("avx2"), noinline))
+static int add_integers(void) {
+    unsigned input[8] = {1, 2, 3, 4, 5, 6, 7, 8}, output[8];
+    __asm__ volatile ("vmovdqu %1, %%ymm0\n\t"
+                      "vpaddd %%ymm0, %%ymm0, %%ymm0\n\t"
+                      "vmovdqu %%ymm0, %0" : "=m"(output) : "m"(input) : "ymm0");
+    for (unsigned i = 0; i < 8; ++i)
+        if (output[i] != 2 * input[i]) return 0;
+    return 1;
+}
+
+__attribute__((target("avx512f"), noinline))
+static int add_wide(void) {
+    unsigned input[16], output[16];
+    for (unsigned i = 0; i < 16; ++i) input[i] = i + 1;
+    __asm__ volatile ("vmovdqu32 %1, %%zmm0\n\t"
+                      "vpaddd %%zmm0, %%zmm0, %%zmm0\n\t"
+                      "vmovdqu32 %%zmm0, %0" : "=m"(output) : "m"(input) : "zmm0");
+    for (unsigned i = 0; i < 16; ++i)
+        if (output[i] != 2 * input[i]) return 0;
+    return 1;
+}
+
 int main(void) {
     unsigned a, b, c, d, xcr0 = 0, extended = 0;
     if (!__get_cpuid(1, &a, &b, &c, &d)) return 1;
@@ -40,5 +65,9 @@ int main(void) {
     if (!agrees(41, avx512)) return 5;
     if (avx && !add_lanes()) return 6;
     OutputDebugStringA(avx ? "Vector eight lanes OK\n" : "Vector AVX skipped\n");
+    if (avx2 && !add_integers()) return 7;
+    OutputDebugStringA(avx2 ? "Vector AVX2 eight integers OK\n" : "Vector AVX2 skipped\n");
+    if (avx512 && !add_wide()) return 8;
+    OutputDebugStringA(avx512 ? "Vector AVX512F sixteen integers OK\n" : "Vector AVX512F skipped\n");
     return 0;
 }
