@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Scrolling after the first click in a newly opened window works even if the pointer has not moved (#2684).
+
 - Mouse Test fits both columns and the click and wheel counters into the desktop at startup, including at 200% on 1024×768.
 
 - Mouse Test reports scaled desktop coordinates before and after moving the window and distinguishes right clicks from wheel input (#2682).

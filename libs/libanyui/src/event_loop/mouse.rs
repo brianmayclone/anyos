@@ -28,14 +28,14 @@ pub(crate) fn continue_scrolling(st: &mut AnyuiState, pending_cbs: &mut Vec<Pend
     }
 }
 
-/// The pointer moved over the window, or outside of it with a button down.
-pub(crate) fn pointer_moved(
+/// A button press can be the first event in a newly opened window.
+/// Remember its position for wheel events, which carry no coordinates.
+fn update_pointer(
     st: &mut AnyuiState,
     win_id: ControlId,
-    comp_window_id: u32,
     ev: &[u32; 5],
     pending_cbs: &mut Vec<PendingCallback>,
-) {
+) -> (i32, i32) {
     // arg1=local_x, arg2=local_y (physical pixels from compositor).
     // Convert to logical pixels for the control tree.
     let mx = crate::theme::unscale_pointer(ev[2] as i32);
@@ -50,6 +50,19 @@ pub(crate) fn pointer_moved(
     if new_hover != old_hover {
         hover_changed(st, old_hover, new_hover, pending_cbs);
     }
+
+    (mx, my)
+}
+
+/// The pointer moved over the window, or outside of it with a button down.
+pub(crate) fn pointer_moved(
+    st: &mut AnyuiState,
+    win_id: ControlId,
+    comp_window_id: u32,
+    ev: &[u32; 5],
+    pending_cbs: &mut Vec<PendingCallback>,
+) {
+    let (mx, my) = update_pointer(st, win_id, ev, pending_cbs);
 
     // Update cursor shape (check SplitView dividers etc.).
     // Skip while a drag is in progress — the drag code owns
@@ -194,10 +207,8 @@ pub(crate) fn button_pressed(
 ) {
     st.caret.wake(crate::syscall::uptime_ms());
     dismiss_tooltip(st);
-    // arg1=local_x, arg2=local_y (physical), arg3=buttons|modifiers<<8.
-    // Convert to logical pixels for the control tree.
-    let mx = crate::theme::unscale_pointer(ev[2] as i32);
-    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    let (mx, my) = update_pointer(st, win_id, ev, pending_cbs);
+    st.tooltip_pending_id = None; // A press cancels even a newly entered control's tooltip.
     let button = ev[4] & 0xFF;
     st.last_modifiers = (ev[4] >> 8) & 0xFF;
 
