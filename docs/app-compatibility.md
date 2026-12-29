@@ -313,7 +313,9 @@ removed from each queue was key up for the popup.
 both widths repeated this result with no WM_CHAR observed (#2650). When the owner
 [moved focus between two edits](wxe/ui.md#moving-focus-without-keyboard-input)
 without typing, the attached observer read null focus for both edits on
-PE32 and PE32+.
+PE32 and PE32+. The [queue boundary test](wxe/ui.md#input-queues-across-process-boundaries)
+passed both local worker controls and rejected attachment in all four
+parent and child combinations.
 
 On 0.6.8375 the [sibling window probe](wxe/ui.md#independent-windows-after-a-thread-returns)
 passed in PE32 and PE32+. After one thread returned, its popup disappeared

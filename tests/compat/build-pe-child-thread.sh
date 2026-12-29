@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|clipboard|clipboard-process|clipboard-replace|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|attach|clipboard|clipboard-process|clipboard-replace|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
 case ${3:-destruction} in
     destruction) probe=windows_child_thread.c ;;
     creation) probe=windows_child_thread_create.c ;;
+    attach) probe=windows_attach_process.c ;;
     clipboard) probe=windows_clipboard_thread.c ;;
     clipboard-replace) probe=windows_clipboard_process.c; defines=(-DCLIP_REPLACE) ;;
     clipboard-process) probe=windows_clipboard_process.c ;;
@@ -32,7 +33,7 @@ if [[ ${3:-} == tray* ]]; then
     printf '%s\n' CreateIcon@28 DestroyIcon@4 >>"$tmp/user32.def"
     printf '%s\n' 'LIBRARY SHELL32.dll' EXPORTS Shell_NotifyIconW@8 >"$tmp/shell32.def"
 fi
-if [[ ${3:-} == *divide || $probe == windows_clipboard_process.c ]]; then
+if [[ ${3:-} == *divide || $probe == windows_attach_process.c || $probe == windows_clipboard_process.c ]]; then
     printf '%s\n' GetCommandLineW@0 GetModuleFileNameW@12 CreateProcessW@40 GetExitCodeProcess@8 >>"$tmp/kernel32.def"
 fi
 if [[ ${3:-} == raise ]]; then
@@ -45,6 +46,10 @@ fi
 if [[ ${3:-} == clipboard-replace ]]; then
     printf "%s\n" GlobalAlloc@8 GlobalSize@4 GlobalLock@4 GlobalUnlock@4 >>"$tmp/kernel32.def"
     printf "%s\n" GetClipboardSequenceNumber@0 RegisterClipboardFormatW@4 IsClipboardFormatAvailable@4 GetClipboardData@4 SetClipboardData@8 >>"$tmp/user32.def"
+fi
+if [[ $probe == windows_attach_process.c ]]; then
+    printf "%s\n" WaitForSingleObject@8 GetExitCodeThread@8 SetLastError@4 >>"$tmp/kernel32.def"
+    printf "%s\n" AttachThreadInput@12 PostThreadMessageW@16 >>"$tmp/user32.def"
 fi
 if [[ $probe == windows_thread_focus.c ]]; then
     printf "%s\n" Sleep@4 WaitForSingleObject@8 GetExitCodeThread@8 OutputDebugStringA@4 >>"$tmp/kernel32.def"

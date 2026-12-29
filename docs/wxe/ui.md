@@ -213,6 +213,32 @@ logged a 497 ms desktop stall before the first launch. This reproduces
 the focus discrepancy in both executable formats independently of the
 K message order in the single-thread test.
 
+### Input queues across process boundaries
+
+For #1110 build both programs with the names below, put them together
+and run each without arguments in the guest.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh link32.exe link64.exe attach
+wxe run /System/bin/link64.exe
+wxe run /System/bin/link32.exe
+```
+
+Every thread creates a queue and posts itself the same message with its
+own thread ID. A local worker attaches, removes its own message once,
+detaches with the IDs reversed and returns 38. The parent keeps its
+message queued while running children of both widths. Each child tries
+`AttachThreadInput` with both ID orders for attachment and detachment,
+checks error 87 for all four calls and removes its own message once.
+Its exit status echoes the parent's thread ID with bit 28 set. The parent
+checks that status and consumes its own message exactly once at the end.
+
+On 29 December 2026 both parents returned 0 on clean `6fe6ecbe7f40`
+(0.6.8375, offline, four vCPUs, 4 GiB). Both local workers returned 38.
+All four parent and child combinations rejected cross-process attachment
+and detachment as expected for WXE. This test uses posted thread messages.
+It leaves the keyboard focus issue above open.
+
 ## Independent windows after a thread returns
 
 The [sibling probe](../../tests/compat/windows_ui_sibling.c) creates two
