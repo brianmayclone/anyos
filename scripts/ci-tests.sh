@@ -71,6 +71,8 @@ cc -O2 -fno-builtin -w -DWXE64 -Wl,-z,noexecstack tests/compat/memory_blocks_hos
 build/ci-tests/memory_blocks
 cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pixels
 build/ci-tests/layer_pixels
+cc -O2 -Wall -Wextra -fshort-wchar tests/compat/msi_shared_value_host.c -o build/ci-tests/msi_shared_value
+build/ci-tests/msi_shared_value
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
 cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_capture

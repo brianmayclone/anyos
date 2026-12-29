@@ -439,6 +439,9 @@ again with `/uninstall`. This needs the following rules:
   name a key to delete on removal, and WXE leaves that key alone.
 - If a value already exists with the same content, WXE counts another owner
   under `Software\Microsoft\Windows\CurrentVersion\Installer\WxeSharedValues`.
+  A key that programs of both widths share, such as `HKLM\SYSTEM`, has one
+  count for both, in the 64-bit list. Counts that an older version left in the
+  32-bit list are still used.
   Only the last removal deletes the value. Different content is replaced, as
   on Windows. It comes back if the installation fails. A removal fails if
   something other than an installation has changed the value since.
