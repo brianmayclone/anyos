@@ -66,7 +66,9 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     leave();
     if (!current) return old;
     if (h && !IsWindow(h)) return fail(1400);
-    if (h) WxeSetFocus(h);
+    // NULL addresses the newest surface on this thread. Release native
+    // focus only if that surface still reports the control we just left.
+    if (h || (old && WxeGetFocus(0) == old)) WxeSetFocus(h);
     uintptr_t host = WxeGetFocus(h);
     enter();
     if ((f = focus_state())) f->kept = host != h, f->host = host;

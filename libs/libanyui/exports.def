@@ -360,3 +360,4 @@ anyui_marshal_set_text
     anyui_textfield_insert_char
     anyui_textfield_set_capture_tab
     anyui_deferred_tab
+    anyui_radiobutton_set_pass_enter

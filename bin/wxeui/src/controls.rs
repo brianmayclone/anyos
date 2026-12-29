@@ -197,6 +197,7 @@ pub struct Controls {
     control_base: u32,
     next_child: u32,
     radio_click: Rc<Cell<u32>>,
+    key_event: crate::window::KeySender,
     focus: Rc<Cell<u32>>,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
@@ -219,7 +220,7 @@ impl Controls {
             .map_or(0, |c| c.hwnd)
     }
 
-    pub fn new(parent: u32, title: &str, scale: u32, control_base: u32) -> Self {
+    pub fn new(parent: u32, title: &str, scale: u32, control_base: u32, key_event: crate::window::KeySender) -> Self {
         Self {
             backdrop: None,
             canvas: None,
@@ -232,6 +233,7 @@ impl Controls {
             menu: false,
             control_base,
             next_child: 0,
+            key_event,
             radio_click: Rc::new(Cell::new(0)),
             focus: Rc::new(Cell::new(0)),
             buf: vec![0; TEXT_CAP],
@@ -867,6 +869,7 @@ impl Controls {
                 // reports, the state changes with BM_SETCHECK.
                 BUTTON if button_type == 4 => {
                     let radio = ui::RadioButton::new(text);
+                    radio.set_pass_enter(true); // The dialog decides its default command.
                     let (id, mark) = (radio.id(), mark.clone());
                     radio.on_checked_changed(move |_| {
                         ui::Control::from_id(id).set_state((mark.get() != 0) as u32);
@@ -885,6 +888,7 @@ impl Controls {
                 }
                 BUTTON if button_type == 9 => {
                     let radio = ui::RadioButton::new(text);
+                    radio.set_pass_enter(true); // The dialog decides its default command.
                     let clicked = self.radio_click.clone();
                     radio.on_checked_changed(move |e| {
                         if e.checked {
@@ -909,6 +913,17 @@ impl Controls {
             };
             if ctrl.id() == 0 {
                 return None;
+            }
+            // A radio consumes Space before it reaches the window. Forward
+            // the press only. Its change callback already reports the click.
+            if kind == BUTTON && matches!(button_type, 4 | 9) {
+                let send = self.key_event.clone();
+                ctrl.on_key_down(move |k| {
+                    if k.keycode == ui::KEY_SPACE {
+                        // Native controls use the root queue. WXE resolves focus.
+                        send(k, true, 0);
+                    }
+                });
             }
             // Labels, group boxes and progress bars never get the keys.
             if matches!(kind, EDIT | RICHEDIT | COMBO | TAB_CONTROL) || (kind == BUTTON && button_type != 7) {

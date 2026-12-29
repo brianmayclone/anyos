@@ -11,6 +11,12 @@ impl RadioButton {
         }
     }
 
+    /// Forward Enter to the window instead of selecting the radio button.
+    /// Space still selects it. Older libraries return false and keep the default.
+    pub fn set_pass_enter(&self, enabled: bool) -> bool {
+        lib().radiobutton_set_pass_enter.is_some_and(|set| set(self.ctrl.id, enabled as u32) != 0)
+    }
+
     pub fn on_checked_changed(&self, mut f: impl FnMut(&CheckedChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| {
             let checked = Control::from_id(id).get_state() != 0;

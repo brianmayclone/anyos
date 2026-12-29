@@ -6,7 +6,15 @@
 #include <stdlib.h>
 
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
-enum { PAGE = 4096, PAGES = 5 };
+enum { PAGE = 4096, PAGES = 5, VIEW = 65536 };
+
+static void check_view(const BYTE *view, const char *expected) {
+    for (int i = 0; i < VIEW; ++i) {
+        int page = (VIEW - 1 - i) / PAGE;
+        BYTE want = page < 2 * PAGES && !(page & 1) ? (BYTE)expected[page / 2] : 0;
+        CHECK(view[i] == want);
+    }
+}
 
 static void finish(HANDLE file, BOOL ok, OVERLAPPED *ov, DWORD expected) {
     DWORD n = 0;
@@ -17,7 +25,6 @@ static void finish(HANDLE file, BOOL ok, OVERLAPPED *ov, DWORD expected) {
 // An optional section size in MiB tests scatter I/O as the first writer.
 // The two views cover the last allocation unit, including its final page.
 static void scatter_into_section(HANDLE file, HANDLE event, DWORD size) {
-    enum { VIEW = 65536 };
     HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, NULL);
     CHECK(mapping);
     BYTE *dest = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, size - VIEW, VIEW);
@@ -30,12 +37,15 @@ static void scatter_into_section(HANDLE file, HANDLE event, DWORD size) {
     CHECK(ResetEvent(event));
     finish(file, ReadFileScatter(file, list, PAGES * PAGE, NULL, &ov), &ov, PAGES * PAGE);
     CHECK(WaitForSingleObject(event, 0) == WAIT_OBJECT_0);
+    check_view(dest, "abcde");
+    // Only two file pages remain. The three unused destinations must keep
+    // their previous contents, including after the writable view is gone.
+    ov = (OVERLAPPED){.Offset = 4 * PAGE, .hEvent = event};
+    CHECK(ResetEvent(event));
+    finish(file, ReadFileScatter(file, list, PAGES * PAGE, NULL, &ov), &ov, 2 * PAGE);
+    CHECK(WaitForSingleObject(event, 0) == WAIT_OBJECT_0);
     CHECK(UnmapViewOfFile(dest) && CloseHandle(mapping));
-    for (int i = 0; i < VIEW; ++i) {
-        int page = (VIEW - 1 - i) / PAGE;
-        BYTE want = page < 2 * PAGES && !(page & 1) ? (BYTE)('a' + page / 2) : 0;
-        CHECK(alias[i] == want);
-    }
+    check_view(alias, "decde");
     CHECK(UnmapViewOfFile(alias));
     OutputDebugStringA("Scatter into section passed\n");
 }

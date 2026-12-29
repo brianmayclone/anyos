@@ -4,6 +4,61 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## Win64 calendar storage across threads
+
+For [#1290](https://github.com/brianmayclone/anyos/issues/1290), build the
+[same probe](../../tests/compat/windows_calendar_threads.c) with two import
+routes using `bash tests/compat/build-pe-calendar-threads.sh timeapi.exe timeucrt.exe`.
+After `wxe setup`, run each executable with `wxe run`. The first imports
+`_localtime64` and `_gmtime64` from `api-ms-win-crt-time-l1-1-0.dll`,
+the second from `ucrtbase.dll`.
+
+The main thread keeps its epoch result while a worker converts the leap
+day of 2000. Two events let the main thread replace its own result with
+the last second of 3000 before the worker checks its leap day again.
+Each thread must reuse its own buffer across both functions. The test
+checks all nine calendar fields using WXE's UTC local time.
+
+On 29 December 2026 both workers returned 37 and both programs exited 0
+on clean offline anyOS 0.6.8685 (`5ba6077909d8`). This test covers the
+calendar functions used for replay directories. It does not start a
+0 A.D. match or write a replay.
+
+## Narrow UCRT duration formatting
+
+For [#1294](https://github.com/brianmayclone/anyos/issues/1294), run
+`bash tests/compat/build-pe-crt-checked.sh general64.exe general32.exe`.
+After `wxe setup`, run both executables with `wxe run`. The
+[checked CRT probe](../../tests/compat/windows_crt_checked.c) calls
+`__stdio_common_vsprintf_s` through `ucrtbase.dll` with a native
+`va_list` on each architecture.
+
+Checks 60–66 expect `2.5 0.0001 1e-05 1E+03 2.50 1e+01` in exactly
+34 bytes including the terminator. Rounding 999.5 to three significant
+digits switches to scientific notation. With only five bytes for
+`1e-05` and its terminator, the function must return −1, clear the
+first byte and set errno to 34. Both calls check the byte immediately
+beyond the supplied capacity.
+
+On 29 December 2026 both programs exited 0 on clean offline anyOS
+0.6.8685 (`5ba6077909d8`). The probe covers the formatter used by
+0 A.D. during map loading. It does not exercise the game itself.
+
+## Counted UCRT floating-point input
+
+The same [checked CRT probe](../../tests/compat/windows_crt_checked.c)
+covers the numeric conversion behind [#1302](https://github.com/brianmayclone/anyos/issues/1302).
+Checks 70–79 pass `16.0 -2.5e2` to `__stdio_common_vsscanf`. With a
+nine-byte input limit, `%f %lf%n` reads 16 and −2.5. At eleven bytes,
+`%*f %lf%n` reads −250. Limiting the second field to four characters
+excludes the exponent again. The three consumed lengths are 9, 11 and 9.
+For `8.5 icon` only the first assignment succeeds. The previous double
+and the guards after both destinations must remain unchanged.
+
+On 29 December 2026 both PE32 and PE32+ returned 0 on clean offline
+anyOS 0.6.8685 (`5ba6077909d8`). This checks numeric input independently
+of the XML library, schema validation and map loading in 0 A.D.
+
 ## Media Foundation imports
 
 Build `cn32.exe` and `cn64.exe` with

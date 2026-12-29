@@ -686,3 +686,18 @@ pub extern "C" fn anyui_get_abs_position(id: ControlId, out_x: *mut i32, out_y: 
         }
     }
 }
+
+/// Let the window handle Enter while Space still selects the radio button.
+#[no_mangle]
+pub extern "C" fn anyui_radiobutton_set_pass_enter(id: ControlId, enabled: u32) -> u32 {
+    let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) else {
+        return 0;
+    };
+    let Some(radio) = control::cast_mut::<controls::radio_button::RadioButton>(
+        ctrl, ControlKind::RadioButton,
+    ) else {
+        return 0;
+    };
+    radio.pass_enter = enabled != 0;
+    1
+}

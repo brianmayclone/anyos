@@ -53,6 +53,52 @@ impl Shape {
     }
 }
 
+// Child controls and the window share modifier state and key translation.
+pub(crate) type KeySender = Rc<dyn Fn(&ui::KeyEvent, bool, u32)>;
+
+fn key_sender(surface: &'static Surface) -> KeySender {
+    let altgr_down = Cell::new(false);
+    Rc::new(move |k: &ui::KeyEvent, down: bool, target: u32| {
+        surface.keys.update(0x10, k.shift());
+        // Windows knows AltGr as Ctrl and Alt together. With Alt alone the
+        // character would be a shortcut.
+        let (ctrl, alt) = (k.ctrl() || k.altgr(), k.alt() || k.altgr());
+        surface.keys.update(0x11, ctrl);
+        surface.keys.update(0x12, alt);
+        let Some(vk) = crate::keys::virtual_key(k, anyos_std::kbd::get_layout()) else { return };
+        // The key AltGr itself is the left Ctrl and the right Alt.
+        const VK_RMENU: u32 = 0xa5;
+        let mut vk = vk;
+        if vk == 0x12 && (k.altgr() || (!down && altgr_down.get())) {
+            vk = VK_RMENU;
+            altgr_down.set(down);
+            if down {
+                surface.push_to(target, WM_KEYDOWN, 0x11 | (8 << 16), 0);
+            } else {
+                surface.push_to(target, WM_KEYUP, 0x11, 0xc0000001);
+            }
+        }
+        surface.keys.update(vk, down);
+        // Preserve the translated character until TranslateMessage. The
+        // kernel publishes the normal Win32 repeat count in MSG.lParam.
+        let ch = match vk {
+            8 | 9 | 13 | 27 => vk,
+            // A Ctrl-letter chord produces a control code, never the literal
+            // shortcut letter. Preserve translated AltGr text (Ctrl+Alt).
+            0x41..=0x5a if ctrl && !alt => vk - 0x40,
+            _ => k.char_code,
+        };
+        // Preserve Shift, Control and Alt on the event itself. Looking up
+        // current state after a delayed dequeue loses short key chords.
+        let flags = (k.shift() as u32) << 2 | (ctrl as u32) << 3 | (alt as u32) << 4;
+        if down {
+            surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
+        } else {
+            surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
+        }
+    })
+}
+
 pub fn run(args: &str) {
     let mut fields = args.splitn(4, ' ');
     let mut number = || fields.next()?.parse::<u32>().ok();
@@ -99,7 +145,10 @@ pub fn run(args: &str) {
     // Publish the fallback before the compositor announces the new window.
     // A bootstrap window can close before the next Dock refresh.
     let base = surface.control_base.load(Ordering::Acquire);
-    let controls = Rc::new(RefCell::new(crate::controls::Controls::new(shm, title, scale, base.max(0x10000))));
+    let key_event = key_sender(surface);
+    let controls = Rc::new(RefCell::new(crate::controls::Controls::new(
+        shm, title, scale, base.max(0x10000), key_event.clone(),
+    )));
     let style = surface.window_style.load(Ordering::Acquire);
     let ex_style = surface.window_ex_style.load(Ordering::Acquire);
     let mut flags = Shape::of(style, ex_style).traits & !ui::WIN_FLAG_ALPHA_HIT_TEST;
@@ -269,46 +318,6 @@ pub fn run(args: &str) {
         if delta != 0 {
             let state = button_flag(BUTTON.load(Ordering::Relaxed));
             surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, position.get().unwrap_or(0));
-        }
-    });
-    let altgr_down = Rc::new(core::cell::Cell::new(false));
-    let key_event = Rc::new(move |k: &ui::KeyEvent, down: bool, target: u32| {
-        surface.keys.update(0x10, k.shift());
-        // Windows knows AltGr as Ctrl and Alt together. With Alt alone the
-        // character would be a shortcut.
-        let (ctrl, alt) = (k.ctrl() || k.altgr(), k.alt() || k.altgr());
-        surface.keys.update(0x11, ctrl);
-        surface.keys.update(0x12, alt);
-        let Some(vk) = crate::keys::virtual_key(k, anyos_std::kbd::get_layout()) else { return };
-        // The key AltGr itself is the left Ctrl and the right Alt.
-        const VK_RMENU: u32 = 0xa5;
-        let mut vk = vk;
-        if vk == 0x12 && (k.altgr() || (!down && altgr_down.get())) {
-            vk = VK_RMENU;
-            altgr_down.set(down);
-            if down {
-                surface.push_to(target, WM_KEYDOWN, 0x11 | (8 << 16), 0);
-            } else {
-                surface.push_to(target, WM_KEYUP, 0x11, 0xc0000001);
-            }
-        }
-        surface.keys.update(vk, down);
-        // Preserve the translated character until TranslateMessage. The
-        // kernel publishes the normal Win32 repeat count in MSG.lParam.
-        let ch = match vk {
-            8 | 9 | 13 | 27 => vk,
-            // A Ctrl-letter chord produces a control code, never the literal
-            // shortcut letter. Preserve translated AltGr text (Ctrl+Alt).
-            0x41..=0x5a if ctrl && !alt => vk - 0x40,
-            _ => k.char_code,
-        };
-        // Preserve Shift, Control and Alt on the event itself. Looking up
-        // current state after a delayed dequeue loses short key chords.
-        let flags = (k.shift() as u32) << 2 | (ctrl as u32) << 3 | (alt as u32) << 4;
-        if down {
-            surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
-        } else {
-            surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
         }
     });
     let key_released = key_event.clone();

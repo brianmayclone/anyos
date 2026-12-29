@@ -115,6 +115,46 @@ Each increase contained nonzero samples. The recording covers the whole
 guest and writes may be buffered. These observations cannot identify
 individual effects, establish exact playback timing or verify speaker output.
 
+#### Matching the captured ClassiCube effects
+
+For [#1421](https://github.com/brianmayclone/anyos/issues/1421) we compared
+the recording above with the local `audio/classicube.zip` (SHA-256 prefix
+`13562a712d1c`). Its 59 mono WAV files contain 31 distinct files by hash.
+Both recorded channels were identical. We converted the 32 kHz effects to
+48 kHz by linear interpolation, advancing two thirds of a source frame
+per output frame and carrying the fractional remainder between effects.
+The second match starts one third of a source frame into the effect.
+The score is the dot product divided by the product of the two signal
+norms, using one recorded channel and the full resampled effect.
+
+| First frame (zero-based) | Frames compared | Matching effect | Score |
+| ---: | ---: | --- | ---: |
+| 0 | 7,037 | Grass 1 | 0.999972 |
+| 7,165 | 7,036 | Grass 1 | 0.999971 |
+| 14,329 | 5,559 | Gravel 1 | 0.999992 |
+| 20,016 | 5,559 | Gravel 1 | 0.999992 |
+
+Each match was followed by 128 silent frames. Together they account for
+all 25,703 frames. The two gravel segments were byte-identical. For each
+material the `step_` and `dig_` files were also byte-identical, so the
+recording identifies the game sounds but cannot distinguish a footstep
+from breaking a block. This comparison uses the earlier 0.6.8375 guest.
+
+To check the same sequence locally, supply the guest recording and the
+game's effect archive.
+
+```sh
+python3 tests/audio/effects.py sound.wav classicube.zip --gap 128 \
+    step_grass1.wav step_grass1.wav step_gravel1.wav step_gravel1.wav
+```
+
+The check requires identical channels, a score of at least 0.9999 per
+effect and 128 silent frames after each effect, including the last.
+The sequence must cover the whole recording. The score is independent
+of positive gain, so it cannot verify playback volume. Swapping the
+first and third effects or changing the gap to 127 or 129 frames failed
+the check on this recording.
+
 ### ClassiCube on the 0.6.8685 release candidate
 
 We launched ClassiCube 1.4.0 with Inter on the clean offline image
@@ -160,6 +200,172 @@ full screen and 16 on return. The position text moved with the view.
 Relative to its own 190×21 area, its white pixels matched across all
 three captures in each run. These snapshots do not show the first frame
 after either switch.
+
+#### ClassiCube block comparison after a cold boot
+
+In another offline run on stock 0.6.8685 we saved `trial.cw`, closed the
+game, ran `sync` and shut down. After booting the same overlay we loaded
+the level and saved it under a second name. Both game processes and both
+shutdowns returned 0. The host check exited 1 because it expected
+`copy.cw`. The dialog retained the original name and appended the typed
+text. We read `trialcopy.cw` from the stopped guest disk using the name
+in the file-open log.
+
+The original 68,653-byte file was byte-identical across shutdowns.
+The second save was 68,694 bytes. Both ClassicWorld files decoded to
+128 × 64 × 128 blocks and a spawn point of (64, 34, 61). Only the UUID
+and block array differed among the decoded top-level fields.
+
+Of 1,048,576 blocks, 1,048,407 matched. At height 0, 132 still lava
+blocks changed to stone. At height 3, 37 still water blocks changed to
+stone. Every changed block had the opposite liquid directly beside or
+above it in the first save. We used the game's [block IDs](https://github.com/ClassiCube/ClassiCube/blob/1.4.0/src/BlockID.h)
+and [coordinate order](https://github.com/ClassiCube/ClassiCube/blob/1.4.0/src/World.h).
+These changes are consistent with [fluid propagation](https://github.com/ClassiCube/ClassiCube/blob/1.4.0/src/BlockPhysics.c#L326-L400).
+We did not trace individual simulation updates.
+
+To repeat the [block comparison](../../tests/compat/windows_classicworld.py)
+on the host, run the following command on copies of the two saves.
+
+```sh
+python3 tests/compat/windows_classicworld.py trial.cw trialcopy.cw
+```
+
+The probe accepts gzip ClassicWorld files with one 8-bit block array
+and at most 64 MiB uncompressed per file. It compares block IDs and the
+encoded values of the other root fields, ignoring gzip headers and root
+field order. Exit 0 means equal, 1 means different and 2 means the files
+could not be compared. Even changes next to another fluid count as
+differences. The two reads of the original returned 0 and the second
+save compared with the original returned 1.
+
+#### ClassiCube mouse movement across Alt+Tab
+
+We tested #2705 offline on the same clean 0.6.8685 image, with the
+original WXE and window helper. Starting through the launcher brought
+the launcher forward on Alt+Tab. We used `--singleplayer` directly for
+the terminal comparison. Returning to the game showed its pause menu.
+We pressed Escape before repeating the motion test.
+
+On a 1280×800 desktop we selected QEMU's relative PS/2 mouse. Each
+step sent eight horizontal movements of 100 units each. We took one
+capture at rest and one after each step, going right four steps, left
+four and right once. We compared successive 660×285 crops starting at
+(300, 245), counting pixels where any RGB channel changed by more than
+32. The counts measure visible changes, including scene animation.
+
+In the first direct run we moved left and then right in the terminal.
+After returning, the four rightward steps changed no pixels above that
+threshold. The first two leftward steps changed 62,144 and 59,173 pixels.
+The next two changed none and the last rightward step changed 64,638.
+Even before switching, the first rightward step changed 84,671 pixels
+and the next three changed only 3, 5 and 9.
+
+In a second direct run we recorded the compositor's pointer reports
+after each movement in the terminal. The pointer reached x=0 and x=1279
+and returned to x=639. Both game sequences started at (639, 404).
+The first rightward step changed 95,695 pixels before switching, and
+the next three changed none above the threshold. On return all four
+rightward steps changed none. The first two leftward steps changed
+129,278 and 131,098 pixels. The final rightward step changed 145,258.
+
+Both direct game processes exited with status 0. Turning was limited
+even before Alt+Tab. The game still turned after switching directions on
+return, so this does not reproduce the complete loss of motion in the
+synthetic pointer-lock test. We did not record ClassiCube's raw input
+or establish whether it requested the same lock.
+
+We repeated the second direct run once in a separate overlay with only
+WXE replaced by the combined pointer test build (`da3eccdccc04`, SHA-256
+prefix `eef53927f6e4`). The game and window helper hashes were unchanged.
+The compositor reported the same five pointer positions. Before switching,
+only the first of four rightward steps exceeded the threshold. On return
+none did. The first two leftward steps changed 83,775 and 79,099 pixels,
+the next two changed none above the threshold, and the final rightward
+step changed 76,335. The process exited with status 0. Turning remained
+limited in this trial. The runs used different generated landscapes.
+
+#### ClassiCube mouse input paths
+
+For #2711 we checked the Win64 executable used above against the ZIP
+entry byte for byte (EXE SHA-256 prefix `d86e236cfc8f`). It imports
+`ClipCursor`, `GetCursorPos`, `SetCursorPos` and `ShowCursor` directly.
+It also checks two function pointers for Raw Input. The initial options
+file set only `gui-fontname=Inter`.
+
+* `win-raw-input` defaults to enabled. With both functions available,
+  the game requests mouse usage page 1, usage 2 and `RIDEV_INPUTSINK`
+  for its window. Its `WM_INPUT` handler calls `GetRawInputData`.
+* If Raw Input is unavailable, disabled or registration fails, the update
+  routine computes movement from successive pointer positions. Both paths
+  call the centering routine, which sets and reads the pointer position.
+* `win-grab-cursor` defaults to disabled. The game checks this separate
+  option before clipping the pointer to the window.
+
+The four earlier guest logs showed the options file opening but left the
+input path unresolved. We repeated the offline test on clean 0.6.8685
+with only WXE replaced by a diagnostic build based on `da3eccdccc04`
+(SHA-256 prefix `dedf5e425c6a`). ClassiCube was the only PE program
+observed and exited with status 0. The trace confirmed successful mouse
+registration with `RIDEV_INPUTSINK` and 43 `RID_INPUT` reads. It also
+recorded `SetCursorPos` with the pointer hidden and unclipped. There
+was no `ClipCursor` request marker.
+
+We grouped serial records by when the host received them. The first
+rightward step before Alt+Tab had four horizontal deltas of +100. After
+return it had −300 followed by three +100 values. Their sum was zero
+and no pixels changed above the threshold. In both sequences the next
+three rightward steps had no read markers. The first two leftward steps
+had sums of −560 and −200, the next two had no read markers, and the
+last rightward step had a sum of +521. After return that last step
+changed 85,462 pixels.
+
+Serial delivery can lag and the markers carry no process ID. A missing
+marker says nothing about the value of a delta. In the combined build,
+`raw_event` uses differences between physical positions when relative
+motion is absent. Repeated positions at an edge could therefore explain
+the limit. The trace does not show the physical position at each read
+or establish where movement was lost.
+
+#### ClassiCube turning with the pointer correction
+
+We repeated the same single-player sequence once on clean 0.6.8685
+(`5ba6077909d8`) with the experimental WXE build `ab8c00e310f8` (SHA-256
+prefix). The game and window helper matched the combined build test.
+The game started with the pointer at (640, 400). After Alt+Tab the pointer
+reached x=0 and x=1279 in the terminal and returned to (639, 400).
+We switched back and pressed Escape to resume.
+
+All nine steps changed the view both before and after the switch.
+Each changed between 54,035 and 70,355 of 188,100 pixels by more than
+32 in at least one RGB channel. To check the return path we compared
+views after equal net movement. Step 0 is the still frame before each
+sequence of four rightward steps, four leftward steps and one rightward
+step. Counts below use the same threshold.
+
+| Sequence | 3 vs 5 | 2 vs 6 | 1 vs 7 | 0 vs 8 | 1 vs 9 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before Alt+Tab | 4 | 0 | 5 | 3 | 5 |
+| After resuming | 0 | 2 | 0 | 6 | 0 |
+
+The 704 white pixels in the position display stayed in the same places
+through both sequences. Pressing W changed 252 pixels in that mask.
+The game exited with status 0. The earlier turning limit did not recur
+in this run. The generated landscape differed from the previous trial.
+These comparisons measure visible changes only. This build supplied no
+Raw Input trace, and we did not measure camera angles.
+
+We repeated the test with the first relative packet correction
+(`7947a3444bc7`, WXE SHA-256 prefix `e2812d53ded0`). The guest base,
+game and window helper hashes were unchanged. The five pointer samples
+matched the preceding run. All 18 steps changed between 71,658 and
+93,486 pixels. In the table's column order the return pairs differed
+by 0, 5, 4, 19 and 12 pixels before switching, then 3, 0, 5, 9 and 5
+after resuming. No pixel exceeded the threshold between the last view
+before switching and the first view after resuming. All 704 white
+position pixels stayed fixed until W changed 424 pixels in the mask.
+The game exited with status 0. This run checks continued turning but
+does not establish the order of the first relative and absolute events.
 
 ### Offline Win64 games on anyOS 0.6.8213
 
@@ -308,6 +514,326 @@ twice. In each round, walking reduced the distance marker from 162 to
 with status 0 after **Quit → Yes**. This covered two starts in the same
 guest session. We did not retest installation, audio or hardware rendering.
 
+### Battlefield 2 demo installer on 0.6.8685
+
+We started the original 32-bit demo installer (#2285) in fresh offline
+overlays of `5ba6077909d8` with the supplied WXE, two vCPUs and standard
+VGA at 1024×768. The installer read back from the guest filesystem matched
+the original SHA-256 digest. The earlier **Gulf of Oman** runs used an
+existing installation.
+
+The Windows XP compatibility notice stayed visible through 90 seconds
+without input. In subsequent runs, Enter dismissed the notice and advanced
+past the welcome page. On the setup type page, **Complete** was selected.
+After one more Enter, three captures matched the screen before the
+keypress byte for byte. Their file timestamps were 3.8, 16.5 and 42.2
+seconds after the reference capture.
+
+We compared the setup type page across four fresh guests. Before input,
+the 497×384 region starting at (261, 167) was pixel-identical in all
+four captures. The only screen differences were in the top right corner
+outside the dialog. After Enter the region still showed the setup type
+page. In three other guests a click at (621, 526) on **Next** produced
+the same destination page, pixel for pixel in that region.
+
+The Enter log contains two 495×354 `wxeui` windows with a compositor
+`first_present`. The second has no recorded exit. In all three click
+logs the second helper exited with status 0 before a third window of
+that size presented. The helper's parent matched the second installer
+launch. These records do not identify keyboard focus or show whether
+the wizard received Enter.
+
+We kept the suggested destination and program folder. One preliminary
+script stopped before clicking through the program folder because the
+text caret changed between captures.
+
+The final run reached **EA Tools End User License** with **I do not
+accept** selected and **Next** disabled. We stopped without accepting
+the terms. This check covers navigation up to that page. It does not
+establish installation completion or an installer exit code.
+
+Each of the seven logs contains two PE32 launches of `bf2demo.exe`.
+A thread reported a write fault at `bf2demo.exe+0xa12d`. A different
+thread, the launch thread of the second process, then reported a null
+read at `ikernel.dll+0x3d743`. The kernel [logs the fault](../../kernel/src/syscall/windows/faults.rs)
+before attempting to deliver it to the application.
+
+In every log the second process subsequently reported error 1400 for
+[ScreenToClient](../../libs/libwxeui/src/lib.rs) (service `0x013d`).
+A newly started `wxeui` helper then presented a 432×126 window. Six
+logs recorded the helper exiting with status 1 and named the second
+process as both parent and waiter. That status belongs to the helper.
+The seventh log lacks a matching helper exit. The wizard remained
+responsive in the final run. We cannot identify the exception handlers
+or explain the difference between Enter and the mouse click.
+
+#### Enter with a focused radio button
+
+For an isolated control, run
+`bash tests/compat/build-pe-focus.sh dialog32.exe dialog64.exe dialog`
+and launch both programs under WXE. The [probe](../../tests/compat/windows_dialog_enter.c)
+gives focus to a checked radio button and provides a separate default
+button with command ID 42 through `DM_GETDEFID`. It passes a synthetic
+Enter key-down directly to `IsDialogMessageA` and `IsDialogMessageW`.
+Each route must send exactly one `WM_COMMAND` with that ID and button
+handle, none while the button is disabled and one after re-enabling it.
+The radio button must stay checked.
+
+Both programs exited 0 in a clean offline 0.6.8685 guest. We corrected
+the probe's declaration of the return value of `RegisterClassW` to a
+16-bit atom and reran both programs on a fresh overlay of the same
+base. The rebuilt PE32+ and PE32 programs again exited 0. This control
+bypasses the keyboard queue and uses a custom host window. It does
+not establish how the installer selected its default command or
+processed Enter.
+
+#### Enter through the keyboard queue
+
+Build the same window with
+`bash tests/compat/build-pe-focus.sh key32.exe key64.exe dialog-key`.
+Run each executable separately. After each of `DIALOG_READY_A` and
+`DIALOG_READY_W`, wait 650 ms and send one Return press (QEMU
+`sendkey ret 50`). Both passes use `PeekMessageW` with removal. Only
+the call to `IsDialogMessageA` or `IsDialogMessageW` changes. Messages
+left unhandled go through `TranslateMessage` and `DispatchMessageW`.
+
+The probe records Return down and up for 750 ms starting at the first
+observed Return message. It checks focus and the radio mark at both
+ends. For A, bit 0 flags an incomplete or misordered pair and bit 1
+flags a failed default command check. W uses bits 2 and 3. Success
+requires one command 42 from the Next button and a handled key-down.
+On Return down the probe checks the handler result, command count,
+ID and sender immediately after calling `IsDialogMessage`. It also
+checks the count, ID and sender at the end of each pass. The early
+keyboard-only builds could count a command received before the call.
+Starting with the first build that included `dialog-post`, both modes
+also check that the count is zero immediately before the call.
+
+An early probe stopped on the first unexpected key-up (exit 75 on
+both architectures). In a fresh offline 0.6.8685 guest with the full
+observation window, both direct controls exited 0 and both keyboard
+tests exited 15. Each pass saw only Return up at the host window.
+PE32 A saw no command. The other three passes saw commands that
+failed the Next check, without identifying their senders.
+
+A fresh run with sender logging reproduced exits 0 for both direct
+controls and 15 for both keyboard tests. On both architectures the A
+pass saw only `UP_HOST` and no command. In the W pass the host received
+one `WM_COMMAND` with ID 43 and the radio handle before `UP_HOST`.
+Neither pass saw Return down, so neither exercised the immediate
+post-call check. There was no Next command. A always ran first in this
+test, so this difference cannot be attributed to the API variant.
+
+For #2740 we reversed just the loop order in a separate build
+(`for (int wide = 1; wide >= 0; --wide)`) and sent Return after W
+and then A. The fresh offline guest used the same 0.6.8685 base.
+Both direct controls again exited 0 and both keyboard tests exited 15.
+The table shows the command observed in each pass of the two runs
+with sender logging. Each radio command carried ID 43 and the radio
+handle, and preceded Return up at the host.
+
+| Architecture | Order | First pass | Second pass |
+| --- | --- | --- | --- |
+| PE32+ | A then W | none | radio |
+| PE32 | A then W | none | radio |
+| PE32+ | W then A | radio | radio |
+| PE32 | W then A | none | radio |
+
+All eight passes saw Return up at the host without Return down or
+a Next command. Both A and W could produce a radio command. Neither
+the API variant nor the position in the sequence alone predicts
+the observed command across these runs.
+
+The 0.6.8685 sources offer a possible explanation. The native
+[radio button](../../libs/libanyui/src/controls/radio_button.rs)
+returns `CHANGED` for Enter. This consumes the press and requests a
+change notification. The [key loop](../../libs/libanyui/src/event_loop/keys.rs)
+forwards unhandled presses to the window. For button type 9,
+[WXE UI](../../bin/wxeui/src/controls.rs) posts a command for the
+checked radio on a change notification. The probe observes the Windows
+side only. It cannot establish the native callback sequence or the
+cause of the setup screen staying unchanged.
+
+#### Posted Return as a control for #2740
+
+Run `bash tests/compat/build-pe-focus.sh post32.exe post64.exe dialog-post`
+and launch each executable without typing. This mode posts Return down
+and up to the checked radio with `PostMessageW`. It uses the same
+message loop and checks as `dialog-key`. This exercises removal from
+the queue and dispatch without going through native key handling.
+Both modes require zero commands immediately before the Return down
+call to `IsDialogMessage`, then one command with ID 42 from the Next
+handle on return and still just that one at the end of the pass.
+
+The first offline 0.6.8685 run with posted input had no separate
+startup interval. All four posted passes showed
+`DOWN_RADIO`, one `DIALOG_CLICK_NEXT` and `UP_RADIO` in that order.
+PE32+ exited 0. PE32 exited 1 because the A pass also saw `UP_HOST`
+after `UP_RADIO`. The extra release failed the key sequence check
+even though the command checks passed. Its origin is unknown. Both
+direct controls exited 0 and both keyboard tests exited 15.
+
+The revised probe records startup messages for 750 ms before
+`DIALOG_READY_A`. Keep that interval separate from the two passes.
+The key sequence check accepts either host or radio as a target.
+Inspect the down and up markers to verify the exact recipient.
+
+On a fresh offline 0.6.8685 overlay with that startup interval,
+both posted tests saw one `UP_HOST` before `DIALOG_READY_A`. Neither
+keyboard test saw a startup Return. The following results were the
+same on PE32 and PE32+ for both A and W.
+
+| Input | Observations during each pass | Exit per program |
+| --- | --- | --- |
+| Direct | Default command checks passed, including disabled and re-enabled states | 0 |
+| Posted | Radio down, exactly one Next command (42, Next handle), radio up | 0 |
+| QEMU Return | One radio command (43, radio handle), host up, no down or Next | 15 |
+
+The combined run failed on both keyboard tests. The posted pair
+reached the radio through the same message pump and triggered the
+default command exactly once per pass. The difference is specific
+to how input reached this probe. The startup releases do not identify
+the source of the extra release in the earlier run.
+
+#### Forwarding Enter from a radio button (#2740)
+
+In two fresh offline 0.6.8685 guests we compared the same eight
+executables. The second overlay replaced only WXE UI and libanyui.
+WXE UI opted into [forwarding Enter](../libanyui/anyui-api.md#radiobutton)
+for both radio styles. The test used a checked auto radio button.
+The application still decides the default action via its dialog loop.
+
+| Test | Stock exit PE32+ / PE32 | Modified exit PE32+ / PE32 |
+| --- | --- | --- |
+| Direct Return | 0 / 0 | 0 / 0 |
+| Posted Return | 0 / 0 | 0 / 0 |
+| Keyboard Return | 15 / 15 | 0 / 0 |
+| Keyboard Space, separate probe | 5 / 5 | 5 / 5 |
+
+For both A and W, keyboard Return previously produced a radio command
+and a host key-up. After the change the host saw Return down, exactly
+one command 42 from the Next handle and Return up. The radio retained
+focus and remained checked. Posted Return still targeted the radio.
+
+For Space, both builds produced exactly one command 43 from the radio
+and a host key-up per pass. The separate probe also required a queued
+key-down, which was absent on both builds. Bits 0 and 2 therefore
+remained set and the combined run failed. This comparison does not
+cover the installer or the manual radio style.
+
+#### Native radio control and compatibility (#2740)
+
+Build with `bash tests/compat/build-native-lock-keys.sh radioctl radio`.
+Run `radioctl legacy` with the original 0.6.8685 library and `radioctl`
+with the new library. After the window opens, wait three seconds and
+press Enter then Space three times, at least 300 ms between keys.
+The [native probe](../../tests/compat/native_radio_enter.rs) clears
+the selection before each key and checks focus, selection, checked
+callbacks and Enter delivery to the window.
+
+The same executable exited 0 in both offline guests. With the original
+library the optional setter returned false and all six presses selected
+the radio. With the new library, only the middle Enter reached the
+window, exactly once, leaving the radio unchecked. Disabling forwarding
+restored selection on Enter. Space selected the radio once in each
+phase. This test ran without WXE.
+
+The 0.6.8685 test library exported all 358 previous names plus
+`anyui_radiobutton_set_pass_enter`. Applying the source change to
+0.6.8787 in a separate Git index preserved its 360 names in order and
+appended the same export. Only 0.6.8685 was tested in the guest.
+
+#### Space on a focused radio button (#2747)
+
+Microsoft's [keyboard focus documentation](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#keyboard-focus-and-activation)
+describes keyboard messages going to the window with focus. The
+[button message reference](https://learn.microsoft.com/en-us/windows/win32/controls/button-messages)
+describes the Space key-down as pressing the button. We therefore
+check the target of both transitions separately from the action.
+For this probe one activation means a single `BN_CLICKED` notification
+through `WM_COMMAND` with ID 43 and the radio handle, with no second
+command. The radio starts checked, so its final state alone cannot
+prove activation.
+
+The native radio consumes Space and requests a change callback. The
+anyUI key loop forwards unhandled presses to the window and forwards
+releases separately. In the two WXE runs above the command reached
+the parent exactly once per pass, but the queue showed only a release
+at the host. This is a comparison with the documented input model.
+No native Windows run was performed.
+
+Build the stricter check with
+`bash tests/compat/build-pe-focus.sh space32.exe space64.exe dialog-space`.
+Run each executable and send one Space (`sendkey spc 50`) 650 ms after
+each ready marker, A then W. The 750 ms observation window begins at
+the first observed Space transition or command. Bits 0 and 2 check
+the down/up sequence and radio target for A and W respectively.
+Bits 1 and 3 check the command count, ID and sender.
+
+On a fresh 0.6.8685 overlay with the private Enter change, both
+Space programs saw a host Return release during startup, before A.
+In each of the four measured passes the parent received exactly one
+radio command, then the pump saw Space up at the host. There was no
+Space down and no Next command. Both programs exited 5. All six
+rebuilt Enter controls exited 0 in the same guest. The combined run
+therefore still failed the Space delivery checks.
+
+In a discarded experiment the WXE window host explicitly targeted
+both Space transitions at the radio handle in the surface queue.
+On the same base with the same eight programs, all six Enter tests
+passed. Each Space pass still reported exactly one radio command,
+but neither key transition appeared in the application's message
+loop. Both Space programs exited 5.
+
+The [native control creation path](../../kernel/src/syscall/windows/ui/controls.rs)
+returns before registering a custom child class for a native button.
+The [surface reader](../../kernel/src/syscall/windows/ui/messages.rs)
+requires a registered child owned by the window's thread for an
+explicit key target. That explains why the explicit target is unsuitable.
+The experiment did not trace individual events inside the kernel.
+
+The revised WXEUI forwards the Space press consumed by a native radio
+through the same window queue as the release. The native change callback
+still sends the command. When WXE reads each transition, it checks the
+current focus, owning thread and window hierarchy before redirecting
+Space to a radio button. A change of focus between the two reads can
+therefore change the recipient.
+
+On another clean 0.6.8685 overlay we kept the eight programs and the
+Enter version of libanyui, replacing only WXE and WXEUI relative to
+the first Space run. All eleven files matched their host hashes.
+Both Space exits changed from 5 to 0. For A and W at both widths the
+pump saw down at the radio, exactly one command from radio 43, then
+up at the radio. Neither a second command nor a Next action appeared
+in the 750 ms observation window. Startup Return releases were counted
+separately. All six Enter controls still exited 0. This covers steady
+focus on the automatic radio in the probe. It does not establish
+manual radio behavior, installer behavior or parity with native Windows.
+
+#### Releasing native focus on PE32+ (#2766)
+
+A private 0.6.8685 clean overlay combined the radio changes above
+with the kernel and WXEUI focus handling from #2726. Each test pressed
+Space on the selected radio, on its parent, back on the radio and
+after `SetFocus(NULL)`. With NULL, PE32+ reported no focus but still
+sent command 43 between the parent's key down and key up. It exited
+32. PE32 exited 0. Both parent controls passed.
+
+The PE32+ wrapper now forwards the release when the thread's newest
+surface still reports the control being left. This avoids clearing
+another surface just because it was created more recently. The host
+must support clearing focus as in #2726. We tested one top-level
+window per thread. Releasing a control on an older surface while a
+newer helper window exists remains unverified.
+
+Changing only WXE for the same pair of tests gave two exits of 0.
+Two more tests repeated the NULL call and restored focus to the radio.
+They also exited 0. Across the four programs each of ten focused
+presses produced one command from radio 43. All eight parent or NULL
+passes showed both key transitions on the parent and no command in
+three seconds. The NULL check permits no key messages at all, so the
+observed pairs were also checked in the log.
+
 ### OpenTTD save and reload
 
 On 29 December 2026 we tested the portable Windows x64 build of OpenTTD
@@ -327,6 +853,20 @@ We entered `quit` and started a new process with
 `-g c:/ttd/save/railcheck.sav` in the same VM. It opened the file and
 showed the same terrain. The simulation advanced from 29 January to
 17 February 1950 after loading. Both game processes exited with status 0.
+
+In an initial cold boot attempt, the capture before typing showed the
+map without the console. The next capture showed the tree tools and a
+second viewport. The log contained no mention of `railcheck.sav`.
+The [offline reader](../../tests/compat/guest_files.py) found no such
+file on the stopped overlay, although the executable, OpenGFX archive
+and configuration matched their input files byte for byte. This attempt
+did not establish that the game received a save command.
+
+For the retry we checked the console heading before typing. In the
+1024×768 screen capture, the 244×55 region at (110, 133) matched the
+successful same-session reference exactly. In the failed attempt its
+mean absolute differences were 34.6 red, 71.6 green and 22.9 blue on
+a scale of 0–255. The script required each mean to be below 2.
 
 We repeated the test on a fresh persistent overlay with the same settings.
 OpenTTD saved 78,644 bytes and exited with status 0. We ran `sync` and
@@ -404,6 +944,22 @@ the save. The track and £99,370 balance matched the saved image before
 and after pausing. The final capture still showed **PAUSED** and
 27 January 1950 after another 15 seconds. Both game processes and both
 shutdowns returned 0. Audio was disabled. Power loss was not tested.
+
+#### Comparing the two OpenTTD cold boots
+
+We compared the full 800×600 RGB client area starting at screen position
+(108, 53) in the two cold boot tests above. Each run loaded its own save.
+All 480,000 pixels matched between runs at the first reload capture.
+After pausing, 377 pixels differed between runs. Within each run the
+entire client area stayed identical from the first paused capture to
+the final capture 15 seconds later.
+
+The save console covered part of the map. We therefore compared the
+bottom 400 rows (screen rows 253–652) at save and first reload. On
+0.6.8685 all 320,000 pixels matched. On the earlier guest with WXE
+0.6.8610, 909 pixels changed outside the track sample. These image
+comparisons cannot establish byte equality of the save files or
+explain the differences between runs.
 
 ### Loading a puzzle with the keyboard
 

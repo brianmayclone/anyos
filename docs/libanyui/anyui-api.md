@@ -664,8 +664,15 @@ Radio button with label. Mutual exclusion not enforced by widget.
 
 ```rust
 RadioButton::new(label: &str) -> Self
+fn set_pass_enter(&self, enabled: bool) -> bool
 fn on_checked_changed(&self, f: impl FnMut(&CheckedChangedEvent) + 'static)
 ```
+
+By default, Enter and Space both select the focused radio button.
+Call `set_pass_enter(true)` to let the window handle Enter, for example
+to activate a dialog's default command. Space still selects the radio
+button. Pass `false` to restore the default. The method returns `false`
+if the library lacks the optional export or the control is invalid.
 
 ### Slider
 

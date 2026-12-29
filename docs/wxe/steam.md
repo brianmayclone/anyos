@@ -228,6 +228,49 @@ Run `wxe setup`, then `wxe run /System/bin/scat32.exe 1663` and
 The test touches only the final view. It does not show how Arma 2 used
 its memory or explain the earlier access violation (#2454).
 
+We extended the probe on clean 0.6.8685 (`5ba6077909d8`) and repeated
+both modes on both architectures. All four processes returned 0. In the
+1,663 MiB runs we checked the full 64 KiB writable view after the initial
+20,480-byte transfer. A second request for five pages started two pages
+before EOF. It completed with 8,192 bytes and signaled the event. In
+scatter order, pages 15, 13, 11, 9 and 7 changed from `abcde` to `decde`.
+The first read through the other view came after unmapping the writable
+view and closing the section handle. It verified every byte, including
+the three untouched destinations and all zero-filled gaps.
+
+### Reading WXE service diagnostics
+
+All eight successful scatter runs above recorded `wxe refused` for service
+`0x02b9` (overlapped read) with error 38 (`ERROR_HANDLE_EOF`). The probe
+deliberately reads at the end of the six-page file and checks for this
+error. The same diagnostic appeared with and without the large section.
+
+The [dispatcher](../../kernel/src/syscall/windows/mod.rs) reports a
+changed, nonzero last error. The [trace filter](../../kernel/src/syscall/windows/trace.rs)
+suppresses repeated combinations of process ID, service and error.
+A diagnostic alone cannot establish that the program failed. Match the
+process ID to the launch and check the program's own outcome. The separate
+verbose `wxe svc` stream omits some calls and carries no process ID.
+
+The retained Arma 2 excerpts lack both kinds of service records. They
+cannot identify the last call before the fault. For a repeat, preserve
+the guest timestamps, service numbers and any reported process IDs and
+error codes alongside the exception. Omit call arguments and file paths.
+
+Run `python3 tests/compat/windows_services.py verify.log` on a local
+serial log or use `-` for standard input. The output preserves line
+numbers and guest ticks where present (`-` otherwise). It keeps process
+IDs for refusals and exits, thread IDs for exceptions and no ID for
+`svc`. It drops arguments, addresses and paths. Only markers at the
+start of a newline-terminated line, optionally after a guest timestamp,
+are considered. Exit 1 means no matching records.
+
+We checked the filter against both scatter logs. It found all eight
+error 38 records and their corresponding successful process exits.
+Across seven separate Battlefield 2 demo setup logs it also found all
+14 access violation records. An exception record alone does not show
+whether the application handled the exception.
+
 ## Library and games
 
 Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
