@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-save-and-reload) saved and reopened a map after a game restart with sprite fonts on anyOS 0.6.7900 (#1991).
+
 - anyMail lists each address once when you choose Reply All (#2587).
 
 - A [window creation test](docs/wxe/dlls.md#child-windows-across-threads) isolates two PE32 failures when the parent belongs to another thread. All four PE32+ cases passed (#2452).
