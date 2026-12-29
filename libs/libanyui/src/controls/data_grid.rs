@@ -1376,7 +1376,7 @@ impl Control for DataGrid {
                             // A blue folder would vanish on the blue of a
                             // selected row, so icons are lighter there.
                             let light: Vec<u32>;
-                            let pixels = if selected && !plain && !summary {
+                            let pixels = if selected && !plain {
                                 light = icon.pixels.iter().map(|&p| lighter(p)).collect();
                                 &light
                             } else {
