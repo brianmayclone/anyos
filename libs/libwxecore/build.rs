@@ -47,6 +47,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/list_view_draw.h");
     println!("cargo:rerun-if-changed=win32/administrator.h");
     println!("cargo:rerun-if-changed=win32/private_fonts.h");
+    println!("cargo:rerun-if-changed=win32/private_font_store.h");
     println!("cargo:rerun-if-changed=win32/private_security.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
