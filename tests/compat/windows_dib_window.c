@@ -72,6 +72,60 @@ static void wait_for_timer(H window) {
 }
 #endif
 
+#ifdef ISOLATION
+API(H) CreateThread(void *, H, U(__stdcall *)(void *), void *, U, U *);
+API(U) WaitForSingleObject(H, U);
+API(int) GetExitCodeThread(H, U *);
+API(int) CloseHandle(H);
+
+static U __stdcall empty_peek(void *arg) {
+    (void)arg;
+    Msg msg;
+    return PeekMessageW(&msg, 0, 0x8100, 0x8100, 1);
+}
+
+#ifdef _WIN64
+API(U) SetPixel(H, int, int, U);
+static U __stdcall draw_one(void *arg) {
+    return SetPixel((H)arg, 0, 0, 0x2840d8) != 0x2840d8;
+}
+
+// The owner's bit can still be queued after a successful explicit flush.
+// A new write by a different thread must not be sent by that stale bit.
+static void check_stale(H dc) {
+    CHECK(SetPixel(dc, 0, 0, 0x30c0f0) == 0x30c0f0);
+    CHECK(GdiFlush());
+    H worker = CreateThread(0, 0, draw_one, (void *)dc, 0, 0);
+    U code;
+    CHECK(worker && !WaitForSingleObject(worker, 5000));
+    CHECK(GetExitCodeThread(worker, &code) && !code);
+    CHECK(CloseHandle(worker));
+    CHECK(GetPixel(dc, 0, 0) == 0x2840d8);
+    CHECK(!empty_peek(0));
+    Sleep(500);
+    OutputDebugStringA("DIB_STALE\n");
+    Sleep(2000);
+    CHECK(GdiFlush());
+}
+#endif
+
+static void check_owner(int pass) {
+    H worker = CreateThread(0, 0, empty_peek, 0, 0, 0);
+    U code;
+    CHECK(worker && !WaitForSingleObject(worker, 5000));
+    CHECK(GetExitCodeThread(worker, &code) && !code);
+    CHECK(CloseHandle(worker));
+    Sleep(500);
+    OutputDebugStringA(pass ? "DIB_OTHER_SECOND\n" : "DIB_OTHER_FIRST\n");
+    Sleep(2000);
+    CHECK(!empty_peek(0));
+    Sleep(500);
+    OutputDebugStringA(pass ? "DIB_OWNER_SECOND\n" : "DIB_OWNER_FIRST\n");
+    Sleep(2000);
+    for (U i = 0; i < 32; ++i) CHECK(!empty_peek(0));
+}
+#endif
+
 enum { WIDTH = 640, HEIGHT = 400 };
 void mainCRTStartup(void) {
     static const Class cls = {.size = sizeof(Class), .style = 0x20, .proc = DefWindowProcW, .name = L"DibWindow"};
@@ -100,7 +154,9 @@ void mainCRTStartup(void) {
 #ifdef READBACK
         check_display_dc(dc, pass);
 #endif
-#ifdef BLOCKING
+#ifdef ISOLATION
+        check_owner(pass);
+#elif defined(BLOCKING)
         wait_for_timer(window);
 #else
         pump(1500);
@@ -111,6 +167,9 @@ void mainCRTStartup(void) {
         OutputDebugStringA(pass ? "DIB_PARTIAL\n" : "DIB_FULL\n");
         pump(2000);
     }
+#if defined(ISOLATION) && defined(_WIN64)
+    check_stale(dc);
+#endif
     CHECK(ReleaseDC(window, dc));
     pump(1500);
     OutputDebugStringA("DIB_RELEASED\n");

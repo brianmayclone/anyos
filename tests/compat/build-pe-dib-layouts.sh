@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-dib-layouts.sh DIRECTORY [window|pump|readback|blocking]
+# usage: build-pe-dib-layouts.sh DIRECTORY [window|pump|readback|blocking|isolation]
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -24,7 +24,12 @@ case ${2:-layouts} in
         flags=(-DPUMP_ONLY -DREADBACK -DBLOCKING)
         names[user32]+=' SetTimer@16 KillTimer@8 GetMessageW@16'
         ;;
-    *) echo "Expected layouts, window, pump, readback or blocking" >&2; exit 2 ;;
+    isolation)
+        probe=window
+        flags=(-DPUMP_ONLY -DREADBACK -DISOLATION)
+        names[kernel32]+=' CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 CloseHandle@4'
+        ;;
+    *) echo "Expected layouts, window, pump, readback, blocking or isolation" >&2; exit 2 ;;
 esac
 if [[ $probe == window ]]; then
     names[kernel32]+=' OutputDebugStringA@4 Sleep@4 GetTickCount@0'
