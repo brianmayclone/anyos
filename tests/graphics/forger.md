@@ -128,8 +128,77 @@ messages, two graphics workers in the first run and three in the second
 reported signal 139, as did Forger. All reports gave `0x104448000` as
 the instruction pointer. The first fault lines at 33,808 and 34,797 ms
 of guest uptime contain interleaved output. Neither run reached the
-first frame log. The cause and water levels beyond 0 s on this path
-remain unknown. The earlier VirGL result used a different game build.
+first frame log. Neither run measured water levels beyond 0 s.
+The earlier VirGL result used a different game build.
+
+#### Fragment shader entry fault (#2611)
+
+The same software run with `--pond` in place of `--trench` and a run
+with both switches omitted also stopped at `0x104448000` before the
+first frame log. The guests used VirtIO GPU `1af4:1050` without 3D.
+
+Keeping the guest, trench, textures and executable above, we changed
+only libgl. With the library from the 0.6.8350 trial, the first readable
+fault at 40,947 ms had RIP and fault address `0x104448000`, error
+`0x15` and page table entry `0x8000000111120067`. The page was present
+with execution disabled.
+
+A diagnostic build logged program 5's fragment shader at that exact
+address with 47,032 bytes of code in a 65,536-byte allocation. At
+41,188 ms the instruction fetch failed at offset zero, before crossing
+a page boundary. No shader disposal was logged before the fault.
+
+| libgl build | SHA256 |
+| --- | --- |
+| 0.6.8350 trial | `e70d77a93eb1c82027609a805e96798484feb26d17ab5b452687c1c63ef09727` |
+| Diagnostic | `e43358d5e2966be411ca216e7384112b503ed9f544450c0e8f90d28266eb1c83` |
+| Separate executable shader pages | `b6507dfb0c5ea32e5781f5b9a389b60a83ad0bef5dde60e423be5f6a7335e13c` |
+
+With separate executable pages, Forger still regenerated materials.
+The 47,032-byte fragment shader compiled. The first frame log showed 47 FPS at 400 × 300 with `hw=0`.
+The guest produced 67 frame logs without a crash. The open trench held
+24 water blocks at 24 s and 48 from 42 s through 72 s. All 25 samples
+of the covered trench reported zero.
+
+#### Release file comparison
+
+We used fresh overlays of the same `22acbee0c433` base. We replaced
+the kernel with the 0.6.8350 trial kernel and supplied all five trial
+textures. We verified these inputs against the release manifest. Both
+scenes read `materials.tex` successfully. The remaining system came
+from the older guest, so this check does not cover booting the full ISO.
+
+| Trial input | SHA256 |
+| --- | --- |
+| Kernel | `a447d2556ea7e8f8bcdf338207eff6e7b36f04b0650bff25259bf6419844d592` |
+| Trial Forger executable | `1ef05f45e3d9df72221e2a037f664559128b987ce5756b69076befc277a54e79` |
+
+For each row we changed only libgl from the trial version to the
+separate code pages build above (libgl commit `01fb29d60260`).
+Both libraries reported a 47,032-byte fragment shader.
+
+| Forger and options | Trial libgl | Updated libgl |
+| --- | --- | --- |
+| Scenes executable with the trench options above | Instruction fetch failed at `0x101648000` before the first frame log | 70 frame logs. The open trench held 24 water blocks at 21 s and 48 from 42 s through 72 s. All 25 covered samples were zero. |
+| Trial executable with `--showcase --fps-log --hour=11 --size=800x600` | Instruction fetch failed at `0x101848000` before the first frame log | 16 frame logs and a visible shoreline with the game controls. |
+
+Both updated runs used software rendering at 400 × 300. Each reported
+0 FPS once after rendering one frame in more than a second. The trench
+run took 1,498 ms for that frame and reported 47 FPS next. The shoreline
+run took 1,410 ms and then reported 44, 58, 57 and 54 FPS. The cause
+of these delays remains open.
+
+#### Shared guest 0.6.8375
+
+We repeated the trench pair on the newer shared LXE base
+`6fe6ecbe7f40` with its own kernel, the same scenes executable and
+the same five texture hashes as the trial. Both runs loaded
+`materials.tex`. With the base libgl (SHA256
+`c2b8d0491e71b7468da015ec27bba7df1cbd0c26f10d8ca88136859b5a423196`),
+three reports showed signal 139 at `0x101648000` before the first
+frame log. Replacing only libgl with the same updated build produced
+71 software frame logs. The open trench reached 24 water blocks at 21 s
+and held 48 from 42 s through 72 s. All 25 covered samples were zero.
 
 ## Host checks
 
