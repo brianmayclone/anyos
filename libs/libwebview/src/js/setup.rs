@@ -38,7 +38,7 @@ impl JsRuntime {
 
         // Create window object natively.
         js_trace!("[js] setup native api: window make begin");
-        let win = window::make_window(vm, doc, self.viewport_width, self.viewport_height);
+        let win = window::make_window(vm, doc, self.viewport_width, self.viewport_height, self.scale_percent);
         if let Some(page) = &self.popup { page.install(&win); }
         self.storages.open(&win, &origin);
         super::webapi::journal::install(&win, &origin);
@@ -151,6 +151,7 @@ impl JsRuntime {
         // Explicitly mirror all window constructors/functions as top-level globals so that
         // modern bundlers (Vite/React) that reference them without the `window.` prefix work.
         let names = [
+            "devicePixelRatio",
             "Node",
             "Window",
             "Document",

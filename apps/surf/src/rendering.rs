@@ -31,9 +31,30 @@ pub(crate) fn resize_active_webview_now() {
     }
     // Fullscreen video uses its own canvas. Relayout of the hidden page
     // can collapse its scroll range while the script worker owns the DOM.
-    let tab = &mut st.tabs[st.active_tab];
+    let index = st.active_tab;
+    let tab = &mut st.tabs[index];
     if !tab.media.as_ref().is_some_and(media::Player::has_overlay) {
-        tab.webview.resize(w, h);
+        let scale = ui_lib::theme::get_scale_factor();
+        let density_changed = tab.webview.scale_percent() != scale;
+        if density_changed && tab.js_worker_busy {
+            // The worker still owns the DOM needed for image selection.
+            schedule_active_webview_resize(50);
+            return;
+        }
+        tab.webview.resize_scaled(w, h, scale);
+        if density_changed && !matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument | PageLoadPhase::Failed) {
+            if let Some(url) = tab.current_url.clone() {
+                if url.scheme == "file" {
+                    if tab::load_local_images(index, &url.path) {
+                        state().tabs[index].webview.relayout();
+                    }
+                } else {
+                    resources::queue_images(&url, index, false);
+                    promote_viewport_deferred_images_for_tab(index);
+                    pump_deferred_images_for_tab(index);
+                }
+            }
+        }
     }
     media::fullscreen::repaint();
 }
@@ -49,6 +70,7 @@ pub(crate) fn active_tab_has_viewport_size_mismatch() -> bool {
     }
     let webview = &st.tabs[st.active_tab].webview;
     webview.viewport_width() != w || webview.viewport_height() != h
+        || webview.scale_percent() != ui_lib::theme::get_scale_factor()
 }
 
 pub(crate) fn active_tab_allows_expensive_resize() -> bool {

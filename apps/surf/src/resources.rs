@@ -925,12 +925,13 @@ pub(crate) fn requeue_evicted_images(tab_index: usize) {
 }
 
 pub(crate) fn queue_images(
-    dom: &libwebview::dom::Dom,
     base_url: &crate::http::Url,
     tab_index: usize,
     startup_critical_only: bool,
 ) {
+    let Some(dom) = crate::state().tabs[tab_index].webview.dom() else { return };
     let base_url = &crate::http::document_base(base_url, dom);
+    let nodes = dom.nodes.len();
     let generation = page_generation(tab_index);
     let mut count = 0u32;
     let mut immediate_count = 0u32;
@@ -940,89 +941,83 @@ pub(crate) fn queue_images(
     let mut prelayout_budget = 2;
     let mut deferred: Vec<(i32, crate::tab::DeferredImageRequest)> = Vec::new();
 
-    for (i, node) in dom.nodes.iter().enumerate() {
-        let is_image_like = matches!(
-            &node.node_type,
-            libwebview::dom::NodeType::Element {
-                tag: libwebview::dom::Tag::Img,
-                ..
-            }
-        ) || dom.has_tag_name(i, "a-img") || dom.tag(i) == Some(libwebview::dom::Tag::Video);
-        if is_image_like {
-            if let Some(src) = dom.picture_url(i) {
-                if src.is_empty() {
-                    continue;
-                }
-
-                if inline_image(&src) {
-                    // Decode inline — no network fetch needed.
-                    if !mark_image_requested(tab_index, &src, &src) {
-                        continue;
-                    }
-                    if let Some((bytes, is_svg)) = inline_bytes(tab_index, &src) {
-                        if is_svg {
-                            decode_svg_no_relayout(&bytes, &src, tab_index);
-                        } else {
-                            decode_raster_no_relayout(&bytes, &src, tab_index);
-                        }
-                    }
-                    let view = &mut crate::state().tabs[tab_index].webview;
-                    view.image_finished(&src);
-                    continue;
-                }
-
-                let img_url = crate::http::resolve_url(base_url, &src);
-                let request_key = image_request_key_for_url(&img_url);
-                let loading = dom.attr(i, "loading").unwrap_or("");
-                let fetchpriority = dom.attr(i, "fetchpriority").unwrap_or("");
-                let lazy_requested = loading.eq_ignore_ascii_case("lazy");
-                let high_priority = loading.eq_ignore_ascii_case("eager")
-                    || fetchpriority.eq_ignore_ascii_case("high");
-                if !mark_image_requested(tab_index, &request_key, &src) {
-                    continue;
-                }
-                let webview = &crate::state().tabs[tab_index].webview;
-                let (width, height) = image_decode_dimensions(dom, webview, i);
-                let should_start_immediately = webview.layout_root_ref().is_none()
-                    && crate::image_priority::early_candidate(loading, fetchpriority, &mut prelayout_budget);
-                if should_start_immediately {
-                    crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
-                        tab_index,
-                        src,
-                        url: img_url,
-                        target_width: width.map(|v| v.max(1) as u32),
-                        target_height: height.map(|v| v.max(1) as u32),
-                        priority: crate::net_worker::ImagePriority::Viewport,
-                        from_deferred: false,
-                        generation,
-                    });
-                    immediate_count += 1;
-                } else {
-                    let priority = if high_priority || (!lazy_requested && i < 24) {
-                        crate::net_worker::ImagePriority::Viewport
-                    } else {
-                        crate::net_worker::ImagePriority::Deferred
-                    };
-                    let rank = deferred_image_rank(i, width, height, lazy_requested, high_priority);
-                    deferred.push((
-                        rank,
-                        crate::tab::DeferredImageRequest {
-                            node_id: i,
-                            dom_index: i,
-                            src,
-                            url: img_url,
-                            priority,
-                            width,
-                            height,
-                            lazy_requested,
-                            high_priority,
-                            generation,
-                        },
-                    ));
-                }
-                count += 1;
-            }
+    // End each DOM borrow before recording an alias or decoding inline data.
+    for i in 0..nodes {
+        let Some(src) = crate::state().tabs[tab_index].webview.dom().and_then(|dom| dom.picture_url(i)) else {
+            continue;
+        };
+        if src.is_empty() {
+            continue;
         }
+
+        if inline_image(&src) {
+            // Decode inline — no network fetch needed.
+            if !mark_image_requested(tab_index, &src, &src) {
+                continue;
+            }
+            if let Some((bytes, is_svg)) = inline_bytes(tab_index, &src) {
+                if is_svg {
+                    decode_svg_no_relayout(&bytes, &src, tab_index);
+                } else {
+                    decode_raster_no_relayout(&bytes, &src, tab_index);
+                }
+            }
+            let view = &mut crate::state().tabs[tab_index].webview;
+            view.image_finished(&src);
+            continue;
+        }
+
+        let img_url = crate::http::resolve_url(base_url, &src);
+        let request_key = image_request_key_for_url(&img_url);
+        if !mark_image_requested(tab_index, &request_key, &src) {
+            continue;
+        }
+        let webview = &crate::state().tabs[tab_index].webview;
+        let Some(dom) = webview.dom() else { return };
+        let loading = dom.attr(i, "loading").unwrap_or("");
+        let fetchpriority = dom.attr(i, "fetchpriority").unwrap_or("");
+        let lazy_requested = loading.eq_ignore_ascii_case("lazy");
+        let high_priority = loading.eq_ignore_ascii_case("eager")
+            || fetchpriority.eq_ignore_ascii_case("high");
+        let (width, height) = image_decode_dimensions(dom, webview, i);
+        let should_start_immediately = webview.layout_root_ref().is_none()
+            && crate::image_priority::early_candidate(loading, fetchpriority, &mut prelayout_budget);
+        if should_start_immediately {
+            crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
+                tab_index,
+                src,
+                url: img_url,
+                target_width: width.map(|v| v.max(1) as u32),
+                target_height: height.map(|v| v.max(1) as u32),
+                priority: crate::net_worker::ImagePriority::Viewport,
+                from_deferred: false,
+                generation,
+            });
+            immediate_count += 1;
+        } else {
+            let priority = if high_priority || (!lazy_requested && i < 24) {
+                crate::net_worker::ImagePriority::Viewport
+            } else {
+                crate::net_worker::ImagePriority::Deferred
+            };
+            let rank = deferred_image_rank(i, width, height, lazy_requested, high_priority);
+            deferred.push((
+                rank,
+                crate::tab::DeferredImageRequest {
+                    node_id: i,
+                    dom_index: i,
+                    src,
+                    url: img_url,
+                    priority,
+                    width,
+                    height,
+                    lazy_requested,
+                    high_priority,
+                    generation,
+                },
+            ));
+        }
+        count += 1;
     }
 
     let mut bg_inline_decodes: Vec<String> = Vec::new();
@@ -1030,9 +1025,13 @@ pub(crate) fn queue_images(
         let st = crate::state();
         if tab_index < st.tabs.len() {
             let webview = &st.tabs[tab_index].webview;
-            for (i, bg_src, size) in css_images(webview) {
+            let sources: Vec<_> = css_images(webview)
+                .map(|(i, src, size)| (i, String::from(src), size)).collect();
+            for (i, src, size) in sources {
+                let bg_src = src.as_str();
                 if inline_image(bg_src) {
-                    if webview.has_decoded_image(bg_src)
+                    let st = crate::state();
+                    if st.tabs[tab_index].webview.has_decoded_image(bg_src)
                         || st.tabs[tab_index]
                             .requested_image_urls
                             .iter()
@@ -1041,7 +1040,7 @@ pub(crate) fn queue_images(
                     {
                         continue;
                     }
-                    bg_inline_decodes.push(String::from(bg_src));
+                    bg_inline_decodes.push(src);
                     continue;
                 }
                 if deferred.iter().any(|(_, req)| req.src == bg_src) {
@@ -1060,7 +1059,7 @@ pub(crate) fn queue_images(
                     crate::tab::DeferredImageRequest {
                         node_id: i,
                         dom_index: i,
-                        src: String::from(bg_src),
+                        src,
                         url: img_url,
                         priority,
                         width,

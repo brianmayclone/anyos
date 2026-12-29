@@ -318,9 +318,7 @@ pub(crate) fn finish_script_slot(result: js_worker::JsWorkerResult) {
                     let tab = &mut st.tabs[result.tab_index];
                     let added = resources::queue_stylesheets(tab, &base_url, result.tab_index);
                     tab.load_state.on_stylesheets_added(added);
-                    if let Some(dom) = st.tabs[result.tab_index].webview.dom() {
-                        resources::queue_images(dom, &base_url, result.tab_index, false);
-                    }
+                    resources::queue_images(&base_url, result.tab_index, false);
                 }
             }
             queue_iframe_snapshots_for_tab(result.tab_index);
@@ -413,9 +411,7 @@ pub(crate) fn finish_js_timer_job(
                     let tab = &mut st.tabs[tab_index];
                     let added = resources::queue_stylesheets(tab, &base_url, tab_index);
                     tab.load_state.on_stylesheets_added(added);
-                    if let Some(dom) = st.tabs[tab_index].webview.dom() {
-                        resources::queue_images(dom, &base_url, tab_index, false);
-                    }
+                    resources::queue_images(&base_url, tab_index, false);
                 }
             }
             queue_iframe_snapshots_for_tab(tab_index);

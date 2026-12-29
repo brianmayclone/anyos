@@ -70,6 +70,7 @@ mod webapi;
 pub mod websocket;
 pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
+mod viewport;
 mod window;
 pub use window::popups::BrowsingContext;
 mod workers;
@@ -1835,6 +1836,7 @@ pub struct JsRuntime {
     /// The viewport without the scrollbar of the page, as last laid out.
     pub(crate) page_width: i32,
     viewport_height: u32,
+    scale_percent: u32,
     owns_realm: bool,
     native_api_initialized: bool,
     native_api_url: String,
@@ -2358,6 +2360,7 @@ impl JsRuntime {
             viewport_width: 1024,
             page_width: 1024,
             viewport_height: 768,
+            scale_percent: 100,
             owns_realm: false,
             native_api_initialized: false,
             native_api_url: String::new(),
@@ -2372,37 +2375,6 @@ impl JsRuntime {
             runtime
         };
         runtime
-    }
-
-    pub fn set_viewport(&mut self, width: u32, height: u32) {
-        let (w, h) = (width.max(1), height.max(1));
-        if (w, h) == (self.viewport_width, self.viewport_height) {
-            return;
-        }
-        self.viewport_width = w;
-        self.page_width = w as i32;
-        self.viewport_height = h;
-        self.intersections.borrow_mut().invalidate();
-        if !self.native_api_initialized {
-            return;
-        }
-        let vm = self.engine.vm();
-        let win = vm.get_global("window");
-        for (key, value) in [("innerWidth", w), ("innerHeight", h)] {
-            win.set_property(key.into(), JsValue::Number(value as f64));
-            vm.set_global(key, JsValue::Number(value as f64));
-        }
-        // Layout may still have the document borrowed. Invoke handlers on
-        // the next timer turn with the new geometry available.
-        if self.timers.len() < MAX_PENDING_TIMERS {
-            let id = self.next_timer_id;
-            self.next_timer_id += 1;
-            self.timers.push(PendingTimer {
-                id, callback: native_fn("viewportResize", dispatch_resize),
-                this_arg: win, args: Vec::new(), delay_ms: 0, repeat: false,
-                elapsed_ms: 0, kind: TimerKind::Ordinary,
-            });
-        }
     }
 
     /// Deliver stylesheet completion on the document's event loop. A link

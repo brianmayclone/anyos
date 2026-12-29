@@ -91,6 +91,7 @@ mod radio_focus_tests;
 mod sheet_nodes;
 mod doctype;
 pub mod dom;
+mod viewport;
 pub mod file_input;
 mod fonts;
 mod platform_fonts;
@@ -742,6 +743,7 @@ pub struct WebView {
     paint_width: i32,
     /// Viewport height in pixels (visible ScrollView area).
     viewport_height: u32,
+    scale_percent: u32,
     total_height_val: i32,
     link_cb: Option<ui::Callback>,
     link_cb_ud: u64,
@@ -959,6 +961,7 @@ impl WebView {
             page_width: w as i32,
             paint_width: w as i32,
             viewport_height: h,
+            scale_percent: 100,
             total_height_val: 0,
             link_cb: None,
             link_cb_ud: 0,
@@ -1920,6 +1923,7 @@ impl WebView {
         // Parse HTML → DOM.
         debug_surf!("[webview] html::parse start");
         let mut parsed_dom = html::parse(html_text);
+        self.configure_dom(&mut parsed_dom);
         debug_surf!(
             "[webview] html::parse done: {} nodes",
             parsed_dom.nodes.len()
@@ -1968,8 +1972,6 @@ impl WebView {
         }
 
         // Store DOM for title queries etc.
-        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
         debug_surf!("[webview] set_html complete");
     }
@@ -1985,6 +1987,7 @@ impl WebView {
 
         // Parse HTML → DOM.
         let mut parsed_dom = html::parse(html_text);
+        self.configure_dom(&mut parsed_dom);
 
         // NOTE: We do NOT replace "client-nojs" with "client-js" — see comment
         // in set_html() above for rationale.
@@ -2001,8 +2004,6 @@ impl WebView {
         self.do_layout_and_render(&parsed_dom, None);
 
         // Store DOM.
-        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
     }
 
@@ -2020,6 +2021,7 @@ impl WebView {
         );
 
         let mut parsed_dom = html::parse(html_text);
+        self.configure_dom(&mut parsed_dom);
 
         self.inline_sheets.clear();
         self.inline_sheets_dirty = true;
@@ -2039,8 +2041,6 @@ impl WebView {
         self.dom_only_initial_render_pending = true;
 
         self.prime_inline_stylesheets_from_dom(&parsed_dom);
-        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
     }
 
@@ -2194,6 +2194,9 @@ impl WebView {
         }
         state.runtime.take_arrivals(&mut self.js_runtime);
         self.js_runtime = state.runtime;
+        self.js_runtime.set_scaled_viewport(self.viewport_width(), self.viewport_height, self.scale_percent);
+        let density_changed = state.dom.scale_percent != self.scale_percent;
+        self.configure_dom(&mut state.dom);
         self.check_editor_snapshot(state.editor);
         self.js_runtime.page_scrolled(self.last_render_scroll_y);
         self.publish_fonts();
@@ -2208,7 +2211,10 @@ impl WebView {
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);
-        self.pass_viewport();
+        if density_changed {
+            self.relayout();
+            changed = true;
+        }
         if !self.pending_image_updates.is_empty() {
             let mut needs_layout = false;
             for src in core::mem::take(&mut self.pending_image_updates) {
@@ -2632,41 +2638,6 @@ impl WebView {
         }
         self.dom_val = Some(dom);
         true
-    }
-
-    fn pass_viewport(&mut self) {
-        let gutter = self.gutter();
-        if let Some(dom) = &mut self.dom_val {
-            dom.gutter = gutter;
-            dom.viewport = (self.viewport_width, self.viewport_height as i32);
-        }
-    }
-
-    /// Resize the viewport and re-layout.
-    pub fn resize(&mut self, w: u32, h: u32) {
-        // Skip if dimensions haven't changed — avoids redundant relayouts.
-        if self.viewport_width == w as i32 && self.viewport_height == h {
-            return;
-        }
-        self.viewport_width = w as i32;
-        self.page_width = self.viewport_width;
-        self.paint_width = self.page_width;
-        self.viewport_height = h;
-        self.prepared_stylesheets = None;
-        self.keyframes_dirty = true;
-        self.js_runtime.set_viewport(w, h);
-        self.pass_viewport();
-        if !self.headless {
-            self.scroll_view.set_size(w, h);
-        }
-
-        // If we have a DOM, re-layout (invalidates cached layout tree).
-        if self.dom_val.is_some() {
-            self.relayout();
-        } else if !self.headless {
-            self.content_view.set_size(w, h.max(1));
-            self.color_page(self.base_background);
-        }
     }
 
     /// Re-run layout and rendering with current DOM/stylesheets.

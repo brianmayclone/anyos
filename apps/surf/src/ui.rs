@@ -219,6 +219,13 @@ pub(crate) fn ensure_theme_timer() {
 
     st.theme_timer = ui::set_timer(500, || {
         let st = crate::state();
+        // A scale change need not change the logical window dimensions.
+        if st.resize_timer == 0 && st.tabs.get(st.active_tab).is_some_and(|tab|
+            tab.webview.scale_percent() != ui::theme::get_scale_factor()
+                && !tab.media.as_ref().is_some_and(crate::media::Player::has_overlay)
+        ) {
+            crate::schedule_active_webview_resize(0);
+        }
         let is_light = ui::theme::is_light();
         if st.last_theme_light != is_light {
             st.last_theme_light = is_light;
@@ -256,7 +263,7 @@ pub(crate) fn add_tab() {
     // It fills the window from its first picture on.
     let (w, h) = st.content_view.get_size();
     if w > 0 && h > 0 {
-        tab.webview.resize(w, h);
+        tab.webview.resize_scaled(w, h, ui::theme::get_scale_factor());
     }
     st.content_view.add(tab.webview.scroll_view());
     tab.webview.scroll_view().set_dock(ui::DOCK_FILL);

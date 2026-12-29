@@ -307,10 +307,10 @@ pub(crate) fn handle_nav_done(
         log_tab_load_state(tab_idx, "after_modulepreload_queue");
     }
 
-    if let Some(dom) = st.tabs[tab_idx].webview.dom() {
+    if st.tabs[tab_idx].webview.dom().is_some() {
         let startup_critical_only =
             pending_stylesheet_count > 0 || st.tabs[tab_idx].load_state.pending_script_count > 0;
-        resources::queue_images(dom, &base_url, tab_idx, startup_critical_only);
+        resources::queue_images(&base_url, tab_idx, startup_critical_only);
         let _ = promote_viewport_deferred_images_for_tab(tab_idx);
     }
     log_tab_load_state(tab_idx, "after_queue_images");

@@ -1563,3 +1563,17 @@ measurements at each scale. The 150% and 200% cases fail the expected
 ratio and image selection checks. The viewport values are observations,
 not assertions of the correct window size. This fixture has no iframe
 and establishes no cause for the widget geometry in #2524.
+
+### Desktop scale in the top-level Surf tab (#2763)
+
+With the updated Surf in the same clean guest, all eight measurements
+passed. The CSS sizes, viewport and screen rectangles matched the table
+above. At 150% and 200% the JS ratio became 1.5 and 2 respectively.
+Both currentSrc and the green rectangle identified the 2x candidate.
+Each reload requested just the selected image for the new document.
+
+The open tab fetched its 2x image on the change from 100% to 150%.
+At 200% it reused the 2x image from the 150% reload. Switching back to
+100% fetched the orange 1x candidate and restored a ratio of 1. The
+test covers HTML srcset. CSS image-set, resolution media queries,
+child frames and independent page zoom remain outside this check.

@@ -97,7 +97,7 @@ fn read_local_text(path: &str) -> Option<String> {
 
 /// Keep file resources on the local navigation path. Resolve URLs before
 /// decoding so the decoder can update the webview without borrowing its DOM.
-fn load_local_images(tab_index: usize, document_path: &str) -> bool {
+pub(crate) fn load_local_images(tab_index: usize, document_path: &str) -> bool {
     let mut keys = alloc::collections::BTreeSet::new();
     {
         let view = &crate::state().tabs[tab_index].webview;
