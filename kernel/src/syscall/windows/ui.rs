@@ -99,6 +99,7 @@ pub(super) struct WindowState {
 const MAX_THREAD_ROOTS: usize = 256;
 #[derive(Default)]
 pub(super) struct Desktop {
+    reported_no_desktop: bool,
     pub(super) session: u32,
     pointer_watched: bool,
     session_watched: bool,
