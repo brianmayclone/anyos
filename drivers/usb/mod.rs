@@ -386,6 +386,19 @@ pub fn remove_device(port: u8, controller: ControllerType) {
     }
 }
 
+/// Let a device settle. The processor is free for others meanwhile, except
+/// during the start of the system and with interrupts off.
+pub(super) fn settle_ms(ms: u32) {
+    use crate::arch::x86::pit;
+    if crate::task::scheduler::current_tid() == 0 || !crate::arch::hal::interrupts_enabled() {
+        return pit::delay_ms(ms);
+    }
+    let end = pit::tick_after_ns(u64::from(ms) * 1_000_000) as u32;
+    while (end.wrapping_sub(pit::get_ticks()) as i32) > 0 {
+        crate::task::scheduler::sleep_until(end);
+    }
+}
+
 /// Poll all USB controllers for hot-plug events.
 pub fn poll_all_controllers() {
     uhci::poll_ports();

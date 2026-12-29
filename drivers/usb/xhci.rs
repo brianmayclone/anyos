@@ -28,7 +28,8 @@ use poll::Receive;
 pub(super) use setup::{configure_hub, downstream, greet_downstream};
 
 use super::*;
-use crate::arch::x86::pit::{delay_ms, get_ticks};
+use super::settle_ms;
+use crate::arch::x86::pit::get_ticks;
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
 use crate::memory::address::PhysAddr;
 use crate::memory::physmap;
@@ -608,7 +609,7 @@ impl XhciController {
             || {
                 wr32(op, OP_USBCMD, CMD_HCRST);
                 // Intel controllers must not be read for 1 ms after this.
-                delay_ms(2);
+                settle_ms(2);
                 super::ohci::wait(200, || rd32(op, OP_USBCMD) & CMD_HCRST == 0)
             },
             || super::cut_off(self.bdf),
@@ -1152,7 +1153,7 @@ fn take_from_firmware(mmio_base: u64, hccparams1: u32) -> bool {
                         if v & legacy::BIOS_OWNED == 0 {
                             break;
                         }
-                        delay_ms(10);
+                        settle_ms(10);
                     }
                     if rd32(cap_ptr, 0) & legacy::BIOS_OWNED != 0 {
                         crate::serial_println!("  xHCI: BIOS hand-off timeout");
@@ -1216,7 +1217,7 @@ fn reset(op_base: u64) -> bool {
         if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
             break;
         }
-        delay_ms(1);
+        settle_ms(1);
     }
 
     if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
@@ -1226,12 +1227,12 @@ fn reset(op_base: u64) -> bool {
     // ── HC reset ──────────────────────────────────────────────────
     wr32(op_base, OP_USBCMD, CMD_HCRST);
     // Intel controllers must not be read for 1 ms after this.
-    delay_ms(2);
+    settle_ms(2);
     for _ in 0..200 {
         if rd32(op_base, OP_USBCMD) & CMD_HCRST == 0 && rd32(op_base, OP_USBSTS) & STS_CNR == 0 {
             break;
         }
-        delay_ms(1);
+        settle_ms(1);
     }
     crate::serial_verbose_println!("  xHCI: reset complete");
 
@@ -1263,7 +1264,7 @@ impl XhciController {
             if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
                 break;
             }
-            delay_ms(1);
+            settle_ms(1);
         }
         if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
             wr32(op_base, OP_USBCMD, 0);
@@ -1284,7 +1285,7 @@ impl XhciController {
                 }
             }
             if powered {
-                delay_ms(100);
+                settle_ms(100);
             }
         }
         true
@@ -1307,7 +1308,7 @@ fn take_sockets([bus, device, function]: [u8; 3]) {
     if taken {
         crate::serial_println!("  xHCI: took over the sockets of EHCI");
         // The devices are new for this controller.
-        delay_ms(100);
+        settle_ms(100);
     }
 }
 
@@ -1322,7 +1323,7 @@ pub(crate) fn power_off() -> bool {
             if rd32(ctrl.op_base, OP_USBSTS) & STS_HCH != 0 {
                 break;
             }
-            delay_ms(1);
+            settle_ms(1);
         }
     }
     true
@@ -1474,14 +1475,14 @@ pub fn poll_ports() {
 fn reset_port(op: u64, off: u32, warm: bool) -> u32 {
     wr32(op, off, PORTSC_PP | if warm { link::WARM_RESET } else { PORTSC_PR });
     for _ in 0..200 {
-        delay_ms(1);
+        settle_ms(1);
         let status = rd32(op, off);
         // A warm reset takes at least 80 ms and keeps PR set until it ends.
         if status & PORTSC_PR == 0 && status & PORTSC_PED != 0 && (!warm || status & PORTSC_WRC != 0) {
             break;
         }
     }
-    delay_ms(RECOVERY_MS);
+    settle_ms(RECOVERY_MS);
     let status = rd32(op, off);
     let done = status & (PORTSC_CSC | PORTSC_WRC | PORTSC_PRC | PORTSC_PEC);
     if done != 0 {
@@ -1561,7 +1562,7 @@ fn poll_controller(index: usize, boot: bool) {
                     crate::serial_println!("  xHCI: port {} was switched off", base + port + 1);
                     wr32(op, off, PORTSC_PP | link::DETECT);
                 }
-                delay_ms(200);
+                settle_ms(200);
                 state = rd32(op, off);
             }
             if again && (link::stuck(state) || blind(state)) {
@@ -1610,7 +1611,7 @@ fn poll_controller(index: usize, boot: bool) {
             continue;
         }
         if boot {
-            delay_ms(100);
+            settle_ms(100);
         }
         let mut status = rd32(op, off);
         if status & PORTSC_CCS == 0 {

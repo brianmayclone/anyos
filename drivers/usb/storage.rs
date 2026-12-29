@@ -1004,7 +1004,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             }
         }
         crate::serial_verbose_println!("  USB Storage: not ready (attempt {})", attempt + 1);
-        crate::arch::x86::pit::delay_ms(delay_ms);
+        super::settle_ms(delay_ms);
     }
     // An optical drive without a disc is kept, a disc may follow. An empty
     // card reader is not. Most drives only say in INQUIRY what they are.

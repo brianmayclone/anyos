@@ -98,7 +98,7 @@ impl New {
     fn patient_descriptor(&self, bytes: u16) -> ResultHC<Vec<u8>> {
         for _ in 0..2 {
             match self.descriptor(DESC_DEVICE, bytes) {
-                Err(NO_ANSWER) => delay_ms(ADDRESS_MS),
+                Err(NO_ANSWER) => settle_ms(ADDRESS_MS),
                 other => return other,
             }
         }
@@ -171,7 +171,7 @@ fn first_question(host: Host, path: Path, psi: u32) -> ResultHC<u16> {
         if new.device.with(|_, _| Ok(())).is_err() {
             break;
         }
-        delay_ms(ADDRESS_MS);
+        settle_ms(ADDRESS_MS);
     }
     Err(last)
 }
@@ -204,7 +204,7 @@ fn enumerate(host: Host, path: Path, psi: u32, [addr, port]: [u8; 2], known: Opt
     let (speed, initial) = speed(psi, known)?;
     let new = New::address(host, path, psi, [addr, port], false, initial)?;
     let id = new.id;
-    delay_ms(ADDRESS_MS);
+    settle_ms(ADDRESS_MS);
 
     let mps = match known {
         Some(_) => initial,

@@ -38,7 +38,7 @@ pub(in crate::drivers::usb) fn renew(addr: u8) -> ResultHC<UsbDevice> {
                 continue;
             }
         };
-        delay_ms(RECOVERY_MS);
+        settle_ms(RECOVERY_MS);
         match setup::attach(device.host, path, speed, Some(addr), Some(packet)) {
             Ok(device) => return Ok(device),
             Err(error) => last = error,
@@ -64,7 +64,7 @@ fn reset_port(op: u64, port: u8) -> ResultHC<u32> {
     }
     wr32(op, off, PORTSC_PP | PORTSC_PR);
     for _ in 0..200 {
-        delay_ms(1);
+        settle_ms(1);
         let status = rd32(op, off);
         if status & PORTSC_CCS == 0 {
             // The worker finds the change of the connection by itself.
