@@ -282,11 +282,12 @@ def exercise_titles(guest, qmp):
     print("PASS AXE titles and document growth at fixed viewport height", center)
 
 
-PAGE_COLORS = (GREEN, YELLOW, (0, 0, 255), RED) * 2
+BLUE = (0, 0, 255)
+PAGE_COLORS = (GREEN, YELLOW, BLUE, RED) * 2 + (GREEN, BLUE, YELLOW, BLUE, GREEN, RED)
 PAGING = [f"WEBVIEW_PAGING_OK {step}".encode() for step in range(1, len(PAGE_COLORS) + 1)]
 
 
-def exercise_paging(guest, qmp):
+def exercise_paging(guest, qmp, *, short=False):
     """Check page steps, both edge jumps and the return values at both ends."""
     center = wait_button(guest, "paging-0", RED)
     with pointer(guest, qmp) as mouse:
@@ -295,5 +296,9 @@ def exercise_paging(guest, qmp):
             expected = PAGING[step - 1]
             log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
             check(expected in log, f"page move {step} failed")
-            check(wait_button(guest, f"paging-{step}", color) == center, "wrong page offset")
+            # After reaching the bottom the short last section leaves a strip
+            # of the preceding section visible, also on the return trip.
+            offset = 83 if short and step in (2, 3, 5, 6, 11, 12, 13) else 0
+            actual = wait_button(guest, f"paging-{step}", color, top=65 + offset)
+            check(actual == (center[0], center[1] + offset), f"wrong page offset at step {step}")
     print("PASS AXE page steps, edge jumps and immediate reversals", center)

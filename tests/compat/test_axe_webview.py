@@ -46,6 +46,24 @@ class WebViewTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     web.verify_offline(bad, expected)
 
+    def test_short_page(self):
+        # Expected absolute scroll positions, including the last six single steps.
+        positions = [0, 300, 817, 517, 0, 217, 817, 600, 0, 300, 600, 817, 517, 217, 0]
+        centers = [(401, 94 + (-y % 300)) for y in positions]
+        guest = Mock()
+        with patch.object(web, "pointer"), patch.object(web, "wait_button") as button:
+            guest.wait.side_effect = web.PAGING
+            button.side_effect = centers
+            web.exercise_paging(guest, None, short=True)
+            self.assertEqual(button.call_count, len(positions))
+            self.assertEqual([c.kwargs["top"] for c in button.call_args_list[1:]],
+                             [y - 29 for _, y in centers[1:]])
+            guest.wait.side_effect = web.PAGING
+            centers[12] = (401, 176)
+            button.side_effect = centers
+            with self.assertRaisesRegex(RuntimeError, "offset at step 12"):
+                web.exercise_paging(guest, None, short=True)
+
     def test_titles(self):
         progress = b"WEBVIEW_PROGRESS_OK 100\r\n"
         first = progress + b"WEBVIEW_TITLE_OK 1 Page of a program\r\n"

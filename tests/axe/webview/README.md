@@ -223,6 +223,13 @@ move back two steps in the same UI callback. The final section differs
 from both intermediate sections. The probe checks the return values of
 all three calls and the final picture for each tap.
 
+Taps nine through fourteen move down three single steps and back up
+three. For a partial last section launch `ShortPage` and pass `short=True`
+to `exercise_paging`. The final section is 217 pixels tall. With a
+300-pixel viewport, the maximum offset is 817. The return steps should
+land at 517, 217 and 0. The button center moves 83 pixels below its
+usual position at the bottom and stays there for the first two steps up.
+
 The offline 0.6.8685 run with AXE paging code from `291c3986c9` showed
 all five pictures in order. Each 200×60 button contained 11,813 pixels of
 its expected color. The four moves passed in order and the service and
