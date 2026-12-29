@@ -32,7 +32,7 @@ mod desktop_entry;
 #[cfg(not(feature = "host"))]
 mod desktop;
 #[cfg(not(feature = "host"))]
-pub use desktop::application_name;
+pub use desktop::{addresses::running, application_name};
 pub mod config;
 pub mod installation;
 pub mod local_file;

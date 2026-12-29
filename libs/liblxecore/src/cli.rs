@@ -147,6 +147,9 @@ pub fn run_cli(raw: &str) {
                 log_error!("lxe: missing or unsupported desktop entry");
                 process::exit(1);
             };
+            if let Some(address) = argv.get(2) {
+                process::exit(crate::desktop::addresses::open(&mut config, &entry, address));
+            }
             if entry.terminal {
                 let command = alloc::format!("Terminal --run lxe run --user {}", entry.argv.join(" "));
                 if process::launch_app("/Applications/Terminal.app", &command) == u32::MAX {
@@ -336,7 +339,7 @@ fn user_launcher_installed(config: &LxeConfig) -> bool {
     true
 }
 
-fn gui(config: &LxeConfig, args: &[&str]) -> bool {
+pub(crate) fn gui(config: &LxeConfig, args: &[&str]) -> bool {
     match gui_status(config, args) {
         Some(0) => true,
         Some(code) => {
@@ -604,7 +607,7 @@ fn status(config: &LxeConfig) {
     }
 }
 
-fn run(config: &mut LxeConfig, mut args: &[&str]) -> Option<u32> {
+pub(crate) fn run(config: &mut LxeConfig, mut args: &[&str]) -> Option<u32> {
     if args.first() == Some(&"--local-only") {
         // Without the rule the program would be open to others.
         if !process::listen_only_locally() {

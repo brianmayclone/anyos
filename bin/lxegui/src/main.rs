@@ -3,7 +3,8 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::{net, process};
+use anyos_std::{net, process, sys};
+use core::sync::atomic::{AtomicU32, Ordering};
 use libanyui_client as ui;
 use liblxecore::{homes::administrator::explanation, config::LxeConfig, daemon};
 
@@ -58,6 +59,21 @@ impl Client {
         }
         true
     }
+}
+
+/// In a process of its own: the start of a browser can take a while, and the
+/// display must go on.
+fn open_page(address: &str) -> bool {
+    // A program must not fill the screen with windows.
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let now = sys::uptime_ms().max(1);
+    let last = LAST.load(Ordering::Relaxed);
+    if last != 0 && now.wrapping_sub(last) < 1000 {
+        return false;
+    }
+    LAST.store(now, Ordering::Relaxed);
+    let tid = process::spawn("/System/bin/open", &alloc::format!("open --address {address}"));
+    tid != u32::MAX && process::detach(tid)
 }
 
 fn launch(args: &str) -> Result<(), &'static str> {
@@ -170,7 +186,10 @@ fn launch(args: &str) -> Result<(), &'static str> {
     let application = name.as_deref().unwrap_or_else(|| {
         program.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("LXE")
     });
+    let screen = alloc::format!("{}:{}", if transport::is_local(listener.0) { "" } else { "127.0.0.1" }, display);
+    liblxecore::running::announce(&config, program, &screen);
     let result = x11::serve(listener, mesa, &mut client, application, program);
+    liblxecore::running::forget(&config, program, &screen);
     let code = client.exit.unwrap_or_else(|| {
         if let Err(message) = &result {
             let code = process::try_waitpid(tid);

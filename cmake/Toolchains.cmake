@@ -115,6 +115,24 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
       COMMENT "Building LXE StatusNotifierItem bridge"
       VERBATIM
     )
+    # Links from Linux programs to the browser of the user.
+    set(LXE_LINKS_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/links")
+    set(LXE_LINKS_ELF "${LXE_USER_DIR}/xdg-open")
+    set(LXE_LINKS_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/share/applications")
+    set(LXE_LINKS_FILES "${LXE_LINKS_DIR}/anyos-browser.desktop" "${LXE_LINKS_DIR}/mimeapps.list")
+    add_custom_command(
+      OUTPUT "${LXE_LINKS_ELF}" ${LXE_LINKS_FILES}
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}" "${LXE_LINKS_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
+        "${LXE_LINKS_SRC}/main.c" "${LXE_XCB_LIBRARY}" -o "${LXE_LINKS_ELF}"
+      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/mimeapps.list" "${LXE_LINKS_DIR}/"
+      COMMAND chmod 0755 "${LXE_LINKS_ELF}"
+      DEPENDS "${LXE_LINKS_SRC}/main.c" "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/mimeapps.list"
+      COMMENT "Building LXE link opener"
+      VERBATIM
+    )
+    list(APPEND C_TOOLCHAIN_DEPS "${LXE_LINKS_ELF}")
+
     # The session bus starts the Secret Service when a program asks for it.
     set(LXE_SECRETS_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/secrets")
     set(LXE_SECRETS_ELF "${LXE_USER_DIR}/lxe-secrets")
@@ -229,7 +247,8 @@ endif()
 
 # An update leaves /System/var alone. So the helpers of LXE also come in a
 # place that it replaces, and lxed takes them from there.
-set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO})
+set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO}
+  ${LXE_LINKS_ELF} ${LXE_LINKS_FILES})
 if(LXE_SECRETS_ELF)
   list(APPEND LXE_HELPERS "${LXE_SECRETS_DIR}/org.freedesktop.secrets.service")
 endif()

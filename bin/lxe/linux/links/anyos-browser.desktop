@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Web browser of anyOS
+Exec=/usr/local/bin/xdg-open %u
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;

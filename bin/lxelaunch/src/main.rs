@@ -20,6 +20,13 @@ fn main() {
     }
     let mut args = String::from("lxe desktop-run ");
     args.push_str(id);
+    // An address from another program. lxe checks it.
+    let mut given = [0u8; process::ARGS_MAX];
+    let given = process::args(&mut given).trim();
+    if given.contains(':') && !given.contains(char::is_whitespace) {
+        args.push(' ');
+        args.push_str(given);
+    }
     let tid = process::spawn("/System/bin/lxe", &args);
     if tid == u32::MAX {
         process::exit(1);

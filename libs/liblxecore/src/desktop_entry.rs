@@ -9,6 +9,8 @@ pub(crate) struct Entry {
     pub argv: Vec<String>,
     /// The program needs a terminal window.
     pub terminal: bool,
+    /// The kinds of addresses it opens, such as `https`.
+    pub schemes: Vec<String>,
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -81,6 +83,7 @@ pub(crate) fn parse(
     }
     let mut inside = false;
     let mut terminal = false;
+    let mut schemes = Vec::new();
     let (mut name, mut icon, mut exec, mut kind) = ("", "", "", "");
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -102,6 +105,10 @@ pub(crate) fn parse(
             "Icon" if leaf(v) || valid_path(v) => icon = v,
             "Type" => kind = v,
             "Exec" => exec = v,
+            "MimeType" => {
+                let named = v.split(';').filter_map(|kind| kind.trim().strip_prefix("x-scheme-handler/"));
+                schemes = named.filter(|scheme| leaf(scheme)).take(32).map(str::to_ascii_lowercase).collect();
+            }
             "Hidden" | "NoDisplay" if v.eq_ignore_ascii_case("true") || v == "1" => return None,
             "Terminal" => terminal = v.eq_ignore_ascii_case("true") || v == "1",
             "OnlyShowIn" if !v.split(';').any(|s| s.eq_ignore_ascii_case("anyOS")) => return None,
@@ -166,6 +173,7 @@ pub(crate) fn parse(
         icon: icon.into(),
         argv: result,
         terminal,
+        schemes,
     })
 }
 
@@ -254,6 +262,13 @@ mod tests {
             "test.desktop",
             |cmd| matches!(cmd, "editor" | "env").then(|| format!("/usr/bin/{cmd}")),
         )
+    }
+
+    #[test]
+    fn schemes_of_addresses() {
+        let e = entry("Exec=editor %u\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/HTTPS; x-scheme-handler/a b;");
+        assert_eq!(e.unwrap().schemes, ["http", "https"]);
+        assert!(entry("Exec=editor").unwrap().schemes.is_empty());
     }
 
     #[test]

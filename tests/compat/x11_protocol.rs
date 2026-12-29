@@ -8,6 +8,8 @@ mod background;
 mod crossing;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
+#[path = "../../bin/lxegui/src/x11/links.rs"]
+mod links;
 // What keyring.rs takes from libkeyring.
 extern crate self as libkeyring;
 #[path = "../../libs/libkeyring/src/records.rs"]
@@ -3527,3 +3529,28 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
 
 #[path = "x11_dashes.rs"]
 mod dashes;
+
+#[test]
+fn links_go_to_the_browser() {
+    let ask = |address: &[u8], yes: bool| {
+        let mut request = vec![links::OPCODE, 0, 0, 0];
+        request.extend((address.len() as u32).to_le_bytes());
+        request.extend(address);
+        request.resize(request.len().next_multiple_of(4), 0);
+        let mut opened = None;
+        let out = links::answer(7, &request, |address| {
+            opened = Some(address.to_string());
+            yes
+        });
+        assert_eq!((out[0], out.len()), (1, 32));
+        (opened, out[1])
+    };
+    assert_eq!(ask(b"https://claude.ai/login?a=1", true), (Some("https://claude.ai/login?a=1".into()), 1));
+    assert_eq!(ask(b"http://a.de", false), (Some("http://a.de".into()), 0));
+    let long = [b"https://a.de/".as_slice(), &[b'x'; 3000]].concat();
+    for bad in [b"file:///etc/passwd".as_slice(), b"claude://login", b"https:a.de", b"https://a.de/ --refresh x", b"https://a.de/\n", b"\xff", b"", &long] {
+        assert_eq!(ask(bad, true), (None, 0));
+    }
+    let short = [links::OPCODE, 0, 3, 0, 9, 0, 0, 0, b'h', 0, 0, 0];
+    assert_eq!(links::answer(7, &short, |_| unreachable!())[0], 0);
+}

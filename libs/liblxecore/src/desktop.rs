@@ -171,7 +171,8 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     if path_exists_no_follow(&stage) || fs::mkdir(&stage) != 0 {
         return false;
     }
-    let info = format!("id=org.lxe.{id}\nname={name}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\nlxe_desktop={id}\n");
+    let mut info = format!("id=org.lxe.{id}\nname={name}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\nlxe_desktop={id}\n");
+    info.push_str(&addresses::line(app));
     let ready = copy_file(LAUNCHER, &format!("{stage}/Launch"))
         && fs::write_bytes(&format!("{stage}/Info.conf"), info.as_bytes()).is_ok();
     if ready {
@@ -181,6 +182,7 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
         }
         if !path_exists_no_follow(&path) && fs::rename(&stage, &path) == 0 {
             println!("lxe: installed {}", path);
+            addresses::announce(&path, app);
             return true;
         }
     }
@@ -190,6 +192,8 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     let _ = fs::unlink(&stage);
     false
 }
+
+pub(crate) mod addresses;
 
 /// Applications made from desktop entries, as pairs of entry and bundle path.
 fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
@@ -243,6 +247,7 @@ pub(crate) fn unpublish(config: &LxeConfig, id: &str) -> bool {
         if fs::unlink(path) != 0 {
             return false;
         }
+        libopen::registry::refresh(path);
     }
     let registry = format!("{}/desktop-apps", config.db);
     let previous = fs::read_to_string(&registry).unwrap_or_default();
@@ -258,6 +263,7 @@ pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
     let Ok(items) = fs::read_dir(&source) else {
         return !path_exists_no_follow(&source);
     };
+    addresses::add_to_older(config);
     let registry = format!("{}/desktop-apps", config.db);
     let previous = fs::read_to_string(&registry).unwrap_or_default();
     let mut ids: Vec<String> = previous

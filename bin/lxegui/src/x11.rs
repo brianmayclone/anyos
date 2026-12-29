@@ -19,6 +19,7 @@ mod crossing;
 mod xi;
 mod drawable;
 mod keyring;
+mod links;
 mod glx;
 mod indirect;
 #[path = "x11/indirect/software.rs"]
@@ -2206,6 +2207,10 @@ impl Display {
             keyring::OPCODE => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 send(fd, &keyring::answer(seq, b, &self.program, &mut libkeyring::System))?;
+            }
+            links::OPCODE => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                send(fd, &links::answer(seq, b, super::open_page))?;
             }
             protocol::XINERAMA => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);

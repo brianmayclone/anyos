@@ -114,6 +114,7 @@ pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
         b"SYNC" if local => out[8..12].copy_from_slice(&[1, shared::SYNC, shared::SYNC_EVENT, shared::SYNC_ERROR]),
         b"XKEYBOARD" => out[8..12].copy_from_slice(&[1, xkb::OPCODE, xkb::EVENT, xkb::ERROR]),
         super::keyring::NAME => out[8..12].copy_from_slice(&[1, super::keyring::OPCODE, 0, 0]),
+        super::links::NAME => out[8..12].copy_from_slice(&[1, super::links::OPCODE, 0, 0]),
         shm::NAME => out[8..12].copy_from_slice(&[1, shm::OPCODE, shm::EVENT, shm::ERROR]),
         b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}

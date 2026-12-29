@@ -21,7 +21,8 @@ PARTS = (
     "System/share/lxe/vulkan/libvulkan_anyos.so",
     *(f"System/share/lxe/helpers/{name}" for name in (
         "lxe-user", "lxe-tray", "lxe-tray-session", "lxe-sound", "lxe-secrets", "lxe-grid", "libnss_lxe.so.2",
-        "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so")),
+        "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so",
+        "xdg-open", "anyos-browser.desktop", "mimeapps.list")),
     "System/bin/graphics-service",
     "System/mxe/bin/mxe-host",
     "System/share/axe/android.list",
