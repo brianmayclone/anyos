@@ -1084,3 +1084,17 @@ host clock. In the WAV file the first left-channel samples exceeding
 1,000 in absolute value were at indices 14,401 and 62,401, exactly one
 second apart in sample time. The trace cannot distinguish a startup
 timing error in the estimate from a playback delay.
+
+The trace now includes host timestamps and WAV file sizes. The tone
+estimate only uses observations that contain the entire first detected
+millisecond of sound. With the same setup, the next run recorded 4,800
+screen samples and all 12 pulses. The median was 6.30 ms and the first
+delay was 8.68 ms. Surf presented 360 frames and dropped none.
+
+Replaying that trace with the previous estimator gave a 6.42 ms median
+and the same first delay. In a separate host check, adding a synthetic
+44-byte header observation 200 ms before the first recorded size raised
+the old first estimate to 160.15 ms. The revised estimates stayed
+unchanged for all 12 pulses. This demonstrates sensitivity to early
+observations. The earlier 94 ms run did not record file sizes, so its
+cause remains unknown.

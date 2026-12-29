@@ -121,10 +121,11 @@ def tones(capture, sizes):
             quiet += 48
             continue
         if quiet > RATE // 2:
-            # The file grows in blocks. The earliest sight of nearby blocks,
-            # moved by their distance, tells when the sample came.
+            # Only extrapolate back from a write containing the detected
+            # millisecond. An earlier size may predate playback altogether.
             offset = 44 + at * 4
-            near = [t - (size - offset) / (RATE * 4) for t, size in sizes if abs(size - offset) < RATE * 2]
+            near = [t - (size - offset) / (RATE * 4) for t, size in sizes
+                    if 48 * 4 <= size - offset < RATE * 2]
             if near:
                 found.append(min(near))
         quiet = 0
@@ -161,7 +162,7 @@ def main():
         server.shutdown()
         heard = tones(args.audio_capture, sizes)
     if args.trace:
-        args.trace.write_text(json.dumps({"light": light, "heard": heard}))
+        args.trace.write_text(json.dumps({"light": light, "heard": heard, "sizes": sizes}))
     seen = pictures(light)
     print(f"{len(seen)} pictures, {len(heard)} tones, {len(sizes)} samples of the screen")
     distances = []
