@@ -83,6 +83,7 @@ pub(crate) type Key = (usize, String, u32);
 
 #[derive(Default)]
 pub(crate) struct Plan {
+    pub(crate) attachment_updates: Vec<(Key, u32)>,
     pub(crate) items: Vec<PlanItem>,
     /// Every message a rule matched, even if there was nothing left to do.
     pub(crate) matched: Vec<Key>,
@@ -129,7 +130,7 @@ fn facts_for(m: &MessageSummary, full: Option<&FullMessage>, raw: Option<&[u8]>,
     if let Some(full) = full {
         f.cc = full.cc.iter().map(|a| (a.name.clone(), a.address.clone())).collect();
         f.body = if full.text_body.is_empty() { full.html_body.clone() } else { full.text_body.clone() };
-        f.has_attachment |= !full.attachments.is_empty();
+        f.has_attachment = full.body_flags(m.flags) & FLAG_HAS_ATTACHMENT != 0;
         f.attach_count = Some(full.attachments.len() as u64);
         f.cc_count = Some(full.cc.len() as u64);
         f.text_len = Some(full.text_body.chars().count() as u64);
@@ -153,7 +154,7 @@ fn facts_for(m: &MessageSummary, full: Option<&FullMessage>, raw: Option<&[u8]>,
     f
 }
 
-/// Dry run: what would the rules do right now? Changes nothing.
+/// Plan without applying actions. Allowed body downloads populate the local cache.
 pub(crate) fn plan(
     base_dir: &str,
     rules: &[Rule],
@@ -199,6 +200,7 @@ pub(crate) fn plan(
             plan.report.checked += 1;
             let path = maildir::message_path(base_dir, &account.id, folder, m.uid);
             let mut raw = if need_full { maildir::load_message(&path) } else { None };
+            let mut full = raw.as_deref().map(crate::mail::mime::parse_message);
             if raw.is_none() && fetch_missing && fetched < MAX_BODY_FETCH {
                 let conn = fetcher.get_or_insert_with(|| {
                     crate::connect_imap_client(account).ok().and_then(|mut c| {
@@ -209,12 +211,16 @@ pub(crate) fn plan(
                 if let Some(c) = conn.as_mut() {
                     fetched += 1;
                     if let Ok(body) = c.fetch_body(m.uid) {
-                        maildir::save_message(&path, &body);
+                        let parsed = crate::message_source::cache_download(base_dir, &account.id, folder, m, &body);
+                        let flags = parsed.body_flags(m.flags);
+                        if flags != m.flags {
+                            plan.attachment_updates.push(((*ai, folder.clone(), m.uid), flags));
+                        }
+                        full = Some(parsed);
                         raw = Some(body);
                     }
                 }
             }
-            let full = raw.as_ref().map(|r| crate::mail::mime::parse_message(r));
             let facts = facts_for(m, full.as_ref(), raw.as_deref(), &now);
             let (acts, names, create) = actions_for(&active, &facts);
             if acts.is_empty() {
@@ -297,6 +303,7 @@ pub(crate) fn plan_all(base_dir: &str, rules: &[Rule], accounts: &[Account], kno
         let p = plan(base_dir, one, accounts, &targets, &excluded);
         prev_ok = p.report.skipped_rules.is_empty();
         all.report.skipped_rules.extend(p.report.skipped_rules);
+        all.attachment_updates.extend(p.attachment_updates);
         all.report.checked = all.report.checked.max(p.report.checked);
         all.report.matched += p.report.matched;
         for it in &p.items {

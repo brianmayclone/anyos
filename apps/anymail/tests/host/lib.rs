@@ -705,3 +705,29 @@ mod unified_tests {
         }
     }
 }
+
+#[test]
+fn downloaded_body_only_changes_its_own_attachment_bit() {
+    use message::{MessageSummary, FLAG_FLAGGED, FLAG_HAS_ATTACHMENT, FLAG_SEEN};
+    let mut rows = unified::collect(["one", "two"].into_iter(), |_| {
+        let mut row = MessageSummary::new();
+        row.uid = 42;
+        row.flags = FLAG_SEEN | FLAG_FLAGGED;
+        vec![row]
+    });
+    let mut source = rows[1].clone();
+    source.flags = 0;
+    let file = mime::parse_message(b"Content-Disposition: attachment; filename=x.txt\r\n\r\nX");
+    unified::apply_attachment(&mut rows, source.inbox_account.as_deref(), source.uid, file.body_flags(source.flags));
+    assert_eq!(rows[0].flags, FLAG_SEEN | FLAG_FLAGGED);
+    assert_eq!(rows[1].flags, FLAG_SEEN | FLAG_FLAGGED | FLAG_HAS_ATTACHMENT);
+    source.flags = FLAG_HAS_ATTACHMENT;
+    let broken = mime::parse_message(b"Content-Type: multipart/mixed; boundary=X\r\n\r\n--X");
+    unified::apply_attachment(&mut rows, source.inbox_account.as_deref(), source.uid, broken.body_flags(source.flags));
+    assert!(rows[1].has_attachment());
+    rows[1].inbox_account = None;
+    source.inbox_account = None;
+    let plain = mime::parse_message(b"Content-Type: text/plain\r\n\r\nText");
+    unified::apply_attachment(&mut rows, source.inbox_account.as_deref(), source.uid, plain.body_flags(source.flags));
+    assert_eq!(rows[1].flags, FLAG_SEEN | FLAG_FLAGGED);
+}

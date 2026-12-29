@@ -76,7 +76,10 @@ pub(crate) fn tick() {
     let raw = match maildir::load_message(&path) {
         Some(r) => r,
         None => match crate::fetch_body_on_demand(&account, &folder, uid) {
-            Some(r) => r,
+            Some(r) => {
+                maildir::save_message(&path, &r);
+                r
+            }
             None => return,
         },
     };

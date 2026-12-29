@@ -109,6 +109,13 @@ fn main() {
     stale.uid += 1;
     assert!(!maildir::update_attachment_flag(&base, accounts[0], "INBOX", &stale, &file));
     assert_eq!(maildir::load_index(&index(accounts[0]))[0].flags, FLAG_FLAGGED | FLAG_SEEN);
+    unified::apply_attachment(&mut rows, Some(accounts[0]), 42, file.body_flags(0));
+    for row in &rows {
+        let second = row.inbox_account.as_deref() == Some(accounts[1]);
+        assert_eq!(row.is_seen(), second);
+        assert!(row.is_flagged());
+        assert_eq!(row.has_attachment(), !second);
+    }
     anyos_std::println!("MAIL_ATTACHMENT_FLAGS_OK");
     anyos_std::println!("MAIL_UNIFIED_OK");
 }

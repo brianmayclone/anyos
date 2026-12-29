@@ -599,7 +599,7 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
 }
 
 /// Download a body that is not stored locally (headers-only accounts, or
-/// bodies removed by the storage limit) and keep it for next time.
+/// bodies removed by the storage limit). The caller handles caching.
 fn fetch_body_on_demand(account: &Account, folder: &str, uid: u32) -> Option<Vec<u8>> {
     if !account.is_imap() {
         return None;
@@ -609,9 +609,7 @@ fn fetch_body_on_demand(account: &Account, folder: &str, uid: u32) -> Option<Vec
     let ok = client.select(&account.remote_folder(folder)).is_ok();
     let body = if ok { client.fetch_body(uid).ok() } else { None };
     client.logout();
-    let body = body?;
-    maildir::save_message(&maildir::message_path(&app().base_dir, &account.id, folder, uid), &body);
-    Some(body)
+    body
 }
 
 /// Apply the offline limits (size, age) of every IMAP account.
@@ -1247,9 +1245,9 @@ fn load_folder_messages() {
 /// Parse the selected list entry again for use outside the preview pane.
 fn load_selected_full() -> Option<FullMessage> {
     let a = app();
-    let msg = a.messages.get(a.selected_msg_idx?)?;
-    let raw = message_source::bytes(a, msg)?;
-    Some(message_source::parse(&raw, msg))
+    let idx = a.selected_msg_idx?;
+    let raw = message_source::bytes(a, idx)?;
+    Some(message_source::parse(&raw, &a.messages[idx]))
 }
 
 /// Mailbox actions work on the list selection; refuse them while a message
@@ -1283,11 +1281,12 @@ fn on_message_selected(row: u32) {
 
     a.selected_msg_idx = Some(idx);
     ui::events::update_delete(a);
-    let msg = &a.messages[idx];
+    let had_attachment = a.messages[idx].has_attachment();
 
     // Load the full message for the preview pane.
     let pane = a.preview_pane;
-    if let Some(raw) = message_source::bytes(a, msg) {
+    if let Some(raw) = message_source::bytes(a, idx) {
+        let msg = &a.messages[idx];
         let full = message_source::parse(&raw, msg);
         ui::msgpane::show(pane, &full);
         if msg.size != raw.len() as u64 && !raw.is_empty() {
@@ -1299,6 +1298,7 @@ fn on_message_selected(row: u32) {
         }
         a.current_full_msg = Some(full);
     } else {
+        let msg = &a.messages[idx];
         ui::msgpane::show_preview_text(pane, &msg.from, &msg.subject, &msg.date, &msg.to, &msg.preview);
         a.current_full_msg = None;
     }
@@ -1307,6 +1307,8 @@ fn on_message_selected(row: u32) {
     // Mark as read if not already
     if !msg.is_seen() {
         mark_message_seen(idx);
+    } else if had_attachment != msg.has_attachment() {
+        refresh_grid();
     }
 }
 
@@ -1527,13 +1529,12 @@ fn on_archive() {
 fn export_selected_message() {
     let a = app();
     let Some(idx) = a.selected_msg_idx else { return };
-    let Some(msg) = a.messages.get(idx) else { return };
-    let raw = message_source::bytes(a, msg);
+    let raw = message_source::bytes(a, idx);
     let Some(raw) = raw else {
         set_status(anyos_std::i18n::t("Message body is not available."));
         return;
     };
-    let name = export_file_name(&msg.subject);
+    let name = export_file_name(&a.messages[idx].subject);
     if let Some(dest) = anyui::FileDialog::save_file(&name) {
         match anyos_std::fs::write_bytes(&dest, &raw) {
             Ok(_) => set_status(&format!("{} {}", anyos_std::i18n::t("Message exported to"), dest)),

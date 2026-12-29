@@ -50,6 +50,16 @@ pub fn sender<'a>(
     }
 }
 
+/// Keep local read and star changes when a body replaces a header hint.
+pub fn apply_attachment(rows: &mut [MessageSummary], owner: Option<&str>, uid: u32, flags: u32) {
+    use super::message::FLAG_HAS_ATTACHMENT;
+    for row in rows {
+        if row.uid == uid && row.inbox_account.as_deref() == owner {
+            row.flags = (row.flags & !FLAG_HAS_ATTACHMENT) | (flags & FLAG_HAS_ATTACHMENT);
+        }
+    }
+}
+
 pub fn selected_uids(rows: &[MessageSummary], indices: &[usize], account: &str) -> Vec<u32> {
     indices
         .iter()

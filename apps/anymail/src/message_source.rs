@@ -25,10 +25,34 @@ pub(crate) fn location<'a>(
     }
 }
 
-pub(crate) fn bytes(a: &AppState, msg: &MessageSummary) -> Option<Vec<u8>> {
+/// Use the stored MIME content for the index, before any display-only decryption.
+pub(crate) fn cache_download(
+    base: &str, account_id: &str, folder: &str, row: &MessageSummary, raw: &[u8],
+) -> FullMessage {
+    let full = crate::mail::mime::parse_message(raw);
+    maildir::save_message(&maildir::message_path(base, account_id, folder, row.uid), raw);
+    if full.body_flags(row.flags) != row.flags {
+        maildir::update_attachment_flag(base, account_id, folder, row, &full);
+    }
+    full
+}
+
+pub(crate) fn bytes(a: &mut AppState, idx: usize) -> Option<Vec<u8>> {
+    let msg = a.messages.get(idx)?;
     let (account, folder) = location(a, msg)?;
     let path = maildir::message_path(&a.base_dir, &account.id, folder, msg.uid);
-    maildir::load_message(&path).or_else(|| crate::fetch_body_on_demand(account, folder, msg.uid))
+    if let Some(raw) = maildir::load_message(&path) {
+        return Some(raw);
+    }
+    let raw = crate::fetch_body_on_demand(account, folder, msg.uid)?;
+    let full = cache_download(&a.base_dir, &account.id, folder, msg, &raw);
+    // Marking a message read can immediately save the whole folder again.
+    let flags = full.body_flags(msg.flags);
+    if flags != msg.flags {
+        unified::apply_attachment(&mut a.all_messages, msg.inbox_account.as_deref(), msg.uid, flags);
+        a.messages[idx].flags = flags;
+    }
+    Some(raw)
 }
 
 pub(crate) fn parse(raw: &[u8], row: &MessageSummary) -> FullMessage {
