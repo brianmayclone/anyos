@@ -319,13 +319,18 @@ pub fn get_current_buttons() -> MouseButtons {
     MOUSE_STATE.lock().buttons
 }
 
-/// Inject an absolute mouse position event (from VMMDev or USB tablet).
+/// USB pointers deliver wheel input separately.
+pub fn inject_absolute(x: i32, y: i32, buttons: MouseButtons) {
+    inject_absolute_with_wheel(x, y, buttons, 0);
+}
+
+/// Queue one absolute VMMouse packet under a single buffer lock.
 ///
 /// When buttons change, emits a MoveAbsolute event FIRST (for the position),
 /// then the ButtonDown/ButtonUp event with dx=0,dy=0. This is necessary because
 /// the compositor treats dx/dy in button events as relative deltas — absolute
 /// pixel coordinates would send the cursor flying off-screen.
-pub fn inject_absolute(x: i32, y: i32, buttons: MouseButtons) {
+pub(super) fn inject_absolute_with_wheel(x: i32, y: i32, buttons: MouseButtons, dz: i32) {
     static LOGGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if !LOGGED.swap(true, core::sync::atomic::Ordering::Relaxed) {
         crate::serial_verbose_println!("[mouse] inject_absolute first event: x={} y={}", x, y);
@@ -372,6 +377,19 @@ pub fn inject_absolute(x: i32, y: i32, buttons: MouseButtons) {
                 dz: 0,
                 buttons,
                 event_type: btn_event_type,
+                output_id: OUTPUT_AGNOSTIC,
+            });
+        }
+
+        // Input polling forwards only dz for Scroll. Publish the position first
+        // and give button transitions priority when the queue is nearly full.
+        if dz != 0 && buf.len() < 256 {
+            buf.push_back(MouseEvent {
+                dx: x,
+                dy: y,
+                dz,
+                buttons,
+                event_type: MouseEventType::Scroll,
                 output_id: OUTPUT_AGNOSTIC,
             });
         }

@@ -1377,12 +1377,12 @@ Function keys, brightness and sensors. Free source that may be ported. Not part 
 <a id="driver-input-vmmouse"></a>
 ### VMware absolute pointer
 
-QEMU x86-64 absolute pointer. In 0.6.8685 the window received the wheel before the move in both combined input cases.
+Absolute pointer coordinates on supported virtual machines. Host tests check absolute position before button transitions and wheel events in both directions. With one queue slot left only the position fits. In QEMU x86-64 on 0.6.8685 with this driver, the stock compositor still delivered both combined notches before motion. With the separate compositor change, all five moves preceded their notches, including both combined directions. No extra button events were observed.
 
 - **Models** `VMMouse`, `VMware`, `QEMU`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/vmmouse.rs](../kernel/src/drivers/input/vmmouse.rs)
-- **Evidence** [tests/compat/guest_wheel_order.py](../tests/compat/guest_wheel_order.py), [tests/compat/native_wheel.rs](../tests/compat/native_wheel.rs)
+- **Evidence** [kernel/src/drivers/input/mouse.rs](../kernel/src/drivers/input/mouse.rs), [tests/compat/guest_wheel_order.py](../tests/compat/guest_wheel_order.py), [tests/compat/native_wheel.rs](../tests/compat/native_wheel.rs), [tests/drivers/vmmouse.rs](../tests/drivers/vmmouse.rs)
 
 <a id="driver-free-uwacom"></a>
 ### Wacom tablets
