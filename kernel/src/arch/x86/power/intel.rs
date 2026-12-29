@@ -251,13 +251,18 @@ pub(super) fn apply_legacy_level(level: Level) -> bool {
     write_ratio(LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes()[level as usize])
 }
 
-/// A ratio chosen by the administrator, within what the processor states. Not
-/// with a list of the firmware, which may leave out values in between.
+/// A ratio chosen by the administrator
 pub(super) fn set_ratio(ratio: u8) -> bool {
-    let [lowest, _, top, _] = LEGACY_RATIOS.load(Ordering::Relaxed).to_le_bytes();
     LEGACY_PSTATE_OK.load(Ordering::Relaxed)
-        && LEGACY_SHIFT.load(Ordering::Relaxed) != 0
-        && (lowest..=top).contains(&ratio) && write_ratio(ratio)
+        && may_set(ratio, LEGACY_RATIOS.load(Ordering::Relaxed), LEGACY_SHIFT.load(Ordering::Relaxed))
+        && write_ratio(ratio)
+}
+
+/// Within what the processor states. Not with a list of the firmware (shift
+/// 0), which may leave out values in between.
+fn may_set(ratio: u8, ratios: u32, shift: u32) -> bool {
+    let [lowest, _, top, _] = ratios.to_le_bytes();
+    shift != 0 && (lowest..=top).contains(&ratio)
 }
 
 fn write_ratio(ratio: u8) -> bool {
@@ -296,6 +301,10 @@ pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 0), Some([12, 26, 26]), "no turbo");
     ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 20), Some([12, 26, 26]), "turbo below base");
     ctx.expect_eq(legacy_ratios(0, 0x21), None, "no statement");
+    let ratios = u32::from_le_bytes([12, 26, 33, 0]);
+    ctx.expect_eq([11, 12, 20, 33, 34].map(|r| may_set(r, ratios, 8)), [false, true, true, true, false], "by hand");
+    ctx.expect_eq([9, 10, 20, 21].map(|r| may_set(r, u32::from_le_bytes([9, 20, 21, 0]), 0)), [false; 4],
+        "by hand with a list");
     ctx.expect_eq(legacy_ratios(0x1A00, 0x21), None, "no lowest");
     ctx.expect_eq(legacy_ratios(0x1B00_0000_1A00, 0x21), None, "lowest above base");
 }
