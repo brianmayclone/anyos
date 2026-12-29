@@ -50,6 +50,14 @@ static DRIVER: Mutex<Option<Box<dyn NetworkDriver>>> = Mutex::new(None);
 static RECEIVED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 static BUS: Mutex<()> = Mutex::new(());
 
+mod task {
+    pub mod scheduler {
+        pub fn current_tid() -> u32 {
+            1
+        }
+    }
+}
+
 mod memory {
     pub use crate::address;
     pub const FRAME_SIZE: usize = 4096;
