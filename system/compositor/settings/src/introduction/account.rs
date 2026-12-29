@@ -1,6 +1,6 @@
 //! "Your account", the last page of the guided start before the first sign-in.
 //! It makes an administrator and hands over what was entered before.
-use super::{intro, label, W};
+use super::{intro, label, page_width};
 use alloc::string::String;
 use anyos_std::{account_name as names, i18n::t, process, users};
 use libanyui_client as ui;
@@ -12,8 +12,6 @@ const SHORTEST: usize = 4;
 /// Bytes a password can have
 const LONGEST: usize = 64;
 const LEFT: i32 = 60;
-const WIDE: u32 = W - 2 * LEFT as u32;
-const HALF: u32 = (WIDE - 16) / 2;
 
 /// What was typed, without the password. It stays when the page is left.
 #[derive(Default)]
@@ -70,12 +68,14 @@ fn taken(name: &str) -> bool {
 pub fn build(page: &ui::View, draft: &Draft) -> Form {
     let tc = ui::theme::colors();
     if let Some(image) = crate::layout::symbol("user", 52) {
-        image.set_position((W as i32 - 52) / 2, 30);
+        image.set_position((page_width() as i32 - 52) / 2, 30);
         page.add(&image);
     }
     label(page, t("Your account"), 92, 34, 24, tc.text).set_font(1);
     label(page, t("You sign in with it and manage this computer."), 130, 22, 14, tc.text_secondary);
-    let right = LEFT + HALF as i32 + 16;
+    let wide = page_width() - 2 * LEFT as u32;
+    let half = (wide - 16) / 2;
+    let right = LEFT + half as i32 + 16;
     let field = |title: &str, x: i32, y: i32, w: u32, start: &str, most: u32| {
         let title = label(page, t(title), 0, 18, 13, tc.text_secondary);
         title.set_position(x + 2, y);
@@ -90,12 +90,12 @@ pub fn build(page: &ui::View, draft: &Draft) -> Form {
         page.add(&field);
         field
     };
-    let first = field("First name", LEFT, 172, HALF, &draft.first, 31);
-    let last = field("Last name", right, 172, HALF, &draft.last, 31);
-    let name = field("User name", LEFT, 236, WIDE, &draft.name, names::NAME_MAX as u32);
-    let password = field("Password", LEFT, 300, HALF, "", LONGEST as u32);
-    let again = field("Confirm password", right, 300, HALF, "", LONGEST as u32);
-    let hint = field("Password hint (optional)", LEFT, 364, WIDE, &draft.hint, 60);
+    let first = field("First name", LEFT, 172, half, &draft.first, 31);
+    let last = field("Last name", right, 172, half, &draft.last, 31);
+    let name = field("User name", LEFT, 236, wide, &draft.name, names::NAME_MAX as u32);
+    let password = field("Password", LEFT, 300, half, "", LONGEST as u32);
+    let again = field("Confirm password", right, 300, half, "", LONGEST as u32);
+    let hint = field("Password hint (optional)", LEFT, 364, wide, &draft.hint, 60);
     hint.set_placeholder(t("Shown after a wrong password"));
     for field in [&password, &again] {
         field.set_password_mode(true);

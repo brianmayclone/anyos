@@ -15,13 +15,16 @@ use libwifipanel::{self as wireless, View as Step, Wireless};
 /// The list scrolls by itself.
 const ROWS: usize = usize::MAX;
 
-const W: u32 = 560;
+/// The width of the pages, less on a small screen, see `page_width`
+const WIDEST: u32 = 560;
 const H: u32 = 580;
 /// The buttons below the page
 const FOOT: u32 = 66;
 const PAGE: u32 = H - FOOT;
 /// Room for the scroll bar on a low screen
 const BAR: u32 = 14;
+/// Two controls side by side need this.
+const NARROWEST: u32 = 440;
 const HERO: u32 = 200;
 const BODY: u32 = HERO + 96;
 
@@ -66,6 +69,13 @@ struct Intro {
     account: Option<u16>,
 }
 static mut INTRO: Option<Intro> = None;
+
+/// The width of the pages. With a large scale a whole one does not fit.
+fn page_width() -> u32 {
+    let screen = ui::work_area().2;
+    if screen < WIDEST + BAR { screen.saturating_sub(BAR).max(NARROWEST) } else { WIDEST }
+}
+
 fn intro() -> Option<&'static mut Intro> {
     unsafe { (*core::ptr::addr_of_mut!(INTRO)).as_mut() }
 }
@@ -95,7 +105,7 @@ pub fn run(first: bool) -> Option<u16> {
     // With a large scale the buttons stay in view and the page scrolls.
     let height = H.min(ui::work_area().3).max(FOOT + 200);
     let foot = (height - FOOT) as i32;
-    let width = if height < H { W + BAR } else { W };
+    let width = if height < H { page_width() + BAR } else { page_width() };
     let win = ui::Window::new_with_flags(t("Welcome to anyOS"), -1, -1, width, height, flags);
     let scroll = ui::ScrollView::new();
     scroll.set_position(0, 0);
@@ -103,7 +113,7 @@ pub fn run(first: bool) -> Option<u16> {
     win.add(&scroll);
     let page = ui::View::new();
     page.set_position(0, 0);
-    page.set_size(W, PAGE);
+    page.set_size(page_width(), PAGE);
     scroll.add(&page);
     let link = || {
         let link = ui::LinkLabel::new("");
@@ -241,7 +251,7 @@ fn show(kind: Transition) {
 fn label(parent: &ui::View, text: &str, y: u32, h: u32, size: u32, color: u32) -> ui::Label {
     let label = ui::Label::new(text);
     label.set_position(24, y as i32);
-    label.set_size(W - 48, h);
+    label.set_size(page_width() - 48, h);
     label.set_font_size(size);
     label.set_text_align(ui::TEXT_ALIGN_CENTER);
     label.set_text_color(color);
@@ -252,7 +262,7 @@ fn label(parent: &ui::View, text: &str, y: u32, h: u32, size: u32, color: u32) -
 /// Picture, title and explanation, the same on every page. Returns the note.
 fn heading(page: &ui::View, picture: &[u8], height: u32, title: &str, note: &str) -> ui::Label {
     let tc = ui::theme::colors();
-    let hero = ui::ImageView::new(W, height);
+    let hero = ui::ImageView::new(page_width(), height);
     hero.set_position(0, 0);
     // Generated at twice the size, see `assets/icons/scenes`.
     if let Some(picture) = ui::Icon::from_bytes(picture) {
@@ -308,7 +318,7 @@ fn build() {
                 field.set_password_mode(true);
                 field.set_max_length(64);
                 field.set_placeholder(t("Password"));
-                field.set_position((W as i32 - 320) / 2, BODY as i32 + 18);
+                field.set_position((page_width() as i32 - 320) / 2, BODY as i32 + 18);
                 field.set_size(320, 34);
                 field.set_font_size(15);
                 field.on_submit(|_| join());
@@ -321,7 +331,7 @@ fn build() {
                     t("Choose a Wi-Fi network"), "");
                 let scroll = ui::ScrollView::new();
                 scroll.set_position(0, BODY as i32 - 4);
-                scroll.set_size(W, PAGE - BODY - 4);
+                scroll.set_size(page_width(), PAGE - BODY - 4);
                 i.page.add(&scroll);
                 let panel = ui::View::new();
                 panel.set_dock(ui::DOCK_TOP);
@@ -329,7 +339,7 @@ fn build() {
                 scroll.add(&panel);
                 let ring = ui::Spinner::new();
                 ring.set_size(28, 28);
-                ring.set_position((W as i32 - 28) / 2, BODY as i32 + 60);
+                ring.set_position((page_width() as i32 - 28) / 2, BODY as i32 + 60);
                 ring.set_progress(None);
                 i.page.add(&ring);
                 i.ring = Some(ring);
@@ -352,10 +362,10 @@ fn build() {
     let back = i.seen.len() > 1 && !i.seen[..i.seen.len() - 1].ends_with(&[Page::Drivers])
         && i.current != Page::Drivers;
     for (link, text, right) in [(&i.back, t("Back"), false), (&i.skip, t("Skip"), true)] {
-        let width = ui::measure_text(text, 0, 14).0 + 4;
+        let wide = ui::measure_text(text, 0, 14).0 + 4;
         link.set_text(text);
-        link.set_size(width, 22);
-        link.set_position(if right { (W - 24 - width) as i32 } else { 24 }, i.foot + 21);
+        link.set_size(wide, 22);
+        link.set_position(if right { (page_width() - 24 - wide) as i32 } else { 24 }, i.foot + 21);
     }
     i.skip.set_visible(skip);
     i.back.set_visible(back);
@@ -384,7 +394,7 @@ fn networks() {
         }
         let row = ui::View::new();
         row.set_dock(ui::DOCK_TOP);
-        row.set_size(W - 48, 44);
+        row.set_size(page_width() - 48, 44);
         list.add(&row);
         let usable = wireless::wifi_supports(ap.security);
         if let Some(image) = layout::symbol("wifi", 22) {
@@ -402,7 +412,7 @@ fn networks() {
             label
         };
         let name = String::from_utf8_lossy(wireless::name(ap));
-        text(&name, 52, 270, ui::TEXT_ALIGN_LEFT, if usable { tc.text } else { tc.text_disabled });
+        text(&name, 52, page_width() - 310, ui::TEXT_ALIGN_LEFT, if usable { tc.text } else { tc.text_disabled });
         let joining = i.joining.as_ref().is_some_and(|j| wireless::same(j, ap));
         let state = if i.wifi.current(ap) {
             t("Connected")
@@ -416,12 +426,12 @@ fn networks() {
             ""
         };
         let current = i.wifi.current(ap);
-        let state = text(state, 306, 172, ui::TEXT_ALIGN_RIGHT, if current { tc.text } else { tc.text_secondary });
+        let state = text(state, page_width() as i32 - 254, 172, ui::TEXT_ALIGN_RIGHT, if current { tc.text } else { tc.text_secondary });
         state.set_mark(if current { ui::Mark::Success } else { ui::Mark::None });
         if usable && !connected && i.joining.is_none() {
             let hit = ui::Label::new("");
             hit.set_position(0, 0);
-            hit.set_size(W - 48, 44);
+            hit.set_size(page_width() - 48, 44);
             hit.on_click(move |_| choose(n));
             row.add(&hit);
         }
@@ -529,7 +539,7 @@ fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
     time.set_font(2);
     let lists = alloc::rc::Rc::new(core::cell::Cell::new(None));
     let shown = lists.clone();
-    let map = Map::new(page, W, MAP, move |id| {
+    let map = Map::new(page, page_width(), MAP, move |id| {
         time.set_text(&zone_picker::time_text());
         if let Some(lists) = shown.get() {
             zone_picker::show(lists, id);
@@ -545,14 +555,15 @@ fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
     lists.set(built);
     let Some((area, city)) = built else { return (time, map) };
     for (n, (title, list)) in [("Time zone", area), ("City", city)].into_iter().enumerate() {
-        let x = 44 + n as i32 * 242;
+        let wide = (page_width() - 100) / 2;
+        let x = 44 + n as i32 * (wide as i32 + 12);
         let y = MAP as i32 + 150;
         let title = label(page, t(title), 0, 20, 13, tc.text_secondary);
         title.set_position(x + 2, y);
-        title.set_size(228, 20);
+        title.set_size(wide - 2, 20);
         title.set_text_align(ui::TEXT_ALIGN_LEFT);
         list.set_position(x, y + 24);
-        list.set_size(230, 32);
+        list.set_size(wide, 32);
         page.add(&list);
     }
     (time, map)
@@ -563,40 +574,41 @@ fn appearance(page: &ui::View) {
     let light = ui::theme::is_light();
     label(page, t("Choose your look"), 84, 34, 24, tc.text).set_font(1);
     label(page, t("You can change it at any time in Settings under Display."), 122, 22, 14, tc.text_secondary);
-    const PICTURE: (u32, u32) = (220, 142);
+    let wide = (page_width() - 120) / 2;
+    let size = (wide, wide * 142 / 220);
     let looks: [(&str, &[u8], bool); 2] = [
         ("Light", include_bytes!("introduction/look-light.png"), true),
         ("Dark", include_bytes!("introduction/look-dark.png"), false),
     ];
     for (n, (name, picture, value)) in looks.into_iter().enumerate() {
-        let x = 44 + n as i32 * 252;
+        let x = 44 + n as i32 * (wide as i32 + 32);
         let chosen = value == light;
         // A ring around the chosen picture
         let ring = ui::View::new();
         ring.set_position(x - 5, 203);
-        ring.set_size(PICTURE.0 + 10, PICTURE.1 + 10);
+        ring.set_size(size.0 + 10, size.1 + 10);
         ring.set_style(ui::STYLE_RADIUS, 14);
         ring.set_color(if chosen { tc.accent } else { tc.window_bg });
         page.add(&ring);
         let gap = ui::View::new();
         gap.set_position(x - 2, 206);
-        gap.set_size(PICTURE.0 + 4, PICTURE.1 + 4);
+        gap.set_size(size.0 + 4, size.1 + 4);
         gap.set_style(ui::STYLE_RADIUS, 12);
         gap.set_color(tc.window_bg);
         page.add(&gap);
-        let image = ui::ImageView::new(PICTURE.0, PICTURE.1);
+        let image = ui::ImageView::new(size.0, size.1);
         image.set_position(x, 208);
         if let Some(picture) = ui::Icon::from_bytes(picture) {
             picture.apply_to(&image);
         }
         image.set_scale_mode(ui::SCALE_STRETCH);
         page.add(&image);
-        let name = label(page, t(name), 366, 24, 15, if chosen { tc.text } else { tc.text_secondary });
-        name.set_position(x, 366);
-        name.set_size(PICTURE.0, 24);
+        let name = label(page, t(name), 224 + size.1, 24, 15, if chosen { tc.text } else { tc.text_secondary });
+        name.set_position(x, 224 + size.1 as i32);
+        name.set_size(size.0, 24);
         let hit = ui::Label::new("");
         hit.set_position(x, 208);
-        hit.set_size(PICTURE.0, 182);
+        hit.set_size(size.0, size.1 + 40);
         hit.on_click(move |_| {
             if ui::theme::is_light() != value {
                 if let Some(i) = intro() {
