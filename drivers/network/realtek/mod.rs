@@ -45,6 +45,14 @@ struct Device {
 }
 
 impl Device {
+    /// Frames wait in the ring.
+    fn send(&mut self) {
+        match self.chip {
+            Chip::Gigabit(_) => gigabit::Chip::send(&mut self.regs),
+            Chip::Multigig(_) => multigig::Chip::send(&mut self.regs),
+        }
+    }
+
     fn start(&mut self) -> bus::Result<()> {
         let (rx, tx) = self.rings.bases();
         self.mac = match self.chip {
@@ -211,15 +219,17 @@ impl super::NetworkDriver for Handle {
         if !d.rings.transmit(data) {
             return false;
         }
-        match d.chip {
-            Chip::Gigabit(_) => gigabit::Chip::send(&mut d.regs),
-            Chip::Multigig(_) => multigig::Chip::send(&mut d.regs),
-        }
+        d.send();
         true
     }
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
         if let Some(d) = self.0.device.lock().as_mut() {
             d.rings.poll(out);
+            // A chip that just finished may miss the request for the next
+            // frame, and then waits for one more that never comes.
+            if d.rings.unsent() {
+                d.send();
+            }
         }
     }
     fn get_mac(&self) -> [u8; 6] {

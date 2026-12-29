@@ -67,6 +67,12 @@ impl Rings {
         (count(&|i| self.rx_field(i, self.layout.rx_status), false), count(&|i| self.tx_field(i, 0), true))
     }
 
+    /// The chip has not taken the newest frame yet.
+    pub fn unsent(&self) -> bool {
+        let newest = (self.tx_next + COUNT - 1) % COUNT;
+        unsafe { self.tx_field(newest, 0).read_volatile() & OWN != 0 }
+    }
+
     pub fn transmit(&mut self, data: &[u8]) -> bool {
         if data.is_empty() || data.len() > 1536 {
             return false;

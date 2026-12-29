@@ -64,11 +64,17 @@ mod network {
                         assert!(!r.transmit(&data));
                         *status = last;
                     }
-                    assert!(r.transmit(&data));
+                    assert!(r.transmit(&data) && r.unsent());
                     assert_eq!(*status, layout::OWN | layout::TX_WHOLE | last | 60);
                     let address = *word(tx, i * l.tx_size + 8).cast::<u64>();
                     let sent = std::slice::from_raw_parts(address as *const u8, 60);
                     assert_eq!((&sent[..40], &sent[40..]), (&data[..], &[0; 20][..]));
+                    // The chip sends it. If the entry is used again, it waits for the check above.
+                    *status = last;
+                    assert!(!r.unsent());
+                    if turn + 128 < 300 {
+                        *status = layout::OWN | last;
+                    }
 
                     let status = word(rx, i * l.rx_size + l.rx_status);
                     let address = word(rx, i * l.rx_size + l.rx_address).cast::<u64>();
@@ -416,6 +422,18 @@ fn a_working_link_is_left_alone() {
     m.behind.insert((Space::Port, 0), 0x1140);
     gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
     assert!(!m.writes.iter().any(|w| (w.0, w.1) == (Space::Port, 0)));
+}
+
+#[test]
+fn newer_gigabit_chips_do_not_sleep_on_the_link() {
+    for version in [0x4c00_0000, 0x5000_0000, 0x5400_0000, 0x5c80_0000] {
+        let mut m = Model::new(version, false);
+        (m.regs[0x53], m.regs[0x56]) = (0x90, 0x03);
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        // Only these two bits, whatever else the chip has there
+        assert_eq!((m.read8(0x53) & 0xd0, m.read8(0x56)), (0x10, 0x02), "{version:x}");
+        assert_eq!(m.read8(0x50) & 0xc0, 0, "settings left open");
+    }
 }
 
 #[test]

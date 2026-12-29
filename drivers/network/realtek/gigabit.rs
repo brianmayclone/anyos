@@ -21,6 +21,7 @@ const LISTS: u32 = 0xd2;
 const FIFO: u32 = 0xd3;
 const CONFIG2: u32 = 0x53;
 const CONFIG3: u32 = 0x54;
+const CONFIG5: u32 = 0x56;
 const LEDS: u32 = 0x1b;
 const BUSY: u32 = 1 << 31;
 /// The firmware holds the chip to manage or wake the computer.
@@ -214,6 +215,9 @@ impl Chip {
         bus.change8(LOCK, 0, UNLOCKED);
         // Do not sleep deeply while no cable is connected.
         bus.change8(CONFIG3, 0x01, 0);
+        // Nor on the PCI Express link, as the multi-gigabit chips.
+        bus.change8(CONFIG2, 0x80, 0);
+        bus.change8(CONFIG5, 0x01, 0);
         if !self.managed {
             bus.change8(CONFIG2, 0, 0x20);
         }
