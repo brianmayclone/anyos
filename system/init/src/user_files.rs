@@ -169,11 +169,26 @@ pub fn take_over(recovering: bool, status: impl Fn(&str)) {
     status("Preparing your files…");
     let places = Places { linux: "/System/var/lxe/rootfs", windows: "/System/var/wxe/drive_c" };
     let outcome = libusermove::run(&System, &places, &people);
-    if outcome.moved != 0 {
-        fs::sync();
+    if outcome.moved == 0 && outcome.left.is_empty() {
+        return;
     }
-    println!(
-        "init: files of users: {} moved, {} left, {} folders of unknown owners, {} ms",
-        outcome.moved, outcome.left.len(), outcome.aside.len(), anyos_std::sys::uptime_ms().wrapping_sub(start)
-    );
+    let took = anyos_std::sys::uptime_ms().wrapping_sub(start);
+    println!("init: files of users: {} moved, {} left, {} ms", outcome.moved, outcome.left.len(), took);
+    report(&outcome, took);
+    fs::sync();
+}
+
+/// Where the last run left something, for the administrator only.
+const REPORT: &str = "/System/logs/user-files.log";
+
+fn report(outcome: &libusermove::Outcome, took: u32) {
+    let mut text = format!("moved {}\nleft {}\nmilliseconds {}\n", outcome.moved, outcome.left.len(), took);
+    for (what, paths) in [("still at", &outcome.left), ("unknown owner", &outcome.aside)] {
+        // One broken folder can have very many files.
+        paths.iter().take(1000).for_each(|path| text.push_str(&format!("{what}: {path}\n")));
+    }
+    let _ = fs::mkdir("/System/logs");
+    if !System.write(REPORT, &text, 0) {
+        println!("init: cannot write {}", REPORT);
+    }
 }
