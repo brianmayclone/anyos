@@ -86,6 +86,15 @@ static unsigned keys(HWND edit) {
             }
             ++count;
         }
+        if (m.message == WM_CHAR) {
+            if (m.wParam != 'k') OutputDebugStringA("CHAR_OTHER_VALUE\n");
+            else if (m.hwnd == edit) OutputDebugStringA("CHAR_EDIT\n");
+            else if (m.hwnd == popup) OutputDebugStringA("CHAR_POPUP\n");
+            else OutputDebugStringA("CHAR_OTHER_TARGET\n");
+        }
+#ifdef FOCUS_TRANSLATE
+        TranslateMessage(&m);
+#endif
         DispatchMessageW(&m);
     } while (!count || GetTickCount() - first < 750);
     CHECK(GetFocus() == edit);

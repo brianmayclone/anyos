@@ -168,6 +168,29 @@ thread. The trace covers messages removed by the program, leaving the
 internal handling of key down open. A 508 ms desktop stall preceded both
 launches.
 
+### EDIT with and without TranslateMessage
+
+For #2650, repeat the single-thread test in a fresh guest with both
+modes. Only the second pair imports and calls `TranslateMessage` before
+each dispatch. Both log any `WM_CHAR` removed by the message pump.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh edit32.exe edit64.exe focus-keys
+bash tests/compat/build-pe-child-thread.sh trans32.exe trans64.exe focus-translate
+```
+
+| WXE on clean 0.6.8375 | TranslateMessage | K messages removed | WM_CHAR observed | Edit text | Exit |
+| --- | --- | --- | --- | --- | ---: |
+| PE32+ | No | Popup key up only | None | k | 7 |
+| PE32+ | Yes | Popup key up only | None | k | 7 |
+| PE32 | No | Popup key up only | None | k | 7 |
+| PE32 | Yes | Popup key up only | None | k | 7 |
+
+The offline run on `6fe6ecbe7f40` used the same 50 ms key press and
+750 ms observation window in all four cases. A 443 ms desktop stall
+preceded the first launch. These results cover WXE only. The message
+pump cannot identify where the edit processed the character internally.
+
 ### Moving focus without keyboard input
 
 Build with

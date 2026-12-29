@@ -308,7 +308,9 @@ on 0.6.8375 the Win64 observer saw the active popup but read null focus
 twice. The owner received all three key pairs. PE32 and both edit
 controls failed before attachment (#1110). A separate [single-thread test](wxe/ui.md#key-messages-with-a-focused-edit-control)
 read back a lowercase k in the edit on both widths. The only K message
-removed from each queue was key up for the popup. When the owner
+removed from each queue was key up for the popup.
+[With and without TranslateMessage](wxe/ui.md#edit-with-and-without-translatemessage)
+both widths repeated this result with no WM_CHAR observed (#2650). When the owner
 [moved focus between two edits](wxe/ui.md#moving-focus-without-keyboard-input)
 without typing, the attached observer read null focus for both edits on
 PE32 and PE32+.

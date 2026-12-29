@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|clipboard|focus|focus-edit|focus-keys|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|clipboard|focus|focus-edit|focus-keys|focus-translate|focus-switch|sibling|raise|divide|tray|tray-divide|tray-click]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
@@ -9,6 +9,7 @@ case ${3:-destruction} in
     creation) probe=windows_child_thread_create.c ;;
     clipboard) probe=windows_clipboard_thread.c ;;
     focus-switch) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_SWITCH) ;;
+    focus-translate) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_KEYS -DFOCUS_TRANSLATE) ;;
     focus-keys) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT -DFOCUS_KEYS) ;;
     focus-edit) probe=windows_thread_focus.c; defines=(-DFOCUS_EDIT) ;;
     focus) probe=windows_thread_focus.c ;;
@@ -41,7 +42,7 @@ if [[ $probe == windows_clipboard_thread.c ]]; then
 fi
 if [[ $probe == windows_thread_focus.c ]]; then
     printf "%s\n" Sleep@4 WaitForSingleObject@8 GetExitCodeThread@8 OutputDebugStringA@4 >>"$tmp/kernel32.def"
-    printf "%s\n" GetWindowTextW@12 SetFocus@4 GetFocus@0 SetActiveWindow@4 GetActiveWindow@0 AttachThreadInput@12 ShowWindow@8 >>"$tmp/user32.def"
+    printf "%s\n" TranslateMessage@4 GetWindowTextW@12 SetFocus@4 GetFocus@0 SetActiveWindow@4 GetActiveWindow@0 AttachThreadInput@12 ShowWindow@8 >>"$tmp/user32.def"
 fi
 if [[ $probe == windows_ui_sibling.c ]]; then
     printf '%s\n' Sleep@4 WaitForSingleObject@8 GetExitCodeThread@8 OutputDebugStringA@4 >>"$tmp/kernel32.def"

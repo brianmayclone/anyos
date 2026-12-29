@@ -10,7 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Added a [Win64 WGL screen check](docs/wxe/ui.md#first-wgl-swap-after-entering-fullscreen) that shows the first fullscreen swap at the old window size with softpipe (#1330).
 
-- A [Windows input test](docs/wxe/ui.md#keyboard-focus-on-attached-threads) found that a second thread on both PE32 and PE32+ can see the active window but read null keyboard focus after attaching its input queue (#1110). A separate test found that typing K into an edit control updated its text while the program saw only key up for the parent window.
+- A [Windows input test](docs/wxe/ui.md#keyboard-focus-on-attached-threads) found that a second thread on both PE32 and PE32+ can see the active window but read null keyboard focus after attaching its input queue (#1110). A separate test found that typing K into an edit control updated its text while the program saw only key up for the parent window, with or without TranslateMessage (#2650).
 
 - anyMail applies read and star changes together for IMAP rules and stops undoing a rule if the server rejects those changes (#2648).
 
