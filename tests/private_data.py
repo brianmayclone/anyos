@@ -28,7 +28,8 @@ def pack(name, content):
 def zipped(content):
     raw = io.BytesIO()
     with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("inner", content)
+        # A fixed date. At a few times of day the clock spelled the short word.
+        archive.writestr(zipfile.ZipInfo("inner"), content, zipfile.ZIP_DEFLATED)
     return raw.getvalue()
 
 
