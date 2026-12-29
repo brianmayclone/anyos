@@ -163,6 +163,11 @@ fn test_wait_progress(ctx: &mut TestContext) {
         crate::drivers::serial::kunit_emergency_message(),
         "serial output goes on after an emergency message",
     );
+    #[cfg(target_arch = "x86_64")]
+    ctx.expect_true(
+        crate::drivers::serial::kunit_flush(),
+        "waiting output goes out before the report of a crash in the kernel",
+    );
 }
 
 fn test_nested_interrupt_state(ctx: &mut TestContext) {

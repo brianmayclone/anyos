@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 
 PIPE_BYTES = 1 << 20
+# A test sets this to read as slowly as a busy PC. It returns how much to read.
+pace = None
 
 
 def elapsed_ns(log: bytes, timings: list[tuple[int, int]], start_end: int, finish_end: int) -> int:
@@ -53,7 +55,7 @@ def _receive(pipe, blocks, stop, timings):
     while True:
         ended = stop.is_set()
         if select.select([pipe], [], [], 0 if ended else .1)[0]:
-            data = os.read(pipe, PIPE_BYTES)
+            data = os.read(pipe, pace() if pace else PIPE_BYTES)
             if timings is not None:
                 position += len(data)
                 timings.append((position, time.monotonic_ns()))

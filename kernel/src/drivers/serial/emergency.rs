@@ -102,41 +102,73 @@ fn pause_consumer() -> bool {
     false
 }
 
-/// Flush the async TX buffer by draining all pending bytes directly to the UART.
-/// Switches to blocking TX so subsequent output is serialized without interleaving.
-/// Also force-releases the output lock if held by another CPU that may have crashed.
-///
-/// Call this before printing crash reports or other critical diagnostic output.
+/// For a fault inside the kernel, before its report: write what still waits, and
+/// from now on everything directly. Its processor may hold locks, and nothing
+/// may start the queue again. A program that crashed needs none of this.
 #[cfg(target_arch = "x86_64")]
 pub fn flush_blocking() {
-    // Disable async TX so new writes go directly to UART
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    // Two that empty the queue at once would mix up the letters. The other one
+    // gives way after a few bytes, unless it stands still. If two processors
+    // report a fault at the same moment, the second does not wait, and letters
+    // can still change places. That is better than a report that never comes.
+    EMERGENCIES.fetch_add(1, Ordering::SeqCst);
+    let owns = pause_consumer();
     ASYNC_TX.store(false, Ordering::Release);
 
-    // Force-release the output lock — the previous holder may have crashed
+    // The holder of the lock may have crashed.
     OUTPUT_LOCK_CPU.store(0xFF, Ordering::Release);
     OUTPUT_LOCK.store(false, Ordering::Release);
 
-    // Drain whatever is still in the TX ring buffer
-    while let Some(b) = tx_pop() {
-        unsafe {
-            while inb(COM1 + 5) & 0x20 == 0 {
-                core::hint::spin_loop();
-            }
-            outb(COM1, b);
-        }
+    while let Some(byte) = tx_pop() {
+        // SAFETY: the port is there, or nothing would be in the queue.
+        unsafe { uart_direct_write_byte(byte) };
     }
-
-    // Disable THRE interrupt — no more async sends
-    unsafe {
-        let ier = inb(COM1 + 1);
-        outb(COM1 + 1, ier & !0x02);
+    // SAFETY: as above. No interrupt has to ask for more bytes.
+    unsafe { outb(COM1 + 1, inb(COM1 + 1) & !0x02) };
+    if owns {
+        DRAIN_STATE.store(DRAIN_IDLE, Ordering::Release);
     }
+    EMERGENCIES.fetch_sub(1, Ordering::SeqCst);
+    crate::arch::hal::restore_interrupt_state(flags);
 }
 
 #[cfg(target_arch = "aarch64")]
 pub fn flush_blocking() {
     OUTPUT_LOCK_CPU.store(0xFF, Ordering::Release);
     OUTPUT_LOCK.store(false, Ordering::Release);
+}
+
+/// What waits goes out before a report from inside the kernel, also when the
+/// consumer stands still, and the queue can be used again.
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn kunit_flush() -> bool {
+    if !ASYNC_TX.load(Ordering::Acquire) {
+        return true;
+    }
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    let mut good = true;
+    for still in [false, true] {
+        for _ in 0..50_000_000u32 {
+            if DRAIN_STATE.load(Ordering::Acquire) == DRAIN_IDLE {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if still {
+            DRAIN_STATE.store(DRAIN_ACTIVE, Ordering::Release);
+        }
+        crate::serial_println!("serial: this line goes out before the report");
+        flush_blocking();
+        good &= TX_HEAD.load(Ordering::Acquire) == TX_TAIL.load(Ordering::Acquire);
+        good &= !ASYNC_TX.load(Ordering::Acquire) && EMERGENCIES.load(Ordering::SeqCst) == 0;
+        // Taken over from one that stands still, it stays with that one.
+        good &= (DRAIN_STATE.load(Ordering::Acquire) != DRAIN_IDLE) == still;
+        DRAIN_STATE.store(DRAIN_IDLE, Ordering::Release);
+        ASYNC_TX.store(true, Ordering::Release);
+    }
+    crate::arch::hal::restore_interrupt_state(flags);
+    good
 }
 
 /// A message leaves the queue in working order, also inside another one.

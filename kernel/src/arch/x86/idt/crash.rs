@@ -431,9 +431,11 @@ pub(super) fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) 
         }
     }
     if crate::task::scheduler::debug_is_current_user() {
-        // Flush the async TX buffer and switch to blocking output so the crash
-        // report is not interleaved with buffered bytes from other contexts.
-        crate::drivers::serial::flush_blocking();
+        // A program that crashed in its own code leaves the kernel whole, and
+        // its report is like any other message.
+        if frame.cs & 3 != 3 {
+            crate::drivers::serial::flush_blocking();
+        }
         crate::serial_println!("--- Thread Crash Report ---");
         crate::serial_println!("  TID:    {}", tid);
         {
