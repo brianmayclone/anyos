@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-child-thread.sh OUT32 OUT64 [creation|sibling|raise|divide]. MINGW_INCLUDE is the folder of windows.h.
+# build-pe-child-thread.sh OUT32 OUT64 [creation|sibling|raise|divide|tray|tray-divide]. MINGW_INCLUDE is the folder of windows.h.
 # 32 bits do not create a child in a window of another thread yet.
 set -euo pipefail
 defines=()
@@ -10,14 +10,20 @@ case ${3:-destruction} in
     sibling) probe=windows_ui_sibling.c ;;
     raise) probe=windows_ui_sibling.c; defines=(-DSIBLING_RAISE) ;;
     divide) probe=windows_ui_sibling.c; defines=(-DSIBLING_DIVIDE) ;;
-    *) echo "Expected creation, sibling, raise, divide or destruction" >&2; exit 2 ;;
+    tray) probe=windows_ui_sibling.c; defines=(-DSIBLING_TRAY) ;;
+    tray-divide) probe=windows_ui_sibling.c; defines=(-DSIBLING_TRAY -DSIBLING_DIVIDE) ;;
+    *) echo "Unknown thread test" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 GetLastError@0 GetCurrentThreadId@0 GetModuleHandleW@4 CreateThread@24 CreateEventW@16 SetEvent@4 GetTickCount@0 CloseHandle@4 InterlockedIncrement@4 >"$tmp/kernel32.def"
 printf '%s\n' 'LIBRARY USER32.dll' EXPORTS IsWindow@4 GetWindowThreadProcessId@8 GetParent@4 DestroyWindow@4 DefWindowProcW@16 CreateWindowExW@48 PeekMessageW@20 GetMessageW@16 DispatchMessageW@4 RegisterClassW@4 MsgWaitForMultipleObjects@20 PostQuitMessage@4 SendMessageW@16 PostMessageW@16 >"$tmp/user32.def"
 printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS printf puts fflush >"$tmp/msvcrt.def"
-if [[ ${3:-} == divide ]]; then
+if [[ ${3:-} == tray* ]]; then
+    printf '%s\n' CreateIcon@28 DestroyIcon@4 >>"$tmp/user32.def"
+    printf '%s\n' 'LIBRARY SHELL32.dll' EXPORTS Shell_NotifyIconW@8 >"$tmp/shell32.def"
+fi
+if [[ ${3:-} == *divide ]]; then
     printf '%s\n' GetCommandLineW@0 GetModuleFileNameW@12 CreateProcessW@40 GetExitCodeProcess@8 >>"$tmp/kernel32.def"
 fi
 if [[ ${3:-} == raise ]]; then

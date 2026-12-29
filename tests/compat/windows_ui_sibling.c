@@ -34,10 +34,36 @@ static void paint(HWND h, COLORREF color) {
     CHECK(ReleaseDC(h, dc) && DeleteObject(brush));
 }
 
+#ifdef SIBLING_TRAY
+// Both threads use the same icon ID on different windows. The worker
+// leaves its icon registered. The survivor modifies and removes its own.
+static void notify(HWND h, DWORD op, DWORD argb) {
+    NOTIFYICONDATAW data;
+    for (unsigned i = 0; i < sizeof data; ++i) ((volatile BYTE *)&data)[i] = 0;
+    data.cbSize = sizeof data;
+    data.hWnd = h;
+    data.uID = 17;
+    if (op == NIM_DELETE) {
+        CHECK(Shell_NotifyIconW(op, &data));
+        return;
+    }
+    static const BYTE mask[32] = {0};
+    DWORD color[256];
+    for (unsigned i = 0; i < 256; ++i) color[i] = argb;
+    data.uFlags = NIF_ICON;
+    data.hIcon = CreateIcon(NULL, 16, 16, 1, 32, mask, (BYTE *)color);
+    CHECK(data.hIcon && Shell_NotifyIconW(op, &data));
+    CHECK(DestroyIcon(data.hIcon));
+}
+#endif
+
 static DWORD WINAPI owner(void *arg) {
     (void)arg;
     HWND h = open_popup(80);
     paint(h, RGB(200, 30, 50));
+#ifdef SIBLING_TRAY
+    notify(h, NIM_ADD, 0xffc81e32);
+#endif
     CHECK(SetEvent(ready));
     CHECK(WaitForSingleObject(finish, 20000) == WAIT_OBJECT_0);
 #ifdef SIBLING_RAISE
@@ -99,6 +125,9 @@ int main(void) {
     CHECK(thread && WaitForSingleObject(ready, 15000) == WAIT_OBJECT_0);
     HWND h = open_popup(400);
     paint(h, RGB(30, 190, 60));
+#ifdef SIBLING_TRAY
+    notify(h, NIM_ADD, 0xff1ebe3c);
+#endif
     capture("SIBLING_BOTH\n");
     CHECK(SetEvent(finish));
     CHECK(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
@@ -113,7 +142,13 @@ int main(void) {
     capture("SIBLING_ALONE\n");
     CHECK(IsWindowVisible(h) && GetWindowThreadProcessId(h, NULL) == GetCurrentThreadId());
     paint(h, RGB(40, 90, 210));
+#ifdef SIBLING_TRAY
+    notify(h, NIM_MODIFY, 0xff285ad2);
+#endif
     capture("SIBLING_REPAINT\n");
+#ifdef SIBLING_TRAY
+    notify(h, NIM_DELETE, 0);
+#endif
     CHECK(DestroyWindow(h));
     capture("SIBLING_DONE\n");
     return 0;

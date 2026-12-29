@@ -130,7 +130,7 @@ between REPAINT and DONE. This ordering held for both PE32 and PE32+.
 
 The PE32+ run also logged a 947 ms desktop stall. The test makes no
 timing claim. It covers normal thread return with a live sibling.
-Forced termination and tray icons remain untested here.
+This case does not force thread termination.
 
 ### Unhandled application exception in a window owner
 
@@ -174,6 +174,40 @@ WXE exception log recorded `0xc0000094`. Both windows disappeared in each
 run. The first direct run also logged a 174 ms PRIMARY_WIFI spin timeout
 before SIBLING_DIVIDE and the guest reported desktop stalls of 1,121
 and 720 ms (#2563). We did not measure cleanup latency.
+
+### Tray icons on separate UI threads
+
+The same probe can associate a 16 × 16 icon with each popup through
+`Shell_NotifyIconW`. Both windows use ID 17. The worker leaves its icon
+registered. Build the two cases with the following commands.
+
+```sh
+bash tests/compat/build-pe-child-thread.sh tray32.exe tray64.exe tray
+bash tests/compat/build-pe-child-thread.sh trap32.exe trap64.exe tray-divide
+```
+
+Run the tray programs without arguments and the trap programs with the
+trailing `+` as above. On 29 December 2026 both cases ran in separate
+offline overlays of clean 0.6.8375 (`6fe6ecbe7f40`, four vCPUs, 4 GiB).
+The first 32 screen rows showed these results in both executable formats.
+
+| Marker | Worker icon | Main thread icon |
+| --- | --- | --- |
+| BOTH in either case | Red at (912, 4) | Green at (938, 4) |
+| ALONE after worker return | Gone | Green |
+| REPAINT after NIM_MODIFY | Gone | Blue |
+| DONE after NIM_DELETE | Gone | Gone |
+| Two seconds after the fault case completed | Gone | Gone |
+
+Each visible square contained exactly 256 pixels of the corresponding
+popup color. The two tray programs exited 0 after checking worker status
+37. Both trap parents exited 0 after checking child status `0xc0000094`.
+All four native hosts per process (two popups and two tray hosts) exited
+0 in each run. Click callbacks and cleanup latency were not tested.
+
+The normal return run logged a 214 ms PRIMARY_WIFI spin timeout during
+the PE32+ case (#2563) and desktop stalls of 454 and 440 ms. The fault
+run logged stalls of 412, 406 and 406 ms before the first popup.
 
 ## Display scaling
 
