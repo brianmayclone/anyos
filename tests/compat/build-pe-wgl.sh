@@ -4,7 +4,14 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 options=()
-if [[ ${WXE_WGL_READBACK:-0} == 1 ]]; then
+case ${WXE_WGL_RESIZE:-none} in
+    none) ;;
+    viewport) options+=(-DTEST_VIEWPORT) ;;
+    current) options+=(-DTEST_CURRENT) ;;
+    rebind) options+=(-DTEST_REBIND) ;;
+    *) echo "Unknown WXE_WGL_RESIZE mode" >&2; exit 2 ;;
+esac
+if [[ ${WXE_WGL_READBACK:-0} == 1 || ${WXE_WGL_RESIZE:-none} != none ]]; then
     options+=(-DTEST_SCANOUT -DTEST_READBACK)
     if [[ ${WXE_WGL_DELAY:-0} == 1 ]]; then
         options+=(-DTEST_DELAY)

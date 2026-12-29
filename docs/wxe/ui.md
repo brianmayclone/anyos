@@ -486,6 +486,31 @@ discrepancy was observable before the first swap. A longer sleep alone
 did not correct it. The probe does not establish which resize notification
 or subsequent operation changed the buffer.
 
+A follow-up on the same clean VGA baseline changed one step between
+the 500 ms sleep and the first fullscreen clear. Build each variant
+with `WXE_WGL_RESIZE=viewport bash tests/compat/build-pe-wgl.sh viewport.exe`,
+substituting each mode and filename below. Each mode enables the back-buffer
+samples and screen markers. All three used the original DC and GL context.
+
+| Mode | Operation | GL (768, 384) before first swap | Red pixels after first swap |
+| --- | --- | --- | ---: |
+| `viewport` | Set glViewport to the full client | Untouched | 63,890 |
+| `current` | Call wglMakeCurrent with the current pair | Untouched | 63,890 |
+| `rebind` | Unbind with wglMakeCurrent(0, 0), then bind the pair | Red | 786,322 |
+
+Only the third capture reached (768, 383) with red. Its 110 differing
+pixels were confined to the top-left 11×18 rectangle. All three second
+swaps reached that pixel with magenta. In Mesa 25.0.7,
+`stw_make_current` can return early for an unchanged context and
+framebuffers. Binding after detachment passes through
+`stw_framebuffer_update`. The probe does not trace these internal calls
+or identify a missing window notification.
+
+T8228, T8236 and T8244 exited 0. The guest run failed separately on two
+`PRIMARY_WIFI` spin timeouts of 176 and 180 ms following the first two
+green markers (#2563). The desktop also reported pauses of 768 and
+458 ms. No causal link to the resize was established.
+
 ### Native VirGL
 
 To work on the library itself, build the [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on

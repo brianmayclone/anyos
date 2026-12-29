@@ -652,7 +652,7 @@ Firmware display and 2D copy and fill after readback. Only the QEMU model with s
 <a id="driver-gpu-bochs"></a>
 ### Bochs VGA
 
-Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM. Win64 softpipe on 1024x768 QEMU VGA (#1330) missed the far pixel before the first fullscreen swap after either 500 or 5000 ms. The second clear reached it. No attribution to the VGA driver.
+Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repeated cycles in a VM. Win64 softpipe on 1024x768 QEMU VGA (#1330) missed the far pixel before the first fullscreen swap after either 500 or 5000 ms. The second clear reached it. In three further softpipe probes only detaching and rebinding the context reached the far pixel on the first swap. The viewport and same-pair binding controls missed it. All exited 0, but guest diagnostics failed on two spin timeouts (#2563). No attribution to the VGA driver.
 
 - **Models** `QEMU Standard VGA`, `Bochs DISPI`
 - **Device IDs** `1234:1111`

@@ -302,7 +302,20 @@ void mainCRTStartup(void) {
 #else
     Sleep(500);
 #endif
-    // Keep the DC and GL context current throughout both transitions.
+    // Change one operation before the first fullscreen clear, keeping the
+    // original DC and GL context. The default probe keeps them current.
+#ifdef TEST_VIEWPORT
+    void (*viewport)(int, int, int, int) = GetProcAddress(driver, "glViewport");
+    if (!viewport) ExitProcess(54);
+    viewport(0, 0, sw, sh);
+    OutputDebugStringA("WGLResize viewport");
+#elif defined(TEST_CURRENT)
+    if (!current(dc, rc)) ExitProcess(55);
+    OutputDebugStringA("WGLResize current");
+#elif defined(TEST_REBIND)
+    if (!current(0, 0) || !current(dc, rc)) ExitProcess(56);
+    OutputDebugStringA("WGLResize rebind");
+#endif
     // A window can resize without a BeginPaint call between swaps.
     color(1.0f, 0.0f, 0.0f, 1.0f);
     clear(0x4000);
