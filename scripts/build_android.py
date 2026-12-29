@@ -8,7 +8,8 @@ an image: scripts/build_axe_tree.py takes the finished part, see prebuilt.py.
 scripts/android/README.md says how to make a new one. Then these name its place:
   ANYOS_ANDROID_SOURCE    sources with the changes of scripts/android
   ANYOS_ANDROID_OUTPUT    target/product/axe of the build output
-  ANYOS_ANDROID_WITHOUT   codecs to leave out: aac,aacenc,avc,hevc,amr
+  ANYOS_ANDROID_WITHOUT   codecs to leave out of aac,aacenc,avc,hevc,amr.
+                          The default avc,hevc,amr is what anyOS offers.
 """
 import inspect
 import os
@@ -35,7 +36,7 @@ PROFILES = ("art/build/boot/boot-image-profile.txt", "frameworks/base/boot/boot-
 
 
 def without():
-    chosen = sorted(filter(None, os.getenv("ANYOS_ANDROID_WITHOUT", "").split(",")))
+    chosen = sorted(filter(None, os.getenv("ANYOS_ANDROID_WITHOUT", "avc,hevc,amr").split(",")))
     if unknown := set(chosen) - set(CODECS):
         raise SystemExit(f"Unknown codecs: {', '.join(sorted(unknown))}")
     return chosen

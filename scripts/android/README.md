@@ -38,6 +38,7 @@ AXE brings itself (`scripts/build_axe_tree.py`) and packs everything (`scripts/p
 Without the two variables a build of anyOS takes the finished part, see `scripts/prebuilt.py`.
 
 `ANYOS_ANDROID_WITHOUT=aac,aacenc,avc,hevc,amr` leaves out the codecs named there: `aac` plays, `aacenc` records.
+Without this setting `avc`, `hevc` and `amr` are left out, as in the finished part that anyOS offers.
 
 ## Licenses
 
