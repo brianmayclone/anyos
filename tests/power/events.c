@@ -258,8 +258,19 @@ int main(int argc, char **argv)
     assert(anyos_panel_set(80) && anyos_panel_level() == 75);
     assert(anyos_panel_set(0) && anyos_panel_level() == 10);
     assert(anyos_panel_set(100) && anyos_panel_level() == 100);
-    power_bus.batteries = power_bus.adapters = 0;
-    assert(anyos_power_none());
+    uacpi_state_reset();
+
+    /* A search that never took place says nothing. */
+    memset(&power_bus, 0, sizeof power_bus);
+    assert(!anyos_power_init(read_ec, write_ec) && !anyos_power_none());
+    /* A computer whose firmware names no devices at all */
+    struct acpi_sdt_hdr empty = {.signature = "DSDT", .length = sizeof empty, .revision = 2};
+    checksum(&empty, sizeof empty, 9);
+    memcpy(dsdt, &empty, dsdt_len = sizeof empty);
+    anyos_request_power();
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
+    assert(!anyos_power_none());
+    assert(!anyos_power_init(read_ec, write_ec) && anyos_power_none());
     uacpi_state_reset();
     puts("PASS power button, controller queries, lid, adapter, ThinkPad keys and brightness");
     return 0;
