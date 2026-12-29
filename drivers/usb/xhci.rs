@@ -11,6 +11,7 @@ pub(crate) mod camera;
 pub(super) mod iso;
 pub(crate) mod lent;
 pub(crate) mod microphone;
+mod held;
 mod poll;
 mod legacy;
 mod setup;
@@ -156,8 +157,8 @@ struct Controllers {
     // Keep its address reserved until the matching port is detached.
     ports: [u8; 128],
 }
-static XHCI_CTRL: crate::sync::spinlock::Spinlock<Controllers> =
-    crate::sync::spinlock::Spinlock::new(Controllers { hosts: Vec::new(), ports: [0; 128] });
+static XHCI_CTRL: held::Registry =
+    held::Registry::new(Controllers { hosts: Vec::new(), ports: [0; 128] });
 
 impl Controllers {
     fn owner(&self, addr: u8) -> Option<&XhciController> {

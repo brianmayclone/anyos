@@ -177,6 +177,8 @@ def main():
     if given_up := re.search(r"[^\n]*(no longer answers|switched off)[^\n]*", log):
         print(given_up[0])
         found = False
+    held = max((int(ms) for ms in re.findall(r"xHCI: lock held (\d+) ms", log)), default=0)
+    print(f"All USB devices waited for up to {held} ms")
     print(f"{'PASS' if found else 'FAIL'} {args.kind}: {device.resets} resets, {device.refused} questions without an answer")
     return not found
 
