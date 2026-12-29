@@ -27,6 +27,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Network
 
 - Network reception resumes if a program is stopped while receiving packets.
+- Downloads on RTL8139C+ adapters can continue past the first 64 transmitted frames.
+- `ifconfig --health` shows network activity over three seconds without listing network addresses.
 
 ### Startup and battery
 
