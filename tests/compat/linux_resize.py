@@ -2,8 +2,9 @@
 """The user resizes and maximizes windows of Linux programs.
 
 The program learns the new size and draws it completely. A smaller size than
-it allows is refused, and a window of a fixed size stays as it is. --replace
-puts newly built system files into the disposable disk.
+it allows is refused, and a window of a fixed size stays as it is. A program
+can ask twice to be maximized, and gets Escape while it fills the screen.
+--replace puts newly built system files into the disposable disk.
 """
 from pathlib import Path
 import re
@@ -117,6 +118,22 @@ def main():
                 check(window("restored") == least, "not where it was before")
                 check(told(since)[0] == (320, 240), "the program knows another size when restored")
                 stop()
+
+            start("again")
+            twice = window("maximized-twice")
+            check(size(twice)[0] >= 1000 and size(twice)[1] >= 600, "does not fill the desktop when it asks twice")
+            stop()
+
+            start("full")
+            check(size(window("full-screen")) == (1024, 768), "does not fill the screen")
+            guest.key("esc")
+            guest.wait(rb"KEY 9\b", 10)
+            time.sleep(1)
+            check(size(window("after-escape")) == (1024, 768), "Escape has ended the full screen")
+            guest.key("alt-ret")
+            time.sleep(2)
+            check(size(window("left-full-screen")) == (400, 300), "Alt+Enter does not leave the full screen")
+            stop()
 
             start("fixed")
             fixed = window("fixed")

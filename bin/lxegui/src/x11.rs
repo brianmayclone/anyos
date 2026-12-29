@@ -542,7 +542,11 @@ impl Display {
             let exit = fullscreen_event.clone();
             win.on_fullscreen_enter(move |_| enter.set(Some(true)));
             win.on_fullscreen_exit(move |_| exit.set(Some(false)));
-            win.set_fullscreen_capable(self.state.fullscreen(xid));
+            if self.state.fullscreen(xid) {
+                win.enter_fullscreen_with_escape();
+            } else {
+                win.set_fullscreen_capable(false);
+            }
         }
         let changes = size::Changes::default();
         if resizable {
@@ -1328,7 +1332,8 @@ impl Display {
         else { return Ok(false) };
         if axes[2] != view.windowed.is_some() {
             if axes[2] {
-                view.window.set_fullscreen_capable(true);
+                // Slide shows and players have their own use for Escape.
+                view.window.enter_fullscreen_with_escape();
             } else {
                 view.window.exit_fullscreen();
             }
