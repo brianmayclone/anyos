@@ -1,10 +1,10 @@
 //! When which part of the end is seen: the title, line after line, then who
 //! made the game. Rules only.
 
-/// Milliseconds it is dark, the title stays, and one line stays.
+/// Milliseconds it is dark, the title stays, and one line stays at least.
 const DARK: u32 = 2500;
 const TITLE: u32 = 7000;
-const LINE: u32 = 7500;
+pub const LINE: u32 = 7500;
 const FADES: u32 = 900;
 /// How long the names roll by.
 const ROLLS: u32 = 26000;
@@ -18,17 +18,19 @@ pub enum Part {
 }
 
 /// What is shown so long after the start, and how clearly. Nothing once it
-/// is over.
-pub fn part(since: u32, lines: usize) -> Option<(Part, f32)> {
+/// is over. Every line has its own time.
+pub fn part(since: u32, lines: &[u32]) -> Option<(Part, f32)> {
     let show = |t: u32, long: u32| (t.min(long - t) as f32 / FADES as f32).min(1.0);
     if since < DARK + TITLE {
         return Some((Part::Title, if since < DARK { 0.0 } else { show(since - DARK, TITLE) }));
     }
-    let t = since - DARK - TITLE;
-    if t < LINE * lines as u32 {
-        return Some((Part::Line((t / LINE) as usize), show(t % LINE, LINE)));
+    let mut t = since - DARK - TITLE;
+    for (i, long) in lines.iter().enumerate() {
+        if t < *long {
+            return Some((Part::Line(i), show(t, *long)));
+        }
+        t -= long;
     }
-    let t = t - LINE * lines as u32;
     (t < ROLLS).then(|| (Part::Names(t as f32 / ROLLS as f32), show(t, ROLLS)))
 }
 

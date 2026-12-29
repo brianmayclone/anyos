@@ -16,7 +16,7 @@ use crate::net::telling::Board;
 use crate::session::{place, Session};
 use crate::state::GameState;
 use crate::story::tasks::{self, FEAST};
-use crate::story::{Facts, Story};
+use crate::story::{Facts, Story, Who};
 
 /// Play a scene of the story with everybody who is there. The player at this
 /// machine has the turn. Guests play nothing, their server does.
@@ -68,7 +68,14 @@ fn sound(tone: Tone) -> &'static [libsynth::Layer] {
 /// Show or play what the story tells.
 pub fn perform(s: &mut GameState, cue: Cue) {
     match cue {
-        Cue::Say(who, line) => crate::session::say(s, t(&who), &wording(&line)),
+        Cue::Say(who, line) => {
+            crate::session::say(s, t(&who), &wording(&line));
+            if let (Some(who), true) = (Who::named(&who), line.parts.is_empty()) {
+                crate::voices::speak(s, who.name(), &line.text);
+            }
+        }
+        // Whoever is heard with words does not mumble.
+        Cue::Near(Tone::Voice, _) if crate::voices::reads(s) => {}
         Cue::Near(tone, volume) => _ = s.sound.as_mut().map(|a| a.near(sound(tone), volume)),
         Cue::At(tone, pos, volume, reach) => _ = s.sound.as_mut().map(|a| a.at(sound(tone), pos, volume, reach)),
         Cue::Hour(hour) => crate::clock::set_day(if s.session.guest().is_some() { s.day_seconds } else { s.settings.day_seconds() }, hour),

@@ -408,7 +408,8 @@ fn the_end_is_told_from_the_first_word_to_the_last_name() {
     use story::curtain::{dark, part, Part};
     let mut seen = Vec::new();
     let mut now = 0;
-    while let Some((p, clear)) = part(now, 11) {
+    let times: Vec<u32> = (0..11).map(|i| if i == 4 { 12_000 } else { story::curtain::LINE }).collect();
+    while let Some((p, clear)) = part(now, &times) {
         assert!((0.0..=1.0).contains(&clear) && (0.0..=1.0).contains(&dark(now)));
         let kind = match p { Part::Title => 0, Part::Line(i) => i + 1, Part::Names(_) => 99 };
         if seen.last() != Some(&kind) {
@@ -419,6 +420,18 @@ fn the_end_is_told_from_the_first_word_to_the_last_name() {
     assert_eq!(seen, (0..=11).chain([99]).collect::<Vec<_>>());
     assert!((60_000..180_000).contains(&now), "{now}");
     assert_eq!((dark(1500), dark(9000)), (1.0, 0.0));
+}
+
+/// The recordings are named by a tool that must agree with the game.
+#[test]
+fn recordings_have_the_name_the_tool_gives_them() {
+    use story::voices::{key, lasts, villager};
+    assert_eq!(key("Mara", "Größe"), 0xdba15a822e0b2ded);
+    let page = |samples: u64| [&b"OggS\0\0"[..], &samples.to_le_bytes(), &[0; 40]].concat();
+    assert_eq!(lasts(&[page(0), page(48_000 * 7)].concat()), Some(7000));
+    assert_eq!((lasts(b""), lasts(b"OggS"), lasts(&[7; 90])), (None, None, None));
+    let voices: BTreeSet<_> = ["Elske", "Tomas", "Veit", "Alma", "Ida", "Bjarne"].map(villager).into();
+    assert_eq!(voices.len(), 4);
 }
 
 #[test]

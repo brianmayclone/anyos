@@ -1,0 +1,52 @@
+{
+  "Narrator": {
+    "design": "A man of about sixty telling an old story by the fire, deep calm baritone, warm and slightly weathered, unhurried, quiet authority, intimate, close to the microphone. Clean studio recording, neutral accent.",
+    "draft": "qvw06R5AqOit4S4cQSdT",
+    "voice": "qvw06R5AqOit4S4cQSdT"
+  },
+  "Mara": {
+    "design": "A woman of about seventy, head of a small mountain village. Low, warm, dry and firm voice with a slight rasp of age, tired but unbending, plain spoken, hides her worries behind short sentences. Clean studio recording, neutral accent.",
+    "draft": "UZwfTaOCXxFvmrppU9Su",
+    "voice": "UZwfTaOCXxFvmrppU9Su"
+  },
+  "Jorin": {
+    "design": "A man of about sixty, a steam engine driver. Rough, gravelly, deep and earthy voice, slow, dry humour, kind underneath, smoke and coal in the throat. Clean studio recording, neutral accent.",
+    "draft": "4H2q9V99omkD3k1pQsWQ",
+    "voice": "4H2q9V99omkD3k1pQsWQ"
+  },
+  "Kasper": {
+    "design": "A man of about forty-five, a cunning travelling merchant. Light, nimble tenor, smooth and charming, quick, playful, always selling something, a smile in every sentence. Clean studio recording, neutral accent.",
+    "draft": "aJjkyD7SwmQnGc4ZwYXc",
+    "voice": "aJjkyD7SwmQnGc4ZwYXc"
+  },
+  "Runa": {
+    "design": "A woman of about forty-five, a scientist and engineer. Clear, precise mezzo voice, thoughtful and restrained, intelligent, a little melancholy, sometimes quietly glowing with enthusiasm. Clean studio recording, neutral accent.",
+    "draft": "PtFkawffLww7bf6L83XS",
+    "voice": "PtFkawffLww7bf6L83XS"
+  },
+  "Levin": {
+    "design": "A young man of about twenty-five from a cold, poor mountain region. Lean, slightly husky, tense voice, guarded and proud, wounded, speaks low and direct, softens at times. Clean studio recording, neutral accent.",
+    "draft": "Z2MkPsULAT7LgR0ctjQm",
+    "voice": "Z2MkPsULAT7LgR0ctjQm"
+  },
+  "Woman": {
+    "design": "A woman of about thirty, a farmer and mother. Bright, open, friendly and hearty voice, simple and lively. Clean studio recording, neutral accent.",
+    "draft": "SkAUsznBtK0NjJJO6oFR",
+    "voice": "SkAUsznBtK0NjJJO6oFR"
+  },
+  "Man": {
+    "design": "A man of about thirty-five, a miller. Round, relaxed, good-natured middle voice, a bit surprised by everything. Clean studio recording, neutral accent.",
+    "draft": "4a61Zbg8uWikD8O7CEWu",
+    "voice": "4a61Zbg8uWikD8O7CEWu"
+  },
+  "OldWoman": {
+    "design": "A very old woman, over eighty, a village grandmother. Thin, high, brittle, mischievous voice, slow and friendly. Clean studio recording, neutral accent.",
+    "draft": "iSK4Y1d7c8ixc5urvmTs",
+    "voice": "iSK4Y1d7c8ixc5urvmTs"
+  },
+  "OldMan": {
+    "design": "A very old man, over eighty, a retired miner. Thin, creaky, nasal and breathy high voice, slow, grumpy but good-hearted. Clean studio recording, neutral accent.",
+    "draft": "1ApWHxxgDiGUwEtnoKya",
+    "voice": "1ApWHxxgDiGUwEtnoKya"
+  }
+}
