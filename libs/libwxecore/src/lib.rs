@@ -37,6 +37,7 @@ mod system_folders;
 mod registry_names;
 #[cfg(not(feature = "host"))]
 mod environment;
+mod profile;
 #[cfg(not(feature = "host"))]
 mod registry_store;
 #[cfg(not(feature = "host"))]

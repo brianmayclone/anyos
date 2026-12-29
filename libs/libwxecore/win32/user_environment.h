@@ -54,7 +54,8 @@ static int profile_token(uintptr_t handle) {
 int WIN(LoadUserProfileW, 8) LoadUserProfileW(uintptr_t handle, ProfileInfo *info) {
     if (!info || info->size != sizeof *info || !info->user || !*info->user)
         return error(87);
-    if (!profile_token(handle) || !current_profile())
+    u16 path[260];
+    if (!profile_token(handle) || !current_profile(path))
         return 0;
     long status = RegOpenCurrentUser(0xf003f, &info->key);
     return status ? error((u32)status) : 1;

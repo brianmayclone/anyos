@@ -120,7 +120,7 @@ static const Unit *dir_standard(const Unit *key, Unit *buf) {
         }
     }
     for (unsigned j = 0; j < sizeof more / sizeof more[0]; ++j)
-        if (same_property(base, more[j].name)) return more[j].path;
+        if (same_property(base, more[j].name)) return own_path(more[j].path, buf);
     return standard_property(base, buf);
 }
 

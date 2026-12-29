@@ -285,6 +285,9 @@ static int same_property(const Unit *a, const Unit *b) {
     return *a == *b;
 }
 
+#ifdef _M_IX86
+extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
+#endif
 #include "folder_paths.h"
 
 // Match the logical directories used by MSI costing, without creating
@@ -321,7 +324,8 @@ static const Unit *standard_property(const Unit *name, Unit *dir) {
     for (unsigned i = 0; i < sizeof property_folders / sizeof property_folders[0]; ++i) {
         if (!same_property(name, property_folders[i].name))
             continue;
-        const Unit *path = native_folder_path(property_folders[i].folder);
+        Unit own[260];
+        const Unit *path = own_path(native_folder_path(property_folders[i].folder), own);
         unsigned n = 0;
         while (path && path[n] && n < 258) {
             dir[n] = path[n];

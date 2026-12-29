@@ -28,6 +28,9 @@ int WIN(SetFileAttributesW, 8) SetFileAttributesW(const u16 *path, u32 attrs) {
     return wxe_call(0x02d6, U(path), attrs, 0, 0);
 }
 
+u32 WIN(GetFinalPathNameByHandleW, 16) GetFinalPathNameByHandleW(u32 handle, u16 *out, u32 capacity, u32 flags) {
+    return wxe_call(0x030a, handle, U(out), capacity, flags);
+}
 int WIN(GetFileInformationByHandle, 8) GetFileInformationByHandle(u32 handle, void *data) {
     return wxe_call(0x291, handle, U(data), 0, 0);
 }

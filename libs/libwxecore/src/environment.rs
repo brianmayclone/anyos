@@ -91,11 +91,13 @@ fn expand(value: &str, known: &[(String, String)]) -> String {
     let mut rest = value;
     while let Some((before, after)) = rest.split_once('%') {
         out.push_str(before);
+        let own = format!(r"C:\{}", crate::profile::folder().replace('/', r"\"));
+        let (roaming, local) = (format!(r"{own}\AppData\Roaming"), format!(r"{own}\AppData\Local"));
         let found = after.split_once('%').and_then(|(name, tail)| {
             let fixed = [("SystemRoot", r"C:\Windows"), ("windir", r"C:\Windows"), ("SystemDrive", "C:"),
-                ("ProgramData", r"C:\ProgramData"), ("USERPROFILE", r"C:\Users\Default"),
-                ("APPDATA", r"C:\Users\Default\AppData\Roaming"),
-                ("LOCALAPPDATA", r"C:\Users\Default\AppData\Local")];
+                ("ProgramData", r"C:\ProgramData"), ("USERPROFILE", own.as_str()),
+                ("APPDATA", roaming.as_str()),
+                ("LOCALAPPDATA", local.as_str())];
             let value = known.iter().map(|(n, v)| (n.as_str(), v.as_str())).chain(fixed)
                 .find(|(n, _)| n.eq_ignore_ascii_case(name))?.1;
             Some((value, tail))
