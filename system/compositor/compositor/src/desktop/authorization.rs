@@ -510,10 +510,11 @@ impl Dialog {
                 password_y + 42,
                 12,
                 fg,
-                tr(
-                    "Check the administrator name and password.",
-                    "Administratorkonto und Passwort prüfen.",
-                ),
+                if self.fixed() {
+                    tr("Wrong password. Please try again.", "Falsches Passwort. Bitte noch einmal versuchen.")
+                } else {
+                    tr("Check the administrator name and password.", "Administratorkonto und Passwort prüfen.")
+                },
             );
         }
         panel(p, 28, password_y + 62, 194, 38, 10, button);

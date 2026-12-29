@@ -69,8 +69,8 @@ fn purpose(line: &str) -> (&'static str, String, &'static str) {
         ("/System/bin/driverctl", _) => {
             (tr("Own Drivers", "Eigene Treiber"), tr("Change drivers.", "Treiber des Computers ändern.").into(), allow)
         }
-        ("/System/bin/adduser", _) => accounts(tr("Add a user account.", "Ein Benutzerkonto anlegen.")),
-        ("/System/bin/deluser", _) => accounts(tr("Remove a user account.", "Ein Benutzerkonto löschen.")),
+        ("/System/sbin/adduser", _) => accounts(tr("Add a user account.", "Ein Benutzerkonto anlegen.")),
+        ("/System/sbin/deluser", _) => accounts(tr("Remove a user account.", "Ein Benutzerkonto löschen.")),
         ("/System/bin/passwd", _) => accounts(tr("Change a password.", "Ein Passwort ändern.")),
         ("/Applications/Settings.app/Settings", "--directory") => {
             accounts(tr("Manage directory accounts.", "Domänenkonten verwalten."))
