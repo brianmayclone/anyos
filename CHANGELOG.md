@@ -8,7 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - anyMail uses complete IMAP folder names when identifying special folders, so Presentations is no longer mistaken for Sent (#2626).
 
-- [Windows file search tests](docs/wxe/dlls.md#crt-write-times-for-exact-names-and-wildcards) found missing write times in the 64-bit CRT for exact names and wildcards (#2629).
+- [Windows file search tests](docs/wxe/dlls.md#crt-write-times-for-exact-names-and-wildcards) found that the 64-bit CRT lost all three time fields for exact names and the write time for wildcard matches (#2629).
 
 - anyMail discards incomplete IMAP messages and closes the connection after an interrupted download (#2625).
 

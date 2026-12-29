@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-ucrt-search-handles.sh OUT [api|ucrtbase|msvcrt] [64|32] [times]
+# build-pe-ucrt-search-handles.sh OUT [api|ucrtbase|msvcrt] [64|32] [times|metadata]
 set -euo pipefail
 out=${1:?output executable}
 work=$(mktemp -d)
@@ -15,8 +15,9 @@ esac
 flags=()
 case ${4:-} in
     '') ;;
-    times)
+    times|metadata)
         flags=(-DSEARCH_TIMES)
+        if [[ $4 == metadata ]]; then flags+=(-DEXACT_METADATA); fi
         if [[ $link == x86 ]]; then
             kernel+=(CreateFileW@28 SetFileTime@16 CloseHandle@4 FindFirstFileW@8 FindClose@4)
         else

@@ -1061,9 +1061,31 @@ incorrect search termination and close failures have separate exits
 above 256. All PE32+ records lacked the write time. The combined run failed.
 
 The Win64 CRT path in `files/crt_search.rs` fills bytes 8–31 with FF
-even when the directory entry has a write time. This test checks only
+even when the directory entry has a write time. The `times` mode scores only
 the write field. The Win32 wildcard issue (#2628) concerns creation and
 access times. No application behavior was measured.
+
+### CRT creation and access times for exact names
+
+Use `metadata` in place of `times` in the build commands above and give
+the output files distinct names. Both modes now set the two access times
+to 2208988800 and 2208988802 Unix seconds (1 January 2040 UTC, two seconds
+apart). Both verify that Win32 exact searches return these values and
+the write times. WXE also returns the write time in the creation field
+because the filesystem interface supplies no independent creation time.
+
+The `metadata` mode checks both exact names through the same four CRT
+layouts. Bits 0–3 identify missing creation fields and bits 4–7 identify
+missing access fields. A set bit requires −1 for both files. Distinct
+values other than the expected times and −1 fail separately, as does a
+difference in availability between the files.
+
+A fresh offline overlay of the same 0.6.8375 image ran all twelve builds
+on 29 December 2026 (#2629). Each of the three import routes returned
+0 in PE32 and 255 in PE32+ for each mode. All Win32 controls passed.
+The six PE32+ failures confirm that even an exact CRT lookup lost all
+three timestamps. The metadata score excludes wildcard results, so the
+Win32 wildcard limitation in #2628 cannot account for this result.
 
 ### Two threads and directory search errors
 
