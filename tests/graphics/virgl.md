@@ -155,6 +155,24 @@ Der Test mit `--ignored --nocapture` misst nur den Vergleich auf der CPU.
 
 ### Fähigkeiten prüfen
 
+Die [vtest-Probe](virpipe_caps.rs) für #504 vergleicht die Kernelabfragen
+mit den Antworten einer `libvirpipe::Session` im selben Prozess. Mit
+`tests/compat/guest_probe.py` und `build_probe` als `vcaps` bauen,
+`libraries=("libvirpipe", "libsyscall")` angeben und die Datei über ein
+privates Overlay unter `/System/bin/vcaps` einspielen. Der Gast braucht
+VirGL mit Capset 2 und isolierten Kontexten. `vcaps` muss
+`VIRPIPE_CAPS_PASS` ausgeben und mit Code 0 enden.
+
+Auf der LXE-Basis `6fe6ecbe7f40` (0.6.8375, 1af4:1050) mit Software-VirGL
+lieferte der Kernel 352 Wörter für Capset 2. Die Probe las die Anfragen
+in bis zu drei Bytes und schrieb je höchstens 13 Bytes der Antworten.
+Nach drei aktiven Poll-Runden stimmten beide Kopfzeilen und alle 344
+weitergegebenen Wörter von Capset 2 sowie 77 von Capset 1 mit den erwarteten
+Werten überein. Das GLSL-Feld blieb bei 460. Ohne vereinbarte gemeinsame
+Puffer änderte sich Wort 98 von `dff7ffff` auf `5bf5bfff`. Die Probe prüft
+weder einen Mesa-Socket noch die GL-Version eines laufenden Kontexts oder
+die Bildausgabe auf einer physischen GPU.
+
 Im Gast zeigt `gpuinfo` Treiber- und Softwarepfade getrennt.
 `gpuinfo --test` prüft zusätzlich echte Renderziele und Rechenergebnisse.
 Bei `libgpu::rays::SphereRenderer` berechnet ein Fragmentprogramm Primärstrahlen,
