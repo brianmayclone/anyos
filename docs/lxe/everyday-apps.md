@@ -266,6 +266,20 @@ It does not check pitch. Rechecking the last four captures rejected the
 check with active spans of 23.991500 and 24.000354 s. Only the latter
 also passed guest diagnostics.
 
+### Repeat with the supplied LXE programs
+
+A fresh guest on the same 0.6.8375 image used the supplied LXE programs
+and the original 440 Hz WAV. VLC installed through App Store, played the
+file, quit, reopened and quit again. Both exits returned zero. The
+24.061167 s recording passed the shared audio check with an active span
+of 24.000354 s and no internal gaps. Guest diagnostics also passed.
+
+The first 1,154,872 stereo PCM frames matched the entire second continuous
+diagnostic recording byte for byte. The remaining 64 frames were zero.
+The earlier run with the supplied programs had eight gaps on the same
+input. The repeat shows that playback can succeed without instrumentation.
+It does not establish a fix.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
