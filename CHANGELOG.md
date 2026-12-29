@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail stops an IMAP move if copying or marking the messages fails and skips deletion when no messages are selected (#2639).
+
 - Forger leaves an older world untouched if it cannot create or verify the [original backup](tests/graphics/forger.md#legacy-world-backups) before conversion (#2638).
 
 - anyMail no longer treats an interrupted IMAP response as confirmation that a folder opened (#2636).

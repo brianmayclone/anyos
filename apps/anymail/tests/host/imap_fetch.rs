@@ -35,7 +35,14 @@ mod tcp_stream {
             let data = format!("* OK ready\r\nA0001 OK capabilities\r\n{response}");
             Ok(Self(data.into_bytes()))
         }
-        pub fn send_line(&self, cmd: &str) -> Result<(), ConnError> {
+        pub fn send_line(&mut self, cmd: &str) -> Result<(), ConnError> {
+            // Mutation tests interleave expected commands with replies.
+            // Any extra command after a rejection fails immediately.
+            if self.0.starts_with(b"> ") {
+                let expected = self.recv_line()?;
+                assert_eq!(&expected[2..], cmd);
+                return Ok(());
+            }
             assert!(
                 cmd == "A0001 CAPABILITY"
                     || cmd == r#"A0002 LIST "" "*""#
@@ -712,4 +719,145 @@ fn select_keeps_connection_after_complete_rejection() {
         assert!(client.selected_folder.is_none());
         assert!(client.is_connected());
     }
+}
+
+#[test]
+fn store_uses_status_instead_of_explanation() {
+    let wire = "* 1 FETCH (UID 42 FLAGS (\\Seen))\r\nA0002 ok NO CHANGE\r\n";
+    assert!(
+        mailbox(&format!("> A0002 UID STORE 42 +FLAGS (\\Seen)\r\n{wire}"))
+            .mark_seen(42)
+            .is_ok()
+    );
+    assert!(mailbox(&format!(
+        "> A0002 UID STORE 42 -FLAGS (\\Flagged)\r\n{wire}"
+    ))
+    .mark_flagged(42, false)
+    .is_ok());
+    assert!(mailbox(&format!(
+        "> A0002 UID STORE 42,46 +FLAGS (\\Seen)\r\n{wire}"
+    ))
+    .store_flags_many(&[42, 46], "+FLAGS", "\\Seen")
+    .is_ok());
+}
+
+#[test]
+fn store_rejects_failed_and_incomplete_commands() {
+    for status in ["no", "bAd", "OKAY"] {
+        let wire = format!("> A0002 UID STORE 42 +FLAGS (\\Seen)\r\nA0002 {status} refused\r\n");
+        assert!(matches!(
+            mailbox(&wire).mark_seen(42),
+            Err(imap::ImapError::ServerError(_))
+        ));
+        assert!(matches!(
+            mailbox(&wire.replace("42 ", "42,46 ")).store_flags_many(&[42, 46], "+FLAGS", "\\Seen"),
+            Err(imap::ImapError::ServerError(_))
+        ));
+    }
+}
+
+#[test]
+fn store_drops_connection_on_interrupted_completion() {
+    let mut client = mailbox("> A0002 UID STORE 42 +FLAGS (\\Seen)\r\nA0002 OK partial");
+    client.selected_folder = Some("INBOX".into());
+    assert!(client.mark_seen(42).is_err());
+    assert!(!client.is_connected());
+    assert!(client.selected_folder.is_none());
+}
+
+#[test]
+fn move_stops_after_rejected_copy() {
+    for set in ["42", "42,46"] {
+        let mut client = mailbox(&format!(
+            "> A0002 UID COPY {set} \"Archive\"\r\nA0002 no refused\r\n"
+        ));
+        let result = if set == "42" {
+            client.move_message(42, "Archive")
+        } else {
+            client.move_messages(&[42, 46], "Archive")
+        };
+        assert!(matches!(result, Err(imap::ImapError::ServerError(_))));
+        assert!(client.is_connected());
+    }
+}
+
+#[test]
+fn move_stops_after_rejected_store() {
+    let mut client = mailbox(concat!(
+        "> A0002 UID COPY 42,46 \"Archive\"\r\nA0002 OK copied\r\n",
+        "> A0003 UID STORE 42,46 +FLAGS (\\Deleted)\r\nA0003 bad refused\r\n"
+    ));
+    assert!(matches!(
+        client.move_messages(&[42, 46], "Archive"),
+        Err(imap::ImapError::ServerError(_))
+    ));
+}
+
+#[test]
+fn move_checks_the_native_command_status() {
+    for (status, success) in [("no refused", false), ("OK NO changes", true)] {
+        let mut client = mailbox(&format!(
+            "> A0002 UID MOVE 42,46 \"Archive\"\r\nA0002 {status}\r\n"
+        ));
+        client.capabilities.push("MOVE".into());
+        assert_eq!(client.move_messages(&[42, 46], "Archive").is_ok(), success);
+    }
+}
+
+#[test]
+fn expunge_rejects_no_even_after_updates() {
+    let mut client = mailbox("> A0002 EXPUNGE\r\n* 12 EXPUNGE\r\nA0002 NO refused\r\n");
+    assert!(matches!(
+        client.expunge(),
+        Err(imap::ImapError::ServerError(_))
+    ));
+}
+
+#[test]
+fn empty_delete_does_not_expunge() {
+    assert!(mailbox("").delete_messages(&[]).is_ok());
+}
+
+#[test]
+fn move_fallback_checks_expunge_after_successful_copy_and_store() {
+    for (status, success) in [("NO refused", false), ("OK done", true)] {
+        let mut client = mailbox(&format!(
+            "> A0002 UID COPY 42,46 \"Archive\"\r\nA0002 OK copied\r\n\
+             > A0003 UID STORE 42,46 +FLAGS (\\Deleted)\r\nA0003 OK marked\r\n\
+             > A0004 EXPUNGE\r\n* 12 EXPUNGE\r\nA0004 {status}\r\n"
+        ));
+        assert_eq!(client.move_messages(&[42, 46], "Archive").is_ok(), success);
+    }
+}
+
+#[test]
+fn empty_batches_do_not_send_commands() {
+    let mut client = mailbox("");
+    client.store_flags_many(&[], "+FLAGS", "\\Seen").unwrap();
+    client.move_messages(&[], "Archive").unwrap();
+    client.capabilities.push("MOVE".into());
+    client.move_messages(&[], "Archive").unwrap();
+    client.delete_messages(&[]).unwrap();
+    assert!(client.is_connected());
+}
+
+#[test]
+fn single_move_checks_store_before_expunge() {
+    let mut client = mailbox(concat!(
+        "> A0002 UID COPY 42 \"Archive\"\r\nA0002 OK copied\r\n",
+        "> A0003 UID STORE 42 +FLAGS (\\Deleted)\r\nA0003 nO refused\r\n"
+    ));
+    assert!(
+        matches!(client.move_message(42,"Archive"), Err(imap::ImapError::ServerError(line)) if line == "A0003 nO refused")
+    );
+    assert!(client.is_connected());
+}
+
+#[test]
+fn move_fallback_drops_connection_if_copy_is_interrupted() {
+    let mut client = mailbox("> A0002 UID COPY 42,46 \"Archive\"\r\nA0002 OK copied");
+    client.selected_folder = Some("INBOX".into());
+    assert!(client.move_messages(&[42, 46], "Archive").is_err());
+    assert!(!client.is_connected());
+    assert!(client.selected_folder.is_none());
 }

@@ -328,15 +328,16 @@ impl ImapClient {
         Ok(uids)
     }
 
+    /// Updates may send unsolicited flag or count changes. Only the complete
+    /// tagged status confirms that the next step of a move may proceed.
+    fn apply_update(&mut self, cmd: &str) -> Result<(), ImapError> {
+        self.checked_command(cmd, |_, line, complete| require_line(line, complete).map(drop))
+    }
+
     /// Store flags on a message (by UID).
     /// action: "+FLAGS" to add, "-FLAGS" to remove, "FLAGS" to set.
     pub fn store_flags(&mut self, uid: u32, action: &str, flags: &str) -> Result<(), ImapError> {
-        let cmd = alloc::format!("UID STORE {} {} ({})", uid, action, flags);
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.store_flags_many(&[uid], action, flags)
     }
 
     /// Mark a message as seen.
@@ -358,11 +359,7 @@ impl ImapClient {
     /// Copy a message to another folder.
     pub fn copy(&mut self, uid: u32, dest_folder: &str) -> Result<(), ImapError> {
         let cmd = alloc::format!("UID COPY {} \"{}\"", uid, escape_imap(dest_folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Move a message to another folder (COPY + STORE \Deleted + EXPUNGE).
@@ -396,11 +393,7 @@ impl ImapClient {
             return Ok(());
         }
         let cmd = alloc::format!("UID STORE {} {} ({})", Self::uid_set(uids), action, flags);
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update(&cmd)
     }
 
     /// Move many messages: UID MOVE (RFC 6851) when offered, otherwise
@@ -412,23 +405,18 @@ impl ImapClient {
         let set = Self::uid_set(uids);
         if self.capabilities.iter().any(|c| c.eq_ignore_ascii_case("MOVE")) {
             let cmd = alloc::format!("UID MOVE {} \"{}\"", set, escape_imap(dest_folder));
-            let resp = self.command(&cmd)?;
-            if resp.contains("NO") || resp.contains("BAD") {
-                return Err(ImapError::ServerError(resp));
-            }
-            return Ok(());
+            return self.apply_update(&cmd);
         }
         let cmd = alloc::format!("UID COPY {} \"{}\"", set, escape_imap(dest_folder));
-        let resp = self.command(&cmd)?;
-        if resp.contains("NO") || resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        self.store_flags_many(uids, "+FLAGS", "\\Deleted")?;
-        self.expunge()
+        self.apply_update(&cmd)?;
+        self.delete_messages(uids)
     }
 
     /// Delete many messages permanently (\Deleted + EXPUNGE).
     pub fn delete_messages(&mut self, uids: &[u32]) -> Result<(), ImapError> {
+        if uids.is_empty() {
+            return Ok(());
+        }
         self.store_flags_many(uids, "+FLAGS", "\\Deleted")?;
         self.expunge()
     }
@@ -504,11 +492,7 @@ impl ImapClient {
 
     /// Expunge deleted messages from the current folder.
     pub fn expunge(&mut self) -> Result<(), ImapError> {
-        let resp = self.command("EXPUNGE")?;
-        if resp.contains("BAD") {
-            return Err(ImapError::ServerError(resp));
-        }
-        Ok(())
+        self.apply_update("EXPUNGE")
     }
 
     /// Create a new folder.
