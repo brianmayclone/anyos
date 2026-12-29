@@ -88,6 +88,7 @@ python3 tests/lab/rented.py
 python3 tests/compat/test_hardware_tests.py
 python3 tests/axe/start_image.py
 python3 tests/axe/codecs.py
+python3 tests/axe/private_build.py
 python3 tests/build_rules.py
 python3 tests/source_structure.py
 python3 tests/private_data.py

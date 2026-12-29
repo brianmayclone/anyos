@@ -40,7 +40,7 @@ class Part:
         self.projects = fields.get("projects", [])
         self.kinds = [kind.removeprefix("SPDX-license-identifier-") for kind in fields.get("license_kinds", [])]
         self.conditions = set(fields.get("license_conditions", []))
-        self.texts = [text.split(":")[0] for text in fields.get("license_texts", [])]
+        self.texts = [text.split(":")[0].removeprefix("/mnt/axe/src/") for text in fields.get("license_texts", [])]
         for project, text, kind in [given for project in self.projects for given in HEADERS.get(project, ())]:
             self.projects.append(project)
             self.texts.append(f"{project}/{text}")
@@ -52,12 +52,19 @@ class Part:
 
 def parts(output):
     """All parts inside the files that AXE takes."""
+    def local(path):
+        # New builds use the fixed mount in build.sh. Earlier ones already
+        # contain absolute paths on the host.
+        if path.startswith("/mnt/axe/out/"):
+            return output.parents[2] / path.removeprefix("/mnt/axe/out/")
+        return Path(path)
+
     missing, todo = [], []
     for line in (output / "axe-licenses.tsv").read_text().splitlines():
         file, description = line.split("\t")
         if description in ("", "0p"):
             name = file.split("/target/product/axe/")[-1]
-            if name not in MADE and not Path(file).is_symlink():  # A command of toybox, for example
+            if name not in MADE and not local(file).is_symlink():  # A command of toybox, for example
                 missing.append(name)
         else:
             todo.append(description)
@@ -65,9 +72,9 @@ def parts(output):
         raise RuntimeError(f"Android names no license for {', '.join(missing[:9])}")
     found = {}
     while todo:
-        path = todo.pop()
+        path = local(todo.pop())
         if path not in found:
-            found[path] = part = Part(Path(path))
+            found[path] = part = Part(path)
             if wrong := [project for project in part.projects if project.startswith(NEVER)]:
                 raise RuntimeError(f"{part.name} of {wrong[0]} must not be part of the result")
             todo += part.needs
