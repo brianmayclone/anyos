@@ -4,63 +4,29 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- AXE updates remove obsolete files from older packages when their checksums match. Locally modified files stay in place (#2676).
+### Desktop and apps
 
-- WXE applies requested private directory permissions for both 32-bit and 64-bit installers (#2673, #2680). Verbose startup logs now omit individual WXE service calls unless explicitly requested (#2699).
+- In anyMail, press Ctrl+Enter in the message body to send. Enter starts a new paragraph.
+- Dragging mail moves it to the folder where you release the mouse. Dropping on empty space or changing the selection cancels the move.
+- anyMail keeps the original message readable if saving or converting it fails. With POP3, it preserves long lines and only asks the server to delete a message after saving it in the inbox.
+- Surf displays line breaks correctly in older HTML files and keeps the download name when a server sends an empty alternative name.
+- The mouse wheel works before the first click in a focused window. In a virtual machine, moving and scrolling together now scrolls at the new pointer position.
+- Mouse Test shows both columns at 200% on a 1024×768 screen. Shell keeps room for at least 40 columns and eight rows at the default font size.
+- If WAV playback fails, `play` reports the error and stops.
 
-- With a virtual absolute mouse, moving and scrolling in the same input packet now scrolls at the new pointer position (#2695).
+### Windows and Android apps
 
-- Win64 programs can recenter a hidden cursor without clipping it while still reading raw mouse movement (#1495, #1512).
+- WinMerge 2.16.60.2 now opens the list of differences when comparing folders.
+- Win64 games can resume mouse capture after Alt+Tab. Minetest 5.5.1 now starts with a level view.
+- Win64 programs that use XInput can now detect when no controller is connected.
+- Both 32-bit and 64-bit Windows installers can create private folders.
+- In the text console, Notepad and graphical Windows apps now explain that they require a desktop.
+- AXE updates remove obsolete package files and keep locally modified copies.
 
-- Surf handles carriage returns in HTML source and keeps a usable download name when the extended filename is empty (#2693, #2701).
+### Startup and battery
 
-- [Visual Studio 2026 compatibility test](docs/wxe/README.md#visual-studio-on-the-068685-candidate) on 0.6.8685 confirmed installation, build and execution of a C# project before and after reopening it. The IDE exit error remains open ([#2671](https://github.com/brianmayclone/anyos/issues/2671)).
-
-- anyMail rejects malformed POP3 listings and repeated message numbers before downloading messages. Different numbers can still share a POP3 identifier (#2697).
-
-- anyMail rejects incomplete POP3 greetings and message lists, including a final dot without a line ending (#2694).
-
-- anyMail preserves raw POP3 message bytes and long lines, and discards incomplete downloads before saving them or requesting deletion (#2692).
-
-- anyMail requests POP3 deletion only after saving the message and its inbox entry together. Reused server numbers no longer overwrite earlier downloads (#2689).
-
-- anyMail rolls back incomplete message writes so that a partial copy cannot hide the original message or the complete fallback file (#2686).
-
-- anyMail keeps the original message readable if converting its contents from an older database format fails (#2672).
-
-- In anyMail, Ctrl+Enter sends the message while you write in the message body. Enter starts a new paragraph.
-
-- WinMerge 2.16.60.2 can now compare folders in WXE. It used to close before displaying the list of differences.
-
-- In the text console, Notepad and Windows programs that try to open a window now explain that they need a graphical desktop. Windows console programs can still run.
-
-- Native programs that wait for a child before it crashes can now collect its exit status by PID or with an any-child wait, even after a delay (#2683).
-
-- AMD systems can now finish starting when the processor denies access to its P-state register. In this case anyOS disables active frequency control and reports a reference frequency.
-
-- The battery log starts a new average when occupied slots or charge units change, so removing a battery no longer counts as power use (#2645).
-
-- `play` reports a WAV output failure and stops playback without starting the file again (#2641).
-
-- Win64 programs can load XInput and detect that no controller is connected (#2710).
-
-- Win64 games resume relative mouse movement after Alt+Tab if the original window still holds the pointer lock (#2705).
-
-- The mouse wheel works over the focused window before the first click or pointer movement (#2690).
-
-- Mouse Test leaves pointer and monitor readings unset until the first position is available (#2682).
-
-- Scrolling after the first click in a newly opened window works even if the pointer has not moved (#2684).
-
-- Mouse Test fits both columns and the click and wheel counters into the desktop at startup, including at 200% on 1024×768.
-
-- Mouse Test reports scaled desktop coordinates before and after moving the window and distinguishes right clicks from wheel input (#2682).
-
-- Dragging a message in anyMail moves it to the folder under the pointer on release. Dropping on empty space leaves it in place (#2663).
-
-- anyMail cancels a drag if the source account, folder or selected messages change before the drop (#2660).
-
-- Shell keeps room for 40 columns and eight rows at the default font size when you drag the window edge.
+- AMD systems can finish starting when the processor blocks access to its clock controls.
+- Removing a battery no longer appears as a sudden rise in power use.
 
 ## 0.6.8685 (2026-12-29)
 
