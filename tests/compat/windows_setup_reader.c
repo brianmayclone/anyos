@@ -14,6 +14,38 @@ int API CloseHandle(H);
 U API GetLastError(void);
 __declspec(noreturn) void API ExitProcess(U);
 
+typedef struct {
+    U attributes, times[6], high, low, reserved[2];
+    W name[260], other[14];
+} Find;
+H API FindFirstFileW(const W *, Find *);
+int API FindNextFileW(H, Find *);
+int API FindClose(H);
+
+static U listing(const W *shared, const W *private) {
+    Find data;
+    H h = FindFirstFileW(shared, &data);
+    U errors = 0;
+    if (h == (H)-1) {
+        errors |= 512;
+    } else {
+        static const W name[] = L"sample.txt";
+        for (U i = 0; i < sizeof name / sizeof *name; ++i)
+            if (data.name[i] != name[i]) errors |= 512;
+        if ((data.attributes & 0x10) || data.high || data.low != 1) errors |= 512;
+        if (FindNextFileW(h, &data) || GetLastError() != 18) errors |= 1024;
+        if (!FindClose(h)) errors |= 1024;
+    }
+    h = FindFirstFileW(private, &data);
+    if (h != (H)-1) {
+        FindClose(h);
+        errors |= 2048;
+    } else if (GetLastError() != 5) {
+        errors |= 2048;
+    }
+    return errors;
+}
+
 static int denied(const W *path, U access, U disposition) {
     H h = CreateFileW(path, access, 0, 0, disposition, 0, 0);
     if (h == (H)-1) return GetLastError() == 5;
@@ -41,10 +73,13 @@ static U check(const W *shared, const W *private, const W *newShared, const W *n
 }
 
 #define DIR(bits) L"C:\\WXEDirs" bits
+#define LIST(bits) listing(DIR(bits) L"Read\\*.txt", DIR(bits) L"Private\\*.txt")
 #define CHECK(bits) check(DIR(bits) L"Read\\sample.txt", DIR(bits) L"Private\\sample.txt", \
                           DIR(bits) L"Read\\new.txt", DIR(bits) L"Private\\new.txt")
 void mainCRTStartup(void) {
-    U x86 = CHECK(L"32");
-    U x64 = CHECK(L"64");
+    U x86 = LIST(L"32");
+    U x64 = LIST(L"64");
+    x86 |= CHECK(L"32");
+    x64 |= CHECK(L"64");
     ExitProcess(x86 | (x64 << 16));
 }

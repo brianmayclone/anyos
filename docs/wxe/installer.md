@@ -198,8 +198,14 @@ create a new file with `CREATE_NEW` and delete the sample with
 `DeleteFileW` in each directory. Every attempt returned error 5.
 Offline checks before and after the standard login found only
 `sample.txt` in each directory with the original byte (`R` or `P`).
-Both readers again exited 0. Directory listing as UID 1000 remains
-untested.
+Both readers again exited 0.
+
+A third run checked directory listing as UID 1000 before the file tests.
+In all four service and reader combinations, `FindFirstFileW` with
+`*.txt` returned the one-byte file `sample.txt` in the default directory.
+`FindNextFileW` reported end of search (18) and `FindClose` succeeded.
+The same pattern in the private directory returned access denied (5)
+on the first call. Both readers passed the listing and file checks.
 
 The MSI worker keeps the last absolute assignment to each value in the
 shared machine SYSTEM branch. It uses that plan for publication, strict

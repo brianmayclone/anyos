@@ -23,7 +23,7 @@ for bits in 32 64; do
         if [[ $bits == 64 ]]; then sed -i 's/@[0-9]*$//' "$tmp/$dll.def"; fi
         llvm-dlltool -m "$machine" -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
     }
-    make_import kernel32 LocalFree@4 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 ReadFile@20 \
+    make_import kernel32 FindFirstFileW@8 FindNextFileW@8 FindClose@4 LocalFree@4 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 ReadFile@20 \
         CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12 \
         GetCommandLineW@0 WTSGetActiveConsoleSessionId@0 SetEnvironmentVariableW@8 GetEnvironmentVariableW@12 GetCurrentDirectoryW@8 TerminateProcess@8 GetExitCodeProcess@8 \
         OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 GetCurrentThreadId@0 DuplicateHandle@28 ReadProcessMemory@20 WriteProcessMemory@20 VirtualAllocEx@20 VirtualProtect@16 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
