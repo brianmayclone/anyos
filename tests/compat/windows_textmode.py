@@ -62,9 +62,31 @@ def probe(guest, name, desktop):
     print(name, "exit", status, flush=True)
 
 
+def notepad(guest, desktop):
+    path = "/Applications/Notepad.app/Notepad"
+    start = guest.offset
+    guest.enter(path)
+    spawn = rb"spawn: '" + re.escape(path.encode()) + rb"' -> T(\d+) "
+    tid = re.search(spawn, guest.wait(spawn, 20))[1]
+    if desktop:
+        guest.wait(rb"first_present tid=" + tid + rb" win=", 20)
+        guest.screenshot("notepad")
+        guest.key("alt-f4")
+    else:
+        guest.wait(rb"Notepad needs a graphical desktop\.", 15)
+        guest.screenshot("notepad")
+    guest.offset = start
+    # Graphical launches are parented by sessionhost rather than the shell.
+    block = guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=\d+ ", 20)
+    check(block.endswith(b" code=0 "), "Notepad did not close normally")
+    check(b"EXCEPTION:" not in block and b"Thread Crash Report" not in block,
+          "native window fault")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--native", type=Path, help="also check Notepad and libanyui.so from this sysroot")
     parser.add_argument("--desktop", action="store_true", help="run the graphical control instead")
     parser.add_argument("--host", type=Path, help="replacement /System/bin/wxeui")
     parser.add_argument("--kernel", type=Path, help="private flat kernel.bin")
@@ -87,6 +109,9 @@ def main():
                     out / "native.o", "-o", out / "loud"], check=True)
     files = [(out / name, "/System/bin/" + name)
              for name in ("window.exe", "window32.exe", "console.exe", "loud")]
+    if args.native:
+        for path in ("/Applications/Notepad.app/Notepad", "/Libraries/libanyui.so"):
+            files.append(((args.native / path.lstrip("/")).resolve(strict=True), path))
     if args.host:
         files.append((args.host.resolve(strict=True), "/System/bin/wxeui"))
     with tempfile.TemporaryDirectory(dir=out) as work:
@@ -100,6 +125,8 @@ def main():
             guest.command("wxe setup", timeout=60)
             for name in ("console", "window", "window32"):
                 probe(guest, name, args.desktop)
+            if args.native:
+                notepad(guest, args.desktop)
 
 
 if __name__ == "__main__":

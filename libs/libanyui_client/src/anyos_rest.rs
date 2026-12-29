@@ -585,6 +585,10 @@ pub fn init() -> bool {
         return true;
     }
 
+    // Older libanyui builds assume that the compositor is mapped.
+    if anyos_std::process::desktop() == 0 {
+        return false;
+    }
     let handle = match dl_open("/Libraries/libanyui.so") {
         Some(h) => h,
         None => return false,
@@ -1017,7 +1021,9 @@ pub fn init() -> bool {
             tabbar_set_tab_icon: resolve(&handle, "anyui_tabbar_set_tab_icon"),
             _handle: handle,
         };
-        (lib.init)();
+        if (lib.init)() == 0 {
+            return false;
+        }
         LIB = Some(lib);
     }
 

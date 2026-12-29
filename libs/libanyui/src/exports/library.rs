@@ -14,6 +14,11 @@ pub extern "C" fn anyui_init() -> u32 {
         return 1;
     }
 
+    // A text boot omits the fixed-address compositor library.
+    let desktop = anyos_std::process::desktop();
+    if desktop == 0 {
+        return 0;
+    }
     let mut sub_id: u32 = 0;
     let channel_id = compositor::init(&mut sub_id);
     if channel_id == 0 {
@@ -51,7 +56,7 @@ pub extern "C" fn anyui_init() -> u32 {
             comp_windows: Vec::new(),
             applied_scale: theme::scale_factor(),
             quit_requested: false,
-            desktop: anyos_std::process::desktop(),
+            desktop,
             channel_id,
             reply_channel_id,
             sub_id,
