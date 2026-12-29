@@ -364,3 +364,26 @@ fn a_new_database_does_not_take_over_an_old_journal() {
     assert!(db.tables.is_empty());
     assert!(run(&mut db, "CREATE TABLE t (id INTEGER, body TEXT)"));
 }
+
+#[test]
+fn quoted_preview_updates_only_the_selected_message() {
+    let mut db = Database::open(":memory:").unwrap();
+    assert!(run(&mut db, "CREATE TABLE messages (folder TEXT, uid INTEGER, preview TEXT)"));
+    for (folder, uid, preview) in [("Inbox", 3, "old"), ("Inbox", 2, "neighbor"), ("Archive", 3, "saved")] {
+        assert!(run(&mut db, &format!(
+            "INSERT INTO messages (folder, uid, preview) VALUES ('{folder}', {uid}, '{preview}')"
+        )));
+    }
+    let sql = "UPDATE messages SET preview = 'It''s Tuesday' WHERE folder = 'Inbox' AND uid = 3";
+    assert_eq!(executor::exec(&mut db, parser::parse_sql(sql).unwrap()).unwrap(), 1);
+    db.statement_done().unwrap();
+    let query = parser::parse_sql("SELECT folder, uid, preview FROM messages").unwrap();
+    let result = executor::query(&mut db, query).unwrap();
+    let mut rows: Vec<_> = result.rows.iter().map(|r| match &r.values[..] {
+        [Value::Text(folder), Value::Integer(uid), Value::Text(preview)] =>
+            (folder.as_str(), *uid, preview.as_str()),
+        _ => panic!("unexpected message row"),
+    }).collect();
+    rows.sort();
+    assert_eq!(rows, [("Archive", 3, "saved"), ("Inbox", 2, "neighbor"), ("Inbox", 3, "It's Tuesday")]);
+}
