@@ -46,14 +46,16 @@ Buchstaben wirken unabhängig von Groß- und Kleinschreibung.
 | `Enter` | Gewählte Nachricht in einem Tab öffnen |
 | `R` | Antworten |
 | `A` | Archivieren |
-| `S` | Stern setzen (nur wenn noch nicht gesetzt) |
+| `S` | Stern setzen oder entfernen |
 | `U` | Als ungelesen markieren |
 | `Entf` | Löschen |
 | `F5` | Neue Mails abrufen |
 | `F2` | Kontoeinstellungen öffnen |
 
-Ohne `Strg` gedrückte Buchstaben sind Einzeltasten-Kürzel im Stil von Gmail
-und Thunderbird. `S` setzt nur den Stern und entfernt ihn nicht wieder.
+Die Listenkürzel `J`, `K`, `↑`, `↓`, `Enter`, `S`, `U`, `A` und `Entf` gelten im
+Postfach. Wenn du eine Nachricht in einem eigenen Tab liest, bleibt die
+Auswahl im Postfach unverändert. Über den Postfach-Tab kommst du zurück zur
+Liste. Mit `R` antwortest du direkt auf die Nachricht im aktiven Tab.
 
 ### Nachrichtenfenster
 

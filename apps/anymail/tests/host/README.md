@@ -140,3 +140,20 @@ With the welcome message selected in the mailbox, right-click the
 unselected Klingon row and choose Open in New Window. Check the emblem
 and subject in that window. Closing it must leave the Klingon row
 selected in the mailbox without creating a tab.
+
+### Mailbox shortcuts with a reader tab in front
+
+In a fresh offline test mailbox, open the welcome message (UID 1) in a
+tab. Switch to Mailbox and select the Klingon message (UID 3). Leave
+UID 2 unread. Return to the welcome tab. Use mouse clicks for all tab
+changes to keep keyboard focus traversal out of this check.
+
+1. Press S, U, J, K, Down, Up and Enter separately. After each key,
+   verify that only the original reader tab and Mailbox exist. Switch to
+   Mailbox, check UID 3 is selected and return. Neither UID 1 nor UID 3
+   should gain a star or become unread. UID 2 should remain unread.
+2. In Mailbox press S, then U. Verify UID 3 gains a star and becomes
+   unread. J should select and read UID 2. K should select and read
+   UID 3 again, keeping its star.
+3. Focus the search field and type `sujk`. Verify the four characters
+   appear as text and all three messages keep their flags.

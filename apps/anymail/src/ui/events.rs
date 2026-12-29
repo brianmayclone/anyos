@@ -189,12 +189,19 @@ pub(crate) fn bind_window(win: &anyui::Window) {
         } else {
             let k = e.keycode;
             let c = e.char_code;
-            if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
+            if c == b'r' as u32 || c == b'R' as u32 {
+                open_compose(ComposeMode::Reply);
+            } else if k == anyui::KEY_F5 {
+                on_get_mail();
+            } else if k == anyui::KEY_F2 {
+                open_account_setup(false);
+            } else if msgview::tab_in_front() {
+                // The selected row belongs to the hidden mailbox, not the reader.
+                return;
+            } else if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
                 select_relative_message(1);
             } else if c == b'k' as u32 || c == b'K' as u32 || k == anyui::KEY_UP {
                 select_relative_message(-1);
-            } else if c == b'r' as u32 || c == b'R' as u32 {
-                open_compose(ComposeMode::Reply);
             } else if c == b'a' as u32 || c == b'A' as u32 {
                 on_archive();
             } else if c == b's' as u32 || c == b'S' as u32 {
@@ -210,10 +217,6 @@ pub(crate) fn bind_window(win: &anyui::Window) {
                 open_selected(OpenKind::Tab);
             } else if k == anyui::KEY_DELETE {
                 on_delete();
-            } else if k == anyui::KEY_F5 {
-                on_get_mail();
-            } else if k == anyui::KEY_F2 {
-                open_account_setup(false);
             }
         }
     });
