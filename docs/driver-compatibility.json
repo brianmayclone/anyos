@@ -3988,6 +3988,34 @@
     "firmware": ""
   },
   {
+    "id": "power.amd-pstate",
+    "name": "AMD P-state boot fallback",
+    "category": "power",
+    "bus": "cpu",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "AuthenticAMD x86-64",
+      "AMD P-state MSRs",
+      "AMD CPPC MSRs when advertised"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware.",
+    "source": "kernel/src/arch/x86/power/amd.rs",
+    "evidence": [
+      "tests/power/README.md",
+      "kernel/src/kunit/tests/datetime_tests.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "power.battery",
     "name": "ACPI battery",
     "category": "power",

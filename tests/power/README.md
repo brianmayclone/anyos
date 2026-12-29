@@ -299,3 +299,29 @@ type nothing is written, since another value means a different kind of sleep.
 The power-off ports of emulators are used in virtual machines only.
 
 Tested in a virtual machine. No physical computer has confirmed it yet.
+
+## AMD boot with unavailable P-state registers
+
+Use a private overlay on the x86-64 LXE image. On an AMD KVM host that
+rejects the first P-state definition register (0xC0010064), select four
+vCPUs and QEMU CPU model `host,-hypervisor,-invtsc,-tsc-deadline`.
+Keep the same firmware, disk and CPU options on both runs. A host that
+returns zero for unknown registers cannot demonstrate fault recovery.
+
+1. With the original 0.6.8685 kernel, check the fault address against
+   the matching ELF. The observed general protection fault occurred
+   in `amd::init_pstates` before the login screen.
+2. With the change, require `AMD: P-state register unavailable`,
+   `AMD=true HV=false driver=0`, a parsed ACPI FADT and the login screen.
+   On this CPU model the timer runs in repeating mode.
+3. Run the Linux futex wait test from #2681 and `linux_short_waits drift 125`.
+   Both passed in the guest. The latter compared the two guest clocks
+   for 125001 ms and reported a difference of 0 microseconds.
+4. Repeat with CPU model `host`. Check the normal hypervisor path
+   with `HV=true driver=4` and run the short-wait tests with a one-shot timer.
+
+The passive fallback reports a TSC reference frequency. ACPI discovery
+continues. The guest test does not establish active clock control by
+firmware, physical CPU frequency, or energy savings. The KUnit case
+`power_msr_fault_recovery` checks the two exception sites and rejects
+unrelated faults. It reads the TSC and never writes an MSR.
