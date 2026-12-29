@@ -21,7 +21,7 @@ pub(super) fn source(last: u32, status: Option<[u32; 5]>) -> u32 {
 pub(super) enum Level {
     /// The slowest clock
     Low,
-    /// The highest one without turbo
+    /// Intel: the highest one without turbo. AMD: the state after the fastest
     Base,
     Top,
 }

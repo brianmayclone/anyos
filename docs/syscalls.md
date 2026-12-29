@@ -473,7 +473,7 @@ the temperature.
 |------|---------|--------|
 | 0 | User profile | 0 saver, 1 balanced, 2 performance |
 | 1 | Active driver | 0 passive, 1 Intel HWP, 2 Intel legacy, 3 AMD P-state, 4 hypervisor, 5 AMD CPPC |
-| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without clock control. Drivers 2 and 3: 0 lowest clock, 1 highest without turbo, 2 highest |
+| 2 | Requested profile | Same codes as word 0, or `u32::MAX` without clock control. Drivers 2 and 3: 0 lowest clock, 1 highest without turbo (AMD: the state after the fastest), 2 highest |
 | 3 | Power source | 0 unknown, 1 mains, 2 battery |
 | 4 | Busiest CPU load | 0–100 percent, or `u32::MAX` when unavailable |
 | 5 | CPU temperature | Signed tenths of a degree Celsius, or `i32::MIN` when unavailable |

@@ -4026,7 +4026,7 @@
     "devices": [],
     "classes": [],
     "models": [
-      "GenuineIntel family 6 since Nehalem with SpeedStep switched on and without HWP, except Atoms from Bay Trail to Airmont"
+      "Listed Intel Core and Xeon models from Nehalem to Raptor Lake with SpeedStep switched on and without HWP"
     ],
     "present": true,
     "tested": "host",

@@ -121,8 +121,9 @@ fn state(limits: u64, level: Level) -> Option<u32> {
         return None;
     }
     Some(match level {
-        Level::Top => fastest,
-        Level::Base => (fastest + 1).min(slowest),
+        // Of only two states, the slower one is for rest.
+        Level::Base if slowest - fastest >= 2 => fastest + 1,
+        Level::Top | Level::Base => fastest,
         Level::Low => slowest,
     })
 }
@@ -132,6 +133,10 @@ pub(super) fn apply_level(level: Level) -> bool {
     if !super::has_active_control() || UNAVAILABLE.load(Ordering::Relaxed) {
         return false;
     }
+    // Older families count their boost states in the definitions as well.
+    let signature = crate::arch::x86::cpuid::cpuid(1, 0).0;
+    let zen = crate::drivers::thermal::amd_family(signature) >= 0x17;
+    let level = if zen { level } else { Level::Top };
     let applied = unsafe {
         msr::read(MSR_AMD_PSTATE_LIMIT)
             .and_then(|limits| state(limits, level))
@@ -202,7 +207,7 @@ pub(crate) fn test_request(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_eq(request(0, PowerProfile::PowerSaver, false), 0xc000_00ff, "no levels, saving");
     // Three states, the first one allowed, then not allowed for the moment
     ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x20, l)), [Some(0), Some(1), Some(2)], "states");
-    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x21, l)), [Some(1), Some(2), Some(2)], "limited");
+    ctx.expect_eq([Level::Top, Level::Base, Level::Low].map(|l| state(0x21, l)), [Some(1), Some(1), Some(2)], "limited");
     ctx.expect_eq(state(0, Level::Low), Some(0), "one state");
     ctx.expect_eq(state(0x12, Level::Top), None, "contradiction");
     ctx.expect_eq(request(0xec10_2812, PowerProfile::PowerSaver, false),

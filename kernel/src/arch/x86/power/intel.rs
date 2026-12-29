@@ -24,26 +24,28 @@ const DRIVER_INTEL_HWP: u32 = 1;
 const DRIVER_INTEL_LEGACY: u32 = 2;
 
 static HWP_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+/// A failed register stays unused, also after another init.
+static LEGACY_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
 /// Multipliers that the processor states: lowest, highest without turbo, and
 /// highest, in one byte each
 static LEGACY_RATIOS: AtomicU32 = AtomicU32::new(0);
 
-/// Which of the multiplier registers exist: (base, turbo). Reading a missing
-/// one is a fatal exception.
-fn ratio_registers(signature: u32) -> (bool, bool) {
+/// Processors whose control register holds nothing but the multiplier, and
+/// which state their multipliers: the Core and Xeon models from Nehalem to
+/// Raptor Lake. Atoms have other layouts, some with a voltage. Models that
+/// are not listed keep the clock of their firmware.
+fn has_ratios(signature: u32) -> bool {
     let family = signature >> 8 & 15;
     let model = signature >> 4 & 15 | signature >> 12 & 0xf0;
-    if family != 6 || model < 0x1A {
-        return (false, false);
-    }
-    match model {
-        // The first Atoms and the last Core 2
-        0x1C | 0x1D | 0x26 | 0x27 | 0x35 | 0x36 => (false, false),
-        // Later Atoms, Xeon Phi and large servers have a different layout.
-        0x2E | 0x2F | 0x37 | 0x4A | 0x4C | 0x4D | 0x57 | 0x5A | 0x75 | 0x85 => (true, false),
-        _ => (true, true),
-    }
+    family == 6 && matches!(model,
+        0x1A | 0x1E | 0x25 | 0x2C             // Nehalem, Westmere
+        | 0x2A | 0x2D | 0x3A | 0x3E           // Sandy Bridge, Ivy Bridge
+        | 0x3C | 0x3F | 0x45 | 0x46           // Haswell
+        | 0x3D | 0x47 | 0x4F | 0x56           // Broadwell
+        | 0x4E | 0x5E | 0x55 | 0x8E | 0x9E    // Skylake to Coffee Lake
+        | 0xA5 | 0xA6 | 0x66 | 0x7E | 0xA7    // Comet, Cannon, Ice and Rocket Lake
+        | 0x8C | 0x8D | 0x97 | 0x9A | 0xB7 | 0xBA | 0xBF)
 }
 
 /// From the platform information and the turbo limit (0 without turbo). None
@@ -161,6 +163,7 @@ pub(super) fn apply_hwp_profile(profile: PowerProfile, on_battery: bool) -> bool
 }
 
 fn legacy_unavailable() {
+    LEGACY_UNAVAILABLE.store(true, Ordering::Relaxed);
     LEGACY_PSTATE_OK.store(false, Ordering::Relaxed);
     set_active_control(false);
     set_driver_kind(0);
@@ -168,12 +171,15 @@ fn legacy_unavailable() {
     set_frequency_limits(mhz, mhz);
 }
 
-/// SpeedStep, for processors without a clock of their own choice or with that
-/// switched off. Only where the register holds nothing but the multiplier: on
-/// the Atoms from Bay Trail it also sets the voltage.
+/// SpeedStep, for processors that do not choose their clock themselves or have
+/// that switched off.
 fn read_legacy_ratios() -> Option<[u8; 3]> {
     let (signature, _, features, _) = crate::arch::x86::cpuid::cpuid(1, 0);
-    if ratio_registers(signature) != (true, true) || features & 1 << 7 == 0 {
+    if LEGACY_UNAVAILABLE.load(Ordering::Relaxed)
+        || &crate::arch::x86::cpuid::vendor()[..12] != b"GenuineIntel"
+        || !has_ratios(signature)
+        || features & 1 << 7 == 0
+    {
         return None;
     }
     unsafe {
@@ -210,7 +216,10 @@ pub(super) fn apply_legacy_level(level: Level) -> bool {
 }
 
 pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
-    let status = unsafe { msr::read(MSR_PERF_STATUS) }.unwrap_or(0);
+    let Some(status) = (unsafe { msr::read(MSR_PERF_STATUS) }) else {
+        legacy_unavailable();
+        return base_mhz;
+    };
     match (status >> 8) as u32 & 0xFF {
         0 => base_mhz,
         ratio => ratio * 100,
@@ -219,11 +228,13 @@ pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
 
 #[cfg(feature = "kunit")]
 pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
-    ctx.expect_eq(ratio_registers(0x000306A9), (true, true), "Ivy Bridge");
-    ctx.expect_eq(ratio_registers(0x000506E3), (true, true), "Skylake");
-    ctx.expect_eq(ratio_registers(0x00030678), (true, false), "Bay Trail");
-    ctx.expect_eq(ratio_registers(0x0001067A), (false, false), "Core 2");
-    ctx.expect_eq(ratio_registers(0x00000F41), (false, false), "Pentium 4");
+    for (signature, known, name) in [
+        (0x000306A9, true, "Ivy Bridge"), (0x000506E3, true, "Skylake"), (0x000906EA, true, "Coffee Lake"),
+        (0x00030678, false, "Bay Trail"), (0x000406C4, false, "Cherry Trail"), (0x000506C9, false, "Apollo Lake"),
+        (0x0001067A, false, "Core 2"), (0x00000F41, false, "Pentium 4"), (0x000F06F0, false, "unknown"),
+    ] {
+        ctx.expect_eq(has_ratios(signature), known, name);
+    }
     // Ivy Bridge notebook: 1.2 to 2.6 GHz, turbo 3.3 GHz
     ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 0x1F20_2121), Some([12, 26, 33]), "SpeedStep");
     ctx.expect_eq(legacy_ratios(0x0C00_0000_1A00, 0), Some([12, 26, 26]), "no turbo");

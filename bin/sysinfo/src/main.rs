@@ -72,6 +72,15 @@ fn power() {
         *word = u32::from_le_bytes(bytes.try_into().unwrap());
     }
     let [user, driver, request, source, load, temp, limited, band, mhz, caps] = words;
+    // Processors that keep the clock they are given get one of three.
+    let fixed = matches!(driver, 2 | 3);
+    let requested = match request {
+        u32::MAX => "none",
+        0 if fixed => "lowest clock",
+        1 if fixed => "clock without turbo",
+        2 if fixed => "highest clock",
+        _ => profile(request),
+    };
     let driver = match driver {
         0 => "passive",
         1 => "Intel HWP",
@@ -92,9 +101,8 @@ fn power() {
         2 => "sustained",
         _ => "unknown",
     };
-    let requested = if request == u32::MAX { "none" } else { profile(request) };
     println!("CPU driver={driver} source={source}");
-    println!("User profile={} requested profile={requested}", profile(user));
+    println!("User profile={} requested {}={requested}", profile(user), if fixed { "speed" } else { "profile" });
     println!("Load band={band} software thermal limit={}", limited == 1);
     if load <= 100 {
         println!("Busiest CPU load={load}%");
