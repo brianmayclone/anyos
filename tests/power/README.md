@@ -164,6 +164,20 @@ brightness key after 20 seconds and closes the lid after 45. The lid opens
 again with the next battery reading, one minute later. Use the monitor
 command `system_powerdown` for the power button and `sendkey a` to wake.
 
+## Battery changes in a running guest
+
+Compile the table with `iasl -p build/power/changing tests/power/changing.asl`.
+Use `tests/compat/guest_probe.py` to build [changing.rs](changing.rs) as
+`packcheck` and add it to `/System/bin` in a private overlay. Boot with
+`-acpitable file=build/power/changing.aml` as the only added power table.
+Run `packcheck` in Terminal and allow up to 115 seconds.
+
+The table advances when the worker reads the adapter before querying the
+battery. The probe checks one full cycle from any starting point. The pack
+discharges at 60% and 40%, reports unknown charge, disappears with the
+adapter connected, then returns charging at 50%. The slot count must stay
+at one. Look for `PASS battery cycle`. Desktop warnings need a separate test.
+
 ## Firmware tables that fail in part
 
 [partial.asl](partial.asl) stops loading at a region in system memory.

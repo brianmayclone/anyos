@@ -2629,12 +2629,12 @@ Host events, capability reporting and absolute pointer input. Suspend to RAM: no
 <a id="driver-power-battery"></a>
 ### ACPI battery
 
-Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook. Host model for #2521: a named charge failed on 0.6.7867 and tracks changing values with the fix. VM 0.6.7900 with kernel 0.6.7922 read 2500 of 5000 mAh from a synthetic named charge at startup and after 60 seconds. No battery life measurement.
+Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook. Host model for #2521: a named charge failed on 0.6.7867 and tracks changing values with the fix. VM 0.6.7900 with kernel 0.6.7922 read 2500 of 5000 mAh from a synthetic named charge at startup and after 60 seconds. In VM 0.6.8375 (6fe6ecbe7f40), power_sources() followed a simulated pack through charging at 50%, discharging at 60% and 40%, unknown remaining charge, removal and charging again at 50%. The slot remained visible throughout. No desktop warning or battery life measurement.
 
 - **Models** `PNP0C0A`, `PNP0C09`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/acpi_pm/battery.rs](../kernel/src/arch/x86/acpi_pm/battery.rs)
-- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs), [tests/power/control.asl](../tests/power/control.asl), [tests/power/battery.asl](../tests/power/battery.asl)
+- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs), [tests/power/control.asl](../tests/power/control.asl), [tests/power/battery.asl](../tests/power/battery.asl), [tests/power/changing.asl](../tests/power/changing.asl), [tests/power/changing.rs](../tests/power/changing.rs)
 
 <a id="driver-power-fan"></a>
 ### ACPI fan
