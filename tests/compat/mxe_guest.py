@@ -187,7 +187,7 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 28 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 156 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 157 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 18 checks, 0 failures")]
         if args.metal_library:

@@ -323,9 +323,14 @@ static void terminals(void) {
   CHECK(write(other, "x", 1) == 1 && read(one, &byte, 1) == 1 && byte == 'x');
   close(one); close(other);
 }
+// Chromium asks for the state of the system's own rules and takes a refusal for an answer.
+static void rules(void) {
+  extern int __sandbox_ms(const char *, int, void *);
+  errno = 0; CHECK(__sandbox_ms("AMFI", 0x60, NULL) == -1 && errno == ENOSYS);
+}
 
 int main(void) {
-  counters(); error_numbers(); terminals();
+  counters(); error_numbers(); terminals(); rules();
   CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide(); ports();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);

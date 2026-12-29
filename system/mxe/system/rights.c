@@ -15,6 +15,8 @@ int csops(pid_t pid, unsigned op, void *out, size_t room) {
 }
 // Calls into a module of the kernel for rules, such as the one behind `sandbox_init`. There is none, and that is what a program is told.
 int __mac_syscall(const char *policy, int call, void *arg) { errno = ENOSYS; return -1; }
+// The older name of the same call. Chromium asks with it for the state of the system's own rules.
+int __sandbox_ms(const char *policy, int call, void *arg) { return __mac_syscall(policy, call, arg); }
 // Passes the right to a file on to another process. Rights belong to users here, so there is nothing to pass on.
 const char *APP_SANDBOX_READ = "com.apple.app-sandbox.read", *APP_SANDBOX_READ_WRITE = "com.apple.app-sandbox.read-write";
 char *sandbox_extension_issue_file(const char *kind, const char *path, uint32_t flags) { errno = ENOTSUP; return NULL; }
