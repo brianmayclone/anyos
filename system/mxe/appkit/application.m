@@ -206,7 +206,7 @@ static void modal_said(const char *what, NSWindow *w, NSInteger code) { if (gete
 - (NSModalResponse)runModalSession:(NSModalSession)m { if (!m || _modal != m->window) return NSModalResponseAbort; BOOL outer = modal_loop; modal_loop = YES; session_turns++;
   while (_code == NSModalResponseContinue) @autoreleasepool {
     NSEvent *e = [self nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSModalPanelRunLoopMode dequeue:NO];
-    if (!e || [late indexOfObjectIdenticalTo:e] != NSNotFound) break;
+    if (!e || (late && [late indexOfObjectIdenticalTo:e] != NSNotFound)) break;
     e = [self nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSModalPanelRunLoopMode dequeue:YES]; if (e) [self sendEvent:e];
   }
   modal_loop = outer; if (!--session_turns) [late removeAllObjects]; return _code; }
