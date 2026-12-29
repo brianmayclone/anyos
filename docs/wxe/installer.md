@@ -741,6 +741,15 @@ do not establish continuous file presence. `wininit.ini` grew from
 copy of the same two `NUL=` lines, with the directory first. The
 test checked the recorded paths only.
 
+The probe counts exact `NUL=` lines under `[Rename]` in
+`C:\Windows\wininit.ini` for the worker and directory identified by
+the spawn record. It never follows paths from the INI. A missing file
+reports `None`, while an existing file with no matches yields zero
+counts. These observations do not determine whether removal passed.
+The first and repeated runs yielded one and two matches per path
+respectively. A fresh offline run of the same installer on 5ba6077909d8
+again yielded one per path.
+
 ### NSIS section times on a normal boot (#2703)
 
 Use the saved guest file from the same fresh run. The following command

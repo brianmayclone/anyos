@@ -87,12 +87,35 @@ def timings(log, records, entry=None):
             "delete_section": deleted - delete, "uninstall_total": max(child.end, remove.end) - remove.start}
 
 
-def removal_paths(disk, log):
-    """Report the temporary worker separately from the installed files."""
+def worker_path(log):
     workers = re.findall(rb"wxe spawn: '([^'\r\n]+/Temp/~nsu[^/']+\.tmp/Un\.exe)' -> T\d+ ", log)
     check(len(workers) == 1, "expected a unique temporary uninstaller path")
     worker = workers[0].decode()
     check(worker.startswith(DRIVE), "temporary uninstaller outside the test drive")
+    return worker
+
+
+def deletion_counts(log, ini):
+    """Count exact NSIS fallback records without resolving any INI paths."""
+    if ini is None:
+        return None
+    worker = b"C:\\" + worker_path(log).removeprefix(DRIVE).encode().replace(b"/", b"\\")
+    directory = worker.rsplit(b"\\", 1)[0]
+    counts = {"directory": 0, "worker": 0}
+    rename = False
+    for line in ini.splitlines():
+        if line.startswith(b"["):
+            rename = line == b"[Rename]"
+        elif rename and line == b"NUL=" + directory:
+            counts["directory"] += 1
+        elif rename and line == b"NUL=" + worker:
+            counts["worker"] += 1
+    return counts
+
+
+def removal_paths(disk, log):
+    """Report the temporary worker separately from the installed files."""
+    worker = worker_path(log)
     work = worker.rsplit("/", 1)[0]
     temp = work.rsplit("/", 1)[0]
     install = DRIVE + "NsProbe"
@@ -200,10 +223,12 @@ def main():
         guest.command("sync")
 
     marker = DRIVE + "ns-times.txt"
-    paths = [marker, "/ns-copy.bin", DRIVE + "NsProbe/sample.txt", DRIVE + REMOVE]
+    ini = DRIVE + "Windows/wininit.ini"
+    paths = [marker, ini, "/ns-copy.bin", DRIVE + "NsProbe/sample.txt", DRIVE + REMOVE]
     if args.launch:
         paths.extend([ENTRY, DRIVE + PROGRAM, "/ns-program.bin"])
     files = read(disk, paths)
+    records = files.pop(ini, None)
     entry = None
     if args.launch:
         check(files.pop("/ns-program.bin", None) == (out / "launch.exe").read_bytes(),
@@ -217,6 +242,7 @@ def main():
     log = guest.log.read_bytes()
     print("Guest milliseconds", timings(log, files[marker], entry))
     print("Paths after sync and VM stop", removal_paths(disk, log))
+    print("Matching wininit.ini deletion records", deletion_counts(log, records))
 
 
 if __name__ == "__main__":

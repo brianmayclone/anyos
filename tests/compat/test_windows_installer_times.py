@@ -107,6 +107,21 @@ class InstallerTimes(unittest.TestCase):
                     nsis.removal_paths("disk", bad)
             lookup.assert_not_called()
 
+    def test_nsis_counts_only_matching_rename_records(self):
+        log = spawn(1, "Users/Default/AppData/Local/Temp/~nsu2.tmp/Un.exe", 2)
+        work = rb"NUL=C:\Users\Default\AppData\Local\Temp\~nsu2.tmp"
+        worker = work + rb"\Un.exe"
+        pair = work + b"\r\n" + worker + b"\r\n"
+        self.assertIsNone(nsis.deletion_counts(log, None))
+        self.assertEqual(nsis.deletion_counts(log, b""), {"directory": 0, "worker": 0})
+        ini = (pair + b"[Rename]\r\n" + pair * 2 + worker + b".old\n" +
+               pair.replace(b"nsu2", b"nsu1") + b"[Other]\n" + pair)
+        self.assertEqual(nsis.deletion_counts(log, ini), {"directory": 2, "worker": 2})
+        self.assertEqual(nsis.deletion_counts(log, b"[Rename]\n" + worker),
+                         {"directory": 0, "worker": 1})
+        with self.assertRaises(RuntimeError):
+            nsis.deletion_counts(log + log, ini)
+
     def test_nsis_markers_without_serial_output(self):
         phases = b"init 1\r\ninstall 2\r\ninstalled 5\r\nuninit 9\r\nremove 10\r\nremoved 10\r\n"
         self.assertEqual(nsis.section_times(phases), {"install_section": 3, "delete_section": 0})
