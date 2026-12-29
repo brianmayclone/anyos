@@ -1,0 +1,230 @@
+//! The plates around the picture: numbers above, tools below, stock at the
+//! left, what is chosen at the right, and the windows in the middle.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::act::{Act, Tool, Window, GROUPS};
+use super::session::Session;
+use crate::rules::energy::BOILER;
+use crate::rules::goods::{self, Good};
+use crate::rules::kinds::{holds, wants, Kind};
+use crate::rules::people::{beds, needs, upgrade, LEVELS};
+use crate::rules::rails::Train;
+use crate::rules::research::{topic, TOPICS};
+use crate::rules::trade::{asks, Deal};
+use crate::rules::{goals, weather, World};
+use crate::math::{floor, sin};
+use crate::view::dress::Part;
+use crate::view::letters::{Font, Letters};
+use crate::view::plates::*;
+
+mod bar;
+mod books;
+mod chosen;
+mod tools;
+
+type Spots = Vec<(Area, Act)>;
+
+struct Draw<'a> {
+    s: &'a Session,
+    l: &'a Letters,
+    p: &'a mut Plates,
+    spots: &'a mut Spots,
+    k: f32,
+    /// A hint that must lie above everything else.
+    late: Option<(f32, f32, String)>,
+}
+
+pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
+    let mut d = Draw { s, l, k: p.scale, p, spots, late: None };
+    d.top();
+    d.stock();
+    d.goal();
+    d.tools();
+    d.chosen();
+    d.toasts();
+    match s.window {
+        Some(Window::Research) => d.research(),
+        Some(Window::Trade) => d.trade(),
+        Some(Window::Report) => d.report(),
+        Some(Window::Help) => d.help(),
+        None => {}
+    }
+    if let Some((x, y, text)) = d.late.take() {
+        d.hint(x, y, &text);
+    }
+}
+
+/// 12345 as 12.345.
+fn number(n: i64) -> String {
+    let a = n.unsigned_abs();
+    let text = if a >= 1_000_000 { format!("{}.{:03}.{:03}", a / 1_000_000, a / 1000 % 1000, a % 1000) } else if a >= 1000 { format!("{}.{:03}", a / 1000, a % 1000) } else { format!("{a}") };
+    if n < 0 { format!("-{text}") } else { text }
+}
+fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 { format!("{} h {:02} min", s / 3600, s / 60 % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+impl Draw<'_> {
+    fn width(&self) -> f32 {
+        self.p.size[0]
+    }
+
+    fn narrow(&self) -> bool {
+        self.width() < 1080.0 * self.k
+    }
+
+    fn high(&self, font: Font) -> f32 {
+        self.l.height[font as usize]
+    }
+
+    fn text(&mut self, font: Font, x: f32, y: f32, c: Color, text: &str) -> f32 {
+        self.p.text(self.l, font, [x, y], c, text)
+    }
+
+    fn centered(&mut self, font: Font, a: Area, c: Color, text: &str) {
+        let (w, h) = (self.l.width(font, text), self.high(font));
+        self.text(font, a.x + (a.w - w) / 2.0, a.y + (a.h - h) / 2.0, c, text);
+    }
+
+    fn plate(&mut self, a: Area) {
+        self.p.plate(a);
+        self.spots.push((a, Act::Nothing));
+    }
+
+    fn hot(&self, a: Area) -> bool {
+        a.has(self.s.mouse)
+    }
+
+    fn button(&mut self, a: Area, act: Act, on: bool, text: &str) {
+        let hot = self.hot(a);
+        self.p.button(a, hot, on);
+        self.centered(Font::Text, a, if on { [0.10, 0.06, 0.03, 1.0] } else { INK }, text);
+        self.spots.push((a, act));
+    }
+
+    fn hint(&mut self, x: f32, y: f32, text: &str) {
+        let k = self.k;
+        let a = Area::new(x, y, self.l.width(Font::Text, text) + 20.0 * k, self.high(Font::Text) + 10.0 * k);
+        self.plate(a);
+        self.text(Font::Text, a.x + 10.0 * k, a.y + 5.0 * k, INK, text);
+    }
+
+    /// One good with its picture and name. Returns how wide it is.
+    fn good(&mut self, x: f32, y: f32, good: Good, n: u16, c: Color, named: bool) -> f32 {
+        let k = self.k;
+        let mut at = x;
+        if n > 1 || !named {
+            at += self.text(Font::Text, at, y, c, &format!("{n}")) + 3.0 * k;
+        }
+        let icon = Area::new(at, y - 2.0 * k, 20.0 * k, 20.0 * k);
+        self.p.icon(good_icon(good), icon, 1.0);
+        at += 22.0 * k;
+        if named {
+            at += self.text(Font::Text, at, y, c, good.name());
+        }
+        at - x
+    }
+
+    /// A price. Where there is no room for names, they appear below the mouse.
+    fn cost(&mut self, x: f32, y: f32, crowns: i64, list: &[(Good, u16)], named: bool) {
+        let k = self.k;
+        let w = &self.s.world;
+        if crowns == 0 && list.is_empty() {
+            self.text(Font::Text, x, y, GREEN, "kostenlos");
+            return;
+        }
+        let mut at = x + self.text(Font::Text, x, y, if w.crowns < crowns { RED } else { GOLD }, &format!("{} Kronen", number(crowns)));
+        for (good, n) in list {
+            at += 10.0 * k;
+            let c = if w.stock[*good as usize] < i32::from(*n) { RED } else { INK };
+            let wide = self.good(at, y, *good, *n, c, named);
+            if !named && self.hot(Area::new(at, y - 4.0 * k, wide, 24.0 * k)) {
+                self.late = Some((at, y - 34.0 * k, format!("{n} {}, vorhanden: {}", good.name(), w.stock[*good as usize])));
+            }
+            at += wide;
+        }
+    }
+
+    fn recipe(&mut self, x: f32, y: f32, kind: Kind) {
+        let k = self.k;
+        let Some(r) = &kind.spec().recipe else { return };
+        let mut at = x;
+        for (i, (good, n)) in r.takes.iter().enumerate() {
+            if i > 0 {
+                at += self.text(Font::Text, at + 5.0 * k, y, PALE, "+") + 10.0 * k;
+            }
+            at += self.good(at, y, *good, *n, INK, true);
+        }
+        at += self.text(Font::Text, at + 6.0 * k, y, GOLD, "→") + 12.0 * k;
+        for (i, (good, n)) in r.gives.iter().enumerate() {
+            if i > 0 {
+                at += self.text(Font::Text, at + 5.0 * k, y, PALE, "+") + 10.0 * k;
+            }
+            at += self.good(at, y, *good, *n, INK, true);
+        }
+        if kind == Kind::Boiler {
+            at += self.text(Font::Text, at, y, INK, "100 kW Dampf");
+        }
+        self.text(Font::Small, at + 8.0 * k, y + 2.0 * k, PALE, &format!("alle {} s", r.ms / 1000));
+    }
+
+    /// A window in the middle, a machine of its own: works above, glass for the
+    /// content, switches below. Returns where the content begins; `w` and `h`
+    /// are what it needs, `note` something important for the plate below.
+    fn window(&mut self, w: f32, h: f32, title: &str, note: &str) -> Area {
+        let k = self.k;
+        const TOP: f32 = 58.0;
+        let from = 50.0 * k;
+        let (w, h) = (((w + 68.0) * k).min(self.width() - 8.0 * k), h * k);
+        let foot = if self.p.size[1] - from >= h + (TOP + 58.0) * k { 40.0 } else { 14.0 };
+        let all = h + (TOP + 18.0 + foot) * k;
+        let a = Area::new(floor((self.width() - w) / 2.0), floor(((self.p.size[1] - all) / 2.0).max(from)), floor(w), floor(all));
+        self.p.fill(Area::new(a.x + 5.0 * k, a.y + 7.0 * k, a.w, a.h), [0.0, 0.0, 0.0, 0.45]);
+        self.p.iron(a.inner(3.0 * k));
+        self.spots.push((a, Act::Nothing));
+        let (l, r, b) = (a.x, a.x + a.w, a.y + a.h);
+        // Strips of old copper at both sides, gears that turn in the corners.
+        for x in [l + 7.0 * k, r - 21.0 * k] {
+            self.p.part(Part::Patina, Area::new(x, a.y + TOP * k, 14.0 * k, a.h - (TOP + foot) * k), 0.95);
+        }
+        for (part, x, y) in [(Part::Gear, l + 40.0 * k, a.y + 36.0 * k), (Part::Small, l + 82.0 * k, a.y + 24.0 * k)] {
+            self.p.piece(part, [x + 2.0 * k, y + 3.0 * k], 0.12);
+            self.p.piece(part, [x, y], 0.95);
+        }
+        let glass = Area::new(l + 22.0 * k, a.y + TOP * k, a.w - 44.0 * k, h + 18.0 * k);
+        self.p.glass(glass.inner(2.0 * k));
+        self.p.frame(glass, false);
+        // The name on its plate, a lamp beside it, a dial.
+        let wide = self.l.width(Font::Title, title) + 56.0 * k;
+        let name = Area::new(l + 108.0 * k, a.y + 14.0 * k, wide, 34.0 * k);
+        self.p.name(name);
+        self.centered(Font::Title, name, [0.16, 0.10, 0.05, 1.0], title);
+        let free = r - 100.0 * k - (name.x + name.w);
+        if free > 110.0 * k {
+            self.p.piece(Part::Tube, [name.x + name.w + free / 2.0, a.y + 31.0 * k], 1.0);
+        }
+        self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin((self.s.world.now % 600_000) as f32 * 0.0021), false);
+        if foot > 20.0 {
+            let y = b - 22.0 * k;
+            self.p.piece(Part::Knob, [l + 60.0 * k, y], 1.0);
+            self.p.piece(Part::Amber, [l + 96.0 * k, y], 1.0);
+            self.p.piece(Part::Green, [l + 114.0 * k, y], 1.0);
+            // Without anything to say it bears the name of the maker.
+            let (note, ink) = if note.is_empty() { ("anySky", [0.20, 0.13, 0.06, 1.0]) } else { (note, [0.42, 0.05, 0.02, 1.0]) };
+            let wide = self.l.width(Font::Text, note).max(74.0 * k) + 46.0 * k;
+            let plate = Area::new(a.x + (a.w - wide) / 2.0, y - 13.0 * k, wide, 26.0 * k);
+            self.p.name(plate);
+            self.centered(Font::Text, plate, ink, note);
+            self.p.piece(Part::Green, [r - 116.0 * k, y], 0.45);
+            self.p.piece(Part::Amber, [r - 98.0 * k, y], 1.0);
+            self.p.piece(Part::Lever, [r - 62.0 * k, y - 2.0 * k], 1.0);
+        }
+        self.p.frame(a, true);
+        self.button(Area::new(r - 46.0 * k, a.y + 32.0 * k, 26.0 * k, 24.0 * k), Act::Close, false, "×");
+        Area::new(glass.x + 12.0 * k, glass.y + 10.0 * k, glass.w - 24.0 * k, h)
+    }
+}

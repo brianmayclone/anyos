@@ -1,0 +1,82 @@
+//! The tools below and what each one is good for.
+
+use super::*;
+
+impl Draw<'_> {
+    pub(super) fn tools(&mut self) {
+        let k = self.k;
+        let (size, gap) = (52.0 * k, 5.0 * k);
+        let tab = 26.0 * k;
+        let bottom = self.p.size[1] - 8.0 * k;
+        let tabs = 104.0 * k * GROUPS.len() as f32;
+        let x0 = (self.width() - tabs) / 2.0;
+        let foot = Area::new(x0 - 12.0 * k, bottom - tab - 9.0 * k, tabs + 20.0 * k, tab + 18.0 * k);
+        self.p.iron(foot.inner(3.0 * k));
+        self.p.frame(foot, false);
+        self.spots.push((foot, Act::Nothing));
+        for (i, g) in GROUPS.iter().enumerate() {
+            let a = Area::new(x0 + i as f32 * 104.0 * k, bottom - tab, 100.0 * k, tab);
+            self.button(a, Act::Group(i), self.s.group == Some(i), g.name);
+        }
+        let Some(g) = self.s.group.and_then(|n| GROUPS.get(n)) else { return };
+        let wide = (size + gap) * g.tools.len() as f32 - gap;
+        let a = Area::new((self.width() - wide) / 2.0 - 10.0 * k, bottom - tab - size - 33.0 * k, wide + 20.0 * k, size + 18.0 * k);
+        self.p.iron(a.inner(3.0 * k));
+        self.p.frame(a, false);
+        self.spots.push((a, Act::Nothing));
+        let mut about = None;
+        for (i, tool) in g.tools.iter().enumerate() {
+            let c = Area::new(a.x + 10.0 * k + i as f32 * (size + gap), a.y + 9.0 * k, size, size);
+            let hot = self.hot(c);
+            let open = tool.topic().is_none_or(|t| self.s.world.knows(t)) || (*tool == Tool::Cable && self.s.world.knows(crate::rules::research::Topic::Turbines));
+            self.p.slot(c, hot, self.s.tool == Some(*tool));
+            self.p.icon(tool.icon(), c.inner(6.0 * k), if open { 1.0 } else { 0.28 });
+            self.spots.push((c, Act::Pick(*tool)));
+            if hot {
+                about = Some(*tool);
+            }
+        }
+        if let Some(tool) = about.or(self.s.tool) {
+            self.about(tool, a.y - 8.0 * k);
+        }
+    }
+
+    /// What a tool is good for, above the tools.
+    pub(super) fn about(&mut self, tool: Tool, bottom: f32) {
+        let k = self.k;
+        let wide = 450.0 * k;
+        let spec = if let Tool::Build(kind) = tool { Some((kind, kind.spec())) } else { None };
+        let (title, line) = (self.high(Font::Title), self.high(Font::Text) + 6.0 * k);
+        let mut probe = Plates::new(self.p.size, k);
+        let words = probe.block(self.l, Font::Text, [0.0; 2], wide - 40.0 * k, INK, tool.text());
+        let locked = tool.topic().filter(|t| !self.s.world.knows(*t) && !(tool == Tool::Cable && self.s.world.knows(crate::rules::research::Topic::Turbines)));
+        let rows = spec.map_or(0.0, |(_, s)| 2.0 + f32::from(u8::from(s.recipe.is_some()))) + f32::from(u8::from(locked.is_some()));
+        let h = title + words + rows * line + 32.0 * k;
+        let a = Area::new((self.width() - wide) / 2.0, bottom - h, wide, h);
+        self.plate(a);
+        let x = a.x + 20.0 * k;
+        let mut y = a.y + 13.0 * k;
+        self.text(Font::Title, x, y, GOLD, tool.name());
+        y += title + 2.0 * k;
+        y += self.p.block(self.l, Font::Text, [x, y], wide - 40.0 * k, INK, tool.text()) + 5.0 * k;
+        if let Some((kind, s)) = spec {
+            if s.recipe.is_some() {
+                self.recipe(x, y, kind);
+                y += line;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            for (n, unit) in [(s.steam, "kW Dampf"), (s.power, "kW Strom"), (i32::from(s.workers), LEVELS[usize::from(s.crew)]), (s.tons, "t"), (s.upkeep as i32, "Kronen/min")] {
+                if n > 0 {
+                    parts.push(format!("{n} {unit}"));
+                }
+            }
+            self.text(Font::Small, x, y + 2.0 * k, PALE, &parts.join("  ·  "));
+            y += line;
+            self.cost(x, y, s.crowns, s.goods, true);
+            y += line;
+        }
+        if let Some(t) = locked {
+            self.text(Font::Text, x, y, RED, &format!("Erst erforschen: {}", TOPICS[t as usize].name));
+        }
+    }
+}
