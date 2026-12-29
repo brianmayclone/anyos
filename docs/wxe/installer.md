@@ -129,6 +129,46 @@ return 0. They query the configuration, start the service, install the
 sample, check for the installed file, remove the product and check that
 the file is gone.
 
+## Office integration and shared registry values
+
+On 29 December 2026, two different steps in the German Office 18025
+installation returned Windows Installer error 1603
+([#2673](https://github.com/brianmayclone/anyos/issues/2673)).
+Each run resumed a separate copy of the same stopped installation offline
+on anyOS 0.6.8375 (6fe6ecbe7f40, four virtual CPUs, 6 GiB RAM).
+
+1. The setup service could not create `C:\GAC_MSIL` before copying the
+   first file. The drive root belonged to UID 0 with mode 0xf11. With the
+   kernel change alone, the service created the missing directory as
+   900:900 with mode 0xf11. The drive root kept its original permissions.
+   The two copies of `vstoee100.tlb` contained 20,376 and 19,864 bytes.
+2. The main and German language packages completed their initial writes.
+   On the next call for `C2RInt.16.msi`, verification expected the 174-byte
+   `EventMessageFile` from the 32-bit component. The 64-bit component had
+   written 162 bytes to the same value under `HKLM\SYSTEM`.
+3. With both changes, the repeat call reported an unchanged installation.
+   The integrator proceeded to `sppredist.msi` and exited with code 0.
+   The Click-to-Run helper also exited with code 0. The separate
+   `CA_ActionPaneACEs` action still logged 1603. This run resumed the
+   installation after an interruption, so it provides no exit status for
+   the original deployment tool.
+
+Setup management can create a direct child of the drive root and remove
+its own empty directory. The five standard directories remain reserved.
+The PE32 and PE32+ services built with
+`tests/compat/build-pe-setup-service.sh build/service-probes directories`
+each created a directory, received 183 on a second attempt, wrote one byte,
+received 145 on removal with the file present, then deleted the file and
+removed the empty directory. Both probes exited with code 0.
+
+The MSI worker keeps the last absolute assignment to each value in the
+shared machine SYSTEM branch. It uses that plan for publication, strict
+type and byte verification, rollback and removal. Key creation and relative
+list operations retain their order. Separate software views remain distinct.
+The host tests cover both writing orders and journal rollback. Existing
+claim counts from older installations are unchanged. An older duplicate
+claim may therefore keep a value after removal.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with

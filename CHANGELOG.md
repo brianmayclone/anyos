@@ -4,373 +4,69 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- Rechecked [Visual Studio Community 2026](docs/wxe/README.md#visual-studio-community-2026) installation and a C# console project. The saved program ran again after reopening the solution. Setup sometimes failed before workload selection, and the IDE still reports an error on exit (#570, #2671).
+## 0.6.8685 (2026-12-29)
 
-- WXE can now resume a 32-bit Windows thread when a handler for `RaiseException` restores a saved stack pointer and floating-point registers (#570).
+Focus: Extend. Android from its free sources, more games, and new drivers to try ([how releases follow each other](docs/releases.md)).
 
-- anyMail keeps older .eml files readable when the local database is unavailable and removes them only after a successful import (#2670).
+### Android
 
-- anyMail keeps the original folder list available if it cannot import every entry from an older mail index (#2669).
+- **Android apps are back on x86-64.** Install them from the Store or open a signed APK in Finder. anyOS now includes Android 14 built from source.
+- Apps can play and record AAC audio. The Store and Finder now ask for the same permissions. Camera and audio input each need your approval.
+- Interrupted Android setup resumes automatically. If space runs out, anyOS keeps the old files and tells you how much space to free.
+- **Web pages inside Android apps are unavailable.** Some [apps that require WebView](docs/axe/apps.md#known-limits) close at startup. Google sign-in is unavailable too.
 
-- If the local index rejects a new draft, sent copy or filter copy, anyMail leaves its message number free for another save (#2668).
+### Games
 
-- Rechecked [Battlefield 2 demo single-player controls](docs/wxe/everyday-apps.md#battlefield-2-demo-single-player-check) and exit through the menu with 32-bit WXE and software VirGL (#2285).
+- New **Forger** worlds have volcanoes, flowing lava and limestone caves. Lava cut off from its source flows downhill without multiplying. Rain fills new trenches. A roof keeps them dry, and an outlet drains them. Forger leaves older saves untouched if it cannot verify a backup before converting them.
+- Tame spiders, search your bag or change seasons with commands like `/season winter`. Campaign tasks stay visible beside the map.
+- **Endless Sky** for Windows reached its menu on [all 20 restarts](docs/wxe/everyday-apps.md#restart-comparison-on-anyos-068213). A separate test confirmed that it saved the landing location and payment despite warnings about missing identifiers. **OpenTTD 16.0** reopened saved maps after a cold boot. In **ClassiCube**, we started single-player from the launcher using the Inter font.
+- In offline tests, players could move, fire and reload in the [Battlefield 2 demo](docs/wxe/everyday-apps.md#battlefield-2-demo-single-player-check), switch characters in Slaps And Beans 2 and use the keyboard and mouse in Back to the Future episodes 3 and 4. Dialogue choices worked in episode 5.
+- **Arma 2** installs through Steam but still crashes during startup in [offline tests](docs/wxe/steam.md#arma-2-offline).
 
-- anyMail updates one saved draft at a time and keeps the editor open if it cannot save the draft in the local index (#2666).
+### Wi-Fi and drivers
 
-- anyMail keeps a newer draft when another window saves or sends an older version. Saving the older edit creates a separate draft (#2665).
+- **Device Manager** offers a one-boot Wi-Fi trial for selected Intel cards and Realtek RTL8852BE and RTL8852CE cards. Restart again to restore your previous choice. **These new drivers have not been tested on physical cards.**
+- You can also schedule or cancel a [one-boot Intel graphics test](tests/graphics/i915-trial.md) on eligible x86-64 systems (8086:9B41). Only a simulated device has been tested.
+- Device Manager can show NVMe drive temperatures under **Sensors** and list more laptop fans. The firmware still controls fan speed.
+- One unresponsive device no longer prevents other I²C touchpads from starting. On affected AMD laptops, anyOS waits for firmware permission to use the controller.
 
-- Mouse Test shows the primary monitor and off-screen positions in the selected language (#2183).
+### Surf
 
-- Windows programs can [copy a local RPC binding](docs/wxe/office.md#local-rpc-checks) and change or free either handle independently (#2662).
+- Press **Ctrl+P** to print a web page or save selected pages as a PDF. The site’s print layout leaves the screen view unchanged.
+- Use **Tab** and **Shift+Tab** to move between links, buttons and text fields. At either end, focus returns to the address bar. A website can open a second tab and exchange messages with it.
+- Animated drawings in embedded pages now follow the site's colors and visibility settings. Right and middle clicks no longer activate page buttons. Typing replaces text selected by a page script.
 
-- anyMail protects existing local mail when saving a new draft or a sent copy. If the first draft save fails, the message stays open (#2664).
+### Office and mail
 
-- Rechecked [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-release-check-on-anyos-068375) with WXE 0.6.8610. The game reopened the saved track after a process restart and after a clean guest shutdown and cold boot. The running simulation showed a local image change near a tree (#1991).
+- **anyMail replies from the account that received the message**, including in the combined inbox. Reply All lists each address once and keeps names like “Müller, Anna” together.
+- Click **To** or press **Ctrl+Shift+C** to show Cc and Bcc. Filled fields stay visible. The **Message** menu includes Reply All, Forward, Move to Archive and Delete.
+- Reopened drafts keep their account, conversation and sender alias when available. If you change the same draft in two windows, the window you save from last creates a separate copy. Further saves update that copy. Closing an unchanged window creates no copy. If saving fails, you can keep editing and try again.
+- New HTML messages have text previews. anyMail checks for attachments when it downloads a message during sync, on opening or for a filter. You can save files from messages without text. Filenames keep accents and semicolons. When saving several files, anyMail numbers later ones to avoid conflicts.
+- anyMail handles long IMAP searches and checks for conflicts before moving messages within one account. Filters verify local copies before removing originals. If an import fails, anyMail keeps the original folder list or `.eml` file available.
+- **Setup of Microsoft Office for Windows gets past error 1603.** In an offline test with the German 64-bit version, a stopped installation [continued to the end](docs/wxe/installer.md#office-integration-and-shared-registry-values). Test programs then created, saved and reopened a file each in Word, Excel and PowerPoint. Outlook reached its license page. We have not yet confirmed a complete installation from the internet. PowerPoint can still omit text from PDFs.
 
-- Terminal keeps enough room for 40 columns and eight rows at the default font size when you shrink the window or reopen a small saved profile (#2261).
+### Windows, Mac and Linux programs
 
-- anyMail checks that a local rule copy was saved before removing the original. Existing message data without an index entry is preserved (#2661).
+- Linux support is a release candidate. Windows, Mac and Android support are in beta. See [tested programs](docs/app-compatibility.md).
+- **Windows** programs can exchange file lists on drive C through the anyOS clipboard. Finder can share files with other programs. More games recognize keyboard input. 64-bit programs can change the screen resolution.
+- [Visual Studio Community 2026](docs/wxe/README.md#visual-studio-community-2026) installed in one test. As administrator, we built and ran a C# console project and ran it again after reopening it. Setup sometimes stopped before workload selection. We corrected a crash of 32-bit programs that is the likely cause. The IDE still reports an error on exit.
+- The Store now offers **Logseq 2.0.4 for Mac**. In offline ARM64 tests, the Mac versions of **Thunderbird 162.0** and **calibre 9.21.0** reached setup. Installation, mail and book management remain untested.
+- In **Linux** apps, Ctrl+left click opens the xterm menu without closing the terminal. The xclock app supports analog and digital clocks. Apps can draw dashed lines and rectangles. LibreOffice Calc reopened an ODS spreadsheet and recalculated its formula.
+- In a Linux OBS Studio test, **Stop Recording** saved the screen recording with line input. Ctrl+C left an incomplete file. In VM tests, audio in the Linux version of VLC sometimes cut out.
 
-- The Win64 [Open dialog test](docs/wxe/everyday-apps.md#win64-multiple-selection-and-file-contents) checks the path and contents of both selected files and [independent streams after dialog reuse](docs/wxe/everyday-apps.md#win64-streams-after-dialog-reuse) (#1219, #1243).
+### Battery and idle activity
 
-- In Forger, lava cut off from its source flows downhill without creating extra blocks (#2653).
+- More laptops show the remaining battery charge. Surf on x86-64 now waits for incoming HTTPS data without checking every 10 milliseconds.
+- The print, keyring and Linux services woke up **82% less often** in a [five-minute idle VM test](tests/services/README.md). Their first response after a pause took longer. We did not measure battery life.
 
-- anyMail checks all selected messages before a manual move within one account. If a message number is already taken in the destination, the whole selection stays in place (#2657).
+### Other fixes and tools
 
-- A [Windows keyboard test](docs/wxe/ui.md#caps-lock-and-num-lock-snapshots) found incorrect Caps Lock and Num Lock toggle bits in 32-bit programs even when typing produced the expected input (#1090, #2658). Neither 32-bit nor 64-bit programs reported Scroll Lock messages or toggle changes in a separate test. The native window received the key, but WXE missed its translation (#2659).
-
-- Verified [program folder registry values](docs/wxe/office.md#program-folder-registry-values) in both Windows registry views after importing legacy names with parentheses (#2484).
-
-- Within the same account, anyMail stops a rule move or undo if the destination already contains a message with the same UID (#2654).
-
-- anyMail skips server moves between two names for the same IMAP folder. Rules can still move messages from local Sent and Drafts folders (#2651).
-
-- In Surf, clicking a button gives it focus before the click handler runs. The focus outline follows a new target chosen by the handler (#2652).
-
-- Windows [input queue tests](docs/wxe/ui.md#input-queues-across-process-boundaries) confirmed that WXE permits attachment within one process and rejects it between processes in all four combinations of 32-bit and 64-bit programs (#1110).
-
-- A [Windows clipboard test](tests/compat/windows_clipboard_data.md#opening-the-clipboard-from-a-second-process) showed that a child process could open the clipboard and replace its text while its parent held it in all four combinations of 32-bit and 64-bit programs (#2656). Replacing text after the parent closed the clipboard passed all four cases.
-
-- Surf remembers which radio button had focus when tabbing back into a group with no selection (#2635).
-
-- `anyrc` preserves Unicode in ordinary and raw string literals. Programs can iterate over a borrowed string with `for c in text.chars()` or call `next()` directly (#2564).
-- Checked AVX, AVX2 and AVX-512F arithmetic, [registers across thread switches](docs/wxe/kernel-extensions.md#vector-registers-across-thread-switches) and [feature reporting](docs/wxe/kernel-extensions.md#avx-feature-reporting) in 32-bit and 64-bit Windows programs (#1948).
-
-- A [Windows clipboard test](tests/compat/windows_clipboard_data.md#clipboard-ownership-after-a-thread-returns) found that a PE32 worker can leave the clipboard locked in its process after returning (#1115).
-
-- anyMail checks and creates the assigned IMAP folder when a rule copies or moves mail within an account (#2649).
-
-- Added a [Win64 WGL screen check](docs/wxe/ui.md#first-wgl-swap-after-entering-fullscreen) that shows the first fullscreen swap at the old window size with softpipe (#1330).
-
-- A [Windows input test](docs/wxe/ui.md#keyboard-focus-on-attached-threads) found that a second thread on both PE32 and PE32+ can see the active window but read null keyboard focus after attaching its input queue (#1110). A separate test found that typing K into an edit control updated its text while the program saw only key up for the parent window, with or without TranslateMessage (#2650).
-
-- anyMail applies read and star changes together for IMAP rules and stops undoing a rule if the server rejects those changes (#2648).
-
-- anyMail rules retry an IMAP copy only when the server reports a missing folder and the rule allows creating it (#2647).
-
-- In Surf, clicking a checkbox or the label of a checkbox or radio button moves keyboard focus to that control (#2644).
-
-- anyMail waits for IMAP confirmation before treating a message as saved on the server (#2643).
-
-- Clicking a radio button in Surf focuses it before the click handler runs. Arrow keys then move within its group (#2640).
-
-- In Surf, Tab enters a radio group at the selected option. Arrow keys move the selection within that group and skip disabled options (#2635).
-
-- Documented [missing 32-bit OpenGL and GDI pixel format entry points](docs/wxe/ui.md#wgl-symbol-lookup) alongside the successful Win64 lookup (#1175).
-
-- Checked [Media Foundation imports and error returns](docs/wxe/dlls.md#media-foundation-imports) in 32-bit and 64-bit Windows programs (#7).
-
-- anyMail requires confirmation from the IMAP server before reporting a folder change as successful (#2642).
-
-- `anyrc` now points to each invalid fixed array length inside `vec!` separately and highlights the full expression in calculations such as `cap * max` (#2618).
-
-- anyMail stops an IMAP move if copying or marking the messages fails and skips deletion when no messages are selected (#2639).
-
-- Forger leaves an older world untouched if it cannot create or verify the [original backup](tests/graphics/forger.md#legacy-world-backups) before conversion (#2638).
-
-- anyMail no longer treats an interrupted IMAP response as confirmation that a folder opened (#2636).
-
-- Forger leaves [world files with an invalid format or a non-object JSON root](tests/graphics/forger.md#world-format-checks) untouched when opening a save (#2634).
-
-- A [Windows test](docs/wxe/ui.md#independent-windows-after-a-thread-returns) confirmed that a second thread can still repaint its window after the first window owner returns. Both windows closed after an unhandled application exception or division by zero. Tray icons followed their owners in the return and division tests. The surviving icon still responded to clicks (#900).
-
-- Fixed [missing GDI+ text on 32-bit bitmap targets](docs/wxe/dlls.md#gdi-image-text) with both row directions (#2632).
-
-- anyMail now reads every match in long IMAP search results, including message numbers split across buffers (#2633).
-
-- Surf keeps the playback position reported to a page within the known video duration when the last frame arrives late (#2630).
-
-- Compared [GDI+ text in a bitmap and a visible window](docs/wxe/dlls.md#gdi-window-text) in both Windows program widths (#2392).
-
-- anyMail uses complete IMAP folder names when identifying special folders, so Presentations is no longer mistaken for Sent (#2626).
-
-- [Windows file search tests](docs/wxe/dlls.md#crt-write-times-for-exact-names-and-wildcards) found that the 64-bit CRT lost all three time fields for exact names and the write time for wildcard matches (#2629).
-
-- anyMail discards incomplete IMAP messages and closes the connection after an interrupted download (#2625).
-
-- Reproduced [zero creation and access times in Windows directory searches](docs/wxe/steam.md#file-times-in-directory-searches) in both program widths (#2392).
-
-- On x86-64, `anyrc` now accepts run-time lengths in `vec![value; count]` for integers, booleans, characters and fixed arrays of these values up to one machine word. The value is evaluated once even when the count is zero (#2617).
-
-- In Surf, a timer can select text in an already focused single-line input. Typing replaces the selected characters (#2621).
-
-- Checked [WebBrowser text placement and explicit hiding](docs/wxe/dlls.md#clipping-a-local-notice) with and without an explicit host redraw (#2620).
-
-- anyMail now lists folders whose names an IMAP server sends as a separate block of bytes (#2624).
-
-- anyMail reads quoted and unquoted IMAP folder names correctly and discards partial lists when the server reports an error (#2623).
-
-- anyMail distinguishes an empty IMAP search from a failed search and ignores server comments when opening folders (#2622).
-
-- anyMail keeps IMAP headers with the right message when a server sends flags separately or lists the message number after the headers. It discards results from failed header downloads (#2619).
-
-- Fixed [WebBrowser drawing and hit testing outside the clip rectangle](docs/wxe/dlls.md#webbrowser-clipping) in both Windows program widths (#2620).
-
-- In Surf, typing into a prefilled text field after a scripted focus change respects the cursor or range set by the page (#2614).
-
-- Checked [32-bit Direct3D 11 and WMVCore](docs/wxe/directx.md#pe32-system-graphics-and-wmvcore) separately. Graphics passed and the media library failed to load (#2377).
-
-- anyMail keeps IMAP response lines out of downloaded messages and rejects failed or missing downloads (#2615).
-
-- anyMail corrects attachment indicators when opening a message or running filters downloads its full content over IMAP (#2613).
-
-- MXE supplies UTC time zone data when the system file is missing. calibre 9.21.0 reached its setup wizard in an offline ARM64 test.
-
-- MXE now stores the image visibility preference of macOS menu items. Thunderbird 162.0 reached account setup in an offline ARM64 test.
-
-- A [Windows scatter read test](docs/wxe/steam.md#scatter-reads-into-a-large-section) verified writes to previously untouched pages at the end of a 1,663 MiB shared section on PE32 and PE32+ (#2454).
-
-- Fixed a [software rendering crash](tests/graphics/shader-pages.md) when Forger started a scene with a large shader (#2611).
-
-- On x86-64, `core::ptr::read_volatile` now reads small integers at their declared width. Rust programs can use `to_le_bytes` on integers up to 64 bits wide.
-
-- anyMail updates the attachment indicator when it downloads a complete message during mailbox synchronization (#2612).
-
-- Surf keeps the first typed character when a keydown handler moves focus into a text field. Cancelling keydown, keypress or beforeinput prevents insertion (#2604).
-
-- HTML mail previews count characters and skip page titles, style sheets, scripts and comments (#2610).
-
-- anyMail now shows a preview in the message list for newly downloaded HTML-only emails (#2610).
-
-- LXE supports X11 SetDashes and draws dashed zero-width lines, segments and rectangles (#2608).
-
-- Compared two retry strategies in the [executable path truncation checks](docs/wxe/dlls.md#truncated-executable-paths) for both Windows program widths (#2605).
-
-- Windows programs that keep a display DC open can now [show their drawing during message retrieval](docs/wxe/dlls.md#retained-window-dc-and-bitblt) without calling GdiFlush after each copy (#2609).
-
-- anyMail shows an attachment indicator for mixed messages and explicit attachments when downloading only IMAP headers (#2606).
-
-- anyMail keeps reply links in the local draft list when you save a message (#2602).
-
-- anyMail generates fresh message IDs after a restart so unrelated emails are less likely to share a conversation (#2601).
-
-- In Surf, Enter activates focused links and buttons. Space activates a button on release. The focus indicator follows keyboard handlers that move focus (#2595, #2596).
-
-- A [Windows file information test](docs/wxe/steam.md#file-information-lookups) verified the documented function names and file resizing on PE32 and PE32+ (#2454).
-
-- anyMail keeps separate conversations with matching subjects apart when replies link back through References. Case changes such as ẞ to ß no longer count as reply prefixes (#2600).
-
-- [ClassiCube and The Powder Toy](docs/wxe/everyday-apps.md#offline-win64-games-on-anyos-068213) reloaded saved games after restarting under WXE. ClassiCube used `--singleplayer` in that test. With WXE 0.6.8378 its [launcher](docs/wxe/everyday-apps.md#classicube-launcher-on-anyos-068375) started single-player after we declined the download (#1406, #2584, #2609).
-
-- When saving several attachments, anyMail numbers the remaining files if their names are already taken (#2598).
-
-- anyMail keeps empty attachments and files with a Content-ID when you forward a message, reopen a draft or choose Edit as New (#2597).
-
-- 32-bit and 64-bit Windows programs can retrieve [WinMM audio output error descriptions](docs/wxe/dlls.md#winmm-output-error-messages) in ANSI and Unicode buffers (#2594).
-
-- Reopened anyMail replies keep their conversation and sender alias if the alias is still configured for that account (#2593).
-
-- anyMail updates the original local draft when you reopen it. Switching accounts keeps drafts with the same number separate (#2592).
-
-- Win64 programs can register and remove [private font files](docs/wxe/dlls.md#private-font-files-by-architecture) and read the selected family with `GetFontData` (#2588).
-
-- anyMail avoids repeating Re: and Fwd: when the original subject uses different capitalization (#2590).
-
-- anyMail keeps names such as “Müller, Anna” together as one recipient when reopening a message (#2589).
-
-- In Surf, Tab and Shift+Tab move between page links, buttons and text fields. At either end, focus returns to the address bar (#2575).
-
-- [OpenTTD 16.0 for Windows](docs/wxe/everyday-apps.md#openttd-save-and-reload) reopened saved maps with sprite fonts on anyOS 0.6.7900 after both a game restart and a guest shutdown and cold boot (#1991). With [private font file support](docs/wxe/everyday-apps.md#openttd-startup-with-private-font-files), we also built track and reloaded it after restarting the game with default font settings (#2588).
-
-- anyMail lists each address once when you choose Reply All (#2587).
-
-- A [window creation test](docs/wxe/dlls.md#child-windows-across-threads) isolates two PE32 failures when the parent belongs to another thread. All four PE32+ cases passed (#2452).
-- anyMail keeps message text and attachments intact when parts use different encodings or a separator ends with spaces or tabs (#2586).
-
-- anyMail now offers the file for saving when a message consists of a single attachment (#2585).
-
-- anyMail keeps accented letters and semicolons in attachment names when reopening a message (#2583).
-
-- Device Manager offers a one-boot Wi-Fi test for two Intel 7F70 boards with a matching SO-GF radio. The test has only run in a model (#1898).
-
-- The [Win64 fullscreen and resize checks](docs/wxe/dlls.md#wxe-regression-checks-for-the-thread-local-error-change) passed with the published Direct3D 11 and Vulkan packages on VGA (#2437, #2446).
-
-- [Endless Sky 0.11.4 for Windows](docs/wxe/everyday-apps.md#restart-comparison-on-anyos-068213) reached its menu on all 20 restarts under WXE on anyOS 0.6.8213. The earlier setup reported a directory error on 3 of 20 restarts (#2561).
-
-- Intel Wi-Fi detection now excludes AX411 radios that share a controller ID with the AX211 (#2577).
-
-- ARM64 macOS apps can now recognize the bundled shell and command-line tools as executable in new and synchronized system images.
-
-- In Surf, right and middle clicks no longer activate page buttons. Pressing another mouse button during a left click cancels the gesture (#2570).
-
-- Scrolling over a canvas with a wheel handler no longer sends an extra mouse press. Buffered mouse events keep their own coordinates, button state and wheel direction (#2568).
-
-- The [print service](tests/services/spoold.md) checks less often after two idle seconds and keeps short intervals for uploads and printing (#2532).
-
-- The [LXE service](tests/services/lxed.md) checks less often when idle and keeps its one-second maintenance schedule (#2532).
-
-- The keyring service [checks less often](tests/services/keyringd.md) after two seconds without requests. It resumes checking every 2 ms after handling a request (#2532).
-
-- If the configuration service starts late, the desktop checks the saved display scale once more before login (#2565).
-
-- In [offline tests of Back to the Future](docs/wxe/steam.md#back-to-the-future-offline), episodes 3 and 4 responded to mouse and keyboard input in Hill Valley and the waiting room. In episode 5, clicking a reply advanced the dialogue. Episodes 1 and 2 showed menus in earlier runs. With updated graphics packages we traced the 694×411 windows to Steam and could not confirm a game menu (#1175, #2358).
-
-- Android setup logs a failed archive check and reads that part once more. Setup continues only if the new copy has the expected length and checksum (#2558).
-
-- Surf on x86-64 now wakes when HTTPS data arrives instead of polling every 10 ms (#2523).
-
-- Paint opens the image passed at startup, including paths with spaces and umlauts (#2412).
-
-- A new [Notepad++ test](docs/wxe/portable-apps.md#notepad-converter) verifies that the bundled Converter saves text as hexadecimal and converts it back after an application restart under WXE (#786).
-
-- The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).
-
-- 32-bit Windows programs can now use [GetDateFormatEx and GetTimeFormatEx](docs/wxe/dlls.md#date-and-time-formatting-by-architecture) to format dates and times by locale name (#2579).
-
-- 32-bit Windows programs can now [search directories](docs/wxe/dlls.md#crt-search-exports-by-architecture) with the narrow and wide CRT `64` and `64i32` functions through direct imports or dynamic lookup (#2578).
-
-- [Win64 file searches](docs/wxe/dlls.md#win64-search-handles-after-close) now preserve `EINVAL` when advancing a closed or invalid search handle. Normal search end still reports `ENOENT`. Tests cover the CRT API sets and direct UCRT and MSVCRT imports (#2574).
-
-- [Win64 file searches](docs/wxe/dlls.md#two-threads-and-directory-search-errors) now set `ENOENT` when no file matches or a search ends. Each Win64 thread has its own `errno` (#2562). A [two-thread test](docs/wxe/dlls.md#math-errors-during-a-win64-file-search) checks that a math error in one thread leaves a file search in the other unaffected.
-
-- Device Manager can schedule or cancel [one i915 test boot](tests/graphics/i915-trial.md) on x86-64 with a single Intel display function 8086:9B41 at function 0. Only the model has been tested (#2555).
-
-- On AMD notebooks with an AMDI0019 touchpad bus, anyOS now waits for firmware permission before reading or restoring controller settings (#22, #1858).
-
-- The [SumatraPDF test](docs/wxe/portable-apps.md#repeat-the-sumatrapdf-test) now checks toolbar zoom on a generated PDF in WXE (#736).
-
-- Finder can exchange files with other programs through local file URI lists. Only a cut in the same Finder window can move files, and replacing the clipboard cancels that cut (#2557).
-
-- Surf updates inline SVG strokes and opacity during CSS animations on the main page and inside frames (#2524).
-
-- The [Arma 2 report](docs/wxe/steam.md#arma-2-offline) now distinguishes a repeated offline launch failure from the earlier memory error. The game read address zero at the same instruction with both Direct3D 9 settings (#2454). The fault recurred after updating the Direct3D 11, Direct3D 12 and Vulkan packages.
-
-- The [Age of Empires II HD test report](docs/wxe/steam.md#age-of-empires-ii-hd-offline) distinguishes the earlier Steam library match from offline launches without a confirmed menu. A corrected count recovered Direct3D 9 measurements without process IDs (#2392).
-
-- The [Win64 Open dialog test](tests/compat/windows_apps.md) now checks the Text filter, selection of two files and stream access to the original single selection (#1219, #1243).
-
-- In testing builds with Synaptics PS/2 support enabled, a palm no longer triggers a tap or moves the pointer as the hand lifts (#2034).
-
-- In Surf, choose **File → Print…** or press **Ctrl+P** to print a web page or save selected pages as a PDF. Print styles and page breaks apply to the output while the browser keeps its screen layout.
-
-- Apps using libprint can now tell when the print dialog and local file handling finish, including when you cancel or close the owner window.
-
-- After you free disk space and try opening an Android app again, anyOS shows setup progress while it waits to retry instead of repeating the old space warning (#2554).
-
-- The [32-bit Vulkan driver](tests/graphics/wxe-d3d12.md#pe32-adapter-lookup) no longer looks up a Windows adapter function available only to 64-bit programs (#2446, #2339).
-
-- Windows programs can now exchange [file lists](tests/compat/windows_clipboard_data.md#file-lists-on-anyos-068108) with the anyOS clipboard in both directions. The transfer supports paths on drive C and respects clipboard restrictions. Bitmaps still stay in the original process (#2522).
-
-- The anyMail toolbar now shows Get Mail, New Message, Reply and More. The Message menu also offers Reply All, Forward, Move to Archive and Delete.
-
-- Device Manager can show the temperature of NVMe drives under Sensors. It checks once more in the background for drives that reply late (#2551).
-
-- **Endless Sky 0.11.4 for Windows reaches the main menu.** The 64-bit C runtime now supplies the full command line requested at startup (#2538).
-
-- `dmesg` retries short writes so that pipes and redirected files receive the full kernel log (#2545).
-
-- 64-bit Windows programs using [Direct3D 12](docs/wxe/directx.md#direct3d-12-for-pe32) can use Venus in a VM and fall back to CPU rendering. Matching a specific DXGI adapter remains unverified (#2339, #2446).
-
-- Windows programs can share large memory regions and use physical pages as needed. In a [4 GiB guest test](docs/wxe/section-pressure.md), the desktop stayed responsive when the program ran out of memory and terminated (#2542).
-
-- Opening the menu with Ctrl and the left mouse button no longer closes xterm in LXE.
-
-- The Linux clock xclock now runs in analog and digital mode. LXE answers X11 requests for font names and metrics together.
-
-- Device Manager can now list notebook fans whose firmware supplies the standard ACPI fan ID as a compatible ID. Cooling remains under firmware control (#1135, #1030).
-
-- **I²C touchpads** can now start on more than one controller. A device that fails to answer no longer prevents another touchpad from starting (#22, #1858).
-
-- Windows programs can close their own console and open another without the old terminal ending the program (#2543).
-
-- **64-bit Windows programs can change the screen resolution.** WXE also supports raw keyboard input in more 32-bit games. The [game test report](docs/wxe/everyday-apps.md#steam-game-checks-on-28-december-2026) describes earlier runs of Battlefield Bad Company 2 and Slaps And Beans on development builds.
-
-- **You can install Android apps from the Store or a local APK.** AXE uses Android 14 built from source. Apps can play and record AAC audio. Opening an Android app from the Store now uses the same permissions as opening it from Finder. Camera and audio input require separate approval. Apps that need Android WebView still have [limitations](docs/axe/apps.md#known-limits).
-
-- **Android updates resume after an interruption.** If the unpacked files have a version marker but lack the launcher, anyOS unpacks them again. If there is too little space for both versions, the old files stay in place and anyOS reports how much space to free.
-
-- In anyMail, changing folders clears the previous selection and preview. Delete follows the marked messages. Mail menus group destructive actions at the bottom. At higher display scales, anyMail keeps message text visible and lets you select attachments from a menu in short previews.
-
-- The [Windows compatibility list](docs/wxe/everyday-apps.md#slaps-and-beans-2) now covers **Slaps And Beans 2**. The offline test covered switching characters, fighting by the water and replaying the opening scene after a restart. Another launch showed only a corner of the menu.
-
-- Linux users can start [Bubblewrap](https://github.com/brianmayclone/anyos/issues/2481) with an empty root (`--tmpfs /`). In a private user namespace, LXE can mount a temporary file system over an existing mount when there are no other mounts below it.
-
-- [Mines for Windows](docs/wxe/everyday-apps.md#additional-applications-and-games) restored the uncovered cells and a flag after saving, restarting and loading under WXE (#2550).
-
-- [Fifteen](docs/wxe/everyday-apps.md#additional-applications-and-games) for Windows ran under WXE in an offline VM. Reloading a saved puzzle after restarting the game preserved undo and redo (#2547).
-
-- The kernel records the connecting process and user before sending the first TCP packet for a Linux IPv4 connection (#2258).
-
-- On x86-64, `dmesg` shows how often each processor wakes from idle, which interrupt was observed first and how long the processor waited. Search for `idle cpu=`.
-
-- In Forger, the map leaves room for campaign tasks and their completion messages. Close the map to read the conversation and choose an answer.
-
-- **anyMail leaves more space for writing.** Click To or press Ctrl+Shift+C to show Cc and Bcc. Addresses already entered stay visible. Formatting appears on request, and the Message menu contains the signature, receipt and security options. The subject becomes the window title.
-
-- Autocomplete fields now highlight text selected with the keyboard, including the visible part of a long address.
-
-- Fixed a race in the [WXE message loop test](docs/wxe/waiting.md#tests) that could signal an extra event and report a false timeout failure (#2354).
-
-- Long suggestions stay inside autocomplete fields. Widening the field or shortening the text brings the start back into view when it fits.
-
-- `mxe uninstall` now reports when it removed an app but could not update its file associations.
-
-- **Print and page setup dialogs** now report cancellation if they cannot open or the window that opened them closes. Other windows can keep their own dialogs open.
-
-- **Word for Windows now lists nine font families.** In a scripted test, Word used JetBrains Mono NL for Courier New and kept the columns aligned in the PDF. PowerPoint still left text out of exported PDFs.
-
-- Added Realtek RTL8852BE and RTL8852CE PCIe driver sources and offline firmware checks. Automatic driver selection stays unchanged (#1898, #1867).
-
-- **Menu bars and context menus use the same symbols for frequent commands** such as Open, Save and Delete. Less common commands stay plain, with their labels lined up. Programs built with the updated menu bar keep their symbols when they use a different language from the desktop. Open menus now cover the text and selections underneath.
-- The [app list](docs/app-compatibility.md) and the guides now show the 0.6 status of the compatibility layers. LXE is a release candidate. WXE, AXE and MXE are in beta.
-
-- The macOS installer no longer adds a second period when you cancel administrator approval.
-
-- The battery indicator reads the remaining charge when the firmware names a value in its reply.
-
-- Surf can open a second tab when you click a web button. The two pages can exchange messages and the new tab can close itself. A local test app received a redirect through the browser. Signing in to an account is still unverified.
-- Surf now applies page colors and visibility rules to SVG drawings inside embedded pages. This removes stray black dots in the public Turnstile test widget.
-- Embedded pages in Surf now receive the end events for CSS animations and transitions even after their last timer has fired.
-
-- **The App Store now offers Logseq 2.0.4 for macOS.** You can write journal entries and read them again after reopening the app.
-
-- **Markdown Viewer** leaves room for headings, tables, quotes and code blocks when you narrow the window or return from the source view.
-
-- **Rain fills new trenches in Forger.** A roof keeps a hole dry. Sand lets water through faster than clay. Dig an outlet to drain a trench. Existing excavations stay as they were when you load an older world.
-
-- **Forger keeps pond reflections at the right height** when a nearby river rises. You can also see the river's reflection from below the rim of a higher basin. The railway tour now starts with the train in view.
-
-- Device Manager can try a built-in Intel Wi-Fi driver or a Realtek RTL8852BE (B852) or RTL8852CE (C852) driver for one start. The previous driver selection stays in place for later starts.
-
-- **anyMail replies from the account that received the message.** In the combined inbox, two accounts could use the same message number. The preview and replies now follow the selected message, including in tabs and separate windows. The search count also includes matches in the message body.
-
-- A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.
-
-- **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
-- When the target type is known, `acargo` supports `.into()` from booleans or smaller unsigned integers to `u8`, `u16`, `u32` and `u64`.
-- Rust programs built with `acargo` can use `bool::then` to call a function or closure only when the condition is true.
-- Rust programs built with `acargo` can use `checked_shl` and `checked_shr` on integers up to 64 bits, and `then_some` on booleans. Signed integers up to 64 bits also support `saturating_add_unsigned`, which caps the sum at the signed maximum.
-- Rust programs built with `acargo` can use `isqrt` on integers up to 64 bits. It rounds down. On x86-64, negative inputs terminate the program with SIGILL without calling a Rust panic handler.
-- Rust programs built with `acargo` can use `char::encode_utf8` to write a character into a caller-provided buffer. On x86-64 a short buffer terminates the program with SIGILL before writing.
-- Rust programs built with `acargo` can call `char::to_lowercase` directly or pass it as a function argument. Calling `next()` yields Unicode 17.0.0 lowercase characters. Iteration with `chars().flat_map(...)` remains unreliable.
-- On x86-64, Rust programs built with `acargo` can query CPU features by leaf and subleaf through `core::arch::x86_64::__cpuid_count`.
-- Rust programs built with `acargo` can construct and match unit and tuple enum variants through aliases such as `use State::Count as Total`. The compiler rejects patterns from a different known enum even when the variant names match.
-- Rust programs can use `if` to choose between two safe, non-generic free functions with identical signatures and the default Rust calling convention.
-
-- The Rust compiler resolves qualified return types such as `core::fmt::Result` even when a local alias has the same name and the defining module appears later.
-
-- **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It recognises both `rest @ ..` and `ref rest @ ..` in slice patterns and checks known array lengths through nested references.
+- Menus cover the text beneath them and use consistent icons for common commands. Long suggestions and keyboard selections stay inside their fields.
+- The desktop retries loading the saved display scale before login. Scrolling over a drawing area no longer sends an extra mouse press.
+- Paint opens files whose paths contain spaces or umlauts. Markdown Viewer keeps headings, tables and code blocks readable in narrow windows.
+- Closing a window also cancels its print or page setup dialog. Other windows keep their own dialogs open.
+- Terminal keeps space for 40 columns and eight rows at the default font size. Redirecting `dmesg` now preserves the full log. On x86-64, search for `idle cpu=` to see how often each processor woke up.
+- The Rust compiler supports integer square roots and UTF-8 encoding. It also reports unknown methods when a program ignores the result.
 
 ## 0.6.7867 (2026-12-28)
 
