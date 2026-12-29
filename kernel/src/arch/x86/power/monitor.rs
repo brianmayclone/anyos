@@ -36,7 +36,7 @@ impl Monitor {
             };
         }
         self.rounds = (self.rounds + 1) % 10;
-        let source = policy::source(crate::arch::x86::acpi_pm::power_sources());
+        let source = policy::source(INPUT.load(Relaxed) as u32 & 3, crate::arch::x86::acpi_pm::power_sources());
         self.policy.update(load, self.temp);
         let value = source as u64 | (self.policy.band as u64) << 2
             | (self.policy.hot as u64) << 4 | (load.unwrap_or(255) as u64) << 8

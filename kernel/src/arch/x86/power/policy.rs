@@ -2,8 +2,11 @@
 //! Decisions use consecutive samples from the existing 100 ms CPU monitor.
 use super::PowerProfile;
 
-pub(super) fn source(status: Option<[u32; 5]>) -> u32 {
+/// 1 mains, 2 battery, 0 unknown. Slow firmware can leave both readings out
+/// for a while. A computer that ran on battery keeps saving meanwhile.
+pub(super) fn source(last: u32, status: Option<[u32; 5]>) -> u32 {
     match status {
+        Some([_, _, u32::MAX, u32::MAX, _]) if last == 2 => 2,
         Some([_, _, 1, _, _]) => 1,
         // Firmware can report only one of several adapters. Require discharge.
         Some([_, _, 0, state, _]) if state <= 7 && state & 1 != 0 => 2,

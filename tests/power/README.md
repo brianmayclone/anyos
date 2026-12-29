@@ -338,8 +338,8 @@ The monitor uses the busiest CPU every 100 ms. Ten samples at or below 10%
 select saving in balanced mode. A sample at 25% or more ends idle. Three
 samples at 75% or more select performance on confirmed mains power. Five
 samples at or below 50% end sustained mode. The monitor samples temperature
-every tenth round. At 90 °C it requests saving for all profiles until a
-valid reading at or below 80 °C. These are policy thresholds. Firmware
+every tenth round. At 90 °C the balanced mode loses its extra speed under
+load until a valid reading at or below 80 °C. A chosen profile stays. These are policy thresholds. Firmware
 remains responsible for cooling and hardware limits.
 
 In a VM check that the hypervisor driver reports no adaptive request.

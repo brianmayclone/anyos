@@ -103,18 +103,29 @@ fn heat_only_takes_back_the_extra_speed_until_a_confirmed_cool_sample() {
 
 #[test]
 fn source_needs_confirmed_mains_or_a_valid_discharging_battery() {
-    assert_eq!(source(None), 0);
+    assert_eq!(source(2, None), 0);
     for state in 0..=7 {
-        assert_eq!(source(Some([1, 50, 0, state, 0])), if state & 1 == 1 { 2 } else { 0 });
-        assert_eq!(source(Some([1, 50, 1, state, 0])), 1);
-        assert_eq!(source(Some([1, 50, u32::MAX, state, 0])), 0);
+        assert_eq!(source(0, Some([1, 50, 0, state, 0])), if state & 1 == 1 { 2 } else { 0 });
+        assert_eq!(source(0, Some([1, 50, 1, state, 0])), 1);
+        assert_eq!(source(0, Some([1, 50, u32::MAX, state, 0])), 0);
     }
     for invalid in [8, 9, u32::MAX] {
-        assert_eq!(source(Some([1, 50, 0, invalid, 0])), 0);
-        assert_eq!(source(Some([1, 50, 1, invalid, 0])), 1);
+        assert_eq!(source(0, Some([1, 50, 0, invalid, 0])), 0);
+        assert_eq!(source(0, Some([1, 50, 1, invalid, 0])), 1);
     }
 }
 
+
+#[test]
+fn battery_operation_survives_missing_readings_only() {
+    let missing = Some([1, u32::MAX, u32::MAX, u32::MAX, u32::MAX]);
+    assert_eq!(source(2, missing), 2);
+    assert_eq!(source(1, missing), 0);
+    assert_eq!(source(0, missing), 0);
+    // Charging without a reported adapter, and a confirmed adapter
+    assert_eq!(source(2, Some([1, 50, 0, 2, 0])), 0);
+    assert_eq!(source(2, Some([1, 50, 1, 0, 0])), 1);
+}
 
 #[test]
 fn unknown_supply_never_requests_a_boost() {
