@@ -427,17 +427,22 @@ before attributing the difference to scaling.
 
 ### Signed-out playback on 29 December 2026 (#771)
 
-The public Stanford commencement address (UF8uR6Z6KLc) started in
-both browsers after choosing “Alle ablehnen” in fresh profiles. Both
-players then displayed the same German playback error. Neither run
-demonstrated 40 seconds of continuous playback.
+In fresh profiles we chose “Alle ablehnen” and observed playback
+of the public Stanford commencement address (UF8uR6Z6KLc) in both
+browsers. Chrome had already received its first media response before
+that choice. Both players later displayed the same German playback
+error. Neither run demonstrated 40 seconds of continuous playback.
 
 * In the clean anyOS 0.6.8685 guest (5ba6077909), Surf showed 0:02 on
-  the player before the timed series. At 12 and 22 seconds into that
-  series, two different camera views showed the speaker. At 32, 41
-  and 46 seconds the error panel was unchanged. The AC97 capture held
+  the player. The first timed screenshot followed 6.329 seconds later.
+  Relative to that screenshot, two different camera views showed the
+  speaker at +11 and +21 seconds. The error panel appeared in the
+  +31 second sample and was unchanged at +40 and +45 seconds. The AC97 capture held
   1,607,816 stereo frames at 48 kHz (33.50 seconds of samples). The
   recording length alone cannot establish uninterrupted sound or sync.
+  The Surf status bar still read “Playing video” on the error screen.
+  Surf sets this text when it creates the embedded player. The status
+  bar alone cannot establish that frames are advancing.
 * On the host, headless Chrome 159.0.8154.112 reported 5.478 seconds
   of media time at the first sample. After 30 seconds it reported
   35.481 seconds, 1,068 video frames and increasing decoded audio
