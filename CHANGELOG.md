@@ -8,7 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - anyMail keeps empty attachments and files with a Content-ID when you forward a message, reopen a draft or choose Edit as New (#2597).
 
-- A [WinMM probe](docs/wxe/dlls.md#winmm-output-error-messages) found missing ANSI and Unicode output error text functions in both Windows architectures (#2594).
+- 32-bit and 64-bit Windows programs can retrieve [WinMM audio output error descriptions](docs/wxe/dlls.md#winmm-output-error-messages) in ANSI and Unicode buffers (#2594).
 
 - Reopened anyMail replies keep their conversation and sender alias if the alias is still configured for that account (#2593).
 

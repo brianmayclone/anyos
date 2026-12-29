@@ -1590,6 +1590,13 @@ and guard bytes at capacities 0–4 against the [WinMM buffer rules](https://lea
 Both extended builds again exited with 3 on this image, before any text
 checks ran. The test does not open a sound device.
 
+On a fresh overlay of the same base with WXE 0.6.8354, the same two
+extended executables returned 0. Both ANSI and Unicode calls passed the
+range, length and guard checks in both architectures. The implementation
+uses fixed English descriptions. The test checks the prefix against the
+full response from the same function and does not compare the wording
+to a particular Windows language pack.
+
 ClassiCube imports the ANSI name (#1406). This does not establish that
 the game called it or that a missing export affected its startup.
 
