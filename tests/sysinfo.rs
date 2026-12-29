@@ -354,7 +354,7 @@ fn sensors_name_what_was_measured_and_what_is_missing() {
     SENSORS.set((&[(1, 0, 453), (4, 0, 610), (6, 2, -5), (2, 0x48, 300), (7, 1, 278)], &[2400, u32::MAX]));
     assert_eq!(
         sysinfo::run(),
-        "Processor: 45.3 C\nChipset: 61.0 C\nNVMe disk 2: -0.5 C\nBoard sensor 72: 30.0 C\nFirmware sensor 1: 27.8 C\n\
+        "Processor: 45.3 C\nChipset: 61.0 C\nNVMe disk 2: -0.5 C\nBoard sensor 72: 30.0 C\nFirmware sensor 2: 27.8 C\n\
          Fan 1: 2400 rpm\nFan 2: speed unavailable\n"
     );
     ARGS.set("-a");

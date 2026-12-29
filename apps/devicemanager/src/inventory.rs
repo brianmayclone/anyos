@@ -560,7 +560,7 @@ pub(super) fn temperature(sensor: sys::ThermalEntry) -> Option<Device> {
         7 => t("Firmware sensor", "Firmware-Sensor"),
         _ => return None,
     };
-    let name = format!("{} {}", source, sensor.src_id);
+    let name = format!("{} {}", source, sensor.label().1.unwrap_or(sensor.src_id));
     let mut d = Device::new(name.clone(), Class::Sensors, name, Binding::Detected);
     let v = sensor.temp_x10.unsigned_abs();
     d.add(

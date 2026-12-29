@@ -751,7 +751,7 @@ impl ThermalEntry {
             2 | 3 => ("Board sensor", Some(self.src_id)),
             4 => ("Chipset", None),
             6 => ("NVMe disk", Some(self.src_id)),
-            7 => ("Firmware sensor", Some(self.src_id)),
+            7 => ("Firmware sensor", Some(self.src_id.saturating_add(1))),
             _ => ("Other sensor", Some(self.src_id)),
         }
     }

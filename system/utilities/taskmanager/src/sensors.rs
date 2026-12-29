@@ -48,6 +48,7 @@ impl Sensors {
     pub fn draw(&self, s: &Surface, b: Rect) {
         // Beside each other, or below each other in a narrow window
         let narrow = b.w < 440;
+        let longest = self.temperatures.len().max(self.fans.len()).max(1) as i32;
         let half = if narrow { b.h } else { b.w } / 2 - 6;
         for (i, (title, rows, none)) in [
             ("Temperatures", &self.temperatures, "No temperature sensor found"),
@@ -60,7 +61,7 @@ impl Sensors {
             let card = if narrow {
                 Rect { y: b.y + at, h: half, ..b }
             } else {
-                Rect { x: b.x + at, w: half, ..b }
+                Rect { x: b.x + at, w: half, h: b.h.min(24 + 32 + longest * ROW), ..b }
             };
             s.card(card);
             let r = card.inset(14, 12);
