@@ -41,7 +41,9 @@ pub fn list() -> Vec<u8> {
 /// Thread that prints, 0 if nobody does
 static BUSY: AtomicU32 = AtomicU32::new(0);
 static PAGE: AtomicU64 = AtomicU64::new(0);
-static TOGGLES: [AtomicU8; 384] = [const { AtomicU8::new(0) }; 384];
+/// For 128 addresses at each kind of controller, of which xHCI is the last
+const PLACES: usize = (usb::ControllerType::Xhci as usize + 1) * 128;
+static TOGGLES: [AtomicU8; PLACES] = [const { AtomicU8::new(0) }; PLACES];
 pub fn write(id: u32, data: &[u8]) -> Option<usize> {
     if data.is_empty() || data.len() > 4096 {
         return None;
