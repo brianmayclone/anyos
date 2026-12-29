@@ -8,6 +8,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
 
+### Windows, Mac and Linux programs
+
+- Windows setup programs can have files deleted or replaced at the next start, for example an uninstaller that cannot delete itself.
+
 ## 0.6.9171 (2026-12-29)
 
 Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).

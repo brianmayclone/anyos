@@ -791,6 +791,34 @@ original overlay byte for byte. The installer and the saved copies
 of the 1 MiB payload and test program also matched. This checks one
 ordinary WXE launch. The test never executed instructions from the INI.
 
+### Moves and deletions at the next start (#2778)
+
+`MoveFileExW` with `MOVEFILE_DELAY_UNTIL_REBOOT` appends to
+`PendingFileRenameOperations` below
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`, in the format of
+Windows (`win32/pending_moves.h`). It needs the right to write there: root or
+an approved installation. Everyone else gets `ERROR_ACCESS_DENIED`, as on
+Windows. NSIS then writes `wininit.ini`, which neither Windows nor WXE reads.
+Only drive C is possible. A missing source is refused, which has not been
+compared with Windows.
+
+At the start of the system, `wxe --prepare-system` looks for the list before
+Windows programs may run. If there is one, `services.exe /moves`
+(`win32/pending_moves.c`) works through it in order and removes the value.
+Without a list, no program starts for this. A failed entry is not tried again.
+After a power failure in between, the next start begins with the list again.
+
+The list is carried out with the account `windows-setup`, not as root:
+
+- An entry can do no more than the installation that wrote it. Files that only
+  root may change stay, also if root wrote the entry.
+- An entry whose path leads through a link is skipped.
+- A move is skipped if neither root nor `windows-setup` owns the source.
+- A folder is only deleted if it is empty.
+
+`tests/compat/windows_pending_moves.py --wxe WXE --output NEW` checks this in
+both widths across a restart, `tests/compat/pending_moves_host.c` damaged lists.
+
 ### Repeating the NSIS installation and removal (#2778, #2703)
 
 Another offline copy of the first post-removal overlay ran the same

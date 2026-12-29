@@ -73,6 +73,8 @@ cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pi
 build/ci-tests/layer_pixels
 cc -O2 -Wall -Wextra -fshort-wchar tests/compat/msi_shared_value_host.c -o build/ci-tests/msi_shared_value
 build/ci-tests/msi_shared_value
+cc -O2 -Wall -Wextra tests/compat/pending_moves_host.c -o build/ci-tests/pending_moves
+build/ci-tests/pending_moves
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
 cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_capture

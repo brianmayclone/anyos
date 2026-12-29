@@ -38,6 +38,8 @@ mod registry_names;
 #[cfg(not(feature = "host"))]
 mod environment;
 #[cfg(not(feature = "host"))]
+pub mod pending_moves;
+#[cfg(not(feature = "host"))]
 mod registry_store;
 #[cfg(not(feature = "host"))]
 mod typelib_registry;

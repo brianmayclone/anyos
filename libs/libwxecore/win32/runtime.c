@@ -2116,9 +2116,7 @@ ReplaceFileW(const u16 *dst, const u16 *src, const u16 *backup, u32 flags,
     return wxe_call(0x29b, U(dst), U(src), U(backup), flags);
 }
 
-int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {
-    return wxe_call(0x2a8, U(from), U(to), flags, 0);
-}
+int __stdcall MoveFileExW(const u16 *, const u16 *, u32); // delayed_move.c
 int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) { return MoveFileExW(from, to, 2); }
 int WIN(RemoveDirectoryW, 4) RemoveDirectoryW(const u16 *name) { return wxe_call(0x2b4, U(name), 0, 0, 0); }
 int WIN(DeleteFileW, 4) DeleteFileW(const u16 *name) { return wxe_call(0x29a, U(name), 0, 0, 0); }
