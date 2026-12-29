@@ -1598,6 +1598,43 @@ fn close_down_mode_is_local_and_rejects_malformed_changes() {
 }
 
 #[test]
+fn screen_saver_settings_belong_to_the_display_and_reject_malformed_changes() {
+    let mut state = State::default();
+    let mut peer = State::default();
+    peer.share_atoms(&state);
+    let set = |timeout: i16, interval: i16, blanking, exposures| {
+        let mut b = req(107, 0, 12);
+        put16(&mut b, 4, timeout as u16);
+        put16(&mut b, 6, interval as u16);
+        b[8..10].copy_from_slice(&[blanking, exposures]);
+        b
+    };
+    let get = |s: &mut State| {
+        let out = reply(s, &req(108, 0, 4));
+        assert_eq!(out.len(), 32);
+        (word(&out, 8), word(&out, 10), out[12], out[13])
+    };
+    let default = get(&mut state);
+    // A slide show asks, turns the screen saver off and restores it.
+    assert!(state.handle(42, &set(0, 30, 0, 0)).unwrap().is_none());
+    assert_eq!(get(&mut peer), (0, 30, 0, 0));
+    assert!(peer.handle(42, &set(-1, -1, 2, 2)).unwrap().is_none());
+    assert_eq!(get(&mut state), default);
+    for (b, code, value) in [
+        (set(-2, 0, 0, 0), 2, -2i32 as u32), (set(0, -9, 0, 0), 2, -9i32 as u32), (set(7, 7, 3, 0), 2, 3),
+        (set(7, 7, 0, 4), 2, 4), (req(107, 0, 8), 16, 0), (req(108, 0, 8), 16, 0),
+        (req(115, 2, 4), 2, 2), (req(115, 0, 8), 16, 0),
+    ] {
+        let err = state.handle(43, &b).unwrap().unwrap();
+        assert_eq!((err[0], err[1], word(&err, 2), id(&err, 4), err[10]), (0, code, 43, value, b[0]));
+        assert_eq!(get(&mut state), default);
+    }
+    for mode in [0, 1] {
+        assert!(state.handle(42, &req(115, mode, 4)).unwrap().is_none());
+    }
+}
+
+#[test]
 fn bell_checks_length_and_signed_percentage_without_closing_the_connection() {
     let mut state = State::default();
     for percent in [-100i8, -1, 0, 1, 100] {

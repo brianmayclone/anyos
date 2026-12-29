@@ -1927,7 +1927,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49..=50 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=106 | 112 | 119 => {
+            16..=21 | 44..=46 | 49..=50 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=108 | 112 | 115 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {
@@ -2455,17 +2455,6 @@ impl Display {
                     return send(fd, &protocol::error(seq, code, b[0], value));
                 }
                 self.dirty |= dest.mapped;
-            }
-            // ForceScreenSaver targets this virtual display only. It has
-            // no idle timer or screensaver, so neither Reset nor Active
-            // affects the host session.
-            115 => {
-                let seq = SEQUENCE.load(Ordering::Relaxed);
-                if b.len() != 4 {
-                    send(fd, &protocol::error(seq, 16, 115, 0))?;
-                } else if b[1] > 1 {
-                    send(fd, &protocol::error(seq, 2, 115, b[1] as u32))?;
-                }
             }
             127 => {}
             op => {

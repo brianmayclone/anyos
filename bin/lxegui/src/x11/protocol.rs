@@ -6,6 +6,8 @@ mod keyboard;
 pub(crate) mod xkb;
 #[path = "colors.rs"]
 mod colors;
+#[path = "saver.rs"]
+mod saver;
 #[path = "tray.rs"]
 pub(super) mod tray;
 #[path = "fonts.rs"]
@@ -912,6 +914,7 @@ pub(super) struct State {
     keyboard: Rc<RefCell<keyboard::Controls>>,
     xkb: xkb::Client,
     pointer_control: Rc<RefCell<PointerControl>>,
+    saver: Rc<RefCell<saver::Saver>>,
     properties: BTreeMap<(u32, u32), Property>,
     settings_serial: u32,
 }
@@ -983,6 +986,7 @@ impl State {
         self.atoms = display.atoms.clone();
         self.keyboard = display.keyboard.clone();
         self.pointer_control = display.pointer_control.clone();
+        self.saver = display.saver.clone();
     }
 
     pub(super) fn pointer_delta(&self, x: i32, y: i32) -> (i32, i32) {
@@ -1781,6 +1785,7 @@ impl State {
                 Ok(Some(out))
             }
             102 | 103 => Ok(self.keyboard.borrow_mut().request(seq, b)),
+            107 | 108 | 115 => Ok(self.saver.borrow_mut().request(seq, b)),
             105 | 106 => Ok(self.pointer_control.borrow_mut().request(seq, b)),
             // Bell carries a signed percentage adjustment. The virtual
             // keyboard is silent, but clients still expect X11 validation.
