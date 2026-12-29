@@ -21,27 +21,3 @@ pub fn other(name: &str, tag: &str, number: u32) -> String {
     });
     format!("{}{mark}{end}", &stem[..cut.map_or(stem.len(), |(at, _)| at)])
 }
-
-/// Where a relative link in `folder` leads if that is outside of `top` and of
-/// the other folders that move together, as a path below what contains `top`.
-pub fn leaves(target: &str, folder: &str, top: &str) -> Option<String> {
-    if target.starts_with('/') {
-        return None;
-    }
-    let above = top.rsplit_once('/')?.0;
-    let mut parts: alloc::vec::Vec<&str> = folder.split('/').skip(1).collect();
-    for part in target.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            _ => parts.push(part),
-        }
-    }
-    let full = format!("/{}", parts.join("/"));
-    let rest = full.strip_prefix(above)?;
-    let first = rest.strip_prefix('/')?.split('/').next()?;
-    let together = libuserdirs::FOLDERS.contains(&first) || full == top || full.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
-    (!together).then(|| rest.into())
-}

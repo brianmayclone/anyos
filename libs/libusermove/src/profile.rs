@@ -53,7 +53,7 @@ impl<F: Files> Mover<'_, F> {
                     Ok(Some(found)) if found.kind == Kind::Folder && sorting(&path) => folders.push(path),
                     // Part of every profile as well, and nobody misses it.
                     Ok(Some(found)) if found.kind == Kind::Folder && self.unused(&full) => {}
-                    Ok(Some(_)) => self.program(&Source { path: &old, to: "", tag: "Windows", owners, known_as: None }, &old, &inside, &name),
+                    Ok(Some(_)) => self.program(&Source { path: &old, to: "", tag: "Windows", owners }, &old, &inside, &name),
                     _ => self.leave(&full),
                 }
             }

@@ -16,9 +16,6 @@ pub struct Source<'a> {
     /// For a second file with the same name.
     pub tag: &'a str,
     pub owners: Owners<'a>,
-    /// What the programs that made the files call the folder above `path`, for
-    /// links that lead there.
-    pub known_as: Option<&'a str>,
 }
 
 pub struct Mover<'a, F> {
@@ -48,16 +45,13 @@ impl<'a, F: Files> Mover<'a, F> {
         if !matches!(self.files.look(source.path), Ok(Some(found)) if found.kind == Kind::Folder) {
             return;
         }
-        if let Some(known_as) = source.known_as {
-            self.redirect(source, known_as);
-        }
         self.go(source, Vec::from([Step::Content { from: source.path.into(), to: None, inside: String::new() }]));
     }
 
     /// Something of the administrator goes from the root into its home folder and
     /// still belongs to root. What others have put there does not become its own.
     pub(crate) fn setting(&mut self, tag: &str, name: &str) {
-        self.single(&Source { path: "/", to: "", tag, owners: Owners::Root, known_as: None }, "", "", name);
+        self.single(&Source { path: "/", to: "", tag, owners: Owners::Root }, "", "", name);
     }
 
     /// Only `name` in the folder `from`.
@@ -215,30 +209,6 @@ impl<'a, F: Files> Mover<'a, F> {
             }
         }
         true
-    }
-
-    /// Links out of the folder, such as `../.config/x`, would lead to another
-    /// place from the new one. They get the full path, before anything moves.
-    fn redirect(&mut self, source: &Source, known_as: &str) {
-        let mut folders = Vec::from([String::from(source.path)]);
-        while let Some(folder) = folders.pop() {
-            self.complete_copies(&folder);
-            for name in self.files.list(&folder).unwrap_or_default() {
-                let path = format!("{folder}/{name}");
-                match self.files.look(&path) {
-                    Ok(Some(found)) if found.kind == Kind::Folder => folders.push(path),
-                    Ok(Some(found)) if found.kind == Kind::Link => {
-                        let Some(rest) = self.files.target(&path).and_then(|to| names::leaves(&to, &folder, source.path)) else { continue };
-                        let copy = format!("{path}{COPY}");
-                        // Without it the old link stays, which is not worth a message.
-                        if self.files.link(&format!("{known_as}{rest}"), &copy, found.owner) && self.files.remove(&path) {
-                            let _ = self.files.rename(&copy, &path);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
     }
 
     /// Gives a file with two names a content of its own, at its old place.

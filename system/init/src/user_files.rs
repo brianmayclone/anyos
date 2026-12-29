@@ -110,12 +110,6 @@ impl Files for System {
         fs::unlink(path) == 0
     }
 
-    fn target(&self, link: &str) -> Option<String> {
-        let mut target = vec![0u8; fs::PATH_MAX + 1];
-        let len = fs::readlink(link, &mut target) as usize;
-        core::str::from_utf8(target.get(..len)?).ok().map(String::from)
-    }
-
     fn link(&self, to: &str, path: &str, owner: u16) -> bool {
         fs::symlink(to, path) == 0 && self.set_owner(path, owner)
     }

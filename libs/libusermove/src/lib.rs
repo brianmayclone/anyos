@@ -6,7 +6,8 @@
 //! goes on after a power failure, and nothing is lost at any point.
 //!
 //! - Nothing is replaced. A taken name becomes `Name (Linux).txt`.
-//! - No link is followed. A link itself moves like a file.
+//! - No link is followed. A link itself moves like a file and keeps its text: the
+//!   environment that made it goes on reading it from the old name of the folder.
 //! - Rights and owner are set at the old place. The last step is one rename.
 //! - What cannot be moved stays where it is and is reported.
 #![no_std]
@@ -75,8 +76,7 @@ pub trait Files {
     fn copy(&self, from: &str, to: &str) -> bool;
     /// A file, a link or an empty folder.
     fn remove(&self, path: &str) -> bool;
-    /// Where a link leads, and a new link.
-    fn target(&self, link: &str) -> Option<String>;
+    /// A new link.
     fn link(&self, to: &str, path: &str, owner: u16) -> bool;
     /// A small text, `None` if it cannot be read.
     fn read(&self, path: &str) -> Option<String>;

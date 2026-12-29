@@ -243,10 +243,6 @@ impl Files for Disk {
         self.change()
     }
 
-    fn target(&self, link: &str) -> Option<String> {
-        self.nodes.borrow()[self.id(link)?].link.clone()
-    }
-
     fn link(&self, to: &str, path: &str, owner: u16) -> bool {
         if self.dead() || self.id(path).is_some() {
             return false;
@@ -269,9 +265,9 @@ fn run(disk: &Disk) -> Outcome {
     let mut mover = Mover::new(disk);
     for to in libuserdirs::FOLDERS {
         let path = format!("{LINUX}/{to}");
-        mover.take(&Source { path: &path, to, tag: "Linux", owners: Owners::One(&people[1]), known_as: Some("/home/lxe-1000") });
+        mover.take(&Source { path: &path, to, tag: "Linux", owners: Owners::One(&people[1]) });
         let path = format!("{WINDOWS}/{to}");
-        mover.take(&Source { path: &path, to, tag: "Windows", owners: Owners::Each(&people), known_as: None });
+        mover.take(&Source { path: &path, to, tag: "Windows", owners: Owners::Each(&people) });
     }
     mover.outcome
 }
@@ -315,7 +311,7 @@ fn check(disk: &Disk, when: &str) {
         "/Users/anna/Documents/both/a (Linux).txt: /lxe/home/lxe-1000/Documents/both/a.txt 1000",
         "/Users/anna/Documents/both/b.txt: /lxe/home/lxe-1000/Documents/both/b.txt 1000",
         "/Users/anna/Documents/deep/er/c.txt: /lxe/home/lxe-1000/Documents/deep/er/c.txt 1000",
-        "/Users/anna/Documents/deep/out -> /home/lxe-1000/.config/x",
+        "/Users/anna/Documents/deep/out -> ../../.config/x",
         "/Users/anna/Documents/deep/near -> ../same.txt",
         "/Users/anna/Documents/other -> ../Pictures/two.jpg",
         "/Users/anna/Documents/system -> /etc/passwd",
@@ -378,7 +374,7 @@ fn it_goes_on_after_a_power_failure_at_every_step() {
             break;
         }
     }
-    assert!(step > 60, "{step}");
+    assert!(step > 50, "{step}");
 }
 
 #[test]

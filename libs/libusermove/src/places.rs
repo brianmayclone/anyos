@@ -26,7 +26,7 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
     for profile in profiles {
         for to in FOLDERS {
             let path = format!("{}{profile}/{to}", places.windows);
-            mover.take(&Source { path: &path, to, tag: "Windows", owners: all, known_as: None });
+            mover.take(&Source { path: &path, to, tag: "Windows", owners: all });
         }
     }
     mover.profile(places.windows, people);
@@ -49,7 +49,7 @@ impl<'a, F: Files> Mover<'a, F> {
                 continue;
             }
             let path = format!("/{name}");
-            self.take(&Source { path: &path, to, tag: "System", owners: all, known_as: None });
+            self.take(&Source { path: &path, to, tag: "System", owners: all });
             if self.folder_at(&path).is_some() && self.files.list(&path).is_some_and(|names| names.is_empty()) {
                 self.files.remove(&path);
             }
@@ -134,7 +134,7 @@ impl<'a, F: Files> Mover<'a, F> {
         }
         // Files of root in the folder of an account are its own, too: programs
         // make them with the rights of the administrator.
-        self.take(&Source { path: &path, to: "Videos", tag: "Mac", owners: Owners::One(person), known_as: None });
+        self.take(&Source { path: &path, to: "Videos", tag: "Mac", owners: Owners::One(person) });
         if self.files.list(&path).is_some_and(|names| names.is_empty()) {
             self.files.remove(&path);
         }
@@ -148,7 +148,7 @@ impl<'a, F: Files> Mover<'a, F> {
         }
         let owners = Owners::One(person);
         for to in FOLDERS {
-            self.take(&Source { path: &format!("{home}/{to}"), to, tag: "Linux", owners, known_as: Some(&known_as) });
+            self.take(&Source { path: &format!("{home}/{to}"), to, tag: "Linux", owners });
         }
         // Desktops name the folders in the language of the user.
         let settings = format!("{home}/.config/user-dirs.dirs");
@@ -158,7 +158,7 @@ impl<'a, F: Files> Mover<'a, F> {
         for (to, name) in translated(&text) {
             let path = format!("{home}/{name}");
             if self.folder_at(&path).is_some() {
-                self.take(&Source { path: &path, to, tag: "Linux", owners, known_as: Some(&known_as) });
+                self.take(&Source { path: &path, to, tag: "Linux", owners });
                 let empty = self.files.list(&path).is_some_and(|names| names.is_empty());
                 done &= empty && self.files.remove(&path);
             }
