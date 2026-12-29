@@ -168,3 +168,29 @@ class Generations(unittest.TestCase):
         self.assertEqual(set(self.catalog.installed), {'B'})
         self.assertFalse(self.catalog.publish_install(APP.name, self.original.generation, APP.targets))
         self.assertEqual([app.app for app in self.catalog.choices(TARGET)], ['B'])
+
+    def test_rejected_id_change_reserves_only_the_last_confirmed_ids(self):
+        for targets in ((('B', '', TARGET),),
+                        (('B', 'First', TARGET), ('B', 'Duplicate', TARGET)),
+                        (('B', 'First', TARGET), ('C', 'Last', ''))):
+            with self.subTest(targets=targets):
+                saved = deepcopy(self.state)
+                warm = Installer(Installations(), saved)
+                self.assertTrue(warm.restore(APP.name, APP))
+                bad = replace(APP, targets=targets)
+                self.assertEqual(warm.change(APP.name, lambda: bad, lambda _: True,
+                                             lambda: bad), 'blocked')
+                cold = Installer(Installations(), deepcopy(saved))
+                self.assertFalse(cold.restore(APP.name, APP))
+                for installer in (warm, cold):
+                    with self.subTest(reloaded=installer is cold):
+                        other = replace(APP, name='other')
+                        self.assertEqual(installer.change(other.name, lambda: other,
+                                                          lambda _: True, lambda: other), 'blocked')
+                        self.assertEqual(installer.state.committed, self.state.committed)
+                        self.assertEqual(installer.catalog.choices(TARGET), ())
+                        valid = replace(other, targets=(('B', 'Other', TARGET),))
+                        self.assertEqual(installer.change(other.name, lambda: valid,
+                                                          lambda _: True, lambda: valid), 'installed')
+                        result, = installer.catalog.choices(TARGET)
+                        self.assertEqual((result.app, result.package), ("B", other.name))

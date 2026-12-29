@@ -70,10 +70,11 @@ class Installer:
             return 'blocked'
         self.state.serial += 1
         generation = str(self.state.serial)
-        # Save the generation while still blocked. Failure to publish leaves
-        # the pending record unusable even if a fresh catalog is constructed.
-        self.state.committed[name] = (generation, package)
+        # Package data has been saved. Only promote the ID reservation after
+        # the catalog accepts the entire target set. In this serial model no
+        # other operation can observe the two assignments separately.
         if not self.catalog.publish_install(name, generation, package.targets):
             return 'blocked'
+        self.state.committed[name] = (generation, package)
         self.state.blocked.remove(name)
         return 'installed'
