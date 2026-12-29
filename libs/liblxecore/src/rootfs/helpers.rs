@@ -1,5 +1,5 @@
 //! The small Linux programs of anyOS inside the Linux environment: sound, the
-//! symbols in the menu bar, the keyring. An update of anyOS leaves everything
+//! symbols in the menu bar, the keyring, and its fonts. An update of anyOS leaves everything
 //! below /System/var alone, so it brings them in a second place, and they are
 //! taken from there.
 
@@ -9,7 +9,7 @@ use anyos_std::fs::{self, Read};
 
 const SHIPPED: &str = "/System/share/lxe/helpers";
 
-const FILES: [(&str, &str, u16); 12] = [
+const FILES: [(&str, &str, u16); 13] = [
     ("lxe-user", "/usr/local/bin", 0o755),
     ("lxe-tray", "/usr/local/bin", 0o755),
     ("lxe-tray-session", "/usr/local/bin", 0o755),
@@ -22,32 +22,46 @@ const FILES: [(&str, &str, u16); 12] = [
     ("org.freedesktop.secrets.service", "/usr/local/share/dbus-1/services", 0o644),
     ("libasound_module_pcm_anyos.so", "/usr/local/lib", 0o644),
     ("libnss_lxe.so.2", "/usr/lib/x86_64-linux-gnu", 0o644),
+    ("52-anyos-fonts.conf", "/etc/fonts/conf.d", 0o644),
 ];
+
+/// Linux programs do not see the folder with the fonts of anyOS. The rule in
+/// 52-anyos-fonts.conf names these families and this place.
+const FONTS: [&str; 5] =
+    ["inter-regular.ttf", "inter-bold.ttf", "inter-italic.ttf", "inter-light.ttf", "jetbrains-mono.ttf"];
+const FONTS_LINUX: &str = "/usr/local/share/anyos-fonts";
 
 /// Called when lxed starts, before any Linux program does.
 pub(crate) fn refresh(rootfs: &str) {
-    for (name, folder, mode) in FILES {
-        let shipped = alloc::format!("{}/{}", SHIPPED, name);
-        // A build without the libraries of Linux has only some of them.
-        if !path_exists(&shipped) {
-            continue;
-        }
-        let path = linux_path_in_rootfs(rootfs, &alloc::format!("{}/{}", folder, name));
-        if !same_content(&shipped, &path) {
-            // The old file stays whole until the new one is complete, also
-            // when the disk is full. Without it, the next start tries again.
-            let new = alloc::format!("{}.anyos-new", path);
-            let ready = copy_file(&shipped, &new)
-                && fs::chmod(&new, crate::posix::encode(mode, false)) == 0
-                && fs::rename(&new, &path) == 0;
-            if !ready {
-                let _ = fs::unlink(&new);
-                anyos_std::println!("lxed: could not renew {}", path);
-            }
-        }
-        // The installer copies files without the permission to execute them.
-        let _ = fs::chmod(&path, crate::posix::encode(mode, false));
+    for name in FONTS {
+        bring(rootfs, "/System/fonts", name, FONTS_LINUX, 0o644);
     }
+    for (name, folder, mode) in FILES {
+        bring(rootfs, SHIPPED, name, folder, mode);
+    }
+}
+
+fn bring(rootfs: &str, from: &str, name: &str, folder: &str, mode: u16) {
+    let shipped = alloc::format!("{}/{}", from, name);
+    // A build without the libraries of Linux has only some of them.
+    if !path_exists(&shipped) {
+        return;
+    }
+    let path = linux_path_in_rootfs(rootfs, &alloc::format!("{}/{}", folder, name));
+    if !same_content(&shipped, &path) {
+        // The old file stays whole until the new one is complete, also
+        // when the disk is full. Without it, the next start tries again.
+        let new = alloc::format!("{}.anyos-new", path);
+        let ready = copy_file(&shipped, &new)
+            && fs::chmod(&new, crate::posix::encode(mode, false)) == 0
+            && fs::rename(&new, &path) == 0;
+        if !ready {
+            let _ = fs::unlink(&new);
+            anyos_std::println!("lxed: could not renew {}", path);
+        }
+    }
+    // The installer copies files without the permission to execute them.
+    let _ = fs::chmod(&path, crate::posix::encode(mode, false));
 }
 
 fn same_content(one: &str, other: &str) -> bool {
