@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps the previous message list and flags if it cannot save all headers and metadata when replacing or extending a folder index (#2687).
+
 - anyMail rolls back incomplete message writes so that a partial copy cannot hide the original message or the complete fallback file (#2686).
 
 - anyMail keeps the original message readable if converting its contents from an older database format fails (#2672).

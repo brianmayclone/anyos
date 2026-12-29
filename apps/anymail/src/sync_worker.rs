@@ -609,7 +609,11 @@ fn full_sync_folder(
         for s in summaries.iter_mut() {
             s.category = maildir::classify_message(s, folder_name);
         }
-        maildir::append_index(&idx_path, &summaries);
+        if !maildir::append_index(&idx_path, &summaries) {
+            // Keep rejected headers out of the body download and reload counts.
+            done += chunk.len();
+            continue;
+        }
         for s in &summaries {
             crate::app().address_book.learn_from_addresses(&s.to);
         }
