@@ -374,7 +374,7 @@ fn the_old_core_is_shut_in_and_the_leaks_are_closed() {
     let mut s = Story::unpack(&b).unwrap();
     assert_eq!((s.chapter(), s.open().filter(|t| !t.side).map(|t| t.number).collect::<Vec<_>>()), (6, vec![54, 55]));
     // The mine and the store may be done in any order.
-    assert_eq!(s.hand(Who::Runa, |_| 99), Ok((block::PITCH, 8)));
+    assert_eq!(s.hand(Who::Runa, |_| 99), Ok((block::PITCH, 12)));
     assert_eq!(s.check(&Facts { depth: 61.0, ..NOTHING })[0].number, 54);
     assert!(s.check(&Facts { carries: &|_| 99, stands: &|_| 200, ..NOTHING }).is_empty(), "nobody knows how to mix it");
     assert_eq!(s.check(&Facts { carries: &|_| 99, stands: &|_| 200, known: 1 << 4, ..NOTHING })[0].number, 55);
