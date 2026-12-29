@@ -17,16 +17,22 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 PIPE_BYTES = 1 << 20
 
 
-def _receive(pipe, blocks, stop):
+def _receive(pipe, blocks, stop, timings):
+    position = 0
     while True:
         ended = stop.is_set()
         if select.select([pipe], [], [], 0 if ended else .1)[0]:
-            blocks.put(os.read(pipe, PIPE_BYTES))
+            data = os.read(pipe, PIPE_BYTES)
+            if timings is not None:
+                position += len(data)
+                timings.append((position, time.monotonic_ns()))
+            blocks.put(data)
         elif ended:
             blocks.put(None)
             return
@@ -68,8 +74,12 @@ def _complete_on_sigterm():
 
 
 @contextlib.contextmanager
-def serial_log(log):
-    """Yields the value for "-serial". Leave it only after QEMU has ended."""
+def serial_log(log, *, timings=None):
+    """Yields the value for "-serial". Leave it only after QEMU has ended.
+
+    An optional empty list receives (byte end offset, host monotonic ns)
+    per pipe read. Consume it after the receiver and writer have joined.
+    """
     with _complete_on_sigterm(), tempfile.TemporaryDirectory(prefix="anyos-serial-") as folder, \
             open(log, "wb") as file:
         path = Path(folder) / "line"
@@ -77,7 +87,7 @@ def serial_log(log):
         # Open for both directions: QEMU may come and go, without an end of file.
         pipe = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         blocks, stop, errors = queue.SimpleQueue(), threading.Event(), []
-        threads = [threading.Thread(target=_receive, args=(pipe, blocks, stop), daemon=True),
+        threads = [threading.Thread(target=_receive, args=(pipe, blocks, stop, timings), daemon=True),
                    threading.Thread(target=_store, args=(blocks, file, errors), daemon=True)]
         try:
             with contextlib.suppress(OSError):  # above the limit of the host

@@ -38,6 +38,15 @@ with tempfile.TemporaryDirectory() as folder:
         assert log.read_bytes() == b"".join(LINES), "the log can be read while the machine runs"
     assert log.read_bytes() == b"".join(LINES), "all lines in their order"
 
+    timings = []
+    before = time.monotonic_ns()
+    with serial_log.serial_log(log, timings=timings) as target:
+        machine(target, LINES[:2000])
+    after = time.monotonic_ns()
+    assert timings[-1][0] == log.stat().st_size
+    assert all(before <= stamp <= after for _, stamp in timings)
+    assert all(a < b and t <= u for (a, t), (b, u) in zip(timings, timings[1:]))
+
     store = serial_log._store
 
     class SlowDisk:

@@ -123,12 +123,21 @@ if __name__ == "__main__":
     cli = parser()
     cli.description = __doc__
     cli.add_argument("--dock-x", type=int, help="also restore Orbit from its Dock icon at this x coordinate")
+    cli.add_argument("--measure-start", action="store_true", help="time the launcher through its first frame")
     args = cli.parse_args()
+    timings = [] if args.measure_start else None
     if args.dock_x is not None and not 0 <= args.dock_x < 1024:
         cli.error("--dock-x must be between 0 and 1023")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         socket = str(Path(work) / "q")
-        with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=socket, cpus=2) as guest:
+        with boot(args, args.image or args.build / "anyos-uefi.img", fresh=True, qmp=socket, cpus=2,
+                  serial_timings=timings) as guest:
+            offset = guest.log.stat().st_size
             play(guest, socket, dock_x=args.dock_x)
+    if timings is not None:
+        from axe_start import startup_ns
+        log = guest.log.read_bytes()
+        elapsed = startup_ns(log, timings, offset=offset)
+        print(f"AXE_START_NS {elapsed}")

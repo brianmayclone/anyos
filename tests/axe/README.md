@@ -17,6 +17,33 @@ for a different set of pinned apps. The test minimizes the window after
 the first hit, clicks the icon and checks the score bar and planet motion
 in two screenshots after restoration.
 
+### Orbit launch timing (#2789)
+
+In the coordinated quiet window, use the same test checkout for both
+systems. Put the installed guest images and the per-run output directories
+on tmpfs. Set `IMAGE` to an installed image with the Android tree already
+unpacked and `OUT` to a new directory for each run. Run through the team
+queue with a visible VM label.
+
+```sh
+TMPDIR=/dev/shm python3 tests/compat/axe_guest.py --image "$IMAGE" --output "$OUT" --measure-start
+```
+
+Record the exact system commits, image and Orbit APK hashes, and use
+matching firmware, 2 vCPUs, memory, display and prepared state. Alternate
+0.6.8798 and main for at least three pairs, each in a fresh snapshot.
+Keep failures in the results. Do not mix first-time extraction with
+prepared starts.
+
+`AXE_START_NS` measures host time from receipt of the AXE spawn marker
+through the complete `AXE_WINDOW_READY 420x629` line. The first copied
+frame may be empty. This metric excludes typing the command and does
+not measure time to interaction. Serial reads can batch output. Markers
+in the same read are unmeasurable. The observer records monotonic time
+before disk writes and ignores boots before the test command. Orbit
+must bind, move, register a hit and close successfully before the
+runner prints a sample.
+
 ### Games on 0.6.8350 (#2218)
 
 Separate guests based on the installation from `20e7df3e93` used a

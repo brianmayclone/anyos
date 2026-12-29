@@ -121,11 +121,12 @@ class SharedGuest(Guest):
 
 @contextmanager
 def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
-         boot_keys=("v",), fresh=False, cpus=4, standard_user=False, scratch_partition=None):
+         boot_keys=("v",), fresh=False, cpus=4, standard_user=False, scratch_partition=None,
+         serial_timings=None):
     log = args.output / ("install.log" if install else "verify.log")
     gpu = getattr(args, "host_gpu", None) if not install else None
     with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock, \
-            serial_log(log) as serial:
+            serial_log(log, timings=serial_timings) as serial:
         monitor = str(Path(work) / "monitor")
         graphics = ["-display", "none", "-vga", "std"]
         # A larger screen, like 1600x900. Most tests click on places of one with 1024x768.
