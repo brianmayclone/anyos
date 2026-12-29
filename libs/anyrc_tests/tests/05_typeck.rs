@@ -6636,3 +6636,13 @@ fn volatile_read_checks_the_explicit_element_type() {
         fn bad(ptr: *const u32) { unsafe { core::ptr::read_volatile::<u8>(ptr); } }
     "#, "type mismatch");
 }
+
+#[test]
+fn vec_repeat_length_is_a_runtime_usize() {
+    assert_type_ok("fn f(n: usize) { let bytes: Vec<u8> = vec![1u8; n * 2]; }");
+    assert_type_error("fn f(n: bool) { let bytes = vec![1u8; n]; }", "type mismatch");
+    assert_type_error("fn f(n: usize) { let bytes = [1u8; n]; }", "length of this array");
+    assert_type_error("fn f() { let v = vec![[1u8; 3]; 2]; }", "unsupported element type");
+    assert_type_error("fn f() { let v: Vec<u128> = vec![1; 2]; }", "unsupported element type");
+    assert_type_error("fn f() { let v = vec![1u128; 2]; }", "unsupported element type");
+}

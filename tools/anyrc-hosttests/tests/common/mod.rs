@@ -24,7 +24,7 @@ pub fn execute(name: &str, source: &str) -> std::process::Output {
         .unwrap_or_else(|errors| panic!("{name}: {:?}", errors.iter().map(|e| &e.message).collect::<Vec<_>>()));
     let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
     std::fs::write(path("probe.o"), object).unwrap();
-    std::fs::write(path("main.c"), "#include <stdio.h>\nunsigned probe(void);\nint main(void) { printf(\"%u\", probe()); }").unwrap();
+    std::fs::write(path("main.c"), "#include <stdio.h>\n#include <stdlib.h>\nvoid *__anyrc_alloc(size_t n) { return malloc(n); }\nunsigned probe(void);\nint main(void) { printf(\"%u\", probe()); }").unwrap();
     let linked = Command::new("cc").args(["-no-pie", "-o", &path("probe"), &path("main.c"), &path("probe.o")]).output().unwrap();
     assert!(linked.status.success(), "{name}: {}", String::from_utf8_lossy(&linked.stderr));
     let done = Command::new(path("probe")).output().unwrap();

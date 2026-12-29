@@ -144,6 +144,15 @@ impl<'a> MirBuilder<'a> {
         let value = self.lower_expr(index);
         let local = self.alloc_temp(self.get_expr_ty(index), span);
         self.emit_assign(Place::local(local), Rvalue::Use(value), span);
+        if let TyKind::Adt(id, params) = &ty {
+            if let [elem] = params.as_slice() {
+                if self.resolve.intrinsic_fns.get(id).is_some_and(|path| path == "Vec")
+                    && !is_range(index)
+                {
+                    return self.vec_element(place, local, elem, span);
+                }
+            }
+        }
         place.projections.push(Projection::Index(local));
         place
     }

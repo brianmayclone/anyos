@@ -210,6 +210,7 @@ pub struct TypeChecker<'a> {
     local_types: HashMap<DefId, TyKind>,
     immutable_bindings: HashSet<DefId>,
     shared_slice_conversions: Vec<(TyKind, Span)>,
+    vector_repetitions: Vec<(TyKind, Span)>,
     fn_sigs: HashMap<DefId, (Vec<TyKind>, TyKind)>,
     // FnPtr stores only parameters and return type, without ABI or safety.
     plain_rust_fns: HashSet<DefId>,
@@ -341,6 +342,7 @@ impl<'a> TypeChecker<'a> {
             local_types: HashMap::new(),
             immutable_bindings: HashSet::new(),
             shared_slice_conversions: Vec::new(),
+            vector_repetitions: Vec::new(),
             fn_sigs: HashMap::new(),
             plain_rust_fns: HashSet::new(),
             struct_defs: HashMap::new(),
@@ -613,6 +615,7 @@ impl<'a> TypeChecker<'a> {
             self.check_item(item);
         }
         self.report_unknown_lengths();
+        self.check_vector_repetitions();
         // The target may be inferred only by a later use of the Result.
         for (target, span) in core::mem::take(&mut self.shared_slice_conversions) {
             if let TyKind::Ref(inner, Mutability::Mut) = self.resolve_ty_full(target) {
@@ -1273,6 +1276,9 @@ impl<'a> TypeChecker<'a> {
                         {
                             let arg_tys =
                                 args.iter().map(|a| self.check_expr(a)).collect::<Vec<_>>();
+                            if intrinsic_path == "__anyrc_vec_repeat" {
+                                return self.vec_repeat_type(&arg_tys, expr.span);
+                            }
                             if args.is_empty()
                                 && matches!(
                                     intrinsic_path.as_str(),

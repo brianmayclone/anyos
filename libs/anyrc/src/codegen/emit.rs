@@ -11,6 +11,7 @@ use anyos_std::collections::HashSet;
 
 mod calls;
 mod values;
+mod repeat;
 
 /// System V AMD64 argument registers
 const ARG_REGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9];
@@ -1582,6 +1583,14 @@ impl<'a> CodeEmitter<'a> {
             }
 
             // ── Vec intrinsics ──
+            "__anyrc_vec_index" => {
+                self.emit_vec_index(dest);
+                true
+            }
+            "__anyrc_vec_repeat" => {
+                self.emit_vec_repeat(args, dest);
+                true
+            }
             // Vec layout: [ptr: *mut T, len: usize, capacity: usize] = 24 bytes
             "Vec::new" | "VecDeque::new" => {
                 // Return empty Vec: ptr=0, len=0, cap=0

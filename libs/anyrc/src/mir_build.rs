@@ -6,6 +6,7 @@ mod patterns;
 mod question;
 mod try_into;
 mod slices;
+mod vectors;
 
 use crate::prelude::*;
 use anyos_std::collections::HashMap;
@@ -541,9 +542,14 @@ impl<'a> MirBuilder<'a> {
         values
     }
 
-    /// Whether this names a function with a body, and not the constructor of a type.
+    /// Functions and compiler intrinsics may also return structs.
     fn is_function(&self, callee: &HirExpr) -> bool {
-        let known = |definition: &DefId| self.typeck.fn_sigs.contains_key(definition);
+        let known = |definition: &DefId| {
+            self.typeck.fn_sigs.contains_key(definition)
+                || self.resolve.intrinsic_fns.get(definition).is_some_and(|path| {
+                    crate::lang_items::PRELUDE_VALUES.iter().any(|item| item.full_path == path)
+                })
+        };
         matches!(self.get_expr_ty(callee), TyKind::FnDef(definition, _) if known(&definition))
             || self.resolve.resolutions.get(&callee.id).is_some_and(known)
     }
@@ -1461,7 +1467,14 @@ impl<'a> MirBuilder<'a> {
                         },
                         _ => self.lower_expr(arg),
                     };
-                    arg_ops.push(arg_op);
+                    if i == 0 && self.is_vec_repeat(callee) {
+                        // The count expression can modify the original place.
+                        let tmp = self.alloc_temp(self.get_expr_ty(arg), arg.span);
+                        self.emit_assign(Place::local(tmp), Rvalue::Use(arg_op), arg.span);
+                        arg_ops.push(Operand::Copy(Place::local(tmp)));
+                    } else {
+                        arg_ops.push(arg_op);
+                    }
                 }
 
                 // Check for &T -> &dyn Trait coercion at call site

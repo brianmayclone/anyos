@@ -627,7 +627,12 @@ fn expand_expr(expr: &mut Expr, defs: &[MacroDef], interner: &mut Interner, chan
                     if let Some(parsed) = parse_vec_macro_expr(args, interner) {
                         let to_vec_sym = interner.intern("to_vec");
                         *expr = match parsed {
-                            Expr::Array(_, _) | Expr::ArrayRepeat(_, _, _) => Expr::MethodCall(
+                            Expr::ArrayRepeat(value, count, _) => Expr::Call(
+                                Box::new(Expr::Path(make_intrinsic_path(interner, "__anyrc_vec_repeat"))),
+                                vec![*value, *count],
+                                *span,
+                            ),
+                            Expr::Array(_, _) => Expr::MethodCall(
                                 Box::new(parsed),
                                 to_vec_sym,
                                 vec![],

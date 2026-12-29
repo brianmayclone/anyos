@@ -338,6 +338,38 @@ impl<'a> TypeChecker<'a> {
         element
     }
 
+    pub(super) fn vec_repeat_type(&mut self, args: &[TyKind], span: Span) -> TyKind {
+        let [item, count] = args else {
+            self.error(span, "vector repetition requires a value and a length");
+            return TyKind::Error;
+        };
+        self.unify(&TyKind::Uint(UintTy::Usize), count, span);
+        let item = self.shallow_resolve(item.clone());
+        self.vector_repetitions.push((item.clone(), span));
+        let Some(vec_id) = self.lookup_intrinsic_def_by_path("Vec") else {
+            return TyKind::Error;
+        };
+        TyKind::Adt(vec_id, vec![item])
+    }
+
+    // A later type annotation may still determine an integer literal's width.
+    // The emitter copies one register, so only allow exact machine stores
+    // of values that need neither a clone call nor a destructor.
+    pub(super) fn check_vector_repetitions(&mut self) {
+        for (item, span) in core::mem::take(&mut self.vector_repetitions) {
+            let item = self.resolve_ty_full(item);
+            let elem = match &item {
+                TyKind::Array(elem, 1..=8) => elem.as_ref(),
+                _ => &item,
+            };
+            if !matches!(elem, TyKind::Int(_) | TyKind::Uint(_) | TyKind::Char | TyKind::Bool)
+                || !matches!(Layouts::default().exact_size(&item), 1 | 2 | 4 | 8)
+            {
+                self.error(span, "unsupported element type for vector repetition");
+            }
+        }
+    }
+
     pub(super) fn intrinsic_call_return_type(&mut self, path_str: &str) -> Option<TyKind> {
         if let Some(ty) = Self::primitive_from_bytes_return_type(path_str) {
             return Some(ty);
