@@ -7,6 +7,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Desktop and apps
 
 - In anyMail, press Ctrl+Enter in the message body to send. Enter starts a new paragraph.
+- New messages with apostrophes in the text now keep their preview and attachment icon in anyMail.
 - Dragging mail moves it to the folder where you release the mouse. Dropping on empty space or changing the selection cancels the move.
 - anyMail keeps the original message readable if saving or converting it fails. With POP3, it preserves long lines and only asks the server to delete a message after saving it in the inbox.
 - Surf displays line breaks correctly in older HTML files and keeps the download name when a server sends an empty alternative name.
