@@ -36,6 +36,7 @@ pub struct Dom {
     pub(crate) viewport: (i32, i32),
     /// Width a scrollbar of the page would take.
     pub(crate) gutter: i32,
+    pub(crate) radio_focus: crate::tab_focus::RadioFocus,
     ids: core::cell::RefCell<Ids>,
     shadows: core::cell::RefCell<crate::nodes::ShadowRoots>,
 }
@@ -696,7 +697,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, legacy_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, ids: Default::default(), shadows: Default::default() }
+        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, legacy_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), gutter: 0, radio_focus: Default::default(), ids: Default::default(), shadows: Default::default() }
     }
 
     /// Quirks mode, https://quirks.spec.whatwg.org/

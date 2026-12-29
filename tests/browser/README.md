@@ -493,6 +493,15 @@ On the second page the selected controls stayed at A, C and F.
 Surf 0.6.8495 on the same guest followed both sequences and reported
 exactly two and five selection changes respectively.
 
+On [radio-between.html](radio-between.html), click the instructions.
+Press Tab four times and Shift+Tab three times. The checkbox B sits
+between two unselected options A and C. Chrome 159 visits First, A, B,
+Last, B, A and First with no activations. On the same guest, Surf
+0.6.8495 returned via C, B and First. A fresh document with no prior
+radio focus should enter the group via C when moving back from Last.
+A checked option takes precedence over a previously focused option.
+Surf 0.6.8498 followed the Chrome sequence with zero activations.
+
 ## Direct radio clicks in Surf (#2640)
 
 On [radio-owners.html](radio-owners.html), reload and click the radio

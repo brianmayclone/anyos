@@ -116,6 +116,17 @@ pub(super) fn el_focus(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         vm.current_this = next.clone();
     }
     doc.set_hidden_property("__activeElement".into(), next);
+    if let Some(bridge) = get_bridge(vm) {
+        if bridge.mutations.is_empty() {
+            if let Some(node) = bridge.resolve_node_id(id) {
+                let dom = bridge.dom();
+                dom.radio_focus.remember(dom, node);
+            }
+        } else {
+            // Resolve new controls and their form owners after earlier edits.
+            bridge.mutations.push(DomMutation::RememberRadioFocus { node_id: id });
+        }
+    }
     let target = crate::js::event_listener_node_key(id);
     dispatch_synthetic_event(vm, target, "focus", None);
     dispatch_synthetic_event(vm, target, "focusin", None);

@@ -114,6 +114,11 @@ impl JsRuntime {
         for m in &mutations {
             match m {
                 DomMutation::CreateElement { .. } | DomMutation::CreateTextNode { .. } | DomMutation::CreateComment { .. } => {}
+                DomMutation::RememberRadioFocus { node_id } => {
+                    if let Some(id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
+                        dom.radio_focus.remember(dom, id);
+                    }
+                }
                 DomMutation::PromoteDialog { node_id } => {
                     if let Some(id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
                         if dom.tag(id) == Some(crate::dom::Tag::Dialog) && dom.attr(id, "open").is_some() {

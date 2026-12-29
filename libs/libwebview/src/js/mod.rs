@@ -875,6 +875,7 @@ pub enum DomMutation {
     /// A CSSOM edit invalidates the cascade without touching style text nodes.
     StyleSheetChanged,
     PromoteDialog { node_id: i64 },
+    RememberRadioFocus { node_id: i64 },
     SetAttribute {
         node_id: i64,
         name: String,

@@ -86,10 +86,88 @@ fn tab_enters_an_unchecked_group_from_the_nearest_end_without_selecting() {
     for id in ["before", "a", "after"] {
         press(&mut page, "Tab", id);
     }
-    for id in ["b", "before"] {
+    for id in ["a", "before"] {
         press(&mut page, "Shift-Tab", id);
     }
     report(&mut page, "00|");
+    let mut fresh = radios("<input type=radio name=g id=a><input type=radio name=g id=b>");
+    fresh.execute_js(&["document.getElementById('after').focus()".into()]);
+    press(&mut fresh, "Shift-Tab", "b");
+}
+
+#[test]
+fn tab_between_unselected_radios_remembers_focus_in_each_direction() {
+    let markup =
+        "<input type=radio name=g id=a><input type=checkbox id=b><input type=radio name=g id=c>";
+    let mut page = radios(markup);
+    for id in ["before", "a", "b", "after"] {
+        press(&mut page, "Tab", id);
+    }
+    for id in ["b", "a", "before"] {
+        press(&mut page, "Shift-Tab", id);
+    }
+    report(&mut page, "000|");
+    for (prior, key, expected) in [
+        ("", "Tab", "c"),
+        ("", "Shift-Tab", "a"),
+        ("a", "Tab", "after"),
+        ("a", "Shift-Tab", "a"),
+        ("c", "Tab", "c"),
+        ("c", "Shift-Tab", "before"),
+    ] {
+        let mut fresh = radios(markup);
+        if !prior.is_empty() {
+            fresh.execute_js(&[format!("document.getElementById('{prior}').focus()")]);
+        }
+        fresh.execute_js(&["document.getElementById('b').focus()".into()]);
+        press(&mut fresh, key, expected);
+        report(&mut fresh, "000|");
+    }
+}
+
+#[test]
+fn checked_radio_behind_the_start_still_excludes_its_peer() {
+    for (a, c, forward) in [("checked", "", true), ("", "checked", false)] {
+        let mut page = radios(&format!(
+            "<input type=radio name=g id=a {a}><input type=checkbox id=b><input type=radio name=g id=c {c}>",
+        ));
+        press(&mut page, "Tab", "before");
+        if forward {
+            press(&mut page, "Tab", "a");
+        }
+        press(&mut page, "Tab", "b");
+        if forward {
+            press(&mut page, "Tab", "after");
+        } else {
+            press(&mut page, "Shift-Tab", "before");
+        }
+    }
+}
+
+#[test]
+fn remembered_radio_never_overrides_an_eligible_checked_peer() {
+    for (key, target) in [("Shift-Tab", "a"), ("Tab", "after")] {
+        let mut page = radios(
+            "<input type=radio name=g id=a checked><input type=checkbox id=b><input type=radio name=g id=c>",
+        );
+        page.execute_js(&[
+            "document.getElementById('c').focus();document.getElementById('b').focus()".into(),
+        ]);
+        press(&mut page, key, target);
+        report(&mut page, "100|");
+    }
+}
+
+#[test]
+fn focus_on_newly_inserted_radio_is_remembered_after_committing_the_dom() {
+    let mut page = radios("<input type=radio name=g id=a><input type=checkbox id=b>");
+    page.execute_js(&["const c=document.createElement('input');
+        c.setAttribute('type','radio'); c.setAttribute('name','g');
+        document.body.insertBefore(c,document.getElementById('after'));
+        c.focus(); document.getElementById('b').focus()"
+        .into()]);
+    press(&mut page, "Shift-Tab", "before");
+    report(&mut page, "000|");
 }
 
 #[test]

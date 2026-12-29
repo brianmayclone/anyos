@@ -1,5 +1,6 @@
 //! Sequential keyboard focus within the current document.
 mod radio;
+pub(crate) use radio::RadioFocus;
 
 use super::{
     dom::{Dom, Tag},

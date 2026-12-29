@@ -1,4 +1,4 @@
-//! A named radio group has one Tab stop, but arrow keys follow tree order.
+//! Tab prefers a selected radio, then the last focused member. Arrows follow tree order.
 use super::*;
 use alloc::collections::BTreeMap;
 
@@ -10,23 +10,54 @@ fn group(dom: &Dom, node: usize) -> Option<(Option<usize>, &str)> {
     Some((WebView::find_form_for_node_in_dom(dom, node), name))
 }
 
+/// Keep the last focused option per group in this document, even when
+/// focus moves through a different control between two radio buttons.
+#[derive(Default)]
+pub(crate) struct RadioFocus {
+    members: core::cell::RefCell<BTreeMap<usize, (Option<usize>, alloc::string::String)>>,
+}
+
+impl RadioFocus {
+    pub(crate) fn remember(&self, dom: &Dom, node: usize) {
+        if node >= dom.nodes.len() {
+            return;
+        }
+        let Some((form, name)) = group(dom, node) else {
+            return;
+        };
+        let mut members = self.members.borrow_mut();
+        members.retain(|_, (owner, key)| *owner != form || key != name);
+        members.insert(node, (form, name.into()));
+    }
+}
+
 pub(super) fn next_stop(dom: &Dom, order: &[(i32, usize)], from: usize) -> Option<usize> {
     let current = group(dom, from);
+    let remembered = dom.radio_focus.members.borrow();
     let mut stops = BTreeMap::new();
     for &(_, node) in order {
-        if let Some(key) = group(dom, node) {
-            let stop = stops.entry(key).or_insert(node);
-            if dom.attr(node, "checked").is_some() {
-                *stop = node;
-            }
+        let Some(key) = group(dom, node) else {
+            continue;
+        };
+        if dom.attr(node, "checked").is_some() {
+            stops.insert(key, node);
+        } else if remembered
+            .get(&node)
+            .is_some_and(|(form, name)| (*form, name.as_str()) == key)
+        {
+            stops.entry(key).or_insert(node);
         }
     }
+    // A group with neither an eligible selection nor a remembered member
+    // starts at the nearest option in the requested direction.
     let start = order
         .iter()
         .position(|&(_, id)| id == from)
         .map_or(0, |p| p + 1);
     order[start..].iter().map(|&(_, id)| id).find(|&id| {
-        group(dom, id).is_none_or(|key| Some(key) != current && stops.get(&key) == Some(&id))
+        group(dom, id).is_none_or(|key| {
+            Some(key) != current && stops.get(&key).is_none_or(|&stop| stop == id)
+        })
     })
 }
 
