@@ -92,7 +92,7 @@ static KNOWN: &[Ops] = &[
         name: "xHCI USB Controller",
         busy: || usb::storage::mounted() || usb::guest::any_lent(),
         stop: usb::xhci::power_off,
-        late: usb::xhci::power_back,
+        late: usb::xhci::recover::power_back,
         ..PASSIVE
     },
     Ops {

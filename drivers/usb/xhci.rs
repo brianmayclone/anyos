@@ -14,6 +14,7 @@ pub(crate) mod microphone;
 mod commands;
 mod held;
 mod poll;
+pub(crate) mod recover;
 mod legacy;
 mod setup;
 mod link;
@@ -65,6 +66,7 @@ const CRCR_RUNNING: u32 = 1 << 3;
 
 // USBSTS bits
 const STS_HCH: u32 = 1 << 0; // Host Controller Halted
+const STS_HSE: u32 = 1 << 2; // Host System Error
 const STS_CNR: u32 = 1 << 11; // Controller Not Ready
 
 // PORTSC bits (offset per port = OP_PORTSC_BASE + port_idx * 0x10)
@@ -400,6 +402,7 @@ struct XhciController {
     super_speed: u32,
     halted: bool,
     asleep: bool,
+    lost: recover::Lost,
     streams: bool,
 }
 
@@ -461,6 +464,7 @@ impl XhciController {
             super_speed: 0,
             halted: false,
             asleep: false,
+            lost: Default::default(),
             streams,
         })
     }
@@ -610,6 +614,9 @@ impl XhciController {
         crate::serial_println!("  xHCI: command at {:#x} does not end, taken back", victim.entry);
         self.commands.stopping();
         let op = self.op_base;
+        if rd32(op, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+            return false;
+        }
         wr64(op, OP_CRCR, commands::abort_request(victim.entry));
         if !self.wait_until(COMMAND_MS, |_| rd32(op, OP_CRCR) & CRCR_RUNNING == 0) {
             return false;
@@ -648,6 +655,7 @@ impl XhciController {
             return;
         }
         self.halted = true;
+        self.lost.again_after(get_ticks());
         // The caller gets its own buffer back, so nothing may write there.
         let op = self.op_base;
         let how = super::silence::silence(
@@ -1480,38 +1488,6 @@ pub(crate) fn power_off() -> bool {
     }
     true
 }
-pub(crate) fn power_back() {
-    let sleeping: Vec<_> = XHCI_CTRL.lock().hosts.iter().enumerate()
-        .filter(|(_, c)| c.asleep)
-        .map(|(i, c)| (i, c.base, c.op_base, c.rt_base, c.db_base, c.n_ports, c.ctx_size, c.streams))
-        .collect();
-    for (index, base, op, rt, db, ports, ctx, streams) in sleeping {
-        let (slots, buffers) = (rd32(base, CAP_HCSPARAMS1) as u8, rd32(base, CAP_HCSPARAMS2));
-        let hccparams1 = rd32(base, CAP_HCCPARAMS1);
-        let buffers = (buffers >> 21 & 31) << 5 | buffers >> 27 & 31;
-        let fresh = (take_from_firmware(base, hccparams1) && reset(op))
-            .then(|| XhciController::new(op, rt, db, ports, ctx, buffers, streams).ok())
-            .flatten()
-            .filter(|c| c.run(slots, hccparams1));
-        let Some(mut fresh) = fresh else {
-            crate::serial_println!("  xHCI: controller did not come back");
-            continue;
-        };
-        let mut guard = XHCI_CTRL.lock();
-        let old = &mut guard.hosts[index];
-        fresh.base = base;
-        fresh.super_speed = old.super_speed;
-        (fresh.bar, fresh.bdf, fresh.port_base) = (old.bar, old.bdf, old.port_base);
-        // The poll thread sees new connections on ports that it knows as
-        // occupied. It removes the old devices and adds what is there now.
-        fresh.ports = old.ports;
-        let bdf = fresh.bdf;
-        let old = core::mem::replace(old, fresh);
-        drop(guard);
-        drop(old);
-        take_sockets(bdf);
-    }
-}
 
 pub fn init_controller(pci: &PciDevice) -> bool {
     // BAR0 = MMIO base (64-bit BAR possible)
@@ -1647,6 +1623,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 /// Called initially during boot and afterwards by the single USB poll
 /// thread. Debounce and reset waits deliberately do not hold the spinlock.
 pub fn poll_ports() {
+    recover::bring_back();
     let count = XHCI_CTRL.lock().hosts.len();
     for index in 0..count {
         poll_controller(index, false);
@@ -1718,6 +1695,11 @@ fn poll_controller(index: usize, boot: bool) {
             return;
         };
         if ctrl.halted {
+            return;
+        }
+        // Nothing else would tell, a keyboard would only fall silent.
+        if rd32(ctrl.op_base, OP_USBSTS) & (STS_HCH | STS_HSE) != 0 {
+            ctrl.switch_off("stopped by itself");
             return;
         }
         for _ in 0..RING_SIZE {
