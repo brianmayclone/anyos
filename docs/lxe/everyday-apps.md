@@ -182,6 +182,24 @@ already reached the server, but the counters cannot explain why the client
 sent them or match each gap to a packet. Both runs also logged audio lock
 timeouts, four and seven respectively. The cause remains open.
 
+### Playback timing around flushes
+
+A third private build logged 142 latency queries, seven flushes and 14
+pause or resume commands for one 44.1 kHz stereo stream. Immediately before
+each flush, the unread part of the stream held 45,940 to 76,888 frames
+(1.042 to 1.743 s). The separate device delay in those replies ranged from
+43 to 68 ms. Each flush reset the write position to the read position.
+Together the seven flushes discarded 422,368 buffered frames, including
+any silence. This count cannot be treated as missing source frames.
+
+The server processed a pause after every flush. Six resumes followed
+after 2 to 757 ms. No further resume appeared in the trace. The device
+accepted all 920,640 output frames. The 19.200 s
+capture contained eleven internal gaps totalling 3.633 s, the longest
+685 ms. Four audio lock timeouts were logged. The command order does
+not establish which timing information prompted a flush or which gaps
+correspond to pauses.
+
 ## Start check with more applications
 
 On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
