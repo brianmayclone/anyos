@@ -100,14 +100,66 @@ fn nothing_opens_or_ends_by_itself() {
 fn goods_come_in_loads_and_never_too_many() {
     let mut s = Story::default();
     s.check(&PLENTY);
-    assert_eq!(s.hand(Who::Jorin, |_| 0), Err(Refused::Lacks(block::IRON_ORE, 40)));
-    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 30 } else { 0 }), Ok((block::IRON_ORE, 30)));
-    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 30 } else { 0 }), Ok((block::IRON_ORE, 10)));
-    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 30 } else { 0 }), Err(Refused::Lacks(block::COAL_ORE, 60)));
+    assert_eq!(s.hand(Who::Jorin, |_| 0), Err(Refused::Lacks(block::IRON_ORE, 12)));
+    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 8 } else { 0 }), Ok((block::IRON_ORE, 8)));
+    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 8 } else { 0 }), Ok((block::IRON_ORE, 4)));
+    assert_eq!(s.hand(Who::Jorin, |id| if id == block::IRON_ORE { 8 } else { 0 }), Err(Refused::Lacks(block::COAL_ORE, 16)));
     assert!(!s.is_done(1));
-    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 60)));
+    assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::COAL_ORE, 16)));
     s.check(&NOTHING);
     assert!(s.is_done(1) && s.trust(Who::Jorin) == 1);
+}
+
+#[test]
+fn first_winter_and_both_coal_choices() {
+    for way in [0, 1] {
+        let mut s = Story::default();
+        s.check(&PLENTY);
+        for (who, item, amount) in [
+            (Who::Jorin, block::IRON_ORE, 12), (Who::Jorin, block::COAL_ORE, 16),
+            (Who::Mara, block::WOOD_LOG, 64), (Who::Mara, block::BREAD, 12),
+        ] {
+            assert_eq!(s.hand(who, |_| 500), Ok((item, amount)));
+        }
+        s.check(&NOTHING);
+        s.check(&Facts { depth: 24.0, ..PLENTY });
+        assert!(!s.is_done(3));
+        s.check(&Facts { depth: 25.0, ..PLENTY });
+        assert!(s.is_done(3));
+        assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::COAL_ORE, 40)));
+        assert!(s.decide(COAL, way));
+        s.check(&NOTHING);
+        if way == 0 {
+            assert_eq!(s.hand(Who::Jorin, |_| 500), Ok((block::IRON, 8)));
+        } else {
+            assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::BRICK, 48)));
+            assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::GLASS, 12)));
+        }
+        s.check(&NOTHING);
+        assert_eq!(s.chapter(), 2);
+    }
+}
+
+#[test]
+fn old_deliveries_count_towards_the_lower_targets() {
+    let mut start = Story::default();
+    start.check(&PLENTY);
+    // Old save records: task, requirement index, little-endian quantity.
+    let mut bytes = start.pack();
+    bytes.extend([1, 0, 30, 0, 1, 1, 20, 0, 2, 0, 50, 0, 2, 1, 14, 0]);
+    let mut s = Story::unpack(&bytes).unwrap();
+    assert_eq!(s.pack(), bytes);
+    // Jorin also accepts fish for an unrelated errand. Offer only the boiler supplies.
+    assert!(s.hand(Who::Jorin, |id| if matches!(id, block::IRON_ORE | block::COAL_ORE) { 500 } else { 0 }).is_err());
+    assert_eq!((s.handed(1, 0), s.handed(1, 1)), (30, 20));
+    s.check(&NOTHING);
+    assert!(s.is_done(0) && s.is_done(1) && !s.is_done(2));
+    assert_eq!(s.hand(Who::Mara, |_| 500), Ok((block::WOOD_LOG, 14)));
+    s.check(&NOTHING);
+    let mut restored = Story::unpack(&s.pack()).unwrap();
+    restored.check(&NOTHING);
+    assert!((0..=2).all(|n| restored.is_done(n)));
+    assert_eq!((restored.trust(Who::Jorin), restored.trust(Who::Mara)), (1, 2));
 }
 
 #[test]
