@@ -99,8 +99,15 @@ fn main() {
         return;
     }
     if mode == "--introduction" {
-        introduction::run();
+        introduction::run(false);
         return;
+    }
+    // Before the first sign-in. The desktop takes the end for a sign-in.
+    if mode == "--first-start" {
+        if !anyos_std::users::first_account_needed() {
+            anyos_std::process::exit(1);
+        }
+        anyos_std::process::exit(introduction::run(true).map_or(1, u32::from));
     }
     if mode == "--new-devices" {
         page_update::new_devices::run();

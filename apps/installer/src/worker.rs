@@ -371,6 +371,9 @@ pub fn install_worker() {
                 }
                 let lang = LANG_CODES[LANGUAGE.load(Ordering::Acquire) as usize];
                 let layout = format!("{}", anyos_std::kbd::get_layout());
+                // With v2 the first start makes an account before anybody
+                // signs in. A directory is set up by root instead.
+                let start: &[u8] = if DIRECTORY_SETUP.load(Ordering::Acquire) { b"v1" } else { b"v2" };
                 if fs::write_bytes("/mnt/target/System/settings/language.conf", lang.as_bytes())
                     .is_err()
                     || fs::write_bytes(
@@ -378,7 +381,7 @@ pub fn install_worker() {
                         layout.as_bytes(),
                     )
                     .is_err()
-                    || fs::write_bytes("/mnt/target/System/settings/introduction", b"v1").is_err()
+                    || fs::write_bytes("/mnt/target/System/settings/introduction", start).is_err()
                 {
                     fail("Cannot save language and keyboard settings.");
                     return;

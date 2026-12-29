@@ -1,6 +1,9 @@
-//! Guided start after the first sign-in on an installed system: welcome,
-//! Wi-Fi, drivers, time zone and appearance. Wi-Fi comes before the drivers because
-//! their download needs a network. The desktop appears when it closes.
+//! Guided start of an installed system: welcome, Wi-Fi, drivers, time zone and
+//! appearance. Wi-Fi comes before the drivers because their download needs a
+//! network. On a new installation it runs before anybody signs in and ends
+//! with the first account. Otherwise every user sees it once after the first
+//! sign-in. The desktop appears when it closes.
+mod account;
 use crate::{layout, page_update::new_devices, zone_map::Map, zone_picker};
 use alloc::{string::String, vec::Vec};
 use anyos_std::{i18n::t, net::WifiState, process, sys};
@@ -29,6 +32,7 @@ enum Page {
     Drivers,
     TimeZone,
     Appearance,
+    Account,
 }
 
 struct Intro {
@@ -55,6 +59,11 @@ struct Intro {
     clock: Option<(ui::Label, Option<Map>)>,
     /// When the drivers page had nothing left to do
     settled: Option<u32>,
+    /// Before the first sign-in: there is no account yet.
+    first: bool,
+    draft: account::Draft,
+    form: Option<account::Form>,
+    account: Option<u16>,
 }
 static mut INTRO: Option<Intro> = None;
 fn intro() -> Option<&'static mut Intro> {
@@ -63,10 +72,11 @@ fn intro() -> Option<&'static mut Intro> {
 
 /// The page after `current`. Wi-Fi follows the drivers when one of them made
 /// the adapter usable.
-fn following(current: Page, seen: &[Page], wifi: bool, drivers: bool) -> Option<Page> {
+fn following(current: Page, seen: &[Page], wifi: bool, drivers: bool, first: bool) -> Option<Page> {
     let new = |page| !seen.contains(&page);
     match current {
-        Page::Appearance => None,
+        Page::Appearance => first.then_some(Page::Account),
+        Page::Account => None,
         _ if wifi && new(Page::Wifi) => Some(Page::Wifi),
         _ if drivers && new(Page::Drivers) => Some(Page::Drivers),
         _ if new(Page::TimeZone) => Some(Page::TimeZone),
@@ -74,8 +84,11 @@ fn following(current: Page, seen: &[Page], wifi: bool, drivers: bool) -> Option<
     }
 }
 
-pub fn run() {
+/// `first` before the first sign-in. Then it returns the number of the account
+/// that was made, and this process belongs to it.
+pub fn run(first: bool) -> Option<u16> {
     let flags = ui::WIN_FLAG_BORDERLESS
+        | if first { ui::WIN_FLAG_NO_CLOSE } else { 0 }
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
@@ -107,34 +120,74 @@ pub fn run() {
     next.set_size(220, 34);
     next.on_click(|_| primary());
     win.add(&next);
-    win.on_close(|_| close());
+    if first {
+        power_menu(&win, width);
+    } else {
+        win.on_close(|_| close());
+    }
     win.on_theme_changed(|_| build());
     win.on_key_down(|e| {
-        // The password field submits by itself.
-        if e.keycode == ui::KEY_ENTER && intro().is_some_and(|i| i.password.is_none()) {
+        if e.keycode == ui::KEY_POWER {
+            if let Some(button) = unsafe { POWER } {
+                button.open_popup();
+            }
+        }
+        // The text fields submit by themselves.
+        if e.keycode == ui::KEY_ENTER && intro().is_some_and(|i| i.password.is_none() && i.form.is_none()) {
             primary();
         }
     });
-    let wifi = Wireless::new();
+    let mut wifi = Wireless::new();
+    wifi.hold = first;
     unsafe {
         INTRO = Some(Intro {
             win, page, scroll, foot, back, skip, next, wifi,
             current: Page::Welcome,
             seen: alloc::vec![Page::Welcome],
             list: None, note: None, ring: None, password: None, joining: None, clock: None, settled: None,
+            first, draft: Default::default(), form: None, account: None,
         })
     };
     build();
     ui::set_timer(250, poll);
     ui::run();
+    if first {
+        return unsafe { MADE };
+    }
     // Drivers may still be on their way.
     new_devices::finish();
+    None
 }
+static mut MADE: Option<u16> = None;
+
+/// Nobody has signed in, so there is no other way to turn the computer off.
+fn power_menu(win: &ui::Window, width: u32) {
+    let button = ui::IconButton::new("");
+    button.set_system_icon("power", ui::IconType::Outline, 0xFFFF_FFFF, 18);
+    button.set_flat_style(true);
+    button.set_color(0x4000_0000);
+    button.set_position(width as i32 - 48, 14);
+    button.set_size(34, 34);
+    button.set_tooltip(t("Power"));
+    win.add(&button);
+    let menu = ui::ContextMenu::new(&[t("Restart"), t("Shut Down")].join("|"));
+    menu.on_item_click(|e| match e.index {
+        0 => process::reboot(),
+        1 => process::shutdown(),
+        _ => {}
+    });
+    win.add(&menu);
+    button.set_context_menu(&menu);
+    button.on_click(move |_| button.open_popup());
+    unsafe { POWER = Some(button) };
+}
+static mut POWER: Option<ui::IconButton> = None;
 
 fn close() {
     let _ = libconf_schema::profile("settings").write_bool("introduced", true);
     new_devices::detach();
     if let Some(i) = unsafe { (*core::ptr::addr_of_mut!(INTRO)).take() } {
+        unsafe { MADE = i.account };
         i.win.destroy();
     }
 }
@@ -146,7 +199,7 @@ fn go_on() {
     }
     i.wifi.cancel();
     let drivers = process::getuid() == 0 && new_devices::needed();
-    match following(i.current, &i.seen, wireless::wifi_available(), drivers) {
+    match following(i.current, &i.seen, wireless::wifi_available(), drivers, i.first) {
         Some(page) => {
             i.current = page;
             i.seen.push(page);
@@ -157,6 +210,7 @@ fn go_on() {
 }
 
 fn go_back() {
+    account::keep();
     let Some(i) = intro() else { return };
     if matches!(i.wifi.view, Step::Prompt { .. }) {
         i.wifi.cancel();
@@ -169,7 +223,11 @@ fn go_back() {
 
 fn primary() {
     let Some(i) = intro() else { return };
-    if i.password.is_some() { join() } else { go_on() }
+    match i.current {
+        Page::Account => account::submit(),
+        _ if i.password.is_some() => join(),
+        _ => go_on(),
+    }
 }
 
 fn show(kind: Transition) {
@@ -214,6 +272,7 @@ fn build() {
     i.next.set_enabled(true);
     (i.list, i.note, i.ring, i.password) = (None, None, None, None);
     i.clock = None;
+    i.form = None;
     if i.current == Page::Drivers && new_devices::shown() {
         // Only the palette changed.
         new_devices::detach();
@@ -282,8 +341,11 @@ fn build() {
         Page::Drivers => new_devices::attach(&i.page, PAGE),
         Page::TimeZone => i.clock = Some(time_zone(&i.page)),
         Page::Appearance => appearance(&i.page),
+        Page::Account => i.form = Some(account::build(&i.page, &i.draft)),
     }
-    if i.current == Page::Appearance {
+    if i.current == Page::Account {
+        next = "Create account";
+    } else if i.current == Page::Appearance && !i.first {
         next = "Start using anyOS";
     }
     i.next.set_text(t(next));
@@ -416,6 +478,9 @@ fn poll() {
         if let Some(map) = map {
             map.refresh();
         }
+    }
+    if i.current == Page::Account {
+        return account::poll();
     }
     if i.current == Page::Drivers {
         // Goes on by itself, but the result can still be read.
