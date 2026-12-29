@@ -439,10 +439,10 @@ fn perform(s: &mut GameState, action: Action) {
         }
         Action::Replay => {
             // Recreate the latest campaign's original landscape without opening a save.
-            let seed = s.world_summaries.iter().find(|w| w.land == crate::land::STORY)
-                .map_or_else(|| crate::land::for_story(42).seed, |w| w.seed);
-            let mut preview = crate::save::fresh_world(seed, crate::land::STORY, true);
-            preview.trains = crate::theatre::waiting_train(seed);
+            let of = s.world_summaries.iter().find(|w| crate::land::campaign(w.land))
+                .map_or_else(|| crate::land::for_story(42), |w| crate::land::Origin { seed: w.seed, land: w.land });
+            let mut preview = crate::save::fresh_world(of.seed, of.land, true);
+            preview.trains = crate::theatre::waiting_train(of);
             begin(s, preview);
             crate::intro::start(s, true);
         }

@@ -17,7 +17,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
     y += 36;
     let replay_y = y;
     y += 42;
-    let told: Vec<_> = s.world_summaries.iter().filter(|w| w.land == crate::land::STORY).collect();
+    let told: Vec<_> = s.world_summaries.iter().filter(|w| crate::land::campaign(w.land)).collect();
     let room = ((foot - 12 - y) / LINE).max(1) as usize;
     let at = scrolled(m, v, 0, told.len(), room);
     for (i, world) in told.iter().skip(at).take(room).enumerate() {
