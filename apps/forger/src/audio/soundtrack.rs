@@ -4,7 +4,7 @@ use crate::math::{length, sub};
 use crate::music::{Plan, Scene, Theme};
 use crate::player::floor;
 use crate::state::GameState;
-use libsynth::Music;
+use super::output::Output;
 
 #[derive(Default)]
 pub(super) struct Score {
@@ -45,16 +45,16 @@ fn theme(s: &GameState, now: u32) -> Theme {
 }
 
 impl Score {
-    pub fn tick(&mut self, s: &GameState, now: u32, available: bool, music: &mut Music) {
+    pub fn tick(&mut self, s: &GameState, now: u32, available: bool, output: &Output) {
         if !available || !s.settings.music || s.settings.music_volume == 0 || s.settings.volume == 0
         {
             if self.selected.is_some() || self.tracks.iter().any(Option::is_some) {
-                music.stop();
+                output.borrow_mut().music.stop();
                 *self = Self::default();
             }
             return;
         }
-        music.volume = s.settings.music_volume as f32 / 100.;
+        output.borrow_mut().music.volume = s.settings.music_volume as f32 / 100.;
         let next = self.plan.select(now, theme(s, now));
         if next != self.selected {
             self.selected = next;
@@ -65,19 +65,20 @@ impl Score {
             if let Some(recording) = file {
                 self.current ^= 1;
                 self.tracks[self.current] = Some(recording);
-                music.select(Some(self.current));
+                output.borrow_mut().music.select(Some(self.current));
             } else {
-                music.select(None);
+                output.borrow_mut().music.select(None);
             }
         }
         for (i, track) in self.tracks.iter_mut().enumerate() {
-            if !music.active(i) {
+            if !output.borrow_mut().music.active(i) {
                 *track = None;
             } else if let Some(r) = track {
-                if !r.fill(music.left(i), |pcm| music.add(i, pcm)) {
+                let waiting = output.borrow_mut().music.left(i);
+                if !r.fill(waiting, |pcm| output.borrow_mut().music.add(i, pcm)) {
                     *track = None;
                     if i == self.current {
-                        music.select(None);
+                        output.borrow_mut().music.select(None);
                     }
                 }
             }
