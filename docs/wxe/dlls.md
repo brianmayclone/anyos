@@ -1597,6 +1597,36 @@ uses fixed English descriptions. The test checks the prefix against the
 full response from the same function and does not compare the wording
 to a particular Windows language pack.
 
+### Playback after adding error descriptions
+
+We also built the unchanged [playback test](../../tests/compat/windows_waveout.c)
+with `bash tests/compat/build-pe-waveout.sh playback64.exe playback32.exe`.
+In another offline guest with the same base and WXE 0.6.8354, we enabled
+AC97 with the QEMU WAV backend and ran PE32 followed by PE32+.
+Both returned 0, including the callback, event, volume, position, pause,
+restart, reset and close checks. Each process opened two mono outputs
+at 22,050 Hz. The 16-bit signal changes sign every 25 frames (441 Hz).
+The 8-bit signal changes level every 40 frames (275.625 Hz).
+
+The combined recording contained 160,768 stereo frames at 48 kHz with
+16 bits per sample. We measured the left channel in consecutive 100 ms
+blocks from the start of the file. The table shows rounded magnitudes at
+each frequency, computed as twice the absolute Fourier sum divided by
+4,800. Block numbers start at zero.
+
+| Block | 275.625 Hz | 441 Hz |
+| ---: | ---: | ---: |
+| 1 | 4,860 | 1,452 |
+| 7 | 4,848 | 57 |
+| 12 | 21 | 1,424 |
+| 16 | 4,832 | 1,349 |
+| 22 | 4,846 | 57 |
+| 29 | 31 | 1,422 |
+
+Both sequences are consistent with the first output pausing while the
+second continues, then resuming after the second finishes. The WAV file
+has no process markers. This checks virtual output only.
+
 ClassiCube imports the ANSI name (#1406). This does not establish that
 the game called it or that a missing export affected its startup.
 

@@ -283,7 +283,9 @@ The [WinMM error text probe](wxe/dlls.md#winmm-output-error-messages)
 on anyOS 0.6.8213 found both output error text functions missing on PE32
 and PE32+ (exit 3 each). All three lookup controls passed. With WXE
 0.6.8354 on the same base, both widths passed the ANSI and Unicode
-error code and buffer checks (#2594). The effect on ClassiCube
+error code and buffer checks (#2594). Both also passed the
+[playback test](wxe/dlls.md#playback-after-adding-error-descriptions)
+with two signals recorded through virtual AC97. The effect on ClassiCube
 remains unknown (#1406).
 
 A [Win64 CRT probe](wxe/dlls.md#win64-search-errors) on anyOS 0.6.7900 with WXE `b8ed8eb7e944` found stale `errno` values for zero, one and two matches with `_wfindfirst64` and `_wfindnext64`. The narrow 64 and wide 64i32 controls passed (#2562).
