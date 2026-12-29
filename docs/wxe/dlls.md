@@ -977,6 +977,35 @@ five matching buffer and client sizes, starting at 1024×768 and alternating
 between 800×600 and 640×480 twice. These checks do not identify the active
 renderer or establish Direct3D 12 operation.
 
+#### Lock timing at normal host priority
+
+On 29 December 2026 we ran only the two lock tests in one fresh
+offline VM on `74d217130575` with the published files from `3c4ba1bc25`.
+All 40 overlay inputs matched the first run on readback. The SHA-256
+digests of `lock32.exe` and `lock64.exe` were
+`caa26fb4d8a4ee6678be5f9167817cfeeeb74c477706cf259d5ef27b0789e9c6`
+and `a327df7f528db298f537ea4ae8f01631172ff02d382007c95d530818c607030b`.
+Each pair ran PE32 first. The limits stayed at 60 and 80 ms depending
+on the operation. Values below are maximum waits in microseconds.
+
+| Pair | PE32 | PE32+ |
+| --- | ---: | ---: |
+| 1 | 21,033 | 281,789 |
+| 2 | 20,010 | 20,014 |
+| 3 | 20,014 | 23,863 |
+| 4 | 19,995 | 20,032 |
+| 5 | 20,039 | 20,835 |
+
+The first PE32+ process reported two late waits and exited with 50.
+The other nine reported zero late waits and exited with 0. The run
+failed. Before each launch all observed QEMU threads, including the
+four vCPUs, had a nice value of 0. Host samples taken roughly once
+per second showed 8–12 occupied job slots and a one-minute load average
+of 22.22–25.03. Normal priority did not prevent late waits. These
+samples cannot establish whether preemption caused either delay.
+
+#### Earlier regression checks
+
 On 28 December 2026 a separate run on the original 0.6.8213 image
 matched 125 of 127 expected exit codes. The suite includes expected
 nonzero codes. Both mismatches used executables built from `ed34e08671`.
