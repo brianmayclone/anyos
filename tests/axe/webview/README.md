@@ -228,6 +228,12 @@ all five pictures in order. Each 200×60 button contained 11,813 pixels of
 its expected color. The four moves passed in order and the service and
 window exited with status 0. This run predates the immediate reversal fix.
 
+The extended offline run on 0.6.8685 with the fix from `9d3d205ee3`
+and probe `31456ee147` passed all eight taps in order. The nine pictures
+each showed 11,813 pixels of the expected button color. Tap five ended
+on green and tap seven on blue. Both the service and window exited with
+status 0. Only the final picture of each tap was sampled.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
