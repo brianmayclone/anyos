@@ -4082,7 +4082,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. Host tests and KUnit check the decisions and limits only. Register programming and battery life on hardware are unverified.",
+    "scope": "Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified.",
     "source": "kernel/src/arch/x86/power/intel.rs",
     "evidence": [
       "tests/power/README.md",

@@ -2686,7 +2686,7 @@ Per-CPU HWP requests use load, power source and temperature. Preference uses EPP
 <a id="driver-power-intel-speedstep"></a>
 ### Intel SpeedStep
 
-Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. Host tests and KUnit check the decisions and limits only. Register programming and battery life on hardware are unverified.
+Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified.
 
 - **Models** `Listed Intel Core and Xeon models from Sandy Bridge to Raptor Lake with SpeedStep switched on and without HWP`, `Arrandale and Clarkdale if the firmware lists fitting speeds (_PSS)`
 - **License** MIT

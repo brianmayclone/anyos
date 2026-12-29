@@ -34,9 +34,10 @@ sleep 2
 TROUBLE = rb"panic|\[FAIL\]|did not come back|did not stop"
 # Free space that changed while it was counted: the loaded page replaces a file
 # on the same disk. Listed on their own, all other failures count.
-COUNTED = (rb"\[FAIL\] (enospc accounting +statfs-free-(did-not-recover|increased-while-filling)"
-           rb"|enospc dir growth +dir-statfs-(free-increased|no-reclaim)"
-           rb"|statfs accounting +free-(increased|decreased)-after-(write|unlink|truncate)) ")
+COUNTED = re.compile(
+    rb"\s*\[FAIL\] (enospc accounting +statfs-free-(did-not-recover|increased-while-filling)"
+    rb"|enospc dir growth +dir-statfs-(free-increased|no-reclaim)"
+    rb"|statfs accounting +free-(increased|decreased)-after-(write|unlink|truncate)) \{\d+ms\}\s*")
 PLACES = (
     ("anyos_sleep_prepare", b"it was woken while the firmware prepared"),
     ("s3::enter", b"it was woken at the last moment"),
@@ -75,6 +76,29 @@ def put(guest, name, data):
         time.sleep(.1)
     guest.enter(f"base64 -d /tmp/x.b64 > /tmp/{name}")
     time.sleep(.3)
+
+
+def judge(text):
+    """The excused lines, and what is wrong with the log. Every finished run of
+    vfsstress has to name exactly as many failures as were excused in it."""
+    lines = text.splitlines()
+    excused = [line for line in lines if COUNTED.fullmatch(line)]
+    wrong = [line.decode(errors="replace") for line in lines if re.search(TROUBLE, line) and not COUNTED.fullmatch(line)]
+    runs = text.split(b"=== Zusammenfassung ===")
+    for number, (run, summary) in enumerate(zip(runs, runs[1:]), 1):
+        known = sum(bool(COUNTED.fullmatch(line)) for line in run.splitlines())
+        stated = re.search(rb"Fehler: +(\d+)[\s\S]*?Ergebnis: (PASS|FAIL)", summary)
+        if not stated or int(stated[1]) != known or (stated[2] == b"FAIL") != (known > 0):
+            wrong.append(f"run {number}: {known} excused, but it states {stated and stated[0][-40:]}")
+    if len(runs) < 2:
+        wrong.append("no run of vfsstress was finished")
+    return excused, wrong
+
+
+def pages(text):
+    """How many pages the guest has loaded without an error"""
+    return sum(bool(re.search(rb"exit: tid=" + tid + rb" parent=\d+ code=0 ", text))
+               for tid in re.findall(rb"bin/curl' -> T(\d+) ", text))
 
 
 def symbols(kernel):
@@ -164,7 +188,7 @@ def main():
                     time.sleep(1)
                 guest.send("sendkey a" if args.light else "system_wakeup")
                 up.append(until(f"round {n}: does not wake up", awake))
-            page = until(f"round {n}: no network", lambda: len(loads) >= n)
+            page = until(f"round {n}: no network", lambda: len(loads) >= n and pages(guest.log.read_bytes()) >= n)
             print(f"round {n}: awake after {up[-1]:.2f} s, page after {page:.2f} s more", flush=True)
         for name, times in (("asleep", down), ("awake", up)):
             if times:
@@ -172,13 +196,10 @@ def main():
         time.sleep(8)
         guest.screenshot("end")
         text = guest.log.read_bytes()
-        trouble = [line.decode(errors="replace") for line in text.splitlines() if re.search(TROUBLE, line)]
-        counted = [line for line in trouble if re.search(COUNTED, line.encode())]
-        trouble = [line for line in trouble if line not in counted]
-        print(*trouble[:10], sep="\n")
-        print(f"{len(counted)} counts of free space were disturbed", *counted, sep="\n")
-        check(not trouble, f"{len(trouble)} messages about trouble")
-        check(b"begin full-suite" in text, "no files were written")
+        excused, wrong = judge(text)
+        print(*wrong[:10], sep="\n")
+        print(f"{len(excused)} counts of free space were disturbed", *excused, sep="\n")
+        check(not wrong, f"{len(wrong)} messages about trouble")
         check(args.early or places or (b"devices stay on" in text) == args.light, "it was the other kind of sleep")
     print("PASS")
 
