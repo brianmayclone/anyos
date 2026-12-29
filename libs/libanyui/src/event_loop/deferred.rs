@@ -101,9 +101,11 @@ fn reserved(st: &AnyuiState, id: ControlId) -> bool {
 
 fn valid(st: &AnyuiState) -> bool {
     st.deferred.pending.as_ref().is_some_and(|p| {
-        uptime_ms().wrapping_sub(p.since) < MAX_MS
-            && valid_target(st, p.window, p.target)
-            && (p.phase == Phase::Ready || reserved(st, p.target))
+        // The deadline bounds the focus decision. Once accepted, the finite
+        // batch must survive a slow frame between the press and its release.
+        valid_target(st, p.window, p.target)
+            && (p.phase == Phase::Ready
+                || (uptime_ms().wrapping_sub(p.since) < MAX_MS && reserved(st, p.target)))
     })
 }
 
