@@ -280,9 +280,9 @@ impl<R: NonceSource> Station<R> {
         Ok(())
     }
 
-    /// The access point asked again after a reply, instead of going on: it
-    /// has another key, so the password is probably wrong. Also known after
-    /// the end of the attempt.
+    /// The access point asked again after a reply, instead of going on. Most
+    /// likely it has another key, from another password. Replies that got lost
+    /// or came late look the same. Also known after the end of the attempt.
     pub fn key_rejected(&self) -> bool {
         self.replies >= 2 && !self.agreed
     }
