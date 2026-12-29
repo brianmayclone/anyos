@@ -49,6 +49,8 @@ mod masonry;
 mod portal;
 #[path = "mesh/tunnel.rs"]
 mod tunnel;
+#[path = "mesh/shingles.rs"]
+pub mod shingles;
 #[path = "mesh/roofs.rs"]
 mod roofs;
 #[path = "mesh/ground.rs"]
@@ -180,7 +182,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         };
     }
 
-    let cells = cells::Cells::new(world, cx, cz, max_y);
+    let mut cells = cells::Cells::new(world, cx, cz, max_y);
+    let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
+    slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
     // Cells up to here belong to the ground, which is drawn apart.
     let mut own = [0; CHUNK_X * CHUNK_Z];
     let mut low = 0;
@@ -404,6 +408,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
 
     tunnel::build(world, cx, cz, far, &mut plants.trees);
     if !far {
+        shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);
         flood::build(world, cx, cz, ground, &mut water_vertices);
         caves::darken(plants.sky.as_ref(), &mut water_vertices);
