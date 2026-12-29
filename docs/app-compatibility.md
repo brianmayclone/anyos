@@ -279,7 +279,7 @@ run on physical hardware.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
-On anyOS 0.6.8213 [short executable path buffers](wxe/dlls.md#truncated-executable-paths) left the previous error in place for GetModuleFileNameW on both widths and GetModuleFileNameA on PE32+. PE32 A reported error 122 (#2605).
+On anyOS 0.6.8375 a [path lookup starting with one character](wxe/dlls.md#truncated-executable-paths) returned an empty path when retrying only on error 122 with GetModuleFileNameW in both widths and GetModuleFileNameA in PE32+. Retrying on a full buffer returned the complete path in all four cases (#2605).
 
 With WXE 0.6.8378 on anyOS 0.6.8375, [32-bit and 64-bit window copies](wxe/dlls.md#retained-window-dc-and-bitblt) appeared during message retrieval while the display DC remained open. The same test on 0.6.8213 with its original WXE needed ReleaseDC or GdiFlush (#2609).
 

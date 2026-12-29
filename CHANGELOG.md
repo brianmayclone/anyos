@@ -36,7 +36,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - LXE supports X11 SetDashes and draws dashed zero-width lines, segments and rectangles (#2608).
 
-- Added [executable path truncation checks](docs/wxe/dlls.md#truncated-executable-paths) for both Windows program widths (#2605).
+- Compared two retry strategies in the [executable path truncation checks](docs/wxe/dlls.md#truncated-executable-paths) for both Windows program widths (#2605).
 
 - Windows programs that keep a display DC open can now [show their drawing during message retrieval](docs/wxe/dlls.md#retained-window-dc-and-bitblt) without calling GdiFlush after each copy (#2609).
 

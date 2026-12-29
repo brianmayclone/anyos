@@ -19,7 +19,7 @@ prefix, terminated it and preserved the guard beyond the buffer.
 | PE32+ | retained 701 | retained 702 | 255 |
 
 Each four-bit group records retained errors for A and W at capacity one
-(bits 0 and 1) and at larger short capacities (bits 2 and 3). The upper
+(bits 0 and 1) and at one or more larger short capacities (bits 2 and 3). The upper
 group covers the explicit image base. The expected exit is zero (#2605).
 At capacity one the wide call returned one with only a NUL in the buffer.
 A caller retrying only on error 122 can therefore accept an empty path.
@@ -28,6 +28,31 @@ The kernel's `module_filename_of` truncates and returns the smaller of
 length and capacity without setting the error. PE32 `ansi_kernel32.c`
 sets 122 in its own conversion path. The probe did not trace The Powder
 Toy (#2584), test arbitrary DLL handles or exercise shell activation.
+
+### Growing the executable path buffer
+
+On 29 December 2026 a fresh offline guest on clean anyOS 0.6.8375
+(`6fe6ecbe7f40`, four vCPUs, 4 GiB, VGA) repeated the original test with
+the installed WXE. PE32 returned 170 and PE32+ returned 255 again.
+
+Run `tests/compat/build-pe-module-path.sh DIRECTORY retry` for two
+additional programs. They start with one byte for A or one UTF-16 unit
+for W, set last error to zero before each call and double the capacity
+on each retry. Both use a null module handle and compare against a
+separate full-size read. The first loop retries when the return value
+equals the capacity. The second retries only on error 122.
+
+| Program | Retry on length, A / W | Retry on error 122, A / W | Exit |
+| --- | --- | --- | --- |
+| retry32.exe | complete / complete | complete / empty | 2 |
+| retry64.exe | complete / complete | empty / empty | 3 |
+
+Bits 0 and 1 identify an empty first result in the error-based A and W
+loops respectively. Each empty result required a return of one, a NUL
+at index zero, an unchanged guard and last error zero. Other unexpected
+results have separate exit codes above 300. All four programs failed
+their zero-exit expectation. Two desktop stalls of 407 and 433 ms were
+logged before the first result. This tests the retry policies in isolation.
 
 ## Retained window DC and BitBlt
 

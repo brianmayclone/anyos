@@ -12,6 +12,34 @@ API void SetLastError(U);
 API U GetLastError(void);
 API void ExitProcess(U);
 
+#ifdef RETRY_PATH
+// Retry from a one-unit buffer. Check both policies against a full-size
+// read. A failure bit denotes only an empty result at the very first call.
+static U retry(int wide, int by_error, const W *path, U length) {
+    W w[513];
+    char a[513];
+    for (U size = 1; size <= 512; size *= 2) {
+        w[size] = w[size - 1] = 0x5555;
+        a[size] = a[size - 1] = '!';
+        SetLastError(0);
+        U n = wide ? GetModuleFileNameW(0, w, size) : GetModuleFileNameA(0, a, size);
+        U error = GetLastError();
+        if (n != (length < size ? length : size)) ExitProcess(310);
+        if (wide ? w[size] != 0x5555 : a[size] != '!') ExitProcess(311);
+        U copied = n == size ? n - 1 : n;
+        for (U i = 0; i <= copied; ++i) {
+            U unit = wide ? w[i] : (uint8_t)a[i];
+            if (unit != (i == copied ? 0 : path[i])) ExitProcess(312);
+        }
+        if (by_error ? error == 122 : n == size) continue;
+        if (size == 1 && !error) return 1;
+        if (copied != length) ExitProcess(313);
+        return 0;
+    }
+    ExitProcess(314);
+    return 0;
+}
+#else
 static U check(H module, const W *path, U length) {
     U failures = 0;
     for (U size = 1; size <= length + 1; ++size) {
@@ -40,12 +68,23 @@ static U check(H module, const W *path, U length) {
     return failures;
 }
 
+#endif
+
 void mainCRTStartup(void) {
     W path[512];
     U length = GetModuleFileNameW(0, path, 512);
     H image = GetModuleHandleW(0);
     if (!image || length < 2 || length >= 512 || path[length]) ExitProcess(308);
+#ifdef RETRY_PATH
+    U result = 0;
+    for (int wide = 0; wide <= 1; ++wide) {
+        if (retry(wide, 0, path, length)) ExitProcess(315);
+        result |= retry(wide, 1, path, length) << wide;
+    }
+    ExitProcess(result);
+#else
     U implicit = check(0, path, length);
     U explicit_image = check(image, path, length);
     ExitProcess(implicit | (explicit_image << 4));
+#endif
 }
