@@ -490,6 +490,14 @@ Run both executables built by `tests/compat/build-pe-rpc-timeout.sh rpc32.exe rp
 under WXE. Exit zero verifies nested dispatch, cancellation and reuse
 of a binding while a late reply is pending.
 
+The same [test](../../tests/compat/windows_rpc_timeout.c) checks
+[`RpcBindingCopy`](https://github.com/brianmayclone/anyos/issues/2662).
+The copied client binding has its own handle and keeps the local endpoint,
+authentication service and timeout. The test changes one binding and frees
+it, then calls the server through the other. It checks both release orders.
+The server checks whether the call uses WINNT authentication. This test
+does not cover network RPC or deployment of Microsoft 365.
+
 For [`RpcServerRegisterIf3`](https://github.com/brianmayclone/anyos/issues/466)
 the kernel captures the interface descriptor during registration and
 checks the caller identity recorded when the message was sent. The
