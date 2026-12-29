@@ -708,6 +708,24 @@ enabled multiple selection again, both text files remained selected.
 The item array, enumeration and stream checks passed with exit status 0.
 The WXE runtime was unchanged.
 
+### Win64 multiple selection and file contents
+
+The [Open probe](../../tests/compat/windows_open_dialog.h) now checks
+each path returned by the item enumerator against its own file contents
+(#1219, #1243). The two items may arrive in either order. The probe
+rejects duplicate or unexpected paths, a wrong length or a changed byte.
+
+On the clean offline 0.6.8375 guest (`6fe6ecbe7f40`, four vCPUs, 4 GiB),
+the probe cancelled the first dialog and opened `zzx.txt` with the Text
+filter in the second. In the third dialog, Ctrl-click selected both files.
+The probe read `second file` from `/Desktop/zza.txt` and `original text`
+from `/Desktop/zzx.txt` and exited with 0.
+
+In a separate negative control the same executable read `second filX`
+from `zza.txt` (still 11 bytes). The guest recorded exit 40 for the byte
+mismatch. The private harness then timed out because it required a zero
+shell exit. Both the probe and its shell command had already exited.
+
 ### Win64 adapter check with and without a gateway (#1306)
 
 In an isolated anyOS 0.6.7900 VM (`22acbee0c433`, QEMU user networking

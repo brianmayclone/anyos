@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Build with build-pe-placement.sh output.exe --open. Stage "original text"
-// in /Desktop/zzx.txt and two more .txt files beside it. Cancel the first
+// in /Desktop/zzx.txt and "second file" in /Desktop/zza.txt. Cancel the first
 // dialog. In the next one choose the file type "Text", then open zzx.txt. In
-// the last one, which begins with "Text", select two files and open them.
+// the last one, which begins with "Text", open both files.
 typedef uint16_t W;
 typedef unsigned char B;
 API U CoInitializeEx(void *, U);
@@ -87,18 +87,30 @@ static void check_several(OpenDialog **d, H owner) {
     (*item)->release(item);
     (*copy)->release(copy);
     (*walk)->release(walk);
+    // The picker may return either order. Match each path to its own bytes.
+    U seen = 0;
     for (U i = 0; i < 2; ++i) {
-        if ((*two[i])->name(two[i], 0x80058000, &names[i])) ExitProcess(35);
+        if ((*two[i])->name(two[i], 0x80058000, &names[i]) || !names[i]) ExitProcess(35);
+        U which = 0;
+        for (U k = 0; k < 2; ++k) {
+            const W *path = k ? L"/Desktop/zzx.txt" : L"/Desktop/zza.txt";
+            U j = 0;
+            while (path[j] && path[j] == names[i][j]) ++j;
+            if (!path[j] && !names[i][j]) which = 1u << k;
+        }
+        if (!which || (seen & which)) ExitProcess(37);
+        seen |= which;
         H f = CreateFileW(names[i], 0x80000000, 1, 0, 3, 0, 0);
-        if (f == (H)-1 || !CloseHandle(f)) ExitProcess(36);
+        CoTaskMemFree(names[i]);
+        char data[16];
+        if (f == (H)-1 || !ReadFile(f, data, sizeof data, &n, 0) || !CloseHandle(f)) ExitProcess(36);
+        const char *expected = which == 1 ? "second file" : "original text";
+        if (n != (which == 1 ? 11u : 13u)) ExitProcess(39);
+        for (U j = 0; j < n; ++j)
+            if (data[j] != expected[j]) ExitProcess(40);
         (*two[i])->release(two[i]);
     }
-    U same = 1;
-    for (n = 0; names[0][n] || names[1][n]; ++n)
-        if (names[0][n] != names[1][n]) { same = 0; break; }
-    if (same || (*array)->release(array)) ExitProcess(37);
-    CoTaskMemFree(names[0]);
-    CoTaskMemFree(names[1]);
+    if ((*array)->release(array)) ExitProcess(37);
 }
 static void check_open(H owner) {
     static const B cls[] = {0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
