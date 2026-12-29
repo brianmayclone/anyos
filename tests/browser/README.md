@@ -472,6 +472,26 @@ cargo test --release -p libwebview --features host --lib projected_reads_match_f
 cargo test --release -p libwebview --features host --lib projected_geometry_timing -- --ignored --nocapture
 ```
 
+## Radio groups in Surf (#2635)
+
+Open [radio-keys.html](radio-keys.html) offline and click the instructions.
+Press Tab twice, Right, Tab, Shift+Tab, Left and Space. Focus should visit
+First → B → D → Last → D → B. The two arrow presses should each cause one
+click, input and change. C is disabled. Space on the selected B should
+leave the selection unchanged.
+
+On [radio-owners.html](radio-owners.html), click the instructions and follow
+the key sequence shown. A, B and external E belong to the same group.
+C and D have a different name. F and G have the same name as A but a
+different form owner. The three selected controls should finish at A, D
+and G. Each event counter should list B, E, A, D and G in that order.
+
+Chrome 159 passed both keyboard sequences. On anyOS 0.6.8375
+(6fe6ecbe7f40), Surf 0.6.8268 entered A instead of B on the first page.
+On the second page the selected controls stayed at A, C and F.
+Surf 0.6.8495 on the same guest followed both sequences and reported
+exactly two and five selection changes respectively.
+
 ## Keyboard focus in Surf (#2575)
 
 Open [tab-focus.html](tab-focus.html) offline and click the introductory

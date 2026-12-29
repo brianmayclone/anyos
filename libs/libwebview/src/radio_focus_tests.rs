@@ -1,0 +1,179 @@
+//! Radio groups in the page's sequential keyboard navigation.
+use crate::{js::EventData, WebView};
+
+fn radios(markup: &str) -> WebView {
+    let mut page = WebView::new_headless(480, 240);
+    page.set_html_no_js(&format!(
+        "<body><button id='before'>Before</button>{markup}<button id='after'>After</button></body>"
+    ));
+    page.execute_js(&[r#"
+        const events = [];
+        for (const type of ['click', 'input', 'change']) {
+            document.addEventListener(type, e => events.push(type + '-' + e.target.id));
+        }
+        function report() {
+            const values = [...document.querySelectorAll('input')].map(r => +r.checked);
+            console.log(values.join('') + '|' + events.join(','));
+        }
+    "#
+    .into()]);
+    page
+}
+
+fn press(page: &mut WebView, key: &str, expected: &str) {
+    let (name, code) = match key {
+        "Tab" | "Shift-Tab" => ("Tab", 9),
+        "ArrowLeft" => (key, 37),
+        "ArrowUp" => (key, 38),
+        "ArrowRight" => (key, 39),
+        "ArrowDown" => (key, 40),
+        _ => panic!("unexpected key {key}"),
+    };
+    let event = EventData::Keyboard {
+        key: name.into(),
+        code: name.into(),
+        key_code: code,
+        which: code,
+        char_code: 0,
+        ctrl_key: false,
+        shift_key: key == "Shift-Tab",
+        alt_key: false,
+        meta_key: false,
+        repeat: false,
+        is_composing: false,
+    };
+    for down in [true, false] {
+        assert!(!page.dispatch_canvas_key(down, event.clone()), "{key}");
+        let node = page.find_node_by_id(expected).unwrap();
+        assert_eq!(
+            page.selector_state.focus_visible_node,
+            Some(node),
+            "{key} {expected}"
+        );
+        assert_eq!(
+            page.js_runtime
+                .keyboard_target(page.dom_val.as_ref().unwrap()),
+            Some(node)
+        );
+    }
+}
+
+fn report(page: &mut WebView, expected: &str) {
+    page.execute_js(&["report()".into()]);
+    assert_eq!(page.js_console().join("\n"), expected);
+}
+
+const GROUP: &str = "<input type=radio name=g id=a>\
+    <input type=radio name=g id=b checked>\
+    <input type=radio name=g id=skip disabled>\
+    <input type=radio name=g id=c>";
+
+#[test]
+fn tab_visits_only_the_checked_radio_in_either_direction() {
+    let mut page = radios(GROUP);
+    for id in ["before", "b", "after"] {
+        press(&mut page, "Tab", id);
+    }
+    for id in ["b", "before"] {
+        press(&mut page, "Shift-Tab", id);
+    }
+    report(&mut page, "0100|");
+}
+
+#[test]
+fn tab_enters_an_unchecked_group_from_the_nearest_end_without_selecting() {
+    let mut page = radios("<input type=radio name=g id=a><input type=radio name=g id=b>");
+    for id in ["before", "a", "after"] {
+        press(&mut page, "Tab", id);
+    }
+    for id in ["b", "before"] {
+        press(&mut page, "Shift-Tab", id);
+    }
+    report(&mut page, "00|");
+}
+
+#[test]
+fn arrows_wrap_skip_disabled_radios_and_move_the_tab_stop() {
+    let mut page = radios(GROUP);
+    press(&mut page, "Tab", "before");
+    press(&mut page, "Tab", "b");
+    press(&mut page, "ArrowRight", "c");
+    press(&mut page, "ArrowDown", "a");
+    press(&mut page, "ArrowLeft", "c");
+    press(&mut page, "ArrowUp", "b");
+    press(&mut page, "ArrowDown", "c");
+    press(&mut page, "Tab", "after");
+    press(&mut page, "Shift-Tab", "c");
+    report(
+        &mut page,
+        "0001|click-c,input-c,change-c,click-a,input-a,change-a,click-c,input-c,change-c,\
+         click-b,input-b,change-b,click-c,input-c,change-c",
+    );
+}
+
+#[test]
+fn cancelled_arrow_does_not_move_or_select() {
+    let mut page = radios(GROUP);
+    page.execute_js(&[
+        "document.getElementById('b').addEventListener('keydown', e => e.preventDefault())".into(),
+    ]);
+    press(&mut page, "Tab", "before");
+    press(&mut page, "Tab", "b");
+    press(&mut page, "ArrowRight", "b");
+    report(&mut page, "0100|");
+}
+
+#[test]
+fn redirected_radio_focus_does_not_activate_the_abandoned_target() {
+    let mut page = radios(GROUP);
+    page.execute_js(&["document.getElementById('c').addEventListener('focus', () => document.getElementById('after').focus())".into()]);
+    press(&mut page, "Tab", "before");
+    press(&mut page, "Tab", "b");
+    press(&mut page, "ArrowRight", "after");
+    report(&mut page, "0100|");
+}
+
+#[test]
+fn matching_names_in_different_forms_are_independent_radio_groups() {
+    let mut page = radios(
+        "<form><input type=radio name=g id=a><input type=radio name=g id=b checked></form>\
+         <form><input type=radio name=g id=c checked><input type=radio name=g id=d></form>",
+    );
+    press(&mut page, "Tab", "before");
+    press(&mut page, "Tab", "b");
+    press(&mut page, "ArrowRight", "a");
+    press(&mut page, "Tab", "c");
+    press(&mut page, "ArrowLeft", "d");
+    press(&mut page, "Tab", "after");
+    report(
+        &mut page,
+        "1001|click-a,input-a,change-a,click-d,input-d,change-d",
+    );
+}
+
+#[test]
+fn explicit_form_owner_and_name_both_define_the_group() {
+    let mut page = radios(
+        "<form id=f><input type=radio name=g id=a checked><input type=radio name=h id=b checked></form>\
+         <input type=radio name=g id=c form=f><input type=radio name=g id=d checked>",
+    );
+    press(&mut page, "Tab", "before");
+    press(&mut page, "Tab", "a");
+    press(&mut page, "ArrowRight", "c");
+    press(&mut page, "Tab", "d");
+    press(&mut page, "ArrowRight", "d");
+    report(&mut page, "0111|click-c,input-c,change-c");
+}
+
+#[test]
+fn tab_can_leave_a_negative_tabindex_radio_after_arrow_navigation() {
+    for (key, expected) in [("Tab", "after"), ("Shift-Tab", "before")] {
+        let mut page = radios(
+            "<input type=radio name=g id=a checked><input type=radio name=g id=b tabindex=-1>",
+        );
+        press(&mut page, "Tab", "before");
+        press(&mut page, "Tab", "a");
+        press(&mut page, "ArrowRight", "b");
+        press(&mut page, key, expected);
+    }
+}

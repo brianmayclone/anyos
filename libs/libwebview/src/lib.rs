@@ -86,6 +86,8 @@ mod selection;
 mod tab_focus;
 #[cfg(all(test, feature = "host"))]
 mod tab_focus_tests;
+#[cfg(all(test, feature = "host"))]
+mod radio_focus_tests;
 mod sheet_nodes;
 mod doctype;
 pub mod dom;

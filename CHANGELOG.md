@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Surf, Tab enters a radio group at the selected option. Arrow keys move the selection within that group and skip disabled options (#2635).
+
 - Documented [missing 32-bit OpenGL and GDI pixel format entry points](docs/wxe/ui.md#wgl-symbol-lookup) alongside the successful Win64 lookup (#1175).
 
 - Checked [Media Foundation imports and error returns](docs/wxe/dlls.md#media-foundation-imports) in 32-bit and 64-bit Windows programs (#7).

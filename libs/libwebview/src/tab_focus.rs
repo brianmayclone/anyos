@@ -1,4 +1,6 @@
 //! Sequential keyboard focus within the current document.
+mod radio;
+
 use super::{
     dom::{Dom, Tag},
     hover,
@@ -26,7 +28,7 @@ fn priority(dom: &Dom, id: usize, disabled_group: bool) -> Option<i32> {
         .attr(id, "tabindex")
         .and_then(|s| s.trim().parse::<i32>().ok())
         .or(natural.then_some(0))?;
-    (index >= 0).then_some(index)
+    Some(index)
 }
 
 impl WebView {
@@ -49,7 +51,7 @@ impl WebView {
             .any(|field| field.control_id == control && field.captures_tab)
     }
 
-    fn tab_order(&self, dom: &Dom) -> Vec<(i32, usize)> {
+    fn focus_candidates(&self, dom: &Dom) -> Vec<(i32, usize)> {
         let mut order = Vec::new();
         let mut stack = alloc::vec![(dom.active_modal().unwrap_or(0), false)];
         while let Some((id, disabled)) = stack.pop() {
@@ -86,7 +88,6 @@ impl WebView {
                 stack.push((child, disabled || group && Some(child) != legend));
             }
         }
-        order.sort_by_key(|&(index, _)| (index == 0, index));
         order
     }
 
@@ -147,6 +148,14 @@ impl WebView {
                     }
                 ),
             );
+        }
+        if down && allowed && self.dom_val.as_ref().is_some_and(|dom| Self::is_radio(dom, target)) {
+            if let EventData::Keyboard {
+                key_code: code @ 37..=40, ctrl_key: false, alt_key: false,
+                meta_key: false, is_composing: false, ..
+            } = data {
+                self.radio_arrow(target, code <= 38);
+            }
         }
         let activate = matches!(
             data,
@@ -292,6 +301,9 @@ impl WebView {
         if dom.tag(target) == Some(Tag::A) {
             return !space && dom.attr(target, "href").is_some();
         }
+        if Self::is_radio(dom, target) && dom.attr(target, "checked").is_some() {
+            return false;
+        }
         dom.tag(target) == Some(Tag::Button)
             || dom.tag(target) == Some(Tag::Input)
                 && (space && Self::is_choice(dom, target)
@@ -395,15 +407,15 @@ impl WebView {
         let Some(dom) = self.dom_val.as_ref() else {
             return true;
         };
-        let mut order = self.tab_order(dom);
+        let mut order = self.focus_candidates(dom);
+        // An arrow may have focused a radio excluded from sequential
+        // navigation. Keep its tree position as the starting point only.
+        order.retain(|&(index, id)| index >= 0 || id == from);
+        order.sort_by_key(|&(index, _)| (index <= 0, index.max(0)));
         if reverse {
             order.reverse();
         }
-        let pos = order
-            .iter()
-            .position(|&(_, id)| id == from)
-            .map_or(0, |p| p + 1);
-        if let Some(&(_, next)) = order.get(pos) {
+        if let Some(next) = radio::next_stop(dom, &order, from) {
             self.dispatch_dom_event_and_apply(next, "focus", &EventData::MoveFocus { to: true });
         } else {
             self.dispatch_dom_event_and_apply(from, "blur", &EventData::MoveFocus { to: false });

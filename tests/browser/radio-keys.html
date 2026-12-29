@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Radio group</title>
+<style>body{font:20px sans-serif}button{width:120px;height:40px}:focus{outline:3px solid blue}pre{font:16px monospace}</style>
+<p>Tab twice, Right, Tab, Shift+Tab, Left, Space.</p>
+<button id="first">First</button>
+<input type="radio" name="size" id="a">A
+<input type="radio" name="size" id="b" checked>B
+<input type="radio" name="size" id="c" disabled>C
+<input type="radio" name="size" id="d">D
+<button id="last">Last</button>
+<pre id="report">Ready</pre>
+<script>
+const rows=[];
+for(const id of ["first","a","b","c","d","last"]){
+ const item=document.getElementById(id);
+ for(const type of ["focus","input","change","keyup","click"]){
+  item.addEventListener(type,e=>{
+   let state="";
+   for(const name of ["a","b","c","d"])if(document.getElementById(name).checked)state+=name;
+   rows.push(id+" "+type+" "+(type==="keyup"?e.key:"")+" ["+state+"]");
+   document.getElementById("report").textContent=rows.join("\n");
+  });
+ }
+}
+</script>

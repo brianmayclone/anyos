@@ -162,16 +162,15 @@ impl WebView {
         if dom.attr(node, "disabled").is_some() {
             return;
         }
-        let radio = dom.attr(node, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("radio"));
+        let radio = Self::is_radio(dom, node);
         let was_checked = dom.attr(node, "checked").is_some();
         let mut before = None;
         if radio {
             let name = dom.attr(node, "name").filter(|name| !name.is_empty()).map(String::from);
             let form = Self::find_form_for_node_in_dom(dom, node);
             for other in 0..dom.nodes.len() {
-                if other != node && name.is_some() && Self::is_choice(dom, other)
+                if other != node && name.is_some() && Self::is_radio(dom, other)
                     && dom.attr(other, "checked").is_some() && dom.attr(other, "name") == name.as_deref()
-                    && dom.attr(other, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("radio"))
                     && Self::find_form_for_node_in_dom(dom, other) == form
                 {
                     Self::set_flag(dom, other, "checked", false);
