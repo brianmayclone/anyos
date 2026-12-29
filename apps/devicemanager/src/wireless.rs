@@ -86,9 +86,9 @@ pub(super) fn not_started(d: &Device, fields: &mut Vec<(&'static str, String)>) 
     let Some(why) = &d.idle else { return };
     if let Some(last) = fields.last_mut() {
         last.1 = if foreign {
-            t("Test not started, the Windows driver runs", "Test nicht gestartet, Windows-Treiber läuft")
+            t("Built-in driver not started, the Windows driver runs", "Eigener Treiber nicht gestartet, Windows-Treiber läuft")
         } else {
-            t("Test not started", "Test nicht gestartet")
+            t("Built-in driver not started", "Eigener Treiber nicht gestartet")
         }
         .into();
     }
