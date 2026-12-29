@@ -8,7 +8,10 @@ use anyos_std::{println, sys, wakeups::{Cpu, Wakeups}};
 const MOST: usize = 5;
 
 pub fn print() {
-    let Some(before) = Wakeups::read() else { return };
+    let Some(before) = Wakeups::read() else {
+        println!("\nWhat keeps the processors from resting: not available to this program");
+        return;
+    };
     anyos_std::process::sleep(1000);
     let Some(now) = Wakeups::read() else { return };
     let ms = now.ms.saturating_sub(before.ms).max(1);

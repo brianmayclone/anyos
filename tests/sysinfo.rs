@@ -23,6 +23,8 @@ mod sysinfo;
 mod thread;
 #[path = "../bin/uname/src/main.rs"]
 mod uname;
+#[path = "../libs/stdlib/src/wakeups.rs"]
+mod wakeups;
 
 thread_local! {
     static ARGS: Cell<&'static str> = const { Cell::new("-a") };
@@ -118,6 +120,7 @@ mod raw {
                 }
                 len
             }
+            27 => u32::MAX, // Without the device capability
             _ => panic!("unexpected sysinfo command {cmd}"),
         }
     }

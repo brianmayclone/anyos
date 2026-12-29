@@ -702,6 +702,10 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
         // The length of the record, which is only written if it fits.
         #[cfg(target_arch = "x86_64")]
         27 => {
+            // It would tell others when somebody types.
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
             let record = crate::arch::x86::power::wakeups::record();
             if buf_size as usize >= record.len() && !copy_to_user_bytes(buf_ptr, &record, record.len()) {
                 return u32::MAX;

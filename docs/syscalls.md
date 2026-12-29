@@ -464,7 +464,9 @@ validates the input but leaves the clock unchanged.
 ### What keeps the processors from resting
 
 `sysinfo(27, buf, size)` on x86-64 returns the length of a record and writes
-it if it fits. `anyos_std::wakeups` reads it, and `sysinfo --power` compares
+it if it fits. It requires the device capability and returns `u32::MAX`
+without it, as the times of keys and threads would tell when somebody types.
+`anyos_std::wakeups` reads it, and `sysinfo --power` compares
 two records for the numbers per second. Reading it does not access the
 hardware. All words are little-endian and have 64 bits. The counters start
 with the computer, and those of the firmware have 32 bits and start again at
