@@ -1,7 +1,7 @@
 //! Who gets a file that lies in a folder of several accounts.
 use crate::{Files, Kind};
 use alloc::{format, string::String, vec::Vec};
-use libuserdirs::Account;
+use libuserdirs::{Account, ROOT_HOME};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
@@ -13,6 +13,17 @@ impl Person {
     fn is(&self, uid: u16) -> bool {
         uid == self.account.uid() || uid == self.account.owner()
     }
+
+    pub(crate) fn heir(&self) -> Heir<'_> {
+        Heir { home: self.account.home(), owner: self.account.owner() }
+    }
+}
+
+/// Who gets something: the home folder, and the owner it has there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Heir<'a> {
+    pub home: &'a str,
+    pub owner: u16,
 }
 
 /// Whose files are in an old folder.
@@ -22,21 +33,24 @@ pub enum Owners<'a> {
     One(&'a Person),
     /// The owner of each file decides.
     Each(&'a [Person]),
+    /// Settings of the administrator, which stay with root.
+    Root,
 }
 
 /// `None` is nobody with an account: setup programs, services, deleted accounts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Belongs<'a> {
-    To(Option<&'a Person>),
+    To(Option<Heir<'a>>),
     /// To several, so each part has to be looked at.
     Several,
 }
 
 impl<'a> Owners<'a> {
-    pub(crate) fn of(self, uid: u16) -> Option<&'a Person> {
+    pub(crate) fn of(self, uid: u16) -> Option<Heir<'a>> {
         match self {
-            Owners::One(person) => Some(person),
-            Owners::Each(all) => all.iter().find(|person| person.is(uid)),
+            Owners::One(person) => Some(person.heir()),
+            Owners::Each(all) => all.iter().find(|person| person.is(uid)).map(Person::heir),
+            Owners::Root => (uid == 0).then_some(Heir { home: ROOT_HOME, owner: 0 }),
         }
     }
 
@@ -44,9 +58,9 @@ impl<'a> Owners<'a> {
     /// it belongs to whom the content belongs. `Err` if a part cannot be read.
     pub(crate) fn of_tree(self, files: &impl Files, path: &str) -> Result<Belongs<'a>, String> {
         if let Owners::One(person) = self {
-            return Ok(Belongs::To(Some(person)));
+            return Ok(Belongs::To(Some(person.heir())));
         }
-        let mut found: Option<Option<&Person>> = None;
+        let mut found: Option<Option<Heir>> = None;
         let mut folders = Vec::from([String::from(path)]);
         while let Some(folder) = folders.pop() {
             let names = files.list(&folder).ok_or_else(|| folder.clone())?;
@@ -57,8 +71,8 @@ impl<'a> Owners<'a> {
                     folders.push(path);
                     continue;
                 }
-                let person = self.of(entry.owner);
-                if *found.get_or_insert(person) != person {
+                let heir = self.of(entry.owner);
+                if *found.get_or_insert(heir) != heir {
                     return Ok(Belongs::Several);
                 }
             }

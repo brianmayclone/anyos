@@ -1,5 +1,5 @@
 //! Moves what is in one folder into another one.
-use crate::{names, owners::Belongs, Files, Kind, Outcome, Owners, Person, Refusal, ASIDE, MINE};
+use crate::{names, owners::{Belongs, Heir}, Files, Kind, Outcome, Owners, Refusal, ASIDE, MINE};
 use alloc::{format, string::String, vec::Vec};
 use libuserdirs::ROOT_HOME;
 
@@ -11,7 +11,7 @@ const TRIES: u32 = 10_000;
 /// An old folder and what becomes of it.
 pub struct Source<'a> {
     pub path: &'a str,
-    /// One of `libuserdirs::FOLDERS`, or a folder in it.
+    /// One of `libuserdirs::FOLDERS`, or empty for the home folder itself.
     pub to: &'a str,
     /// For a second file with the same name.
     pub tag: &'a str,
@@ -51,7 +51,19 @@ impl<'a, F: Files> Mover<'a, F> {
         if let Some(known_as) = source.known_as {
             self.redirect(source, known_as);
         }
-        let mut steps = Vec::from([Step::Content { from: source.path.into(), to: None, inside: String::new() }]);
+        self.go(source, Vec::from([Step::Content { from: source.path.into(), to: None, inside: String::new() }]));
+    }
+
+    /// Something of the administrator goes from the root into its home folder and
+    /// still belongs to root. What others have put there does not become its own.
+    pub(crate) fn setting(&mut self, tag: &str, name: &str) {
+        let source = Source { path: "/", to: "", tag, owners: Owners::Root, known_as: None };
+        let mut steps = Vec::new();
+        self.entry(&source, "", None, "", name, &mut steps);
+        self.go(&source, steps);
+    }
+
+    fn go(&mut self, source: &Source, mut steps: Vec<Step>) {
         while let Some(step) = steps.pop() {
             match step {
                 // Not empty: something was left and is reported already.
@@ -79,8 +91,8 @@ impl<'a, F: Files> Mover<'a, F> {
         let path = format!("{from}/{name}");
         let found = match self.files.look(&path) {
             Ok(Some(found)) => found,
-            Ok(None) => return,
-            Err(()) => return self.leave(&path),
+            // In the list, but its name cannot be used.
+            Ok(None) | Err(()) => return self.leave(&path),
         };
         let belongs = if found.kind == Kind::Folder {
             match source.owners.of_tree(self.files, &path) {
@@ -90,17 +102,17 @@ impl<'a, F: Files> Mover<'a, F> {
         } else {
             Belongs::To(source.owners.of(found.owner))
         };
-        let Belongs::To(person) = belongs else {
+        let Belongs::To(heir) = belongs else {
             steps.push(Step::Clear(path.clone()));
             steps.push(Step::Content { from: path, to: None, inside: format!("{inside}/{name}") });
             return;
         };
         let folder = match to {
             Some(to) => Some(to.into()),
-            None => self.folder(source.to, source.tag, person, inside),
+            None => self.folder(source.to, source.tag, heir, inside),
         };
         let Some(folder) = folder else { return self.leave(&path) };
-        if person.is_some_and(|person| !self.give(&path, person)) {
+        if heir.is_some_and(|heir| !self.give(&path, heir)) {
             return self.leave(&path);
         }
         if found.kind != Kind::Folder {
@@ -118,7 +130,7 @@ impl<'a, F: Files> Mover<'a, F> {
                 Err(()) => false,
             },
             // Files with two names are in it.
-            Err(Refusal::Copy) => self.files.make(&target, person.map_or(0, |person| person.account.owner()), MINE),
+            Err(Refusal::Copy) => self.files.make(&target, heir.map_or(0, |heir| heir.owner), MINE),
             Err(Refusal::Failed) => false,
         };
         if !ready {
@@ -155,16 +167,16 @@ impl<'a, F: Files> Mover<'a, F> {
     }
 
     /// Where the files of an account go. All folders on the way exist then.
-    pub(crate) fn folder(&mut self, to: &str, tag: &str, person: Option<&Person>, inside: &str) -> Option<String> {
-        let (home, start, owner) = match person {
-            Some(person) => (person.account.home(), String::from(to), person.account.owner()),
+    pub(crate) fn folder(&mut self, to: &str, tag: &str, heir: Option<Heir>, inside: &str) -> Option<String> {
+        let (home, start, owner) = match heir {
+            Some(heir) => (heir.home, String::from(to), heir.owner),
             None => (ROOT_HOME, format!("{ASIDE}/{tag}/{to}"), 0),
         };
         if !matches!(self.files.look(home), Ok(Some(found)) if found.kind == Kind::Folder) {
             return None;
         }
         let mut path = String::from(home);
-        for part in start.split('/').chain(inside.split('/').skip(1)) {
+        for part in start.split('/').chain(inside.split('/')).filter(|part| !part.is_empty()) {
             path = format!("{path}/{part}");
             match self.files.look(&path) {
                 Ok(Some(found)) if found.kind == Kind::Folder => {}
@@ -172,8 +184,8 @@ impl<'a, F: Files> Mover<'a, F> {
                 _ => return None,
             }
         }
-        if person.is_none() {
-            let aside = format!("{ROOT_HOME}/{start}");
+        if heir.is_none() {
+            let aside = format!("{ROOT_HOME}/{}", start.trim_end_matches('/'));
             if !self.outcome.aside.contains(&aside) {
                 self.outcome.aside.push(aside);
             }
@@ -183,8 +195,8 @@ impl<'a, F: Files> Mover<'a, F> {
 
     /// Everything at `path` belongs to the account afterwards. At the old place,
     /// so that a file in the new one always has the right owner.
-    pub(crate) fn give(&self, path: &str, person: &Person) -> bool {
-        let owner = person.account.owner();
+    pub(crate) fn give(&self, path: &str, heir: Heir) -> bool {
+        let owner = heir.owner;
         let mut paths = Vec::from([String::from(path)]);
         while let Some(path) = paths.pop() {
             let Ok(Some(found)) = self.files.look(&path) else { return false };

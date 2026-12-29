@@ -108,7 +108,7 @@ impl<F: Files> Mover<'_, F> {
     /// First all names in one folder are recorded, then the files move.
     fn app_files(&mut self, app: &mut App, from: &str, old: &str, to: &str, inside: &str, files: Vec<String>) {
         let account = &app.person.account;
-        let Some(folder) = self.folder(to, TAG, Some(app.person), inside) else {
+        let Some(folder) = self.folder(to, TAG, Some(app.person.heir()), inside) else {
             files.iter().for_each(|name| self.leave(&format!("{from}/{name}")));
             return;
         };
@@ -128,7 +128,7 @@ impl<F: Files> Mover<'_, F> {
             // a name tells whether it means another file.
             for name in files {
                 let path = format!("{from}/{name}");
-                if self.give(&path, app.person) {
+                if self.give(&path, app.person.heir()) {
                     self.file(TAG, &path, &folder, &name);
                 } else {
                     self.leave(&path);
@@ -159,7 +159,7 @@ impl<F: Files> Mover<'_, F> {
         for (name, key, mut target) in plan {
             let path = format!("{from}/{name}");
             let mut separated = false;
-            let done = self.give(&path, app.person) && loop {
+            let done = self.give(&path, app.person.heir()) && loop {
                 match self.files.rename(&path, &target) {
                     Ok(()) => break true,
                     Err(Refusal::Taken) => {

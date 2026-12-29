@@ -23,12 +23,14 @@ struct Disk {
     /// Changes until the power fails
     power: Cell<Option<u32>>,
     refused: RefCell<Vec<String>>,
+    /// Old names of the administrator lead to the new place.
+    leads: Cell<bool>,
 }
 
 impl Disk {
     fn new() -> Self {
         let root = Node { folder: Some(BTreeMap::new()), ..Node::default() };
-        let disk = Self { nodes: RefCell::new(vec![root]), power: Cell::new(None), refused: RefCell::default() };
+        let disk = Self { nodes: RefCell::new(vec![root]), power: Cell::new(None), refused: RefCell::default(), leads: Cell::new(false) };
         for (home, owner) in [("/Users/anna", 1000), ("/Users/bernd", 1001), ("/Users/root", 0)] {
             disk.folder(home, owner);
         }
@@ -45,12 +47,22 @@ impl Disk {
         !self.dead()
     }
 
+    /// As the kernel does it for programs of the administrator.
+    fn way(&self, path: &str) -> String {
+        let nodes = self.nodes.borrow();
+        let top = path.split('/').nth(1).unwrap_or("").to_lowercase();
+        let there = nodes[0].folder.as_ref().unwrap().contains_key(&top);
+        libuserdirs::former(path).filter(|_| !there && self.leads.get()).unwrap_or_else(|| path.into())
+    }
+
     fn id(&self, path: &str) -> Option<usize> {
+        let path = self.way(path);
         let nodes = self.nodes.borrow();
         path.split('/').skip(1).try_fold(0, |at: usize, part| Some(nodes[at].folder.as_ref()?.get(&part.to_lowercase())?.1))
     }
 
     fn parent(&self, path: &str) -> Option<(usize, String)> {
+        let path = self.way(path);
         let (parent, name) = path.rsplit_once('/')?;
         Some((if parent.is_empty() { 0 } else { self.id(parent)? }, name.into()))
     }
@@ -124,7 +136,9 @@ impl Files for Disk {
         if self.dead() {
             return None;
         }
-        Some(self.nodes.borrow()[self.id(folder)?].folder.as_ref()?.values().map(|(name, _)| name.clone()).collect())
+        let folder = if folder == "/" { "" } else { folder };
+        let id = if folder.is_empty() { 0 } else { self.id(folder)? };
+        Some(self.nodes.borrow()[id].folder.as_ref()?.values().map(|(name, _)| name.clone()).collect())
     }
 
     fn make(&self, folder: &str, owner: u16, _: u16) -> bool {
@@ -187,6 +201,7 @@ impl Files for Disk {
         }
         let id = self.id(from).ok_or(Refusal::Failed)?;
         assert!(self.parent(to).is_some(), "no folder for {to}");
+        assert_ne!(self.way(from).to_lowercase(), self.way(to).to_lowercase());
         match self.id(to) {
             Some(there) if there != id => return Err(Refusal::Taken),
             Some(_) => {}

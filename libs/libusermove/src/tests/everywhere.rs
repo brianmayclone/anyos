@@ -2,6 +2,7 @@
 use super::*;
 
 fn start(disk: &Disk) -> Outcome {
+    disk.leads.set(true);
     crate::run(disk, &Places { linux: "/lxe", windows: "/wxe" }, &people())
 }
 
@@ -15,6 +16,8 @@ fn old() -> Disk {
         ("/Documents/plan.txt", 0), ("/Documents/of anna.txt", 1000), ("/Downloads/iso/a.iso", 0),
         ("/Users/root/Documents/plan.txt", 0), ("/Users/root/Documents/sub/theirs.txt", 1001), ("/Users/root/Movies/film.mov", 0),
         ("/Users/root/Library/set", 0), ("/lxe/home/lxe-0/Downloads/deb.deb", 59999), ("/lxe/home/lxe-0/Downloads/older.deb", 1000),
+        ("/Users/root/Music/song.mp3", 59999), ("/.config/surf/set", 0), ("/.history", 0), ("/.config/theirs/x", 1001),
+        ("/Users/root/.config/mac/set", 0), ("/.anyos-upgrade/pending", 0), ("/Stuff/a", 0),
         // Linux in another language
         ("/lxe/home/lxe-1001/Bilder/Urlaub.jpg", 1001), ("/lxe/home/lxe-1001/Pictures/Urlaub.jpg", 1001),
         ("/Users/anna/Movies/film.mov", 1000),
@@ -45,6 +48,10 @@ fn check(disk: &Disk, when: &str) {
         "/Users/root/Downloads/iso/a.iso: /Downloads/iso/a.iso 59999",
         "/Users/root/From other accounts/Mac/Documents/sub/theirs.txt: /Users/root/Documents/sub/theirs.txt 1001",
         "/Users/root/Library/set: /Users/root/Library/set 0",
+        "/Users/root/Music/song.mp3: /Users/root/Music/song.mp3 59999", "/Users/root/.history: /.history 0",
+        "/Users/root/.config/surf/set: /.config/surf/set 0", "/Users/root/.config/mac/set: /Users/root/.config/mac/set 0",
+        "/Users/root/From other accounts/System/.config/theirs/x: /.config/theirs/x 1001",
+        "/.anyos-upgrade/pending: /.anyos-upgrade/pending 0", "/Stuff/a: /Stuff/a 0",
         "/Users/root/Videos/film.mov: /Users/root/Movies/film.mov 59999",
         "/Users/root/Downloads/deb.deb: /lxe/home/lxe-0/Downloads/deb.deb 59999",
         "/Users/root/Downloads/older.deb: /lxe/home/lxe-0/Downloads/older.deb 59999", "/lxe/home/lxe-0/Downloads/",
@@ -67,7 +74,8 @@ fn check(disk: &Disk, when: &str) {
     let more: Vec<_> = files.difference(&want).collect();
     assert!(missing.is_empty() && more.is_empty(), "{when}\nmissing {missing:#?}\nmore {more:#?}");
     // Nothing personal is left in the root.
-    assert!(disk.id("/Documents").is_none() && disk.id("/Downloads").is_none(), "{when}");
+    let top = disk.list("/").unwrap().join(" ");
+    assert_eq!(top, ".anyos-upgrade lxe Stuff Users wxe", "{when}");
     // The app finds each file under the name it knows.
     let known = libaxe::files::read(&disk.read(RECORD).unwrap());
     let found: Vec<_> = known.iter().map(|(old, new)| {

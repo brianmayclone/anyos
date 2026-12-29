@@ -28,20 +28,34 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
             mover.take(&Source { path: &path, to, tag: "Windows", owners: all, known_as: None });
         }
     }
-    // The administrator worked in the root of the volume.
-    for to in FOLDERS {
-        let path = format!("/{to}");
-        mover.take(&Source { path: &path, to, tag: "System", owners: all, known_as: None });
-        if mover.folder_at(&path).is_some() && files.list(&path).is_some_and(|names| names.is_empty()) {
-            files.remove(&path);
-        }
-    }
+    mover.root(all);
     mover.outcome
 }
 
 impl<'a, F: Files> Mover<'a, F> {
     fn folder_at(&self, path: &str) -> Option<Found> {
         self.files.look(path).ok().flatten().filter(|found| found.kind == Kind::Folder)
+    }
+
+    /// The administrator worked in the root of the volume. The kernel leads the
+    /// names of its folders to the new place as soon as they are gone, so only
+    /// the list of the root tells whether they are there.
+    fn root(&mut self, all: Owners) {
+        let Some(names) = self.files.list("/") else { return self.leave("/") };
+        for to in FOLDERS {
+            if !names.iter().any(|name| name.eq_ignore_ascii_case(to)) {
+                continue;
+            }
+            let path = format!("/{to}");
+            self.take(&Source { path: &path, to, tag: "System", owners: all, known_as: None });
+            if self.folder_at(&path).is_some() && self.files.list(&path).is_some_and(|names| names.is_empty()) {
+                self.files.remove(&path);
+            }
+        }
+        // Settings of its programs. Those that begin with this belong to updates.
+        for name in names.iter().filter(|name| name.starts_with('.') && !name.starts_with(".anyos-")) {
+            self.setting("System", name);
+        }
     }
 
     /// macOS programs of the administrator used this folder before, with the
