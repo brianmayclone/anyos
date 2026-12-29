@@ -117,7 +117,8 @@ def exercise(args, disk, servers):
         mouse(shown[last], "left-up")
         time.sleep(1)
         moved = look("moved")
-        check(moved[first] == shown[last], "The tile did not move")
+        # The pointer covers a part of the tile, which shifts its middle a little.
+        check(first in moved and max(abs(a - b) for a, b in zip(moved[first], shown[last])) <= 4, "The tile did not move")
         mouse((5, 400))
         # The dragged tile has the keyboard.
         guest.key("delete")
