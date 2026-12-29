@@ -70,6 +70,15 @@ Starting the launcher showed a font cache prompt followed by warnings
 about using the built-in font. The 640 × 400 window stayed dark after
 we dismissed the warnings. Alt+F4 returned status 0.
 
+We compared two launches per overlay, one overlay with default settings
+and one with `gui-fontname=Inter` in `options.txt`. Both first launches
+listed Inter in the font cache. The three fallback warnings seen with
+default settings disappeared with Inter. The launcher menu still did
+not appear. After dismissing the prompts, all 246,330 pixels in a
+630 × 391 area inside the window were RGB (30, 30, 30) on both launches
+of both configurations. All four processes exited with status 0.
+The cause of the blank window remains open.
+
 Running `ClassiCube.exe --singleplayer` directly opened a textured world
 at 854 × 480. Clicking removed a block from a tree trunk. W moved the
 player under the remaining trunk, mouse motion changed the view and
