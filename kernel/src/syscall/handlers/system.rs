@@ -1135,6 +1135,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
         crate::drivers::module::own::leaving();
+        crate::drivers::module::graphics_trial::leaving();
         orderly_end();
     }
 

@@ -354,6 +354,30 @@ fn graphics_trial(arg: u64) -> u32 {
     let Some(req) = copy_user_bytes(arg, 12, 12) else { return (-14i32) as u32; };
     let at = [req[0], req[1], req[2]];
     let number = u64::from_le_bytes(req[4..12].try_into().unwrap());
+    // 3 and 4: at every start, on and off. 5: what the next start will do.
+    if matches!(req[3], 3..=5) {
+        if number != 0 || (req[3] != 3 && at != [0; 3]) {
+            return (-22i32) as u32;
+        }
+        if req[3] == 5 {
+            let (at, state) = match graphics_trial::always() {
+                Ok(Some(found)) => found,
+                Ok(None) => return 0,
+                Err(code) => return code as u32,
+            };
+            let mut out = [0; 12];
+            out[..3].copy_from_slice(&at);
+            return if copy_to_user_bytes(arg, &out, 12) { state as u32 + 1 } else { (-14i32) as u32 };
+        }
+        let on = req[3] == 3;
+        let action = if on { authorization::INSTALL_DRIVER } else { authorization::REMOVE_DRIVER };
+        if !authorization::driver_change(action, "i915-Always") {
+            return (-13i32) as u32;
+        }
+        let result = graphics_trial::set_always(on.then_some(at));
+        authorization::spend(action);
+        return result.err().unwrap_or(0) as u32;
+    }
     let (action, cancel) = match req[3] {
         0 if number == 0 && at == [0; 3] => {
             let (at, state, number) = match graphics_trial::status() {

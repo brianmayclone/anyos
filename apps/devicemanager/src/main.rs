@@ -71,6 +71,7 @@ struct Manager {
     wireless: ui::IconButton,
     graphics: ui::IconButton,
     graphics_state: graphics::Status,
+    graphics_always: Result<Option<anyos_std::graphics_trial::Always>, i32>,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -170,6 +171,7 @@ impl Manager {
             wireless,
             graphics,
             graphics_state: Ok(None),
+            graphics_always: Ok(None),
             report: String::new(),
             summary,
             picture,
@@ -476,6 +478,7 @@ impl Manager {
             self.sensors.schedule(&self.devices);
             if !self.read_only {
                 self.graphics_state = anyos_std::graphics_trial::status();
+                self.graphics_always = anyos_std::graphics_trial::always();
             }
             self.ensure_rows();
             // The search field filters the tree only.

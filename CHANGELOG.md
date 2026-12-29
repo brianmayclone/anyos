@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Once a one-boot test of the Intel graphics driver shows the desktop, Device Manager can use it at every start (8086:9B41, for example ThinkPad P15s Gen 1). If a start fails, the next one leaves it out. Tried in a virtual machine, not yet on a real device.
 - Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
 - Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.

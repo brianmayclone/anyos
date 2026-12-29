@@ -75,13 +75,20 @@ pub fn start(params: &str) {
     let test = test.filter(|_| !params.split_whitespace().any(|p| p.starts_with("gpu=")));
     let test = test.or_else(|| local.as_ref().map(|_| graphics_trial::NAME));
     if let Some(name) = test {
-        let source = if local.is_some() { "local graphics trial" } else { "driver visit" };
-        crate::serial_println!("{}: this start tests {}", source, name);
+        let usual = graphics_trial::every_start();
+        let source = match local {
+            _ if usual => "chosen for every start",
+            Some(_) => "local graphics trial",
+            None => "driver visit",
+        };
+        crate::serial_println!("{}: this start {} {}", source, if usual { "uses" } else { "tests" }, name);
         #[cfg(not(test))]
         {
             crate::drivers::gpu::picture::choose(&format!("gpu={name}"));
             // Like the entry in the start menu. It may be all there is to see.
-            crate::drivers::rsod::enable_boot_log();
+            if !usual {
+                crate::drivers::rsod::enable_boot_log();
+            }
         }
     }
     let chosen = chosen.or(test);

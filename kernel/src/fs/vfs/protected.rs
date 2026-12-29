@@ -17,13 +17,14 @@ pub(crate) const NOTIFYD: u32 = 27;
 pub(crate) const VDAGENT: u32 = 28;
 pub(crate) const DRIVER_ASSISTANCE: u32 = 30;
 pub(crate) const AXE_HOST: u32 = 31;
+pub(crate) const LOGIN: u32 = 32;
 pub(crate) const LXEGUI: u32 = 21;
 pub(crate) const MXE_HOST_TOOL: u32 = 15;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 28] = [
+const IMAGES: [(&str, u32); 29] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -52,6 +53,7 @@ const IMAGES: [(&str, u32); 28] = [
     ("/Applications/Remote Driver Assistance.app/Remote Driver Assistance", DRIVER_ASSISTANCE),
     ("/System/bin/confd", 29),
     ("/System/bin/axe", AXE_HOST),
+    ("/System/login", LOGIN),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.

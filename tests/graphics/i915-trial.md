@@ -29,6 +29,46 @@ Die Argumente sind dezimal. Für beide Änderungen gilt die bestehende
 Administratorfreigabe. Bei einem Schreibfehler den Status vor dem Neustart
 erneut prüfen. Scheitert auch die Rücknahme, kann die Wahl erhalten bleiben.
 
+## Dauerhaft benutzen
+
+Zeigt i915 nach dem Einmaltest den Desktop, bietet dieselbe Schaltfläche
+„Intel-Treiber dauerhaft benutzen“ an (`driverctl i915-always on`). In
+anderen Starts geht das nicht. So hat genau diese Karte mit genau diesem
+Modul wenigstens einmal ein Bild gezeigt.
+
+- Jeder Versuch steht auf der Platte, bevor das Modul geladen wird. Lässt sich
+  das nicht sichern, startet i915 nicht.
+- Als gelungen gilt ein Start 60 s nach einer Anmeldung am Bildschirm, wenn i915
+  den Desktop zeigt und die Karte nicht ausgefallen ist. Nach der Anmeldung
+  genügt auch ein geordnetes Herunterfahren. Eine Anmeldung über SSH, FTP oder RDP
+  zählt nicht. Fernsteuerung über VNC kann der Kernel davon nicht unterscheiden.
+- Sonst schaltet der nächste Start i915 ab und nimmt das Bild der Firmware. Das gilt
+  auch, wenn jemand am Anmeldebildschirm ausschaltet, ohne sich anzumelden.
+- Eine andere Karte oder ein anderes Modul, etwa nach einem Update, schaltet
+  ebenfalls ab. Danach sind Einmaltest und Einschalten zu wiederholen.
+- „Without added drivers“ und jede Grafikwahl im Startmenü gehen vor und ändern
+  die Einstellung nicht.
+- Stürzt der Computer erst später ab, bleibt i915 eingeschaltet.
+
+Ausschalten: dieselbe Schaltfläche oder `driverctl i915-always off`.
+`driverctl i915-always status` nennt den Stand und den Grund einer Abschaltung.
+
+Der [Regeltest](../drivers/graphics_lasting.rs) läuft auf dem Entwicklungsrechner.
+Am 29.12.2026 lief dies am Modell `8086:9B41` in einer VM, je Fehlerfall auf einer
+eigenen Kopie der Platte:
+
+| Fall | Nachgestellt durch | Nächster Start |
+| --- | --- | --- |
+| Absturz | VM beendet, während i915 lud | Bild der Firmware, Grund genannt |
+| Hänger | Karte antwortet nicht mehr, nach 25 s ausgeschaltet | ebenso |
+| Dunkler Schirm | niemand meldet sich an, Netzschalter | ebenso |
+| Kein Bild über i915 | kein Bildschirm am Modell, trotzdem angemeldet | ebenso |
+| „Without added drivers“ | Wahl im Startmenü | Einstellung unverändert |
+| Gelungener Start | 60 s nach der Anmeldung, einmal kurz und geordnet beendet | wieder i915 |
+| Ausgeschaltet | `driverctl i915-always off` | Bild der Firmware |
+
+Auf einem echten Gerät ist das Dauerhafte noch nicht gelaufen.
+
 ## Erster Lauf auf einem echten Gerät
 
 Am 29.12.2026 startete i915 auf einem ThinkPad P15s Gen 1 (`8086:9B41`)

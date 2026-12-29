@@ -18,6 +18,7 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl i915-status        Show the one-boot selection and request number
        driverctl i915-test BUS SLOT FUNCTION   Test the supplied i915 module once
        driverctl i915-cancel BUS SLOT FUNCTION NUMBER   Cancel that request (decimal)
+       driverctl i915-always on|off|status     Use it at every start, once a test shows the desktop
        driverctl list               Show the installed drivers
        driverctl log NAME           Show what a driver printed
 
@@ -48,6 +49,7 @@ fn main() {
             let Ok(number) = number.parse() else { process::exit(1) };
             graphics_change(bus, slot, function, Some(number))
         }
+        ["i915-always", word] => graphics_always(word),
         [verb @ ("wifi-test" | "wifi-cancel"), bus, slot, function] => {
             let (Ok(bus), Ok(slot), Ok(function)) = (bus.parse(), slot.parse(), function.parse()) else {
                 process::exit(1)
@@ -288,6 +290,37 @@ fn graphics_status() -> bool {
         Err(code) => return fail("Cannot verify the i915 test request.", code),
     }
     true
+}
+
+fn graphics_always(word: &str) -> bool {
+    use anyos_std::graphics_trial::{always, set_always, Always};
+    let on = match word {
+        "on" => true,
+        "off" => false,
+        "status" => {
+            println!("{}", match always() {
+                Ok(None) => "off",
+                Ok(Some(Always::On)) => "on",
+                Ok(Some(Always::Trying)) => "on, this start is not confirmed yet",
+                Ok(Some(Always::Failed)) => "off, the last start with it did not get as far as a sign-in",
+                Ok(Some(Always::Changed)) => "off, the card or the driver has changed since",
+                Err(code) => return fail("Cannot read the setting.", code),
+            });
+            return true;
+        }
+        _ => {
+            println!("{USAGE}");
+            return false;
+        }
+    };
+    match set_always(on) {
+        Ok(()) => true,
+        Err(-16 | -19) if on => {
+            println!("error: The i915 driver does not show the desktop now. Test it first with driverctl i915-test.");
+            false
+        }
+        Err(code) => fail("Could not change the setting.", code),
+    }
 }
 
 fn graphics_change(bus: &str, slot: &str, function: &str, cancel: Option<u64>) -> bool {
