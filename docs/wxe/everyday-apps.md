@@ -133,6 +133,16 @@ WXE and window helper hashes. The first Alt+F4 closed the game
 launcher (process 5084) and returned to the terminal. Both processes
 exited with status 0. The terminal then ran another command successfully.
 
+In another offline guest, we started the game directly with
+`--singleplayer` and saved a level as `maps/trial.cw` (65,407 bytes).
+After restarting the game we saw grass and stone. We selected
+**trial.cw** in **Load level** and pressed Escape. The water and islands
+returned. The 190×21 position display matched the pre-save capture
+pixel for pixel and differed from the new game's starting position.
+The larger landscape sample differed from the pre-save image. Both
+processes exited with status 0. We did not reboot the guest or check
+every block in the level.
+
 ### Offline Win64 games on anyOS 0.6.8213
 
 On 29 December 2026 we used separate offline VM overlays with four
