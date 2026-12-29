@@ -703,7 +703,8 @@ In the 213 ms run, WXE logged two `MoveFileExW` calls (service
 error 50 for the uninstaller launcher just before creation of
 `wininit.ini`. The file grew from 61 to 119 bytes after the second
 call. On this build, `kernel/src/syscall/windows/files.rs` rejects
-a null destination or flag bit 4 before reading the source path.
+a null destination or a set flag with mask `0x4` (bit 2) before
+reading the source path.
 The log alone cannot assign either source pointer to a path. The
 INI contents establish the deletion requests. Cleanup after a
 subsequent WXE launch remains untested.
