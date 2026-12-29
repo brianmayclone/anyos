@@ -185,8 +185,10 @@ int wxe_focus_refused(u32, u32);
 // A child hears of its first size and place right after WM_CREATE. Panels lay
 // out their contents then.
 void wxe_first_shown(u32); // first_size32.h
+void wxe_child_layer(uintptr_t, int); // sibling_layer.h
 static void order_new(u32 h, u32 style) {
-    if (wxe_starts_behind(h, style)) wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0);
+    if (wxe_starts_behind(h, style) && wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0))
+        wxe_child_layer(h, 0);
 }
 static u32 created(u32 h, u32 style, u32 x, u32 y) {
     int r[4];
@@ -355,6 +357,10 @@ u32 __stdcall BeginPaint(u32, void *);
 int __stdcall EndPaint(u32, const void *);
 u32 __stdcall GetFocus(void);
 u32 __stdcall SetFocus(u32);
+uintptr_t __stdcall GetAncestor(uintptr_t, u32);
+int __stdcall ClientToScreen(u32, void *);
+short __stdcall GetKeyState(int);
+#include "default_input.h"
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x47) return placed(h, PTR(l));
     if (msg == 0x0c) return wxe_call(0x120, h, l, 0, 0); // SetWindowText would send it again
@@ -371,6 +377,8 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 0;
     }
     if (msg == 0x14) return wxe_default_erase(h, w);
+    uintptr_t answer;
+    if (default_input(h, msg, w, l, &answer)) return (int)answer;
     if (msg == 0x317) return wxe_print_window(h, w, l), 0;
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
@@ -541,8 +549,10 @@ int WIN(AllowSetForegroundWindow, 4) AllowSetForegroundWindow(u32 pid) {
     return wxe_call(0x158, pid, 0, 0, 0);
 }
 int WIN(BringWindowToTop, 4) BringWindowToTop(u32 hwnd) {
-    if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0))
+    if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0)) {
+        wxe_child_layer(hwnd, 1);
         return 1;
+    }
     SetLastError(1400);
     return 0;
 }
@@ -598,6 +608,7 @@ static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 fla
     // The kernel checks the bounds, this private bit only names candidates.
     if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;
     int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
+    if (ok && flags & SWP_BEHIND_SIBLINGS) wxe_child_layer(hwnd, 0);
     if (ok && !(flags & 1))
         wxe_dc_resized(hwnd);
     return ok;

@@ -83,6 +83,27 @@ pub(crate) fn canvas_wheel(st: &mut AnyuiState, idx: usize, dz: i32) -> Option<P
     })
 }
 
+/// The control that hears of a resting or moving pointer and of the wheel.
+///
+/// Plain views and pictures let clicks through to a canvas below them, as the
+/// windows inside a Windows program do. The pointer has to reach the same canvas,
+/// unless what lies above asked for it.
+pub(crate) fn hover_target(controls: &[Box<dyn Control>], win_id: ControlId, px: i32, py: i32) -> Option<ControlId> {
+    let top = control::hit_test_any(controls, win_id, px, py, 0, 0)?;
+    let base = |id| control::find_idx(controls, id).map(|i| (controls[i].kind(), controls[i].base()));
+    let (kind, above) = base(top)?;
+    let own = [control::EVENT_MOUSE_ENTER, control::EVENT_MOUSE_LEAVE, control::EVENT_MOUSE_MOVE, control::EVENT_SCROLL];
+    if !matches!(kind, control::ControlKind::View | control::ControlKind::ImageView)
+        || !above.tooltip_text.is_empty()
+        || own.iter().any(|&event| above.get_callback(event).is_some())
+    {
+        return Some(top);
+    }
+    let clicked = control::hit_test(controls, win_id, px, py, 0, 0)
+        .filter(|&id| base(id).is_some_and(|(kind, _)| kind == control::ControlKind::Canvas));
+    clicked.or(Some(top))
+}
+
 pub(crate) fn is_point_in_control(controls: &[Box<dyn Control>], id: ControlId, px: i32, py: i32) -> bool {
     let (ax, ay) = control::abs_position(controls, id);
     if let Some(idx) = control::find_idx(controls, id) {

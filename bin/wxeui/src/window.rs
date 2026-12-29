@@ -253,18 +253,12 @@ pub fn run(args: &str) {
     };
     let down = xy.clone();
     let up = xy.clone();
+    let wheel_at = xy.clone();
     // EVENT_CHANGE only fires for a drag *outside* the hovered control.
     // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
     // cleared its button by the time the matching mouse-up callback runs.
     static BUTTON: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    // anyUI follows a wheel event with an emulated press of button 2 or 3.
-    // Win32 programs receive WM_MOUSEWHEEL and must never see that press.
-    let emulated = Rc::new(core::cell::Cell::new(false));
-    let wheel = emulated.clone();
     canvas.on_mouse_down(move |x, y, button| {
-        if emulated.take() {
-            return;
-        }
         let message = match button {
             1 => WM_LBUTTONDOWN,
             2 => WM_RBUTTONDOWN,
@@ -293,12 +287,8 @@ pub fn run(args: &str) {
         surface.push(0x2a3, 0, 0); // WM_MOUSELEAVE, gated by TrackMouseEvent in the PE
     });
     let motion = pointer.clone();
-    // Captured input has no emulated presses after a wheel event.
-    let relative = Rc::new(core::cell::Cell::new(false));
-    let captured = relative.clone();
     let place = pointer.clone();
     canvas.on_mouse_delta(move |mut dx, mut dy| {
-        captured.set(true);
         // The upper half of wParam carries the motion as two signed bytes.
         while dx != 0 || dy != 0 {
             let (x, y) = (dx.clamp(-127, 127), dy.clamp(-127, 127));
@@ -308,19 +298,16 @@ pub fn run(args: &str) {
             dy -= y;
         }
     });
-    let captured = relative.clone();
     canvas.on_mouse_move(move |x, y| {
-        captured.set(false);
         motion.set(Some(xy(x, y)));
         surface.push(WM_MOUSEMOVE, button_flag(BUTTON.load(Ordering::Relaxed)), xy(x, y))
     });
-    let position = pointer.clone();
     canvas.on_wheel(move |notches| {
-        wheel.set(!relative.get());
+        let (x, y, _) = canvas.get_mouse();
         let delta = notches.saturating_mul(120).clamp(-32640, 32640);
         if delta != 0 {
             let state = button_flag(BUTTON.load(Ordering::Relaxed));
-            surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, position.get().unwrap_or(0));
+            surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, wheel_at(x, y));
         }
     });
     let key_released = key_event.clone();

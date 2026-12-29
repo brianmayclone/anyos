@@ -23,7 +23,7 @@ static uintptr_t ending_parent(const Owner *o) { return o->info.style & 0x400000
 void wxe_parent_changed(uintptr_t h, uintptr_t parent) {
     enter();
     Owner *o = find_window(h);
-    if (o) o->info.parent = parent;
+    if (o) o->info.parent = parent, o->drawn = ++highest_layer;
     leave();
 }
 #else
