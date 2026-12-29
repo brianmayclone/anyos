@@ -226,8 +226,34 @@ sources as for 64-bit programs. LLVM is not needed. Finished builds are kept in
 `tests/graphics/windows_d3d11_shaders.c` checks compute shaders, depth, four samples per
 pixel and memory that is released while commands still use it. The line to build it is
 at its top.
-`tests/graphics/windows_d3d11_limits.c` uses all addresses of the process and gives them
-back, and with `quit` it ends in the middle of its work.
+The [PE32 allocation probe](../../tests/graphics/windows_d3d11_limits.c) checks recovery
+on the same device after a failed allocation or map (#2373). Build it with MinGW.
+
+```sh
+i686-w64-mingw32-gcc-posix -Os -static -s -Wall -Wextra -Werror -o limit32.exe tests/graphics/windows_d3d11_limits.c -ld3d11
+```
+
+Place the program in `C:\t` and run `wxe setup`. In the same guest, run
+`wxe run c:/t/limit32.exe quit` followed by `wxe run c:/t/limit32.exe full`.
+The first process submits 60 copies from six 64 MiB buffers to another
+64 MiB buffer, flushes and terminates without an explicit release or fence.
+The second process allocates and maps 64 MiB buffers until `E_OUTOFMEMORY`.
+After releasing them it uploads a fresh 1 MiB pattern, copies it to a staging
+buffer and checks every word. It repeats this three times on the same device,
+changing the pattern each time. Check the debug output for three recovery
+lines and `D3D11LIMIT PASS`, and both process exits for zero.
+
+On 29 December 2026 both software Venus and VGA guests on base
+`22acbee0c433` (0.6.7900) passed that sequence. Each round reached
+1,664 MiB before error `8007000e` and verified 1,048,576 bytes afterwards.
+Both overlays matched the [published WXE files](../../tests/graphics/wxe-venus-wakeup.md)
+from `3c4ba1bc25` and the executable SHA-256
+`858837cf0cac23b51e9b7034d6bcbcf6e24e17bf8364f097944e06d0aaa04223`.
+Both loaded the SysWOW64 D3D11 and Vulkan providers. Earlier attempts
+stopped at an interrupted console message before starting the second process.
+Desktop stalls were logged in both final guests. This checks data integrity,
+not responsiveness, completion of the first process's copies or full reclamation
+of host memory.
 
 DXVK itself ends the program when `Map` finds no more memory. `dxvk-memory.patch` changes
 this for 32-bit programs, because their addresses run out first: creating a buffer or a
