@@ -1,0 +1,15 @@
+--- a/kernel/src/drivers/audio/hda.rs
++++ b/kernel/src/drivers/audio/hda.rs
+@@ -1197,7 +1197,12 @@
+         let mut guard = HDA.lock();
+         let state = guard.as_mut()?;
+         let mut input = state.input?;
++        let reading = level.is_none();
+         let level = input.level(state, level);
++        if reading && level.is_some() {
++            let tid = crate::task::scheduler::pinned_current_tid();
++            serial_verbose_println!("HDA gain read T{} slot={}", tid, state.corb_wp);
++        }
+         state.input = Some(input);
+         Some((if input.source() == Source::Line { 2 } else { 1 }, level?))
+     }
