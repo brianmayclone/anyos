@@ -38,6 +38,8 @@ mod split_view;
 mod list_box;
 #[path = "../libs/libanyui/src/controls/tree_view.rs"]
 mod tree_view;
+#[path = "anyui/tree_icons.rs"]
+mod tree_icon_tests;
 #[path = "anyui/tree_drop.rs"]
 mod tree_drop_tests;
 #[path = "../libs/libanyui/src/controls/timeline/mod.rs"]
@@ -263,6 +265,11 @@ mod draw {
             let offset = (y as usize + row) * s.1 as usize + x as usize;
             unsafe { std::ptr::copy_nonoverlapping(line.as_ptr(), s.0.add(offset), w as usize) }
         }
+    }
+    pub fn blit_argb_scaled(s: &Surface, x: i32, y: i32, w: u32, h: u32, from_w: u32, from_h: u32, pixels: &[u32]) {
+        let scaled: Vec<u32> = (0..h).flat_map(|row| (0..w).map(move |col| (row, col)))
+            .map(|(row, col)| pixels[(row * from_h / h * from_w + col * from_w / w) as usize]).collect();
+        blit_argb(s, x, y, w, h, &scaled);
     }
     // Predictable font metrics verify sizing without depending on the DLL.
     pub fn measure_text_ex(text: &[u8], font_id: u16, size: u16) -> (u32, u32) {

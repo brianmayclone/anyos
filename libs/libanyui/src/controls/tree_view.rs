@@ -354,6 +354,12 @@ fn recoloured_symbol(pixels: &[u32], color: u32) -> Option<Vec<u32>> {
     pixels.iter().all(same).then(|| pixels.iter().map(|p| p & 0xFF00_0000 | color).collect())
 }
 
+/// Programs hand over a symbol for 100 % or one that already has the size of
+/// the display. The first grows with the text, the second stays as it is.
+fn drawn_icon_side(given: u32, scaled: u32, room: u32) -> u32 {
+    given.max(scaled.min(room))
+}
+
 impl Control for TreeView {
     fn recolor(&mut self, change: &crate::theme::PaletteChange) {
         for node in &mut self.nodes {
@@ -471,15 +477,11 @@ impl Control for TreeView {
                     .then(|| recoloured_symbol(pixels, tc.toggle_thumb))
                     .flatten();
                 let pixels = light.as_deref().unwrap_or(pixels);
-                let icon_y = row_y + (rh - node.icon_h as i32) / 2;
-                crate::draw::blit_argb(
-                    &rows,
-                    x_offset,
-                    icon_y,
-                    node.icon_w as u32,
-                    node.icon_h as u32,
-                    pixels,
-                );
+                let (icon_w, icon_h) = (node.icon_w as u32, node.icon_h as u32);
+                let width = drawn_icon_side(icon_w, crate::theme::scale(icon_w), s_icon_size);
+                let height = drawn_icon_side(icon_h, crate::theme::scale(icon_h), s_icon_size);
+                let icon_y = row_y + (rh - height as i32) / 2;
+                crate::draw::blit_argb_scaled(&rows, x_offset, icon_y, width, height, icon_w, icon_h, pixels);
                 x_offset += s_icon_size as i32 + crate::theme::scale_i32(4);
             }
 
