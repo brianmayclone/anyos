@@ -85,6 +85,16 @@ impl Wait {
         still || now().saturating_sub(self.start) >= limit
     }
 
+    /// Whether the thread that waited for something never comes back for it: a
+    /// program can be ended at any time, also while it sleeps here. Not to be
+    /// called with a lock. Numbers of threads are used again, so one's own means
+    /// an ended thread too. Only an interrupt has the number of a living one,
+    /// and it does not sleep.
+    pub(super) fn left_by(&self, tid: u32) -> bool {
+        use crate::task::scheduler::{current_tid, has_ended};
+        self.sleeps && (tid == current_tid() || has_ended(tid))
+    }
+
     pub(super) fn rest(&self) {
         if self.sleeps && self.passed(2) {
             crate::task::scheduler::sleep_until(get_ticks().wrapping_add(1));
@@ -122,15 +132,26 @@ impl Device {
     /// memory of the question.
     pub(super) fn ask(self, setup: &SetupPacket, data: &[u8]) -> ResultHC<Vec<u8>> {
         let mut page = Some(Page::new()?);
-        let mut wait = Wait::new();
+        let wait = Wait::new();
         // One question at a time
-        while !self.with(|ctrl, idx| ctrl.begin(idx, setup, data, &mut page))? {
-            if wait.passed(2 * ANSWER_MS) {
+        while let Some(asker) = self.with(|ctrl, idx| ctrl.begin(idx, setup, data, &mut page))? {
+            if wait.left_by(asker) {
+                if self.with(|ctrl, idx| Ok(ctrl.inherit(idx, asker)))? {
+                    // Its answer is for nobody.
+                    let _ = self.answer();
+                }
+            } else if wait.passed(2 * ANSWER_MS) {
                 return Err("xHCI: control endpoint busy");
+            } else {
+                wait.rest();
             }
-            wait.rest();
         }
-        wait = Wait::new();
+        self.answer()
+    }
+
+    /// Wait for the end of the question that this thread began or inherited.
+    fn answer(self) -> ResultHC<Vec<u8>> {
+        let wait = Wait::new();
         loop {
             let end = self.with(|ctrl, idx| {
                 ctrl.attend()?;
@@ -303,16 +324,17 @@ impl XhciController {
         rd32(self.op_base, portsc_off(self.slots[idx].path.root)) & PORTSC_CCS == 0
     }
 
-    /// False while another question is open.
-    fn begin(&mut self, idx: usize, setup: &SetupPacket, data: &[u8], page: &mut Option<Page>) -> ResultHC<bool> {
+    /// The thread whose question is still open, if there is one. Then nothing
+    /// was begun.
+    fn begin(&mut self, idx: usize, setup: &SetupPacket, data: &[u8], page: &mut Option<Page>) -> ResultHC<Option<u32>> {
         let bytes = setup.w_length as usize;
         let from_device = setup.bm_request_type & DIR_DEVICE_TO_HOST != 0;
         if bytes > 4096 || (!from_device && data.len() != bytes) || (from_device && !data.is_empty()) {
             return Err("xHCI: unsupported control data stage");
         }
         let slot = &mut self.slots[idx];
-        if slot.question.is_some() {
-            return Ok(false);
+        if let Some((_, _, asker)) = &slot.question {
+            return Ok(Some(*asker));
         }
         let own = page.take().ok_or("xHCI: no memory for the question")?;
         unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), own.ptr(), data.len()) };
@@ -321,15 +343,24 @@ impl XhciController {
         let mut entries = [0; 3];
         ring.entries(&mut entries[..count]);
         ring.submit(&td[..count]);
-        slot.question = Some((Question::new(&entries[..count], bytes), own));
+        slot.question = Some((Question::new(&entries[..count], bytes), own, crate::task::scheduler::current_tid()));
         let id = slot.id;
         self.doorbell(id, 1);
-        Ok(true)
+        Ok(None)
+    }
+
+    /// Take over a question of a thread that has ended. False if somebody did.
+    fn inherit(&mut self, idx: usize, from: u32) -> bool {
+        let Some((_, _, asker)) = self.slots[idx].question.as_mut().filter(|q| q.2 == from) else {
+            return false;
+        };
+        *asker = crate::task::scheduler::current_tid();
+        true
     }
 
     /// After an error of a question the endpoint stands still.
     pub(super) fn clear_control(&mut self, idx: usize) -> ResultHC<()> {
-        match self.slots[idx].question.as_mut().and_then(|(q, _)| q.clear()) {
+        match self.slots[idx].question.as_mut().and_then(|(q, ..)| q.clear()) {
             Some(code) => self.control_failed(idx, code).map(|_| ()),
             None => Ok(()),
         }
@@ -337,12 +368,12 @@ impl XhciController {
 
     /// The answer, if the question has ended
     fn end(&mut self, idx: usize) -> ResultHC<Option<Vec<u8>>> {
-        let (question, _) = self.slots[idx].question.as_ref().ok_or("xHCI: no question")?;
+        let (question, ..) = self.slots[idx].question.as_ref().ok_or("xHCI: no question")?;
         let Some(end) = question.end() else {
             return Ok(None);
         };
         let cleared = self.clear_control(idx);
-        let Some((_, page)) = self.slots[idx].question.take() else {
+        let Some((_, page, _)) = self.slots[idx].question.take() else {
             return Ok(None);
         };
         cleared?;

@@ -2,9 +2,10 @@
 //! USB printer-class bulk OUT. A persistent low DMA page is exclusively
 //! reserved during a transfer. Never hold the registry lock across I/O.
 use crate::drivers::usb::{self, UsbDevice, UsbEndpoint};
+use crate::task::scheduler::{current_tid, has_ended};
 use crate::memory::{address::PhysAddr, physical, physmap};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 
 fn endpoint(d: &UsbDevice) -> Option<UsbEndpoint> {
     let mut matching = d.interfaces.iter().filter(|i| {
@@ -37,20 +38,33 @@ pub fn list() -> Vec<u8> {
     }
     bytes
 }
-static BUSY: AtomicBool = AtomicBool::new(false);
+/// Thread that prints, 0 if nobody does
+static BUSY: AtomicU32 = AtomicU32::new(0);
 static PAGE: AtomicU64 = AtomicU64::new(0);
 static TOGGLES: [AtomicU8; 384] = [const { AtomicU8::new(0) }; 384];
 pub fn write(id: u32, data: &[u8]) -> Option<usize> {
-    if data.is_empty() || data.len() > 4096 || BUSY.swap(true, Acquire) {
+    if data.is_empty() || data.len() > 4096 {
+        return None;
+    }
+    let me = current_tid();
+    let before = BUSY.load(Acquire);
+    // A program can be ended while it prints. Numbers are used again.
+    if before != 0 && before != me && !has_ended(before)
+        || BUSY.compare_exchange(before, me, AcqRel, Relaxed).is_err()
+    {
         return None;
     }
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {
-            BUSY.store(false, Release);
+            BUSY.store(0, Release);
         }
     }
     let _guard = Guard;
+    if before != 0 {
+        // The controller may still read the page of the ended one.
+        PAGE.store(0, Relaxed);
+    }
     let devices = usb::devices();
     let mut printers = devices
         .iter()

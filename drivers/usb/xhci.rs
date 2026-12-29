@@ -297,6 +297,8 @@ struct Ring {
     rx_page: Option<Page>,
     stream_contexts: Option<Page>,
     receive: Receive,
+    /// Thread that waits for the end of a bulk transfer
+    receiver: u32,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
     video: Option<alloc::boxed::Box<camera::Packets>>,
@@ -312,6 +314,7 @@ impl Ring {
             rx_page: None,
             stream_contexts: None,
             receive: Receive::Idle,
+            receiver: 0,
             playback: None,
             capture: None,
             video: None,
@@ -378,7 +381,7 @@ struct Slot {
     /// Of the control endpoint
     packet: u16,
     context: Page,
-    question: Option<(question::Question, Page)>,
+    question: Option<(question::Question, Page, u32)>,
     endpoints: [Option<Ring>; 32],
 }
 
@@ -532,7 +535,7 @@ impl XhciController {
             let id = (event.ctrl >> 24) as u8;
             let dci = ((event.ctrl >> 16) & 31) as usize;
             let mut slot = self.slots.iter_mut().find(|s| s.id == id);
-            if let Some((question, _)) = slot.as_mut().filter(|_| dci == 1).and_then(|s| s.question.as_mut()) {
+            if let Some((question, ..)) = slot.as_mut().filter(|_| dci == 1).and_then(|s| s.question.as_mut()) {
                 question.complete(event.param, (event.status >> 24) as u8, (event.status & 0x00ff_ffff) as usize);
             }
             if let Some(ep) = slot.and_then(|slot| slot.endpoints[dci].as_mut())
@@ -618,7 +621,7 @@ impl XhciController {
     }
 
     fn transfer(&mut self, idx: usize, dci: usize, td: &[Trb], len: usize) -> ResultHC<usize> {
-        let open = |c: &Self| dci == 1 && c.slots[idx].question.as_ref().is_some_and(|(q, _)| q.end().is_none());
+        let open = |c: &Self| dci == 1 && c.slots[idx].question.as_ref().is_some_and(|(q, ..)| q.end().is_none());
         if !self.wait_until(talk::LOCKED_MS, |c| c.halted || !open(c)) {
             return Err("xHCI: control endpoint busy");
         }
@@ -999,14 +1002,20 @@ impl talk::Device {
 
     fn part(self, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
         let dci = endpoint_dci(ep)?;
-        self.with(|ctrl, idx| {
+        let me = crate::task::scheduler::current_tid();
+        let wait = talk::Wait::new();
+        let limit = if wait.sleeps { limit } else { limit.min(5000) };
+        let begin = || self.with(|ctrl, idx| {
             let slot = &mut ctrl.slots[idx];
             let id = slot.id;
             let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
             if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some()
-                || ring.lent.is_some() || !matches!(ring.receive, Receive::Idle)
+                || ring.lent.is_some()
             {
                 return Err("bulk endpoint unavailable");
+            }
+            if ring.receive != Receive::Idle {
+                return Ok(Some(ring.receiver));
             }
             let stream = u32::from(ring.stream_contexts.is_some());
             let trb = ring.submit(&[Trb {
@@ -1015,11 +1024,32 @@ impl talk::Device {
                 ctrl: TRB_NORMAL << 10 | TRB_IOC | if ep & 0x80 != 0 { TRB_ISP } else { 0 },
             }]);
             ring.receive = Receive::Waiting { trb, bytes: len };
+            ring.receiver = me;
             ctrl.doorbell(id, dci as u32 | stream << 16);
-            Ok(())
-        })?;
+            Ok(None)
+        });
+        while let Some(receiver) = begin()? {
+            let inherited = wait.left_by(receiver) && self.with(|ctrl, idx| {
+                let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+                let still = ring.receive != Receive::Idle && ring.receiver == receiver;
+                if still {
+                    ring.receiver = me;
+                }
+                Ok(still)
+            })?;
+            if !inherited {
+                return Err("bulk endpoint unavailable");
+            }
+            // A program ended in the middle of it. Its memory stays taken, and
+            // what arrived is for nobody.
+            let _ = self.part_end(dci, limit);
+        }
+        self.part_end(dci, limit)
+    }
+
+    /// Wait for the end of the transfer that this thread began or inherited.
+    fn part_end(self, dci: usize, limit: u64) -> ResultHC<usize> {
         let wait = talk::Wait::new();
-        let limit = if wait.sleeps { limit } else { limit.min(5000) };
         loop {
             let got = self.with(|ctrl, idx| {
                 ctrl.attend()?;
