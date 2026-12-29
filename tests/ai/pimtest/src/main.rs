@@ -5,12 +5,18 @@
 anyos_std::entry!(main);
 #[path = "../../../../apps/anymail/src/applog.rs"]
 mod applog;
-#[path = "../../../../apps/anymail/src/mail/mod.rs"]
-mod mail;
+#[path = "../../../../apps/anymail/src/mail"]
+mod mail {
+    pub mod base64;
+    pub mod message;
+    pub mod rfc2822;
+}
 #[path = "../../../../apps/anymail/src/storage/maildir.rs"]
 mod maildir;
 #[path = "../../../../apps/anymail/src/storage/schema.rs"]
 mod storage;
+const PREVIEW: &str = "Änderung für heute";
+
 fn seed() -> u32 {
     let s = storage::schema();
     if s.read_string("config/accounts/0/email").as_deref() != Some("demo@example.invalid")
@@ -57,13 +63,21 @@ fn seed() -> u32 {
             "Das Treffen beginnt um 14 Uhr. Wir sehen uns im Raum Nord.",
             1,
         ),
+        (
+            4,
+            "archiv",
+            "Deleted",
+            "Excluded from recent mail",
+            mail::message::FLAG_DELETED,
+        ),
     ] {
         let mut m = mail::message::MessageSummary::new();
         m.uid = uid;
         m.flags = flags;
         m.from.address = alloc::format!("{from}@example.invalid");
         m.subject = subject.into();
-        m.preview = body.into();
+        // Distinguish the cached preview from the complete message on disk.
+        m.preview = if uid == 3 { PREVIEW } else { body }.into();
         m.date = alloc::format!("2026-12-18 1{uid}:00:00 +0100");
         let raw=alloc::format!("From: {}\r\nTo: demo@example.invalid\r\nDate: Fri, 18 Dec 2026 1{uid}:00:00 +0100\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n{body}\r\n",m.from.address);
         let path = maildir::message_path(&base, id, "INBOX", uid);
@@ -74,10 +88,10 @@ fn seed() -> u32 {
         msgs.push(m);
     }
     maildir::save_index(&idx, &msgs);
-    if maildir::load_index(&idx).len() != 3 {
+    if maildir::load_index(&idx).len() != 4 {
         return 6;
     }
-    anyos_std::println!("mailfixture: 3 cached messages verified");
+    anyos_std::println!("mailfixture: 4 cached messages verified");
     0
 }
 use anyos_std::{json::Value, println, process};
@@ -208,12 +222,23 @@ fn run() -> Check<()> {
         return Err("seed");
     }
     let rows = call(&mut c, "mail_recent", recent())?;
-    if rows[0]["subject"].as_str() != Some("Termin verschoben")
+    if !rows.as_array().is_some_and(|a| a.len() == 3)
+        || rows[0]["subject"].as_str() != Some("Termin verschoben")
         || rows[1]["unread"].as_bool() != Some(true)
         || rows[2]["important"].as_bool() != Some(true)
     {
         return Err("cache mismatch");
     }
+    // The newest entry is marked deleted. Filter before applying the limit.
+    let one = call(&mut c, "mail_recent", object([("limit", int(1))]))?;
+    if !one.as_array().is_some_and(|a| a.len() == 1)
+        || one[0]["id"].as_str() != Some("1e7032a6:INBOX:3")
+        || one[0]["body"].as_str() != Some(PREVIEW)
+        || rows[0]["body"].as_str() != Some(PREVIEW)
+    {
+        return Err("limited preview mismatch");
+    }
+    println!("pim: cached preview and limit verified");
     let ack = call(
         &mut c,
         "mail_show_message",
