@@ -8,6 +8,8 @@ static SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static DISPATCH_STARTED: OnceLock<Barrier> = OnceLock::new();
 static CONTROL_STARTED: OnceLock<Barrier> = OnceLock::new();
 static ENDED: std::sync::LazyLock<Barrier> = std::sync::LazyLock::new(|| Barrier::new(2));
+static SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ASKED: std::sync::LazyLock<Barrier> = std::sync::LazyLock::new(|| Barrier::new(2));
 static NUMBERS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 const STREAM: u16 = 20_000;
 static CONTROL_RELEASE: OnceLock<Barrier> = OnceLock::new();
@@ -22,6 +24,12 @@ mod sync {
             }
             pub fn lock(&self) -> MutexGuard<'_, T> {
                 self.0.lock().unwrap()
+            }
+            pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+                self.0.try_lock().ok()
+            }
+            pub fn is_locked(&self) -> bool {
+                self.try_lock().is_none()
             }
         }
     }
@@ -52,6 +60,11 @@ mod drivers {
         pub fn refresh_primary_identity() {}
         pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
             out.append(&mut crate::IN.lock().unwrap());
+            if crate::SLOW.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                // The adapter takes long, after it was asked for its frames.
+                crate::ASKED.wait();
+                crate::ASKED.wait();
+            }
         }
         pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {}
     }
@@ -196,4 +209,52 @@ fn polling_reentry_and_concurrent_handoff() {
     assert_eq!(SEEN.lock().unwrap().last(), Some(&12));
     assert!(primary_rx::switch_idle(|| true));
     assert!(!primary_rx::poll_as_worker());
+
+    // An adapter that takes long only holds up the one who asks it. A frame
+    // that somebody else came for meanwhile still arrives, without a further
+    // look at the adapter.
+    SEEN.lock().unwrap().clear();
+    SLOW.store(true, std::sync::atomic::Ordering::SeqCst);
+    let slow = std::thread::spawn(primary_rx::poll_primary_rx);
+    ASKED.wait();
+    IN.lock().unwrap().push(vec![13]);
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send((primary_rx::poll_primary_rx(), primary_rx::state())));
+    let other = wait.recv_timeout(std::time::Duration::from_secs(5));
+    ASKED.wait();
+    assert_eq!(other, Ok((false, (false, 0))), "the second CPU waits for the adapter");
+    assert!(slow.join().unwrap());
+    assert_eq!(*SEEN.lock().unwrap(), [13]);
+    assert!(primary_rx::switch_idle(|| true));
+
+    // Many at once: when all have left and the worker rests, nothing is left
+    // at the adapter, and the frames of each came in order.
+    for _ in 0..20 {
+        SEEN.lock().unwrap().clear();
+        std::thread::scope(|scope| {
+            for who in 0..4 {
+                scope.spawn(move || {
+                    task::scheduler::TID.set(100 + who as u32);
+                    for n in 0..50 {
+                        IN.lock().unwrap().push(vec![20 + who * 50 + n]);
+                        primary_rx::poll_primary_rx();
+                    }
+                });
+            }
+        });
+        task::scheduler::TID.set(90);
+        while {
+            primary_rx::rest(0);
+            !task::scheduler::ASLEEP.take()
+        } {
+            primary_rx::poll_as_worker();
+        }
+        assert!(IN.lock().unwrap().is_empty());
+        let seen = SEEN.lock().unwrap();
+        assert_eq!(seen.len(), 200);
+        for who in 0..4 {
+            let own = seen.iter().copied().filter(|n| (n - 20) / 50 == who);
+            assert!(own.eq((0..50).map(|n| 20 + who * 50 + n)));
+        }
+    }
 }

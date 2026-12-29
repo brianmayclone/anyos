@@ -36,6 +36,12 @@ mod sync {
             pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
                 self.0.try_lock().expect("recursive driver lock")
             }
+            pub fn try_lock(&self) -> Option<std::sync::MutexGuard<'_, T>> {
+                self.0.try_lock().ok()
+            }
+            pub fn is_locked(&self) -> bool {
+                self.try_lock().is_none()
+            }
         }
     }
 }

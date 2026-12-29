@@ -11,12 +11,16 @@
 //! It can also be an interrupt, on top of any thread. While frames keep
 //! coming, that CPU would do nothing else, not even count time. So whoever
 //! polls delivers a limited number, and the worker goes on with the rest.
+//!
+//! An adapter can take long to hand out its frames. Only one CPU asks at a
+//! time, and the others do not wait for it: they leave a note, and it asks
+//! once more. The queue itself is only locked for moments.
 
 use super::ethernet;
 use crate::sync::spinlock::Spinlock;
 use crate::task::scheduler::{self, current_tid};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 struct RxQueue {
     /// Thread that delivers, or that an interrupt delivers on top of
@@ -26,8 +30,11 @@ struct RxQueue {
     /// The same for replies of neighbours during a delivery
     control: Vec<u32>,
     pending: Vec<Received>,
-    /// Kept for its memory
+}
+/// Lists that are kept for their memory
+struct Fetch {
     batch: Vec<Vec<u8>>,
+    frames: Vec<Received>,
 }
 /// A frame, and the adapter unless it was the preferred one
 type Received = (Option<[u8; 6]>, Vec<u8>);
@@ -37,8 +44,15 @@ static RX: Spinlock<RxQueue> = Spinlock::new(RxQueue {
     handed: false,
     control: Vec::new(),
     pending: Vec::new(),
-    batch: Vec::new(),
 });
+/// Held while the adapters are asked, and until their frames are in the
+/// queue, which keeps the order. Always taken before the queue. A thread
+/// that holds it cannot be ended.
+static FETCH: Spinlock<Fetch> = Spinlock::new(Fetch { batch: Vec::new(), frames: Vec::new() });
+/// Somebody wanted to ask while another CPU did.
+static AGAIN: AtomicBool = AtomicBool::new(false);
+/// How often one caller asks again for others
+const ROUNDS: usize = 4;
 
 // Keep the software backlog bounded like the VirtIO receive queue.
 const MAX_PENDING: usize = 2048;
@@ -56,7 +70,7 @@ pub(super) fn become_worker() {
 pub(super) fn rest(until: u32) {
     {
         let rx = RX.lock();
-        if rx.handed {
+        if rx.handed || AGAIN.load(Ordering::SeqCst) {
             return;
         }
         // Still under the lock, so that nobody hands over in between.
@@ -82,21 +96,51 @@ pub(super) fn poll_as_worker() -> bool {
     poll(true)
 }
 fn poll(as_worker: bool) -> bool {
+    let mut found = false;
+    for _ in 0..ROUNDS {
+        // Before the attempt: whoever holds the lock now looks at it later.
+        AGAIN.store(true, Ordering::SeqCst);
+        found |= poll_once(as_worker);
+        // Taken by us, and nobody came since, or somebody else asks now.
+        if !AGAIN.load(Ordering::SeqCst) || FETCH.is_locked() {
+            return found;
+        }
+    }
+    wake_worker(as_worker);
+    found
+}
+fn wake_worker(as_worker: bool) {
+    let worker = WORKER.load(Ordering::Acquire);
+    if worker != 0 && !as_worker && !scheduler::try_wake_thread(worker) {
+        scheduler::deferred_wake(worker);
+    }
+}
+fn poll_once(as_worker: bool) -> bool {
     let mut packets = {
+        let mut fetch = FETCH.try_lock();
+        if let Some(fetch) = &mut fetch {
+            AGAIN.store(false, Ordering::SeqCst);
+            {
+                let rx = RX.lock();
+                if (rx.dispatcher.is_none() || as_worker && rx.handed) && rx.control.is_empty() {
+                    crate::drivers::network::refresh_primary_identity();
+                }
+            }
+            let Fetch { batch, frames } = &mut **fetch;
+            crate::drivers::network::poll_rx_into(batch);
+            frames.extend(batch.drain(..).map(|frame| (None, frame)));
+            crate::drivers::network::poll_others(|mac, more| {
+                frames.extend(more.drain(..).map(|frame| (Some(mac), frame)));
+            });
+        }
         let mut rx = RX.lock();
         if as_worker && core::mem::take(&mut rx.handed) {
             rx.dispatcher = None;
         }
-        if rx.dispatcher.is_none() && rx.control.is_empty() {
-            crate::drivers::network::refresh_primary_identity();
-        }
         let first = rx.pending.len();
-        let RxQueue { pending, batch, .. } = &mut *rx;
-        crate::drivers::network::poll_rx_into(batch);
-        pending.extend(batch.drain(..).map(|frame| (None, frame)));
-        crate::drivers::network::poll_others(|mac, frames| {
-            pending.extend(frames.drain(..).map(|frame| (Some(mac), frame)));
-        });
+        if let Some(fetch) = &mut fetch {
+            rx.pending.append(&mut fetch.frames);
+        }
         // Frames can be left from a dispatcher that has ended.
         if first == rx.pending.len() && (first == 0 || rx.dispatcher.is_some()) {
             return false;
@@ -110,6 +154,7 @@ fn poll(as_worker: bool) -> bool {
             rx.pending.truncate(MAX_PENDING);
             rx.control.push(me);
             drop(rx);
+            drop(fetch);
             for (at, frame) in control {
                 ethernet::handle_frame_at(&frame, at);
             }
@@ -150,9 +195,7 @@ fn poll(as_worker: bool) -> bool {
             rx.dispatcher = Some(worker);
             rx.handed = true;
             drop(rx);
-            if !as_worker && !scheduler::try_wake_thread(worker) {
-                scheduler::deferred_wake(worker);
-            }
+            wake_worker(as_worker);
             return true;
         }
         core::mem::swap(&mut packets, &mut rx.pending);
@@ -167,6 +210,8 @@ pub(super) fn state() -> (bool, usize) {
 
 /// Hold the dispatcher idle throughout the network identity change.
 pub(crate) fn switch_idle(f: impl FnOnce() -> bool) -> bool {
+    // Frames on their way to the queue belong to the present identity.
+    let _fetch = FETCH.lock();
     let rx = RX.lock();
     if rx.dispatcher.is_some() || !rx.control.is_empty() || !rx.pending.is_empty() {
         return false;
