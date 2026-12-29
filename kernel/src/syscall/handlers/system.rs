@@ -1276,7 +1276,7 @@ pub(crate) fn reboot_now() -> ! {
 }
 
 /// SYS_SET_SERIAL_VERBOSE (283): Enable or disable verbose serial output.
-/// 0/1 toggle verbosity, 3 enables WXE details and verbose output, 4 ends WXE details.
+/// 0 disables both, 1 enables verbosity, 3 enables both, 4 ends WXE details.
 /// 2 = only ask: returns 1 while it is enabled. Otherwise returns 0 on success.
 pub fn sys_set_serial_verbose(enable: u32) -> u32 {
     if enable == 2 {
@@ -1285,7 +1285,7 @@ pub fn sys_set_serial_verbose(enable: u32) -> u32 {
     if !super::authorization::existing_right() {
         return u32::MAX;
     }
-    if matches!(enable, 3 | 4) {
+    if matches!(enable, 0 | 3 | 4) {
         crate::boot::WXE_TRACE.store(enable == 3, core::sync::atomic::Ordering::Relaxed);
         if enable == 4 { return 0; }
     }
