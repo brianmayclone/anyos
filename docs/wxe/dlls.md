@@ -4,6 +4,31 @@ Windows console programs normally call Win32 APIs exported from DLLs, not raw
 kernel syscalls. WXE therefore needs real PE DLLs in the WXE root and a clear
 routing rule from those DLLs down to the anyOS kernel.
 
+## Truncated executable paths
+
+On 29 December 2026 the offline anyOS 0.6.8213 guest at `74d217130575`
+ran both programs built by `tests/compat/build-pe-module-path.sh DIRECTORY`.
+They query the main executable by both a null handle and its image base,
+using an ASCII path. For each capacity from one through the full length
+plus one, both APIs returned the expected length, copied the expected
+prefix, terminated it and preserved the guard beyond the buffer.
+
+| Program | GetModuleFileNameA on truncation | GetModuleFileNameW on truncation | Exit |
+| --- | --- | --- | --- |
+| PE32 | 122 | retained 702 | 170 |
+| PE32+ | retained 701 | retained 702 | 255 |
+
+Each four-bit group records retained errors for A and W at capacity one
+(bits 0 and 1) and at larger short capacities (bits 2 and 3). The upper
+group covers the explicit image base. The expected exit is zero (#2605).
+At capacity one the wide call returned one with only a NUL in the buffer.
+A caller retrying only on error 122 can therefore accept an empty path.
+
+The kernel's `module_filename_of` truncates and returns the smaller of
+length and capacity without setting the error. PE32 `ansi_kernel32.c`
+sets 122 in its own conversion path. The probe did not trace The Powder
+Toy (#2584), test arbitrary DLL handles or exercise shell activation.
+
 ## Retained window DC and BitBlt
 
 On 29 December 2026 an offline anyOS 0.6.8213 guest at `74d217130575`

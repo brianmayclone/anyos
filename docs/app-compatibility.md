@@ -279,6 +279,8 @@ run on physical hardware.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
+On anyOS 0.6.8213 [short executable path buffers](wxe/dlls.md#truncated-executable-paths) left the previous error in place for GetModuleFileNameW on both widths and GetModuleFileNameA on PE32+. PE32 A reported error 122 (#2605).
+
 The [retained DC test](wxe/dlls.md#retained-window-dc-and-bitblt) on anyOS 0.6.8213 showed a dark window on PE32 and PE32+ until `ReleaseDC`. With `GdiFlush` both copies appeared at the capture points. The ClassiCube cause remains open (#1406).
 
 The [WinMM error text probe](wxe/dlls.md#winmm-output-error-messages)
