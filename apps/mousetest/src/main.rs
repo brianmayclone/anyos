@@ -29,8 +29,7 @@ anyos_std::entry!(main);
 
 const WIN_W: u32 = 800;
 const WIN_H: u32 = 600;
-const WIN_INITIAL_X: i32 = 100;
-const WIN_INITIAL_Y: i32 = 100;
+const STATUS_H: u32 = 36;
 
 const COL_CROSSHAIR: u32 = 0xFF0A84FF;
 const COL_TRAIL: u32 = 0xFF80B0FF;
@@ -43,8 +42,6 @@ struct ClickInfo {
 
 struct AppState {
     canvas: ui::Canvas,
-    canvas_w: u32,
-    canvas_h: u32,
 
     /// Last cursor position in canvas-local coords.
     cur_x: i32,
@@ -133,8 +130,8 @@ fn render_grid() {
     canvas.clear(ui::theme::colors().card_bg);
 
     // Grid: minor 25 px, major 100 px.
-    let cw = s.canvas_w as i32;
-    let ch = s.canvas_h as i32;
+    let (width, height) = canvas.get_size();
+    let (cw, ch) = (width as i32, height as i32);
     let mut x = 0i32;
     while x <= cw {
         let col = if x % 100 == 0 {
@@ -159,7 +156,7 @@ fn render_grid() {
     // Coordinate labels on major lines.
     let mut x = 0i32;
     while x <= cw {
-        if x > 0 && x < cw {
+        if x > 0 && x + 24 <= cw {
             let label = format!("{}", x);
             canvas.draw_text(x + 2, 2, ui::theme::colors().text_secondary, 0, 10, &label);
         }
@@ -167,7 +164,7 @@ fn render_grid() {
     }
     let mut y = 0i32;
     while y <= ch {
-        if y > 0 && y < ch {
+        if y > 0 && y + 14 <= ch {
             let label = format!("{}", y);
             canvas.draw_text(2, y + 2, ui::theme::colors().text_secondary, 0, 10, &label);
         }
@@ -413,8 +410,18 @@ fn main() {
     }
     anyos_std::i18n::init();
 
+    let (_, _, area_w, area_h) = ui::work_area();
+    let width = area_w.saturating_sub(24).clamp(456, WIN_W);
+    let height = area_h.saturating_sub(44).clamp(200, WIN_H);
+    let right = width / 2 + 6;
+    let column = width / 2 - 22;
+    let hint_text = anyos_std::i18n::t(
+        "Move / click / scroll over the grid below. Positions are logged to serial every second.",
+    );
+    let wrap = ui::measure_text(hint_text, 0, 11).0 > width - 32;
+    let info_h = if wrap { 112 } else { 96 };
     let win = ui::Window::new_with_flags(
-        anyos_std::i18n::t("Mouse Test"), WIN_INITIAL_X, WIN_INITIAL_Y, WIN_W, WIN_H,
+        anyos_std::i18n::t("Mouse Test"), -1, -1, width, height,
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
     win.set_color(ui::theme::colors().window_bg);
@@ -422,52 +429,50 @@ fn main() {
     // ── Top info card ─────────────────────────────────────────
     let info = ui::View::new();
     info.set_dock(ui::DOCK_TOP);
-    info.set_size(WIN_W, 96);
+    info.set_size(width, info_h);
     info.set_color(ui::theme::colors().toolbar_bg);
     info.set_padding(12, 8, 12, 8);
 
     let lbl_win_pos = ui::Label::new(anyos_std::i18n::t("Window pos: (?, ?)"));
     lbl_win_pos.set_position(16, 8);
-    lbl_win_pos.set_size(380, 18);
+    lbl_win_pos.set_size(column, 18);
     lbl_win_pos.set_text_color(ui::theme::colors().text);
     info.add(&lbl_win_pos);
 
     let lbl_win_size = ui::Label::new(anyos_std::i18n::t("Window size: ? x ?"));
-    lbl_win_size.set_position(406, 8);
-    lbl_win_size.set_size(380, 18);
+    lbl_win_size.set_position(right as i32, 8);
+    lbl_win_size.set_size(column, 18);
     lbl_win_size.set_text_color(ui::theme::colors().text);
     info.add(&lbl_win_size);
 
     let lbl_canvas_pos = ui::Label::new(anyos_std::i18n::t("Canvas-local: (?, ?)"));
     lbl_canvas_pos.set_position(16, 30);
-    lbl_canvas_pos.set_size(380, 18);
+    lbl_canvas_pos.set_size(column, 18);
     lbl_canvas_pos.set_text_color(ui::theme::colors().text);
     info.add(&lbl_canvas_pos);
 
     let lbl_desktop_pos = ui::Label::new(anyos_std::i18n::t("Desktop: (?, ?)"));
-    lbl_desktop_pos.set_position(406, 30);
-    lbl_desktop_pos.set_size(380, 18);
+    lbl_desktop_pos.set_position(right as i32, 30);
+    lbl_desktop_pos.set_size(column, 18);
     lbl_desktop_pos.set_text_color(ui::theme::colors().text);
     info.add(&lbl_desktop_pos);
 
     let lbl_monitor = ui::Label::new(anyos_std::i18n::t("Monitor: ?"));
     lbl_monitor.set_position(16, 52);
-    lbl_monitor.set_size(380, 18);
+    lbl_monitor.set_size(column, 18);
     lbl_monitor.set_text_color(ui::theme::colors().text);
     info.add(&lbl_monitor);
 
     let lbl_monitor_local = ui::Label::new(anyos_std::i18n::t("Monitor-local: (?, ?)"));
-    lbl_monitor_local.set_position(406, 52);
-    lbl_monitor_local.set_size(380, 18);
+    lbl_monitor_local.set_position(right as i32, 52);
+    lbl_monitor_local.set_size(column, 18);
     lbl_monitor_local.set_text_color(ui::theme::colors().text);
     info.add(&lbl_monitor_local);
 
     // Hint
-    let hint = ui::Label::new(
-        anyos_std::i18n::t("Move / click / scroll over the grid below. Positions are logged to serial every second."),
-    );
+    let hint = ui::Label::new(hint_text);
     hint.set_position(16, 78);
-    hint.set_size(WIN_W - 24, 18);
+    hint.set_size(width - 32, info_h - 78);
     hint.set_text_color(ui::theme::colors().text_secondary);
     hint.set_font_size(11);
     info.add(&hint);
@@ -477,30 +482,29 @@ fn main() {
     // ── Bottom status card ───────────────────────────────────
     let status = ui::View::new();
     status.set_dock(ui::DOCK_BOTTOM);
-    status.set_size(WIN_W, 36);
+    status.set_size(width, STATUS_H);
     status.set_color(ui::theme::colors().toolbar_bg);
     status.set_padding(12, 8, 12, 8);
 
     let lbl_button = ui::Label::new(anyos_std::i18n::t("Last: (no click)"));
     lbl_button.set_position(16, 8);
-    lbl_button.set_size(420, 20);
+    lbl_button.set_size(column, 20);
     lbl_button.set_text_color(ui::theme::colors().text);
     status.add(&lbl_button);
 
     let lbl_wheel = ui::Label::new(anyos_std::i18n::t("Wheel up: 0  down: 0"));
-    lbl_wheel.set_position(446, 8);
-    lbl_wheel.set_size(280, 20);
+    lbl_wheel.set_position(right as i32, 8);
+    lbl_wheel.set_size(column, 20);
     lbl_wheel.set_text_color(ui::theme::colors().text);
     status.add(&lbl_wheel);
 
     win.add(&status);
 
     // ── Centre canvas ────────────────────────────────────────
-    let canvas_w: u32 = WIN_W - 24;
-    let canvas_h: u32 = WIN_H - 96 - 36 - 24;
+    let canvas_w = width - 24;
+    let canvas_h = height - info_h - STATUS_H;
     let canvas = ui::Canvas::new(canvas_w, canvas_h);
     canvas.set_dock(ui::DOCK_FILL);
-    canvas.set_size(canvas_w, canvas_h);
     canvas.set_margin(12, 0, 12, 0);
     canvas.set_interactive(true);
     win.add(&canvas);
@@ -509,8 +513,6 @@ fn main() {
     unsafe {
         APP = Some(AppState {
             canvas: canvas.clone(),
-            canvas_w,
-            canvas_h,
             cur_x: -1,
             cur_y: -1,
             trail: anyos_std::Vec::with_capacity(TRAIL_LEN),

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Mouse Test fits both columns and the click and wheel counters into the desktop at startup, including at 200% on 1024×768.
+
 - Dragging a message in anyMail moves it to the folder under the pointer on release. Dropping on empty space leaves it in place (#2663).
 
 - anyMail cancels a drag if the source account, folder or selected messages change before the drop (#2660).
