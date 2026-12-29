@@ -242,12 +242,15 @@ value was absent again. When the caller had seeded `original`, the fresh
 handle still returned `second-value` (exit 102).
 
 The identical package and caller gave 102 on both clean 0.6.8685 and a
-second overlay with the private directory changes above. This fails the
-probe's restoration check. In `msi_install.h`, `shared_value` tracks
-additional claims and marks differing content without saving the old
-bytes. The transaction journal can undo a failed operation within its
-lifetime. That is separate from restoring an earlier value on successful
-uninstall. This test did not run Office or compare native Windows.
+second overlay with the private directory changes above. The first
+probe expected restoration of the old value. Microsoft's
+[RemoveRegistryValues documentation](https://learn.microsoft.com/en-us/windows/win32/msi/removeregistryvalues-action)
+instead specifies removal of the authored REG_SZ when the locally
+installed component is uninstalled.
+[Rollback](https://learn.microsoft.com/en-us/windows/win32/msi/rollback-installation)
+restores state after a failed installation. In WXE, `shared_value` in
+`msi_install.h` tracks additional claims and marks differing content
+without saving the old bytes.
 
 For a single-writer control, omit the `FirstValue` row from the WiX
 source and add `-DDIRECT_REMOVE` after `--shared` when building the
@@ -257,6 +260,16 @@ installation. Clean 0.6.8685 again returned 102. The initially absent
 value disappeared on removal, while the seeded value still read
 `second-value` through a new handle. The result therefore occurs with
 one registry writer and no reinstall.
+
+The revised single-writer probe expects removal in both cycles. It
+keeps an unrelated `Keep` value so the key stays nonempty. The package
+scheduled InstallValidate at 1400, RemoveRegistryValues at 2600 and
+WriteRegistryValues at 5000. On clean 0.6.8685 the caller confirmed
+local feature state 3 before both removals and read back `Keep`
+unchanged after each. With a seeded value it again exited 102
+(installed data remained). Exit 101 would indicate restoration of the
+old data. This run used a synthetic package. A native Windows comparison
+is still open.
 
 ## Package sessions
 

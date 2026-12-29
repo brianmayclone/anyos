@@ -7,6 +7,7 @@ typedef unsigned U;
 typedef uintptr_t H;
 #define API __declspec(dllimport)
 API U MsiInstallProductW(const W *, const W *);
+API int MsiQueryFeatureStateW(const W *, const W *);
 API U MsiConfigureProductExW(const W *, int, int, const W *);
 API long RegCreateKeyExW(H, const W *, U, void *, U, U, void *, H *, U *);
 API long RegOpenKeyExW(H, const W *, U, U, H *);
@@ -26,10 +27,10 @@ static int missing(H key) {
     return RegQueryValueExW(key, L"Marker", 0, 0, 0, &n) == 2;
 }
 
-static int matches(H key, const W *expected, U bytes) {
+static int matches(H key, const W *name, const W *expected, U bytes) {
     W value[32];
     U n = sizeof value, type = 0;
-    if (RegQueryValueExW(key, L"Marker", 0, &type, value, &n) || type != 1 || n != bytes) return 0;
+    if (RegQueryValueExW(key, name, 0, &type, value, &n) || type != 1 || n != bytes) return 0;
     for (U i = 0; i < bytes / sizeof(W); ++i)
         if (value[i] != expected[i]) return 0;
     return 1;
@@ -40,25 +41,31 @@ void mainCRTStartup(void) {
     U disposition;
     CHECK(!RegCreateKeyExW(MACHINE, path, 0, 0, 0, 0xf003f, 0, &key, &disposition));
     CHECK(disposition == 1);
+    // Keep the key nonempty even if MSI removes its last authored value.
+    static const W guard[] = L"unrelated";
+    CHECK(!RegSetValueExW(key, L"Keep", 0, 1, guard, sizeof guard));
     for (U seeded = 0; seeded <= 1; ++seeded) {
         CHECK(missing(key));
         if (seeded) {
             CHECK(!RegSetValueExW(key, L"Marker", 0, 1, original, sizeof original));
-            CHECK(matches(key, original, sizeof original));
+            CHECK(matches(key, L"Marker", original, sizeof original));
         }
         CHECK(!MsiInstallProductW(package, 0));
-        CHECK(matches(key, final, sizeof final));
+        CHECK(matches(key, L"Marker", final, sizeof final));
 #ifndef DIRECT_REMOVE
         CHECK(!MsiInstallProductW(package, 0));
-        CHECK(matches(key, final, sizeof final));
+        CHECK(matches(key, L"Marker", final, sizeof final));
 #endif
+        CHECK(MsiQueryFeatureStateW(product, L"Main") == 3);
         CHECK(!MsiConfigureProductExW(product, 0, 2, L"REMOVE=ALL"));
         CHECK(!RegCloseKey(key));
         CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
-        if (!seeded) CHECK(missing(key));
-        else if (!matches(key, original, sizeof original)) {
-            if (missing(key)) ExitProcess(101);
-            if (matches(key, final, sizeof final)) ExitProcess(102);
+        CHECK(matches(key, L"Keep", guard, sizeof guard));
+        // RemoveRegistryValues removes the authored REG_SZ on uninstall.
+        if (!missing(key)) {
+            if (!seeded) ExitProcess(100);
+            if (matches(key, L"Marker", original, sizeof original)) ExitProcess(101);
+            if (matches(key, L"Marker", final, sizeof final)) ExitProcess(102);
             ExitProcess(103);
         }
     }
