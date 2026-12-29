@@ -180,25 +180,23 @@ pub fn prepare_reply(
     String,
 ) {
     // To
-    let to = if !original.reply_to.is_empty() {
+    let mut to = if !original.reply_to.is_empty() {
         original.reply_to.clone()
     } else {
         alloc::vec![original.summary.from.clone()]
     };
 
-    // Cc (only for reply all)
-    let cc = if reply_all {
-        let mut cc_list = Vec::new();
-        for addr in &original.summary.to {
-            cc_list.push(addr.clone());
+    let mut cc = Vec::new();
+    if reply_all {
+        // Prefer the reply targets, keeping the first spelling and display name.
+        let mut seen = alloc::collections::BTreeSet::new();
+        to.retain(|addr| seen.insert(addr.address.to_ascii_lowercase()));
+        for addr in original.summary.to.iter().chain(&original.cc) {
+            if seen.insert(addr.address.to_ascii_lowercase()) {
+                cc.push(addr.clone());
+            }
         }
-        for addr in &original.cc {
-            cc_list.push(addr.clone());
-        }
-        cc_list
-    } else {
-        Vec::new()
-    };
+    }
 
     // Subject
     let subject = if original.summary.subject.starts_with("Re:")

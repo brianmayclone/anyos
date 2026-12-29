@@ -80,6 +80,39 @@ mod tests {
     }
 
     #[test]
+    fn reply_all_keeps_each_address_once_in_header_order() {
+        let full = mime::parse_message(b"From: author@example.invalid\r\n\
+            Reply-To: Team <team@example.invalid>, TEAM@example.invalid, other@example.invalid\r\n\
+            To: First <one@example.invalid>, team@example.invalid, two@example.invalid\r\n\
+            Cc: Second <ONE@example.invalid>, three@example.invalid, other@example.invalid\r\n\
+            Bcc: hidden@example.invalid\r\n\r\nHello");
+        let (to, cc, ..) = compose::prepare_reply(&full, true);
+        assert_eq!(to.len(), 2);
+        assert_eq!(to[0].name, "Team");
+        assert_eq!(to[0].address, "team@example.invalid");
+        assert_eq!(to[1].address, "other@example.invalid");
+        assert_eq!(cc.len(), 3);
+        assert_eq!(cc[0].name, "First");
+        assert_eq!(cc[0].address, "one@example.invalid");
+        assert_eq!(cc[1].address, "two@example.invalid");
+        assert_eq!(cc[2].address, "three@example.invalid");
+    }
+
+    #[test]
+    fn reply_all_excludes_the_sender_from_copies_without_reply_to() {
+        let full = mime::parse_message(b"From: author@example.invalid\r\n\
+            To: AUTHOR@example.invalid, friend@example.invalid\r\n\
+            Cc: friend@example.invalid, author@example.invalid\r\n\r\nHello");
+        let (to, cc, ..) = compose::prepare_reply(&full, true);
+        assert_eq!(to.len(), 1);
+        assert_eq!(to[0].address, "author@example.invalid");
+        assert_eq!(cc.len(), 1);
+        assert_eq!(cc[0].address, "friend@example.invalid");
+        let (_, cc, ..) = compose::prepare_reply(&full, false);
+        assert!(cc.is_empty());
+    }
+
+    #[test]
     fn blind_recipients_round_trip_in_drafts_only() {
         use rfc2822::EmailAddress;
         let from = EmailAddress::new("author@example.invalid");
