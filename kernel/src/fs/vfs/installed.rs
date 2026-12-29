@@ -19,7 +19,13 @@ fn trusted(owner: u16, mode: u16) -> bool {
 /// Only within one exFAT volume. A file with several names is refused: anyone
 /// can have given it the one that is moved here.
 pub(crate) fn rename(old: &str, new: &str, replace: bool) -> Result<(), FsError> {
-    if replace { shm::replacing(new, || rename_now(old, new, true)) } else { rename_now(old, new, false) }
+    // Another spelling of the same name replaces nothing, and who has the file
+    // open goes on with it.
+    if replace && !old.eq_ignore_ascii_case(new) {
+        shm::replacing(new, || rename_now(old, new, true))
+    } else {
+        rename_now(old, new, replace)
+    }
 }
 
 fn rename_now(old: &str, new: &str, replace: bool) -> Result<(), FsError> {

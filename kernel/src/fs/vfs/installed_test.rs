@@ -34,7 +34,7 @@ fn stays(name: &str, to: &str) -> bool {
     wait(name, to, false).is_err() && lstat(&at(name)).is_ok() && lstat(&at(to)).is_err()
 }
 
-fn cases() -> Result<[(&'static str, bool); 9], FsError> {
+fn cases() -> Result<[(&'static str, bool); 10], FsError> {
     for folder in ["temp", "program", "real"] {
         mkdir(&at(folder))?;
     }
@@ -49,7 +49,13 @@ fn cases() -> Result<[(&'static str, bool); 9], FsError> {
     create_symlink(&at("temp/way"), "../real")?;
     create_symlink(&at("temp/link"), "good")?;
     put("program/kept", UID, 0xF11)?;
+    put("program/spelling", UID, 0xF11)?;
+    let open = open_posix(&at("program/spelling"), FileFlags { write: true, ..FileFlags::READ_ONLY }, None)?;
+    let respelled = wait("program/spelling", "program/SPELLING", true).is_ok()
+        && write_back(open, b"program/changed!").is_ok() && has("program/spelling", "program/changed!");
+    close(open)?;
     Ok([
+        ("an open file with another spelling", respelled),
         ("a file that others can change", stays("temp/open", "program/a")),
         ("a file that a group can change", stays("temp/group", "program/a")),
         ("a file of a user", stays("temp/foreign", "program/a")),

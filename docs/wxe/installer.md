@@ -816,6 +816,8 @@ The list is carried out with the account `windows-setup`, not as root:
 - A move is skipped unless root or `windows-setup` owns the source, nobody else
   may change it and it has only one name. The kernel checks this under the same
   lock as the move and follows no link (`kernel/src/fs/vfs/installed.rs`).
+  Who may change the folder of the source can still put another file there that root
+  or an installation has made, such as an older version, but no content of its own.
 - A folder is only deleted if it is empty.
 
 `tests/compat/windows_pending_moves.py --wxe WXE --output NEW` checks this in
