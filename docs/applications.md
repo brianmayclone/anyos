@@ -393,7 +393,8 @@ An endless land with villages, weather and seasons, drawn through libgl
   blocks with the same materials, changes of players included. Its shape gets coarser in
   steps, and every step moves smoothly into the next. A thread of its own prepares it.
 - Antialiasing: the settings show only what the graphics card can do, with a line about the
-  effect. "Auto" takes TAA with a 3D graphics card and DLSS on NVIDIA RTX. In anyOS there
+  effect. "Auto" takes TAA with a 3D graphics card and DLSS on NVIDIA RTX,
+  and changes to FSR if the card stays below 40 pictures per second. In anyOS there
   are FXAA, TAA and FSR 1, which draws a smaller picture and makes it larger. On other
   systems and in browsers there are also SMAA and MSAA with 2, 4 or 8 samples
 - Depth of field: the distance is a little soft, more so behind something close (with a

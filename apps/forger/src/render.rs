@@ -58,6 +58,8 @@ mod trains;
 mod overall;
 #[path = "render/fsr.rs"]
 mod fsr;
+#[path = "render/strain.rs"]
+mod strain;
 #[path = "render/edges.rs"]
 mod edges;
 #[path = "render/past.rs"]
@@ -155,6 +157,8 @@ pub struct Renderer {
     raytrace_enabled: bool,
     pub traced: traced::Traced,
     pub smoothing: Smoothing,
+    /// The game chooses it, by how well the card keeps up.
+    strain: Option<strain::Strain>,
     pub focus: focus::Focus,
     /// How blurred things out of focus are, in parts of the height.
     pub blur: f32,
@@ -336,7 +340,7 @@ impl Renderer {
         match wish {
             Smoothing::Auto if self.post.is_none() => Smoothing::Fast,
             Smoothing::Auto if self.enlarges() => Smoothing::CardFine,
-            Smoothing::Auto => Smoothing::Pictures,
+            Smoothing::Auto => [Smoothing::Pictures, Smoothing::Small, Smoothing::Smaller][self.strain.map_or(0, |s| s.step) as usize],
             _ if self.can(wish) => wish,
             _ if wish.quality().is_some() => Smoothing::Pictures,
             _ => Smoothing::Fast,
@@ -502,7 +506,17 @@ impl Renderer {
         }
     }
 
+    pub fn set_smoothing(&mut self, wish: Smoothing) {
+        // Phones draw smaller pictures already.
+        let auto = wish == Smoothing::Auto && !crate::touch::on();
+        self.strain = auto.then(|| self.strain.unwrap_or_default());
+        self.smoothing = self.suits(wish);
+    }
+
     pub fn adapt_view_distance(&mut self, fps: f32) {
+        if self.strain.as_mut().is_some_and(|s| s.second(fps)) {
+            self.smoothing = self.suits(Smoothing::Auto);
+        }
         if self.sight.is_some() {
             return;
         }

@@ -147,6 +147,7 @@ impl Renderer {
             raytrace_enabled: false,
             traced: traced::Traced::new(traces),
             smoothing: crate::settings::Smoothing::Fast,
+            strain: None,
             focus: Default::default(),
             blur: 0.0,
             reader: rich.then_some(reader),
@@ -275,6 +276,7 @@ impl Renderer {
         self.set_reflections(old.raytrace_enabled);
         self.set_rays(old.traced.on);
         self.smoothing = old.smoothing;
+        self.strain = old.strain;
         self.blur = old.blur;
         self.phases.on = old.phases.on;
     }
