@@ -43,7 +43,12 @@ pub fn check(base: &str) {
         let mut row = mime::parse_headers_only(b);
         mime::parse_message(b).update_summary(&mut row);
         row.uid = 42;
-        assert!(maildir::save_index(&blocker, &[row]));
+        maildir::save_index(&blocker, &[row]);
+        let stored = maildir::load_index(&blocker);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].uid, 42);
+        assert_eq!(stored[0].subject, "Middle");
+        assert_eq!(stored[0].preview, "beta");
         {
             let db = open(base, account);
             db.exec(&alloc::format!("CREATE UNIQUE INDEX reject_middle ON {table} ({column})")).unwrap();
@@ -53,7 +58,8 @@ pub fn check(base: &str) {
         let log = session(base, account, false, &mixed);
         assert_eq!(log, "DELE 1 DELE 3 QUIT");
         assert_eq!(maildir::load_index(&index).len(), 2);
-        assert!(maildir::save_index(&blocker, &[]));
+        maildir::save_index(&blocker, &[]);
+        assert!(maildir::load_index(&blocker).is_empty());
         // Server numbers can change after QUIT. Reusing number 1 must not overwrite A.
         let retry = session(base, account, false, &[(1, "B", b, true)]);
         assert_eq!(retry, "DELE 1 QUIT");

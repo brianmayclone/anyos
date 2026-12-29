@@ -215,8 +215,13 @@ fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) -> Result<(
 
 /// Add messages to the index of a folder without rewriting the rest.
 /// The caller makes sure none of the UIDs is stored yet.
-pub fn append_index(path: &str, messages: &[MessageSummary]) -> bool {
-    messages.is_empty() || write_index(path, messages, false)
+pub fn append_index(path: &str, messages: &[MessageSummary]) {
+    let Some((base, account_id, folder)) = parse_index_path(path) else { return };
+    let Some(db) = open_db(base, account_id) else { return };
+    for msg in messages {
+        let _ = insert_summary(&db, folder, msg);
+    }
+    let _ = db.flush();
 }
 
 /// UIDs of a folder whose body is stored locally (sorted).
@@ -323,26 +328,27 @@ fn stage_message(db: &Database, folder: &str, row: &MessageSummary, raw: &[u8]) 
 }
 
 /// Save the message index for a folder.
-pub fn save_index(path: &str, messages: &[MessageSummary]) -> bool {
-    write_index(path, messages, true)
-}
+pub fn save_index(path: &str, messages: &[MessageSummary]) {
+    let Some((base, account_id, folder)) = parse_index_path(path) else {
+        return;
+    };
+    let Some(db) = open_db(base, account_id) else {
+        return;
+    };
 
-fn write_index(path: &str, messages: &[MessageSummary], replace: bool) -> bool {
-    let Some((base, account_id, folder)) = parse_index_path(path) else { return false };
-    let Some(db) = open_db(base, account_id) else { return false };
-    let saved = message_transaction(&db, || {
-        if replace {
-            for table in ["msg_head", "msg_meta"] {
-                let sql = alloc::format!("DELETE FROM {table} WHERE folder = {}", sql_text(folder));
-                if db.exec(&sql).is_err() { return false; }
-            }
-        }
-        messages.iter().all(|msg| insert_summary(&db, folder, msg).is_ok())
-    });
-    if !saved {
-        crate::applog::error("", "Mail index: failed to store message list");
+    let _ = db.exec(&alloc::format!(
+        "DELETE FROM msg_head WHERE folder = {}",
+        sql_text(folder)
+    ));
+    let _ = db.exec(&alloc::format!(
+        "DELETE FROM msg_meta WHERE folder = {}",
+        sql_text(folder)
+    ));
+
+    for msg in messages {
+        let _ = insert_summary(&db, folder, msg);
     }
-    saved
+    let _ = db.flush();
 }
 
 /// Save a raw message to disk.
