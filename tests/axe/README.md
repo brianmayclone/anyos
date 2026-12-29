@@ -42,7 +42,13 @@ the Store can replace a placeholder after the search.
 On `20e7df3e93` a standard user (UID 1000) installed Aegis Authenticator
 3.4.3, reached Welcome and closed the window with status 0. The Store
 reported successful removal. The log showed one 179 ms timeout on
-`PRIMARY_WIFI`. This run did not test vault setup or offline reinstallation.
+`PRIMARY_WIFI`. The Store run recorded `AXE_CACHE_STORED` for Aegis.
+
+A separate cold boot from the disk after removal used the same account
+with external networking disabled. `axe install com.beemdevelopment.aegis`
+reported `AXE_CACHE_HIT` and `AXE_FINDER_PUBLISHED` without a package
+download. `axe open com.beemdevelopment.aegis` showed Welcome again and
+the window closed with status 0. Neither run tested vault setup.
 
 ### 2FAS first launch on 0.6.8350 (#2218)
 
