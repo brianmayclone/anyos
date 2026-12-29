@@ -3,6 +3,7 @@
 //! goes on without them, the words always stand on the picture.
 
 use alloc::format;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use anyos_std::i18n::{self, t};
@@ -33,7 +34,7 @@ pub struct Talk {
     apart: bool,
 }
 
-fn path(who: &str, english: &str) -> alloc::string::String {
+fn path(who: &str, english: &str) -> String {
     format!("{}/{}/{:016x}.ogg", FOLDER, i18n::lang(), key(who, t(english)))
 }
 
@@ -45,6 +46,30 @@ pub fn speak(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
         a.talk.apart = long.is_some();
     }
     long
+}
+
+/// A line somebody calls out, for a while on the picture.
+pub struct Called {
+    pub who: &'static str,
+    pub words: String,
+    /// Where it leads to, never read aloud.
+    pub way: String,
+    from: u32,
+    long: u32,
+}
+
+/// Somebody calls out a line that stays as long as it is heard, and long
+/// enough to read it.
+pub fn tell(s: &mut GameState, who: &'static str, english: &str, way: String) {
+    let voice = speak(s, who, english).unwrap_or(0);
+    let words = String::from(t(english));
+    let read = 3000 + 60 * (words.chars().count() + way.chars().count()) as u32;
+    s.called = Some(Called { who, words, way, from: anyos_std::sys::uptime_ms(), long: read.max(voice + 1500) });
+}
+
+/// Whether somebody speaks now.
+pub fn heard(s: &GameState) -> bool {
+    s.sound.as_ref().is_some_and(|a| a.mixer.speech.speaks())
 }
 
 fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
@@ -109,6 +134,10 @@ fn stretch(s: &mut GameState) {
 /// Once for every picture: begin and end with the words, and decode ahead.
 pub fn tick(s: &mut GameState) {
     stretch(s);
+    let now = anyos_std::sys::uptime_ms();
+    if s.called.as_ref().is_some_and(|c| now.wrapping_sub(c.from) >= c.long) || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) {
+        s.called = None;
+    }
     let words = s.campaign.as_ref().filter(|_| s.in_world).and_then(shown);
     let Some(a) = &mut s.sound else { return };
     if a.talk.told != words {

@@ -111,6 +111,8 @@ pub struct GameSettings {
     pub weather: bool,
     /// Show the next task.
     pub tasks: bool,
+    /// People of the story help whoever gets stuck.
+    pub hints: bool,
     /// Load newer versions by itself, where the game can.
     pub updates: bool,
     /// Steps of the introduction that are over, one bit each.
@@ -148,6 +150,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/pace", 30),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
+    default_bool("config/hints", true),
     default_bool("config/updates", true),
     default_int("config/lessons", 0),
     default_int("config/bag_width", 0),
@@ -232,6 +235,7 @@ impl GameSettings {
             sparing: schema().read_bool("config/sparing").unwrap_or(true),
             pace: schema().read_i64("config/pace").unwrap_or(30).clamp(30, 60) as u32,
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
+            hints: schema().read_bool("config/hints").unwrap_or(true),
             updates: schema().read_bool("config/updates").unwrap_or(true),
             lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
             bag: BAG.map(|path| schema().read_i64(path).unwrap_or(0).clamp(0, 16384) as i32),
@@ -283,6 +287,9 @@ impl GameSettings {
         }
         if self.tasks != old.tasks {
             let _ = schema().write_bool("config/tasks", self.tasks);
+        }
+        if self.hints != old.hints {
+            let _ = schema().write_bool("config/hints", self.hints);
         }
         if self.updates != old.updates {
             let _ = schema().write_bool("config/updates", self.updates);

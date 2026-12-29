@@ -69,9 +69,9 @@ fn sound(tone: Tone) -> &'static [libsynth::Layer] {
 pub fn perform(s: &mut GameState, cue: Cue) {
     match cue {
         Cue::Say(who, line) => {
-            crate::session::say(s, t(&who), &wording(&line));
-            if let (Some(who), true) = (Who::named(&who), line.parts.is_empty()) {
-                crate::voices::speak(s, who.name(), &line.text);
+            match Who::named(&who) {
+                Some(who) if line.parts.is_empty() => crate::voices::tell(s, who.name(), &line.text, String::new()),
+                _ => crate::session::say(s, t(&who), &wording(&line)),
             }
         }
         // Whoever is heard with words does not mumble.
