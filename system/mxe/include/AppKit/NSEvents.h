@@ -110,6 +110,11 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 + (void)popUpContextMenu:(NSMenu *)m withEvent:(NSEvent *)e forView:(NSView *)v; + (void)popUpContextMenu:(NSMenu *)m withEvent:(NSEvent *)e forView:(NSView *)v withFont:(nullable NSFont *)f;
 - (BOOL)popUpMenuPositioningItem:(nullable NSMenuItem *)i atLocation:(NSPoint)p inView:(nullable NSView *)v;
 @end
+typedef NS_ENUM(NSInteger, NSMenuItemImageVisibility) {
+    NSMenuItemImageVisibilityAutomatic = 0,
+    NSMenuItemImageVisibilityVisible = 1,
+    NSMenuItemImageVisibilityHidden = 2,
+};
 @interface NSMenuItem : NSObject <NSCoding, NSCopying>
 + (NSMenuItem *)separatorItem;
 - (instancetype)initWithTitle:(NSString *)t action:(nullable SEL)a keyEquivalent:(NSString *)k;
@@ -122,6 +127,7 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @property (assign, nullable) NSMenu *menu;
 @property NSInteger tag;
 @property NSControlStateValue state;
+@property NSMenuItemImageVisibility preferredImageVisibility;
 @property (getter=isEnabled) BOOL enabled;
 @property (getter=isHidden) BOOL hidden;
 @property (readonly, getter=isSeparatorItem) BOOL separatorItem;
