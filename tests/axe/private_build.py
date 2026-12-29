@@ -92,10 +92,13 @@ def archives(work):
         assert package.read_bytes() == original
         package.unlink()
     # Only the compiler, not the packer, knew this name.
-    (tree / "build.prop").write_text("ro.build.user=anotherbuilder\n")
+    (tree / "build.prop").write_text("ro.build.user=anotherbuilder\nro.build.host=firstmachine\n")
+    (tree / "vendor").mkdir()
+    (tree / "vendor/build.prop").write_text("ro.build.user=secondbuilder\nro.build.host=secondmachine\n")
     with ZipFile(package, "w", ZIP_DEFLATED) as archive:
         archive.writestr("payload", "built by anotherbuilder")
     identifiers = android_private.clean(tree, source, output)
+    assert {"anotherbuilder", "secondbuilder", "firstmachine", "secondmachine"} <= set(identifiers.values())
     expect_rejection(tree, identifiers)
     package.unlink()
     # Other stages can add files after cleaning, including license texts.
@@ -104,10 +107,22 @@ def archives(work):
     expect_rejection(work)
 
 
+def directory_names(work):
+    part = work / "jdoe/part"
+    (part / "data").write_text("ordinary content")
+    android_private.check(part)
+    private = part / "vendor/Oak7"
+    private.mkdir(parents=True)
+    expect_rejection(part)
+    (private / "data").write_text("ordinary content")
+    expect_rejection(part)
+
+
 with tempfile.TemporaryDirectory() as folder, patch.object(check_private, "private_words", return_value=WORDS):
     root = Path(folder)
     # The packer and compiler can run under different accounts. Equal-length
     # source paths should produce identical bytes without moving ELF strings.
     assert stage(root, "jdoe", "oak7") == stage(root, "jroe", "elm8")
+    directory_names(root)
     archives(root)
 print("Android build privacy: PASS")

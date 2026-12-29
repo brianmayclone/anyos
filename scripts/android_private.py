@@ -42,7 +42,7 @@ def clean(tree, source, output):
                     if key in PROPERTIES and value and value != PROPERTIES[key]:
                         word = value.decode()
                         if len(word) >= 4 and word.lower() not in check_private.COMMON and word not in words.values():
-                            words[key.decode()] = word
+                            words[f"{key.decode()} {len(words)}"] = word
             result = text(data, prefixes, path.name == "build.prop")
         if result != data:
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
@@ -74,7 +74,12 @@ def check(folder, words=None):
         words = check_private.private_words().copy()
     if not words:
         raise RuntimeError("No build identifiers to check")
+    wanted = check_private.patterns(words)
     for path in folder.rglob("*"):
+        # Only the path inside the part is published. Include empty directories.
+        relative = os.fsencode(path.relative_to(folder))
+        if any(pattern.search(relative) for _, pattern in wanted):
+            raise RuntimeError("Android contains a private path name")
         if path.is_symlink() or path.suffix.lower() not in PACKAGES or not path.is_file():
             continue
         # The general checker skips unreadable archives. Here they must be readable.
