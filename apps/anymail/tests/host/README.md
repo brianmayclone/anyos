@@ -78,6 +78,20 @@ outgoing MIME representations without opening a connection.
    Repeat with a long German subject in both themes and at 100%, 150%
    and 200% scale.
 
+### Sample mailboxes in an offline guest
+
+For the first-run check, start anyMail in a fresh profile and choose
+the local sample inbox. Open Lena Vogt’s message and save its schedule.
+Compare the saved bytes with the German or English fixture in
+`sample_mail.rs`. Reopen the same profile to check that the original
+language and message IDs survive a change of desktop language.
+
+The older reader checks below use the separate language fixture.
+Use a legacy test profile or start `testmaild` without arguments in a
+disposable guest before adding the test account. Keep that guest separate
+from first-run tests. The three historical messages exercise inline PNGs,
+apostrophes, accented characters and attachment handling.
+
 ### Reader zoom and PDF output in an offline guest
 
 Use the local test mailbox with two messages that have visibly different

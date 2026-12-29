@@ -14,6 +14,10 @@ use crate::storage::{maildir, schema::schema};
 use crate::ui::style;
 
 const EMAIL: &str = "test@anyos";
+// Each seed owns its own index. Reopening an older account must never
+// substitute unrelated messages under the same cached IMAP UIDs.
+const EXAMPLES_DE: &str = "examples-de-v1";
+const EXAMPLES_EN: &str = "examples-en-v1";
 const SERVER: &str = "/System/bin/testmaild";
 const OFFERED: &str = "state/test_account_offered";
 
@@ -49,12 +53,17 @@ fn server_answers() -> bool {
 /// Start the test mail server (detached) and wait until the IMAP port
 /// answers. Problems are written to the anyMail log. A second instance exits
 /// at once because the ports are already taken.
-pub(crate) fn start_server() {
+fn start_server(id: &str) {
     if server_answers() {
         crate::applog::info("", "Test mail server already running on 127.0.0.1:143");
         return;
     }
-    let tid = anyos_std::process::spawn(SERVER, "testmaild");
+    let args = match id {
+        EXAMPLES_DE => "testmaild --examples-de",
+        EXAMPLES_EN => "testmaild --examples-en",
+        _ => "testmaild",
+    };
+    let tid = anyos_std::process::spawn(SERVER, args);
     if tid == u32::MAX {
         crate::applog::error("", "Could not start /System/bin/testmaild (spawn failed)");
         return;
@@ -82,8 +91,8 @@ pub(crate) fn start_server() {
 /// Make sure the server runs when the test account exists. Must be called
 /// before the first mail check so the ports are open by then.
 pub(crate) fn ensure_server(config: &crate::storage::account::MailConfig) {
-    if config.accounts.iter().any(|a| a.email == EMAIL) {
-        start_server();
+    if let Some(account) = config.accounts.iter().find(|a| a.email == EMAIL) {
+        start_server(&account.id);
     }
 }
 
@@ -91,8 +100,8 @@ fn create_account() {
     let a = crate::app();
     if !a.config.accounts.iter().any(|x| x.email == EMAIL) {
         let mut acc = Account::new();
-        acc.id = Account::generate_id(EMAIL);
-        acc.display_name = String::from("Test User");
+        acc.id = String::from(if anyos_std::i18n::lang() == "de" { EXAMPLES_DE } else { EXAMPLES_EN });
+        acc.display_name = String::from("Alex");
         acc.email = String::from(EMAIL);
         acc.incoming_protocol = IncomingProtocol::Imap;
         acc.incoming_host = String::from("127.0.0.1");
@@ -111,7 +120,7 @@ fn create_account() {
         a.current_account = a.config.active_account;
         a.config.save();
     }
-    start_server();
+    ensure_server(&a.config);
     crate::populate_folder_tree();
     crate::set_status(anyos_std::i18n::t("Test account test@anyos created"));
     crate::start_sync(None);

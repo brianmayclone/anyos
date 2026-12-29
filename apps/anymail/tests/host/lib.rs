@@ -958,3 +958,19 @@ mod folder_search {
 #[cfg(test)]
 #[path = "../../../../bin/anymail-mcp/src/search.rs"]
 mod mcp_search;
+
+#[cfg(test)]
+pub use std::{format, string::String, vec::Vec};
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../../system/daemons/testmaild/src/assets.rs"]
+mod assets;
+#[cfg(test)]
+#[path = "../../../../system/daemons/testmaild/src/examples.rs"]
+mod examples;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../../system/daemons/testmaild/src/store.rs"]
+mod store;
+#[cfg(test)]
+mod sample_mail;

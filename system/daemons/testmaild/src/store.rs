@@ -34,7 +34,7 @@ pub struct Store {
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Base64 with 76-character lines (CRLF).
-fn b64_wrapped(data: &[u8]) -> String {
+pub(crate) fn b64_wrapped(data: &[u8]) -> String {
     let mut out = String::new();
     let mut col = 0;
     for ch in data.chunks(3) {
@@ -183,7 +183,7 @@ fn klingon_mail() -> Vec<u8> {
 }
 
 impl Store {
-    pub fn new() -> Self {
+    pub fn new(examples: Option<bool>) -> Self {
         let mut s = Store { folders: Vec::new() };
         for (name, special) in [
             ("INBOX", ""),
@@ -195,6 +195,11 @@ impl Store {
         ] {
             s.folders.push(Folder { name: String::from(name), special, uidnext: 1, msgs: Vec::new() });
         }
+        if let Some(german) = examples {
+            crate::examples::populate(&mut s.folders[0], german);
+            return s;
+        }
+        // Keep the original IMAP UIDs and contents for existing local profiles.
         s.folders[0].append(&welcome_anyos(), 0);
         s.folders[0].append(&welcome_anymail(), 0);
         s.folders[0].append(&klingon_mail(), 0);
