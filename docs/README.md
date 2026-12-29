@@ -88,7 +88,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libpdf API](libpdf-api.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
-- [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)
+- [Folders and documents](project-structure.md) · [Program templates and common patterns](app-templates.md) · [Terminal features](terminal-features.md) · [Rendering tests on the host](surf-host.md)
 - Plans: [Surf performance](roadmaps/surf-performance.md) · [Raspberry Pi](roadmaps/raspberry-pi.md) · [AnyStream](roadmaps/anystream.md) · [CoreVM archive](roadmaps/corevm-archive.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 
