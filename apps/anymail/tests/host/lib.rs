@@ -84,6 +84,7 @@ mod tests {
         };
         let from = rfc2822::EmailAddress::new("author@example.invalid");
         let raw = compose::build_message(&from, &[], &[], "Files", "Hello", "", &[file], "", "");
+        assert!(mime::draft_summary(&raw, 42, String::new()).has_attachment());
         let full = mime::parse_message(&raw);
         assert_eq!(full.attachments.len(), 1);
         assert_eq!(full.attachments[0].filename, name);
@@ -180,6 +181,33 @@ mod tests {
             assert_eq!(filename(&format!("filename*= {bad}; filename=plain.pdf")), "plain.pdf");
         }
         assert_eq!(filename("filename=\"=?UTF-8?Q?=C3=9C.pdf?=\""), "Ü.pdf");
+    }
+
+    #[test]
+    fn draft_index_matches_serialized_headers() {
+        let from = rfc2822::EmailAddress::with_name("Müller, Jo", "jo@example.invalid");
+        let to = [rfc2822::EmailAddress::new("reader@example.invalid")];
+        for (parent, references) in [
+            ("<parent>", "<root> <parent>"), ("<parent>", ""), ("", "<root>"), ("", ""),
+        ] {
+            let bytes = compose::build_message(
+                &from, &to, &[], "Grüße", "Hello", "", &[], parent, references,
+            );
+            let index = mime::draft_summary(&bytes, 42, "local date".into());
+            assert_eq!(index.uid, 42);
+            assert_eq!(index.date, "local date");
+            assert!(index.is_seen() && index.is_draft());
+            let saved = mime::parse_message(&bytes);
+            assert!(!index.message_id.is_empty());
+            assert_eq!(index.message_id, saved.summary.message_id);
+            assert_eq!(index.in_reply_to, parent);
+            assert_eq!(index.references, references);
+            assert_eq!(index.from.name, from.name);
+            assert_eq!(index.to[0].address, to[0].address);
+            assert_eq!(index.subject, "Grüße");
+            assert_eq!(index.size, bytes.len() as u64);
+            assert!(!index.has_attachment());
+        }
     }
 
     #[test]

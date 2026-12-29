@@ -255,6 +255,15 @@ pub fn parse_headers_only(raw: &[u8]) -> MessageSummary {
     summary
 }
 
+/// Keep the serialized thread headers and the local folder metadata together.
+pub(crate) fn draft_summary(raw: &[u8], uid: u32, date: String) -> MessageSummary {
+    let mut summary = parse_headers_only(raw);
+    summary.uid = uid;
+    summary.date = date;
+    summary.flags |= message::FLAG_DRAFT | message::FLAG_SEEN;
+    summary
+}
+
 // --- Internal parsing helpers ---
 
 fn split_headers_body(data: &[u8]) -> (&[u8], &[u8]) {

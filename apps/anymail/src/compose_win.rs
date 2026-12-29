@@ -365,18 +365,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
         None => drafts.iter().map(|m| m.uid).max().unwrap_or(0) + 1,
     };
 
-    let mut summary = MessageSummary::new();
-    summary.uid = uid;
-    summary.from = built.from.clone();
-    summary.to = built.to.clone();
-    summary.subject = built.subject.clone();
-    summary.date = crate::now_string();
-    summary.size = built.data.len() as u64;
-    summary.flags = FLAG_DRAFT | FLAG_SEEN;
-    if !state.borrow().attachments.is_empty() {
-        summary.flags |= FLAG_HAS_ATTACHMENT;
-    }
-
+    let summary = crate::mail::mime::draft_summary(&built.data, uid, crate::now_string());
     maildir::save_message(&maildir::message_path(&base, &account.id, "Drafts", uid), &built.data);
     match drafts.iter_mut().find(|m| m.uid == uid) {
         Some(slot) => *slot = summary,

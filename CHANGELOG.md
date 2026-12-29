@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps reply links in the local draft list when you save a message (#2602).
+
 - anyMail generates fresh message IDs after a restart so unrelated emails are less likely to share a conversation (#2601).
 
 - In Surf, Enter activates focused links and buttons. Space activates a button on release. The focus indicator follows keyboard handlers that move focus (#2595, #2596).
