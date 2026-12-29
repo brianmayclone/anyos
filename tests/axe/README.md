@@ -45,6 +45,12 @@ Unciv opened at 984×553 and the other three at 420×629.
   Both screenshots taken after the click showed two idle units and the
   warrior selected. The log recorded five timeouts on `PRIMARY_WIFI`
   (212, 181, 185, 177 and 180 ms).
+  After a cold boot without external networking, the same user ran
+  `axe open com.unciv.app` and selected Resume. Arabia was still on
+  turn 1 in 3940 BC, with two idle units and the warrior selected.
+  A tutorial dialog about happiness covered part of the map. The smiley
+  counter showed 0 where it had shown 12 before closing. The test ended
+  at this dialog without playing another turn.
 
 ### Store removal on 0.6.8350 (#2218)
 
