@@ -21,6 +21,8 @@ def button(image, color, top=65):
     # At scale 1000 the button covers 200×60 pixels, apart from the
     # label and cursor. Ignore isolated patches of color in the window.
     left = 302
+    # Include the upper edge even when a button is a few pixels too high.
+    top -= 3
     area = image.crop((left, top, left + 240, top + 160))
     rows = [0] * area.height
     columns = [0] * area.width

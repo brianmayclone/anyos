@@ -125,6 +125,17 @@ class WebViewTest(unittest.TestCase):
         self.assertEqual(web.button(image, web.RED), (401, 94))
         self.assertIsNone(web.button(image, web.GREEN))
 
+    def test_short_page_button_offset(self):
+        for delta in (-1, 0, 1):
+            with self.subTest(delta=delta):
+                image = Image.new("RGB", (1024, 768))
+                y = 148 + delta
+                image.paste(web.YELLOW, (302, y, 502, y + 60))
+                image.paste("white", (365, y + 20, 440, y + 40))
+                center = web.button(image, web.YELLOW, top=148)
+                self.assertEqual(center, (401, 177 + delta))
+                self.assertEqual(center == (401, 177), delta == 0)
+
     def test_wrong_size(self):
         image = Image.new("RGB", (1024, 768))
         image.paste(web.GREEN, (302, 65, 502, 135))
