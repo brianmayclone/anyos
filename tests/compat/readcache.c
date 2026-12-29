@@ -77,6 +77,43 @@ static void verify(void) {
   CHECK(munmap(p, SIZE) == 0 && close(fd) == 0);
 }
 
+// Update adjacent halves of a sector through independent descriptions.
+// The two processes can run in either order. Only compare after both finish.
+static void two_writers(int fd) {
+  enum { HALF = 256 };
+  int ready[2];
+  CHECK(pipe(ready) == 0);
+  pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (!pid) {
+    CHECK(!close(ready[0]) && !close(fd));
+    fd = open(path, O_RDWR);
+    CHECK(fd >= 0);
+    CHECK(write(ready[1], "R", 1) == 1 && !close(ready[1]));
+  } else {
+    char ch;
+    CHECK(!close(ready[1]));
+    CHECK(read(ready[0], &ch, 1) == 1 && ch == 'R' && !close(ready[0]));
+  }
+  for (int line = 0; line < SIZE / LINE; ++line) {
+    size_t off = (line + 1) * LINE - 2 * HALF;
+    memset(expected + off, 0x20 + line, HALF);
+    memset(expected + off + HALF, 0x80 + line, HALF);
+    if (!pid) off += HALF;
+    CHECK(pwrite(fd, expected + off, HALF, off) == HALF);
+  }
+  if (!pid) {
+    CHECK(!close(fd));
+    _exit(0);
+  }
+  int status;
+  CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+        WEXITSTATUS(status) == 0);
+  verify();
+  CHECK(!fsync(fd));
+  verify();
+}
+
 int main(void) {
   int fd = mkstemp(path);
   CHECK(fd >= 0);
@@ -110,6 +147,7 @@ int main(void) {
   int status;
   CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
         WEXITSTATUS(status) == 0);
+  two_writers(fd);
   CHECK(!close(fd) && !unlink(path));
   puts("READCACHE_OK");
   return 0;
