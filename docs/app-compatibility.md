@@ -281,7 +281,7 @@ run on physical hardware.
 
 On anyOS 0.6.8213 [short executable path buffers](wxe/dlls.md#truncated-executable-paths) left the previous error in place for GetModuleFileNameW on both widths and GetModuleFileNameA on PE32+. PE32 A reported error 122 (#2605).
 
-On anyOS 0.6.8213 the [window DC probe](wxe/dlls.md#retained-window-dc-and-bitblt) read the expected colours with GetPixel on PE32 and PE32+ while the display stayed dark. ReleaseDC or an explicit GdiFlush made the copied pixels visible (#2609).
+On anyOS 0.6.8213 the [window DC probe](wxe/dlls.md#retained-window-dc-and-bitblt) read the expected colours with GetPixel on PE32 and PE32+. The display stayed dark with both PeekMessageW polling and GetMessageW timer delivery. ReleaseDC or an explicit GdiFlush made the copied pixels visible (#2609).
 
 The [WinMM error text probe](wxe/dlls.md#winmm-output-error-messages)
 on anyOS 0.6.8213 found both output error text functions missing on PE32

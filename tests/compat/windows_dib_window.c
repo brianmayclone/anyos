@@ -55,6 +55,23 @@ static void pump(U ms) {
     } while (GetTickCount() - start < ms);
 }
 
+#ifdef BLOCKING
+API(H) SetTimer(H, H, U, void *);
+API(int) KillTimer(H, H);
+API(int) GetMessageW(Msg *, H, U, U);
+
+static void wait_for_timer(H window) {
+    CHECK(SetTimer(window, 7, 1500, 0) == 7);
+    Msg msg;
+    for (;;) {
+        CHECK(GetMessageW(&msg, 0, 0, 0) == 1);
+        if (msg.hwnd == window && msg.msg == 0x113 && msg.w == 7) break;
+        DispatchMessageW(&msg);
+    }
+    CHECK(KillTimer(window, 7));
+}
+#endif
+
 enum { WIDTH = 640, HEIGHT = 400 };
 void mainCRTStartup(void) {
     static const Class cls = {.size = sizeof(Class), .style = 0x20, .proc = DefWindowProcW, .name = L"DibWindow"};
@@ -83,7 +100,11 @@ void mainCRTStartup(void) {
 #ifdef READBACK
         check_display_dc(dc, pass);
 #endif
+#ifdef BLOCKING
+        wait_for_timer(window);
+#else
         pump(1500);
+#endif
 #ifdef READBACK
         check_display_dc(dc, pass);
 #endif

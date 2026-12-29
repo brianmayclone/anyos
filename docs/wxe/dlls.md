@@ -76,6 +76,16 @@ the sampled points while the display still showed the background.
 This test uses the window's own thread and does not exercise a second
 thread, a paint callback or a game.
 
+The `blocking` variant replaces the pre-capture polling loop after each
+copy with `GetMessageW` until the window receives its own `WM_TIMER`
+(requested interval 1,500 ms). It dispatches intervening messages and
+kills the timer before checking the same eight destination pixels again.
+The two-second hold after each capture marker still uses `PeekMessageW`.
+Both widths passed all 32 reads and exited zero. All four captures before
+release were solid RGB 30/30/30 and both captures after release matched
+the second pattern. The timer verifies message delivery, not the duration
+of a particular wait.
+
 ## Layering
 
 ```text
