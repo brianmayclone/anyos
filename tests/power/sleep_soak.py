@@ -31,8 +31,12 @@ sleep 2
 curl -o /tmp/n http://10.0.2.2:{}/
 sleep 2
 """
-# Not the cases that count free space: the loaded page is on the same disk.
-TROUBLE = rb"panic|\[FAIL\] (?!enospc|statfs)|did not come back|did not stop"
+TROUBLE = rb"panic|\[FAIL\]|did not come back|did not stop"
+# Free space that changed while it was counted: the loaded page replaces a file
+# on the same disk. Listed on their own, all other failures count.
+COUNTED = (rb"\[FAIL\] (enospc accounting +statfs-free-(did-not-recover|increased-while-filling)"
+           rb"|enospc dir growth +dir-statfs-(free-increased|no-reclaim)"
+           rb"|statfs accounting +free-(increased|decreased)-after-(write|unlink|truncate)) ")
 PLACES = (
     ("anyos_sleep_prepare", b"it was woken while the firmware prepared"),
     ("s3::enter", b"it was woken at the last moment"),
@@ -137,15 +141,14 @@ def main():
                 def ended():
                     check(not suspended(), f"round {n}: woken in {PLACES[kind][0]}, but it sleeps")
                     return awake()
-                until(f"round {n}: does not wake up", ended)
+                up.append(until(f"round {n}: does not wake up", ended))
                 said = waker.communicate(timeout=20)[0]
                 check("Breakpoint 1," in said, f"round {n}: GDB did not stop there:\n{said}")
                 check(seen(PLACES[kind][1]) == (n + len(PLACES) - 1 - kind) // len(PLACES), f"round {n}: another reason")
                 print(f"round {n}: woken in {PLACES[kind][0]}, did not sleep", flush=True)
                 if n < args.rounds:
                     waker = wake_at(port, places[n % len(PLACES)], flag)
-                continue
-            if args.early:
+            elif args.early:
                 # At once: a moment later the key would wake it from sleep.
                 guest.send("sendkey a")
 
@@ -153,14 +156,14 @@ def main():
                     check(not suspended(), f"round {n}: a key was ignored, and it sleeps")
                     return awake()
                 up.append(until(f"round {n}: does not wake up", ended))
-                continue
-            if args.light:
-                time.sleep(6)
             else:
-                down.append(until(f"round {n}: never asleep", suspended))
-                time.sleep(1)
-            guest.send("sendkey a" if args.light else "system_wakeup")
-            up.append(until(f"round {n}: does not wake up", awake))
+                if args.light:
+                    time.sleep(6)
+                else:
+                    down.append(until(f"round {n}: never asleep", suspended))
+                    time.sleep(1)
+                guest.send("sendkey a" if args.light else "system_wakeup")
+                up.append(until(f"round {n}: does not wake up", awake))
             page = until(f"round {n}: no network", lambda: len(loads) >= n)
             print(f"round {n}: awake after {up[-1]:.2f} s, page after {page:.2f} s more", flush=True)
         for name, times in (("asleep", down), ("awake", up)):
@@ -170,7 +173,10 @@ def main():
         guest.screenshot("end")
         text = guest.log.read_bytes()
         trouble = [line.decode(errors="replace") for line in text.splitlines() if re.search(TROUBLE, line)]
+        counted = [line for line in trouble if re.search(COUNTED, line.encode())]
+        trouble = [line for line in trouble if line not in counted]
         print(*trouble[:10], sep="\n")
+        print(f"{len(counted)} counts of free space were disturbed", *counted, sep="\n")
         check(not trouble, f"{len(trouble)} messages about trouble")
         check(b"begin full-suite" in text, "no files were written")
         check(args.early or places or (b"devices stay on" in text) == args.light, "it was the other kind of sleep")
