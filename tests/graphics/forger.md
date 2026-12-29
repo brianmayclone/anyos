@@ -1149,3 +1149,16 @@ In anyOS, `--together --join=127.0.0.1` starts a server with the campaign and
 joins it as a guest. The guest walks to Jorin and brings ore and coal, the task
 is done and the next one begins. Then the server gets the order to stop, and a
 second one has to open the same port and know the tasks that are done.
+
+On 29 December 2026 a single offline LXE guest (0.6.8375, `6fe6ecbe7f40`,
+software rendering, scenes build `c8d18e2381f2`, libgl `b6507dfb0c5e`)
+ran this check with `--showcase --fps-log --size=800x600` added. The
+first Eikdal server started with one completed task. The guest reported
+60 coal at 21 seconds and zero at 24 seconds. The screen showed
+“Task done: An engine without rails” and listed “Below the ground”.
+
+The first server saved and exited with status 0. The next server opened
+Eikdal on the same port (25733) and reported two completed tasks in
+chapter 1. This verifies the count after a server process restart.
+The client returned to the title menu with “The server is closing.”
+No second join was observed.
