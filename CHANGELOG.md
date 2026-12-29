@@ -34,6 +34,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
 - Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
 - Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
+- Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
 
 ## 0.6.9171 (2026-12-29)
 
