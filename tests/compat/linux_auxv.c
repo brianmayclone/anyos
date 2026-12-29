@@ -16,6 +16,7 @@ extern int getpid(void);
 extern int getppid(void);
 extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int fork(void);
+extern int prctl(int, ...);
 extern int waitpid(int, int *, int);
 extern int execve(const char *, char *const *, char *const *);
 extern void _exit(int) __attribute__((noreturn));
@@ -122,6 +123,22 @@ static int inspect(const char *path, const char *execfn) {
     return 7;
 }
 
+static int parent_root(int visible) {
+    enum { directory = 0x10000 };
+    char path[48], target[4] = {0, '!'};
+    snprintf(path, sizeof path, "/proc/%d/root", getppid());
+    long n = readlink(path, target, sizeof target);
+    int root = open(path, directory);
+    if (!visible) {
+        if (n != -1) return 26;
+        if (root != -1) return 27;
+        return 0;
+    }
+    if (n != 1 || target[0] != '/' || target[1] != '!') return 28;
+    if (root < 0 || close(root)) return 29;
+    return 0;
+}
+
 static int check(char *arg) {
     int second = !strcmp(arg, "alternate");
     *arg = 'X'; // neither argv[0] nor its buffer should supply AT_EXECFN
@@ -145,13 +162,21 @@ static int check(char *arg) {
         char byte;
         if (read(fd, &byte, 1) > 0 || open(path, 0) >= 0)
             _exit(10); // do not disclose the parent's addresses
-        snprintf(path, sizeof path, "/proc/%d/root", getppid());
-        if (readlink(path, &byte, 1) >= 0 || open(path, 0x10000) >= 0)
-            _exit(26); // do not disclose another address space's root
+        // A shared visible root does not grant access to the parent's auxv.
+        rc = parent_root(1);
+        if (rc) _exit(rc);
         _exit(inspect("/proc/self/auxv", exe));
     }
     if (pid < 0 || waitpid(pid, &status, 0) != pid || status || close(fd))
         return 9;
+    // Keep the parent non-dumpable until the second child has tried both APIs.
+    enum { get_dumpable = 3, set_dumpable = 4 };
+    if (prctl(get_dumpable, 0UL, 0UL, 0UL, 0UL) != 1) return 33;
+    if (prctl(set_dumpable, 0UL, 0UL, 0UL, 0UL)) return 30;
+    pid = fork();
+    if (!pid) _exit(parent_root(0));
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || status) return 31;
+    if (prctl(set_dumpable, 1UL, 0UL, 0UL, 0UL)) return 32;
     char *args[] = { "alternate", 0 }, *env[] = { 0 };
     execve("/proc/self/exe", args, env);
     return 11;
