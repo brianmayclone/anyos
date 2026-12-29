@@ -6,13 +6,14 @@ import re
 import time
 
 from common_base import ROOT, overlay
+from guest_files import read
 from linux_gui import boot, parser
 from run import check
 from windows_setup_frame import add_reference, launch
 
 DRIVE = "/System/var/wxe/drive_c/"
 LAUNCHER = rb"\[(\d+)\] wxe spawn: '/System/var/wxe/drive_c/startprobe\.exe' -> T(\d+) \((pe32\+?),"
-CHILD = (rb"\[(\d+)\] wxe spawn: '[^'\r\n]+/Temp/is-[^/']+\.tmp/startprobe\.tmp'"
+CHILD = (rb"\[(\d+)\] wxe spawn: '(?P<path>[^'\r\n]+/Temp/is-[^/']+\.tmp/startprobe\.tmp)'"
          rb" -> T(\d+) \((pe32\+?),")
 
 
@@ -21,7 +22,7 @@ def report(log):
     children = list(re.finditer(CHILD, log))
     check(len(launches) == len(children) == 1, "expected one launcher and one temporary setup process")
     start, parent, outer = launches[0].groups()
-    child_start, child, inner = children[0].groups()
+    child_start, _, child, inner = children[0].groups()
     check(launches[0].end() <= children[0].start(), "temporary setup preceded launcher")
     check(child != parent and int(child_start) >= int(start), "inconsistent setup process records")
     check(not re.search(rb"lxe exit: tid=" + child + rb" ", log[children[0].end():]),
@@ -53,13 +54,29 @@ def cancel(guest, out, parent, child):
     launcher_exit = rb"lxe exit: tid=" + parent + rb" parent=\d+ code=2 "
     # The WXE status line can precede the kernel exit record of the launcher.
     status = rb"wxe run: process " + parent + rb" exited with 2\b"
+    # Consume the shell child's own exit too. Otherwise the next command
+    # can mistake the WXE cancellation result for its own status.
+    wrapper_exit = guest.done.replace(b"code=0 ", b"code=2 ")
     data = b""
-    for pattern in (child_exit, launcher_exit, status):
+    for pattern in (child_exit, launcher_exit, status, wrapper_exit):
         if not re.search(pattern, data):
             data += guest.wait(pattern, timeout=30)
     guest.screenshot("cancelled")
     print("Temporary process exit parent", re.search(child_exit, data)[1].decode(),
           "both processes cancelled with status 2")
+
+
+def check_cleanup(disk, log, digest):
+    matches = list(re.finditer(CHILD, log))
+    check(len(matches) == 1, "expected a unique temporary setup path")
+    temporary = matches[0]["path"].decode()
+    check(temporary.startswith(DRIVE), "temporary setup outside the test drive")
+    installer = DRIVE + "startprobe.exe"
+    files = read(disk, [installer, temporary])
+    check(installer in files and hashlib.sha256(files[installer]).digest() == digest,
+          "installer missing or changed after cancellation")
+    check(temporary not in files, f"temporary executable remains after cancellation: {temporary}")
+    print("Installer unchanged, temporary executable absent", temporary)
 
 
 def main():
@@ -74,7 +91,8 @@ def main():
     check(meta["flavor"] == "clean", "use a clean baseline")
     source = args.fixture.resolve(strict=True)
     with source.open("rb") as stream:
-        print(meta["commit"], hashlib.file_digest(stream, "sha256").hexdigest())
+        digest = hashlib.file_digest(stream, "sha256").digest()
+    print(meta["commit"], digest.hex())
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     disk = out / "run.qcow2"
@@ -92,6 +110,9 @@ def main():
         parent, child = report(guest.log.read_bytes())
         if args.cancel:
             cancel(guest, out, parent, child)
+            guest.command("sync", expected_status=0)
+    if args.cancel:
+        check_cleanup(disk, guest.log.read_bytes(), digest)
 
 
 if __name__ == "__main__":

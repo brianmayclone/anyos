@@ -751,6 +751,19 @@ Both PE32 temporary processes reported the launcher as parent. The PE32+
 temporary process reported parent 0 in two runs. The test did not accept
 a license or proceed with installation.
 
+With `--cancel` the probe also consumes the native WXE exit status 2
+before issuing `sync`. After a successful sync and VM stop, it compares
+the original installer against its input SHA-256 and checks that the
+temporary executable at the exact recorded spawn path is absent.
+
+On a fresh offline overlay of clean 5ba6077909d8 (NVMe, verbose boot),
+the 7.1.1 PE32+ fixture with SHA-256
+`267447321b9289939bcbb05e0f3f540ef9ee1cfc7d63a22fd38acb5cff9de24b`
+started its child after 375 guest ms. The child, launcher and WXE wrapper
+each returned 2. The subsequent sync returned 0. Both file checks passed.
+This checks only those two paths. Other temporary files and the contents
+of the parent directory were outside the check.
+
 ### InstallShield 10.50 startup on demo media (#2703)
 
 Use an existing, trusted copy of the Battlefield 2 demo installer from

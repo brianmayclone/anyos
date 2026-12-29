@@ -1,9 +1,11 @@
 """Small serial log fixtures for the three installer probes."""
 from contextlib import redirect_stdout
+import hashlib
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import windows_inno_start as inno
 import windows_installshield_start as shield
@@ -38,6 +40,26 @@ class InstallerTimes(unittest.TestCase):
             self.assertEqual(inno.report(launcher + child), (b"1", b"2"))
             with self.assertRaises(RuntimeError):
                 inno.report(child + launcher)
+
+    def test_inno_cancel_checks_the_spawned_file_and_installer(self):
+        installer = inno.DRIVE + "startprobe.exe"
+        name = "Users/Default/AppData/Local/Temp/is-ABC.tmp/startprobe.tmp"
+        log = spawn(10, name, 2)
+        digest = hashlib.sha256(b"setup").digest()
+        with patch.object(inno, "read") as read, redirect_stdout(StringIO()):
+            read.return_value = {installer: b"setup"}
+            inno.check_cleanup("disk", log, digest)
+            read.assert_called_once_with("disk", [installer, inno.DRIVE + name])
+            for files in ({}, {installer: b"changed"},
+                          {installer: b"setup", inno.DRIVE + name: b""}):
+                read.return_value = files
+                with self.subTest(files=files), self.assertRaises(RuntimeError):
+                    inno.check_cleanup("disk", log, digest)
+            read.reset_mock()
+            for bad in (b"", log + log, log.replace(inno.DRIVE.encode(), b"/other/")):
+                with self.subTest(log=bad), self.assertRaises(RuntimeError):
+                    inno.check_cleanup("disk", bad, digest)
+            read.assert_not_called()
 
     def test_nsis_markers_without_serial_output(self):
         phases = b"init 1\r\ninstall 2\r\ninstalled 5\r\nuninit 9\r\nremove 10\r\nremoved 10\r\n"
