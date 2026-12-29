@@ -920,6 +920,20 @@ separately. All six Enter controls still exited 0. This covers steady
 focus on the automatic radio in the probe. It does not establish
 manual radio behavior, installer behavior or parity with native Windows.
 
+The separate `dialog-manual` mode uses `BS_RADIOBUTTON`. Send one
+Space at each ready marker, twice for A and twice for W. For each
+interface the program clears the mark before the first press and sets
+it before the second. It checks `BM_GETCHECK` before input, inside the
+radio command handler and after pumping messages for 750 ms.
+
+On a private 0.6.8685 overlay with the focus changes through #2767,
+both widths passed all eight manual presses in total. Each produced
+one command from radio 43 between key down and key up at the radio.
+The mark matched the application's setting at all three checks.
+The two automatic radio programs and six Enter controls also exited
+0. This test did not inspect the rendered mark between checks or
+compare against native Windows.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above
