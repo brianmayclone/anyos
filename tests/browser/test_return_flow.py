@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from app_return_cases import CASES, Observation, check_case
-from return_dialog import Dialog, Installations, Session
+from return_dialog import Dialog, Installations, RecipientRow, Session
 from test_return_dialog import A, B, TARGET, FIRST, SECOND
 
 
@@ -93,19 +93,22 @@ class Flow:
         d = self.dialog
         match action.split():
             case ["choose", app, name]:
-                item = next(i for i in d.choices(TARGET) if i.app == app)
-                op = d.confirm(item, TARGET, True)
+                picker = d.picker(TARGET)
+                rows = picker.rows
+                index = next((i for i, row in enumerate(rows) if row.app == app), None)
+                op = picker.decide(index, True)
                 if op is None:
                     return None
                 self.tabs[name] = tab = Tab(op)
                 # Fixture labels are independent of system operation IDs.
                 self.redirects[name[1:]] = (tab, tab.generation, op)
                 binding = d.bindings().get(op)
-                if binding is None or binding[0] != item:
+                if (binding is None or binding[0] != self.dialog.catalog.installed.get(app)
+                        or RecipientRow.from_install(binding[0]) != rows[index]):
                     return None
                 instance = binding[1]
                 timeline = ("bound " + self.labels[instance],) if instance else ()
-                return Observation(choice=item.app, timeline=timeline)
+                return Observation(choice=binding[0].app, timeline=timeline)
             case ["open", *name]:
                 self.tabs[" ".join(name)] = Tab()
             case ["close", *name]:

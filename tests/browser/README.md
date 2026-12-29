@@ -1575,6 +1575,13 @@ return. The launcher reports the new instance before it can signal
 readiness. Taking the bytes consumes the operation even if the reply
 is lost.
 
+Run `python3 -B tests/browser/test_return_picker.py -v` for the
+simulated recipient choice. Each row shows the verified display name,
+package and app ID. The picker retains the installation generation and
+destination internally. It resolves a selection against the original
+rows and rechecks the installation before accepting it. Every decision
+closes that picker, including rejection or an invalid row.
+
 The fixture supplies a monotonic clock and lifetime. The deadline runs
 from confirmation through receipt. Each delivery step checks expiry.
 The caller must also call `expire()` during idle periods, cancel on tab

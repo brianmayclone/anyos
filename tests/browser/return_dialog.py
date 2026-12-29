@@ -25,6 +25,38 @@ class Install:
     target: str
 
 
+@dataclass(frozen=True)
+class RecipientRow:
+    label: str
+    package: str
+    app: str
+
+    @classmethod
+    def from_install(cls, item):
+        return cls(item.label, item.package, item.app)
+
+
+class Picker:
+    """One user decision over the installations shown when the picker opened."""
+
+    def __init__(self, dialog, target):
+        self._dialog = dialog
+        self._target = target
+        self._shown = dialog.choices(target)
+
+    @property
+    def rows(self):
+        if self._dialog._session is None:
+            return ()
+        return tuple(RecipientRow.from_install(item) for item in self._shown)
+
+    def decide(self, index, approved):
+        shown, self._shown = self._shown, ()
+        if type(index) is not int or not 0 <= index < len(shown):
+            return None
+        return self._dialog.confirm(shown[index], self._target, approved)
+
+
 @dataclass
 class _Operation:
     install: Install
@@ -119,6 +151,9 @@ class Dialog:
 
     def choices(self, target):
         return self.catalog.choices(target) if self._session else ()
+
+    def picker(self, target):
+        return Picker(self, target)
 
     def bindings(self):
         """Test observer snapshot. Deliberately omit the return bytes."""
