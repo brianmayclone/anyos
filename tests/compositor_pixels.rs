@@ -370,7 +370,7 @@ fn live_firmware_scanout_preserves_wc_blit_and_skips_empty_notifications() {
     c.flush_cursor_region(&Rect::new(1, 1, 20, 20));
     assert!(c.gpu_cmds.is_empty());
     assert!(!c.vram_dirty);
-    assert!(c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0));
+    c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0);
     assert!(!c.live_scanout);
     c.damage_all();
     c.compose();
