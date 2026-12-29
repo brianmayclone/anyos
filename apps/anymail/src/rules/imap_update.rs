@@ -55,5 +55,11 @@ pub(super) fn ensure_folder(
 /// A rule can name either the local standard folder or its server name.
 pub(super) fn same_folder(account: &Account, source: &str, target: &str) -> bool {
     source.eq_ignore_ascii_case(target)
-        || (account.is_imap() && account.remote_folder(source) == account.remote_folder(target))
+        || (remote_source(account, source)
+            && account.remote_folder(source) == account.remote_folder(target))
+}
+
+/// Rule moves from Sent and Drafts use local indexes even on IMAP accounts.
+pub(super) fn remote_source(account: &Account, folder: &str) -> bool {
+    account.is_imap() && !matches!(folder, "Drafts" | "Sent")
 }

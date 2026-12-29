@@ -1185,11 +1185,13 @@ pub(crate) mod storage {
                 self.0
             }
             pub fn remote_folder(&self, name: &str) -> String {
-                if name == "Archive" {
-                    "Archiv 2026".into()
-                } else {
-                    name.into()
+                match name {
+                    "Archive" => "Archiv 2026",
+                    "Sent" => "Gesendet",
+                    "Drafts" => "Entwürfe",
+                    other => other,
                 }
+                .into()
             }
         }
     }
@@ -1301,4 +1303,20 @@ fn rule_moves_ignore_aliases_only_for_imap() {
             "Archiv 2026/Sub"
         ));
     }
+}
+
+#[test]
+fn rule_moves_from_local_sent_keep_the_other_local_folder() {
+    let account = storage::account::Account(true);
+    assert!(!imap_update::same_folder(&account, "Sent", "Gesendet"));
+    assert!(imap_update::same_folder(&account, "Sent", "Sent"));
+    assert!(imap_update::same_folder(&account, "Gesendet", "Sent"));
+}
+
+#[test]
+fn rule_moves_from_local_drafts_keep_the_other_local_folder() {
+    let account = storage::account::Account(true);
+    assert!(!imap_update::same_folder(&account, "Drafts", "Entwürfe"));
+    assert!(imap_update::same_folder(&account, "Drafts", "Drafts"));
+    assert!(imap_update::same_folder(&account, "Entwürfe", "Drafts"));
 }

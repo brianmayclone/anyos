@@ -4,7 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- anyMail skips rule moves when two names refer to the same IMAP folder in one account (#2651).
+- anyMail skips server moves between two names for the same IMAP folder. Rules can still move messages from local Sent and Drafts folders (#2651).
 
 - In Surf, clicking a button gives it focus before the click handler runs. The focus outline follows a new target chosen by the handler (#2652).
 

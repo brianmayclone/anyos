@@ -443,7 +443,7 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
         let mut messages = maildir::load_index(&index);
 
         let mut client = None;
-        if account.is_imap() && folder != "Drafts" && folder != "Sent" {
+        if super::imap_update::remote_source(account, &folder) {
             let connected = crate::connect_imap_client(account).and_then(|mut c| {
                 c.select(&account.remote_folder(&folder)).map_err(|e| format!("{:?}", e))?;
                 Ok(c)
@@ -833,7 +833,7 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
     let moved = !e.moved_to.is_empty();
     let cur = if moved { e.moved_to.clone() } else { e.folder.clone() };
 
-    if account.is_imap() && cur != "Drafts" && cur != "Sent" && (moved || e.flags != 0) {
+    if super::imap_update::remote_source(account, &cur) && (moved || e.flags != 0) {
         let mut c = crate::connect_imap_client(account)?;
         c.select(&account.remote_folder(&cur)).map_err(|x| format!("{:?}", x))?;
         let uids = c.search(&quote_id(&e.message_id)?).map_err(|x| format!("{:?}", x))?;
