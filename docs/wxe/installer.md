@@ -486,6 +486,20 @@ and removal under three feature selections. WXE stages these values
 alongside Registry rows. Remote activation, service identities, icons
 and custom handlers remain unsupported.
 
+## Installer timing conditions (#2703)
+
+All NSIS, InstallShield and Inno Setup measurements below used clean
+5ba6077909d8 with verbose serial output. This includes the host screenshot
+intervals. Each probe calls `linux_gui.boot` with its default
+`boot_keys=("v",)`. During startup `Guest.login` sends V, enabling the
+detailed spawn, file and exit records used by the probes. Logging can
+affect elapsed times.
+
+For a normal boot comparison use `boot_keys=()` and first verify that
+both timing markers remain available. Record the boot mode, clock and
+endpoints separately for each run. A missing log entry alone cannot
+establish that a process failed to start.
+
 ### Timing the silent NSIS fixture (#2703)
 
 With makensis on PATH, run
