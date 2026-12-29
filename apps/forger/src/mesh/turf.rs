@@ -67,7 +67,8 @@ fn blade(out: &mut Vec<f32>, ground: &Ground, spot: &Spot, seed: u32, order: f32
     let (sin, cos) = sin_cos(unit(seed, 16) * core::f32::consts::TAU);
     let bent = tall * (0.2 + unit(more, 4) * 0.55);
     // The first ones are also seen from afar, where few have to do.
-    let wide = if grows { 0.007 + 0.011 * (1.0 - order) } else { 0.0 };
+    let first = (1.0 - order) * (1.0 - order);
+    let wide = if grows { 0.008 + 0.022 * first * first * first } else { 0.0 };
     let (u0, v0, u1, v1) = textures::block_uv(block::GRASS);
     let (u, v) = (u0 + (u1 - u0) * (0.1 + 0.75 * unit(more, 12)), v0 + (v1 - v0) * (0.1 + 0.7 * unit(more, 20)));
     let (du, dv) = ((u1 - u0) * 0.02, (v1 - v0) * 0.08);
