@@ -277,3 +277,39 @@ The Direct3D 12 DLLs after staging had these SHA-256 hashes.
 | --- | --- |
 | d3d12.dll | `89d42642687c80158287949dd6fe064718df157eaff8d07b704f0d0cda07e178` |
 | d3d12core.dll | `7969e86cc9a7a9ac9d0ed919f7c2c1f419246d241f7055196a3dfaf3d037acbe` |
+
+## RGBA8 multisample resolve, 29 December 2026 (#2353)
+
+Build the PE32+ probe from the repository root and place it in the guest
+as `C:\t\resolve.exe`.
+
+```sh
+x86_64-w64-mingw32-gcc-posix -Os -s -static -Wall -Wextra -Werror tests/compat/windows_d3d12.c -o resolve.exe
+```
+
+Run `wxe setup` and then `wxe run c:/t/resolve.exe` once without arguments,
+once with `2` and once with `4`. Omitting the argument selects one sample.
+For multisampling the probe queries quality levels for
+`DXGI_FORMAT_R8G8B8A8_UNORM`. Exit 15 indicates a failed query. Exit 21
+means the query succeeded with zero levels and the probe stopped before
+allocating the target. For a supported count it uses quality index zero.
+
+| Guest on base 22acbee0c433 (0.6.7900) | Default | 2 samples | 4 samples |
+| --- | --- | --- | --- |
+| VGA, card DLL followed by System32/wxe-vulkan.dll | 0 | 21 | 0 |
+| Software Venus, System32/wxe-vulkan-card.dll only | 0 | 21 | 0 |
+
+Each private overlay used the same published packages from `3c4ba1bc25`
+as the preceding run. Readback from both overlays confirmed the eight DLLs,
+three ID files and the probe (SHA-256
+`68ecab7444f139661b13016c9293597b3061e56cd85760b42070abad73d05101`).
+The System32 card and fallback links pointed to `/System/share/wxe/vulkan_card.dll`
+and `/System/share/wxe/vulkan.dll` respectively. All six processes reported
+the DXGI adapter mismatch.
+
+The default path copies the cleared 64 × 64 target directly. The four-sample
+path calls `ResolveSubresource` into a single-sample texture first. After
+the fence, both paths matched `0xff3300ff` at all 64 diagonal pixels.
+This uniform clear leaves edge coverage, depth and shader rendering untested.
+The probe ran without a window or Godot. The game's renderer, actual sample
+count and cause of the black scene remain open.
