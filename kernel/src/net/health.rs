@@ -81,8 +81,10 @@ pub(crate) fn report() -> [u8; BYTES] {
         LEASED.age_ms(),
         LEASE_FAILURES.load(Relaxed),
     ]);
-    let adapters = crate::drivers::network::adapters();
-    for (row, a) in words[WORDS..].chunks_exact_mut(8).zip(&adapters) {
+    // Operation 37 leaves out adapters without a configuration of their own.
+    let adapters = crate::drivers::network::adapters().into_iter().take(ADAPTERS);
+    let listed = adapters.filter(|a| a.preferred || super::links::state(a.mac).is_some());
+    for (row, a) in words[WORDS..].chunks_exact_mut(8).zip(listed) {
         if let Some(h) = a.health {
             row[..4].copy_from_slice(&[1, h.interrupts, h.unread, h.unsent]);
             row[4..7].copy_from_slice(&h.registers);
