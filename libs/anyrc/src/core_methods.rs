@@ -37,7 +37,7 @@ fn implementation(own: &str, parts: &[&str]) -> String {
     format!("trait Methods_{own} {{}}\nimpl Methods_{own} for {own} {{\n{methods}\n}}\n")
 }
 
-fn source(package: &str, lowercase: bool) -> String {
+fn source(package: &str, lowercase: bool, chars: bool) -> String {
     let mut text = format!("mod {MODULE}_{package} {{\n");
     for (unsigned, signed, width) in WIDTHS {
         let letter = if unsigned == "u8" { LETTER } else { "" };
@@ -51,6 +51,7 @@ fn source(package: &str, lowercase: bool) -> String {
         }
     }
     text.push_str(&implementation("bool", &[BOOL]));
+    if chars { text.push_str(include_str!("core_methods/chars.rs")); }
     if lowercase {
         text.push_str(LOWERCASE_ITER);
     }
@@ -70,7 +71,8 @@ pub fn add(krate: &mut crate::ast::Crate, package: Option<&str>, interner: &mut 
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     let lowercase = interner.lookup("to_lowercase").is_some();
-    let mut core = Parser::new(&source(&package, lowercase), interner).parse_crate();
+    let chars = interner.lookup("chars").is_some();
+    let mut core = Parser::new(&source(&package, lowercase, chars), interner).parse_crate();
     krate.items.append(&mut core.items);
 }
 

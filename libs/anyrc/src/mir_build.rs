@@ -2645,18 +2645,28 @@ impl<'a> MirBuilder<'a> {
                         // Loop header: call .next() on iterator
                         self.current_block = loop_header;
 
-                        // Call next() — result is an Option-like enum (discriminant + value)
-                        let next_result_ty =
-                            TyKind::Tuple(vec![TyKind::Int(IntTy::I64), elem_ty.clone()]);
-                        let next_result = self.alloc_temp(next_result_ty.clone(), expr.span);
-
-                        // Emit method call: __iter.next()
                         let next_sym = self.interner.intern("next");
+                        let concrete = self.call_substs(expr.id).and_then(|(id, _)| {
+                            let (_, result) = self.typeck.fn_sigs.get(&id)?;
+                            let TyKind::Adt(option, _) = result else { return None };
+                            let some = self.interner.lookup("Some")?;
+                            let tag = self.known_enum_variant_index(*option, some)?;
+                            Some((id, result.clone(), tag))
+                        });
+                        let (callee, value, next_result_ty, some_tag) = match concrete {
+                            Some((id, result, tag)) => {
+                                let name = self.fn_symbol_for_def(id, next_sym);
+                                (id, ConstValue::FnItem(name), result, tag)
+                            }
+                            None => (UNKNOWN_FN, ConstValue::MethodRef(next_sym),
+                                TyKind::Tuple(vec![TyKind::Int(IntTy::I64), elem_ty.clone()]), 0),
+                        };
+                        let next_result = self.alloc_temp(next_result_ty, expr.span);
                         let next_block = self.push_block();
                         self.terminate(Terminator::Call {
                             func: Operand::Constant(Constant {
-                                ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
-                                value: ConstValue::MethodRef(next_sym),
+                                ty: TyKind::FnDef(callee, vec![]),
+                                value,
                             }),
                             args: vec![Operand::Ref(Place::local(iter_local), Mutability::Mut)],
                             dest: Place::local(next_result),
@@ -2672,10 +2682,9 @@ impl<'a> MirBuilder<'a> {
                             expr.span,
                         );
 
-                        // SwitchInt: 0 = Some (has value), 1 = None (done)
                         self.terminate(Terminator::SwitchInt {
                             operand: Operand::Copy(Place::local(disc)),
-                            targets: vec![(0, loop_body)],
+                            targets: vec![(some_tag as _, loop_body)],
                             default: loop_exit,
                         });
 

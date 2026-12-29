@@ -2888,7 +2888,7 @@ impl<'a> TypeChecker<'a> {
                             TyKind::Int(IntTy::I64)
                         }
                     }
-                    _ => self.iterable_elem_ty(iter, iter_ty),
+                    _ => self.iterable_elem_ty(expr.id, iter, iter_ty),
                 };
                 self.bind_pattern(pat, elem_ty);
                 self.loop_break_tys.push(Vec::new());

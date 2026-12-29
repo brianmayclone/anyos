@@ -157,8 +157,11 @@ impl<'a> TypeChecker<'a> {
         Some(TyKind::Adt(def_id, vec![ok_ty, err_ty]))
     }
 
-    pub(super) fn iterable_elem_ty(&mut self, iter: &HirExpr, iter_ty: TyKind) -> TyKind {
-        let resolved = match self.shallow_resolve(iter_ty) {
+    pub(super) fn iterable_elem_ty(&mut self, loop_id: HirId, iter: &HirExpr, iter_ty: TyKind) -> TyKind {
+        let iter_ty = self.shallow_resolve(iter_ty);
+        // Only a by-value iterator can use &mut iter_local directly in MIR.
+        let direct_call = matches!(iter_ty, TyKind::Adt(..)).then_some(loop_id);
+        let resolved = match iter_ty {
             TyKind::Ref(inner, mutability) => match self.shallow_resolve(*inner) {
                 TyKind::Array(elem, _) | TyKind::Slice(elem) => {
                     return TyKind::Ref(elem, mutability);
@@ -244,7 +247,7 @@ impl<'a> TypeChecker<'a> {
             other @ TyKind::Adt(def_id, _) => self
                 .lookup_assoc_type_impl(&other, "IntoIterator", "Item")
                 .or_else(|| self.lookup_assoc_type_impl(&other, "Iterator", "Item"))
-                .or_else(|| self.iterator_item_from_next_method(&other, def_id))
+                .or_else(|| self.iterator_item_from_next_method(direct_call, &other, def_id))
                 .unwrap_or(other),
             other => {
                 if let HirExprKind::MethodCall(recv, method_name, _, _) = &iter.kind {
