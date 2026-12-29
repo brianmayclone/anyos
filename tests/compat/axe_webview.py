@@ -235,7 +235,7 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING|RESIZE|SCROLL|CLEAR)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
@@ -325,3 +325,31 @@ def exercise_page_resize(guest, qmp):
             actual = wait_button(guest, f"extent-{step}", color, height=height, top=65 + dy)
             check(actual == (401, 94 + dy), f"wrong button after resize step {step}")
     print("PASS AXE viewport growth at bottom and two steps back")
+
+
+CLEAR = [b"WEBVIEW_CLEAR_OK down", b"WEBVIEW_CLEAR_OK 900 0"]
+
+
+def cleared_page(image):
+    colors = image.crop((302, 65, 702, 365)).getcolors(1)
+    return colors in ([(120000, (0, 0, 0))], [(120000, (255, 255, 255))])
+
+
+def exercise_page_clear(guest, qmp):
+    center = wait_button(guest, "clear-top", RED)
+    with pointer(guest, qmp) as mouse:
+        for index, expected in enumerate(CLEAR):
+            mouse(center, "left-down", "left-up", (804, 410))
+            log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(expected in log, "unexpected clearView state")
+            if index == 0:
+                check(wait_button(guest, "clear-bottom", YELLOW) == center, "missing bottom")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        guest.screenshot("clear-empty")
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-clear-empty.png")) as image:
+            if cleared_page(image.convert("RGB")):
+                print("PASS AXE clearView reset from 900 to 0 and blank viewport")
+                return
+        time.sleep(.2)
+    raise TimeoutError("page still visible after clearView")

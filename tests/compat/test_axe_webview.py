@@ -30,7 +30,7 @@ class WebViewTest(unittest.TestCase):
         ready = b"AXE_WINDOW_READY\n"
         close = b"AXE_WINDOW_CLOSED 0\n"
         exit_line = b"lxe exit: tid=42 parent=7 code=0 waiter=0\n"
-        for expected in (web.TITLES, web.ENCODED, web.PAGING, web.RESIZE):
+        for expected in (web.TITLES, web.ENCODED, web.PAGING, web.RESIZE, web.CLEAR):
             callbacks = b"\n".join(expected) + b"\n"
             prefix = start + ready + callbacks
             for ending in (close + exit_line, exit_line + close):
@@ -45,6 +45,16 @@ class WebViewTest(unittest.TestCase):
                         callbacks + start + ready + close + exit_line):
                 with self.assertRaises(RuntimeError):
                     web.verify_offline(bad, expected)
+
+    def test_cleared_page(self):
+        image = Image.new("RGB", (1024, 768), "blue")
+        for color in ("black", "white"):
+            image.paste(color, (302, 65, 702, 365))
+            self.assertTrue(web.cleared_page(image))
+            image.putpixel((701, 364), web.YELLOW)
+            self.assertFalse(web.cleared_page(image))
+        image.paste(web.YELLOW, (302, 65, 702, 365))
+        self.assertFalse(web.cleared_page(image))
 
     def test_page_resize(self):
         guest = Mock()

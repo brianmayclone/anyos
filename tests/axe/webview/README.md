@@ -292,6 +292,12 @@ translates the canvas by the negative offset, so AXE draws the already
 scrolled viewport at the corresponding positive offset. Direct Android
 `scrollTo` calls are outside this test.
 
+Launch `PageClear` with `exercise_page_clear` and
+`finish_offline(guest, CLEAR)`. The first tap jumps to the last section.
+After its yellow button appears, the second tap checks the Android offset
+of 900 and calls `clearView()`. Expect zero offset and content height,
+no scrolling in either direction and a blank 400×300 viewport.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
