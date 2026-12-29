@@ -23,7 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
 - Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
 - An empty tab in Surf now shows a search field and tiles of the sites you open most, with a small picture of each page. Tiles can be pinned, moved, renamed, removed and added. The pictures stay on this computer; pages with a password field get none.
-- Surf suggests known pages and searches while you type. A switch in the settings turns the suggestions of the search engine off.
+- Surf suggests known pages and searches while you type. For the searches it sends the typed words to the chosen search engine, but no complete addresses, mail addresses or long numbers. A switch in the settings turns this off.
 - Surf no longer closes on temu.com. Scripts on zoom.com and paypal.com that stopped with an error now run.
 - Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
 - Device Manager names the open graphics driver when the desktop runs on it, and says whether the Intel driver chosen for one start is active.
