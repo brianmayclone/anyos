@@ -19,6 +19,22 @@ static void close_image(const char *target) {
     call(SYS_UMOUNT, (uintptr_t)target, 0, 0);
 }
 
+/* Kernel memory in KiB once everything has come to rest */
+static uint32_t kernel_memory(void) {
+    uint32_t words[4] = {0};
+    call(SYS_SLEEP, 3000, 0, 0);
+    call(SYS_SYSINFO, 0, (uintptr_t)words, sizeof words);
+    return words[2] / 1024;
+}
+static void number(const char *what, uint32_t value) {
+    char row[] = "MOUNT .... 0000000 KiB\n";
+    for (int i = 0; i < 4; i++)
+        row[6 + i] = what[i];
+    for (int i = 17; i >= 11; i--, value /= 10)
+        row[i] = '0' + value % 10;
+    call(SYS_WRITE, 1, (uintptr_t)row, sizeof row - 1);
+}
+
 static void report(const char *what, uint32_t round, uint32_t error) {
     char row[] = "MOUNT 00000 .... error 000\n";
     for (int i = 10; i >= 6; i--, round /= 10)
@@ -33,6 +49,7 @@ static void report(const char *what, uint32_t round, uint32_t error) {
 __attribute__((noreturn, used)) static void start(void) {
     uint32_t error = -open_image("/Volumes/mine"), round = 0;
     close_image("/Volumes/mine");
+    number("befo", kernel_memory());
     for (; round < ROUNDS && !error; round++) {
         uint32_t child = call(SYS_FORK, 0, 0, 0);
         if (child == UINT32_MAX) {
@@ -59,6 +76,7 @@ __attribute__((noreturn, used)) static void start(void) {
         error = -open_image("/Volumes/mine");
         close_image("/Volumes/mine");
     }
+    number("afte", kernel_memory());
     report(error ? "dead" : "good", round, error);
     call(SYS_EXIT, error != 0, 0, 0);
     __builtin_unreachable();

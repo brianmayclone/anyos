@@ -122,9 +122,14 @@ pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
     })
 }
 
-/// The file stays open and belongs to the caller.
-pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
-    finish(move |_| read_volume(fd)).unwrap_or(Err(FsError::Busy))
+/// `owner` keeps the file open until it is read.
+pub(crate) fn load_fd<T: Send + 'static>(fd: FileDescriptor, owner: T) -> Result<Arc<Volume>, FsError> {
+    let work = move |_| {
+        let result = read_volume(fd);
+        drop(owner);
+        result
+    };
+    finish(work).unwrap_or(Err(FsError::Busy))
 }
 
 fn read_volume(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
