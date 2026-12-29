@@ -3,6 +3,7 @@
 //! Implements VMXON per-CPU initialization, VMCS lifecycle, VM-entry/exit,
 //! and exit reason handling for the anyOS hypervisor interface.
 
+use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::{
@@ -226,7 +227,9 @@ struct VmxVm {
 
 // We use a simple static array of VMs protected by a spinlock.
 // For VM-entry/exit hot path, the lock is released before VMLAUNCH.
-static VMS: Spinlock<[Option<VmxVm>; MAX_VMS]> = Spinlock::new([const { None }; MAX_VMS]);
+// A machine is 32 KiB. An empty place is only a null pointer, so the table
+// takes no room in the kernel file, which has to fit twice on the boot volume.
+static VMS: Spinlock<[Option<Box<VmxVm>>; MAX_VMS]> = Spinlock::new([const { None }; MAX_VMS]);
 
 // (No static dirty-log array — dirty logs are heap-allocated per VM.)
 
@@ -383,7 +386,7 @@ pub fn create_vm() -> u32 {
         None => return 0,
     };
 
-    let vm = VmxVm {
+    let vm = Box::new(VmxVm {
         owner: super::current_owner(),
         id,
         active: true,
@@ -394,7 +397,7 @@ pub fn create_vm() -> u32 {
         cpuid_table: [const { None }; 64],
         cpuid_count: 0,
         dirty_log: [0; DIRTY_LOG_TOTAL_WORDS],
-    };
+    });
 
     let mut vms = VMS.lock();
     for slot in vms.iter_mut() {
@@ -423,10 +426,10 @@ pub(super) fn release_process(pd: u64) {
 
 fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
     // Giving back gigabytes takes time. Do it after the lock, at the end.
-    let mut pins = [const { None }; MAX_VMS];
+    let mut gone = [const { None }; MAX_VMS];
     let mut vms = VMS.lock();
     let mut released = false;
-    for (slot, pins) in vms.iter_mut().zip(&mut pins) {
+    for (slot, gone) in vms.iter_mut().zip(&mut gone) {
         if let Some(vm) = slot {
             if vm.owner == owner && id.is_none_or(|id| id == vm.id) {
                 if id.is_some() && vm.vcpus.iter().flatten().any(|c| c.running) {
@@ -447,8 +450,7 @@ fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
                 // Free EPT
                 super::ept::destroy_ept(vm.ept_root);
                 super::ept::forget_translations();
-                *pins = Some(core::mem::take(&mut vm.pinned));
-                *slot = None;
+                *gone = slot.take();
                 released = true;
             }
         }
@@ -1930,16 +1932,16 @@ fn vcpu_index(vcpu_id: u32) -> Option<usize> {
     }
 }
 
-fn find_vm(vms: &[Option<VmxVm>; MAX_VMS], vm_id: u32) -> Option<&VmxVm> {
+fn find_vm(vms: &[Option<Box<VmxVm>>; MAX_VMS], vm_id: u32) -> Option<&VmxVm> {
     vms.iter().find_map(|slot| {
-        slot.as_ref()
+        slot.as_deref()
             .filter(|vm| vm.id == vm_id && vm.owner == super::current_owner())
     })
 }
 
-fn find_vm_mut(vms: &mut [Option<VmxVm>; MAX_VMS], vm_id: u32) -> Option<&mut VmxVm> {
+fn find_vm_mut(vms: &mut [Option<Box<VmxVm>>; MAX_VMS], vm_id: u32) -> Option<&mut VmxVm> {
     vms.iter_mut().find_map(|slot| {
-        slot.as_mut()
+        slot.as_deref_mut()
             .filter(|vm| vm.id == vm_id && vm.owner == super::current_owner())
     })
 }
