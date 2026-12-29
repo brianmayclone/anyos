@@ -332,6 +332,11 @@ the horizontal-only request preserves Y at 517. The image check requires
 the entire 200-pixel button width. The horizontal-only request is checked
 in the activity before the next vertical request, without a separate image.
 
+The extended offline 0.6.8685 run passed all five steps with X at zero.
+Across all six pictures the button occupied columns 302 through 501
+and contained 11,813 pixels of the expected color. The vertical offsets
+matched the earlier run. The window and service exited with status 0.
+
 Run `PageListener` with `exercise_nested` and `finish_offline(guest, NESTED)`
 to exercise a one-shot listener at offset 217. It scrolls to 517 and back
 to 217 before returning. The next tap checks that position and pages up.
