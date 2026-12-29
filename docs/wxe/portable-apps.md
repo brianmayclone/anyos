@@ -79,7 +79,9 @@ original ZIP from the [WinMerge downloads page](https://winmerge.org/downloads/)
 python3 tests/compat/windows_winmerge.py /path/to/winmerge-2.16.60.2-x64-exe.zip
 ```
 
-The test checks both file opens and records the two folder exit codes.
+The test matches each exit to the WinMerge process that started, checks
+both file opens and records the two folder exit codes. On failure it also
+prints the first access report for that thread in `winmergeu.exe`, if present.
 A nonzero exit fails the test. Inspect the screenshots to verify the
 displayed differences. Copying changes remains a separate manual step.
 
@@ -101,6 +103,15 @@ The first two runs exited with status 0. The file comparison displayed
 both strings and reported one difference. The folder command and its
 repeat both exited with status 139 before a change could be transferred.
 The earlier successful copy and save used the file comparison view.
+
+A clean anyOS 0.6.8685 VM (`5ba6077909d8`, `--base clean`) repeated
+the four launches offline with the same ZIP. Empty startup and the file
+comparison exited 0. The comparison showed `fresh`, `old version` and
+one difference. Both folder launches ended with status 139 in that VM.
+Each reported `0xc0000005` at `winmergeu.exe+0x1cf34d` while reading
+address `0x40`, matching both earlier folder failures. The loader logged
+`propsys.dll` shortly beforehand in each case. The failing API and the
+cause of the read remain unknown.
 
 ## Repeat the SumatraPDF test
 

@@ -16,7 +16,8 @@ from windows_apps import FINISHED, HOST
 
 DRIVE = "/System/var/wxe/drive_c"
 ZIP_SHA256 = "efffb5e08fa0e4fa8035ea57dac811a2d23927063baa6e63998fa8b621b27934"
-EXIT = rb"wxe run: process \d+ exited with (\d+)\s"
+EXIT = rb"wxe run: process (?P<tid>\d+) exited with (?P<status>\d+)\s"
+SPAWN = rb"wxe spawn: '" + re.escape(DRIVE.encode()) + rb"/wm/WinMergeU\.exe' -> T(\d+) "
 
 
 def stage(args, work):
@@ -52,10 +53,17 @@ def launch(guest, name, arguments):
     # Read the actual PE exit even if it arrived during Alt+F4. Replay the
     # same block for finish_windows to check it against the shell status.
     guest.offset = start
-    status = int(re.search(EXIT, guest.wait(EXIT, 30))[1])
+    result = re.search(EXIT, guest.wait(EXIT, 30))
+    tid, status = result["tid"], int(result["status"])
     guest.offset = start
     block = guest.finish_windows(status, 30)
-    print(name, "exit", status, flush=True)
+    check(re.findall(SPAWN, block) == [tid], f"{name} exit does not match WinMerge launch")
+    print(name, "T" + tid.decode(), "exit", status, flush=True)
+    if status:
+        fault = re.search(rb"wxe exception: T" + tid + rb" (0x[0-9a-f]+ in winmergeu\.exe "
+                          rb"at 0x[0-9a-f]+, access [0-9]+ of 0x[0-9a-f]+)", block)
+        if fault:
+            print(name, "first WinMerge access report", fault[1].decode(), flush=True)
     if status == 0:
         check(b"first_present tid=" in block, f"{name} did not present a window")
     if name == "files":
