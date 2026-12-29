@@ -389,27 +389,23 @@ pub fn load_message(path: &str) -> Option<Vec<u8>> {
                 let _ = db.flush();
                 return Some(base64::decode_str(&encoded));
             }
+
+            // A failed lookup does not prove that the database slot is free.
+            // Never write the fallback bytes back over their only source.
+            let raw = anyos_std::fs::read_to_vec(path).ok()?;
+            let encoded = base64::encode_str(&raw);
+            let imported = message_transaction(&db, || {
+                rows_free(&db, folder, uid, &["msg_body", "msg_body_chunk"])
+                    && stage_message_chunks(&db, folder, uid, &encoded)
+                    && load_message_chunks(&db, folder, uid).as_ref() == Some(&encoded)
+            });
+            if imported {
+                let _ = anyos_std::fs::unlink(path);
+            }
+            return Some(raw);
         }
     }
-
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut chunk);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    save_message(path, &buf);
-    let _ = anyos_std::fs::unlink(path);
-    Some(buf)
+    anyos_std::fs::read_to_vec(path).ok()
 }
 
 /// Delete a message file from disk.
@@ -548,11 +544,14 @@ fn slot_free(db: &Database, base: &str, account: &str, to: &str, uid: u32) -> bo
             return false;
         }
     }
-    let target = sanitize_folder(to);
-    for table in ["msg_head", "msg_meta", "msg_body", "msg_body_chunk"] {
+    rows_free(db, &sanitize_folder(to), uid, &["msg_head", "msg_meta", "msg_body", "msg_body_chunk"])
+}
+
+fn rows_free(db: &Database, folder: &str, uid: u32, tables: &[&str]) -> bool {
+    for table in tables {
         let sql = alloc::format!(
             "SELECT uid FROM {} WHERE folder = {} AND uid = {} LIMIT 1",
-            table, sql_text(&target), uid
+            table, sql_text(folder), uid
         );
         if !db.query(&sql).is_ok_and(|rows| rows.row_count() == 0) {
             return false;

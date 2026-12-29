@@ -126,6 +126,7 @@ fn main() {
     check_draft_changes(&base);
     check_new_message_retry(&base);
     check_legacy_index(&base);
+    check_body_import(&base);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -545,4 +546,32 @@ fn check_legacy_index(base: &str) {
         anyos_std::println!("MAIL_LEGACY_EXISTING_OK {}", field);
     }
     anyos_std::println!("MAIL_LEGACY_INDEX_OK");
+}
+
+fn check_body_import(base: &str) {
+    let account = "00000009";
+    let dir = alloc::format!("{base}/accounts/{account}");
+    let db = alloc::format!("{dir}/mailindex.db");
+    let path = maildir::message_path(base, account, "Drafts", 14);
+    anyos_std::fs::mkdir(&dir);
+    anyos_std::fs::mkdir(&alloc::format!("{dir}/Drafts"));
+    anyos_std::fs::mkdir(&alloc::format!("{dir}/Drafts/messages"));
+    let raw = alloc::format!("Subject: Stored\r\n\r\n{}end", "abc".repeat(3000));
+    anyos_std::fs::write_bytes(&path, raw.as_bytes()).unwrap();
+    // A directory in place of the database prevents opening it.
+    anyos_std::fs::mkdir(&db);
+    let first = maildir::load_message(&path);
+    let second = maildir::load_message(&path);
+    let original = anyos_std::fs::read_to_vec(&path).ok();
+    anyos_std::println!("MAIL_BODY_IMPORT first={} second={} file={}",
+        first.is_some(), second.is_some(), original.is_some());
+    for bytes in [first, second, original] {
+        assert_eq!(bytes.as_deref(), Some(raw.as_bytes()));
+    }
+    assert_eq!(anyos_std::fs::rename(&db, &alloc::format!("{db}.blocked")), 0);
+    assert!(maildir::ensure_dirs(base, account));
+    assert_eq!(maildir::load_message(&path).as_deref(), Some(raw.as_bytes()));
+    assert!(anyos_std::fs::read_to_vec(&path).is_err());
+    assert_eq!(maildir::load_message(&path).as_deref(), Some(raw.as_bytes()));
+    anyos_std::println!("MAIL_BODY_IMPORT_OK");
 }

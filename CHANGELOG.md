@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail keeps older .eml files readable when the local database is unavailable and removes them only after a successful import (#2670).
+
 - anyMail keeps the original folder list available if it cannot import every entry from an older mail index (#2669).
 
 - If the local index rejects a new draft, sent copy or filter copy, anyMail leaves its message number free for another save (#2668).
