@@ -127,6 +127,12 @@ showed **Check failed** for the offline update check. The game process
 exited with status 0. We did not measure the launcher's exit status,
 audio or frame rate in this run.
 
+We repeated the offline check in a fresh guest with the same game,
+WXE and window helper hashes. The first Alt+F4 closed the game
+(process 5092) and revealed the launcher. The second closed the
+launcher (process 5084) and returned to the terminal. Both processes
+exited with status 0. The terminal then ran another command successfully.
+
 ### Offline Win64 games on anyOS 0.6.8213
 
 On 29 December 2026 we used separate offline VM overlays with four
