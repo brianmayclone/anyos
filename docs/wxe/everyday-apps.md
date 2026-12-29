@@ -1231,6 +1231,19 @@ All 64 Tab returns passed, including 16 after Space. All four programs
 exited 0. Mouse clicks, mnemonics and reuse of destroyed window slots
 were outside this run.
 
+A separate run paired `dialog-arrows-tab-alt` with the Space test on
+the same runtime. Only the second radio in the middle group has the
+caption `&Choice`. Leave focus on the checked first radio and send
+Alt+C in place of Space. The probe pumps messages for another 750 ms
+after the first command and checks for duplicates. It does not require
+the guest to receive the individual keys of the shortcut.
+
+Across PE32+ and PE32 with A/W, all four shortcuts moved focus and
+selection to ID 27. Each delivered one command with the expected
+handle and all five tab stops correct inside the handler. Both Tab
+directions returned to the new selection. The four Space controls
+also passed. All four programs exited 0 on the private 0.6.8685 base.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above
