@@ -312,11 +312,20 @@ on `host` and eight with YMM0 on `host,-avx512f`. All four exited 0.
 Desktop pauses of 697 and 482 ms respectively preceded the first
 program in each guest.
 
+A second pair of offline boots used the extended probe on the same
+base. With AVX-512F, both programs also loaded a different 16-bit K5
+mask per thread and round. PE32+ additionally loaded ZMM29 with the
+bitwise complement of the ZMM0 pattern. The probe checked these values
+across the same barrier in all eight rounds. Both programs passed, as
+did the YMM0 controls with AVX-512F disabled. The guest with AVX-512F
+logged a 435 ms desktop pause before the first launch.
+
 Exit 9 indicates an unsuitable CPU count and 15 means AVX is absent.
-Exit 12 reports a pattern mismatch. Codes 10, 11 and 13 cover thread
-creation, synchronization and completion failures. The probe does not
-measure the number of switches or test migration between CPUs, mask
-registers or application behavior.
+Pattern mismatches give exit 12 for YMM0 or ZMM0, 16 for K5 and 17 for
+ZMM29. Codes 10, 11 and 13 cover thread creation, synchronization and
+completion failures. The probe does not measure the number of switches
+or test migration between CPUs, K5 bits above bit 15 or application
+behavior.
 
 ## Memory Layout
 

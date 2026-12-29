@@ -2,6 +2,7 @@
 // Build without -mavx. Only enter the vector code after checking the guest.
 #include <windows.h>
 #include <cpuid.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -51,28 +52,77 @@ static int add_wide(void) {
 // load and store. The counter is monotonic across successive rounds.
 static unsigned arrivals;
 static int wide;
-#define RENDEZVOUS(load, reg) \
-    __asm__ volatile (load " %1, %%" reg "\n\t" \
-                      "lock incl %2\n\t" \
-                      "1: pause\n\t" \
-                      "cmpl %3, %2\n\t" \
-                      "jae 2f\n\t" \
-                      "decl %0\n\t" \
-                      "jnz 1b\n\t" \
-                      "2: " load " %%" reg ", %1" \
-                      : "+&r"(budget), "+m"(values), "+m"(arrivals) \
-                      : "r"(goal) : "xmm0", "memory", "cc")
+#define RENDEZVOUS \
+    "lock incl %[arrivals]\n\t" \
+    "1: pause\n\t" \
+    "cmpl %[goal], %[arrivals]\n\t" \
+    "jae 2f\n\t" \
+    "decl %[budget]\n\t" \
+    "jnz 1b\n\t" \
+    "2: "
+
+// Exercise each AVX-512 state component together. Only 64-bit programs
+// can address ZMM16 through ZMM31.
+__attribute__((target("avx512f"), noinline))
+static DWORD hold_wide(unsigned seed, unsigned goal) {
+    unsigned values[16], budget = 20000000;
+    uint16_t expected = (uint16_t)((seed >> 5) * 40503u), mask = expected;
+    for (unsigned i = 0; i < 16; ++i) values[i] = seed + i;
+#ifdef _WIN64
+    unsigned high[16];
+    for (unsigned i = 0; i < 16; ++i) high[i] = ~(seed + i);
+#endif
+    __asm__ volatile ("vmovdqu32 %[values], %%zmm0\n\t"
+                      "kmovw %[mask], %%k5\n\t"
+#ifdef _WIN64
+                      "vmovdqu32 %[high], %%zmm29\n\t"
+#endif
+                      RENDEZVOUS
+                      "vmovdqu32 %%zmm0, %[values]\n\t"
+                      "kmovw %%k5, %[mask]\n\t"
+#ifdef _WIN64
+                      "vmovdqu32 %%zmm29, %[high]\n\t"
+#endif
+                      : [budget] "+&r"(budget), [arrivals] "+m"(arrivals),
+                        [values] "+m"(values), [mask] "+m"(mask)
+#ifdef _WIN64
+                        , [high] "+m"(high)
+#endif
+                      : [goal] "r"(goal)
+                      : "zmm0", "k5", "memory", "cc"
+#ifdef _WIN64
+                        , "zmm29"
+#endif
+    );
+    if (!budget) return 11;
+    if (mask != expected) return 16;
+    for (unsigned i = 0; i < 16; ++i) {
+        if (values[i] != seed + i) return 12;
+#ifdef _WIN64
+        if (high[i] != ~(seed + i)) return 17;
+#endif
+    }
+    return 0;
+}
 
 __attribute__((target("avx"), noinline))
 static DWORD WINAPI hold_register(void *arg) {
     for (unsigned round = 1; round <= 8; ++round) {
-        unsigned values[16], goal = 2 * round, budget = 20000000;
+        unsigned values[8], goal = 2 * round, budget = 20000000;
         unsigned seed = (arg ? 0x10000 : 0x20000) + 32 * round;
-        for (unsigned i = 0; i < 16; ++i) values[i] = seed + i;
-        if (wide) RENDEZVOUS("vmovdqu32", "zmm0");
-        else RENDEZVOUS("vmovups", "ymm0");
+        if (wide) {
+            DWORD error = hold_wide(seed, goal);
+            if (error) return error;
+            continue;
+        }
+        for (unsigned i = 0; i < 8; ++i) values[i] = seed + i;
+        __asm__ volatile ("vmovups %[values], %%ymm0\n\t"
+                          RENDEZVOUS
+                          "vmovups %%ymm0, %[values]"
+                          : [budget] "+&r"(budget), [arrivals] "+m"(arrivals), [values] "+m"(values)
+                          : [goal] "r"(goal) : "ymm0", "memory", "cc");
         if (!budget) return 11;
-        for (unsigned i = 0; i < (wide ? 16u : 8u); ++i)
+        for (unsigned i = 0; i < 8; ++i)
             if (values[i] != seed + i) return 12;
     }
     return 0;
@@ -89,7 +139,10 @@ static int switch_test(int avx512) {
     if (WaitForSingleObject(peer, 15000) != WAIT_OBJECT_0 ||
         !GetExitCodeThread(peer, &other) || !CloseHandle(peer)) return 13;
     if (local == 12 || other == 12) return 12;
+    if (local == 16 || other == 16) return 16;
+    if (local == 17 || other == 17) return 17;
     if (local || other || arrivals != 16) return 11;
+    if (wide) OutputDebugStringA(sizeof(void *) == 8 ? "Vector K5 ZMM29 OK\n" : "Vector K5 OK\n");
     OutputDebugStringA(wide ? "Vector ZMM0 rounds=8 OK\n" : "Vector YMM0 rounds=8 OK\n");
     return 0;
 }
