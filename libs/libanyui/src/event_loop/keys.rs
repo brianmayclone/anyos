@@ -11,6 +11,29 @@ use crate::event_loop::menus::{combo_row, dismiss_popup, forward_popup_key, open
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
+/// A queued click or earlier key can change focus before Tab is dispatched.
+/// Only the focused field can consume Tab. This check just bounds the batch.
+pub(super) fn tab_boundary(st: &AnyuiState, events: &[[u32; 5]], ev: &[u32; 5]) -> bool {
+    if ev[0] != compositor::EVT_KEY_DOWN || ev[2] != control::KEY_TAB || ev[4] & !control::MOD_SHIFT != 0 {
+        return false;
+    }
+    let Some(wi) = st.comp_windows.iter().position(|w| w.window_id == ev[1]) else {
+        return false;
+    };
+    let window = st.windows[wi];
+    if crate::modal::blocks(&st.modal_stack, st.owners_only, window) {
+        return false;
+    }
+    let may_move = events.iter().any(|e| e[1] == ev[1]
+        && matches!(e[0], compositor::EVT_MOUSE_DOWN | compositor::EVT_KEY_DOWN));
+    st.controls.iter().any(|c| {
+        (may_move || st.focused == Some(c.id()))
+            && control::cast_ref::<crate::controls::textfield::TextField>(c, ControlKind::TextField)
+                .is_some_and(|field| field.captures_tab())
+            && accepts_input(&st.controls, window, c.id())
+    })
+}
+
 /// A key went down.
 pub(crate) fn key_pressed(
     st: &mut AnyuiState,

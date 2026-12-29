@@ -18,3 +18,25 @@ fn a_text_leaves_chosen_keys_alone() {
     assert!(press(&mut e, KEY_UP, '\0', 0));
     assert!(press(&mut e, 0, 'd', 0));
 }
+
+#[test]
+fn text_field_reserves_only_plain_and_reverse_tab_with_a_key_handler() {
+    use crate::control::{ControlId, EVENT_KEY, KEY_TAB};
+    extern "C" fn key(_: ControlId, _: u32, _: u64) {}
+
+    let mut field = crate::field("abc");
+    let tab = |field: &mut crate::textfield::TextField, modifiers| {
+        field.handle_key_down(KEY_TAB, 9, modifiers).consumed
+    };
+    assert!(!tab(&mut field, 0));
+    field.capture_tab = true;
+    assert!(!tab(&mut field, 0));
+    field.set_event_callback(EVENT_KEY, key, 0);
+    assert!(tab(&mut field, 0));
+    assert!(tab(&mut field, MOD_SHIFT));
+    assert!(!tab(&mut field, MOD_CTRL));
+    assert!(!tab(&mut field, MOD_ALT | MOD_SHIFT));
+    field.capture_tab = false;
+    assert!(!tab(&mut field, MOD_SHIFT));
+    assert_eq!(field.text_base.text.as_slice(), b"abc");
+}

@@ -62,6 +62,15 @@ pub extern "C" fn anyui_textfield_set_postfix(id: ControlId, icon_code: u32) {
 }
 
 #[no_mangle]
+pub extern "C" fn anyui_textfield_set_capture_tab(id: ControlId, enabled: u32) -> u32 {
+    let Some(field) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_textfield) else {
+        return 0;
+    };
+    field.capture_tab = enabled != 0;
+    1
+}
+
+#[no_mangle]
 pub extern "C" fn anyui_textfield_set_password(id: ControlId, enabled: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {

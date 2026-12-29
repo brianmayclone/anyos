@@ -533,6 +533,7 @@ impl Widget for TextField {
 }
 
 impl TextField {
+    pub fn set_capture_tab(&self, _enabled: bool) -> bool { false }
     pub fn new() -> Self {
         TextField {
             ctrl: Control { id: next_id() },

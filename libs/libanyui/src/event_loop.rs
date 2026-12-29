@@ -73,8 +73,14 @@ pub(crate) fn destroy_window(id: ControlId) {
 /// or the next timer fires. VSync back-pressure uses a shorter timeout.
 pub fn run() {
     loop {
-        if run_once() == 0 {
+        let mut resume = false;
+        if run_frame(&mut resume) == 0 {
             break;
+        }
+
+        // libcompositor may already hold the next key outside the IPC queue.
+        if resume {
+            continue;
         }
 
         // Compute time until next timer fires
@@ -128,6 +134,10 @@ pub fn run() {
 
 /// Process one frame of events + rendering. Returns 1 if windows remain, 0 if done.
 pub fn run_once() -> u32 {
+    run_frame(&mut false)
+}
+
+fn run_frame(resume: &mut bool) -> u32 {
     let mut pending_cbs: Vec<PendingCallback> = Vec::new();
     let mut windows_to_close: Vec<ControlId> = Vec::new();
 
@@ -163,7 +173,13 @@ pub fn run_once() -> u32 {
             if tmp[0] == compositor::RESP_FULLSCREEN_EXITED {
                 tmp[0] = compositor::EVT_FULLSCREEN_EXIT;
             }
+            // Let the field's callback choose focus before reading the next key.
+            let boundary = keys::tab_boundary(st, &all_events, &tmp);
             all_events.push(tmp);
+            if boundary {
+                *resume = true;
+                break;
+            }
             tmp = [0u32; 5];
         }
     }

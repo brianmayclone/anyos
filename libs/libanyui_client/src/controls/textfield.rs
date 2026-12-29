@@ -54,6 +54,13 @@ impl TextField {
         }
     }
 
+    /// Reserve Tab and Shift+Tab for this field's key handler. Off by default.
+    /// Without an on_key_down handler, normal focus traversal still applies.
+    /// Returns false if the library lacks this option or the field is gone.
+    pub fn set_capture_tab(&self, enabled: bool) -> bool {
+        lib().textfield_set_capture_tab.is_some_and(|set| set(self.ctrl.id, enabled as u32) != 0)
+    }
+
     pub fn set_password_mode(&self, enabled: bool) {
         (lib().textfield_set_password)(self.ctrl.id, enabled as u32);
     }

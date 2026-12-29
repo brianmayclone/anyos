@@ -9,6 +9,7 @@ pub struct TextField {
     pub(crate) read_only: bool,
     pub(crate) focused: bool,
     pub(crate) password_mode: bool,
+    pub(crate) capture_tab: bool,
     pub(crate) placeholder: Vec<u8>,
 
     /// Optional prefix icon code (rendered at left edge).
@@ -39,6 +40,7 @@ impl TextField {
             read_only: false,
             focused: false,
             password_mode: false,
+            capture_tab: false,
             placeholder: Vec::new(),
             prefix_icon: None,
             postfix_icon: None,
@@ -50,6 +52,10 @@ impl TextField {
             dragging: false,
             max_length: 0,
         }
+    }
+
+    pub(crate) fn captures_tab(&self) -> bool {
+        self.capture_tab && self.get_event_callback(crate::control::EVENT_KEY).is_some()
     }
 
     pub(crate) fn select_all(&mut self) {
@@ -633,6 +639,11 @@ impl Control for TextField {
         use crate::control::*;
         let shift = modifiers & MOD_SHIFT != 0;
         let ctrl = modifiers & MOD_CTRL != 0;
+
+        // Decide before focus traversal, even when more keys are already queued.
+        if keycode == KEY_TAB && modifiers & !MOD_SHIFT == 0 && self.captures_tab() {
+            return EventResponse::CONSUMED;
+        }
 
         // Ctrl+A: select all.
         if ctrl && (char_code == b'a' as u32 || char_code == b'A' as u32) {
