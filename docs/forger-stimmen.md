@@ -38,6 +38,14 @@ der nächste, genauere. Sind alle gesagt, kommen sie seltener wieder. Gespräche
 schieben sie auf. Hinweise auf Kohle, Eisen und Gold fallen nur, wenn im Umkreis von 56 Blöcken etwas
 liegt; Richtung und Entfernung stehen nur im Bild.
 
+## Musik
+
+Acht ruhige Stücke (Menü, Tag, Nacht, Regen, Höhle, Schnee, Vulkan, Dorf), erzeugt mit
+`tools/forger-voices/music.py make`, auf gleiche Lautstärke gebracht und zur Schleife geschlossen mit
+`music.py pack`. **Die Bedingungen von ElevenLabs verbieten, die Stücke als Sammlung zum Herunterladen
+anzubieten** (elevenlabs.io/music-terms, 4.2 und 4.8 f). Sie stecken deshalb nur in den fertigen Installern,
+nie im Repository oder als lesbares Paket. Es gilt `tools/forger-voices/LICENSE-music.txt`, nicht MIT.
+
 ## Neu aufnehmen
 
 ```
