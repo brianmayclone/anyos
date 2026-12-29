@@ -278,6 +278,12 @@ from 883 to 800. The activity checks it in the layout callback and again
 on the next tap. The last two taps should step back to 400 and then 0.
 The image check uses the viewport boundary and the section buttons.
 
+The offline 0.6.8685 guest with probe `d108e877d2` reported offsets
+883, 800, 400 and 0 in order. The layout callback and the check before
+the first step back both saw 800. The button centers in the five pictures
+were at screen y coordinates 94, 111, 194, 294 and 94. Each button had
+11,813 pixels of the expected color. Both exits were zero.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
