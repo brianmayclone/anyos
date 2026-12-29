@@ -8,6 +8,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows of 32-bit Windows programs get the keyboard when they are activated, and programs can ask for it.
 - 32-bit Windows programs can find the DirectDraw adapter that belongs to a monitor. Arma 2 gets past its crash at startup but stops at DirectInput.
 - Steam no longer stays black on a virtual machine whose graphics card offers Vulkan.
+- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
+- Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
 - anyOS Studio includes the C compiler in the tools it installs for a new anyOS app.
 - Removing one of two Windows programs with 32 and 64 bits keeps a system setting that both installed.
 - Windows programs look up the functions of a DLL in about a third of the time, and get and return memory in about half.
@@ -71,8 +73,6 @@ Focus: Extend. Android from its free sources, more games, and new drivers to try
 
 ### Windows and Android apps
 
-- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
-- Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
 - WinMerge 2.16.60.2 now opens the list of differences when comparing folders.
 - Win64 games can resume mouse capture after Alt+Tab. Minetest 5.5.1 now starts with a level view.
 - Win64 programs that use XInput can now detect when no controller is connected.
