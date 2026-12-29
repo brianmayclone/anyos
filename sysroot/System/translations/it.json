@@ -6975,6 +6975,7 @@
   "The password has at least 8 characters.": "La password ha almeno 8 caratteri.",
   "The password does not fit this network.": "La password non è adatta a questa rete.",
   "Not connected. Check the password.": "Non connesso. Controlla la password.",
+  "The sign-in did not finish. Try again.": "L’accesso non è stato completato. Riprova.",
   "No answer. Move closer to the router.": "Nessuna risposta. Avvicinati al router.",
   "The network has changed. Search again.": "La rete è cambiata. Cerca di nuovo.",
   "The encryption of this network is not supported yet.": "La cifratura di questa rete non è ancora supportata.",

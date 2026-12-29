@@ -67,8 +67,10 @@ pub enum Refusal {
     Unsupported = 4,
     /// The access point did not let the station in.
     Association = 5,
-    /// It ended while the keys were exchanged, often because of the password.
+    /// The access point has another key, most likely from another password.
     Handshake = 6,
+    /// It ended while the keys were exchanged. Nothing points to the password.
+    Interrupted = 7,
 }
 
 struct Management {
@@ -86,7 +88,7 @@ impl Management {
     fn down(&mut self) {
         let step = match self.state {
             WifiState::Associating { .. } => Refusal::Association,
-            WifiState::Authenticating { .. } => Refusal::Handshake,
+            WifiState::Authenticating { .. } => Refusal::Interrupted,
             _ => Refusal::None,
         };
         if self.refusal == Refusal::None {
@@ -395,6 +397,14 @@ pub fn refuse(id: u64, why: Refusal) {
     let mut m = current();
     if id == m.generation {
         m.refusal = why;
+    }
+}
+
+/// The access point did not accept the key of this attempt. `link_down` follows.
+pub fn key_rejected(id: u64) {
+    let mut m = current();
+    if id == m.generation && matches!(m.state, WifiState::Authenticating { .. }) {
+        m.refusal = Refusal::Handshake;
     }
 }
 

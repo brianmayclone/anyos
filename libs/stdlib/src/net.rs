@@ -952,8 +952,10 @@ pub enum WifiRefusal {
     Unsupported,
     /// The access point did not let the computer in.
     Association,
-    /// It ended while the keys were exchanged, often because of the password.
+    /// The access point has another key, most likely from another password.
     Handshake,
+    /// It ended while the keys were exchanged. Nothing points to the password.
+    Interrupted,
 }
 
 /// `None` while an attempt runs, after success and after a disconnect
@@ -965,6 +967,7 @@ pub fn wifi_refusal() -> Option<WifiRefusal> {
         4 => WifiRefusal::Unsupported,
         5 => WifiRefusal::Association,
         6 => WifiRefusal::Handshake,
+        7 => WifiRefusal::Interrupted,
         _ => return None,
     })
 }

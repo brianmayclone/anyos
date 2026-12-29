@@ -44,7 +44,7 @@ pub(super) fn exercise(radio: &'static Air, beacon: &[u8], peer: [u8; 6]) {
     TICKS.fetch_add(1, Relaxed);
     wifi::port_authorized(id(), peer, WifiSecurity::Open);
     assert_eq!(CANCELLED.load(Relaxed), id());
-    assert_eq!(wifi::refusal(), wifi::Refusal::Handshake);
+    assert_eq!(wifi::refusal(), wifi::Refusal::Interrupted);
     assert!(!wifi::is_connected());
     retry(id());
 

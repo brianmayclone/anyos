@@ -682,6 +682,19 @@ fn a_failed_connection_keeps_its_reason_until_the_next_attempt() {
     join();
     wifi::associated(id(), PEER);
     wifi::link_down(id());
+    assert_eq!(wifi::refusal(), Refusal::Interrupted);
+    // Only a rejected key points to the password, and only while it is tried.
+    join();
+    wifi::key_rejected(id());
+    wifi::associated(id(), PEER);
+    wifi::key_rejected(id() - 1);
+    wifi::link_down(id());
+    assert_eq!(wifi::refusal(), Refusal::Interrupted);
+    join();
+    wifi::associated(id(), PEER);
+    wifi::key_rejected(id());
+    wifi::link_down(id());
+    wifi::key_rejected(id());
     assert_eq!(wifi::refusal(), Refusal::Handshake);
     // The driver knows better, and a late report changes nothing.
     join();
