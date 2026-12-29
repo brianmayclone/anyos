@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- On x86-64, `anyrc` now accepts run-time lengths in `vec![value; count]` for integers, booleans, characters and fixed arrays of these values up to one machine word. The value is evaluated once even when the count is zero (#2617).
+
 - In Surf, a timer can select text in an already focused single-line input. Typing replaces the selected characters (#2621).
 
 - Checked [WebBrowser text placement and explicit hiding](docs/wxe/dlls.md#clipping-a-local-notice) with and without an explicit host redraw (#2620).

@@ -401,6 +401,27 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Repeating a vector element at run time
+
+On 29 December 2026 the anyOS 0.6.8375 x86-64 VM (6fe6ecbe7f40)
+built separate `core` and `alloc` crates for #2617. The
+[vector test](../../tools/anyrc-hosttests/tests/vec_repeat.rs)
+printed `OK` under `acargo run --format elf`. It checked that
+`vec![value; count]` evaluates the value first and the count second,
+once each, for lengths 0, 1 and 4. Changing the source variable
+inside the count expression left the saved value intact. The test
+also read signed and unsigned elements, changed a middle word and
+checked both fields of repeated two-word arrays.
+
+The guest rejected a boolean count, a 128-bit element and a fixed
+array with a run-time length. Only the Linux host checked the x86-64
+invalid-instruction trap for allocation size overflow and indexing
+at the end of empty and nonempty vectors. The implementation covers
+integers, booleans, characters and fixed arrays of those scalars
+that occupy 1, 2, 4 or 8 bytes in total. General cloning and destruction
+are outside this test. Building `pwd` still encounters the separate
+`Vec::resize` type errors in `sys::threads` and `env::value` (#2573).
+
 ### Volatile integer reads and little-endian bytes
 
 On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
