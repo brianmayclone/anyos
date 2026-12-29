@@ -970,6 +970,19 @@ The two automatic radio programs and six Enter controls also exited
 0. This test did not inspect the rendered mark between checks or
 compare against native Windows.
 
+The `dialog-group` mode places four automatic radios in three
+`WS_GROUP` groups in creation order. Before each A and W pass, the
+two outer radios and the first radio in the middle pair are checked.
+The second radio of the pair has focus. Press Space once at each
+ready marker.
+
+On the same private configuration all four passes across both widths
+changed the middle pair from checked/clear to clear/checked. The
+outer radios remained checked. The program read all four marks before
+the press, inside the single command from radio 43 and after the
+750 ms observation window. Both group programs and the ten controls
+exited 0. No mouse or arrow-key input was exercised.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above
