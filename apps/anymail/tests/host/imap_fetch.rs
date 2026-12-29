@@ -38,6 +38,7 @@ mod tcp_stream {
         pub fn send_line(&self, cmd: &str) -> Result<(), ConnError> {
             assert!(
                 cmd == "A0001 CAPABILITY"
+                    || cmd == r#"A0002 LIST "" "*""#
                     || cmd == "A0002 UID SEARCH ALL"
                     || cmd == "A0002 SELECT \"INBOX\""
                     || (cmd.starts_with("A0002 UID FETCH ") && cmd.contains("BODY.PEEK["))
@@ -264,4 +265,78 @@ fn empty_mailbox_does_not_inherit_counts_from_server_text() {
 fn search_discards_notifications_and_keeps_real_hits() {
     let wire = "* OK SEARCH 85 done\r\n* 42 EXISTS\r\n* SEARCH 10 12\r\nA0002 OK complete\r\n";
     assert_eq!(mailbox(wire).search("ALL").unwrap(), [10, 12]);
+}
+
+#[test]
+fn list_rejects_partial_results_and_allows_empty_success() {
+    assert!(mailbox("A0002 OK empty\r\n")
+        .list_folders()
+        .unwrap()
+        .is_empty());
+    for code in ["NO", "bad"] {
+        let wire = format!("* LIST () NIL INBOX\r\nA0002 {code} failed\r\n");
+        assert!(matches!(
+            mailbox(&wire).list_folders(),
+            Err(imap::ImapError::ServerError(_))
+        ));
+    }
+}
+
+#[test]
+fn list_reads_atom_after_quoted_delimiter() {
+    let wire = "* LIST () \".\" Projects.2026\r\n* LIST () \".\" INBOX\r\nA0002 OK done\r\n";
+    let rows = mailbox(wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "INBOX");
+    assert_eq!(rows[1].name, "Projects.2026");
+    assert_eq!(rows[1].delimiter, '.');
+}
+
+#[test]
+fn list_decodes_escaped_names_before_extension_fields() {
+    let wire = concat!(
+        r#"* LIST () "/" "Team \"Alpha\" \\ 2026" ("OLDNAME" ("Earlier"))"#,
+        "\r\nA0002 OK done\r\n"
+    );
+    let rows = mailbox(wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, r#"Team "Alpha" \ 2026"#);
+}
+
+#[test]
+fn list_recognizes_only_the_list_token_and_ignores_flag_case() {
+    let wire = "* LISTING () NIL Other\r\n* LiSt (\\hAsChiLdReN \\sEnT) NIL \"Outgoing\"\r\nA0002 OK done\r\n";
+    let rows = mailbox(wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Outgoing");
+    assert!(rows[0].has_children && rows[0].special_use == imap::SpecialUse::Sent);
+}
+
+#[test]
+fn list_preserves_spaces_and_escaped_hierarchy_separator() {
+    let wire = concat!(
+        r#"* LIST (\HasNoChildren) "\\" "Team\\Project A ""#,
+        "\r\n",
+        r#"* LIST () nil "Inbox""#,
+        "\r\nA0002 OK done\r\n"
+    );
+    let rows = mailbox(wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "Inbox");
+    assert_eq!(rows[1].name, "Team\\Project A ");
+    assert_eq!(rows[1].delimiter, '\\');
+    assert!(!rows[1].has_children);
+}
+
+#[test]
+fn list_does_not_invent_names_from_incomplete_lines() {
+    let wire = concat!(
+        "* LIST () \"/\"\r\n",
+        "* LIST () \"/\" \"unclosed\r\n",
+        "* LIST ) (\r\n",
+        "* LIST () NIL Projects\r\nA0002 OK done\r\n"
+    );
+    let rows = mailbox(wire).list_folders().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Projects");
 }

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- anyMail reads quoted and unquoted IMAP folder names correctly and discards partial lists when the server reports an error (#2623).
+
 - anyMail distinguishes an empty IMAP search from a failed search and ignores server comments when opening folders (#2622).
 
 - anyMail keeps IMAP headers with the right message when a server sends flags separately or lists the message number after the headers. It discards results from failed header downloads (#2619).

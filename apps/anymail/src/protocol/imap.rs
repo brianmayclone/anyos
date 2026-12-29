@@ -180,26 +180,12 @@ impl ImapClient {
 
     /// List folders.
     pub fn list_folders(&mut self) -> Result<Vec<ImapFolder>, ImapError> {
-        let (untagged, _) = self.command_full("LIST \"\" \"*\"")?;
-        let mut folders = Vec::new();
-
-        for line in &untagged {
-            if let Some(folder) = parse_list_response(line) {
-                folders.push(folder);
-            }
-        }
-
-        // Sort: INBOX first, then alphabetically
+        let lines = self.command_ok("LIST \"\" \"*\"")?;
+        let mut folders: Vec<_> = lines.iter().filter_map(|line| parse_list_response(line)).collect();
         folders.sort_by(|a, b| {
-            if a.special_use == SpecialUse::Inbox {
-                return core::cmp::Ordering::Less;
-            }
-            if b.special_use == SpecialUse::Inbox {
-                return core::cmp::Ordering::Greater;
-            }
-            a.name.cmp(&b.name)
+            (a.special_use != SpecialUse::Inbox, &a.name)
+                .cmp(&(b.special_use != SpecialUse::Inbox, &b.name))
         });
-
         Ok(folders)
     }
 
@@ -723,45 +709,58 @@ impl ImapClient {
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
+/// Read one quoted field, leaving any subsequent LIST extension data alone.
+fn quoted_field(input: &str) -> Option<(String, &str)> {
+    let mut value = String::new();
+    let mut chars = input.strip_prefix('"')?.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some((value, chars.as_str())),
+            '\\' => match chars.next()? {
+                escaped @ ('"' | '\\') => value.push(escaped),
+                _ => return None,
+            },
+            _ => value.push(c),
+        }
+    }
+    None
+}
+
 fn parse_list_response(line: &str) -> Option<ImapFolder> {
-    // * LIST (\HasNoChildren) "/" "INBOX"
-    if !line.starts_with("* LIST") && !line.starts_with("* list") {
+    let (kind, fields) = line.strip_prefix("* ")?.split_once(' ')?;
+    if !kind.eq_ignore_ascii_case("LIST") {
         return None;
     }
+    let (attributes, rest) = fields.trim_start().strip_prefix('(')?.split_once(')')?;
+    let flags: Vec<String> = attributes.split_ascii_whitespace().map(String::from).collect();
+    let has_children = flags.iter().any(|f| f.eq_ignore_ascii_case("\\HasChildren"));
 
-    // Extract flags in parentheses
-    let paren_start = line.find('(')?;
-    let paren_end = line.find(')')?;
-    let flags_str = &line[paren_start + 1..paren_end];
-    let flags: Vec<String> = flags_str
-        .split_whitespace()
-        .map(|s| String::from(s))
-        .collect();
-
-    let has_children = flags.iter().any(|f| f == "\\HasChildren");
-
-    // Extract delimiter
-    let rest = &line[paren_end + 1..].trim_start();
-    let delimiter = if rest.starts_with("\"") {
-        rest.chars().nth(1).unwrap_or('/')
-    } else if rest.starts_with("NIL") {
-        '/'
-    } else {
-        '/'
-    };
-
-    // Extract folder name (last quoted string or last word)
-    let name = if let Some(last_quote_start) = line.rfind('"') {
-        let before = &line[..last_quote_start];
-        if let Some(prev_quote) = before.rfind('"') {
-            String::from(&line[prev_quote + 1..last_quote_start])
-        } else {
-            String::from(&line[last_quote_start + 1..])
+    // The delimiter can be quoted even when the mailbox name is an atom.
+    let rest = rest.trim_start();
+    let (delimiter, name_field) = if rest.starts_with('"') {
+        let (separator, tail) = quoted_field(rest)?;
+        let mut chars = separator.chars();
+        let delimiter = chars.next()?;
+        if chars.next().is_some() {
+            return None;
         }
+        (delimiter, tail.strip_prefix(' ')?)
     } else {
-        // Unquoted name (last word)
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        String::from(*parts.last().unwrap_or(&""))
+        let (nil, tail) = rest.split_once(' ')?;
+        if !nil.eq_ignore_ascii_case("NIL") {
+            return None;
+        }
+        ('/', tail)
+    };
+    let name_field = name_field.trim_start();
+    let name = if name_field.starts_with('"') {
+        quoted_field(name_field)?.0
+    } else {
+        let atom = name_field.split_ascii_whitespace().next()?;
+        if atom.starts_with('{') {
+            return None;
+        }
+        String::from(atom)
     };
 
     // Determine special use
@@ -779,12 +778,12 @@ fn parse_list_response(line: &str) -> Option<ImapFolder> {
 fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
     // Check flags first (RFC 6154)
     for f in flags {
-        match f.as_str() {
-            "\\Sent" => return SpecialUse::Sent,
-            "\\Drafts" => return SpecialUse::Drafts,
-            "\\Trash" => return SpecialUse::Trash,
-            "\\Junk" => return SpecialUse::Spam,
-            "\\Archive" | "\\All" => return SpecialUse::Archive,
+        match f.to_ascii_lowercase().as_str() {
+            "\\sent" => return SpecialUse::Sent,
+            "\\drafts" => return SpecialUse::Drafts,
+            "\\trash" => return SpecialUse::Trash,
+            "\\junk" => return SpecialUse::Spam,
+            "\\archive" | "\\all" => return SpecialUse::Archive,
             _ => {}
         }
     }
