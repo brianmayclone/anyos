@@ -9,15 +9,13 @@ from pathlib import Path
 import tempfile
 import threading
 
-from download import REPO, guest_parser, measure
-from probe_disk import Files, make_disk
+from download import measure
+from probe_disk import Files, check_driver, make_disk, probe_parser
 
 
 def main():
-    parser = guest_parser(__doc__)
-    parser.set_defaults(build=REPO / "build/common-base/clean")
+    parser = probe_parser(__doc__)
     parser.add_argument("--rounds", type=int, default=500)
-    parser.add_argument("--work", type=Path, default=REPO / "build")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="ended-receiver-", dir=args.work))
     print("Logs in", work, flush=True)
@@ -34,6 +32,7 @@ def main():
             rows = [line for line in log.decode(errors="replace").splitlines() if "ENDED" in line]
             taken = log.count(b"a program ended while it received")
             print(f"{args.nic}: {rows[-1] if rows else 'no result'}, taken back {taken} times", flush=True)
+    check_driver(args, work)
 
 
 if __name__ == "__main__":

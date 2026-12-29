@@ -232,3 +232,10 @@ byte is compared. Adapters: `virtio-net-pci`, `e1000`, `e1000e`, `igb`,
 ```sh
 python3 tests/network/soak.py --nic e1000e
 ```
+
+Both tests take `--windows FOLDER` to put a Windows driver package in charge of
+the adapter, `virtio-net-pci` or `e1000e`:
+
+```sh
+python3 tests/network/soak.py --nic virtio-net-pci --windows third_party/virtio-win/netkvm
+```

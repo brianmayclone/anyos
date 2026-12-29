@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import subprocess
 
-from download import REPO
+from download import REPO, guest_parser
 from common_base import DISK, overlay
 from overlay_files import inject_esp_kernel
 
@@ -33,6 +33,35 @@ class Files(BaseHTTPRequestHandler):
         pass
 
 
+# As QEMU presents them
+DEVICES = {"virtio-net-pci": "1AF4:1000", "e1000e": "8086:10D3"}
+
+
+def probe_parser(description):
+    parser = guest_parser(description)
+    parser.set_defaults(build=REPO / "build/common-base/clean")
+    parser.add_argument("--work", type=Path, default=REPO / "build")
+    parser.add_argument("--windows", type=Path, metavar="FOLDER",
+                        help="Windows driver package for the adapter instead of the driver of anyOS")
+    return parser
+
+
+def check_driver(args, work):
+    """The Windows driver has to be the one that was tested."""
+    log = (work / "guest.serial").read_bytes()
+    if args.windows and (b"NT driver: network adapter ready" not in log or b"built-in driver stays" in log
+                         or b"driver gives up its device" in log):
+        raise SystemExit("The Windows driver did not serve the adapter")
+
+
+def windows_driver(folder, nic, work):
+    """A driver package the user has chosen for this adapter"""
+    choice = work / "install.conf"
+    choice.write_text(f"device={DEVICES[nic]}\n")
+    files = [choice, *(f for f in sorted(folder.iterdir()) if f.is_file())]
+    return [(f, f"/System/Drivers/nt/test/{f.name}") for f in files]
+
+
 def make_disk(args, work, source, program, files=(), **defines):
     obj, tool = work / "probe.o", work / program
     subprocess.run([
@@ -42,6 +71,8 @@ def make_disk(args, work, source, program, files=(), **defines):
     subprocess.run(["ld.lld", "-T", REPO / "libs/stdlib/link.ld", "--oformat=binary", obj, "-o", tool], check=True)
     base, disk = args.build.resolve(strict=True), work / "vm.qcow2"
     files = [(tool, f"/System/bin/{program}"), *files]
+    if args.windows:
+        files += windows_driver(args.windows, args.nic, work)
     if args.kernel:
         flat = work / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
