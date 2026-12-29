@@ -7,6 +7,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 impl Vm {
+    /// Module identity uses the requested URL. Dependencies use the address
+    /// that supplied the source after the host followed any redirects.
+    pub fn module_response_url<'a>(&'a self, requested: &'a str) -> &'a str {
+        self.module_response_urls.get(requested).map_or(requested, String::as_str)
+    }
+
     /// The exporting module's own cell, or the value of a host's object.
     pub(super) fn import_binding(&mut self, module: &JsValue, name: &str) -> LocalSlot {
         if let JsValue::Object(module) = module {

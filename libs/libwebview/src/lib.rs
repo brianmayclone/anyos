@@ -298,7 +298,7 @@ impl JsExecutionState {
                 step_limit: None,
             },
             &[slot],
-            hook,
+            hook, false,
         );
     }
 
@@ -2153,30 +2153,7 @@ impl WebView {
         limits: js::ScriptExecutionLimits,
         slots: &[Option<usize>],
     ) -> bool {
-        self.offer_layout();
-        let mut dom = match self.dom_val.take() {
-            Some(d) => d,
-            None => return false,
-        };
-
-        let url = self.current_url.clone();
-        self.js_runtime
-            .execute_indexed_sources(&dom, &url, scripts, limits, slots);
-
-        // Apply DOM mutations and re-layout.
-        let mut changed = false;
-        if !self.js_runtime.mutations.is_empty() {
-            self.flush_pending_mutations(&mut dom);
-            changed = true;
-        }
-
-        self.dom_val = Some(dom);
-        self.apply_script_selection();
-        if self.update_canvas_pixels() {
-            self.repaint_from_cached_layout();
-            changed = true;
-        }
-        changed
+        self.execute_page_batch(scripts, limits, slots, false)
     }
 
     /// Move DOM + JavaScript runtime out of the WebView for background script

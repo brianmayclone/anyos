@@ -24,6 +24,7 @@ pub(in crate::js) fn install(vm: &mut Vm) {
 /// The addresses a registered module imports statically.
 fn imports(vm: &Vm, address: &str) -> Option<Vec<String>> {
     let source = vm.module_sources.get(address)?;
+    let address = vm.module_response_url(address);
     let specifiers = extract_module_specifiers(source);
     Some(specifiers.iter().filter_map(|specifier| modules::address_from(vm, address, specifier)).collect())
 }
@@ -52,14 +53,40 @@ fn load(vm: &mut Vm, address: &str) -> Option<JsValue> {
     Some(vm.call_value(&loader, &[JsValue::String(address.into())], JsValue::Undefined))
 }
 
+/// A parser slot in an embedded document. As with inserted modules, each
+/// inline script gets its own address and external graphs share one loader.
+pub(in crate::js) fn from_document(vm: &mut Vm, dom: &crate::dom::Dom, id: usize, source: &str) {
+    use super::super::{element, http};
+    let script = element::make_element(vm, id as i64);
+    if dom.attr(id, "crossorigin").is_some_and(|mode| mode.eq_ignore_ascii_case("use-credentials")) {
+        return element::script_done(vm, script, "error");
+    }
+    if let Some(src) = dom.attr(id, "src") {
+        let src = src.trim_ascii();
+        let address = http::resolve_request_url(vm, src);
+        if src.is_empty() || dom.attr(id, "integrity").is_some() || http::serialized_origin(&address).is_none() {
+            return element::script_done(vm, script, "error");
+        }
+        run(vm, &script, &address, None, true);
+    } else {
+        let base = http::resolve_request_url(vm, "");
+        let address = alloc::format!("{base}#inline{id}");
+        run(vm, &script, &address, Some(source.into()), true);
+    }
+}
+
 /// Run a module script the page has inserted. An inline module brings its text.
 pub(in crate::js) fn start(vm: &mut Vm, script: &JsValue, address: &str, text: Option<String>) {
+    run(vm, script, address, text, false);
+}
+
+fn run(vm: &mut Vm, script: &JsValue, address: &str, text: Option<String>, parser: bool) {
     let inline = JsValue::Bool(text.is_some());
     if let Some(text) = text {
         vm.module_sources.insert(address.into(), Rc::new(text));
     }
     let Some(runner) = tool(vm, "__runModule") else { return fail(vm, script) };
-    vm.call_value(&runner, &[JsValue::String(address.into()), script.clone(), inline], JsValue::Undefined);
+    vm.call_value(&runner, &[JsValue::String(address.into()), script.clone(), inline, JsValue::Bool(parser)], JsValue::Undefined);
 }
 
 /// Report a script that cannot be loaded, after the current task.
@@ -99,12 +126,12 @@ fn register(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let address = arg_string(vm, args, 0);
     if args.len() > 1 && !vm.module_sources.contains_key(&address) {
         let text = arg_string(vm, args, 1);
-        // The same text under another name is the same module.
+        // Share identical source text. Each requested URL keeps its own module identity.
         let known = vm.module_sources.values().find(|source| ***source == text).cloned();
         let source = known.unwrap_or_else(|| Rc::new(text));
         let target = arg_string(vm, args, 2);
-        if target.contains("://") && !vm.module_sources.contains_key(&target) {
-            vm.module_sources.insert(target, source.clone());
+        if target != address && (target.starts_with("https://") || target.starts_with("http://")) {
+            vm.module_response_urls.insert(address.clone(), target);
         }
         vm.module_sources.insert(address.clone(), source);
     }

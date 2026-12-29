@@ -36,10 +36,10 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(stream: LxeStream) -> Self {
+    pub fn new(stream: LxeStream, transport: Option<libwebpage::Broker>) -> Self {
         Self {
             stream,
-            connection: Connection::default(),
+            connection: transport.map(Connection::with_broker).unwrap_or_default(),
             frames: Frames::default(),
             outgoing: Vec::new(),
             stepped: sys::uptime_ms(),

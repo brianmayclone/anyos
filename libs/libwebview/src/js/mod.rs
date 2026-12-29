@@ -28,7 +28,7 @@ mod event_target;
 mod fetch;
 mod referrer;
 mod http;
-pub(crate) use http::resolve_from_base;
+pub use http::resolve_from_base;
 pub(crate) mod frame_svg;
 pub(crate) mod selector;
 pub use selector::find_first as query_selector;
@@ -2488,19 +2488,8 @@ impl JsRuntime {
     /// `specifier`: the address in the page's import map, or the specifier.
     /// None for a name that stands for nothing.
     pub fn mapped_module(&mut self, dom: &Dom, page_url: &str, referrer: &str, specifier: &str) -> Option<String> {
-        let vm = self.engine.vm();
-        if vm.import_map.is_none() {
-            let mut map = libjs::vm::modules::ImportMap::default();
-            for id in 0..dom.nodes.len() {
-                if dom.tag(id) == Some(Tag::Script)
-                    && dom.attr(id, "type").is_some_and(|kind| kind.trim().eq_ignore_ascii_case("importmap"))
-                {
-                    map.read(vm, &dom.text_content(id), page_url);
-                }
-            }
-            vm.import_map = Some(map);
-        }
-        vm.import_map.as_ref()?.find(referrer, specifier)
+        self.install_import_map(dom, page_url);
+        self.engine.vm().import_map.as_ref()?.find(referrer, specifier)
             .or_else(|| is_prefetchable_module_specifier(specifier).then(|| String::from(specifier)))
             // The address itself holds the script.
             .filter(|address| !address.starts_with("data:"))

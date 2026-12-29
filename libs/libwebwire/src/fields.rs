@@ -60,6 +60,17 @@ impl Field for String {
     }
 }
 
+impl Field for (String, String) {
+    fn write(&self, out: &mut Vec<u8>) {
+        self.0.write(out);
+        self.1.write(out);
+    }
+
+    fn read(from: &mut Reader) -> Result<Self, Broken> {
+        Ok((String::read(from)?, String::read(from)?))
+    }
+}
+
 impl<T: Field> Field for Vec<T> {
     fn write(&self, out: &mut Vec<u8>) {
         (self.len() as u32).write(out);

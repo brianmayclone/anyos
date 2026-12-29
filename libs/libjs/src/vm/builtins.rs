@@ -2058,15 +2058,14 @@ pub(super) fn resolve_specifier_against_base(base: &str, spec: &str) -> Option<a
     Some(out)
 }
 
-/// Best-effort absolute URL of the module registered under `key`: either the
-/// key itself, or any absolute-URL alias registered for the same source.
+/// Use the response URL for relative imports, then fall back to host aliases.
 fn module_base_url_for(
     vm: &Vm,
     key: &str,
     source: &alloc::rc::Rc<alloc::string::String>,
 ) -> alloc::string::String {
     if key.starts_with("http://") || key.starts_with("https://") {
-        return alloc::string::String::from(key);
+        return vm.module_response_url(key).into();
     }
     for (alias, alias_source) in vm.module_sources.iter() {
         if (alias.starts_with("http://") || alias.starts_with("https://"))

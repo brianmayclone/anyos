@@ -927,15 +927,9 @@ impl Dom {
     /// The address relative ones start from, if a `<base>` changes it.
     /// <https://html.spec.whatwg.org/#document-base-url>
     pub fn base_url(&self, page: &str) -> Option<String> {
-        let connected = |mut id: NodeId| loop {
-            match self.nodes[id].parent {
-                Some(parent) => id = parent,
-                None => return id == 0,
-            }
-        };
         let href = (0..self.nodes.len())
             .filter(|&id| self.tag(id) == Some(Tag::Base))
-            .filter(|&id| connected(id))
+            .filter(|&id| self.in_document_tree(id))
             .find_map(|id| self.attr(id, "href"))?;
         let url = crate::js::resolve_from_base(page, href.trim());
         (url.starts_with("http://") || url.starts_with("https://") || (url.starts_with("file:") && page.starts_with("file:")))
@@ -1336,13 +1330,19 @@ impl Dom {
 
     // -- private helpers ----------------------------------------------------
 
-    /// The private container of a shadow tree, never a child to scripts.
-    /// Whether the node belongs to the document itself. Removed nodes keep
-    /// their place in the arena, and a template only holds a pattern.
-    pub(crate) fn is_connected(&self, mut id: NodeId) -> bool {
+    /// Shadow descendants are connected but outside the document tree.
+    pub(crate) fn is_connected(&self, id: NodeId) -> bool {
+        self.reaches_document(id, true)
+    }
+
+    pub(crate) fn in_document_tree(&self, id: NodeId) -> bool {
+        self.reaches_document(id, false)
+    }
+
+    fn reaches_document(&self, mut id: NodeId, include_shadow: bool) -> bool {
         while id != 0 {
             let Some(parent) = self.nodes.get(id).and_then(|node| node.parent) else { return false };
-            if self.tag(parent) == Some(Tag::Template) && !self.is_shadow_root(parent) {
+            if self.tag(parent) == Some(Tag::Template) && !(include_shadow && self.is_shadow_root(parent)) {
                 return false;
             }
             id = parent;

@@ -1,15 +1,17 @@
 //! One view: a page, its place on the screen of the program, its pictures.
 use crate::picture::{self, join_rows, Canvas, Picture};
 use alloc::{boxed::Box, vec, vec::Vec};
-use libwebview::js::{ScriptEntry, ScriptExecutionLimits, ScriptMode, FAILED_SCRIPT};
 use libwebview::WebView;
-use libwebwire::{LoadText, Memory, Open, Picture as Ready, PictureRead, Pointer, Report, ScriptResult, Scroll, State};
+use libwebwire::{Memory, Navigation, Open, Picture as Ready, PictureRead, Pointer, Report, ScriptResult, Scroll, State};
 
 /// At most this many steps for the parts of one picture.
 const PARTS: usize = 256;
 
 pub struct Page {
     view: WebView,
+    scripts: bool,
+    watching: bool,
+    navigation: Option<Navigation>,
     size: (u32, u32),
     shown: Option<Shown>,
     /// Number of the last memory.
@@ -52,41 +54,30 @@ impl Page {
         view.set_base_background(open.background);
         view.set_url("about:blank");
         view.set_html("");
-        Self { view, size: (open.width, open.height), shown: None, memories: 0, drawn: Vec::new(), dirty: true, told: None }
+        Self { view, scripts: true, watching: false, navigation: None, size: (open.width, open.height), shown: None, memories: 0, drawn: Vec::new(), dirty: true, told: None }
     }
 
-    pub fn load(&mut self, page: &LoadText) {
-        let base = if page.base.is_empty() { "about:blank" } else { &page.base };
-        // Nothing of the old page may remain.
-        self.view.clear();
-        self.view.clear_stylesheets();
-        self.view.set_url(base);
+    pub fn load(&mut self, text: &str, base: &str, scripts: bool, broker: Option<crate::Broker>) {
+        // Reset the runtime too. Timers and listeners belong to the old document.
+        self.navigation = None;
+        self.view.navigate_clear();
+        self.scripts = scripts;
+        self.view.set_url(if base.is_empty() { "about:blank" } else { base });
         self.view.scroll_offscreen(0);
-        self.view.set_html_no_js(&page.text);
-        // This text has no headers that could forbid it.
-        self.view.enable_html_clicks("");
-        self.view.js_runtime().begin_loading();
-        self.run_scripts();
+        self.view.set_html_no_js(text);
+        if scripts {
+            self.view.enable_html_clicks("");
+            // Even offline, reject fetches explicitly instead of queueing work
+            // for a legacy HTTP client that this service does not have.
+            self.view.js_runtime().set_script_transport(base, broker.unwrap_or(|_| None));
+            self.view.js_runtime().begin_loading();
+            self.view.execute_document_scripts();
+            self.view.js_runtime().queue_window_load();
+            self.script_navigation();
+        }
         self.dirty = true;
         // The new page is a new state, even if it looks the same.
         self.told = None;
-    }
-
-    /// All in the order of the text. Nothing is loaded yet, so scripts with
-    /// an address of their own count as failed.
-    fn run_scripts(&mut self) {
-        let mut slots = Vec::new();
-        let mut sources = Vec::new();
-        for (slot, entry) in self.view.script_entries().into_iter().enumerate() {
-            slots.push(Some(slot));
-            sources.push(match entry {
-                ScriptEntry::Inline { text, mode } if !matches!(mode, ScriptMode::Module) => text,
-                _ => FAILED_SCRIPT.into(),
-            });
-        }
-        let limits = ScriptExecutionLimits { max_scripts: usize::MAX, max_script_bytes: None, step_limit: None };
-        self.view.execute_indexed_js(&sources, limits, &slots);
-        self.view.js_runtime().queue_window_load();
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -111,7 +102,45 @@ impl Page {
         }
     }
 
+    pub fn watch_navigation(&mut self, enabled: bool) {
+        if self.watching != enabled {
+            self.navigation = None;
+            self.view.take_pending_navigation_requests();
+            self.watching = enabled;
+        }
+    }
+
+    fn destination(&self, url: &str, replace: bool) -> Option<Navigation> {
+        let page = self.view.current_url();
+        let base = self.view.dom().and_then(|dom| dom.base_url(page));
+        let address = libwebview::js::resolve_from_base(base.as_deref().unwrap_or(page), url.trim());
+        let (scheme, _) = address.split_once("://")?;
+        if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+            || address.len() > libwebwire::LONGEST - 8
+        {
+            return None;
+        }
+        Some(Navigation { address, replace })
+    }
+
+    // Drain after each action so a later click wins over an earlier script.
+    fn script_navigation(&mut self) -> bool {
+        let requests = self.view.take_pending_navigation_requests();
+        if self.watching {
+            for request in requests.into_iter().rev().filter(|r| r.download.is_none()) {
+                if let Some(nav) = self.destination(&request.url, request.replace) {
+                    self.navigation = Some(nav);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub fn pointer(&mut self, event: &Pointer) {
+        if !self.scripts {
+            return;
+        }
         let (x, y, scroll) = (event.x / 1000, event.y / 1000, self.view.offscreen_scroll());
         self.dirty = true;
         match (event.action, event.button) {
@@ -124,14 +153,23 @@ impl Page {
             }
             (2, 0) => {
                 let target = self.view.mouse_button_click_target(x, y, scroll, false);
-                if target.is_some() {
-                    self.view.dispatch_click(target, x, y, scroll);
+                if let Some(id) = target {
+                    let allowed = self.view.dispatch_click(target, x, y, scroll);
+                    if !self.script_navigation() && allowed && self.watching
+                        && self.view.link_download_for_node(id).is_none()
+                    {
+                        if let Some(nav) = self.view.link_url_for_node(id).and_then(|url| self.destination(url, false)) {
+                            self.navigation = Some(nav);
+                        }
+                    }
+                    return;
                 }
             }
             (3, _) => self.view.mouse_left(),
             // The other buttons have nothing to do yet.
             _ => {}
         }
+        self.script_navigation();
     }
 
     pub fn scroll(&mut self, scroll: &Scroll) {
@@ -141,8 +179,13 @@ impl Page {
     }
 
     pub fn script(&mut self, source: &str) -> ScriptResult {
+        if !self.scripts {
+            return ScriptResult { json: Default::default(), error: "Scripts disabled".into() };
+        }
         self.dirty = true;
-        match self.view.run_script(source) {
+        let result = self.view.run_script(source);
+        self.script_navigation();
+        match result {
             Ok(json) => ScriptResult { json, error: Default::default() },
             Err(error) => ScriptResult { json: Default::default(), error },
         }
@@ -150,13 +193,21 @@ impl Page {
 
     /// Let time pass, then say what is new.
     pub fn step(&mut self, passed_ms: u32, out: &mut Vec<Report>) {
-        self.dirty |= self.view.tick(u64::from(passed_ms));
+        self.dirty |= if self.scripts {
+            self.view.tick(u64::from(passed_ms))
+        } else {
+            self.view.tick_visual_only(u64::from(passed_ms))
+        };
         if let Some(y) = self.view.take_page_scroll_request() {
             self.view.scroll_offscreen(y);
             self.dirty = true;
         }
         // A page that became shorter ends earlier.
         self.view.scroll_offscreen(self.view.offscreen_scroll());
+        self.script_navigation();
+        if let Some(nav) = self.navigation.take() {
+            out.push(nav.into());
+        }
         let state = self.state();
         if self.told.as_ref() != Some(&state) {
             out.push(state.clone().into());
@@ -167,7 +218,7 @@ impl Page {
 
     /// Something happens without a message from the other side.
     pub fn is_busy(&self) -> bool {
-        self.dirty || self.view.has_visual_work() || self.view.has_pending_js_work()
+        self.dirty || self.view.has_visual_work() || (self.scripts && self.view.has_pending_js_work())
     }
 
     fn state(&self) -> State {

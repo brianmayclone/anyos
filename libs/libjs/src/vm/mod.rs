@@ -424,14 +424,10 @@ pub struct Vm {
     /// Populated by `register_module_source()` / `register_module_object()`.
     /// Used by the `__import__()` built-in.
     pub module_registry: BTreeMap<String, JsValue>,
-    /// Module source registry: maps module specifier → JS source text.
-    /// When `__import__` is called for a specifier not yet in `module_registry`,
-    /// it compiles and executes the source, caches the result, and returns it.
-    /// Module source texts, interned behind `Rc`: hosts register the same
-    /// module under several textual aliases — sharing one allocation lets
-    /// alias lookups compare by pointer instead of re-scanning megabytes of
-    /// bundle text on every import.
+    /// Hosts can share one source allocation among several aliases.
     pub module_sources: BTreeMap<String, alloc::rc::Rc<String>>,
+    /// Requested URL to final response URL, only for redirected modules.
+    pub module_response_urls: BTreeMap<String, String>,
     /// Reads the script inside a `data:` address.
     pub data_module: Option<fn(&str) -> Option<String>>,
     /// Base URLs of the modules currently being evaluated (innermost last).
@@ -583,6 +579,7 @@ impl Vm {
             call_value_depth: 0,
             module_registry: BTreeMap::new(),
             module_sources: BTreeMap::new(),
+            module_response_urls: BTreeMap::new(),
             data_module: None,
             list_prototypes: [None, None, None],
             time_zone: None,

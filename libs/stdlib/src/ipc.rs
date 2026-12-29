@@ -363,3 +363,31 @@ pub fn cursor_takeover() -> (i32, i32) {
     let y = packed as u16 as i32;
     (x, y)
 }
+
+/// Reserve a binary output stream before starting other threads. Both
+/// stdout and stderr may point to the same launcher pipe. Leave read-only
+/// descriptors in their slots so library diagnostics cannot enter the
+/// protocol or use a later file. On failure the caller must exit.
+pub fn take_output_stream() -> Option<u32> {
+    const F_DUPFD_CLOEXEC: u64 = 1030;
+    let output = syscall3(SYS_FCNTL_SC, 1, F_DUPFD_CLOEXEC, 3);
+    if output == u32::MAX {
+        return None;
+    }
+    let mut pipe = [0u32; 2];
+    if syscall2(SYS_PIPE2, pipe.as_mut_ptr() as u64, 0) != 0 {
+        crate::fs::close(output);
+        return None;
+    }
+    let reserved = pipe[0] > 2 && pipe[1] > 2
+        && syscall2(SYS_DUP2, pipe[0] as u64, 1) == 1
+        && syscall2(SYS_DUP2, pipe[0] as u64, 2) == 2;
+    for fd in pipe {
+        crate::fs::close(fd);
+    }
+    if !reserved {
+        crate::fs::close(output);
+        return None;
+    }
+    Some(output)
+}
