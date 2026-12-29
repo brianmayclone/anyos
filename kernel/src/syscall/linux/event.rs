@@ -484,7 +484,26 @@ pub(super) fn pwait(fd: u32, ptr: u64, max: i32, ms: i32, mask: u64, len: u64) -
     masked_wait(mask, len, || wait(fd, ptr, max, ms))
 }
 
+/// epoll_pwait2: the limit is a time instead of milliseconds.
+pub(super) fn pwait2(fd: u32, ptr: u64, max: i32, time: u64, mask: u64, len: u64) -> u64 {
+    let limit = if time == 0 {
+        None
+    } else {
+        match read_timespec(time, false) {
+            Ok([s, ns]) => Some(io::ms_to_ticks((s as u64).saturating_mul(1000)
+                .saturating_add((ns as u64).div_ceil(1_000_000)))),
+            Err(errno) => return linux_err(errno),
+        }
+    };
+    masked_wait(mask, len, || wait_ticks(fd, ptr, max, limit))
+}
+
 pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
+    wait_ticks(fd, ptr, max, (ms >= 0).then(|| io::ms_to_ticks(ms as u64)))
+}
+
+/// Without a limit it waits until something happens.
+fn wait_ticks(fd: u32, ptr: u64, max: i32, ticks: Option<u32>) -> u64 {
     let obj = match epoll(fd) {
         Ok(obj) => obj,
         Err(e) => return linux_err(e),
@@ -500,7 +519,6 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
         return linux_err(EFAULT);
     }
     let start = io::wait_start();
-    let timeout = io::ms_to_ticks(ms.max(0) as u64);
     // Size the snapshot to this epoll instance, independently of RLIMIT_NOFILE.
     let watches = list.lock().len();
     let mut snapshot = Vec::with_capacity(watches);
@@ -562,9 +580,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
                 break;
             }
         }
-        if count > 0
-            || (ms >= 0 && io::waited_ticks(start) >= timeout)
-        {
+        if count > 0 || ticks.is_some_and(|ticks| io::waited_ticks(start) >= ticks) {
             return count as u64;
         }
         if scheduler::current_has_pending_signal() {
@@ -578,6 +594,6 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             }
             data.add_instance(id);
         }
-        data.sleep((ms >= 0).then(|| timeout.saturating_sub(io::waited_ticks(start))));
+        data.sleep(ticks.map(|ticks| ticks.saturating_sub(io::waited_ticks(start))));
     }
 }

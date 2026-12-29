@@ -43,6 +43,7 @@ mod path;
 mod picture_memory;
 mod opath;
 pub(crate) use opath::{open_symlink, path_incref, path_decref, symlink_info, try_path_incref};
+mod mode_at;
 pub(crate) mod personality;
 mod process;
 mod procfs;
@@ -422,6 +423,8 @@ const LINUX_SYS_RSEQ: u64 = 334;
 const LINUX_SYS_CLONE3: u64 = 435;
 const LINUX_SYS_CLOSE_RANGE: u64 = 436;
 const LINUX_SYS_FACCESSAT2: u64 = 439;
+const LINUX_SYS_EPOLL_PWAIT2: u64 = 441;
+const LINUX_SYS_FCHMODAT2: u64 = 452;
 const LINUX_SYS_MOUNT_SETATTR: u64 = 442;
 
 const LINUX_AT_FDCWD: i32 = -100;
@@ -898,6 +901,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_READLINKAT => linux_readlinkat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FCHMODAT => linux_fchmodat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FACCESSAT => linux_faccessat(linux_i32_arg(a1), a2, a3),
+        LINUX_SYS_EPOLL_PWAIT2 => event::pwait2(a1 as u32, a2, a3 as i32, a4, a5, a6),
+        LINUX_SYS_FCHMODAT2 => mode_at::chmod(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FACCESSAT2 => linux_faccessat2(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_SET_ROBUST_LIST => robust::set(a1, a2),
         LINUX_SYS_GET_ROBUST_LIST => robust::get(a1 as u32, a2, a3),
