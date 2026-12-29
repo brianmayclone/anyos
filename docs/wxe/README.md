@@ -383,16 +383,24 @@ with the InstallShield 11 driver from the trial.
 
 PE32 [structured storage](https://github.com/brianmayclone/anyos/issues/2040)
 supports creating a named, direct-mode compound document with exclusive
-read/write access. The writer stores up to 64 root streams with a combined
-payload of 4 MiB. It writes CFB version 3 and uses the mini stream for
+read/write access. The writer limits streams and nested storages to 8192
+entries in total and stream data to 4 MiB. It writes CFB version 3 and uses the mini stream for
 entries smaller than 4096 bytes. Call `IStorage::Commit` to check for
-write errors before releasing the document. Reopening documents, nested
-storages and transactions are still unsupported.
+write errors before releasing the document. Reopening documents from disk and
+transactions are still unsupported.
+
+Each stream cursor retains its parent storage. Releasing the root alone
+leaves the exclusive handle open while a cursor or its clone survives.
+An explicit delete then fails with sharing violation 32. After the last
+release an ordinary document can be deleted. A named document created
+with `STGM_DELETEONRELEASE` is removed on final handle close.
 
 Run `python3 tests/compat/test_cfb_writer.py -v` with the Python
 `olefile` package installed for independent readback. Build the guest
 test with `tests/compat/build-pe-storage32.sh build/storage32.exe`.
-Run it in a disposable overlay because it replaces `C:\test.stg`.
+Run it in a disposable overlay. It replaces `C:\test.stg` and uses
+`C:\scratch.stg` and `C:\exclusive.stg` for deletion checks. Only
+`C:\test.stg` should remain for independent readback.
 
 PE32 supports single-use local COM factories on a pumping STA for an
 explicit `CLSCTX_LOCAL_SERVER` request from a second process under the

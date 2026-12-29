@@ -17,11 +17,12 @@ CHILD = (rb"\[(\d+)\] wxe spawn: '[^'\r\n]+/Temp/is-[^/']+\.tmp/startprobe\.tmp'
 
 
 def report(log):
-    launches = re.findall(LAUNCHER, log)
+    launches = list(re.finditer(LAUNCHER, log))
     children = list(re.finditer(CHILD, log))
     check(len(launches) == len(children) == 1, "expected one launcher and one temporary setup process")
-    start, parent, outer = launches[0]
+    start, parent, outer = launches[0].groups()
     child_start, child, inner = children[0].groups()
+    check(launches[0].end() <= children[0].start(), "temporary setup preceded launcher")
     check(child != parent and int(child_start) >= int(start), "inconsistent setup process records")
     check(not re.search(rb"lxe exit: tid=" + child + rb" ", log[children[0].end():]),
           "setup ended during observation")

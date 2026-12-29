@@ -488,8 +488,8 @@ and custom handlers remain unsupported.
 
 ## Installer timing conditions (#2703)
 
-All NSIS, InstallShield and Inno Setup measurements below used clean
-5ba6077909d8 with verbose serial output. This includes the host screenshot
+Unless marked as a normal boot, the NSIS, InstallShield and Inno Setup
+measurements used clean 5ba6077909d8 with verbose serial output. This includes the host screenshot
 intervals. Each probe calls `linux_gui.boot` with its default
 `boot_keys=("v",)`. During startup `Guest.login` sends V, enabling the
 detailed spawn, file and exit records used by the probes. Logging can
@@ -510,9 +510,26 @@ and writes a private overlay. By default the installer copies its source as a
 sample file and creates an uninstaller. Add `--binary` to replace the sample
 with 1 MiB of reproducible binary data. Between the two timed processes the
 guest copies the installed file outside the installation directory. After
-removal, sync and shutdown the reader compares that copy byte for byte with
+removal, sync and VM stop the reader compares that copy byte for byte with
 the input, checks that the original and the uninstaller are absent and reads
 back the six phase markers.
+
+The fixture uses `SetDateSave off` to omit input file timestamps. To
+check repeatability, build with `makensis -DLAUNCH windows_nsis_probe.nsi`
+twice in a directory containing the same `launch.exe` and `payload.bin`.
+Save the first installer separately and change only the modification
+times of those two inputs between builds. Compare the installers with
+`cmp`. With NSIS 3.10, the dialog program and the 1 MiB sample, dates
+of 1 January 2020 and 1 January 2025 produced identical installers.
+With the default timestamp setting the two builds differed.
+
+A separate rebuild for a fresh offline guest on clean 5ba6077909d8
+(NVMe, verbose boot) matched both host builds byte for byte (SHA-256
+`f2da3b92ebd5ec0b3118ba2d4a1b80db285afc66a40c3d10c324201ca86a2456`).
+Setup took 125 ms and removal took 12 ms on the guest clock. The dialog
+matched the inspected reference twice. Both installed files matched their
+inputs and all three installed paths were absent after removal. The earlier
+NSIS measurements below used the default timestamp setting.
 
 Guest times in milliseconds on clean 5ba6077909d8 with NSIS 3.10, NVMe and
 serial logging enabled were as follows.
@@ -538,6 +555,137 @@ respectively. Removal took 36 and 14 ms, including 35 and 13 ms through
 un.onInit. Most variation occurred before the deletion section. The extra
 copy changes the interval between processes, so these observations do not
 isolate the effect of file size.
+
+### Launching an installed NSIS test program (#2703)
+
+Add `--binary --launch` to the silent fixture command above. This requires
+clang, llvm-dlltool and lld-link. The installer adds a PE32 console program.
+Its first API call reads GetTickCount. It writes that tick to a new file
+before exiting. The probe checks the tick against the program's serial
+start and exit records, compares the installed executable and sample with
+their inputs and checks that removal deleted both and the uninstaller.
+
+Both offline runs used a fresh overlay of clean 5ba6077909d8, NVMe and
+verbose boot (V). The second run reused the first NSIS 3.10 installer
+byte for byte (SHA-256
+`be400a08b793d9b28a3dd715e5fd253e5fe36accafeddac23858350e1e094006`).
+Host cache state was uncontrolled.
+
+| Guest time in milliseconds | First run | Repeat |
+| --- | ---: | ---: |
+| Setup start to .onInit | 186 | 25 |
+| Installation section | 64 | 115 |
+| Setup start to exit | 314 | 141 |
+| Installed program spawn to first GetTickCount | 3 | 2 |
+| Installed program spawn to exit | 5 | 6 |
+| Uninstaller start to un.onInit | 25 | 21 |
+| Deletion section | 1 | 0 |
+| Uninstaller start to last process exit | 27 | 22 |
+
+The repeat reached .onInit 161 ms sooner even though the installation
+section took 51 ms longer. The two runs cannot establish the cause of
+that variation. In each run all four PE32 processes exited with code zero,
+the installed 2,560-byte executable and 1 MiB sample matched their inputs
+and all three installed files were absent after removal. The console
+program has no window, so these times cover no GUI readiness checks.
+
+### Seeing the installed NSIS test dialog (#2703)
+
+Use `--binary --dialog` in place of `--binary --launch` with the same build
+tools and a 1024×768 guest. The first run captures `verify-reference.png`
+and stops before removal. Check that the “anyOS NSIS test” window shows
+“Installed test program is running.” with an OK button. Repeat in a new
+output directory with `--reference` pointing to that inspected image.
+The host needs Pillow. The probe compares the RGB rectangle from (302, 321)
+to (722, 470) exclusive, leaving out the terminal text. It checks the
+match again before clicking OK and then verifies removal.
+
+Each timed run used a fresh offline overlay of clean 5ba6077909d8 with
+NVMe and verbose boot (V). The repeat reused the first timed NSIS 3.10
+installer byte for byte (SHA-256
+`909252ccad1e94c994987bb37b8800d6bb148343661845f38e73cb7c315fdb27`).
+The earlier reference capture used a different installer containing the
+same program. Host cache state was uncontrolled.
+
+| Measurement in milliseconds | First timed run | Repeat |
+| --- | ---: | ---: |
+| Host Return to start of last differing capture | 6,223 | 3,443 |
+| Host Return to end of first matching capture | 7,795 | 3,795 |
+| Guest setup start to exit | 1,811 | 693 |
+| Guest program spawn to first GetTickCount | 0 | 3 |
+| Guest program lifetime including wait for click | 5,032 | 1,783 |
+| Guest uninstaller start to last exit | 362 | 74 |
+
+The host samples bound the observed transition to the reference appearance.
+They do not establish when the window first accepted input or explain the
+variation. Guest times use a separate clock. In both runs the four
+PE32 processes exited with code zero. The separate native `wxeui` helper
+exited with code 1 in each run, the dialog result for OK in
+`bin/wxeui/src/main.rs`. The PE32 program checks for that result before
+exiting. The installed program and 1 MiB sample matched their inputs and
+all three installed files were absent after removal.
+
+### Timing the NSIS installation folder page (#2703)
+
+Use the fixture command with `--wizard --binary --launch` on a 1024×768
+desktop. The first run captures `verify-reference.png` and stops before
+installation. Inspect the “anyOS NSIS probe Setup: Installation Folder”
+page for `C:\NsProbe` and the Install button. Repeat in a new output
+directory with `--reference` pointing to the inspected image. The probe
+checks the rectangle from (239, 223) to (785, 568) exclusive twice before
+clicking Install at (728, 546). The rectangle includes the free space
+display, so a change in disk size may require a new reference.
+
+The reference and timed runs used identical NSIS 3.10 packages (SHA-256
+`460e3e310d6e2eef2a75930d1afbf240f418f467b80b9ca2a890d911f7e746a4`)
+on separate fresh offline overlays of clean 5ba6077909d8 with NVMe and
+verbose boot (V). Host cache state was uncontrolled.
+
+| Measurement in milliseconds | First timed run | Repeat |
+| --- | ---: | ---: |
+| Host Return to start of last differing capture | 2,227 | 1,979 |
+| Host Return to end of first matching capture | 2,581 | 2,310 |
+| Guest setup start to exit, including interaction | 2,024 | 1,729 |
+| Guest init marker to installation section, including page creation and interaction | 1,817 | 1,538 |
+| Guest installation section | 37 | 20 |
+| Guest console program spawn to first GetTickCount | 4 | 2 |
+| Guest console program spawn to exit | 7 | 5 |
+| Guest removal start to Un.exe spawn | 218 | 22 |
+| Guest Un.exe spawn to un.onInit | 59 | 4 |
+| Guest deletion section | 12 | 0 |
+| Guest removal start to last exit | 303 | 27 |
+
+In both runs the click succeeded after the second match. The exact time
+of input readiness is unknown. Host and guest clocks are separate.
+Of the 276 ms difference in removal time, 251 ms occurred before
+un.onInit. These two observations do not establish the cause. The zero
+in the deletion section means both markers fell within one guest tick.
+
+All four PE32 processes exited with code zero in each run. The installed
+executable and 1 MiB sample matched their inputs and all three installed
+paths were absent after removal.
+
+### NSIS section times on a normal boot (#2703)
+
+Use the saved guest file from the same fresh run. The following command
+only reads the six GetTickCount markers and starts no VM.
+
+```sh
+python3 tests/compat/windows_nsis_probe.py --markers-only build/nsis-first/times.txt
+```
+
+A separate offline run on clean 5ba6077909d8 used no boot keys and kept
+verbose logging off through both commands. The installer matched the
+1 MiB binary run above (SHA-256
+`06ae2676e13997d57c52f9d3fcb9621ac12e06f4389d1466a6d7b4cf3750f283`).
+The installed copy matched the payload byte for byte. The installation
+section spanned ticks 23532 to 23533 and both deletion markers read 23795.
+Zero elapsed ticks only bounds the observation to one clock tick.
+
+Setup and the uninstaller launcher each returned 0. No separate child
+exit was captured. The markers alone cannot establish exit status,
+startup time or total removal time. One normal run cannot isolate the
+cost of verbose logging.
 
 ### InstallShield component metadata in an MSI session (#2703)
 
@@ -626,6 +774,68 @@ after 155, 64 and 96 ms. The corresponding script opens occurred after
 1770, 1009 and 1191 ms. The open record has no process ID. These intervals
 measure event order only. Visibility time, installation and removal are
 outside the scope of this startup test.
+
+### InstallShield cancellation and temporary storage (#2703, #2040)
+
+A separate offline check used the same nine files on clean 5ba6077909d8
+with a diagnostic PE32 storage build based on 00335b11bf. After the XP
+notice, press Escape, choose Cancel on the welcome page, confirm Exit Setup
+with Yes and choose Finish on the interrupted setup page. The second setup
+process returned −5015 and the launcher returned 0. After sync and VM stop,
+one 1536-byte empty compound file remained in the user's Temp directory.
+
+The diagnostic recorded the incoming StgCreateDocfile mode, the returned
+root object and entry into final root cleanup. Both control files in
+windows_storage32.c reached cleanup, including the temporary file created
+with 0x04001012. The remaining .rra file was created with 0x1012, which
+does not request STGM_DELETEONRELEASE. No final cleanup record appeared
+for its root through process exit. The flag handling added for #2040
+therefore does not explain this residue. This check covers cancellation only.
+
+On 5ba6077909d8, even verbose serial output samples the DeleteFileW
+and MoveFileExW services (0x029a and 0x02a8) after their first four calls
+each. In two stock cancellations and the diagnostic run above, all four
+initial records for each service preceded the open of the remaining .rra
+file. Later calls could therefore be missing from the trace. Both stock
+runs also logged service 0x029a error 32 for the second setup process,
+without identifying the file.
+
+A further offline cancellation on the same baseline recorded the source
+path, return value and last error directly in the PE32 DeleteFileW and
+MoveFileExW wrappers. The control moved a file, deleted it and received
+error 2 on a second delete. Setup created 60a0.rra with mode 0x1012.
+At guest tick 41324 the kernel reported service 0x029a error 32 for the
+second setup process. The adjacent DeleteFileW record identified 60a0.rra
+and confirmed a sharing violation. No final release of its storage root
+was recorded. After sync and VM stop the same 1536-byte file remained.
+A repeat traced the reference count of the root storage for 5cc8.rra.
+Starting at one, 64 increments and 57 decrements left eight references
+at the failed delete. A further run tracked the source of those references
+for 6b3f.rra. Its root showed the same counts. Each direct stream cursor
+retains the root once until its final release. Of 36 such cursors, 28
+reached final release. The single child storage released its parent.
+The eight remaining cursor references account for the full root count
+when DeleteFileW returned error 32. Neither the root nor its cursors
+logged another release before exit. Both control roots reached zero.
+
+A per-cursor trace on the same baseline first timed out during wizard
+preparation. A fresh run with a 120-second limit reached the expected
+dialog and reproduced the sharing violation for 8c9b.rra. The controls
+exercised creation, reopening and cloning and released all their cursors.
+Setup created 29 direct stream cursors and reopened seven, with no clones.
+Counting each cursor from creation until its final release, including
+address reuse, gave 36 initial references, 117 AddRef calls and 145
+Release calls. All seven reopened cursors reached zero.
+
+The eight remaining cursors came from new index streams. Each started
+at one, rose to two and returned to one. They were the two StrIndex
+pairs (0 and 1, each with its hk counterpart) and the Index and hkIndex
+pairs for IDs 1 and 6. Reference counts alone cannot identify the caller
+responsible for a missing release.
+
+These observations explain why the exclusive handle still blocked
+deletion. They do not establish why the cursors remained open or whether
+the same cancellation leaves a file on Windows.
 
 ### Comparing visible wizard frames (#2703)
 

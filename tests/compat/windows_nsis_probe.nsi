@@ -1,8 +1,15 @@
 Unicode true
+SetDateSave off
 Name "anyOS NSIS probe"
 OutFile "nsprobe.exe"
 RequestExecutionLevel user
+!ifdef WIZARD
+Page directory
+Page instfiles
+AutoCloseWindow true
+!else
 SilentInstall silent
+!endif
 SilentUnInstall silent
 InstallDir "C:\NsProbe"
 
@@ -22,6 +29,9 @@ Section
   !insertmacro mark install
   SetOutPath "$INSTDIR"
   File /oname=sample.txt "payload.bin"
+!ifdef LAUNCH
+  File "launch.exe"
+!endif
   WriteUninstaller "$INSTDIR\remove.exe"
   IfErrors failed
   !insertmacro mark installed
@@ -40,6 +50,9 @@ Section "Uninstall"
   IfFileExists "$INSTDIR\sample.txt" 0 failed
   Delete "$INSTDIR\sample.txt"
   Delete "$INSTDIR\remove.exe"
+!ifdef LAUNCH
+  Delete "$INSTDIR\launch.exe"
+!endif
   RMDir "$INSTDIR"
   IfErrors failed
   !insertmacro mark removed

@@ -1,51 +1,138 @@
-"""Measure a silent NSIS setup in an offline guest with a fresh clean overlay."""
+"""Measure an NSIS setup in an offline guest with a fresh clean overlay."""
 import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
+from typing import NamedTuple
 
 from common_base import ROOT, overlay
 from guest_files import read
 from linux_gui import boot, parser
 from run import check
+from windows_setup_frame import add_reference, launch, region
 
 DRIVE = "/System/var/wxe/drive_c/"
 SETUP = "nsprobe.exe"
 REMOVE = "NsProbe/remove.exe"
+PROGRAM = "NsProbe/launch.exe"
+ENTRY = DRIVE + "ns-entry.bin"
+
+
+class Process(NamedTuple):
+    start: int
+    end: int
+    spawn_offset: int
+    exit_offset: int
 
 
 def process(log, suffix):
-    starts = re.findall(rb"\[(\d+)\] wxe spawn: '[^'\r\n]*/" + re.escape(suffix.encode())
-                        + rb"' -> T(\d+) ", log)
-    check(len(starts) == 1, f"expected one start of {suffix}, got {starts}")
-    start, tid = starts[0]
-    end = re.findall(rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=(\d+) ", log)
-    check(len(end) == 1 and end[0][1] == b"0", f"{suffix} exit: {end}")
-    return int(start), int(end[0][0])
+    pattern = rb"\[(\d+)\] wxe spawn: '[^'\r\n]*/" + re.escape(suffix.encode()) + rb"' -> T(\d+) "
+    starts = list(re.finditer(pattern, log))
+    check(len(starts) == 1, f"expected one start of {suffix}, got {len(starts)}")
+    start, tid = starts[0].groups()
+    pattern = rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=(\d+) "
+    ends = list(re.finditer(pattern, log))
+    check(len(ends) == 1 and ends[0][2] == b"0", f"{suffix} exit: {ends}")
+    end = int(ends[0][1])
+    check(starts[0].end() <= ends[0].start() and int(start) <= end, f"{suffix} exit preceded start")
+    return Process(int(start), end, starts[0].start(), ends[0].start())
 
 
-def timings(log, records):
-    setup, installed = process(log, SETUP)
-    remove, launcher_end = process(log, REMOVE)
-    child, removed = process(log, "Un.exe")
-    entries = [line.split() for line in records.decode("ascii").splitlines()]
-    check([name for name, _ in entries] == "init install installed uninit remove removed".split(),
-          f"unexpected NSIS phases: {entries}")
-    init, begin, end, uninit, delete, deleted = [int(value) for _, value in entries]
-    stamps = [setup, init, begin, end, installed, remove, child, uninit, delete, deleted, removed]
+def phases(records):
+    names = b"init install installed uninit remove removed".split()
+    lines = records.splitlines()
+    check(len(lines) == len(names), "expected six NSIS timing markers")
+    ticks = []
+    for name, line in zip(names, lines):
+        fields = line.split()
+        check(len(fields) == 2 and fields[0] == name and fields[1].isdigit()
+              and len(fields[1]) <= 10, f"invalid NSIS timing marker for {name.decode()}")
+        ticks.append(int(fields[1]))
+    check(ticks == sorted(ticks) and ticks[-1] <= 0xffffffff, f"inconsistent NSIS ticks: {ticks}")
+    return ticks
+
+
+def section_times(records):
+    _, begin, end, _, delete, deleted = phases(records)
+    return {"install_section": end - begin, "delete_section": deleted - delete}
+
+
+def timings(log, records, entry=None):
+    setup = process(log, SETUP)
+    remove = process(log, REMOVE)
+    child = process(log, "Un.exe")
+    # Log order breaks ties within a guest tick. The launcher may exit
+    # on either side of the temporary uninstaller's start and exit.
+    check(setup.exit_offset < remove.spawn_offset < child.spawn_offset,
+          "inconsistent installer process order")
+    init, begin, end, uninit, delete, deleted = phases(records)
+    stamps = [setup.start, init, begin, end, setup.end, remove.start, child.start,
+              uninit, delete, deleted, child.end]
     check(stamps == sorted(stamps), f"inconsistent guest times: {stamps}")
-    return {"start_to_init": init - setup, "install_section": end - begin,
-            "setup_total": installed - setup, "uninstall_to_init": uninit - remove,
-            "delete_section": deleted - delete, "uninstall_total": max(removed, launcher_end) - remove}
+    launch = {}
+    if entry is not None:
+        check(len(entry) == 4, "expected one PE32 entry tick")
+        tick = int.from_bytes(entry, "little")
+        program = process(log, PROGRAM)
+        check(setup.exit_offset < program.spawn_offset and program.exit_offset < remove.spawn_offset,
+              "inconsistent installed program order")
+        check(setup.end <= program.start <= tick <= program.end <= remove.start,
+              "inconsistent launch times")
+        launch = {"launch_to_entry": tick - program.start, "launch_total": program.end - program.start}
+    return {"start_to_init": init - setup.start, "install_section": end - begin,
+            "setup_total": setup.end - setup.start, **launch, "uninstall_to_init": uninit - remove.start,
+            "delete_section": deleted - delete, "uninstall_total": max(child.end, remove.end) - remove.start}
+
+
+def show_dialog(guest, command, reference, out, *, box, button):
+    # Exclude terminal output behind the dialog, including variable process IDs.
+    launch(guest, command, reference, box=box)
+    if reference is None:
+        time.sleep(6)
+        guest.screenshot("reference")
+        print("Inspect the reference before running again with --reference")
+        return False
+
+    from qmp_mouse import pointer
+
+    guest.screenshot("later")
+    check(region(out / "verify-later.png", box) == region(reference, box),
+          "dialog changed before confirmation")
+    with pointer(guest, str(out / "qmp")) as mouse:
+        mouse(button, "left-down", "left-up")
+    guest.wait(guest.done, timeout=30)
+    time.sleep(.65)
+    return True
 
 
 def main():
-    cli = parser()
+    cli = parser(output_required=False)
+    cli.add_argument("--markers-only", type=Path, help="read saved NSIS section times without starting a guest")
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--binary", action="store_true", help="install a reproducible 1 MiB binary sample")
+    cli.add_argument("--launch", action="store_true", help="install and time a PE32 console program")
+    cli.add_argument("--dialog", action="store_true", help="install a PE32 dialog program and capture its window")
+    cli.add_argument("--wizard", action="store_true", help="show the installer directory page")
+    add_reference(cli)
     args = cli.parse_args()
+    if args.wizard and args.dialog:
+        cli.error("choose either --wizard or --dialog")
+    if args.reference and not (args.dialog or args.wizard):
+        cli.error("--reference requires --dialog or --wizard")
+    if args.dialog:
+        if args.launch:
+            cli.error("choose either --dialog or --launch")
+        args.launch = True
+    if args.markers_only is not None:
+        if args.output or args.binary or args.launch or args.wizard:
+            cli.error("--markers-only cannot be combined with guest run options")
+        print("Guest section milliseconds only", section_times(args.markers_only.read_bytes()))
+        return
+    if not args.output:
+        cli.error("--output is required for a guest run")
     base = args.base.resolve(strict=True)
     meta = json.loads((base / "manifest.json").read_text())
     check(meta["flavor"] == "clean", "use a clean baseline")
@@ -56,7 +143,12 @@ def main():
     payload = (hashlib.shake_256(b"anyOS NSIS test").digest(1 << 20)
                if args.binary else source.read_bytes())
     (out / "payload.bin").write_bytes(payload)
-    subprocess.run(["makensis", "-V2", source.name], cwd=out, check=True)
+    options = ["-DWIZARD"] if args.wizard else []
+    if args.launch:
+        build = ["sh", source.with_name("build-pe-nsis-launch.sh"), out / "launch.exe"]
+        subprocess.run(build + (["--dialog"] if args.dialog else []), check=True)
+        options.append("-DLAUNCH")
+    subprocess.run(["makensis", "-V2", *options, source.name], cwd=out, check=True)
     exe = out / SETUP
     print(meta["commit"], hashlib.sha256(exe.read_bytes()).hexdigest())
     disk = out / "run.qcow2"
@@ -65,7 +157,22 @@ def main():
     with boot(args, disk, qmp=str(out / "qmp"), fresh=True, online=False, cpus=4) as guest:
         guest.delay = .07
         guest.command("wxe setup", timeout=120)
-        guest.command("wxe run " + DRIVE + SETUP, expected_status=0)
+        setup = "wxe run " + DRIVE + SETUP
+        if args.wizard:
+            if not show_dialog(guest, setup, args.reference, out,
+                               box=(239, 223, 785, 568), button=(728, 546)):
+                return
+        else:
+            guest.command(setup, expected_status=0)
+        if args.launch:
+            command = "wxe run " + DRIVE + PROGRAM
+            if args.dialog:
+                if not show_dialog(guest, command, args.reference, out,
+                                   box=(302, 321, 722, 470), button=(664, 443)):
+                    return
+            else:
+                guest.command(command, expected_status=0)
+            guest.command("cp " + DRIVE + PROGRAM + " /ns-program.bin", expected_status=0)
         # Keep a copy outside the install directory for verification after shutdown.
         guest.command("cp " + DRIVE + "NsProbe/sample.txt /ns-copy.bin", expected_status=0)
         data = guest.command("wxe run " + DRIVE + REMOVE, expected_status=0)
@@ -78,12 +185,21 @@ def main():
         guest.command("sync")
 
     marker = DRIVE + "ns-times.txt"
-    files = read(disk, [marker, "/ns-copy.bin", DRIVE + "NsProbe/sample.txt", DRIVE + REMOVE])
+    paths = [marker, "/ns-copy.bin", DRIVE + "NsProbe/sample.txt", DRIVE + REMOVE]
+    if args.launch:
+        paths.extend([ENTRY, DRIVE + PROGRAM, "/ns-program.bin"])
+    files = read(disk, paths)
+    entry = None
+    if args.launch:
+        check(files.pop("/ns-program.bin", None) == (out / "launch.exe").read_bytes(),
+              "installed executable differs from input")
+        entry = files.pop(ENTRY, b"")
+        (out / "entry.bin").write_bytes(entry)
     check(files.pop("/ns-copy.bin", None) == payload, "installed content differs from input")
     print("Verified payload", len(payload), hashlib.sha256(payload).hexdigest())
     check(set(files) == {marker}, f"missing timing file or incomplete removal: {list(files)}")
     (out / "times.txt").write_bytes(files[marker])
-    print("Guest milliseconds", timings(guest.log.read_bytes(), files[marker]))
+    print("Guest milliseconds", timings(guest.log.read_bytes(), files[marker], entry))
 
 
 if __name__ == "__main__":

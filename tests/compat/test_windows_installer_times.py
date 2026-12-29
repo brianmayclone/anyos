@@ -1,0 +1,118 @@
+"""Small serial log fixtures for the three installer probes."""
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import windows_inno_start as inno
+import windows_installshield_start as shield
+import windows_nsis_probe as nsis
+from windows_setup_frame import region
+
+
+def spawn(ms, path, tid):
+    return f"[{ms}] wxe spawn: '{inno.DRIVE}{path}' -> T{tid} (pe32, 1 pages)\n".encode()
+
+
+def ended(ms, tid):
+    return f"[{ms}] lxe exit: tid={tid} parent=0 code=0 waiter=0\n".encode()
+
+
+class InstallerTimes(unittest.TestCase):
+    def test_shield_requires_script_after_second_start(self):
+        first = spawn(10, "Disc/setup.exe", 1)
+        second = spawn(13, "Disc/setup.exe", 2)
+        script = b"[17] wxe file: open 'C:\\Disc\\setup.inx' error 0\n"
+        with redirect_stdout(StringIO()) as output:
+            shield.report(first + second + script + ended(20, 21))
+        self.assertIn("guest ms to second start 3 guest ms to script open 7", output.getvalue())
+        for log in (first + script, first + script + second, first + second + script + ended(20, 2)):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                shield.report(log)
+
+    def test_inno_same_tick_still_requires_launcher_first(self):
+        launcher = spawn(10, "startprobe.exe", 1)
+        child = spawn(10, "Temp/is-X.tmp/startprobe.tmp", 2)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(inno.report(launcher + child), (b"1", b"2"))
+            with self.assertRaises(RuntimeError):
+                inno.report(child + launcher)
+
+    def test_nsis_markers_without_serial_output(self):
+        phases = b"init 1\r\ninstall 2\r\ninstalled 5\r\nuninit 9\r\nremove 10\r\nremoved 10\r\n"
+        self.assertEqual(nsis.section_times(phases), {"install_section": 3, "delete_section": 0})
+        for bad in (phases + phases, phases[8:], phases.replace(b"5", b"0"),
+                    phases.replace(b"10", b"4294967296"), phases.replace(b"removed", b"remove"),
+                    phases.replace(b"9", b"?")):
+            with self.subTest(records=bad), self.assertRaises(RuntimeError):
+                nsis.section_times(bad)
+
+    def test_dialog_region_ignores_background_only(self):
+        from PIL import Image
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "screen.png"
+            screen = Image.new("RGB", (1024, 768))
+            box = (302, 321, 722, 470)
+            screen.save(path)
+            expected = region(path, box)
+            screen.putpixel((280, 350), (255, 255, 255))
+            screen.save(path)
+            self.assertEqual(region(path, box), expected)
+            screen.putpixel((664, 443), (255, 255, 255))
+            screen.save(path)
+            self.assertTrue(region(path, box) != expected)
+            screen.crop((0, 0, 800, 600)).save(path)
+            with self.assertRaises(RuntimeError):
+                region(path, box)
+
+    def test_nsis_installed_program(self):
+        phases = b"init 1\ninstall 2\ninstalled 5\nuninit 15\nremove 16\nremoved 17\n"
+        setup = spawn(1, nsis.SETUP, 1) + ended(6, 1)
+        program = spawn(7, nsis.PROGRAM, 2) + ended(11, 2)
+        remove = spawn(12, nsis.REMOVE, 3) + ended(13, 3) + spawn(14, "Un.exe", 4) + ended(18, 4)
+        log = setup + program + remove
+        entry = (10).to_bytes(4, "little")
+        result = nsis.timings(log, phases, entry)
+        self.assertEqual(result.pop("launch_to_entry"), 3)
+        self.assertEqual(result.pop("launch_total"), 4)
+        self.assertEqual(result, nsis.timings(setup + remove, phases))
+        for bad in (b"", entry[:3], entry * 2, (6).to_bytes(4, "little"), (12).to_bytes(4, "little")):
+            with self.subTest(entry=bad), self.assertRaises(RuntimeError):
+                nsis.timings(log, phases, bad)
+        for bad in (b"", program * 2, program.replace(b"code=0", b"code=1"),
+                    spawn(5, nsis.PROGRAM, 2) + ended(11, 2),
+                    spawn(7, nsis.PROGRAM, 2) + ended(13, 2)):
+            with self.subTest(program=bad), self.assertRaises(RuntimeError):
+                nsis.timings(setup + bad + remove, phases, entry)
+
+    def test_nsis_process_order_within_one_tick(self):
+        phases = b"init 1\ninstall 1\ninstalled 1\nuninit 1\nremove 1\nremoved 1\n"
+        entry = (1).to_bytes(4, "little")
+        setup = spawn(1, nsis.SETUP, 1) + ended(1, 1)
+        program = spawn(1, nsis.PROGRAM, 2) + ended(1, 2)
+        remove = spawn(1, nsis.REMOVE, 3)
+        child = spawn(1, "Un.exe", 4) + ended(1, 4)
+        for tail in (ended(1, 3) + child, child + ended(1, 3)):
+            times = nsis.timings(setup + program + remove + tail, phases, entry)
+            self.assertEqual(set(times.values()), {0})
+        for log in (program + setup + remove + child,
+                    setup + remove + program + child,
+                    setup + program + child + remove):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                nsis.timings(log + ended(1, 3), phases, entry)
+        with self.assertRaises(RuntimeError):
+            nsis.timings(remove + setup + child + ended(1, 3), phases)
+
+    def test_nsis_rejects_exit_before_start(self):
+        start = spawn(20, nsis.REMOVE, 7)
+        proc = nsis.process(start + ended(20, 7), nsis.REMOVE)
+        self.assertEqual((proc.start, proc.end), (20, 20))
+        for log in (start + ended(19, 7), ended(20, 7) + start, start):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                nsis.process(log, nsis.REMOVE)
+
+
+if __name__ == "__main__":
+    unittest.main()
