@@ -273,6 +273,16 @@ pub(crate) fn choose(params: &str) {
 pub(crate) fn showing() -> bool {
     SHOWING.lock().is_some()
 }
+/// The card that shows the desktop through a module, and that driver's name
+pub(crate) fn driver() -> Option<((u8, u8, u8), String)> {
+    let card = (*SHOWING.lock())?;
+    let name = super::with_gpu(|gpu| String::from(gpu.name()));
+    Some((card, name.unwrap_or_else(|| String::from("Driver module"))))
+}
+#[cfg(feature = "kunit")]
+pub(crate) fn test_show(card: Option<(u8, u8, u8)>) -> Option<(u8, u8, u8)> {
+    core::mem::replace(&mut *SHOWING.lock(), card)
+}
 fn fits((width, height): (u32, u32), pitch: u32, bytes: usize) -> bool {
     width != 0 && height != 0 && width.checked_mul(4).is_some_and(|row| row <= pitch) && pitch as usize * height as usize <= bytes
 }

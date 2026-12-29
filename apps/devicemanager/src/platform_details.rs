@@ -43,7 +43,7 @@ pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
         }
         return;
     }
-    if (p.vendor, p.product, p.bus, p.device, p.function) == (0x8086, 0x9b41, 0, 2, 0) {
+    if (p.vendor, p.product, p.bus, p.device, p.function) == (0x8086, 0x9b41, 0, 2, 0) && p.driver == "Intel firmware display" {
         if let Some(reason) = adapters::intel_fallback(&mut [0; 192]) {
             d.add(t("2D fallback", "2D-Diagnose"), reason);
         }

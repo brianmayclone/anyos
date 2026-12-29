@@ -483,6 +483,9 @@ pub fn count_by_type(dtype: DriverType) -> usize {
 pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
     let stride = if extended { 88 } else { 80 };
     let mut out = alloc::vec![0; devices.len() * stride];
+    // The driver of the firmware's picture may be registered for that card as well.
+    let desktop = crate::drivers::gpu::picture::driver();
+    let module = |card| desktop.as_ref().filter(|(at, _)| *at == card).map(|(_, name)| name.as_str());
     for (dev, row) in devices.iter().zip(out.chunks_exact_mut(stride)) {
         row[..3].copy_from_slice(&[dev.bus, dev.device, dev.function]);
         let place = (dev.bus, dev.device, dev.function);
@@ -496,7 +499,9 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
         if row[3] == 2 {
             if let Some(runs) = crate::drivers::gpu::picture::module_runs(dev) {
                 row[3] = if runs { 1 } else { 3 };
-                row[12..25].copy_from_slice(b"Driver module");
+                let name = module(place).unwrap_or("Driver module").as_bytes();
+                let n = name.len().min(35);
+                row[12..12 + n].copy_from_slice(&name[..n]);
             } else if crate::drivers::module::own::serves((dev.bus, dev.device, dev.function)) {
                 row[3] = 1;
                 row[12..25].copy_from_slice(b"Driver module");
@@ -526,9 +531,10 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
                 continue;
             }
             let row = &mut out[i * stride..][..80];
-            row[3] = if entry.init_failed { 3 } else { 1 };
+            let module = module(key);
+            row[3] = if entry.init_failed && module.is_none() { 3 } else { 1 };
             row[12..].fill(0);
-            let name = entry.driver.name().as_bytes();
+            let name = module.unwrap_or(entry.driver.name()).as_bytes();
             let n = name.len().min(35);
             row[12..12 + n].copy_from_slice(&name[..n]);
             let path = entry.path.as_bytes();
@@ -537,6 +543,31 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
         }
     }
     out
+}
+
+/// A module shows the desktop on a card that has a driver of the kernel too.
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn test_card_of_a_module(ctx: &mut crate::kunit::TestContext) {
+    use crate::drivers::gpu::picture;
+    let name = "Intel firmware display";
+    let (vendor_id, device_id) = (0x8086, 0x9b41);
+    let pci = PciDevice {
+        bus: 255, device: 2, function: 0, vendor_id, device_id, subsystem: None, class_code: 3, subclass: 0,
+        prog_if: 0, revision_id: 2, header_type: 0, interrupt_line: 0, interrupt_pin: 0, bars: [0; 6],
+    };
+    register_pci_binding(Box::new(Served(name, DriverType::Display)), pci.clone());
+    let listed = || {
+        let row = pci_inventory(core::slice::from_ref(&pci), false);
+        (row[3], row[12..].starts_with(name.as_bytes()), row[48..].to_vec())
+    };
+    let before = listed();
+    let shown = picture::test_show(Some((pci.bus, pci.device, pci.function)));
+    let during = listed();
+    picture::test_show(shown);
+    unregister_pci_binding(&pci);
+    ctx.expect_true(before.0 == 1 && before.1, "the driver of the kernel");
+    ctx.expect_true(during.0 == 1 && !during.1, "the module instead");
+    ctx.expect_true(before.2 == during.2, "the path stays");
 }
 
 /// Return all PCI devices that already have bound drivers.

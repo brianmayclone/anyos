@@ -17,8 +17,9 @@ bleibt unabhängig davon verfügbar.
    vollständig gelöscht und die Löschung bestätigt sein. Ein Besuch,
    eine andere Grafikwahl oder ein geändertes Modul verwirft den Versuch.
    Setup und temporäre Systeme ändern die Vormerkung nicht.
-4. „Test für diesen Start“ bedeutet nur, dass der Treiber ausgewählt
-   wurde. Das Modul kann danach noch beim Laden oder beim Start scheitern.
+4. „Läuft, nur für diesen Start“ steht am Gerät, wenn der Desktop über i915
+   läuft. Sonst steht dort „Nicht aktiv“, und das Systemprotokoll
+   nennt den Grund. Bis 0.6.8798 stand in beiden Fällen „Test für diesen Start“.
    Beim folgenden Neustart gilt wieder die normale Wahl.
 
 Mit `driverctl i915-status` die Adresse und gegebenenfalls die Nummer prüfen.
@@ -27,6 +28,27 @@ Mit `driverctl i915-status` die Adresse und gegebenenfalls die Nummer prüfen.
 Die Argumente sind dezimal. Für beide Änderungen gilt die bestehende
 Administratorfreigabe. Bei einem Schreibfehler den Status vor dem Neustart
 erneut prüfen. Scheitert auch die Rücknahme, kann die Wahl erhalten bleiben.
+
+## Erster Lauf auf einem echten Gerät
+
+Am 29.12.2026 startete i915 auf einem ThinkPad P15s Gen 1 (`8086:9B41`)
+mit der veröffentlichten Version 0.6.8798 über die Wahl im Geräte-Manager.
+Das Protokoll nannte nach 0,8 s den Desktop mit 1920 × 1080 und 9 Größen,
+nach 2,5 s die geprüfte Kopie durch die Karte und nach 428 s insgesamt
+4096 Kopien mit 8657 MiB. `i915/kbl_dmc_ver1_04.bin` fehlte, deshalb blieb
+die Energieverwaltung zur Laufzeit aus. Nicht geprüft: 3D, Helligkeit,
+zweiter Bildschirm, Ruhezustand und Dauerbetrieb.
+
+Der Geräte-Manager nannte trotzdem „Intel firmware display“ als Treiber
+und zeigte die Diagnose der eingebauten 2D-Beschleunigung. Danach wurde
+beides korrigiert.
+
+Am Modell `8086:9B41` in einer VM (0.6.8916 mit diesen Änderungen) nannten
+Geräteliste und Geräte-Manager nach dem einmaligen Test „Intel graphics
+driver (i915)“. Mit der [mitgelieferten Datei](../../drivers/gpu/intel/linux/firmware.sha256)
+meldete i915 „Finished loading DMC firmware“ (v1.4). Ohne sie lief der
+Desktop im vorherigen Durchgang ebenso. Ob sie am echten Gerät Strom spart,
+ist nicht gemessen.
 
 ## Modellprüfung auf dem Entwicklungsrechner
 

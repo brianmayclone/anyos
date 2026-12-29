@@ -16,9 +16,10 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ## Graphics
 
-| Device | Computer | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
-| --- | --- | --- | --- | --- | --- | --- |
-| [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
+| Device | Computer | Driver starts | Screen output | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
+| [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
@@ -46,6 +47,18 @@ With Intel's open driver i915, which is not part of the usual image. The card co
 - **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
 
 </details>
+
+<a id="p15s-uhd-i915-0.6.8798"></a>
+### Intel UHD Graphics (Comet Lake) in Lenovo ThinkPad P15s Gen 1
+
+With Intel's open driver i915, which is in the image but switched off, chosen for one start in the Device Manager. The desktop ran on the built-in screen at 1920x1080 for about 7 minutes. By then the card had copied 4096 areas, 8657 MiB, and the log excerpt shows no error of the driver apart from a missing firmware file. Without that file the driver saves less power. The Device Manager wrongly named the driver of the firmware picture. Not tried: 3D, brightness, a second monitor, sleep, long use.
+
+- **Device ID** `8086:9B41` (PCI)
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.6.8798, `4952f96b2e`, tested on 2026-12-29
+- **Driver** [gpu.intel-gen9-comet](driver-compatibility.md#driver-gpu-intel-gen9-comet)
+- **Test** [tests/graphics/i915-trial.md](../tests/graphics/i915-trial.md)
 
 ## Input
 

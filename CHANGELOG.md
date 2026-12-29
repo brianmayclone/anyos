@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
 - Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
 - Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
+- Device Manager names the open graphics driver when the desktop runs on it, and says whether the Intel driver chosen for one start is active.
 - Linux programs can read the correct symbolic link when package entries differ only in letter case.
 - Sound keeps working for all programs if one of them crashes at the moment it starts to play.
 - The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.

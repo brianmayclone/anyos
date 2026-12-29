@@ -129,7 +129,7 @@ fn hardware(devices: &mut Vec<Device>) {
             name.clone()
         } else if let Some(product) = products::product(p) {
             String::from(product)
-        } else if matches!(p.driver.as_str(), "" | "Driver module") {
+        } else if matches!(p.driver.as_str(), "" | "Driver module") || p.driver.contains(" graphics driver (") {
             products::name(p)
         } else {
             p.driver.clone()

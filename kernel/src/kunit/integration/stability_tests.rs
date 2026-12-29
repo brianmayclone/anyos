@@ -26,6 +26,11 @@ use crate::task::scheduler;
 pub static SUITE: TestSuite = TestSuite {
     name: "stability",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "device_list_names_the_module_that_shows_the_desktop",
+            run: crate::drivers::hal::test_card_of_a_module,
+        },
         // The next three use the sector cache, as the running system does. The
         // first one turns it on.
         #[cfg(target_arch = "x86_64")]

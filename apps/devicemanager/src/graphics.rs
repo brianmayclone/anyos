@@ -20,6 +20,13 @@ fn trial_device(hardware: Option<Hardware>, at: [u8; 3]) -> bool {
     )
 }
 
+/// Whether the desktop is on the picture of the tested driver
+fn runs(m: &Manager, at: [u8; 3]) -> bool {
+    m.devices.iter().any(|d| {
+        trial_device(d.hardware, at) && d.properties.iter().any(|(_, value)| value.ends_with("graphics driver (i915)"))
+    })
+}
+
 fn choice(m: &Manager) -> Option<([u8; 3], State)> {
     if m.read_only {
         return None;
@@ -62,7 +69,12 @@ pub(super) fn describe(m: &Manager) -> Option<(&'static str, String)> {
         State::Selected => (
             "device-desktop",
             t("One boot only", "Nur für diesen Start"),
-            t("Trial for this boot", "Test für diesen Start").into(),
+            if runs(m, [bus, slot, function]) {
+                t("Running, for this boot only", "Läuft, nur für diesen Start")
+            } else {
+                t("Not active, see the system log", "Nicht aktiv, siehe Systemprotokoll")
+            }
+            .into(),
         ),
     };
     m.graphics

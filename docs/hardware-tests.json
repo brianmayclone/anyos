@@ -436,6 +436,29 @@
     ]
   },
   {
+    "id": "p15s-uhd-i915-0.6.8798",
+    "device": "Intel UHD Graphics (Comet Lake)",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "8086:9B41",
+    "driver": "gpu.intel-gen9-comet",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-29",
+    "version": "0.6.8798",
+    "commit": "4952f96b2e3412800af162dbf5f070c691d0d51d",
+    "results": {
+      "start": "works",
+      "display": "works",
+      "2d": "works"
+    },
+    "notes": "With Intel's open driver i915, which is in the image but switched off, chosen for one start in the Device Manager. The desktop ran on the built-in screen at 1920x1080 for about 7 minutes. By then the card had copied 4096 areas, 8657 MiB, and the log excerpt shows no error of the driver apart from a missing firmware file. Without that file the driver saves less power. The Device Manager wrongly named the driver of the firmware picture. Not tried: 3D, brightness, a second monitor, sleep, long use.",
+    "evidence": [
+      "tests/graphics/i915-trial.md"
+    ]
+  },
+  {
     "id": "d3401-a12f-0.5.7515",
     "device": "Intel 100 Series USB 3.0 controller",
     "kind": "usb",
