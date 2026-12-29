@@ -41,6 +41,8 @@ pub(crate) use follow::link_root;
 pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod home_links_test;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;

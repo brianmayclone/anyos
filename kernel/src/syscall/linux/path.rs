@@ -192,6 +192,12 @@ pub(super) fn linux_strip_rootfs(path: &str) -> String {
     }
 }
 
+/// Where a program of the calling thread gets with a native path
+#[cfg(feature = "kunit")]
+pub(crate) fn resolved(path: &str) -> Result<String, i32> {
+    linux_resolve_translated_path(path, true, true)
+}
+
 pub(super) fn linux_resolve_translated_path(
     path: &str,
     follow_last: bool,
@@ -392,6 +398,9 @@ fn linux_resolve_translated_path_inner(
                 } else {
                     linux_resolve_link_target(rootfs, &parent, &target, &components[idx + 1..])
                 };
+                if crate::fs::vfs::follow::leads_home_out(&candidate, st.uid, &next) {
+                    return Err(EACCES);
+                }
                 return linux_resolve_translated_path_inner(
                     rootfs,
                     &next,

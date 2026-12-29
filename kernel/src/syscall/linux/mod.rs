@@ -73,6 +73,8 @@ use memory::*;
 #[cfg(feature = "kunit")]
 pub(crate) use memory::region_for;
 pub(crate) use path::{invalidate_native_paths, link_leads_out};
+#[cfg(feature = "kunit")]
+pub(crate) use path::resolved;
 use path::*;
 use process::*;
 use procfs::*;
