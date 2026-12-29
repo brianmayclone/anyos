@@ -657,6 +657,19 @@ SHA-256, `9be48fb4126312b0d8fd048d1ab06d59b3109f6fe037fcd5ab65b99507e68a5f`.
 - **jq** initially repeated an unresolved `fgets` call while reading JSON.
   The same input now produces the expected three array elements.
 
+## 7-Zip 25.01 x64 File Manager
+
+On 29 December 2026 the [offline test](../../tests/compat/windows_7zip_close.py)
+installed the supplied `7z2501-x64.exe` with `/S` in a clean anyOS 0.6.8685
+guest (`5ba6077909d8`). The installer exited with status 0. File Manager
+displayed its toolbar and four root entries. Alt+F4 closed it with status 0.
+A second launch in the same guest showed the same window and also exited
+with status 0 on Alt+F4. Neither run logged the [breakpoint reported on
+older systems](https://github.com/brianmayclone/anyos/issues/2415).
+
+This leaves the original cause open. The test covered a fresh EXE install
+only. It did not upgrade a system, run the MSI or create an archive.
+
 ## Candidates awaiting this round
 
 These are planned checks. Each application occupies one position regardless

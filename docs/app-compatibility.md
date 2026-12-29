@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**698 app and platform combinations** · 234 Linux · 85 Windows · 334 Android · 45 macOS
+**699 app and platform combinations** · 234 Linux · 86 Windows · 334 Android · 45 macOS
 
 Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -401,6 +401,7 @@ The Office marks reflect an earlier successful **German x64 offline deployment**
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
+| [7-Zip 25.01 x64, EXE](https://github.com/brianmayclone/anyos/issues/2415) | Windows · WXE | ✓ | ? | [Fresh installation on anyOS 0.6.8685](wxe/everyday-apps.md#7-zip-2501-x64-file-manager). File Manager opened and closed twice with Alt+F4 in the same guest. Both exits were clean. Archive operations were untested. |
 | [7-Zip 25.01, MSI package](https://github.com/brianmayclone/anyos/issues/2416) | Windows · WXE | ✓ | ? | The official 64-bit package installed on a system without 7-Zip and over the EXE of the same version. File Manager opened. The package was removed again. Archives were not packed with this copy. A newer package does not replace an older one yet. Checked on 27 December 2026. |
 | [7-Zip 26.06](wxe/everyday-apps.md) | Windows · WXE | ✓ | ✓ | The EXE installed. File Manager, GUI worker and CLI packed and extracted identical bytes. A new archive appears at once, the address field takes a typed folder, and the program ends without an error. The CLI unpacked an archive with 512 files (44 MB). The MSI is refused over files of an older version ([#2419](https://github.com/brianmayclone/anyos/issues/2419)). |
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
