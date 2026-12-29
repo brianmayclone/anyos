@@ -105,7 +105,7 @@ pub(crate) fn handle_nav_done(
     st.tabs[tab_idx].requested_image_urls.clear();
     st.tabs[tab_idx].image_request_aliases.clear();
     st.tabs[tab_idx].requested_iframe_snapshots.clear();
-    st.tabs[tab_idx].deferred_images_inflight = 0;
+    st.tabs[tab_idx].deferred_images_inflight.clear();
     st.tabs[tab_idx].favicon_pixels.clear();
     st.tabs[tab_idx].favicon_w = 0;
     st.tabs[tab_idx].favicon_h = 0;

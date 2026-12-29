@@ -189,7 +189,7 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
         tab.load_state.pending_script_count,
         tab.modules.loading(),
         tab.deferred_images.len(),
-        tab.deferred_images_inflight,
+        tab.deferred_images_inflight.len(),
         tab.ready_for_script_execution()
     );
 }
@@ -562,7 +562,7 @@ pub(crate) fn pump_deferred_images_for_tab(tab_index: usize) {
         if !matches!(tab.load_state.phase, PageLoadPhase::Interactive) {
             return;
         }
-        MAX_DEFERRED_IMAGE_INFLIGHT.saturating_sub(tab.deferred_images_inflight)
+        MAX_DEFERRED_IMAGE_INFLIGHT.saturating_sub(tab.deferred_images_inflight.len())
     };
     if allowance == 0 {
         return;
@@ -581,7 +581,7 @@ fn promote_viewport_deferred_images_for_tab(tab_index: usize) -> usize {
             return 0;
         }
         // A prefetch batch must never borrow a slot reserved for the next scroll.
-        let inflight = st.tabs[tab_index].deferred_images_inflight;
+        let inflight = st.tabs[tab_index].deferred_images_inflight.len();
         if inflight < MAX_DEFERRED_IMAGE_INFLIGHT {
             MAX_DEFERRED_IMAGE_INFLIGHT - inflight
         } else {

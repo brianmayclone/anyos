@@ -130,7 +130,7 @@ pub(crate) fn render_delay_ms_for(tab_index: usize, work: RenderWork) -> u32 {
     let phase = st.tabs[tab_index].load_state.phase;
     if active
         && work == RenderWork::Paint
-        && (st.tabs[tab_index].deferred_images_inflight > 0
+        && (!st.tabs[tab_index].deferred_images_inflight.is_empty()
             || !st.tabs[tab_index].deferred_images.is_empty()
             || net_worker::result_mailboxes_pending())
     {

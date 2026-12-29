@@ -109,7 +109,7 @@ def exercise(args, server):
     print("PASS Back and Forward skipped the callback, Reload kept both targets and serial omitted the marker")
 
 
-def run_fixture(handler, exercise):
+def run_fixture(handler, exercise, server_type=HTTPServer):
     cli = parser()
     cli.add_argument("--surf", type=Path, help="replacement Surf executable for the private overlay")
     args = cli.parse_args()
@@ -122,7 +122,7 @@ def run_fixture(handler, exercise):
         disk = args.output / "guest.qcow2"
         overlay(args.image.parent, disk, [(args.surf.resolve(strict=True), "/Applications/Surf.app/Surf")])
         args.image = disk
-    with HTTPServer(("127.0.0.1", 0), handler) as server:
+    with server_type(("127.0.0.1", 0), handler) as server:
         server.visits = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:

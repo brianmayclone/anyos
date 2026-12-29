@@ -1584,16 +1584,14 @@ fn submit_image_batch(tab_index: usize, max_batch: usize, visible_only: bool) ->
     let Some(tab) = crate::state().tabs.get_mut(tab_index) else {
         return 0;
     };
-    if max_batch == 0 || tab.deferred_images.is_empty() {
-        return 0;
-    }
+    if max_batch == 0 || tab.deferred_images.is_empty() { return 0; }
     let webview = &tab.webview;
     let viewport = crate::image_priority::Viewport {
         y: webview.scroll_view().get_state() as i32,
         width: webview.viewport_width() as i32,
         height: webview.viewport_height() as i32,
     };
-    let reserved = tab.deferred_images_inflight >= crate::MAX_DEFERRED_IMAGE_INFLIGHT;
+    let reserved = tab.deferred_images_inflight.len() >= crate::MAX_DEFERRED_IMAGE_INFLIGHT;
     let requests = crate::image_priority::take_best(&mut tab.deferred_images, max_batch, |req| {
         let bounds = webview.node_bounds(req.node_id);
         if visible_only && !viewport.contains(bounds?, reserved) {
@@ -1605,20 +1603,19 @@ fn submit_image_batch(tab_index: usize, max_batch: usize, visible_only: bool) ->
         Some(viewport.rank(hint, bounds))
     });
     let count = requests.len();
-    if count == 0 {
-        return 0;
-    }
+    if count == 0 { return 0; }
     // Keep the first wave and scroll promotions on the visible workers.
     // A long strip of visible icons must not queue several more waves ahead
     // of newly visible photos while all background workers are idle.
     let mut foreground = if visible_only {
         crate::VISIBLE_IMAGE_RESERVE
     } else {
-        crate::VISIBLE_IMAGE_RESERVE.saturating_sub(tab.deferred_images_inflight)
+        crate::VISIBLE_IMAGE_RESERVE.saturating_sub(tab.deferred_images_inflight.len())
     };
-    tab.deferred_images_inflight += count;
     for req in requests {
-        let priority = match webview.node_bounds(req.node_id) {
+        let tab = &mut crate::state().tabs[tab_index];
+        tab.deferred_images_inflight.push(req.clone());
+        let priority = match tab.webview.node_bounds(req.node_id) {
             Some(bounds) if foreground > 0 && viewport.contains(bounds, true) => {
                 foreground -= 1;
                 crate::net_worker::ImagePriority::Viewport
@@ -1637,12 +1634,13 @@ fn submit_image_batch(tab_index: usize, max_batch: usize, visible_only: bool) ->
             generation: req.generation,
         });
     }
+    let tab = &crate::state().tabs[tab_index];
     crate::surf_log!(
         "[surf] submitted {} deferred image(s) for tab {} (remaining={} inflight={} viewport={})",
         count,
         tab_index,
         tab.deferred_images.len(),
-        tab.deferred_images_inflight,
+        tab.deferred_images_inflight.len(),
         visible_only
     );
     crate::ensure_net_poll_timer();
