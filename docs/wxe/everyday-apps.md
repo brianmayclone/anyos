@@ -1115,8 +1115,22 @@ original marks without a command. Eight singleton cases stayed put.
 For the last Right press in each pass a subclass requested arrows via
 `WM_GETDLGCODE`. All eight pairs targeted the radio. The dialog handled
 the message and the subclass counted exactly one Right key down per
-case. Focus and selection stayed unchanged without a command. Mixed
-control groups and installer behavior remain untested for arrows.
+case. Focus and selection stayed unchanged without a command.
+
+The `dialog-arrows-label` mode inserts a `STATIC` caption between the
+first two radios of the middle group in creation order. For each A/W
+pass, press Right and Left with the caption enabled, then Right and
+Left with it disabled. With the caption hidden, repeat the seven
+keys above. The probe checks visibility and enabled state separately.
+
+On the same runtime, both widths exited 0. In eight approaches to the
+visible, enabled caption, `GetNextDlgGroupItem` returned the caption.
+The original radio kept focus and selection without a command. With
+the caption disabled or hidden, all sixteen corresponding moves reached
+the adjacent radio and produced one matching command each. The hidden
+caption runs also passed wraparound, disabled peer, singleton and
+reserved arrow checks. These results cover a static caption only.
+Other mixed groups and installer behavior remain untested.
 
 #### Releasing native focus on PE32+ (#2766)
 
