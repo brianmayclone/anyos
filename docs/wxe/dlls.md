@@ -86,6 +86,55 @@ release were solid RGB 30/30/30 and both captures after release matched
 the second pattern. The timer verifies message delivery, not the duration
 of a particular wait.
 
+### Pending frames at message retrieval (#2609)
+
+The private WXE 0.6.8378 build (`8e1c02294826`) presents changed display
+surfaces before looking for a message, including a peek that returns zero.
+`GetMessageW` uses that same path. PE32 checks only the calling thread's
+canvases. PE32+ marks surface indices in thread-local storage, then checks
+the current slot, the last drawing thread and the dirty flag. Explicit
+flush and release still work. These checks cover sequential use, not
+simultaneous drawing by multiple threads on a shared DC.
+
+On the same 0.6.8213 base and graphics set, both widths ran the `pump`,
+`window`, `readback`, `blocking` and `isolation` modes. All ten programs
+exited zero. A serial kernel warning interrupted the first PE32 timer
+marker (PRIMARY_WIFI, 177 ms, #2563). That run failed the capture check.
+A separate run of the same PE32 timer executable supplied its three
+captures. All 39 client areas across the two runs matched pixel for pixel.
+
+In `isolation`, the worker first polls an unused message number. The
+display still shows the background on the first pass and the previous
+pattern on the second. One empty peek by the drawing thread shows the new
+image each time. The probe repeats the empty peek 32 times per pass.
+The first four traced uploads (service `0x0115`) fell between the worker
+and drawing-thread markers, twice per width. The trace limits these
+messages to four. The separate PE32 timer run counted two uploads.
+
+On PE32+ the window thread also changes one pixel to yellow and flushes.
+A worker changes that pixel back to red and exits. The window thread
+checks red in the DC, then polls. The display must keep yellow until
+the next explicit flush. An earlier build without the writer check showed
+red too soon. The final build kept yellow and subsequently showed red.
+
+We repeated the comparison on the shared clean 0.6.8375 image at
+`6fe6ecbe7f40` (SHA-256 prefix `8060068fb8e2`). The eleven WXE graphics
+files in its sysroot matched the previous set. The overlay replaced WXE
+and added the test executables. Both default bitmap layout tests and all
+ten window tests exited zero. All 39 captures matched in a single run.
+The cumulative BLIT count reached 22 before the last process exited, consistent
+with two copies per window test plus two explicit one-pixel updates in
+the PE32+ isolation test. A separate PRIMARY_WIFI warning (177 ms)
+occurred during that run (#2563). These results cover the synthetic
+window, not an application launch or simultaneous drawing to one DC.
+
+After moving the Win64 helper into `gdi_pending.h`, we rebuilt WXE with
+the same version number. Its SHA-256 prefix changed to `beb35fdc839c`.
+We ran all twelve programs again on the shared clean image. All twelve
+exited zero, all 39 screen areas matched and the BLIT counter again
+reached 22. The desktop reported four stalls of 481–814 ms. This run
+checks content and ordering only. It does not measure frame latency.
+
 ## Layering
 
 ```text
