@@ -46,8 +46,47 @@ The results below distinguish the two paths.
 | [Endless Sky 0.11.4](https://github.com/brianmayclone/anyos/issues/2538) | Official Windows x64 ZIP | In an offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800 desktop), ran `wxe setup` then `wxe run --status` on `Endless Sky.exe`. The game called the unresolved `__p__acmdln` import and exited with status 139 after a null read. | No menu appeared in this run. See the [retest with a newer WXE build](#endless-sky-0114-for-windows-x64). |
 | [Mines 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2550) | [Portable Win64 executable](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/mines.exe) | Offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800, WXE GDI). Ran `wxe setup` then `wxe run --status` on `mines.exe`. Left-clicking the centre revealed numbered cells. Right-clicking row 3, column 3 placed a flag. Used Game → Save to write `trial.sav` (325 bytes). Restarted to a covered board and reopened the file through Game → Load. The 9 × 9 grid and flag matched the saved image pixel for pixel. U removed the flag and R restored it. Both sessions exited with status 0 via Alt+F4. | Compared the grid only, excluding the clock. WXE called a stub for `GetMenuItemRect`. The unresolved `_wassert` import had no recorded call. Sound and frame rate were not measured. |
 | [Fifteen 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2547) | [Portable Win64 executable](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/fifteen.exe) | Offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800, WXE GDI). Ran `wxe setup` then `wxe run --status` on `fifteen.exe`. Left and Up moved two tiles. U restored the one-move board and R restored the two-move board. Ctrl+S solved the puzzle. In a separate run, used Game → Save after four moves to write `trial.sav` (297 bytes). Relaunched to a different board, then selected the file with the mouse in Game → Load. The board matched the saved image pixel for pixel. U and R changed the move count from 4 to 3 and back to 4. Both launches ended with status 0 via Alt+F4. | WXE called a stub for `GetMenuItemRect`. The unresolved `_wassert` import had no recorded call. Sound and frame rate were not measured. |
-| [ClassiCube 1.4.0](https://github.com/brianmayclone/anyos/issues/1406) | Win64 ZIP | [Direct single-player launch](#classicube-140) rendered a textured world, accepted mouse and keyboard input and reloaded a saved level. | The launcher stayed dark after font warnings. Multiplayer untested. |
+| [ClassiCube 1.4.0](https://github.com/brianmayclone/anyos/issues/1406) | Win64 ZIP | [Direct single-player launch](#classicube-140) rendered a textured world, accepted mouse and keyboard input and reloaded a saved level. | The [launcher comparison](#classicube-launcher-on-anyos-068375) reached single-player with updated WXE. Multiplayer untested. |
 | [The Powder Toy 100.1.400](https://github.com/brianmayclone/anyos/issues/2584) | Standalone Win64 executable | [Paused and resumed a simulation](#the-powder-toy-1001400), then saved and reloaded dust after a restart. | No audio samples. Both open commands lack the executable path. Shell launch untested. |
+
+### ClassiCube launcher on anyOS 0.6.8375
+
+On 29 December 2026 we repeated the [ClassiCube 1.4.0](#classicube-140)
+launcher check on clean `6fe6ecbe7f40` (#1406, #2609). We used four
+fresh offline overlays with four vCPUs, 4 GiB and a 1280 × 800 desktop.
+For each WXE build we tested the default font and `gui-fontname=Inter`
+separately. After `wxe setup` we launched the game twice per overlay
+without command-line options and dismissed the font prompts.
+
+We read back SHA-256 hashes before boot. Only WXE differed among the
+21 files checked in each pair. The ClassiCube executable and all 19
+graphics files matched.
+
+| WXE SHA-256 | First and second launch with either font |
+| --- | --- |
+| `452857bffe85b9ede550ac9f5fa1b363bee962cdbe6e4d75d23eada01927ff04` | All 246,330 pixels in the launcher sample were RGB (30, 30, 30). |
+| `beb35fdc839cff7fddecf34a94a3e120bfb91fda6fc3ddef18ed631b94a05c40` | The launcher asked whether to download 19.57 MB of missing resources. Both Yes and No were visible. |
+
+For each font the 630 × 391 area starting at screen position (320, 205)
+matched pixel for pixel across the two launches. All eight processes
+exited with status 0 after Alt+F4. The earlier WXE prototype
+`8e1c02294826` on 0.6.8213 showed the same prompt with matching pixels
+for each font. We did not trace the launcher's internal drawing calls.
+
+In another fresh 0.6.8375 overlay with WXE 0.6.8378 (`beb35fdc839c`)
+and Inter, we selected **No**. The launcher showed **Singleplayer**,
+**Direct connect** and **Options**. The update check displayed **Check
+failed** while offline. The menu area matched at five and eleven seconds
+after the click. We closed the launcher with Alt+F4 (exit 0).
+
+In a separate run with the same files and Inter, we selected **No**
+and clicked **Singleplayer**. A second ClassiCube process opened a
+textured world at 854 × 480. Holding W moved the player down a slope
+and changed the last position coordinate from 64 to 60. Escape opened
+the game menu. Alt+F4 closed the game process (exit 0) and returned to
+the launcher. We did not record an exit status for that launcher.
+No account or resource download was needed. This comparison did not
+test multiplayer, audio or saved games.
 
 ### Offline Win64 games on anyOS 0.6.8213
 
