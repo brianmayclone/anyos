@@ -10,6 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
 - Linux programs can read the correct symbolic link when package entries differ only in letter case.
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
+- `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 
 ## 0.6.8798 (2026-12-29)
 

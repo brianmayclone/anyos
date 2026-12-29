@@ -972,7 +972,7 @@ Hardware platform syscalls. Only functional on x86_64.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 320 | `thermal_read` | buf_ptr, max_count | entry_count | Read all thermal sensors. Each entry: 8 bytes [source_type:u8 (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor), source_id:u8, pad:u16, temp_c_x10:i32 LE (0.1 C units)] |
+| 320 | `thermal_read` | buf_ptr, max_count | entry_count | Read all thermal sensors. Each entry: 8 bytes [source_type:u8 (0=IntelCpu, 1=AmdCpu, 2=Lm75, 3=Smbus, 4=IntelPch, 5=IntelProcessor, 6=Nvme, 7=AcpiZone, the thermal zones of the firmware as of their last reading), source_id:u8, pad:u16, temp_c_x10:i32 LE (0.1 C units)] |
 | 321 | `thermal_cpu` | — | temp or 0xFFFFFFFF | Read CPU temperature in 0.1 C units. Returns `u32::MAX` if no CPU thermal sensor |
 | 322 | `acpi_sleep` | state | 0 or error | 0=nothing, 3=sleep in the deepest state this computer can leave again, 5=power off |
 | 323 | `acpi_perf` | cmd, arg | result | Read the Intel ratio or AMD P-state index with cmd 0. Root can set it with cmd 1 and arg, only with drivers 2 and 3 of `sysinfo(25)` and only to a value that the processor states. A successful write returns 0. An unavailable register, invalid command or denied write returns 0xFFFFFFFF. |

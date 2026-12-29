@@ -931,6 +931,7 @@ fn inspect_aml_table(data: &[u8]) {
 #[path = "../../../../drivers/platform/acpi_ec.rs"]
 mod acpi_ec;
 pub(crate) mod events;
+pub(crate) mod zones;
 pub(crate) mod backlight;
 mod deep;
 pub(crate) mod sleep;
@@ -1078,11 +1079,12 @@ pub(crate) extern "C" fn power_worker() {
     events::allow_methods();
     let dynamic = unsafe { anyos_power_init(read_ec_byte, write_ec_byte) } != 0;
     DYNAMIC.store(dynamic, core::sync::atomic::Ordering::Relaxed);
+    let zones = zones::init();
     let events = events::start();
     let fallback = SUPPLIES.lock().static_power();
     // Only a permanently empty inventory can terminate this worker. A
     // missing runtime sample expires the snapshot, never the polling loop.
-    if !events && !dynamic && fallback.sample(|_| None).is_none() {
+    if !events && !dynamic && !zones && fallback.sample(|_| None).is_none() {
         return crate::task::scheduler::exit_current(0);
     }
     let mut pause = POLL_MS;
@@ -1093,6 +1095,9 @@ pub(crate) extern "C" fn power_worker() {
         let (start, before) = (super::pit::real_ms_since_boot(), firmware_interrupts());
         let stalled = sample(dynamic);
         let took = super::pit::real_ms_since_boot().wrapping_sub(start);
+        if zones && !stalled {
+            zones::sample();
+        }
         // Leave a controller that missed its deadline alone for longer. The
         // firmware may stop all processors during the readings, so slow ones
         // come less often too, but before the last snapshot expires.

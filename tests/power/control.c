@@ -17,7 +17,7 @@ static uint32_t read_byte(uint8_t offset)
         reads_of_info += ec[0x10] == 1;
         return ((ec[0x10] == 1 ? capacity : charge) >> (8 * (offset - 0x12))) & 255;
     }
-    assert(offset == 0x20 || offset == 0x21);
+    assert(offset >= 0x20 && offset <= 0x22);
     return ec[offset];
 }
 static uint32_t write_byte(uint8_t offset, uint8_t value)
@@ -82,7 +82,25 @@ int main(int argc, char **argv)
     refuse_write = false;
     assert(anyos_power_read(packs, &ac) == 1);
     assert(!anyos_power_stalled() && packs[0].remaining == 1000 + POWER_INFO_SAMPLES - 1);
+    // Thermal zones: one answers, one always fails, one has no sensor.
+    uacpi_u32 heat[THERMAL_ZONES];
+    assert(anyos_thermal_init() == 3);
+    ec[0x22] = 47;
+    for (unsigned sample = 0; sample < 5; sample++) {
+        assert(anyos_thermal_read(heat) == 3);
+        assert(heat[0] == 3202 && !heat[1] && !heat[2]);
+        assert(thermal_zones.failures[1] == (sample < 3 ? sample + 1 : 3));
+    }
+    // A stalled controller must not count against the zone.
+    ec[0x22] = POWER_UNKNOWN;
+    for (unsigned sample = 0; sample < 5; sample++) {
+        assert(anyos_thermal_read(heat) == 3 && !heat[0] && anyos_power_stalled());
+    }
+    ec[0x22] = 200; // not plausible
+    assert(anyos_thermal_read(heat) == 3 && !heat[0]);
+    ec[0x22] = 60;
+    assert(anyos_thermal_read(heat) == 3 && heat[0] == 3332);
     uacpi_state_reset();
-    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery");
+    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery, thermal zones");
     return 0;
 }

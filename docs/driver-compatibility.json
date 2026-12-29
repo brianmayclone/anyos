@@ -3965,6 +3965,32 @@
     "firmware": ""
   },
   {
+    "id": "platform.acpi-thermal",
+    "name": "ACPI thermal zones",
+    "category": "platform",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "Thermal zones of the firmware with _TMP"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Temperatures only, as of the last reading of at most 15 or 60 seconds ago. Checked with simulated firmware. No cooling policy, trip points or fans.",
+    "source": "drivers/platform/acpi_thermal.h",
+    "evidence": [
+      "tests/power/README.md",
+      "tests/power/control.c"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "platform.amd-thermal",
     "name": "AMD processor thermal sensor",
     "category": "platform",

@@ -1,5 +1,12 @@
 DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
     Name (DMOD, Zero)
+    Scope (\_TZ) {
+        // Through the controller, broken, without a sensor
+        ThermalZone (TZ00) { Method (_TMP, 0) { Return (\_SB.EC0.HEAT * 10 + 2732) } }
+        ThermalZone (TZ01) { Method (_TMP, 0) { Return (\_SB.NONE) } }
+        ThermalZone (TZ02) { Method (_TMP, 0) { Return (2732) } }
+    }
+    External (\_SB.NONE)
     Scope (\_SB) {
         Device (EC0) {
             Name (_HID, EisaId ("PNP0C09"))
@@ -10,7 +17,7 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
             OperationRegion (ERAM, EmbeddedControl, 0, 0x100)
             Field (ERAM, ByteAcc, NoLock, Preserve) {
                 Offset (0x10), PAGE, 8, Offset (0x12), PDAT, 16,
-                Offset (0x20), ACIN, 8, PACK, 8
+                Offset (0x20), ACIN, 8, PACK, 8, HEAT, 8
             }
             Device (AC) {
                 Name (_HID, "ACPI0003")

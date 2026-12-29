@@ -12,6 +12,8 @@
 //!
 //! 4. **Intel PCI monitors** via the PCH and processor thermal participant.
 //!
+//! 5. **ACPI thermal zones** via `acpi_pm::zones`, as of their last reading.
+//!
 //! All temperatures are reported in units of 0.1 °C (e.g. 450 = 45.0 °C).
 
 use crate::drivers::{pci::PciDevice, storage::nvme};
@@ -57,6 +59,8 @@ pub enum ThermalSource {
     Smbus(u8),
     /// NVMe SMART composite temperature by disk number.
     Nvme(u8),
+    /// Thermal zone of the firmware
+    AcpiZone(u8),
 }
 
 /// A single temperature measurement.
@@ -153,6 +157,9 @@ pub fn read_all() -> Vec<ThermalReading> {
     if let Some(temp_c_x10) = crate::drivers::comet::processor_temperature() {
         readings.push(ThermalReading { source: ThermalSource::IntelProcessor, temp_c_x10 });
     }
+    readings.extend(crate::arch::x86::acpi_pm::zones::temperatures().map(|(zone, temp_c_x10)| {
+        ThermalReading { source: ThermalSource::AcpiZone(zone), temp_c_x10 }
+    }));
     readings
 }
 
@@ -207,6 +214,8 @@ fn read_source(source: &ThermalSource) -> Option<i32> {
     match source {
         ThermalSource::IntelProcessor => crate::drivers::comet::processor_temperature(),
         ThermalSource::Nvme(disk) => nvme::temperature(*disk),
+        ThermalSource::AcpiZone(zone) => crate::arch::x86::acpi_pm::zones::temperatures()
+            .find_map(|(number, temp)| (number == *zone).then_some(temp)),
         ThermalSource::IntelPch => crate::drivers::comet::temperature(),
         ThermalSource::IntelCpu(_core) => read_intel_cpu(),
         ThermalSource::AmdCpu(_core) => read_amd_cpu(),

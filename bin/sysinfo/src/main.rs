@@ -36,6 +36,7 @@ fn sensors() {
             2 | 3 => ("Board sensor", true),
             4 => ("Chipset", false),
             6 => ("NVMe disk", true),
+            7 => ("Firmware sensor", true),
             _ => ("Other sensor", true),
         };
         if numbered {

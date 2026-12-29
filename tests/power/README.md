@@ -347,7 +347,8 @@ themselves: `Policy::level` in the host model, `legacy_ratios` and the AMD
 state numbers in KUnit. No physical processor has run this yet.
 
 `sysinfo --sensors` lists all temperatures and fans that can be read. A
-virtual machine usually has none.
+virtual machine usually has none. `control.c` reads thermal zones of simulated
+firmware: one behind the controller, a broken one, one without a sensor.
 
 In a VM check that the hypervisor driver reports no adaptive request.
 A missing reading must stay unavailable. Compare responsiveness and
