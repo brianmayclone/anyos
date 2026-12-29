@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+// Disposable guest. Compile windows_msi_shared.wxs with wixl -a x64 and
+// two nonempty files first.txt and second.txt. Supply C:\shared.msi.
+#include <stdint.h>
+typedef uint16_t W;
+typedef unsigned U;
+typedef uintptr_t H;
+#define API __declspec(dllimport)
+API U MsiInstallProductW(const W *, const W *);
+API U MsiConfigureProductExW(const W *, int, int, const W *);
+API long RegCreateKeyExW(H, const W *, U, void *, U, U, void *, H *, U *);
+API long RegOpenKeyExW(H, const W *, U, U, H *);
+API long RegSetValueExW(H, const W *, U, U, const void *, U);
+API long RegQueryValueExW(H, const W *, U *, U *, void *, U *);
+API long RegCloseKey(H);
+API long RegDeleteKeyW(H, const W *);
+API __declspec(noreturn) void ExitProcess(U);
+#define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
+#define MACHINE ((H)(intptr_t)(int)0x80000002)
+static const W product[] = L"{FF7ED672-E765-4711-891B-6E95D0ACF071}";
+static const W path[] = L"SYSTEM\\WxeShared2673", package[] = L"C:\\shared.msi";
+static const W original[] = L"original", final[] = L"second-value";
+
+static int missing(H key) {
+    U n = 0;
+    return RegQueryValueExW(key, L"Marker", 0, 0, 0, &n) == 2;
+}
+
+static int matches(H key, const W *expected, U bytes) {
+    W value[32];
+    U n = sizeof value, type = 0;
+    if (RegQueryValueExW(key, L"Marker", 0, &type, value, &n) || type != 1 || n != bytes) return 0;
+    for (U i = 0; i < bytes / sizeof(W); ++i)
+        if (value[i] != expected[i]) return 0;
+    return 1;
+}
+
+void mainCRTStartup(void) {
+    H key;
+    U disposition;
+    CHECK(!RegCreateKeyExW(MACHINE, path, 0, 0, 0, 0xf003f, 0, &key, &disposition));
+    CHECK(disposition == 1);
+    for (U seeded = 0; seeded <= 1; ++seeded) {
+        CHECK(missing(key));
+        if (seeded) {
+            CHECK(!RegSetValueExW(key, L"Marker", 0, 1, original, sizeof original));
+            CHECK(matches(key, original, sizeof original));
+        }
+        CHECK(!MsiInstallProductW(package, 0));
+        CHECK(matches(key, final, sizeof final));
+        CHECK(!MsiInstallProductW(package, 0));
+        CHECK(matches(key, final, sizeof final));
+        CHECK(!MsiConfigureProductExW(product, 0, 2, L"REMOVE=ALL"));
+        CHECK(!RegCloseKey(key));
+        CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
+        if (!seeded) CHECK(missing(key));
+        else if (!matches(key, original, sizeof original)) {
+            if (missing(key)) ExitProcess(101);
+            if (matches(key, final, sizeof final)) ExitProcess(102);
+            ExitProcess(103);
+        }
+    }
+    CHECK(!RegCloseKey(key));
+    CHECK(!RegDeleteKeyW(MACHINE, path));
+    ExitProcess(0);
+}

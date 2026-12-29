@@ -225,6 +225,30 @@ The host tests cover both writing orders and journal rollback. Existing
 claim counts from older installations are unchanged. An older duplicate
 claim may therefore keep a value after removal.
 
+A separate guest check on 29 December 2026 tested successful removal
+with a pre-existing value. Build `windows_msi_shared.wxs` with
+`wixl -a x64 -o shared.msi windows_msi_shared.wxs` beside nonempty
+`first.txt` and `second.txt`. Check the Component attributes (0 and 256)
+and Registry row order with `msiinfo export`. Put the package at
+`C:\shared.msi` on a disposable disk. Build the PE32+ caller with
+`tests/compat/build-pe-msi-database.sh shared64.exe --shared`.
+
+The two components assigned `first` and then `second-value` to the same
+machine SYSTEM value. The caller checked REG_SZ type, size and every
+UTF-16 unit including the terminator after installation and reinstallation.
+Both cycles logged a verified unchanged installation. Both removals
+returned success. A fresh key handle confirmed that an initially absent
+value was absent again. When the caller had seeded `original`, the fresh
+handle still returned `second-value` (exit 102).
+
+The identical package and caller gave 102 on both clean 0.6.8685 and a
+second overlay with the private directory changes above. This fails the
+probe's restoration check. In `msi_install.h`, `shared_value` tracks
+additional claims and marks differing content without saving the old
+bytes. The transaction journal can undo a failed operation within its
+lifetime. That is separate from restoring an earlier value on successful
+uninstall. This test did not run Office or compare native Windows.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with
