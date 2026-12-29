@@ -212,6 +212,19 @@ throughout. The first and last screenshots matched byte for byte. The
 subsequent clicks loaded the lower document and produced Pressed with
 `https://example.test/app/next/` and 42. The window closed with status 0.
 
+## Page steps and edge jumps
+
+Run the Paging activity with `exercise_paging` and `finish_offline(guest, PAGING)`.
+The probe waits for each new picture before tapping again. The expected
+button colors are red, green, yellow, blue and red. Each section is one
+300-pixel viewport tall.
+
+The separate PageScroll host probe reverses direction before another
+STATE report at both edges. AXE estimates the requested position between
+page calls and replaces it on each report. A report for an intermediate
+step can still arrive during a longer sequence. The protocol does not
+identify which scroll request a report reflects.
+
 ## Page titles, load progress and content height
 
 Use the launcher activity `org.anyos.test.webview.Titles` and

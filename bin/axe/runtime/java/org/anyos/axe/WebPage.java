@@ -193,13 +193,17 @@ public final class WebPage {
         if (image != null) canvas.drawBitmap(image, 0, 0, null);
     }
 
-    // Surf owns the scroll position. Use the last reported offset for edge checks.
+    // At scale 1000 a viewport step and the wire offset use the same units.
     public boolean pageScroll(boolean down, boolean edge, int viewportHeight) {
         if (closed || viewportHeight <= 0 || document.contentHeight <= viewportHeight) return false;
         int bottom = document.contentHeight - viewportHeight;
         if (down ? document.scrollY >= bottom : document.scrollY <= 0) return false;
         int y = edge ? (down ? bottom : 0) : (down ? viewportHeight : -viewportHeight);
         send(frame(SCROLL, 0, 0, y, edge ? 0 : 1));
+        // A second call on this UI turn may reverse direction before STATE arrives.
+        // Each new report replaces the estimate, including after layout changes.
+        long target = edge ? y : (long) document.scrollY + y;
+        document.scrollY = (int) Math.max(0L, Math.min(bottom, target));
         return true;
     }
 
