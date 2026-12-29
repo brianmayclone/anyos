@@ -18,7 +18,12 @@ standard account (UID 1000). All four games reported `AXE_WINDOW_CLOSED 0`.
 Unciv opened at 984×553 and the other three at 420×629.
 
 * Offline, `axe play` reported `AXE_PREPARED`. The planet moved and a
-  pointer hit lit the first score bar. This run did not test Dock restore.
+  pointer hit lit the first score bar. A second offline run minimized
+  Orbit after the first hit and restored it from the Dock. The first
+  score bar stayed lit after restoration. Two subsequent screenshots
+  showed the planet moving from (530, 224) to (356, 137) in desktop
+  coordinates. The log showed one `AXE_WINDOW_READY` and one
+  `AXE_WINDOW_CLOSED 0`.
 * The Store installed Feudal Tactics 1.5.5. After the player conquered
   a tile and ended the turn, the tutorial asked the player to select
   their kingdom again. The log also contained four `SPIN TIMEOUT` messages
