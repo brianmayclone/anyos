@@ -222,7 +222,8 @@ fn main() -> u32 {
         }
     }
 
-    has_last_user |= lock();
+    // Nobody has to choose from one account.
+    has_last_user |= lock() || count == 1;
 
     unsafe {
         USERS = Some(list);
