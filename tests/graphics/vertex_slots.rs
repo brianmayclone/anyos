@@ -16,7 +16,11 @@ fn compile(kind: u32, source: &str) -> u32 {
 pub fn check() {
     let fragment = compile(gl::GL_FRAGMENT_SHADER,
         "precision mediump float; void main() { gl_FragColor = vec4(1.0); }");
-    for count in [16, 17, 16] {
+    let lib = dynlink::dl_open("/Libraries/libgl.so").expect("libgl");
+    let symbol = dynlink::dl_sym(&lib, "glBindAttribLocation").expect("attribute binding");
+    // SAFETY: libgl exports this C signature. All names below are NUL-terminated.
+    let bind: extern "C" fn(u32, u32, *const u8) = unsafe { core::mem::transmute(symbol) };
+    for (count, manual) in [(16, false), (17, false), (16, true)] {
         let mut source = String::new();
         for i in 0..count {
             source.push_str(&format!("attribute vec4 input{};\n", i));
@@ -31,11 +35,27 @@ pub fn check() {
         assert_ne!(program, 0);
         gl::attach_shader(program, vertex);
         gl::attach_shader(program, fragment);
+        if manual {
+            bind(program, 5, b"undeclared\0".as_ptr());
+            bind(program, 0, b"input15\0".as_ptr());
+            bind(program, 1, b"input15\0".as_ptr());
+        }
         gl::link_program(program);
         let linked = gl::get_program_link_status(program);
         anyos_std::println!("GL attributes {} linked {}", count, linked);
         assert_eq!(linked, count == 16);
         if linked {
+            if manual {
+                let first = gl::get_attrib_location(program, "input0");
+                let second = gl::get_attrib_location(program, "input1");
+                let last = gl::get_attrib_location(program, "input15");
+                anyos_std::println!("GL mixed slots {} {} {}", first, second, last);
+                assert_eq!(last, 1);
+                assert_eq!(gl::get_attrib_location(program, "undeclared"), -1);
+                // A new request must not change the already linked program.
+                bind(program, 2, b"input15\0".as_ptr());
+                assert_eq!(gl::get_attrib_location(program, "input15"), 1);
+            }
             // Location assignment order may vary. Each slot must occur once.
             let mut used = 0u32;
             let mut weights = [0.0; 16];
@@ -47,6 +67,13 @@ pub fn check() {
             }
             assert_eq!(used, 0xffff);
             draw_strips(program, weights);
+            if manual {
+                gl::link_program(program);
+                assert!(gl::get_program_link_status(program));
+                let rebound = gl::get_attrib_location(program, "input15");
+                anyos_std::println!("GL relink input15 {}", rebound);
+                assert_eq!(rebound, 2);
+            }
         }
         gl::delete_program(program);
         gl::delete_shader(vertex);

@@ -268,17 +268,21 @@ impl ShaderStore {
             loc += 1;
         }
 
-        // Collect attributes from vertex shader
-        let mut attributes = Vec::new();
-        for (i, a) in vs_ir.attributes.iter().enumerate() {
-            let bound_loc = bindings.iter()
-                .find(|(n, _)| n == &a.name)
-                .map(|(_, l)| *l);
-            attributes.push(AttribInfo {
-                name: a.name.clone(),
-                location: bound_loc.unwrap_or(i as i32),
-            });
+        // Reserve explicit locations for declared inputs before assigning any
+        // automatic ones. Keep declaration order for the shader's input indices.
+        let binding = |name: &str| bindings.iter().find(|(n, _)| n == name).map(|(_, l)| *l);
+        let mut reserved = [false; crate::state::MAX_VERTEX_ATTRIBS];
+        for a in &vs_ir.attributes {
+            if let Some(slot) = binding(&a.name).and_then(|loc| reserved.get_mut(loc as usize)) {
+                *slot = true;
+            }
         }
+        let mut free = reserved.iter().enumerate()
+            .filter_map(|(i, used)| (!used).then_some(i as i32));
+        let attributes: Vec<_> = vs_ir.attributes.iter().map(|a| AttribInfo {
+            name: a.name.clone(),
+            location: binding(&a.name).or_else(|| free.next()).unwrap_or(-1),
+        }).collect();
 
         // Collect varyings from vertex shader
         let mut varyings = Vec::new();

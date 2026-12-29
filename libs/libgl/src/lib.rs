@@ -1201,7 +1201,12 @@ pub extern "C" fn glBindAttribLocation(program: GLuint, index: GLuint, name: *co
     let name_str = unsafe { cstr_to_str(name) };
     let c = ctx();
     if let Some(p) = c.shaders.get_program_mut(program) {
-        p.attrib_bindings.push((alloc::string::String::from(name_str), index as i32));
+        // Change only the requested binding. The linked locations stay valid until relink.
+        if let Some((_, location)) = p.attrib_bindings.iter_mut().find(|(n, _)| n == name_str) {
+            *location = index as i32;
+        } else {
+            p.attrib_bindings.push((alloc::string::String::from(name_str), index as i32));
+        }
     }
 }
 

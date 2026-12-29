@@ -547,6 +547,24 @@ background. All 32,768 pixels matched. Desktop pauses of 1,558 and 624 ms
 preceded the probe, which exited with code 0. This checks the software
 framebuffer only.
 
+### Mixed vertex attribute bindings
+
+The last `glBindAttribLocation` request for a name applies at the next
+link. The linker reserves requested slots for declared inputs before
+assigning automatic locations. A name missing from the shader consumes
+no slot. Query automatic locations with `glGetAttribLocation`.
+
+For #2637 the same guest probe on `6fe6ecbe7f40` requested slots 0 and
+then 1 for `input15` among 16 active vec4 inputs. Before the fix,
+`input0`, `input1` and `input15` received 0, 1 and 0. With the fix they
+received 0, 2 and 1. Both 16-input programs passed all pixel checks around
+the failed 17-input link. The test requires distinct locations and checks
+the explicit assignment without prescribing the automatic order.
+The two guests reported desktop pauses of 407 and 1,676 ms respectively
+before launch. A separate run also verified that a later request for slot
+2 left slot 1 active until the program linked again, then returned slot 2.
+These checks cover software rendering with single-slot inputs.
+
 ### Texture Objects
 
 ```rust
