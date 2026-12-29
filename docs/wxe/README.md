@@ -47,12 +47,59 @@ integration packages. After the [registry fix](https://github.com/brianmayclone/
 the client reported **100%** progress. A worker still exited unexpectedly. Word and Excel reached initialization in
 separate runs. Neither has opened an editor.
 
-[Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)
-needs .NET Framework, whose original setup [installs in WXE](managed.md). The
-bootstrapper then downloads and starts the Visual Studio Installer, which loads
-the product catalog. Installing the workloads and launching the IDE remain
-open. For a tested
-editor, see [Visual Studio Code in the App Store](../lxe/vendor-desktops.md).
+## Visual Studio Community 2026
+
+On 29 December 2026 we repeated the [installation and C# project test](https://github.com/brianmayclone/anyos/issues/570)
+without signing in. The original [Framework setup](managed.md) ran first.
+The two installer files below were identical across all three runs.
+
+| File | SHA-256 |
+| --- | --- |
+| `vs_community.exe` | `7c8f3de867c57aa86d7f0b159420173b2ed8fece62848e90ffcf093759dd0890` |
+| `ndp48.exe` | `0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40` |
+
+We ran the original Community bootstrapper on a fresh copy of
+the clean system with networking enabled for setup. Each guest had four
+virtual CPUs, 8 GiB of RAM, a 26 GiB private NVMe overlay and a 1600 × 900
+desktop. The .NET Framework 4.8 installer ran with `/q /norestart`. Both
+installers used WXE's compatibility build 17763.
+
+| Base | WXE SHA-256 prefix | .NET exit | Bootstrapper |
+| --- | --- | --- | --- |
+| 6fe6ecbe7f40 | 62b9fecb2123 | 0 | 0xc0000028 before workload selection |
+| 22acbee0c433 | 2b7682686022 | 0 | 0, workload selection shown |
+| 6fe6ecbe7f40 | b7f8f7e7080c | 0 | 0, workload selection shown |
+
+The first and third WXE builds used commit 78d2cda691. The first used the base window host
+and the third used wxeui b8fe1620bae3. The second used the earlier
+system whose kernel and WXE sources match v0.6.7867. We stopped that
+control at workload selection. The first failure included a stack
+overflow in a PE32 worker. Its exact cause remains open.
+
+The third run selected .NET desktop development with Development tools
+for .NET and .NET Framework 4.8 development tools. We continued past
+the unsupported OS warning and allowed the installer to fetch PowerShell 7.
+The setup log recorded completion after an ngen warning. The installer
+still displayed Cleaning up when we started the IDE separately.
+
+The installer later listed Community 18.13.2 under Installed and reported
+all installations up to date. The setup worker T22672 exited with 0.
+The interactive IDE launches ran as administrator in the same guest.
+
+| IDE process | Result | End status |
+| --- | --- | --- |
+| T101264 | Skipped sign-in and chose Start Visual Studio after personalization. The process ended before the project chooser appeared. | `0x88980003` |
+| T113188 | Created the C# console project Probe2912 for .NET 10, changed Program.cs and saved it. Ctrl+Shift+B reported one successful build and no failures. Ctrl+F5 ran T126548 with exit 0. | Alt+F4 ended the IDE with `0x88980003` |
+| T129020 | Reopened Probe2912.slnx from the recent list in a new IDE process. The editor showed the saved text. Ctrl+F5 ran T137320 with exit 0. | File → Exit ended the IDE with `0x88980003` |
+
+Both consoles displayed `Hello, World 2912!`. We read back the solution,
+project and source after saving, after reopening and with the VM off.
+All three reads matched. The [IDE exit error](https://github.com/brianmayclone/anyos/issues/2671)
+remains open. We did not test breakpoints, the designer or a standard account.
+
+The serial log contained 51 lines with `SPIN TIMEOUT`. Of the 48 intact
+reports, 34 concerned PRIMARY_WIFI, 13 VMA_REGISTRY and one NET. The
+test does not establish a link to the IDE exits.
 
 ## Windows Installer packages
 
