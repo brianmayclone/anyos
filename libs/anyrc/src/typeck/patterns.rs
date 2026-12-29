@@ -82,7 +82,12 @@ impl<'a> TypeChecker<'a> {
                 }
                 _ => {}
             },
-            HirPattern::Slice(pats, _) => {
+            HirPattern::Slice(pats, span) => {
+                let rests = pats.iter().filter(|p| p.slice_rest().is_some()).count();
+                if rests > 1 {
+                    self.error(*span, "a slice pattern can have only one rest");
+                    return;
+                }
                 let sequence = match &resolved_ty {
                     TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => {
                         self.shallow_resolve(inner.as_ref().clone())
@@ -90,7 +95,20 @@ impl<'a> TypeChecker<'a> {
                     other => other.clone(),
                 };
                 let elem = match sequence {
-                    TyKind::Array(elem, _) | TyKind::Slice(elem) => *elem,
+                    TyKind::Array(elem, len) => {
+                        let fixed = pats.len() - rests;
+                        if Self::const_len_param_idx(len).is_none()
+                            && (len < fixed || (rests == 0 && len != fixed))
+                        {
+                            let need = if rests == 0 { "exactly" } else { "at least" };
+                            self.error(*span, &format!(
+                                "array pattern requires {need} {fixed} elements, found {len}"
+                            ));
+                            return;
+                        }
+                        *elem
+                    }
+                    TyKind::Slice(elem) => *elem,
                     other if Self::is_deferred_ty(&other) => self.fresh_infer(InferKind::General),
                     _ => return,
                 };

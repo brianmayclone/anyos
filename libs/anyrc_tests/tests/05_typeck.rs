@@ -6501,3 +6501,39 @@ fn implicit_rest_keeps_a_slice_of_strings() {
         }
     "#);
 }
+
+#[test]
+fn short_array_cannot_supply_both_ends_of_a_rest_pattern() {
+    assert_type_error(r#"
+        fn part(values: [u8; 1]) -> usize {
+            match values { [_, ref rest @ .., _] => rest.len() }
+        }
+    "#, "array pattern");
+}
+
+#[test]
+fn exact_array_can_have_an_empty_rest() {
+    assert_type_ok(r#"
+        fn part(values: [u8; 2]) -> usize {
+            match values { [_, ref rest @ .., _] => rest.len() }
+        }
+    "#);
+}
+
+#[test]
+fn array_without_a_rest_requires_the_exact_length() {
+    assert_type_error(r#"
+        fn part(values: &[u8; 2]) {
+            match values { [_] => {}, _ => {} }
+        }
+    "#, "array pattern requires exactly 1");
+}
+
+#[test]
+fn slice_rejects_multiple_rests() {
+    assert_type_error(r#"
+        fn part(values: &[u8]) {
+            match *values { [.., ref other @ ..] => {} }
+        }
+    "#, "only one rest");
+}
