@@ -192,7 +192,16 @@ static int mount_child(void *arg) {
     CHECK(!fclose(filesystems));
     CHECK(mount(b->source, b->target, "squashfs", MS_RDONLY, NULL) == -1 && errno == EOPNOTSUPP);
     CHECK(mount("/proc", b->target, NULL, MS_BIND, NULL) == -1 && errno == EPERM);
-    CHECK(mount(b->source, b->target, NULL, MS_BIND | MS_RDONLY, NULL) == -1);
+    // A new bind inherits the source flags. readonly_bind_child checks
+    // the separate remount that makes the alias read-only.
+    CHECK(mount(b->source, b->target, NULL, MS_BIND | MS_RDONLY, NULL) == 0);
+    struct statfs source_fs, bound_fs;
+    CHECK(!statfs(b->original, &source_fs) && !statfs(b->bound, &bound_fs));
+    CHECK(!(source_fs.f_flags & MS_RDONLY) && !(bound_fs.f_flags & MS_RDONLY));
+    int writable = open(b->bound, O_WRONLY);
+    CHECK(writable >= 0 && !close(writable));
+    CHECK(!umount(b->target));
+    CHECK(stat(b->bound, &s) == -1 && errno == ENOENT);
     CHECK(mount(b->source, b->target, NULL, MS_BIND, NULL) == 0);
     CHECK(mount(NULL, b->source, NULL, MS_SLAVE, NULL) == -1 && errno == EINVAL);
     CHECK(mount(NULL, "/nonexistent-mount", NULL, MS_SLAVE, NULL) == -1 && errno == ENOENT);
@@ -457,13 +466,28 @@ static int nested_tmpfs_child(void) {
     snprintf(fd_name, sizeof(fd_name), "/proc/self/fd/%d", target);
     CHECK(!mount("tmpfs", fd_name, "tmpfs", MS_NOSUID | MS_NODEV, "size=4096,mode=0700"));
     CHECK(!close(target));
-    CHECK(mount("tmpfs", path, "tmpfs", 0, NULL) < 0 && errno == EBUSY);
+    // Stacking must preserve the namespace root and existing child mounts.
+    CHECK(mount("tmpfs", "/", "tmpfs", 0, NULL) == -1 && errno == EPERM);
+    CHECK(mount("tmpfs", "/newroot/parent", "tmpfs", 0, NULL) == -1 && errno == EBUSY);
     CHECK(rename(disk, moved) < 0 && errno == EBUSY);
     CHECK(rmdir(disk) < 0 && errno == EBUSY);
     const char *data = "/newroot/parent/covered/data";
     int file = open(data, O_CREAT | O_EXCL | O_RDWR, 0600);
     CHECK(file >= 0 && write(file, "r", 1) == 1);
     CHECK(ftruncate(file, 4097) < 0 && errno == ENOSPC);
+
+    // A second tmpfs at the same path hides the first until one detach.
+    const char *upper = "/newroot/parent/covered/upper";
+    CHECK(!mount("tmpfs", path, "tmpfs", 0, NULL));
+    CHECK(access(data, F_OK) == -1 && errno == ENOENT);
+    int top = open(upper, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(top >= 0 && write(top, "u", 1) == 1 && !close(top));
+    CHECK(!umount2(path, MNT_DETACH));
+    CHECK(access(upper, F_OK) == -1 && errno == ENOENT);
+    int lower = open(data, O_RDONLY);
+    char restored;
+    CHECK(lower >= 0 && read(lower, &restored, 1) == 1 && restored == 'r' && !close(lower));
+
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (!pid) {
@@ -1285,10 +1309,28 @@ static int statm_rights(void) {
         CHECK(recvmsg(pair[1], &msg, MSG_CMSG_CLOEXEC) == 1 && !(msg.msg_flags & MSG_CTRUNC));
         CHECK(msg.msg_controllen >= CMSG_LEN(2 * sizeof(int)) && c->cmsg_type == SCM_RIGHTS);
         for (int i = 0; i < 2; ++i) {
-            char stats[256] = {0};
-            CHECK(fcntl(fd[i], F_GETFD) & FD_CLOEXEC);
-            CHECK(pread(fd[i], stats, sizeof(stats)-1, 0) > 0);
-            CHECK(i ? strstr(stats, "VmRSS:") != NULL : strtoul(stats, NULL, 10) > 0);
+            int flags = fcntl(fd[i], F_GETFD);
+            CHECK(flags >= 0 && (flags & FD_CLOEXEC));
+            // Status can grow as new fields precede VmRSS. Exercise explicit
+            // offsets through EOF, including a field split between reads.
+            char stats[8192];
+            size_t used = 0;
+            for (;;) {
+                size_t room = sizeof(stats) - used;
+                CHECK(room > 0);
+                size_t count = room < 255 ? room : 255;
+                ssize_t n = pread(fd[i], stats + used, count, (off_t)used);
+                CHECK(n >= 0 && (size_t)n <= count);
+                if (!n) break;
+                used += (size_t)n;
+            }
+            CHECK(used > 0);
+            stats[used] = 0;
+            if (i == 0) {
+                CHECK(strtoul(stats, NULL, 10) > 0);
+            } else {
+                CHECK(strstr(stats, "\nVmRSS:") != NULL);
+            }
             CHECK(write(fd[i], "x", 1) == -1 && errno == EBADF);
             close(fd[i]);
         }
@@ -1756,27 +1798,46 @@ static int edge_notifications(void) {
             CHECK(epoll_wait(ep, &event, 1, 0) == 0);
             CHECK(read(fds[0], &readback, 1) == 1 && readback == c);
         }
-        // Fill the LXE queue, leaving one byte already occupied. Pipes hold
-        // 64 KiB, streams 60 KiB and packet sockets 16 KiB.
-        // Pipes and packets are atomic, streams must use the free space.
-        static char block[65536];
-        size_t full = kind == 0 ? 65536 : kind == 1 ? 61440 : 16384;
+        // LXE byte capacities. A packet queue holds four maximum messages.
+        enum { PACKET = 16384 };
+        // Leave space to detect an oversized final packet without truncating it.
+        static char block[65536], received[sizeof(block) + 1];
+        size_t full = kind == 1 ? 61440 : sizeof(block);
+        for (size_t j = 0; j < full; ++j) block[j] = (char)(1 + j % 89);
         event.events = EPOLLOUT | EPOLLET;
         CHECK(epoll_ctl(ep, EPOLL_CTL_DEL, fds[0], NULL) == 0);
         CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, fds[1], &event) == 0);
         CHECK(epoll_wait(ep, &event, 1, 0) == 1 && event.events == EPOLLOUT);
         CHECK(write(fds[1], "x", 1) == 1);
-        ssize_t n = write(fds[1], block, full);
-        if (kind == 1) {
-            CHECK(n == (ssize_t)full - 1);
-            CHECK(read(fds[0], block, full) == (ssize_t)full && block[0] == 'x');
-            CHECK(epoll_wait(ep, &event, 1, 100) == 1 && event.events == EPOLLOUT);
-            CHECK(epoll_wait(ep, &event, 1, 0) == 0);
-            CHECK(write(fds[1], block + n, full - n) == 1);
+        if (kind == 2) {
+            for (int j = 0; j < 3; ++j)
+                CHECK(write(fds[1], block + j * PACKET, PACKET) == PACKET);
+            // The fourth message must fit whole or leave the queue untouched.
+            CHECK(write(fds[1], block, PACKET) == -1 && errno == EAGAIN);
+            CHECK(write(fds[1], block + 3 * PACKET, PACKET - 1) == PACKET - 1);
         } else {
-            CHECK(n == -1 && errno == EAGAIN);
-            CHECK(read(fds[0], block, sizeof(block)) == 1 && block[0] == 'x');
+            // The pipe request exceeds PIPE_BUF. Like the stream it can be short.
+            CHECK(write(fds[1], block, full) == (ssize_t)full - 1);
         }
+        CHECK(write(fds[1], "!", 1) == -1 && errno == EAGAIN);
+        CHECK(epoll_wait(ep, &event, 1, 0) == 0);
+
+        size_t used = 0;
+        while (used < full) {
+            ssize_t n = read(fds[0], received + used, sizeof(received) - used);
+            CHECK(n > 0 && (size_t)n <= full - used);
+            if (kind == 2) {
+                size_t expected = !used ? 1 : (used == 1 + 3 * PACKET ? PACKET - 1 : PACKET);
+                CHECK((size_t)n == expected);
+            }
+            used += (size_t)n;
+        }
+        CHECK(received[0] == 'x' && !memcmp(received + 1, block, full - 1));
+        CHECK(read(fds[0], received, 1) == -1 && errno == EAGAIN);
+        CHECK(epoll_wait(ep, &event, 1, 100) == 1 && event.events == EPOLLOUT);
+        CHECK(epoll_wait(ep, &event, 1, 0) == 0);
+        CHECK(write(fds[1], "z", 1) == 1);
+        CHECK(read(fds[0], received, 1) == 1 && received[0] == 'z');
         close(fds[0]);
         close(fds[1]);
         close(ep);
