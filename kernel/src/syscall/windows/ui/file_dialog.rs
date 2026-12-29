@@ -18,15 +18,6 @@ fn is_folder(path: &str) -> bool {
     vfs::stat(path).is_ok_and(|s| s.file_type == FileType::Directory)
 }
 
-/// Programs take a path apart at its backslashes. A file outside of drive C has
-/// no such name and keeps its own.
-fn shown_path(path: &str) -> String {
-    match path.strip_prefix(WXE_DRIVE_C_ROOT) {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => crt::native_to_dos_path(path),
-        _ => path.into(),
-    }
-}
-
 /// The folder to begin in: that of the file name, otherwise the wish of the program.
 fn first_folder(initial: &str, wish: u64) -> String {
     let of_name = initial.rfind(['/', '\\']).map(|at| String::from(&initial[..=at]));
@@ -151,9 +142,8 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     let chosen = answer;
     let path =
         filename::selected_path(chosen, if save { &extension } else { "" }).ok_or(INVALID_NAME)?;
-    if dos_path_to_native(&path).as_ref() != Some(&path) {
-        return Err(INVALID_NAME);
-    }
+    // The dialog can also reach the folders of the user through drive C.
+    let path = dos_path_to_native(&path).ok_or(INVALID_NAME)?;
     let matching = chosen_type.or_else(|| filename::select_filter(&path, &filters, word(44)));
     // The RichEdit stream backend currently writes plain text only. Never
     // return a rich-text destination that the application might truncate.
@@ -198,7 +188,7 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         _ => return Err(INVALID_NAME),
     }
     let title = filename::wide_bytes(path.rsplit('/').next().ok_or(INVALID_NAME)?);
-    let path = shown_path(&path);
+    let path = crt::native_to_dos_path(&path);
     let mut wide = filename::wide_bytes(&path);
     if several {
         wide.extend([0; 2]); // the list of names ends with an empty one
@@ -230,12 +220,12 @@ fn give_several(answer: &str, ptr: u64, file: u64, capacity: usize, chosen_type:
     let mut paths = Vec::new();
     for path in answer.split(DIALOG_NEXT) {
         let path = filename::selected_path(path, "").ok_or(INVALID_NAME)?;
-        if dos_path_to_native(&path).as_ref() != Some(&path)
-            || !vfs::stat(&path).is_ok_and(|s| s.file_type == FileType::Regular)
+        let path = dos_path_to_native(&path).ok_or(INVALID_NAME)?;
+        if !vfs::stat(&path).is_ok_and(|s| s.file_type == FileType::Regular)
         {
             return Err(INVALID_NAME);
         }
-        paths.push(shown_path(&path));
+        paths.push(crt::native_to_dos_path(&path));
     }
     let (bytes, first) = filename::many(&paths).ok_or(INVALID_NAME)?;
     if bytes.len() / 2 > capacity {

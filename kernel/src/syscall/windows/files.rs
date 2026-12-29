@@ -165,20 +165,14 @@ pub(super) fn set_end(handle: u64, size: Option<u64>) -> Result<u64, u32> {
 pub(super) fn final_path(handle: u64, out: u64, capacity: u32, flags: u32) -> Result<u64, u32> {
     let slot = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
     let prefix = match flags & !8 { // FILE_NAME_OPENED
-        0 => r"\\?\C:",
+        0 => r"\\?\",
         4 => "", // VOLUME_NAME_NONE
         1 | 2 => return Err(50), // No volume GUID or NT device namespace.
         _ => return Err(87),
     };
     let path = crate::fs::vfs::get_fd_path(slot).map_err(file_error)?;
-    let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)
-        .filter(|s| s.is_empty() || s.starts_with('/')).ok_or(3u32)?;
-    let mut name = String::from(prefix);
-    if relative.is_empty() {
-        name.push('\\');
-    } else {
-        name.extend(relative.chars().map(|ch| if ch == '/' { '\\' } else { ch }));
-    }
+    let dos = super::crt::native_to_dos_path(&path);
+    let name = alloc::format!("{prefix}{}", if prefix.is_empty() { &dos[2..] } else { &dos });
     let units = name.encode_utf16().count();
     if capacity as usize <= units {
         return Ok(units as u64 + 1);
@@ -274,11 +268,11 @@ pub(super) fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> 
     }
 }
 
-/// Read-only ownership query. Reject links and names outside the WXE drive.
+/// Read-only ownership query. Reject links and places that programs cannot edit.
 pub(super) fn named_principal(ptr: u64, out: u64, mode: u64) -> Result<(), u32> {
     use crate::fs::permissions::{check_permission, PERM_READ};
     let path = query_path(ptr, true)?;
-    if path != WXE_DRIVE_C_ROOT && !path.starts_with("/System/var/wxe/drive_c/") {
+    if !places::editable(&path) {
         return Err(5);
     }
     let st = query_stat(&path)?;
@@ -327,7 +321,7 @@ pub(super) fn set_attributes(ptr: u64, attrs: u32, wide: bool) -> Result<u64, u3
 
 fn set_path_attributes(path: &str, attrs: u32) -> Result<u64, u32> {
     use crate::fs::{exfat::DOS_MASK, permissions, vfs};
-    if !path.starts_with("/System/var/wxe/drive_c/") {
+    if !places::editable(path) {
         return Err(5);
     }
     let st = query_stat(path)?;
@@ -659,9 +653,7 @@ pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> R
             None => {
                 let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
                 let path = crate::fs::vfs::get_fd_path(id).map_err(file_error)?;
-                let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)
-                    .filter(|s| s.is_empty() || s.starts_with('/')).ok_or(50u32)?;
-                if relative.is_empty() { String::from("\\") } else { relative.replace('/', "\\") }
+                super::crt::native_to_dos_path(&path).split_off(2)
             }
         };
         let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -695,12 +687,11 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         return Err(5);
     }
     let mut entries = crate::fs::vfs::read_dir(dir).map_err(directory_error)?;
-    // exFAT stores no dot entries. Enumerate them for a mapped DOS
-    // subdirectory, including empty ones, but never above a drive root.
-    if dir.len() > WXE_DRIVE_C_ROOT.len()
-        && dir.get(..WXE_DRIVE_C_ROOT.len()).is_some_and(|s| s.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT))
-        && dir.as_bytes()[WXE_DRIVE_C_ROOT.len()] == b'/'
-    {
+    let listed = places::listed(dir);
+    entries.retain(|entry| listed(&entry.name));
+    // exFAT stores no dot entries. Enumerate them for every folder, including
+    // empty ones, but not for the root of the drive.
+    if places::on_drive(dir) != Some("") {
         for name in [".", ".."] {
             if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
                 entries.push(crate::fs::file::DirEntry {
@@ -1138,8 +1129,8 @@ fn checked_parent(path: &str, create: bool, require_drive: bool) -> Result<Optio
     use crate::fs::vfs::{self, FsError};
     let (parent, _) = path.rsplit_once('/').ok_or(FsError::NotFound)?;
     let parent = if parent.is_empty() { "/" } else { parent };
-    let mapped = parent == WXE_DRIVE_C_ROOT || parent.starts_with("/System/var/wxe/drive_c/");
-    if require_drive && !mapped {
+    let mapped = places::on_drive(parent).is_some();
+    if require_drive && !places::editable(parent) || !create && places::fixed(path) {
         return Err(FsError::PermissionDenied);
     }
     let st = vfs::stat(parent)?;

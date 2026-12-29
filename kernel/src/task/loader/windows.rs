@@ -338,14 +338,14 @@ pub(crate) fn load_and_run_with_args_x86_64(
         scheduler::set_thread_abi(tid, AbiPersonality::WindowsX86_64);
         scheduler::set_thread_windows_gs_base(tid, WXE_TEB_BASE);
     }
-    // A native WXE launch may come from outside the DOS namespace.
-    // In that case use the executable directory on C: when available.
+    // A program that anyOS starts begins in its own folder, unless the
+    // starter is in one of drive C.
     // A Windows child inherits the caller's directory even when loading
     // its image from a different folder.
     let mut cwd_bytes = [0u8; 512];
     let length = scheduler::current_thread_cwd(&mut cwd_bytes);
     let inherited_cwd = core::str::from_utf8(&cwd_bytes[..length]).unwrap_or("");
-    let on_c_drive = |dir: &str| drive_c_suffix(dir).is_some();
+    let on_c_drive = |dir: &str| crate::syscall::windows::places::on_drive(dir).is_some();
     let windows_parent = matches!(
         scheduler::current_thread_abi(),
         AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386
@@ -359,7 +359,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     } else {
         path.rsplit_once('/')
             .map(|(dir, _)| dir)
-            .filter(|dir| dir.len() < 512 && on_c_drive(dir))
+            .filter(|dir| !dir.is_empty() && dir.len() < 512)
             .unwrap_or(WXE_DRIVE_C_ROOT)
     };
     scheduler::set_thread_cwd(tid, cwd);
@@ -864,7 +864,7 @@ fn for_windows(name: &str) -> bool {
 }
 
 fn default_environment_entries(wow64: bool) -> Vec<String> {
-    let mut entries = profile_environment(wow64, true);
+    let mut entries = profile_environment(wow64, Some(&own_profile()));
     // `wxe run --env NAME=VALUE` stores WXE_ENV_NAME in the native launcher.
     // Only a first Windows process takes these. Its children inherit.
     let mut own = alloc::vec![0u8; 8192];
@@ -923,24 +923,31 @@ fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
 /// the language and the settings of WXE, for example the version of Windows.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn service_environment(starter: Vec<String>) -> Vec<String> {
-    let mut entries = profile_environment(false, true);
+    let mut entries = profile_environment(false, Some(SERVICE_PROFILE));
     entries.extend(starter.into_iter().filter(|e| e.split_once('=').is_some_and(|(name, _)| for_windows(name))));
     entries
 }
 
-/// Machine defaults, optionally including the provisioned local profile.
+const SERVICE_PROFILE: &str = "C:\\Users\\Default";
+
+/// The profile of the account that the current thread runs as.
+pub(crate) fn own_profile() -> String {
+    crate::syscall::windows::places::profile(crate::task::scheduler::current_thread_uid())
+}
+
+/// Machine defaults, optionally including a local profile.
 /// Never include private overrides from the caller's process environment.
-pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<String> {
+pub(crate) fn profile_environment(wow64: bool, profile: Option<&str>) -> Vec<String> {
     let mut entries = Vec::new();
     entries.push(String::from("OS=Windows_NT"));
     entries.push(String::from("COMSPEC=C:\\Windows\\System32\\cmd.exe"));
     entries.push(String::from("SystemDrive=C:"));
     entries.push(String::from("SystemRoot=C:\\Windows"));
     entries.push(String::from("WINDIR=C:\\Windows"));
-    if include_profile {
-        entries.push(String::from("USERPROFILE=C:\\Users\\Default"));
-        entries.push(String::from("APPDATA=C:\\Users\\Default\\AppData\\Roaming"));
-        entries.push(String::from("LOCALAPPDATA=C:\\Users\\Default\\AppData\\Local"));
+    if let Some(profile) = profile {
+        entries.push(alloc::format!("USERPROFILE={profile}"));
+        entries.push(alloc::format!("APPDATA={profile}\\AppData\\Roaming"));
+        entries.push(alloc::format!("LOCALAPPDATA={profile}\\AppData\\Local"));
     }
     entries.push(String::from("PROGRAMDATA=C:\\ProgramData"));
     // Both architectures see the explicit 32-bit and 64-bit directories.
@@ -981,7 +988,7 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
         let count = crate::arch::hal::cpu_count().clamp(1, 64);
         entries.push(alloc::format!("NUMBER_OF_PROCESSORS={count}"));
     }
-    temp::defaults(&mut entries, include_profile);
+    temp::defaults(&mut entries, profile);
     entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"));
     entries.push(String::from(
         "PATH=C:\\Windows\\System32;C:\\Windows;C:\\Program Files\\Sysinternals;C:\\Program Files\\Microsoft\\Edit",
@@ -989,31 +996,7 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
     entries
 }
 
-// The native exFAT launch path can differ in case from the configured
-// drive root. Match complete path components, preserving the file spelling.
-fn drive_c_suffix(path: &str) -> Option<&str> {
-    let n = WXE_DRIVE_C_ROOT.len();
-    let prefix = path.get(..n)?;
-    let rest = &path[n..];
-    (prefix.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT)
-        && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
-}
-
-fn native_to_windows_image_path(path: &str) -> String {
-    if let Some(rest) = drive_c_suffix(path) {
-        let mut out = String::from("C:");
-        if rest.is_empty() {
-            out.push('\\');
-        } else {
-            for ch in rest.chars() {
-                out.push(if ch == '/' { '\\' } else { ch });
-            }
-        }
-        out
-    } else {
-        String::from(path)
-    }
-}
+use crate::syscall::windows::native_to_dos_path as native_to_windows_image_path;
 
 fn build_windows_command_line(image_path: &str, args: &str) -> String {
     let mut out = String::new();

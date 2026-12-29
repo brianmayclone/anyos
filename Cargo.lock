@@ -2703,6 +2703,7 @@ dependencies = [
  "libhttps",
  "libpeinfo",
  "libtls",
+ "libuserdirs",
  "libwxeui",
  "libzip_client",
  "webpki-root-certs",
