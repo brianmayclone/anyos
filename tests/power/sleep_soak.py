@@ -6,11 +6,15 @@ a page after each time. Shows how long both ways take.
 
 --light takes the sleep that leaves the devices on. --early presses a key while
 the computer is still going to sleep: it has to wake up at once.
+--between KERNEL.elf wakes it at two exact places with GDB: while the firmware
+prepares, and right before the other processors stop.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import base64
 import re
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -27,7 +31,12 @@ sleep 2
 curl -o /tmp/n http://10.0.2.2:{}/
 sleep 2
 """
-TROUBLE = rb"panic|\[FAIL\]|did not come back|did not stop|Ergebnis: FAIL"
+# Not the cases that count free space: the loaded page is on the same disk.
+TROUBLE = rb"panic|\[FAIL\] (?!enospc|statfs)|did not come back|did not stop"
+PLACES = (
+    ("anyos_sleep_prepare", b"it was woken while the firmware prepared"),
+    ("s3::enter", b"it was woken at the last moment"),
+)
 loads = []
 
 
@@ -64,17 +73,42 @@ def put(guest, name, data):
     time.sleep(.3)
 
 
+def symbols(kernel):
+    """Addresses of the places and of the flag that `wake` sets"""
+    listed = subprocess.run(["nm", "-C", kernel], check=True, capture_output=True, text=True).stdout
+    def find(name):
+        found = {line.split()[0] for line in listed.splitlines() if re.search(rf"[ :]{re.escape(name)}(::h[0-9a-f]+)?$", line)}
+        check(len(found) == 1, f"{name} is {len(found)} times in the kernel")
+        return found.pop()
+    return [find(name) for name, _ in PLACES], find("acpi_pm::sleep::WOKEN")
+
+
+def wake_at(port, place, flag):
+    """Set the flag when the kernel gets there, as an interrupt would."""
+    return subprocess.Popen(
+        ["gdb", "-nx", "-batch", "-ex", "set debuginfod enabled off", "-ex", "set architecture i386:x86-64",
+         "-ex", f"target remote 127.0.0.1:{port}", "-ex", f"hbreak *0x{place}", "-ex", "continue",
+         "-ex", f"set {{char}}0x{flag} = 1", "-ex", "delete", "-ex", "detach"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
 def main():
     cli = parser()
     cli.add_argument("--rounds", type=int, default=20)
     cli.add_argument("--light", action="store_true")
     cli.add_argument("--early", action="store_true")
+    cli.add_argument("--between", type=Path)
     args = cli.parse_args()
+    places, flag = symbols(args.between) if args.between else ([], None)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    debug = ["-gdb", f"tcp:127.0.0.1:{port}"] if places else []
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
     web = ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=web.serve_forever, daemon=True).start()
-    args.adjust_qemu = lambda cmd: [*cmd, "-machine", "q35", "-global", f"ICH9-LPC.disable_s3={int(args.light)}"]
+    args.adjust_qemu = lambda cmd: [*cmd, "-machine", "q35", "-global", f"ICH9-LPC.disable_s3={int(args.light)}", *debug]
     with boot(args, args.image, online=True) as guest:
         guest.open_terminal()
         put(guest, "s", SOURCE)
@@ -90,12 +124,27 @@ def main():
         time.sleep(.5)
         guest.enter("sh /tmp/writers &")
         guest.enter("sh /tmp/all")
+        waker = wake_at(port, places[0], flag) if places else None
         seen = lambda text: guest.log.read_bytes().count(text)
         suspended = lambda: b"suspended" in guest.send("info status")
         down, up = [], []
         for n in range(1, args.rounds + 1):
             until(f"round {n}: does not go to sleep", lambda: seen(b"[sleep] going to sleep") >= n)
             awake = lambda: seen(b"[sleep] awake after") >= n
+            if places:
+                kind = (n - 1) % len(PLACES)
+
+                def ended():
+                    check(not suspended(), f"round {n}: woken in {PLACES[kind][0]}, but it sleeps")
+                    return awake()
+                until(f"round {n}: does not wake up", ended)
+                said = waker.communicate(timeout=20)[0]
+                check("Breakpoint 1," in said, f"round {n}: GDB did not stop there:\n{said}")
+                check(seen(PLACES[kind][1]) == (n + len(PLACES) - 1 - kind) // len(PLACES), f"round {n}: another reason")
+                print(f"round {n}: woken in {PLACES[kind][0]}, did not sleep", flush=True)
+                if n < args.rounds:
+                    waker = wake_at(port, places[n % len(PLACES)], flag)
+                continue
             if args.early:
                 # At once: a moment later the key would wake it from sleep.
                 guest.send("sendkey a")
@@ -124,7 +173,7 @@ def main():
         print(*trouble[:10], sep="\n")
         check(not trouble, f"{len(trouble)} messages about trouble")
         check(b"begin full-suite" in text, "no files were written")
-        check(args.early or (b"devices stay on" in text) == args.light, "it was the other kind of sleep")
+        check(args.early or places or (b"devices stay on" in text) == args.light, "it was the other kind of sleep")
     print("PASS")
 
 

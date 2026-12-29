@@ -53,6 +53,11 @@ pub(crate) fn wake() -> bool {
 /// and the buttons wait for this thread to look at them.
 pub(super) fn woken() -> bool {
     events::run();
+    called()
+}
+/// The same without looking at new events. For the last moment, when only one
+/// CPU runs, without interrupts, and nobody can call `wake` any more.
+pub(crate) fn called() -> bool {
     WOKEN.load(Ordering::Acquire)
 }
 

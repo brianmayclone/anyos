@@ -112,10 +112,12 @@ pub(super) fn sleep() -> bool {
         unsafe {
             if anyos_sleep_prepare(3) == 0 {
                 problem = "the firmware refused";
+            } else if super::sleep::woken() {
+                problem = "it was woken while the firmware prepared";
             } else {
                 slept = s3::enter(&set);
                 if !slept {
-                    problem = "the hardware went on";
+                    problem = if super::sleep::called() { "it was woken at the last moment" } else { "the hardware went on" };
                 }
             }
             anyos_sleep_end(3);

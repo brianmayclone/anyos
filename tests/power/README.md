@@ -110,6 +110,9 @@ to be "Linux".
 `sleep_soak.py` sleeps and wakes many times while files are written and
 checked, and loads a page each time. `--light` takes the lighter sleep.
 `--early` presses a key while the computer is still going to sleep.
+`--between build/kernel/x86_64-anyos/release/anyos_kernel.elf` wakes it with GDB
+while the firmware prepares and right before the other processors stop. The
+image must hold that kernel.
 
 The session is locked before it sleeps, unless "Password after waking" is
 off in Settings → Power. The menu, Super+L and the lock key lock it too. The

@@ -438,7 +438,9 @@ extern "C" {
 }
 
 /// Sleep until the firmware wakes the computer. On the first CPU, called by
-/// the thread that owns the interpreter. True after a real sleep.
+/// the thread that owns the interpreter. True after a real sleep. If somebody
+/// woke the computer meanwhile, everything starts again without one.
+#[inline(never)]
 pub(crate) fn enter(devices: &crate::drivers::suspend::Set) -> bool {
     extern "C" fn sleep(_: u64) {
         unsafe {
@@ -466,7 +468,7 @@ pub(crate) fn enter(devices: &crate::drivers::suspend::Set) -> bool {
     }
     let (ready, stopped) = devices.stop();
     let mut slept = false;
-    if ready {
+    if ready && !super::acpi_pm::sleep::called() {
         board.save();
         STOPPED_AT.store(pit::rdtsc(), Ordering::Relaxed);
         STOPPED_CLOCK.store(seconds_of_day(), Ordering::Relaxed);
