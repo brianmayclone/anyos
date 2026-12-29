@@ -2,7 +2,7 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## 0.6.9170 (2026-12-29)
+## 0.6.9171 (2026-12-29)
 
 Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).
 

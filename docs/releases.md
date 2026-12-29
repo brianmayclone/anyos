@@ -13,7 +13,7 @@ After Optimize the next cycle begins with Extend.
 
 ## The combined release after 0.6.8798
 
-Version 0.6.9170 combined **Stabilize and Optimize**, including drivers. Both
+Version 0.6.9171 combined **Stabilize and Optimize**, including drivers. Both
 sets of completion criteria below applied, with speed measured by the
 [performance comparison plan](performance.md). The next cycle starts with
 **Extend**.
@@ -82,7 +82,7 @@ focus in the first line, for example "Focus: Stabilize".
 | 0.5.7570 (2026-12-28) | Stabilize |
 | 0.6.7867 (2026-12-28) | Optimize |
 | 0.6.8798 (2026-12-29) | Extend |
-| 0.6.9170 (2026-12-29) | Stabilize and Optimize |
+| 0.6.9171 (2026-12-29) | Stabilize and Optimize |
 | Next Stable | Extend |
 
 The pattern was decided after 0.5.6640, so the first cycle does not start with
