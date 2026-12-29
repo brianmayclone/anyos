@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A [WinMM probe](docs/wxe/dlls.md#winmm-output-error-messages) found missing ANSI and Unicode output error text functions in both Windows architectures (#2594).
+
 - Reopened anyMail replies keep their conversation and sender alias if the alias is still configured for that account (#2593).
 
 - anyMail updates the original local draft when you reopen it. Switching accounts keeps drafts with the same number separate (#2592).

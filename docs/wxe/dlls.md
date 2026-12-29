@@ -1568,6 +1568,28 @@ that way. Test: `build-pe-file-lists.sh`.
 unpacks cabinets through FDI in both widths. WinHTTP answers the calls for proxy settings
 and time formats.
 
+## WinMM output error messages
+
+On 29 December 2026 the [error text probe](../../tests/compat/windows_waveout_errors.c)
+failed on both PE32 and PE32+ in an offline anyOS 0.6.8213 guest
+(clean `74d217130575`, four vCPUs, 4 GiB). Both loaded `winmm.dll` and
+resolved `waveOutGetNumDevs`, `waveOutGetDevCapsA` and `waveOutGetDevCapsW`.
+Both returned exit code 3. The low two bits mean that
+`GetProcAddress` returned null with error 127 for
+`waveOutGetErrorTextA` and `waveOutGetErrorTextW`, respectively.
+The guest log named both missing exports for each process.
+
+Run `bash tests/compat/build-pe-waveout.sh errors64.exe errors32.exe errors`.
+Place both executables in `/System/bin` and run each with `wxe run`
+after `wxe setup`. The optional mode imports only kernel32. The default
+build still produces the playback test. If the error text functions
+resolve, the probe requests a description of a bad device ID and checks
+for successful return, nonempty terminated text and an intact guard.
+Neither call ran in this guest. The test does not open a sound device.
+
+ClassiCube imports the ANSI name (#1406). This does not establish that
+the game called it or that a missing export affected its startup.
+
 ## 32-bit programs: fibers, sound and older names
 
 `win32/fibers.c`, `win32/core_audio.c` and `win32/wave_out.c` serve both widths. `waveOut` mixes up

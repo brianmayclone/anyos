@@ -279,6 +279,11 @@ run on physical hardware.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
+The [WinMM error text probe](wxe/dlls.md#winmm-output-error-messages)
+on anyOS 0.6.8213 found both output error text functions missing on PE32
+and PE32+ (exit 3 each). All three lookup controls passed. The effect
+on ClassiCube remains unknown (#1406).
+
 A [Win64 CRT probe](wxe/dlls.md#win64-search-errors) on anyOS 0.6.7900 with WXE `b8ed8eb7e944` found stale `errno` values for zero, one and two matches with `_wfindfirst64` and `_wfindnext64`. The narrow 64 and wide 64i32 controls passed (#2562).
 
 On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-errors) confirmed separate Win64 error values and correct search end codes. The overall runner failed on three PE32 UCRT lookups that also failed on 0.6.7900. In [28 separate checks](wxe/dlls.md#wxe-regression-checks-for-the-thread-local-error-change), two Direct3D probes failed on an image without the provider and one lock test exceeded its time limit. With the older graphics providers both graphics tests passed, but the PE32 lock test exceeded its limit. A repeat with identical inputs matched all 28 expected codes. With the published graphics packages from `3c4ba1bc25`, both graphics probes and the additional fullscreen check passed twice. The two runs matched 26/28 and 27/28 expected codes. Only lock timing checks failed. In [five more pairs at normal host priority](wxe/dlls.md#lock-timing-at-normal-host-priority), the first Win64 process recorded two late waits. The other nine processes passed. A separate run matched 125 of 127 expected codes, with mismatches in PE32 child-window creation and PE32+ DirectWrite. In a three-test repeat with rebuilt executables, only PE32 child-window creation across threads still failed (error 1400, #2452). A separate comparison traced the old DirectWrite result to nine font callbacks where the test expected one. Updating only the family check restored the expected exit code 37 (#2516). The full repeat matched 126 of 127 expected codes and failed only on PE32 child-window creation (#2452).
