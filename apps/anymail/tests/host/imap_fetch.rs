@@ -598,3 +598,70 @@ fn list_keeps_standard_roles_and_prefers_explicit_flags() {
     let wire = "* LIST (\\tRaSh) \"/\" \"Sent\"\r\nA0002 OK done\r\n";
     assert!(mailbox(wire).list_folders().unwrap()[0].special_use == SpecialUse::Trash);
 }
+
+#[test]
+fn search_keeps_uids_across_multiple_line_chunks() {
+    let mut wire = String::from("* SEARCH");
+    for uid in 1..=30000 {
+        wire.push_str(&format!(" {uid}"));
+    }
+    wire.push_str("\r\nA0002 OK done\r\n");
+    let mut client = mailbox(&wire);
+    let hits = client.search("ALL").unwrap();
+    assert_eq!(hits.len(), 30000);
+    assert!(hits.into_iter().eq(1..=30000));
+    assert!(client.is_connected());
+}
+
+#[test]
+fn search_rejects_an_unterminated_status() {
+    let mut client = mailbox("* SEARCH 1 2\r\nA0002 OK done");
+    client.selected_folder = Some("INBOX".into());
+    assert!(client.search("ALL").is_err());
+    assert!(!client.is_connected());
+    assert!(client.selected_folder.is_none());
+}
+
+#[test]
+fn search_rejects_long_incomplete_results() {
+    let mut client = mailbox(&format!("* SEARCH {}", "42 ".repeat(23000)));
+    assert!(client.search("ALL").is_err());
+    assert!(!client.is_connected());
+}
+
+#[test]
+fn search_does_not_read_a_status_inside_a_continued_notice() {
+    let wire = format!(
+        "* OK {}A0002 OK prose\r\n* SEARCH 27\r\nA0002 NO failed\r\n",
+        "x".repeat(65532)
+    );
+    let mut client = mailbox(&wire);
+    assert!(matches!(
+        client.search("ALL"),
+        Err(imap::ImapError::ServerError(line)) if line == "A0002 NO failed"
+    ));
+    assert!(client.is_connected());
+}
+
+#[test]
+fn search_splits_a_ten_digit_uid_at_the_limit() {
+    // The first chunk ends after 42949, followed by 67295 in the next.
+    let wire = format!(
+        "* SEARCH {}4294967295 4294967296 0 42\r\n* SEARCH 90\r\nA0002 OK done\r\n",
+        " ".repeat(65523)
+    );
+    assert_eq!(mailbox(&wire).search("ALL").unwrap(), [u32::MAX, 42, 90]);
+}
+
+#[test]
+fn search_rejection_after_long_results_discards_hits_only() {
+    let wire = format!("* SEARCH {}\r\nA0002 BAD rejected\r\n", "42 ".repeat(23000));
+    let mut client = mailbox(&wire);
+    client.selected_folder = Some("INBOX".into());
+    assert!(matches!(
+        client.search("ALL"),
+        Err(imap::ImapError::ServerError(_))
+    ));
+    assert!(client.is_connected());
+    assert_eq!(client.selected_folder.as_deref(), Some("INBOX"));
+}

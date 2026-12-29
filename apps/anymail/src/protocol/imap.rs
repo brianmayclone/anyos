@@ -322,14 +322,9 @@ impl ImapClient {
     pub fn search(&mut self, criteria: &str) -> Result<Vec<u32>, ImapError> {
         let cmd = alloc::format!("UID SEARCH {}", criteria);
         let mut uids = Vec::new();
-        for line in self.command_ok(&cmd)? {
-            let mut fields = line.split_ascii_whitespace();
-            if fields.next() == Some("*")
-                && fields.next().is_some_and(|kind| kind.eq_ignore_ascii_case("SEARCH"))
-            {
-                uids.extend(fields.filter_map(|v| v.parse::<u32>().ok()).filter(|&uid| uid != 0));
-            }
-        }
+        self.checked_command(&cmd, |stream, line, complete| {
+            read_search_hits(stream, line, complete, &mut uids)
+        })?;
         Ok(uids)
     }
 
@@ -657,50 +652,64 @@ impl ImapClient {
 
     /// Send a command and return (untagged_lines, tagged_response).
     fn command_full(&mut self, cmd: &str) -> Result<(Vec<String>, String), ImapError> {
-        self.command_map(cmd, |stream| Ok(stream.recv_line()?), |_, line| Ok(Some(line)))
+        let mut lines = Vec::new();
+        let tagged = self.command_each(cmd, |stream| Ok((stream.recv_line()?, true)),
+            |_, line, _| {
+                lines.push(line);
+                Ok(())
+            })?;
+        Ok((lines, tagged))
     }
 
-    /// Never reuse a stream with unread literal data. A completed NO or
-    /// BAD is a command failure but leaves the stream at a response boundary.
     fn literal_command<T>(
         &mut self,
         cmd: &str,
         read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
     ) -> Result<Vec<T>, ImapError> {
-        let (items, tagged) = self.command_map(cmd, literal_line, read).inspect_err(|_| {
-            self.stream = None;
-            self.selected_folder = None;
+        let mut items = Vec::new();
+        self.checked_command(cmd, |stream, line, complete| {
+            if let Some(item) = read(stream, require_line(line, complete)?)? {
+                items.push(item);
+            }
+            Ok(())
         })?;
-        require_ok(tagged)?;
         Ok(items)
     }
 
-    /// A response may continue with literal bytes. Let the command reader
-    /// consume them before checking the next line for the completion tag.
-    fn command_map<T>(
+    /// Drop a stream that may still hold part of a response. A completed
+    /// NO or BAD leaves the stream at a response boundary.
+    fn checked_command(
         &mut self,
         cmd: &str,
-        read_line: fn(&mut TcpStream) -> Result<String, ImapError>,
-        read: impl Fn(&mut TcpStream, String) -> Result<Option<T>, ImapError>,
-    ) -> Result<(Vec<T>, String), ImapError> {
+        read: impl FnMut(&mut TcpStream, String, bool) -> Result<(), ImapError>,
+    ) -> Result<(), ImapError> {
+        let tagged = self.command_each(cmd, TcpStream::recv_line_with_end, read).inspect_err(|_| {
+            self.stream = None;
+            self.selected_folder = None;
+        })?;
+        require_ok(tagged)
+    }
+
+    /// The callback consumes any remaining line fragments or literal bytes
+    /// before the next response is checked for the completion tag.
+    fn command_each(
+        &mut self,
+        cmd: &str,
+        read_line: fn(&mut TcpStream) -> Result<(String, bool), ConnError>,
+        mut read: impl FnMut(&mut TcpStream, String, bool) -> Result<(), ImapError>,
+    ) -> Result<String, ImapError> {
         let tag = self.next_tag();
         let tag_str = alloc::format!("A{:04}", tag);
 
         self.send_tagged(&tag_str, cmd)?;
 
-        let mut untagged = Vec::new();
-
         loop {
-            let line = read_line(self.stream_mut()?)?;
-
+            let (line, complete) = read_line(self.stream_mut()?)?;
             if line.split_ascii_whitespace().next() == Some(tag_str.as_str()) {
-                crate::applog::trace(&alloc::format!("IMAP S: {} [{} results]", line, untagged.len()));
-                return Ok((untagged, line));
+                crate::applog::trace(&alloc::format!("IMAP S: {}", line));
+                return require_line(line, complete);
             }
-
-            if let Some(item) = read(self.stream_mut()?, line)? {
-                untagged.push(item);
-            }
+            read(self.stream_mut()?, line, complete)?;
         }
     }
 
@@ -719,8 +728,51 @@ impl ImapClient {
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
+/// SEARCH can exceed the socket line limit. Keep only the current number
+/// between chunks, and never interpret a continuation as a response tag.
+fn read_search_hits(
+    stream: &mut TcpStream,
+    mut line: String,
+    mut complete: bool,
+    uids: &mut Vec<u32>,
+) -> Result<(), ImapError> {
+    let response = line.trim_start().strip_prefix("* ").unwrap_or("").trim_start();
+    let (kind, hits) = response.split_once(|c: char| c.is_ascii_whitespace())
+        .unwrap_or((response, ""));
+    if !kind.eq_ignore_ascii_case("SEARCH") {
+        while !complete {
+            (_, complete) = stream.recv_line_with_end()?;
+        }
+        return Ok(());
+    }
+    let mut data = hits.as_bytes();
+    let mut uid = Some(0u32);
+    loop {
+        for &b in data {
+            if b.is_ascii_whitespace() {
+                uids.extend(uid.filter(|&n| n != 0));
+                uid = Some(0);
+            } else if b.is_ascii_digit() {
+                uid = uid.and_then(|n| n.checked_mul(10)?.checked_add((b - b'0') as u32));
+            } else {
+                uid = None;
+            }
+        }
+        if complete {
+            uids.extend(uid.filter(|&n| n != 0));
+            return Ok(());
+        }
+        (line, complete) = stream.recv_line_with_end()?;
+        data = line.as_bytes();
+    }
+}
+
 fn literal_line(stream: &mut TcpStream) -> Result<String, ImapError> {
     let (line, complete) = stream.recv_line_with_end()?;
+    require_line(line, complete)
+}
+
+fn require_line(line: String, complete: bool) -> Result<String, ImapError> {
     if !complete {
         return Err(ImapError::ParseError(String::from("Incomplete IMAP line")));
     }
