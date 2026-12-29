@@ -595,12 +595,10 @@ fn click(
             &mut st.controls, idx2,
         );
 
-        fire_event_callback(
-            &st.controls,
-            target_id,
-            control::EVENT_CLICK,
-            pending_cbs,
-        );
+        // The end of a drag and the space around tiles open nothing.
+        if click_resp.fire_click || st.controls[idx2].kind() != ControlKind::TileGrid {
+            fire_event_callback(&st.controls, target_id, control::EVENT_CLICK, pending_cbs);
+        }
 
         if click_resp.fire_click && st.controls[idx2].kind() == ControlKind::TabBar {
             fire_event_callback(
