@@ -271,6 +271,17 @@ unchanged after each. With a seeded value it again exited 102
 old data. This run used a synthetic package. A native Windows comparison
 is still open.
 
+For the two-product control, keep the single-writer package, build
+`windows_msi_partner.wxs` with `wixl -a x64` and a nonempty `partner.txt`,
+and supply the result as `C:\partner.msi`. Select `-DTWO_PRODUCTS`
+instead of `-DDIRECT_REMOVE`. Each product has a distinct component
+and file path. Both write the same REG_SZ to an initially absent value.
+Clean 0.6.8685 passed both removal orders (exit 0). After removing
+either product first, the other feature was still local and a new
+handle read the installed value. After the second removal a new handle
+reported the value missing. The unrelated value survived both steps.
+This covers identical data from two packages in the same registry view.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with

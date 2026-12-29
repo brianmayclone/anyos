@@ -20,7 +20,10 @@ API __declspec(noreturn) void ExitProcess(U);
 #define MACHINE ((H)(intptr_t)(int)0x80000002)
 static const W product[] = L"{FF7ED672-E765-4711-891B-6E95D0ACF071}";
 static const W path[] = L"SYSTEM\\WxeShared2673", package[] = L"C:\\shared.msi";
-static const W original[] = L"original", final[] = L"second-value";
+static const W final[] = L"second-value";
+#ifndef TWO_PRODUCTS
+static const W original[] = L"original";
+#endif
 
 static int missing(H key) {
     U n = 0;
@@ -44,6 +47,30 @@ void mainCRTStartup(void) {
     // Keep the key nonempty even if MSI removes its last authored value.
     static const W guard[] = L"unrelated";
     CHECK(!RegSetValueExW(key, L"Keep", 0, 1, guard, sizeof guard));
+#ifdef TWO_PRODUCTS
+    static const W partner[] = L"{A8ED80E3-0791-437A-B026-F45F43465C6C}";
+    for (U reverse = 0; reverse < 2; ++reverse) {
+        const W *first = reverse ? partner : product;
+        const W *last = reverse ? product : partner;
+        CHECK(missing(key));
+        CHECK(!MsiInstallProductW(package, 0));
+        CHECK(matches(key, L"Marker", final, sizeof final));
+        CHECK(!MsiInstallProductW(L"C:\\partner.msi", 0));
+        CHECK(MsiQueryFeatureStateW(first, L"Main") == 3);
+        CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
+        CHECK(!MsiConfigureProductExW(first, 0, 2, L"REMOVE=ALL"));
+        CHECK(!RegCloseKey(key));
+        CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
+        CHECK(MsiQueryFeatureStateW(last, L"Main") == 3);
+        CHECK(matches(key, L"Marker", final, sizeof final));
+        CHECK(matches(key, L"Keep", guard, sizeof guard));
+        CHECK(!MsiConfigureProductExW(last, 0, 2, L"REMOVE=ALL"));
+        CHECK(!RegCloseKey(key));
+        CHECK(!RegOpenKeyExW(MACHINE, path, 0, 0xf003f, &key));
+        CHECK(missing(key));
+        CHECK(matches(key, L"Keep", guard, sizeof guard));
+    }
+#else
     for (U seeded = 0; seeded <= 1; ++seeded) {
         CHECK(missing(key));
         if (seeded) {
@@ -69,6 +96,7 @@ void mainCRTStartup(void) {
             ExitProcess(103);
         }
     }
+#endif
     CHECK(!RegCloseKey(key));
     CHECK(!RegDeleteKeyW(MACHINE, path));
     ExitProcess(0);
