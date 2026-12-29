@@ -2,58 +2,77 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## Next version
+## 0.6.9170 (2026-12-29)
+
+Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).
+
+### USB
 
 - Printers on USB 3 controllers can print. All data for them was refused before. A program that ends while it prints or shows a camera no longer blocks the device for the next one.
 - A USB device that hangs while it is set up no longer switches off all other devices on the same USB 3 controller. A controller that stops is started again by itself, also while a stick is being read.
 - Keyboards and mice on USB 3 keep working while another device that does not answer is being set up. They could stand still for about two seconds.
-- Steam shows its picture while it loads. Windows programs that keep drawing after their window grew stay visible.
-- Linux programs use the fonts of anyOS unless the program or the document names another one.
+
+### Desktop and apps
+
+- Terminal shows no tab strip while only one tab is open. The button for a new tab is in the title bar.
+- anyMail keeps the filters in the message list and the search options near the search field. Keyboard shortcuts no longer act on messages that a filter hides.
+- anyOS Studio includes the C compiler in the tools it installs for a new anyOS app.
+- Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
+- In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
+- Sound keeps working for all programs if one of them crashes at the moment it starts to play.
+- Symbols in folder lists and other trees now grow with the display scale.
+- Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
+- Notifications are sharp at display scales above 100 %.
+
+### Surf
+
 - Links in Linux programs open in the browser of the user. Settings → File Types → Web browser offers Surf and installed browsers such as Firefox ESR. An open Firefox shows the page in a new tab.
+- Surf shows how far a page has come behind its address, and a turning ring in tabs that are loading. The address stays readable.
+- The Google sign-in of ChatGPT now reaches the form of Google in Surf. Nothing after that form has been tested.
+- Surf no longer stops when objects of a page would inherit from themselves, which happened on the sign-in page of claude.ai. Google refuses its sign-in script to Surf, so sign in there with Firefox.
+- Surf draws pictures of pages on canvases, and scripts can no longer read pictures of other sites from them.
+- The Event Viewer lists failed requests and uncaught errors of pages in Surf, without addresses, server names or words of the page.
+- Surf writes no page texts or addresses into the system log.
+- Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
+- An empty tab in Surf now shows a search field and tiles of the sites you open most, with a small picture of each page. Tiles can be pinned, moved, renamed, removed and added. The pictures stay on this computer; pages with a password field get none.
+- When Google refuses a sign-in in Surf, a bar above the page offers to open it in another installed browser or to install Firefox from the App Store. The menu has **Open in another browser** for every page. The other browser only gets the address.
+- Surf suggests known pages and searches while you type. For the searches it sends the typed words to the chosen search engine, but no complete addresses, mail addresses or long numbers. A switch in the settings turns this off.
+- Surf no longer closes on temu.com, but the page still stays empty. Scripts on zoom.com and paypal.com that stopped with an error now run.
+
+### Windows programs and games
+
+- Steam shows its picture while it loads. Windows programs that keep drawing after their window grew stay visible.
 - Windows games that hide the pointer, hold it in place and read raw mouse input now receive the full motion.
 - Windows of 32-bit Windows programs get the keyboard when they are activated, and programs can ask for it.
 - 32-bit Windows programs can find the DirectDraw adapter that belongs to a monitor. Arma 2 gets past its crash at startup but stops at DirectInput.
 - Steam no longer stays black on a virtual machine whose graphics card offers Vulkan.
 - Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
 - Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
-- anyOS Studio includes the C compiler in the tools it installs for a new anyOS app.
 - Removing one of two Windows programs with 32 and 64 bits keeps a system setting that both installed.
 - Windows programs look up the functions of a DLL in about a third of the time, and get and return memory in about half.
+- Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
+
+### Linux and macOS programs
+
+- Linux programs use the fonts of anyOS unless the program or the document names another one.
+- LibreOffice Impress starts its slide shows. Escape now reaches Linux programs in full screen, Alt+Enter still leaves it.
+- Linux windows that ask twice to be maximized fill the screen again.
+- Linux programs can use the newer system calls `recvmmsg`, `epoll_pwait2`, `fchmodat2` and `personality`.
+- Linux programs can read the correct symbolic link when package entries differ only in letter case.
+- macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569). Alacritty and kitty now open a window with a shell (#2224).
+- macOS programs with a dialog that waits for an answer now receive keys and clicks from the start. **calibre 9.21.0 for Mac** finishes its first setup, shows the library and opens a book from it (#2224).
+
+### Network and Wi-Fi
+
 - Intel and virtual network adapters work again after they were pulled out and plugged back in. A slow adapter or a flood of packets no longer holds up the rest of the computer.
 - The address of the computer is renewed in time. Before, the network could stop when it ran out.
 - An Intel 82576 network card no longer stops receiving under load.
 - A Realtek gigabit network chip that has stopped is started again. This has not been seen on a real computer yet.
 - The built-in Wi-Fi driver for Intel AX201 and Realtek RTL8852BE can be used at every start, once a one-time test has connected. If a start fails, the next one uses the previous driver. It has not been fully tested on these adapters.
 - Device Manager explains why a Wi-Fi test did not start, and shows Wi-Fi adapters with their own icon.
-- Surf shows how far a page has come behind its address, and a turning ring in tabs that are loading. The address stays readable.
-- The Google sign-in of ChatGPT now reaches the form of Google in Surf. Nothing after that form has been tested.
-- Surf no longer stops when objects of a page would inherit from themselves, which happened on the sign-in page of claude.ai. Google refuses its sign-in script to Surf, so sign in there with Firefox.
-- Surf draws pictures of pages on canvases, and scripts can no longer read pictures of other sites from them.
-- The Event Viewer lists failed requests and uncaught errors of pages in Surf, without addresses, server names or words of the page.
-- LibreOffice Impress starts its slide shows. Escape now reaches Linux programs in full screen, Alt+Enter still leaves it.
-- Linux windows that ask twice to be maximized fill the screen again.
-- Linux programs can use the newer system calls `recvmmsg`, `epoll_pwait2`, `fchmodat2` and `personality`.
-- Once a one-boot test of the Intel graphics driver shows the desktop, Device Manager can use it at every start (8086:9B41, for example ThinkPad P15s Gen 1). If a start fails, the next one leaves it out. Tried in a virtual machine, not yet on a real device.
-- Surf writes no page texts or addresses into the system log.
-- Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
-- In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
-- Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
-- An empty tab in Surf now shows a search field and tiles of the sites you open most, with a small picture of each page. Tiles can be pinned, moved, renamed, removed and added. The pictures stay on this computer; pages with a password field get none.
-- When Google refuses a sign-in in Surf, a bar above the page offers to open it in another installed browser or to install Firefox from the App Store. The menu has **Open in another browser** for every page. The other browser only gets the address.
-- Surf suggests known pages and searches while you type. For the searches it sends the typed words to the chosen search engine, but no complete addresses, mail addresses or long numbers. A switch in the settings turns this off.
-- Surf no longer closes on temu.com, but the page still stays empty. Scripts on zoom.com and paypal.com that stopped with an error now run.
-- Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
-- Device Manager names the open graphics driver when the desktop runs on it, and says whether the Intel driver chosen for one start is active.
-- Linux programs can read the correct symbolic link when package entries differ only in letter case.
-- Sound keeps working for all programs if one of them crashes at the moment it starts to play.
-- The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
-- Symbols in folder lists and other trees now grow with the display scale.
-- Files of Windows or the firmware on the start partition no longer prevent updates. They stay untouched.
-- anyOS tells you after a start if an update is incomplete, and what to do.
-- System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
-- Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
-- Notifications are sharp at display scales above 100 %.
-- After a graphics card has stopped copying the desktop, changes of the resolution fill the whole screen again.
+
+### Notebooks, energy and sensors
+
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
@@ -61,8 +80,19 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
-- macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569). Alacritty and kitty now open a window with a shell (#2224).
-- macOS programs with a dialog that waits for an answer now receive keys and clicks from the start. **calibre 9.21.0 for Mac** finishes its first setup, shows the library and opens a book from it (#2224).
+
+### Graphics drivers
+
+- Once a one-boot test of the Intel graphics driver shows the desktop, Device Manager can use it at every start (8086:9B41, for example ThinkPad P15s Gen 1). If a start fails, the next one leaves it out. Tried in a virtual machine, not yet on a real device.
+- Device Manager names the open graphics driver when the desktop runs on it, and says whether the Intel driver chosen for one start is active.
+- After a graphics card has stopped copying the desktop, changes of the resolution fill the whole screen again.
+
+### Updates
+
+- The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
+- Files of Windows or the firmware on the start partition no longer prevent updates. They stay untouched.
+- anyOS tells you after a start if an update is incomplete, and what to do.
+- System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
 
 ## 0.6.8798 (2026-12-29)
 
