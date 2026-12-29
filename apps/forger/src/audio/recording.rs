@@ -20,12 +20,12 @@ impl Recording {
         })
     }
 
-    /// Keep one second ahead. Reopen a looping recording at most
+    /// Keep a second plus a safety margin ahead. Reopen a looping recording at most
     /// once per tick, so an empty or damaged file cannot stall the game.
     pub fn fill(&mut self, waiting: usize, mut add: impl FnMut(&[i16])) -> bool {
         let mut left = waiting;
         let mut restarted = false;
-        while left < 48_000 {
+        while left < 60_000 {
             match self.decoder.next_pcm(&mut self.pcm) {
                 Ok(Some((n, _))) if n > 0 => {
                     add(&self.pcm[..2 * n]);

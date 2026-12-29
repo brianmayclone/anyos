@@ -64,7 +64,7 @@ pub fn tell(s: &mut GameState, who: &'static str, english: &str, way: String) {
 
 /// Whether somebody speaks now.
 pub fn heard(s: &GameState) -> bool {
-    s.sound.as_ref().is_some_and(|a| a.mixer.speech.speaks())
+    s.sound.as_ref().is_some_and(|a| a.mixer.borrow_mut().speech.speaks())
 }
 
 fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
@@ -76,7 +76,7 @@ fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
     let file = anyos_std::fs::read_to_vec(&path(who, english)).ok()?;
     let long = lasts(&file)?;
     a.talk.decoder = Some(Recording::new(file, false)?);
-    a.mixer.speech.begin();
+    a.mixer.borrow_mut().speech.begin();
     Some(long)
 }
 
@@ -85,7 +85,7 @@ pub fn hush(s: &mut GameState) {
     if let Some(a) = &mut s.sound {
         a.talk.decoder = None;
         a.talk.apart = false;
-        a.mixer.speech.hush();
+        a.mixer.borrow_mut().speech.hush();
     }
 }
 
@@ -145,18 +145,21 @@ pub fn tick(s: &mut GameState) {
         }
     }
     let on = s.settings.speech && s.in_world;
-    if !on && s.sound.as_ref().is_some_and(|a| a.mixer.speech.speaks()) {
+    if !on && s.sound.as_ref().is_some_and(|a| a.mixer.borrow_mut().speech.speaks()) {
         hush(s);
     }
     let loud = s.settings.speech_volume as f32 / 100.0 * (s.settings.volume as f32 / 100.0) * 1.2;
     let held = s.app_mode != AppMode::InGame && !s.session.online();
     let Some(a) = &mut s.sound else { return };
-    let speech = &mut a.mixer.speech;
-    speech.volume = loud;
-    speech.held = held;
+    let waiting = {
+        let speech = &mut a.mixer.borrow_mut().speech;
+        speech.volume = loud;
+        speech.held = held;
+        speech.left()
+    };
     let Some(decoder) = &mut a.talk.decoder else { return };
-    if !decoder.fill(speech.left(), |pcm| speech.add(pcm.iter().step_by(2).copied())) {
-        speech.more = false;
+    if !decoder.fill(waiting, |pcm| a.mixer.borrow_mut().speech.add(pcm.iter().step_by(2).copied())) {
+        a.mixer.borrow_mut().speech.more = false;
         a.talk.decoder = None;
     }
 }
