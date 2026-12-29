@@ -219,6 +219,11 @@ The probe waits for each new picture before tapping again. The expected
 button colors are red, green, yellow, blue and red. Each section is one
 300-pixel viewport tall.
 
+The offline 0.6.8685 run with AXE paging code from `291c3986c9` showed
+all five colors in order. Each 200×60 button contained 11,813 pixels of
+its expected color. The four moves passed in order and the service and
+window exited with status 0. This run predates the immediate reversal fix.
+
 The separate PageScroll host probe reverses direction before another
 STATE report at both edges. AXE estimates the requested position between
 page calls and replaces it on each report. A report for an intermediate
