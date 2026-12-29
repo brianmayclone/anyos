@@ -3755,8 +3755,8 @@ fn execute_detached_read(plan: &DetachedRead, buf: &mut [u8]) -> Result<usize, F
             DetachedReadBackend::Fat(drive) => drive.lock().read(plan.inode, plan.size as u32, offset, chunk),
             DetachedReadBackend::Esp(driver) => {
                 let driver = driver.lock();
-                let fs = driver.reader();
                 let rel = esp::relative(&plan.path)?;
+                let fs = driver.reader(rel)?;
                 if fs.lookup(rel)?.0 != plan.inode {
                     return Err(FsError::BadFd);
                 }

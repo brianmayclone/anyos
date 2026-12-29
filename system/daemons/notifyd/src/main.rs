@@ -302,7 +302,7 @@ fn main() {
     anyos_std::i18n::init();
     let mut usb = usb::Monitor::default();
     let mut drivers = drivers::Watch::new();
-    let mut restored = settings::restored();
+    let mut notices: Vec<_> = settings::restored().into_iter().chain(settings::old_kernel()).collect();
     let mut last_scan = None;
     let mut revision = None;
     let interval = anyos_std::sys::tick_hz().max(1);
@@ -317,8 +317,8 @@ fn main() {
             // Let the desktop appear first after a login.
             let ready = now.wrapping_sub(started) >= 4 * interval;
             let installed = ready.then(|| drivers.poll(de)).unwrap_or_default();
-            let restored = if ready { restored.take() } else { None };
-            let messages = installed.into_iter().map(|m| (5000, m)).chain(restored.map(|m| (20_000, m)));
+            let notices = if ready { core::mem::take(&mut notices) } else { Vec::new() };
+            let messages = installed.into_iter().map(|m| (5000, m)).chain(notices.into_iter().map(|m| (20_000, m)));
             for (duration, (head, text)) in messages {
                 let head = anyos_std::i18n::t(head);
                 let (mut title, mut msg) = ([0; 64], [0; 128]);

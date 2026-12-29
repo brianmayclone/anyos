@@ -1542,7 +1542,7 @@ pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver
 /// Synchronous ESP update. Only a volume validated by the FAT boot probe
 /// can authorize this path. Never widen the general write-back range.
 pub(crate) fn write_esp_sectors(esp: &crate::fs::fat::esp::Esp, lba: u32, data: &[u8]) -> bool {
-    let disk = esp.reader().device_id as u8;
+    let disk = esp.disk();
     #[cfg(target_arch = "x86_64")]
     if read_only(disk) {
         return false;

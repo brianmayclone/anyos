@@ -4551,6 +4551,8 @@
   "{} more free space is needed. Delete something and try again.": "Es fähled {} freie Speicherplatz. Lösch öppis und probier's nomal.",
   "Check free space and write permissions.": "Prüef Speicherplatz und Schriibrächt.",
   "The start partition is damaged or holds files of another system. anyOS was not changed.": "D Startpartition isch beschädigt oder enthaltet Dateie vom ene andere System. anyOS isch nöd veränderet worde.",
+  "The update is incomplete": "S Update isch nöd vollständig",
+  "The kernel is older than the system. Update with an anyOS USB stick.": "Dr Kernel isch älter als s System. Aktualisiered Sie mit eme anyOS-USB-Stick.",
   "This system does not support this update.": "S System unterstützt dä Update nöd.",
   "Another update is already running.": "Es louft scho en anderi Aktualisierig.",
   "Installation failed. Check for updates again.": "Installation fehlgschlage. Prüef nomal.",

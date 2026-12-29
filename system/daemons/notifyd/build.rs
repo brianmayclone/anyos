@@ -1,4 +1,9 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=ANYOS_VERSION");
+    if let Ok(version) = std::env::var("ANYOS_VERSION") {
+        println!("cargo:rustc-env=ANYOS_VERSION={version}");
+    }
+
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

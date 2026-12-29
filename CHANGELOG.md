@@ -13,6 +13,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Sound keeps working for all programs if one of them crashes at the moment it starts to play.
 - The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
 - Symbols in folder lists and other trees now grow with the display scale.
+- Files of Windows or the firmware on the start partition no longer prevent updates. They stay untouched.
+- anyOS tells you after a start if its kernel is older than the system.
 - System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
 - Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
 - Notifications are sharp at display scales above 100 %.

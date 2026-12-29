@@ -669,17 +669,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             bytes.len() as u32
         }
         // Commit of the kernel sources, with "+" when they were changed.
-        22 => {
-            let source = crate::boot::SOURCE.as_bytes();
-            if buf_size == 0 || source.is_empty() {
-                return source.len() as u32;
-            }
-            if buf_ptr == 0 || (buf_size as usize) < source.len()
-                || !copy_to_user_bytes(buf_ptr, source, source.len()) {
-                return u32::MAX;
-            }
-            source.len() as u32
-        }
+        22 => copy_text(crate::boot::SOURCE, buf_ptr, buf_size),
         // What programs keep awake: 1 display, 2 system. Reading uses up
         // requests that count once, so this is for the session only.
         23 => {
@@ -706,8 +696,20 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             if copy_to_user_bytes(buf_ptr, &out, 40) { 40 } else { u32::MAX }
         }
+        // Version of this kernel. The system can be newer if an update could
+        // not replace the kernel.
+        26 => copy_text(option_env!("ANYOS_VERSION").unwrap_or(""), buf_ptr, buf_size),
         _ => u32::MAX,
     }
+}
+
+/// The length of `text`, which goes to the program if it gave a buffer.
+fn copy_text(text: &str, buf_ptr: u64, buf_size: u32) -> u32 {
+    let fits = buf_ptr != 0 && buf_size as usize >= text.len();
+    if buf_size != 0 && !text.is_empty() && !(fits && copy_to_user_bytes(buf_ptr, text.as_bytes(), text.len())) {
+        return u32::MAX;
+    }
+    text.len() as u32
 }
 
 // =========================================================================
