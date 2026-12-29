@@ -3371,7 +3371,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "One explicitly selected boot only, for Intel subsystems 8086:1671 and 8086:1672 with SO MAC 0x37 and GF radio 0x10D without concurrent dual-band. Generic Intel boot options do not activate this adapter. Host model on 842ca49dfc with the proposed change (#1898): API 77 and PNVM validation with simulated responses through NVM, including missing SKU, repeated completion and timeout. No firmware execution or physical device test. Association, reconnect and sleep remain unverified.",
+    "scope": "One explicitly selected boot only, for Intel subsystems 8086:1671 and 8086:1672 with SO MAC 0x37 and GF radio 0x10D without concurrent dual-band. Generic Intel boot options do not activate this adapter. In the host model, replacing either board with the other at the same PCI address consumes the request without selecting the replacement. Host model on 842ca49dfc with the proposed change (#1898): API 77 and PNVM validation with simulated responses through NVM, including missing SKU, repeated completion and timeout. No firmware execution or physical device test. Association, reconnect and sleep remain unverified.",
     "source": "drivers/network/iwl_wifi/preflight.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",

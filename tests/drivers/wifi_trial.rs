@@ -159,3 +159,33 @@ fn interrupted_trials_need_a_fresh_choice_on_every_supported_family() {
         }
     }
 }
+
+#[test]
+fn replacing_a_7f70_board_at_the_same_address_spends_the_choice() {
+    let board = |subsystem| Adapter {
+        ids: [0x8086, 0x7f70, 0x8086, subsystem],
+        ..CARD
+    };
+    for (chosen, replacement) in [
+        (board(0x1671), board(0x1672)),
+        (board(0x1672), board(0x1671)),
+    ] {
+        let record = chosen.record();
+        let mut cleared = false;
+        let result = take(
+            &record,
+            || {
+                cleared = true;
+                true
+            },
+            true,
+            [replacement].into_iter(),
+        );
+        assert!(cleared);
+        assert_eq!(result, None);
+        assert_eq!(
+            take(&record, || true, true, [chosen].into_iter()),
+            Some(chosen)
+        );
+    }
+}

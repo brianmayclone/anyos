@@ -1843,7 +1843,7 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-ax211-7f70"></a>
 ### Intel SO-GF on 7F70
 
-One explicitly selected boot only, for Intel subsystems 8086:1671 and 8086:1672 with SO MAC 0x37 and GF radio 0x10D without concurrent dual-band. Generic Intel boot options do not activate this adapter. Host model on 842ca49dfc with the proposed change (#1898): API 77 and PNVM validation with simulated responses through NVM, including missing SKU, repeated completion and timeout. No firmware execution or physical device test. Association, reconnect and sleep remain unverified.
+One explicitly selected boot only, for Intel subsystems 8086:1671 and 8086:1672 with SO MAC 0x37 and GF radio 0x10D without concurrent dual-band. Generic Intel boot options do not activate this adapter. In the host model, replacing either board with the other at the same PCI address consumes the request without selecting the replacement. Host model on 842ca49dfc with the proposed change (#1898): API 77 and PNVM validation with simulated responses through NVM, including missing SKU, repeated completion and timeout. No firmware execution or physical device test. Association, reconnect and sleep remain unverified.
 
 - **Models** `Killer 1675s`, `Killer 1675i`
 - **Device IDs** `8086:7F70`
