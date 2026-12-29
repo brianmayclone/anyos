@@ -113,10 +113,7 @@ fn all() -> &'static mut Downloads {
 }
 
 fn folder() -> String {
-    let mut buf = [0u8; 257];
-    let n = anyos_std::process::gethomedir(anyos_std::process::getuid(), &mut buf) as usize;
-    let home = buf.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
-    let home = home.trim_end_matches('/');
+    let home = anyos_std::user_dirs::home().unwrap_or_default();
     let folder = format!("{home}/Downloads");
     // The user may have deleted it.
     anyos_std::user_dirs::ensure();
@@ -125,7 +122,7 @@ fn folder() -> String {
     } else if home.is_empty() {
         "/tmp".into()
     } else {
-        home.into()
+        home
     }
 }
 

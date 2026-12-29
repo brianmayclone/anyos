@@ -79,6 +79,7 @@ file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/stdlib/*"
   "${CMAKE_SOURCE_DIR}/libs/libstd/*"
   "${CMAKE_SOURCE_DIR}/libs/libheap/*"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/*"
   "${CMAKE_SOURCE_DIR}/libs/dynlink/*"
   "${CMAKE_SOURCE_DIR}/libs/libcorevm_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/*"
@@ -147,6 +148,10 @@ add_custom_command(
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/libheap
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libuserdirs
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libuserdirs
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/dynlink
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/dynlink
     -P ${FILTERED_COPY_SCRIPT}
@@ -211,6 +216,7 @@ file(GLOB_RECURSE ANYOS_SOURCE_MIRROR_DEPS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libstd/Cargo.lock"
   "${CMAKE_SOURCE_DIR}/libs/libstd/src/*"
   "${CMAKE_SOURCE_DIR}/libs/libheap/*"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/*"
   "${CMAKE_SOURCE_DIR}/libs/dynlink/*"
   "${CMAKE_SOURCE_DIR}/libs/libcorevm_client/*"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/*"
@@ -282,6 +288,10 @@ add_custom_command(
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libheap
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libuserdirs
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libuserdirs
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/dynlink
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/dynlink
     -P ${FILTERED_COPY_SCRIPT}
@@ -349,6 +359,7 @@ set(STDLIB_DEPS
   ${CMAKE_SOURCE_DIR}/libs/stdlib/link.ld
   ${CMAKE_SOURCE_DIR}/libs/libheap/Cargo.toml
   ${CMAKE_SOURCE_DIR}/libs/libheap/src/lib.rs
+  ${CMAKE_SOURCE_DIR}/libs/libuserdirs/Cargo.toml
   ${USER_TARGET_JSON}
 )
 

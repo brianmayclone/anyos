@@ -15,7 +15,7 @@ for file in \
     apps/anymail/tests/host/lib.rs \
     libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
-    kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs \
+    kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs libs/libuserdirs/src/lib.rs \
     libs/libdevices/src/{model,names}.rs kernel/src/drivers/pci_served.rs kernel/src/arch/x86/acpi_pm/consumption.rs libs/libzip_client/src/names.rs libs/libpixel/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     # Go on after a failure, so that one run names them all.

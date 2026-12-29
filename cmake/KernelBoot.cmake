@@ -145,6 +145,8 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/drivers/gpu/nvidia/*.sm*"
   "${CMAKE_SOURCE_DIR}/libs/libregstore/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libregstore/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/src/*.rs"

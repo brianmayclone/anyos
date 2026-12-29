@@ -258,6 +258,7 @@ dependencies = [
  "libinf",
  "libiso",
  "libregstore",
+ "libuserdirs",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -273,6 +274,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -2572,6 +2574,10 @@ dependencies = [
  "anyos_std",
  "libtls",
 ]
+
+[[package]]
+name = "libuserdirs"
+version = "0.1.0"
 
 [[package]]
 name = "libuv"

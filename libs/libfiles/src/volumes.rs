@@ -2,7 +2,7 @@
 //! The device ID in list_mounts refers to a partition, not the physical disk.
 use alloc::{format, string::String, vec::Vec};
 #[cfg(not(test))]
-use anyos_std::{fs, ipc, process, sys};
+use anyos_std::{fs, ipc, sys};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Volume {
@@ -189,28 +189,7 @@ pub fn mounts_changed(subscription: u32) -> bool {
 
 #[cfg(not(test))]
 pub fn desktop_path() -> Option<String> {
-    fn path(bytes: &[u8], n: u32) -> Option<String> {
-        let home = core::str::from_utf8(bytes.get(..n as usize)?).ok()?;
-        home.starts_with('/')
-            .then(|| format!("{}/Desktop", home.trim_end_matches('/')))
-    }
-    let uid = process::getuid();
-    let mut buf = [0; 256];
-    let n = process::gethomedir(uid, &mut buf);
-    if let Some(dir) = path(&buf, n) {
-        return Some(dir);
-    }
-    // Compatibility with kernels predating gethomedir.
-    let n = anyos_std::env::get("HOME", &mut buf);
-    if let Some(dir) = path(&buf, n).filter(|dir| uid != 0 || dir != "/Users/root/Desktop") {
-        return Some(dir);
-    }
-    if uid == 0 {
-        return Some(String::from("/Desktop"));
-    }
-    let n = process::getusername(uid, &mut buf);
-    let username = core::str::from_utf8(buf.get(..n as usize)?).ok()?;
-    (!username.is_empty()).then(|| format!("/Users/{}/Desktop", username))
+    anyos_std::user_dirs::home().map(|home| format!("{home}/Desktop"))
 }
 
 #[cfg(test)]
