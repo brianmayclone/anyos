@@ -42,5 +42,7 @@ or names of networks. How to read it:
 | `busy yes` with `waiting` growing | A program stopped in the middle of the delivery |
 | `taken back` above 0 | That happened, and the reception went on by itself |
 
-Realtek cable adapters and Windows drivers report interrupts and queues. The
-three registers are only there for Realtek: state, allowed events and command.
+The native Realtek RTL8168 and RTL8125 driver families and the Windows NDIS
+bridge report interrupts and queue lengths. Only those native Realtek drivers
+report the three registers for state, allowed events and command. The RTL8139C+
+driver does not report chip counters.

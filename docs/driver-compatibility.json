@@ -3127,7 +3127,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.",
+    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
@@ -3165,7 +3165,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.",
+    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.",
     "source": "drivers/network/realtek/mod.rs",
     "evidence": [
       "tests/drivers/realtek.rs"
@@ -3598,7 +3598,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. The driver starts afresh after suspend to RAM. Repeated cycles in a VM with netkvm.",
+    "scope": "Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. The driver starts afresh after suspend to RAM. Repeated cycles in a VM with netkvm. The NDIS bridge reports interrupts and queue lengths to ifconfig --health. These counters have only been build-tested.",
     "source": "drivers/nt/ndis.rs",
     "evidence": [
       "tests/drivers/nt/image.rs",

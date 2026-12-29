@@ -2154,7 +2154,7 @@ Wireless client with firmware upload. Free source that may be ported. Not part o
 <a id="driver-net-rtl8125"></a>
 ### Realtek 2.5, 5 and 10 Gigabit Ethernet
 
-Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.
+Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.
 
 - **Models** `RTL8125`, `RTL8125B`, `RTL8125BP`, `RTL8125D`, `RTL8126`, `RTL8127`, `Killer E3000`, `Killer E5000`
 - **Device IDs** `10EC:8125`, `10EC:8126`, `10EC:8127`, `10EC:3000`, `10EC:5000`
@@ -2176,7 +2176,7 @@ Revision 20h or later. DHCP, link events, downloads and programs that end while 
 <a id="driver-net-rtl8168"></a>
 ### Realtek Gigabit Ethernet
 
-Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.
+Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver. The native driver reports interrupts, queue lengths and chip registers to ifconfig --health. These diagnostics have only been build-tested.
 
 - **Models** `RTL8168`, `RTL8111`, `RTL810x`, `RTL8161`, `RTL8162`, `RTL8167`, `RTL8169`, `Killer E2500 V2`, `Killer E2600`
 - **Device IDs** `10EC:8168`, `10EC:8136`, `10EC:8161`, `10EC:8162`, `10EC:8167`, `10EC:8169`, `10EC:2502`, `10EC:2600`
@@ -2419,7 +2419,7 @@ Requires modern PCI capabilities including on transitional devices. Guest networ
 <a id="driver-net-windows-ndis"></a>
 ### Windows NDIS 6 drivers
 
-Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. The driver starts afresh after suspend to RAM. Repeated cycles in a VM with netkvm.
+Loads unmodified 64-bit NDIS 6 Ethernet miniport drivers that the user supplies. Verified with netkvm from virtio-win 0.1.302 and Intel e1i63x64 on an emulated 82574L. The driver starts afresh after suspend to RAM. Repeated cycles in a VM with netkvm. The NDIS bridge reports interrupts and queue lengths to ifconfig --health. These counters have only been build-tested.
 
 - **Models** `netkvm.sys`, `e1i63x64.sys`
 - **Device IDs** `1AF4:1000`, `1AF4:1041`, `8086:10D3`
