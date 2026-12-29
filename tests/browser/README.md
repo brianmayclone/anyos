@@ -532,6 +532,28 @@ stall can also delay the tab switch beyond the task, so a first return
 image already showing run 4 cannot establish the order. These checks
 use local documents only.
 
+## Timer selection in a focused input (#2621)
+
+Open [timer-selection.html](timer-selection.html) offline, click the instructions
+and press Tab once. Wait one second before each replacement. Capture the
+field before typing and after each edit. The timer changes only the selection.
+
+| Action | Selected text | DOM range in UTF-16 | Replacement | Result |
+| --- | --- | --- | --- | --- |
+| Focus A🙂öZ | ö | 3–4 | x | A🙂xZ |
+| Press Left | 🙂 | 1–3 | y | AyxZ |
+
+Check for one focus event, two input events and three key releases.
+Repeat the synchronous prefilled and empty-field checks below.
+
+On anyOS 0.6.8375 (6fe6ecbe7f40), Surf 0.6.8265 replaced the whole
+field with x and ended at yx. With the same libanyui (14a76424cf9d),
+Surf 0.6.8267 showed only ö and then only 🙂 selected before typing.
+Both DOM ranges and replacement values matched the table. The focused
+field received one focus, two inputs and three key releases. The seven
+prefilled and eight empty-field controls passed. This offline test uses
+a single-line field and does not simulate concurrent user edits.
+
 ## Scripted selection when focus moves to a prefilled input (#2614)
 
 Open [redirected-selection.html](redirected-selection.html) offline.

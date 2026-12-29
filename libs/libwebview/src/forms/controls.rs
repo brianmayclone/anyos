@@ -2,6 +2,12 @@
 //! into the document.
 use super::*;
 
+pub(crate) struct EditorSelection {
+    node: usize,
+    control: u32,
+    range: (u32, u32),
+}
+
 impl WebView {
     /// Check if a canvas click hit a submit button.  Returns the DOM node_id
     /// of the submit element, or None.
@@ -573,6 +579,16 @@ impl WebView {
     pub fn control_input(&mut self, control_id: u32, input: ControlInput) {
         let Some((node, kind)) = self.renderer.form_controls.iter()
             .find(|fc| fc.control_id == control_id).map(|fc| (fc.node_id, fc.kind)) else { return };
+        if !self.headless && matches!(kind, FormFieldKind::TextInput | FormFieldKind::Password) {
+            // An edit supersedes an older request. Snapshot the new caret
+            // before input handlers read it or request another selection.
+            if matches!(input, ControlInput::Text) {
+                self.js_runtime.reset_input_selection(node);
+            }
+            if let Some((a, b)) = ui::Control::from_id(control_id).textfield_selection() {
+                self.js_runtime.record_input_selection(node, a, b);
+            }
+        }
         match input {
             ControlInput::Focus => {
                 self.dispatch_dom_event_and_apply(node, "focus", &js::EventData::MoveFocus { to: true });
@@ -599,9 +615,6 @@ impl WebView {
                 }
             }
             ControlInput::Text => {
-                // A native edit supersedes any older script selection. An
-                // input handler can request a new range on the edited text.
-                self.js_runtime.take_input_selection(node);
                 self.edited_node = Some(node);
                 let key = core::mem::take(&mut self.last_key);
                 let input_type = match key.as_str() {
@@ -638,6 +651,56 @@ impl WebView {
             && self.node_id_for_control(control_id) == Some(node)
         {
             self.apply_input_selection(node, control_id);
+        }
+    }
+
+    fn focused_editor(&mut self) -> Option<(usize, u32)> {
+        if self.headless || self.renderer.form_controls.is_empty() { return None; }
+        let node = self.js_runtime.focused_element(self.dom_val.as_ref()?)?;
+        let field = self.renderer.form_controls.iter().find(|fc| {
+            fc.node_id == node && matches!(fc.kind, FormFieldKind::TextInput | FormFieldKind::Password)
+        })?;
+        ui::Control::from_id(field.control_id).has_focus().then_some((node, field.control_id))
+    }
+
+    pub(crate) fn snapshot_editor(&mut self) -> Option<EditorSelection> {
+        let (node, control) = self.focused_editor()?;
+        let range = ui::Control::from_id(control).textfield_selection()?;
+        self.js_runtime.record_input_selection(node, range.0, range.1);
+        Some(EditorSelection { node, control, range })
+    }
+
+    // Mouse selection can change while a script is running even when the
+    // underlying text remains identical. Preserve the newer user action.
+    pub(crate) fn check_editor_snapshot(&self, before: Option<EditorSelection>) {
+        let Some(before) = before else { return };
+        let control = ui::Control::from_id(before.control);
+        let range = control.textfield_selection();
+        if self.node_id_for_control(before.control) != Some(before.node) || !control.has_focus() {
+            self.js_runtime.reset_input_selection(before.node);
+        } else if range != Some(before.range) {
+            self.js_runtime.reset_input_selection(before.node);
+            if let Some((a, b)) = range {
+                self.js_runtime.record_input_selection(before.node, a, b);
+            }
+        }
+    }
+
+    /// Timers can change a range without mutating the DOM or moving focus.
+    /// Only the UI thread, after reattaching the document, touches the editor.
+    pub(crate) fn apply_script_selection(&mut self) {
+        let Some((node, id)) = self.focused_editor() else { return };
+        let Some((a, b)) = self.js_runtime.take_input_selection(node) else { return };
+        let control = ui::Control::from_id(id);
+        // Input queued while the worker was running may have changed the
+        // editor. Never apply offsets from a different value.
+        let mut buf = [0u8; 8192];
+        let len = control.get_text(&mut buf) as usize;
+        let value = self.dom_val.as_ref().and_then(|dom| dom.attr(node, "value")).unwrap_or("");
+        if buf.get(..len) == Some(value.as_bytes()) {
+            control.set_textfield_selection(a, b);
+        } else if let Some((start, end)) = control.textfield_selection() {
+            self.js_runtime.record_input_selection(node, start, end);
         }
     }
 

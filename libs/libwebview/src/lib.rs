@@ -259,6 +259,7 @@ pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
 /// scripts do not monopolize the UI thread. The state is returned to the
 /// originating `WebView` with `finish_js_execution_state`.
 pub struct JsExecutionState {
+    editor: Option<forms::EditorSelection>,
     dom: dom::Dom,
     runtime: js::JsRuntime,
     url: String,
@@ -2168,6 +2169,7 @@ impl WebView {
         }
 
         self.dom_val = Some(dom);
+        self.apply_script_selection();
         if self.update_canvas_pixels() {
             self.repaint_from_cached_layout();
             changed = true;
@@ -2190,6 +2192,7 @@ impl WebView {
             // Preserve URL -> node lookups alongside the geometry below.
             self.ensure_image_usage_cache();
         }
+        let editor = self.snapshot_editor();
         let dom = self.dom_val.take()?;
         let runtime = core::mem::replace(&mut self.js_runtime, js::JsRuntime::stand_in());
         // The layout belongs to the UI even during a worker handoff. Keep
@@ -2197,6 +2200,7 @@ impl WebView {
         self.js_runtime.geometry = runtime.geometry.clone();
         self.js_runtime.storages.session = runtime.storages.session.clone();
         Some(JsExecutionState {
+            editor,
             dom,
             runtime,
             url: self.current_url.clone(),
@@ -2211,6 +2215,7 @@ impl WebView {
         }
         state.runtime.take_arrivals(&mut self.js_runtime);
         self.js_runtime = state.runtime;
+        self.check_editor_snapshot(state.editor);
         self.js_runtime.page_scrolled(self.last_render_scroll_y);
         self.publish_fonts();
         let mut changed = false;
@@ -2242,6 +2247,7 @@ impl WebView {
         }
         self.take_in_embedded();
         changed |= self.apply_late();
+        self.apply_script_selection();
         self.update_child_pixels() || changed
     }
 
@@ -2268,6 +2274,7 @@ impl WebView {
             self.flush_pending_mutations(&mut dom);
             changed = true;
         }
+        self.apply_script_selection();
 
         self.dom_val = Some(dom);
         self.update_child_pixels() || changed
@@ -2304,6 +2311,7 @@ impl WebView {
 
         self.dom_val = Some(dom);
         let changed = self.apply_late();
+        self.apply_script_selection();
         self.update_child_pixels() || changed || fired > 0
     }
 
@@ -2942,6 +2950,7 @@ impl WebView {
                     changed = true;
                 }
                 self.dom_val = Some(dom);
+                if fired > 0 { self.apply_script_selection(); }
             }
         } else if run_js_timers {
             self.js_quiet_timer_ticks = 0;

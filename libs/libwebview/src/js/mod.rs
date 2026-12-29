@@ -2137,7 +2137,7 @@ impl JsRuntime {
 
     /// Give a control its default value back.
     pub(crate) fn reset_value(&self, dom: &mut Dom, node_id: usize) {
-        self.take_input_selection(node_id);
+        self.reset_input_selection(node_id);
         let Some(control) = self.element_wrappers.get(&(node_id as i64)) else { return };
         match control.get_property(element::DEFAULT_VALUE) {
             JsValue::Undefined => {}

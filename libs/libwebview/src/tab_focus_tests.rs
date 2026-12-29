@@ -500,6 +500,54 @@ fn scripted_selection_uses_utf16_and_is_consumed_once() {
 }
 
 #[test]
+fn timer_selection_survives_worker_return_without_other_dom_changes() {
+    let mut page = WebView::new_headless(400, 240);
+    page.set_html_no_js("<body><input id='field' value='A🙂öZ'></body>");
+    let node = page.find_node_by_id("field").unwrap();
+    page.execute_js(&[
+        "const f = document.getElementById('field'); \
+         f.addEventListener('focus', () => setTimeout(() => f.setSelectionRange(3,4), 350))"
+            .into(),
+    ]);
+    page.dispatch_canvas_key(true, tab(false));
+    focused(&mut page, "field");
+    assert_eq!(page.js_runtime.take_input_selection(node), None);
+    let mut worker = page.take_js_execution_state().unwrap();
+    assert_eq!(worker.run_timers_with_budget(350, 1), 1);
+    page.finish_js_execution_state(worker);
+    focused(&mut page, "field");
+    // A snapshot from the old editor must not overwrite the pending request.
+    page.js_runtime.record_input_selection(node, 0, 0);
+    assert_eq!(page.js_runtime.take_input_selection(node), Some((5, 7)));
+    page.execute_js(&["console.log(f.selectionStart, f.selectionEnd)".into()]);
+    assert_eq!(page.js_console().join("|"), "3 4");
+    assert_eq!(page.js_runtime.take_input_selection(node), None);
+}
+
+#[test]
+fn selection_endpoints_keep_utf16_offsets_after_editor_handoff() {
+    let mut page = redirect_to_field("value='A🙂öZ'", "", "");
+    let node = page.find_node_by_id("field").unwrap();
+    page.execute_js(&[
+        "const f = document.getElementById('field'); f.setSelectionRange(1,3,'backward')".into(),
+    ]);
+    assert_eq!(page.js_runtime.take_input_selection(node), Some((5, 1)));
+    let report = "console.log(f.selectionStart, f.selectionEnd)";
+    page.execute_js(&[report.into()]);
+    page.js_runtime.record_input_selection(node, 7, 5);
+    page.execute_js(&[report.into()]);
+    assert_eq!(page.js_runtime.take_input_selection(node), None);
+    page.execute_js(&["f.selectionStart=1; f.selectionEnd=3".into()]);
+    assert_eq!(page.js_runtime.take_input_selection(node), Some((1, 5)));
+    page.execute_js(&[report.into()]);
+    page.js_runtime
+        .reset_value(page.dom_val.as_mut().unwrap(), node);
+    page.execute_js(&[report.into()]);
+    assert_eq!(page.js_console().join("|"), "1 3|3 4|1 3|0 0");
+    assert_eq!(page.js_runtime.take_input_selection(node), None);
+}
+
+#[test]
 fn reset_forgets_a_pending_input_selection() {
     let mut page = redirect_to_field("", "", "");
     let node = page.find_node_by_id("field").unwrap();
