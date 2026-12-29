@@ -1565,10 +1565,12 @@ return. The launcher reports the new instance before it can signal
 readiness. Taking the bytes consumes the operation even if the reply
 is lost.
 
-The caller must cancel on expiry, tab closure or launch failure and
-invalidate affected operations before changing an installation. The
-model has no timer, visual dialog or live delivery channel. Tab and
-navigation checks remain with the browser.
+The fixture supplies a monotonic clock and lifetime. The deadline runs
+from confirmation through receipt. Each delivery step checks expiry.
+The caller must also call `expire()` during idle periods, cancel on tab
+closure or launch failure and invalidate affected operations before
+changing an installation. The model has no background timer, visual
+dialog or live delivery channel. Surf must check the tab and navigation.
 
 ## Desktop scale and responsive image measurements (#2763)
 

@@ -13,7 +13,8 @@ SECOND = b"value=three+four"
 
 class ReturnDialogTests(unittest.TestCase):
     def setUp(self):
-        self.dialog = Dialog(Session(1000, 1), 10)
+        self.tick = 100
+        self.dialog = Dialog(Session(1000, 1), 10, lifetime=10, clock=lambda: self.tick)
         self.dialog.installed.update(A=A, B=B)
         self.dialog.running["A"] = (A, 21)
 
@@ -139,6 +140,42 @@ class ReturnDialogTests(unittest.TestCase):
         self.assertTrue(d.ready(a, 21))
         del d.installed["A"]
         self.assertIsNone(d.take(a, 21))
+
+    def test_deadline_is_exclusive_and_does_not_move_on_ready(self):
+        d = self.dialog
+        a = d.confirm(A, TARGET, True)
+        self.tick = 109
+        self.assertEqual(d.complete(10, a, TARGET, FIRST), ("activate", A))
+        self.assertTrue(d.ready(a, 21))
+        b = d.confirm(B, TARGET, True)
+        self.tick = 110
+        self.assertIsNone(d.take(a, 21))
+        self.assertEqual(d.complete(10, b, TARGET, SECOND), ("start", B))
+        self.assertTrue(d.started(b, 22))
+        self.assertTrue(d.ready(b, 22))
+        self.tick = 118
+        self.assertEqual(d.take(b, 22), SECOND)
+
+    def test_late_start_does_not_block_another_confirmed_operation(self):
+        d = self.dialog
+        old = d.confirm(B, TARGET, True)
+        self.assertEqual(d.complete(10, old, TARGET, FIRST), ("start", B))
+        self.tick = 105
+        new = d.confirm(B, TARGET, True)
+        self.tick = 110
+        self.assertEqual(d.complete(10, new, TARGET, SECOND), ("start", B))
+        self.assertFalse(d.started(old, 22))
+        self.assertTrue(d.started(new, 23))
+        self.tick = 115
+        self.assertFalse(d.ready(new, 23))
+
+    def test_expiry_without_a_browser_reply(self):
+        d = self.dialog
+        a = d.confirm(A, TARGET, True)
+        self.tick = 110
+        self.assertEqual(d.expire(), 1)
+        self.assertEqual(d.expire(), 0)
+        self.assertIsNone(d.complete(10, a, TARGET, FIRST))
 
     def test_logout_clears_ready_and_pending_returns(self):
         d = self.dialog

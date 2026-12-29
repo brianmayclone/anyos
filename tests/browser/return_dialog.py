@@ -28,6 +28,7 @@ class Install:
 class _Operation:
     install: Install
     instance: int | None
+    deadline: int
     phase: str = "confirmed"
     data: bytes = field(default=b"", repr=False)
 
@@ -35,9 +36,13 @@ class _Operation:
 class Dialog:
     _numbers = count(1)
 
-    def __init__(self, session: Session, browser: int):
+    def __init__(self, session: Session, browser: int, *, lifetime: int, clock):
         if session.uid < 0 or session.generation <= 0 or browser <= 0:
             raise ValueError("missing login or browser")
+        if lifetime <= 0:
+            raise ValueError("expected a positive lifetime in monotonic ticks")
+        self._clock = clock
+        self._lifetime = lifetime
         self._session = session
         self._browser = browser
         self.installed: dict[str, Install] = {}
@@ -58,10 +63,22 @@ class Dialog:
         if live and (live[0] != install or live[1] <= 0):
             return None
         op = next(self._numbers)
-        self._pending[op] = _Operation(install, live[1] if live else None)
+        self._pending[op] = _Operation(
+            install, live[1] if live else None, self._clock() + self._lifetime
+        )
         return op
 
+    def expire(self):
+        """Drop expired operations even if no further messages arrive."""
+        now = self._clock()
+        expired = [op for op, item in self._pending.items() if now >= item.deadline]
+        for op in expired:
+            self.cancel(op)
+        return len(expired)
+
     def _current(self, op, phase):
+        # Also sweep other operations before checking competing cold starts.
+        self.expire()
         pending = self._pending.get(op)
         if not pending or pending.phase != phase:
             return None
