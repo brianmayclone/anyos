@@ -686,6 +686,25 @@ Of the 197 ms difference in total removal between the first and
 third runs, 194 ms occurred before worker spawn. The measurements
 do not establish why that interval varied.
 
+### Default locale lookup during removal (#2703)
+
+WXE uses one comparison order for all supported locales. For the
+user and system defaults, `CompareStringW` can therefore skip the
+locale name lookup used to validate explicit language IDs.
+
+Between the recorded starts of `remove.exe` and `Un.exe`, each of the
+three baseline logs above contained 227 WXE service records, including
+153 registry store calls (`0x0336`) and 51 desktop language calls
+(`0x0322`). With the same installer and a WXE build containing this
+change on 5ba6077909d8, the interval contained 23 service records,
+including zero of either kind. Counts cover the whole log interval.
+The worker started after 21 guest ms and removal finished after 25 ms.
+This single result falls within the baseline range.
+
+The PE32 and PE32+ language probes and their children returned 109
+for the English desktop. They checked both default selectors, a sort
+order in the upper word, invalid flags and unknown language IDs.
+
 ### Checking NSIS removal paths (#2703)
 
 After sync and VM stop the probe requires the installation directory

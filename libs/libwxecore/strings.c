@@ -253,7 +253,11 @@ int LCIDToLocaleName(unsigned, Unit *, int, unsigned);
 API(CompareStringW, 24) int CompareStringW(unsigned locale, unsigned flags,
                                          const Unit *a, int na, const Unit *b, int nb) {
     // The upper half selects one of the sort orders of a language.
-    if (locale & 0xffff && !LCIDToLocaleName(locale & 0xffff, NULL, 0, 0x08000000)) {
+    // The default selectors are always valid. All supported locales use
+    // the same order, so resolving the user's registry choice adds no information.
+    unsigned language = locale & 0xffff;
+    if (language && language != 0x400 && language != 0x800 &&
+        !LCIDToLocaleName(language, NULL, 0, 0x08000000)) {
         SetLastError(INVALID_PARAMETER);
         return 0;
     }
