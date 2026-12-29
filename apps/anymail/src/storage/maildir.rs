@@ -489,13 +489,17 @@ pub fn move_target_free(base: &str, account: &str, from: &str, to: &str, uid: u3
     if source.eq_ignore_ascii_case(&target) || sql_text(&source) == sql_text(&target) {
         return false;
     }
+    open_db(base, account).is_some_and(|db| slot_free(&db, base, account, to, uid))
+}
+
+fn slot_free(db: &Database, base: &str, account: &str, to: &str, uid: u32) -> bool {
     // A legacy index must be imported before we can safely append a row.
     for path in [index_path(base, account, to), message_path(base, account, to, uid)] {
         if !matches!(anyos_std::fs::lstat_result(&path, &mut [0; 7]), Err(anyos_std::error::Error::NotFound)) {
             return false;
         }
     }
-    let Some(db) = open_db(base, account) else { return false };
+    let target = sanitize_folder(to);
     for table in ["msg_head", "msg_meta", "msg_body", "msg_body_chunk"] {
         let sql = alloc::format!(
             "SELECT uid FROM {} WHERE folder = {} AND uid = {} LIMIT 1",
@@ -506,6 +510,34 @@ pub fn move_target_free(base: &str, account: &str, from: &str, to: &str, uid: u3
         }
     }
     true
+}
+
+/// Insert a local rule copy without replacing any existing rows or files.
+/// A failed target write must stop the caller before it deletes the source.
+pub fn copy_to_new_slot(
+    base: &str, account: &str, to: &str, mut msg: MessageSummary, raw: &[u8],
+) -> Option<MessageSummary> {
+    let db = open_db(base, account)?;
+    let folder = sanitize_folder(to);
+    let rows = db.query(&alloc::format!(
+        "SELECT uid FROM msg_head WHERE folder = {} ORDER BY uid DESC LIMIT 1",
+        sql_text(&folder)
+    )).ok()?;
+    let last = if rows.row_count() == 0 { 0 } else { u32::try_from(rows.get_int(0, 0)?).ok()? };
+    msg.uid = last.checked_add(1)?;
+    if !slot_free(&db, base, account, to, msg.uid) {
+        return None;
+    }
+    msg.category = classify_message(&msg, to);
+    let encoded = base64::encode_str(raw);
+    if !insert_message_chunks(&db, &folder, msg.uid, &encoded)
+        || load_message_chunks(&db, &folder, msg.uid)? != encoded
+    {
+        return None;
+    }
+    insert_summary(&db, &folder, &msg).ok()?;
+    db.flush().ok()?;
+    Some(msg)
 }
 
 /// Recheck after remote work. Only the caller removes the source index row.
@@ -1036,13 +1068,16 @@ fn store_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) ->
         uid
     ));
 
+    insert_message_chunks(db, folder, uid, encoded)
+}
+
+fn insert_message_chunks(db: &Database, folder: &str, uid: u32, encoded: &str) -> bool {
     if encoded.is_empty() {
-        let _ = db.exec(&alloc::format!(
+        return db.exec(&alloc::format!(
             "INSERT INTO msg_body_chunk (folder, uid, chunk_idx, raw_chunk) VALUES ({}, {}, 0, '')",
             sql_text(folder),
             uid
-        ));
-        return db.flush().is_ok();
+        )).is_ok() && db.flush().is_ok();
     }
 
     let mut chunk_idx = 0usize;

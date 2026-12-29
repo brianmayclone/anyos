@@ -821,15 +821,14 @@ fn cross_move(
                 return Err(String::from(anyos_std::i18n::t("Invalid folder name.")));
             }
         }
-        maildir::ensure_dirs(base_dir, &target.id);
-        let tpath = maildir::index_path(base_dir, &target.id, tfolder);
-        let mut tmsgs = maildir::load_index(&tpath);
-        let new_uid = tmsgs.iter().map(|m| m.uid).max().unwrap_or(0) + 1;
-        maildir::save_message(&maildir::message_path(base_dir, &target.id, tfolder, new_uid), &raw);
-        msg.uid = new_uid;
-        msg.category = maildir::classify_message(&msg, tfolder);
-        tmsgs.push(msg);
-        maildir::save_index(&tpath, &tmsgs);
+        let local = maildir::copy_to_new_slot(base_dir, &target.id, tfolder, msg, &raw)
+            .ok_or_else(move_error)?;
+        // A later flag change rewrites the source index from this list.
+        if src.id == target.id && maildir::index_path(base_dir, &src.id, src_folder)
+            == maildir::index_path(base_dir, &target.id, tfolder)
+        {
+            messages.push(local);
+        }
     }
 
     if !remove_source {

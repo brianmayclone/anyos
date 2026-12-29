@@ -121,6 +121,7 @@ fn main() {
     anyos_std::println!("MAIL_ATTACHMENT_FLAGS_OK");
     check_move_slots(&base, accounts[0]);
     check_batch_moves(&base, accounts[1]);
+    check_copy_slot(&base, accounts[0]);
     anyos_std::println!("MAIL_UNIFIED_OK");
 }
 
@@ -247,4 +248,53 @@ fn check_batch_moves(base: &str, account: &str) {
         assert!(maildir::load_message(&path(folder, absent)).is_none());
     }
     anyos_std::println!("MAIL_MOVE_BATCH_OK");
+}
+
+fn check_copy_slot(base: &str, account: &str) {
+    let path = |folder, uid| maildir::message_path(base, account, folder, uid);
+    let index = |folder| maildir::index_path(base, account, folder);
+    let folder = "CopyTarget";
+    let old = b"Subject: Existing\r\n\r\nUnrelated";
+    let mut existing = mime::parse_headers_only(old);
+    existing.uid = 42;
+    existing.flags = FLAG_FLAGGED;
+    maildir::save_index(&index(folder), &[existing.clone()]);
+    maildir::save_message(&path(folder, 42), old);
+
+    // The source UID already belongs to another message in the destination.
+    let raw = alloc::format!("Subject: Incoming\r\n\r\n{}{}{}", "a".repeat(3000),
+        "b".repeat(3000), "c".repeat(3000));
+    let mut source = mime::parse_headers_only(raw.as_bytes());
+    source.uid = 42;
+    source.flags = FLAG_SEEN | FLAG_FLAGGED;
+    let copied = maildir::copy_to_new_slot(base, account, folder, source.clone(), raw.as_bytes()).unwrap();
+    assert_eq!(copied.uid, 43);
+    assert_eq!(copied.flags, source.flags);
+
+    // A cached body without a header still occupies the next UID.
+    maildir::save_message(&path(folder, 44), b"partial");
+    assert!(maildir::copy_to_new_slot(base, account, folder, source.clone(), raw.as_bytes()).is_none());
+    let rows = maildir::load_index(&index(folder));
+    assert_eq!(rows.len(), 2);
+    for (uid, expected, bytes) in [(42, &existing, old.as_slice()), (43, &source, raw.as_bytes())] {
+        let row = rows.iter().find(|r| r.uid == uid).unwrap();
+        assert_eq!(row.subject, expected.subject);
+        assert_eq!(row.flags, expected.flags);
+        assert_eq!(maildir::load_message(&path(folder, uid)).unwrap(), bytes);
+    }
+    assert_eq!(maildir::load_message(&path(folder, 44)).unwrap(), b"partial");
+
+    let empty = maildir::copy_to_new_slot(base, account, "CopyEmpty", source.clone(), b"").unwrap();
+    assert_eq!(empty.uid, 1);
+    assert_eq!(maildir::load_index(&index("CopyEmpty"))[0].flags, source.flags);
+    assert!(maildir::load_message(&path("CopyEmpty", 1)).unwrap().is_empty());
+
+    existing.uid = u32::MAX;
+    maildir::save_index(&index("CopyFull"), &[existing]);
+    assert!(maildir::copy_to_new_slot(base, account, "CopyFull", source, raw.as_bytes()).is_none());
+    let rows = maildir::load_index(&index("CopyFull"));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].uid, u32::MAX);
+    assert!(maildir::load_message(&path("CopyFull", 0)).is_none());
+    anyos_std::println!("MAIL_COPY_SLOT_OK");
 }
