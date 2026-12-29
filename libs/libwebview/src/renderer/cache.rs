@@ -87,8 +87,8 @@ pub struct ImageEntry {
     pub width: u32,
     pub height: u32,
     pub(crate) extent: Extent,
-    /// Redirects led to another origin than that of `src`.
-    pub(crate) other_origin: bool,
+    /// Every step of loading it stayed at the origin of the document.
+    pub(crate) own_origin: bool,
     /// Independent of URL, tab, allocator address and LRU touches.
     pub(super) revision: u64,
     pub(super) opaque: bool,
@@ -110,7 +110,7 @@ impl ImageEntry {
         }
         let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
-        Some(Self { src, pixels: Arc::new(pixels), width, height, extent: Extent::Fixed, other_origin: false, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
+        Some(Self { src, pixels: Arc::new(pixels), width, height, extent: Extent::Fixed, own_origin: false, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
     }
 
     /// The same picture under another name, without a copy of the pixels.
@@ -121,7 +121,7 @@ impl ImageEntry {
             width: self.width,
             height: self.height,
             extent: self.extent,
-            other_origin: self.other_origin,
+            own_origin: self.own_origin,
             revision: Self::next_revision(),
             opaque: self.opaque,
             scaled_rows: RefCell::new(None),
@@ -191,7 +191,7 @@ impl ImageCache {
             width: *width,
             height: *height,
             extent: *extent,
-            other_origin: false,
+            own_origin: false,
             revision: ImageEntry::next_revision(),
             opaque: false,
             scaled_rows: RefCell::new(None),
@@ -321,9 +321,9 @@ impl ImageCache {
         }
     }
 
-    pub(crate) fn mark_other_origin(&mut self, src: &str) {
+    pub(crate) fn set_own_origin(&mut self, src: &str, own: bool) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.src == src) {
-            entry.other_origin = true;
+            entry.own_origin = own;
         }
     }
 

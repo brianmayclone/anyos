@@ -524,7 +524,7 @@ ws.onmessage = function(e) { console.log(e.data); };
 
 ### Pictures on a canvas
 
-`drawImage` and `createPattern` take `img` and `canvas` elements. A picture is painted in its natural size, corrected for the density of the chosen candidate. One that is still loading, or that the image cache had to drop, paints nothing. After a picture of another origin was painted, `getImageData`, `toDataURL` and `toBlob` raise a `SecurityError`, also through patterns, other canvases and redirects. The browser reports redirects to another origin with `image_finished_from`. Not supported yet: `crossorigin` pictures stay unreadable, and `video` elements paint nothing.
+`drawImage` and `createPattern` take `img` and `canvas` elements. A picture is painted in its natural size, corrected for the density of the chosen candidate. One that is still loading, or that the image cache had to drop, paints nothing. After a picture of another origin was painted, `getImageData`, `toDataURL` and `toBlob` raise a `SecurityError`, also through patterns, other canvases and redirects. The browser tells with `image_finished_from` that a picture and all its redirects came from the origin of the document. Without that, as after `image_finished`, scripts may show it but not read it. Not supported yet: `crossorigin` pictures stay unreadable, and `video` elements paint nothing.
 
 ### Web Locks
 

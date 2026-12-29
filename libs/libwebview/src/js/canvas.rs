@@ -976,7 +976,7 @@ mod tests {
         let pixels = || alloc::vec![0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff];
         for src in ["own.png", "https://other.test/a.png", "moved.png"] {
             page.add_image(src, pixels(), 2, 2);
-            page.image_finished_from(src, src == "moved.png");
+            page.image_finished_from(src, src == "own.png");
         }
         page.image_finished("bad.png");
         page.share_image("moved.png", "same.png");
@@ -1014,6 +1014,21 @@ mod tests {
         "#);
         assert_eq!(page.js_console().join("\n"),
             "ok ok  InvalidStateError InvalidStateError TypeError TypeError 0,0,0,0 ok InvalidStateError ok 0,0,0,0");
+    }
+
+    /// The address of a picture says nothing about where it came from once
+    /// the base of the document has changed.
+    #[test]
+    fn a_picture_stays_unreadable_when_the_base_changes() {
+        let mut page = WebView::new(64, 64);
+        page.set_url("https://site.test/");
+        page.set_html_no_js("<base href='https://other.test/'><body><img id=i src=a.png>");
+        page.add_image("a.png", alloc::vec![0xffff0000; 4], 2, 2);
+        page.image_finished("a.png");
+        page.execute_js(&[r#"document.querySelector('base').remove();
+            const x=document.createElement('canvas').getContext('2d');x.drawImage(document.getElementById('i'),0,0);
+            try{x.getImageData(0,0,1,1);console.log('read')}catch(e){console.log(e.name)}"#.into()]);
+        assert_eq!(page.js_console(), ["SecurityError"]);
     }
 
     #[test]

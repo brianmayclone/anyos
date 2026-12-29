@@ -1636,28 +1636,29 @@ impl WebView {
     /// known about it. Tells whether the layout changes, None without pixels.
     pub fn share_image(&mut self, from: &str, src: &str) -> Option<bool> {
         let entry = self.images.peek(from).filter(|entry| entry.has_pixels())?.alias(String::from(src));
+        let own_origin = entry.own_origin;
         let layout = self.store_decoded_image(src, entry);
-        self.image_finished(src);
+        self.image_finished_from(src, own_origin);
         Some(layout)
     }
 
     /// Notify script listeners once the host has attempted to decode an image.
     /// Keep completions received during worker execution until DOM reattachment.
+    /// Scripts may show the picture, but not read its pixels.
     pub fn image_finished(&mut self, src: &str) {
         self.image_finished_from(src, false);
     }
 
-    /// Like [`Self::image_finished`]. `other_origin` tells that redirects led
-    /// away from the origin of `src`, so scripts may show but not read it.
-    pub fn image_finished_from(&mut self, src: &str, other_origin: bool) {
+    /// Like [`Self::image_finished`]. `own_origin` tells that the request and
+    /// all its redirects stayed at the origin of the document. Only then may
+    /// scripts read the picture. The host knows, `src` alone does not tell.
+    pub fn image_finished_from(&mut self, src: &str, own_origin: bool) {
         let ok = self.has_decoded_image(src);
-        if other_origin {
-            self.images.mark_other_origin(src);
-        }
+        self.images.set_own_origin(src, own_origin);
         let picture = self.images.peek(src).filter(|_| ok).map_or_else(Default::default, |entry| js::images::Picture {
             size: (entry.width, entry.height),
             pixels: alloc::sync::Arc::downgrade(&entry.pixels),
-            other_origin: entry.other_origin,
+            own_origin: entry.own_origin,
         });
         if let Some(dom) = self.dom_val.as_ref() {
             self.js_runtime.image_decoded(src, picture);

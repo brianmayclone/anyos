@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// Added to the header of a picture whose redirects led to another origin. A
+/// Added to the header of a picture if a redirect led to another origin. A
 /// server that sends it itself only keeps scripts from reading its picture.
 const OTHER_ORIGIN: &str = "\r\nX-Surf-Other-Origin: 1\r\n";
 
@@ -65,7 +65,7 @@ pub(super) fn style_sheet(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool
     ) {
         Ok(mut resp) if resp.status >= 200 && resp.status < 400 => {
             stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
-            if !resp.final_url.as_ref().is_some_and(|last| http::same_origin(last, &url)) {
+            if resp.timing.left_origin {
                 resp.headers.push_str(&alloc::format!("\r\n{LEFT_ORIGIN}: 1\r\n"));
             }
             // Cache the response for future requests.
@@ -196,7 +196,7 @@ pub(super) fn image(req: FetchRequest, ticket: Ticket, pool: &mut ConnPool) {
             stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
             let is_svg = crate::resources::is_svg(&src, &resp.headers);
             let encoded_len = resp.body.len();
-            if !resp.final_url.as_ref().is_some_and(|last| http::same_origin(last, &url)) {
+            if resp.timing.left_origin {
                 // Kept with the picture in the cache. Scripts may not read it.
                 resp.headers.push_str(OTHER_ORIGIN);
             }

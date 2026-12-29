@@ -91,7 +91,8 @@ pub(crate) fn handle_image_done(
         return false;
     }
 
-    let other_origin = net_worker::from_other_origin(&headers);
+    let own_origin = !net_worker::from_other_origin(&headers)
+        && st.tabs[tab_index].current_url.as_ref().is_some_and(|page| crate::http::same_origin(page, &url));
     let mut needs_layout = false;
     if let Some(decoded_raster) = decoded_raster {
         if let Some(black_ratio_ppm) = decoded_raster.suspicious_black_ppm {
@@ -127,7 +128,7 @@ pub(crate) fn handle_image_done(
             webview.add_image_and_get_layout_effect(&src, pixels, width, height)
         };
         webview.set_drawing(&src, decoded_raster.drawing);
-        webview.image_finished_from(&src, other_origin);
+        webview.image_finished_from(&src, own_origin);
         for other in &image_srcs[1..] {
             needs_layout |= webview.share_image(&src, other).unwrap_or(false);
         }

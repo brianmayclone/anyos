@@ -9,8 +9,9 @@ pub(crate) struct Picture {
     pub size: (u32, u32),
     /// The image cache of the page owns them and may drop them.
     pub pixels: alloc::sync::Weak<Vec<u32>>,
-    /// Redirects led to another origin than that of the source.
-    pub other_origin: bool,
+    /// Every step of loading it stayed at the origin of the document. The
+    /// address says nothing about that later: its base may have changed.
+    pub own_origin: bool,
 }
 
 pub(super) type Pictures = Rc<RefCell<BTreeMap<String, Picture>>>;
@@ -40,11 +41,8 @@ pub(super) fn drawable(vm: &mut Vm, image: &JsValue) -> Drawable {
         return Drawable::Broken;
     }
     let Some(pixels) = picture.pixels.upgrade().filter(|pixels| !pixels.is_empty()) else { return Drawable::Pending };
-    // A base element can point elsewhere, so ask for the document itself.
-    let page = get_bridge(vm).map(|bridge| bridge.history.borrow().url.clone()).unwrap_or_default();
-    let own = url.starts_with("data:") || url.starts_with("blob:")
-        || element::live_frame::same_origin(&page, &super::http::resolve_request_url(vm, &url));
-    Drawable::Ready { pixels, size: picture.size, natural, foreign: !own || picture.other_origin }
+    let own = picture.own_origin || url.starts_with("data:") || url.starts_with("blob:");
+    Drawable::Ready { pixels, size: picture.size, natural, foreign: !own }
 }
 
 pub(super) fn install(prototype: &JsValue) {

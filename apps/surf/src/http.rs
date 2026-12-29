@@ -173,6 +173,8 @@ pub struct RequestTiming {
     pub decode_ms: u32,
     pub reused_connection: bool,
     pub redirects: u32,
+    /// A redirect led to another origin, even if a later one led back.
+    pub left_origin: bool,
 }
 
 pub enum FetchError {
@@ -1330,6 +1332,7 @@ fn fetch_once(
             }
             if let Some(location) = find_header_value(header_str, "location") {
                 current = resolve_url(&current, location);
+                timing.left_origin |= !same_origin(&current, url);
                 if destination == FetchDestination::SameOriginGet
                     && (url.scheme != current.scheme
                         || !url.host.eq_ignore_ascii_case(&current.host)
