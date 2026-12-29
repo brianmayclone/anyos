@@ -100,10 +100,17 @@ pub mod fs {
     pub fn mkdir(_: &str) -> u32 {
         0
     }
-    pub fn read_to_string(path: &str) -> Result<String, ()> {
-        DISK.with(|d| d.borrow().get(path).cloned().ok_or(()))
+    pub fn read_to_string(path: &str) -> std::io::Result<String> {
+        let data = DISK.with(|d| d.borrow().get(path).cloned()).ok_or(std::io::ErrorKind::NotFound)?;
+        if UNREADABLE.with(|s| s.borrow().as_str() == path) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(data)
     }
     pub fn write_bytes(path: &str, data: &[u8]) -> Result<(), ()> {
+        if STUCK.with(|s| s.borrow().as_str() == path) {
+            return Err(());
+        }
         DISK.with(|d| d.borrow_mut().insert(path.into(), String::from_utf8(data.to_vec()).unwrap()));
         Ok(())
     }
@@ -120,16 +127,11 @@ pub mod fs {
     pub fn with(part: &str) -> Vec<String> {
         DISK.with(|d| d.borrow().keys().filter(|k| k.contains(part)).cloned().collect())
     }
+    thread_local!(pub static UNREADABLE: RefCell<String> = RefCell::default());
     thread_local!(pub static STUCK: RefCell<String> = RefCell::default());
 }
-mod files {
-    pub fn remove(path: &str) -> bool {
-        crate::fs::unlink(path) == 0 || crate::fs::stat(path, &mut [0; 7]) != 0
-    }
-    pub fn replace(path: &str, data: &[u8], _: bool) -> bool {
-        crate::fs::write_bytes(path, data).is_ok()
-    }
-}
+#[path = "../../apps/forger/src/files.rs"]
+mod files;
 #[path = "../../libs/libforger/src/gait.rs"]
 mod gait;
 
@@ -306,6 +308,65 @@ fn older_worlds_keep_the_first_original_and_upgrade_on_save() {
     assert_eq!(saved["blocks"].as_str(), Some("-3,68,2,1;"));
     assert_eq!(load_world("old").unwrap().modifications, world.modifications);
     assert_eq!(fs::read_to_string(&backup).unwrap().as_bytes(), old);
+}
+
+#[test]
+fn a_backup_must_be_readable_after_writing_and_on_retry() {
+    let path = save::world_file_path("verify");
+    let backup = save::original_path("verify", 1);
+    let old = r#"{"seed":71}"#;
+    let later = r#"{"seed":72}"#;
+    fs::write_bytes(&path, old.as_bytes()).unwrap();
+    fs::UNREADABLE.with(|s| *s.borrow_mut() = backup.clone());
+    assert!(load_world("verify").is_none());
+    assert_eq!(text("verify"), old);
+
+    // A later attempt must not replace the first copy on a read error.
+    fs::write_bytes(&path, later.as_bytes()).unwrap();
+    assert!(load_world("verify").is_none());
+    assert_eq!(text("verify"), later);
+    fs::UNREADABLE.with(|s| s.borrow_mut().clear());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+    assert_eq!(load_world("verify").unwrap().summary.seed, 72);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+}
+
+#[test]
+fn an_unusable_backup_is_not_replaced() {
+    let path = save::world_file_path("occupied");
+    let backup = save::original_path("occupied", 1);
+    let old = r#"{"seed":71}"#;
+    fs::write_bytes(&path, old.as_bytes()).unwrap();
+    for other in ["", "{", r#"{"format":2,"seed":72}"#] {
+        fs::write_bytes(&backup, other.as_bytes()).unwrap();
+        assert!(load_world("occupied").is_none());
+        assert_eq!(text("occupied"), old);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), other);
+    }
+}
+
+#[test]
+fn an_old_world_can_be_retried_after_a_failed_backup() {
+    let path = save::world_file_path("retry");
+    let backup = save::original_path("retry", 1);
+    let old = r#"{"format":1,"seed":73}"#;
+    fs::write_bytes(&path, old.as_bytes()).unwrap();
+
+    fs::STUCK.with(|s| *s.borrow_mut() = backup.clone());
+    let blocked = load_world("retry");
+    fs::STUCK.with(|s| s.borrow_mut().clear());
+    assert!(blocked.is_none());
+    assert_eq!(text("retry"), old);
+    assert!(fs::read_to_string(&backup).is_err());
+
+    let world = load_world("retry").unwrap();
+    assert_eq!(world.summary.seed, 73);
+    assert_eq!(text("retry"), old);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+    assert!(save_world_snapshot(&world));
+    assert_eq!(json::Value::parse(&text("retry")).unwrap()["format"].as_u64(), Some(2));
+    assert_eq!(load_world("retry").unwrap().summary.seed, 73);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), old);
 }
 
 #[test]

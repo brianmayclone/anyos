@@ -384,6 +384,36 @@ world, `copy=true` on first open compares the backup with the original
 bytes. On reopening, `copy=false` compares that backup with the converted
 file. The host test separately verifies preservation of the first backup.
 
+#### Legacy world backups
+
+Before converting a format 1 world, Forger writes `world.format1.json`
+and reads it back. A previous backup can differ from the current save.
+Forger accepts it if it still loads in the original format. If the path
+is blocked or the backup cannot be read as a legacy world, loading stops
+before the game receives a writable snapshot.
+
+To reproduce #2638, use separate copies of the `one` fixture above. At
+the backup path put a directory containing a file, an empty file, a file
+ending after `{"format":1,"seed":` or an earlier valid world. Include a
+world without a backup and a format 2 control. Use `--showcase --fps-log`
+with `--open=` and a comma-separated list of the IDs. Repeat each blocked
+ID twice to check that retrying still leaves the original bytes intact.
+
+On 29 December 2026 the original build on LXE 0.6.8375
+(`6fe6ecbe7f40`, software graphics) rewrote the 69-byte world as 4,925
+bytes when a directory blocked its backup. In a fresh overlay with the
+updated build, both attempts left all 69 bytes unchanged. The empty
+and truncated backup cases also returned `opened=false untouched=true`
+on both attempts. With a free backup path, the first save kept an exact
+copy and the converted world reopened with edit hash `a5389620`. The
+earlier valid backup and format 2 controls both allowed saving.
+
+All ten host tests passed. They separately checked that the earlier
+backup stayed byte-identical, that a write failure allowed a later retry
+and that a read error after writing prevented conversion. The guest cases
+used prepared files and directories. They did not simulate a power loss
+or concurrent writers.
+
 #### Terrain, trees and ground cover
 
 The showcase generates two 512×512 atlases at startup, with tiles

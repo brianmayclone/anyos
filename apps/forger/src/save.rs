@@ -137,21 +137,28 @@ pub(crate) fn original_path(id: &str, format: u32) -> String {
 }
 
 /// Keep a world as an older game wrote it, once, before it is written anew.
-fn keep_original(id: &str, format: u32, text: &str) {
-    let path = original_path(id, format);
-    if anyos_std::fs::read_to_string(&path).is_err() && anyos_std::fs::write_bytes(&path, text.as_bytes()).is_err() {
-        anyos_std::println!("forger: no copy of the old world {}", id);
+fn keep_original(id: &str, version: u32, text: &str) -> bool {
+    use anyos_std::fs;
+
+    let path = original_path(id, version);
+    match crate::files::read_optional(&path) {
+        // A previous conversion may have kept an earlier revision. Never replace it.
+        Ok(Some(copy)) => copy == text || format::read_world(id, &copy).is_some_and(|(v, _)| v == version),
+        Ok(None) => fs::write_bytes(&path, text.as_bytes()).is_ok()
+            && fs::read_to_string(&path).is_ok_and(|copy| copy == text),
+        Err(()) => false,
     }
 }
 
-/// None, and the file stays as it is, if it is damaged or from a newer game.
+/// Leave damaged, newer or unbacked legacy worlds untouched.
 pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     let Ok(text) = anyos_std::fs::read_to_string(&world_file_path(id)) else {
         return None;
     };
     let (version, snapshot) = format::read_world(id, &text)?;
-    if version < format::FORMAT {
-        keep_original(id, version, &text);
+    if version < format::FORMAT && !keep_original(id, version, &text) {
+        anyos_std::println!("forger: no copy of the old world {}", id);
+        return None;
     }
     Some(snapshot)
 }

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Forger leaves an older world untouched if it cannot create or verify the [original backup](tests/graphics/forger.md#legacy-world-backups) before conversion (#2638).
+
 - anyMail no longer treats an interrupted IMAP response as confirmation that a folder opened (#2636).
 
 - Forger leaves [world files with an invalid format or a non-object JSON root](tests/graphics/forger.md#world-format-checks) untouched when opening a save (#2634).

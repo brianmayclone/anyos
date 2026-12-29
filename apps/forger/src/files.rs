@@ -54,6 +54,29 @@ pub fn read(path: &str) -> Option<String> {
     anyos_std::fs::read_to_string(path).ok()
 }
 
+/// Only a missing file permits a new first copy. A failed read must not replace it.
+pub fn read_optional(path: &str) -> Result<Option<String>, ()> {
+    use anyos_std::fs;
+    #[cfg(target_os = "none")]
+    {
+        let mut info = [0; 7];
+        match fs::lstat_result(path, &mut info) {
+            Err(anyos_std::error::Error::NotFound) => Ok(None),
+            Ok(0) if info[0] == 0 && info[2] & 1 == 0 => fs::read_to_string(path).map(Some).map_err(|_| ()),
+            _ => Err(()),
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        extern crate std;
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(()),
+        }
+    }
+}
+
 /// Delete a file, or a folder without content. True if nothing is there
 /// afterwards, so a second try after a failure goes on where the first ended.
 pub fn remove(path: &str) -> bool {
