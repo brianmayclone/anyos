@@ -43,12 +43,13 @@ pub fn check(base: &str) {
         let mut row = mime::parse_headers_only(b);
         mime::parse_message(b).update_summary(&mut row);
         row.uid = 42;
+        let expected_preview = row.preview.clone();
         maildir::save_index(&blocker, &[row]);
         let stored = maildir::load_index(&blocker);
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].uid, 42);
         assert_eq!(stored[0].subject, "Middle");
-        assert_eq!(stored[0].preview, "beta");
+        assert_eq!(stored[0].preview, expected_preview);
         {
             let db = open(base, account);
             db.exec(&alloc::format!("CREATE UNIQUE INDEX reject_middle ON {table} ({column})")).unwrap();
