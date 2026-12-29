@@ -540,3 +540,25 @@ On clean 5ba6077909d8 the baseline took 19 ms to worker start and 43 ms
 through installation. With the component row the times were 9 and 31 ms.
 Both removals took 10 ms in total. These are individual observations in
 one guest, with the baseline first. They cannot establish a speed advantage.
+
+### Inno Setup launcher timing (#2703)
+
+Use a trusted, interactive single-file test installer with a license page
+and no automatic installation. Run one fixture per output directory.
+
+```sh
+python3 tests/compat/windows_inno_start.py --nvme --base build/common-base/clean \
+    --fixture example.exe --output build/inno-example
+```
+
+The offline guest starts the supplied EXE under the name startprobe.exe.
+The test records its SHA-256, the baseline commit and the interval in guest
+milliseconds from the launcher spawn to the extracted startprobe.tmp spawn.
+It sends no input to the wizard. Inspect verify-later.png separately for the
+page shown. Screenshot delays and desktop readiness are outside the interval.
+
+On clean 5ba6077909d8 the three synthetic setups reached their license
+pages with acceptance unselected. The observed child launch times were
+234 ms for the 6.7.0 format (PE32), 241 ms for 7.1.1 (PE32) and 432 ms
+for 7.1.1 (PE32+). Each package ran once in a separate guest. The packages
+differ in size. Installation and removal remain untested for these fixtures.
