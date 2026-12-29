@@ -168,7 +168,7 @@ pub(crate) fn handle_nav_done(
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());
-    other_browser::arrived(tab_idx, &base_url, response.status);
+    other_browser::arrived(tab_idx, &asked, &base_url, response.status);
     st.tabs[tab_idx].status_text = status_text;
     st.tabs[tab_idx].is_loading = false;
 

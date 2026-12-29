@@ -36,9 +36,9 @@ class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         body = f"<!doctype html><title>{self.server.page}</title><style>body{{background:#1c9957}}</style>{PAGES[self.server.page]}"
         path = self.path.split("?")[0]
-        self.send_response(302 if path == "/start" else 200 if path in ("/", "/login", "/login/app-google-auth") else 404)
-        if path == "/start":
-            self.send_header("Location", "https://accounts.google.com/")
+        self.send_response(302 if path in ("/start", "/authorize") else 200 if path in ("/", "/login", "/login/app-google-auth", "/login/google") else 404)
+        if path in ("/start", "/authorize"):
+            self.send_header("Location", "https://accounts.google.com/" if path == "/start" else "/login/google?step=2")
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         self.wfile.write(body.encode())
@@ -100,7 +100,7 @@ def main():
             go("document")
             check(covered("7-other"), "Closing the bar on one site closed it on another")
             for tag, path, wanted in [("8-plain", "/login", False), ("9-between", "/login/app-google-auth", True),
-                                      ("10-leads", "/start", True)]:
+                                      ("10-leads", "/start", True), ("11-own", "/authorize", True)]:
                 guest.key("alt-f4")
                 time.sleep(3)
                 guest.enter(f"/Applications/Surf.app http://10.0.2.2:{servers['none'].server_port}{path}?state={SECRET}")

@@ -26,6 +26,8 @@ pub(crate) struct Notice {
     /// The address with which another program started Surf. It can hold
     /// secrets of a sign-in and must not be shown or logged.
     given: Option<String>,
+    /// The page to which the server led from there.
+    led_to: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,7 +103,8 @@ pub(crate) fn given(index: usize, url: &str) {
 /// What a tab that a page opens has to know about that page.
 pub(crate) fn for_popup(index: usize) -> Notice {
     let given = asked_by_program(index).map(String::from);
-    Notice { shown: None, opened_by: address(index), given }
+    let led_to = crate::state().tabs[index].other_browser.led_to.clone();
+    Notice { shown: None, opened_by: address(index), given, led_to }
 }
 
 /// The address from another program, as long as the tab shows its page or is
@@ -116,11 +119,17 @@ fn asked_by_program(index: usize) -> Option<&'static str> {
     } else {
         url
     };
-    rules::same_page(&page, given).then_some(given)
+    let led_to = tab.other_browser.led_to.as_deref();
+    (rules::same_page(&page, given) || led_to.is_some_and(|other| rules::same_page(&page, other))).then_some(given)
 }
 
-/// A page has arrived in this tab.
-pub(crate) fn arrived(index: usize, url: &crate::http::Url, status: u16) {
+/// A page has arrived in this tab, which had asked for `asked`.
+pub(crate) fn arrived(index: usize, asked: &str, url: &crate::http::Url, status: u16) {
+    let page = address(index);
+    let own = &mut crate::state().tabs[index].other_browser;
+    if own.given.as_deref().is_some_and(|given| rules::same_page(given, asked)) {
+        own.led_to = page;
+    }
     let sign_in = || asked_by_program(index).is_some() && address(index).is_some_and(|page| rules::signs_in(&page));
     if rules::refused(&url.host, &url.path, status) || sign_in() {
         note(index, Why::Google);
@@ -143,11 +152,15 @@ fn address(index: usize) -> Option<String> {
 /// The page to open elsewhere. While signing in, an address can hold secrets
 /// or be of use only once. Then it is the start page of the server.
 fn target(index: usize) -> Option<String> {
-    // The program waits for exactly this sign-in, which has not begun here.
-    if let Some(given) = asked_by_program(index) {
-        return rules::handed_over(given);
-    }
     let tab = crate::state().tabs.get(index)?;
+    // The program waits for exactly this sign-in. Other links of programs may
+    // be of use only once, and Surf has used them.
+    if let Some(given) = asked_by_program(index) {
+        let refused = matches!(tab.other_browser.shown, Some((_, Why::Google)));
+        if refused || rules::signs_in(given) || address(index).is_some_and(|page| rules::signs_in(&page)) {
+            return rules::handed_over(given);
+        }
+    }
     let google = tab.current_url.as_ref().is_some_and(|url| rules::is_google(&url.host));
     // A sign-in that began here cannot go on there. Start at the page that
     // asked for it.
