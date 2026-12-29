@@ -8,11 +8,13 @@
 
 /// The compiler of anyOS knows no functions of our own either, so these are
 /// put in as text. Reads one level of the page of surfaces into `$to`.
+/// Very close by, a second and smaller copy of the surface, or fine grain on
+/// what is laid or sewn, takes the place of the next level.
 macro_rules! skin {
-    ($to:literal, $level:literal) => {
+    ($to:literal, $level:literal, $cell:literal, $at:literal) => {
         concat!("    float ", $to, "k = pow(0.5, ", $level, ");
     vec2 ", $to, "f = ", $level, " <= 0.5 ? vec2(0.0, 0.0) : vec2(0.5, 1.0 - 2.0 * ", $to, "k);
-    vec4 ", $to, " = texture2D(uSkin, ", $to, "f + (cell + 0.03125 + at * 0.9375) * 0.25 * vec2(0.5 * ", $to, "k, ", $to, "k));
+    vec4 ", $to, " = texture2D(uSkin, ", $to, "f + (", $cell, " + 0.03125 + ", $at, " * 0.9375) * 0.25 * vec2(0.5 * ", $to, "k, ", $to, "k));
 ")
     };
 }
@@ -114,8 +116,13 @@ void main() {
     vec2 cell = vec2(kind - 4.0 * floor(kind * 0.25), floor(kind * 0.25));
     vec2 at = fract(vSkin.xy);
     float level0 = floor(level);
-    float level1 = level0 + 1.0;
-", skin!("s0", "level0"), skin!("s1", "level1"), "    vec4 s = mix(s0, s1, fract(level));
+    float close = clamp(1.4 - size * 1.6, 0.0, 1.0);
+    float level1 = close > 0.0 ? 0.0 : level0 + 1.0;
+    float loose = (kind >= 10.5 && kind <= 12.5) || kind >= 14.5 ? 1.0 : 0.0;
+    vec2 cell1 = cell * (close > 0.0 ? loose : 1.0);
+    vec2 at1 = close > 0.0 ? fract(vec2(vSkin.x * 3.3 - vSkin.y * 1.7, vSkin.x * 1.7 + vSkin.y * 3.3)) : at;
+", skin!("s0", "level0", "cell", "at"), skin!("s1", "level1", "cell1", "at1"), "    vec4 s = mix(s0, s1, close > 0.0 ? 0.0 : fract(level));
+    s = vec4(s.rg + (s1.rg - 0.50196) * close * 0.6, s.b * (1.0 + (s1.b * 2.2 - 1.0) * close * 0.55), s.a);
     vec2 slope = (s.rg - 0.50196) * (kind >= 10.5 && kind <= 11.5 ? 1.2 : 2.4);
     vec3 across = normalize(vAcross - n * dot(vAcross, n));
     vec3 flat0 = n;

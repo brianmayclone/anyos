@@ -95,6 +95,33 @@ fn heads(a: f32, b: f32, side: f32, count: f32) -> f32 {
     one(a, b).max(one(b, a))
 }
 
+/// Blades of grass that lie over each other: height of the uppermost one and
+/// a tone of its own.
+fn blades(u: f32, v: f32, n: i32, seed: u32) -> (f32, f32) {
+    let (x, y) = (u * n as f32, v * n as f32);
+    let (ix, iy) = (floor(x) as i32, floor(y) as i32);
+    let mut best = (0.0f32, 0.0);
+    for i in 0..50 {
+        let (a, b) = (ix + i % 5 - 2, iy + i / 5 % 5 - 2);
+        let h = hash2(a.rem_euclid(n), b.rem_euclid(n), seed + i as u32 / 25);
+        let (p, q, r) = (unit(h), unit(hash(h)), unit(hash(h ^ 7)));
+        // They lean to all sides, more of them one way.
+        let turn = (r * 1.5 - 0.4) * PI;
+        let (dx, dy) = (x - a as f32 - p, y - b as f32 - q);
+        let (c, s) = (cos(turn), sin(turn));
+        let along = (dx * c + dy * s) / (1.1 + p * 0.8);
+        if !(0.0..1.0).contains(&along) {
+            continue;
+        }
+        let across = (dy * c - dx * s - along * along * 0.4 * (q - 0.5)).abs() / (0.13 * (1.05 - along));
+        let high = (1.0 - across) * (0.35 + along * 0.65) * (0.6 + 0.4 * unit(hash(h ^ 3)));
+        if across < 1.0 && high > best.0 {
+            best = (high, unit(hash(h ^ 11)));
+        }
+    }
+    best
+}
+
 /// Height in texels, lightness around one half, age.
 fn surface(kind: usize, u: f32, v: f32) -> V3 {
     let n = |c: i32, k: u32, s: u32| layers(u, v, c, c, k, s);
@@ -165,9 +192,11 @@ fn surface(kind: usize, u: f32, v: f32) -> V3 {
             [smooth(0.0, 5.0, near) * 1.6 + weave + n(5, 3, 130) * 3.0, 0.44 + n(6, 4, 131) * 0.14 - (1.0 - smooth(0.6, 2.0, near)) * 0.14, smooth(0.5, 0.8, n(5, 4, 132))]
         }
         11 => {
-            let blade = layers(u, v, 60, 60, 2, 140);
             let tuft = n(14, 3, 141);
-            [blade * 3.4 + tuft * 4.0, 0.16 + blade * 0.36 + tuft * 0.32, smooth(0.52, 0.68, n(6, 4, 143))]
+            let (high, tone) = blades(u, v, 34, 140);
+            let bare = smooth(0.62, 0.74, n(9, 3, 142));
+            let blade = high * (1.0 - 0.75 * bare);
+            [blade * 5.0 + tuft * 3.0 + n(50, 2, 145) * 1.2, 0.13 + blade * (0.26 + tone * 0.22) + tuft * 0.20 + fine * 0.05 + bare * 0.10 + 0.07, smooth(0.52, 0.68, n(6, 4, 143))]
         }
         12 => {
             let fold = 1.0 - (n(4, 5, 150) * 2.0 - 1.0).abs();
