@@ -89,14 +89,18 @@ pub(super) struct Water {
 impl Water {
     pub(super) fn new(fragment: &str, linear: bool, traces: bool) -> Self {
         let linear = linear.then(|| Self::linear(fragment));
-        let fragment = linear.as_deref().unwrap_or(fragment);
+        Self::lit(VS_WATER, linear.as_deref().unwrap_or(fragment), traces)
+    }
+
+    /// With the light of rays if the card can follow them.
+    pub(super) fn lit(vertex: &str, fragment: &str, traces: bool) -> Self {
         if let Some(traced) = traces.then(|| traced::water(fragment)).flatten() {
-            let program = compile_program(VS_WATER, &traced);
+            let program = compile_program(vertex, &traced);
             if gl::get_program_link_status(program) {
                 return Self::of(program);
             }
         }
-        Self::of(compile_program(VS_WATER, fragment))
+        Self::of(compile_program(vertex, fragment))
     }
 
     /// The shader for the linear light of the high quality picture.
