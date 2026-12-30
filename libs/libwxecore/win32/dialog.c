@@ -669,6 +669,7 @@ typedef struct {
 _Static_assert(sizeof(Placement32) == 44, "WINDOWPLACEMENT");
 
 #include "placement.h"
+#include "dialog_center.h"
 int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placement) {
     if (!placement || placement->length != sizeof(*placement)) {
         SetLastError(87);
@@ -980,6 +981,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             height = r[3] - r[1];
         }
     }
+    int left, top;
+    if (dialog_center(f->style, width, height, &left, &top)) x = (u32)left, y = (u32)top;
     u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, x, y,
                             width, height, parent, 0, instance, 0);
     if (!window)
