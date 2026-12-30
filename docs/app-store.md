@@ -116,13 +116,13 @@ Neither installer restarted.
 | Source | Product and version | Result in the Store |
 | --- | --- | --- |
 | Microsoft Store | PuTTY 0.85.0.0 | Opened the configuration window. After the WXE update, MSI removal requested authorization once and the Store confirmed removal. |
-| Microsoft Store | Audacity 3.7.9 | The Store matched the Audacity Team registration against the specific installer listed by MuseGroup. The installation was recognized after an offline reboot. The app crashed on launch (exit 139). |
+| Microsoft Store | Audacity 3.7.9 | The Store matched the Audacity Team registration against the specific installer listed by MuseGroup. The installation was recognized after an offline reboot. The app crashed on launch (exit 139). A later WXE test still failed before the main window opened (#2937). |
 | Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. |
 | Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
 | Microsoft Store | OBS Studio 33.0.1 | Setup created the Start Menu shortcut, but the Store could not match the installed launcher. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
 | Microsoft Store | KiTTY++ 0.85.125 | After the AppSearch update the MSI reached Wix4CloseApplications_X64 and returned 1633 (#2938). |
-| Microsoft Store | CrystalDiskInfo 9.9.6 | Setup created a Start Menu entry but failed to save a desktop shortcut. The application exited with code 0 without showing a window. |
+| Microsoft Store | CrystalDiskInfo 9.9.6 | Setup created a Start Menu entry but failed to save a desktop shortcut. The application exited without showing a window, first with code 0 and later with code 139 on a WXE test build (#2944). |
 | WinGet | 7-Zip 26.06 | Opened the file manager. After one removal prompt, the Store confirmed removal by rechecking the registration and launcher. |
 | WinGet | Notepad++ 8.9.9.1 | Opened the editor. |
 | WinGet | SumatraPDF 3.6.1 | Opened after WXE added support for personal shortcuts directly in the Start Menu (#2298). |
