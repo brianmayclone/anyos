@@ -17,6 +17,8 @@ use anyos_std::{
 
 use libpixel::marks;
 
+mod commands;
+
 const W: u32 = 456;
 const H: u32 = 326;
 /// Room for the command and its caption
@@ -45,6 +47,9 @@ pub(super) struct Dialog {
     password: bool,
     failed: bool,
     done: bool,
+    /// The answer that Enter gives to `Action::Commands`, and when it came up
+    answer: commands::Answer,
+    since: u32,
 }
 
 impl Drop for Dialog {
@@ -76,7 +81,8 @@ impl Desktop {
             }
             let asked = asked.flatten();
             let fixed = asked.as_ref().is_some_and(|c| !c.account.is_empty());
-            let height = H as i32 + if asked.is_some() { COMMAND } else { 0 } - if fixed { FIELD } else { 0 };
+            let whole = if prompt.action == Action::Commands { commands::H } else { H };
+            let height = whole as i32 + if asked.is_some() { COMMAND } else { 0 } - if fixed { FIELD } else { 0 };
             let output = self.compositor.output_at(self.mouse_x, self.mouse_y);
             // All of it has to be on the screen.
             let scale = scale_factor()
@@ -134,6 +140,8 @@ impl Desktop {
                 password: true,
                 failed: false,
                 done: false,
+                answer: commands::Answer::No,
+                since: anyos_std::sys::uptime_ms(),
             });
             self.paint_authorization();
         }
@@ -162,6 +170,13 @@ impl Desktop {
             return;
         };
         if d.done {
+            return;
+        }
+        if d.prompt.action == Action::Commands {
+            let at = |distance: i32| distance * 100 / d.scale as i32;
+            let place = (at(self.mouse_x - d.x), at(self.mouse_y - d.y));
+            d.answer_commands(key, place);
+            self.paint_authorization();
             return;
         }
         if let Some((scan, ch)) = key {
@@ -303,6 +318,7 @@ impl Dialog {
             )
         };
         let (message, verb) = match self.prompt.action {
+            Action::Commands => return self.draw_commands(pixels),
             Action::LinuxRuntime => (
                 tr(
                     "Install LXE for all users.",

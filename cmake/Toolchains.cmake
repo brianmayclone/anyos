@@ -68,7 +68,24 @@ add_custom_command(
   COMMENT "Building unprivileged Linux launcher for LXE"
   VERBATIM
 )
-set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
+# `aos` for Linux programs, just as independent.
+set(LXE_AOS_ELF "${LXE_USER_DIR}/aos")
+if(CMAKE_HOST_UNIX)
+  set(LXE_AOS_PERMISSIONS COMMAND chmod 0755 "${LXE_AOS_ELF}")
+endif()
+add_custom_command(
+  OUTPUT "${LXE_AOS_ELF}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}"
+  COMMAND ${CLANG_ENV} ${CLANG_EXECUTABLE}
+    --target=x86_64-linux-gnu -Oz -Wall -Wextra -ffreestanding
+    -fno-stack-protector -fno-pie -nostdlib -static -fuse-ld=lld -Wl,-s
+    -o "${LXE_AOS_ELF}" "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c"
+  ${LXE_AOS_PERMISSIONS}
+  DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c"
+  COMMENT "Building aos for Linux programs"
+  VERBATIM
+)
+set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}" "${LXE_AOS_ELF}")
 
 # Build the opt-in Linux ICD with the host's Linux libc and Vulkan headers.
 # Keep its manifest outside the loader's default scan directories.
@@ -247,7 +264,7 @@ endif()
 
 # An update leaves /System/var alone. So the helpers of LXE also come in a
 # place that it replaces, and lxed takes them from there.
-set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO}
+set(LXE_HELPERS "${LXE_USER_ELF}" "${LXE_AOS_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO}
   ${LXE_LINKS_ELF} ${LXE_LINKS_FILES} "${CMAKE_SOURCE_DIR}/bin/lxe/linux/fonts/52-anyos-fonts.conf")
 if(LXE_SECRETS_ELF)
   list(APPEND LXE_HELPERS "${LXE_SECRETS_DIR}/org.freedesktop.secrets.service")

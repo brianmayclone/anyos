@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::kunit::TestContext;
+use crate::task::restriction::{Restriction, ADMINISTRATORS, LOW};
+
+pub(crate) fn who(ctx: &mut TestContext) {
+    let caller = |uid| Caller { uid, limited: false, locked: false };
+    let session = |uid: u16| 7 << 16 | uid as u32;
+    let fine = |account, uid| belongs(account, session(account), session(account), &caller(uid));
+    ctx.expect_true(fine(1001, 1001), "an account");
+    ctx.expect_true(fine(0, 0) && fine(0, users::linux_admin::UID), "root and its Linux programs");
+    ctx.expect_false(fine(1001, 1002), "a program that became another user");
+    ctx.expect_false(fine(1001, 0), "a program that became root");
+    ctx.expect_false(fine(1001, users::linux_admin::UID), "the Linux programs of root under another account");
+    ctx.expect_false(fine(900, 900) || fine(users::linux_admin::UID, users::linux_admin::UID), "numbers that are no person");
+    ctx.expect_false(belongs(1001, session(1001), session(1002), &caller(1001)), "another user is at the desktop");
+    ctx.expect_false(belongs(1001, session(1001), 8 << 16 | 1001, &caller(1001)), "a later sign-in");
+    ctx.expect_false(belongs(1001, 0, 0, &caller(1001)) || belongs(1001, 0, session(1001), &caller(1001)), "nobody was signed in");
+    for (limited, locked) in [(true, false), (false, true)] {
+        let caller = Caller { uid: 1001, limited, locked };
+        ctx.expect_false(belongs(1001, session(1001), session(1001), &caller), "a sandbox");
+    }
+
+    ctx.expect_true(identity(0, 0) == (users::linux_admin::UID, users::linux_admin::GID), "never root");
+    ctx.expect_true(identity(1001, 0) == (1001, 1001), "not in the group of the administrators");
+    ctx.expect_true(identity(1002, 1002) == (1002, 1002), "an ordinary account stays as it is");
+}
+
+pub(crate) fn rights(ctx: &mut TestContext) {
+    use crate::fs::permissions::{PERM_MODIFY, PERM_READ};
+    use crate::task::{capabilities::*, restriction::Caller};
+    let own = limits(Limits::NONE);
+    ctx.expect_true(own.command && own.process.denies(ADMINISTRATORS) && own.current.denies(ADMINISTRATORS), "an ordinary user");
+    ctx.expect_true(own.inherited().command, "for all that it starts");
+    let mut kept = own;
+    kept.replace(Limits::NONE);
+    ctx.expect_true(kept.command, "and for good");
+    let low = Limits { process: Restriction::new(0, None, LOW), ..Limits::NONE };
+    ctx.expect_true(limits(low).process == low.process.with(own.process), "never more than before");
+
+    let caps = of_thread(capabilities(CAP_ALL), &own);
+    ctx.expect_true(caps & CAP_SYSTEM != 0, "may ask about the computer");
+    ctx.expect_true(caps & (CAP_DEVICE | CAP_COMPOSITOR | CAP_DEBUG | CAP_HYPERVISOR | CAP_MANAGE_PERMS) == 0, "no rights over it");
+    ctx.expect_true(of_thread(CAP_ALL, &own) & CAP_DEVICE == 0, "whatever a loader gives");
+    let sandbox = Limits { current: Restriction::new(ADMINISTRATORS, None, LOW), ..Limits::NONE };
+    ctx.expect_true(of_thread(CAP_ALL, &sandbox) & CAP_SYSTEM == 0, "a sandbox stays one");
+
+    let user = Caller { uid: 1001, member: false };
+    let may = |owner, mode, needed| own.current.permits_file(user, owner, mode, needed);
+    ctx.expect_true(may(1001, 0xF00, PERM_MODIFY) && may(0, 0xF11, PERM_READ), "own files, and what all may read");
+    ctx.expect_false(may(0, 0xF11, PERM_MODIFY) || may(1002, 0xF00, PERM_READ), "nothing else");
+    let root = Caller { uid: 0, member: false };
+    ctx.expect_false(own.current.permits_file(root, 1002, 0xF00, PERM_READ), "the number 0 alone is worth nothing");
+}
+
+pub(crate) fn words(ctx: &mut TestContext) {
+    let line = |words: &[&str]| command_line(&words.iter().map(|word| String::from(*word)).collect::<Vec<_>>());
+    ctx.expect_true(line(&["sysinfo", "--power"]) == "sysinfo --power", "plain words");
+    ctx.expect_true(line(&["echo", "a b", "", "$HOME;x"]) == "echo 'a b' '' '$HOME;x'", "nothing is for a shell");
+    ctx.expect_true(line(&["echo", "it's"]) == "echo 'it'\"'\"'s'", "a quote");
+    ctx.expect_true(line(&["echo", "\\", "ü\n"]) == "echo '\\' 'ü\n'", "a backslash and a new line");
+
+    let program = |loaded: &str, args: &'static str| {
+        let (program, args) = linux_program(loaded, args);
+        (program, args)
+    };
+    let user = "/System/var/lxe/rootfs/usr/local/bin/lxe-user";
+    let bash = String::from("/System/var/lxe/rootfs/bin/bash");
+    ctx.expect_true(program(user, "/usr/local/bin/lxe-user /bin/bash") == (bash.clone(), ""), "behind the launcher");
+    ctx.expect_true(program(user, "/usr/local/bin/lxe-user /bin/bash -c evil x") == (bash.clone(), "-c evil x"), "its arguments count");
+    ctx.expect_true(program(&bash, "bash -l") == (bash.clone(), "-l"), "without the launcher");
+    ctx.expect_true(program(user, "/usr/local/bin/lxe-user bash").0 == user, "no path, no program");
+
+    let lasts = |path: &str| vfs::linux_software(&alloc::format!("{LINUX}{path}"));
+    ctx.expect_true(lasts("/bin/bash") && lasts("/usr/bin/node") && lasts("/opt/tool/run"), "only administrators change it");
+    ctx.expect_false(lasts("/home/lxe-1001/.local/bin/claude") || lasts("/tmp/bash") || lasts("/usr/../home/a"), "a user could change it");
+}
+
+extern "C" fn wait_long() {
+    loop {
+        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(60_000));
+    }
+}
+
+/// Ctrl+C has to end a command that waits, not only one that runs.
+pub(crate) fn signals(ctx: &mut TestContext) {
+    let call = |op, a, b| crate::syscall::handlers::commands::dispatch(op, a, b, || String::from("/"));
+    ctx.expect_true(call(0, 0, 0) == Err(13) && call(7, 0, 0) == Err(22), "no foreign program, and no such operation");
+    let tid = scheduler::spawn(wait_long, 100, "kunit/command");
+    scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(50));
+    ctx.expect_true(call(1, tid as u64, 2) == Err(3) && call(3, tid as u64, 0) == Err(3), "not a command of this program");
+    ctx.expect_false(scheduler::end_by_signal(tid, 17), "the end of a child ends nobody");
+    ctx.expect_true(scheduler::end_by_signal(tid, 2), "Ctrl+C");
+    let code = scheduler::waitpid(tid);
+    ctx.expect_true(code == 130, "the shell sees which signal it was");
+}

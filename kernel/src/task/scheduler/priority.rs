@@ -178,7 +178,7 @@ pub fn current_thread_capabilities() -> crate::task::capabilities::CapSet {
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
         let thread = &sched.threads[idx];
-        return crate::task::capabilities::within(thread.capabilities, thread.limits.current);
+        return crate::task::capabilities::of_thread(thread.capabilities, &thread.limits);
     }
     0
 }
@@ -741,6 +741,27 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     let sched = guard.as_ref().expect("LXE syscall outside scheduler");
     let idx = sched.current_idx(get_cpu_id()).expect("LXE syscall outside process");
     sched.threads[idx].linux_identity.clone()
+}
+
+/// Who started the calling program, see `commands`.
+pub(crate) fn current_starter() -> Option<alloc::sync::Arc<crate::task::commands::Starter>> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.starter().cloned()
+}
+
+/// Only for loaders, before the program runs.
+pub(crate) fn set_starter(tid: u32, starter: alloc::sync::Arc<crate::task::commands::Starter>) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
+        thread.linux_identity.set_starter(Some(starter));
+    }
+}
+
+/// Whether this thread is a command of a foreign program.
+pub(crate) fn current_is_command() -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.command)).unwrap_or(false)
 }
 
 /// The old flags of personality(2) of the calling thread.

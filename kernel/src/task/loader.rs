@@ -15,7 +15,7 @@ use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 
 mod root;
-pub(crate) use root::load_as_root;
+pub(crate) use root::{load_as_root, load_command};
 use root::{root_environment, Account};
 mod anyos;
 mod elf;
@@ -1430,6 +1430,7 @@ fn load_and_run_with_args_abi_stdio(
     // The permission boundary is at the .app bundle level — CLI tools and system services
     // inherit whatever their parent has (compositor children get CAP_ALL, etc.).
     let mut root = false;
+    let mut variables = None;
     let caps = if let Some(declared) = bundle_caps {
         use crate::task::capabilities::*;
         let system = crate::task::permissions::system_bundle(path);
@@ -1475,13 +1476,18 @@ fn load_and_run_with_args_abi_stdio(
         }
     };
     use crate::task::users::driver_visit;
-    let (caps, account) = match account {
+    let (caps, account) = match &account {
         None => (caps, None),
         Some(Account::Visit) => (driver_visit::capabilities(caps), Some((driver_visit::UID, driver_visit::GID))),
         Some(Account::Root { folder }) => {
             crate::task::scheduler::set_thread_cwd(tid, folder);
             root = true;
             (crate::task::capabilities::CAP_ALL, Some((0, 0)))
+        }
+        Some(Account::Command(command)) => {
+            crate::task::scheduler::set_thread_cwd(tid, command.cwd);
+            variables = Some(command.environment);
+            (crate::task::commands::capabilities(caps), Some((command.uid, command.gid)))
         }
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
@@ -1494,6 +1500,10 @@ fn load_and_run_with_args_abi_stdio(
     // Inherit uid/gid from parent thread (processes start with same identity)
     let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
+    if variables.is_some() {
+        let own = crate::task::scheduler::thread_limits(tid).unwrap_or(crate::task::restriction::Limits::NONE);
+        crate::task::scheduler::install_limits(tid, crate::task::commands::limits(own));
+    }
 
     let fmt = if is_elf(&data) { "elf64" } else { "flat" };
     crate::serial_verbose_println!(
@@ -1512,7 +1522,13 @@ fn load_and_run_with_args_abi_stdio(
         files.install(tid);
     }
 
-    if root { root_environment(pd_phys) } else { inherit_environment(pd_phys) }
+    if root {
+        root_environment(pd_phys);
+    } else if let Some(variables) = variables {
+        variables.iter().for_each(|(name, value)| crate::task::env::set(pd_phys.as_u64(), name, value));
+    } else {
+        inherit_environment(pd_phys);
+    }
 
     // All setup complete (CR3, pending data, args, CWD, environment, caps). Now make the thread runnable.
     crate::task::scheduler::wake_thread(tid);

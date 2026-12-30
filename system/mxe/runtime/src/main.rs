@@ -7,6 +7,7 @@
 #![no_main]
 #![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
 
+mod aos;
 mod heap;
 mod arm64;
 mod code_key;
@@ -82,6 +83,9 @@ unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
         args[0] = name;
     }
     let args: Vec<CString> = args.into_iter().map(|a| a.to_owned()).collect();
+    if path.as_bytes() == aos::PROGRAM.to_bytes() {
+        aos::run(&args[1..]);
+    }
 
     sys::init();
     // The arguments lie at the upper end of the first stack.

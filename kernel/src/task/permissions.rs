@@ -128,6 +128,12 @@ pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet
     }
 }
 
+/// The user lets this program start commands of anyOS from now on.
+pub(crate) fn allow_commands(uid: u16, app_id: &str) -> bool {
+    let granted = read_stored_perms(uid, app_id).unwrap_or(0);
+    write_stored_perms(uid, app_id, granted | super::commands::CAP_COMMANDS, super::commands::CAP_COMMANDS)
+}
+
 /// Delete stored permissions for (uid, app_id). Returns `true` if the file was deleted.
 pub fn delete_stored_perms(uid: u16, app_id: &str) -> bool {
     let _internal = vfs::enter::Internal::begin();

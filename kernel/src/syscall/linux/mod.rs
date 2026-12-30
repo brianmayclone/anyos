@@ -42,6 +42,7 @@ pub(crate) use user_folders::in_program;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;
+pub(crate) mod commands;
 mod path;
 #[cfg(target_arch = "x86_64")]
 mod picture_memory;
@@ -581,6 +582,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         0x4159_564e => venus::dispatch([a1, a2, a3, a4, a5, a6]),
         0x4159_5653 => vulkan_service::dispatch([a1, a2, a3, a4, a5, a6]),
+        0x4159_434d => commands::dispatch(a1, a2, a3),
         0x4159_4750 => match a1 {
             0 => (handlers::sys_gpu_compute(0, 0, 0, 0, 0) & libgpu_abi::GPU_COMPUTE_GRID) as u64,
             op if op == libgpu_abi::GPU_COMPUTE_INFO as u64 => {

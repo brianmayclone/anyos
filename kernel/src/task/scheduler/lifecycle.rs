@@ -1295,7 +1295,7 @@ fn terminate_windows(code: u32, find: impl FnOnce(&super::Scheduler) -> Option<u
 
 /// Force a native task exit and cascade to its descendants.
 pub fn kill_thread(tid: u32) -> u32 {
-    end_thread(tid, None, || SCHEDULER.lock())
+    end_thread(tid, KILLED, None, || SCHEDULER.lock())
 }
 
 /// No user thread but the caller runs any more. For the way to power off,
@@ -1329,17 +1329,31 @@ pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
         // thread may also rely on its files being closed.
         cleanup_thread_resources(tid);
         close_windows_files(tid);
-        return end_thread(tid, None, || lock_without_abrupt_children(tid));
+        return end_thread(tid, KILLED, None, || lock_without_abrupt_children(tid));
     }
-    end_thread(tid, crate::fs::vfs::calm(), || SCHEDULER.lock())
+    end_thread(tid, KILLED, crate::fs::vfs::calm(), || SCHEDULER.lock())
 }
+
+/// What a signal does to another native program that does not handle it, also
+/// while that waits for time or input. False if it does not end the program.
+pub(crate) fn end_by_signal(tid: u32, sig: u32) -> bool {
+    use crate::ipc::signal::{SignalState, SIG_DFL};
+    let ends = SignalState::default_is_terminate(sig)
+        && SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(tid)).is_some_and(|thread| {
+            !thread.abi.is_linux() && thread.signals.get_handler(sig) == SIG_DFL
+        });
+    ends && end_thread(tid, 128 + sig, crate::fs::vfs::calm(), || SCHEDULER.lock()) != u32::MAX
+}
+
+/// Exit code of a program that was ended from outside
+const KILLED: u32 = u32::MAX - 1;
 
 fn end_thread(
     tid: u32,
+    code: u32,
     calm: Option<crate::fs::vfs::Calm>,
     lock: impl FnOnce() -> SpinlockGuard<'static, Option<super::Scheduler>>,
 ) -> u32 {
-    let code = u32::MAX - 1;
     if tid == 0 {
         return u32::MAX;
     }

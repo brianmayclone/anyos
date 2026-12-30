@@ -23,6 +23,9 @@ pub enum Action {
     DriverVisit = 10,
     /// Set up LXE and install the program that needs it.
     LinuxSetup = 11,
+    /// A foreign program wants to start commands with `aos`. Only the kernel
+    /// asks this. The answer is `Prompt::permit` and needs no password.
+    Commands = 13,
     /// Run one program as root, see `run_as_admin`. Never asked for with `request`.
     RunAsAdmin = 12,
 }
@@ -30,6 +33,8 @@ pub enum Action {
 const WAIT: u32 = 1;
 const ALLOWED: u32 = 2;
 const BUSY: u32 = 4;
+/// As `Subject` in the kernel
+const SUBJECT: usize = 128;
 
 fn call(op: u64, arg: u32, ptr: u64) -> u32 {
     syscall3(SYS_AUTHORIZE, op, arg as u64, ptr)
@@ -110,7 +115,7 @@ pub struct Prompt {
     pub action: Action,
     pub requester: u32,
     pub system_image: u32,
-    subject: [u8; 64],
+    subject: [u8; SUBJECT],
 }
 
 impl Prompt {
@@ -131,10 +136,11 @@ impl Prompt {
             9 => Action::Applications,
             10 => Action::DriverVisit,
             11 => Action::LinuxSetup,
+            13 => Action::Commands,
             12 => Action::RunAsAdmin,
             _ => return None,
         };
-        let mut subject = [0u8; 64];
+        let mut subject = [0u8; SUBJECT];
         call(7, data[0], subject.as_mut_ptr() as u64);
         Some(Self {
             id: data[0],
@@ -147,7 +153,7 @@ impl Prompt {
 
     /// What the question is about, checked by the kernel.
     pub fn subject(&self) -> &str {
-        let end = self.subject.iter().position(|&b| b == 0).unwrap_or(64);
+        let end = self.subject.iter().position(|&b| b == 0).unwrap_or(SUBJECT);
         core::str::from_utf8(&self.subject[..end]).unwrap_or("")
     }
 
@@ -163,6 +169,17 @@ impl Prompt {
 
     pub fn cancel(self) {
         call(5, self.id, 0);
+    }
+
+    /// Whether `Commands` can be answered for good. The program is one that only
+    /// administrators can change.
+    pub fn may_last(&self) -> bool {
+        self.action == Action::Commands && self.system_image == 1
+    }
+
+    /// Yes to `Commands`, for this start of the program or for good.
+    pub fn permit(self, always: bool) {
+        call(9, self.id, 1 + always as u64);
     }
 
     /// The compositor retains the account name and clears the password on

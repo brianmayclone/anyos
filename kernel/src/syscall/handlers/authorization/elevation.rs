@@ -12,9 +12,9 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 /// Never an action of `SYS_AUTHORIZE`: only the calls here ask for it.
 pub(super) const ELEVATE: u32 = 12;
 /// Too many wrong passwords
-const LATER: u32 = 5;
+pub(crate) const LATER: u32 = 5;
 /// sudo is to run a program that others can change
-const OPEN_PLACE: u32 = 6;
+pub(crate) const OPEN_PLACE: u32 = 6;
 /// The program and its arguments
 const MAX_TEXT: usize = 4096;
 
@@ -138,7 +138,7 @@ pub fn sys_run_as_admin(op: u32, ptr: u64, len: u32) -> u32 {
             ask(owner, owner.uid == 0, &text, core::str::from_utf8(&buf[..n]).unwrap_or(""))
         }
         2 => state(owner),
-        3 => start(owner, crate::task::loader::SpawnStdio::of_caller).unwrap_or(0),
+        3 => start(owner, crate::task::loader::SpawnStdio::of_caller, None).unwrap_or(0),
         4 => {
             take(owner, |_| true);
             0
@@ -168,28 +168,23 @@ fn foreign() -> Option<Owner> {
 }
 
 /// For `aos sudo`. `folder` is the one of the caller as anyOS names it.
-#[allow(dead_code)]
 pub(crate) fn foreign_ask(text: &[u8], folder: &str) -> u32 {
     foreign().map_or(DENIED, |owner| ask(owner, false, text, folder))
 }
 
-#[allow(dead_code)]
 pub(crate) fn foreign_state() -> u32 {
     foreign().map_or(DENIED, state)
 }
 
-#[allow(dead_code)]
 pub(crate) fn foreign_withdraw() {
     if let Some(owner) = foreign() {
         take(owner, |_| true);
     }
 }
 
-/// `streams` belong to the caller, and what holds them open lives until the
-/// program has them.
-#[allow(dead_code)]
-pub(crate) fn foreign_start<H>(streams: impl FnOnce() -> (SpawnStdio, H)) -> Option<u32> {
-    start(foreign()?, streams)
+/// `files` are the input, output and errors of the caller.
+pub(crate) fn foreign_start(stdio: SpawnStdio, files: scheduler::InheritedFiles) -> Option<u32> {
+    start(foreign()?, || (stdio, None::<()>), Some(files))
 }
 
 fn ask(owner: Owner, agreed: bool, text: &[u8], cwd: &str) -> u32 {
@@ -215,7 +210,7 @@ fn ask(owner: Owner, agreed: bool, text: &[u8], cwd: &str) -> u32 {
     let mut q = QUEUE.lock();
     let (session, now) = (owner.session, monotonic_ms());
     q.slots.iter_mut().filter(|slot| slot.is_some_and(|r| !r.live(session, now))).for_each(|slot| *slot = None);
-    let state = enqueue(&mut q, owner, ELEVATE, 0, [0; 64], [0; 32]);
+    let state = enqueue(&mut q, owner, ELEVATE, 0, NO_SUBJECT, [0; 32]);
     let Some(r) = q.slots.iter_mut().flatten().find(|r| r.owner == owner && r.action == ELEVATE) else { return state };
     if agreed { r.state = ALLOWED; }
     let (id, state) = (r.id, r.state);
@@ -245,12 +240,12 @@ fn take(owner: Owner, wanted: impl Fn(&Request) -> bool) -> Option<Arc<Command>>
 }
 
 /// An answer is good for one start, whether it works or not.
-fn start<H>(owner: Owner, streams: impl FnOnce() -> (SpawnStdio, H)) -> Option<u32> {
+fn start<H>(owner: Owner, streams: impl FnOnce() -> (SpawnStdio, H), files: Option<scheduler::InheritedFiles>) -> Option<u32> {
     let now = monotonic_ms();
     let command = take(owner, |r| r.state == ALLOWED && r.live(owner.session, now))?;
     let (stdio, _held) = streams();
     let name = command.program.rsplit('/').next()?;
-    match crate::task::loader::load_as_root(command.program, name, &command.args, &command.folder, stdio) {
+    match crate::task::loader::load_as_root(command.program, name, &command.args, &command.folder, stdio, files) {
         Ok(tid) => Some(tid),
         Err(e) => {
             crate::serial_println!("run as administrator: {} does not start: {}", command.program, e);

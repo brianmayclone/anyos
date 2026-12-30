@@ -2,7 +2,7 @@
 //! keys on as they are; the line, its history and Ctrl+C are handled here. A
 //! new size arrives between the keys, as `ESC [ 8 ; rows ; columns t`.
 use anyos_std::{format, fs, ipc, process, String, Vec};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use libshellcommon::{
     interpreter::{AppBuiltins, ShellOutput, ShellState},
     CompletionResult,
@@ -15,6 +15,9 @@ fn size() -> (usize, usize) {
     let packed = SIZE.load(Ordering::Relaxed) as usize;
     (packed >> 16, packed & 0xffff)
 }
+
+/// The terminal belongs to this shell. Then the kernel knows its size.
+static OWN: AtomicBool = AtomicBool::new(false);
 
 pub fn active() -> bool {
     size().0 != 0
@@ -60,6 +63,12 @@ fn typed() -> Option<(Vec<u8>, bool)> {
     };
     let mut keys = Vec::from(&buf[..n]);
     let mut resized = false;
+    if n == 0 && OWN.load(Ordering::Relaxed) {
+        let before = size();
+        let (columns, rows) = ipc::terminal_keys(true)?;
+        set_size(columns, rows);
+        resized = size() != before;
+    }
     let mut at = 0;
     while at < keys.len() {
         if let Some((columns, rows, length)) = size_message(&keys[at..]) {
@@ -194,6 +203,18 @@ fn move_word(state: &mut ShellState, right: bool) {
         }
     }
     state.line.cursor = at;
+}
+
+/// The shell in the terminal of this program, which goes back to whole lines
+/// when the shell ends.
+pub fn run_here(state: &mut ShellState) -> u32 {
+    let (columns, rows) = ipc::terminal_keys(true).unwrap_or((80, 24));
+    OWN.store(true, Ordering::Relaxed);
+    let status = run(state, &format!("{columns} {rows}"));
+    write("\n");
+    fs::set_fd_nonblock(0, false);
+    ipc::terminal_keys(false);
+    status
 }
 
 pub fn run(state: &mut ShellState, given: &str) -> u32 {

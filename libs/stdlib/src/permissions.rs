@@ -49,6 +49,10 @@ pub fn perm_list(buf: &mut [u8]) -> u32 {
     syscall2(SYS_PERM_LIST, buf.as_mut_ptr() as u64, buf.len() as u64)
 }
 
+/// The user lets this program of Linux, Windows or macOS start commands of anyOS,
+/// see `Action::Commands`. Not one of the capabilities that an app declares.
+pub const COMMANDS: u32 = 1 << 18;
+
 /// Delete stored permissions for an app (caller's uid).
 /// Returns true on success.
 pub fn perm_delete(app_id: &str) -> bool {

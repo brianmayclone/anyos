@@ -569,7 +569,8 @@ impl Pty {
 
     fn lflag(&self) -> u32 {
         let off = if self.keys_for.is_some() { ICANON | ECHO } else { 0 };
-        self.termios.lflag & !off
+        let signals = if self.native_keys() { ISIG } else { 0 };
+        self.termios.lflag & !(off | signals)
     }
 
     fn pump_master_input(&mut self) {
@@ -647,7 +648,7 @@ impl Pty {
             }
             return true;
         }
-        if !self.signals || self.termios.lflag & ISIG == 0 || byte == 0 {
+        if !self.signals || self.lflag() & ISIG == 0 || byte == 0 {
             return false;
         }
         let Some((_, sig)) = [(cc[0], SIGINT), (cc[1], SIGQUIT), (cc[10], SIGTSTP)]
@@ -664,12 +665,16 @@ impl Pty {
         true
     }
 
+    /// A program of anyOS reads single keys, and Ctrl+C is one of them.
+    fn native_keys(&self) -> bool {
+        self.keys_for.is_some_and(|tid| self.windows.iter().all(|(pid, _)| *pid != tid))
+    }
+
     /// Ctrl+C is an event for the Windows programs, unless one of them or
     /// another program reads it as a key.
     fn interrupts_windows(&self) -> bool {
-        let native = self.keys_for.is_some_and(|tid| self.windows.iter().all(|(pid, _)| *pid != tid));
         let linux = self.signals && self.termios.lflag & ISIG == 0;
-        !self.windows.is_empty() && !native && !linux && self.windows.iter().all(|(_, keys)| !keys)
+        !self.windows.is_empty() && !self.native_keys() && !linux && self.windows.iter().all(|(_, keys)| !keys)
     }
 
     fn windows_programs(&self) -> Vec<u32> {

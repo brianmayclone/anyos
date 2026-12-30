@@ -475,6 +475,16 @@ fn build_graphics() {
         .args(["/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/timestamp:0",
                "/out:wxemanaged.exe", "managed_host.obj", "kernel32.lib"])
         .status().expect("linking managed startup").success());
+    println!("cargo:rerun-if-changed=win32/aos.c");
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
+               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror", "-c", "win32/aos.c", "-o"])
+        .arg(dir.join("aos.obj"))
+        .status().expect("compiling aos").success());
+    assert!(Command::new(&linker).current_dir(&dir)
+        .args(["/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/timestamp:0",
+               "/out:aos.exe", "aos.obj", "kernel32.lib"])
+        .status().expect("linking aos").success());
     println!("cargo:rerun-if-changed=schtasks.asm");
     assert!(Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
         .args(["-f", "win64", "schtasks.asm", "-o"])

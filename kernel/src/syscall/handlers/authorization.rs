@@ -26,10 +26,10 @@ pub(super) fn monotonic_ms() -> u64 {
 
 const PENDING_MS: u64 = 90_000;
 const ACTIVE_MS: u64 = 600_000;
-const WAIT: u32 = 1;
-const ALLOWED: u32 = 2;
+pub(crate) const WAIT: u32 = 1;
+pub(crate) const ALLOWED: u32 = 2;
 const DENIED: u32 = 3;
-const BUSY: u32 = 4;
+pub(crate) const BUSY: u32 = 4;
 pub(crate) const LINUX_RUNTIME: u32 = 1;
 pub(crate) const WINDOWS_RUNTIME: u32 = 2;
 /// Drivers that the owner of the computer built. They run in the kernel, so
@@ -51,7 +51,11 @@ const DRIVERCTL: u32 = 13;
 const LINUX_TOOLS: [u32; 3] = [1, 2, 4];
 const WINDOWS_TOOL: u32 = 5;
 /// What the question is about, a text that ends with 0.
-type Subject = [u8; 64];
+type Subject = [u8; 128];
+const NO_SUBJECT: Subject = [0; 128];
+/// A foreign program wants to start commands of anyOS, see `task::commands`.
+/// Only the kernel asks this, and the answer needs no password.
+const COMMANDS: u32 = 13;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Owner {
@@ -135,8 +139,9 @@ pub(super) fn existing_right() -> bool {
     if users::windows_setup::is_current() {
         return false;
     }
-    let uid = scheduler::current_thread_uid();
-    uid == 0 || administrator(uid, scheduler::current_thread_gid())
+    let (uid, gid, limits) = scheduler::current_thread_credentials();
+    // Rights that a program has given up do not come back here.
+    administrator(uid, gid) && !limits.denies(crate::task::restriction::ADMINISTRATORS)
 }
 
 /// Whether nobody has to be asked.
@@ -145,7 +150,7 @@ fn unasked(action: u32) -> bool {
         return false;
     }
     if scope(action) == OWN_DRIVERS {
-        return scheduler::current_thread_uid() == 0;
+        return scheduler::current_thread_uid() == 0 && existing_right();
     }
     existing_right()
 }
@@ -282,7 +287,7 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     };
     let now = monotonic_ms();
     let image = scheduler::current_system_image();
-    let mut subject: Subject = [0; 64];
+    let mut subject: Subject = NO_SUBJECT;
     if arg == DRIVER_VISIT && image != DRIVER_ASSISTANCE {
         return DENIED;
     }
@@ -372,7 +377,7 @@ fn enqueue(q: &mut Queue, owner: Owner, action: u32, image: u32, subject: Subjec
 #[cfg(feature = "kept-drivers")]
 pub(crate) fn keep_drivers(question: &str, about: [u8; 32]) -> u32 {
     let Some(owner) = Owner::visit() else { return DENIED };
-    let mut subject: Subject = [0; 64];
+    let mut subject: Subject = NO_SUBJECT;
     match subject.get_mut(..question.len()) {
         Some(place) if (1..64).contains(&question.len()) => place.copy_from_slice(question.as_bytes()),
         _ => return DENIED,
@@ -414,6 +419,69 @@ pub(crate) fn drivers_may_stay(question: &str, about: &[u8; 32]) -> bool {
     allowed
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Answer {
+    Waiting,
+    Once,
+    Always,
+    No,
+}
+
+/// Asks the user of `session` whether the program `start` may start commands.
+/// Later calls tell how it stands. The question goes when its thread does.
+pub(crate) fn ask_commands(start: u64, uid: u16, session: u32, always: bool, question: &str) -> Answer {
+    let Some(owner) = commands_owner(uid, session) else { return Answer::No };
+    let mut subject = NO_SUBJECT;
+    let mut end = question.len().min(subject.len() - 1);
+    while !question.is_char_boundary(end) {
+        end -= 1;
+    }
+    subject[..end].copy_from_slice(&question.as_bytes()[..end]);
+    let mut about = [0; 32];
+    about[..8].copy_from_slice(&start.to_le_bytes());
+    let now = monotonic_ms();
+    let mut q = QUEUE.lock();
+    for slot in &mut q.slots {
+        let Some(r) = slot else { continue };
+        if !r.live(session, now) {
+            *slot = None;
+        } else if r.owner == owner && r.action == COMMANDS {
+            // An ended program had the same numbers.
+            if r.about[..8] != about[..8] {
+                *slot = None;
+                continue;
+            }
+            let answer = match r.state {
+                WAIT => return Answer::Waiting,
+                ALLOWED if r.about[8] == 2 && always => Answer::Always,
+                ALLOWED => Answer::Once,
+                _ => Answer::No,
+            };
+            *slot = None;
+            return answer;
+        }
+    }
+    match enqueue(&mut q, owner, COMMANDS, always as u32, subject, about) {
+        WAIT | BUSY => Answer::Waiting,
+        _ => Answer::No,
+    }
+}
+
+/// Another process of the same program has the answer already.
+pub(crate) fn forget_commands(uid: u16, session: u32) {
+    let Some(owner) = commands_owner(uid, session) else { return };
+    for slot in &mut QUEUE.lock().slots {
+        if slot.is_some_and(|r| r.owner == owner && r.action == COMMANDS) {
+            *slot = None;
+        }
+    }
+}
+
+fn commands_owner(uid: u16, session: u32) -> Option<Owner> {
+    let address_space = scheduler::current_thread_page_directory()?.as_u64();
+    Some(Owner { tid: scheduler::current_tid(), address_space, uid, session })
+}
+
 fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     let session = sys_desktop_session(0);
     let now = monotonic_ms();
@@ -452,7 +520,10 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     if op == 8 {
         return if request.action == elevation::ELEVATE { elevation::shown(request.id, request.owner.uid, ptr) } else { 0 };
     }
-    if !matches!(op, 5 | 6) {
+    // A password answers no question about commands, and no other question
+    // goes without one.
+    let commands = request.action == COMMANDS;
+    if !matches!((op, ptr, commands), (5, ..) | (6, _, false) | (9, 1 | 2, true)) {
         return 0;
     }
     // Other open questions do not offer further tries.
@@ -462,6 +533,7 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     // Never hold the queue lock over a user copy, password hash or scheduler request.
     let answers = if op == 6 { authenticate(ptr) } else { None };
     let verified = match answers {
+        _ if op == 9 => true,
         Some(uid) if request.action == elevation::ELEVATE => elevation::accepted(request.owner.uid, uid),
         found => found.is_some(),
     };
@@ -479,6 +551,9 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     if verified {
         r.state = ALLOWED;
         r.since = now;
+        if commands {
+            r.about[8] = ptr as u8;
+        }
     } else {
         r.failures += 1;
         if op == 5 || r.failures >= 3 {

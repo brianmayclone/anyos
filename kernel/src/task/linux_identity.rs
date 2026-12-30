@@ -327,6 +327,7 @@ pub struct LinuxIdentity {
     launch: u64,
     /// Started by the tools of LXE for root, see `users::linux_admin`.
     administrator: bool,
+    starter: Option<Arc<super::commands::Starter>>,
 }
 
 impl LinuxIdentity {
@@ -358,6 +359,7 @@ impl LinuxIdentity {
             desktop: 0,
             launch: 0,
             administrator: false,
+            starter: None,
         }
     }
 
@@ -387,6 +389,22 @@ impl LinuxIdentity {
     pub(crate) fn leave_desktop(&mut self) {
         self.desktop = 0;
         self.administrator = false;
+        self.starter = None;
+    }
+
+    /// Who started this program and its forebears, see `commands`. Programs of
+    /// Windows and macOS have it as well.
+    pub(crate) fn starter(&self) -> Option<&Arc<super::commands::Starter>> {
+        self.starter.as_ref()
+    }
+
+    pub(crate) fn set_starter(&mut self, starter: Option<Arc<super::commands::Starter>>) {
+        self.starter = starter;
+    }
+
+    /// Whether the program gave rights away to run something it does not trust.
+    pub(crate) fn locked_in(&self) -> bool {
+        self.scope.is_some() || self.filters.is_some() || self.confined.is_some() || self.sealed()
     }
 
     pub fn launch(&self) -> u64 {
@@ -486,6 +504,7 @@ impl LinuxIdentity {
             desktop: 0,
             launch: self.launch,
             administrator: false,
+            starter: None,
         })
     }
 

@@ -70,6 +70,9 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
     let errno = unsafe { *libc::__errno_location() };
     let tool = &name[folder.len()..];
     let found = own(name).or_else(|| {
+        if tool == b"aos" {
+            return Some(crate::aos::PROGRAM.to_owned()).filter(|p| exists(p));
+        }
         let program: &[u8] = if SHELLS.contains(&tool) { b"/bin/sh" } else if !folder.ends_with(b"sbin/") && TOOLS.contains(&tool) { b"/usr/bin/toybox" } else { return None };
         own(program)
     });
