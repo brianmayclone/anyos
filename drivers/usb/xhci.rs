@@ -1587,7 +1587,7 @@ fn poll_controller(index: usize, boot: bool) {
         }
         let host = talk::Host::of(&guard, index);
         let ctrl = &mut guard.hosts[index];
-        if ctrl.attend().is_err() || ctrl.collect_disabled().is_err() {
+        if ctrl.attend().is_err() || ctrl.collect_disabled().is_err() || ctrl.check_abandoned().is_err() {
             return;
         }
         (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed, ctrl.commands.waiters())

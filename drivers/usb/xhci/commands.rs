@@ -44,6 +44,7 @@ pub(super) struct Commands {
     open: [Option<Open>; ROOM],
     number: u32,
     stopped: Option<u64>,
+    abandoned: Option<(Ticket, u64)>,
 }
 
 impl Commands {
@@ -104,6 +105,26 @@ impl Commands {
     pub(super) fn running(&self) -> Option<Ticket> {
         let open = self.open.iter().flatten().filter(|o| o.answer.is_none());
         open.map(|o| o.ticket).max_by_key(|t| self.number.wrapping_sub(t.number))
+    }
+
+    /// The caller normally enforces the deadline. Once it is gone, time
+    /// only the command at the head, not commands still waiting behind it.
+    pub(super) fn abandoned_timeout(&mut self, clock: impl FnOnce() -> u64, limit: u64) -> bool {
+        let head = self.running().filter(|ticket| {
+            self.open.iter().flatten().any(|o| o.ticket == *ticket && o.left)
+        });
+        let Some(ticket) = head else {
+            self.abandoned = None;
+            return false;
+        };
+        let now = clock();
+        if let Some((old, since)) = self.abandoned {
+            if old == ticket {
+                return now.saturating_sub(since) >= limit;
+            }
+        }
+        self.abandoned = Some((ticket, now));
+        false
     }
 
     /// Before a stop, as an older report about one says nothing about this one

@@ -223,3 +223,41 @@ fn stale_waiter_snapshot_cannot_finish_a_reused_entry() {
     table.expect(RING, 0).unwrap();
     assert!(table.waiters().iter().all(Option::is_none));
 }
+
+#[test]
+fn a_full_table_without_waiters_can_still_abort_the_stuck_head() {
+    let mut table = Commands::default();
+    let mut ctrl = Controller::new();
+    ctrl.stuck = Some(RING);
+    for owner in 1..=8 {
+        let ticket = table.expect(ctrl.end, owner).unwrap();
+        ctrl.end = after(ctrl.end);
+        assert!(table.finish(ticket).is_none());
+    }
+    assert!(table.expect(ctrl.end, 9).is_none());
+    assert!(!table.abandoned_timeout(|| 5, 5000));
+    assert!(!table.abandoned_timeout(|| 5004, 5000));
+    assert!(table.abandoned_timeout(|| 5005, 5000));
+    assert!(ctrl.abort(&mut table));
+    ctrl.doorbell(&mut table);
+    assert!(!table.abandoned_timeout(|| 90000, 5000));
+    assert!(table.expect(ctrl.end, 9).is_some());
+}
+
+#[test]
+fn an_abandoned_deadline_never_applies_to_the_next_command() {
+    let mut table = Commands::default();
+    let old = table.expect(RING, 1).unwrap();
+    let next = table.expect(after(RING), 2).unwrap();
+    table.finish(old);
+    assert!(!table.abandoned_timeout(|| 100, 5000));
+    table.complete(RING, SUCCESS, 3);
+    assert!(!table.abandoned_timeout(|| 5100, 5000));
+    table.finish(next);
+    assert!(!table.abandoned_timeout(|| 5200, 5000));
+    assert!(table.abandoned_timeout(|| 10200, 5000));
+    table.complete(next.entry, SUCCESS, 4);
+    let reused = table.expect(next.entry, 2).unwrap();
+    table.finish(reused);
+    assert!(!table.abandoned_timeout(|| 20000, 5000));
+}

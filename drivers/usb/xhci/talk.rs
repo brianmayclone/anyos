@@ -276,6 +276,14 @@ impl XhciController {
         if self.halted { Err(HALTED) } else { Ok(()) }
     }
 
+    /// Keep a full command ring recoverable even if every waiter has left.
+    pub(super) fn check_abandoned(&mut self) -> ResultHC<()> {
+        if self.abort.is_none() && self.commands.abandoned_timeout(now, COMMAND_MS) {
+            self.take_back(COMMAND_MS);
+        }
+        if self.halted { Err(HALTED) } else { Ok(()) }
+    }
+
     /// Hand out what the controller reported, and end an abort.
     pub(super) fn tend(&mut self) {
         // Read before the reports: they arrive before the ring stands still.
