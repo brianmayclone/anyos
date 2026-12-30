@@ -303,6 +303,8 @@ run on physical hardware.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
+The [Win64 WebView2 test](wxe/dlls.md#local-webview2-test) passed on clean 0.6.9171 and with the 0.6.9436 kernel and updated WXE. The private Microsoft fixed runtime 159.0.4402.72 exchanged JavaScript messages and handled a local redirect and a 404 response. The test did not use an account or exercise Word.
+
 On anyOS 0.6.8375 a [path lookup starting with one character](wxe/dlls.md#truncated-executable-paths) returned an empty path when retrying only on error 122 with GetModuleFileNameW in both widths and GetModuleFileNameA in PE32+. Retrying on a full buffer returned the complete path in all four cases (#2605).
 For [explicit module handles](wxe/dlls.md#executable-and-kernel32-handles),
 PE32 reported error 122 on every truncated kernel32 path in both APIs

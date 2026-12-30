@@ -2003,6 +2003,43 @@ On the clean 0.6.9171 guest both probes exited with 30 using WXE from
 control. It does not test a sign-in or restore an already accepted
 WebView2 navigation.
 
+### Local WebView2 test
+
+The [Win64 probe](../../tests/compat/windows_webview2.c) opens a fixed
+version of the Microsoft runtime through its loader. It checks the source
+of both script messages, exchanges `ready`, `ping` and `pong`, and verifies
+the final addresses, titles and HTTP status codes. The guest can reach
+only the local test server through the forwarded port. Supply a private
+copy of the x64 runtime and loader. Keep both out of the system image.
+
+```sh
+python3 tests/compat/windows_webview2.py --nvme --output "$NEW_DIRECTORY" \
+  --runtime "$RUNTIME" --loader "$LOADER"
+```
+
+The runner uses the clean shared base. To test a different build, supply
+its matching `--kernel` (ELF), `--wxe` and `--wxeui`. A mixed run with
+the old kernel and newer WXE ended at controller creation with
+`0x80070002` before the browser process started. The newer WXE sends
+a command-line flag that the old kernel rejects.
+
+On 30 December 2026 the probe passed on clean 0.6.9171 (`a71286e53c96`)
+and again on that base with the 0.6.9436 kernel, wxeui and WXE with the
+local error handling changes. Runtime 159.0.4402.72 loaded the first
+page, exchanged messages, followed a 302 to a second page and showed
+the title of the 404 response. Both processes exited with 0.
+
+The [WebBrowser control probe](../../tests/compat/windows_webpage.c)
+uses runtime discovery instead. In separate tests on both guest configurations,
+copying the fixed runtime alone left the control without a registered
+folder. It reported `0x800c000d` before any HTTP request. Setting the
+`*` string under `HKCU\Software\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder`
+to the fixed version directory in the temporary guest let the same probe
+load the page, handle the custom scheme redirect, report 404 and submit
+the form. The probe used the isolated server address `10.0.2.100:8795`.
+Neither probe establishes why Word's Account → Sign in dialog failed
+in [#2215](https://github.com/brianmayclone/anyos/issues/2215).
+
 ### WebBrowser clipping
 
 The embedded window covers the intersection of the object and clip rectangles.
