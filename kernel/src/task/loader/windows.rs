@@ -2429,11 +2429,16 @@ fn protect_mapped_page_range(
     Ok(())
 }
 
+/// Windows maps the pages that the virtual size fills and leaves the rest of
+/// the file alone. Installers keep their package in there, far larger than the
+/// image. Without a virtual size, the size in the file counts.
 fn parse_section(data: &[u8], off: usize) -> Result<PeSection, &'static str> {
+    let virtual_size = read_u32(data, off + 8)?;
+    let mapped = if virtual_size == 0 { u32::MAX } else { virtual_size.checked_next_multiple_of(4096).unwrap_or(u32::MAX) };
     Ok(PeSection {
-        virtual_size: read_u32(data, off + 8)?,
+        virtual_size,
         virtual_address: read_u32(data, off + 12)?,
-        raw_size: read_u32(data, off + 16)?,
+        raw_size: read_u32(data, off + 16)?.min(mapped),
         raw_ptr: read_u32(data, off + 20)?,
         characteristics: read_u32(data, off + 36)?,
     })
