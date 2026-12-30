@@ -18,6 +18,7 @@ libzip_client = { path = "../libzip_client" }
 
 [features]
 default = []
+msi-snapshot-trace = []
 host = ["libanyui_client/host", "anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libhttps/host", "libtls/host", "libzip_client/host"]
 
 [lib]

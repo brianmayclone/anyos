@@ -395,6 +395,17 @@ the first snapshot. Omitting a previously set key in this control yields
 The omission tests the worker protocol. It does not show that a real
 session drops earlier overrides.
 
+For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
+to the Cargo build of `wxe`. This feature is off by default. After the
+live prefix completes with at least one successful action reply, the
+worker inspects the last reply before merging overrides. It reports up
+to 32 positive sequence rows of type 3137 with zero ExtendedType and a
+single private property as the condition. Each line contains the number
+of successful action replies, the sequence position and one of `missing`,
+`empty` or `set`. These lines omit property names and values. The count
+includes standard actions. The report describes overrides only, so a
+missing override may still have a default in the Property table.
+
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.

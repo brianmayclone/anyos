@@ -1,6 +1,8 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
 mod upgrade;
+mod snapshot;
+use snapshot::decode_changes;
 use super::scratch::{Scratch, View, PULL};
 use super::staged::cache_name;
 use super::transaction::{check, read, Input, Mode, RECEIPT};
@@ -401,6 +403,8 @@ fn run_early(
     }
     let mut initial = options.session_input();
     let mut changes = super::options::Options::default();
+    #[cfg(feature = "msi-snapshot-trace")]
+    let mut replies = 0usize;
     let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
@@ -415,6 +419,8 @@ fn run_early(
             continue;
         }
         changes = immediate_call(name, &initial)?;
+        #[cfg(feature = "msi-snapshot-trace")]
+        { replies += 1; }
         options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();
     }
@@ -439,6 +445,8 @@ fn run_early(
         if let Some(live) = options.late_location.as_mut().filter(|l| l.action == step.name) {
             live.observed = changes.get("ARPINSTALLLOCATION").map(String::from);
         }
+        #[cfg(feature = "msi-snapshot-trace")]
+        { replies += 1; }
         initial.clear();
         // The numbers of the marks give their order.
         for (_, text) in changes.values.iter().filter(|(key, _)| key.starts_with(Scheduled::MARK)).skip(known) {
@@ -448,6 +456,8 @@ fn run_early(
     }
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
     terminal.2 = initial; // The first action received the command line.
+    #[cfg(feature = "msi-snapshot-trace")]
+    if replies != 0 { snapshot::trace(db, &pool, &changes, replies); }
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};
@@ -493,21 +503,6 @@ fn run_early(
     }
     fs::write(2, b"[wxe-msi] pre-cost actions completed\n");
     Ok(())
-}
-
-fn decode_changes(line: &str) -> Result<super::options::Options, u32> {
-    let mut options = super::options::Options::default();
-    let mut pairs = line.split_terminator('\0');
-    while let Some(key) = pairs.next() {
-        let value = pairs.next().ok_or(INVALID)?;
-        if key.is_empty()
-            || key.encode_utf16().count() > 255
-            || options.values.insert(key.into(), value.into()).is_some()
-        {
-            return Err(INVALID);
-        }
-    }
-    Ok(options)
 }
 
 // Request only the sectors needed for database metadata. No file names,
