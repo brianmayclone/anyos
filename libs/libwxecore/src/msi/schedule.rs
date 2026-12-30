@@ -724,6 +724,7 @@ pub(super) fn early_for<'a>(
     }
     let mut plan = Vec::new();
     let mut is_new = Some(fresh);
+    let mut called_dll = false;
     for step in &ordered[..=last] {
         if step.order <= 0 {
             continue;
@@ -763,7 +764,14 @@ pub(super) fn early_for<'a>(
         match (step.name, actions.get(step.name)) {
             // The worker refuses packages with related products beforehand.
             ("FindRelatedProducts", None) => (),
+            // The worker records this name as a successful standard action.
+            ("LaunchConditions", Some(_)) => return None,
             ("LaunchConditions", None) if empty("!LaunchCondition") => (),
+            // The preview has no DLL writes. Run the same check in the live
+            // session before any DLL can change its inputs.
+            ("LaunchConditions", None) if step.condition.is_empty() && !called_dll => {
+                plan.push(step.name);
+            }
             ("AppSearch", None) => plan.push(step.name),
             // MsiInstallProduct starts a fresh execute-only session. Each
             // FirstSequence action occurs once in this ordered sequence.
@@ -772,6 +780,7 @@ pub(super) fn early_for<'a>(
                 // Check the whole prefix before starting an asynchronous
                 // server. The PE host resolves the actual export at load time.
                 validate_dll(db, &pool, table, actions.len(), row)?;
+                called_dll = true;
                 plan.push(step.name);
             }
             _ => return None,
@@ -907,6 +916,35 @@ mod tests {
             assert!(early(&db).is_none());
             assert!(super::super::sequence::steps(&db, &strings(&db).unwrap(), &Default::default()).is_none());
         }
+    }
+
+    #[test]
+    fn early_launch_checks_run_before_dll_property_changes() {
+        let package = |order: &str, condition: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Produce", "Consume"], &["#1", "#1"], &["Lib", "Lib"],
+                &["Set", "Verify"], &["", "", "", ""],
+            ]),
+            ("LaunchCondition", &[&["NOT Flag"], &["Blocked"]]),
+            ("InstallExecuteSequence", &[
+                &["Produce", "Consume", "LaunchConditions", "CostFinalize"],
+                &["", "", condition, ""], &["#31", "#33", order, "#1000"],
+            ]),
+        ]);
+        let db = package("#30", "");
+        assert_eq!(early(&db).unwrap(), ["LaunchConditions", "Produce", "Consume"]);
+        assert!(early(&package("#32", "")).is_none());
+        assert!(early(&package("#30", "1")).is_none());
+        assert!(early(&package("#31", "")).is_none());
+        let collision = sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[&["LaunchConditions"], &["#1"], &["Lib"], &["Set"], &["", ""]]),
+            ("InstallExecuteSequence", &[
+                &["LaunchConditions", "CostFinalize"], &["", ""], &["#30", "#1000"],
+            ]),
+        ]);
+        assert!(early(&collision).is_none());
     }
 
     #[test]

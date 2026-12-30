@@ -416,6 +416,7 @@ fn run_early(
     // InstallFinalize. Both generation hooks precede its first file change.
     for name in done.into_iter().chain(generate) {
         changes = immediate_call(name, &initial)?;
+        options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();
     }
     let scheduled = |changes: &super::options::Options| {
@@ -439,8 +440,7 @@ fn run_early(
         known = scheduled(&changes);
     }
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
-    // The first action of the session brings the command line along.
-    terminal.2 = initial;
+    terminal.2 = initial; // The first action received the command line.
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};

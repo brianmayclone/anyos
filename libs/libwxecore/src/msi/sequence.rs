@@ -876,7 +876,7 @@ fn cost_for_user<'a>(
             }
             continue;
         }
-        if action.name == "LaunchConditions" && !options.replay {
+        if action.name == "LaunchConditions" && !options.replay && !options.launch_checked {
             let table = db.get("!LaunchCondition").map_or(&[][..], |t| &t[..]);
             for r in 0..table.len() / 4 {
                 let text = *pool.get(word(table, 2 * r)?)?;

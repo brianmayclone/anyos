@@ -10,6 +10,8 @@ pub(super) struct Options {
     pub search: Option<super::appsearch::Search>,
     pub registry: bool,
     pub immediate: bool,
+    /// The live session passed LaunchConditions before the first DLL.
+    pub launch_checked: bool,
     pub cost_action: Option<String>,
     /// DLL actions between CostFinalize and the start of the script that the
     /// live session has already run or passed over.

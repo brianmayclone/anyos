@@ -379,6 +379,14 @@ probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
 
+Use `--scheduled-launch` to check a populated LaunchCondition table before
+the first DLL. Run the same two packages and client as for `--scheduled`.
+With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
+that property the live session checks the table before SetFlag changes
+`Flag`. Later costing must preserve the successful check even though the
+changed property would now fail it. A conditional LaunchConditions step
+or a populated table after an earlier DLL remains outside this early plan.
+
 Use `--scheduled-ignore` in place of `--scheduled` to run a type 65
 producer followed by an unconditional type 1 consumer. Build once with
 `x64` and once with `x86`. Both packages use a PE32+ client. With the

@@ -63,7 +63,12 @@ if [[ ${3:-} == --first-sequence || ${3:-} == --first-continue ]]; then
     msibuild "$out/probe.msi" -i CustomAction.idt
 fi
 
-if [[ ${3:-} == --scheduled || $scheduled_type != 1 ]]; then
+if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch || $scheduled_type != 1 ]]; then
+    client_flags=(-DWXE_SCHEDULED)
+    if [[ $3 == --scheduled-launch ]]; then
+        client_flags+=(-DWXE_SCHEDULED_LAUNCH)
+        printf 'Condition\tDescription\r\ns255\tl255\r\nLaunchCondition\tCondition\r\nNOT BLOCK_LAUNCH AND NOT Flag\tLaunch blocked\r\n' >LaunchCondition.idt
+    fi
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
@@ -76,6 +81,11 @@ if [[ ${3:-} == --scheduled || $scheduled_type != 1 ]]; then
 ' "$src/windows_msi_features.wxs" >scheduled.wxs
         wixl -o "$out/$last.msi" scheduled.wxs
         msiinfo export "$out/$last.msi" InstallExecuteSequence >InstallExecuteSequence.idt
+        if [[ $3 == --scheduled-launch ]]; then
+            sed -i $'/^LaunchConditions\t/d' InstallExecuteSequence.idt
+            printf 'LaunchConditions\t\t30\r\n' >>InstallExecuteSequence.idt
+            msibuild "$out/$last.msi" -i LaunchCondition.idt
+        fi
         if [[ $3 == --scheduled-inputs ]]; then
             printf 'AInput\t\t31\r\nBInput\t\t31\r\n' >>InstallExecuteSequence.idt
         fi
@@ -107,7 +117,7 @@ if [[ ${3:-} == --scheduled || $scheduled_type != 1 ]]; then
             [[ $order == $'AInput\nBInput\nRunInput' ]]
         fi
     done
-    bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features -DWXE_SCHEDULED
+    bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features "${client_flags[@]}"
 fi
 if [[ ${3:-} == --deferred && $arch == x64 ]]; then
     printf 'core\n' >hello.txt
