@@ -965,6 +965,18 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
         ++destroy_count;
     return 0;
 }
+static u32 (__stdcall *dialog_focus)(void);
+static int __stdcall owned_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    if (msg == 0x110) {
+        if (GetWindowLongW(h, -8) != lp || IsWindowEnabled(lp) ||
+            !PostMessageW(h, 0x111, 4, GetDlgItem(h, 4)))
+            EndDialog(h, 61);
+        return 1;
+    }
+    if (msg == 0x111 && wp == 4)
+        return EndDialog(h, lp && lp == GetDlgItem(h, 4) && dialog_focus() == lp ? 34 : 62);
+    return 0;
+}
 static int template_test(void) {
     if (DialogBoxParamW(loaded, (const uint16_t *)999, 0, on_dialog, 0) != -1 || GetLastError() != 1814)
         return 49;
@@ -997,6 +1009,16 @@ static int template_test(void) {
         !IsDialogMessageA(second, enter) || default_commands || !EnableWindow(button, 1) ||
         !IsDialogMessageW(second, enter) || default_commands != 1)
         return 51;
+    // A modal popup takes focus and temporarily disables its owner.
+    dialog_focus = GetProcAddress(GetModuleHandleA("user32.dll"), "GetFocus");
+    ShowWindow(second, 5);
+    SetFocus(details);
+    if (!dialog_focus || dialog_focus() != details || !IsWindowEnabled(second)) return 63;
+    result = DialogBoxParamW(loaded, L"DETAILSPANEL", second, owned_dialog, second);
+    if (result != 34) return result == -1 ? 64 : result;
+    if (!IsWindowEnabled(second)) return 65;
+    if (dialog_focus() != details) return 66;
+    if (!IsDialogMessageW(second, enter) || details_commands != 4) return 67;
     // A named modeless popup leaves its owner enabled and dies with it.
     u32 popup = CreateDialogParamW(loaded, L"DETAILSPANEL", second, on_dialog, 456);
     if (!popup || init_count != 3 || !GetDlgItem(popup, 4) ||
