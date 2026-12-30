@@ -1,6 +1,6 @@
 # Linux calls missing from LXE
 
-Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 270 entries, 115 missing entries.
+Linux 7.0.14 x86-64 on 30 December 2026: 385 numbers, 271 entries, 114 missing entries.
 Two more calls always return `ENOSYS`. An entry only counts a route through
 `dispatch_checked`. Individual arguments, flags and restrictions may still change
 the result. This count excludes i386, x32 and the private LXE extensions.
@@ -49,6 +49,16 @@ check. Observing an exit leaves the status available for `waitpid`.
 See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
 `clone3` and waiting with `waitid(P_PIDFD)` are still unsupported.
 
+## Opening files
+
+`openat2` (437 on x86-64 and i386) checks the three 64-bit fields of
+`open_how` and accepts zero-filled extensions up to one page. With zero
+`resolve` it uses the existing `openat` implementation. Recognized path
+restrictions return `EOPNOTSUPP` before lookup. Unknown bits and the
+combination of `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT` return `EINVAL`.
+The restricted namespace keeps its existing syscall filter.
+See `tests/compat/linux_openat2.c`.
+
 ## File read hints
 
 On regular exFAT files, `readahead` and `posix_fadvise(..., POSIX_FADV_WILLNEED)`
@@ -77,7 +87,7 @@ numbers still assigned in the headers.
 | Group | Calls | Plan |
 |---|---|---|
 | Processes by descriptor | `pidfd_send_signal` (424), `pidfd_getfd` (438), `process_madvise` (440), `process_mrelease` (448) | pidfd_open now supports polling for exit and reap |
-| Paths | `name_to_handle_at` (303), `open_by_handle_at` (304), `openat2` (437) | Start with openat2 |
+| Paths | `name_to_handle_at` (303), `open_by_handle_at` (304) | File handles still missing |
 | Moving data | `splice` (275), `tee` (276), `vmsplice` (278), `cachestat` (451) | File and pipe operations |
 | Waiting | `futex_waitv` (449), `futex_wake` (454), `futex_wait` (455), `futex_requeue` (456) | For games |
 | Asynchronous files | `io_setup` (206), `io_destroy` (207), `io_getevents` (208), `io_submit` (209), `io_cancel` (210), `io_pgetevents` (333), `io_uring_setup` (425), `io_uring_enter` (426), `io_uring_register` (427) | Needs a separate design |
