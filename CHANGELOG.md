@@ -91,6 +91,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - **Known problem:** on a ThinkPad P15s with Intel AX201, signing in can fail since 0.6.9171 although the password is right. This version does not fix it yet.
 - When connecting to a Wi-Fi network fails, the window asks to check the password only if the router did not accept it. Otherwise it says that there is no connection yet, and the password stays in the field for another try.
+- A message about an earlier failed connection no longer appears again after a new search.
+- With a Windows Wi-Fi driver, a connection that is made while another network adapter is very busy also gets its address.
 
 ### Power
 
