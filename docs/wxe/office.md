@@ -716,6 +716,24 @@ process, new threads, child processes and its COM classes keep their own account
 `ImpersonateLoggedOnUser` and `SetThreadToken` work the same way. The token of a
 caller can be queried and used, but it does not start a program as that user.
 
+An ordinary account starts a service if the access list stored with the service
+grants it `SERVICE_START`. In these lists authenticated users, interactive users
+and `BUILTIN\Users` stand for every account of a person. A service without a list
+starts only for administrators. The caller passes the name and the arguments, and
+the kernel (`windows/service_request.rs`) reads everything else from the registry
+of the machine. Conditions:
+
+- The caller is a program of the user signed in at the computer, not a sandbox
+  or a service.
+- The program of the service is in `Common Files`, `System32` or `SysWOW64`, with
+  all links resolved. Ordinary accounts cannot change these folders.
+- The services in `DependOnService` already run.
+
+The service runs as `windows-setup` and inherits nothing from the caller. Users
+cannot stop, change or delete services, even if the list allows it: the handle
+opens, and `ControlService` answers with 5. The test is
+`tests/compat/build-pe-user-service.sh`.
+
 Click-to-Run depends on this: at the first start of an Office program by a new
 account it asks the service to publish the package for that account.
 
