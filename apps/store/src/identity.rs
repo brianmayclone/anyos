@@ -112,6 +112,7 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
 fn android_evidence(id: &str, version: &str) -> Option<u8> {
     Some(match (id, version) {
         ("org.wikipedia", "r/50625-r-2026-12-14")
+        | ("de.danoeh.antennapod", "3.13.0")
         | ("app.fedilab.openmaps", "1.3.0")
         | ("com.duckduckgo.mobile.android", "5.306.0")
         | ("com.ichi2.anki", "2.25.3")
@@ -138,7 +139,6 @@ fn android_evidence(id: &str, version: &str) -> Option<u8> {
         | ("com.shatteredpixel.shatteredpixeldungeon", "4.0.3" | "4.0.4")
         | ("com.twofasapp", "6.1.0")
         | ("com.unciv.app", "5.0.6" | "5.0.7" | "5.0.9")
-        | ("de.danoeh.antennapod", "3.13.0")
         | ("de.markusfisch.android.binaryeye", "1.77.1")
         | ("de.markusfisch.android.shadereditor", "2.37.0")
         | ("de.sesu8642.feudaltactics", "1.5.5")
@@ -318,6 +318,14 @@ mod tests {
         assert_eq!(category(Android, "com.unciv.app"), Some("games"));
         assert_eq!(category(Mac, "org.videolan.vlc"), Some("media"));
         assert_eq!(category(Android, "org.example.unknown"), None);
+    }
+
+    #[test]
+    fn antennapod_episode_failure_is_scoped_to_the_tested_release() {
+        let id = "de.danoeh.antennapod";
+        assert_eq!(evidence(Android, id, "3.13.0"), Some(0));
+        assert_eq!(evidence(Android, id, "3.13.1"), None);
+        assert_eq!(category(Android, id), Some("audio"));
     }
 
     #[test]

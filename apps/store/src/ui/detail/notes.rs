@@ -58,6 +58,7 @@ pub(super) fn notes(pkg: &apkg::PackageInfo) -> String {
                     ("org.godotengine.editor.v4", "4.7.2.stable") => "A new project opened in the 3D editor with Vulkan.",
                     ("org.fossify.musicplayer", "1.8.6") => "An M4A file played from the music library. Opening it directly did not start playback.",
                     ("org.localsend.localsend_app", "1.19.1") => "LocalSend accepted files shared from Finder. Sending them to another device remains untested.",
+                    ("de.danoeh.antennapod", "3.13.0") => "Search and the episode list worked. Opening episode details closed the app.",
                     ("app.fedilab.openmaps", "1.3.0") => "The app closed before displaying a map.",
                     ("net.thunderbird.android", "26.1") => "Account setup opened. Sending and receiving mail remain untested.",
                     ("com.unciv.app", "5.0.9") => "The game advanced to the next turn and resumed from a saved game after a restart.",
