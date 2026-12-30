@@ -14,6 +14,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a hint. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
 - **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
 - Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
+- The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If the disk was exchanged in the meantime, nothing happens.
+- **Install all** in System Update asks once for everything and names each device.
 - The hint appears after a wrong password.
 - A loss of power while an account or a password changes no longer damages the list of accounts.
 
