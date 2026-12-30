@@ -8,6 +8,8 @@ struct Model {
     after: bool,
     command: u32,
     writes: usize,
+    express: Option<u8>,
+    status: u16,
 }
 
 thread_local!(static MODEL: RefCell<Model> = RefCell::default());
@@ -26,6 +28,17 @@ mod drivers {
                 let matches = if m.writes == 0 { m.before } else { m.after };
                 matches.then_some(*p)
             })
+        }
+        pub fn capability(_: &PciDevice, id: u8) -> Option<u8> {
+            assert_eq!(id, 0x10);
+            MODEL.with_borrow(|m| {
+                assert_eq!(m.writes, 1);
+                m.express
+            })
+        }
+        pub fn pci_config_read16(bus: u8, dev: u8, function: u8, offset: u8) -> u16 {
+            assert_eq!((bus, dev, function, offset), (3, 5, 1, 0x8a));
+            MODEL.with_borrow(|m| m.status)
         }
         pub fn pci_config_read32(bus: u8, dev: u8, function: u8, offset: u8) -> u32 {
             assert_eq!((bus, dev, function, offset), (3, 5, 1, 4));
@@ -47,8 +60,21 @@ mod drivers {
 mod dma;
 
 fn check(before: bool, command: u32, after: bool, quiet: bool) {
+    check_status(before, command, after, Some(0x80), 0, quiet);
+}
+
+fn check_status(
+    before: bool,
+    command: u32,
+    after: bool,
+    express: Option<u8>,
+    status: u16,
+    quiet: bool,
+) {
     MODEL.with_borrow_mut(|m| {
         *m = Model {
+            express,
+            status,
             before,
             after,
             command,
@@ -84,4 +110,17 @@ fn retained_bus_master_or_failed_read_prevents_release() {
 #[test]
 fn same_function_with_bus_master_clear() {
     check(true, 0x0010_0403, true, true);
+}
+
+#[test]
+fn pending_or_unreadable_transactions_keep_memory() {
+    check_status(true, 0x403, true, Some(0x80), 0x20, false);
+    check_status(true, 0x403, true, Some(0x80), 0xffff, false);
+    check_status(true, 0x403, true, Some(0x80), 0x10, true);
+}
+
+#[test]
+fn missing_or_truncated_express_capability_is_not_confirmation() {
+    check_status(true, 0x403, true, None, 0, false);
+    check_status(true, 0x403, true, Some(0xfc), 0, false);
 }
