@@ -498,7 +498,8 @@ fn poll() {
                 state.incomplete.insert(id);
             }
         }
-        let reason = result.is_err().then(lxe::failure_reason).flatten();
+        let cancelled = matches!(result, Err("Installation cancelled"));
+        let reason = (result.is_err() && !cancelled).then(lxe::failure_reason).flatten();
         let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
@@ -509,10 +510,16 @@ fn poll() {
         state.details.set_visible(true);
         let tc = anyui::theme::colors();
         state.status.set_text_color(tc.text);
-        state.status.set_mark(if result.is_err() { anyui::Mark::Error } else { anyui::Mark::Success });
+        state.status.set_mark(if cancelled {
+            anyui::Mark::None
+        } else if result.is_err() {
+            anyui::Mark::Error
+        } else {
+            anyui::Mark::Success
+        });
         let mut summary = format!("{}  ·  {message}", state.installing);
         state.status.set_text(&summary);
-        if result.is_err() {
+        if result.is_err() && !cancelled {
             if let Some(reason) = reason {
                 summary.push_str("\n");
                 summary.push_str(t(&reason));
