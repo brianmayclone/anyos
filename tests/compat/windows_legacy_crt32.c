@@ -56,6 +56,7 @@ static unsigned test(void) {
     unsigned short **wargv = 0, **wenv = 0;
     __set_app_type(1);
     __getmainargs(&argc, &argv, &env, 0, 0);
+    if (__initenv != env) return 11;
     __initenv = env;
     if (argc != 1 || !argv || !argv[0] || !env || __initenv != env) return 8;
     argc = 0;

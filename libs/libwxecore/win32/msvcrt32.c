@@ -21,7 +21,7 @@ u16 *__stdcall GetCommandLineW(void);
 // It fills the command line that WinMain programs read as a variable.
 CRT char *_acmdln;
 CRT u16 *_wcmdln;
-// Console programs store the environment from __getmainargs here themselves.
+// Some programs also store the environment here themselves.
 CRT char **__initenv;
 CRT u16 **__winitenv;
 CRT char **__p__acmdln(void) { return &_acmdln; }
@@ -36,7 +36,7 @@ CRT int __getmainargs(int *argc, char ***argv, char ***env, int wildcards, const
     _initialize_narrow_environment();
     *argc = *__p___argc();
     *argv = *__p___argv();
-    *env = *__p__environ();
+    *env = __initenv = *__p__environ();
     if (start) _set_new_mode(*start);
     return 0;
 }
@@ -46,7 +46,7 @@ CRT int __wgetmainargs(int *argc, u16 ***argv, u16 ***env, int wildcards, const 
     _initialize_wide_environment();
     *argc = *__p___argc();
     *argv = *__p___wargv();
-    *env = *__p__wenviron();
+    *env = __winitenv = *__p__wenviron();
     if (start) _set_new_mode(*start);
     return 0;
 }
