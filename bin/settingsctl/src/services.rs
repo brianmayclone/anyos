@@ -2,7 +2,7 @@
 //! `key=value`, so that the question of the desktop can be read.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{args::quoted, fs, ipc, process};
-use libconf::{ConfClient, ConfValue, NodeKind, RegistryScope::System};
+use libconf::{ConfClient, ConfError, ConfValue, NodeKind, RegistryScope::System};
 
 type Done = Result<(), &'static str>;
 const SERVICE: &str = "Failed to save service configuration.";
@@ -28,14 +28,23 @@ fn write(folders: &[String], base: &str, values: Vec<(&str, ConfValue)>, failed:
     // Without this value something new counts as switched on. It stays off until
     // all others are written, and the wanted state comes last.
     let switch = format!("{base}/enabled");
-    if !client.get(System, &switch).is_ok_and(|item| item.value.is_some()) {
-        client.set(System, &switch, ConfValue::Bool(false)).map_err(|_| failed)?;
+    match client.get(System, &switch) {
+        Ok(_) => {}
+        Err(ConfError::Remote(why)) if why == "not_found" => {
+            client.set(System, &switch, ConfValue::Bool(false)).map_err(|_| failed)?;
+        }
+        Err(_) => return Err(failed),
     }
     let (last, first): (Vec<_>, Vec<_>) = values.into_iter().partition(|(key, _)| *key == "enabled");
     for (key, value) in first.into_iter().chain(last) {
         client.set(System, &format!("{base}/{key}"), value).map_err(|_| failed)?;
     }
     Ok(())
+}
+
+/// Of two values for the same setting only one could be checked.
+fn repeated(values: &[(&str, ConfValue)]) -> bool {
+    values.iter().enumerate().any(|(i, (key, _))| values[..i].iter().any(|(other, _)| other == key))
 }
 
 fn text(value: &str) -> ConfValue {
@@ -63,6 +72,9 @@ pub fn service(name: &str, words: &[&str]) -> Done {
             ("startup", value) => ("enabled", switch(value, SERVICE)?),
             _ => return Err(SERVICE),
         });
+    }
+    if repeated(&values) {
+        return Err(SERVICE);
     }
     values.push(("removed", ConfValue::Bool(false)));
     let base = format!("services/{name}");
@@ -120,8 +132,14 @@ pub fn website(name: &str, words: &[&str]) -> Done {
             _ => return Err(SITE),
         });
     }
-    let active = !words.contains(&"active=off");
-    if active && folder.is_some_and(|folder| !server_reads(folder)) {
+    if repeated(&values) {
+        return Err(SITE);
+    }
+    // Nobody has looked at the stored folder since the site was switched off.
+    if words.contains(&"active=on") && folder.is_none() {
+        return Err("Enter the full path of the folder.");
+    }
+    if !words.contains(&"active=off") && folder.is_some_and(|folder| !server_reads(folder)) {
         return Err(PRIVATE);
     }
     values.push(("rewrites_blob", text(&rewrites)));
