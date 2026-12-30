@@ -1,5 +1,7 @@
 # App compatibility on anyOS
 
+The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals.
+
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
 **711 app and platform combinations** · 235 Linux · 97 Windows · 334 Android · 45 macOS
