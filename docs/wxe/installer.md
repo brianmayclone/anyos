@@ -373,6 +373,14 @@ probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
 
+Use `--scheduled-continue` with the same file layout to test a type 321
+action and a second DLL action sharing sequence number 31. The second
+action has the literal condition `0`. It stays visible to validation but
+cannot run or create an ordering conflict. Two active DLL calls at the
+same position still fail planning, even with a disabled row between them.
+The following action reads the property set before the first DLL returned
+1602. Its own return value still controls whether installation proceeds.
+
 Two original Office integration actions have completed in isolated guest
 probes with package-backed sessions. The 32-bit tablet check set its
 property. The 64-bit native-image scheduler processed the package and

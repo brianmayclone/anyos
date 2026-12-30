@@ -15,7 +15,7 @@ pub(super) fn steps<'a>(
     aliases: &folders::Aliases,
 ) -> Option<Vec<Step<'a>>> {
     let steps = ordered_steps(db, pool)?;
-    if steps.windows(2).any(|p| {
+    if super::schedule::for_order(db, pool, &steps)?.windows(2).any(|p| {
         p[0].order > 0
             && p[0].order == p[1].order
             // A table-free ODBC setup has no output that could affect

@@ -11,7 +11,7 @@ bash "$src/build-pe-msi-database.sh" "$out/action.exe" --action
 cd "$work"
 arch=${2:-x64}
 probe_flags=(-DWXE_TEST_UI_GUARD)
-if [[ ${3:-} == --first-continue ]]; then
+if [[ ${3:-} == --first-continue || ${3:-} == --scheduled-continue ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
 fi
 case $arch in
@@ -55,7 +55,7 @@ if [[ ${3:-} == --first-sequence || ${3:-} == --first-continue ]]; then
     msibuild "$out/probe.msi" -i CustomAction.idt
 fi
 
-if [[ ${3:-} == --scheduled ]]; then
+if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-continue ]]; then
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
@@ -69,6 +69,15 @@ if [[ ${3:-} == --scheduled ]]; then
         wixl -o "$out/$last.msi" scheduled.wxs
         msiinfo export "$out/$last.msi" InstallExecuteSequence >InstallExecuteSequence.idt
         printf 'SetFlag\t1\t31\r\nVerify\t\t32\r\n' >>InstallExecuteSequence.idt
+        if [[ $3 == --scheduled-continue ]]; then
+            # Only SetFlag runs at 31. Running the tied action would cancel the install.
+            printf 'Skipped\t0\t31\r\n' >>InstallExecuteSequence.idt
+            msiinfo export "$out/$last.msi" CustomAction >original.idt
+            sed $'s/^SetFlag\t1\t/SetFlag\t321\t/' original.idt >CustomAction.idt
+            grep -q $'^SetFlag\t321\t' CustomAction.idt
+            printf 'Skipped\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
+            msibuild "$out/$last.msi" -i CustomAction.idt
+        fi
         msibuild "$out/$last.msi" -i InstallExecuteSequence.idt
     done
     bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features -DWXE_SCHEDULED

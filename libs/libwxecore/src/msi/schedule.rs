@@ -129,6 +129,28 @@ fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>
     Some(actions)
 }
 
+// A literal zero cannot become true after an earlier DLL changes properties.
+// Exclude these calls only from comparisons. All rows must remain visible to
+// validation, including checks for a custom action shadowing a standard one.
+fn disabled_dll(actions: &Actions, step: &super::sequence::Step) -> bool {
+    step.order > 0 && step.condition.trim() == "0"
+        && matches!(actions.get(step.name), Some(&(kind, 0, _)) if super::sequence::immediate_dll(kind))
+}
+
+pub(super) fn for_order<'s, 'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    steps: &'s [super::sequence::Step<'a>],
+) -> Option<Vec<&'s super::sequence::Step<'a>>> {
+    if let Some(table) = db.get("!CustomAction") {
+        if steps.iter().any(|s| s.order > 0 && s.condition.trim() == "0") {
+            let actions = index(db, pool, table)?;
+            return Some(steps.iter().filter(|s| !disabled_dll(&actions, s)).collect());
+        }
+    }
+    Some(steps.iter().collect())
+}
+
 fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: usize) -> Option<()> {
     let source = *pool.get(word(table, 2 * (2 * count + row))?)?;
     let target = *pool.get(word(table, 2 * (3 * count + row))?)?;
@@ -254,9 +276,11 @@ pub(super) fn cost_prefix<'a>(
         return None;
     }
     let start = at(last_early)?;
+    // Include the full last group, even if a disabled DLL separates two active rows.
+    let boundary = steps.partition_point(|s| s.order <= steps[end].order);
     if start >= end
         || !matches!(actions.get(last_early), Some(&(kind, 0, _)) if prefix_dll(kind))
-        || steps[..=end + 1]
+        || for_order(db, &pool, &steps[..boundary])?
             .windows(2)
             .any(|p| p[0].order > 0 && p[0].order == p[1].order)
     {
@@ -615,7 +639,9 @@ pub(super) fn early_for<'a>(
             continue;
         }
         for other in ordered[i + 1..].iter().take_while(|s| s.order == step.order) {
-            if !independent(&pool, table, &actions, step, other)? {
+            if !disabled_dll(&actions, step) && !disabled_dll(&actions, other)
+                && !independent(&pool, table, &actions, step, other)?
+            {
                 return None;
             }
         }
@@ -708,6 +734,40 @@ mod tests {
         db.insert("!_StringPool".into(), pool);
         db.insert("!_StringData".into(), data);
         db
+    }
+
+    #[test]
+    fn disabled_dll_does_not_hide_an_active_sequence_tie() {
+        let package = |left: &str, middle: &str, right: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["A", "B", "C"], &["#321", "#1", "#1"], &["Lib", "Lib", "Lib"],
+                &["Set", "Cancel", "Verify"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["A", "B", "C", "CostFinalize"], &[left, middle, right, ""],
+                &["#31", "#31", "#31", "#1000"],
+            ]),
+        ]);
+        for (conds, expected) in [(("1", "0", "0"), "A"), (("0", "0", "1"), "C")] {
+            let db = package(conds.0, conds.1, conds.2);
+            let pool = strings(&db).unwrap();
+            assert_eq!(ordered_steps(&db, &pool).unwrap().len(), 4);
+            assert_eq!(early(&db).unwrap(), [expected]);
+            let plan = super::super::sequence::steps(&db, &pool, &Default::default()).unwrap();
+            assert_eq!(plan.len(), 4);
+        }
+        let db = package("1", "0", "0");
+        let mut pool = strings(&db).unwrap();
+        let hidden = pool.iter().position(|name| *name == "B").unwrap();
+        pool[hidden] = "InstallInitialize";
+        let plan = super::super::sequence::steps(&db, &pool, &Default::default()).unwrap();
+        assert_eq!(plan[1].name, "InstallInitialize");
+        for right in ["1", "UNKNOWN"] {
+            let db = package("1", "0", right);
+            assert!(early(&db).is_none());
+            assert!(super::super::sequence::steps(&db, &strings(&db).unwrap(), &Default::default()).is_none());
+        }
     }
 
     #[test]
@@ -1010,6 +1070,7 @@ mod tests {
             "ProductCode",
             code,
             "Other",
+            "0",
         ] {
             pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
             pool.extend_from_slice(&1u16.to_le_bytes());
@@ -1042,6 +1103,17 @@ mod tests {
                 "SetLocation"
             ]
         );
+        let mut tied = db.clone();
+        tied.insert("!CustomAction".into(), words(&[
+            1, 8, 16, 0x8001, 0x8033, 0x8001, 1, 10, 1, 1, 11, 1, 0, 0, 0, 0, 0, 0,
+        ]));
+        for (init, allowed) in [(0x8009, true), (0x8008, false)] {
+            tied.insert("!InstallExecuteSequence".into(), words(&[
+                1, 2, 3, 4, 5, 6, 7, 8, 16, 9, 0, 0, 0, 0, 0, 0, 0, 13, 17, 0,
+                0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x8008, init,
+            ]));
+            assert_eq!(cost_prefix(&tied, "Start", fresh).is_some(), allowed);
+        }
         assert!(cost_prefix(&db, "Start", |_| None).is_none());
         assert!(cost_prefix(&db, "Start", |_| Some(false)).is_none());
         assert!(cost_prefix(&db, "Other", fresh).is_none());
