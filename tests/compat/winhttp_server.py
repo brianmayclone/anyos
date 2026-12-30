@@ -61,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/soap", "/soap12"):
             self.soap(body)
         elif path in ("/coding/gzip", "/coding/deflate", "/coding/gzip/truncated", "/coding/gzip/corrupt",
+                     "/coding/gzip/members", "/coding/gzip/members/corrupt",
+                     "/coding/gzip/members/truncated", "/coding/deflate/members",
                      "/coding/gzip/no-transform", "/coding/gzip/range", "/coding/gzip/forced"):
             coding = path.split("/")[2]
             if not path.endswith("/forced") and coding not in self.headers.get("Accept-Encoding", "").lower():
@@ -68,6 +70,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = bytes(i % 251 for i in range(32769))
             encoded = gzip.compress(data, mtime=0) if coding == "gzip" else zlib.compress(data)
+            if "/members" in path:
+                # An empty middle member must not signal end of the response.
+                if coding == "gzip":
+                    encoded = b"".join(gzip.compress(part, mtime=0)
+                                       for part in (data[:8192], b"", data[8192:]))
+                else:
+                    encoded = zlib.compress(data[:8192]) + zlib.compress(data[8192:])
             # Keep Content-Length accurate so only the decoder sees the failure.
             if path.endswith("/truncated"):
                 encoded = encoded[:-8]

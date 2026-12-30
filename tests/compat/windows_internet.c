@@ -256,6 +256,10 @@ void start(void) {
         coding(L"/coding/gzip/forced", ABSENT);
         coding(L"/coding/gzip/truncated", BROKEN);
         coding(L"/coding/gzip/corrupt", BROKEN);
+        coding(L"/coding/gzip/members", ENABLED);
+        coding(L"/coding/gzip/members/corrupt", BROKEN);
+        coding(L"/coding/gzip/members/truncated", BROKEN);
+        coding(L"/coding/deflate/members", BROKEN);
         CHECK(68, InternetCloseHandle(connection) && InternetCloseHandle(session));
         ExitProcess(0);
     }

@@ -7,7 +7,7 @@
 typedef struct HttpDecoder {
     z_stream stream;
     u32 offset, error;
-    int ended;
+    int gzip, ended;
     unsigned char input[8192], output[8192];
 } HttpDecoder;
 
@@ -69,6 +69,7 @@ static u32 prepare_decoder(Http *p) {
     HttpDecoder *d = malloc(sizeof *d);
     if (!d) return 8;
     d->stream = (z_stream){.zalloc = http_alloc, .zfree = http_free};
+    d->gzip = bits == 31;
     d->offset = d->error = d->ended = 0;
     if (inflateInit2(&d->stream, bits) != Z_OK) {
         free(d);
@@ -103,7 +104,13 @@ static u32 decode_chunk(Http *p) {
             z->next_in = d->input;
             z->avail_in = n;
         }
-        if (d->ended) return d->error = 12175;
+        if (d->ended) {
+            // Only gzip permits consecutive members. Wait for actual input
+            // before resetting so the final trailer can be followed by EOF.
+            // inflateReset keeps the unconsumed input and output pointers.
+            if (!d->gzip || inflateReset(z) != Z_OK) return d->error = 12175;
+            d->ended = 0;
+        }
         int result = inflate(z, Z_NO_FLUSH);
         if (result == Z_STREAM_END)
             d->ended = 1;
