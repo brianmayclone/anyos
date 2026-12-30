@@ -103,13 +103,13 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 50 | L15 | Store, Debian 4.5.1-1 | ja | nein | nein | ? | Qalculate! entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). GTK-Abbruch bei image-missing.png vor der ersten Eingabe [#2904](https://github.com/brianmayclone/anyos/issues/2904). |
 | 51 | A13 | Store, IzzyOnDroid 4.6.3 | ja | ja | ja | ja | KeePassDX Free ohne Netzwerk und Ton. Leere Probe51.kdbx in Dokumente angelegt, gesperrt und mit dem Testkennwort erneut geöffnet. |
 | 52 | R021 | [VS Code User x64 1.151.1](https://code.visualstudio.com/Download), Surf | ja | ? | ? | ? | Finder-Doppelklick öffnete den Lizenzdialog mit RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). Ohne Zustimmung abgebrochen. |
-| 53 | L10 | Store, Debian 3.63.0-1+deb12u3 | ja | nein | ? | ? | FileZilla entpackt. ldconfig darf die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). Direkt danach kein Treffer im Appmenü. |
+| 53 | L10 | Store, Debian 3.63.0-1+deb12u3 | ja | nein | nein | ? | FileZilla entpackt. ldconfig darf die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). Direkt danach kein Treffer im Appmenü. Nach Neustart vorhanden, GTK-Abbruch beim Laden von image-missing.png [#2904](https://github.com/brianmayclone/anyos/issues/2904). |
 | 54 | M18 | [VS Code 1.151.1 Apple Silicon](https://code.visualstudio.com/Download), Surf | ja | ja | nein | ? | Finder zeigt Microsoft als Signierer. Ohne Netzwerk und Ton beim Öffnen und erneut über das Appmenü dunkles Fenster, dann Abbruch. MXE meldet fehlendes SCDynamicStoreCreateWithOptions [#2969](https://github.com/brianmayclone/anyos/issues/2969). |
 | 55 | A14 | Store, F-Droid 35.1.1 | ja | ja | ja | ? | Nextcloud ohne Netzwerk und Ton. Zugriff auf Bilder und Videos abgelehnt. Startseite mit Anmeldung, Registrierung und eigenem Server. Keine Anmeldung, Synchronisierung ungeprüft. |
-| 56 | L17 | Store, Debian 1.3.1-1 | ja | nein | ? | ? | GParted entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Keine Änderungen an Partitionen. |
+| 56 | L17 | Store, Debian 1.3.1-1 | ja | nein | nein | ? | GParted entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Keine Änderungen an Partitionen. Nach Neustart beendet pkexec den Start mit Status 127 [#2974](https://github.com/brianmayclone/anyos/issues/2974). |
 | 57 | R018 | [paint.net 5.2.1 x64](https://github.com/paintdotnet/release/releases/tag/v5.2.1), Surf | ja | nein | ? | ? | Auf der Downloadseite reagierte die Verwaltung der Werbeeinwilligung nicht [#2876](https://github.com/brianmayclone/anyos/issues/2876). Offizielles ZIP über GitHub geladen, mit R011 geprüft und entpackt. EXE im Finder zweimal „Cannot secure output file“ [#2972](https://github.com/brianmayclone/anyos/issues/2972). |
 | 58 | A12 | Store, F-Droid 26.1 | ja | ja | ja | ? | Thunderbird ohne Netzwerk und Ton. Get started öffnet Add Account. Ohne E-Mail-Adresse oder Anmeldung beendet. |
-| 59 | L18 | Store, Debian 2.7.4+dfsg.1-2 | ja | nein | ? | ? | KeePassXC für Linux neben installiertem M05 ausgewählt. ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 59 | L18 | Store, Debian 2.7.4+dfsg.1-2 | ja | nein | ja | ja | KeePassXC für Linux neben installiertem M05 ausgewählt. ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Nach Neustart Probe51.kdbx von A13 geöffnet und die Gruppe „Probe 60“ gespeichert. M05 zeigt sie beim erneuten Öffnen. |
 | 60 | R031 | [FileZilla Client 3.72.1 x64](https://filezilla-project.org/download.php?type=client), Surf | nein | ? | ? | ? | Hauptknopf kündigt mögliche Zusatzangebote an. „Show additional download options“ führt zu HTTP 403 mit ausdrücklicher Ablehnung automatisierter Zugriffe. Hier beendet. |
 
 ## Erste zehn Versuche
@@ -325,14 +325,14 @@ PuTTY fehlte im Appmenü, in beiden Windows-Programmordnern und im
 gemeinsamen Startmenü. Die Registrierung blieb ungeprüft.
 Die ersten Starts von L13 bis L15 erfolgten nach diesem Neustart.
 
-## Stand nach 60 Versuchen vor dem Neustart
+## Stand nach 60 Versuchen
 
 | Stufe | Ja | Nein | Ungeprüft |
 | --- | ---: | ---: | ---: |
 | Laden | 57 | 3 | 0 |
 | Installieren | 28 | 22 | 10 |
-| Start | 33 | 7 | 20 |
-| Aufgabe | 23 | 5 | 32 |
+| Start | 34 | 9 | 17 |
+| Aufgabe | 24 | 5 | 31 |
 
 17 Windows-, 15 Linux-, zwölf Mac- und 16 Android-Programme.
 Alle 15 Linux-Installationen endeten mit dem Fehler bei ldconfig
@@ -342,11 +342,25 @@ unterschiedlich. Unter Windows war der Lizenztext unlesbar, unter macOS
 schlug der Start nach erfolgreicher Installation zweimal fehl.
 Bei der Eingabe der GitHub-Adresse für paint.net gelangte das Ende der
 Adresse in die Seitensuche. Nach erneutem Klick ins Adressfeld und
-Sichtprüfung vor der Eingabetaste öffnete Surf die gewünschte Seite.
+Sichtprüfung vor der Eingabetaste öffnete Surf die gewünschte Seite
+[#2973](https://github.com/brianmayclone/anyos/issues/2973).
 
 Nach rund 26 Minuten waren 21,2 von 39,9 GB auf der Systemplatte frei
 und 1,5 von 5,9 GiB RAM belegt. Der Store bot keine Updates an.
 Nach dem Herunterfahren meldete die Prüfung der Arbeitsplatte keine Fehler.
+
+Die Sicherungen 50 und 60 wurden vollständig zurückgelesen und per SHA-256
+geprüft. Der Schreibtisch erschien nach rund 13 Sekunden.
+L10, L17 und L18 starteten wir erstmals nach dem Neustart. FileZilla
+war der fünfte GTK-Abbruch bei einem Adwaita-Symbol. GParted verlangte
+über pkexec höhere Rechte. Die Rechte blieben unverändert.
+
+Eine Datei ließ sich mit drei Plattformen verwenden. Die Android-App
+KeePassDX hatte eine leere Testdatenbank in Dokumente angelegt.
+Die Linux-Version von KeePassXC speicherte darin eine leere Gruppe.
+Beim Doppelklick im Finder erschienen zwei gleichnamige KeePassXC-Einträge
+mit verschiedenen Symbolen. Der erste öffnete die Mac-Version, in der
+„Probe 60“ wieder sichtbar war. Die Datei enthält keine Zugangsdaten.
 
 ## Kontrollen
 
