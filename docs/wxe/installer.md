@@ -379,6 +379,19 @@ probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
 
+Use `--scheduled-cost` with that layout to check DLL calls after
+`CostFinalize`. For flat features without a Condition table the live
+session accepts `ADDLOCAL=ALL` and includes all positive feature levels.
+Named selections and explicit selection in a feature hierarchy remain
+unsupported in this pass. The transaction planner still verifies the
+installation and removal independently.
+
+The test DLL checks `CostingComplete` and `PrimaryVolumeSpaceRequired`.
+The default selection uses 495 bytes (one 512-byte unit). Adding the
+optional feature brings this to 1,007 bytes (two units). Counting the
+shared file twice would require three units. Both successful runs
+require the property written by the DLL, then remove the product.
+
 Use `--scheduled-product` with that layout to run the standard
 `ValidateProductID` action between SetFlag and Verify. With no product
 key, Verify can cancel the first package with 1602. Supplying the test

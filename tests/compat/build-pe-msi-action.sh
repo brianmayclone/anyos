@@ -14,12 +14,14 @@ probe_flags=(-DWXE_TEST_UI_GUARD)
 scheduled_type=1
 case ${3:-} in
     --scheduled-continue|--scheduled-inputs) scheduled_type=321 ;;
-    --scheduled-ignore) scheduled_type=65 ;;
+    --scheduled-ignore|--scheduled-cost) scheduled_type=65 ;;
 esac
 if [[ ${3:-} == --first-continue || $scheduled_type != 1 ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
 fi
-if [[ ${3:-} == --scheduled-inputs ]]; then
+if [[ ${3:-} == --scheduled-cost ]]; then
+    probe_flags+=(-DWXE_TEST_COSTED)
+elif [[ ${3:-} == --scheduled-inputs ]]; then
     probe_flags+=(-DWXE_TEST_INPUTS)
 fi
 case $arch in
@@ -77,6 +79,12 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
+    if [[ $3 == --scheduled-cost ]]; then
+        client_flags+=(-DWXE_TEST_COSTED)
+        # Default 495 bytes, ALL 1007. Counting Shared twice would give 1497.
+        truncate -s 512 second.txt
+        truncate -s 490 shared.txt
+    fi
     for last in RequireFlag CancelAction; do
         sed '/<Media /a\
     <Property Id="Seed" Value="3"/>\
@@ -105,6 +113,10 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
             printf 'ValidateProductID\t\t32\r\nVerify\t\t33\r\n' >>InstallExecuteSequence.idt
         else
             printf 'Verify\t\t32\r\n' >>InstallExecuteSequence.idt
+        fi
+        if [[ $3 == --scheduled-cost ]]; then
+            grep -Eq $'^CostFinalize\t\t1000\r?$' InstallExecuteSequence.idt
+            sed -i $'s/^SetFlag\t1\t31/SetFlag\t\t1002/;s/^Verify\t\t32/Verify\t\t1003/' InstallExecuteSequence.idt
         fi
         if [[ $scheduled_type != 1 ]]; then
             msiinfo export "$out/$last.msi" CustomAction >original.idt

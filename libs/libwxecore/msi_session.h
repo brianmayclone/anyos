@@ -36,7 +36,7 @@ struct CostEntry {
     int feature;
 };
 struct CostPlan {
-    unsigned count, files_ready, finished;
+    unsigned count, files_ready, finished, flat_features;
     struct CostEntry entries[];
 };
 struct Session {

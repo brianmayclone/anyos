@@ -24,6 +24,18 @@ __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
     unsigned n = 4;
     if (MsiGetPropertyW(session, L"Seed", seed, &n) || n != 1 || seed[0] != '3')
         return 1603;
+#ifdef WXE_TEST_COSTED
+    uint16_t complete[4];
+    n = 4;
+    if (MsiGetPropertyW(session, L"CostingComplete", complete, &n) || n != 1 || complete[0] != '1')
+        return 1603;
+    n = 4;
+    if (MsiGetPropertyW(session, L"ADDLOCAL", complete, &n)) return 1603;
+    unsigned expected = n ? '2' : '1';
+    n = 4;
+    if (MsiGetPropertyW(session, L"PrimaryVolumeSpaceRequired", complete, &n) ||
+        n != 1 || complete[0] != expected) return 1603;
+#endif
 #ifdef WXE_TEST_INPUTS
     if (!folder_input(session, L"SystemFolder.11111111_1111_1111_1111_111111111111", L"C:\\Windows\\SysWOW64\\") ||
         !folder_input(session, L"System64Folder.22222222_2222_2222_2222_222222222222", L"C:\\Windows\\System32\\"))

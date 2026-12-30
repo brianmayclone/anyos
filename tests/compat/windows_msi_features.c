@@ -174,6 +174,9 @@ void mainCRTStartup(void) {
         ExitProcess(80);
     if (MsiInstallProductW(MSI, 0) != 1603 || GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(81);
+#ifdef WXE_TEST_COSTED
+    check(L"PUBLIC_FLAG=1", 1, 0, 100);
+#endif
     check(L"PUBLIC_FLAG=1 ADDLOCAL=ALL", 1, 1, 90);
     ExitProcess(0);
 #endif
