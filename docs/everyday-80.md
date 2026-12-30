@@ -61,14 +61,14 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 08 | M02 | [HandBrake 1.12.0 DMG](https://handbrake.fr/downloads.php), Surf | ja | ja | ja | ja | In Finder installiert. Stummes Testmuster aus Downloads mit Fast 1080p30 als H.264 in Videos gespeichert, Ausgabe in HandBrake erneut geöffnet. 45 Bilder, 320 × 180, 15 fps, 94647 Bytes. Die Bildqualität wurde nicht verglichen. |
 | 09 | A03 | Store, F-Droid 50625 | ja | ja | ja | nein | Wikipedia findet Berlin mit Bildern. Beim Öffnen des Artikels endet die App nach dem zweiten Klick. Fehlende Android-WebView [#2901](https://github.com/brianmayclone/anyos/issues/2901). |
 | 10 | R019 | [WinRAR 7.30 x64 deutsch](https://www.win-rar.com/download.html), Surf | ja | ? | ? | ? | Finder öffnet den Assistenten. Vor der Lizenzannahme abgebrochen. |
-| 11 | L03 | Store, Debian 140.12.0esr-1~deb12u1 | ja | nein | ? | ? | Firefox ESR heruntergeladen und entpackt. ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 11 | L03 | Store, Debian 140.12.0esr-1~deb12u1 | ja | nein | ja | ja | Firefox ESR heruntergeladen und entpackt. ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 12 | M03 | [Audacity 4.0.2 Universal DMG](https://www.audacityteam.org/download/mac/), Surf | ja | ja | ja | ja | Finder zeigt MuseScore als Signierer. Netzwerk aus, Konto übersprungen, UUID deaktiviert. Monospur mit 30 Sekunden Sinus bei 440 Hz angelegt, lokal als AIFF exportiert und über Öffnen erneut als Spur geladen. Wiedergabe nicht bestätigt, Zeitanzeige blieb bei 0. |
 | 13 | A04 | Store, F-Droid 3.7.2 | ja | ja | ja | ja | VLC ohne Netzwerk. Der interne Ordner Download war leer. Finder → Öffnen mit → VLC spielte sowohl das Original in Downloads als auch die H.264-Ausgabe von M02 in Videos sichtbar ab. |
 | 14 | R046 | [Everything 1.4.1.1032 x64](https://www.voidtools.com/downloads/), Surf | ja | ? | ? | ? | Finder → English (US) → License Agreement → Cancel. |
-| 15 | L04 | Store, Debian 2.10.34-1+deb12u10 | ja | nein | ? | ? | GIMP meldet „missing runtime files or desktop caches“. Zuvor bricht ldconfig mit Status 1 ab [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 15 | L04 | Store, Debian 2.10.34-1+deb12u10 | ja | nein | ja | ja | GIMP meldet „missing runtime files or desktop caches“. Zuvor bricht ldconfig mit Status 1 ab [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 16 | M04 | [draw.io 33.0.9 Universal DMG](https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9), Surf | ja | ja | ja | ja | Herstellerseite → Desktop App → macOS Universal. Finder zeigt DRAW.IO LTD als Signierer und bestätigt die Installation. „Start“ und ein Rechteck „Ziel“ in Dokumente gespeichert. Nach Schließen und Doppelklick im Finder wieder sichtbar. Dateiname Ablauf.drawi.drawio statt der eingegebenen Zeichenfolge Ablauf.drawio, Ursache offen. |
 | 17 | A05 | Store, F-Droid 1.28.5a | ja | ja | ja | ja | MuPDF viewer ohne Netzwerk und Ton. Im Dateidialog Downloads → dummy.pdf. Seite 1 von 1 mit „Dummy PDF file“ lesbar. |
-| 18 | L05 | Store, Debian 7.4.7-1+deb12u14 | ja | nein | ? | ? | LibreOffice meldet unvollständiges Setup und empfiehlt einen Terminalbefehl. Vorher ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein manueller Eingriff. |
+| 18 | L05 | Store, Debian 7.4.7-1+deb12u14 | ja | nein | nein | ? | LibreOffice meldet unvollständiges Setup und empfiehlt einen Terminalbefehl. Vorher ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein manueller Eingriff. |
 | 19 | R032 | [WinDirStat 2.9.3 x64 MSI](https://windirstat.net/download.html), Surf | ja | nein | ? | ? | Finder → Windows Installer → Yes. Nicht unterstützte Funktionen, msiexec endet mit 1620 [#2511](https://github.com/brianmayclone/anyos/issues/2511). |
 | 20 | M05 | [KeePassXC 2.8.0 Intel](https://keepassxc.org/download/#macos), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton eine lokale Testdatenbank mit Standardparametern angelegt. Nach Sperren und Entsperren ist der Eintrag „Probeeintrag“ ohne Zugangsdaten wieder sichtbar. |
 
@@ -110,12 +110,41 @@ erfolgte wieder mit derselben Arbeitsplatte.
 
 ## Nach zwanzig Versuchen
 
-Zehn Store-Installationen und zehn Downloads über Surf angestoßen.
+Zehn Versuche über den Store und zehn über Surf. Stand nach Neustart,
+fünf Programme je Plattform.
+
+| Stufe | Ja | Nein | Ungeprüft |
+| --- | --- | --- | --- |
+| Download | 20 | 0 | 0 |
+| Installation | 12 | 6 | 2 |
+| Start | 15 | 2 | 3 |
+| Aufgabe | 13 | 1 | 6 |
+
 Für Geany und VLC bestätigt das Paketprotokoll des ersten Durchgangs
 den Download und das Entpacken. Der Store meldete bei allen fünf
 Linux-Programmen einen Installationsfehler. Vor dem Neustart waren
 31,8 von 39,9 GB frei, 4,2 von 5,9 GiB RAM belegt und 71 Prozesse aktiv.
 Der Store bot keine Updates an.
+
+Die zweite Sicherung erfolgte nach fehlerfreier Prüfung der ausgeschalteten
+Platte. Vom Neustart bis zum ersten Schreibtischbild vergingen rund 22 Sekunden
+einschließlich Anmeldung. Kein Update und keine manuelle Reparatur.
+
+- L03 Firefox ESR erschien im Appmenü neben Firefox für macOS, fand sich
+  auch im Dock und zeigte die W3C-PDF über ihre Webadresse, Seite 1 von 1.
+- L04 Die Suche nach „gimp“ ergab keinen Treffer, „GNU“ fand GNU Image
+  Manipulation Program. Werkzeuge zeigten fehlende Symbole, im Protokoll
+  wiederholte GdkPixbuf-Fehler [#2904](https://github.com/brianmayclone/anyos/issues/2904).
+  Eine Zeichnung mit Pinsel auf 1920 × 1080 Pixeln ließ sich mit erheblicher
+  Verzögerung als Punkte.xcf in Dokumente speichern. Finder zeigte 49 KB.
+  Nach Schließen und erneutem Öffnen über Strg+1 war die Bildfläche
+  (582 × 348 Pixel ohne Rand) im Vergleich der Bildschirmfotos pixelgleich.
+- L05 Writer erschien im Appmenü. Nach dem Startbild brach soffice.bin
+  mit einer UNO RuntimeException ab [#2917](https://github.com/brianmayclone/anyos/issues/2917).
+  Kein Dokumentfenster.
+- M04 Nach Doppelklick im Finder zeigte draw.io „Start“ und „Ziel“ wieder.
+  R011 7-Zip öffnete das Archiv mit dummy.pdf. Während diese Programme und
+  Firefox ESR liefen, öffnete der Store A01 OpenCalc erneut. 2 × 3 ergab 6.
 
 ## Kontrollen
 
