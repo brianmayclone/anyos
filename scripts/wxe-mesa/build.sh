@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Optional external Win64 WGL provider. Never install a DLL into a guest here.
+# Optional external Windows WGL provider. Never install a DLL into a guest here.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 case ${WXE_WGL_DRIVER:-virgl} in
     virgl) drivers=virgl,softpipe; backend=wxe_gallium_wgl; default=build/wxe-mesa ;;
     zink)  drivers=zink; backend=wxe_zink_wgl; default=build/wxe-zink ;;
     *) echo "WXE_WGL_DRIVER must be virgl or zink" >&2; exit 1 ;;
+esac
+case ${WXE_WGL_BITS:-64} in
+    64) cross=mingw64.ini ;;
+    32) cross=mingw32.ini; default=$default-32 ;;
+    *) echo "WXE_WGL_BITS must be 32 or 64" >&2; exit 1 ;;
 esac
 work=${1:-$default}
 mkdir -p "$work"
@@ -45,7 +50,7 @@ setup=()
 if [[ -f out/meson-private/coredata.dat ]]; then
     setup+=(--reconfigure)
 fi
-meson setup "${setup[@]}" out "$source_dir" --buildtype=release --cross-file="$here/mingw64.ini" \
+meson setup "${setup[@]}" out "$source_dir" --buildtype=release --cross-file="$here/$cross" \
     -Dgallium-drivers="$drivers" -Dgallium-wgl-dll-name="$backend" \
     -Dplatforms=windows -Dglx=disabled \
     -Dvulkan-drivers= -Dllvm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled \

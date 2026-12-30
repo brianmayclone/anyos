@@ -1087,6 +1087,8 @@ static int flush_window(u32 window) {
     Canvas *c = find_canvas(window);
     return !c || flush_canvas(c);
 }
+#include "../gdi_wgl.h"
+
 // Present the same pixels again after the window changed its look.
 void wxe_repaint_layer(u32 window) {
     Canvas *c = find_canvas(window);

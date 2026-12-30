@@ -10,6 +10,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
 - Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
 
+### Windows graphics
+
+- 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
+
 ### Surf
 
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.

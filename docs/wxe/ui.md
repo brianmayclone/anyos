@@ -429,9 +429,11 @@ Import resolution alone does not demonstrate a working API. General
 control coverage, full GDI raster operations and complex application frameworks remain outside this tested
 subset. The tables below describe the intended extended API.
 
-## Win64 OpenGL and WGL
+<a id="win64-opengl-and-wgl"></a>
 
-The image contains an OpenGL library for 64-bit programs: Mesa 25.0.7 under
+## Windows OpenGL and WGL
+
+The image contains OpenGL libraries for 32-bit and 64-bit programs: Mesa 25.0.7 under
 the MIT license, built from source by
 [stage-opengl.sh](../../scripts/wxe-mesa/stage-opengl.sh). It draws on the
 graphics card through VirGL, or on the processor (`softpipe`, slow) when the
@@ -440,14 +442,40 @@ guest has none. `/System/share/wxe` holds `opengl32.dll` and
 of a program checks. A library in the folder of a program comes first, and a
 file that someone else put into `System32` stays.
 
-The first build of the image needs the x86-64 packages listed for
+For PE32, the files have a `_32` suffix in the system store and their
+ordinary names under `C:\Windows\SysWOW64`. Each width has its own cache
+and toolchain check. The first build needs the corresponding MinGW packages listed for
 [Direct3D 11](directx.md). The result is kept in `~/.cache/anyos/wxe-opengl`.
 Without the tools CMake prints a warning and leaves the library out, as
-`-DANYOS_WXE_OPENGL=OFF` does. 32-bit programs have no OpenGL library yet.
+`-DANYOS_WXE_OPENGL=OFF` does.
 
 GDI forwards pixel format selection and buffer swaps to the loaded
 `opengl32.dll`. The WXE window host presents the resulting DIB surface on a
 successful swap.
+
+### 32-bit OpenGL on the Windows desktop
+
+Compile [windows_wgl32.c](../../tests/graphics/windows_wgl32.c) with i686
+and x86_64 MinGW GCC and `-Os -static -lgdi32 -luser32`. On the 0.6.9171
+base (`a71286e53c96`, QEMU VGA), PE32 failed loading OpenGL with error 126.
+With the development WXE and the PE32 Mesa provider, both probes selected
+a pixel format, read blue and red from GL and the window DC across swaps,
+then released the context and exited with 0. The process DPI context call
+uses the existing policy. Per-monitor scaling remains unsupported.
+
+For a separate application test, unpack [Mesa demos 9.0.0](https://archive.mesa3d.org/demos/mesa-demos-9.0.0.tar.xz)
+and build in its `src` directory.
+
+```sh
+i686-w64-mingw32-gcc -Os -static -s -Iglad/include wgl/wglgears.c \
+    glad/src/glad.c glad/src/glad_wgl.c -o gears.exe -lopengl32 -lgdi32 -lwinmm
+```
+
+With only the EXE in the application folder, run
+`wxe run c:/t/gears.exe -geometry 320x320+120+100`. Three screenshots
+five seconds apart showed moving red, green and blue gears. Escape ended
+the program with exit 0. This checks software rendering and window
+presentation. Hardware acceleration and games remain untested.
 
 ### WGL symbol lookup
 

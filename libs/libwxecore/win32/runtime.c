@@ -1907,6 +1907,9 @@ int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
 
 
 int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141, 0, 0, 0, 0); }
+int WIN(SetProcessDpiAwarenessContext, 4) SetProcessDpiAwarenessContext(int context) {
+    return wxe_call(0x142, (u32)context, 0, 0, 0);
+}
 int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }
 u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(u32 process, int *awareness) {
     if (!awareness) return 0x80070057u;
