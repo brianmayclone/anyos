@@ -347,3 +347,20 @@ owner and marker until it closed the clipboard. On reopening it read B
 and the marker was gone. All four combinations failed exclusion.
 The calls were ordered by waiting for the child to exit. There were
 no simultaneous writes or measurements of propagation time.
+
+### Text between two editors (#2864)
+
+Run `python3 tests/compat/windows_npp_clipboard.py --base BASE --nvme
+--zip NPP_ZIP --output NEW_DIRECTORY` with the original Notepad++ 8.9.9.1
+portable x64 archive. Use the stock 1024×768 desktop and an offline
+disposable root session. The probe injects two short UTF-8 files, selects
+text with the keyboard, changes focus with the mouse, pastes with Ctrl+V
+and saves in each editor. After sync and VM stop it checks every byte,
+including the original first lines and each editor's own line ending.
+
+On 0.6.9436 the first interactive run used the 9436-lxe publication
+(manifest 5e8414f8ff). The kernel ELF, compositor, Finder, libanyui, WXE,
+wxeui and native Notepad matched the candidate build. Native Notepad saved
+`Native Grüße 🦊`, LF and `Windows Äpfel 🥝` (39 bytes). Notepad++ saved
+the lines in reverse order with CRLF (40 bytes). This covers plain text.
+It does not check rich text, image transfer or the appearance of the emoji.
