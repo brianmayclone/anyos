@@ -4214,9 +4214,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Firmware adapter status via _PSR. The interpreter checks up to eight adapters. One online answer confirms mains power. All must report offline to confirm disconnection. On VM a71286e53c96 with kernel dfb9de1dc0, a single simulated adapter and battery went through five steps. The CPU monitor reported mains with an empty slot and while charging, then battery while discharging at 60%, 40% and unknown charge. No physical adapter or multi-adapter VM test (#2709).",
+    "scope": "Firmware adapter status via _PSR. The interpreter checks up to eight adapters. One online answer confirms mains power. All must report offline to confirm disconnection. On VM a71286e53c96 with kernel dfb9de1dc0, a single simulated adapter and battery went through five steps. The CPU monitor reported mains with an empty slot and while charging, then battery while discharging at 60%, 40% and unknown charge. The static ACPI0003 _HID fallback checks _STA and _PSR for up to eight adapters. Additional adapters prevent confirmation of disconnection. Host and LXE fixtures cover both orders, missing and invalid answers, absent or disabled devices and overflow. Eleven two-adapter host cases agreed with the interpreter. No physical adapter or native multi-adapter guest test (#2709, #2829).",
     "source": "drivers/platform/acpi_power.h",
     "evidence": [
+      "kernel/src/arch/x86/acpi_pm/battery.rs",
+      "tests/power/acpi.rs",
       "tests/power/changing.asl",
       "tests/power/changing.rs",
       "tests/power/README.md"

@@ -2680,12 +2680,12 @@ Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Ho
 <a id="driver-power-ac-adapter"></a>
 ### ACPI mains adapter
 
-Firmware adapter status via _PSR. The interpreter checks up to eight adapters. One online answer confirms mains power. All must report offline to confirm disconnection. On VM a71286e53c96 with kernel dfb9de1dc0, a single simulated adapter and battery went through five steps. The CPU monitor reported mains with an empty slot and while charging, then battery while discharging at 60%, 40% and unknown charge. No physical adapter or multi-adapter VM test (#2709).
+Firmware adapter status via _PSR. The interpreter checks up to eight adapters. One online answer confirms mains power. All must report offline to confirm disconnection. On VM a71286e53c96 with kernel dfb9de1dc0, a single simulated adapter and battery went through five steps. The CPU monitor reported mains with an empty slot and while charging, then battery while discharging at 60%, 40% and unknown charge. The static ACPI0003 _HID fallback checks _STA and _PSR for up to eight adapters. Additional adapters prevent confirmation of disconnection. Host and LXE fixtures cover both orders, missing and invalid answers, absent or disabled devices and overflow. Eleven two-adapter host cases agreed with the interpreter. No physical adapter or native multi-adapter guest test (#2709, #2829).
 
 - **Models** `ACPI0003`
 - **License** MIT
 - **Source** [drivers/platform/acpi_power.h](../drivers/platform/acpi_power.h)
-- **Evidence** [tests/power/changing.asl](../tests/power/changing.asl), [tests/power/changing.rs](../tests/power/changing.rs), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [kernel/src/arch/x86/acpi_pm/battery.rs](../kernel/src/arch/x86/acpi_pm/battery.rs), [tests/power/acpi.rs](../tests/power/acpi.rs), [tests/power/changing.asl](../tests/power/changing.asl), [tests/power/changing.rs](../tests/power/changing.rs), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-power-amd-pstate"></a>
 ### AMD processor frequency control

@@ -223,3 +223,43 @@ fn live_snapshots_do_not_mix_generations() {
         Some([2, 2, 1, 2, X])
     );
 }
+
+#[test]
+fn static_adapter_consensus() {
+    fn status(values: &[u8]) -> u32 {
+        let mut sources = Sources::new();
+        for (i, &v) in values.iter().enumerate() {
+            let mut body = b"AC_0\x08_HID\x0dACPI0003\0".to_vec();
+            body[3] += i as u8;
+            // Absent, disabled or broken adapters still claim to be online.
+            let online = match v {
+                0..=2 => Some(v),
+                255 => None,
+                status => {
+                    body.extend(method(b"_STA", &[10, status]));
+                    Some(1)
+                }
+            };
+            if let Some(value) = online {
+                body.extend(method(b"_PSR", &[10, value]));
+            }
+            sources.discover(&table(&pkg(&[91, 130], &body)));
+        }
+        sources.static_power().sample(|_| panic!()).unwrap()[2]
+    }
+    for (a, b, expected) in [(1, 0, 1), (1, 2, 1), (0, 2, X), (0, 0, 0), (1, 1, 1)] {
+        assert_eq!(status(&[a, b]), expected, "adapter order {a}, {b}");
+        assert_eq!(status(&[b, a]), expected);
+    }
+    for unavailable in [14, 13, 7] {
+        assert_eq!(status(&[0, unavailable]), X);
+        assert_eq!(status(&[unavailable, 0]), X);
+        assert_eq!(status(&[unavailable, 1]), 1);
+    }
+    assert_eq!(status(&[0, 15]), 1);
+    assert_eq!(status(&[255, 0]), X);
+    assert_eq!(status(&[1, 255]), 1);
+    assert_eq!(status(&[0; 8]), 0);
+    assert_eq!(status(&[0; 9]), X);
+    assert_eq!(status(&[1, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+}
