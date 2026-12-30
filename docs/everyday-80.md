@@ -47,7 +47,10 @@ Plattformen werden getrennt erfasst.
 Die Nummer links steht für den Beginn des Versuchs. Mehrere Programme
 können gleichzeitig offen sein. Ein Fragezeichen bedeutet ungeprüft.
 `python3 tests/compat/everyday_80.py` prüft die Liste und zählt die
-vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
+vier Stufen getrennt. Mit `--details` zeigt das Skript zusätzlich die
+Zahlen je Plattform und alle noch nicht begonnenen Programme. Ungeprüfte
+Stufen zählen nur bei begonnenen Versuchen. Nachtests bleiben außerhalb
+der Erstwertung.
 
 | Nr. | ID | Quelle | Laden | Installieren | Start | Aufgabe | Beobachtung |
 | --- | --- | --- | --- | --- | --- | --- | --- |

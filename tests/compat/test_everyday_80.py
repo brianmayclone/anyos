@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import unittest
 
-from everyday_80 import parse
+from everyday_80 import parse, parse_report, stage_counts
 
 
 REPORT = Path(__file__).resolve().parents[2] / "docs/everyday-80.md"
@@ -32,6 +32,23 @@ class EverydayTests(unittest.TestCase):
 
     def test_vlc_plays_after_failed_installation(self):
         self.assertEqual(parse(self.text)["L02"][1:], ("nein", "ja", "ja"))
+
+    def test_partial_run_keeps_pending_separate_from_unknown(self):
+        plan, results = parse_report(self.text.split("\n| 03 | ", 1)[0])
+        pending = plan.keys() - results.keys()
+        self.assertEqual(len(pending), 78)
+        self.assertIn("M10", pending)
+        self.assertNotIn("L01", pending)
+        self.assertEqual(plan["M10"], "FreeCAD")
+        self.assertEqual(stage_counts(results, "L")["task"], (0, 0, 1))
+        self.assertEqual(stage_counts(results, "M")["task"], (0, 0, 0))
+
+    def test_platform_counts_sum_to_totals(self):
+        results = parse(self.text)
+        groups = [stage_counts(results, code) for code in "RLAM"]
+        for stage, counts in stage_counts(results).items():
+            self.assertEqual(sum(counts), len(results))
+            self.assertEqual(counts, tuple(map(sum, zip(*(g[stage] for g in groups)))))
 
     def test_duplicate_attempt(self):
         self.invalid("| 02 | R011 |", "| 02 | L01 |")

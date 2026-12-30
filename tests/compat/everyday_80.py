@@ -1,4 +1,5 @@
 """Validate the mixed desktop report. Only count visually assessed attempts."""
+import argparse
 from collections import Counter
 import re
 
@@ -8,9 +9,9 @@ REPORT = ROOT / "docs/everyday-80.md"
 PLATFORMS = "RLAM"
 
 
-def parse(text):
+def parse_report(text):
     windows = catalog()
-    plan = set()
+    plan = {}
     names = set()
     attempts = {}
     section = None
@@ -37,7 +38,7 @@ def parse(text):
                     if not valid or code in plan or product in names:
                         raise ValueError(f"invalid plan entry: {cell}")
                     names.add(product)
-                    plan.add(code)
+                    plan[code] = name
             else:
                 number, code, source, download, install, start, task, note = fields
                 marks = download, install, start, task
@@ -50,13 +51,38 @@ def parse(text):
                 attempts[code] = marks
     if len(plan) != 80 or not attempts:
         raise ValueError("expected 80 planned programs and a nonempty log")
-    return attempts
+    return plan, attempts
+
+
+def parse(text):
+    return parse_report(text)[1]
+
+
+def stage_counts(results, platform=None):
+    rows = [marks for code, marks in results.items()
+            if platform is None or code[0] == platform]
+    counts = {}
+    for index, stage in enumerate(("download", "install", "start", "task")):
+        column = Counter(row[index] for row in rows)
+        counts[stage] = tuple(column[mark] for mark in ("ja", "nein", "?"))
+    return counts
 
 
 if __name__ == "__main__":
-    results = parse(REPORT.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--details", action="store_true",
+                        help="include platform counts and programs not yet attempted")
+    args = parser.parse_args()
+    plan, results = parse_report(REPORT.read_text(encoding="utf-8"))
     print("attempts", len(results), Counter(code[0] for code in results))
     print("stage yes/no/unknown")
-    for stage, column in zip(("download", "install", "start", "task"),
-                             zip(*results.values()), strict=True):
-        print(stage, *(column.count(mark) for mark in ("ja", "nein", "?")))
+    for stage, counts in stage_counts(results).items():
+        print(stage, *counts)
+    if args.details:
+        for platform in PLATFORMS:
+            for stage, counts in stage_counts(results, platform).items():
+                print(platform, stage, *counts)
+        pending = plan.keys() - results.keys()
+        print("pending", len(pending))
+        for code in sorted(pending):
+            print(code, plan[code])
