@@ -17,10 +17,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Surf
 
+- Surf keeps waiting pages such as “Just a moment…” out of start page tiles and preserves pinned sites and custom names.
+- Surf processes large initial sets of CSS variables faster.
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
 
 ### Power
 
+- Fixed intermittent missing ACPI temperature readings and inconsistent CPU power reports during driver fallback.
 - `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
 
 ### Wi-Fi
@@ -36,8 +39,18 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
 - Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
 
+### Linux programs
+
+- Linux programs can use `pidfd_open` to watch a process or thread exit while another thread waits for its exit status.
+- Linux programs can ask anyOS to read ahead in exFAT files with `readahead` and `POSIX_FADV_WILLNEED`.
+
+### Mac programs
+
+- Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
+
 ### Windows programs
 
+- 64-bit Windows games can check for legacy joysticks and audio recording devices through WinMM. The calls report when no device is connected.
 - 32-bit programs can open task dialogs with progress bars and popup menus. Citrix Workspace setup now displays its prerequisites window.
 - GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
 
