@@ -39,15 +39,16 @@ In a virtual machine, attach the ISO file and start the machine.
 ## The first start
 
 A short guide opens. It helps you with Wi-Fi, drivers, the time zone and the look, and
-ends with **Your account**: your name, a user name and a password. With the hint you
-remember the password, it appears after a wrong one. Then you are signed in. Pages with **Skip** are optional.
+ends with **Your account**: your name, a user name and a password. The memory aid
+helps you remember the password. Everybody can see it when you sign in. Then you are signed in. Pages with **Skip** are optional.
 The Wi-Fi page appears only if anyOS found a Wi-Fi adapter.
 
 ![Choosing the look in the guide](../../assets/screenshots/anyos-welcome-look.png)
 
 Your account manages this computer. If anyOS asks before a change, enter its password.
 
-**You can no longer sign in?** Click the power button on the sign-in screen, choose
-**Use rescue account** and enter the password from the installation.
+**You forgot your password?** Click **Forgot password?** on the sign-in screen, then
+**Use rescue account**, and enter the password from the installation. Set a new one in
+**Settings > Profile > Other accounts**.
 
 Next: [First steps](First-steps.md)
