@@ -55,6 +55,7 @@ impl TlsConnection {
         send_plaintext_record(fd, ContentType::Handshake as u8, &client_hello)?;
         let mut server_hello = recv_server_hello(fd, false)?;
         let mut version = detect_version(&server_hello);
+        let mut sent = retry::FIRST.to_vec();
 
         if version == NegotiatedVersion::Tls13 && retry::is_retry(&server_hello) {
             // Nothing else may follow in the same message.
@@ -62,7 +63,12 @@ impl TlsConnection {
                 return Err(TlsError::UnexpectedMessage);
             }
             let suite = parse_cipher_suite(&server_hello)?;
-            let second = retry::client_hello(&shares, &client_random, host, &server_hello)?;
+            if !CipherSuite::TLS13_SUITES.contains(&suite) {
+                return Err(TlsError::NoCipherSuite);
+            }
+            let (second, groups) =
+                retry::client_hello(&shares, &client_random, host, &server_hello)?;
+            sent = groups;
             send_plaintext_record(fd, ContentType::Handshake as u8, &second)?;
             client_hello = retry::transcript(suite, &client_hello, &server_hello, &second);
             server_hello = recv_server_hello(fd, true)?;
@@ -79,7 +85,7 @@ impl TlsConnection {
         match version {
             NegotiatedVersion::Tls13 => {
                 // Continue TLS 1.3 handshake from the ServerHello we already received.
-                let hs = do_tls13_continuation(fd, &shares, &client_hello, &server_hello, verify)?;
+                let hs = do_tls13_continuation(fd, &shares, &sent, &client_hello, &server_hello, verify)?;
                 if verify {
                     crate::trust::verify(&hs.peer_chain, host)?;
                 }
@@ -487,9 +493,10 @@ const CERTIFICATE_VERIFY: u8 = 15;
 const FINISHED: u8 = 20;
 
 /// Continue TLS 1.3 handshake after we've already exchanged ClientHello/ServerHello.
-fn do_tls13_continuation(
+pub(crate) fn do_tls13_continuation(
     fd: u32,
     shares: &tls13::ClientShares,
+    sent: &[u16],
     client_hello: &[u8],
     server_hello: &[u8],
     verify: bool,
@@ -497,6 +504,10 @@ fn do_tls13_continuation(
     // Parse ServerHello for cipher suite and key share
     let (cipher_suite, (group, server_key_data)) = parse_server_hello_full(server_hello)?;
 
+    // Only a group whose public key the server got (RFC 8446 section 4.2.8)
+    if !sent.contains(&group) {
+        return Err(TlsError::KeyExchangeFailed);
+    }
     let shared_secret = shares.agree(group, &server_key_data)?;
 
     // Build transcript from the messages we already have

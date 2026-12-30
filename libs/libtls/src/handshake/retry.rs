@@ -7,6 +7,7 @@ use crate::cipher_suite::{CipherSuite, NamedGroup};
 use crate::error::TlsError;
 use alloc::vec::Vec;
 
+const EXT_SUPPORTED_VERSIONS: u16 = 43;
 const EXT_COOKIE: u16 = 44;
 const EXT_KEY_SHARE: u16 = 51;
 const MESSAGE_HASH: u8 = 254;
@@ -23,47 +24,65 @@ pub(crate) fn is_retry(server_hello: &[u8]) -> bool {
 /// What the server asks for
 struct Request<'a> {
     group: Option<u16>,
+    /// With its inner length, as it goes back
     cookie: Option<&'a [u8]>,
 }
+
+/// Groups whose public keys are in the first ClientHello
+pub(crate) const FIRST: [u16; 2] = [NamedGroup::X25519 as u16, NamedGroup::Secp256r1 as u16];
 
 fn parse(message: &[u8]) -> Option<Request<'_>> {
     // Header, version and random, then session id, suite and compression
     let session = usize::from(*message.get(38)?);
-    let mut rest = message.get(39 + session + 3 + 2..)?;
+    let (length, mut rest) = message.get(39 + session + 3..)?.split_first_chunk()?;
+    if usize::from(u16::from_be_bytes(*length)) != rest.len() {
+        return None;
+    }
     let mut request = Request { group: None, cookie: None };
+    let mut versions = false;
     while let [a, b, c, d, tail @ ..] = rest {
         let length = usize::from(u16::from_be_bytes([*c, *d]));
         let data = tail.get(..length)?;
         match u16::from_be_bytes([*a, *b]) {
-            EXT_KEY_SHARE => request.group = Some(u16::from_be_bytes(data.try_into().ok()?)),
-            EXT_COOKIE => request.cookie = Some(data),
-            _ => {}
+            EXT_KEY_SHARE if request.group.is_none() => {
+                request.group = Some(u16::from_be_bytes(data.try_into().ok()?));
+            }
+            EXT_COOKIE if request.cookie.is_none() => {
+                let (inner, value) = data.split_first_chunk()?;
+                if value.is_empty() || usize::from(u16::from_be_bytes(*inner)) != value.len() {
+                    return None;
+                }
+                request.cookie = Some(data);
+            }
+            EXT_SUPPORTED_VERSIONS if !versions => versions = true,
+            // Twice, or nothing that belongs here
+            _ => return None,
         }
         rest = &tail[length..];
     }
-    rest.is_empty().then_some(request)
+    (rest.is_empty() && versions).then_some(request)
 }
 
-/// The second ClientHello
+/// The second ClientHello, and the groups whose public keys are in it
 pub(crate) fn client_hello(
     shares: &ClientShares,
     random: &[u8; 32],
     host: &str,
     retry: &[u8],
-) -> Result<Vec<u8>, TlsError> {
+) -> Result<(Vec<u8>, Vec<u16>), TlsError> {
     let request = parse(retry).ok_or(TlsError::UnexpectedMessage)?;
-    let sent = [NamedGroup::X25519 as u16, NamedGroup::Secp256r1 as u16];
     let groups = match request.group {
         // Only a group that was offered and whose share was missing
         Some(group) if group == NamedGroup::Secp384r1 as u16 => alloc::vec![group],
-        None if request.cookie.is_some() => sent.to_vec(),
+        None if request.cookie.is_some() => FIRST.to_vec(),
         _ => return Err(TlsError::KeyExchangeFailed),
     };
     let mut keys = Vec::new();
-    for group in groups {
-        keys.push((group, shares.public(group)?));
+    for group in &groups {
+        keys.push((*group, shares.public(*group)?));
     }
-    Ok(extensions::client_hello(random, host, &Offer { keys: &keys, cookie: request.cookie }))
+    let hello = extensions::client_hello(random, host, &Offer { keys: &keys, cookie: request.cookie });
+    Ok((hello, groups))
 }
 
 /// The messages so far as the later hashes see them. The first ClientHello
@@ -89,6 +108,8 @@ mod tests {
         .unwrap()
     }
 
+    const VERSION: [u8; 6] = [0, 43, 0, 2, 3, 4];
+
     fn message(extensions: &[u8]) -> Vec<u8> {
         let mut m = alloc::vec![2, 0, 0, 0, 3, 3];
         m.extend(RANDOM);
@@ -97,17 +118,63 @@ mod tests {
         m
     }
 
+    fn ask(extensions: &[u8]) -> Result<(Vec<u8>, Vec<u16>), TlsError> {
+        client_hello(&keys(), &[7; 32], "localhost", &message(&[&VERSION, extensions].concat()))
+    }
+
     #[test]
     fn only_a_missing_share_or_a_cookie_is_worth_another_try() {
-        let ask = |extensions: &[u8]| client_hello(&keys(), &[7; 32], "localhost", &message(extensions));
         assert!(is_retry(&message(&[])) && !is_retry(&[2; 60]) && !is_retry(&[2; 20]));
-        assert!(ask(&[0, 51, 0, 2, 0, 0x18]).is_ok());
-        // Already sent, never offered, nothing new, cut off
-        for bad in [&[0, 51, 0, 2, 0, 0x1d][..], &[0, 51, 0, 2, 0, 0x17], &[0, 51, 0, 2, 0, 0x19], &[], &[0, 51, 0, 2, 0], &[0, 51, 0]] {
+        assert_eq!(ask(&[0, 51, 0, 2, 0, 0x18]).unwrap().1, [0x18]);
+        // Already sent, never offered, nothing new
+        for group in [0x1d, 0x17, 0x19] {
+            assert!(ask(&[0, 51, 0, 2, 0, group]).is_err());
+        }
+        assert!(ask(&[]).is_err());
+        let cookie = [0, 44, 0, 5, 0, 3, 9, 8, 7];
+        let (hello, groups) = ask(&cookie).unwrap();
+        assert!(hello.windows(cookie.len()).any(|w| w == cookie));
+        assert_eq!(groups, FIRST);
+        let both = [&[0, 51, 0, 2, 0, 0x18], &cookie[..]].concat();
+        assert_eq!(ask(&both).unwrap().1, [0x18]);
+    }
+
+    #[test]
+    fn the_server_takes_a_group_whose_key_it_got() {
+        let (shares, group) = (keys(), NamedGroup::Secp384r1 as u16);
+        let key = shares.public(group).unwrap();
+        let mut hello = alloc::vec![2, 0, 0, 0, 3, 3];
+        hello.extend([5; 32]);
+        hello.extend([0, 0x13, 1, 0, 0, 6 + 8 + 97]);
+        hello.extend(VERSION);
+        hello.extend([0, 51, 0, 4 + 97, 0, 0x18, 0, 97]);
+        hello.extend(key);
+        // Offered, but without a key. Nothing more is read then.
+        let result = crate::connection::do_tls13_continuation(0, &shares, &FIRST, &[], &hello, false);
+        assert_eq!(result.err(), Some(TlsError::KeyExchangeFailed));
+    }
+
+    #[test]
+    fn malformed_requests_are_refused() {
+        let share = [0, 51, 0, 2, 0, 0x18];
+        for bad in [
+            &[0, 51, 0, 2, 0][..],
+            &[0, 51, 0],
+            &[0, 51, 0, 3, 0, 0x18, 0],
+            &[&share[..], &share].concat(),
+            &[&share[..], &VERSION].concat(),
+            &[&share[..], &[0, 23, 0, 0]].concat(),
+            // A cookie that is empty, or does not fill its extension
+            &[0, 44, 0, 2, 0, 0],
+            &[0, 44, 0, 0],
+            &[0, 44, 0, 5, 0, 2, 9, 8, 7],
+        ] {
             assert!(ask(bad).is_err(), "{bad:?}");
         }
-        let cookie = [0, 44, 0, 5, 0, 3, 9, 8, 7];
-        let hello = ask(&cookie).unwrap();
-        assert!(hello.windows(cookie.len()).any(|w| w == cookie));
+        // Without a version, and with more behind the announced extensions
+        assert!(client_hello(&keys(), &[7; 32], "localhost", &message(&share)).is_err());
+        let mut longer = message(&[&VERSION[..], &share].concat());
+        longer.push(0);
+        assert!(client_hello(&keys(), &[7; 32], "localhost", &longer).is_err());
     }
 }
