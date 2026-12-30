@@ -39,6 +39,7 @@ pub struct Talk {
     ahead: Option<(u8, &'static str)>,
     /// The same for what is read at the lake and in its castle.
     near: Option<&'static str>,
+    turn: u32,
     /// Milliseconds of the recording that is heard.
     long: u32,
 }
@@ -88,6 +89,12 @@ pub fn told(s: &GameState) -> f32 {
     (a.mixer.borrow_mut().speech.told() as f32 / a.talk.long as f32).min(1.0)
 }
 
+/// Counts everything that was to be read, so one can tell the own words
+/// from those of somebody else.
+pub fn turn(s: &GameState) -> u32 {
+    s.sound.as_ref().map_or(0, |a| a.talk.turn)
+}
+
 /// Whether somebody speaks now.
 pub fn heard(s: &GameState) -> bool {
     s.sound.as_ref().is_some_and(|a| a.mixer.borrow_mut().speech.speaks())
@@ -99,6 +106,7 @@ fn begin(s: &mut GameState, who: &str, english: &str) -> Option<u32> {
         return None;
     }
     let a = s.sound.as_mut()?;
+    a.talk.turn = a.talk.turn.wrapping_add(1);
     let path = path(who, english);
     let Ok(file) = anyos_std::fs::read_to_vec(&path) else {
         a.talk.late = Some((path, anyos_std::sys::uptime_ms()));

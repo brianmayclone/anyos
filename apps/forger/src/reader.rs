@@ -20,6 +20,8 @@ const OPENS: u32 = 700;
 const SITS: u32 = 3500;
 /// A recording that is not there after this time will not come.
 const LATE: u32 = 9000;
+/// How often the pages look for the voice.
+const FOLLOW: u32 = 250;
 /// Blocks from the bench, the castle is well within.
 const NEAR: f32 = 160.0;
 
@@ -27,9 +29,18 @@ const NEAR: f32 = 160.0;
 enum Turn {
     /// Begins at this time.
     Waits(u32),
-    /// Asked for at this time, not heard yet.
+    /// Asked for at this time, not heard yet, and which words those are.
+    Asked(u32, u32),
+    Speaks(u32),
+}
+
+#[derive(Clone, Copy)]
+enum Rest {
+    Sits,
+    /// The same as with the book.
     Asked(u32),
-    Speaks,
+    /// Not this time, but when they sit down again.
+    Over,
 }
 
 #[derive(Default)]
@@ -37,7 +48,10 @@ pub struct Reader {
     /// Part of the book, 0 is its title.
     part: Option<(usize, Turn)>,
     /// Since when somebody sits on the bench.
-    sat: Option<(u32, bool)>,
+    sat: Option<(u32, Rest)>,
+    /// Size of the picture the open pages were set for, and when the voice
+    /// was last followed.
+    set: ([u32; 2], u32),
     /// Whether this player has rested here before, `None` if nobody has looked.
     pub rested: Option<bool>,
 }
@@ -68,6 +82,7 @@ pub fn read(s: &mut GameState, part: usize, pause: u32) {
 }
 
 pub fn open(s: &mut GameState) {
+    s.reader.set.0 = [s.canvas_w, s.canvas_h];
     read(s, 0, OPENS);
 }
 
@@ -89,42 +104,50 @@ pub fn close(s: &mut GameState) {
 }
 
 pub fn step(s: &mut GameState, now: u32) {
-    if s.tome.is_none() {
+    let Some(open) = s.tome else {
         close(s);
         return rest(s, now);
+    };
+    let size = [s.canvas_w, s.canvas_h];
+    let turned = s.reader.set.0 != size;
+    if turned && s.reader.part.is_none() {
+        s.tome = Some(open.min(ui::tome::spreads(size[0] as i32, size[1] as i32) - 1));
+        s.reader.set = (size, now);
     }
     let Some((part, turn)) = s.reader.part else { return };
     if !s.settings.speech {
         return close(s);
     }
     let heard = voices::heard(s);
+    let again = Turn::Waits(now.wrapping_add(PAUSE));
     let next = match turn {
-        Turn::Waits(at) if (now.wrapping_sub(at) as i32) < 0 => return,
+        Turn::Waits(at) if heard || (now.wrapping_sub(at) as i32) < 0 => return,
         Turn::Waits(_) => {
             let Some(words) = words(part) else {
                 s.reader.part = None;
                 return;
             };
             voices::speak(s, TELLER, words);
-            Turn::Asked(now)
+            Turn::Asked(now, voices::turn(s))
         }
-        Turn::Asked(at) if !heard && now.wrapping_sub(at) > LATE => {
-            s.reader.part = None;
-            return;
-        }
-        Turn::Asked(_) if !heard => return,
-        Turn::Asked(_) => Turn::Speaks,
-        Turn::Speaks if heard => {
-            // The pages follow the voice.
-            let told = voices::told(s);
-            let at = ui::tome::holds(s.canvas_w as i32, s.canvas_h as i32, part, told);
-            if at.is_some_and(|at| s.tome.is_some_and(|open| at > open)) {
-                s.tome = at;
+        // Somebody else had something to say. This part is read again after it.
+        Turn::Asked(_, own) | Turn::Speaks(own) if own != voices::turn(s) => again,
+        // Whatever comes later is not wanted any more.
+        Turn::Asked(at, _) if !heard && now.wrapping_sub(at) > LATE => return close(s),
+        Turn::Asked(..) if !heard => return,
+        Turn::Asked(_, own) => Turn::Speaks(own),
+        Turn::Speaks(_) if heard => {
+            // The pages follow the voice, and never go back unless they are
+            // set anew for another size.
+            if turned || now.wrapping_sub(s.reader.set.1) >= FOLLOW {
+                s.reader.set = (size, now);
+                let at = ui::tome::holds(size[0] as i32, size[1] as i32, part, voices::told(s));
+                s.tome = at.filter(|at| turned || *at > open).or(s.tome);
             }
             return;
         }
-        Turn::Speaks => {
-            s.reader.part = Some((part + 1, Turn::Waits(now.wrapping_add(PAUSE))));
+        Turn::Speaks(_) => {
+            s.reader.part = Some((part + 1, again));
             return;
         }
     };
@@ -141,22 +164,25 @@ fn rest(s: &mut GameState, now: u32) {
         s.reader.rested = Some(noted(s));
         return;
     }
-    let busy = s.called.is_some() || voices::heard(s);
-    match s.reader.sat {
-        None => s.reader.sat = Some((now, false)),
-        Some((since, true)) => {
-            if busy {
-                s.reader.rested = Some(true);
-                note(s);
-            } else if now.wrapping_sub(since) > SITS + LATE {
-                // Not this time, but whenever they sit down again.
-                s.reader.sat = Some((now, true));
-                voices::hush(s);
-            }
-        }
-        Some((since, false)) if now.wrapping_sub(since) >= SITS && !busy && s.settings.speech => {
+    let heard = voices::heard(s);
+    let Some((since, how)) = s.reader.sat else {
+        s.reader.sat = Some((now, Rest::Sits));
+        return;
+    };
+    let long = now.wrapping_sub(since);
+    match how {
+        Rest::Sits if long >= SITS && !heard && s.called.is_none() && s.settings.speech => {
             voices::speak(s, FAR, REST);
-            s.reader.sat = Some((since, true));
+            s.reader.sat = Some((now, Rest::Asked(voices::turn(s))));
+        }
+        Rest::Asked(own) if own != voices::turn(s) => s.reader.sat = Some((now, Rest::Sits)),
+        Rest::Asked(_) if heard => {
+            s.reader.rested = Some(true);
+            note(s);
+        }
+        Rest::Asked(_) if long > LATE => {
+            voices::hush(s);
+            s.reader.sat = Some((now, Rest::Over));
         }
         _ => {}
     }
@@ -183,7 +209,9 @@ fn noted(s: &GameState) -> bool {
 
 fn note(s: &GameState) {
     if let Some(own) = place(s).filter(|_| guest(s)) {
-        let mut all = crate::files::read(&path()).unwrap_or_default();
+        // What cannot be read now is still there and must not be lost.
+        let Ok(old) = crate::files::read_optional(&path()) else { return };
+        let mut all = old.unwrap_or_default();
         all.push_str(&own);
         all.push('\n');
         crate::files::replace(&path(), all.as_bytes(), false);
