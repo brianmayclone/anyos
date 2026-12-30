@@ -691,8 +691,20 @@ Root 2 is the 32-bit view and 18 the 64-bit view. Other lookups miss.
 Each row reports the requested roots, number of resolved properties and
 the aggregate preview refusal flag for one simulated privilege level.
 The flag also covers type 19 actions that stop installation.
+The following line separates LaunchCondition rows (`required`) from
+type 19 conditions (`stops`) in evaluation order within each group.
+Each character represents one evaluated expression, with `1` for true,
+`0` for false and `?` for unknown. A zero in required or a one in stops
+sets the refusal flag. An empty group means no evaluations were recorded.
 An unset refusal flag cannot establish that every condition was resolved
 or that installation will succeed.
+
+In the LibreOffice 26.8.4 x64 metadata probe with a simulated 64-bit HKLM version
+of 10, the standard account reports `required=01 stops=00`. The first
+condition checks Privileged and the second compares the version. The
+simulated administrator reports `required=11 stops=00`. Supplying 10
+only in the 32-bit view changes the administrator result to
+`required=10 stops=00`. These results describe the preview only.
 
 With the registry fixtures above, only root 18 supplies the property.
 Version 10 clears the version check in pass.msi and fails it in block.msi.

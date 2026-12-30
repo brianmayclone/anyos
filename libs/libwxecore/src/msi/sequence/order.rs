@@ -144,6 +144,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn table_free_odbc_tie_does_not_relax_other_ordering() {
+        let pool = ["", "SetODBCFolders", "ValidateProductID"];
+        let seq: Vec<u8> = [1u16, 2, 0, 0, 700 ^ 0x8000, 700 ^ 0x8000]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut db = Streams::from([("!InstallExecuteSequence".into(), seq)]);
+        let aliases = folders::Aliases::new();
+        assert!(steps(&db, &pool, &aliases).is_some());
+        assert!(steps(&db, &["", "InstallFiles", "ValidateProductID"], &aliases).is_none());
+        db.insert("!ODBCDriver".into(), alloc::vec![1]);
+        assert!(steps(&db, &pool, &aliases).is_none());
+    }
+
+    #[test]
     fn replay_changes_count_replacements_even_at_equal_size() {
         let live = Inactive::from(["Kept", "Lost"]);
         let replay = Inactive::from(["Added", "Kept"]);

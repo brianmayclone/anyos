@@ -110,6 +110,26 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Checks {
+    pub(super) required: alloc::vec::Vec<Option<bool>>,
+    pub(super) stops: alloc::vec::Vec<Option<bool>>,
+}
+
+#[cfg(test)]
+impl Checks {
+    fn report(&self, refused: bool) {
+        let states = |rows: &[Option<bool>]| rows.iter().map(|value| match value {
+            Some(true) => '1',
+            Some(false) => '0',
+            None => '?',
+        }).collect::<alloc::string::String>();
+        assert_eq!(refused, self.required.contains(&Some(false)) || self.stops.contains(&Some(true)));
+        std::println!("conditions required={} stops={}", states(&self.required), states(&self.stops));
+    }
+}
+
 #[test]
 #[ignore = "WXE_TEST_STORAGES_MSI with a raw Windows major version registry search"]
 fn preview_version_search() {
@@ -150,6 +170,7 @@ fn preview_version_search() {
                 "version search requested={requested:?} supplied={view} major={major} \
                  found={found} admin={admin} refused={}", preview.refused
             );
+            preview.checks.report(preview.refused);
         }
     }
 }

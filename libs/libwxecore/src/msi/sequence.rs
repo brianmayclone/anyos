@@ -641,6 +641,8 @@ pub struct Preview<'a> {
     pub(super) inactive_deferred: order::Inactive<'a>,
     /// A launch condition or an error action stops the installation.
     pub(super) refused: bool,
+    #[cfg(test)]
+    checks: launch::Checks,
     pub actions: usize,
     pub custom_actions: usize,
     pub(super) advertised: Vec<&'a str>,
@@ -823,6 +825,8 @@ fn cost_for_user<'a>(
     let mut skipped = alloc::collections::BTreeSet::new();
     let mut searched = false;
     let mut refused = false;
+    #[cfg(test)]
+    let mut checks = launch::Checks::default();
     if options.unrelated {
         // Keep the match supplied by the worker and default unmatched rows to empty.
         if let Some(table) = db.get("!Upgrade") {
@@ -863,7 +867,10 @@ fn cost_for_user<'a>(
                 let text = *pool.get(word(table, 2 * r)?)?;
                 let mut input = props.clone();
                 absent_inputs(text, &mut input);
-                match launch::evaluate(text, &input) {
+                let outcome = launch::evaluate(text, &input);
+                #[cfg(test)]
+                checks.required.push(outcome);
+                match outcome {
                     Some(true) => (),
                     Some(false) => refused = true,
                     None if strict => return None,
@@ -881,7 +888,10 @@ fn cost_for_user<'a>(
             if !options.replay && !options.checked_stops.iter().any(|name| name == action.name) {
                 let mut input = props.clone();
                 absent_inputs(action.condition, &mut input);
-                match condition(action.condition, &input) {
+                let outcome = condition(action.condition, &input);
+                #[cfg(test)]
+                checks.stops.push(outcome);
+                match outcome {
                     Some(false) => (),
                     Some(true) => refused = true,
                     None if strict => return None,
@@ -1067,6 +1077,8 @@ fn cost_for_user<'a>(
         handled_actions,
         inactive_deferred: order::Inactive::new(),
         refused,
+        #[cfg(test)]
+        checks,
         actions: actions.len(),
         custom_actions: custom.len(),
         features,
@@ -1414,21 +1426,6 @@ mod tests {
             (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
             (1, 1, 1, 1, 2)
         );
-    }
-
-    #[test]
-    fn table_free_odbc_tie_does_not_relax_other_ordering() {
-        let pool = ["", "SetODBCFolders", "ValidateProductID"];
-        let seq: Vec<u8> = [1u16, 2, 0, 0, 700 ^ 0x8000, 700 ^ 0x8000]
-            .into_iter()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        let mut db = Streams::from([("!InstallExecuteSequence".into(), seq)]);
-        let aliases = folders::Aliases::new();
-        assert!(steps(&db, &pool, &aliases).is_some());
-        assert!(steps(&db, &["", "InstallFiles", "ValidateProductID"], &aliases).is_none());
-        db.insert("!ODBCDriver".into(), alloc::vec![1]);
-        assert!(steps(&db, &pool, &aliases).is_none());
     }
 
     #[test]
