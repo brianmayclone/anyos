@@ -8,6 +8,7 @@
 Use --inventory-only for a kernel that detects the PCI function without starting xHCI.
 With --boot-controller, keep a second controller and keyboard attached throughout
 the removal of the boot controller and both subsequent hot-plug cycles.
+Add --reset-controller to reset the second insertion in QEMU before unplugging it.
 """
 import json
 import os
@@ -76,7 +77,23 @@ def remove_boot_controller(guest):
     print("PASS boot controller removed", flush=True)
 
 
-def exercise(guest, inventory_only):
+def recover_keyboard(guest, debugger, base, old):
+    from xhci_lost import RESET, USBCMD, write_physical
+
+    guest.offset = guest.log.stat().st_size
+    write_physical(debugger, base + USBCMD, RESET)
+    guest.wait(rb"xHCI: stopped by itself, controller switched off", 15)
+    guest.wait(rb"xHCI: controller runs again", 20)
+    guest.wait(rb"USB: removed device " + old + rb" \(port ", 10)
+    keyboard = re.search(KEYBOARD, guest.wait(KEYBOARD, 15))[1]
+    guest.offset = guest.log.stat().st_size
+    guest.key("shift")
+    guest.wait(rb"\[USB-HID\] dev " + keyboard + rb" \(Keyboard\) data: n=8\b", 6)
+    print(f"PASS keyboard {keyboard.decode()} after xHCI restart", flush=True)
+    return keyboard
+
+
+def exercise(guest, inventory_only, debugger):
     start = guest.log.stat().st_size
     addresses = []
     for cycle in range(2):
@@ -84,9 +101,14 @@ def exercise(guest, inventory_only):
         plugged = change(guest, f"device_add qemu-xhci,id={controller},bus=socket0,addr=0.0", PLUG)
         addresses.append(plugged[1])
         if not inventory_only:
-            guest.wait(RUNNING, 15)
+            startup = guest.wait(RUNNING, 15)
             device = change(guest, f"device_add usb-kbd,id={keyboard},bus={controller}.0,port=1", KEYBOARD)
-            gone = rb"USB: removed device " + device[1] + rb" \(port "
+            address = device[1]
+            if cycle and debugger:
+                bars = re.findall(rb"xHCI: controller at phys 0x([0-9a-fA-F]+),", startup)
+                check(len(bars) == 1, "ambiguous controller BAR")
+                address = recover_keyboard(guest, debugger, int(bars[0], 16), address)
+            gone = rb"USB: removed device " + address + rb" \(port "
             if cycle:
                 change(guest, f"device_del {keyboard}", gone)
         change(guest, f"device_del {controller}", REMOVED)
@@ -104,7 +126,7 @@ def exercise(guest, inventory_only):
     events = log[start:]
     check(addresses[0] == addresses[1] and re.findall(PLUG, events) == addresses, "unexpected PCI arrivals")
     check(events.count(REMOVED) == 2, "unexpected PCI removals")
-    expected = 0 if inventory_only else 2
+    expected = 0 if inventory_only else 2 + int(debugger is not None)
     check(events.count(RUNNING) == expected, "unexpected xHCI starts")
     check(len(re.findall(KEYBOARD, events)) == expected, "unexpected keyboard registrations")
 
@@ -116,7 +138,10 @@ def main():
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--boot-controller", action="store_true", help="remove a controller present at boot first")
     mode.add_argument("--inventory-only", action="store_true", help="expect PCI detection without a USB driver")
+    cli.add_argument("--reset-controller", action="store_true", help="force recovery on second insertion")
     args = cli.parse_args()
+    if args.reset_controller and not args.boot_controller:
+        cli.error("--reset-controller requires --boot-controller")
     if not args.kernel or args.image or args.host_gpu:
         cli.error("provide --kernel with a clean base and standard graphics")
     base = args.build.resolve(strict=True)
@@ -130,8 +155,10 @@ def main():
     if args.boot_controller:
         args.adjust_qemu = lambda cmd: machine(cmd) + [
             "-device", "qemu-xhci,id=bootusb,bus=socket0,addr=0.0",
-            "-device", "pcie-root-port,id=socket1,addr=8.0,chassis=2,slot=2,mem-reserve=8M"]
+            "-device", "pcie-root-port,id=socket1,addr=8.0,chassis=2,slot=2,mem-reserve=8M"] + debug_args
     with tempfile.TemporaryDirectory(dir=args.output) as work:
+        debugger = Path(work) / "gdb" if args.reset_controller else None
+        debug_args = ["-gdb", f"unix:{debugger},server=on,wait=off"] if debugger else []
         disk, flat = Path(work) / "vm.qcow2", Path(work) / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
         overlay(base, disk, [(flat, "/System/kernel.bin")])
@@ -140,7 +167,7 @@ def main():
             if args.boot_controller:
                 peer = attach_peer(guest)
                 remove_boot_controller(guest)
-            exercise(guest, args.inventory_only)
+            exercise(guest, args.inventory_only, debugger)
             if args.boot_controller:
                 check_peer(guest, *peer)
         log = guest.log.read_bytes()
