@@ -30,7 +30,7 @@ def build_probes(work, sip_only):
         for bits in ("32", "64"):
             build("popup-menu", work / f"popup{bits}.exe", bits)
             names.append("popup" + bits)
-        for name in ("msaa", "gdip-codecs"):
+        for name in ("msaa", "gdip-codecs", "restart"):
             build(name, work / f"{name}32.exe", work / f"{name}64.exe")
             names.extend([name + "32", name + "64"])
         build("plugin32", work)

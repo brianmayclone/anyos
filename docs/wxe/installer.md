@@ -1146,8 +1146,11 @@ bundle returned 50 when it could not download the .NET Framework 4.8
 web installer. This run did not reach Workspace or a server prompt.
 
 The WXE probes cover the task dialog by ordinal, drawing, structured
-storage and both widths of popup menus, accessibility objects and GDI+
-codecs. The codec tests read an image with extra data and reject a corrupt
+storage and both widths of popup menus, accessibility objects, restart
+settings and GDI+ codecs. The restart probes register, query and clear a
+command line in the calling process and check the desktop exit policy.
+WXE does not automatically restart a crashed application.
+The codec tests read an image with extra data and reject a corrupt
 or incomplete end chunk. Run them with the other WXE probes on a base
 that includes these changes.
 

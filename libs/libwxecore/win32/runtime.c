@@ -842,8 +842,10 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     return 0;
 }
 
-// Memory of other processes is not reachable from PE32 programs.
 u32 WIN(GetProcessId, 4) GetProcessId(u32);
+#include "application_restart.h"
+
+// Memory of other processes is not reachable from PE32 programs.
 static int own_process(u32 process) {
     const u32 id = process == UINT32_MAX ? 0 : GetProcessId(process);
     if (!id && process != UINT32_MAX) return 0; // ERROR_INVALID_HANDLE
