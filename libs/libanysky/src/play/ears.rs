@@ -22,18 +22,18 @@ impl Session {
     /// The sound of something that was done to the world.
     pub(super) fn done(&mut self, command: Command) {
         self.sound.play(match command {
-            Command::Build { .. } | Command::Upgrade { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
+            Command::Build { .. } | Command::SetDown { .. } | Command::Upgrade { .. } | Command::Platform { .. } | Command::Improve { .. } | Command::Train { .. } => Effect::Build,
             Command::Road { .. } | Command::Belt { .. } | Command::Splitter { .. } | Command::Pipe { .. } | Command::Cable { .. } | Command::Rail { .. } => Effect::Lay,
             Command::Clear { .. } | Command::SellTrain { .. } | Command::SellShip { .. } => Effect::Remove,
             Command::Launch(_) => Effect::Rocket,
-            Command::Found(_) | Command::Ship { .. } => Effect::Horn,
+            Command::Found(_) | Command::Ship { .. } | Command::Hoist { .. } | Command::Send { .. } => Effect::Horn,
             _ => Effect::Click,
         });
     }
     pub(super) fn told(&mut self, note: Note) {
         self.sound.play(match note {
-            Note::Studied(_) | Note::Flown(_) => Effect::Study,
-            Note::Traded(_) => Effect::Coin,
+            Note::Studied(_) | Note::Flown(_) | Note::Sighted(_) => Effect::Study,
+            Note::Traded(_) | Note::Found(..) => Effect::Coin,
             Note::Storm(_) => Effect::Storm,
             Note::Settled(_) | Note::Launched(_) => Effect::Horn,
             Note::Wish(_) | Note::Project(_) => Effect::Wish,

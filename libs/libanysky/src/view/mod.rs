@@ -3,6 +3,7 @@
 
 pub mod actors;
 pub mod buildings;
+pub mod bus;
 pub mod camera;
 mod depot;
 pub mod dress;

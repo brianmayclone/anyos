@@ -268,7 +268,7 @@ impl World {
 
     fn wish_lines(&self) -> Option<Command> {
         for n in 0..self.ships.len().min(MOST) as u16 {
-            let Some(s) = self.ship(n) else { continue };
+            let Some(s) = self.ship(n).filter(|s| s.class.carries()) else { continue };
             let Some(end) = s.ends.iter().position(|e| *e == self.here) else { continue };
             let there = s.ends[1 - end];
             let theirs = self.stock_of(there);

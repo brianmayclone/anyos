@@ -1,0 +1,180 @@
+//! Ships with an errand of their own. The crane ship lifts whole buildings
+//! and sets them down on another isle, whoever lives inside stays there. The
+//! research ship measures the sky: what it brings makes the labs faster, now
+//! and then it finds a wreck, and one day an isle nobody knew.
+
+use alloc::vec::Vec;
+
+use super::goods::Good::{self, *};
+use super::kinds::Kind;
+use super::people::upgrade;
+use super::ships::{Class, Ship};
+use super::sites::Site;
+use super::time::Event;
+use super::world::{Building, Note, World};
+use super::Refused;
+use crate::math::hash2;
+
+/// What hangs below a crane ship.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Kit {
+    pub kind: Kind,
+    pub level: u8,
+    pub people: u16,
+}
+
+/// So many measurements until the lost isle is sighted.
+pub const SIGHT: u32 = 6;
+/// Every so many flights end at a wreck.
+const WRECK: u32 = 3;
+/// Milliseconds one measurement saves the labs, and each step of a storm more.
+const CALM: u64 = 15_000;
+const STORMY: u64 = 25_000;
+
+impl Kit {
+    /// Everything that was paid for it.
+    pub fn value(self) -> (i64, Vec<(Good, u16)>) {
+        let s = self.kind.spec();
+        let (mut crowns, mut goods) = (s.crowns, s.goods.to_vec());
+        for (more, list, _) in (1..self.level).filter_map(upgrade) {
+            crowns += more;
+            goods.extend(list);
+        }
+        (crowns, goods)
+    }
+}
+
+impl Kind {
+    /// Whether a crane can lift it at all.
+    pub fn lifts(self) -> bool {
+        !matches!(self, Kind::Heart | Kind::Acre | Kind::Station | Kind::Pad | Kind::Radiator | Kind::CrystalOven)
+    }
+}
+
+impl World {
+    fn crane(&self, n: u16) -> Result<&Ship, Refused> {
+        self.ship(n).filter(|s| s.class == Class::Crane && !s.new && s.stands).ok_or(Refused::NoCrane)
+    }
+    /// The first crane ship that waits here, with a load or without.
+    pub fn crane_here(&self, loaded: bool) -> Option<u16> {
+        (0..self.ships.len() as u16).find(|n| self.crane(*n).is_ok_and(|s| s.berth() == self.here && s.kit.is_some() == loaded))
+    }
+
+    /// Take a building on board and fly to the other isle.
+    pub(super) fn hoist(&mut self, ship: u16, building: u16) -> Result<(), Refused> {
+        let s = self.crane(ship)?;
+        if s.berth() != self.here || s.kit.is_some() {
+            return Err(Refused::NoCrane);
+        }
+        let b = self.building(building).ok_or(Refused::Nothing)?;
+        if !b.kind.lifts() {
+            return Err(Refused::Fixed);
+        }
+        let kit = Kit { kind: b.kind, level: b.level, people: b.people };
+        self.take_down(building)?;
+        self.lay_out();
+        if let Some(s) = self.ships[ship as usize].as_mut() {
+            s.kit = Some(kit);
+        }
+        self.send(ship)
+    }
+    /// Over to the other isle, whatever hangs below.
+    pub(super) fn send(&mut self, ship: u16) -> Result<(), Refused> {
+        let mut s = self.crane(ship)?.clone();
+        let here = self.here;
+        self.enter(s.berth());
+        self.sail(&mut s);
+        self.at(s.until, Event::Ship(ship));
+        self.enter(here);
+        self.ships[ship as usize] = Some(s);
+        Ok(())
+    }
+    pub(super) fn set_down(&mut self, ship: u16, x: i32, y: i32, turn: u8) -> Result<(), Refused> {
+        let s = self.crane(ship)?;
+        let kit = s.kit.filter(|_| s.berth() == self.here).ok_or(Refused::NoCrane)?;
+        self.can_build(kit.kind, x, y, turn)?;
+        let n = self.found(kit.kind, x, y, turn % 4);
+        if let Some(b) = self.building_mut(n) {
+            (b.level, b.people) = (kit.level, kit.people);
+        }
+        if let Some(s) = self.ships[ship as usize].as_mut() {
+            s.kit = None;
+        }
+        self.lay_out();
+        Ok(())
+    }
+
+    /// Whether anybody knows that this place exists.
+    pub fn sighted(&self, site: Site) -> bool {
+        site != Site::Wreck || self.soundings >= SIGHT
+    }
+
+    /// The research ship has arrived here with what it measured on the way.
+    pub(super) fn sound(&mut self, ship: u16) {
+        self.soundings = self.soundings.saturating_add(1);
+        self.hurry(CALM + STORMY * u64::from(self.storm));
+        if self.soundings == SIGHT {
+            self.say(Note::Sighted(Site::Wreck));
+        }
+        if self.soundings % WRECK == 0 {
+            const FINDS: [(Good, i32); 5] = [(Steel, 40), (Gear, 12), (Cloth, 20), (Tube, 6), (Tool, 12)];
+            let (good, n) = FINDS[(hash2(self.soundings as i32, i32::from(ship), self.seed ^ 0xF1D) % 5) as usize];
+            let n = n.min(self.room() - self.stock[good as usize]).max(0);
+            self.stock[good as usize] += n;
+            if n > 0 {
+                self.say(Note::Found(good, n as u16));
+            }
+        }
+    }
+    /// The labs are ready so much sooner.
+    fn hurry(&mut self, ms: u64) {
+        let Some((topic, since, until)) = self.studying else { return };
+        let until = until.saturating_sub(ms).max(self.now);
+        self.studying = Some((topic, since, until));
+        self.calendar.heap.retain(|e| e.0 .3 != Event::Studied);
+        self.at(until, Event::Studied);
+    }
+
+    /// Remove a building. What lay in it and in its carts goes into the depot.
+    pub(super) fn take_down(&mut self, n: u16) -> Result<Building, Refused> {
+        let b = self.building(n).filter(|b| b.kind != Kind::Heart).ok_or(Refused::Nothing)?.clone();
+        // The last depot stays, or nothing could ever be moved again.
+        if b.kind == Kind::Depot && self.count(Kind::Depot) == 1 {
+            return Err(Refused::Busy);
+        }
+        let mut back = |good: Good, n: u16| self.stock[good as usize] += i32::from(n);
+        if let Some(r) = &b.kind.spec().recipe {
+            r.takes.iter().zip(b.has).for_each(|(t, n)| back(t.0, n));
+            r.gives.iter().zip(b.done).for_each(|(t, n)| back(t.0, n));
+        }
+        for cart in &b.carts {
+            if let Some((good, n)) = cart.load {
+                back(good, n);
+            }
+        }
+        // What these carts were bringing will not arrive.
+        for cart in b.carts.iter().filter(|c| c.trip == super::carts::Trip::Out) {
+            let Some((good, n)) = cart.load else { continue };
+            if let Some(o) = self.building_mut(cart.other) {
+                if let Some(i) = o.kind.spec().recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) {
+                    o.coming[i] = o.coming[i].saturating_sub(n);
+                }
+            }
+        }
+        for f in self.fields.iter_mut().filter(|f| f.building == n + 1) {
+            f.building = 0;
+        }
+        self.buildings[n as usize] = None;
+        // Its place may be used again, so its old events must go.
+        let here = self.here;
+        self.calendar.heap.retain(|e| e.0 .2 != here || !matches!(e.0 .3, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Trader(k) if k == n));
+        Ok(b)
+    }
+    pub(super) fn demolish(&mut self, n: u16) -> Result<(), Refused> {
+        let b = self.take_down(n)?;
+        let (crowns, goods) = Kit { kind: b.kind, level: b.level, people: 0 }.value();
+        self.crowns += crowns;
+        goods.iter().for_each(|(g, n)| self.stock[*g as usize] += i32::from(*n));
+        Ok(())
+    }
+}

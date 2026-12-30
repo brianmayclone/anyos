@@ -4,9 +4,11 @@
 
 use alloc::vec::Vec;
 
+use super::bus::{crest, HULLS};
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
+use crate::rules::ships::{Class, Ship};
 
 /// Half the length of the hull, its radius and its height above the keel.
 const LONG: f32 = 3.3;
@@ -56,10 +58,61 @@ fn clock(s: &mut Shape, x: f32, y: f32, z: f32, r: f32) {
     }
 }
 
+/// How this ship looks, as one number for `airship`.
+pub fn look(s: &Ship) -> u32 {
+    let gear = match s.class { Class::Crane => 1, Class::Scout => 2, _ => 0 };
+    u32::from(s.paint % 8) | u32::from(s.crest % 8) << 4 | gear << 8
+}
+
+/// Winches and arms below the keel, on both sides of the ship.
+fn winches(s: &mut Shape) {
+    for x in [-1.75f32, 1.95] {
+        s.paint(IRON).block([x, 0.86, 0.0], [0.16, 0.14, 2.5]);
+        for z in [-1.0, 1.0] {
+            s.paint(IRON).of(BRUSHED).tube([x, 0.92, 1.2 * z], [x, 1.55, 0.75 * z], 0.03, 0.03, 6);
+            s.paint(BRASS).tube([x - 0.12, 0.80, 1.05 * z], [x + 0.12, 0.80, 1.05 * z], 0.13, 0.13, 12);
+            s.paint(COAL).tube([x - 0.09, 0.80, 1.05 * z], [x + 0.09, 0.80, 1.05 * z], 0.145, 0.145, 10);
+            s.paint([0.95, 0.70, 0.25, 2.2]).ball([x, 0.98, 1.27 * z], [0.04; 3], 6);
+        }
+    }
+}
+/// What measures the sky: a dish, a mast with cups and coils that listen.
+fn instruments(s: &mut Shape) {
+    s.within(mul(&moved([0.68, HIGH + girth(0.68), 0.0]), &turned(2, -0.55)), |s| {
+        s.paint(IRON).post([0.0, -0.1, 0.0], 0.42, 0.045, 8);
+        s.paint(COPPER).of(BRUSHED).lathe([0.0, 0.32, 0.0], &[[0.0, 0.05], [0.04, 0.24], [0.14, 0.42], [0.22, 0.50], [0.24, 0.50], [0.15, 0.40], [0.06, 0.22], [0.03, 0.0]], 16, true);
+        s.paint(BRASS).post([0.0, 0.34, 0.0], 0.42, 0.014, 6);
+        s.paint(GREEN_LIGHT).ball([0.0, 0.78, 0.0], [0.045; 3], 8);
+    });
+    s.paint(BRASS).tube([3.70, HIGH, 0.0], [4.75, HIGH + 0.10, 0.0], 0.030, 0.012, 6);
+    for k in 0..3 {
+        s.paint(COPPER).within(mul(&moved([3.95 + k as f32 * 0.25, HIGH + 0.02 + k as f32 * 0.025, 0.0]), &turned(2, -PI / 2.0)), |s| { s.ring([0.0; 3], 0.15 - k as f32 * 0.03, 0.016, 12); });
+    }
+    s.paint(GREEN_LIGHT).ball([4.78, HIGH + 0.10, 0.0], [0.04; 3], 6);
+    for x in [-1.0f32, 0.15, 1.2] {
+        s.within(moved([x, 0.86, 0.0]), |s| {
+            s.paint(GREEN_TUBE).post([0.0, -0.05, 0.42], 0.20, 0.06, 8).post([0.0, -0.05, -0.42], 0.20, 0.06, 8);
+            s.paint(BRASS).ring([0.0, -0.04, 0.42], 0.065, 0.014, 8).ring([0.0, -0.04, -0.42], 0.065, 0.014, 8);
+        });
+    }
+}
+/// Ropes to a building below the ship, or empty hooks.
+pub fn ropes(s: &mut Shape, size: Option<[i32; 2]>) {
+    for x in [-1.75f32, 1.95] {
+        for z in [-1.0f32, 1.0] {
+            let from = [x, 0.70, 1.05 * z];
+            let to = size.map_or([x, 0.0, 1.05 * z], |[w, h]| [x.signum() * w as f32 * 0.46, HUNG + 0.12, z * h as f32 * 0.46]);
+            s.paint(COAL).tube(from, to, 0.012, 0.012, 4).paint(STEEL).ball(to, [0.05, 0.07, 0.05], 6);
+        }
+    }
+}
+/// The floor of what a crane ship carries lies so deep below it.
+pub const HUNG: f32 = -3.2;
+
 pub fn airship(look: u32, how: Detail) -> Shape {
     let mut shape = Shape::new(how);
     let s = &mut shape;
-    let hull: Paint = [HULL_SKIN, [0.50, 0.33, 0.25, 0.8], [0.42, 0.46, 0.44, 0.8], [0.56, 0.44, 0.27, 0.8]][look as usize % 4];
+    let hull: Paint = HULLS[look as usize % HULLS.len()];
     let lying = mul(&moved([0.0, HIGH, 0.0]), &turned(2, -PI / 2.0));
     s.within(lying, |s| {
         let skin: Vec<[f32; 2]> = (0..=24).map(|i| { let x = -cos(i as f32 / 24.0 * PI) * LONG * 0.985; [x, girth(x)] }).collect();
@@ -104,6 +157,17 @@ pub fn airship(look: u32, how: Detail) -> Shape {
                 s.quad(c).quad([c[1], c[0], c[3], c[2]]);
             }
         });
+    }
+    if look >> 4 & 7 > 0 {
+        for side in [0.0, PI] {
+            // Flat on the hull, which leans back above its middle.
+            s.within(mul(&turned(1, side), &mul(&moved([if side == 0.0 { 1.28 } else { -1.28 }, HIGH + 0.10, girth(1.28) - 0.005]), &mul(&turned(0, -0.10), &sized([0.86; 3])))), |s| crest(s, look >> 4 & 7));
+        }
+    }
+    match look >> 8 {
+        1 => winches(s),
+        2 => instruments(s),
+        _ => {}
     }
     clock(s, -0.55, HIGH + 0.18, girth(-0.55) - 0.02, 0.21);
     // Fins like those of a fish.

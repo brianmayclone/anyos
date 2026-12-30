@@ -8,6 +8,7 @@ use super::people::NEEDS;
 use super::goods::Good;
 use super::island::{index, inside, place};
 use super::kinds::{holds, wants, Kind};
+use super::relay::ISLE;
 use super::research::Topic;
 use super::space::Mission;
 use super::time::Event;
@@ -20,7 +21,7 @@ pub const LOADING: u64 = 1000;
 pub const PAVED: u64 = 140;
 /// Drones fly this fast, carry so much, and there are so many in a tower.
 pub const GLIDE: u64 = 110;
-const CLAW: u16 = 4;
+pub const CLAW: u16 = 4;
 const SWARM: usize = 4;
 /// How far drones fly.
 pub const RANGE: i32 = 9;
@@ -164,7 +165,11 @@ impl World {
         let drone = self.building(n).is_some_and(|b| b.kind == Kind::Drones);
         match cart.trip {
             Trip::Out => {
-                self.drop_off(&mut cart, drone);
+                if cart.other >= ISLE {
+                    self.leapt(&mut cart);
+                } else {
+                    self.drop_off(&mut cart, drone);
+                }
                 let far = cart.until.saturating_sub(cart.since);
                 (cart.trip, cart.since, cart.until) = (Trip::Back, self.now, self.now + far);
             }
@@ -212,6 +217,9 @@ impl World {
         let drones = depot.kind == Kind::Drones;
         if drones && !self.flies(n) {
             return None;
+        }
+        if let Some(order) = depot.relay {
+            return self.next_leap(order);
         }
         let (size, room) = (if drones { CLAW } else { self.cart_size() }, self.room());
         let mut best: Option<(i32, u16, u16, Option<(Good, u16)>)> = None;

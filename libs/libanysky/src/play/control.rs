@@ -45,6 +45,11 @@ impl Session {
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
             Act::Place(site) => self.place = site,
             Act::Ship(n) => self.ship = Some(n),
+            Act::Christen(n) => {
+                let Some(s) = self.world.ship(n) else { return };
+                (self.field, self.fresh) = (if s.name.is_empty() { format!("{} {}", s.class.design().name, n + 1) } else { s.name.clone() }, true);
+                (self.christens, self.window) = (Some(n), Some(Window::Name));
+            }
             Act::Entry(n) => self.entry = n,
             Act::Visit(k) => {
                 self.world.visit(k);
@@ -74,7 +79,7 @@ impl Session {
             Act::Rename => {
                 if let Some(c) = self.shelf.cards.iter().find(|c| Some(c.id) == self.row && !c.broken) {
                     (self.field, self.fresh) = (c.name.clone(), true);
-                    self.window = Some(Window::Name);
+                    (self.christens, self.window) = (None, Some(Window::Name));
                 }
             }
             Act::Named => self.named(),
@@ -134,7 +139,7 @@ impl Session {
         if self.window == Some(w) {
             return self.close_window();
         }
-        (self.window, self.tool, self.page) = (Some(w), None, 0);
+        (self.window, self.tool, self.page, self.christens) = (Some(w), None, 0, None);
         match w {
             Window::New => {
                 (self.field, self.fresh) = (self.shelf.name(), true);
@@ -156,6 +161,7 @@ impl Session {
     /// To where one came from.
     fn close_window(&mut self) {
         self.window = match self.window {
+            Some(Window::Name) if self.christens.take().is_some() => Some(Window::Ships),
             Some(Window::Name | Window::Sure(Sure::Delete(_))) => Some(Window::Saves),
             Some(Window::Settings | Window::Saves | Window::New | Window::Sure(_)) if !self.title => Some(Window::Menu),
             _ => None,
@@ -172,6 +178,11 @@ impl Session {
         let name = super::shelf::clean(self.field.trim());
         if name.is_empty() {
             return self.toast(String::from("Der Name darf nicht leer sein"), RED);
+        }
+        if let Some(n) = self.christens.take() {
+            self.world.christen(n, &name);
+            self.window = Some(Window::Ships);
+            return;
         }
         let done = if !self.title && self.row == self.game {
             self.name = name;

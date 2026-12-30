@@ -194,6 +194,9 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                     "Divers" => Craft::People(4),
                     "Rocket" => Craft::Rocket,
                     "Farship" => Craft::Farship,
+                    "Omnibus" => Craft::Omnibus,
+                    // Its look follows: colour, crest * 16, gear * 256.
+                    "Airship" => Craft::Ship(num(7) as u32),
                     _ => Craft::Ship(0),
                 };
                 stage.session.show(craft, [num(2), num(3), num(4)], num(5), num(6));
@@ -237,6 +240,20 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "bare" => stage.session.bare = true,
             "simple" => stage.session.weak = true,
+            "found" => {
+                let w = &mut stage.session.world;
+                let site = libanysky::rules::sites::ALL.into_iter().find(|s| format!("{s:?}") == word(1)).expect("no such place");
+                w.crowns = 1_000_000;
+                w.soundings = 99;
+                w.run(Command::Found(site)).unwrap();
+            }
+            // Hang the first building of this kind below the crane ship.
+            "hoist" => {
+                let w = &mut stage.session.world;
+                let ship = w.crane_here(false).expect("no crane ship");
+                let building = w.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).expect("no such building").0;
+                w.run(Command::Hoist { ship, building }).unwrap();
+            }
             "map" => map(&stage.session.world),
             "tell" => tell(&stage.session.world),
             "press" => stage.session.input(Input::Press(button(word(1)))),

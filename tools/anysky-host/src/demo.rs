@@ -34,7 +34,7 @@ pub fn town() -> World {
     use Kind::*;
     let list = [
         Depot, Condenser, Tank, Tank, Kitchen, House, House, House, Weaver, Smith, Lab, Boiler, Boiler, Press, Sorter, Foundry, GearShop, Turbine, Wind, Solar, DustTrap, GlassWorks,
-        TubeShop, CoreShop, Lifter, House, House, Dock, Catcher, Depot, Tank, Condenser, Press, House, House, Wind, Boiler, Catcher, House, House, Solar, Wind, Kitchen,
+        TubeShop, CoreShop, Lifter, House, House, Dock, Catcher, Depot, BusYard, Tank, Condenser, Press, House, House, Wind, Boiler, Catcher, House, House, Solar, Wind, Kitchen,
     ];
     for kind in list {
         let [_, h] = kind.spec().size;
@@ -175,12 +175,16 @@ pub fn sky() -> World {
     }
     rich(&mut w);
     let launch = w.isle_at(Site::Launch).unwrap_or(0);
-    for (class, to) in [(Class::Courier, 1), (Class::Freighter, 2), (Class::Liner, launch)] {
+    for (class, to) in [(Class::Courier, 1), (Class::Freighter, 2), (Class::Liner, launch), (Class::Crane, 1), (Class::Scout, 3)] {
         rich(&mut w);
         if let Err(e) = w.run(Command::Ship { class, to }) {
             println!("{class:?}: {e:?}");
         }
     }
+    for (ship, paint, crest) in [(0, 5, 3), (1, 4, 1), (3, 6, 4), (4, 7, 7)] {
+        let _ = w.run(Command::Dress { ship, paint, crest });
+    }
+    w.christen(1, "Eiserne Berta");
     let homes = |w: &mut World| {
         for (n, b) in w.buildings.iter_mut().enumerate().filter_map(|(n, b)| Some((n, b.as_mut()?))) {
             if b.kind == House {

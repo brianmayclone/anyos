@@ -9,8 +9,9 @@ use super::shape::{Shape, FIRE};
 use super::sprites::{Face, Sprites};
 use super::{ship, vehicles};
 use crate::math::*;
-use crate::rules::carts::{Trip, LOADING};
+use crate::rules::carts::{Cart, Trip, LOADING};
 use crate::rules::island::{Ground, SIDE};
+use crate::rules::relay::ISLE;
 use crate::rules::ships::{Class, Ship};
 use crate::rules::sites::Site;
 use crate::rules::space::Mission;
@@ -60,7 +61,19 @@ impl Painter {
             // Leaves ahead, comes from behind.
             let far = (row % 3) as f32 * 4.6 - 1.0 + k * k * 80.0 * if leaves { 1.0 } else { -1.0 };
             let p = [m[0] + ox * away + edge[0] * far, 0.35 + k * k * 16.0 + 0.07 * sin(t * 0.8 + n as f32), m[2] + oy * away + edge[1] * far];
-            self.airship(by, s, smoke, crafts, face, t, signs, light, p, atan2(-edge[1], edge[0]), ship.class as u32 + 1);
+            self.airship(by, s, smoke, crafts, face, t, signs, light, p, atan2(-edge[1], edge[0]), ship::look(ship));
+            if ship.class == Class::Crane && by.dot(p, REACH).is_some() {
+                let turn = atan2(-edge[1], edge[0]);
+                if let Some(kit) = ship.kit {
+                    crafts.push((Craft::Hung(kit.kind, kit.level), [p[0], p[1] + ship::HUNG, p[2]], turn));
+                }
+                s.within(mul(&moved(p), &turned(1, turn)), |s| ship::ropes(s, ship.kit.map(|k| k.kind.size(0))));
+            }
+        }
+        if world.site == Site::Wreck {
+            // The freighter that came down here, its ship deep in the rock.
+            let mid = SIDE as f32 / 2.0;
+            crafts.push((Craft::Ship(1), [mid - 3.5, -1.15, mid - 8.0], 0.35));
         }
         self.rockets(world, by, s, smoke, crafts, face, t, signs, light);
     }
@@ -70,11 +83,28 @@ impl Painter {
         let Some(dot) = by.dot(p, REACH) else { return };
         s.dot = dot;
         let m = mul(&moved(p), &turned(1, turn));
-        crafts.push((Craft::Ship(look % 4), p, turn));
+        crafts.push((Craft::Ship(look), p, turn));
         s.within(m, |s| ship::propellers(s, t));
         if !signs && !self.simple {
-            smoke.puffs(face, point(&m, [-0.25, 0.88, 0.0]), t + look as f32, true, 0.45, light);
+            smoke.puffs(face, point(&m, [-0.25, 0.88, 0.0]), t + (look % 16) as f32, true, 0.45, light);
         }
+    }
+
+    /// A drone on its way to another isle or back from there.
+    fn leaps(&self, world: &World, by: &Looker, s: &mut Shape, d: &Cart, rest: V3, t: f32) {
+        let (from, to) = (world.site.place().at, world.site_of((d.other - ISLE) as u8).place().at);
+        let way = normalize([(to[0] - from[0]) as f32, 0.0, (to[1] - from[1]) as f32]);
+        let out = d.trip == Trip::Out;
+        let gone = if out { world.now.saturating_sub(d.since + LOADING) } else { d.until.saturating_sub(world.now) } as f32 / 1000.0;
+        let far = gone * 3.0;
+        if far > 70.0 {
+            return;
+        }
+        let p = [rest[0] + way[0] * far, rest[1] + 3.5 * smooth(0.0, 12.0, far) + 0.05 * sin(t * 3.0), rest[2] + way[2] * far];
+        let Some(dot) = by.dot(p, 0.5) else { return };
+        s.dot = dot;
+        let turn = atan2(-way[2], way[0]) + if out { 0.0 } else { PI };
+        s.within(mul(&moved(p), &turned(1, turn)), |s| vehicles::drone(s, d.load.map(|l| l.0), t));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -84,6 +114,10 @@ impl Painter {
             for (c, d) in tower.carts.iter().enumerate() {
                 let a = c as f32 * PI / 2.0 + PI / 4.0;
                 let rest = [home[0] + cos(a) * 0.5, 1.98, home[2] + sin(a) * 0.5];
+                if d.other >= ISLE && d.trip != Trip::Idle {
+                    self.leaps(world, by, s, d, rest, t + c as f32);
+                    continue;
+                }
                 let goal = world.building(d.other).filter(|_| d.trip != Trip::Idle).map(middle);
                 let (p, turn) = match goal {
                     Some(goal) => {

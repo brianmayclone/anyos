@@ -46,6 +46,8 @@ pub struct Path {
     pub fields: Vec<[i32; 2]>,
     /// It ends where it began.
     pub round: bool,
+    /// On foot, along the kerb.
+    pub walk: bool,
     gate: Option<u16>,
 }
 
@@ -241,6 +243,21 @@ impl Path {
         };
         line.extend(line.clone().iter().rev().skip(1));
         let mut path = Path::along(&line, 0.05, 0, true);
+        path.walk = true;
+        path.fields = way.to_vec();
+        path.measure(world, body, None);
+        path
+    }
+
+    /// A drive there and back for ever, like an errand without a yard.
+    pub fn tour(world: &World, way: &[[i32; 2]], body: Body) -> Path {
+        let (lane, _) = lane(world, way, DRIVE, [0.25, 0.05]);
+        // It begins between two corners, so that every one of them is round.
+        let mid = [0, 1].map(|c| (lane[0][c] + lane[1][c]) / 2.0);
+        let mut line = alloc::vec![mid];
+        line.extend_from_slice(&lane[1..]);
+        line.extend([lane[0], mid]);
+        let mut path = Path::along(&line, 0.28, 0, true);
         path.fields = way.to_vec();
         path.measure(world, body, None);
         path
@@ -296,7 +313,7 @@ impl Path {
             }
             let mine = &self.cells[begin..];
             let (c, d) = (cos(s.turn).abs(), sin(s.turn).abs());
-            let waits = if self.round {
+            let waits = if self.walk {
                 mine.iter().all(|c| kerb(world, *c))
             } else {
                 mine.is_empty() || (c.min(d) < 0.03 && mine.iter().all(|k| calm(world, &gates, *k, c > d)))
@@ -337,7 +354,7 @@ impl Path {
     /// The same path, but on the other side of the road for `n` steps from `i`.
     pub fn around(&self, world: &World, i: usize, n: usize, body: Body) -> Option<Path> {
         const SWAY: usize = 8;
-        if self.round || i + n >= self.len() || (i < self.stop && i + n >= self.stop) || !(i..=i + n).all(|k| self.waits(k) && !self.cells(k).is_empty()) {
+        if self.walk || i + n >= self.len() || (i < self.stop && i + n >= self.stop) || !(i..=i + n).all(|k| self.waits(k) && !self.cells(k).is_empty()) {
             return None;
         }
         let d = self.spots[i].turn;
@@ -350,7 +367,7 @@ impl Path {
             let lean = (out(k + 1) - out(k.saturating_sub(1))) / (2.0 * GAP);
             s.turn = atan2(-(ahead[1] + left[1] * lean), ahead[0] + left[0] * lean);
         }
-        let mut path = Path { spots, stop: self.stop, fields: self.fields.clone(), gate: self.gate, ..Path::default() };
+        let mut path = Path { spots, round: self.round, stop: self.stop, fields: self.fields.clone(), gate: self.gate, ..Path::default() };
         path.measure(world, body, Some((i, i + n)));
         Some(path)
     }

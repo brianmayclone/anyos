@@ -15,7 +15,7 @@ use super::shape::{Detail, Paint, Shape};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, dress, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, buildings, bus, dress, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
@@ -34,7 +34,11 @@ pub struct Ghost {
 /// What moves as a whole. Its body is built once, only wheels are built anew.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Craft {
+    /// See `ship::look`.
     Ship(u32),
+    Omnibus,
+    /// A building below a crane ship.
+    Hung(Kind, u8),
     Tractor,
     /// The same on the road, smaller.
     Truck,
@@ -62,6 +66,8 @@ impl Craft {
         match self {
             Craft::Ship(look) => ship::airship(look, how),
             Craft::Slip(_) => ship::airship(0, how),
+            Craft::Omnibus => bus::omnibus(how),
+            Craft::Hung(kind, level) => buildings::model(kind, level, 0, how),
             Craft::Rocket | Craft::Farship => {
                 let mut s = Shape::new(how);
                 super::works::rocket(&mut s, self == Craft::Farship);

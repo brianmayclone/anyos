@@ -21,6 +21,7 @@ use crate::rules::{Good, Kind, World};
 
 const WAGON: Body = Body { ahead: 0.40, back: 0.40, side: 0.165 };
 const TRACTOR: Body = Body { ahead: 0.60, back: 0.68, side: 0.183 };
+const OMNIBUS: Body = Body { ahead: 0.66, back: 0.72, side: 0.183 };
 const PERSON: Body = Body { ahead: 0.07, back: 0.07, side: 0.07 };
 
 /// The steam roller with all the road it rolls to and fro on.
@@ -49,6 +50,8 @@ pub enum Who {
     Cart(u16, u8),
     /// House and number of the resident.
     Walker(u16, u32),
+    /// The omnibus of this yard.
+    Bus(u16),
 }
 
 /// An errand as the rules began it.
@@ -156,7 +159,7 @@ impl Grid {
         for &c in &cells {
             match m.who {
                 Who::Walker(..) => self.feet[c as usize] += 1,
-                Who::Cart(..) => self.cars[c as usize] = m.id,
+                _ => self.cars[c as usize] = m.id,
             }
         }
         m.held = cells;
@@ -165,7 +168,7 @@ impl Grid {
         for c in m.held.drain(..) {
             match m.who {
                 Who::Walker(..) => self.feet[c as usize] -= 1,
-                Who::Cart(..) => self.cars[c as usize] = NOBODY,
+                _ => self.cars[c as usize] = NOBODY,
             }
         }
     }
@@ -522,6 +525,11 @@ impl Street {
             // At night most stay in.
             wanted.extend((0..u32::from(house.people).div_ceil(share)).filter(|k| unit(hash(seed(n, *k))) >= night * 0.75).map(|k| (Who::Walker(n, k), Some(way))));
         }
+        // The omnibus drives along the longest road there is.
+        let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && r.2.iter().all(|f| road(world, *f))).max_by_key(|r| r.2.len());
+        if let Some((_, _, way)) = longest {
+            wanted.extend(world.all().filter(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()).take(2).map(|(n, _)| (Who::Bus(n), Some(way))));
+        }
         let mut found = vec![false; wanted.len()];
         let mut movers = core::mem::take(&mut self.movers);
         movers.retain_mut(|m| {
@@ -536,8 +544,16 @@ impl Street {
         let mut last: Option<(u16, Rc<Path>)> = None;
         for ((who, way), _) in wanted.into_iter().zip(found).filter(|w| !w.1) {
             self.ids = if self.ids >= CROWD - 1 { 1 } else { self.ids + 1 };
-            let body = match who { Who::Cart(_, 1) => TRACTOR, Who::Cart(..) => WAGON, Who::Walker(..) => PERSON };
+            let body = match who { Who::Cart(_, 1) => TRACTOR, Who::Cart(..) => WAGON, Who::Bus(_) => OMNIBUS, Who::Walker(..) => PERSON };
             let mut m = Mover::new(who, self.ids, body);
+            if let (Who::Bus(n), Some(way)) = (who, way) {
+                let path = Rc::new(Path::tour(world, way, body));
+                m.pace = 0.75;
+                let begin = seed(n, 3) as usize % path.len();
+                if !(0..path.len()).step_by(3).map(|i| (begin + i) % path.len()).any(|i| path.waits(i) && path.waits(i + 1) && m.enter(&mut self.grid, path.clone(), i)) {
+                    continue;
+                }
+            }
             if let (Who::Walker(n, k), Some(way)) = (who, way) {
                 let path = match &last {
                     Some((house, path)) if *house == n => path.clone(),

@@ -8,7 +8,7 @@ use super::models::Looker;
 use super::shape::Shape;
 use super::sprites::{Face, Sprites};
 use super::street::{seed, Who};
-use super::{actors, loco, rail, ship, tractor, vehicles};
+use super::{actors, bus, loco, rail, ship, tractor, vehicles};
 use crate::math::*;
 use crate::rules::island::{Ground, SIDE};
 use crate::rules::rails::Train;
@@ -45,6 +45,21 @@ impl Painter {
                     } else if !self.simple {
                         let pipe = point(&place, if large { [0.50 * TRUCK, 0.70 * TRUCK, 0.0] } else { [0.28, 0.48, 0.0] });
                         smoke.puffs(face, pipe, t * 1.7 + f32::from(c) * 0.4 + f32::from(d), large, 0.3, light);
+                    }
+                }
+                Who::Bus(_) => {
+                    let Some(dot) = by.dot(at, 1.4) else { continue };
+                    s.dot = dot;
+                    let place = mul(&moved(at), &turned(1, turn));
+                    crafts.push((Craft::Omnibus, at, turn));
+                    s.within(place, |s| bus::moving(s, m.roll));
+                    if signs {
+                        signals.sign(face, [at[0], 1.05, at[2]], 0.3, 88, [0.45, 1.0, 0.6, 1.0]);
+                    } else {
+                        below.below(at, turn, [1.5, 0.6], 0.7);
+                        if !self.simple {
+                            smoke.puffs(face, point(&place, [0.52, 0.74, 0.0]), t * 1.6, true, 0.35, light);
+                        }
                     }
                 }
                 Who::Walker(n, k) => {
@@ -153,6 +168,7 @@ impl Painter {
                 Craft::SmallEngine => loco::small_moving(s, *roll),
                 Craft::Tractor => tractor::moving(s, None, *roll),
                 Craft::Ship(_) => ship::propellers(s, t),
+                Craft::Omnibus => bus::moving(s, *roll),
                 _ => {}
             });
             if !signs && !self.simple {

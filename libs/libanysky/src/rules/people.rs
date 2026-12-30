@@ -37,9 +37,11 @@ impl World {
     pub(super) fn count_hands(&mut self) {
         // Synths know every trade.
         let synths = 10 * self.all().filter(|(_, b)| b.kind == Kind::SynthHall && b.on && b.rate > 500).count() as u32;
+        // The omnibus saves everybody the way on foot.
+        let ride = if self.all().any(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()) { 1250 } else { 1000 };
         for level in 0..4 {
             let jobs = self.jobs(level as u8).max(1);
-            self.hands[level] = ((self.people(level as u8 + 1) + synths) * 1000 / jobs).clamp(250, 1000) as u16;
+            self.hands[level] = ((self.people(level as u8 + 1) * ride + synths * 1000) / jobs).clamp(250, 1000) as u16;
         }
         for (i, (_, use_)) in NEEDS.iter().enumerate() {
             let living = self.all().filter(|(_, b)| b.kind == Kind::House && i < needs(b.level).len());

@@ -81,6 +81,8 @@ pub struct Session {
     pub page: usize,
     pub place: Site,
     pub ship: Option<u16>,
+    /// The ship whose name is written.
+    pub christens: Option<u16>,
     pub entry: usize,
     /// The game chosen in the list.
     pub row: Option<u32>,
@@ -136,7 +138,7 @@ impl Session {
             speed: 1, signal: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false,
-            page: 0, place: Site::Home, ship: None, entry: 0, row: None, field: String::new(), fresh: false, sky: 1, clock: 0.0,
+            page: 0, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, rolled: true,
         }
     }
@@ -221,6 +223,10 @@ impl Session {
                 let s = kind.spec();
                 let fits = open(tool) && w.can_build(kind, x, y, self.turn).is_ok() && w.crowns >= s.crowns && s.goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
                 Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
+            }
+            Tool::Unload(_, kind) => {
+                let [x, y] = self.corner(kind, at);
+                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits: w.can_build(kind, x, y, self.turn).is_ok() }
             }
             Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, fits: w.can_lay_platform(x, y).is_ok() },
             Tool::Clear => {
@@ -388,6 +394,12 @@ impl Session {
                     self.chosen = None;
                 }
             }
+            Some(Tool::Unload(ship, kind)) => {
+                let [x, y] = self.corner(kind, [x, y]);
+                if self.run(Command::SetDown { ship, x, y, turn: self.turn }) {
+                    self.tool = None;
+                }
+            }
             Some(Tool::Splitter) => {
                 self.run(Command::Splitter { x, y, to: self.turn });
             }
@@ -423,7 +435,7 @@ impl Session {
             Tool::Platform => Command::Platform { x, y },
             Tool::Clear => Command::Clear { x, y },
             Tool::Rail => Command::Rail { x, y },
-            Tool::Build(_) | Tool::Splitter => return,
+            Tool::Build(_) | Tool::Splitter | Tool::Unload(..) => return,
         };
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);
@@ -480,6 +492,8 @@ impl Session {
                 Note::Flown(m) => self.toast(format!("Mission erfüllt: {}", m.plan().name), GOLD),
                 Note::Wish(task) => self.toast(format!("LOTSE hat einen Vorschlag: {}", LIST[task as usize % LIST.len()].name), GREEN),
                 Note::Project(done) => self.toast(String::from(if done { "LOTSE hat jetzt einen eigenen Speicher" } else { "LOTSE hat sich einen Rechenkern genommen" }), GREEN),
+                Note::Sighted(site) => self.toast(format!("Das Forschungsschiff meldet eine unbekannte Insel: {}", site.place().name), GREEN),
+                Note::Found(good, n) => self.toast(format!("Wrack gefunden: {n} {}", good.name()), GOLD),
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
             }
         }

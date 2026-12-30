@@ -22,7 +22,7 @@ use super::world::{Building, Note, World};
 use super::Refused;
 use crate::math::{hash, noise, sqrt};
 
-pub const COUNT: usize = 8;
+pub const COUNT: usize = 9;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 #[repr(u8)]
@@ -30,9 +30,11 @@ pub enum Site {
     #[default]
     Home,
     Spring, Glass, Storm, Growth, Archive, Launch, Orbit,
+    /// Found by the research ship.
+    Wreck,
 }
 
-pub const ALL: [Site; COUNT] = [Site::Home, Site::Spring, Site::Glass, Site::Storm, Site::Growth, Site::Archive, Site::Launch, Site::Orbit];
+pub const ALL: [Site; COUNT] = [Site::Home, Site::Spring, Site::Glass, Site::Storm, Site::Growth, Site::Archive, Site::Launch, Site::Orbit, Site::Wreck];
 
 pub struct Place {
     pub name: &'static str,
@@ -59,6 +61,7 @@ pub static PLACES: [Place; COUNT] = [
     site("Altes Rechenzentrum", "Abgeschaltete Teile von LOTSE. Wer sucht, findet Rechenkerne.", [-62, 8], 6000, &[(Steel, 80), (Tube, 16), (Tool, 20)], Topic::Lotse, 10.0),
     site("Startfeld", "Ein verlassener Raumhafen mit dem einzigen Boden, der Raketen trägt.", [58, 14], 8000, &[(Steel, 120), (Gear, 30), (Food, 40)], Topic::Rockets, 13.0),
     Place { name: "Orbitalstation", text: "Kein Wetter, keine Last, keine Luft. Nur Synths arbeiten hier mit voller Kraft, und die Wärme muss hinaus.", at: [58, -60], crowns: 0, goods: &[], needs: Some(Topic::Rockets), size: 9.0 },
+    site("Wrackinsel", "Ein gestrandeter Riesenfrachter liegt quer über dem Fels. Sortierwerke arbeiten hier doppelt.", [-18, -46], 2600, &[(Steel, 60), (Gear, 12), (Food, 30)], Topic::Airships, 11.0),
 ];
 
 impl Site {
@@ -77,7 +80,7 @@ impl Site {
     pub fn bonus(self, kind: Kind) -> i32 {
         match (self, kind) {
             (Site::Glass, Kind::DustTrap) => 3000,
-            (Site::Storm, Kind::Catcher) | (Site::Growth, Kind::Tank) => 2000,
+            (Site::Storm, Kind::Catcher) | (Site::Growth, Kind::Tank) | (Site::Wreck, Kind::Sorter) => 2000,
             (Site::Spring, Kind::Acre) => 1500,
             _ => 1000,
         }
@@ -239,6 +242,9 @@ impl World {
     /// Whether settlers could set out for this place now.
     pub fn can_found(&self, site: Site) -> Result<(), Refused> {
         let p = site.place();
+        if !self.sighted(site) {
+            return Err(Refused::Unseen);
+        }
         if site == Site::Orbit || p.needs.is_some_and(|t| !self.knows(t)) {
             return Err(Refused::Unknown);
         }

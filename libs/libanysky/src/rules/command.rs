@@ -5,7 +5,7 @@ use super::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE};
 use super::kinds::Kind;
 use super::lotse::{Mode, Rule, RULES};
 use super::research::Topic;
-use super::ships::Class;
+use super::ships::{Class, CRESTS, PAINTS};
 use super::sites::Site;
 use super::space::Mission;
 use super::time::Event;
@@ -40,6 +40,15 @@ pub enum Command {
     SellShip { ship: u16 },
     /// 1 from the first isle of the line to the second, 2 back, 0 not at all.
     Cargo { ship: u16, good: Good, way: u8 },
+    /// Colour and crest of a ship.
+    Dress { ship: u16, paint: u8, crest: u8 },
+    /// A crane ship takes this building to the other isle of its line.
+    Hoist { ship: u16, building: u16 },
+    /// It flies over without waiting for anything.
+    Send { ship: u16 },
+    SetDown { ship: u16, x: i32, y: i32, turn: u8 },
+    /// The drones of this tower carry one good to another isle, or work here.
+    Relay { building: u16, order: Option<(u8, Good)> },
     Launch(Mission),
     /// How much a task of LOTSE may do.
     Allow { task: u8, mode: Mode },
@@ -52,6 +61,7 @@ pub enum Command {
 pub enum Refused {
     Sky, Taken, Edge, Weight, Crowns, Missing(Good), Unknown, NoLab, Busy, Unhappy, Apart, Nothing, NoTrack, Short, Trains, Rolling,
     Stream, Wet, Soil, Site, NoAir, Heat, NoYard, NoDock, NoIsle, NoPad, NotOrbit, NoCrew,
+    NoCrane, Fixed, TooFar, NoTower, Unseen,
 }
 
 impl Refused {
@@ -85,6 +95,11 @@ impl Refused {
             Refused::NoPad => "Das startet nur vom Startturm auf dem Startfeld",
             Refused::NotOrbit => "Das startet nur von der Orbitalstation",
             Refused::NoCrew => "Es leben zu wenig Orbitalisten auf den Inseln",
+            Refused::NoCrane => "Hier wartet kein freies Kranschiff",
+            Refused::Fixed => "Das lässt sich nicht verladen",
+            Refused::TooFar => "So weit fliegen Drohnen nicht",
+            Refused::NoTower => "Drüben fehlt ein Drohnenturm",
+            Refused::Unseen => "Niemand kennt diesen Ort",
         }
     }
 }
@@ -129,6 +144,14 @@ impl World {
                 let s = self.ships.get_mut(ship as usize).and_then(Option::as_mut).ok_or(Refused::Nothing)?;
                 s.cargo[good as usize] = way % 3;
             }
+            Command::Dress { ship, paint, crest } => {
+                let s = self.ships.get_mut(ship as usize).and_then(Option::as_mut).ok_or(Refused::Nothing)?;
+                (s.paint, s.crest) = (paint % PAINTS, crest % CRESTS);
+            }
+            Command::Hoist { ship, building } => self.hoist(ship, building)?,
+            Command::Send { ship } => self.send(ship)?,
+            Command::SetDown { ship, x, y, turn } => self.set_down(ship, x, y, turn)?,
+            Command::Relay { building, order } => self.relay(building, order)?,
             Command::Launch(mission) => self.launch(mission)?,
             Command::Allow { task, mode } => {
                 if !self.knows(Topic::Lotse) {
@@ -325,51 +348,6 @@ impl World {
             return Err(Refused::Nothing);
         }
         self.lay_out();
-        Ok(())
-    }
-
-    fn demolish(&mut self, n: u16) -> Result<(), Refused> {
-        let b = self.building(n).filter(|b| b.kind != Kind::Heart).ok_or(Refused::Nothing)?.clone();
-        // The last depot stays, or nothing could ever be moved again.
-        if b.kind == Kind::Depot && self.count(Kind::Depot) == 1 {
-            return Err(Refused::Busy);
-        }
-        let s = b.kind.spec();
-        self.crowns += s.crowns;
-        let mut back = |good: Good, n: u16| self.stock[good as usize] += i32::from(n);
-        for (good, n) in s.goods {
-            back(*good, *n);
-        }
-        let lifts: alloc::vec::Vec<_> = (1..b.level).filter_map(super::people::upgrade).collect();
-        for (_, goods, _) in &lifts {
-            goods.iter().for_each(|t| back(t.0, t.1));
-        }
-        if let Some(r) = &s.recipe {
-            r.takes.iter().zip(b.has).for_each(|(t, n)| back(t.0, n));
-            r.gives.iter().zip(b.done).for_each(|(t, n)| back(t.0, n));
-        }
-        for cart in &b.carts {
-            if let Some((good, n)) = cart.load {
-                back(good, n);
-            }
-        }
-        // What these carts were bringing will not arrive.
-        for cart in b.carts.iter().filter(|c| c.trip == super::carts::Trip::Out) {
-            let Some((good, n)) = cart.load else { continue };
-            if let Some(o) = self.building_mut(cart.other) {
-                if let Some(i) = o.kind.spec().recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) {
-                    o.coming[i] = o.coming[i].saturating_sub(n);
-                }
-            }
-        }
-        self.crowns += lifts.iter().map(|l| l.0).sum::<i64>();
-        for f in self.fields.iter_mut().filter(|f| f.building == n + 1) {
-            f.building = 0;
-        }
-        self.buildings[n as usize] = None;
-        // Its place may be used again, so its old events must go.
-        let here = self.here;
-        self.calendar.heap.retain(|e| e.0 .2 != here || !matches!(e.0 .3, Event::Done(k, _) | Event::Cart(k, _) | Event::House(k) | Event::Trader(k) if k == n));
         Ok(())
     }
 

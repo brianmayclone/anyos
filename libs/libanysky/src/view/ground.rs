@@ -194,6 +194,7 @@ fn turf(site: Site) -> [V3; 2] {
         Site::Archive => [[0.21, 0.25, 0.23], [0.29, 0.30, 0.28]],
         Site::Launch => [[0.36, 0.31, 0.24], [0.44, 0.38, 0.29]],
         Site::Orbit => [[0.3; 3]; 2],
+        Site::Wreck => [[0.25, 0.20, 0.16], [0.37, 0.27, 0.20]],
     }
 }
 
@@ -207,6 +208,13 @@ fn remains(s: &mut Shape, site: Site, at: V3, h: u32) -> bool {
                 let (a, r) = (k as f32 * 2.1 + unit(h), 0.07 + unit(hash(h ^ k)) * 0.09);
                 s.paint([0.78, 0.84, 0.86, 0.45]).of(PLAIN).tube(at, [at[0] + cos(a) * r, 0.14 + r * 1.6, at[2] + sin(a) * r], 0.045, 0.0, 5);
             }
+        }
+        Site::Wreck if pick < 4 => {
+            // Plates and beams that broke off.
+            let a = unit(h) * TAU;
+            s.within(mul(&moved([at[0], at[1] - 0.02, at[2]]), &mul(&turned(1, a), &turned(2, 0.25 + 0.5 * unit(hash(h))))), |s| {
+                s.paint([0.42, 0.24, 0.16, 0.35]).of(HULL).block([0.0; 3], [0.34, 0.025, 0.22]).paint(IRON).block([0.0, 0.02, 0.06], [0.42, 0.03, 0.03]);
+            });
         }
         Site::Storm if (4..7).contains(&pick) => {
             // Needles of dark stone.

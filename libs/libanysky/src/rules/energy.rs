@@ -13,6 +13,8 @@ use super::world::World;
 pub const BOILER: i32 = 100;
 pub const TURBINE: i32 = 60;
 pub const FUSION: i32 = 1000;
+/// What a computer gives to the pipes at its walls.
+pub const WARMTH: i32 = 15;
 /// Pipes that lose one kilowatt together.
 const LOSS: i32 = 4;
 
@@ -137,7 +139,9 @@ impl World {
             let resting = net.members.iter().filter(|n| idle.contains(n) && self.building(**n).is_some_and(|b| b.on)).count() as i32;
             net.demand -= resting * Kind::Turbine.spec().steam;
             let hot = net.members.iter().filter(|&&n| self.building(n).is_some_and(|b| b.kind == Kind::Boiler && b.work.is_some())).count() as i32;
-            net.supply = (hot * BOILER - net.lines / LOSS).max(0);
+            // From what they did a moment ago: their current is shared later.
+            let warm: i32 = net.members.iter().filter_map(|n| self.building(*n)).filter(|b| b.kind == Kind::Computer && b.on).map(|b| WARMTH * i32::from(b.rate) / 1000).sum();
+            net.supply = (hot * BOILER + warm - net.lines / LOSS).max(0);
             self.balance(net);
             net.share = share(net.supply, net.demand);
         }

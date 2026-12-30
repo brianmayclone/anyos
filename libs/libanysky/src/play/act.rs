@@ -16,6 +16,8 @@ pub enum Tool {
     Platform,
     Clear,
     Rail,
+    /// Set down what this crane ship brought.
+    Unload(u16, Kind),
 }
 
 /// Something that is asked about before it is done.
@@ -92,6 +94,8 @@ pub enum Act {
     /// Look at a place on the map, at a ship or at a page of the log.
     Place(Site),
     Ship(u16),
+    /// Give this ship a name.
+    Christen(u16),
     Entry(usize),
     Visit(u8),
     // Start screen, saved games and settings.
@@ -121,7 +125,7 @@ use crate::view::plates::TOOL_ICONS;
 use Tool::*;
 
 pub static GROUPS: [Group; 6] = [
-    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Platform, Clear] },
+    Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
     Group { name: "Versorgung", icon: GOODS + Kind::House as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith)] },
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable] },
@@ -132,11 +136,11 @@ pub static GROUPS: [Group; 6] = [
 impl Tool {
     /// Laid by pulling the mouse over the ground.
     pub fn pulls(self) -> bool {
-        !matches!(self, Build(_) | Splitter)
+        !matches!(self, Build(_) | Splitter | Unload(..))
     }
     pub fn icon(self) -> usize {
         match self {
-            Build(k) => GOODS + k as usize,
+            Build(k) | Unload(_, k) => GOODS + k as usize,
             Road => TOOL_ICONS,
             Belt => TOOL_ICONS + 1,
             Splitter => TOOL_ICONS + 2,
@@ -149,7 +153,7 @@ impl Tool {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Build(k) => k.spec().name,
+            Build(k) | Unload(_, k) => k.spec().name,
             Road => "Straße",
             Belt => "Förderband",
             Splitter => "Verteiler",
@@ -163,6 +167,7 @@ impl Tool {
     pub fn text(self) -> &'static str {
         match self {
             Build(k) => k.spec().text,
+            Unload(..) => "Das Kranschiff setzt es ab, wo du klickst. Es kostet nichts.",
             Road => "Karren und Bewohner brauchen Straßen. 1 Krone je Feld.",
             Belt => "60 Waren pro Minute. In Laufrichtung ziehen. 2 Kronen je Feld.",
             Splitter => "Gibt reihum nach links, geradeaus und rechts. 10 Kronen.",

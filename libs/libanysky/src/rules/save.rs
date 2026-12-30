@@ -1,9 +1,11 @@
 //! Worlds as bytes. Whatever a file says is checked before it is believed: a
 //! damaged one is refused as a whole.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::carts::{Cart, Trip};
+use super::errands::Kit;
 use super::goods::{self, Good};
 use super::island::{self, Ground, Item, Top};
 use super::kinds::Kind;
@@ -12,7 +14,7 @@ use super::lotse::{self, Mode, Rule};
 use super::people::NEED;
 use super::rails::Train;
 use super::research;
-use super::ships::{Ship, CLASSES, MOST as SHIPS};
+use super::ships::{clean_name, Class, Ship, CLASSES, CRESTS, MOST as SHIPS, NAME, PAINTS};
 use super::sites::{self, Isle, Site};
 use super::space;
 use super::time::{Calendar, Event};
@@ -20,12 +22,15 @@ use super::trade::{Deal, Order};
 use super::world::{Building, Work, World};
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// Without the railway, and without other isles.
 const FIRST: u16 = 1;
 const SINGLE: u16 = 2;
-/// Goods, needs, kinds and topics there were at that time.
-const OLD: [usize; 4] = [15, 5, 25, 15];
+/// Without crane ships, research ships, names and the lost isle.
+const PLAIN: u16 = 3;
+/// Goods, needs, kinds, topics and places there were at that time.
+const OLD: [usize; 5] = [15, 5, 25, 15, 1];
+const THIRD: [usize; 5] = [25, 9, 48, 28, 8];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -48,8 +53,8 @@ impl Out {
     }
 }
 
-/// The bytes and how many goods, needs, kinds and topics their game knew.
-struct In<'a>(&'a [u8], [usize; 4]);
+/// The bytes and how many goods, needs, kinds, topics and places their game knew.
+struct In<'a>(&'a [u8], [usize; 5]);
 
 impl In<'_> {
     fn num(&mut self) -> Option<u64> {
@@ -135,6 +140,8 @@ fn write_isle(o: &mut Out, w: &World) {
         }
         o.num(u64::from(b.charge));
         o.num(u64::from(b.paused));
+        o.num(b.relay.map_or(0, |r| u64::from(r.0) + 1));
+        o.num(b.relay.map_or(0, |r| r.1 as u64));
     }
     o.num(w.trains.len() as u64);
     for t in &w.trains {
@@ -191,7 +198,14 @@ pub fn write(w: &mut World) -> Vec<u8> {
         }
         s.load.iter().for_each(|n| o.num(u64::from(*n)));
         s.cargo.iter().for_each(|n| o.num(u64::from(*n)));
+        o.num(u64::from(s.paint));
+        o.num(u64::from(s.crest));
+        o.num(s.name.len() as u64);
+        o.0.extend_from_slice(s.name.as_bytes());
+        let kit = s.kit.map_or([0; 3], |k| [k.kind as u64 + 1, u64::from(k.level), u64::from(k.people)]);
+        kit.iter().for_each(|v| o.num(*v));
     }
+    o.num(u64::from(w.soundings));
     let mut events: Vec<_> = w.calendar.heap.iter().map(|e| e.0).collect();
     events.sort_unstable();
     o.num(events.len() as u64);
@@ -228,7 +242,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -240,7 +254,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         read_orders(&mut i, &mut w)?;
         read_study(&mut i, &mut w)?;
         read_fields(&mut i, &mut w)?;
-        read_buildings(&mut i, &mut w, true)?;
+        read_buildings(&mut i, &mut w, version)?;
         read_calendar(&mut i, &mut w, true)?;
         read_trains(&mut i, &mut w, version == FIRST)?;
         let next = w.now + lotse::EVERY;
@@ -248,9 +262,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     } else {
         read_made(&mut i, &mut w)?;
         read_study(&mut i, &mut w)?;
-        let count = i.upto(sites::COUNT as u64).filter(|n| *n > 0)? as u8;
+        let count = i.upto(i.1[4] as u64).filter(|n| *n > 0)? as u8;
         for k in 0..count {
-            let site = Site::from(i.upto(sites::COUNT as u64 - 1)? as u8)?;
+            let site = Site::from(i.upto(i.1[4] as u64 - 1)? as u8)?;
             if (site == Site::Home) != (k == 0) || (k > 0 && w.isle_at(site).is_some()) {
                 return None;
             }
@@ -261,7 +275,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             read_stock(&mut i, &mut w)?;
             read_orders(&mut i, &mut w)?;
             read_fields(&mut i, &mut w)?;
-            read_buildings(&mut i, &mut w, false)?;
+            read_buildings(&mut i, &mut w, version)?;
             read_trains(&mut i, &mut w, false)?;
             w.rules.clear();
             for _ in 0..i.upto(lotse::RULES as u64)? {
@@ -271,7 +285,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         }
         let here = i.upto(u64::from(count) - 1)? as u8;
         w.enter(here);
-        read_travels(&mut i, &mut w)?;
+        read_travels(&mut i, &mut w, version)?;
         read_calendar(&mut i, &mut w, false)?;
     }
     if !i.0.is_empty() {
@@ -341,7 +355,7 @@ fn read_fields(i: &mut In, w: &mut World) -> Option<()> {
     Some(())
 }
 
-fn read_buildings(i: &mut In, w: &mut World, old: bool) -> Option<()> {
+fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
     let count = i.upto(u64::from(u16::MAX) - 1)?;
     w.buildings.clear();
     for n in 0..count {
@@ -373,9 +387,13 @@ fn read_buildings(i: &mut In, w: &mut World, old: bool) -> Option<()> {
             let (since, until) = (i.upto(w.now)?, i.upto(LATEST)?);
             b.carts.push(Cart { trip, other, load, since, until });
         }
-        if !old {
+        if version > SINGLE {
             b.charge = i.upto(super::energy::store(b.kind).map_or(0, |s| u64::from(s.0)))? as u32;
             b.paused = i.upto(9)? as u8;
+        }
+        if version > PLAIN {
+            let (to, good) = (i.upto(i.1[4] as u64)?, i.upto(goods::COUNT as u64 - 1)?);
+            b.relay = if to == 0 { None } else { Some((to as u8 - 1, Good::from(good as u8)?)) };
         }
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
@@ -444,8 +462,8 @@ fn read_span(i: &mut In, now: u64) -> Option<Option<(u64, u64)>> {
 }
 
 /// Settlers, flights, LOTSE and ships.
-fn read_travels(i: &mut In, w: &mut World) -> Option<()> {
-    for k in 0..sites::COUNT {
+fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
+    for k in 0..i.1[4] {
         w.settling[k] = read_span(i, w.now)?;
     }
     for k in 0..space::COUNT {
@@ -464,14 +482,15 @@ fn read_travels(i: &mut In, w: &mut World) -> Option<()> {
     }
     let isles = w.isles.len() as u64;
     for _ in 0..i.upto(SHIPS as u64)? {
-        let class = i.upto(CLASSES.len() as u64)?;
+        let class = i.upto(CLASSES.len() as u64)? as u8;
         if class == 0 {
             w.ships.push(None);
             continue;
         }
         let mut s = Ship {
-            class: CLASSES[class as usize - 1], ends: [i.upto(isles - 1)? as u8, i.upto(isles - 1)? as u8], at: i.upto(1)? as u8, stands: i.upto(1)? == 1, new: i.upto(1)? == 1,
+            class: Class::from(class - 1)?, ends: [i.upto(isles - 1)? as u8, i.upto(isles - 1)? as u8], at: i.upto(1)? as u8, stands: i.upto(1)? == 1, new: i.upto(1)? == 1,
             since: i.upto(w.now)?, until: i.upto(LATEST)?, level: i.upto(3)? as u8, trips: i.upto(u64::from(u32::MAX))? as u32, load: [0; goods::COUNT], cargo: [0; goods::COUNT],
+            paint: (class - 1) % 4, crest: 0, name: String::new(), kit: None,
         };
         for n in s.load.iter_mut() {
             *n = i.small(1000)?;
@@ -479,10 +498,25 @@ fn read_travels(i: &mut In, w: &mut World) -> Option<()> {
         for n in s.cargo.iter_mut() {
             *n = i.upto(2)? as u8;
         }
+        if version > PLAIN {
+            (s.paint, s.crest) = (i.upto(u64::from(PAINTS) - 1)? as u8, i.upto(u64::from(CRESTS) - 1)? as u8);
+            let long = i.upto(4 * NAME as u64)? as usize;
+            let (name, rest) = i.0.split_at_checked(long)?;
+            s.name = clean_name(core::str::from_utf8(name).ok()?);
+            i.0 = rest;
+            let (kind, level, people) = (i.upto(i.1[2] as u64)? as u8, i.upto(4)?.max(1) as u8, i.small(100)?);
+            if kind > 0 {
+                let kind = Kind::from(kind - 1).filter(|k| k.lifts() && s.class == Class::Crane)?;
+                s.kit = Some(Kit { kind, level, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
+            }
+        }
         if s.ends[0] == s.ends[1] || s.until < s.since || s.load.iter().map(|n| u32::from(*n)).sum::<u32>() > u32::from(s.space()) {
             return None;
         }
         w.ships.push(Some(s));
+    }
+    if version > PLAIN {
+        w.soundings = i.upto(u64::from(u32::MAX))? as u32;
     }
     Some(())
 }

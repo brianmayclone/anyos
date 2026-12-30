@@ -61,13 +61,15 @@ pub struct Building {
     pub charge: u32,
     /// Which task of LOTSE stopped it, plus one.
     pub paused: u8,
+    /// The isle and the good its drones fly for.
+    pub relay: Option<(u8, Good)>,
 }
 
 impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1,
-            people: 0, hunger: [0; NEED], content: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0,
+            people: 0, hunger: [0; NEED], content: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), visit: None, charge: 0, paused: 0, relay: None,
         }
     }
     pub fn size(&self) -> [i32; 2] {
@@ -110,6 +112,9 @@ pub enum Note {
     Storm(u8),
     Calm,
     Broke,
+    /// The research ship saw a new isle, or found a wreck.
+    Sighted(Site),
+    Found(Good, u16),
     Settled(Site),
     Launched(Class),
     Flown(Mission),
@@ -159,6 +164,8 @@ pub struct World {
     pub flights: [Option<(u64, u64)>; space::COUNT],
     pub flown: [u32; space::COUNT],
     pub lotse: Lotse,
+    /// Measurements of the research ships.
+    pub soundings: u32,
     /// How the story ended, 0 while it goes on.
     pub ending: u8,
     /// The isle the player looks at while time passes on the others too.
@@ -174,7 +181,7 @@ impl World {
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
             site: Site::Home, here: 0, isles: alloc::vec![Isle::default()], thinks: [0; 2], rules: Vec::new(), ships: Vec::new(), settling: [None; sites::COUNT],
-            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), ending: 0,
+            flights: [None; space::COUNT], flown: [0; space::COUNT], lotse: Lotse::default(), soundings: 0, ending: 0,
         };
         for (good, n) in [(Good::Steel, 90), (Good::Water, 20), (Good::Food, 20), (Good::Briquette, 10), (Good::Brass, 12), (Good::Gear, 4)] {
             w.stock[good as usize] = n;
@@ -344,7 +351,7 @@ impl World {
             self.storm = storm;
         }
         self.fill_stores();
-        if self.all().any(|(_, b)| b.kind == Kind::SynthHall) {
+        if self.all().any(|(_, b)| matches!(b.kind, Kind::SynthHall | Kind::BusYard)) {
             self.count_hands();
         }
         // The satellite sees them long before.

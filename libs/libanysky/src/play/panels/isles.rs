@@ -37,7 +37,7 @@ impl Draw<'_> {
             let (to, from) = (spot(w.site_of(s.ends[usize::from(s.at)])), spot(w.site_of(s.ends[usize::from(1 - s.at)])));
             self.p.dot([mix(from[0], to[0], t), mix(from[1], to[1], t)], 4.0 * k, GOLD);
         }
-        for site in sites::ALL {
+        for site in sites::ALL.into_iter().filter(|s| w.sighted(*s)) {
             let [x, y] = spot(site);
             let there = w.isle_at(site);
             let known = site.place().needs.is_none_or(|t| w.knows(t));

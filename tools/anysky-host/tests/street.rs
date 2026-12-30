@@ -14,6 +14,7 @@ fn seen(m: &Mover) -> Box2 {
     let (ahead, back, side) = match m.who {
         Who::Cart(_, 1) => (0.52, 0.60, 0.176),
         Who::Cart(..) => (0.32, 0.32, 0.158),
+        Who::Bus(_) => (0.62, 0.68, 0.18),
         Who::Walker(..) => (0.05, 0.05, 0.05),
     };
     let d = [m.turn.cos(), -m.turn.sin()];
@@ -29,7 +30,7 @@ fn touch(a: &Box2, b: &Box2) -> bool {
 }
 
 fn cart(m: &Mover) -> bool {
-    matches!(m.who, Who::Cart(..))
+    !matches!(m.who, Who::Walker(..))
 }
 
 /// Watch the town for so many seconds. Gives how often a cart hit a cart, a
@@ -76,6 +77,7 @@ fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>) -> [usi
         old = street.movers.iter().map(|m| (m.who, m.at, m.out)).collect();
     }
     println!("{} movers, carts drove {moved:.0} fields, {} trips, hits {hits:?}, {} lost", street.movers.len(), hits[4], street.lost);
+    assert!(street.movers.iter().any(|m| m.out && m.roll > 20.0 && matches!(m.who, Who::Bus(_))), "the omnibus does not drive");
     let cars = street.movers.iter().filter(|m| cart(m)).count();
     assert!(street.lost <= seconds * cars as u32 / 300, "{} carts got stuck", street.lost);
     hits
@@ -87,6 +89,7 @@ fn nobody_is_run_over() {
     let hits = watch(&mut w, 240, 33, None);
     assert_eq!(hits[..4], [0; 4], "carts, walkers, trains, jumps");
     assert!(hits[4] > 30, "the carts hardly drive");
+    assert!(w.all().any(|(_, b)| b.kind == libanysky::rules::Kind::BusYard && b.runs()), "no omnibus");
 }
 
 #[test]

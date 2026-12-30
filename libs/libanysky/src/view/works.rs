@@ -154,6 +154,7 @@ pub fn model(s: &mut Shape, kind: Kind) {
             s.paint(STONE).block([-0.45, 0.1, 0.72], [0.4, 0.13, 0.28]).block([-0.42, 0.23, 0.72], [0.36, 0.12, 0.26]);
             gauge(s, 0, [0.0, 1.02, 0.76], 0.12);
         }
+        Kind::BusYard => super::bus::yard(s),
         Kind::TractorYard => {
             hall(s, [-0.55, 0.1, -0.15], [1.65, 1.0, 1.35], BRICK, DARK_WOOD);
             s.paint(SHEET_ROOF).gable([-0.55, 1.1, -0.15], [1.85, 0.62, 1.6]);
@@ -550,6 +551,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
                 }
             }
         }
+        Kind::BusYard => gear(s, [-0.35, 1.32, 0.585], 0.0, t * 0.4, 0.1, 8, COPPER),
         Kind::Bakery => gear(s, [0.77, 0.75, -0.25], PI / 2.0, t, 0.2, 8, COPPER),
         Kind::Drones => {
             s.within(mul(&moved([0.0, 2.35, 0.0]), &turned(1, t * 1.6)), |s| { s.paint(BRASS).ring([0.0; 3], 0.16, 0.015, 12).tube([0.0; 3], [0.3, 0.05, 0.0], 0.02, 0.05, 6); });
@@ -635,6 +637,7 @@ pub fn vents(kind: Kind) -> &'static [(V3, bool)] {
     match kind {
         Kind::SteamTank => &[([0.0, 1.75, 0.0], false)],
         Kind::TractorYard => &[([0.05, 2.0, -0.5], true)],
+        Kind::BusYard => &[([-1.05, 2.0, -0.45], true)],
         Kind::Bakery => &[([0.5, 2.05, -0.3], false)],
         Kind::Yard => &[([1.65, 2.7, -1.2], true)],
         Kind::Pharmacy => &[([0.75, 1.1, 0.35], false)],

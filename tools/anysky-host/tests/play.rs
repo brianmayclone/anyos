@@ -161,6 +161,7 @@ fn all_inside(t: &Table, size: [f32; 2], about: &str) {
 /// A table with ships, rules, wishes and saved games, so that every list has rows.
 fn full(size: [f32; 2]) -> Table {
     use libanysky::rules::lotse::{Mode, Rule, Wish};
+    use libanysky::rules::errands::Kit;
     use libanysky::rules::ships::{Class, Ship};
     use libanysky::rules::Command;
     let mut t = Table::new(size);
@@ -172,8 +173,10 @@ fn full(size: [f32; 2]) -> Table {
         w.anywhere = true;
         w.run(Command::Build { kind, x, y: 24, turn: 0 }).unwrap();
     }
-    for _ in 0..7 {
-        w.ships.push(Some(Ship { class: Class::Freighter, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 25], cargo: [1; 25], level: 0, trips: 0 }));
+    for class in [Class::Freighter, Class::Crane, Class::Scout, Class::Liner, Class::Crane, Class::Courier, Class::Ferry] {
+        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { kind: Kind::TractorYard, level: 1, people: 28 });
+        let name = String::from("Wilhelmine von Sturmbö");
+        w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; 25], cargo: [1; 25], level: 0, trips: 0 }));
     }
     w.rules = vec![Rule::default(); 6];
     w.lotse.modes = [Mode::Ask; 6];
@@ -201,6 +204,11 @@ fn every_plate_fits_into_every_window() {
                     t.s.page = page;
                     t.frame();
                     all_inside(&t, size, &format!("{w:?}, page {page}, plates {larger}"));
+                }
+                for ship in 0..if w == Window::Ships { 7 } else { 0 } {
+                    t.s.act(Act::Ship(ship));
+                    t.frame();
+                    all_inside(&t, size, &format!("ship {ship}, plates {larger}"));
                 }
                 t.s.window = None;
             }
