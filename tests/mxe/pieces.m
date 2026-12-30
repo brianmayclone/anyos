@@ -222,6 +222,14 @@ int main(void) {
         CTFontRef uiFont = CTFontCreateUIFontForLanguage(HIThemeGetUIFontType(1), 0, NULL);
         CHECK(uiFont && CTFontGetSize(uiFont) > 0);
         if (uiFont) CFRelease(uiFont);
+        NSFont *baseFont = [NSFont systemFontOfSize:13.5];
+        for (NSUInteger mode = 0; mode <= NSFontAntialiasedIntegerAdvancementsRenderingMode; ++mode) {
+            NSFont *face = [baseFont screenFontWithRenderingMode:mode];
+            CHECK(face && [face.familyName isEqual:baseFont.familyName] && face.pointSize == baseFont.pointSize);
+            CHECK(face.ascender > 0 && face.descender <= 0 && face.maximumAdvancement.width > 0);
+        }
+        CHECK([baseFont screenFontWithRenderingMode:NSFontAntialiasedRenderingMode] == baseFont.printerFont);
+        CHECK(![baseFont screenFontWithRenderingMode:(NSFontRenderingMode)99]);
 
         char s[64]; CHECK(sprintf_l(s, (locale_t)&_c_locale, "%.1f", 2.5) == 3 && !strcmp(s, "2.5")); CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
         Statistics m = {0}; malloc_zone_statistics(NULL, &m); CHECK(m.in_use > 100000 && m.most >= m.in_use);

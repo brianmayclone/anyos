@@ -218,7 +218,15 @@ SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) S
 - (BOOL)isFixedPitch { return (CTFontGetSymbolicTraits(F) & kCTFontTraitMonoSpace) != 0; }
 - (void)set { }
 // The same font serves for the screen and for paper.
-- (NSFont *)screenFont { return self; } - (NSFont *)printerFont { return self; }
+- (NSFont *)screenFont { return self; }
+- (NSFont *)printerFont { return self; }
+// CoreText uses scalable screen fonts with fractional advances. Fall back
+// to this face for legacy integer requests without changing shared metrics.
+- (NSFontRenderingMode)renderingMode { return NSFontAntialiasedRenderingMode; }
+- (NSFont *)screenFontWithRenderingMode:(NSFontRenderingMode)mode {
+  if (mode > NSFontAntialiasedIntegerAdvancementsRenderingMode) return nil;
+  return mode == NSFontAntialiasedRenderingMode ? self.printerFont : self.screenFont;
+}
 - (NSFont *)fontWithSize:(CGFloat)s { return [(id)CTFontCreateCopyWithAttributes(F, s, NULL, NULL) autorelease]; }
 - (NSCharacterSet *)coveredCharacterSet { return [(id)CTFontCopyCharacterSet(F) autorelease]; }
 @end

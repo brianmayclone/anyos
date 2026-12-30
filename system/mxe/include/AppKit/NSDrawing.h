@@ -140,7 +140,16 @@ APPKIT_EXTERN const NSFontWeight NSFontWeightUltraLight, NSFontWeightThin, NSFon
 /* CoreText implements the class, a CTFontRef is an NSFont. */
 @interface NSFont : NSObject <NSCopying>
 @end
+typedef NS_ENUM(NSUInteger, NSFontRenderingMode) {
+    NSFontDefaultRenderingMode = 0,
+    NSFontAntialiasedRenderingMode = 1,
+    NSFontIntegerAdvancementsRenderingMode = 2,
+    NSFontAntialiasedIntegerAdvancementsRenderingMode = 3
+};
 @interface NSFont (AppKit)
+@property (readonly, copy) NSFont *screenFont, *printerFont;
+@property (readonly) NSFontRenderingMode renderingMode;
+- (nullable NSFont *)screenFontWithRenderingMode:(NSFontRenderingMode)mode;
 + (nullable NSFont *)fontWithName:(NSString *)n size:(CGFloat)s;
 + (nullable NSFont *)fontWithDescriptor:(NSFontDescriptor *)d size:(CGFloat)s;
 + (NSFont *)systemFontOfSize:(CGFloat)s;
