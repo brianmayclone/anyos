@@ -31,14 +31,18 @@ pub(super) fn start_helper(args: &str, files: crate::task::scheduler::InheritedF
     helper as u64
 }
 
+/// Longest web address with its terminator, as INTERNET_MAX_URL_LENGTH. It has
+/// to fit into the command line of the helper (`ARGS_MAX` of anyos_std).
+const URL_MAX: usize = 2084;
+
 /// Show a web page in the browser of the desktop. The native helper asks the
-/// session host for it, so the program gains no right of its own. A command
-/// line holds 255 bytes; a longer address is refused instead of cut.
+/// session host for it, so the program gains no right of its own. A longer
+/// address is refused instead of cut.
 pub(super) fn open_page(url: u64) -> u64 {
     if !syscall::syscall_capability_allowed(syscall::SYS_SPAWN) {
         return 0;
     }
-    let Some(url) = super::read_user_cstr_owned(url, 236) else { return 0 };
+    let Some(url) = super::read_user_cstr_owned(url, URL_MAX) else { return 0 };
     if !["https://", "http://"].iter().any(|s| url.len() > s.len() && url.starts_with(s))
         || !url.bytes().all(|b| b.is_ascii_graphic() && b != b'"')
     {

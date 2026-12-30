@@ -990,8 +990,9 @@ DISPATCH_IMPORT u32 WxeOpenPage(const void *, uintptr_t file);
 // A web address goes to the browser of the desktop. Not an address: -1.
 int __stdcall SHGetPathFromIDListW(uintptr_t, u16 *);
 int __stdcall SHGetPathFromIDListA(uintptr_t, char *);
-static int open_page(const void *file, unsigned n, int wide) {
-    char url[240];
+// Its own frame, so that execute stays below one page of stack.
+__attribute__((noinline)) static int open_page(const void *file, unsigned n, int wide) {
+    char url[2084]; // INTERNET_MAX_URL_LENGTH: 2083 characters and the terminator
     unsigned colon = 0;
     while (colon < 5 && colon < n && unit(file, colon, wide) != ':') colon++;
     if (n < colon + 4 || unit(file, colon, wide) != ':' || unit(file, colon + 1, wide) != '/' ||

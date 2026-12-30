@@ -92,6 +92,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
 - With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
 
+### Windows programs
+
+- Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
+
 ## 0.7.10701 (2026-12-31)
 
 Focus: Stabilize.
