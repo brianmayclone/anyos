@@ -70,6 +70,19 @@ textured triangle before swap, presentation and resource cleanup. Only
 report acceleration after checking the actual renderer string and the
 native VirGL context on the test machine.
 
+## Direct3D 9 for 64-bit programs on a graphics card
+
+With a graphics card that has Vulkan, `Direct3DCreate9` loads DXVK from
+`C:\Windows\System32\wxe-d3d9.dll`. It uses the same driver for the card as
+Direct3D 11. `scripts/wxe-mesa/stage-d3d9-64.sh` builds it. Without a card,
+or with `WXE_D3D9_PROVIDER=builtin`, programs get the device described above,
+which has no shaders. WPF always gets that one and draws its windows itself.
+`Direct3DCreate9Ex` is not offered to 64-bit programs yet.
+
+Build the probe with `bash tests/compat/build-pe-d3d9_shaders64.sh shaders.exe`.
+It asks for the abilities of the card, draws with shaders of version 3 and
+reads the picture back. Expect exit 0 with a card.
+
 ## Direct3D 9 for PE32 on VirGL
 
 The built-in PE32 device has no shaders. The x86-64 image also carries a

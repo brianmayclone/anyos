@@ -13,11 +13,16 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 9] = [
+const PROVIDERS: [Provider; 10] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
         files: &[("/System/share/wxe/d3d9.dll", "Windows/SysWOW64/wxe-d3d9.dll")],
+    },
+    Provider {
+        name: "Direct3D 9 for 64-bit programs",
+        id: "/System/share/wxe/d3d9_64.id",
+        files: &[("/System/share/wxe/d3d9_64.dll", "Windows/System32/wxe-d3d9.dll")],
     },
     Provider {
         name: "Direct3D 11",
