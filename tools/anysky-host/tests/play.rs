@@ -16,6 +16,11 @@ struct Blind {
     programs: Vec<i32>,
     pages: u32,
     draws: usize,
+    /// Only the atlas test needs a copy of the texture behind the last draw.
+    atlas: Option<Vec<u8>>,
+    atlas_id: u32,
+    bound: u32,
+    last: (u32, i32, i32),
 }
 
 impl Gl for Blind {
@@ -38,10 +43,17 @@ impl Gl for Blind {
     fn texture(&mut self, old: Option<u32>, size: [i32; 2], pixels: &[u8], _: bool) -> u32 {
         assert_eq!(pixels.len(), (size[0] * size[1] * 4) as usize);
         self.pages += 1;
-        old.unwrap_or(self.pages)
+        let id = old.unwrap_or(self.pages);
+        if let Some(data) = self.atlas.as_mut().filter(|_| size == [2048, 2048] && (self.atlas_id == 0 || self.atlas_id == id)) {
+            self.atlas_id = id;
+            data.clear();
+            data.extend_from_slice(pixels);
+        }
+        id
     }
     fn bind(&mut self, _: u32, texture: u32) {
         assert!((1..=self.pages).contains(&texture));
+        self.bound = texture;
     }
     fn set(&mut self, _: u32, _: &'static str, value: &[f32]) {
         assert!(matches!(value.len(), 1..=4 | 16) && value.iter().all(|f| f.is_finite()));
@@ -49,6 +61,7 @@ impl Gl for Blind {
     fn state(&mut self, _: Blend, _: bool, _: bool, _: bool) {}
     fn draw(&mut self, program: u32, mesh: u32, first: i32, count: i32) {
         self.draws += 1;
+        self.last = (self.bound, first, count);
         assert!(((first + count) * self.programs[program as usize - 1]) as usize <= self.meshes[mesh as usize - 1], "beyond the end of a mesh");
     }
 }
@@ -122,6 +135,66 @@ fn building_with_the_mouse() {
     assert_eq!(t.s.world.building(n).unwrap().kind, Kind::Condenser);
     t.press(Act::Remove);
     assert_eq!((t.s.chosen, t.s.world.count(Kind::Condenser)), (None, 0));
+}
+
+#[test]
+fn brass_letters_and_icons_share_one_draw_even_after_resizing() {
+    use libanysky::view::camera::Camera;
+    use libanysky::view::dress::Part;
+    use libanysky::view::letters::{Font, Letters};
+    use libanysky::view::plates::{kind_icon, Area, Plates, FLAT, INK};
+    use libanysky::view::scene::Painter;
+
+    let letters = |scale| {
+        let mut l = Letters::new(&mut Blank, scale);
+        // One half-covered pixel in a blank glyph, as if drawn by the font system.
+        let [x, y, ..] = l.glyph(Font::Text, 'ü').uv.map(|v| (v * 1024.0) as usize);
+        l.pixels[(y * 1024 + x + 1) * 4] = 128;
+        l
+    };
+    let mut gl = Blind { atlas: Some(Vec::new()), ..Default::default() };
+    let mut painter = Painter::new(&mut gl, letters(1.0));
+    let mut cam = Camera::new();
+    cam.size = [1280.0, 800.0];
+    let w = World::new(1);
+    let mut icons = Vec::new();
+    for scale in [1.0, 2.0] {
+        if scale != painter.letters.scale {
+            painter.set_letters(&mut gl, letters(scale));
+        }
+        let mut p = Plates::new(cam.size, scale);
+        let a = Area::new(10.0, 20.0, 80.0, 80.0);
+        p.fill(a, INK);
+        p.part(Part::Dial, a, 1.0);
+        p.text(&painter.letters, Font::Text, [20.0, 20.0], INK, "ü");
+        p.icon(kind_icon(Kind::Makerspace), a, 1.0);
+        painter.draw(&mut gl, &w, &cam, 0.02, 0.0, None, None, &p);
+        assert_eq!(gl.last, (gl.atlas_id, 0, 24), "four quads in one draw");
+        let data = gl.atlas.as_ref().unwrap();
+        let uv = |quad: usize, corner: usize| {
+            let i = (quad * 6 + corner) * FLAT;
+            [(p.v[i + 2] * 2048.0) as usize, (p.v[i + 3] * 2048.0) as usize]
+        };
+        let pixel = |[x, y]: [usize; 2]| &data[(y * 2048 + x) * 4..][..4];
+        assert_eq!(pixel(uv(0, 0)), [255; 4]);
+        let [x, y] = uv(2, 0);
+        assert_eq!(pixel([x, y]), [255, 255, 255, 0]);
+        assert_eq!(pixel([x + 1, y]), [255, 255, 255, 128], "the glyph's coverage is its alpha");
+        let middle = |q| {
+            let ([x, y], [right, bottom]) = (uv(q, 0), uv(q, 2));
+            [(x + right) / 2, (y + bottom) / 2]
+        };
+        let [x, y] = middle(1);
+        assert!(x >= 1024 && y < 1024 && pixel([x, y])[3] > 0, "brass dial");
+        let [x, y] = middle(3);
+        assert!(y >= 1024 && pixel([x, y])[3] > 0, "makerspace icon");
+        let pictures = &data[data.len() / 2..];
+        if icons.is_empty() {
+            icons.extend_from_slice(pictures);
+        } else {
+            assert!(icons == pictures, "only letters and brass change size");
+        }
+    }
 }
 
 #[test]

@@ -15,7 +15,7 @@ use super::shape::{Detail, Paint, Shape, THRIFT};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, bus, dress, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, buildings, bus, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
 use crate::rules::sites::Site;
@@ -104,11 +104,10 @@ pub struct Painter {
     haze: u32,
     mask: u32,
     puff: u32,
-    flat: u32,
+    dots: u32,
     picture: u32,
-    letters_page: u32,
-    icons_page: u32,
-    dress_page: u32,
+    plate_page: u32,
+    icons: Vec<u8>,
     signs_page: u32,
     clouds_page: u32,
     skin_page: Option<u32>,
@@ -158,9 +157,8 @@ pub(super) fn quarter_matrix(turn: u8) -> M4 {
 }
 
 impl Painter {
-    pub fn new(gl: &mut dyn Gl, letters: Letters) -> Painter {
-        let page = letters::PAGE as i32;
-        let icons = plates::ICON_PAGE.map(|n| n as i32);
+    pub fn new(gl: &mut dyn Gl, mut letters: Letters) -> Painter {
+        let icons = plates::icons();
         let signs = letters::SIGN_PAGE as i32;
         Painter {
             solid: gl.program(WORKS_VS, WORKS_FS, SOLID),
@@ -172,11 +170,10 @@ impl Painter {
             haze: gl.program(SKY_VS, HAZE_FS, PLATE),
             mask: gl.program(SPRITE_VS, MASK_FS, SPRITE),
             puff: gl.program(SPRITE_VS, PUFF_FS, SPRITE),
-            flat: gl.program(PLATE_VS, MASK_FS, PLATE),
+            dots: gl.program(SPRITE_VS, PICTURE_FS, SPRITE),
             picture: gl.program(PLATE_VS, PICTURE_FS, PLATE),
-            letters_page: gl.texture(None, [page; 2], &letters.pixels, false),
-            icons_page: gl.texture(None, icons, &plates::icons(), false),
-            dress_page: gl.texture(None, [dress::PAGE as i32; 2], &dress::page(letters.scale), false),
+            plate_page: gl.texture(None, plates::ATLAS, &plates::atlas(&mut letters, &icons), false),
+            icons,
             signs_page: gl.texture(None, [signs; 2], &letters::signs(), true),
             clouds_page: gl.texture(None, [skin::CLOUDS as i32; 2], &skin::clouds(), true),
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
@@ -187,9 +184,8 @@ impl Painter {
     }
 
     /// Letters for another size of the window.
-    pub fn set_letters(&mut self, gl: &mut dyn Gl, letters: Letters) {
-        gl.texture(Some(self.letters_page), [letters::PAGE as i32; 2], &letters.pixels, false);
-        gl.texture(Some(self.dress_page), [dress::PAGE as i32; 2], &dress::page(letters.scale), false);
+    pub fn set_letters(&mut self, gl: &mut dyn Gl, mut letters: Letters) {
+        gl.texture(Some(self.plate_page), plates::ATLAS, &plates::atlas(&mut letters, &self.icons), false);
         self.letters = letters;
     }
 
@@ -467,7 +463,7 @@ impl Painter {
                 signals.runes(face, eye, cam.at, cam.far, t, light.rain);
             }
         }
-        for (sprites, program, page, blend) in [(&below, self.mask, self.letters_page, Blend::Over), (&smoke, self.puff, self.puffs_page, Blend::Over), (&shine, self.mask, self.letters_page, Blend::Glow), (&drops, self.mask, self.letters_page, Blend::Over), (&signals, self.mask, self.signs_page, Blend::Glow)] {
+        for (sprites, program, page, blend) in [(&below, self.dots, self.plate_page, Blend::Over), (&smoke, self.puff, self.puffs_page, Blend::Over), (&shine, self.dots, self.plate_page, Blend::Glow), (&drops, self.dots, self.plate_page, Blend::Over), (&signals, self.mask, self.signs_page, Blend::Glow)] {
             if sprites.count() == 0 {
                 continue;
             }
@@ -555,7 +551,7 @@ impl Painter {
     fn corners(&mut self, gl: &mut dyn Gl) {
         const N: usize = 24;
         let mut v = Vec::with_capacity(N * 9 * 8);
-        let at = |i: usize, r: f32, dark: f32| { let a = i as f32 * TAU / N as f32; [cos(a) * r, sin(a) * r, WHITE[0], WHITE[1], 0.0, 0.015, 0.015, dark] };
+        let at = |i: usize, r: f32, dark: f32| { let a = i as f32 * TAU / N as f32; [cos(a) * r, sin(a) * r, WHITE[0] * 0.5, WHITE[1] * 0.5, 0.0, 0.015, 0.015, dark] };
         for i in 0..N {
             for (k, r, d) in [(i, 0.75, 0.0), (i + 1, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 0.75, 0.0), (i + 1, 1.5, 0.62), (i, 1.5, 0.62)] {
                 v.extend_from_slice(&at(k, r, d));
@@ -564,24 +560,18 @@ impl Painter {
         let id = gl.mesh(self.back, &v, true);
         self.back = Some(id);
         gl.state(Blend::Over, false, false, false);
-        gl.bind(0, self.letters_page);
-        gl.set(self.flat, "uMask", &[0.0]);
-        gl.draw(self.flat, id, 0, (v.len() / 8) as i32);
+        gl.bind(0, self.plate_page);
+        gl.set(self.picture, "uMask", &[0.0]);
+        gl.draw(self.picture, id, 0, (v.len() / 8) as i32);
     }
 
     fn front(&mut self, gl: &mut dyn Gl, front: &Plates) {
         let id = gl.mesh(self.front, &front.v, true);
         self.front = Some(id);
         gl.state(Blend::Over, false, false, false);
-        let mut first = 0;
-        for (page, count) in &front.runs {
-            let (program, texture) = match page { 0 => (self.flat, self.letters_page), 1 => (self.picture, self.icons_page), _ => (self.picture, self.dress_page) };
-            gl.bind(0, texture);
-            gl.set(program, "uMask", &[0.0]);
-            gl.draw(program, id, first, *count);
-            first += count;
-        }
-        debug_assert_eq!(first as usize * FLAT, front.v.len());
+        gl.bind(0, self.plate_page);
+        gl.set(self.picture, "uMask", &[0.0]);
+        gl.draw(self.picture, id, 0, (front.v.len() / FLAT) as i32);
     }
 
     fn goods_on_belts(&self, world: &World, looker: &Looker, s: &mut Shape, signals: &mut Sprites, face: Face, signs: bool) {

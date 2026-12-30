@@ -39,12 +39,14 @@ pub struct Letters {
     glyphs: BTreeMap<(Font, char), Glyph>,
     pub height: [f32; 4],
     pub scale: f32,
+    /// The mask until the painter uploads it. Only the metrics are kept afterwards.
     pub pixels: Vec<u8>,
 }
 
-/// Where the white corner and the dot are, as parts of the picture.
+/// White corner on the type page.
 pub const WHITE: [f32; 4] = [2.0 / PAGE as f32; 4];
-pub const DOT: [f32; 4] = [8.0 / PAGE as f32, 8.0 / PAGE as f32, 72.0 / PAGE as f32, 72.0 / PAGE as f32];
+/// The soft dot for shadows and light, on the combined plate page.
+pub const DOT: [f32; 4] = [8.0 / (2 * PAGE) as f32, 8.0 / (2 * PAGE) as f32, 72.0 / (2 * PAGE) as f32, 72.0 / (2 * PAGE) as f32];
 
 impl Letters {
     pub fn new(pen: &mut dyn Pen, scale: f32) -> Letters {

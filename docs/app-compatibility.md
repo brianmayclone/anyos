@@ -6,7 +6,7 @@
 
 Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
-The local native game [anySky](roadmaps/anysky.md#bewohner) opened its makerspace in an x86-64 anyOS QEMU guest. Starting from a version 5 save, the player fitted parts, saved a named machine blueprint and found it in the build menu after reloading. The software renderer showed the workbench correctly. The VirGL guest drew parts of the font atlas over the workbench. The shared test image identifies its revision as `local`.
+The local native game [anySky](roadmaps/anysky.md#bewohner) opened its makerspace in an x86-64 anyOS QEMU guest. Starting from a version 5 save, the player fitted parts, saved a named machine blueprint and found it in the build menu after reloading. The player then revised the blueprint in its original slot and placed the machine. Both software rendering and VirGL2 on an RTX 2060 displayed the parts, instruments and labels. The shared test image identifies its revision as `local`.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 

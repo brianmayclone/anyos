@@ -396,7 +396,9 @@ Gemessen am 2026-12-29:
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
 - Spielstände in Version 6 bewahren die Baupläne und ihre Maschinen. `tests/saves.rs` prüft die Versionen 1 bis 5.
-- Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen.
+- Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
+  entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
+  und über VirGL2 auf einer RTX 2060 geprüft.
 - LOTSE mit sechs Aufgaben, Vorschlägen, eigenen Regeln und eigenen Plänen. Drei Enden der Geschichte.
 - Satellit, Orbitalstation, Asteroidenflug und Fernschiff.
 - Startbildschirm, beliebig viele Spielstände, Einstellungen, Karte, Logbuch, Gebäudeübersicht (Taste G).
@@ -404,7 +406,7 @@ Gemessen am 2026-12-29:
 
 **Offen:**
 
-- Im Software-Renderer von anyOS in QEMU ließ sich „Kupferfink“ entwerfen, speichern, neu laden und auf demselben Buchplatz überarbeiten. Mit VirGL erschienen im Werkbankbild Teile der Schrifttextur. Klang ist auf diesem Stand ungeprüft.
+- Klang unter anyOS nach den jüngsten Änderungen prüfen.
 - Ein Mensch hat das Spiel noch nicht bis zum Ende gespielt. Preise und Zeiten der späten Stufen sind Schätzungen.
 - Tempo ohne 3D-Karte bei großen Städten.
 - Übersetzungen und App-Katalog.

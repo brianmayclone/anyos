@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::buildings;
 use super::dress::{self, Part};
-use super::letters::{Font, Letters, WHITE};
+use super::letters::{self, Font, Letters, WHITE};
 use super::shape::{Detail, Shape};
 use super::vehicles;
 use crate::math::*;
@@ -24,8 +24,6 @@ pub const FLAT: usize = 8;
 
 pub struct Plates {
     pub v: Vec<f32>,
-    /// Which picture (0 letters, 1 icons, 2 dress) and how many corners, in order.
-    pub runs: Vec<(u8, i32)>,
     pub size: [f32; 2],
     pub scale: f32,
 }
@@ -52,15 +50,18 @@ impl Area {
 
 impl Plates {
     pub fn new(size: [f32; 2], scale: f32) -> Plates {
-        Plates { v: Vec::new(), runs: Vec::new(), size, scale }
+        Plates { v: Vec::new(), size, scale }
     }
     fn corners(&mut self, page: u8, p: [([f32; 2], [f32; 2], Color); 6]) {
-        for ([x, y], uv, c) in p {
-            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, uv[0], uv[1], c[0], c[1], c[2], c[3]]);
-        }
-        match self.runs.last_mut() {
-            Some(r) if r.0 == page => r.1 += 6,
-            _ => self.runs.push((page, 6)),
+        // Upper half: type on the left, brasswork on the right. The
+        // pictures of goods, buildings and tools occupy the lower half.
+        let [du, dv, su] = match page {
+            0 => [0.0, 0.0, 0.5],
+            1 => [0.0, 0.5, 1.0],
+            _ => [0.5, 0.0, 0.5],
+        };
+        for ([x, y], [u, v], c) in p {
+            self.v.extend_from_slice(&[x / self.size[0] * 2.0 - 1.0, 1.0 - y / self.size[1] * 2.0, du + u * su, dv + v * 0.5, c[0], c[1], c[2], c[3]]);
         }
     }
     pub(super) fn sheet(&mut self, page: u8, a: Area, uv: [f32; 4], top: Color, low: Color) {
@@ -234,6 +235,25 @@ fn icon_place(n: usize) -> [f32; 4] {
     let (w, h) = (1.0 / ROW as f32, ICON as f32 / ICON_PAGE[1] as f32);
     let (x, y) = ((n % ROW) as f32 * w, (n / ROW) as f32 * h);
     [x, y, x + w, y + h]
+}
+
+pub(super) const ATLAS: [i32; 2] = [ICON_PAGE[0] as i32; 2];
+
+/// A single drawing in painter's order, without changing the sampler
+/// between a piece of brass and the words written on it.
+pub(super) fn atlas(letters: &mut Letters, icons: &[u8]) -> Vec<u8> {
+    let mut page = Vec::with_capacity(ICON_PAGE[0] * ICON_PAGE[0] * 4);
+    let row = letters::PAGE * 4;
+    let dress = dress::page(letters.scale);
+    for (mask, metal) in letters.pixels.chunks_exact(row).zip(dress.chunks_exact(row)) {
+        for p in mask.chunks_exact(4) {
+            page.extend_from_slice(&[255, 255, 255, p[0]]);
+        }
+        page.extend_from_slice(metal);
+    }
+    letters.pixels = Vec::new();
+    page.extend_from_slice(icons);
+    page
 }
 
 /// Photograph every good, building and tool once, on the processor.
