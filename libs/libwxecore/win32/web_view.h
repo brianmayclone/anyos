@@ -248,11 +248,11 @@ static u32 on_controller(void *s, u32 hr, void *controller) {
     WebView *v = VIEW(s, ON_CONTROLLER);
     web_enter(v);
     if (!v->owner) {
-        if (controller) METHOD(controller, 24)(controller);
+        if ((int)hr >= 0 && controller) METHOD(controller, 24)(controller);
     } else {
         void *settings = NULL;
         uint64_t token;
-        if (controller) {
+        if ((int)hr >= 0 && controller) {
             retain(v->controller = controller);
             hr = METHOD(controller, 25, void **)(controller, &v->view);
         }
