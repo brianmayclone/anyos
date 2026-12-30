@@ -30,6 +30,18 @@ Space. Moving focus alone must never start a search.
 
 ## Keyboard review of the selected edition
 
+Run the offline regression with Pillow on the host and a clean installed
+image with the bundled catalog. The test uses a temporary snapshot.
+
+```sh
+python3 tests/compat/store_keyboard.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-keyboard
+```
+
+The test checks the result focus, the review window of the Store process,
+the restored view after Escape and the return to the result list. Inspect
+`verify-review.png` for the publisher, version and URL. The test does not
+read the text or approve installation.
+
 Open the offline Store, press Ctrl+F and type `putty`. Press Shift+Tab once.
 Check that the outline surrounds the icon, title and description while
 **Get** remains outside it. Press Enter. The PuTTY page should open with
