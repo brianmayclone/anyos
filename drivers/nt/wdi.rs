@@ -704,6 +704,8 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
     // Not while another adapter hands over its frames. The next round tries
     // again; without the switch there would be a connection without a network.
     if !network::select_wifi_primary(true) {
+        // Asking ends the attempt when its time is over, also if nobody looks.
+        let _ = wifi::get_state();
         return Ok(());
     }
     link.online = true;
