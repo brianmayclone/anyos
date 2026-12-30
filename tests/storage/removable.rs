@@ -10,9 +10,25 @@ use attachment::Attachment;
 static IO_OVERRIDES: Mutex<()> = Mutex::new(());
 static SERIAL: Mutex<()> = Mutex::new(());
 
+// Use the kernel's per-disk pass counters with the cache enabled.
+const MAX_DISKS: usize = 32;
+fn is_ready() -> bool {
+    true
+}
+
+#[allow(dead_code)]
+#[path = "../../kernel/src/fs/blockcache/order.rs"]
+mod cache_order;
+
+fn written_pass(disk: u8) -> u64 {
+    let pass = cache_order::begin(disk);
+    cache_order::written(disk, pass);
+    pass
+}
+
+mod fat_attachment;
 #[path = "../../kernel/src/drivers/storage/removable.rs"]
 mod removable;
-mod fat_attachment;
 mod usb_target;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,7 +51,7 @@ thread_local! {
     }) };
     static SWITCH: Cell<&'static str> = const { Cell::new("") };
     static SENT: Cell<u32> = const { Cell::new(0) };
-    static DURABLE: Cell<u64> = const { Cell::new(0) };
+    static CONFIRMATIONS: Cell<u32> = const { Cell::new(0) };
 }
 
 fn replace(at: &str) {
@@ -53,13 +69,14 @@ mod fs {
     pub mod blockcache {
         pub(crate) use crate::fat_attachment::writeback_flush_checked;
         pub mod order {
-            pub fn before_flush(_: u8) -> u64 {
+            pub fn before_flush(disk: u8) -> u64 {
                 crate::replace("before dispatch");
-                41
+                crate::cache_order::before_flush(disk)
             }
-            pub fn after_flush(_: u8, written: u64) {
+            pub fn after_flush(disk: u8, written: u64) {
                 assert!(crate::IO_OVERRIDES.try_lock().is_err());
-                crate::DURABLE.set(written);
+                crate::cache_order::after_flush(disk, written);
+                crate::CONFIRMATIONS.set(crate::CONFIRMATIONS.get() + 1);
             }
         }
     }
@@ -68,6 +85,10 @@ mod fs {
 fn flush_disk_now(expected: Attachment) -> bool {
     assert!(IO_OVERRIDES.try_lock().is_ok());
     let done = removable::flush(expected);
+    if SWITCH.get() == "new pass after backend" {
+        SWITCH.set("");
+        written_pass(expected.disk);
+    }
     replace("after backend");
     done
 }
@@ -102,6 +123,9 @@ mod ahci {
 mod drivers {
     pub mod storage {
         pub(crate) use crate::Attachment;
+        pub(crate) fn flush_disk_checked(disk: u8) -> bool {
+            Attachment::capture(disk).flush()
+        }
         pub mod blockdev {
             pub(crate) use crate::fat_attachment::get_device;
         }
@@ -139,14 +163,18 @@ fn reuse_cannot_confirm_the_previous_flush() {
         ("after backend", 1),
     ] {
         SENT.set(0);
-        DURABLE.set(0);
+        CONFIRMATIONS.set(0);
         let mounted = Attachment::capture(12);
+        let pending = written_pass(12);
         SWITCH.set(phase);
         replace("after writeback");
         assert!(!mounted.flush(), "{phase}");
-        assert_eq!((SENT.get(), DURABLE.get()), (sent, 0), "{phase}");
+        assert_eq!((SENT.get(), CONFIRMATIONS.get()), (sent, 0), "{phase}");
+        assert!(!cache_order::durable(12, pending), "{phase}");
+        let fresh = written_pass(12);
         assert!(flush(), "new registration must work");
-        assert_eq!((SENT.get(), DURABLE.get()), (sent + 1, 41));
+        assert!(cache_order::durable(12, fresh));
+        assert_eq!((SENT.get(), CONFIRMATIONS.get()), (sent + 1, 1));
     }
 }
 
@@ -176,4 +204,25 @@ fn sd_still_requires_a_registered_handler() {
         });
         assert_eq!(flush(), handler);
     }
+}
+
+#[test]
+fn flush_only_confirms_the_selected_disk_and_passes_written_at_dispatch() {
+    let _guard = SERIAL.lock().unwrap();
+    DEVICE.set(Device {
+        reply: Some(true),
+        ..DEVICE.get()
+    });
+    let other = written_pass(13);
+    let first = written_pass(12);
+    let later = cache_order::next(12);
+    SWITCH.set("new pass after backend");
+    assert!(flush());
+    assert_eq!(cache_order::next(12), later + 1);
+    assert!(cache_order::durable(12, first));
+    assert!(!cache_order::durable(12, later));
+    assert!(!cache_order::durable(13, other));
+    assert!(flush());
+    assert!(cache_order::durable(12, later));
+    assert!(!cache_order::durable(13, other));
 }

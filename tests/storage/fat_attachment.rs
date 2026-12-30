@@ -140,7 +140,7 @@ fn settle_stops_at_the_first_failed_boundary() {
         ("writeback error", 1, 1),
     ] {
         SENT.set(0);
-        DURABLE.set(0);
+        CONFIRMATIONS.set(0);
         CLOSES.set(0);
         WRITES.set(0);
         let old = Drive(medium::resolve(&PART).unwrap());
@@ -148,7 +148,7 @@ fn settle_stops_at_the_first_failed_boundary() {
         replace("before close");
         assert_eq!(medium::settle(&old), Err(FsError::IoError), "{phase}");
         assert_eq!(
-            (CLOSES.get(), WRITES.get(), SENT.get(), DURABLE.get()),
+            (CLOSES.get(), WRITES.get(), SENT.get(), CONFIRMATIONS.get()),
             (closes, writes, 0, 0),
             "{phase}"
         );
@@ -157,6 +157,6 @@ fn settle_stops_at_the_first_failed_boundary() {
             medium::settle(&Drive(medium::resolve(&PART).unwrap())),
             Ok(())
         );
-        assert_eq!((SENT.get(), DURABLE.get()), (1, 41));
+        assert_eq!((SENT.get(), CONFIRMATIONS.get()), (1, 1));
     }
 }
