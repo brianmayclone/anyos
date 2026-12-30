@@ -447,6 +447,7 @@ rustc +stable --edition 2021 --test tests/compat/store_market.rs -o /tmp/store-m
 /tmp/store-market-test
 cargo +stable test --release --features host --target x86_64-unknown-linux-gnu --manifest-path libs/libmxecore/Cargo.toml --lib
 python3 tests/compat/store_mxe.py --output build/store-mxe
+python3 tests/compat/store_mxe_download.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/store-office
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package claude-progress
@@ -521,6 +522,19 @@ first XZoom window. [Desktop magnification remains open](https://github.com/bria
 
 `store_mxe.py` installs a small Mac program from search, opens it, and
 removes it again. It downloads the program from its maker.
+
+For the larger LibreOffice download, use a clean image with Store and
+`mxe` built from the same catalog as the test. The English desktop must
+have the macOS edition selected by default. The test checks the vendor
+URL and version, verification followed by unpacking, publication of the
+application bundle and the exit status of the Store's MXE child. It does
+not start Writer. Use `mxe_libreoffice.py` for the separate editing check.
+
+On clean base `c474777bdd97`, the original catalog rejected the complete
+301,958,954-byte download at verification. With Store and MXE rebuilt
+from `be81d8e33e23`, the same base installed LibreOffice 26.8.4.1.
+The Store marked the macOS edition as installed and offered Open.
+This check did not cover an existing Linux installation.
 
 The Claude progress check uses a fresh image without a preinstalled LXE
 runtime. It checks for a visible progress bar, launches Terminal from the
