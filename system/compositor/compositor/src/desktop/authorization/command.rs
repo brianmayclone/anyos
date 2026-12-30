@@ -51,8 +51,6 @@ impl Command {
     /// A Windows program that wants to change the computer. Nobody has checked
     /// who made it, and what it says about that itself proves nothing.
     fn windows(request: &anyos_std::authorization::Command, scale: u32) -> Self {
-        let name = visible(request.program.rsplit('\\').next().unwrap_or(""));
-        let purpose = tr("Allow {} to change this computer?", "{} Änderungen am Computer erlauben?").replacen("{}", &name, 1);
         let mut text = format!("{}\n{}{}{}", tr("Publisher: not verified", "Herausgeber: nicht geprüft"),
             visible(&request.program), if request.args.is_empty() { "" } else { " " }, visible(&request.args));
         // Names in the arguments can count from there.
@@ -60,7 +58,8 @@ impl Command {
         Self {
             account: request.account.clone(),
             app: tr("Windows Program", "Windows-Programm"),
-            purpose: commands::shortened(&purpose, 15, 310, scale),
+            // The program chooses its name, so that stands only in its path below.
+            purpose: tr("Allow changes to this computer?", "Änderungen am Computer erlauben?").into(),
             verb: tr("Authorize", "Erlauben"),
             lines: wrap(&text, |line| width(13, line, scale) <= px(WIDTH, scale)),
             first: 0,
