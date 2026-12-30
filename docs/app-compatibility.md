@@ -617,7 +617,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ✓ | Bought a site for a new course and built a tee. |
 | [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | The moving shapes appear, which is all the app is for. |
-| [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
+| [Lichess 0.33.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Flutter. Installed 0.33.1 from the Store on 0.6.9436 with a personal administrator account, sound off. In the puzzle of the day a wrong first move was judged, a hint was shown and the next three moves completed the puzzle ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No account, no game against others. |
 | [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a move against the computer, which answered. |
 | [Counted 3.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — ARM64. Opened the first introduction page and closed. No expense was entered. |
 | [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Python 3.14. Opened a game of Klondike and turned cards of the stock. The first start unpacks the game and takes about 50 seconds, later ones about 15 seconds. |

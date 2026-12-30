@@ -118,7 +118,7 @@ this round. The other seven apps ran from staged APKs.
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
 | JustChess | 2.5 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Moved a pawn from e2 to e4. Reopening showed the start page. The Store confirmed removal. |
 | King Pong | 2.0.1 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
-| Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
+| Lichess | 0.33.1 | ARM64 | ✓ | **✓** Flutter. Installed 0.33.1 from the Store on 0.6.9436 with a personal administrator account, sound off. In the puzzle of the day a wrong first move was judged, a hint was shown and the next three moves completed the puzzle ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No account, no game against others. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **✓** 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ | **✓** Solved the first level by swiping over the letters. |
