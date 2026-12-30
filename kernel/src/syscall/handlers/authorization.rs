@@ -471,6 +471,15 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
             _ => 0,
         };
     }
+    // Whom to suggest while somebody without these rights is asked: root only
+    // if no person manages the computer. The name is no secret here, the list
+    // of accounts is open to every program.
+    if op == 10 {
+        let mut name = [0u8; 32];
+        let Some(uid) = users::first::administrator() else { return 0 };
+        let len = users::get_username(uid, &mut name);
+        return if copy_to_user_bytes(ptr, &name, name.len()) { len as u32 } else { 0 };
+    }
     // A password answers no question about commands, and no other question
     // goes without one.
     let commands = request.action == COMMANDS;

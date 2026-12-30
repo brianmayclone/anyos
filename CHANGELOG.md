@@ -23,6 +23,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If its number, model or size, or the place of the chosen partition, has changed since then, nothing happens.
 - **Install all** in System Update asks once for everything and names each device.
 - The hint appears after a wrong password.
+- If an account without administrator rights needs an approval, the window suggests the account that manages the computer and no longer root (#2352).
 - When an account or a password changes, a copy of the old list of accounts is kept until the new one is saved.
 
 ### Programs from other systems

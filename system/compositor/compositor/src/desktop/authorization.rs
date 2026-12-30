@@ -134,6 +134,8 @@ impl Desktop {
                     name[n..].fill(0);
                     fields[..32].copy_from_slice(&name);
                 }
+            } else if let Some(name) = Some(prompt).filter(|_| uid != 0).and_then(|p| p.administrator()) {
+                fields[..32].copy_from_slice(&name);
             }
             self.approval = Some(Dialog {
                 prompt,

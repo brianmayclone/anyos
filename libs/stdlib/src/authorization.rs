@@ -198,6 +198,13 @@ impl Prompt {
         Some(Command { program: parts.next()?, args: parts.next()?, folder: parts.next()?, account: parts.next()?, asker: parts.next().unwrap_or_default() })
     }
 
+    /// The account that manages this computer. `None` if only root does.
+    pub fn administrator(&self) -> Option<[u8; 32]> {
+        let mut name = [0u8; 32];
+        let len = call(10, self.id, name.as_mut_ptr() as u64);
+        (1..32).contains(&len).then_some(name)
+    }
+
     pub fn cancel(self) {
         call(5, self.id, 0);
     }
