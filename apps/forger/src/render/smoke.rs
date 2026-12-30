@@ -77,8 +77,8 @@ impl Smoke {
         self.passed = dt;
         for p in &mut self.puffs {
             p.age += dt;
-            let slow = 1.0 - (1.6 * dt).min(1.0);
-            let (wind, up) = if p.calm { ([0.0; 2], 0.32) } else { (wind, 0.55) };
+            let slow = 1.0 - (if p.calm { 0.5 } else { 1.6 } * dt).min(1.0);
+            let (wind, up) = if p.calm { ([0.03, 0.05], 0.4) } else { (wind, 0.55) };
             p.vel = [wind[0] + (p.vel[0] - wind[0]) * slow, up + (p.vel[1] - up) * slow, wind[1] + (p.vel[2] - wind[1]) * slow];
             p.pos = add(p.pos, scale(p.vel, dt));
         }
@@ -118,22 +118,25 @@ impl Smoke {
         }
     }
 
-    /// Small swathes that rise indoors, now and then a whole cloud.
+    /// A thin ribbon that rises indoors, wavers and spreads. Now and then it
+    /// swells for a moment.
     pub fn reek(&mut self, at: V3, night: bool) {
         // By night the lamps light it.
         let (light, thin) = if night { (10.0, 0.4) } else { (1.1, 1.0) };
-        let part = self.passed;
-        let cloud = self.random.unit() < part * 0.22;
-        let many = if cloud { 7 } else { (self.random.unit() < part * 8.0) as usize };
-        for _ in 0..many {
-            if self.puffs.len() >= MOST {
-                self.puffs.remove(0);
-            }
-            let side = self.random.vector(if cloud { 0.16 } else { 0.07 });
-            let from = add(at, self.random.vector(0.05));
-            let size = if cloud { 0.06 } else { 0.035 };
-            self.puffs.push(Puff { pos: from, vel: [side[0], 0.3 + side[1], side[2] + 0.05], age: 0.0, life: 2.6 + self.random.unit() * 1.4, size, grows: 0.07 + size, light, dense: thin * if cloud { 0.26 } else { 0.2 }, calm: true });
+        let t = (self.then % 3_600_000) as f32 * 0.001 + at[0] * 3.0;
+        let swell = sin_cos(t * 0.63).0.max(0.0);
+        let swell = swell * swell * swell;
+        if self.random.unit() > self.passed * (13.0 + 9.0 * swell) {
+            return;
         }
+        if self.puffs.len() >= MOST {
+            self.puffs.remove(0);
+        }
+        // What leaves at the same time goes the same way.
+        let sway = [sin_cos(t * 0.9).0 * 0.13 + sin_cos(t * 2.3).0 * 0.05, 0.0, 0.07 + sin_cos(t * 0.7 + 1.0).0 * 0.06];
+        let vel = add(add(sway, [0.0, 0.5 + 0.1 * swell, 0.0]), self.random.vector(0.025));
+        let from = add(at, self.random.vector(0.018));
+        self.puffs.push(Puff { pos: from, vel, age: 0.0, life: 3.0 + self.random.unit() * 1.4, size: 0.022, grows: 0.085 + 0.05 * swell, light, dense: thin * (0.26 + 0.12 * swell), calm: true });
     }
 
     /// Tongues, sparks and dark smoke over everything that burns. A fire is
@@ -227,8 +230,9 @@ impl Smoke {
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
         let list = self.puffs.iter().chain(&self.tongues).map(|p| {
             // Quick at first, then slower.
-            let radius = p.size + p.grows * sqrt(p.age);
+            let radius = p.size + p.grows * if p.calm { p.age } else { sqrt(p.age) };
             let left = 1.0 - p.age / p.life;
+            let left = if p.calm { left * left } else { left };
             // It must not cover the whole view of a driver.
             let near = ((length(sub(p.pos, eye)) - 0.5) / 2.0).clamp(0.0, 1.0);
             let dense = p.dense * left * near * (p.age * 14.0).min(1.0);

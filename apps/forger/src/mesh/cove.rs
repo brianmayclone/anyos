@@ -54,11 +54,18 @@ fn plank(out: &mut Vec<f32>, middle: V3, axes: [V3; 3], half: V3, tile: block::I
 
 /// Round wood along points, each with its radius.
 fn wood(out: &mut Vec<f32>, points: &[(V3, f32)], sides: usize, tile: block::Id) {
+    bark(out, points, sides, tile, 1);
+}
+
+/// The same with one picture of bark over so many `parts`.
+fn bark(out: &mut Vec<f32>, points: &[(V3, f32)], sides: usize, tile: block::Id, parts: usize) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
+    // The same for the whole way, or it would twist where it bends.
+    let whole = sub(points[points.len() - 1].0, points[0].0).map(f32::abs);
+    let hint = if whole[1] < whole[0].max(whole[2]) * 0.4 { [0.0, 1.0, 0.0] } else if whole[0] <= whole[2] { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
     let ring = |i: usize| {
         let (before, after) = (points[i.saturating_sub(1)].0, points[(i + 1).min(points.len() - 1)].0);
         let along = normalize(sub(after, before));
-        let hint = if along[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         let right = normalize(cross(along, hint));
         (right, cross(right, along))
     };
@@ -70,7 +77,7 @@ fn wood(out: &mut Vec<f32>, points: &[(V3, f32)], sides: usize, tile: block::Id)
                 let (sin, cos) = sin_cos(((s + next) % sides) as f32 / sides as f32 * core::f32::consts::TAU);
                 let n = add(scale(right, cos), scale(up, sin));
                 let u = u0 + (u1 - u0) * ((s % 4 + next) as f32 / 4.0);
-                (add(middle, scale(n, radius)), (-u, if k == 0 { v1 } else { v0 }), n)
+                (add(middle, scale(n, radius)), (-u, v1 + (v0 - v1) * ((i % parts + k) as f32 / parts as f32)), n)
             };
             let p = [corner(0, 0), corner(0, 1), corner(1, 1), corner(1, 0)];
             let faces = dot(cross(sub(p[1].0, p[0].0), sub(p[2].0, p[0].0)), p[0].2) > 0.0;
@@ -79,6 +86,27 @@ fn wood(out: &mut Vec<f32>, points: &[(V3, f32)], sides: usize, tile: block::Id)
             }
         }
     }
+}
+
+/// Pieces between two points of a bough.
+const PARTS: usize = 4;
+
+/// The same way with soft bends.
+fn bent(points: &[(V3, f32)]) -> Vec<(V3, f32)> {
+    let last = points.len() - 1;
+    let mut all = Vec::with_capacity(last * PARTS + 1);
+    for i in 0..last {
+        let near = [i.saturating_sub(1), i, i + 1, (i + 2).min(last)].map(|k| points[k]);
+        for part in 0..PARTS {
+            let t = part as f32 / PARTS as f32;
+            let (tt, ttt) = (t * t, t * t * t);
+            let share = [-0.5 * ttt + tt - 0.5 * t, 1.5 * ttt - 2.5 * tt + 1.0, -1.5 * ttt + 2.0 * tt + 0.5 * t, 0.5 * ttt - 0.5 * tt];
+            let at = near.iter().zip(share).fold([0.0; 3], |sum, (p, k)| add(sum, scale(p.0, k)));
+            all.push((at, near[1].1 + (near[2].1 - near[1].1) * t));
+        }
+    }
+    all.push(points[last]);
+    all
 }
 
 /// Draw a cell of the place.
@@ -122,8 +150,7 @@ fn bench(out: &mut Vec<f32>, foot: V3) {
 fn tree(out: &mut Vec<f32>, foot: V3) {
     let at = |[x, y, z]: V3| add(foot, [0.5 + x, y, 0.5 + z]);
     let mut limb = |points: &[(V3, f32)], sides: usize| {
-        let points: Vec<_> = points.iter().map(|&(p, r)| (at(p), r)).collect();
-        wood(out, &points, sides, WOOD_LOG);
+        bark(out, &bent(&points.iter().map(|&(p, r)| (at(p), r)).collect::<Vec<_>>()), sides, WOOD_LOG, PARTS);
     };
     limb(&[([0.0, -0.6, 0.0], 0.98), ([0.0, 0.1, 0.0], 0.78), ([0.04, 0.8, 0.02], 0.6), ([0.1, 1.8, 0.05], 0.53), ([0.08, 2.9, 0.0], 0.5), ([0.0, 3.8, -0.06], 0.46), ([-0.12, 5.0, -0.1], 0.36), ([-0.2, 6.8, 0.0], 0.22), ([-0.1, 8.6, 0.1], 0.08)], 14);
     for (i, long) in [1.7f32, 1.3, 1.9, 1.4, 1.6, 1.2, 1.5].into_iter().enumerate() {
@@ -132,7 +159,7 @@ fn tree(out: &mut Vec<f32>, foot: V3) {
         limb(&[(away(0.3, 0.62), 0.26), (away(0.72, 0.2), 0.21), (away(long * 0.75, 0.0), 0.14), (away(long, -0.16), 0.06)], 7);
     }
     // The low bough reaches over the bench, a lantern hangs from it.
-    limb(&[([0.1, 3.2, 0.0], 0.3), ([0.9, 3.55, 0.4], 0.23), ([1.8, 3.42, 0.95], 0.175), ([2.6, 3.3, 1.4], 0.14), ([3.5, 3.75, 1.7], 0.105), ([4.3, 4.7, 1.9], 0.06), ([4.6, 5.6, 1.9], 0.03)], 9);
+    limb(&[([0.0, 2.35, 0.0], 0.3), ([0.75, 3.0, 0.38], 0.25), ([1.65, 3.27, 0.92], 0.19), ([2.6, 3.32, 1.4], 0.145), ([3.45, 3.55, 1.72], 0.11), ([4.15, 4.2, 1.9], 0.075), ([4.6, 5.4, 1.95], 0.03)], 9);
     limb(&[([0.0, 3.9, 0.0], 0.28), ([-0.9, 4.6, 0.7], 0.2), ([-2.2, 5.5, 1.5], 0.12), ([-3.6, 6.8, 2.1], 0.05)], 8);
     limb(&[([0.0, 4.2, 0.0], 0.26), ([0.4, 5.1, -1.1], 0.18), ([0.8, 6.2, -2.4], 0.11), ([1.0, 7.4, -3.6], 0.04)], 8);
     limb(&[([-0.1, 4.8, 0.0], 0.24), ([-1.1, 5.7, -0.9], 0.16), ([-2.4, 7.0, -1.9], 0.08), ([-3.2, 8.2, -2.5], 0.03)], 8);
