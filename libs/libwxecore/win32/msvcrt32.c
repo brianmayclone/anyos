@@ -15,13 +15,19 @@ u16 ***__p___wargv(void);
 u16 ***__p__wenviron(void);
 u16 **_get_initial_wide_environment(void);
 char *__stdcall GetCommandLineA(void);
+u16 *__stdcall GetCommandLineW(void);
 
 // The start code of every program calls __set_app_type before anything else.
 // It fills the command line that WinMain programs read as a variable.
 CRT char *_acmdln;
+CRT u16 *_wcmdln;
+// Console programs store the environment from __getmainargs here themselves.
+CRT char **__initenv;
+CRT u16 **__winitenv;
 CRT char **__p__acmdln(void) { return &_acmdln; }
 CRT void __set_app_type(int type) {
     _acmdln = GetCommandLineA();
+    _wcmdln = GetCommandLineW();
     _set_app_type(type);
 }
 CRT int __getmainargs(int *argc, char ***argv, char ***env, int wildcards, const int *start) {
@@ -45,9 +51,8 @@ CRT int __wgetmainargs(int *argc, u16 ***argv, u16 ***env, int wildcards, const 
     return 0;
 }
 CRT u16 ***__p___winitenv(void) {
-    static u16 **initial;
-    if (!initial) initial = _get_initial_wide_environment();
-    return &initial;
+    if (!__winitenv) __winitenv = _get_initial_wide_environment();
+    return &__winitenv;
 }
 // The Windows code page 1252 has no characters of two bytes.
 CRT int _ismbblead(unsigned c) { return (void)c, 0; }

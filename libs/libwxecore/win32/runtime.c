@@ -640,7 +640,9 @@ int WIN(GetExitCodeThread, 8) GetExitCodeThread(u32 h, u32 *out) {
 
 typedef void(__cdecl *Init)(void);
 typedef int(__cdecl *Check)(void);
-static int app_type, file_mode, new_mode, commit_mode;
+static int app_type, new_mode;
+// Old programs write these two directly instead of asking for their address.
+CRT int _fmode, _commode;
 #define crt_errno (*(int *)PTR(teb() + 0x810))
 CRT int *_errno(void) { return &crt_errno; }
 // worker_entry already initializes the thread-local CRT state and runs
@@ -657,11 +659,11 @@ CRT int _query_app_type(void) { return app_type; }
 CRT int _set_fmode(int mode) {
     if (mode != 0x4000 && mode != 0x8000 && mode != 0x10000)
         return crt_errno = 22;
-    file_mode = mode;
+    _fmode = mode;
     return 0;
 }
-CRT int *__p__fmode(void) { return &file_mode; }
-CRT int *__p__commode(void) { return &commit_mode; }
+CRT int *__p__fmode(void) { return &_fmode; }
+CRT int *__p__commode(void) { return &_commode; }
 CRT int _set_new_mode(int mode) {
     int previous = new_mode;
     if (mode != 0 && mode != 1) {

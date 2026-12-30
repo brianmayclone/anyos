@@ -10,6 +10,12 @@ IMPORT void _cexit(void);
 IMPORT void free(void *);
 IMPORT int sprintf(char *, const char *, ...);
 IMPORT int _vsnprintf(char *, unsigned, const char *, va_list);
+IMPORT int _fmode, _commode, *__p__fmode(void), *__p__commode(void);
+IMPORT char **__initenv;
+IMPORT unsigned short **__winitenv, *_wcmdln;
+IMPORT void __set_app_type(int);
+IMPORT int __getmainargs(int *, char ***, char ***, int, const int *);
+IMPORT int __wgetmainargs(int *, unsigned short ***, unsigned short ***, int, const int *);
 static unsigned order;
 static int one(void) { return order = order * 10 + 1; }
 static int two(void) { return order = order * 10 + 2; }
@@ -40,6 +46,23 @@ static unsigned test(void) {
         return 5;
     if (exact(buf, "%s", "abc") != 3 || buf[2] != 'c' || buf[3] != '1')
         return 6;
+    // The start code of old programs writes both variables directly.
+    _fmode = 0x8000;
+    _commode = 0x4000;
+    if (&_fmode != __p__fmode() || &_commode != __p__commode() || *__p__fmode() != 0x8000)
+        return 7;
+    int argc = 0;
+    char **argv = 0, **env = 0;
+    unsigned short **wargv = 0, **wenv = 0;
+    __set_app_type(1);
+    __getmainargs(&argc, &argv, &env, 0, 0);
+    __initenv = env;
+    if (argc != 1 || !argv || !argv[0] || !env || __initenv != env) return 8;
+    argc = 0;
+    __wgetmainargs(&argc, &wargv, &wenv, 0, 0);
+    __winitenv = wenv;
+    if (argc != 1 || !wargv || wargv[0][0] != (unsigned char)argv[0][0] || !wenv || __winitenv != wenv) return 9;
+    if (!_wcmdln || !_wcmdln[0]) return 10;
     return 0;
 }
 void mainCRTStartup(void) { ExitProcess(test()); }
