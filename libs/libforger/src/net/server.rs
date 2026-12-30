@@ -836,7 +836,11 @@ impl Server {
         guest.name = Some(name.clone());
         sim.life.meet(guest.id, &name);
         let id = guest.id;
-        let mut out = ToGuest::Welcome {
+        let mut out = Vec::new();
+        for part in sim.world.lines.kept.rows().chunks(EDITS) {
+            out.extend(ToGuest::Kept(part.to_vec()).encode());
+        }
+        let welcome = ToGuest::Welcome {
             id,
             seed: sim.world.seed,
             land: sim.world.land,
@@ -845,8 +849,8 @@ impl Server {
             spawn: pos,
             day_seconds: self.day_seconds,
             hour,
-        }
-        .encode();
+        };
+        out.extend(welcome.encode());
         let edits: Vec<(Cell, block::Id)> = sim.world.modifications.iter().map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         for part in edits.chunks(EDITS) {
             out.extend(ToGuest::Edits(part.to_vec()).encode());

@@ -89,6 +89,32 @@ fn same(a: &World, b: &World) {
     }
 }
 
+/// The server tells which chunks stay as an older game made them.
+#[test]
+fn a_guest_sees_the_same_ground_in_an_old_world() {
+    let mut g = game(false);
+    let mut world = World::with_land(7, 7);
+    let rows: Vec<_> = (0..5000).map(|i| [-20 + i % 2 * 9, i - 2500, 5]).collect();
+    world.settle(world.lake(), land::kept::Kept::of(&rows));
+    world.ensure_chunks_around(0, 0, 12);
+    world.hosting = true;
+    g.sim = Sim::new(world);
+    let a = g.join("Ada");
+    let guest = &mut g.guests[a].sim.world;
+    assert_eq!(guest.lines.kept.rows(), g.sim.world.lines.kept.rows());
+    guest.ensure_chunks_around(0, 0, 12);
+    let mut other = World::with_land(7, 7);
+    other.ensure_chunks_around(0, 0, 12);
+    let mut open = 0;
+    for (x, z) in (-190..190).flat_map(|x| (-190..190).map(move |z| (x, z))) {
+        for y in 40..130 {
+            assert_eq!(guest.get_block(x, y, z), g.sim.world.get_block(x, y, z), "{x} {y} {z}");
+            open += (guest.get_block(x, y, z) != other.get_block(x, y, z)) as u32;
+        }
+    }
+    assert!(open > 20, "{open}");
+}
+
 #[test]
 fn two_guests_share_a_world() {
     let mut g = game(false);
@@ -254,6 +280,7 @@ fn a_hostile_server_cannot_harm_a_guest() {
     let mut random = Random(5);
     let messages = [
         ToGuest::Welcome { id: 2, seed: 1, land: 0, lake: None, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
+        ToGuest::Kept(vec![[-3, 9, 40]; 50]).encode(),
         ToGuest::Edits(vec![([1, 2, 3], 4); 50]).encode(),
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::KINDS]).encode(),

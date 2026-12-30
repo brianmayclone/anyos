@@ -34,6 +34,8 @@ pub mod town;
 pub mod karst;
 #[path = "land/dell.rs"]
 mod dell;
+#[path = "land/kept.rs"]
+pub mod kept;
 #[path = "land/flora.rs"]
 pub mod flora;
 #[path = "land/river.rs"]
@@ -328,6 +330,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
         })
         .collect();
     let at = |lx: i32, lz: i32| &columns[((lz + MARGIN) * WIDE + lx + MARGIN) as usize];
+    let near = |v: i32| (-MARGIN..16 + MARGIN).contains(&v);
+    let height = |x: i32, z: i32| if near(x - x0) && near(z - z0) { at(x - x0, z - z0).height } else { lines.height(x, z) };
+    let closes = !shallow && lines.closes(cx, cz);
     for lz in 0..16 {
         for lx in 0..16 {
             let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
@@ -340,7 +345,8 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
                 Some(v) if lines.of.land >= karst::SINCE && v.far(x, z) < volcano::FOOT as f32 + 8.0 => v.pos[1] - 26,
                 _ => i32::MAX,
             };
-            let caves = Caves { roof, lava: lines.of.land >= volcano::SINCE };
+            let lid = if closes { dell::lid(lines.of, [x, z], &height).unwrap_or(i32::MAX) } else { i32::MAX };
+            let caves = Caves { roof: roof.min(lid.saturating_sub(1)), lava: lines.of.land >= volcano::SINCE };
             ground(lines.of, x, z, at(lx, lz), steep, site.as_ref(), lines.bed(x, z), shallow, caves, chunk, cell);
             if lines.of.land >= karst::SINCE && !shallow {
                 karst::dress(seed, x, z, at(lx, lz), chunk, cell);
@@ -356,11 +362,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     lines.outcrop(x0, z0, chunk);
     chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
     if lines.of.land >= karst::SINCE && !shallow {
-        let near = |v: i32| (-MARGIN..16 + MARGIN).contains(&v);
-        let height = |x: i32, z: i32| if near(x - x0) && near(z - z0) { at(x - x0, z - z0).height } else { lines.height(x, z) };
         for (lx, lz) in (0..256).map(|i| (i % 16, i / 16)) {
             let h = at(lx, lz).height;
-            if h > SEA_LEVEL + 2 && !block::is_solid(chunk.get(lx as usize, h as usize, lz as usize)) && dell::soft(seed, [x0 + lx, z0 + lz], &height) {
+            if h > SEA_LEVEL + 2 && !block::is_solid(chunk.get(lx as usize, h as usize, lz as usize)) && dell::soft(lines.of, [x0 + lx, z0 + lz], &height) {
                 chunk.soften(lx as usize, lz as usize);
             }
         }

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use forger_check::relief::{Column, Slope};
+use forger_check::land;
 use forger_check::world::World;
 
 mod common;
@@ -54,4 +55,32 @@ fn land_has_no_steps() {
     }
     println!("{pairs} pairs, {wild} steps in wild land");
     assert!(wild * 2500 < pairs, "{wild} steps on {pairs} edges");
+}
+
+/// Narrow holes of caves are closed, wide ones stay a way in.
+#[test]
+fn caves_open_wide_or_not_at_all() {
+    for seed in [7u32, 4711, 815310592] {
+        let mut world = World::with_land(seed, land::NEWEST);
+        world.ensure_chunks_around(0, 0, 24);
+        let mut cut = std::collections::BTreeSet::new();
+        for (x, z) in (-380..380).flat_map(|x| (-380..380).map(move |z| (x, z))) {
+            let top = world.lines.height(x, z);
+            if top > 66 && (top - 2..=top).all(|y| !world.is_solid(x, y, z)) && Column::of(&world, x, z) == Column::Cut {
+                cut.insert((x, z));
+            }
+        }
+        let (mut wide, mut narrow) = (0, 0);
+        while let Some(at) = cut.pop_first() {
+            let (mut size, mut todo) = (1, vec![at]);
+            while let Some((x, z)) = todo.pop() {
+                let next: Vec<_> = (0..9).map(|i| (x + i % 3 - 1, z + i / 3 - 1)).filter(|c| cut.remove(c)).collect();
+                size += next.len();
+                todo.extend(next);
+            }
+            *if size > 5 { &mut wide } else { &mut narrow } += 1;
+        }
+        println!("seed {seed}: {wide} ways in, {narrow} narrow holes");
+        assert!(wide >= 3 && narrow <= 10, "seed {seed}: {wide} {narrow}");
+    }
 }

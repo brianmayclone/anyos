@@ -3,6 +3,7 @@
 
 use crate::life::{Order, Species};
 use crate::land::clearing::Taken;
+use crate::land::kept::{Kept, Rows};
 use crate::land::{cove, Origin};
 use crate::world::World;
 use crate::sim::{plant, ring, steam, Sim};
@@ -22,10 +23,26 @@ impl WorldSnapshot {
             self.lake = cove::find(&world.lines, &taken).map(|c| c.pos);
         }
         if self.lake.is_some() || !self.summary.id.is_empty() {
-            world.settle(self.lake);
+            let rows = self.kept.take().unwrap_or_else(|| self.settled(&world));
+            let kept = Kept::of(&rows);
+            self.kept = Some(rows);
+            world.settle(self.lake, kept);
         }
         world.modifications = core::mem::take(&mut self.modifications);
         world
+    }
+
+    /// Chunks that stay as they are in a world of an older game.
+    fn settled(&self, world: &World) -> Rows {
+        let mut kept = Kept::default();
+        kept.changed(self.modifications.keys().map(|&(x, _, z)| [x, z]));
+        self.lived().for_each(|c| kept.lived(c, false));
+        let player = (!self.player.new_spawn).then_some([self.player.x, self.player.y, self.player.z]);
+        for p in player.into_iter().chain(self.guests.iter().map(|g| g.pos)) {
+            let at = [p[0] as i32, p[2] as i32];
+            kept.lived(at, p[1] < world.lines.height(at[0], at[1]) as f32 - 2.0);
+        }
+        kept.rows()
     }
 
     /// Columns where somebody is or was, or has something.
@@ -41,6 +58,7 @@ impl WorldSnapshot {
     /// Write down how everything stands.
     pub fn keep(&mut self, sim: &Sim) {
         self.lake = sim.world.lake();
+        self.kept = Some(sim.world.lines.kept.rows());
         self.modifications = sim.moored();
         self.rain = sim.world.rain.stored.clone();
         self.trains = sim.rails.trains.clone();

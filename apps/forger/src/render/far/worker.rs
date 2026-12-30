@@ -96,7 +96,7 @@ fn run() {
         };
         if world.as_ref().is_none_or(|w| (w.seed, w.land, w.lake()) != order.of) {
             let mut fresh = World::with_land(order.of.0, order.of.1);
-            fresh.settle(order.of.2);
+            fresh.settle(order.of.2, Default::default());
             fresh.shallow = true;
             world = Some(fresh);
         }

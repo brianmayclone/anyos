@@ -1335,6 +1335,8 @@ fn no_border_is_torn_where_three_materials_meet() {
 #[test]
 fn bare_sandstone_is_ground_and_a_temple_is_not() {
     let mut scene = world::World::with_land(42, 3);
+    // As an older game made it.
+    scene.lines.kept = land::kept::Kept::of(&(-20..0).map(|z| [-10, z, 20]).collect::<Vec<_>>());
     scene.ensure_chunks_around(45, -226, 2);
     let bare: Vec<[i32; 2]> = (30..60).flat_map(|x| (-240..-212).map(move |z| [x, z])).filter(|&[x, z]| scene.get_block(x, scene.height(x, z), z) == block::SANDSTONE || {
         let top = (1..scene.top(x, z) + 1).rev().find(|&y| scene.is_solid(x, y, z)).unwrap();

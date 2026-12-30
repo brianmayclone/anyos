@@ -5,7 +5,7 @@ use std::time::Instant;
 fn main() {
     // A field, a forest, mountains, and the line with its bridges.
     for (name, x, z) in [("start", 117, -287), ("lake", 1184, -421), ("mountains", -1941, -836), ("bridge", 1220, -272)] {
-        let mut world = World::with_land(815310592, 9);
+        let mut world = World::with_land(815310592, forger_check::land::NEWEST);
         let (cx, cz) = (x >> 4, z >> 4);
         let began = Instant::now();
         for (a, b) in (-7..=7).flat_map(|a| (-7..=7).map(move |b| (a, b))) {

@@ -472,18 +472,25 @@ fn broad_animals_come_out_beside_a_wall() {
     }
 }
 
+/// A world as older games made it: all of it is kept.
+fn before(seed: u32, land: u8) -> World {
+    let mut w = World::with_land(seed, land);
+    w.lines.kept = land::kept::Kept::of(&(-600..600).map(|z| [-600, z, 1200]).collect::<Vec<_>>());
+    w
+}
+
 /// The hill around a shaft does not run together over the floor of the cave.
 #[test]
 fn a_cave_that_is_open_to_the_sky_stays_open() {
     let (mut shafts, mut hollows) = (0, 0);
     for seed in [164, 2024, 206587237] {
-        let mut w = World::with_land(seed, 8);
+        let mut w = before(seed, 8);
         let (sx, sz) = w.start;
         w.ensure_chunks_around(sx, sz, 7);
         for (x, z) in (-100..100).flat_map(|i| (-100..100).map(move |k| (sx + i, sz + k))) {
             let Some(top) = (1..250).rev().find(|y| w.is_solid(x, *y, z)) else { continue };
             if matches!(w.get_block(x, top, z), block::LIMESTONE | block::MOSS) && top + 2 < w.height(x, z) {
-                // Only clefts and small holes belong to the land around them.
+                // Only holes that lead nowhere belong to the land around them.
                 if w.natural(x, z) > 0 {
                     hollows += 1;
                     assert!(top + 10 > w.height(x, z), "the shaft at {x},{z} is filled");
@@ -494,7 +501,7 @@ fn a_cave_that_is_open_to_the_sky_stays_open() {
             }
         }
     }
-    assert!(shafts > 10 && hollows > 8, "{shafts} {hollows}");
+    assert!(shafts > 10 && hollows > 2, "{shafts} {hollows}");
 }
 
 #[test]

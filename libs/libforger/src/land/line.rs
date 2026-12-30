@@ -15,6 +15,7 @@ use core::ops::Range;
 
 use super::places::{Kind, Site, INSIDE, SQUARE};
 use super::cove::Cove;
+use super::kept::Kept;
 use super::volcano::{self, Volcano};
 use super::{dice, mix, wild, Column, Origin, Region, campaign, EIKDAL};
 use crate::block;
@@ -393,11 +394,13 @@ pub struct Lines {
     pub(super) finds: super::karst::Memory,
     volcanoes: RefCell<BTreeMap<(i32, i32), Option<Volcano>>>,
     cove: OnceCell<Option<Cove>>,
+    /// Where the land stays as an older game made it.
+    pub kept: Kept,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default() }
     }
 
     /// The place whose ground reaches this column.
@@ -420,6 +423,11 @@ impl Lines {
         let lines = Self::new(of);
         let _ = lines.cove.set(pos.map(|pos| Cove::at(of, pos)));
         lines
+    }
+
+    /// Whether the ground closes over narrow holes of caves in this chunk.
+    pub fn closes(&self, cx: i32, cz: i32) -> bool {
+        !self.kept.holds(cx, cz) && self.cove().is_none_or(|c| !c.around(cx * 16 + 8, cz * 16 + 8))
     }
 
     /// The volcano in this part of the map.

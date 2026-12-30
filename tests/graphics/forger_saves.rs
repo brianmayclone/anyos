@@ -390,6 +390,25 @@ fn a_backup_must_be_readable_after_writing_and_on_retry() {
     assert_eq!(fs::read_to_string(&backup).unwrap(), old);
 }
 
+/// Which chunks stay as they were is settled once, and never again.
+#[test]
+fn an_old_world_remembers_what_stays_as_it_was() {
+    fs::write_bytes(&save::world_file_path("holes"), br#"{"format":2,"seed":7,"land":7,"modifications":[{"x":900,"y":70,"z":20,"id":1}]}"#).unwrap();
+    let mut first = load_world("holes").unwrap();
+    assert_eq!(first.kept, None);
+    let world = first.world();
+    assert!(world.lines.kept.holds(56, 1) && world.lines.kept.holds(55, 0) && !world.lines.kept.holds(80, 1));
+    first.keep(&Sim::new(world));
+    first.modifications.insert((1300, 70, 20), block::BRICK);
+    assert!(save_world_snapshot(&first));
+    let mut again = load_world("holes").unwrap();
+    assert!(again.kept.is_some() && again.kept == first.kept);
+    assert!(!again.world().lines.kept.holds(81, 1));
+    // A new world has nothing to keep.
+    let new = save::create_world("New", 7, true).unwrap();
+    assert_eq!(load_world(&new.id).unwrap().kept, Some(Vec::new()));
+}
+
 #[test]
 fn an_unusable_backup_is_not_replaced() {
     let path = save::world_file_path("occupied");

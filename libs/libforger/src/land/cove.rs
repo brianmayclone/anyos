@@ -126,7 +126,7 @@ impl Cove {
     }
 
     /// Whether a column is near enough to ask for more.
-    fn around(&self, x: i32, z: i32) -> bool {
+    pub(super) fn around(&self, x: i32, z: i32) -> bool {
         (x - self.pos[0]).abs() <= REACH && (z - self.pos[2] - (BANK + HALF[1]) as i32).abs() <= REACH
     }
 

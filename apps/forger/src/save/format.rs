@@ -300,6 +300,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
 
     let snapshot = WorldSnapshot {
         lake: lake_of(&root["lake"]),
+        kept: root["kept"].as_array().map(|_| lore::numbers(&root["kept"]).chunks_exact(3).map(|r| [r[0], r[1], r[2]].map(|n| n as i32)).collect()),
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
@@ -363,6 +364,12 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
         let mut place = Value::new_array();
         at.into_iter().for_each(|n| place.push((n as i64).into()));
         root.set("lake", place);
+    }
+
+    if let Some(rows) = &snapshot.kept {
+        let mut kept = Value::new_array();
+        rows.iter().flatten().for_each(|n| kept.push((*n as i64).into()));
+        root.set("kept", kept);
     }
 
     let mut player = Value::new_object();

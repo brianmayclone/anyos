@@ -420,9 +420,11 @@ impl World {
     }
 
     /// Put the still lake where this world has it, before any land is made.
-    pub fn settle(&mut self, lake: Option<[i32; 3]>) {
+    /// Chunks in `kept` stay as an older game made them.
+    pub fn settle(&mut self, lake: Option<[i32; 3]>, kept: land::kept::Kept) {
         debug_assert!(self.chunks.is_empty());
         self.lines = land::Lines::with_lake(self.lines.of, lake);
+        self.lines.kept = kept;
     }
 
     /// Where the still lake is, for whoever makes the same world again.

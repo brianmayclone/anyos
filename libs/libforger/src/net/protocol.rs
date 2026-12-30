@@ -166,6 +166,8 @@ pub enum ToGuest {
     Welcome { id: u32, seed: u32, land: u8, lake: Option<Cell>, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Refused(String),
     Edits(Vec<(Cell, block::Id)>),
+    /// Rows of chunks that stay as an older game made them, before `Welcome`.
+    Kept(Vec<[i32; 3]>),
     /// A dry excavation is still tracked. None removes it.
     Rain(Vec<(Cell, Option<f32>)>),
     Joined { id: u32, name: String },
@@ -546,6 +548,14 @@ impl ToGuest {
                 }
                 o.done()
             }
+            Self::Kept(list) => {
+                let mut o = Out::new(46);
+                o.u16(list.len() as u16);
+                for [x, z, n] in list {
+                    o.u32(*x as u32).u32(*z as u32).u16(*n as u16);
+                }
+                o.done()
+            }
             Self::Rain(list) => {
                 let mut o = Out::new(45);
                 o.u16(list.len() as u16);
@@ -850,6 +860,7 @@ impl ToGuest {
             }
             2 => Self::Refused(r.text(CHAT)?),
             3 => Self::Edits(r.list(12, |r| Some((r.cell()?, r.block()?)))?),
+            46 => Self::Kept(r.list(10, |r| Some([r.u32()? as i32, r.u32()? as i32, r.u16()? as i32]))?),
             45 => Self::Rain(r.list(11, |r| {
                 let cell = r.cell()?;
                 let level = if r.flag()? { Some(r.f32().filter(|v| (0.0..=1.0).contains(v))?) } else { None };

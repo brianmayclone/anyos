@@ -459,6 +459,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
             land: s.sim.world.land,
         },
         lake: None,
+        kept: Some(Vec::new()),
         player: current_player_snapshot(s)?,
         inventory_counts: s.inventory.counts_snapshot(),
         inventory_hotbar: s.inventory.hotbar_snapshot(),
