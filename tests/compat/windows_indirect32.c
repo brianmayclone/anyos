@@ -18,6 +18,8 @@ API U SendMessageW(U, U, U, U);
 API U GetDC(U);
 API int ReleaseDC(U, U);
 API U GetCurrentObject(U, U);
+API U GetPixel(U, int, int);
+API int PatBlt(U, int, int, int, int, U);
 API U CreateCompatibleDC(U);
 API int DeleteDC(U);
 API U SelectObject(U, U);
@@ -222,6 +224,18 @@ void mainCRTStartup(void) {
     if (GetCurrentObject(local, 6)) ExitProcess(108);
     if (GetCurrentObject(screen, 6) != font) ExitProcess(109);
     if (!GetObjectW(font, sizeof info, &info)) ExitProcess(110);
+    // WXE lends the new surface only to a newly acquired screen DC.
+    enum { BLACKNESS = 0x42, WHITENESS = 0xff0062 };
+    extra = CreateDialogIndirectParamW(instance, extended, 0, empty_proc, 0);
+    if (!extra) ExitProcess(112);
+    local = GetDC(extra);
+    U fresh = GetDC(0);
+    if (!local || !fresh || fresh == screen) ExitProcess(113);
+    if (!PatBlt(local, 3, 4, 1, 1, BLACKNESS) || GetPixel(local, 3, 4) != 0) ExitProcess(114);
+    if (!PatBlt(screen, 3, 4, 1, 1, WHITENESS) || GetPixel(local, 3, 4) != 0) ExitProcess(115);
+    if (!PatBlt(fresh, 3, 4, 1, 1, WHITENESS) || GetPixel(local, 3, 4) != 0xffffff) ExitProcess(116);
+    if (!ReleaseDC(0, fresh) || !ReleaseDC(extra, local) || !DestroyWindow(extra)) ExitProcess(117);
+    if (GetCurrentObject(screen, 6) != font) ExitProcess(118);
     if (!ReleaseDC(0, screen) || GetObjectW(font, sizeof info, &info)) ExitProcess(111);
     // A synchronous WM_SETFONT can end the dialog before WM_INITDIALOG.
     wc[2] = (U)close_on_font;
