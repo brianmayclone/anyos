@@ -2115,9 +2115,16 @@ impl ResolvedEntry {
     /// The rights of something new in this folder. Native programs name none,
     /// and it is open to all. In a folder that everybody shares, like `/tmp`,
     /// only its owner may change it, as the sticky bit already keeps its name.
+    /// Where others pass through without seeing the names, like the folder of
+    /// the administrator, it is for its owner alone.
     pub(crate) fn mode_of_new(&self, mode: Option<u16>) -> u16 {
-        use crate::fs::permissions::{posix::sticky, DEFAULT_MODE};
-        mode.unwrap_or(if sticky(self.mode) { 0xF11 } else { DEFAULT_MODE })
+        use crate::fs::permissions::{posix, DEFAULT_MODE};
+        let passage = posix::decode(self.mode).is_some_and(|bits| bits & 0o5 == 0o1);
+        mode.unwrap_or(match () {
+            _ if posix::sticky(self.mode) => 0xF11,
+            _ if passage => 0xF00,
+            _ => DEFAULT_MODE,
+        })
     }
 
     /// Whom a new name in this folder belongs to. What LXE installs belongs to

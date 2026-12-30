@@ -40,6 +40,7 @@ pub fn run(files: &impl Files, places: &Places, people: &[Person]) -> Outcome {
         mover.leave(places.divided);
     }
     mover.root(all);
+    mover.close();
     mover.outcome
 }
 
@@ -66,6 +67,18 @@ impl<'a, F: Files> Mover<'a, F> {
         // Settings of its programs. Those that begin with this belong to updates.
         for name in names.iter().filter(|name| name.starts_with('.') && !name.starts_with(".anyos-")) {
             self.setting("System", name);
+        }
+    }
+
+    /// Everybody passes through the folder of the administrator. The settings
+    /// that earlier versions created there were open to all.
+    fn close(&mut self) {
+        for name in self.files.list(ROOT_HOME).unwrap_or_default().iter().filter(|name| name.starts_with('.')) {
+            let path = format!("{ROOT_HOME}/{name}");
+            let open = matches!(self.files.look(&path), Ok(Some(found)) if found.kind != Kind::Link && found.owner == 0 && found.open);
+            if open && !self.files.set_mode(&path, MINE) {
+                self.leave(&path);
+            }
         }
     }
 

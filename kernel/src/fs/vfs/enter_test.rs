@@ -213,11 +213,13 @@ fn volumes(tid: u32) -> Result<[bool; 4], FsError> {
 }
 
 /// A folder that everybody shares. What native programs create there without
-/// naming rights can only be changed by its owner.
+/// naming rights can only be changed by its owner. In a folder that others only
+/// pass through it is for its owner alone.
 fn shared_new(tid: u32) -> Result<bool, FsError> {
     let (sticky, plain) = (folder("shared-new", posix::encode(0o1777, true))?, folder("plain", 0xFFF)?);
+    let passage = folder("passage-new", posix::encode(0o711, true))?;
     let mut right = true;
-    for (path, mode) in [(&sticky, 0xF11), (&plain, 0xFFF)] {
+    for (path, mode) in [(&sticky, 0xF11), (&plain, 0xFFF), (&passage, 0xF00)] {
         scheduler::set_thread_identity(tid, OWNER, OWNER);
         let (new, dir) = (format!("{path}/new"), format!("{path}/dir"));
         close(open(&new, CREATE)?)?;
@@ -226,7 +228,7 @@ fn shared_new(tid: u32) -> Result<bool, FsError> {
         right &= lstat(&new)?.mode == mode && lstat(&dir)?.mode == mode && lstat(&format!("{path}/named"))?.mode == 0xF33;
         scheduler::set_thread_identity(tid, CALLER, CALLER);
         let open_to_all = mode == 0xFFF;
-        right &= opens(&new, FileFlags::READ_ONLY).is_ok()
+        right &= opens(&new, FileFlags::READ_ONLY).is_ok() == (mode != 0xF00)
             && opens(&new, WRITE).is_ok() == open_to_all
             && opens(&format!("{dir}/new"), CREATE).is_ok() == open_to_all
             && rename(&new, &format!("{path}/taken")).is_ok() == open_to_all;
@@ -306,7 +308,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "a volume in a closed folder for others",
         "only the owner unmounts, the folder keeps its name",
         "where users may mount",
-        "new files in a folder that everybody shares",
+        "new files in a folder that everybody shares or passes through",
         "a folder that all accounts share",
     ];
     match on_test_volume(run) {

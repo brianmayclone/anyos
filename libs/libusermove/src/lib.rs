@@ -49,6 +49,8 @@ pub struct Found {
     pub owner: u16,
     /// A file without content
     pub empty: bool,
+    /// Others than the owner have rights.
+    pub open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -30,7 +30,7 @@ In programs of anyOS, `anyos_std::user_dirs` has the functions: `home()` for the
 The home folder of the administrator is `/Users/root`. Nothing personal is in `/`.
 The six folders belong to user 59999, as whom the Linux programs of the administrator
 run. `/Users/root` itself and everything else in it belongs to root, and others can only
-pass through (0711).
+pass through (0711). What programs create there without naming rights is for root alone.
 
 Older versions had these folders and the settings directly in `/`. The first start of a
 newer version moves them. Programs of the administrator can still use the old names of

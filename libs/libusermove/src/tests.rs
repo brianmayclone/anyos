@@ -128,7 +128,7 @@ impl Files for Disk {
         Ok(self.id(path).map(|id| {
             let node = &self.nodes.borrow()[id];
             let kind = if node.folder.is_some() { Kind::Folder } else if node.link.is_some() { Kind::Link } else { Kind::File };
-            Found { kind, owner: node.owner, empty: kind == Kind::File && node.text.is_empty() }
+            Found { kind, owner: node.owner, empty: kind == Kind::File && node.text.is_empty(), open: node.mode & 0xFF != 0 }
         }))
     }
 

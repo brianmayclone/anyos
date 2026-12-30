@@ -218,3 +218,23 @@ fn a_new_installation_begins_with_divided_profiles() {
     disk.file(&format!("{PROFILE}/AppData/Local/Service/state"), 900);
     assert_eq!(start(&disk).moved, 0);
 }
+
+#[test]
+fn hidden_files_of_the_administrator_are_closed() {
+    let disk = Disk::new();
+    let mode = |path: &str| disk.nodes.borrow()[disk.id(path).unwrap()].mode;
+    for path in ["/Users/root/.history", "/Users/root/.config/set", "/Users/root/Tool/run", "/.moved"] {
+        disk.file(path, 0);
+    }
+    disk.folder("/System/shared", 0);
+    assert!(disk.link("/System/shared", "/Users/root/.link", 0));
+    for path in ["/Users/root/.history", "/Users/root/.config", "/Users/root/Tool", "/.moved", "/System/shared"] {
+        assert!(disk.set_mode(path, 0xFFF));
+    }
+    places(&disk, &people());
+    for path in ["/Users/root/.history", "/Users/root/.config", "/Users/root/.moved"] {
+        assert_eq!(mode(path), crate::MINE, "{path}");
+    }
+    // A link says nothing about what it leads to.
+    assert_eq!((mode("/Users/root/Tool"), mode("/System/shared")), (0xFFF, 0xFFF));
+}
