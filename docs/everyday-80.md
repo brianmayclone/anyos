@@ -73,12 +73,14 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 20 | M05 | [KeePassXC 2.8.0 Intel](https://keepassxc.org/download/#macos), Surf | ja | ja | ja | ja | Ohne Netzwerk und Ton eine lokale Testdatenbank mit Standardparametern angelegt. Nach Sperren und Entsperren ist der Eintrag „Probeeintrag“ ohne Zugangsdaten wieder sichtbar. |
 | 21 | A06 | Store, F-Droid 3.13.0 | ja | ja | ja | nein | AntennaPod → Suche tagesschau → Search online → Die 20 Uhr Nachrichten (Audio). Vorschau sichtbar. Erste Folge öffnet Fehlerfenster statt Detailansicht, WebViewFactory wie A03 [#2901](https://github.com/brianmayclone/anyos/issues/2901). Wiedergabe ungeprüft. |
 | 22 | R002 | [Chrome](https://www.google.com/chrome/), Surf | nein | ? | ? | ? | Download Chrome ohne Aktion. Chrome-Familie → Andere Plattformen zeigt zweimal „Default label“, erste Liste nur eine Leerzeile [#2867](https://github.com/brianmayclone/anyos/issues/2867). |
-| 23 | M06 | [GIMP 3.2.8 Apple Silicon](https://www.gimp.org/downloads/), Firefox ESR | ja | ja | ? | ? | macOS → Apple Silicon direkt. Finder nennt GNOME Foundation. |
+| 23 | M06 | [GIMP 3.2.8 Apple Silicon](https://www.gimp.org/downloads/), Firefox ESR | ja | ja | ja | ja | Finder nennt GNOME Foundation. Punkte.xcf aus L04 geöffnet, achten Punkt ergänzt und als Punkte.png exportiert. Finder → Bildanzeige zeigt alle acht Punkte bei 1920 × 1080. |
 | 24 | L06 | Store, Debian 1.2.2-2+b1 | ja | nein | ? | ? | Inkscape mit 43 Paketen. Nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
 | 25 | R003 | [Firefox 162.0.2 Windows x64, Deutsch](https://www.firefox.com/de/download/all/desktop-release/win64/de/), Surf | ja | nein | ? | ? | Finder-Doppelklick startet PE32-Lader. Kein Fenster. Meldung zu `_EH_prolog`, danach Status 0 [#2866](https://github.com/brianmayclone/anyos/issues/2866). |
 | 26 | R005 | [Zoom Workplace](https://zoom.us/download), Surf | nein | ? | ? | ? | Downloadbereich zwischen Kopf und Fuß leer, auch nach Klick auf „Client“ und Ablehnung der Cookies [#2869](https://github.com/brianmayclone/anyos/issues/2869). |
-| 27 | M07 | [calibre 9.21.0](https://calibre-ebook.com/download_osx), Firefox ESR | ja | ? | ? | ? | Nach Einfügen der Adresse aus Surf über Download calibre geladen und in 7-Zip geprüft. |
-| 28 | R008 | [Python Install Manager 26.5 MSIX](https://www.python.org/downloads/release/pymanager-265/), Surf | ja | nein | ? | ? | Finder → Doppelklick. appxdeploy endet mit 0x8009200D [#2875](https://github.com/brianmayclone/anyos/issues/2875). |
+| 27 | M07 | [calibre 9.21.0](https://calibre-ebook.com/download_osx), Firefox ESR | ja | ja | ja | ja | Adresse aus Surf eingefügt, DMG in 7-Zip geprüft. Finder nennt Kovid Goyal. Ohne Netzwerk und Ton mit Standardgerät eingerichtet. Add books → Downloads → dummy.pdf. Bibliothek zeigt zwei Bücher und PDF-Vorschau. |
+| 28 | R008 | [Python Install Manager 26.5 MSIX](https://www.python.org/downloads/release/pymanager-265/), Surf | ja | nein | ? | ? | Finder → Doppelklick. anyOS vertraut der Paketsignatur nicht, appxdeploy endet mit 0x8009200D [#2875](https://github.com/brianmayclone/anyos/issues/2875). |
+| 29 | A07 | Store, F-Droid 3.7.14 | ja | ja | ja | nein | Joplin ohne Netzwerk und Ton. Willkommensliste erscheint. Plus → New note beendet die App mit UnsupportedOperationException in WebViewFactory wie A03 und A06 [#2901](https://github.com/brianmayclone/anyos/issues/2901). |
+| 30 | A19 | Store, F-Droid 5.1.5 | ja | ja | ja | ja | Open Sudoku ohne Netzwerk und Ton. Erstes Basic-Rätsel mit Rechenhilfe über die Bildschirmtasten gelöst. Liste zeigt 1 von 50 gelöst, 01:14, null Fehler. |
 
 ## Erste zehn Versuche
 
@@ -167,6 +169,38 @@ Beim parallelen Schreiben dauerte es vom Start des Activity Monitor bis
 zum ersten Fenster rund 31 Sekunden. Im Gast wurden 4,3 von 5,9 GiB RAM
 belegt. Die IO-Wartezeit des Hosts war gleichzeitig hoch. Aus diesem
 Versuch lässt sich kein Zeitwert für ein unbelastetes System ableiten.
+
+Auf dieser Platte gab es sieben Wartezeiten von 182 bis 204 ms bei
+Kernelsperren, anschließend lief das System weiter [#2936](https://github.com/brianmayclone/anyos/issues/2936).
+Beim Erststart von M06 verdeckte das GIMP-Startbild während der
+Erweiterungsabfrage den R008-Dialog und Teile des Stores. Wechseln,
+Kacheln und Maximieren halfen nicht. Nach rund sechs Minuten über das
+Dock ausgeblendet, danach war das Ergebnis von R008 lesbar
+[#2934](https://github.com/brianmayclone/anyos/issues/2934).
+Nach rund achteinhalb Minuten öffnete GIMP trotz Ausblenden neue Fenster
+über dem aktiven Programm [#2941](https://github.com/brianmayclone/anyos/issues/2941).
+Beim PNG-Export ließ sich der separate Dialog über ein zweites
+GIMP-Symbol im Dock zurückholen und mit Eingabe bestätigen.
+
+## Stand nach 30 Versuchen
+
+| Stufe | Ja | Nein | Ungeprüft |
+| --- | ---: | ---: | ---: |
+| Laden | 28 | 2 | 0 |
+| Installieren | 17 | 9 | 4 |
+| Start | 20 | 2 | 8 |
+| Aufgabe | 16 | 3 | 11 |
+
+Die 30 Versuche verteilen sich auf neun Windows-, sechs Linux-, sieben
+Mac- und acht Android-Programme. Sechs Linux-Installationen endeten bei
+ldconfig mit Status 1. Vier dieser Programme waren trotzdem benutzbar.
+Bei drei Android-Apps scheiterte die Aufgabe an der fehlenden WebView.
+
+Vor dem Herunterfahren nach rund 59 Minuten zeigte Activity Monitor
+4,0 von 5,9 GiB RAM belegt. Disk Usage zeigte 27,3 von 39,9 GB frei.
+Im Store waren keine Updates verfügbar. In Downloads blieben die drei
+Testdateien dummy.pdf, dummy.7z und pattern.mp4. Die Prüfung der
+ausgeschalteten Platte ergab keine Fehler.
 
 ## Kontrollen
 
