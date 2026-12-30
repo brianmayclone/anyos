@@ -132,16 +132,17 @@
   method(form, 'checkValidity', function () { return Array.from(this.elements).map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
   method(form, 'reportValidity', function () { var bad = Array.from(this.elements).filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
 
-  // The displayed option. A script choice wins over the selected attribute.
+  // Native selection and script selection both mark the option itself.
+  // Its position distinguishes options even when their values are identical.
   var chosen = new WeakMap(), select = P('Select'), option = P('Option');
   function options(node) { return Array.prototype.slice.call(node.querySelectorAll('option')); }
   function current(node) {
     var all = options(node), marked = -1, picked = chosen.get(node);
-    // A choice of the user arrives as a new value attribute.
+    all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
+    if (!node.multiple && marked >= 0) return marked;
     var shown = node.getAttribute('value');
     if (shown !== null && (!picked || picked.shown !== shown)) { var hit = all.findIndex(function (o) { return o.value === shown; }); if (hit >= 0) return hit; }
     if (picked) { if (picked.option === null) return -1; var at = all.indexOf(picked.option); if (at >= 0) return at; }
-    all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
     if (marked >= 0 || node.multiple || +node.getAttribute('size') > 1) return marked;
     return all.findIndex(function (o) { return !o.hasAttribute('disabled'); });
   }
@@ -152,7 +153,12 @@
   }
   property(select, 'value', function () { var o = options(this)[current(this)]; return o ? o.value : ''; }, function (v) { v = String(v); choose(this, options(this).find(function (o) { return o.value === v; }) || null); });
   property(select, 'selectedIndex', function () { return current(this); }, function (i) { choose(this, options(this)[i] || null); });
-  property(select, 'selectedOptions', function () { var self = this; return collection(this.multiple ? options(this).filter(function (o) { return o.hasAttribute('selected'); }) : options(this).filter(function (o, i) { return i === current(self); })); });
+  property(select, 'selectedOptions', function () {
+    var all = options(this);
+    if (this.multiple) return collection(all.filter(function (o) { return o.hasAttribute('selected'); }));
+    var picked = all[current(this)];
+    return collection(picked ? [picked] : []);
+  });
   property(select, 'length', function () { return options(this).length; }, function (n) { var all = options(this); for (var i = all.length; i > n; i--) all[i - 1].remove(); for (i = all.length; i < n; i++) this.appendChild(document.createElement('option')); });
   method(select, 'item', function (i) { return options(this)[i] || null; });
   method(select, 'namedItem', function (k) { return collection(options(this)).namedItem(k); });

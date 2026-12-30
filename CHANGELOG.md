@@ -172,6 +172,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Surf can save gzip-encoded downloads larger than the 64 MiB page limit. It accepts up to 256 MiB compressed and 512 MiB unpacked and checks the file before saving it under the chosen name.
 - A double click in Downloads opens the file once and keeps the second click from reaching the page behind the list. A single click still opens the file.
 - Surf offers Mac installer packages for download when the server labels them as Apple installer XML.
+- On pages that preselect a dropdown option, scripts now receive the item you choose, even when two options have the same value.
 - Surf keeps waiting pages such as “Just a moment…” out of start page tiles and preserves pinned sites and custom names.
 - Surf processes large initial sets of CSS variables faster.
 - Surf and the other programs of anyOS reach servers that accept only P-384 or newer methods for the key exchange, for example the download page of VLC (#2881).

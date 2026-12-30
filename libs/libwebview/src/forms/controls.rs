@@ -988,3 +988,44 @@ impl WebView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::WebView;
+
+    #[test]
+    fn native_choice_replaces_script_selection_even_for_duplicate_values() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<select id=route><option value=a>North</option>\
+             <option value=b>East</option><option value=b>West</option></select>",
+        );
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route');
+            const items = menu.options;
+            function report(type) {
+                const picked = menu.selectedOptions;
+                console.log(type, menu.value, menu.selectedIndex, picked.length, picked[0].label,
+                    items[0].selected, items[1].selected, items[2].selected);
+            }
+            menu.addEventListener('input', () => report('input'));
+            menu.addEventListener('change', () => report('change'));
+            menu.selectedIndex = 1;
+            report('script');
+        "#.into()]);
+
+        let node = page.find_node_by_id("route").unwrap();
+        for entry in [2, 0] {
+            assert!(page.choose_option(node, entry));
+            page.announce_change(node);
+        }
+        assert_eq!(
+            page.js_console().join("\n"),
+            "script b 1 1 East false true false\n\
+             input b 2 1 West false false true\n\
+             change b 2 1 West false false true\n\
+             input a 0 1 North true false false\n\
+             change a 0 1 North true false false"
+        );
+    }
+}
