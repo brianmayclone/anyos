@@ -2,7 +2,8 @@
 //! Volatile, bounded print jobs. Only the RPC envelope supplies the owner.
 //! Each job must be committed and explicitly released before dispatch.
 use crate::protocol::*;
-use alloc::{vec, vec::Vec};
+use alloc::{sync::Arc, vec, vec::Vec};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_JOBS: usize = 32;
 const MAX_USER_JOBS: usize = 8;
@@ -16,6 +17,16 @@ impl Drop for Document {
     }
 }
 
+/// Set once the owner wants no more of a job. Each job has its own, so ending
+/// one never reaches the next.
+#[derive(Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+impl Stop {
+    pub fn asked(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 struct Job {
     id: u32,
     uid: u16,
@@ -23,6 +34,8 @@ struct Job {
     size: usize,
     state: State,
     changed: u32,
+    /// The printer still gets the last part of a stopped job.
+    stop: Stop,
     document: Document,
 }
 impl Job {
@@ -44,6 +57,8 @@ pub struct Queue {
     next: u32,
     enabled: bool,
     text: bool,
+    /// Whether the printer can be denied the rest of a job
+    pub stoppable: bool,
 }
 
 impl Queue {
@@ -53,6 +68,7 @@ impl Queue {
             next: seed,
             enabled,
             text: false,
+            stoppable: false,
         }
     }
 
@@ -130,6 +146,7 @@ impl Queue {
                 size,
                 state: State::Receiving,
                 changed: now,
+                stop: Stop::default(),
                 document: Document(bytes),
             });
             let mut response = vec![0];
@@ -166,6 +183,7 @@ impl Queue {
             CANCEL if j.state != State::Sending => {
                 self.jobs.remove(i);
             }
+            CANCEL if self.stoppable => j.stop.0.store(true, Ordering::Release),
             RELEASE if j.state == State::Held => {
                 if !self.enabled {
                     return vec![NO_QUEUE];
@@ -183,20 +201,24 @@ impl Queue {
         vec![0]
     }
 
-    pub fn start(&mut self, now: u32) -> Option<(u32, Document)> {
+    pub fn start(&mut self, now: u32) -> Option<(u32, Document, Stop)> {
         if self.jobs.iter().any(|j| j.state == State::Sending) {
             return None;
         }
         let j = self.jobs.iter_mut().find(|j| j.state == State::Queued)?;
         j.set(State::Sending, now);
-        Some((j.id, Document(core::mem::take(&mut j.document.0))))
+        Some((
+            j.id,
+            Document(core::mem::take(&mut j.document.0)),
+            j.stop.clone(),
+        ))
     }
 
     pub fn finish(&mut self, id: u32, sent: bool, confirmed: bool, now: u32) {
         if let Some(j) = self
             .jobs
             .iter_mut()
-            .find(|j| j.id == id && j.state == State::Sending)
+            .find(|j| j.id == id && j.state == State::Sending && !j.stop.asked())
         {
             j.set(
                 if !sent {
@@ -209,5 +231,6 @@ impl Queue {
                 now,
             );
         }
+        self.jobs.retain(|j| !j.stop.asked());
     }
 }

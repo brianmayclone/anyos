@@ -57,6 +57,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The shell in anyOS Studio starts every line at the left again, also for pipelines and error messages (#2849).
 
+### USB
+
+- A printer at a USB 3 controller that takes a rest, for example without paper, goes on where it stopped, for up to 15 minutes. Before, it was given up after a second until it was plugged in again. The job can be cancelled meanwhile. Tested with an imitated printer (#2808).
+
 ## 0.6.10009 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).
