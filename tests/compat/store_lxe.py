@@ -116,6 +116,9 @@ def icon_retry(guest, click, mouse, variant):
                 if line.startswith("com.kolloware.wechange\t")]
         check(len(rows) == 1 and "/de-DE/" in rows[0][1], "expected only a German icon")
 
+    def pencil_pixels(data):
+        return sum(r > 190 and g > 155 and b < 110 for r, g, b in data)
+
     def capture(name):
         guest.screenshot(name)
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
@@ -134,7 +137,7 @@ def icon_retry(guest, click, mouse, variant):
                 if colored > 150:
                     check(sum(min(rgb) > 245 for rgb in data) > 1200, "missing white icon background")
             elif variant == "debian-retry":
-                colored = sum(r > 190 and g > 155 and b < 110 for r, g, b in data)
+                colored = pencil_pixels(data)
             else:
                 colored = sum(b > r + 40 and b > g + 25 for r, g, b in data)
             return title.tobytes(), colored
@@ -155,6 +158,20 @@ def icon_retry(guest, click, mouse, variant):
         current, colored = capture("reconnected")
         check(current == title, "search result changed during icon retry")
         if colored > 150:
+            if variant == "debian-retry":
+                # A painted focus outline alone does not prove that the row
+                # still receives Enter. Check the larger icon on the detail page.
+                offset = guest.log.stat().st_size
+                guest.key("ret")
+                guest.screenshot("keyboard-detail")
+                path = guest.log.with_name(f"{guest.log.stem}-keyboard-detail.png")
+                with Image.open(path) as image:
+                    icon = image.crop((243, 115, 347, 219)).convert("RGB")
+                    data = icon.get_flattened_data() if hasattr(icon, "get_flattened_data") else icon.getdata()
+                    check(pencil_pixels(data) > 600, "Enter did not open Mousepad details")
+                with guest.log.open("rb") as log:
+                    log.seek(offset)
+                    check(b"spawn: '/System/bin/lxe'" not in log.read(), "Enter started LXE")
             print(f"PASS {query} icon appeared in the same row after reconnecting")
             return
     raise TimeoutError(f"{query} icon did not appear after reconnecting")
