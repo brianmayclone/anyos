@@ -109,8 +109,18 @@ python3 tests/compat/xhci_hub.py --output build/usb-nested --ethernet --nested -
   --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf
 ```
 
+Für einen Vergleich mit einer echten ISO-Installation und persönlichem Erstkonto
+`--image INSTALLATION.qcow2` verwenden. Der Test erzeugt darauf eine temporäre
+Wegwerfkopie und erwartet die Anmeldung mit UID 1000. Der Test bestätigt die
+Kontoauswahl mit der Eingabetaste und gibt kein Kennwort ein. Eine Anmeldung
+an einem kennwortgeschützten Erstkonto ist damit nicht belegt.
+Der Test verwendet den installierten Kernel. Die Optionen `--root`, `--kernel` und `--base` sind
+dabei ausgeschlossen. Läufe auf der gemeinsamen Basis dienen der Kerneldiagnose.
+
 Für jeden Lauf einen neuen Ausgabeordner verwenden. Mit `--kernel` ersetzt der
-Test den Kernel nur im Overlay. `--direct` prüft die Geräte ohne Hub.
+Test beide Kernelkopien im privaten Overlay auf der EFI- und der Datenpartition.
+Nach dem Lauf bleiben die Protokolle im Ausgabeordner. Die temporäre Testplatte
+wird auch bei einem Testfehler entfernt. `--direct` prüft die Geräte ohne Hub.
 `--at-boot` verbindet sie schon vor dem Start. `--nested` verwendet zwei Hubs.
 `--ethernet` prüft die Anmeldung und Entfernung des USB-Netzwerkadapters
 ohne Netzwerkverkehr. QEMUs `usb-hub` arbeitet mit 12 Mbit/s. SuperSpeed,

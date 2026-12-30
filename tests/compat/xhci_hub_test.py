@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+"""Replay guest address assignments without launching QEMU."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import xhci_hub as hub
+
+
+class HubAddresses(unittest.TestCase):
+    def replay(self, addresses, dual=False):
+        args = SimpleNamespace(dual_xhci=dual, direct=False, nested=not dual,
+                               ethernet=False, at_boot=False)
+        with patch.object(hub, "attach", side_effect=addresses), patch.object(hub, "detach"), \
+                patch.object(hub, "input_check"), patch.object(hub, "check_desktop"):
+            hub.exercise(args, None, None)
+
+    def test_only_detached_addresses_can_be_reused(self):
+        self.replay([1, 2, 3, 4, 3, 4, 1, 2, 3, 4])
+        self.replay([1, 2, 3, 4, 1, 3], dual=True)
+
+    def test_nested_hubs_and_children_share_one_address_space(self):
+        for index in (2, 4, 8):
+            ids = [1, 2, 3, 4, 3, 4, 1, 2, 3, 4]
+            ids[index] = 2
+            with self.subTest(index=index), self.assertRaisesRegex(RuntimeError, "duplicate device"):
+                self.replay(ids)
+
+    def test_reconnected_dock_cannot_shadow_the_other_controller(self):
+        for pair in ([2, 3], [1, 4], [1, 1]):
+            with self.subTest(pair=pair), self.assertRaisesRegex(RuntimeError, "duplicate device"):
+                self.replay([1, 2, 3, 4, *pair], dual=True)
+
+
+class HubInput(unittest.TestCase):
+    REGISTER = b"[USB-HID] registered Keyboard (addr=1, ep=0x81, Xhci)\n"
+    REPORT = b"[USB-HID] dev 1 (Keyboard) data: n=8\n"
+    REMOVE = b"USB: removed device 1 (port 5, 0627:0001)\n"
+
+    def replay(self, keyboard):
+        guest, qmp = Mock(), Mock()
+        qmp.command.return_value = [{"name": "QEMU HID Mouse", "current": True}]
+        guest.wait.side_effect = [b"", b"[cursor-hb] virt=(0,0)", b""]
+        guest.log.read_bytes.return_value = (keyboard
+            + b"[USB-HID] registered Mouse (addr=2, ep=0x81, Xhci)\n"
+            + b"[USB-HID] dev 2 (Mouse) data: n=4\n")
+        hub.input_check(guest, qmp, 1, 2, 1)
+
+    def test_boot_reports_after_registration_survive_login(self):
+        self.replay(self.REGISTER + self.REPORT + b"USB: removed device 10 (port 2)\n")
+        self.replay(self.REGISTER + self.REPORT + self.REMOVE + self.REGISTER + self.REPORT)
+
+    def test_stale_or_incomplete_keyboard_report(self):
+        for log in (self.REGISTER + self.REPORT + self.REMOVE + self.REGISTER,
+                    self.REGISTER + self.REPORT + self.REMOVE,
+                    self.REGISTER + self.REPORT.replace(b"n=8", b"n=")):
+            with self.subTest(log=log), self.assertRaisesRegex(RuntimeError, "Keyboard"):
+                self.replay(log)
+
+
+if __name__ == "__main__":
+    unittest.main()

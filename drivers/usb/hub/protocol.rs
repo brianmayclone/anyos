@@ -19,6 +19,15 @@ pub(super) fn descriptor(speed: UsbSpeed, data: &[u8]) -> Option<(u8, u8, u8)> {
     {
         return None;
     }
+    if speed != UsbSpeed::Super {
+        // Require space for DeviceRemovable including bit zero. Some hubs
+        // declare only one byte for the trailing legacy PortPwrCtrlMask.
+        // We use neither map and request only the eight-byte prefix.
+        let removable_bytes = 1 + data[2] / 8;
+        if data[0] < 7 + removable_bytes + 1 {
+            return None;
+        }
+    }
     Some((data[2], data[5], (data[3] >> 5) & 3))
 }
 
@@ -30,12 +39,23 @@ pub(super) fn downstream(speed: UsbSpeed, status: u16) -> Option<UsbSpeed> {
     // SuperSpeed hubs expose a separate USB 2 companion. Bit 9 is
     // power on this side, not a Low-Speed indication.
     if speed == UsbSpeed::Super {
-        return Some(UsbSpeed::Super);
+        // USB 3 wPortStatus (Table 10-10). Only U0 and its two shallow
+        // low-power states allow traffic without an explicit resume.
+        let powered = status & 0x0200 != 0;
+        let link = (status >> 5) & 0xf;
+        return (powered && link <= 2).then_some(UsbSpeed::Super);
+    }
+    // USB 2 wPortStatus uses bit 8 for power. A suspended port or
+    // a port in test mode cannot serve normal control transfers.
+    let powered = status & 0x0100 != 0;
+    let suspended_or_testing = status & (0x0004 | 0x0800) != 0;
+    if !powered || suspended_or_testing {
+        return None;
     }
     match (status >> 9) & 3 {
         0 => Some(UsbSpeed::Full),
         1 => Some(UsbSpeed::Low),
-        2 => Some(UsbSpeed::High),
+        2 if speed == UsbSpeed::High => Some(UsbSpeed::High),
         _ => None,
     }
 }

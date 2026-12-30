@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 11 · VM 54 · Host 77 · Unknown 166
+Hardware 11 · VM 55 · Host 77 · Unknown 165
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -3141,7 +3141,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [USB Human Interface Devices](#driver-usb-hid) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [USB Mass Storage](#driver-usb-storage) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB Video Class](#driver-usb-uvc) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
-| [USB hub](#driver-usb-hub) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
+| [USB hub](#driver-usb-hub) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB media mode inventory](#driver-usb-media) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
 | [USB printer inventory](#driver-usb-printer) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB-C connector inventory](#driver-usb-type-c) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
@@ -3298,11 +3298,12 @@ On-demand capture on xHCI from bulk cameras and from isochronous high-speed came
 <a id="driver-usb-hub"></a>
 ### USB hub
 
-Power, port reset and downstream enumeration.
+Power, port reset and downstream enumeration. USB 2 hub descriptors must declare space for the removable bitmap and at least one legacy power mask byte. Host tests include a captured eight-port Full Speed prefix declaring ten bytes. USB 2 ports require power and reject suspend and test mode after reset. Only high-speed hubs may report a high-speed child. Host tests check all four USB 2 speed encodings and all 16 SuperSpeed link-state values with and without power. After reset only powered, connected and enabled SuperSpeed ports in U0, U1 or U2 without overcurrent are accepted. Host replays check final guest diagnostics and reject duplicate addresses across connected hubs and children, including after reconnect on a second controller. The first input check requires a positive HID report size after the latest registration with no subsequent removal. A simulated overlay setup checks both kernel destinations and cleanup on failure. A synthetic qcow2 fixture checks the separate installed-image path with personal account selection. No login or guest runtime is inferred from this fixture. A technical root guest on clean a71286e53c96 with the combined PCI hotplug kernel passed three keyboard and mouse cycles through two nested eight-port Full Speed hubs (0409:55AA), with child-first removal of both trees and a responsive desktop afterwards. On the same build with one hub per xHCI controller, the launcher opened and the pointer moved before and after reconnecting the keyboard hub on the same port. Each child was removed before its hub. No physical SuperSpeed hub or high-speed transaction translator was tested here (#1927).
 
 - **Class codes** `09`
 - **License** MIT
 - **Source** [drivers/usb/hub.rs](../drivers/usb/hub.rs)
+- **Evidence** [drivers/usb/hub/protocol.rs](../drivers/usb/hub/protocol.rs), [tests/drivers/usb_hub.rs](../tests/drivers/usb_hub.rs), [tests/compat/xhci_hub.py](../tests/compat/xhci_hub.py), [tests/compat/xhci_hub_test.py](../tests/compat/xhci_hub_test.py)
 
 <a id="driver-usb-media"></a>
 ### USB media mode inventory

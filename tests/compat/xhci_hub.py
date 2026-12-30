@@ -12,7 +12,7 @@ import time
 from common_base import DISK, ROOT, overlay
 from linux_gui import boot
 from overlay_files import inject_esp_kernel
-from run import check
+from run import check, guest_diagnostics
 
 
 class Qmp:
@@ -93,8 +93,15 @@ def input_check(guest, qmp, keyboard, mouse, step):
     if step == 1:
         log = guest.log.read_bytes()
         for address, kind in [(keyboard, "Keyboard"), (mouse, "Mouse")]:
-            check(f"[USB-HID] dev {address} ({kind}) data: n=".encode() in log,
-                  f"missing {kind} input report from {address}")
+            # Boot devices may exhaust their two debug reports during login.
+            # Count those, but never a report from a previous use of the address.
+            registration = f"[USB-HID] registered {kind} (addr={address},".encode()
+            _, found, current = log.rpartition(registration)
+            removed = f"USB: removed device {address} (port ".encode()
+            report = f"[USB-HID] dev {address} ({kind}) data: n=".encode()
+            check(found and removed not in current
+                  and re.search(re.escape(report) + rb"[1-9]\d*\r?\n", current),
+                  f"missing current {kind} input report from {address}")
     print(f"PASS HID cycle {step}: launcher opened and pointer moved", flush=True)
 
 
@@ -109,6 +116,19 @@ def topology(args):
     return hubs, devices
 
 
+def check_desktop(guest):
+    guest.open_terminal()
+    data = guest.log.read_bytes()
+    errors = guest_diagnostics(data)
+    check(not errors, f"guest diagnostics during hotplug: {errors}")
+    check(not re.search(rb"Thread Crash Report|panicked at kernel/src/", data),
+          "guest failure during hotplug")
+
+
+def check_addresses(ids):
+    check(len(set(ids)) == len(ids), f"duplicate device addresses {ids}")
+
+
 def exercise(args, guest, qmp):
     if args.dual_xhci:
         # Same route and hardware slot numbers on independent controllers.
@@ -116,22 +136,23 @@ def exercise(args, guest, qmp):
         second = attach(guest, qmp, "right", "usb-hub", "1", bus="usby.0")
         keyboard = attach(guest, qmp, "kbd", "usb-kbd", "1.1")
         mouse = attach(guest, qmp, "mouse", "usb-mouse", "1.1", bus="usby.0")
-        check(len({first, second, keyboard, mouse}) == 4, "overlapping bus keys")
+        check_addresses([first, second, keyboard, mouse])
         input_check(guest, qmp, keyboard, mouse, 1)
         detach(guest, qmp, "left", [keyboard, first])
         first = attach(guest, qmp, "left", "usb-hub", "1")
         keyboard = attach(guest, qmp, "kbd", "usb-kbd", "1.1")
+        check_addresses([first, second, keyboard, mouse])
         input_check(guest, qmp, keyboard, mouse, 2)
         detach(guest, qmp, "right", [mouse, second])
         detach(guest, qmp, "left", [keyboard, first])
-        guest.open_terminal()
+        check_desktop(guest)
         print("PASS independent xHCI controllers and same-port dock reconnect")
         return
     hubs, devices = topology(args)
 
-    def attach_all(entries, cold=False):
+    def attach_all(entries, cold=False, live=()):
         ids = [attach(guest, qmp, *entry, cold=cold) for entry in entries]
-        check(len(set(ids)) == len(ids), f"duplicate device addresses {ids}")
+        check_addresses([*live, *ids])
         return ids
 
     def unplug(ids):
@@ -144,32 +165,32 @@ def exercise(args, guest, qmp):
     if args.at_boot:
         guest.offset = 0
     parents = attach_all(hubs, args.at_boot)
-    ids = attach_all(devices, args.at_boot)
+    ids = attach_all(devices, args.at_boot, live=parents)
     input_check(guest, qmp, *ids[:2], 1)
     unplug(ids)
-    ids = attach_all(devices)
+    ids = attach_all(devices, live=parents)
     input_check(guest, qmp, *ids[:2], 2)
     if args.direct:
         unplug(ids)
     else:
         remove_tree(ids, parents)
         parents = attach_all(hubs)
-        ids = attach_all(devices)
+        ids = attach_all(devices, live=parents)
         input_check(guest, qmp, *ids[:2], 3)
         remove_tree(ids, parents)
     if args.ethernet:
         check(guest.log.read_bytes().count(b"USB Ethernet removed (addr=") == (2 if args.direct else 3),
               "USB Ethernet removal count")
-    guest.open_terminal()
-    check(not re.search(rb"KERNEL PANIC|Thread Crash Report|panicked at kernel/src/", guest.log.read_bytes()),
-          "guest failure during hotplug")
+    check_desktop(guest)
     print("PASS xHCI hotplug and post-removal desktop response")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, default=ROOT / "current")
-    parser.add_argument("--kernel", type=Path, help="override kernel ELF in the overlay ESP only")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--base", type=Path, help="published kernel test baseline")
+    source.add_argument("--image", type=Path, help="installed qcow2 with the first personal account and stock kernel")
+    parser.add_argument("--kernel", type=Path, help="replace both kernel copies in the temporary overlay")
     parser.add_argument("--output", type=Path, required=True)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--dual-xhci", action="store_true", help="attach hubs on two xHCI controllers")
@@ -183,21 +204,35 @@ def main():
     args = parser.parse_args()
     if args.dual_xhci and (args.at_boot or args.ethernet):
         parser.error("--dual-xhci uses a fixed hotplug fixture")
+    if args.image and (args.root or args.kernel):
+        parser.error("--image uses the installed kernel and personal account")
     args.usb_hotplug = True
+    args.adjust_qemu = lambda cmd: cmd + ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
     if args.at_boot:
         hubs, devices = topology(args)
         args.usb_boot_devices = hubs + devices
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
-    base = args.base.resolve(strict=True)
-    disk = args.output / "guest.qcow2"
-    overlay(base, disk, [])
-    if args.kernel:
-        flat = args.output / "kernel.bin"
-        subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
-        inject_esp_kernel(base / DISK, disk, flat)
-    with tempfile.TemporaryDirectory() as work:
-        path = str(Path(work) / "qmp")
+    # Keep the monitor socket short even with a long output directory.
+    with tempfile.TemporaryDirectory(dir=args.output) as work, tempfile.TemporaryDirectory() as sockets:
+        disk = Path(work) / "guest.qcow2"
+        if args.image:
+            image = args.image.resolve(strict=True)
+            check(image.is_file(), "expected an installed qcow2 file")
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                            "-b", image, disk], check=True)
+            print("Installed kernel, personal account (UID 1000)", flush=True)
+        else:
+            base = (args.base or ROOT / "current").resolve(strict=True)
+            if args.kernel:
+                flat = Path(work) / "kernel.bin"
+                subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+                overlay(base, disk, [(flat, "/System/kernel.bin")])
+                inject_esp_kernel(base / DISK, disk, flat)
+            else:
+                overlay(base, disk, [])
+            print("Kernel diagnostic on published baseline", flush=True)
+        path = str(Path(sockets) / "qmp")
         with boot(args, disk, fresh=True, standard_user=not args.root, qmp=path, cpus=2) as guest, \
                 socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(10)
