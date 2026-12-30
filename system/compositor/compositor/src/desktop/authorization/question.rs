@@ -163,7 +163,8 @@ impl Question {
             _ => "",
         };
         let who = if app.is_empty() { String::from(tr("An unknown program", "Ein unbekanntes Programm")) } else { quoted(app) };
-        // LXE puts what it does before the names, and how many more there are after them.
+        // LXE sends "local deb" for a file, without a package name.
+        // For APT it sends the action, the names and a count of any remaining packages.
         let linux = matches!(prompt.action, Action::LinuxPackages | Action::LinuxSetup);
         let local = linux && prompt.subject() == "local deb";
         let (deed, names) = if local {
