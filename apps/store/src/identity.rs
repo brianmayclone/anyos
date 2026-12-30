@@ -46,7 +46,9 @@ fn product(platform: Platform, id: &str) -> Option<(&'static str, &'static str)>
         | (Mac, "org.inkscape.Inkscape") => ("inkscape", "graphics"),
         (Linux, "keepassxc") | (Mac, "org.keepassxc.keepassxc") => ("keepassxc", "security"),
         (Linux, "libreoffice") | (Mac, "org.libreoffice.script") => ("libreoffice", "office"),
-        (Linux, "musescore3") | (Mac, "org.musescore.MuseScore") => ("musescore", "audio"),
+        (Linux, "musescore3")
+        | (Mac, "org.musescore.MuseScore")
+        | (Windows, "XPDCPBGJZMQFVH") => ("musescore", "audio"),
         (Linux, "obs-studio")
         | (Mac, "com.obsproject.obs-studio")
         | (Windows, "XPFFH613W8V6LV") => ("obs-studio", "media"),
@@ -297,6 +299,10 @@ mod tests {
         assert_eq!(lookup(Windows, "XPFFH613W8V6LV"), Some("obs-studio"));
         assert_eq!(category(Windows, "XPFFH613W8V6LV"), Some("media"));
         assert_eq!(lookup(Windows, "OBS Studio"), None);
+        assert_eq!(lookup(Windows, "XPDCPBGJZMQFVH"), Some("musescore"));
+        assert_eq!(category(Windows, "XPDCPBGJZMQFVH"), Some("audio"));
+        assert_eq!(lookup(Windows, "MuseScore 4"), None);
+        assert_eq!(lookup(Android, "XPDCPBGJZMQFVH"), None);
         assert_eq!(lookup(Windows, "XP8LFCZM790F6B"), None);
         assert_ne!(
             lookup(Windows, "XP8K0J757HHRDW"),

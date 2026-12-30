@@ -65,16 +65,17 @@ pub(super) fn cards(
         let bw = ui::measure_text(hint, 1, 11).0 + 16;
         let available = w - 91;
         let next = if recommended { bw + 8 } else { 0 };
-        let desc = if recommended {
-            download
+        let mut desc = if recommended {
+            download.clone()
+        } else if download.is_empty() {
+            String::from(hint)
         } else {
-            [hint, &download]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
+            format!("{hint} · {download}")
         };
-        let below = ui::measure_text(&desc, 0, 12).0 + next > available;
+        let below = !download.is_empty() && ui::measure_text(&desc, 0, 12).0 + next > available;
+        if below {
+            desc = download;
+        }
         let extra = (u32::from(!status.is_empty()) + u32::from(below)) * 20;
         let height = 76 + extra;
         let bg = if selected {
@@ -126,17 +127,22 @@ pub(super) fn cards(
             label.set_size(bw, 20);
             label.set_text_align(ui::TEXT_ALIGN_CENTER);
             view.add(&label);
+        } else if below {
+            view.add(&text(hint, tx, base, available, 12, tc.text_secondary, false));
         }
-        let (dx, dy) = if below { (0, 20) } else { (next, 0) };
-        view.add(&text(
-            &fit(&desc, available - dx, 12),
-            tx + dx as i32,
-            base + dy,
-            available - dx,
-            12,
-            tc.text_secondary,
-            false,
-        ));
+        let dy = if below { 20 } else { 0 };
+        if !desc.is_empty() {
+            let dx = if below { 0 } else { next };
+            view.add(&text(
+                &fit(&desc, available - dx, 12),
+                tx + dx as i32,
+                base + dy,
+                available - dx,
+                12,
+                tc.text_secondary,
+                false,
+            ));
+        }
         if !status.is_empty() {
             view.add(&text(
                 status,
