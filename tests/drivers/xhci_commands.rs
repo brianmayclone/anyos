@@ -261,3 +261,18 @@ fn an_abandoned_deadline_never_applies_to_the_next_command() {
     table.finish(reused);
     assert!(!table.abandoned_timeout(|| 20000, 5000));
 }
+
+#[test]
+fn command_entry_alone_does_not_confirm_the_addressed_slot() {
+    for owner in [0, 23] {
+        let mut table = Commands::default();
+        for returned in [6, 0, 7] {
+            let ticket = table.expect(RING, owner).unwrap();
+            table.complete(RING, SUCCESS, returned);
+            let answer = table.finish(ticket).unwrap();
+            assert_eq!(answer.confirmed_slot(Some(7)).ok(), (returned == 7).then_some(7));
+            assert_eq!(answer.confirmed_slot(None).ok(), (returned != 0).then_some(returned));
+            assert!(answer.confirmed_slot(Some(0)).is_err());
+        }
+    }
+}

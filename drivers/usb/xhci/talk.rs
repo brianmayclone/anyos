@@ -247,7 +247,7 @@ impl XhciController {
             crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, answer.code);
             return Err(COMMAND_REFUSED);
         }
-        Ok(answer.slot)
+        answer.confirmed_slot((kind != TRB_ENABLE_SLOT).then_some(id as u8))
     }
 
     /// Handle what the controller reports until `done`. False after `limit`.
