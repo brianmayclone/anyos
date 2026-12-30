@@ -768,8 +768,10 @@ int wxe_browser_class(const void *id);
 uint32_t wxe_browser_factory(const void *iid, void **out);
 int wxe_debug_event_class(const void *id);
 uint32_t wxe_debug_event_factory(const void *iid, void **out);
-uint32_t WIN(CoGetClassObject, 20)
-CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
+// CoCreateInstance asks for a factory here. Keep the requested object IID
+// separately for diagnostics when the lookup fails before creation.
+static uint32_t class_object(const Guid *id, uint32_t context, void *server, const Guid *iid,
+                             void **out, const Guid *requested) {
     if (!out)
         return BAD_PTR;
     *out = NULL;
@@ -832,7 +834,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
 #ifndef _M_IX86
     if (!match && !(context & INPROC_SERVER)) {
         if (hr == (uint32_t)CLASS_NOT_REG) hr = remote_class(id, iid, out);
-        if (hr == (uint32_t)CLASS_NOT_REG) com_log("class", id, "is not registered, context", context);
+        if (hr == (uint32_t)CLASS_NOT_REG) com_missing(id, requested, context);
         return hr;
     }
 #endif
@@ -920,7 +922,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     }
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG)
-        com_log("class", id, "is not registered, context", context);
+        com_missing(id, requested, context);
     if (!match)
         return hr;
     Object *object = match->object;
@@ -934,6 +936,11 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     return hr;
 }
 
+uint32_t WIN(CoGetClassObject, 20)
+CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
+    return class_object(id, context, server, iid, out, iid);
+}
+
 uint32_t WIN(CoCreateInstance, 20)
 CoCreateInstance(const Guid *id, void *outer, uint32_t context, const Guid *iid, void **out) {
     static const Guid factory = {{1, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
@@ -943,7 +950,7 @@ CoCreateInstance(const Guid *id, void *outer, uint32_t context, const Guid *iid,
     if (!iid)
         return INVALID_ARG;
     void *result = NULL;
-    uint32_t hr = CoGetClassObject(id, context, NULL, &factory, &result);
+    uint32_t hr = class_object(id, context, NULL, &factory, &result, iid);
     if (hr)
         return hr;
     if (!result)
