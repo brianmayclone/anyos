@@ -192,6 +192,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - MXE lets toolkit applications select and clear the key window (#2922).
 - AppKit uses the existing scalable font for legacy screen font requests (#2923).
 - MXE keeps the main window separate from keyboard focus when hiding and restoring windows (#2926).
+- MXE now measures individual glyph advances in Mac fonts using CoreText (#2927).
 - Mac apps using legacy WebKit views can connect their frame load delegates during startup. Embedded pages remain unsupported (#2924).
 - Mac apps using the older file manager API can list the immediate contents of a directory (#2929).
 - AppKit exposes dynamic light and dark colours through the System colour list (#2907).

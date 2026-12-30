@@ -214,6 +214,17 @@ SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) S
 - (CGFloat)capHeight { return CTFontGetCapHeight(F); } - (CGFloat)xHeight { return CTFontGetXHeight(F); } - (CGFloat)underlinePosition { return CTFontGetUnderlinePosition(F); } - (CGFloat)underlineThickness { return CTFontGetUnderlineThickness(F); } - (CGFloat)italicAngle { return CTFontGetSlantAngle(F); }
 - (NSFontDescriptor *)fontDescriptor { return [(id)CTFontCopyFontDescriptor(F) autorelease]; }
 - (NSRect)boundingRectForFont { return CTFontGetBoundingBox(F); }
+- (NSSize)advancementForCGGlyph:(CGGlyph)glyph {
+  if (glyph >= CTFontGetGlyphCount(F)) return NSZeroSize;
+  CGSize advance = CGSizeZero;
+  CTFontGetAdvancesForGlyphs(F, kCTFontOrientationHorizontal, &glyph, &advance, 1);
+  return advance;
+}
+- (NSSize)advancementForGlyph:(NSGlyph)glyph {
+  // Check legacy glyphs before narrowing to the 16-bit Core Graphics type.
+  if (glyph == NSNullGlyph || glyph > UINT16_MAX) return NSZeroSize;
+  return [self advancementForCGGlyph:(CGGlyph)glyph];
+}
 - (NSSize)maximumAdvancement { CGGlyph g = 0; UniChar w = 'W'; CTFontGetGlyphsForCharacters(F, &w, &g, 1); CGSize a; CTFontGetAdvancesForGlyphs(F, 0, &g, &a, 1); return [self isFixedPitch] ? NSMakeSize(a.width, 0) : NSMakeSize(CTFontGetBoundingBox(F).size.width, 0); }
 - (BOOL)isFixedPitch { return (CTFontGetSymbolicTraits(F) & kCTFontTraitMonoSpace) != 0; }
 - (void)set { }

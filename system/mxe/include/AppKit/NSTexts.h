@@ -27,7 +27,6 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @property (copy, nullable) NSColor *foregroundColor;
 - (void)addLayoutManager:(NSLayoutManager *)m; - (void)removeLayoutManager:(NSLayoutManager *)m;
 @end
-typedef uint32_t NSGlyph;
 @protocol NSGlyphStorage <NSObject>
 @property (readonly) NSAttributedString *attributedString;
 @property (readonly) NSUInteger layoutOptions;

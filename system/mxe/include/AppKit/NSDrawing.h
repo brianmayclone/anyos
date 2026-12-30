@@ -140,6 +140,8 @@ APPKIT_EXTERN const NSFontWeight NSFontWeightUltraLight, NSFontWeightThin, NSFon
 /* CoreText implements the class, a CTFontRef is an NSFont. */
 @interface NSFont : NSObject <NSCopying>
 @end
+typedef uint32_t NSGlyph;
+enum { NSNullGlyph = 0, NSControlGlyph = 0x00ffffff };
 typedef NS_ENUM(NSUInteger, NSFontRenderingMode) {
     NSFontDefaultRenderingMode = 0,
     NSFontAntialiasedRenderingMode = 1,
@@ -171,6 +173,8 @@ typedef NS_ENUM(NSUInteger, NSFontRenderingMode) {
 @property (readonly) CGFloat pointSize, ascender, descender, leading, capHeight, xHeight, underlinePosition, underlineThickness, italicAngle;
 @property (readonly, strong) NSFontDescriptor *fontDescriptor;
 @property (readonly) NSSize maximumAdvancement;
+- (NSSize)advancementForGlyph:(NSGlyph)glyph;
+- (NSSize)advancementForCGGlyph:(CGGlyph)glyph;
 @property (readonly) NSRect boundingRectForFont;
 @property (readonly, getter=isFixedPitch) BOOL fixedPitch;
 - (void)set;

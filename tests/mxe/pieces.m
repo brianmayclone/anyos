@@ -284,6 +284,25 @@ int main(void) {
             CHECK(face.ascender > 0 && face.descender <= 0 && face.maximumAdvancement.width > 0);
         }
         CHECK([baseFont screenFontWithRenderingMode:NSFontAntialiasedRenderingMode] == baseFont.printerFont);
+        UniChar chars[] = {'W', ' '};
+        CGGlyph glyphs[2] = {0};
+        CTFontRef textFont = (__bridge CTFontRef)baseFont;
+        CHECK(CTFontGetGlyphsForCharacters(textFont, chars, glyphs, 2));
+        for (int i = 0; i < 2; ++i) {
+            CGSize expected = CGSizeZero;
+            CTFontGetAdvancesForGlyphs(textFont, kCTFontOrientationHorizontal, glyphs + i, &expected, 1);
+            CHECK(expected.width > 0 && NSEqualSizes([baseFont advancementForGlyph:glyphs[i]], expected));
+            CHECK(NSEqualSizes([baseFont advancementForCGGlyph:glyphs[i]], expected));
+        }
+        CGGlyph missingGlyph = 0;
+        CGSize missingAdvance = CGSizeZero;
+        CTFontGetAdvancesForGlyphs(textFont, kCTFontOrientationHorizontal, &missingGlyph, &missingAdvance, 1);
+        CHECK(NSEqualSizes([baseFont advancementForCGGlyph:0], missingAdvance));
+        CHECK(baseFont.renderingMode == NSFontAntialiasedRenderingMode);
+        CHECK(NSEqualSizes([baseFont advancementForGlyph:NSNullGlyph], NSZeroSize));
+        CHECK(NSEqualSizes([baseFont advancementForGlyph:NSControlGlyph], NSZeroSize));
+        CHECK(NSEqualSizes([baseFont advancementForGlyph:0x10000u + glyphs[0]], NSZeroSize));
+        CHECK(NSEqualSizes([baseFont advancementForGlyph:(NSGlyph)CTFontGetGlyphCount(textFont)], NSZeroSize));
         CHECK(![baseFont screenFontWithRenderingMode:(NSFontRenderingMode)99]);
 
         char s[64]; CHECK(sprintf_l(s, (locale_t)&_c_locale, "%.1f", 2.5) == 3 && !strcmp(s, "2.5")); CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
