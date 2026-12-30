@@ -39,12 +39,16 @@ impl Host {
     pub(super) fn command(self, kind: u32, ctrl: u32, input: Option<Page>) -> ResultHC<u8> {
         let owner = crate::task::scheduler::current_tid();
         let ticket = self.with(|c| c.send(ctrl | kind << 10, input.as_ref().map_or(0, |p| p.0), owner))?;
+        self.wait_command(ticket, kind, ctrl >> 24)
+    }
+
+    pub(super) fn wait_command(self, ticket: commands::Ticket, kind: u32, slot: u32) -> ResultHC<u8> {
         let mut wait = Wait::new();
         loop {
             let answer = self.with(|c| {
                 c.attend()?;
                 if c.commands.answered(ticket) {
-                    return c.answer(ticket, kind, ctrl >> 24).map(Some);
+                    return c.answer(ticket, kind, slot).map(Some);
                 }
                 if wait.passed(COMMAND_MS) {
                     c.take_back(COMMAND_MS);
@@ -182,14 +186,16 @@ impl Device {
     /// Nobody finds the device from now on. Its memory is free once the
     /// controller confirmed that it is done with it.
     pub(super) fn give_up(self) {
-        if self.with(|ctrl, idx| ctrl.begin_disable(idx)).is_err() {
-            return;
-        }
+        let _ = self.with(|ctrl, idx| ctrl.begin_disable(idx));
+        self.wait_disabled();
+    }
+
+    /// Another thread can hide the address before DMA has stopped.
+    pub(super) fn wait_disabled(self) {
         let wait = Wait::new();
         while let Ok(true) = self.host.with(|ctrl| {
             ctrl.attend()?;
-            ctrl.collect_disabled()?;
-            Ok(ctrl.slots.iter().any(|s| s.attachment == self.attachment))
+            ctrl.pending_disable(self.attachment)
         }) {
             wait.rest();
         }

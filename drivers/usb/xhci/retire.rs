@@ -30,6 +30,11 @@ impl XhciController {
         Ok(())
     }
 
+    pub(super) fn pending_disable(&mut self, attachment: u64) -> ResultHC<bool> {
+        self.collect_disabled()?;
+        Ok(self.slots.iter().any(|s| s.attachment == attachment && s.disabling.is_some()))
+    }
+
     /// The caller, a port poll or a new attachment can collect the answer.
     /// The event handler itself may be inside a transfer using a slot index.
     pub(super) fn collect_disabled(&mut self) -> ResultHC<()> {

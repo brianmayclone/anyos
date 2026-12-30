@@ -31,6 +31,7 @@ const TRB_DISABLE_SLOT: u32 = 10;
 const CC_SUCCESS: u8 = 1;
 
 struct Slot {
+    attachment: u64,
     id: u8,
     addr: u8,
     disabling: Option<(commands::Ticket, talk::Wait)>,
@@ -63,6 +64,7 @@ impl XhciController {
             .iter()
             .map(|&id| Slot {
                 id,
+                attachment: 100 + u64::from(id),
                 addr: id + 20,
                 disabling: None,
             })
@@ -209,4 +211,18 @@ fn synchronous_disable_requires_the_same_slot() {
             assert_eq!(ctrl.slots[0].addr, 0);
         }
     }
+}
+
+#[test]
+fn hidden_address_does_not_end_dma_for_a_concurrent_caller() {
+    let mut ctrl = XhciController::new(&[5, 6]);
+    ctrl.begin_disable(0).unwrap();
+    assert_eq!(ctrl.slots[0].addr, 0);
+    assert_eq!(ctrl.pending_disable(105), Ok(true));
+    assert_eq!(ctrl.pending_disable(106), Ok(false));
+    ctrl.begin_disable(1).unwrap();
+    ctrl.reply(0);
+    assert_eq!(ctrl.pending_disable(105), Ok(false));
+    assert_eq!(ctrl.pending_disable(106), Ok(true));
+    assert_eq!(ctrl.dcbaa.0, [40]);
 }

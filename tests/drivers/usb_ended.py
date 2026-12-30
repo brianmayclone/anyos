@@ -20,7 +20,7 @@ sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
 from run import Guest
 from probe_disk import make_disk, probe_parser
 sys.path.append(str(REPO / "tests/drivers"))
-from bt_radio import (BULK, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, SET_CONFIG)
+from bt_radio import (BULK, CANCEL, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, RESET, SET_CONFIG)
 from fat_files import add, files
 from qmp_mouse import pointer
 import usb_camera
@@ -33,8 +33,9 @@ SLOW = .6
 
 
 class Printer:
-    def __init__(self, sock):
+    def __init__(self, sock, stall_log=None):
         self.sock, self.blocks, self.wrong = sock, 0, []
+        self.stall_log, self.pending = stall_log, None
 
     def send(self, kind, data, ident=0):
         self.sock.sendall(struct.pack("<IIQ" if kind else "<III", kind, len(data), ident) + data)
@@ -47,6 +48,8 @@ class Printer:
         self.send(EPS, kinds + bytes(64) + struct.pack("<32H", *packets))
 
     def message(self, kind, ident, data):
+        if self.stall_log and self.blocks == 1 and kind in (HELLO, RESET, SET_CONFIG):
+            self.wrong.append("printer restarted before the second block")
         if kind == HELLO:
             self.endpoints()
             self.send(CONNECT, bytes([2]) + DEVICE[4:7] + DEVICE[8:14])
@@ -57,13 +60,32 @@ class Printer:
             ep, req, bm, _, value, index, size = struct.unpack("<4B3H", data[:10])
             answer = {0x100: DEVICE, 0x200: SETUP}.get(value, b"")[:size] if (req, bm) == (6, 128) else b""
             self.send(CONTROL, struct.pack("<4B3H", ep, req, bm, 0, value, index, len(answer)) + answer, ident)
+        elif kind == CANCEL and ident == self.pending:
+            self.send(BULK, struct.pack("<BBHIH", self.endpoint, 1, 0, 0, 0), ident)
+            self.pending = None
         elif kind == BULK:
             block = data[10:]
             self.blocks += 1
             if len(block) != 4096 or len(set(block)) != 1:
                 self.wrong.append((len(block), sorted(set(block))[:4]))
+            if self.stall_log and self.blocks == 1:
+                # spoold may have started before login and tried an absent printer.
+                self.offset = self.stall_log.stat().st_size
+                self.pending, self.endpoint, self.first = ident, data[0], block[:1]
+                return
+            if self.stall_log and self.blocks == 2:
+                if self.pending is not None or self.endpoint != data[0] or self.first == block[:1]:
+                    self.wrong.append("expected cancellation followed by a new block on the same endpoint")
             time.sleep(SLOW)
             self.send(BULK, data[:1] + b"\0" + data[2:10], ident)
+
+    def check_recovery(self):
+        if self.blocks < 2 or self.pending is not None or self.wrong:
+            raise RuntimeError(f"printer failed to resume after cancellation: {self.wrong}")
+        results = re.findall(rb"NOT POSSIBLE|USED it", self.stall_log.read_bytes()[self.offset:])
+        if results[:2] != [b"NOT POSSIBLE", b"USED it"]:
+            raise RuntimeError(f"unexpected printer results after stall: {results[:2]}")
+        print("PASS printer timeout followed by a new block", flush=True)
 
 
 class Camera(usb_camera.Camera):
@@ -238,7 +260,10 @@ def main():
     parser = probe_parser(__doc__)
     parser.add_argument("device", choices=("printer", "camera", "stick"))
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--stall-printer", action="store_true", help="hold the first print block until cancelled")
     args = parser.parse_args()
+    if args.stall_printer and args.device != "printer":
+        parser.error("--stall-printer requires printer")
     work = Path(tempfile.mkdtemp(prefix=f"usb-ended-{args.device}-", dir=args.work))
     print("Logs in", work, flush=True)
     name = {"printer": "spoold", "camera": "latecam", "stick": "unused"}[args.device]
@@ -260,7 +285,10 @@ def main():
         else:
             listener.bind(f"{tmp}/device")
             listener.listen()
-            wire = Wire(listener, Printer if args.device == "printer" else Camera)
+            kind = Printer if args.device == "printer" else Camera
+            if args.stall_printer:
+                kind = lambda sock: Printer(sock, log)
+            wire = Wire(listener, kind)
             wire.start()
             extra = ["-chardev", f"socket,id=red,path={tmp}/device", "-device", "usb-redir,chardev=red,bus=usb.0"]
         vm = boot(args, disk, log, tmp, extra)
@@ -270,6 +298,9 @@ def main():
             guest = Guest(vm, monitor, log, False)
             guest.start_preview()
             guest.login(False)
+            if args.stall_printer:
+                guest.wait(rb"USED it", 15)
+                wire.device.check_recovery()
             if args.device == "camera":
                 with pointer(guest, f"{tmp}/qmp") as mouse:
                     good = rounds(args, guest, log, name, mouse)

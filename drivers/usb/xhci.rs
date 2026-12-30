@@ -12,6 +12,7 @@ pub(super) mod iso;
 pub(crate) mod lent;
 pub(crate) mod microphone;
 mod commands;
+mod endpoint;
 mod held;
 mod poll;
 mod question;
@@ -314,6 +315,7 @@ struct Ring {
     receive: Receive,
     /// Thread that waits for the end of a bulk transfer
     receiver: u32,
+    cancelling: bool,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
     video: Option<alloc::boxed::Box<camera::Packets>>,
@@ -330,6 +332,7 @@ impl Ring {
             stream_contexts: None,
             receive: Receive::Idle,
             receiver: 0,
+            cancelling: false,
             playback: None,
             capture: None,
             video: None,
@@ -909,7 +912,7 @@ fn poll_input(
     let ring = ctrl.slots[idx].endpoints[dci]
         .as_mut()
         .ok_or("xHCI: no endpoint")?;
-    if ring.capture.is_some() || ring.video.is_some() || ring.stream_contexts.is_some() {
+    if ring.cancelling || ring.capture.is_some() || ring.video.is_some() || ring.stream_contexts.is_some() {
         return Err("xHCI: private endpoint");
     }
     if ring.rx_page.is_none() {
@@ -984,7 +987,7 @@ pub fn bulk_transfer(
 /// Transfer between physical memory and a bulk endpoint without holding the
 /// controller meanwhile. A radio that writes its firmware and a slow drive
 /// need seconds, and the lock keeps interrupts of this processor off.
-/// After `limit` milliseconds without an end the device is given up.
+/// After `limit` milliseconds, cancel the transfer or retire the device.
 pub(crate) fn patient_transfer(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
     if len == 0 {
         return Ok(0);
@@ -1059,10 +1062,16 @@ impl talk::Device {
     fn part_end(self, dci: usize, limit: u64) -> ResultHC<usize> {
         let wait = talk::Wait::new();
         loop {
+            let mut resume_cancel = false;
             let got = self.with(|ctrl, idx| {
                 ctrl.attend()?;
                 let id = ctrl.slots[idx].id;
                 let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+                // A former owner may have left between Stop and Set Dequeue.
+                if ring.cancelling {
+                    resume_cancel = true;
+                    return Ok(None);
+                }
                 match ring.receive {
                     Receive::Ready(n) => {
                         ring.receive = Receive::Idle;
@@ -1081,14 +1090,19 @@ impl talk::Device {
                     }
                     _ => Ok(None),
                 }
-            })?;
-            if let Some(n) = got {
+            });
+            if got == Err(GONE) {
+                self.wait_disabled();
+            }
+            if let Some(n) = got? {
                 return Ok(n);
             }
-            // The controller may still use the memory. Take the device away.
-            if wait.passed(limit) {
-                crate::serial_println!("  xHCI: no answer from device {} for {} ms, given up", self.attachment, limit);
-                self.give_up();
+            if resume_cancel || wait.passed(limit) {
+                match self.cancel_bulk(dci) {
+                    Ok(Some(bytes)) => return Ok(bytes),
+                    Ok(None) => {}
+                    Err(_) => self.give_up(),
+                }
                 return Err("xHCI: completion timeout");
             }
             wait.rest();
@@ -1113,7 +1127,7 @@ pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
     let slot = &mut ctrl.slots[idx];
     let id = slot.id;
     let ring = slot.endpoints[dci].as_mut().ok_or("missing class OUT endpoint")?;
-    if ring.playback.is_some() || ring.stream_contexts.is_some()
+    if ring.cancelling || ring.playback.is_some() || ring.stream_contexts.is_some()
         || !matches!(ring.receive, Receive::Idle | Receive::Ready(_))
     {
         return Err("class OUT endpoint unavailable");
