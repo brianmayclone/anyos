@@ -130,6 +130,19 @@ mod tests {
     }
 
     #[test]
+    fn it_is_a_walk_away_from_the_start() {
+        for land in [0, 3, 7, 8] {
+            for seed in 100..160 {
+                let world = save(seed, land).world();
+                let lake = world.lake().expect("a place");
+                let far = crate::math::length([(lake[0] - world.start.0) as f32, 0.0, (lake[2] - world.start.1) as f32]);
+                std::println!("far {land} {far:.0}");
+                assert!((150.0..5000.0).contains(&far), "{seed} of land {land}: {far}");
+            }
+        }
+    }
+
+    #[test]
     fn it_keeps_away_from_what_people_made() {
         for land in [0, 3, 7, 8] {
             let mut first = save(5, land);
