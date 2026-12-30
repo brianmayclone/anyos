@@ -6,7 +6,7 @@ use load_progress::{Bar, LoadProgress, Stage, STEPS};
 #[test]
 fn follows_a_page_to_its_end_without_going_back() {
     let mut load = LoadProgress::default();
-    assert_eq!(load.follow(0, 1, Stage::Document(0)), Some(Bar::At(STEPS[0])));
+    assert_eq!(load.follow(0, 1, Stage::Document(0)), Some(Bar::Restart(STEPS[0])));
     assert_eq!(load.follow(10, 1, Stage::Document(0)), None);
     // A redirect starts a new connection.
     assert_eq!(load.follow(20, 1, Stage::Document(2)), Some(Bar::At(STEPS[2])));
@@ -72,4 +72,15 @@ fn replacing_a_load_resets_the_field_but_a_redirect_keeps_its_progress() {
     assert_eq!(load.follow(50, 2, Stage::Usable), Some(Bar::Full));
     // The full bar may still be moving when the next page starts.
     assert_eq!(load.follow(60, 3, Stage::Document(0)), Some(Bar::Restart(STEPS[0])));
+}
+
+#[test]
+fn an_instant_page_does_not_inherit_the_previous_completion_animation() {
+    let mut load = LoadProgress::default();
+    load.follow(0, 1, Stage::Parts(2));
+    load.follow(1, 1, Stage::Parts(1));
+    assert_eq!(load.follow(2, 1, Stage::Usable), Some(Bar::Full));
+    assert_eq!(load.follow(3, 2, Stage::Usable), None);
+    assert_eq!(load.follow(4, 3, Stage::Document(0)), Some(Bar::Restart(STEPS[0])));
+    assert_eq!(load.follow(5, 3, Stage::Document(0)), None);
 }

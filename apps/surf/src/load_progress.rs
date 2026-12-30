@@ -57,8 +57,9 @@ impl LoadProgress {
     /// Follow the page. Returns news for the bar.
     pub fn follow(&mut self, now: u32, navigation: u32, stage: Stage) -> Option<Bar> {
         let ends = matches!(stage, Stage::Rest | Stage::Usable | Stage::Failed);
-        let restart = self.navigation != navigation && self.value != 0;
-        if self.navigation != navigation {
+        // The field can still be gliding to Full across an instant page.
+        let restart = self.navigation != navigation;
+        if restart {
             let shown = self.value().is_some();
             *self = Self { navigation, running: !ends, changed_ms: now, ..Self::default() };
             if ends {
