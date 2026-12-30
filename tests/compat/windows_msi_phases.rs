@@ -11,6 +11,8 @@ enum Guard {
     None,
     Early,
     Pair,
+    Tied,
+    Ordered,
 }
 
 fn package(root: &Path, guard: Guard) -> Vec<u8> {
@@ -59,7 +61,7 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
         sequence.extend_from_slice(b"Prepare\t\t1002\r\nAmend\t\t1002\r\n");
         actions.push_str("Prepare\t65\tProbe\tPrepare\t\r\nAmend\t65\tProbe\tAmend\t\r\n");
     }
-    if matches!(guard, Guard::Early) {
+    if matches!(guard, Guard::Early | Guard::Tied | Guard::Ordered) {
         sequence.extend_from_slice(b"Prepare\t\t31\r\n");
         actions.push_str("Prepare\t1\tProbe\tPrepare\t\r\n");
     }
@@ -67,8 +69,13 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
         sequence.extend_from_slice(b"Optional\tPrivateFlag\t1501\r\n");
         actions.push_str("Optional\t3137\tProbe\tOptional\t\r\n");
     }
+    if matches!(guard, Guard::Tied | Guard::Ordered) {
+        let position = if matches!(guard, Guard::Tied) { 1501 } else { 1502 };
+        sequence.extend_from_slice(format!("Alternate\tOtherFlag\t{position}\r\n").as_bytes());
+        actions.push_str("Alternate\t3137\tProbe\tAlternate\t\r\n");
+    }
     for (name, order) in [
-        ("BeforeFolders", 1502),
+        ("BeforeFolders", 1503),
         ("BeforeFiles", 3999),
         ("AfterFiles", 4001),
         ("AfterRegistry", 5001),
@@ -198,6 +205,13 @@ fn deferred_private_guard_uses_the_last_post_cost_reply() {
     check_snapshot(Guard::Pair, "pair");
 }
 
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_private_guards_keep_table_slots_but_need_distinct_positions() {
+    check_snapshot(Guard::Tied, "tied");
+    check_snapshot(Guard::Ordered, "ordered");
+}
+
 fn check_snapshot(guard: Guard, label: &str) {
     let root = std::env::temp_dir().join(format!("wxe-worker-{label}-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
@@ -206,11 +220,25 @@ fn check_snapshot(guard: Guard, label: &str) {
     let base = drive.join("Program Files (x86)");
     std::fs::create_dir_all(&base).unwrap();
     let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
-    for (snapshot, active) in [
-        ("", None),
-        ("PrivateFlag\0\0", Some(false)),
-        ("PrivateFlag\0yes\0", Some(true)),
-    ] {
+    // A private override alone cannot resolve a tie for receipt replay.
+    // The ordered control uses the same replies and the same two DLLs.
+    let cases: &[(&str, Option<&[&str]>)] = if matches!(guard, Guard::Tied | Guard::Ordered) {
+        &[
+            ("PrivateFlag\0yes\0OtherFlag\0\0", Some(&["Optional"])),
+            ("PrivateFlag\0\0OtherFlag\0yes\0", Some(&["Alternate"])),
+            ("PrivateFlag\0yes\0OtherFlag\0yes\0", Some(&["Optional", "Alternate"])),
+            ("PrivateFlag\0\0OtherFlag\0\0", Some(&[])),
+            ("PrivateFlag\0yes\0", None),
+        ]
+    } else {
+        &[
+            ("", None),
+            ("PrivateFlag\0\0", Some(&[])),
+            ("PrivateFlag\0yes\0", Some(&["Optional"])),
+        ]
+    };
+    for &(snapshot, ordered) in cases {
+        let active = ordered.filter(|_| !matches!(guard, Guard::Tied));
         let mut reply = Vec::new();
         let mut expected = Vec::new();
         let mut immediate = |name: &str, values: &str| {
@@ -225,15 +253,15 @@ fn check_snapshot(guard: Guard, label: &str) {
             }
             // Give the first callback a different state. Keeping or merging
             // that snapshot would incorrectly enable the omitted case.
-            immediate("Prepare", if active == Some(true) { "PrivateFlag\0\0" } else { "PrivateFlag\0yes\0" });
+            immediate("Prepare", if active.is_some_and(|calls| !calls.is_empty()) { "PrivateFlag\0\0" } else { "PrivateFlag\0yes\0" });
             immediate("Amend", snapshot);
         } else {
             immediate("Prepare", snapshot);
         }
-        if let Some(enabled) = active {
-            if enabled {
-                expected.extend(words(&[0x52564736, 3137, 8, 0]));
-                expected.extend("Optional".encode_utf16().flat_map(u16::to_le_bytes));
+        if let Some(calls) = active {
+            for name in calls {
+                expected.extend(words(&[0x52564736, 3137, name.len() as u32, 0]));
+                expected.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
                 reply.extend(words(&[0, 1]));
             }
             // Cancel at the first unconditional action, before creating folders.
@@ -244,7 +272,7 @@ fn check_snapshot(guard: Guard, label: &str) {
             expected.extend(words(&[1620]));
         }
         let output = worker_exchange(1, data.len() as u32, Cursor::new(data.clone()), "", reply);
-        assert_eq!(output, expected, "private guard {active:?}");
+        assert_eq!(output, expected, "private guard {snapshot:?} expects {active:?}");
         assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
     }
     fs::DRIVE.set(previous);

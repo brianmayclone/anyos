@@ -395,6 +395,16 @@ the first snapshot. Omitting a previously set key in this control yields
 The omission tests the worker protocol. It does not show that a real
 session drops earlier overrides.
 
+The host test
+`deferred_private_guards_keep_table_slots_but_need_distinct_positions`
+compares two deferred type 3137 actions guarded by separate private
+properties. Both rows at 1501 retain their table slots in the trace.
+The worker rejects this tie with 1620 even when exactly one property
+is set and the other explicitly empty. Moving the second row to 1502
+lets the same simulated reply select either action, both in sequence
+or neither. Omitting the second key still yields 1620. The ordered
+control cancels at BeforeFolders after the selected calls.
+
 For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
 to the Cargo build of `wxe`. This feature is off by default. After the
 live prefix completes with at least one successful action reply, the
