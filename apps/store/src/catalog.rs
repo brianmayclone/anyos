@@ -93,13 +93,25 @@ pub fn launcher<'a>(
         desktop.get(leaf).map(|path| (key, path))
     });
     let (key, first) = candidates.next()?;
-    let mut selected = key.eq_ignore_ascii_case(display).then_some(first);
+    // A package can publish a reverse-DNS desktop ID alongside a settings
+    // helper. Require both the package ID and title to match its final
+    // component, and count competing matches across the entire manifest.
+    let matches = |key: &str| {
+        key.eq_ignore_ascii_case(display)
+            || key.rsplit_once('.').is_some_and(|(namespace, leaf)| {
+                namespace.contains('.')
+                    && namespace.split('.').all(|part| !part.is_empty())
+                    && leaf == id
+                    && leaf.eq_ignore_ascii_case(display)
+            })
+    };
+    let mut selected = matches(key).then_some(first);
     let mut multiple = false;
     for (key, path) in candidates {
         if path != first {
             multiple = true;
         }
-        if key.eq_ignore_ascii_case(display) {
+        if matches(key) {
             if selected.is_some_and(|other| other != path) {
                 return None;
             }
@@ -645,6 +657,25 @@ mod launcher_tests {
         assert_eq!(office_module("sdraw").unwrap().0, "libreoffice-draw");
         assert_eq!(office_module("simpress").unwrap().0, "libreoffice-impress");
         assert_eq!(office_module("Libre Office Writer").unwrap().0, "libreoffice-writer");
+    }
+
+    #[test]
+    fn package_owns_main_desktop_and_settings_helper() {
+        let entries = BTreeMap::from([
+            ("org.xfce.mousepad".into(), "/Mousepad.app".into()),
+            ("org.xfce.mousepad-settings".into(), "/Text Editor Settings.app".into()),
+            ("org.other.mousepad".into(), "/Other.app".into()),
+        ]);
+        let main = "/usr/share/applications/org.xfce.mousepad.desktop";
+        let settings = "/usr/share/applications/org.xfce.mousepad-settings.desktop";
+        let other = "/usr/share/applications/org.other.mousepad.desktop";
+        let resolve = |id, list| launcher(id, "Mousepad", &entries, || Some(list));
+        for list in [format!("{main}\n{settings}"), format!("{settings}\n{main}")] {
+            assert_eq!(resolve("mousepad", list.clone()), entries.get("org.xfce.mousepad"));
+            assert!(resolve("editor", list).is_none());
+        }
+        assert!(resolve("mousepad", format!("{settings}\n{main}\n{other}")).is_none());
+        assert!(resolve("mousepad", String::new()).is_none());
     }
 
     #[test]
