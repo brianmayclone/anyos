@@ -520,6 +520,15 @@ fn test_pty_keys(ctx: &mut TestContext) {
     ctx.expect_eq(pty::read_slave(id, &mut line, false), 0, "Ctrl+D ends the input");
     ctx.expect_eq(pty::read_slave(id, &mut line, false), u32::MAX - 10, "only once");
 
+    // A key typed after the last read counts as new, although it was ready before.
+    pipe::write(input, b"x\n");
+    let first = pty::input_state(id);
+    ctx.expect_true(first.0 && pty::input_state(id) == first, "nothing new");
+    pty::read_slave(id, &mut line, false);
+    pipe::write(input, b"y\n");
+    let next = pty::input_state(id);
+    ctx.expect_true(next.0 && next.1 != first.1, "new input");
+
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);

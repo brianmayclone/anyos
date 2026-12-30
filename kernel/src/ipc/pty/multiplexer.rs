@@ -161,6 +161,7 @@ impl Endpoint {
             rows: 25,
             cols: 80,
             read_buf,
+            arrived: 0,
             line_buf,
             foreground: 0,
             signals: true,
