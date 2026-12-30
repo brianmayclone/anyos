@@ -17,6 +17,13 @@ read and star flags. The separate offline guest test in
 a mailbox, and unchanged stored flags
 using the anyOS mail database on a disposable disk.
 
+The same guest probe runs a synthetic Exchange listing without a server.
+The database rejects item 20 of 21 at the first ID map checkpoint. After
+reopening the map and folder, only item 20 should need another fetch.
+A separate account rejects a flag change combined with a removal. The
+probe checks both originals before retrying and verifies that the next
+message gets a higher UID than the removed one.
+
 ### Optional PDF round trip
 
 ```sh

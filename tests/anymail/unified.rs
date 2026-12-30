@@ -7,6 +7,12 @@
 pub mod base64;
 #[path = "../../apps/anymail/src/storage/maildir.rs"]
 mod maildir;
+#[path = "../../apps/anymail/src/storage/remote_map.rs"]
+mod remote_map;
+#[path = "../../apps/anymail/src/storage/exchange_index.rs"]
+mod exchange_index;
+#[path = "exchange_index.rs"]
+mod exchange_test;
 #[path = "../../apps/anymail/src/move_batch.rs"]
 mod move_batch;
 #[path = "../../apps/anymail/src/pop3_delivery.rs"]
@@ -142,6 +148,7 @@ fn main() {
     check_db_body_import(&base);
     check_body_write(&base);
     check_index_batches(&base);
+    exchange_test::check(&base);
     pop3_test::check(&base);
     pop3_wire::check();
     pop3_wire::check_lists();

@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).
 - The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
+- Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
 
 ### Surf
 

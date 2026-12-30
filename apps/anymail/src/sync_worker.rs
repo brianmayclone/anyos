@@ -740,7 +740,7 @@ fn sync_exchange_async(
 ) {
     use crate::mail::message::{FLAG_FLAGGED, FLAG_SEEN};
     use crate::protocol::exchange;
-    use crate::storage::remote_map::MessageMap;
+    use crate::storage::{exchange_index, remote_map::MessageMap};
 
     let ss = sync_state();
 
@@ -839,7 +839,7 @@ fn sync_exchange_async(
         // Bring already known messages up to date: read/flagged state set in
         // other clients and messages that were deleted or moved on the server.
         // Removals are only safe when the listing covered the whole folder.
-        let complete = (listing.len() as u32) < window;
+        let complete = (listing.len() as u32) < window && total <= listing.len() as u32;
         let mut changed = false;
         let mut gone: Vec<u32> = Vec::new();
         for m in existing.iter_mut() {
@@ -859,16 +859,14 @@ fn sync_exchange_async(
             }
         }
         if !gone.is_empty() {
-            for uid in &gone {
-                maildir::delete_message(&maildir::message_path(base_dir, &account.id, folder_name, *uid));
-                map.remove(*uid);
-            }
             existing.retain(|m| !gone.contains(&m.uid));
             changed = true;
         }
         if changed {
-            maildir::save_index(&idx_path, &existing);
-            map.save();
+            if !exchange_index::refresh(base_dir, &account.id, folder_name, &mut map, &existing, &gone) {
+                crate::applog::error(&account.id, "Could not refresh Exchange folder index");
+                continue;
+            }
             deliver_reload(&account.id, folder_name, total_on_server);
         }
 
@@ -890,7 +888,6 @@ fn sync_exchange_async(
         ss.phase
             .store(SyncPhase::FetchingBodies as u32, Ordering::Release);
 
-        let mut new_messages = existing.clone();
         let mut batch = Vec::new();
 
         for (i, remote) in unknown.iter().enumerate() {
@@ -902,6 +899,7 @@ fn sync_exchange_async(
             ss.progress_total = total as u32;
             ss.release();
 
+            if map.contains_remote(&remote.id) { continue; }
             let data = match backend.fetch_mime(&remote.id) {
                 Ok(d) if !d.is_empty() => d,
                 Ok(_) => continue,
@@ -911,9 +909,7 @@ fn sync_exchange_async(
                 }
             };
 
-            let uid = map.insert(&remote.id);
             let mut summary = crate::mail::mime::parse_headers_only(&data);
-            summary.uid = uid;
             summary.size = data.len() as u64;
             if remote.seen {
                 summary.flags |= FLAG_SEEN;
@@ -922,27 +918,25 @@ fn sync_exchange_async(
                 summary.flags |= FLAG_FLAGGED;
             }
             crate::mail::mime::parse_message(&data).update_summary(&mut summary);
-            summary.category = maildir::classify_message(&summary, folder_name);
-
-            let msg_path = maildir::message_path(base_dir, &account.id, folder_name, uid);
-            maildir::save_message(&msg_path, &data);
-            crate::app().address_book.learn_from_addresses(&summary.to);
-
-            batch.push(summary.clone());
-            new_messages.push(summary);
-
-            if batch.len() >= DELIVERY_BATCH {
-                deliver_message_batch(&account.id, folder_name, &mut batch, false, total_on_server);
-            }
-            // Persist the id table regularly so an aborted sync loses nothing.
+            let saved = exchange_index::store(
+                base_dir, &account.id, folder_name, &mut map, &remote.id, summary, &data,
+            );
             if i % 20 == 19 {
                 map.save();
             }
+            let Some(summary) = saved else {
+                crate::applog::error(&account.id, "Could not store Exchange message");
+                continue;
+            };
+            crate::app().address_book.learn_from_addresses(&summary.to);
+            batch.push(summary);
+            if batch.len() >= DELIVERY_BATCH {
+                deliver_message_batch(&account.id, folder_name, &mut batch, false, total_on_server);
+            }
         }
 
-        deliver_message_batch(&account.id, folder_name, &mut batch, true, total_on_server);
-        maildir::save_index(&idx_path, &new_messages);
         map.save();
+        deliver_message_batch(&account.id, folder_name, &mut batch, true, total_on_server);
     }
     map.save();
 }
