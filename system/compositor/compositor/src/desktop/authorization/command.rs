@@ -91,14 +91,20 @@ fn disk(action: &str) -> String {
     })
 }
 
-/// A line with the disk, its size and what is lost. The size comes from
-/// `--expect`, and the disk editor stops if that is not the size of the disk.
+/// A line with the disk, its model and size and what is lost. Model and size come
+/// from `--expect`, and the disk editor stops if they are not those of the disk.
 fn erased(line: &str) -> Option<String> {
     let words: Vec<&str> = line.split_ascii_whitespace().collect();
     let ["/System/sbin/fdisk", action @ ("initialize" | "format" | "delete"), name, .., "--expect", id, "--apply"] = words[..] else {
         return None;
     };
-    let sectors: u64 = id.rsplit('-').next()?.parse().ok()?;
+    let mut parts = id.splitn(6, '-').skip(4);
+    let sectors: u64 = parts.next()?.parse().ok()?;
+    let model = visible(parts.next()?).replace('_', " ");
+    let name = match model.trim() {
+        "" => visible(name),
+        model => format!("{}, {model}", visible(name)),
+    };
     let tenths = |unit: u64| (sectors as u128 * 512 * 10 / unit as u128) as u64;
     let size = match sectors {
         0x20_0000.. => format!("{}{}{} GiB", tenths(1 << 30) / 10, tr(".", ","), tenths(1 << 30) % 10),
@@ -109,7 +115,7 @@ fn erased(line: &str) -> Option<String> {
     } else {
         tr("Everything on {} ({}) is erased.", "Alles auf {} ({}) wird gelöscht.")
     };
-    Some(text.replacen("{}", &visible(name), 1).replacen("{}", &size, 1))
+    Some(text.replacen("{}", &name, 1).replacen("{}", &size, 1))
 }
 
 /// Program, purpose and button for commands of the system. Only the full path

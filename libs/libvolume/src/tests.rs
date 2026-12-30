@@ -67,6 +67,11 @@ fn decoding_and_device_id() {
     assert_eq!(list[1].sectors, 17000);
     assert_eq!(list[1].mount.as_deref(), Some("/Volumes/test"));
     assert!(list[1].removable);
+    // Another stick of the same size is not the one that the user saw.
+    assert_eq!(list[0].identity(), "8-1-255-0-48000-USB");
+    b[24..32].copy_from_slice(b"A; -b \"c");
+    let other = decode(&b, 1, "").unwrap();
+    assert_eq!(other[0].identity(), "8-1-255-0-48000-A___b__c");
     assert!(decode(&b, 3, "").is_err());
     assert!(decode(&b, u32::MAX, "").is_err());
 }

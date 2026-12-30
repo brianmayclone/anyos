@@ -67,8 +67,8 @@ starts one command per change, so that the question says exactly what changes:
 | Partitions and formatting | `fdisk ... --expect ID --apply`, from Disk Utility |
 | Releases and drivers | `sysupdate`, several of them with `install-all` |
 
-`--expect` holds the size and place of the disk that the user saw. `fdisk` stops if they are
-different, so the size in the question is right. Accounts other than root get no preview by
+`--expect` holds the number, model, place and size of the disk that the user saw. `fdisk` stops if
+any of them is different, so the model and size in the question are right. Accounts other than root get no preview by
 `fdisk`, because it reads the disk itself. The check then happens together with the change.
 
 ## The first account
