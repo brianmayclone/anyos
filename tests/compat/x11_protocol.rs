@@ -3552,6 +3552,9 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
 #[path = "x11_shape.rs"]
 mod shape;
 
+#[path = "x11_mirror.rs"]
+mod mirror;
+
 #[path = "x11_dashes.rs"]
 mod dashes;
 

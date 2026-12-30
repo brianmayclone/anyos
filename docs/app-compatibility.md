@@ -39,7 +39,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Brasero 3.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Caja 1.26.1-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in place and preserved the extension. |
 | [calibre 6.13.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its first-run assistant and ended normally after it was closed. No task was tested. |
-| [Celluloid 0.20](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Crashed again on 30 December 2026 while opening its window. mpv must draw into the window of another program, and the [display server of LXE](https://github.com/brianmayclone/anyos/issues/1991) cannot do that yet. The same package runs on Debian. |
+| [Celluloid 0.20](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Played a film with sound in its window, maximised and in full screen, and again after a restart. Until 0.6.9171 it crashed, because mpv draws into the window of another program. |
 | [ChatGPT](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Version 26.1212.42035 installed under a standard account and showed its sign-in page. Account access and chat untested. |
 | [CherryTree 0.99.48](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a page with text, saved it as SQLite file and opened it again. |
 | [Chromium 150.0.7871.100](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its start page within ten seconds. No website was tested. |

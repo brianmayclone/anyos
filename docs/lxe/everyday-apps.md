@@ -335,8 +335,8 @@ crashes and closes the program. It does not open documents, play media or
 connect to servers. The [compatibility page](../app-compatibility.md#linux-apps)
 therefore leaves **Usable** open for nearly all of them.
 
-- Celluloid is the only one of these that does not run. It crashes because mpv
-  draws into its window over a connection of its own.
+- Celluloid was the only one of these that did not run. mpv draws into its window
+  over a connection of its own, which `lxegui` can do since 30 December 2026.
 - 15 programs opened, but had not ended when the time limit after the close
   command was over. A second check on 25 December 2026 found the reasons:
   - calibre, Code::Blocks, LibreOffice Draw and Impress, LMMS and MuseScore

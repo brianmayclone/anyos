@@ -10,6 +10,8 @@ mod angle;
 mod dashes;
 #[path = "shape.rs"]
 pub(super) mod shape;
+#[path = "mirror.rs"]
+mod mirror;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
