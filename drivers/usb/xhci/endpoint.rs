@@ -38,7 +38,8 @@ impl XhciController {
 impl talk::Device {
     /// Wait for the transfer this thread began or inherited. A former owner
     /// may have left between Stop and Set Dequeue, even with a reply ready.
-    pub(super) fn part_end(self, dci: usize, limit: u64) -> ResultHC<usize> {
+    /// With `rests`, a request that the limit stopped counts as far as it came.
+    pub(super) fn part_end(self, dci: usize, limit: u64, rests: bool) -> ResultHC<usize> {
         let wait = talk::Wait::new();
         loop {
             let state = self.with(|ctrl, idx| {
@@ -68,8 +69,9 @@ impl talk::Device {
             let failed = result == Receive::Failed;
             if failed || interrupted || wait.passed(limit) {
                 match self.cancel_bulk(dci) {
-                    Ok(Some(bytes)) => return Ok(bytes),
-                    Ok(None) => {}
+                    Ok(Receive::Ready(bytes)) => return Ok(bytes),
+                    Ok(Receive::Stopped(bytes)) if rests && !failed && !interrupted => return Ok(bytes),
+                    Ok(_) => {}
                     Err(_) => self.give_up(),
                 }
                 return Err(if failed { "xHCI: bulk transfer failed" } else { "xHCI: completion timeout" });
@@ -80,7 +82,7 @@ impl talk::Device {
 
     /// Keep ownership across both commands, but sleep without the controller
     /// lock. A successor that inherits the ring repeats the sequence.
-    pub(super) fn cancel_bulk(self, dci: usize) -> ResultHC<Option<usize>> {
+    pub(super) fn cancel_bulk(self, dci: usize) -> ResultHC<Receive> {
         let owner = crate::task::scheduler::current_tid();
         let (id, dequeue, how) = self.with(|ctrl, idx| {
             let slot = &mut ctrl.slots[idx];
@@ -107,10 +109,7 @@ impl talk::Device {
             let ring = ctrl.slots[idx].endpoints[dci].as_mut().filter(|r| owns(r)).ok_or(GONE)?;
             ring.cancelling = false;
             // A transfer completion may have won the race with Stop Endpoint.
-            Ok(match core::mem::take(&mut ring.receive) {
-                Receive::Ready(bytes) => Some(bytes),
-                _ => None,
-            })
+            Ok(core::mem::take(&mut ring.receive))
         })
     }
 }

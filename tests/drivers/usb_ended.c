@@ -52,8 +52,17 @@ __attribute__((noreturn, used)) static void start(void) {
     for (uint8_t n = 1;; n++) {
         for (uint32_t i = 0; i < sizeof block; i++)
             block[i] = n;
-        uint32_t sent = call(SYS_PRINT_RPC, 8, PRINTER, (uintptr_t)block, sizeof block);
-        if (sent == sizeof block)
+        /* A printer that takes a rest gets what is left once more. */
+        uint32_t at = 0;
+        while (at < sizeof block) {
+            uint32_t sent = call(SYS_PRINT_RPC, 8, PRINTER, (uintptr_t)block + at, sizeof block - at);
+            if (sent > sizeof block - at)
+                break;
+            if (sent < sizeof block - at)
+                say("RESTS\n");
+            at += sent;
+        }
+        if (at == sizeof block)
             used(tid);
         else
             say("NOT POSSIBLE\n");

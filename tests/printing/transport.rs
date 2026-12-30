@@ -161,7 +161,7 @@ mod drivers {
         pub fn devices() -> Vec<UsbDevice> {
             DEVICES.lock().unwrap().clone()
         }
-        pub fn bulk_transfer(
+        pub fn offer(
             addr: u8,
             _controller: ControllerType,
             _speed: u8,

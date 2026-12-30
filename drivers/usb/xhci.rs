@@ -593,11 +593,11 @@ impl XhciController {
                 if let Some(flow) = &mut ep.lent {
                     flow.complete(event.param, event.status);
                 }
-                ep.receive.complete(
-                    event.param,
-                    (event.status & 0x00ff_ffff) as usize,
-                    matches!((event.status >> 24) as u8, CC_SUCCESS | CC_SHORT_PACKET),
-                );
+                let (code, rest) = ((event.status >> 24) as u8, (event.status & 0x00ff_ffff) as usize);
+                if code == poll::CC_STOPPED {
+                    ep.receive.stopped(event.param, rest);
+                }
+                ep.receive.complete(event.param, rest, matches!(code, CC_SUCCESS | CC_SHORT_PACKET));
             }
         }
         Some(event)
@@ -939,7 +939,7 @@ fn poll_input(
     let n = match ring.receive {
         Receive::Idle => None,
         Receive::Waiting { .. } => return Ok(None),
-        Receive::Failed => return Err("xHCI: input transfer failed"),
+        Receive::Stopped(_) | Receive::Failed => return Err("xHCI: input transfer failed"),
         Receive::Ready(n) => {
             if n > buf.len() {
                 return Err("xHCI: short input buffer");
@@ -1009,17 +1009,27 @@ pub(crate) fn patient_transfer(addr: u8, ep: u8, phys: u64, len: usize, limit: u
     if len == 0 {
         return Ok(0);
     }
-    talk::Device::find(addr)?.bulk(ep, phys, len, limit)
+    talk::Device::find(addr)?.bulk(ep, phys, len, limit, false)
+}
+
+/// Like `patient_transfer`, for a device that may take a rest at any time, as a
+/// printer without paper does. If the limit passes, the result is what it took
+/// until then, also zero. The rest may be offered again without a repetition.
+pub(crate) fn offer(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
+    if len == 0 {
+        return Ok(0);
+    }
+    talk::Device::find(addr)?.bulk(ep, phys, len, limit, true)
 }
 
 impl talk::Device {
-    fn bulk(self, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
+    fn bulk(self, ep: u8, phys: u64, len: usize, limit: u64, rests: bool) -> ResultHC<usize> {
         let mut done = 0;
         while done < len {
             // One request must not cross 64 KiB.
             let at = phys + done as u64;
             let part = (len - done).min(65536 - (at & 0xffff) as usize);
-            let got = self.part(ep, at, part, limit)?;
+            let got = self.part(ep, at, part, limit, rests)?;
             done += got;
             if got < part {
                 break;
@@ -1028,7 +1038,7 @@ impl talk::Device {
         Ok(done)
     }
 
-    fn part(self, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
+    fn part(self, ep: u8, phys: u64, len: usize, limit: u64, rests: bool) -> ResultHC<usize> {
         let dci = endpoint_dci(ep)?;
         let me = crate::task::scheduler::current_tid();
         let wait = talk::Wait::new();
@@ -1070,9 +1080,9 @@ impl talk::Device {
             }
             // A program ended in the middle of it. Its memory stays taken, and
             // what arrived is for nobody.
-            let _ = self.part_end(dci, limit);
+            let _ = self.part_end(dci, limit, false);
         }
-        self.part_end(dci, limit)
+        self.part_end(dci, limit, rests)
     }
 }
 

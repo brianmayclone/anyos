@@ -509,6 +509,24 @@ pub fn bulk_transfer(
     }
 }
 
+/// Like `bulk_transfer`, for a printer. At xHCI a pause of the device is no
+/// error: the result is what it took until then, also zero.
+pub fn offer(
+    dev_addr: u8,
+    controller: ControllerType,
+    speed: UsbSpeed,
+    endpoint: u8,
+    max_packet: u16,
+    toggle: &mut u8,
+    data_phys: u64,
+    len: usize,
+) -> Result<usize, &'static str> {
+    if controller == ControllerType::Xhci {
+        return xhci::offer(dev_addr, endpoint, data_phys, len, 1000);
+    }
+    bulk_transfer(dev_addr, controller, speed, endpoint, max_packet, toggle, data_phys, len)
+}
+
 /// Perform a single interrupt IN transfer on a HID endpoint.
 /// Returns `Ok(n)` bytes received, or `Ok(0)` if device NAKed (no data).
 /// `toggle`: caller's data toggle state, updated on return.

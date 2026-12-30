@@ -352,7 +352,7 @@ impl Camera {
         if device.attachment != self.device.attachment {
             return Err("xHCI: attachment changed");
         }
-        let n = match device.bulk(self.device.mode[3], dma.0, frames.transfer_size(), 1000) {
+        let n = match device.bulk(self.device.mode[3], dma.0, frames.transfer_size(), 1000, false) {
             Ok(n) => n,
             Err(e) => {
                 frames.discard();

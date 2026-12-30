@@ -44,6 +44,8 @@ static PAGE: AtomicU64 = AtomicU64::new(0);
 /// For 128 addresses at each kind of controller, of which xHCI is the last
 const PLACES: usize = (usb::ControllerType::Xhci as usize + 1) * 128;
 static TOGGLES: [AtomicU8; PLACES] = [const { AtomicU8::new(0) }; PLACES];
+/// How much the printer took. Less than all of it, also zero, if it takes a
+/// rest: the caller offers what is left again.
 pub fn write(id: u32, data: &[u8]) -> Option<usize> {
     if data.is_empty() || data.len() > 4096 {
         return None;
@@ -86,7 +88,7 @@ pub fn write(id: u32, data: &[u8]) -> Option<usize> {
     let ptr: *mut u8 = physmap::phys_to_virt_or_identity(PhysAddr::new(phys));
     unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len()) };
     let mut toggle = slot.load(Relaxed);
-    let result = usb::bulk_transfer(
+    let result = usb::offer(
         dev.address,
         dev.controller,
         dev.speed,
