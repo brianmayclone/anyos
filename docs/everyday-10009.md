@@ -68,7 +68,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | L19 | GNOME 2048 | 3.38.2-3 | ? | ja | Nach L04 zwei Zweien zu einer Vier verbunden (#2960). |
 | L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ? | ? | Offen. |
 | M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ja | – | Surf, SHA-256 unverändert. Finder bietet „Inkscape (Mac)“ an. Nach Systemfreigabe „Installed“, Status 0. „Inkscape“ und „Inkscape (Mac)“ getrennt im Appmenü (#2952). |
-| M11 | Cyberduck | Cyberduck 9.7.0 | ? | – | Offen. |
+| M11 | Cyberduck | Cyberduck 9.7.0 | nein | – | Gleiches ZIP in 7-Zip, neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert das unvollständige Paket (#2958). Originalsignatur damit ungeklärt. |
 | M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | nein | – | Erneuter Store-Versuch auf unveränderter 10009. 301958954 Bytes, Abbruch beim Prüfen des Downloads (#3020). Neuer Katalog auf dieser Platte noch nicht vorhanden. |
 | M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ? | Offen. |
 | M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ? | Offen. |
@@ -79,7 +79,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R005 | Zoom Workplace | Zoom Workplace | ? | – | Surf zeigt nach „Client“ in der Fußzeile weiterhin keine Paketauswahl (#2869). Kein Download. |
 | R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | nein | – | Surf, SHA-256 wie bei Python. Nach Finder-Doppelklick meldet anyOS eine nicht lesbare Paketsignatur. appxdeploy endet erneut mit 0x8009200D (#2875). |
 | R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
-| R012 | Drive for desktop | DriveFS 135.0.1.0 PE32+ | ? | – | Offen. |
+| R012 | Drive for desktop | DriveFS 135.0.1.0 PE32+ | ? | – | Bereits auf 10009 bis zum Setup geprüft (#3019). Wegen Treiber und Anmeldung bleibt die Installation ungeprüft. |
 | R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | SHA-256 unverändert. Finder → lesbare GPL v2 mit Präambel statt leerem Informationsfeld. Keine Ladewarnung mehr (#2880). Rechts oben schwarzes Rechteck, Projektadresse unten angeschnitten (#3029). Vor Fortsetzung abgebrochen. |
 | R014 | VLC | VLC für Windows | ? | – | Offen. |
 | R015 | TreeSize Free | TreeSize Free 4.8.1 | ? | – | Offen. |
