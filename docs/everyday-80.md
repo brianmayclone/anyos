@@ -119,7 +119,7 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 66 | A15 | Store, F-Droid 4.0.4 | ja | ja | ja | ja | Shattered Pixel Dungeon ohne Netzwerk und Ton. Als Warrior auf Ebene 1 zur Brücke gelaufen, rotes Buch aufgenommen und die Einführung im Journal geöffnet. |
 | 67 | A17 | Store, F-Droid 26.8.4.1 | ja | ja | ja | ja | LibreOffice Viewer ohne Netzwerk und Ton. Über Select File to Open aus Downloads dummy.pdf geöffnet. Die Suche nach „Dummy“ markiert das Wort in „Dummy PDF file“. |
 | 68 | L20 | Store, Debian 3.00-2.1+deb12u1 | ja | nein | ? | ? | Transmission GTK entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Kein Dateiaustausch. |
-| 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue vor der Aufnahme zweimal Abbruch im Grafikthread. Im Protokoll stehen OpenGL _settle und _glFlush [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
+| 69 | M17 | Store, OBS Studio 33.0.3 Apple Silicon | ja | ja | nein | ? | Ohne Netzwerk und Ton nach Continue vor der Aufnahme zweimal abgebrochen. Das Protokoll zeigt zuerst Signal 5 im Hauptthread bei einer Speicheranforderung von 0 Bytes, danach Meldungen aus dem Grafikthread. Ursache offen [#2979](https://github.com/brianmayclone/anyos/issues/2979). |
 | 70 | A20 | Store, F-Droid v2026.07.1 | ja | ja | ja | ja | KOReader ohne Netzwerk und Ton. Im achtseitigen Quickstart Guide von der Einleitung über „User Interface“ zu „User Interface Tips“ geblättert und zurück auf Seite 2. |
 
 ## Erste zehn Versuche
