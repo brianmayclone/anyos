@@ -179,6 +179,78 @@ class InterruptionTest(unittest.TestCase):
             prepare.assert_not_called()
 
 
+class PrintWindowTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "guest.serial"
+        self.log.write_bytes(b"Killed spoold (tid 42)\n")
+        self.printer = usb_ended.Printer(Mock())
+        self.guest = usb_ended.Guest.__new__(usb_ended.Guest)
+        self.guest.log = self.log
+        self.guest.process = Mock(**{"poll.return_value": None})
+        self.guest.offset = 0
+        self.guest.done = rb"lxe exit: tid=\d+ parent=31 code=0 "
+        self.guest.text = Mock()
+        self.guest.key = self.finish
+        self.exit_tid = 33
+        self.next_block = 7
+        self.reply = b"Killed spoold (tid 42)\n"
+
+    def finish(self, key):
+        self.assertEqual(key, "ret")
+        self.guest.text.assert_called_once_with("killall -v spoold")
+        self.assertEqual(self.printer.active, 7)
+        with self.log.open("ab") as stream:
+            stream.write(b"spawn: '/System/bin/killall' -> T33 (flat)\n")
+            stream.write(self.reply)
+            stream.write(b"lxe exit: tid=%d parent=31 code=0 waiter=0\n" % self.exit_tid)
+        self.printer.active = self.next_block
+
+    def interrupt(self):
+        self.printer.active = 6
+
+        def receive(predicate, timeout):
+            self.assertFalse(predicate())
+            self.printer.active = None
+            self.assertFalse(predicate())
+            self.printer.active = 7
+            return predicate()
+
+        with patch.object(self.printer.changed, "wait_for", side_effect=receive):
+            return usb_ended.ended_one(self.guest, "spoold", 42, self.printer)
+
+    def test_same_block_through_exit(self):
+        self.assertTrue(self.interrupt())
+
+    def test_reply_before_exit(self):
+        self.next_block = None
+        with self.assertRaisesRegex(RuntimeError, "no longer pending"):
+            self.interrupt()
+
+    def test_next_block_before_exit(self):
+        self.next_block = 8
+        with self.assertRaisesRegex(RuntimeError, "no longer pending"):
+            self.interrupt()
+
+    def test_another_shell_child(self):
+        self.exit_tid = 331
+        with self.assertRaisesRegex(RuntimeError, "exit of killall"):
+            self.interrupt()
+
+    def test_stale_success(self):
+        self.reply = b""
+        with self.assertRaisesRegex(RuntimeError, "expected only"):
+            self.interrupt()
+
+    def test_active_only_until_reply(self):
+        events = []
+        self.printer.send = lambda *_: events.append(("reply", self.printer.active))
+        with patch.object(usb_ended.time, "sleep", lambda _: events.append(("delay", self.printer.active))):
+            self.printer.message(usb_ended.BULK, 123, bytes(10 + 4096))
+        self.assertEqual(events, [("delay", 1), ("reply", None)])
+
+
 class CleanupTest(unittest.TestCase):
     def setUp(self):
         # Simulated pass and failure lines must not look like guest evidence.

@@ -39,6 +39,30 @@ class Printer:
     def __init__(self, sock, stall_log=None):
         self.sock, self.blocks, self.wrong = sock, 0, []
         self.stall_log, self.pending = stall_log, None
+        self.changed = threading.Condition()
+        self.active = None
+
+    def interrupt(self, guest, command):
+        """Bracket the guest command with receipt and reply of one print block."""
+        guest.text(command)
+        with self.changed:
+            previous = self.active
+            if not self.changed.wait_for(lambda: self.active not in (None, previous), timeout=10):
+                raise TimeoutError("no new print block")
+            block = self.active
+        start = guest.log.stat().st_size
+        guest.key("ret")
+        skip = start - guest.offset
+        output = guest.wait(guest.done, 15)[skip:]
+        with self.changed:
+            if self.active != block:
+                raise RuntimeError(f"print block {block} no longer pending at command exit")
+        tid = started_tid(guest.log, start, "killall")
+        exit_line = rb"lxe exit: tid=%d parent=[0-9]+ code=0 " % tid
+        if not re.search(exit_line + rb"\Z", output):
+            raise RuntimeError(f"expected exit of killall T{tid}")
+        print(f"killall T{tid} completed while print block {block} was pending")
+        return output
 
     def send(self, kind, data, ident=0):
         self.sock.sendall(struct.pack("<IIQ" if kind else "<III", kind, len(data), ident) + data)
@@ -79,7 +103,12 @@ class Printer:
             if self.stall_log and self.blocks == 2:
                 if self.pending is not None or self.endpoint != data[0] or self.first == block[:1]:
                     self.wrong.append("expected cancellation followed by a new block on the same endpoint")
+            with self.changed:
+                self.active = self.blocks
+                self.changed.notify_all()
             time.sleep(SLOW)
+            with self.changed:
+                self.active = None
             self.send(BULK, data[:1] + b"\0" + data[2:10], ident)
 
     def check_recovery(self):
@@ -206,8 +235,9 @@ def wait_used(guest, log, start, name):
     return tid
 
 
-def ended_one(guest, name, tid):
-    output = guest.command(f"killall -v {name}")
+def ended_one(guest, name, tid, printer=None):
+    command = f"killall -v {name}"
+    output = printer.interrupt(guest, command) if printer else guest.command(command)
     replies = [line for line in output.splitlines()
                if line.startswith((b"Killed ", b"Failed to kill ", b"No process found: "))]
     if replies == [f"Killed {name} (tid {tid})".encode()]:
@@ -217,13 +247,16 @@ def ended_one(guest, name, tid):
     raise RuntimeError(f"expected only {name} (tid {tid}) to end, got {replies!r}")
 
 
-def rounds(args, guest, log, name, mouse):
+def rounds(args, guest, log, name, mouse, wire=None):
     start = 0  # The first spoold starts at boot, before the terminal opens.
     for n in range(args.rounds + 1):
         if n:
+            printer = wire.device if wire else None
+            if wire and printer is None:
+                raise RuntimeError("no printer connected")
             # On a busy host a key may repeat, and then there is no such program.
             for _ in range(5):
-                if ended_one(guest, name, tid):
+                if ended_one(guest, name, tid, printer):
                     break
             else:
                 raise RuntimeError(f"could not end {name} in round {n}")
@@ -242,8 +275,8 @@ def rounds(args, guest, log, name, mouse):
             print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
             return False
         print(f"round {n}: T{tid} used after {time.monotonic() - begin:.1f} s", flush=True)
-        # So that it is in the middle of the next one
-        time.sleep(1 + SLOW / 3)
+        if mouse:
+            time.sleep(1 + SLOW / 3)
     return True
 
 
@@ -378,7 +411,7 @@ def exercise(args, work, media):
                 with pointer(guest, f"{tmp}/qmp") as mouse:
                     good = rounds(args, guest, log, name, mouse)
             else:
-                good = rounds(args, guest, log, name, None) if wire else stick(args, guest, log)
+                good = rounds(args, guest, log, name, None, wire) if wire else stick(args, guest, log)
     if wire and wire.device is None:
         print("FAIL: no USB device connected")
         return 1
