@@ -49,6 +49,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Windows programs receive F10 and Alt key combinations first (#2702). If the program leaves them to Windows, F10 and Alt open the program menu and Alt with a menu letter opens that menu, such as Alt+F for File in Notepad++ (#398). Alt+F10 opens the desktop menu. F10 stepping in the Visual Studio debugger remains unresolved.
 - 32-bit Windows programs can register their own handlers for invalid C runtime arguments, either for the whole program or for a single thread (#2841).
 - 32-bit programs built with LLVM-MinGW can reset the floating-point environment at startup (#2841).
+- 32-bit Windows programs can redirect standard streams, handle signals and use more C runtime functions for file access, memory allocation and time calculations (#2815).
 - Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
 - A context menu of a Windows program that is longer than the screen can be scrolled and no longer ends behind the Dock (#1957).
 - Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).

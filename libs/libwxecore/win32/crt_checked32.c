@@ -3,6 +3,7 @@
 // Visual C++ 2015 libraries import. The 64-bit counterparts are in crt64.c.
 #include "runtime.h"
 extern int *_errno(void);
+extern void _invalid_parameter_noinfo(void);
 extern void *malloc(size_t);
 extern void free(void *);
 extern int mbtowc(u16 *, const char *, size_t);
@@ -48,6 +49,20 @@ CRT int wctomb_s(int *written, char *out, size_t size, u16 unit) {
     for (size_t i = 0; i < n; ++i) out[i] = bytes[i];
     if (written) *written = (int)n;
     return 0;
+}
+CRT int _wcsset_s(u16 *text, size_t size, u16 value) {
+    size_t n = 0;
+    if (text) {
+        while (n < size && text[n]) ++n;
+        if (n < size) {
+            for (size_t i = 0; i < n; ++i) text[i] = value;
+            return 0;
+        }
+        if (size) *text = 0;
+    }
+    *_errno() = BAD_ARGUMENT;
+    _invalid_parameter_noinfo();
+    return BAD_ARGUMENT;
 }
 CRT int _strupr_s(char *text, size_t size) {
     size_t n = 0;

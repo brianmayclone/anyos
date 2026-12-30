@@ -1191,6 +1191,11 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "api-ms-win-crt-filesystem-l1-1-0.dll") ||
          equals(name, "api-ms-win-crt-runtime-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-heap-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-time-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-math-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-string-l1-1-0.dll") ||
+         equals(name, "api-ms-win-crt-stdio-l1-1-0.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);

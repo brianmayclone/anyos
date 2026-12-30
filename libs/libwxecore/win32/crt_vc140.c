@@ -164,3 +164,20 @@ CRT int fputws(const u16 *text, void *stream) {
     free(bytes);
     return result;
 }
+
+// Take a snapshot before calling user code. The handler can replace itself.
+typedef int (__cdecl *NewHandler)(size_t);
+static NewHandler new_handler;
+
+CRT NewHandler _set_new_handler(NewHandler handler) {
+    return __atomic_exchange_n(&new_handler, handler, __ATOMIC_ACQ_REL);
+}
+
+CRT NewHandler _query_new_handler(void) {
+    return __atomic_load_n(&new_handler, __ATOMIC_ACQUIRE);
+}
+
+CRT int _callnewh(size_t size) {
+    NewHandler handler = _query_new_handler();
+    return handler && handler(size);
+}

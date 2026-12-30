@@ -4,7 +4,7 @@
 // MinGW locks opened MSVCRT streams through a critical section after FILE.
 static Stream *new_stream(void) {
 #ifdef _M_IX86
-    enum { SECTION = 24 };
+    enum { SECTION = sizeof(OpenStream) - sizeof(Stream) };
     void __stdcall InitializeCriticalSection(void *);
 #else
     enum { SECTION = 40 };
@@ -98,7 +98,21 @@ CRT int fclose(Stream *s) {
         return -1;
     }
     _lock_file(s);
-    int ok = CloseHandle(s->fd);
+    int slot = standard_index(s);
+    int shared = 0;
+    if (slot >= 0 && s->fd != UINTPTR_MAX && s->fd) {
+        for (int i = 0; i < 3; ++i)
+            if (slot != i && GetStdHandle(-10 - i) == s->fd) shared = 1;
+    }
+    int ok = shared || CloseHandle(s->fd);
+    if (ok && slot >= 0) {
+        SetStdHandle(-10 - slot, UINTPTR_MAX);
+        set_mode_of(slot, 0);
+        standard[slot].text = standard[slot].append = 0;
+#ifdef _M_IX86
+        replace_slot(slot);
+#endif
+    }
     s->fd = UINTPTR_MAX;
     s->readable = s->writable = 0;
     _unlock_file(s);
@@ -110,7 +124,13 @@ CRT int fclose(Stream *s) {
     return ok ? 0 : -1;
 }
 
-CRT int feof(Stream *s) { return s ? s->eof : 0; }
+CRT int feof(Stream *s) {
+    if (!s) return 0;
+    _lock_file(s);
+    int eof = s->eof;
+    _unlock_file(s);
+    return eof;
+}
 CRT void clearerr(Stream *s) {
     if (s) {
         _lock_file(s);
