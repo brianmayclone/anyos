@@ -1207,6 +1207,18 @@ fn unpack_proc_fd(packed: u32) -> (u32, u32) {
     (packed >> PROC_FD_PACK_SHIFT, packed & PROC_FD_PACK_MASK)
 }
 
+#[cfg(feature = "kunit")]
+pub(crate) fn descriptor_names(ctx: &mut crate::kunit::TestContext) {
+    let last = crate::fs::fd_table::MAX_FDS as u32 - 1;
+    for pid in [1, 65535, 65536, 86591, u32::MAX >> PROC_FD_PACK_SHIFT] {
+        for fd in [0, 3, last] {
+            ctx.expect_true(pack_proc_fd(pid, fd).map(unpack_proc_fd) == Some((pid, fd)), "process and descriptor");
+        }
+    }
+    ctx.expect_true(pack_proc_fd(1, last + 1).is_none(), "no such descriptor");
+    ctx.expect_true(pack_proc_fd((u32::MAX >> PROC_FD_PACK_SHIFT) + 1, 0).is_none(), "no such process");
+}
+
 fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
     match kind {
         crate::fs::fd_table::FdKind::File { global_id } => crate::fs::vfs::incref(global_id),

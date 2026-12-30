@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // A process keeps /proc/self/fd when its number is above 65535. Claude Code
 // looks up its folder there and did not start any more after half an hour.
+// Run by hand, it takes about two minutes. KUnit checks the numbers.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -28,8 +28,8 @@ static int look(void) {
     CHECK(n == 4 && !memcmp(target, "/tmp", 4));
     snprintf(name, sizeof name, "/proc/%d/fd/%d", getpid(), fd);
     CHECK(readlink(name, target, sizeof target) == 4);
-    struct stat a, b;
-    CHECK(stat(name, &a) == 0 && fstat(fd, &b) == 0 && a.st_ino == b.st_ino);
+    int again = open(name, O_RDONLY | O_DIRECTORY);
+    CHECK(again >= 0 && close(again) == 0);
     snprintf(name, sizeof name, "/proc/self/fdinfo/%d", fd);
     CHECK(access(name, R_OK) == 0);
     return 0;

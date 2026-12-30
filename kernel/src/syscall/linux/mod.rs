@@ -29,6 +29,8 @@ mod itimer;
 pub(crate) use itimer::exec as drop_exec_timers;
 #[cfg(feature = "kunit")]
 pub(crate) use itimer::timer_periods;
+#[cfg(feature = "kunit")]
+pub(crate) use procfs::descriptor_names;
 #[cfg(target_arch = "x86_64")]
 mod kvm;
 #[cfg(target_arch = "x86_64")]
