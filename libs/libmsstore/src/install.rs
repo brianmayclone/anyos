@@ -155,6 +155,28 @@ pub fn installed_entries() -> Vec<(Product, String)> {
     entries().collect()
 }
 
+// current() has already verified the MSI cache and matched both entries.
+// For EXEs use exactly the same command restrictions as remove().
+fn removal_supported(r: &Receipt) -> bool {
+    r.product
+        .installer
+        .as_ref()
+        .is_some_and(|i| i.kind == "msi" || commands::remove_exe(r).is_ok())
+}
+
+/// Offline snapshot, native launcher and availability of a supported removal
+/// command. This does not predict authorization or the command's exit code.
+/// remove() independently rechecks the installation before starting WXE.
+pub fn installed_actions() -> Vec<(Product, String, bool)> {
+    current()
+        .into_iter()
+        .map(|r| {
+            let supported = removal_supported(&r);
+            (r.product, r.menu.bundle, supported)
+        })
+        .collect()
+}
+
 /// Product ID, installed version and native application bundle.
 pub fn installed() -> Vec<(String, String, String)> {
     entries()

@@ -117,3 +117,19 @@ fn conflicting_registry_values() {
     r.registration.quiet = r"C:\Program Files\Example\uninstall.exe /S".into();
     assert!(remove_exe(&r).is_err());
 }
+
+#[test]
+fn removal_action_obeys_command_restrictions() {
+    use crate::install::removal_supported;
+    assert!(removal_supported(&receipt("msi")));
+    let mut r = receipt("exe");
+    assert!(!removal_supported(&r));
+    r.registration.uninstall = r#""C:\Program Files\Example\Example.exe" -uninstall"#.into();
+    assert!(!removal_supported(&r));
+    r.registration.uninstall = r#""C:\Program Files\Example\uninstall.exe""#.into();
+    assert!(removal_supported(&r));
+    r.registration.quiet = r#""C:\Program Files\Example\uninstall.exe" /unknown"#.into();
+    assert!(!removal_supported(&r));
+    r.product.installer = None;
+    assert!(!removal_supported(&r));
+}
