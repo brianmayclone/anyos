@@ -475,6 +475,13 @@ Während der FreeCAD-Installation meldete der Kernel einmal eine Wartezeit
 von 181 ms an der VirtIO-Netzwerksperre (#2936). Der Gast lief weiter und
 fuhr über das Systemmenü herunter. Die Ursache der Wartezeit ist offen.
 
+Nach dem Herunterfahren blieb Stand 80 schreibgeschützt erhalten.
+`qemu-img check` fand weder auf Stand 80 noch auf dem neuen Arbeitsabbild
+Fehler. `qemu-img compare` bestätigte vor dem ersten Start identische
+Inhalte. Die SHA-256-Prüfsummen aller vier Elternabbilder sind lokal
+gesichert. Für eine Wiederherstellung wird die gesamte Kette benötigt.
+Ein Neustart aus dem neuen Arbeitsabbild steht noch aus.
+
 ## Stichprobe auf frischer Installation 0.6.10007
 
 Am 30.12. erkannte der Installer die bisherige Installation. Der Versuch
