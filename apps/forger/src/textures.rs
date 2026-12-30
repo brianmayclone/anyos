@@ -47,7 +47,7 @@ fn simple_hash(px: usize, py: usize, id: block::Id) -> i8 {
 // Alternate faces are atlas tiles only, never persisted as world block IDs.
 // They count from here and follow the painted materials in the atlas.
 const EXTRA: block::Id = 1000;
-const GRASS_BANK: block::Id = EXTRA;
+pub const GRASS_BANK: block::Id = EXTRA;
 const CUT_LOG: block::Id = GRASS_BANK + 1;
 const CANOPY: block::Id = CUT_LOG + 1;
 const NEEDLE_TOP: block::Id = CANOPY + 1;
