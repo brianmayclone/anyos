@@ -1,5 +1,5 @@
-//! Ordering exception for two deferred Continue DLLs. Costing has already
-//! evaluated the removal guard. Keep every row for transaction validation.
+//! Ordering exception for deferred Continue DLLs. Costing has already
+//! evaluated the guards. Keep every row for transaction validation.
 use super::super::{lifecycle, native_image, sequence::Step};
 use super::{continue_group::reserved, order_rows, validate_dll, Actions, Streams};
 use alloc::{collections::BTreeSet, vec::Vec};
@@ -33,11 +33,10 @@ pub(super) fn compare<'s, 'a>(
     };
     let mut omit = BTreeSet::new();
     for group in steps.chunk_by(|a, b| a.order == b.order) {
-        let [a, b] = group else {
-            continue;
-        };
-        if a.order <= start
-            || a.order >= end
+        if !matches!(group.len(), 2 | 3)
+            || group[0].order <= start
+            || group[0].order >= end
+            || group.iter().filter(|s| !inactive.contains(s.name)).count() != 1
             || !group.iter().all(|s| {
                 !reserved(s.name)
                     && !lifecycle::hook(s.name)
@@ -47,15 +46,12 @@ pub(super) fn compare<'s, 'a>(
         {
             continue;
         }
-        let skip = match (inactive.contains(a.name), inactive.contains(b.name)) {
-            (true, false) => a,
-            (false, true) => b,
-            _ => continue,
-        };
         for s in group {
             validate_dll(db, pool, table, actions.len(), actions.get(s.name)?.2)?;
+            if inactive.contains(s.name) {
+                omit.insert(s.name);
+            }
         }
-        omit.insert(skip.name);
     }
     rows.retain(|s| !omit.contains(s.name));
     Some(rows)

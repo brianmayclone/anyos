@@ -628,7 +628,7 @@ pub struct Preview<'a> {
     pub(super) assignments: folders::Aliases<'a>,
     pub(super) overrides: folders::Overrides<'a>,
     pub(super) handled_actions: Vec<&'a str>,
-    pub(super) inactive_removals: order::Inactive<'a>,
+    pub(super) inactive_deferred: order::Inactive<'a>,
     /// A launch condition or an error action stops the installation.
     pub(super) refused: bool,
     pub actions: usize,
@@ -1055,7 +1055,7 @@ fn cost_for_user<'a>(
         overrides,
         advertised,
         handled_actions,
-        inactive_removals: order::Inactive::new(),
+        inactive_deferred: order::Inactive::new(),
         refused,
         actions: actions.len(),
         custom_actions: custom.len(),
@@ -1317,10 +1317,8 @@ fn cost_for_user<'a>(
                         return None;
                     }
                     result.handled_actions.push(step.name);
-                    if ty == 3137 && after.get("REMOVE").is_some_and(|v| v.is_empty())
-                        && order::removal_only(step.condition, active)
-                        && actions.iter().any(|other| other.order == step.order && other.name != step.name) {
-                        result.inactive_removals.insert(step.name);
+                    if ty == 3137 {
+                        order::record_inactive(&mut result, &actions, step, &after, active);
                     }
                     if !options.replay && active? {
                         let phase = script_phase(db, &actions, step.order, installed, folders_created)?;

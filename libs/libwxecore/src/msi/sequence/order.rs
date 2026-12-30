@@ -26,6 +26,68 @@ pub(super) fn removal_only(text: &str, active: Option<bool>) -> bool {
     super::feature_guard::group_valid(group, |_, _| true)
 }
 
+// Costing visits each row with its current session properties. Only the
+// property row can prove that its independent call is disabled. Neither
+// feature branch writes properties, so both see the same costed selection.
+pub(super) fn record_inactive<'a>(
+    preview: &mut super::Preview<'a>,
+    steps: &[Step<'a>],
+    step: &Step<'a>,
+    props: &super::Props,
+    active: Option<bool>,
+) {
+    if active != Some(false) || !props.get("REMOVE").is_some_and(|s| s.is_empty()) {
+        return;
+    }
+    let start = steps.partition_point(|s| s.order < step.order);
+    let len = steps[start..].partition_point(|s| s.order == step.order);
+    let group = &steps[start..start + len];
+    if len == 2 && removal_only(step.condition, active) {
+        preview.inactive_deferred.insert(step.name);
+    } else if len == 3 {
+        if let Some(other) =
+            inactive_branch(group, step, props, &preview.features, &preview.advertised)
+        {
+            preview.inactive_deferred.extend([step.name, other]);
+        }
+    }
+}
+
+fn inactive_branch<'a>(
+    group: &[Step<'a>],
+    step: &Step<'a>,
+    props: &super::Props,
+    features: &[(&str, Option<bool>)],
+    advertised: &[&str],
+) -> Option<&'a str> {
+    let key = step.condition;
+    if !super::identifier(key)
+        || !key.as_bytes()[0].is_ascii_alphabetic()
+        || !props.get(key)?.is_empty()
+    {
+        return None;
+    }
+    let mut peers = group.iter().filter(|s| s.name != step.name);
+    let (a, b) = (peers.next()?, peers.next()?);
+    let negates = |left: &str, right: &str| {
+        left.split_once(' ')
+            .is_some_and(|(op, body)| op.eq_ignore_ascii_case("NOT") && body == right)
+    };
+    if !negates(a.condition, b.condition) && !negates(b.condition, a.condition) {
+        return None;
+    }
+    let enabled = |s: &Step| {
+        let value = super::feature_guard::evaluate(s.condition, props, features, advertised)?;
+        // An existing session value must not contradict the computed state.
+        (!super::condition(s.condition, props).is_some_and(|v| v != value)).then_some(value)
+    };
+    match (enabled(a)?, enabled(b)?) {
+        (true, false) => Some(b.name),
+        (false, true) => Some(a.name),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 pub(in super::super) fn steps<'a>(
     db: &Streams,
@@ -132,5 +194,44 @@ mod tests {
             check("#3137", "#688", "Lib", reverse, "#900", false);
             check("#3137", "#1100", "Lib", reverse, "#900", false);
         }
+    }
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+    use alloc::borrow::Cow;
+    #[test]
+    fn deferred_triple_needs_an_empty_property_and_opposite_costed_guards() {
+        let row = |name, condition| Step {
+            name,
+            condition,
+            order: 6410,
+        };
+        let mut group = [
+            row("Local", r#"(&Extra=3) And Not REMOVE="ALL""#),
+            row("Flag", "FLAG"),
+            row("Other", r#"Not (&Extra=3) And Not REMOVE="ALL""#),
+        ];
+        let mut props = super::super::Props::from([("REMOVE", Cow::Borrowed(""))]);
+        let check = |group: &[Step], props: &super::super::Props, state, expected: Option<&str>| {
+            let flag = group.iter().find(|s| s.name == "Flag").unwrap();
+            assert_eq!(
+                inactive_branch(group, flag, props, &[("Extra", state)], &[]),
+                expected
+            );
+        };
+        check(&group, &props, Some(true), None);
+        props.insert("FLAG", Cow::Borrowed("1"));
+        check(&group, &props, Some(false), None);
+        props.insert("FLAG", Cow::Borrowed(""));
+        for _ in 0..3 {
+            check(&group, &props, Some(true), Some("Other"));
+            check(&group, &props, Some(false), Some("Local"));
+            check(&group, &props, None, None);
+            group.rotate_left(1);
+        }
+        group[2].condition = group[0].condition;
+        check(&group, &props, Some(true), None);
     }
 }

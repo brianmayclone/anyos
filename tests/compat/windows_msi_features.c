@@ -14,12 +14,15 @@ IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT int DeleteFileW(const Unit *);
 static int expected_markers(int executed, int extra) {
     if ((GetFileAttributesW(L"C:\\probe.execute") != UINT32_MAX) != executed) return 0;
+#ifdef WXE_DEFERRED_REMOVE_MARKER
+    if (GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) return 0;
+#endif
 #ifdef WXE_DEFERRED_FEATURE
     return (GetFileAttributesW(L"C:\\probe.extra") != UINT32_MAX) == (executed && extra) &&
            (GetFileAttributesW(L"C:\\probe.noextra") != UINT32_MAX) == (executed && !extra);
 #else
     (void)extra;
-    return GetFileAttributesW(L"C:\\probe.remove") == UINT32_MAX;
+    return 1;
 #endif
 }
 #endif
@@ -164,6 +167,13 @@ void mainCRTStartup(void) {
 #ifdef WXE_DEFERRED
 #ifdef WXE_DEFERRED_MARKERS
     if (!expected_markers(0, 0)) ExitProcess(97);
+#endif
+#if defined(WXE_DEFERRED_FEATURE) && defined(WXE_DEFERRED_REMOVE_MARKER)
+    // Enabling the independent DLL leaves two active calls at one position.
+    if (MsiInstallProductW(MSI, L"SKIP_EXTRA=1") != 1620 ||
+        GetFileAttributesW(BASE) != UINT32_MAX || !expected_markers(0, 0) ||
+        GetFileAttributesW(L"C:\\probe.undo") != UINT32_MAX ||
+        GetFileAttributesW(L"C:\\probe.commit") != UINT32_MAX) ExitProcess(100);
 #endif
     unsigned status = MsiInstallProductW(MSI, L"PUBLIC_FLAG=1");
     if (status != 1602) ExitProcess(status ? status : 94);

@@ -351,7 +351,17 @@ WXE distinguishes a request for local installation (`&Feature=3`) from a
 previous local installation (`!Feature=3`). A known unselected feature
 without advertisement or removal has no action (`&Feature=-1`).
 The fixture checks the default selection and ADDLOCAL=ALL using distinct
-files written by the DLLs. It does not resolve three actions at one position.
+files written by the DLLs. It checks the two branches at separate positions.
+
+The x64 `--deferred-feature-tie` fixture puts both branches and a third
+type 3137 DLL at the same position. WXE accepts this group between
+InstallInitialize and InstallFinalize only when the third condition is
+a single property known to be empty and the other conditions are opposite
+feature guards with exactly one enabled. All three DLL declarations must
+validate. A missing private property is unresolved unless its value has
+been established. Two enabled actions still make the order ambiguous.
+The fixture sets SKIP_EXTRA=1 first and requires error 1620 with no action
+markers before testing both valid selections.
 
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories

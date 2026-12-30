@@ -117,7 +117,8 @@ __declspec(dllexport) unsigned MarkNoExtra(unsigned session) {
     (void)session;
     return marker(L"C:\\probe.noextra");
 }
-#elif defined(WXE_DEFERRED_MARKERS)
+#endif
+#ifdef WXE_DEFERRED_REMOVE_MARKER
 __declspec(dllexport) unsigned MarkRemove(unsigned session) {
     (void)session;
     return marker(L"C:\\probe.remove");
