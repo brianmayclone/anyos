@@ -80,7 +80,7 @@ REGISTER = rb"USB Storage: registered as disk ([0-9]+) \(hd([0-9]+)\)"
 REMOVE = rb"USB Storage: disk ([0-9]+) \(hd([0-9]+)\) removed"
 
 
-def mounted_disk(data):
+def registration(data):
     registered = list(re.finditer(REGISTER, data))
     if len(registered) != 1 or re.search(REMOVE, data):
         raise ValueError("ambiguous USB registration")
@@ -88,15 +88,21 @@ def mounted_disk(data):
     disk, hd = match.groups()
     if disk != hd or not 1 <= int(disk) < 32:
         raise ValueError("unexpected USB disk number")
+    return match
+
+
+def mounted_disk(data):
+    match = registration(data)
+    disk = match[1]
     path = rb"/Volumes/disk" + disk
     # Match the whole-disk names emitted by BlockDevice::name().
     name = b"sd" + (b"a" if int(disk) >= 26 else b"") + bytes([97 + int(disk) % 26])
     before = data[:match.start()]
     fat = re.search(rb"vfs: " + path + rb" has Fat16\b", before)
-    mount = re.search(rb"\[auto-mount\] " + name + rb" -> " + path + rb" \([0-9]+\)", before)
-    if not fat or not mount or fat.end() > mount.start():
+    mounts = list(re.finditer(rb"\[auto-mount\] " + name + rb" -> " + path + rb" \(([0-9]+)\)", before))
+    if not fat or len(mounts) != 1 or fat.end() > mounts[0].start():
         raise ValueError("missing FAT16 mount before USB registration")
-    return int(disk)
+    return int(disk), int(mounts[0][1])
 
 
 def check_removed(data, disk):
@@ -185,9 +191,9 @@ def check_events():
     register = b"USB Storage: registered as disk 1 (hd1)\n"
     remove = b"USB Storage: disk 1 (hd1) removed\n"
     attach = fat + mount + register
-    disk = mounted_disk(attach)
+    disk, public = mounted_disk(attach)
     check_removed(remove, disk)
-    if disk != 1 or mounted_disk(attach) != disk:
+    if (disk, public) != (1, 7) or mounted_disk(attach) != (disk, public):
         raise RuntimeError("disk number reuse failed")
     root = attach.replace(b"disk1", b"disk0").replace(b"disk 1 (hd1)", b"disk 0 (hd0)")
     for bad in (root, register, mount + fat + register, attach + remove, attach * 2,

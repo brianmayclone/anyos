@@ -5,7 +5,9 @@
     python3 tests/drivers/usb_unplug_vm.py --build build/common-base/clean \
         --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf --output build/usb-unplug
 
-Only the two synthetic sticks outlive the guest long enough for host checks.
+With --reuse-disk, cycle through the other USB disk numbers after removal.
+This checks reuse after dd exits, not a swap during the flush.
+Only the two synthetic FAT sticks outlive the guest long enough for host checks.
 If verify.log already exists, the new log goes in a fresh usb-unplug-* directory.
 """
 from copy import copy
@@ -16,8 +18,8 @@ import subprocess
 import sys
 import tempfile
 
-from usb_unplug import (REGISTER, SECTORS, check_replacement, interrupt_copy, media,
-                        monitor, mounted_disk, replacement_complete)
+from usb_unplug import (REGISTER, REMOVE, SECTORS, check_removed, check_replacement, interrupt_copy, media,
+                        monitor, mounted_disk, registration, replacement_complete)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 from common_base import DISK, overlay
@@ -26,11 +28,25 @@ from overlay_files import inject_esp_kernel
 from run import check, guest_diagnostics
 
 
-def drives(old, new):
+# alloc_disk_id in drivers/usb/storage.rs rotates over 12..25.
+USB_DISKS = range(12, 26)
+
+
+def rotation_media(work):
+    # QEMU can remove each backend with its device. Use independent sparse files.
+    for index in range(len(USB_DISKS) - 1):
+        name = f"swap{index}"
+        image = work / f"{name}.raw"
+        with image.open("xb") as stream:
+            stream.truncate(16 << 20)
+        yield image, name
+
+
+def drives(old, new, extra=()):
     # Only the disposable media need writes visible outside QEMU. Slow down
     # the first copy to allow observation before completion on a busy host.
     options = []
-    for image, name in ((old, "first"), (new, "second")):
+    for image, name in ((old, "first"), (new, "second"), *extra):
         path = str(image.resolve(strict=True)).replace(",", ",,")
         drive = f"if=none,id={name},format=raw,file={path},snapshot=off"
         if name == "first":
@@ -39,17 +55,33 @@ def drives(old, new):
     return options
 
 
-def exercise(guest, old):
+def exercise(guest, old, rotation=()):
     def attach(name, drive):
         start = guest.offset = guest.log.stat().st_size
         monitor(guest, f"device_add usb-storage,id={name},drive={drive},bus=usbx.0,port=1,removable=on")
         guest.wait(REGISTER, 30)
-        return mounted_disk(guest.log.read_bytes()[start:])
+        return guest.log.read_bytes()[start:]
 
-    disk = attach("old", "first")
+    disk, original = mounted_disk(attach("old", "first"))
     reported = interrupt_copy(guest, old, disk)
     print(f"dd reported {reported}/{SECTORS * 512} bytes, partial payload on old medium", flush=True)
-    replacement = attach("new", "second")
+    if rotation:
+        remaining = set(USB_DISKS)
+        check(disk in remaining, f"unexpected original disk {disk}")
+        remaining.remove(disk)
+        for _, name in rotation:
+            number = int(registration(attach(name, name))[1])
+            check(number in remaining, f"unexpected intermediate disk {number}")
+            remaining.remove(number)
+            start = guest.offset = guest.log.stat().st_size
+            monitor(guest, f"device_del {name}")
+            guest.wait(REMOVE, 30)
+            check_removed(guest.log.read_bytes()[start:], number)
+        check(not remaining, "incomplete USB disk rotation")
+    replacement, current = mounted_disk(attach("new", "second"))
+    if rotation:
+        check(replacement == disk and current != original, "expected reused disk with new block ID")
+        print(f"Reused disk {disk}, block ID {original} -> {current}", flush=True)
     folder = f"/Volumes/disk{replacement}"
     output = guest.command(f"dd if={folder}/SOURCE.BIN of={folder}/COPY.BIN bs=64k conv=fsync")
     check(replacement_complete(output, guest.done), "replacement copy failed")
@@ -64,7 +96,8 @@ def run_guest(args, disk, old, new):
     run.output = disk.parent
     run.persistent_overlay = True
     run.usb_hotplug = True
-    extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"] + drives(old, new)
+    rotation = list(rotation_media(run.output)) if getattr(args, "reuse_disk", False) else []
+    extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"] + drives(old, new, rotation)
     run.adjust_qemu = lambda cmd: cmd + extra
     # serial_log opens this file in place. Link the fresh inode before boot
     # so even an interrupted run keeps its output without replacing old logs.
@@ -78,7 +111,7 @@ def run_guest(args, disk, old, new):
         saved.hardlink_to(log)
     print("Guest log", saved, flush=True)
     with boot(run, disk, fresh=True, cpus=2) as guest:
-        exercise(guest, old)
+        exercise(guest, old, rotation)
     errors = guest_diagnostics(log.read_bytes())
     check(not errors, f"guest diagnostics: {errors}")
 
@@ -86,6 +119,8 @@ def run_guest(args, disk, old, new):
 def main():
     cli = parser()
     cli.description = __doc__
+    cli.add_argument("--reuse-disk", action="store_true",
+                     help="cycle 13 blank sticks before mounting the replacement at the original number")
     args = cli.parse_args()
     if not args.kernel or args.image or args.host_gpu:
         cli.error("provide --kernel with a clean baseline and standard graphics")

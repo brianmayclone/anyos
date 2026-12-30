@@ -209,6 +209,65 @@ class ReplacementTest(unittest.TestCase):
                 self.assertIn(f"of={folder}/COPY.BIN", copy.split())
                 self.assertEqual(sync, "sync")
 
+    def rotate(self, replacement, duplicate=False, wrong_remove=False):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            log = folder / "guest.log"
+            log.touch()
+            guest = Mock(log=log, done=rb"lxe exit: tid=\d+ parent=2 code=0 ")
+            guest.command.side_effect = [self.START + self.TOTAL + self.SUCCESS, b""]
+            rotation = list(usb_unplug_vm.rotation_media(folder))
+            self.assertEqual(len(rotation), 13)
+            for image, _ in rotation:
+                self.assertEqual(image.stat().st_size, 16 << 20)
+            old, new = folder / "old.img", folder / "new.img"
+            old.touch()
+            new.touch()
+            options = usb_unplug_vm.drives(old, new, rotation)
+            self.assertEqual(options[::2], ["-drive"] * 15)
+            events = [("device_add usb-storage,id=old,drive=first,", self.registration(12))]
+            for i, (image, name) in enumerate(rotation):
+                self.assertIn(f"id={name},format=raw,file={image.resolve()},", options[5 + 2 * i])
+                number = 13 if duplicate else 13 + i
+                events.append((f"device_add usb-storage,id={name},drive={name},",
+                               f"USB Storage: registered as disk {number} (hd{number})\n".encode()))
+                removed = 12 if wrong_remove else number
+                events.append((f"device_del {name}",
+                               f"USB Storage: disk {removed} (hd{removed}) removed\n".encode()))
+            events.append(("device_add usb-storage,id=new,drive=second,", replacement))
+
+            def send(command):
+                expected, data = events.pop(0)
+                if expected.endswith(","):
+                    expected += "bus=usbx.0,port=1,removable=on"
+                self.assertEqual(command, expected)
+                with log.open("ab") as stream:
+                    stream.write(data)
+                return b"(qemu) "
+
+            guest.send.side_effect = send
+            guest.wait.side_effect = lambda pattern, timeout: self.assertRegex(
+                log.read_bytes()[guest.offset:], pattern)
+            with patch.object(usb_unplug_vm, "interrupt_copy", return_value=65536):
+                try:
+                    usb_unplug_vm.exercise(guest, old, rotation)
+                except (ValueError, RuntimeError):
+                    guest.command.assert_not_called()
+                    raise
+            self.assertFalse(events)
+            self.assertIn("of=/Volumes/disk12/COPY.BIN", guest.command.call_args_list[0].args[0])
+
+    def test_full_rotation_needs_fresh_block_id_on_original_number(self):
+        fresh = self.registration(12).replace(b"(7)", b"(21)")
+        self.rotate(fresh)
+        for bad in (self.registration(12), fresh.replace(b"sdm", b"sdn").replace(b"12", b"13")):
+            with self.assertRaisesRegex(RuntimeError, "expected reused disk"):
+                self.rotate(bad)
+        with self.assertRaisesRegex(RuntimeError, "unexpected intermediate"):
+            self.rotate(fresh, duplicate=True)
+        with self.assertRaisesRegex(ValueError, "unexpected USB removal"):
+            self.rotate(fresh, wrong_remove=True)
+
     def test_inconsistent_replacement(self):
         valid = self.registration(12)
         for bad in (valid + valid, valid + REMOVED, valid.replace(b"sdm", b"sdb")):
