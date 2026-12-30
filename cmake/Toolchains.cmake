@@ -136,15 +136,15 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
     set(LXE_LINKS_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/links")
     set(LXE_LINKS_ELF "${LXE_USER_DIR}/xdg-open")
     set(LXE_LINKS_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/share/applications")
-    set(LXE_LINKS_FILES "${LXE_LINKS_DIR}/anyos-browser.desktop" "${LXE_LINKS_DIR}/mimeapps.list")
+    set(LXE_LINKS_FILES "${LXE_LINKS_DIR}/anyos-browser.desktop" "${LXE_LINKS_DIR}/anyos-installer.desktop" "${LXE_LINKS_DIR}/mimeapps.list")
     add_custom_command(
       OUTPUT "${LXE_LINKS_ELF}" ${LXE_LINKS_FILES}
       COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}" "${LXE_LINKS_DIR}"
       COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
         "${LXE_LINKS_SRC}/main.c" "${LXE_XCB_LIBRARY}" -o "${LXE_LINKS_ELF}"
-      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/mimeapps.list" "${LXE_LINKS_DIR}/"
+      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/anyos-installer.desktop" "${LXE_LINKS_SRC}/mimeapps.list" "${LXE_LINKS_DIR}/"
       COMMAND chmod 0755 "${LXE_LINKS_ELF}"
-      DEPENDS "${LXE_LINKS_SRC}/main.c" "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/mimeapps.list"
+      DEPENDS "${LXE_LINKS_SRC}/main.c" "${LXE_LINKS_SRC}/anyos-browser.desktop" "${LXE_LINKS_SRC}/anyos-installer.desktop" "${LXE_LINKS_SRC}/mimeapps.list"
       COMMENT "Building LXE link opener"
       VERBATIM
     )

@@ -265,7 +265,7 @@ def stage(args, lock):
                        "usr/local/bin/lxe-tray", "usr/local/bin/lxe-tray-session",
                        "usr/local/bin/lxe-secrets", "usr/local/bin/lxe-sound",
                        "usr/local/share/dbus-1/services/org.freedesktop.secrets.service",
-                       "usr/local/bin/xdg-open", "usr/local/share/applications/anyos-browser.desktop",
+                       "usr/local/bin/xdg-open", "usr/local/share/applications/anyos-browser.desktop", "usr/local/share/applications/anyos-installer.desktop",
                        "usr/local/share/applications/mimeapps.list",
                        "usr/local/lib/anyos.json", "usr/local/lib/libanyos_vk.so",
                        "usr/lib/x86_64-linux-gnu/libnss_lxe.so.2"}

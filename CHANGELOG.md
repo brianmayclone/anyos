@@ -56,6 +56,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Linux programs
 
+- Linux programs can open downloaded Windows installers and Debian packages with the anyOS installer for each file type. The usual permission prompt for native commands still applies.
+
 - A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
 - Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
 - LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
