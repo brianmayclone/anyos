@@ -164,6 +164,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Mac editors can query which glyphs overlap a rectangle using existing text layout (#2912).
 - Mac text editors can supply a glyph generator and attach horizontal or vertical rulers to scroll views (#2905).
 - Carbon maps standard theme fonts to Core Text font roles (#2902).
+- MXE reports menu item margins and separator height to Carbon applications (#2911).
 - AppKit exposes dynamic light and dark colours through the System colour list (#2907).
 - MXE keeps script paths out of document events and delivers opened files to Carbon readers (#2909).
 - Mac package installers now keep directly required frameworks inside each app bundle (#2896).

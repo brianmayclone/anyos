@@ -77,7 +77,24 @@ CTFontUIFontType HIThemeGetUIFontType(UInt16 font) {
 
 OSStatus HIThemeDrawFrame(const CGRect *r, const FrameInfo *i, CGContextRef c, UInt32 o) { if (!r || !i || !c) return -50; CGContextSaveGState(c); CGContextSetStrokeColorWithColor(c, [(i->focused ? [NSColor keyboardFocusIndicatorColor] : [NSColor separatorColor]) CGColor]); CGContextStrokeRectWithWidth(c, CGRectInset(*r, .5, .5), 1); CGContextRestoreGState(c); return 0; }
 OSStatus HIThemeDrawMenuBackground(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !c) return -50; paint(c, *r, [NSColor windowBackgroundColor]); return 0; }
-OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *r, const ItemInfo *i, CGContextRef c, UInt32 o, CGRect *label) { if (!r || !i || !c) return -50; if (i->state == 1) paint(c, *r, [NSColor selectedContentBackgroundColor]); if (label) *label = CGRectInset(*r, 4, 0); return 0; }
+// Logical points. Reserve the same side insets used by the label rectangle
+// and the desktop menu's icon and submenu columns when requested.
+enum { MenuInset = 4, MenuArrow = 16, MenuIcon = 24, MenuSeparator = 9 };
+OSStatus GetThemeMenuItemExtra(UInt16 kind, SInt16 *height, SInt16 *width) {
+  UInt16 item = kind & 0xff;
+  if (!height || !width || item > 3) return -50;
+  *height = 0;
+  *width = 2 * MenuInset;
+  if (item == 1) *width += MenuArrow;
+  if (item < 2 && (kind & 0x8000)) *width += MenuIcon;
+  return 0;
+}
+OSStatus GetThemeMenuSeparatorHeight(SInt16 *height) {
+  if (!height) return -50;
+  *height = MenuSeparator;
+  return 0;
+}
+OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *r, const ItemInfo *i, CGContextRef c, UInt32 o, CGRect *label) { if (!r || !i || !c) return -50; if (i->state == 1) paint(c, *r, [NSColor selectedContentBackgroundColor]); if (label) *label = CGRectInset(*r, MenuInset, 0); return 0; }
 OSStatus HIThemeDrawTextBox(CFTypeRef s, const CGRect *r, void *i, CGContextRef c, UInt32 o) { return -50; }
 // Splitters, the ring around what has the keyboard, and bars that show how far something is.
 typedef struct { UInt32 version; UInt16 kind; CGRect bounds; SInt32 least, most, value; UInt32 reserved; UInt16 attributes; UInt8 enabled, filler; } TrackInfo;
