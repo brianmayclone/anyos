@@ -9,6 +9,7 @@ The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
 The calc, xboard, gimp, mousepad, teams-web and godot variants require a preloaded LXE base with Pillow on the host.
+The podman and docker variants install from search and check the client version.
 The offline variant loses the network while LXE is set up.
 The icon-retry, android-retry and debian-retry variants need Pillow and an empty personal Store cache.
 For debian-retry use an image without preloaded AppStream icons.
@@ -27,7 +28,8 @@ from run import check
 
 
 # Programs found by their name, with the Debian package that has them.
-SEARCHED = {"gimp": b"gimp", "godot": b"godot3", "mousepad": b"mousepad"}
+CLIENTS = {"podman": b"podman", "docker": b"docker.io"}
+SEARCHED = {**CLIENTS, "gimp": b"gimp", "godot": b"godot3", "mousepad": b"mousepad"}
 LOCAL_QUERIES = {"local-cancel": "minecraft", "chrome-cancel": "google chrome"}
 ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "android-retry": "wechange"}
 DETAIL_ACTION = (896, 167)
@@ -419,13 +421,27 @@ def main():
                     package = SEARCHED[args.package]
                     action = (552, 209)
                     click(125, 105)
-                    for key in package.decode():
-                        guest.key(key)
+                    guest.text(args.package if args.package in CLIENTS else package.decode())
                     time.sleep(5 if args.package == "mousepad" else 1)
                     guest.screenshot("find")
                     installer = install()
                     guest.screenshot("package-approval")
                     click(620, 505)
+                    if args.package in CLIENTS:
+                        end = rb"lxe exit: tid=" + installer + rb" parent=\d+ code=(-?\d+) "
+                        log = guest.wait(end, 1200)
+                        time.sleep(4)
+                        guest.screenshot("installed")
+                        check(re.search(end, log)[1] == b"0", "package installation failed")
+                        check(b"Setting up " + package + b" " in log, "missing client package")
+                        guest.open_terminal()
+                        client = args.package
+                        output = guest.command(f"lxe run /usr/bin/{client} --version")
+                        guest.screenshot("version")
+                        check(re.search(client.encode() + rb" version [0-9]", output, re.I),
+                              "missing client version")
+                        print(f"PASS Store installed {package.decode()} and {client} reported its version")
+                        return
                     guest.wait(rb"Setting up " + package + rb" ", 900)
                     if args.package == "mousepad":
                         # Both launchers belong to this package. The settings

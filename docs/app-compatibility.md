@@ -266,7 +266,7 @@ run on physical hardware.
 | [curl (Debian 12)](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Loaded pages over HTTPS and HTTP/2. |
 | [DBeaver 26.3.1](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ✓ | Ran from the extracted archive. Loaded its driver, connected to PostgreSQL, changed a table and showed the result. The archive needs `libgtk-3-0` and `libxtst6`. The chat view has no browser to show itself. |
 | [debugpy 1.6.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Stopped at breakpoints in a Python program, a web request and a test, stepped and showed variables in anyOS Studio. |
-| [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Linux · LXE | ✓ | ✗ | [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) fails an ABI check. A diagnostic configuration ran hello-world twice. |
+| [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Linux · LXE | ✓ | ✗ | [Store installation](app-store.md#container-tools) and the Docker 20.10.24+dfsg1 client version check passed. [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) fails an ABI check. A diagnostic configuration ran hello-world twice. |
 | [Eclipse IDE for Java 2026-12](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ✓ | Ran from the extracted archive. Created a Java project and a class, marked a mistake, ran the program and stopped it at a breakpoint with its variables. The archive needs `libgtk-3-0`, `libwebkit2gtk-4.1-0` and `libxtst6`. |
 | [Eclipse Java language server 1.64.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions, mistakes, formatting and debugging for Java in anyOS Studio. |
 | [Eclipse Temurin 25.0.5.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built and ran a program and a web service from anyOS Studio, with tests, coverage and debugging. |
@@ -292,7 +292,7 @@ run on physical hardware.
 | [npm 11.21.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed the packages of a project and ran its scripts in anyOS Studio. |
 | [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✓ | Compiled and ran small programs. `jstack` and `jcmd` read the state of a running one. |
 | [pandas 1.5.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a CSV file, summed it up by group and showed tables in anyOS Studio. |
-| [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Alpine, Python and nginx containers [run](../tests/compat/linux_containers.py) with folders, named volumes and other users. Containers use the network of anyOS. `podman build`, `podman exec` and the [default bridge](https://github.com/brianmayclone/anyos/issues/372) do not work yet. |
+| [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Store installation and the client version check passed. Alpine, Python and nginx containers [run](../tests/compat/linux_containers.py) with folders, named volumes and other users. Containers use the network of anyOS. `podman build`, `podman exec` and the [default bridge](https://github.com/brianmayclone/anyos/issues/372) do not work yet. |
 | [PostgreSQL 15.18](lxe/cli.md#services) | Linux · LXE | ✓ | ✓ | Six clients wrote at once, then the server was killed. It recovered with all sums correct. It goes on in the background and ends in order when anyOS switches off. |
 | [Prettier 12.4.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Formatted a file in anyOS Studio. |
 | [Pyrefly 1.5.9005](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Checked Python files in anyOS Studio. |

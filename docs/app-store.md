@@ -228,6 +228,18 @@ need a German translation in `sysroot/System/translations/de.json`.
 Search for **Podman** or **Docker Engine** to install the Debian packages.
 Podman runs containers. Docker Engine does not yet.
 
+To check installation from Store, run each command on a fresh snapshot
+of a clean English desktop with network access. Each test searches for
+the client, approves Linux setup and package installation, checks that
+the selected Debian package was configured and runs the client's
+`--version` command in Terminal. Neither check starts a daemon or
+runs a container.
+
+```sh
+python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --nvme --package podman
+python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --nvme --package docker
+```
+
 ### Podman
 
 ```sh
