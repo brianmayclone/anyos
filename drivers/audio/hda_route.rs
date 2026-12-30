@@ -106,13 +106,14 @@ pub(crate) struct Socket {
     pub(crate) dac: u16,
     detect: bool,
     trigger: bool,
+    plugged: bool,
+    speaker_muted: Option<bool>,
     volume: Option<Volume>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Route {
     sockets: [Option<Socket>; PINS],
-    muted: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -338,7 +339,7 @@ pub(crate) fn build(
             count += 1;
         }
     }
-    let mut route = Route { sockets: [None; PINS], muted: false };
+    let mut route = Route { sockets: [None; PINS] };
     let mut used = 0;
     for &(pin, kind, config, caps) in found.iter().flatten() {
         // Line outputs of one group are front, center and rear. Stereo sound
@@ -362,6 +363,8 @@ pub(crate) fn build(
             dac: path.0[path.1 - 1].nid,
             detect: caps & 4 != 0 && config & 0x100 == 0,
             trigger: caps & 2 != 0,
+            plugged: false,
+            speaker_muted: Some(false), // configure verified output enable
             volume,
         });
         used += 1;
@@ -402,21 +405,24 @@ impl Route {
             if socket.kind != Kind::Headphone || !socket.detect {
                 continue;
             }
-            if socket.trigger {
-                codec.command(socket.pin, SET_SENSE);
+            // A missed reply leaves this jack at its last known state.
+            if !socket.trigger || codec.command(socket.pin, SET_SENSE).is_some() {
+                if let Some(sense) = codec.command(socket.pin, GET_SENSE) {
+                    socket.plugged = sense >> 31 != 0;
+                }
             }
-            match codec.command(socket.pin, GET_SENSE) {
-                Some(sense) => plugged |= sense >> 31 != 0,
-                None => socket.detect = false,
+            plugged |= socket.plugged;
+        }
+        for socket in self.sockets.iter_mut().flatten() {
+            if socket.kind != Kind::Speaker || socket.speaker_muted == Some(plugged) {
+                continue;
             }
-        }
-        if plugged == self.muted {
-            return;
-        }
-        for socket in self.sockets().filter(|socket| socket.kind == Kind::Speaker) {
+            // The write may have taken effect even if its reply was lost.
+            // Retry unconfirmed pins on the next poll, even if the plug moved.
             let value = if plugged { 0 } else { drive(Kind::Speaker) };
-            codec.command(socket.pin, SET_PIN | value);
+            socket.speaker_muted = codec.command(socket.pin, SET_PIN | value)
+                .and_then(|_| codec.command(socket.pin, GET_PIN))
+                .map(|control| control & 0x40 == 0);
         }
-        self.muted = plugged;
     }
 }
