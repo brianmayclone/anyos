@@ -143,7 +143,9 @@ def main():
             exercise(guest, args.inventory_only)
             if args.boot_controller:
                 check_peer(guest, *peer)
-        errors = guest_diagnostics(guest.log.read_bytes())
+        log = guest.log.read_bytes()
+        check(b"xHCI: PCI DMA stop unconfirmed" not in log, "unconfirmed PCI DMA stop")
+        errors = guest_diagnostics(log)
         check(not errors, f"Guest diagnostics: {errors}")
     print("PASS PCI inventory only" if args.inventory_only else "PASS PCI xHCI and USB keyboard hotplug")
 

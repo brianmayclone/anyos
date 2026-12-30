@@ -6,6 +6,8 @@ use crate::drivers::{hal, pci};
 use crate::sync::mutex::Mutex;
 
 mod changes;
+mod dma;
+use dma::stop_dma;
 pub(crate) use changes::Request;
 
 static CHANGES: changes::Changes = changes::Changes::new();
@@ -66,15 +68,6 @@ fn remove(pci: &PciDevice) -> bool {
         core::mem::forget(ctrl);
     }
     true
-}
-
-fn stop_dma(pci: &PciDevice) -> bool {
-    if pci::revalidate(pci).is_none() {
-        return true;
-    }
-    super::super::cut_off([pci.bus, pci.device, pci.function]);
-    pci_config_read32(pci.bus, pci.device, pci.function, 4) & 4 == 0
-        || pci::revalidate(pci).is_none()
 }
 
 // MMIO mappings are permanent. A PCI slot commonly gets the same BAR again.
