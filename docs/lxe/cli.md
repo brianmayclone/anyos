@@ -404,6 +404,8 @@ Run `lxe desktop-install claude-code`, or choose **Get** in the App Store.
 Open **Claude Code** in Finder, or type `lxe run --user /usr/bin/claude` in
 Terminal. The program shows a link for the sign-in. Open it in any browser and
 paste the code into the Terminal. Press Ctrl+C twice to quit.
+The installer of Anthropic works as well: open **LXE Shell**, or type `lxe shell`,
+and run the command from its web page. `claude` is found at once.
 See [tested versions and updates](vendor-desktops.md#claude-code).
 
 ### Audacity
