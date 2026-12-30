@@ -40,6 +40,8 @@ mod fpu;
 mod job_control;
 pub(crate) mod frost;
 mod lifecycle;
+#[cfg(target_arch = "x86_64")]
+mod windows_end;
 mod perm;
 pub(crate) mod affinity;
 mod tid_cache;
@@ -67,6 +69,8 @@ pub use fork::*;
 pub use fpu::*;
 pub(crate) use job_control::CONTINUED as LINUX_CONTINUED;
 pub use lifecycle::*;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use windows_end::*;
 pub use perm::*;
 pub use priority::*;
 pub use services::{end_linux_programs, release_services};
