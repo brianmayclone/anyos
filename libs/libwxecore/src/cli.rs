@@ -1,6 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::{authorization, eprintln, fs, print, println, process};
+use anyos_std::{eprintln, fs, print, println, process};
 
 use crate::config::WxeConfig;
 
@@ -821,13 +821,7 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     // The native installer shows what it installs and where. Packages with
     // actions or files next to them need the Windows one. It runs as a 32-bit
     // program because most packages bring 32-bit actions.
-    // It also asks for an administrator, which other accounts need.
-    let native = if process::wxe_administrator() {
-        crate::msi::install::run(&config.drive_c, path, false, true)
-    } else {
-        Err(crate::msi::transaction::UNSUPPORTED)
-    };
-    match native {
+    match crate::approval::install_package(&config.drive_c, path) {
         Err(crate::msi::transaction::UNSUPPORTED) => {}
         result => {
             crate::start_menu::sync(&config, false);
@@ -903,9 +897,6 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
     launch(&native_path, arguments)
 }
 
-/// Nobody agreed that a program runs with the rights of an administrator.
-const ERROR_CANCELLED: u32 = 1223;
-
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     let pe = match inspect_file(native_path) {
         Ok(pe) => pe,
@@ -927,23 +918,15 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     wait_for_services();
     let config = WxeConfig::load();
     crate::environment::publish(&config.drive_c);
-    let tid = if authorization::windows_needs_admin(native_path) {
-        match authorization::run_windows_as_admin(native_path, &join_args(args)) {
-            Ok(tid) => tid,
-            Err(authorization::Refused::Failed) => u32::MAX,
-            Err(why) => {
-                log_warn!("wxe run: {} needs an administrator, and nobody agreed ({:?})", native_path, why);
-                return Some(ERROR_CANCELLED);
-            }
+    let tid = match crate::approval::start(native_path, &join_args(args)) {
+        Ok(tid) => tid,
+        Err(None) => {
+            log_fatal!("wxe run: failed to start '{}'", native_path);
+            log_error!("wxe run: check PE subsystem, TLS callbacks, imports and WXE DLL status");
+            return None;
         }
-    } else {
-        process::wxe_spawn(native_path, &join_args(args))
+        cancelled => return cancelled.err().flatten(),
     };
-    if tid == u32::MAX {
-        log_fatal!("wxe run: failed to start '{}'", native_path);
-        log_error!("wxe run: check PE subsystem, TLS callbacks, imports and WXE DLL status");
-        return None;
-    }
     let code = process::waitpid(tid);
     // It is not part of what the program says, so it stays out of its file.
     if fs::isatty(1) == 1 || SHOW_STATUS.load(core::sync::atomic::Ordering::Relaxed) {

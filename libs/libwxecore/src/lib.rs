@@ -22,6 +22,8 @@ pub mod bootstrap;
 #[cfg(not(feature = "host"))]
 mod powershell;
 #[cfg(not(feature = "host"))]
+mod approval;
+#[cfg(not(feature = "host"))]
 pub mod cli;
 #[cfg(not(feature = "host"))]
 pub mod cmdroutes;
