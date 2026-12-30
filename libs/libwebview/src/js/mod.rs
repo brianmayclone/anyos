@@ -2144,6 +2144,14 @@ impl JsRuntime {
         control.set_hidden_property(element::reflected_storage_name("value"), JsValue::String(value.into()));
     }
 
+    /// Native selection supersedes a script's explicit selectedIndex = -1,
+    /// even if a change listener removes the option before reading the value.
+    pub(crate) fn clear_empty_selection(&self, node_id: usize) {
+        if let Some(control) = self.element_wrappers.get(&(node_id as i64)) {
+            control.delete_property("\0selectEmpty");
+        }
+    }
+
     /// Give a control its default value back.
     pub(crate) fn reset_value(&self, dom: &mut Dom, node_id: usize) {
         self.reset_input_selection(node_id);

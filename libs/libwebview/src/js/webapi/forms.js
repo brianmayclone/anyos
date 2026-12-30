@@ -139,16 +139,22 @@
   function current(node) {
     var all = options(node), marked = -1, picked = chosen.get(node);
     all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
-    if (!node.multiple && marked >= 0) return marked;
+    if (!node.multiple) {
+      if (marked >= 0) return marked;
+      if (node['\0selectEmpty'] || +node.getAttribute('size') > 1) return -1;
+      return all.findIndex(function (o) { return !o.hasAttribute('disabled'); });
+    }
     var shown = node.getAttribute('value');
     if (shown !== null && (!picked || picked.shown !== shown)) { var hit = all.findIndex(function (o) { return o.value === shown; }); if (hit >= 0) return hit; }
     if (picked) { if (picked.option === null) return -1; var at = all.indexOf(picked.option); if (at >= 0) return at; }
-    if (marked >= 0 || node.multiple || +node.getAttribute('size') > 1) return marked;
-    return all.findIndex(function (o) { return !o.hasAttribute('disabled'); });
+    return marked;
   }
   function choose(node, picked) {
-    if (picked && !node.multiple) node.setAttribute('value', picked.value);
-    chosen.set(node, { option: picked, shown: node.getAttribute('value') });
+    // A single selection lives on the option. Remember only an explicit
+    // empty selection so removing an option cannot restore an older choice.
+    if (node.multiple) chosen.set(node, { option: picked, shown: node.getAttribute('value') });
+    else if (picked) delete node['\0selectEmpty'];
+    else Object.defineProperty(node, '\0selectEmpty', { value: true, configurable: true });
     options(node).forEach(function (o) { if (o === picked) o.setAttribute('selected', ''); else if (!node.multiple && o.hasAttribute('selected')) o.removeAttribute('selected'); });
   }
   property(select, 'value', function () { var o = options(this)[current(this)]; return o ? o.value : ''; }, function (v) { v = String(v); choose(this, options(this).find(function (o) { return o.value === v; }) || null); });

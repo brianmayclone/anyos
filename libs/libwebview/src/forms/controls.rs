@@ -107,6 +107,7 @@ impl WebView {
             let on = dom.attr(chosen, "selected").is_none();
             Self::set_flag(dom, chosen, "selected", on);
         } else {
+            self.js_runtime.clear_empty_selection(select);
             for option in entries.into_iter().flatten() {
                 Self::set_flag(dom, option, "selected", option == chosen);
             }
@@ -426,6 +427,7 @@ impl WebView {
                     ui::Control::from_id(fc.control_id).set_text(default_val.trim());
                 }
                 FormFieldKind::Select => {
+                    self.js_runtime.clear_empty_selection(fc.node_id);
                     if fc.control_id == 0 {
                         let option_nodes = Self::select_option_nodes(dom, fc.node_id);
                         for option_id in option_nodes {
@@ -1027,5 +1029,34 @@ mod tests {
              input a 0 1 North true false false\n\
              change a 0 1 North true false false"
         );
+    }
+
+    #[test]
+    fn removed_native_option_does_not_restore_an_earlier_script_selection() {
+        for preset in ["menu.value = 'b';", "menu.selectedIndex = -1;"] {
+            check_removal(preset);
+        }
+    }
+
+    fn check_removal(preset: &str) {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<select id=route><option disabled>Choose</option><option value=a>North</option>\
+             <option value=b>East</option><option value=c>West</option></select>",
+        );
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route');
+            PRESET
+            menu.addEventListener('change', () => menu.options[3].remove());
+        "#.replace("PRESET", preset)]);
+        let node = page.find_node_by_id("route").unwrap();
+        assert!(page.choose_option(node, 3));
+        page.announce_change(node);
+        page.execute_js(&[r#"
+            console.log(menu.length, menu.selectedIndex, menu.value, menu.selectedOptions[0].label);
+            menu.selectedIndex = -1;
+            console.log(menu.selectedIndex, menu.selectedOptions.length);
+        "#.into()]);
+        assert_eq!(page.js_console().join("\n"), "3 1 a North\n-1 0");
     }
 }

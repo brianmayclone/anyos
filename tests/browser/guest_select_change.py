@@ -11,10 +11,11 @@ from linux_gui import parser
 
 PAGE = """<!doctype html><title>Edition</title>
 <style>body{background:#356282}select{width:520px;height:40px}
-a{display:block;width:300px;height:90px;background:white}</style>
-<select id="edition"><option value="one">North</option><option value="two">East</option>
+a,button{display:block;width:300px;height:90px;background:white}</style>
+<form action="/remaining"><select name="edition" id="edition">
+<option value="one">North</option><option value="two">East</option>
 <option value="three">South</option><option value="four">West</option></select>
-<a id="next" href="/unchanged">Continue</a>
+%s</form>
 <script>
 var list=document.getElementById('edition'), prior=false;
 %s
@@ -24,8 +25,15 @@ function correct(){
 }
 list.addEventListener('input',function(){prior=correct();});
 list.addEventListener('change',function(){
-    document.body.style.backgroundColor=prior && correct() ? '#24735c' : '#b83535';
-    document.getElementById('next').href='/picked/'+list.value;
+    var valid=prior && correct();
+    document.body.style.backgroundColor=valid ? '#24735c' : '#b83535';
+    if (removeChoice) {
+        list.options[3].remove();
+        setTimeout(function(){
+            if (valid && list.selectedIndex===0 && list.value==='one')
+                document.body.style.backgroundColor='#8651af';
+        }, 50);
+    } else document.getElementById('next').href='/picked/'+list.value;
 });
 </script>"""
 
@@ -41,8 +49,12 @@ class Site(BaseHTTPRequestHandler):
             return
         self.server.visits.append(self.path)
         print(self.path, flush=True)
-        setup = "" if self.path == "/first" else "list.value='two';"
-        body = (PAGE % setup).encode()
+        remove = self.server.visits.count("/picked/four") == 2
+        setup = "var removeChoice=" + ("true;" if remove else "false;")
+        if self.path != "/first":
+            setup += "list.value='two';"
+        action = '<button type="submit">Submit</button>' if remove else '<a id="next" href="/unchanged">Continue</a>'
+        body = (PAGE % (action, setup)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Cache-Control", "no-store")
@@ -60,7 +72,7 @@ def exercise(args, server):
         time.sleep(1)
         guest.enter("/Applications/Surf.app http://10.0.2.100/first")
         guest.wait(b"nav done: tab=0 status=200", 20)
-        for stage in ("initial", "script"):
+        for stage in ("initial", "script", "removed"):
             time.sleep(2)
             capture(guest, stage)
             mouse((200, 150), "left-down", "left-up")
@@ -77,8 +89,9 @@ def exercise(args, server):
             print(stage, color, flush=True)
             mouse((180, 218), "left-down", "left-up")
         time.sleep(2)
-    check(server.visits == ["/first", "/picked/four", "/picked/four"], "Wrong target")
-    check(colors == ["24735c", "24735c"], "Selection mismatch in input or change")
+    check(server.visits == ["/first", "/picked/four", "/picked/four", "/remaining?edition=one"],
+          "Wrong target")
+    check(colors == ["24735c", "24735c", "8651af"], "Selection mismatch after change")
 
 
 def main():
