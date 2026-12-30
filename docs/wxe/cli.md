@@ -43,7 +43,8 @@ values have the kernel default of 19045. Changing the build and passing explicit
 `--env` values require permission to set environment variables. WXE
 reports an error before starting the program if either change fails.
 When the launcher cannot list its full environment, Windows programs inherit
-the loader defaults and any existing `WXE_ENV_*` entries. The launcher
+the loader defaults and the `WXE_ENV_*` entries in the first 8192 bytes
+of the environment. The launcher
 then skips additional environment values from the registry.
 
 The selection changes the PEB build, Windows version APIs and the registry
