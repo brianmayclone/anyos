@@ -829,6 +829,22 @@ are ignored. The probe requires SetFlag followed by AdvanceFlag, each
 once, even though alphabetical order would run AdvanceFlag first.
 Verify checks the final value after both calls return 1602.
 
+Merged packages may retain standard action references in
+`ModuleInstallExecuteSequence` and `ModuleInstallUISequence` (#3012).
+WXE checks the module signature and component links. Both tables can
+reference AppSearch. The execute table can also reference RemoveFiles
+and InstallFiles. Each reference needs a unique positive position and
+an unconditional product action of the same name. Product positions may
+change during merging if their relative order stays intact. WXE rejects
+relative scheduling, conditions, custom action name collisions and ties
+at the referenced positions. Only the product sequence schedules actions.
+
+In the x64 guest the synthetic package went from 1620 to successful
+installation and removal. Adding a UI BaseAction of CostInitialize still
+returned 1620. The original x64 package also returned 1620 without a
+reported failing action. Six long component references remain under
+investigation in #3013.
+
 The `--scheduled-inputs` variant checks a merge module that copies standard
 folders into distinct module properties before one synchronous FirstSequence
 DLL call at the same sequence number. WXE preserves table order when these

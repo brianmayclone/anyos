@@ -157,12 +157,88 @@ fn icons(db: &Streams, pool: &[&str], table: &[u8]) -> Option<()> {
     Some(())
 }
 
+// A merged product may retain the module's original sequence numbers.
+// Only the product sequence runs. Require an unambiguous counterpart for
+// each standard action and preserve their relative order across renumbering.
+fn module_sequence(db: &Streams, pool: &[&str], module: &str, product: &str) -> Option<()> {
+    let source = db.get(&format!("!{module}"))?;
+    let target = db.get(&format!("!{product}"))?;
+    schema(db, pool, module, &[
+        ("Action", 0x2d40), ("Sequence", 0x1502), ("BaseAction", 0x1d40),
+        ("After", 0x1502), ("Condition", 0x1dff),
+    ])?;
+    schema(db, pool, product, &[
+        ("Action", 0x2d48), ("Condition", 0x1dff), ("Sequence", 0x1502),
+    ])?;
+    let n = rows(source, 10, 3)?;
+    if n == 0 { return None; }
+    let m = rows(target, 6, 4096)?;
+    let mut positions = alloc::vec::Vec::new();
+    for i in 0..n {
+        let name = *pool.get(word(source, 2 * i)?)?;
+        let order = word(source, 2 * (n + i))?;
+        if !(name == "AppSearch" || (product == "InstallExecuteSequence"
+            && matches!(name, "RemoveFiles" | "InstallFiles")))
+            || order <= 0x8000
+            || word(source, 2 * (2 * n + i))? != 0
+            || word(source, 2 * (3 * n + i))? != 0
+            || word(source, 2 * (4 * n + i))? != 0
+        {
+            return None;
+        }
+        if let Some(actions) = db.get("!CustomAction").filter(|v| !v.is_empty()) {
+            for j in 0..rows(actions, super::action_width(db, pool)?, super::MAX_ROWS)? {
+                if *pool.get(word(actions, 2 * j)?)? == name {
+                    return None;
+                }
+            }
+        }
+        let mut found = None;
+        for j in 0..m {
+            if *pool.get(word(target, 2 * j)?)? == name {
+                if found.is_some() || word(target, 2 * (m + j))? != 0 {
+                    return None;
+                }
+                found = Some(word(target, 2 * (2 * m + j))?);
+            }
+        }
+        let actual = found?;
+        let mut count = 0;
+        for j in 0..m {
+            if word(target, 2 * (2 * m + j))? == actual {
+                count += 1;
+            }
+        }
+        if actual <= 0x8000 || count != 1 || positions.iter().any(|&(a, b)| {
+            a == order || b == actual || (a < order) != (b < actual)
+        }) {
+            return None;
+        }
+        positions.push((order, actual));
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod sequence_tests;
+
 pub(super) fn validate(db: &Streams, pool: &[&str]) -> Option<()> {
     let data = |name: &str| db.get(name).map_or(&[][..], |v| v.as_slice());
     let signatures = data("!ModuleSignature");
     let links = data("!ModuleComponents");
     if !signatures.is_empty() || !links.is_empty() {
         modules(db, pool, signatures, links)?;
+    }
+    for (module, product) in [
+        ("ModuleInstallExecuteSequence", "InstallExecuteSequence"),
+        ("ModuleInstallUISequence", "InstallUISequence"),
+    ] {
+        if !data(&format!("!{module}")).is_empty() {
+            if signatures.is_empty() {
+                return None;
+            }
+            module_sequence(db, pool, module, product)?;
+        }
     }
     let table = data("!Icon");
     if !table.is_empty() {

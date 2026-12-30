@@ -803,8 +803,8 @@ fn plan_with<T: Content>(
                     | "!_StringPool"
                     | "!Property" | "!Shortcut" | "!RemoveFile"
                     | "!Icon" | "!ModuleComponents" | "!ModuleSignature"
-                    | "!Directory"
-                    | "!DuplicateFile"
+                    | "!ModuleInstallExecuteSequence" | "!ModuleInstallUISequence"
+                    | "!Directory" | "!DuplicateFile"
                     // Presentation tables do not participate in the execute sequence.
                     | "!ActionText" | "!Control" | "!ControlCondition" | "!ControlEvent"
                     | "!CheckBox" | "!ComboBox" | "!ListBox" | "!ListView" | "!Billboard"
