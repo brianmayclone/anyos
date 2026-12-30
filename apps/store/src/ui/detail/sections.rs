@@ -94,6 +94,7 @@ pub(super) fn info(
         })
         .collect::<Vec<_>>()
         .join(", ");
+    let version = crate::layout::short_version(&m.version, pkg.linux.is_some() && m.estimate);
     for (key, value) in [
         ("Publisher", m.publisher.as_str()),
         (
@@ -105,7 +106,7 @@ pub(super) fn info(
                 .next()
                 .unwrap_or(""),
         ),
-        ("Version", &m.version),
+        ("Version", version),
         ("Source", source),
         ("License", &m.license),
         ("Permissions", &permissions),
@@ -113,6 +114,7 @@ pub(super) fn info(
         if value.is_empty() {
             continue;
         }
+        let show_full = key == "Version" && version != m.version;
         let key = t(key);
         let kw = (ui::measure_text(key, 0, 13).0 + 13).min(w / 2);
         view.add(&text(
@@ -125,8 +127,20 @@ pub(super) fn info(
             false,
         ));
         for line in wrap(value, w - kw, |s| ui::measure_text(s, 0, 13).0) {
-            let label = text(&line, x + kw as i32, y + 5, w - kw, 13, tc.text, false);
-            label.set_text_align(ui::TEXT_ALIGN_RIGHT);
+            // Left-aligned labels use the same text baseline for both columns.
+            let line_width = (ui::measure_text(&line, 0, 13).0 + 2).min(w - kw);
+            let label = text(
+                &line,
+                x + (w - line_width) as i32,
+                y + 5,
+                line_width,
+                13,
+                tc.text,
+                false,
+            );
+            if show_full {
+                label.set_tooltip(&m.version);
+            }
             view.add(&label);
             y += 20;
         }

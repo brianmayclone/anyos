@@ -99,10 +99,34 @@ pub fn wrap(text: &str, width: u32, measure: impl Fn(&str) -> u32) -> Vec<String
     lines
 }
 
+/// Drop only the Debian revision from a long package version. Preserve
+/// upstream prerelease suffixes and keep the original string for the tooltip.
+pub fn short_version(version: &str, debian: bool) -> &str {
+    if debian && version.len() > 15 {
+        if let Some((upstream, revision)) = version.rsplit_once('-') {
+            if revision.starts_with(|c: char| c.is_ascii_digit()) && !upstream.is_empty() {
+                return upstream;
+            }
+        }
+    }
+    version
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::cell::Cell;
+
+    #[test]
+    fn compact_versions_preserve_prerelease_labels() {
+        assert_eq!(short_version("140.12.0esr-1~deb12u1", true), "140.12.0esr");
+        assert_eq!(short_version("2.0.0-beta-1~deb12u3", true), "2.0.0-beta");
+        assert_eq!(
+            short_version("2026-09-17-release", false),
+            "2026-09-17-release"
+        );
+        assert_eq!(short_version("0.2.2-beta", true), "0.2.2-beta");
+    }
 
     #[test]
     fn columns_fill_the_page_and_images_keep_their_ratio() {
