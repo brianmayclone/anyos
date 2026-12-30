@@ -34,9 +34,9 @@ impl Notice {
             return None;
         }
         let title = if left.clone().next().is_some() {
-            "Some files are still in their old folder"
+            "Files left in old folders"
         } else {
-            "The owner of some files is not known"
+            "Files without a known owner"
         };
         let mut notifications = ui::Notifications::new();
         notifications.show(t(title), t("Click here to show them in Finder."), None, 15_000);
