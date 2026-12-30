@@ -2668,7 +2668,7 @@ Host tests for #2645 restart the five-minute average after a change of occupied 
 <a id="driver-power-fan"></a>
 ### ACPI fan
 
-Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. Synthetic SSDT on VM a71286e53c96 with kernel d0287167a7 (inventory.py --nvme --fans-only): sysinfo selector 16 and sysinfo --sensors returned 4660 rpm for a direct ID and 0 rpm for a compatible ID, omitted an absent fan and reported unavailable speeds for missing _FST and 0xFFFFFFFF. Only constant status and speed values are read. No fan control or physical speed verification (#1135, #1030, #2823).
+Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. Synthetic SSDT on VM a71286e53c96 with kernel d0287167a7 (inventory.py --nvme --fans-only): sysinfo selector 16 and sysinfo --sensors returned 4660 rpm for a direct ID and 0 rpm for a compatible ID, omitted a fan with _STA=0 despite its distinct 3000 rpm reading and reported unavailable speeds for missing _FST and 0xFFFFFFFF. Only constant status and speed values are read. No fan control or physical speed verification (#1135, #1030, #2823).
 
 - **Models** `PNP0C0B`
 - **License** MIT

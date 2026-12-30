@@ -52,8 +52,10 @@ def run(args, work):
         b'FAN0\x08_HID\x0dPNP0C0B\0\x08_FST\x12\x07\x03\x00\x00\x0b\x34\x12',
         b'FAN1\x08_HID\x0dVEND0002\0\x08_CID\x12\x07\x01\x0c\x41\xd0\x0c\x0b'
         b'\x08_FST\x12\x05\x03\x00\x00\x00',
-        # Absent, missing _FST, and an explicit unknown speed.
-        b'FAN2\x08_HID\x0dPNP0C0B\0\x08_STA\x00',
+        # The absent fan has a distinct 3000 rpm reading. Neither unknown
+        # speed below may be silently replaced by its reading.
+        b'FAN2\x08_HID\x0dPNP0C0B\0\x08_STA\x00'
+        b'\x08_FST\x12\x07\x03\x00\x00\x0b\xb8\x0b',
         b'FAN3\x08_HID\x0dPNP0C0B\0',
         b'FAN4\x08_HID\x0dPNP0C0B\0\x08_FST\x12\x09\x03\x00\x00\x0c\xff\xff\xff\xff',
     ]
