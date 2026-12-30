@@ -271,7 +271,7 @@ this round. The other seven apps ran from staged APKs.
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | News Provider | 2.7.0 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
-| Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
+| Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. After access to videos and pictures was refused, the start page with **Log in** stayed open ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Notes Tech | 3.8.0 | x86-64 | ✓ | **✓** Wrote a note, it is saved and shown. |
