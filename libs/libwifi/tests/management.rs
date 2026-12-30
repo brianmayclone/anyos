@@ -379,6 +379,30 @@ fn removing_a_radio_clears_its_results_and_isolates_the_replacement() {
 }
 
 #[test]
+fn an_attempt_that_cannot_begin_drops_the_old_reason() {
+    use wifi::Refusal;
+    let _guard = session();
+    let id = join();
+    wifi::associated(id, AP);
+    wifi::refuse(id, Refusal::Handshake);
+    wifi::link_down(id);
+    assert_eq!(wifi::refusal(), Refusal::Handshake);
+    // A new search finds another access point with this name.
+    let id = scan();
+    wifi::report_bss(id, &beacon(OTHER, NAME, 6), -50, 1);
+    assert!(!wifi::join(NAME, Security::Open, Some(OTHER), b""));
+    assert_eq!(wifi::refusal(), Refusal::Handshake, "still searching");
+    wifi::complete_scan(id);
+    assert!(!wifi::join(NAME, Security::Open, Some(AP), b""));
+    assert_eq!(wifi::refusal(), Refusal::Name);
+    assert!(!wifi::join(NAME, Security::Wpa2Personal, Some(OTHER), b"password"));
+    assert_eq!(wifi::refusal(), Refusal::Protection);
+    RADIO.trace().unsupported = Some(Security::Open);
+    assert!(!wifi::join(NAME, Security::Open, Some(OTHER), b""));
+    assert_eq!(wifi::refusal(), Refusal::None);
+}
+
+#[test]
 fn bss_updates_merge_hidden_ssids_only_for_the_same_security() {
     let _guard = session();
     let id = scan();

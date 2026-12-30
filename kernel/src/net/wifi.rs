@@ -59,7 +59,7 @@ pub enum Refusal {
     None = 0,
     /// The password cannot belong to this network.
     Password = 1,
-    /// The access point now announces another name.
+    /// The access point now announces another name, or is gone.
     Name = 2,
     /// The access point now announces another protection.
     Protection = 3,
@@ -286,19 +286,23 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         return false;
     }
     let (radio, generation, bss) = {
-        let m = current();
+        let mut m = current();
         let Some(radio) = m.radio else { return false };
         if !matches!(m.state, WifiState::Disconnected) {
             return false;
         }
+        // The reason of an earlier attempt says nothing about this one.
+        m.refusal = Refusal::None;
         let matches = m
             .results
             .iter()
             .filter(|b| &b.ssid[..b.ssid_len] == ssid && peer.is_none_or(|p| p == b.bssid));
         if matches.clone().any(|b| b.security != security) {
+            m.refusal = Refusal::Protection;
             return false;
         }
         let Some(bss) = matches.max_by_key(|b| b.rssi).cloned() else {
+            m.refusal = Refusal::Name;
             return false;
         };
         (radio, m.generation, bss)
@@ -316,7 +320,6 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         {
             return false;
         }
-        m.refusal = Refusal::None;
         begin(
             &mut m,
             WifiState::Associating {
