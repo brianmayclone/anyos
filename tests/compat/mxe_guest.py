@@ -162,7 +162,7 @@ def main():
                    ("mac events | grep -i -e checks -e fail", "events: 32 checks, 0 failures"),
                    ("mac ports | grep -i -e checks -e fail", "ports: 119 checks, 0 failures"),
                    ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
-                   ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
+                   ("mac quick | grep -i -e checks -e fail", "6629 checks, 0 failures"),
                    ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
                    ("mac places | grep -i -e checks -e fail", "places: 72 checks, 0 failures"),
