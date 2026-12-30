@@ -293,7 +293,12 @@ pub(super) fn shown(id: u32, owner: u16, ptr: u64) -> u32 {
     // Name and place in two lines
     let asker = command.asker.as_ref().map(|starter| starter.question()).unwrap_or_default();
     let mut text = Vec::new();
-    for part in [command.program.as_str(), &command.args, &command.folder, account, &asker] {
+    // The program is a Windows path then, so the folder is shown as one too.
+    let folder = match &command.windows {
+        Some(_) => crate::syscall::windows::windows_name(&command.folder),
+        None => command.folder.clone(),
+    };
+    for part in [command.program.as_str(), &command.args, &folder, account, &asker] {
         text.extend_from_slice(part.as_bytes());
         text.push(0);
     }
