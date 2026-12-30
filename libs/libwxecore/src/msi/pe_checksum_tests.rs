@@ -90,6 +90,35 @@ fn embedded_file_checksum_compares_both_words_of_the_stored_value() {
 }
 
 #[test]
+fn checksum_field_spans_two_reads() {
+    // Place one word of CheckSum on either side of the 32 KiB boundary.
+    // Both words must be nonzero to detect accidentally summing either.
+    let field = 32768 - 2;
+    let pe = field - (FIELD - PE);
+    let mut bytes = image(true, true);
+    let original_len = bytes.len();
+    bytes.resize(65537, 0);
+    bytes.copy_within(PE..original_len, pe);
+    bytes[PE..pe].fill(0);
+    bytes[60..64].copy_from_slice(&(pe as u32).to_le_bytes());
+    bytes[field..field + 4].fill(0);
+    let sum: u64 = bytes
+        .iter()
+        .enumerate()
+        .map(|(i, b)| u64::from(*b) << (8 * (i % 2)))
+        .sum();
+    let expected = (sum % 65535) as u32 + bytes.len() as u32;
+    assert_ne!(expected as u16, 0);
+    bytes[field..field + 4].copy_from_slice(&expected.to_le_bytes());
+    assert_eq!(verify(&bytes), Some(()));
+    for offset in [field, field + 2] {
+        bytes[offset] ^= 1;
+        assert_eq!(verify(&bytes), None);
+        bytes[offset] ^= 1;
+    }
+}
+
+#[test]
 #[ignore = "set WXE_TEST_INTEGRATION_MSI to the Office integration package"]
 fn integration_cabinet_checks_every_flagged_image() {
     let path = std::env::var("WXE_TEST_INTEGRATION_MSI").unwrap();
