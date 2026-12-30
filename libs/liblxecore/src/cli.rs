@@ -201,7 +201,12 @@ pub fn run_cli(raw: &str) {
             }
         }
         Some("chrome") => chrome(&config, &argv[1..]),
-        Some("shell") => shell(&mut config, &argv[1..]),
+        Some("shell") => {
+            let status = shell(&mut config, &argv[1..]).unwrap_or(1);
+            if status != 0 {
+                process::exit(status);
+            }
+        }
         Some("pkg") => {
             // One whole path, spaces included
             let path = raw.split_once(" install ").map(|(_, path)| path.trim().trim_matches('"'));
@@ -682,67 +687,37 @@ fn own_home(config: &LxeConfig) -> bool {
     usable
 }
 
-fn shell(config: &mut LxeConfig, args: &[&str]) {
-    let pty_bridge = args.first().copied() == Some("--pty-bridge");
-    if !pty_bridge {
-        open_shell_app(config);
-        return;
-    }
-
-    let args = &args[1..];
-    let lease = match daemon::acquire_run(config, "shell") {
-        Ok(lease) => lease,
-        Err(err) => {
-            log_fatal!("lxe shell: lxed unavailable: {}", err);
-            return;
-        }
-    };
-    if !own_home(config) {
-        lease.release();
-        return;
-    }
-    println!("LXE rootfs: {}", config.rootfs);
-    println!("lxe shell: preparing runtime...");
-    ensure_rootfs_layout(config);
-    println!("lxe shell: syncing dpkg status...");
-    sync_dpkg_status(config, &config.rootfs);
-    let Some(path) = find_linux_bash(&config.rootfs) else {
-        log_error!("lxe shell: bash not found");
-        log_warn!("lxe shell: run 'lxe init' or install bash first");
-        lease.release();
-        return;
-    };
-    let child_args = if args.is_empty() {
-        String::from("-i")
-    } else {
-        join_args(args)
-    };
-    println!("lxe shell: starting bash {}", child_args);
-    println!();
-    run_linux_process(config, "lxe shell", &path, &child_args);
-    lease.release();
-}
-
-fn open_shell_app(config: &LxeConfig) {
+/// Run bash in the terminal that called. LXE Shell opens a Terminal for it.
+fn shell(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
     match shell_availability(config) {
         LxeShellAvailability::Ready { .. } => {}
         LxeShellAvailability::MissingRootfs { rootfs } => {
             log_error!("lxe shell: LXE is not installed at {}", rootfs);
             log_warn!("lxe shell: run 'lxe init' first");
-            return;
+            return None;
         }
         LxeShellAvailability::MissingBash { rootfs } => {
             log_error!("lxe shell: bash is not installed in {}", rootfs);
             log_warn!("lxe shell: run 'lxe apt install bash' or re-run 'lxe init'");
-            return;
+            return None;
         }
     }
-
-    let tid = process::launch_app("/Applications/Management/LXE Shell.app/LXE Shell", "");
-    if tid == u32::MAX {
-        log_fatal!("lxe shell: failed to open LXE Shell.app");
-        log_warn!("lxe shell: internal fallback for diagnostics: lxe shell --pty-bridge");
-    }
+    let lease = match daemon::acquire_run(config, "shell") {
+        Ok(lease) => lease,
+        Err(err) => {
+            log_fatal!("lxe shell: lxed unavailable: {}", err);
+            return None;
+        }
+    };
+    let status = own_home(config).then(|| {
+        ensure_rootfs_layout(config);
+        sync_dpkg_status(config, &config.rootfs);
+        let path = find_linux_bash(&config.rootfs)?;
+        let args = if args.is_empty() { String::from("-i") } else { join_args(args) };
+        run_linux_process(config, "lxe shell", &path, &args)
+    });
+    lease.release();
+    status.flatten()
 }
 
 fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) -> bool {

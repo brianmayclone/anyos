@@ -3744,7 +3744,6 @@
   "double click": "Doppelklick",
   "triple click": "Dreifachklick",
   "multi click": "Mehrfachklick",
-  "Failed to create LXE Shell pipes.": "Die Verbindung zur LXE Shell konnte nicht angelegt werden.",
   "anyBench measures CPU, GPU, 3D, and Disk I/O performance with standardized workloads.": "anyBench misst CPU, GPU, 3D und Laufwerk mit einheitlichen Aufgaben.",
   "Open two files to compare them.": "Öffne zwei Dateien, um sie zu vergleichen.",
   "Working folder": "Arbeitsordner",

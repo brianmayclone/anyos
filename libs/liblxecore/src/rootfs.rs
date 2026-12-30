@@ -7,6 +7,7 @@ pub(crate) mod resolver;
 pub(crate) mod restart;
 pub(crate) mod timezone;
 mod zone_file;
+use crate::added_line;
 use crate::config::LxeConfig;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -437,6 +438,15 @@ fn ensure_linux_terminal_files(rootfs: &str) {
         "# anyOS LXE terminal\ncase \"$TERM\" in\n  \"\"|anyos|unknown|xterm-256-color) export TERM=xterm-256color ;;\nesac\n",
         0o644,
     );
+    // Installers such as that of Claude Code put programs there. Debian looks in
+    // this folder from the next sign-in on, which a window does not have.
+    ensure_rootfs_line(
+        rootfs,
+        "/etc/bash.bashrc",
+        "# anyOS LXE own programs",
+        "# anyOS LXE own programs\ncase \":$PATH:\" in *:\"$HOME/.local/bin\":*) ;; *) case \"$HOME\" in /home/*|/root) PATH=\"$HOME/.local/bin:$PATH\" ;; esac ;; esac\n",
+        0o644,
+    );
 
     let canonical = linux_path_in_rootfs(rootfs, "/usr/share/terminfo/x/xterm-256color");
     let dashed = linux_path_in_rootfs(rootfs, "/usr/share/terminfo/x/xterm-256-color");
@@ -529,38 +539,37 @@ fn renew_rootfs_file(rootfs: &str, linux_path: &str, earlier: &str, data: &str) 
     }
 }
 
+/// A file that is there but cannot be read stays as it is.
 fn ensure_rootfs_line(rootfs: &str, linux_path: &str, key: &str, line: &str, mode: u16) {
     let path = linux_path_in_rootfs(rootfs, linux_path);
-    let body = read_text_file(&path).unwrap_or_default();
-    if body.lines().any(|existing| existing.starts_with(key)) {
-        return;
+    // Reading reports every error as NotFound, only opening tells them apart.
+    let body = match fs::File::open(&path) {
+        Ok(mut file) => added_line::read_all(|buf| file.read(buf).ok()),
+        Err(anyos_std::error::Error::NotFound) => Some(Vec::new()),
+        Err(_) => None,
+    };
+    if let Some(body) = body.and_then(|body| added_line::with(body, key, line)) {
+        write_rootfs_lines(&path, &body, mode);
     }
-    append_rootfs_lines(rootfs, linux_path, body, line, mode);
 }
 
 fn append_rootfs_lines(rootfs: &str, linux_path: &str, mut body: String, lines: &str, mode: u16) {
-    let path = linux_path_in_rootfs(rootfs, linux_path);
     if !body.is_empty() && !body.ends_with('\n') {
         body.push('\n');
     }
     body.push_str(lines);
-    if write_bytes_atomic(&path, body.as_bytes()) {
-        let _ = fs::chmod(&path, crate::posix::encode(mode, false));
+    write_rootfs_lines(&linux_path_in_rootfs(rootfs, linux_path), body.as_bytes(), mode);
+}
+
+fn write_rootfs_lines(path: &str, body: &[u8], mode: u16) {
+    if write_bytes_atomic(path, body) {
+        let _ = fs::chmod(path, crate::posix::encode(mode, false));
     }
 }
 
 pub(crate) fn read_text_file(path: &str) -> Option<String> {
     let mut file = fs::File::open(path).ok()?;
-    let mut data = Vec::new();
-    let mut buf = [0u8; 512];
-    loop {
-        let n = file.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        data.extend_from_slice(&buf[..n]);
-    }
-    String::from_utf8(data).ok()
+    String::from_utf8(added_line::read_all(|buf| file.read(buf).ok())?).ok()
 }
 
 fn temp_file_path(path: &str) -> String {

@@ -20,6 +20,7 @@ extern long read(int, void *, unsigned long);
 extern long write(int, const void *, unsigned long);
 extern int fork(void);
 extern int setsid(void);
+extern void (*signal(int, void (*)(int)))(int);
 extern int waitpid(int, int *, int);
 extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
@@ -29,6 +30,9 @@ extern int poll(struct pollfd *, unsigned long, int);
 enum { RDWR = 2, NOCTTY = 256, NONBLOCK = 2048, CLOEXEC = 524288, FLAGS = RDWR|NOCTTY|NONBLOCK|CLOEXEC };
 #define CHECK(c) do { if (!(c)) { perror("PTY FAIL " #c); return 1; } } while (0)
 #define ERROR(c,e) ((c) == -1 && *__errno_location() == (e))
+
+static volatile int resized;
+static void on_resize(int number) { resized = number; }
 
 // A terminal emulator forks a session leader, opens the slave, and
 // expects /dev/tty and foreground job control to refer to that slave.
@@ -51,6 +55,12 @@ static int session(const char *path, int automatic) {
                 && ERROR(open("/dev/tty", FLAGS), 6)));
     }
     CHECK(waitpid(other, &status, 0) == other && status == 0);
+    // The programs in front learn that the window has a new size.
+    unsigned short ws[4] = {0};
+    signal(28, on_resize);
+    CHECK(write(s, "R", 1) == 1);
+    for (int i = 0; i < 200 && !resized; i++) poll(0, 0, 10);
+    CHECK(resized == 28 && !ioctl(s, 0x5413, ws) && ws[0] == 12 && ws[1] == 34);
     CHECK(!close(tty) && !close(s));
     return 0;
 }
@@ -149,6 +159,10 @@ static int check(void) {
         child = fork();
         CHECK(child >= 0);
         if (!child) _exit(session(path, automatic));
+        p = (struct pollfd){m, 1, 0};
+        CHECK(poll(&p, 1, 5000) == 1 && read(m, buf, 1) == 1 && buf[0] == 'R');
+        unsigned short size[4] = {12, 34, 0, 0};
+        CHECK(!ioctl(m, 0x5414, size));
         CHECK(waitpid(child, &status, 0) == child && status == 0);
         CHECK(!close(m));
     }

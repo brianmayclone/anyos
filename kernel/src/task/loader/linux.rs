@@ -931,6 +931,15 @@ fn close_current_cloexec_fds() {
     }
 }
 
+/// The name of a program is the last part of the path that was called: that of
+/// the link and not of its target, and that of a script and not of its shell.
+/// A path through /proc or /dev/fd says nothing, there the loaded file counts.
+fn program_name(called: &str, loaded: &str) -> alloc::string::String {
+    let unnamed = called.is_empty() || called.starts_with("/proc/") || called.starts_with("/dev/fd/");
+    let path = if unnamed { loaded } else { called };
+    alloc::string::String::from(path.rsplit('/').next().unwrap_or(path))
+}
+
 /// Replace the current Linux ABI process image with an ELF64 Linux binary.
 /// On success, never returns. On failure, leave the original image intact.
 /// A thread overtaken by exit_group or another exec exits at syscall return.
@@ -991,6 +1000,7 @@ pub fn exec_current_linux_process(
     // switching address spaces or every compiler invocation pins its ELF.
     drop(data);
     drop(envp);
+    let name = program_name(if is_mac { "" } else { &execfn }, &load_path);
     drop(execfn);
     // Only the winner may close shared FDs, reset handlers, or retire the
     // old address space. The losing image has never run on another CPU.
@@ -1018,11 +1028,7 @@ pub fn exec_current_linux_process(
     crate::task::scheduler::set_thread_origin(tid, place.into());
     crate::task::scheduler::set_thread_linux_fs_base(tid, 0);
     crate::task::scheduler::set_thread_user_gs_base(tid, 0);
-    let exec_name = load_path
-        .rfind('/')
-        .map(|pos| &load_path[pos + 1..])
-        .unwrap_or(&load_path);
-    crate::task::scheduler::set_thread_name(tid, exec_name);
+    crate::task::scheduler::set_thread_name(tid, &name);
     if !argv.is_empty() {
         crate::task::scheduler::set_thread_args(tid, &command_line(&argv));
     }

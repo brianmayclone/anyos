@@ -176,6 +176,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "linux_interval_timer",
             run: crate::syscall::linux::timer_periods,
         },
+        TestCase {
+            name: "linux_descriptor_names",
+            run: crate::syscall::linux::descriptor_names,
+        },
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_worker_publication",

@@ -34,6 +34,7 @@ mod ligatures;
 pub(crate) mod inflate;
 pub(crate) mod png_decode;
 mod emoji;
+mod lookalike;
 pub(crate) mod font_manager;
 pub(crate) mod brotli;
 pub(crate) mod woff2;

@@ -1615,14 +1615,13 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
             if crate::ipc::pty::slave_terminal(pty_id).is_none() {
                 return (POLLERR | POLLHUP | (events & (POLLIN | POLLOUT)), 0, 0);
             }
-            let mut revents = 0;
-            if (events & POLLIN) != 0 && crate::ipc::pty::readable(pty_id) {
-                revents |= POLLIN;
+            // Looking for input would take keys before the program chooses its mode.
+            if events & POLLIN == 0 {
+                return (events & POLLOUT, 0, 0);
             }
-            if (events & POLLOUT) != 0 {
-                revents |= POLLOUT;
-            }
-            revents
+            let (readable, arrived) = crate::ipc::pty::input_state(pty_id);
+            let input = if readable { events & POLLIN } else { 0 };
+            return (input | events & POLLOUT, arrived, 0);
         }
         crate::fs::fd_table::FdKind::Tty if stream_input().is_some() => {
             let input = stream_input().unwrap_or(0);

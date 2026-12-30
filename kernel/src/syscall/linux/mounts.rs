@@ -1025,6 +1025,7 @@ fn attach_proc(ns: &MountNamespace, target: &str) -> Result<(), i32> {
 /// The harmless endpoints that a container builds its own /dev from.
 fn bindable_device(name: &str) -> bool {
     matches!(name, "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty")
+        || ptmx::bindable(name)
 }
 
 /// Attach one visible endpoint to a regular file in memory. The entry only

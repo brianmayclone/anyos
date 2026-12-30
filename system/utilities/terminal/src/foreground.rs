@@ -114,9 +114,31 @@ fn resize_for_program(app: &mut TerminalApp) {
     }
 }
 
+/// As much text as the clipboard holds.
+const CLIPBOARD_MAX: usize = 64 * 1024;
+
+/// One write takes 64 KiB. Without its end a program would wait for the rest
+/// of a pasted text and take no more keys.
+fn write_all(pipe: u32, mut data: &[u8]) {
+    let mut waits = 0;
+    while !data.is_empty() && waits < 100 {
+        match ipc::pipe_write(pipe, &data[..data.len().min(16 * 1024)]) {
+            u32::MAX => return,
+            0 => {
+                waits += 1;
+                anyos_std::process::sleep(10);
+            }
+            n => {
+                waits = 0;
+                data = &data[n as usize..];
+            }
+        }
+    }
+}
+
 /// Paste the clipboard into the running program or into the input line.
 pub(crate) fn paste(sess: &mut Session) {
-    let mut buf = alloc::vec![0u8; 64 * 1024];
+    let mut buf = alloc::vec![0u8; CLIPBOARD_MAX];
     let len = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
     let text = String::from_utf8_lossy(&buf[..len]);
     if text.is_empty() {
@@ -124,7 +146,7 @@ pub(crate) fn paste(sess: &mut Session) {
     }
     if let Some(fp) = &sess.fg_proc {
         if fp.stdin_pipe != 0 {
-            ipc::pipe_write(fp.stdin_pipe, &sess.buf.paste(&text));
+            write_all(fp.stdin_pipe, &sess.buf.paste(&text));
         }
     } else if sess.su_pending_user.is_none() {
         for c in text.chars().filter(|c| !c.is_control()) {
