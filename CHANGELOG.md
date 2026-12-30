@@ -33,6 +33,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Windows shortcuts saved directly in the Start Menu now appear in Applications alongside those in Programs (#2298).
 - Windows programs measuring text in the built-in proportional font now get the same line height before and after opening their first window (#309).
+- 64-bit Windows installers can display plain text from RichEdit RTF streams. Both 32-bit and 64-bit readers support single-byte code pages including Windows-1250 (#2880).
 - Windows programs using synchronous WinINet requests can now decode single gzip or zlib-wrapped deflate streams (#75).
 - The Visual Studio Code installer now shows readable license text. Some 32-bit Windows installers previously displayed raw RTF when a document included large numeric identifiers.
 - Windows Installer can keep existing shortcuts when another installer encoded the same launch settings differently (#2419).

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Host test for the bounded text projection used by PE32 RichEdit.
+// Host test for the bounded text projection used by RichEdit on both ABIs.
 #include "../../libs/libwxecore/win32/rtf_text.h"
+#include "codepages.inc"
+const uint32_t wxe_code_page_count = sizeof wxe_code_pages / sizeof *wxe_code_pages;
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +19,10 @@ int main(int argc, char **argv) {
     assert(PARSE("{\\rtf1\\uc0\\u252x{\\uc1\\u233?}\\u228y}") == 5);
     assert(PARSE("{\\rtf1\\bin3 }{}a}") == 1 && text[0] == 'a');
     assert(PARSE("{\\rtf1\\bin9 a}") == -1);
+    assert(PARSE("{\\rtf1\\ansicpg1250 \\'a3{\xA3\\ansicpg1252 \\'a3}\\'a3}") == 4);
+    assert(text[0] == 0x141 && text[1] == 0x141 && text[2] == 0xa3 && text[3] == 0x141);
+    assert(PARSE("{\\rtf1\\ansicpg65001 unknown}") == -1);
+    assert(PARSE("{\\rtf1\\ansicpg missing}") == -1);
     assert(PARSE("{\\rtf1\\ansicpg932 unknown}") == -1);
     assert(PARSE("{\\rtf1\\'zz}") == -1);
     assert(PARSE("{\\rtf1}") == 0);

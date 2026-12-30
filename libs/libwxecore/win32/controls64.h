@@ -429,11 +429,24 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
     }
     return native_message(h, m, w, l, wide);
 }
+#include "edit_stream.h"
 // The control itself, behind any procedure of the program.
 static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
         Window64 *b = binding(h);
+        // EM_STREAMIN with SF_RTF. Leave text streams and EM_STREAMOUT
+        // on the existing path. The callback may itself send messages.
+        if (m == 0x449 && w == 2 && b && !b->proc && b->edit && b->tid == me()
+            && b->class_name && b->class_name != control_names[1]) {
+            u32 serial = b->serial;
+            leave();
+            EditStream *stream = (EditStream *)l;
+            int units = edit_stream_in(h, 2, stream);
+            if ((!stream || stream->error) && window_serial(h) == serial)
+                WxeEditLoadFailed(h);
+            return units;
+        }
         // The native host handles tab traversal, but GWL_STYLE lives here.
         if (m == 0xf1 && w <= 1 && b && b->tid == me() && !b->proc &&
             (b->style & 15) == 9 && is_button((uintptr_t)b->class_name, 1))
