@@ -395,6 +395,7 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.pools.clear();
         self.foliage.clear();
         self.turf.clear();
         self.field.clear(&self.traced);

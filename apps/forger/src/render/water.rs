@@ -19,6 +19,11 @@ pub(super) struct Pools {
 }
 
 impl Pools {
+    pub(super) fn clear(&mut self) {
+        self.sheet.clear();
+        self.count = 0;
+    }
+
     pub(super) fn update(&mut self, world: &crate::world::World, now: u32) {
         self.sheet.update(world, now);
         let vertices = &self.sheet.vertices;

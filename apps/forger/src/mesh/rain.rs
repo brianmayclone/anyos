@@ -21,6 +21,13 @@ struct Level {
 }
 
 impl Sheet {
+    /// Coordinates may recur in another world, their old levels must not.
+    pub fn clear(&mut self) {
+        self.levels.clear();
+        self.vertices.clear();
+        self.last = 0;
+    }
+
     pub fn update(&mut self, world: &World, now: u32) {
         self.vertices.clear();
         let elapsed = now.wrapping_sub(self.last) as f32;

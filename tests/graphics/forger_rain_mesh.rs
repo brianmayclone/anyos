@@ -89,3 +89,18 @@ fn moving_corners_match_across_a_chunk_boundary() {
     }
     assert_ne!(heights[0], heights[2]);
 }
+
+#[test]
+fn the_next_world_starts_at_its_own_level_at_the_same_position() {
+    let mut sheet = Sheet::default();
+    for (time, amount) in [(100, 1.0), (116, 0.1)] {
+        let mut world = World::new(time);
+        world.chunks.insert((0, 0), Chunk::new());
+        world.catch_rain([2, 15, 3], amount);
+        sheet.update(&world, time);
+        assert_eq!(sheet.vertices.len(), 6 * F);
+        assert!(sheet.vertices.chunks_exact(F).all(|p| (p[1] - 15.0 - amount).abs() < 0.01));
+        sheet.clear();
+        assert!(sheet.vertices.is_empty());
+    }
+}
