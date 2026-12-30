@@ -4,6 +4,7 @@ extern crate std;
 use alloc::vec::Vec;
 
 use crate::block;
+use crate::land::kept::Kept;
 use crate::land::wayside::trace;
 use crate::land::{for_story, Lines};
 use crate::math::sqrt;
@@ -131,4 +132,42 @@ fn the_lake_is_on_both_maps() {
         let [with, without] = [color(&world.lines), color(&Lines::with_lake(world.lines.of, None))];
         assert!(with[2] > with[0] + 40 && with != without, "land {land}: {with:?} {without:?}");
     }
+}
+
+/// The far land keeps chunks from region to region as long as this stays.
+#[test]
+fn land_with_and_without_flowers_is_never_taken_for_the_same() {
+    let of = for_story(42);
+    let mut fresh = fresh_world(of.seed, of.land, true);
+    fresh.summary.id = "new".into();
+    let mut with = fresh.world();
+    let to = with.lines.cove().unwrap().field();
+    let at = [to[0] + 100, to[1] - 100];
+    let [x, _, z] = *flowers(&mut with, at, 6).iter().find(|c| !with.lines.cove().unwrap().firm(c[0], c[2])).unwrap();
+    let mut old = fresh_world(of.seed, of.land, true);
+    old.summary.id = "old".into();
+    (old.lake, old.trodden) = (with.lake(), Some([[x >> 4, z >> 4, 1]].into()));
+    let without = old.world();
+    assert_ne!(with.made(), without.made());
+    assert_eq!(without.made(), old.world().made());
+    for order in [[&with, &without], [&without, &with]] {
+        let [first, second] = order.map(|world| {
+            let mut far = world.made().again();
+            far.lines.trodden = Kept::of(&world.lines.trodden.within([(x >> 4) - 1, (z >> 4) - 1], 3));
+            flowers(&mut far, [x, z], 0).len()
+        });
+        assert_eq!(first > second, core::ptr::eq(order[0], &with), "{first} {second}");
+    }
+}
+
+#[test]
+fn a_lake_beyond_all_reach_has_flowers_but_no_way() {
+    let of = for_story(42);
+    let mut save = fresh_world(of.seed, of.land, true);
+    save.summary.id = "odd".into();
+    save.lake = Some([i32::MAX / 4, SEA_LEVEL + 1, i32::MIN / 4]);
+    let mut world = save.world();
+    assert!(trace(&world.lines).is_none());
+    let to = world.lines.cove().unwrap().field();
+    flowers(&mut world, to, 1);
 }

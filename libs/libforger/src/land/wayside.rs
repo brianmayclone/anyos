@@ -15,6 +15,8 @@ use crate::world::{Chunk, SEA_LEVEL};
 /// them on every side.
 const STEP: i32 = 32;
 const MORE: i32 = 8;
+/// Most places of a way. No game puts a lake farther from the start.
+const MOST: i64 = 1 << 16;
 /// How far around the lake they grow without a way, in free worlds and in
 /// campaigns, and blocks between two places for them.
 const WIDE: f32 = 640.0;
@@ -52,8 +54,12 @@ fn cost(lines: &Lines, x: i32, z: i32) -> i32 {
     }
 }
 
-/// The cheapest way from place to place.
-fn way(lines: &Lines, from: [i32; 2], to: [i32; 2]) -> Vec<[f32; 2]> {
+/// The cheapest way from place to place, if they are not too far apart.
+fn way(lines: &Lines, from: [i32; 2], to: [i32; 2]) -> Option<Vec<[f32; 2]>> {
+    let [wide, long] = [0, 1].map(|i| (from[i] as i64 - to[i] as i64).abs() / STEP as i64 + 2 * MORE as i64 + 1);
+    if wide * long > MOST {
+        return None;
+    }
     let low = [0, 1].map(|i| from[i].min(to[i]) - MORE * STEP);
     let size = [0, 1].map(|i| (from[i].max(to[i]) + MORE * STEP - low[i]) / STEP + 1);
     let place = |p: [i32; 2]| [0, 1].map(|i| (p[i] - low[i] + STEP / 2) / STEP);
@@ -96,7 +102,7 @@ fn way(lines: &Lines, from: [i32; 2], to: [i32; 2]) -> Vec<[f32; 2]> {
     all.push(from.map(|v| v as f32));
     all.reverse();
     (0..3).for_each(|_| all = rounded(&all));
-    all
+    Some(all)
 }
 
 /// The same way with its corners cut.
@@ -114,7 +120,7 @@ fn between([a, b]: [f32; 2], k: f32) -> f32 {
 #[allow(dead_code)] // Tests and tours ask it.
 pub fn trace(lines: &Lines) -> Option<Vec<[f32; 2]>> {
     let ([x, _, z], cove) = (lines.home()?, lines.cove()?);
-    Some(way(lines, [x, z], cove.field()))
+    way(lines, [x, z], cove.field())
 }
 
 impl Wayside {
@@ -124,7 +130,7 @@ impl Wayside {
         let seed = lines.of.seed;
         let to = cove.field();
         let small = campaign(lines.of.land);
-        if let Some(way) = trace(lines).filter(|_| small) {
+        if let Some(way) = small.then(|| trace(lines)).flatten() {
             all.along(lines, &way);
         }
         let wide = if small { SMALL } else { WIDE };

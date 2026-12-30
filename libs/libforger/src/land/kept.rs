@@ -21,7 +21,7 @@ const FAR: u32 = 1 << 16;
 pub type Rows = Vec<[i32; 3]>;
 
 #[derive(Clone, Default)]
-pub struct Kept(BTreeSet<(i32, i32)>);
+pub struct Kept(BTreeSet<(i32, i32)>, u32);
 
 impl Kept {
     pub fn holds(&self, cx: i32, cz: i32) -> bool {
@@ -73,7 +73,13 @@ impl Kept {
                 all.0.extend((x..x + n).map(|x| (z, x)));
             }
         }
+        all.1 = all.0.iter().fold(0, |sum, &(z, x)| (sum ^ z as u32 ^ (x as u32).rotate_left(16)).wrapping_mul(0x9E37_79B1).rotate_left(7));
         all
+    }
+
+    /// A number that differs with the chunks, for those that came as rows.
+    pub fn mark(&self) -> u32 {
+        self.1
     }
 }
 

@@ -9,11 +9,11 @@ use anyos_std::process::Thread;
 use crate::block;
 use crate::land::kept::Kept;
 use crate::mesh::distant::{self, Region, SIDE};
-use crate::world::World;
+use crate::world::{Made, World};
 
 /// What to build: a region of a world with the changes people made there.
 pub struct Order {
-    pub of: (u32, u8, Option<[i32; 3]>),
+    pub of: Made,
     pub key: (i32, i32),
     pub fine: bool,
     pub blooming: bool,
@@ -23,7 +23,7 @@ pub struct Order {
 }
 
 pub struct Done {
-    pub of: (u32, u8, Option<[i32; 3]>),
+    pub of: Made,
     pub key: (i32, i32),
     pub region: Region,
 }
@@ -92,19 +92,19 @@ pub fn done() -> Option<Done> {
 }
 
 fn run() {
-    let mut world: Option<World> = None;
+    let mut last: Option<(Made, World)> = None;
     loop {
         let Some(order) = ORDER.take() else {
             anyos_std::process::sleep(4);
             continue;
         };
-        if world.as_ref().is_none_or(|w| (w.seed, w.land, w.lake()) != order.of) {
-            let mut fresh = World::with_land(order.of.0, order.of.1);
-            fresh.settle(order.of.2, Default::default(), Default::default());
+        // Chunks of another world look like those of this one.
+        if last.as_ref().is_none_or(|(of, _)| *of != order.of) {
+            let mut fresh = order.of.again();
             fresh.shallow = true;
-            world = Some(fresh);
+            last = Some((order.of, fresh));
         }
-        let Some(world) = &mut world else { continue };
+        let Some((_, world)) = &mut last else { continue };
         world.blooming = order.blooming;
         let region = build(world, &order);
         while !DONE.free() {
