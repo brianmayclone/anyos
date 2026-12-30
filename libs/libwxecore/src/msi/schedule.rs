@@ -112,7 +112,7 @@ pub(super) mod scope;
 mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
-pub(super) fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
+fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
     let width = super::action_width(db, pool)?;
     let count = table.len() / width;
     if count > 4096 || table.len() != count * width {
@@ -1496,5 +1496,5 @@ pub(super) mod tests {
     }
 }
 
-#[cfg(test)]
-mod diagnostic;
+#[cfg(any(test, feature = "msi-snapshot-trace"))]
+pub(super) mod diagnostic;

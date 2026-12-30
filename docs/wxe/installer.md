@@ -401,10 +401,12 @@ live prefix completes with at least one successful action reply, the
 worker inspects the last reply before merging overrides. It reports up
 to 32 positive sequence rows of type 3137 with zero ExtendedType and a
 single private property as the condition. Each line contains the number
-of successful action replies, the sequence position and one of `missing`,
-`empty` or `set`. These lines omit property names and values. The count
-includes standard actions. The report describes overrides only, so a
-missing override may still have a default in the Property table.
+of successful action replies, the sequence position, the one-based slot
+and one of `missing`, `empty` or `set`. These lines omit property names
+and values. The count includes standard actions. Slots follow table
+order among all rows at the same position, including rows omitted from
+the trace. A missing override may still have a default in the Property
+table.
 
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
@@ -718,6 +720,11 @@ session properties. The diagnostic passes the completed early and costing
 actions to the live planner. Compare `whole` with `late` to distinguish a
 rejected full plan from a successful fallback with no calls. The test
 reads metadata and never calls package DLLs.
+
+Match each `guard` line to a snapshot by position and slot from the same
+package. The flags identify a Property row, an AppSearch destination and
+a type 51 or 307 assignment with zero ExtendedType, respectively. These
+declarations alone cannot establish which actions ran or supplied a value.
 
 For up to 128 type 3137 actions, a `deferred` line identifies the last
 immediate DLL declaration at a strictly earlier positive position with

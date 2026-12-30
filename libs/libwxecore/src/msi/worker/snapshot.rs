@@ -19,24 +19,14 @@ pub(super) fn decode_changes(line: &str) -> Result<Options, u32> {
 
 #[cfg(feature = "msi-snapshot-trace")]
 pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options, replies: usize) {
-    use super::super::{schedule, sequence};
-    let Some(table) = db.get("!CustomAction") else { return };
-    let Some(actions) = schedule::index(db, pool, table) else { return };
-    let Some(steps) = sequence::ordered_steps(db, pool) else { return };
-    // Report only a position and a fixed state. Never print package strings.
-    let guards = steps.iter().filter(|step| {
-        let key = step.condition;
-        step.order > 0 && matches!(actions.get(step.name), Some((3137, 0, _)))
-            && sequence::identifier(key) && key.as_bytes()[0].is_ascii_alphabetic()
-            && key.bytes().any(|b| b.is_ascii_lowercase())
-    });
-    for step in guards.take(32) {
-        let state = match changes.get(step.condition) {
+    super::super::schedule::diagnostic::guards(db, pool, |order, slot, key| {
+        // Never print package strings.
+        let state = match changes.get(key) {
             None => "missing",
             Some("") => "empty",
             Some(_) => "set",
         };
-        let line = alloc::format!("[wxe-msi] snapshot replies={replies} position={} override={state}\n", step.order);
+        let line = alloc::format!("[wxe-msi] snapshot replies={replies} position={order} slot={slot} override={state}\n");
         anyos_std::fs::write(2, line.as_bytes());
-    }
+    });
 }
