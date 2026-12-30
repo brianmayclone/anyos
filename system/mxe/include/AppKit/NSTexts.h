@@ -47,6 +47,7 @@ typedef uint32_t NSGlyph;
 @property (assign, nullable) NSTextStorage *textStorage;
 @property (readonly) NSArray<NSTextContainer *> *textContainers;
 @property (assign, nullable) id delegate;
+- (void)replaceTextStorage:(NSTextStorage *)storage;
 - (void)addTextContainer:(NSTextContainer *)c;
 - (void)ensureLayoutForGlyphRange:(NSRange)range;
 - (void)ensureLayoutForCharacterRange:(NSRange)range;
@@ -98,6 +99,7 @@ typedef uint32_t NSGlyph;
 @property BOOL widthTracksTextView, heightTracksTextView;
 @property (assign, nullable) NSTextView *textView;
 @property (assign, nullable) NSLayoutManager *layoutManager;
+- (void)replaceLayoutManager:(NSLayoutManager *)manager;
 @end
 
 @interface NSText : NSView

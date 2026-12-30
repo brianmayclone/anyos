@@ -137,6 +137,66 @@ static int glyphRanges(void) {
   return 0;
 }
 
+static NSTextView *attachView(NSLayoutManager *layout) {
+  NSRect frame = NSMakeRect(0, 0, 200, 80);
+  NSTextContainer *box = [[NSTextContainer alloc] initWithSize:frame.size];
+  [layout addTextContainer:box];
+  return [[NSTextView alloc] initWithFrame:frame textContainer:box];
+}
+
+static int replacements(void) {
+  NSTextStorage *old = [[NSTextStorage alloc] initWithString:@"abcdefgh"];
+  NSTextStorage *text = [[NSTextStorage alloc] initWithString:@"1234"];
+  NSLayoutManager *first = [NSLayoutManager new], *second = [NSLayoutManager new];
+  NSLayoutManager *existing = [NSLayoutManager new];
+  [old addLayoutManager:first];
+  [old addLayoutManager:second];
+  [text addLayoutManager:existing];
+  NSTextView *a = attachView(first), *b = attachView(first), *c = attachView(second);
+  NSTextView *original = attachView(existing);
+  a.selectedRange = NSMakeRange(2, 5);
+  b.selectedRange = NSMakeRange(7, 1);
+  c.selectedRange = NSMakeRange(1, 2);
+  original.selectedRange = NSMakeRange(0, 3);
+  [first addTemporaryAttribute:@"mark" value:@"one" forCharacterRange:NSMakeRange(1, 1)];
+  [second addTemporaryAttribute:@"mark" value:@"two" forCharacterRange:NSMakeRange(1, 1)];
+  [first replaceTextStorage:old];
+  CHECK(56, old.layoutManagers.count == 2 && NSEqualRanges(a.selectedRange, NSMakeRange(2, 5)));
+  CHECK(57, [[first temporaryAttributesAtCharacterIndex:1 effectiveRange:NULL][@"mark"] isEqual:@"one"] &&
+            [[second temporaryAttributesAtCharacterIndex:1 effectiveRange:NULL][@"mark"] isEqual:@"two"]);
+
+  [existing ensureLayoutForTextContainer:original.textContainer];
+  [second replaceTextStorage:text];
+  CHECK(58, !old.layoutManagers.count && [old.string isEqual:@"abcdefgh"]);
+  CHECK(59, text.layoutManagers.count == 3 && [text.layoutManagers containsObject:existing] &&
+            [text.layoutManagers containsObject:first] && [text.layoutManagers containsObject:second]);
+  CHECK(60, first.textStorage == text && second.textStorage == text && existing.textStorage == text);
+  CHECK(61, a.textStorage == text && b.textStorage == text && c.textStorage == text && [a.string isEqual:@"1234"]);
+  CHECK(62, NSEqualRanges(a.selectedRange, NSMakeRange(2, 2)) && NSEqualRanges(b.selectedRange, NSMakeRange(4, 0)));
+  CHECK(63, NSEqualRanges(c.selectedRange, NSMakeRange(1, 2)) && NSEqualRanges(original.selectedRange, NSMakeRange(0, 3)));
+  CHECK(64, ![first temporaryAttributesAtCharacterIndex:1 effectiveRange:NULL].count &&
+            ![second temporaryAttributesAtCharacterIndex:1 effectiveRange:NULL].count);
+
+  CHECK(71, [existing glyphRangeForBoundingRectWithoutAdditionalLayout:original.bounds inTextContainer:original.textContainer].length == 4);
+  [second ensureLayoutForTextContainer:c.textContainer];
+  // Initiate the replacement from the second container. Both must move in order.
+  NSTextContainer *left = a.textContainer, *right = b.textContainer;
+  NSLayoutManager *next = [NSLayoutManager new];
+  [right replaceLayoutManager:next];
+  CHECK(65, !first.textStorage && !first.textContainers.count && ![text.layoutManagers containsObject:first]);
+  CHECK(66, text.layoutManagers.count == 3 && next.textStorage == text && [text.layoutManagers containsObject:next]);
+  CHECK(67, next.textContainers.count == 2 && next.textContainers[0] == left && next.textContainers[1] == right);
+  CHECK(68, a.layoutManager == next && b.layoutManager == next && c.layoutManager == second &&
+            left.textView == a && right.textView == b);
+  CHECK(69, [a.string isEqual:@"1234"] && [b.string isEqual:@"1234"] &&
+            NSEqualRanges(a.selectedRange, NSMakeRange(2, 2)) && NSEqualRanges(b.selectedRange, NSMakeRange(4, 0)));
+  [left replaceLayoutManager:next];
+  CHECK(70, next.textContainers.count == 2 && next.textContainers[0] == left && next.textContainers[1] == right &&
+            next.textStorage == text && text.layoutManagers.count == 3 && NSEqualRanges(a.selectedRange, NSMakeRange(2, 2)));
+  CHECK(72, [second glyphRangeForBoundingRectWithoutAdditionalLayout:c.bounds inTextContainer:c.textContainer].length == 4);
+  return 0;
+}
+
 static int rulers(void) {
   NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
   NSView *client = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 600)];
@@ -247,6 +307,8 @@ int main(void) { @autoreleasepool {
   CHECK(40, view.needsDisplay && view.needsLayout && [view.string isEqualToString:@"keep"]);
   failure = glyphRanges();
   if (failure) return failure;
-  puts("55 checks, 0 failures");
+  failure = replacements();
+  if (failure) return failure;
+  puts("72 checks, 0 failures");
   return 0;
 } }

@@ -173,6 +173,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Mac document controllers now accept and report an autosave interval. Automatic file saving remains unsupported (#2908).
 - Mac text views can request a redraw without recalculating the text layout (#2910).
 - Mac editors can query which glyphs overlap a rectangle using existing text layout (#2912).
+- Mac editors can replace shared text storage and layout managers while retaining the text views and their selections (#2913).
 - Mac text editors can supply a glyph generator and attach horizontal or vertical rulers to scroll views (#2905).
 - Carbon maps standard theme fonts to Core Text font roles (#2902).
 - MXE reports menu item margins and separator height to Carbon applications (#2911).

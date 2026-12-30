@@ -21,6 +21,7 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 @end
 @interface NSTextView ()
 - (void)_storageChanged:(NSRange)r by:(NSInteger)d;
+- (void)_adoptStorage:(NSTextStorage *)storage;
 @end
 @implementation NSTextStorage { NSMutableAttributedString *_inner; NSMutableArray *_managers; __weak id _delegate; }
 - (id)_start:(NSMutableAttributedString *)s { _inner = s; _managers = [[NSMutableArray alloc] init]; return self; }
@@ -32,7 +33,12 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 - (void)_changed:(NSRange)r by:(NSInteger)d { for (NSLayoutManager *m in _managers) [m _forget]; for (NSLayoutManager *m in _managers) for (NSTextContainer *c in m->_containers) [c->_view _storageChanged:r by:d]; }
 - (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s { [_inner replaceCharactersInRange:r withString:s]; [self _changed:r by:(NSInteger)[s length] - (NSInteger)r.length]; } - (void)setAttributes:(NSDictionary *)a range:(NSRange)r { [_inner setAttributes:a range:r]; for (NSLayoutManager *m in _managers) [m _forget]; }
 - (NSArray *)layoutManagers { return [NSArray arrayWithArray:_managers]; } VALUE(id, delegate, setDelegate, _delegate)
-- (void)addLayoutManager:(NSLayoutManager *)m { if (!m || m->_storage == self) return; [[m retain] autorelease]; [m->_storage removeLayoutManager:m]; [_managers addObject:m]; m->_storage = self; [self _changed:NSMakeRange(0, 0) by:0]; } - (void)removeLayoutManager:(NSLayoutManager *)m { if (m->_storage != self) return; m->_storage = nil; [m _forget]; [_managers removeObjectIdenticalTo:m]; }
+- (void)addLayoutManager:(NSLayoutManager *)m { if (!m || m->_storage == self) return; [[m retain] autorelease]; [m->_storage removeLayoutManager:m]; [_managers addObject:m]; m->_storage = self;
+  // Attaching a manager does not edit the text of the other views.
+  [m _forget];
+  for (NSTextContainer *c in m->_containers) [c->_view _adoptStorage:self];
+}
+- (void)removeLayoutManager:(NSLayoutManager *)m { if (m->_storage != self) return; m->_storage = nil; [m->_shown release]; m->_shown = nil; [m _forget]; [_managers removeObjectIdenticalTo:m]; }
 - (void)_all:(NSString *)k value:(id)v { NSRange r = NSMakeRange(0, [self length]); if (!r.length) return; v ? [self addAttribute:k value:v range:r] : [self removeAttribute:k range:r]; }
 - (NSFont *)font { return [self length] ? [self attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil; } - (void)setFont:(NSFont *)f { [self _all:NSFontAttributeName value:f]; } - (NSColor *)foregroundColor { return [self length] ? [self attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] : nil; } - (void)setForegroundColor:(NSColor *)c { [self _all:NSForegroundColorAttributeName value:c]; }
 @end
@@ -41,6 +47,13 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 - (id)init { if ((self = [super init])) _containers = [[NSMutableArray alloc] init]; return self; } - (void)dealloc { [self _forget]; [_rects release]; for (NSTextContainer *c in _containers) c->_manager = nil; [_containers release]; [super dealloc]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { id s = [c decodeObjectForKey:@"NSTextStorage"]; if ([s isKindOfClass:[NSTextStorage class]]) [s addLayoutManager:self]; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 - (NSTextStorage *)textStorage { return _storage; } - (void)setTextStorage:(NSTextStorage *)s { s ? [s addLayoutManager:self] : [_storage removeLayoutManager:self]; } - (NSArray *)textContainers { return [NSArray arrayWithArray:_containers]; } VALUE(id, delegate, setDelegate, _delegate)
+- (void)replaceTextStorage:(NSTextStorage *)storage {
+  if (!storage || storage == _storage) return;
+  // The old storage owns the managers. Snapshot the whole group before
+  // removing any of them, including the receiver.
+  NSArray *group = _storage ? _storage.layoutManagers : @[self];
+  for (NSLayoutManager *m in group) [storage addLayoutManager:m];
+}
 - (void)addTextContainer:(NSTextContainer *)c { if (!c || c->_manager == self) return;
   if (!_containers.count) [self _forget];
   [_containers addObject:c];
@@ -66,6 +79,22 @@ VALUE(NSInteger, typesetterBehavior, setTypesetterBehavior, _behavior) VALUE(BOO
 - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _size = s; _padding = 5; } return self; } - (id)initWithContainerSize:(NSSize)s { return [self initWithSize:s]; } - (id)init { return [self initWithSize:NSZeroSize]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithSize:NSMakeSize([c decodeDoubleForKey:@"NSWidth"], 1e7)])) { id m = [c decodeObjectForKey:@"NSLayoutManager"]; if ([m isKindOfClass:[NSLayoutManager class]]) [m addTextContainer:self]; _wide = [c decodeIntegerForKey:@"NSTCFlags"] & 1; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 VALUE(NSSize, size, setSize, _size) VALUE(NSSize, containerSize, setContainerSize, _size) VALUE(CGFloat, lineFragmentPadding, setLineFragmentPadding, _padding) VALUE(BOOL, widthTracksTextView, setWidthTracksTextView, _wide) VALUE(BOOL, heightTracksTextView, setHeightTracksTextView, _high) VALUE(NSTextView *, textView, setTextView, _view)
+- (void)replaceLayoutManager:(NSLayoutManager *)manager {
+  if (!manager || manager == _manager) return;
+  NSLayoutManager *old = _manager;
+  if (!old) {
+    [manager addTextContainer:self];
+    [_view _adoptStorage:manager.textStorage];
+    return;
+  }
+  NSTextStorage *storage = old.textStorage;
+  if (storage && manager.textStorage != storage) [storage addLayoutManager:manager];
+  for (NSTextContainer *c in old.textContainers) {
+    [manager addTextContainer:c];
+    [c->_view _adoptStorage:manager.textStorage];
+  }
+  [storage removeLayoutManager:old];
+}
 - (NSLayoutManager *)layoutManager { return _manager; } - (void)setLayoutManager:(NSLayoutManager *)m { if (m) [m addTextContainer:self]; else if (_manager) { NSLayoutManager *o = _manager; _manager = nil; if (o->_containers.firstObject == self) [o _forget]; [o->_containers removeObjectIdenticalTo:self]; } }
 @end
 
@@ -100,6 +129,15 @@ static NSTextContainer *chain(NSTextStorage *s, NSRect r) { NSLayoutManager *m =
 }
 - (void)dealloc { if (_container) _container->_view = nil; [_container release]; [_text release]; [_back release]; [_colour release]; [_caret release]; [_font release]; [_typing release]; [_links release]; [_marks release]; [super dealloc]; }
 - (NSTextStorage *)textStorage { return _text; } - (NSLayoutManager *)layoutManager { return _container ? _container->_manager : nil; } - (NSTextContainer *)textContainer { return _container; }
+- (void)_adoptStorage:(NSTextStorage *)storage {
+  if (_text != storage) {
+    [_text autorelease];
+    _text = [storage retain];
+    _selected.location = MIN(_selected.location, storage.length);
+    _selected.length = MIN(_selected.length, storage.length - _selected.location);
+  }
+  [self _later];
+}
 - (void)setTextContainer:(NSTextContainer *)c { if (c != _container) { if (_container) _container->_view = nil; [_container autorelease]; _container = [c retain]; } if (c) c->_view = self; NSTextStorage *s = c && c->_manager ? c->_manager->_storage : nil; if (s != _text) { [_text autorelease]; _text = [s retain]; } _selected = NSMakeRange(0, 0); [self _later]; }
 
 // ---- To the desktop
