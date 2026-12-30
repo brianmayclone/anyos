@@ -73,7 +73,65 @@ def expect_rejection(image, reason):
         raise RuntimeError(f"missed {reason}")
 
 
+# Each slice starts immediately before one monitor command. A disk number
+# may be reused, so an earlier mount must never satisfy a later device_add.
+REGISTER = rb"USB Storage: registered as disk ([0-9]+) \(hd([0-9]+)\)"
+REMOVE = rb"USB Storage: disk ([0-9]+) \(hd([0-9]+)\) removed"
+
+
+def mounted_disk(data):
+    registered = list(re.finditer(REGISTER, data))
+    if len(registered) != 1 or re.search(REMOVE, data):
+        raise ValueError("ambiguous USB registration")
+    match = registered[0]
+    disk, hd = match.groups()
+    if disk != hd or not 1 <= int(disk) <= 255:
+        raise ValueError("unexpected USB disk number")
+    path = rb"/Volumes/disk" + disk
+    before = data[:match.start()]
+    fat = re.search(rb"vfs: " + path + rb" has Fat16\b", before)
+    mount = re.search(rb"\[auto-mount\] \S+ -> " + path + rb" \([0-9]+\)", before)
+    if not fat or not mount or fat.end() > mount.start():
+        raise ValueError("missing FAT16 mount before USB registration")
+    return int(disk)
+
+
+def check_removed(data, disk):
+    number = str(disk).encode()
+    if re.findall(REMOVE, data) != [(number, number)] or re.search(REGISTER, data):
+        raise ValueError("unexpected USB removal")
+
+
+def check_events():
+    fat = b"vfs: /Volumes/disk1 has Fat16\n"
+    mount = b"[auto-mount] sdb -> /Volumes/disk1 (7)\n"
+    register = b"USB Storage: registered as disk 1 (hd1)\n"
+    remove = b"USB Storage: disk 1 (hd1) removed\n"
+    attach = fat + mount + register
+    disk = mounted_disk(attach)
+    check_removed(remove, disk)
+    if disk != 1 or mounted_disk(attach) != disk:
+        raise RuntimeError("disk number reuse failed")
+    root = attach.replace(b"disk1", b"disk0").replace(b"disk 1 (hd1)", b"disk 0 (hd0)")
+    for bad in (root, register, mount + fat + register, attach + remove, attach * 2,
+                attach.replace(b"disk1", b"disk10"), attach.replace(b"hd1", b"hd2"),
+                attach.replace(b"Fat16", b"Fat32")):
+        try:
+            mounted_disk(bad)
+        except ValueError:
+            continue
+        raise RuntimeError(f"accepted invalid attachment {bad!r}")
+    for bad in (b"", remove * 2, remove.replace(b"1", b"2"), remove + register):
+        try:
+            check_removed(bad, disk)
+        except ValueError:
+            continue
+        raise RuntimeError(f"accepted invalid removal {bad!r}")
+    print("PASS synthetic disk reuse and rejection of stale or mismatched events")
+
+
 def host_check():
+    check_events()
     with media() as (old, new):
         if partial_copy(old):
             raise RuntimeError("untouched source counted as a copy")
