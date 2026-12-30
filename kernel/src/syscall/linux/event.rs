@@ -374,6 +374,8 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
 pub(super) enum Kind {
     Counter,
     Timer,
+    /// Process exit does not notify the event handle. Check it each tick.
+    Polled,
     /// The active watches with their events.
     Epoll(Vec<(FdKind, i16)>),
     /// Nothing does.
@@ -384,6 +386,7 @@ pub(super) fn kind(id: u32) -> Kind {
     match lookup(id).as_deref() {
         Some(Object::Counter { .. }) => Kind::Counter,
         Some(Object::Timer(_)) => Kind::Timer,
+        Some(Object::Pid(..)) => Kind::Polled,
         Some(Object::Epoll(list)) => Kind::Epoll(active(&list.lock()).collect()),
         _ => Kind::Other,
     }

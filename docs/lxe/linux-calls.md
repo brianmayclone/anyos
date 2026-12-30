@@ -39,6 +39,9 @@ GNOME programs kept running until the test ended them. Nobody used them further.
 `pidfd_open` (434 on x86-64 and i386) opens an LXE process in the caller's
 PID namespace. It accepts `PIDFD_NONBLOCK` and `PIDFD_THREAD`. The latter
 tracks an individual thread. The descriptor starts with `FD_CLOEXEC`.
+LXE currently treats a clone sharing memory without `CLONE_THREAD` or
+`CLONE_VFORK` as a worker. Opening its TID without `PIDFD_THREAD` returns
+`ENOENT`.
 
 `poll` and `epoll` report readability once the process exits and a hangup
 after its status is consumed. They use the existing periodic readiness
