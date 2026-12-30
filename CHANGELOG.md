@@ -2,6 +2,12 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+### Windows programs
+
+- Windows programs using WinINet can now request automatic decoding of gzip and zlib-wrapped deflate responses.
+
 ## 0.6.9436 (2026-12-30)
 
 Focus: Extend ([how releases follow each other](docs/releases.md)).

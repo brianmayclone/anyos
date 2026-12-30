@@ -1044,6 +1044,22 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   `INTERNET_STATUS_REQUEST_COMPLETE`. Cookies follow RFC 6265 and are kept
   per process; nothing is stored on disk. There is no cache, dialog, proxy,
   FTP or Gopher session. `tests/compat/windows_internet.c` checks both ABIs.
+- [WinINet HTTP decoding](https://github.com/brianmayclone/anyos/issues/75)
+  is off by default. Set `INTERNET_OPTION_HTTP_DECODING` on the request
+  and include the desired coding in `Accept-Encoding`. WXE decodes a single
+  gzip or zlib-wrapped deflate response as the application reads it.
+  Responses with `Content-Range` or `Cache-Control: no-transform` stay encoded.
+  Raw deflate and concatenated gzip members are outside this implementation.
+
+  Run `tests/compat/winhttp_server.py` on the host and build the probes with
+  `bash tests/compat/build-pe-internet.sh net32.exe net64.exe --decoding-only`.
+  On the technical root guest at `a71286e53c96`, stock WXE rejected option
+  65 with error 12009 in both ABIs. With the updated WXE, both synchronous
+  probes passed all eleven cases. Each compared 32,769 decoded bytes per
+  coding in reads of up to 73 bytes and checked data availability through
+  EOF. Truncated and corrupt gzip streams returned error 12175.
+  The encoded controls checked the first byte and total length bounds.
+  Asynchronous decoding and application installers remain untested here.
 - [Volatile registry keys](https://github.com/brianmayclone/anyos/issues/234)
   use bounded in-memory storage. A PE32 parent exchanged values with a
   Win64 child. After rebooting the same disk the persistent reply remained
