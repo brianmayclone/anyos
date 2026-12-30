@@ -158,6 +158,18 @@ fn trees_stand_where_the_exact_ones_do() {
     }
 }
 
+/// Somebody took all boughs, only the shoot at the top is left.
+#[test]
+fn a_bare_spruce_keeps_its_tip() {
+    let at = home(3);
+    let (x, z) = (at[0] * SIDE * 16 + 40, at[1] * SIDE * 16 + 40);
+    let tree: Vec<_> = (149..158).map(|y| ([x, y, z], [block::DIRT, block::WOOD_LOG, block::NEEDLES][(y > 149) as usize + (y > 156) as usize])).collect();
+    let r = distant::region(&shallow(3, at, &tree), at, false);
+    for k in 0..3 {
+        assert!(level(&r, k).into_iter().any(|v| is_leaf(v) && v[1] > 157.0 && (v[0] - x as f32).abs() < 2.0 && (v[2] - z as f32).abs() < 2.0), "level {k}");
+    }
+}
+
 #[test]
 fn buildings_keep_their_walls_and_what_people_built_is_there() {
     let at = home(3);

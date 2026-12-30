@@ -96,8 +96,9 @@ pub fn hulls(out: &mut Vec<f32>, world: &World, cx: i32, cz: i32) {
         let mut low = None;
         for y in 1..=chunk.max_y as i32 + 1 {
             let wood = matches!(chunk.get(x, y as usize, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y, wz);
-            let reach = if wood { RING.map(|d| extent(world, [wx, y, wz], d)) } else { [0.; SIDES] };
-            if low.is_none() && reach.iter().any(|r| *r > 0.) {
+            // A shoot has needles of its own, even without boughs around it.
+            let green = || chunk.get(x, y as usize, z) == block::NEEDLES || RING.iter().any(|d| extent(world, [wx, y, wz], *d) > 0.);
+            if low.is_none() && wood && green() {
                 low = Some(y);
             }
             if !wood {
