@@ -104,6 +104,7 @@ __declspec(dllexport) u32 NtQueryDirectoryFile(uintptr_t file, uintptr_t event, 
     return status;
 }
 #include "nt_files.h"
+#include "nt_file_query.h"
 
 // The same lists under the numbers of kernel32. The kernel knows the others.
 DISPATCH_IMPORT int WxeFileInformation(uintptr_t, u32, void *, u32);

@@ -849,7 +849,7 @@ Current WXE NT service IDs are fixed by the `win10_19041` WXE profile:
 | `0x000d` | `NtQueryInformationThread`, `ZwQueryInformationThread` | class 0 basic info |
 | `0x000e` | `NtCreateFile`, `ZwCreateFile` | OBJECT_ATTRIBUTES path open/create routed to anyOS fd handles |
 | `0x000f` | `NtOpenFile`, `ZwOpenFile` | OBJECT_ATTRIBUTES path open routed to anyOS fd handles |
-| `0x0010` | `NtQueryInformationFile`, `ZwQueryInformationFile` | FileStandardInformation for fd-backed handles |
+| `0x0010` | `WxeNtQueryInformationFile` behind `NtQueryInformationFile`, `ZwQueryInformationFile` | FileStandardInformation and FileModeInformation. `nt_file_query.h` answers the basic, internal, position, network open and all classes with Win32 calls |
 | `0x0100`-`0x010a` | WXE private Win32 helpers | module lookup/export lookup and CreateFile/FileAttributes/GetFileSizeEx/SetFilePointerEx thunks |
 
 The real Windows syscall numbers are intentionally not reused. WXE's generated
