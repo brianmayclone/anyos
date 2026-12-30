@@ -22,6 +22,7 @@ pub(crate) mod background;
 mod codepage;
 pub(crate) mod console;
 pub(crate) mod console_events;
+mod processor_times;
 mod trace;
 #[cfg(target_arch = "x86_64")]
 mod durations;
@@ -1664,6 +1665,9 @@ fn filetime_now() -> u64 {
 // PE32+ SystemBasicInformation. Expose the guest frame inventory, not
 // physical addresses or the host's hardware topology.
 fn nt_query_system_information(class: u32, out: u64, length: u32, returned: u64) -> u32 {
+    if class == 8 {
+        return processor_times::query(out, length, returned);
+    }
     if class != 0 {
         return 0xc0000003; // STATUS_INVALID_INFO_CLASS
     }
