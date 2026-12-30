@@ -4,27 +4,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-### anyMail
+### Files and folders
 
-- If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).
-### Android apps
-
-- What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
-- An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
-
-### Linux programs
-
-- A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
-- Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
-- LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
-- A running Firefox reliably takes web addresses and files in a new tab. Sometimes it said that it is already running.
-### Programs from other systems
-
-- `aos` runs commands of anyOS from Linux, Windows and macOS programs, for example `aos sysinfo` in the Linux terminal. They run as the signed-in user and never with more rights. The desktop asks first, and Settings > Apps takes an answer back ([details](docs/aos.md)).
-
-### Terminal
-
-- The editor `nvi` no longer loses characters when you type fast or paste.
+- Desktop, Documents, Downloads, Music, Pictures and Videos are now the same folders in anyOS and in Linux, Windows, Android and macOS programs. A file that Firefox for Linux has downloaded opens in the Finder with a double click, whether it is for Windows, Linux, Android or macOS.
+- The first start after the update moves existing files there by itself. Nothing is overwritten: if a name is taken, both files stay. If something has to stay in an old folder, a notice tells an administrator where it is ([details](docs/user-folders.md)).
+- The files of the administrator are in `/Users/root` and no longer directly on the disk.
+- The folder of an account is only open to that account.
+- Known limit: Notepad++ and some other Windows programs show an empty page for a file whose path has more than 260 characters.
 
 ### Your own account
 
@@ -33,29 +19,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window shows the whole command.
 - The hint appears after a wrong password.
 - A loss of power while an account or a password changes no longer damages the list of accounts.
-- The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
-- Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
 
-### Surf
+### Programs from other systems
 
-- When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
-
-### Power
-
-- `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
-
-### Wi-Fi
-
-- When connecting to a Wi-Fi network fails, the window asks to check the password only if the router did not accept it. Otherwise it says that there is no connection yet, and the password stays in the field for another try.
-
-### USB
-
-- A USB 3 controller asks a new device up to three times how it is set up, and then the way Windows asks. If a device still does not answer, the log names it. Tested with emulated devices.
-
-### Android apps
-
-- Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
-- Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
+- `aos` runs commands of anyOS from Linux, Windows and macOS programs, for example `aos sysinfo` in the Linux terminal. They run as the signed-in user and never with more rights. The desktop asks first, and Settings > Apps takes an answer back ([details](docs/aos.md)).
 
 ### Windows programs
 
@@ -63,9 +30,47 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
 - 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
-### Windows, Mac and Linux programs
-
 - Windows setup programs can have files deleted or replaced at the next start, for example an uninstaller that cannot delete itself.
+
+### Linux programs
+
+- A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
+- Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
+- LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
+- A running Firefox reliably takes web addresses and files in a new tab. Sometimes it said that it is already running.
+
+### Android apps
+
+- What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
+- An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
+- Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
+- Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
+
+### anyMail
+
+- If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).
+- The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
+- Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
+
+### Surf
+
+- When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
+
+### Terminal
+
+- The editor `nvi` no longer loses characters when you type fast or paste.
+
+### Wi-Fi
+
+- When connecting to a Wi-Fi network fails, the window asks to check the password only if the router did not accept it. Otherwise it says that there is no connection yet, and the password stays in the field for another try.
+
+### Power
+
+- `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
+
+### USB
+
+- A USB 3 controller asks a new device up to three times how it is set up, and then the way Windows asks. If a device still does not answer, the log names it. Tested with emulated devices.
 
 ## 0.6.9171 (2026-12-29)
 
@@ -145,6 +150,8 @@ Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases fo
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
+- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
+- Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
 
 ### Graphics drivers
 
