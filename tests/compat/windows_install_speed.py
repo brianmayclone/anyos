@@ -47,7 +47,8 @@ def script(rounds):
     for turn in range(rounds):
         for i, command in enumerate(STEPS.values()):
             lines += [f"time {command} > /speed-{turn}-{i}.txt", f"time sync > /speed-{turn}-{i}s.txt"]
-    return "\n".join([*lines, "sync", "reboot", ""])
+    # In a script the shell refuses its own reboot, so this has to be the program.
+    return "\n".join([*lines, "sync", "/System/bin/reboot", ""])
 
 
 def milliseconds(text, *, sync, label):
