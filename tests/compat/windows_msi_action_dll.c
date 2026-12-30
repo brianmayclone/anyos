@@ -55,6 +55,11 @@ __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
     if (MsiGetPropertyW(session, L"PrimaryVolumeSpaceRequired", complete, &n) ||
         n != 1 || complete[0] != expected) return 1603;
 #endif
+#ifdef WXE_TEST_SCOPE
+    n = 4;
+    if (MsiGetPropertyW(session, L"CHANGE_SCOPE", complete, &n)) return 1603;
+    if (n && MsiSetPropertyW(session, L"ALLUSERS", L"2")) return 1603;
+#endif
 #ifdef WXE_TEST_REMOVE_TIE
     n = 4;
     if (MsiGetPropertyW(session, L"CHANGE_REMOVE", complete, &n)) return 1603;

@@ -55,9 +55,11 @@ pub(super) fn live<'a>(
     step: &Step<'a>,
     active: Option<bool>,
     groups: &BTreeSet<i16>,
+    same_scope: Option<&str>,
 ) -> super::Live<'a> {
     super::Live {
         name: step.name,
+        check_scope: same_scope == Some(step.name),
         condition: active.is_none().then_some(step.condition),
         require_no_remove: !step.condition.is_empty() && groups.contains(&step.order),
     }
@@ -71,6 +73,7 @@ pub(super) fn extend<'a>(
     mut last: usize,
     groups: &BTreeSet<i16>,
     known: impl Fn(&Step<'a>) -> Option<bool>,
+    same_scope: Option<&str>,
 ) -> usize {
     let boundary = |s: &Step| s.condition.is_empty() && !actions.contains_key(s.name);
     let Some(init) = steps
@@ -96,6 +99,9 @@ pub(super) fn extend<'a>(
             break;
         }
         through += group.len();
+        if same_scope == Some(group[0].name) {
+            continue;
+        }
         // This standard action has no work without ODBC tables. Keep it
         // in the original sequence and only extend up to an actual call.
         if group.len() == 1

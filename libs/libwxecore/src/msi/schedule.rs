@@ -106,6 +106,7 @@ fn prefix_dll(kind: usize) -> bool {
 }
 
 mod conditional_tail;
+pub(super) mod scope;
 mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
@@ -433,6 +434,7 @@ pub(super) struct Live<'a> {
     pub name: &'a str,
     pub condition: Option<&'a str>,
     pub require_no_remove: bool,
+    pub check_scope: bool,
 }
 
 /// Standard actions that only add operations to the script. Nothing of it
@@ -456,11 +458,7 @@ fn writes_script(name: &str) -> bool {
     )
 }
 
-/// Live steps up to the last immediate DLL action before the script runs,
-/// without those in `done`, and the names of the actions among them that the
-/// session decides about. Everything in between has to be known to change
-/// nothing yet.
-///
+/// Plan pending live calls through the last immediate DLL and return their names.
 /// Not every package allows that for the whole script: a condition can depend
 /// on what a search found. The steps before the first change remain then, and
 /// the planner deals with the actions behind it.
@@ -528,8 +526,9 @@ fn live_steps<'a>(
     let cost = at("CostFinalize");
     let groups = continue_group::orders(db, &pool, table, &actions, &steps)?;
     if conditional_tail::conflict(&steps, &groups, options) { return None; }
+    let same_scope = scope::unchanged(db, &pool, &steps, options);
     let last = if let Some(cost) = first {
-        conditional_tail::extend(db, &steps[..end], &actions, cost, last, &groups, known)
+        conditional_tail::extend(db, &steps[..end], &actions, cost, last, &groups, known, same_scope)
     } else { last };
     let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
@@ -574,7 +573,7 @@ fn live_steps<'a>(
         if done.contains(&step.name) {
             continue;
         }
-        let live = conditional_tail::live(step, active, &groups);
+        let live = conditional_tail::live(step, active, &groups, same_scope);
         match (step.name, action) {
             // The planner adds deferred actions to the script.
             (_, Some(&(kind, 0, _))) if kind & 1024 != 0 => (),
@@ -583,7 +582,7 @@ fn live_steps<'a>(
                 names.push(step.name);
                 plan.push(live);
             }
-            // The planner needs to know the value of an assignment.
+            _ if live.check_scope => plan.push(live),
             (_, Some(_)) if active.is_none() && !is_dll(step) => return None,
             (_, Some((51, 0, _))) => plan.push(live),
             (_, Some(&(35, 0, row))) if unused_directory(db, &pool, field(row, 2)?)? => (),
@@ -1127,7 +1126,7 @@ mod tests {
         };
         let db = sample("Set", "#51");
         let options = Default::default();
-        let live = |name| Live { name, condition: None, require_no_remove: false };
+        let live = |name| Live { name, condition: None, require_no_remove: false, check_scope: false };
         // The files of "After" are not there before the script runs either.
         let expected = || (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
         assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected()));

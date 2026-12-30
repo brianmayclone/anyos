@@ -362,8 +362,7 @@ fn run_early(
     // returns below without issuing any callbacks. A new execution must
     // establish that the product is absent before a Not Installed action.
     let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
-    // Repeating an installation only verifies it. Like removal it plans with
-    // the conditions of the first run and starts no action.
+    // Repeat installs and removals replay the first plan without callbacks.
     let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
     let stored = if install { cached(drive, code, false)?.map(|(_, _, stored)| stored) } else { None };
     if let Some(stored) = &stored {
@@ -419,15 +418,16 @@ fn run_early(
         options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();
     }
-    let scheduled = |changes: &super::options::Options| {
-        changes.values.keys().filter(|key| key.starts_with(Scheduled::MARK)).count()
-    };
+    let scheduled = |changes: &super::options::Options|
+        changes.values.keys().filter(|key| key.starts_with(Scheduled::MARK)).count();
     let mut known = scheduled(&changes);
     for step in late {
-        // A DLL may have changed the selection since planning the tied calls.
-        if step.require_no_remove && live_condition("REMOVE", &initial)? {
-            return Err(50);
+        if step.check_scope {
+            if !live_condition(r#"ALLUSERS="1""#, &initial)? { return Err(50); }
+            initial.clear();
+            continue;
         }
+        if step.require_no_remove && live_condition("REMOVE", &initial)? { return Err(50); }
         if let Some(text) = step.condition.filter(|text| !text.trim().is_empty()) {
             let holds = live_condition(text, &initial)?;
             initial.clear();

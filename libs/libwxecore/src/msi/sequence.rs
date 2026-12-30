@@ -1110,6 +1110,7 @@ fn cost_for_user<'a>(
                 Some((alloc::format!("${id}"), state))
             })
             .collect::<Vec<_>>();
+        let same_scope = super::schedule::scope::unchanged(db, &pool, &actions, options);
         let mut after = props;
         // An inactive first assignment leaves an unset property empty.
         // Keep unknown search results and earlier unresolved writes distinct.
@@ -1141,11 +1142,7 @@ fn cost_for_user<'a>(
         let mut folders_created = false;
         let mut installed = false;
         let mut finished = false;
-        for step in actions
-            .iter()
-            .skip_while(|s| s.name != "CostFinalize")
-            .skip(1)
-        {
+        for step in actions.iter().skip_while(|s| s.name != "CostFinalize").skip(1) {
             // Only allow a proven inactive reboot action. Reject unresolved
             // writes as well as late property and AppSearch assignments.
             if strict && step.name == "ScheduleReboot" && options.cost_action.is_some() {
@@ -1247,6 +1244,10 @@ fn cost_for_user<'a>(
                 }
                 result.handled_actions.push(step.name);
             } else if ty == 51 {
+                if same_scope == Some(step.name) && after.get(key).is_some_and(|v| v == "1") {
+                    result.handled_actions.push(step.name);
+                    continue;
+                }
                 // The live host has already resolved this property against
                 // the Directory table. Cross-check it with the file planner.
                 if strict && key == "ARPINSTALLLOCATION"
@@ -1274,9 +1275,8 @@ fn cost_for_user<'a>(
                     continue;
                 }
                 if strict {
-                    // After CostFinalize, allow only data for a later DLL
-                    // action or a condition proven inactive. An unresolved
-                    // template must never turn into empty CustomActionData.
+                    // Other active writes must supply a later DLL. Never
+                    // turn an unresolved template into empty CustomActionData.
                     if active?
                         && !custom.get(key).is_some_and(|(kind, _, _)| {
                             super::deferred::supported(*kind)

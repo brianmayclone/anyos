@@ -430,6 +430,18 @@ condition in the same live session. The action stays in the transaction
 sequence. A custom action with that name, a condition on the step,
 a shared position or any ODBC table prevents this extension.
 
+The `--scheduled-condition-scope` fixture inserts a type 307 action
+between the first DLL and `SetODBCFolders`. Its condition is
+`Not Installed And Privileged`. The package already specifies
+`ALLUSERS=1` and the assignment repeats that literal. WXE can omit
+this write at a unique position between costing and initialization
+when the package has a single scope definition and assignment and
+the command line leaves that value intact. It checks the live value
+before the next DLL and verifies the transaction value independently.
+The probe also makes the first DLL change the value to `2` and expects
+error 50 before the cancelling DLL can run. This case does not grant
+privileges or switch installation scope.
+
 Use `--scheduled-product` with that layout to run the standard
 `ValidateProductID` action between SetFlag and Verify. With no product
 key, Verify can cancel the first package with 1602. Supplying the test

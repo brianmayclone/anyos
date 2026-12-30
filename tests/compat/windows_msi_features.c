@@ -174,6 +174,11 @@ void mainCRTStartup(void) {
         ExitProcess(80);
     if (MsiInstallProductW(MSI, 0) != 1603 || GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(81);
+#ifdef WXE_TEST_SCOPE
+    if (MsiInstallProductW(L"C:\\CancelAction.msi", L"CHANGE_SCOPE=1") != 50 ||
+        GetFileAttributesW(BASE) != UINT32_MAX)
+        ExitProcess(86);
+#endif
 #ifdef WXE_TEST_REMOVE_TIE
     if (MsiInstallProductW(L"C:\\CancelAction.msi", L"CHANGE_REMOVE=1") != 50 ||
         GetFileAttributesW(BASE) != UINT32_MAX)
