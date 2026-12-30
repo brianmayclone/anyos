@@ -69,7 +69,17 @@ impl Pinned {
 
 const COVER: &[u8] = include_bytes!("../../../assets/screenshots/anyos-blender-cycles.png");
 
+struct VisibleIcon {
+    id: String,
+    view: ui::ImageView,
+    size: u32,
+    category: String,
+    windows: bool,
+    doom: bool,
+}
+
 pub struct Artwork {
+    visible: core::cell::RefCell<Vec<VisibleIcon>>,
     pub originals: core::cell::RefCell<crate::originals::Originals>,
     cover: Vec<u32>,
     /// In the order of `ARCHIVES`.
@@ -93,6 +103,7 @@ impl Artwork {
             })
             .unwrap_or_default();
         let mut art = Self {
+            visible: Default::default(),
             originals: Default::default(),
             cover,
             archives: [None, None],
@@ -131,8 +142,13 @@ impl Artwork {
         }
     }
 
-    /// Whether new icons have arrived.
-    pub fn poll(&mut self) -> bool {
+    /// Drop view handles before the content pane is cleared.
+    pub fn forget(&mut self) {
+        self.visible.get_mut().clear();
+        self.originals.get_mut().forget();
+    }
+
+    pub fn poll(&mut self) {
         let mut arrived = false;
         let archives = &mut self.archives;
         self.downloads.retain(|(i, pid, path)| {
@@ -160,7 +176,23 @@ impl Artwork {
                 }
             }
         }
-        arrived
+        // Preserve the focused control. Either archive can arrive first, so
+        // repeat the size preference lookup when the second one is ready.
+        if arrived {
+            for entry in self.visible.borrow().iter() {
+                self.show_debian(entry);
+            }
+        }
+    }
+
+    fn show_debian(&self, entry: &VisibleIcon) {
+        if let Some(data) = self.debian(&entry.id) {
+            entry.view.load_from_bytes(&data);
+        } else if self.archives.iter().any(Option::is_none) && !PLAIN.contains(&entry.id.as_str()) {
+            placeholder(&entry.view, entry.size);
+        } else {
+            Self::fallback(entry.view, entry.size, &entry.category, entry.windows, entry.doom);
+        }
     }
 
     /// The icon of a Debian package, unchanged.
@@ -206,38 +238,47 @@ impl Artwork {
             }
             _ => None,
         };
-        if let Some(id) = known.as_deref() {
-            if self.originals.borrow().knows(id) {
-                if !self.originals.borrow_mut().show(id, icon, size) {
+        if let Some(id) = known {
+            if self.originals.borrow().knows(&id) {
+                if !self.originals.borrow_mut().show(&id, icon, size) {
                     placeholder(&icon, size);
                 }
                 return icon;
             }
-            if let Some(data) = self.debian(id) {
-                icon.load_from_bytes(&data);
-                return icon;
+            let entry = VisibleIcon {
+                id,
+                view: icon,
+                size,
+                category: pkg.category.clone(),
+                windows: pkg.product.is_some(),
+                doom: pkg.name == "doom",
+            };
+            self.show_debian(&entry);
+            if self.archives.iter().any(Option::is_none) {
+                self.visible.borrow_mut().push(entry);
             }
-            if self.archives.iter().any(Option::is_none) && !PLAIN.contains(&id) {
-                placeholder(&icon, size);
-                return icon;
-            }
-        }
-        // A Windows catalog title is not an icon identity. Keep unknown
-        // products out of native title and category fallbacks.
-        if pkg.product.is_some() {
-            placeholder(&icon, size);
             return icon;
         }
-        if pkg.name == "doom" {
+        Self::fallback(icon, size, &pkg.category, pkg.product.is_some(), pkg.name == "doom");
+        icon
+    }
+
+    fn fallback(icon: ui::ImageView, size: u32, category: &str, windows: bool, doom: bool) {
+        // A Windows catalog title is not an icon identity. Keep unknown
+        // products out of native title and category fallbacks.
+        if windows {
+            placeholder(&icon, size);
+            return;
+        }
+        if doom {
             icon.load_ico("/System/media/icons/apps/doom.ico", size);
             if icon.image_size().0 > 0 {
-                return icon;
+                return;
             }
         }
-        let name = crate::ui::category_icon(&pkg.category);
-        let color = crate::ui::category_color(&pkg.category);
+        let name = crate::ui::category_icon(category);
+        let color = crate::ui::category_color(category);
         icon.set_system_icon(name, ui::IconType::Outline, color, size);
-        icon
     }
 
     pub fn banner(&self, w: u32, h: u32, blender: bool) -> ui::ImageView {

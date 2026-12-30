@@ -585,13 +585,11 @@ fn poll() {
         }
         None => true,
     });
-    let redraw = state.artwork.poll();
+    state.artwork.poll();
     if reload {
         let detail = state.shown();
         state.reload();
         state.show(detail);
-    } else if redraw {
-        state.render();
     }
 }
 

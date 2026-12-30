@@ -119,6 +119,12 @@ def icon_retry(guest, click, mouse, variant):
     def capture(name):
         guest.screenshot(name)
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
+            if variant == "debian-retry":
+                # The top edge of the keyboard outline is above the title.
+                row = image.convert("RGB")
+                blue = sum(row.getpixel((x, 177))[2] > row.getpixel((x, 177))[0] + 90
+                           for x in range(310, 470))
+                check(blue > 150, f"missing result focus in {name}")
             icon = image.crop((248, 186, 296, 234)).convert("RGB")
             title = image.crop((305, 184, 485, 229)).convert("RGB")
             data = icon.get_flattened_data() if hasattr(icon, "get_flattened_data") else icon.getdata()
@@ -137,6 +143,9 @@ def icon_retry(guest, click, mouse, variant):
     guest.text(query)
     mouse((944, 660))
     time.sleep(5)
+    if variant == "debian-retry":
+        guest.key("shift-tab")
+        time.sleep(.5)
     title, colored = capture("disconnected")
     check(colored < 10, "expected the neutral package before reconnecting")
     guest.send("set_link n0 on")

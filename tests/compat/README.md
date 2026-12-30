@@ -343,7 +343,9 @@ installiert keine Anwendung.
 
 Für `--package debian-retry` muss auch das Abbild frei von vorinstallierten
 AppStream-Symbolarchiven sein. Der Test prüft denselben Ablauf am gelben
-Mousepad-Stift aus Debian AppStream.
+Mousepad-Stift aus Debian AppStream. Vor dem Wiederverbinden legt er
+mit Umschalt+Tab den Fokus auf den Treffer. Der blaue Fokusrahmen muss
+auch nach dem Laden des Symbols sichtbar bleiben.
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom
