@@ -16,6 +16,7 @@
 #import <AppKit/NSTexts.h>
 #import <AppKit/NSPanels.h>
 #import <AppKit/NSServices.h>
+#import <AppKit/NSDocumentFiles.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSInput.h>
 #import <AppKit/NSPrinting.h>

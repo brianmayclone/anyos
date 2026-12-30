@@ -66,7 +66,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, readonly) NSTextInputContext *inputContext;
 @end
 
-@interface NSTypesetter : NSObject @end
+@interface NSTypesetter : NSObject { NSAttributedString *_text; }
+@property (class, readonly) id sharedSystemTypesetter;
+@property (copy, nullable) NSAttributedString *attributedString;
+- (NSUInteger)actionForControlCharacterAtIndex:(NSUInteger)i;
+@end
 @interface NSATSTypesetter : NSTypesetter
 @property (class, readonly) NSATSTypesetter *sharedTypesetter;
 @end

@@ -17,7 +17,7 @@
 @interface NSView () {
 @public
   NSRect _frame, _bounds; NSView *_superview; NSWindow *_window; NSMutableArray *_subviews; NSString *_toolTip, *_identifier; NSInteger _tag; NSAutoresizingMaskOptions _mask; NSView *_nextKey;
-  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; NSViewController *_controller; // `_number` is the control of the desktop, `_canvas` what the view draws
+  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; NSRect _strip; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; NSViewController *_controller; // `_number` is the control of the desktop, `_canvas` what the view draws, in `_strip` of its frame, counted from the upper left corner
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;
@@ -38,6 +38,7 @@
 - (void)_needCanvas; // for one that draws with OpenGL
 - (void)_drawGL;
 - (BOOL)_draws;
+- (BOOL)_fillsLayer; // it gives its layer the contents itself
 - (BOOL)_scrollsItself; // a control that needs no scroll view around it
 - (CGFloat)_heightFor:(CGFloat)width; // of the contents, -1 without
 - (CGFloat)_baseline:(BOOL)first share:(CGFloat *)k; // the distance from the top is share * height + the result
@@ -48,6 +49,7 @@
 - (void)_pad:(BOOL)y;
 - (BOOL)_slides:(NSRect *)all; // the desktop moves the views inside, which lie in this rectangle
 - (void)_scrolled; // another part of a document is visible
+- (void)_drawUnseen; // its marked layers, while the window is not on the screen
 - (void)_layerSize; // its layer follows the view
 - (void)_leave; // rules above it do not know this view any more
 @end

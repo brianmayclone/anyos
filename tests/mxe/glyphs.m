@@ -22,6 +22,40 @@ static int count(NSBitmapImageRep *r, NSRect a, int channel) {
   return n;
 }
 
+@interface NSTextView (DrawingProbe)
+- (BOOL)_draws;
+@end
+@interface MarkedView : NSTextView
+@end
+@implementation MarkedView
+- (void)drawRect:(NSRect)rect {
+  [super drawRect:rect];
+  [NSColor.greenColor setFill];
+  NSRectFill(NSMakeRect(2, 2, 5, 5));
+}
+@end
+
+static void textView(void) {
+  NSRect frame = NSMakeRect(0, 0, WIDE, HIGH);
+  NSTextView *plain = [[NSTextView alloc] initWithFrame:frame];
+  MarkedView *v = [[MarkedView alloc] initWithFrame:frame];
+  CHECK(![plain _draws] && [v _draws]);
+  v.textContainerInset = NSMakeSize(24, 18);
+  v.drawsBackground = YES;
+  v.backgroundColor = NSColor.blueColor;
+  v.string = @"ABC";
+  [v.textStorage setAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:16],
+                                 NSForegroundColorAttributeName: NSColor.redColor} range:NSMakeRange(0, 3)];
+  NSBitmapImageRep *b = drawn(^{ [v drawRect:frame]; });
+  CHECK(at(b, 190, 70)[2] > 250 && at(b, 190, 70)[3] == 255);
+  CHECK(at(b, 4, 4)[1] > 250 && at(b, 4, 4)[2] < 5);
+  CHECK(count(b, NSMakeRect(24, 18, 60, 24), 0) > 20);
+  CHECK(!count(b, NSMakeRect(0, 0, 24, HIGH), 0) && !count(b, NSMakeRect(0, 0, WIDE, 18), 0));
+  v.drawsBackground = NO;
+  b = drawn(^{ [v drawRect:frame]; });
+  CHECK(!at(b, 190, 70)[3] && count(b, NSMakeRect(24, 18, 60, 24), 0) > 20);
+}
+
 static void lines(void) {
   NSTextStorage *s = [[NSTextStorage alloc] initWithString:@"First line\nSecond\n" attributes:@{NSFontAttributeName: [NSFont fontWithName:@"Helvetica" size:14], NSForegroundColorAttributeName: NSColor.redColor}];
   NSLayoutManager *m = [NSLayoutManager new];
@@ -112,6 +146,6 @@ static void client(void) {
 }
 int main(void) {
     client();
-  @autoreleasepool { lines(); transformations(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
+  @autoreleasepool { lines(); textView(); transformations(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
   return failures != 0;
 }

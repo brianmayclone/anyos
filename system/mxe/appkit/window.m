@@ -1,4 +1,5 @@
 // Windows. The desktop draws the frame and the title, AppKit fills the inside.
+#import "document.h"
 #import "view.h"
 #import "drag.h"
 
@@ -161,7 +162,8 @@ static NSView *wanting_keys(NSView *v) {
   if (_closing) return; _closing = YES; [self retain]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self]; BOOL was = _visible; if (was) controllers_will_show(_content, NO); _visible = _hiddenByApp = NO; [self _passKey]; [self _gone]; if (was) controllers_did_show(_content, NO); _closing = NO; if (_releases) [self autorelease]; [self release]; if (!was) return;
   for (NSWindow *w in open_windows()) if (w->_visible && ![w isKindOfClass:[NSPanel class]]) return; id d = [NSApp delegate]; if ([d respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)] && [d applicationShouldTerminateAfterLastWindowClosed:NSApp]) [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
 }
-- (void)performClose:(id)s { if ([_delegate respondsToSelector:@selector(windowShouldClose:)]) { if (![_delegate windowShouldClose:self]) return; } else if ([self respondsToSelector:@selector(windowShouldClose:)] && ![(id)self windowShouldClose:self]) return; [self close]; }
+- (void)performClose:(id)s { if ([_delegate respondsToSelector:@selector(windowShouldClose:)]) { if (![_delegate windowShouldClose:self]) return; } else if ([self respondsToSelector:@selector(windowShouldClose:)] && ![(id)self windowShouldClose:self]) return; NSWindowController *c = [self windowController]; id d = [c document]; if (![d isKindOfClass:[NSDocument class]]) { [self close]; return; } [d shouldCloseWindowController:c delegate:self shouldCloseSelector:@selector(_document:closes:context:) contextInfo:NULL]; }
+- (void)_document:(NSDocument *)d closes:(BOOL)y context:(void *)x { if (!y) return; NSWindowController *c = [[[self windowController] retain] autorelease]; [[self retain] autorelease]; [self close]; [d _left:c]; }
 - (void)center { NSRect v = [[NSScreen mainScreen] visibleFrame]; [self setFrameOrigin:NSMakePoint(round(NSMidX(v) - _frame.size.width / 2), round(v.origin.y + (v.size.height - _frame.size.height) * .6))]; }
 - (void)setFrameOrigin:(NSPoint)p { _moved = YES; if (_exists) p = [self _below:p]; if (NSEqualPoints(p, _frame.origin)) return; _frame.origin = p; if (_exists) display_words(MESSAGE_MOVE, (uint32_t)_number, 2, (int)p.x, (int)(display.height - NSMaxY(_frame))); [self _save]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self]; }
 - (void)setFrameTopLeftPoint:(NSPoint)p { [self setFrameOrigin:NSMakePoint(p.x, p.y - _frame.size.height)]; }

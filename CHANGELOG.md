@@ -241,6 +241,11 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Mac package installers now keep directly required frameworks inside each app bundle (#2896).
 - Newly installed Mac apps with Display access now explain when missing System access prevents MXE from starting (#2890).
 - MXE can open Mac apps whose startup script names a Mach-O interpreter inside the same app bundle.
+- R for Mac works with its own window: the console takes input and shows answers, the script editor has colours and line numbers, scripts can be saved and opened again, and plots appear in a window (#2953, #2954). Its help pages stay empty.
+- Mac text views with their own drawing take keys, the mouse, undo and completion, also in long texts (#2953).
+- Mac programs with documents have New, Open, Save, Save As and Revert. They ask before a window with unsaved changes closes and before the program quits (#2954).
+- IDLE for Mac, the editor that comes with Python, starts and works: its shell takes input, and its editor saves and runs programs. Before, Python programs with Tk whose main window is hidden never finished starting (#2942).
+- Turned text in Mac programs has the right distance between its letters, for example at the axis of a plot (#2953).
 - Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
 
 ### Kernel

@@ -225,7 +225,7 @@ static char controller_key;
 }
 - (id)initWithWindowNibName:(NSString *)n owner:(id)o { if ((self = [self initWithWindow:nil])) { _nib = [n copy]; _owner = o; } return self; } - (id)initWithWindowNibName:(NSString *)n { return [self initWithWindowNibName:n owner:self]; }
 - (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; if ([_window windowController] == self) [_window setWindowController:nil]; [_window release]; [_nib release]; [_content release]; [super dealloc]; }
-- (NSString *)windowNibName { return _nib; } - (id)document { return _document; } - (void)setDocument:(id)d { _document = d; } - (BOOL)isWindowLoaded { return _loaded; }
+- (NSString *)windowNibName { return _nib; } - (id)document { return _document; } - (void)setDocument:(id)d { _document = d; if (_window) [self synchronizeWindowTitleWithDocumentName]; } - (BOOL)isWindowLoaded { return _loaded; }
 - (void)windowWillLoad { } - (void)windowDidLoad { } - (void)loadWindow {
   _loaded = YES;
   // A retained controller can outlive the document that owns its nib.
@@ -235,6 +235,6 @@ static char controller_key;
   if (!n) n = [[[NSNib alloc] initWithNibNamed:_nib bundle:nil] autorelease];
   [n instantiateWithOwner:owner topLevelObjects:NULL];
 }
-- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; if (w) _loaded = YES; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
+- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; if (_document) [self synchronizeWindowTitleWithDocumentName]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; if (w) _loaded = YES; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
 - (void)showWindow:(id)s { [[self window] makeKeyAndOrderFront:s]; } - (void)close { [_window close]; }
 @end

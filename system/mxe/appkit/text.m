@@ -3,6 +3,7 @@
 // one font and one colour, so attributes of parts stay in the storage only.
 #import "view.h"
 #import "textsystem.h"
+#import "textedit.h"
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 #define OBJECT(type, get, set, field, how) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v how]; } }
 NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NAMED(NSTextDidChangeNotification, "NSTextDidChangeNotification") NAMED(NSTextDidEndEditingNotification, "NSTextDidEndEditingNotification") NAMED(NSTextViewDidChangeSelectionNotification, "NSTextViewDidChangeSelectionNotification")
@@ -46,6 +47,7 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
     if (mask & NSTextStorageEditedCharacters) [c->_view _storageChanged:r by:d];
     else [c->_view setNeedsDisplay:YES];
   }
+  [self _edited:mask range:r by:d];
 }
 - (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s {
   NSInteger delta = (NSInteger)[s length] - (NSInteger)r.length;
@@ -148,8 +150,8 @@ static NSTextContainer *chain(NSTextStorage *s, NSRect r) { NSLayoutManager *m =
 - (id)initWithFrame:(NSRect)r { return [self initWithFrame:r textContainer:chain([[[NSTextStorage alloc] init] autorelease], r)]; }
 - (id)initWithCoder:(NSCoder *)c {
   if (!(self = [super initWithCoder:c])) return nil; _most = NSMakeSize(1e7, 1e7); _tall = YES; id k = [c decodeObjectForKey:@"NSTextContainer"], old = [k isKindOfClass:[NSTextContainer class]] ? [[k layoutManager] textStorage] : nil; NSTextStorage *s = [[[NSTextStorage alloc] init] autorelease]; if (old) [s setAttributedString:old]; [self setTextContainer:chain(s, _frame)];
-  // Flags: 1 can be selected, 2 can be edited, 4 several fonts, 0x800 background. They are in an object that several views could share.
-  id d = [c decodeObjectForKey:@"NSSharedData"]; if ([d isKindOfClass:[MXETextFlags class]]) { MXETextFlags *t = d; _unselectable = !(t->_flags & 1); _fixed = !(t->_flags & 2); _rich = t->_flags >> 2 & 1; _clear = !(t->_flags & 0x800); if (!_clear) _back = [t->_back copy]; } id x = [c decodeObjectForKey:@"NSTextViewTextColor"]; if ([x isKindOfClass:[NSColor class]]) _colour = [x copy]; _delegate = [c decodeObjectForKey:@"NSDelegate"]; return self;
+  // Flags: 1 can be selected, 2 can be edited, 4 several fonts, 0x400 undo. A view without background lacks 0x100 or, in older files, 0x800. They are in an object that several views could share.
+  id d = [c decodeObjectForKey:@"NSSharedData"]; if ([d isKindOfClass:[MXETextFlags class]]) { MXETextFlags *t = d; _unselectable = !(t->_flags & 1); _fixed = !(t->_flags & 2); _rich = t->_flags >> 2 & 1; _undo = t->_flags >> 10 & 1; _clear = (t->_flags & 0x900) != 0x900; if (!_clear) _back = [t->_back copy]; } id x = [c decodeObjectForKey:@"NSTextViewTextColor"]; if ([x isKindOfClass:[NSColor class]]) _colour = [x copy]; _delegate = [c decodeObjectForKey:@"NSDelegate"]; return self;
 }
 - (void)dealloc { if (_container) _container->_view = nil; [_container release]; [_text release]; [_back release]; [_colour release]; [_caret release]; [_font release]; [_typing release]; [_links release]; [_marks release]; [super dealloc]; }
 - (NSTextStorage *)textStorage { return _text; } - (NSLayoutManager *)layoutManager { return _container ? _container->_manager : nil; } - (NSTextContainer *)textContainer { return _container; }
@@ -167,14 +169,14 @@ static NSTextContainer *chain(NSTextStorage *s, NSRect r) { NSLayoutManager *m =
 // ---- To the desktop
 - (BOOL)isFlipped { return YES; } - (int)_kind { return [self _draws] ? KIND_VIEW : KIND_TEXTAREA; } - (BOOL)_scrollsItself { return ![self _draws]; } - (BOOL)acceptsFirstResponder { return !_unselectable; }
 - (void)_later { if (_number) { _stale = YES; [self setNeedsLayout:YES]; } } - (void)layout { [super layout]; if (_number && _stale) [self _send]; }
-- (void)_select { NSString *s = [self string]; control_text(self, TEXT_SELECTED, [NSString stringWithFormat:@"%lu %lu", (unsigned long)bytes_to(s, _selected.location), (unsigned long)bytes_to(s, NSMaxRange(_selected))]); }
+- (void)_select { if ([self _draws]) { [self setNeedsDisplay:YES]; return; } NSString *s = [self string]; control_text(self, TEXT_SELECTED, [NSString stringWithFormat:@"%lu %lu", (unsigned long)bytes_to(s, _selected.location), (unsigned long)bytes_to(s, NSMaxRange(_selected))]); }
 - (void)_send {
-  _stale = NO; if ([self _draws]) { [self setNeedsDisplay:YES]; return; } NSString *s = [self string]; BOOL whole = [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= MOST_BYTES;
+  _stale = NO; if ([self _draws]) { [self _grow]; [self setNeedsDisplay:YES]; return; } NSString *s = [self string]; BOOL whole = [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= MOST_BYTES;
   // Editing a part would lose the rest.
   if (!whole) NSLog(@"A text is too long to be edited; its beginning is shown."); control_set(self, SET_READ_ONLY, _fixed || !whole); control_text(self, TEXT_TEXT, s); [self _select];
 }
 - (void)_look {
-  if (!_number || [self _draws]) return; NSFont *f = [self font]; CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)f); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([f pointSize]));
+  if ([self _draws]) { [self setNeedsDisplay:YES]; return; } if (!_number) return; NSFont *f = [self font]; CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)f); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([f pointSize]));
   if (_colour) control_set(self, SET_TEXT_COLOR, argb(_colour)); if (_clear || _back) control_set(self, SET_COLOR, _clear ? 0 : argb(_back)); control_set(self, SET_READ_ONLY, _fixed); control_set(self, SET_STATE, _fixed && _alignment == NSTextAlignmentCenter ? 1 : _fixed && _alignment == NSTextAlignmentRight ? 2 : 3); // 3: long lines go on in the next one
 }
 - (void)_describe { [super _describe]; [self _look]; [self _send]; }
@@ -197,10 +199,13 @@ static void tell(NSTextView *v, NSString *n, SEL s) { NSNotification *o = [NSNot
     // Not through the middle of a character.
     if (a && CFStringIsSurrogateHighCharacter([old characterAtIndex:a - 1])) a--; if (z && CFStringIsSurrogateLowCharacter([old characterAtIndex:n - z])) z--;
     NSRange r = NSMakeRange(a, n - z - a); NSString *s = [t substringWithRange:NSMakeRange(a, m - z - a)]; if (![self shouldChangeTextInRange:r replacementString:s]) { [self _later]; return; }
-    _mine = YES; [_text replaceCharactersInRange:r withString:s]; _mine = NO; [self _choose:chosen]; [self didChangeText]; return;
+    _mine = YES; [_text replaceCharactersInRange:r withString:s]; _mine = NO; [self _choose:chosen]; [self didChangeText];
+    // The area undoes by itself. The document has to know that there is something to save.
+    NSDocument *d = _undo ? [[_window windowController] document] : nil; if ([d isKindOfClass:[NSDocument class]] && ![d isDocumentEdited]) [d updateChangeCount:NSChangeDone]; return;
   }
-  if ([t isEqualToString:old]) [self _choose:chosen]; if (what == ACTION_BLUR && _editing) { _editing = NO; tell(self, NSTextDidEndEditingNotification, @selector(textDidEndEditing:)); }
+  if ([t isEqualToString:old]) [self _choose:chosen]; if (what == ACTION_BLUR) [self _finishEditing];
 }
+- (void)_finishEditing { if (_editing) { _editing = NO; tell(self, NSTextDidEndEditingNotification, @selector(textDidEndEditing:)); } }
 
 // ---- For the program
 - (NSString *)string { return _text ? [_text string] : @""; } - (void)setString:(NSString *)s { _selected = NSMakeRange(0, 0); [_text replaceCharactersInRange:NSMakeRange(0, [_text length]) withString:s ? s : @""]; _selected = NSMakeRange(0, 0); }
@@ -208,11 +213,17 @@ static void tell(NSTextView *v, NSString *n, SEL s) { NSNotification *o = [NSNot
 - (NSRange)selectedRange { return _selected; } - (void)setSelectedRange:(NSRange)r { NSUInteger n = [_text length]; r.location = MIN(r.location, n); r.length = MIN(r.length, n - r.location); [self _choose:r]; if (_number && !_stale) [self _select]; }
 - (void)insertText:(id)s replacementRange:(NSRange)r {
   if (r.location == NSNotFound) r = _selected; NSString *t = [s isKindOfClass:[NSAttributedString class]] ? [s string] : s; if (NSMaxRange(r) > [_text length] || ![self shouldChangeTextInRange:r replacementString:t]) return;
-  if (t == s) [_text replaceCharactersInRange:r withString:t]; else [_text replaceCharactersInRange:r withAttributedString:s]; [self setSelectedRange:NSMakeRange(r.location + [t length], 0)]; [self didChangeText];
+  [self _remember:r length:[t length]];
+  // The first character has no neighbour to take its look from.
+  const BOOL looks = t == s && [t length] && [self _draws] && (_typing || r.length == [_text length]);
+  NSDictionary *look = looks ? [[[self typingAttributes] retain] autorelease] : nil;
+  if (t == s) [_text replaceCharactersInRange:r withString:t]; else [_text replaceCharactersInRange:r withAttributedString:s];
+  if (looks) [_text setAttributes:look range:NSMakeRange(r.location, [t length])];
+  [self setSelectedRange:NSMakeRange(r.location + [t length], 0)]; [self didChangeText]; if (_number) [self _show:_selected.location];
 }
 - (void)insertText:(id)s { [self insertText:s replacementRange:NSMakeRange(NSNotFound, 0)]; }
 // The area shows the place where its selection ends.
-- (void)scrollRangeToVisible:(NSRange)r { if (!_number || !_fixed) return; if (_stale) [self _send]; NSUInteger b = bytes_to([self string], NSMaxRange(r)); control_text(self, TEXT_SELECTED, [NSString stringWithFormat:@"%lu %lu", (unsigned long)b, (unsigned long)b]); }
+- (void)scrollRangeToVisible:(NSRange)r { if ([self _draws]) { [self _show:NSMaxRange(r)]; return; } if (!_number || !_fixed) return; if (_stale) [self _send]; NSUInteger b = bytes_to([self string], NSMaxRange(r)); control_text(self, TEXT_SELECTED, [NSString stringWithFormat:@"%lu %lu", (unsigned long)b, (unsigned long)b]); }
 - (void)selectAll:(id)s { [self setSelectedRange:NSMakeRange(0, [_text length])]; } - (void)copy:(id)s { if (!_selected.length) return; NSPasteboard *p = [NSPasteboard generalPasteboard]; [p clearContents]; [p setString:[[self string] substringWithRange:_selected] forType:NSPasteboardTypeString]; }
 - (void)delete:(id)s { if (_selected.length) [self insertText:@""]; } - (void)cut:(id)s { if (_fixed) return; [self copy:s]; [self delete:s]; } - (void)paste:(id)s { NSString *t = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString]; if (t) [self insertText:t]; }
 - (void)sizeToFit { if ([[self superview] isKindOfClass:[NSClipView class]]) return; NSSize s = [[self layoutManager] usedRectForTextContainer:_container].size; [self setFrameSize:NSMakeSize(_broad ? fmin(_most.width, fmax(_least.width, s.width)) : _frame.size.width, _tall ? fmin(_most.height, fmax(_least.height, s.height + 2 * _inset.height)) : _frame.size.height)]; }

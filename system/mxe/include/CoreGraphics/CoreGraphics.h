@@ -187,6 +187,9 @@ CG_EXTERN CFStringRef CGFontCopyPostScriptName(CGFontRef f), CGFontCopyFullName(
 CG_EXTERN CGRect CGFontGetFontBBox(CGFontRef f);
 CG_EXTERN CGFloat CGFontGetItalicAngle(CGFontRef f), CGFontGetStemV(CGFontRef f);
 CG_EXTERN bool CGFontGetGlyphAdvances(CGFontRef f, const CGGlyph *g, size_t n, int *advances), CGFontGetGlyphBBoxes(CGFontRef f, const CGGlyph *g, size_t n, CGRect *boxes);
+// Older functions that programs with their own text drawing still use.
+CG_EXTERN void CGFontGetGlyphsForUnichars(CGFontRef f, const UniChar *c, CGGlyph *g, size_t n);
+CG_EXTERN CGFontRef CGContextGetFont(CGContextRef c);
 CG_EXTERN CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef f, CFStringRef name);
 CG_EXTERN CFArrayRef CGFontCopyTableTags(CGFontRef f), CGFontCopyVariationAxes(CGFontRef f);
 CG_EXTERN CFDictionaryRef CGFontCopyVariations(CGFontRef f);

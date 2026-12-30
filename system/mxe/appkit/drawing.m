@@ -113,6 +113,7 @@ static CGBlendMode mode(NSCompositingOperation o) { static const CGBlendMode m[]
 void NSRectFillUsingOperation(NSRect r, NSCompositingOperation o) { CGContextRef c = now(); if (!c) return; CGContextSaveGState(c); CGContextSetBlendMode(c, mode(o)); CGContextFillRect(c, r); CGContextRestoreGState(c); }
 void NSRectFill(NSRect r) { NSRectFillUsingOperation(r, NSCompositingOperationCopy); }
 void NSRectFillList(const NSRect *r, NSInteger n) { for (NSInteger i = 0; i < n; i++) NSRectFill(r[i]); }
+void NSRectFillListUsingOperation(const NSRect *r, NSInteger n, NSCompositingOperation o) { for (NSInteger i = 0; i < n; i++) NSRectFillUsingOperation(r[i], o); }
 void NSRectFillListWithColors(const NSRect *r, NSColor *const *k, NSInteger n) { CGContextRef c = now(); if (!c) return; CGContextSaveGState(c); for (NSInteger i = 0; i < n; i++) { [k[i] setFill]; NSRectFill(r[i]); } CGContextRestoreGState(c); }
 void NSFrameRectWithWidth(NSRect r, CGFloat w) { NSRect e[4] = {{r.origin, {r.size.width, w}}, {{r.origin.x, NSMaxY(r) - w}, {r.size.width, w}}, {{r.origin.x, r.origin.y + w}, {w, r.size.height - 2 * w}}, {{NSMaxX(r) - w, r.origin.y + w}, {w, r.size.height - 2 * w}}}; NSRectFillList(e, 4); }
 void NSFrameRect(NSRect r) { NSFrameRectWithWidth(r, 1); }

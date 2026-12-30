@@ -74,6 +74,26 @@
   return NSMakeRect(_bounds.origin.x + col * (size.width + _spacing.width),
                     _bounds.origin.y + row * (size.height + _spacing.height), size.width, size.height);
 }
+// A new row has cells like the first one.
+- (void)addRow {
+  if (!_columns) return;
+  NSMutableArray *all = [NSMutableArray arrayWithArray:_cells];
+  for (NSInteger c = 0; c < _columns; c++) {
+    NSCell *cell = [[[self cellAtRow:0 column:c] copy] autorelease];
+    [cell setState:0];
+    [cell setControlView:self];
+    [all addObject:cell];
+  }
+  [_cells release];
+  _cells = [all copy];
+  _rows++;
+  [self setNeedsDisplay:YES];
+}
+- (void)sizeToCells {
+  if (!_rows || !_columns) return;
+  const NSSize one = [self cellFrameAtRow:0 column:0].size;
+  [self setFrameSize:NSMakeSize(_columns * one.width + (_columns - 1) * _spacing.width, _rows * one.height + (_rows - 1) * _spacing.height)];
+}
 - (void)drawRect:(NSRect)dirty {
   for (NSInteger r = 0; r < _rows; r++) for (NSInteger c = 0; c < _columns; c++) {
     NSRect frame = [self cellFrameAtRow:r column:c];

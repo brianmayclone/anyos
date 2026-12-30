@@ -114,6 +114,7 @@ typedef NS_ENUM(NSUInteger, NSWindingRule) { NSWindingRuleNonZero, NSWindingRule
 APPKIT_EXTERN void NSRectFill(NSRect r);
 APPKIT_EXTERN void NSRectFillUsingOperation(NSRect r, NSCompositingOperation o);
 APPKIT_EXTERN void NSRectFillList(const NSRect *r, NSInteger n);
+APPKIT_EXTERN void NSRectFillListUsingOperation(const NSRect *r, NSInteger n, NSCompositingOperation o);
 APPKIT_EXTERN void NSRectFillListWithColors(const NSRect *r, NSColor *_Nonnull const *_Nonnull c, NSInteger n);
 APPKIT_EXTERN void NSFrameRect(NSRect r);
 APPKIT_EXTERN void NSFrameRectWithWidth(NSRect r, CGFloat w);

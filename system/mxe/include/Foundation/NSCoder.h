@@ -117,6 +117,20 @@ typedef NSUInteger NSPropertyListWriteOptions; typedef NSPropertyListMutabilityO
 + (Class)classForClassName:(NSString *)n;
 - (Class)classForClassName:(NSString *)n;
 @end
+// The classes before the keyed ones. Read what NSArchiver of MXE has written.
+@interface NSArchiver : NSCoder { NSMutableData *_to; NSKeyedArchiver *_archive; }
++ (NSData *)archivedDataWithRootObject:(id)o;
++ (BOOL)archiveRootObject:(id)o toFile:(NSString *)p;
+- (instancetype)initForWritingWithMutableData:(NSMutableData *)d;
+@property (readonly) NSMutableData *archiverData;
+- (void)encodeRootObject:(id)o;
+@end
+@interface NSUnarchiver : NSCoder { NSKeyedUnarchiver *_archive; }
++ (id)unarchiveObjectWithData:(NSData *)d;
++ (id)unarchiveObjectWithFile:(NSString *)p;
+- (instancetype)initForReadingWithData:(NSData *)d;
+- (id)decodeObject;
+@end
 @interface NSObject (NSKeyedCoding)
 - (id)replacementObjectForKeyedArchiver:(NSKeyedArchiver *)a;
 + (NSArray *)classFallbacksForKeyedArchiver;

@@ -1,4 +1,5 @@
 // The application: its loop, events, menus and the clipboard.
+#import "document.h"
 #import "storyboard.h"
 #import "pulse.h"
 #import "view.h"
@@ -46,7 +47,7 @@ static NSEvent *key_event(const Event *e, NSWindow *w) {
 }
 static NSEvent *mouse_event(const Event *e, NSView *v) {
   static NSTimeInterval last; static NSPoint where; static NSInteger clicks; NSEvent *n = [[[NSEvent alloc] init] autorelease]; BOOL wheel = e->kind == EVENT_SCROLL; int x = wheel ? e->v[0] : e->v[1], y = wheel ? e->v[1] : e->v[2], m = wheel ? e->v[3] : e->v[3] >> 8, b = wheel ? 0 : e->v[3] & 255; n->_time = (uint32_t)e->v[4] / 1000.; n->_flags = modifiers(m); MXEHoldModifiers(n->_flags); [n _setWindow:v->_window view:v]; n->_number = [v->_window windowNumber]; n->_button = b > 1 ? b - 1 : 0;
-  NSRect o = v->_bounds; CGFloat kx = v->_frame.size.width > 0 ? o.size.width / v->_frame.size.width : 1, ky = v->_frame.size.height > 0 ? o.size.height / v->_frame.size.height : 1; n->_at = [v convertPoint:NSMakePoint(o.origin.x + x * kx, [v isFlipped] ? o.origin.y + y * ky : NSMaxY(o) - y * ky) toView:nil]; NSPoint s = [v->_window convertRectToScreen:NSMakeRect(n->_at.x, n->_at.y, 0, 0)].origin; n->_dx = s.x - pointer.x; n->_dy = pointer.y - s.y; pointer = s;
+  if (e->window == v->_canvas) { x += (int)v->_strip.origin.x; y += (int)v->_strip.origin.y; } NSRect o = v->_bounds; CGFloat kx = v->_frame.size.width > 0 ? o.size.width / v->_frame.size.width : 1, ky = v->_frame.size.height > 0 ? o.size.height / v->_frame.size.height : 1; n->_at = [v convertPoint:NSMakePoint(o.origin.x + x * kx, [v isFlipped] ? o.origin.y + y * ky : NSMaxY(o) - y * ky) toView:nil]; NSPoint s = [v->_window convertRectToScreen:NSMakeRect(n->_at.x, n->_at.y, 0, 0)].origin; n->_dx = s.x - pointer.x; n->_dy = pointer.y - s.y; pointer = s;
   if (wheel) { n->_type = NSEventTypeScrollWheel; n->_dx = 0; n->_dy = e->v[2]; return n; } int kind = b <= 1 ? 0 : b == 2 ? 1 : 2; static const NSEventType types[3][3] = {{NSEventTypeLeftMouseUp, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged}, {NSEventTypeRightMouseUp, NSEventTypeRightMouseDown, NSEventTypeRightMouseDragged}, {NSEventTypeOtherMouseUp, NSEventTypeOtherMouseDown, NSEventTypeOtherMouseDragged}}; n->_type = e->v[0] == 2 && !b ? NSEventTypeMouseMoved : types[kind][e->v[0] % 3];
   if (e->v[0] == 1) { if (!kind) held = e->window; clicks = n->_time - last < .5 && hypot(s.x - where.x, s.y - where.y) < 4 ? clicks + 1 : 1; last = n->_time; where = s; buttons |= 1u << kind; } else if (e->v[0] == 0) buttons &= ~(1u << kind); n->_clicks = e->v[0] == 2 ? 0 : clicks; return n;
 }
@@ -68,7 +69,7 @@ static BOOL telling;
 static void ask_menu(BOOL always) { @try { send_menu(always); } @catch (NSException *e) { asking = telling = NO; NSLog(@"A menu could not be read: %@", [e reason]); } }
 static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { ask_menu(NO); } }
 static void check_later(void) { if (check_due || asking) return; check_due = YES; CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + .3, 0, 0, 0, check_menu, NULL); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); }
-static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); ask_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
+static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); ask_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; else [[w contentView] _drawUnseen]; }
 // The connection cannot be read again from inside of its own callback, but an
 // action may well open a message that waits. So all of them take their turn
 // in the queue.
@@ -191,6 +192,7 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   if ([_delegate respondsToSelector:@selector(application:openURLs:)]) { NSMutableArray *a = [NSMutableArray array]; for (NSString *f in files) [a addObject:[NSURL fileURLWithPath:f]]; [_delegate application:self openURLs:a]; }
   else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files];
   else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f];
+  else [document_controller() _openPaths:files];
 }
 // Keep interpreter arguments out of the open-documents event. The launcher
 // supplies the number of trailing documents, including zero, for script apps.
@@ -221,7 +223,7 @@ static NSUInteger firstDocument(NSArray *args) {
     }
   }
   if ([files count]) [self _openFiles:files];
-  else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; }
+  else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; else [document_controller() _openPaths:nil]; }
   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
 }
 // `stop:` ends the innermost loop: that of a modal window, or this one. A modal
@@ -229,7 +231,7 @@ static NSUInteger firstDocument(NSArray *args) {
 static BOOL modal_loop;
 - (void)run { BOOL outer = _running, modal = modal_loop; _running = YES; modal_loop = NO; if (getenv("MXE_DEBUG")) fprintf(stderr, "MXE: event loop begins, outer %d\n", outer); @autoreleasepool { [self finishLaunching]; } while (_running) @autoreleasepool { @try { NSEvent *e = [self nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantFuture] inMode:NSDefaultRunLoopMode dequeue:YES]; if (e) [self sendEvent:e]; } @catch (NSException *x) { modal_loop = NO; NSLog(@"%@", x); } } _running = outer; modal_loop = modal; if (getenv("MXE_DEBUG")) fprintf(stderr, "MXE: event loop ends, outer %d\n", outer); }
 - (void)stop:(id)s { if (getenv("MXE_DEBUG")) fprintf(stderr, "MXE: event stop, modal loop %d, running %d\n", modal_loop, _running); if (modal_loop) { [self stopModal]; return; } _running = NO; [self postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO]; }
-- (void)terminate:(id)s { if (_ending) return; if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)]) { NSUInteger r = [_delegate applicationShouldTerminate:self]; if (r != NSTerminateNow) { _ending = r == NSTerminateLater; return; } } [self _end]; }
+- (void)terminate:(id)s { if (_ending) return; NSDocumentController *documents = document_controller(); if (documents && ![documents _mayQuit]) return; if ([_delegate respondsToSelector:@selector(applicationShouldTerminate:)]) { NSUInteger r = [_delegate applicationShouldTerminate:self]; if (r != NSTerminateNow) { _ending = r == NSTerminateLater; return; } } [self _end]; }
 - (void)replyToApplicationShouldTerminate:(BOOL)y { _ending = NO; if (y) [self _end]; }
 - (void)_end { _ending = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillTerminateNotification object:self]; [[NSUserDefaults standardUserDefaults] synchronize]; exit(0); }
 // A timer or block may post an event while the loop below waits. The loop only
@@ -253,7 +255,7 @@ static NSUInteger session_turns; static NSMutableArray *late;
 }
 - (void)postEvent:(NSEvent *)e atStart:(BOOL)y { [e retain]; void (^add)(void) = ^{ if (session_turns && e->_type == NSEventTypeApplicationDefined) { if (!late) late = [[NSMutableArray alloc] init]; [late addObject:e]; } [queue insertObject:e atIndex:y ? 0 : [queue count]]; [e release]; CFRunLoopSourceSignal(posted()); }; if ([NSThread isMainThread]) add(); else CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, add); CFRunLoopWakeUp(CFRunLoopGetMain()); }
 - (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if (may_be_shortcut(w, e) && [w performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
-- (id)targetForAction:(SEL)a { NSWindow *w = [self keyWindow]; for (NSResponder *r = [w firstResponder]; r; r = [r nextResponder]) if ([r respondsToSelector:a]) return r; if ([w respondsToSelector:a]) return w; if ([[w delegate] respondsToSelector:a]) return [w delegate]; if ([self respondsToSelector:a]) return self; return [_delegate respondsToSelector:a] ? _delegate : nil; }
+- (id)targetForAction:(SEL)a { NSWindow *w = [self keyWindow]; for (NSResponder *r = [w firstResponder]; r; r = [r nextResponder]) if ([r respondsToSelector:a]) return r; if ([w respondsToSelector:a]) return w; if ([[w delegate] respondsToSelector:a]) return [w delegate]; id doc = [[w windowController] document]; if ([doc isKindOfClass:[NSDocument class]] && [doc respondsToSelector:a]) return doc; if ([self respondsToSelector:a]) return self; if ([_delegate respondsToSelector:a]) return _delegate; id d = document_controller(); return [d respondsToSelector:a] ? d : nil; }
 - (id)targetForAction:(SEL)a to:(id)t from:(id)s { return t ? t : [self targetForAction:a]; }
 - (BOOL)sendAction:(SEL)a to:(id)t from:(id)s { if (!a) return NO; if (!t) t = [self targetForAction:a]; if (![t respondsToSelector:a]) return NO; [t performSelector:a withObject:s]; return YES; }
 // A program can take the turns of a modal window by itself.

@@ -16,7 +16,12 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 - (BOOL)textView:(NSTextView *)v shouldChangeTextInRange:(NSRange)r replacementString:(nullable NSString *)s;
 - (void)textViewDidChangeSelection:(NSNotification *)n;
 @end
+APPKIT_EXTERN NSNotificationName const NSTextStorageWillProcessEditingNotification, NSTextStorageDidProcessEditingNotification;
 @protocol NSTextStorageDelegate <NSObject>
+@optional
+- (void)textStorageWillProcessEditing:(NSNotification *)n; - (void)textStorageDidProcessEditing:(NSNotification *)n;
+- (void)textStorage:(NSTextStorage *)s willProcessEditing:(NSUInteger)mask range:(NSRange)r changeInLength:(NSInteger)d;
+- (void)textStorage:(NSTextStorage *)s didProcessEditing:(NSUInteger)mask range:(NSRange)r changeInLength:(NSInteger)d;
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
@@ -31,6 +36,12 @@ typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
 @property (strong, nullable) NSFont *font;
 @property (copy, nullable) NSColor *foregroundColor;
 - (void)edited:(NSTextStorageEditActions)mask range:(NSRange)range changeInLength:(NSInteger)delta;
+@property (readonly) NSUInteger editedMask;
+@property (readonly) NSRange editedRange;
+@property (readonly) NSInteger changeInLength;
+@property (readonly) BOOL fixesAttributesLazily;
+- (void)processEditing;
+- (void)fixAttributesInRange:(NSRange)r; - (void)invalidateAttributesInRange:(NSRange)r; - (void)ensureAttributesAreFixedInRange:(NSRange)r;
 - (void)addLayoutManager:(NSLayoutManager *)m; - (void)removeLayoutManager:(NSLayoutManager *)m;
 @end
 @protocol NSGlyphStorage <NSObject>
@@ -151,5 +162,11 @@ typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
 - (void)insertText:(id)s; - (void)insertText:(id)s replacementRange:(NSRange)r;
 - (BOOL)shouldChangeTextInRange:(NSRange)r replacementString:(nullable NSString *)s;
 - (void)didChangeText;
+- (nullable NSAttributedString *)attributedSubstringFromRange:(NSRange)r;
+- (void)setTextColor:(nullable NSColor *)c range:(NSRange)r; - (void)setFont:(NSFont *)f range:(NSRange)r;
+@property (readonly) NSRange rangeForUserCompletion;
+- (void)complete:(nullable id)s;
+- (nullable NSArray<NSString *> *)completionsForPartialWordRange:(NSRange)r indexOfSelectedItem:(NSInteger *)i;
+- (void)insertCompletion:(NSString *)word forPartialWordRange:(NSRange)r movement:(NSInteger)m isFinal:(BOOL)y;
 @end
 NS_ASSUME_NONNULL_END

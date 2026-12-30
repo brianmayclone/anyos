@@ -17,7 +17,7 @@ static const NSUInteger NSUndoCloseGroupingRunLoopOrdering = 350000;
     NSUInteger _limit;
     NSInteger _disabled;
     int _state;
-    BOOL _byEvent, _automatic;
+    BOOL _byEvent, _automatic, _changed;
 }
 - (void)beginUndoGrouping;
 - (void)endUndoGrouping;

@@ -125,4 +125,23 @@ static void phases(void) {
   for (int i = 0; i < 100 && !again; i++) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
   CHECK([order isEqual:@"layout commit after "]); CHECK(again);
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); kinds(); phases(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// The layer of a hidden window is drawn once it is marked, and only then.
+@interface Unseen : NSView { @public int times; BOOL whole; } @end
+@implementation Unseen
+- (void)drawRect:(NSRect)r { times++; whole = [NSView focusView] == self && NSContainsRect(CGContextGetClipBoundingBox(NSGraphicsContext.currentContext.CGContext), self.bounds); }
+@end
+static void unseen(void) {
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+  Unseen *v = [[Unseen alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; w.contentView = v; v.wantsLayer = YES;
+#define TURN() [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.05] inMode:NSDefaultRunLoopMode dequeue:NO]
+  TURN(); const int before = v->times; TURN(); CHECK(v->times == before);
+  [v.layer setNeedsDisplayInRect:v.bounds]; v.needsDisplay = YES; TURN();
+  CHECK(v->times == before + 1 && v->whole && !v.needsDisplay && !w.visible);
+  [v.layer setNeedsDisplayInRect:v.bounds]; TURN(); TURN(); CHECK(v->times == before + 2);
+  // Without a size it waits.
+  [w setContentSize:NSMakeSize(200, 100)]; v.frameSize = NSZeroSize; TURN(); const int small = v->times;
+  [v.layer setNeedsDisplayInRect:CGRectMake(0, 0, 1, 1)]; TURN(); CHECK(v->times == small && v.layer.needsDisplay);
+  v.frameSize = NSMakeSize(50, 40); TURN(); CHECK(v->times == small + 1 && v->whole);
+}
+
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); kinds(); phases(); unseen(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

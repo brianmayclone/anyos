@@ -58,10 +58,6 @@ static char context_key, bar_key;
 - (NSTextInputContext *)inputContext { if (![self respondsToSelector:@selector(insertText:replacementRange:)]) return nil; NSTextInputContext *c = objc_getAssociatedObject(self, &context_key); if (!c) { c = [[[NSTextInputContext alloc] initWithClient:self] autorelease]; objc_setAssociatedObject(self, &context_key, c, OBJC_ASSOCIATION_RETAIN); } return c; }
 @end
 
-// Programs derive from it for text views of their own. Lines are laid out by CoreText.
-@implementation NSTypesetter @end
-@implementation NSATSTypesetter + (NSATSTypesetter *)sharedTypesetter { static NSATSTypesetter *t; if (!t) t = [[self alloc] init]; return t; } @end
-
 NAMED(NSTouchBarItemIdentifierCharacterPicker, "NSTouchBarItemIdentifierCharacterPicker") NAMED(NSTouchBarItemIdentifierFixedSpaceLarge, "NSTouchBarItemIdentifierFixedSpaceLarge") NAMED(NSTouchBarItemIdentifierFixedSpaceSmall, "NSTouchBarItemIdentifierFixedSpaceSmall")
 NAMED(NSTouchBarItemIdentifierFlexibleSpace, "NSTouchBarItemIdentifierFlexibleSpace") NAMED(NSTouchBarItemIdentifierOtherItemsProxy, "NSTouchBarItemIdentifierOtherItemsProxy")
 @implementation NSTouchBarItem @synthesize visibilityPriority, customizationLabel;
@@ -126,7 +122,7 @@ KEPT_NUMBER(BOOL, clipsToBounds, setClipsToBounds, clip_key, boolValue, [NSNumbe
 @end
 @implementation NSApplication (NSMoreOfApplications)
 - (void)registerServicesMenuSendTypes:(NSArray *)s returnTypes:(NSArray *)r {} - (void)registerUserInterfaceItemSearchHandler:(id)h {} - (void)unregisterUserInterfaceItemSearchHandler:(id)h {} - (void)replyToOpenOrPrint:(NSUInteger)r {}
-- (NSUInteger)presentationOptions { return 0; } - (void)setPresentationOptions:(NSUInteger)o {} - (void)disableRelaunchOnLogin {} - (void)enableRelaunchOnLogin {} - (void)changeWindowsItem:(NSWindow *)w title:(NSString *)t filename:(BOOL)f {} - (NSInteger)userInterfaceLayoutDirection { return 0; }
+- (NSUInteger)presentationOptions { return 0; } - (void)setPresentationOptions:(NSUInteger)o {} - (void)disableRelaunchOnLogin {} - (void)enableRelaunchOnLogin {} - (void)changeWindowsItem:(NSWindow *)w title:(NSString *)t filename:(BOOL)f {} - (void)addWindowsItem:(NSWindow *)w title:(NSString *)t filename:(BOOL)f {} - (void)removeWindowsItem:(NSWindow *)w {} - (NSInteger)userInterfaceLayoutDirection { return 0; }
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)o { [self orderFrontStandardAboutPanel:nil]; }
 @end
 @implementation NSClipView (NSMoreOfClipViews) - (BOOL)postsBoundsChangedNotifications { return YES; } - (void)setPostsBoundsChangedNotifications:(BOOL)y {} @end

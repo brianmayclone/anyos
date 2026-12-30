@@ -6,6 +6,9 @@
 // The text or how it looks has changed.
 - (void)_forget;
 @end
+@interface NSTextStorage (MXEEdits)
+- (void)_edited:(NSUInteger)mask range:(NSRange)r by:(NSInteger)d;
+@end
 @interface NSTextContainer () { @public NSLayoutManager *_manager; NSTextView *_view; NSSize _size; CGFloat _padding; BOOL _wide, _high; }
 @end
 
