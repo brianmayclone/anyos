@@ -104,6 +104,8 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 51 | A13 | Store, IzzyOnDroid 4.6.3 | ja | ja | ja | ja | KeePassDX Free ohne Netzwerk und Ton. Leere Probe51.kdbx in Dokumente angelegt, gesperrt und mit dem Testkennwort erneut geöffnet. |
 | 52 | R021 | [VS Code User x64 1.151.1](https://code.visualstudio.com/Download), Surf | ja | ? | ? | ? | Finder-Doppelklick öffnete den Lizenzdialog mit RTF-Quelltext [#2886](https://github.com/brianmayclone/anyos/issues/2886). Ohne Zustimmung abgebrochen. |
 | 53 | L10 | Store, Debian 3.63.0-1+deb12u3 | ja | nein | ? | ? | FileZilla entpackt. ldconfig darf die temporäre Cache-Datei nicht anlegen [#2873](https://github.com/brianmayclone/anyos/issues/2873). Direkt danach kein Treffer im Appmenü. |
+| 54 | M18 | [VS Code 1.151.1 Apple Silicon](https://code.visualstudio.com/Download), Surf | ja | ja | nein | ? | Finder zeigt Microsoft als Signierer. Ohne Netzwerk und Ton beim Öffnen und erneut über das Appmenü dunkles Fenster, dann Abbruch. MXE meldet fehlendes SCDynamicStoreCreateWithOptions [#2969](https://github.com/brianmayclone/anyos/issues/2969). |
+| 55 | A14 | Store, F-Droid 35.1.1 | ja | ja | ja | ? | Nextcloud ohne Netzwerk und Ton. Zugriff auf Bilder und Videos abgelehnt. Startseite mit Anmeldung, Registrierung und eigenem Server. Keine Anmeldung, Synchronisierung ungeprüft. |
 
 ## Erste zehn Versuche
 

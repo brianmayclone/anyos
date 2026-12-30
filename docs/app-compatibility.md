@@ -4,7 +4,7 @@ The [mixed desktop run](everyday-80.md) keeps one personal installation across a
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**731 app and platform combinations** · 240 Linux · 108 Windows · 335 Android · 48 macOS
+**732 app and platform combinations** · 240 Linux · 108 Windows · 335 Android · 49 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -964,6 +964,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 | [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
 | [UltiMaker Cura 5.14.1](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ? | ARM64 (translated). Starts up to its user agreement, which was not accepted in the test. Loading and slicing a model is untested. |
 | [VLC 3.0.24](../tests/compat/mxe_vlc.py) | macOS · MXE | ✓ | ✓ | ARM64 (translated). On 0.6.9436, a user downloaded the VideoLAN disk image in Surf, installed VLC from Finder, declined online metadata and typed in the playlist search field. In a separate test, VLC played H.264 and MPEG-4 videos with AAC audio. The picture moved and the sound card recorded the tone without a gap. Full screen, streams, discs and the browser for media servers are untested. |
+| [Visual Studio Code 1.151.1](https://github.com/brianmayclone/anyos/issues/2969) | macOS · MXE | ✓ | ✗ | Apple Silicon DMG installed from Finder on 0.6.9436. Both launches stopped at a dark window before editing. MXE reported missing SCDynamicStoreCreateWithOptions. |
 | [VSCodium 1.143.17232](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ✓ | ARM64 (translated), built with Electron. Wrote and saved a file and used the terminal inside the editor. Give it 8 GB of memory, with 6 GB it can lose its picture. Extensions, debugging and Git are untested. |
 
 ## Test environments
