@@ -208,3 +208,19 @@ Also run the host cases in `windows_msi_engine.rs` for pre-existing files,
 generated shortcuts and rollback. Changed shortcut targets and arguments
 must be tested separately from differences in link encoding. A different
 program version or a switch from x64 to x86 is a separate scenario.
+
+## Per-user COM registration in the two registry views (#2891)
+
+Run the x64 case above in a personal account. Check that the installer
+can plan both shell extensions without writing the machine registration.
+Open the same MSI again and check the result of the second transaction.
+The test for an installed product uses the original selection in its
+receipt. Older receipts have no separate view marker.
+
+Build the registry probes with
+`bash tests/compat/build-pe-user-classes.sh c32.exe c64.exe`.
+Run both in a disposable guest. Each must exit 0 after reading separate
+InprocServer32 values through HKCU and HKCR, checking the shared sibling
+and deleting its own test entries. Run the class receipt tests in
+`windows_msi_engine.rs` and compile `msi_shared_value_host.c` with
+`-fshort-wchar` to check ownership across both views.

@@ -193,6 +193,25 @@ pub(super) fn expand(
     Some(expanded)
 }
 
+// Select the view after expanding HKCR. In a user's Classes tree, a CLSID
+// registration can differ by architecture even when its ProgID is shared.
+pub(super) fn view(root: u32, key: &str, flags: usize) -> u32 {
+    if flags & super::WIN64 == 0 {
+        return root;
+    }
+    if root == 1 {
+        let mut parts = key.split('\\');
+        let branches = ["CLSID", "DirectShow", "Interface", "Media Type", "MediaFoundation"];
+        if !parts.next().is_some_and(|s| s.eq_ignore_ascii_case("Software"))
+            || !parts.next().is_some_and(|s| s.eq_ignore_ascii_case("Classes"))
+            || !parts.next().is_some_and(|s| branches.iter().any(|b| s.eq_ignore_ascii_case(b)))
+        {
+            return root;
+        }
+    }
+    root | 16
+}
+
 pub(super) fn plan(
     db: &Streams,
     pool: &[&str],
@@ -267,9 +286,7 @@ pub(super) fn plan(
         {
             return None;
         }
-        if root != 1 && flags & super::WIN64 != 0 {
-            root |= 16;
-        }
+        let root = view(root as u32, &key, *flags);
         let (kind, data) = if key_only {
             (0, Vec::new())
         } else {
@@ -284,7 +301,7 @@ pub(super) fn plan(
         destinations.insert(dest, values.len());
         remaining = remaining.checked_sub(key.len() + name.len() + data.len())?;
         values.push(Value {
-            root: root as u32,
+            root,
             key,
             name: if key_only { String::new() } else { name },
             kind,
@@ -339,6 +356,51 @@ impl<'a> Journal<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn user_registration_views_match_whole_class_branches() {
+        use super::super::WIN64;
+        for branch in ["CLSID", "DirectShow", "Interface", "Media Type", "MediaFoundation"] {
+            let key = format!(r"sOfTWARE\clASSES\{}", branch.to_ascii_lowercase());
+            assert_eq!(view(1, &key, WIN64), 17);
+            assert_eq!(view(1, &format!(r"{key}\Child\Server"), WIN64 | 4), 17);
+            assert_eq!(view(1, &key, 0), 1);
+            assert_eq!(view(1, &format!("{key}Other"), WIN64), 1);
+        }
+        for key in [
+            "Software", r"Software\Classes", r"Software\Classes\TypeLib",
+            r"Software\Classes\Demo\CLSID", r"Software\Classes2\CLSID", r"Other\Classes\CLSID",
+        ] {
+            assert_eq!(view(1, key, WIN64), 1);
+            assert_eq!(view(2, key, WIN64), 18);
+            assert_eq!(view(3, key, WIN64), 19);
+        }
+    }
+
+    #[test]
+    fn per_user_class_servers_have_independent_destinations() {
+        let mut paths = BTreeMap::from([
+            ("Small", (String::new(), "", true, 0)),
+            ("Large", (String::new(), "", true, super::super::WIN64)),
+        ]);
+        let row = |id: &str, dll: &str| Row {
+            id: id.into(),
+            root: 0,
+            fields: [r"CLSID\Demo\InprocServer32".into(), String::new(), dll.into(), id.into()],
+        };
+        let rows = [row("Small", "a32.dll"), row("Large", "a64.dll")];
+        let run = |paths: &super::super::ComponentPaths| {
+            plan(&Streams::new(), &[], &rows, None, paths, &BTreeMap::new(),
+                 &BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new())
+        };
+        let values = run(&paths).unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!((values[0].root, values[1].root), (1, 17));
+        assert_eq!(values[0].key, values[1].key);
+        assert_ne!(values[0].data, values[1].data);
+        paths.get_mut("Large").unwrap().3 = 0;
+        assert!(run(&paths).is_none());
+    }
+
     fn assignment(root: u32, key: &str, name: &str, kind: u32, size: usize) -> Value {
         Value { root, key: key.into(), name: name.into(), kind, data: vec![0; size] }
     }

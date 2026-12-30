@@ -127,8 +127,9 @@ pub(super) fn plan(
             v.name.to_ascii_uppercase(),
         ));
     }
-    let mut emit = |root, key: &str, name: &str, text: &str| {
+    let mut emit = |flags, key: &str, name: &str, text: &str| {
         let key = format!(r"Software\Classes\{key}");
+        let root = super::view(root, &key, flags);
         if key.len() >= 480
             || text.len() > 8192
             || text.contains(['\0', '[', ']'])
@@ -183,12 +184,7 @@ pub(super) fn plan(
         if !*features.get(feature)? || !active {
             continue;
         }
-        let view = if root != 1 && flags & super::super::WIN64 != 0 {
-            root | 16
-        } else {
-            root
-        };
-        let mut publish = |key: &str, name: &str, text: &str| emit(view, key, name, text);
+        let mut publish = |key: &str, name: &str, text: &str| emit(*flags, key, name, text);
         let path = files.get(key)?;
         let cls = format!(r"CLSID\{id}");
         if !description.is_empty() {
@@ -227,6 +223,35 @@ pub(super) fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn user_class_and_progid_from_one_component_use_different_views() {
+        let pool = [
+            "", "{12345678-1234-1234-1234-123456789012}", "InprocServer32",
+            "Server", "Demo.Viewer", "Main", "Dll",
+        ];
+        let row = |words: &[u16]| words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+        let db = Streams::from([
+            ("!Class".into(), row(&[1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 5, 0])),
+            ("!ProgId".into(), row(&[4, 0, 1, 0, 0, 0])),
+            ("!Component".into(), row(&[3, 0, 0, 0, 0, 6])),
+            ("!FeatureComponents".into(), row(&[5, 3])),
+        ]);
+        let paths = BTreeMap::from([("Server", (String::new(), "Dll", true, super::super::super::WIN64))]);
+        let files = BTreeMap::from([("Dll", String::from(r"C:\Demo.dll"))]);
+        let features = BTreeMap::from([("Main", true)]);
+        let mut values = Vec::new();
+        plan(&db, &pool, None, &paths, &files, &features, &mut values).unwrap();
+        assert_eq!(values.len(), 3);
+        for value in values {
+            if value.key.starts_with("Software\\Classes\\CLSID\\") {
+                assert_eq!(value.root, 17);
+            } else {
+                assert_eq!(value.key, r"Software\Classes\Demo.Viewer\CLSID");
+                assert_eq!(value.root, 1);
+            }
+        }
+    }
+
     #[test]
     #[ignore = "Set WXE_TEST_COM_MSI to the package from build-msi-com.sh"]
     fn class_registration() {

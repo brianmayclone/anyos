@@ -31,6 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Windows installers can register separate 32-bit and 64-bit COM servers for the same class in a personal account (#2891).
 - Installing the 7-Zip 26.07 x64 MSI over the same EXE release now keeps existing shortcuts to the same program (#2419).
 - The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
 - The Firefox 162.0.2 installer for Windows now finishes its setup wizard from Downloads (#2866). The browser still fails to load XPCOM on first launch (#2889).

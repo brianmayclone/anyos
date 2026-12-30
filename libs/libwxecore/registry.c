@@ -582,6 +582,7 @@ static int shared_key(Key *key, int create) {
 static int package_key(const Key *key);
 static unsigned full_name(const Key *key, Unit *out);
 
+#include "registry_user_views.h"
 static int users_rights(const Key *, unsigned *);
 static int list_file(const Key *, unsigned, Unit *);
 static int open_direct(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
@@ -637,8 +638,8 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
             append(path, &n, '-');
             hex(path, &n, uid, 8);
         }
-        // HKCU is shared between views. Separate software registrations
-        // for the two architectures live under HKLM.
+        // HKCU shares a hive, with redirection below Classes. Separate hives
+        // represent the two machine views.
         if (key.root == MACHINE)
             append(path, &n, key.view == VIEW_64 ? '6' : '3');
         if (create && (err = directory(path)))
@@ -666,6 +667,7 @@ again:
                 name++;
             continue;
         }
+        if ((err = user_class_parent(&key, &n, name, create, at_once))) return err;
         unsigned marker = n + 1;
         const Unit *part = name;
         control_set(&key, &part);

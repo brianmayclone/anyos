@@ -8,7 +8,7 @@ use anyos_std::fs;
 
 const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
 // Digest, feature lists and caller-selected directories.
-const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536;
+const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536 + 2 + super::class_receipt::MARK.len();
 const INVALID: u32 = 87;
 const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
@@ -857,7 +857,10 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 options.source = Some(path.into());
                 continue;
             }
-            if id.starts_with(super::registry::Row::RECEIPT) || field == super::folders::RECEIPT {
+            if id.starts_with(super::registry::Row::RECEIPT)
+                || field == super::folders::RECEIPT
+                || field == super::class_receipt::MARK
+            {
                 continue;
             }
             options
@@ -1522,7 +1525,7 @@ fn complete<T: super::staged::Source>(
     if let Some((dir, code, stored)) = existing {
         if !package.code.eq_ignore_ascii_case(&code)
             || dir != package.directory
-            || stored != selected
+            || !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored))
         {
             return Err(FAILED);
         }
@@ -1533,11 +1536,13 @@ fn complete<T: super::staged::Source>(
         if !cached_source.matches(source) || dir != package.directory {
             return Err(1638);
         }
-        if stored != selected {
+        if !super::class_receipt::select(&mut selected, &mut package.registry, Some(&stored)) {
             fs::write(2, b"[wxe-msi] maintenance requires feature changes\n");
             return Err(1638);
         }
         verify = true;
+    } else {
+        super::class_receipt::select(&mut selected, &mut package.registry, None);
     }
     if op == 4 {
         if package.advertised.contains(&line) {
