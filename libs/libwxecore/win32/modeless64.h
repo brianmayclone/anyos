@@ -82,6 +82,7 @@ static u16 dialog_atom(void) {
     return atom;
 }
 
+#include "dialog_center.h"
 static int dialog_pixel(int value, int unit) {
     int64_t scaled = ((int64_t)value * unit + (value < 0 ? -4 : 4)) / 8;
     return scaled < INT32_MIN || scaled > INT32_MAX ? -1 : (int)scaled;
@@ -166,9 +167,10 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
             height = r[3] - r[1];
         }
     }
+    int x = dialog_pixel(f->x, unit), y = dialog_pixel(f->y, unit);
+    dialog_center(f->style, width, height, &x, &y);
     uintptr_t atom = *f->class_name ? (uintptr_t)f->class_name : dialog_atom();
-    uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style,
-        dialog_pixel(f->x, unit), dialog_pixel(f->y, unit), width, height,
+    uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style, x, y, width, height,
         parent, menu, instance, NULL) : 0;
     if (!h) {
         // Creation can fail before binding or after window teardown.
