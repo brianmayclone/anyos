@@ -23,6 +23,7 @@ pub struct PackageInfo {
     pub mac: Option<crate::mac::Mac>,
     /// A shortcut published by WXE, independent of the native package index.
     pub windows: Option<String>,
+    pub product: Option<alloc::boxed::Box<libmsstore::Product>>,
     pub present: bool,
     /// Linux only: the store knows another version than the installed one.
     pub outdated: bool,
@@ -54,6 +55,7 @@ impl PackageInfo {
             linux: Some(app),
             mac: None,
             windows: None,
+            product: None,
             present,
             outdated: false,
             bundle: None,
@@ -157,6 +159,7 @@ pub fn load_index() -> Vec<PackageInfo> {
             linux: None,
             mac: None,
             windows: None,
+            product: None,
             present: false,
             outdated: false,
             bundle: None,
@@ -468,6 +471,7 @@ pub fn discover(
             linux: None,
             mac: None,
             windows,
+            product: None,
             present: true,
             outdated: false,
             bundle: Some(path),

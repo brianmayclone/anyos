@@ -1,0 +1,126 @@
+//! Search disclosure and per-account privacy settings. Only a click on the
+//! current query sends it to the online catalog. Editing the field stays local.
+use super::*;
+
+pub(super) fn search(state: &AppState, x: i32, y: i32, w: u32) {
+    if !state.market.enabled || state.search.trim().is_empty() || w == 0 {
+        return;
+    }
+    let idle = !state.market.busy() && state.market.message.is_empty();
+    let retry = !state.market.busy()
+        && matches!(
+            state.market.message,
+            "Microsoft Store unavailable" | "Microsoft Store search timed out"
+        );
+    let caption = if idle {
+        t("Search Microsoft Store")
+    } else if state.market.message.is_empty() {
+        t("Cancelling search…")
+    } else {
+        t(state.market.message)
+    };
+    let retry_text;
+    let caption = if retry {
+        retry_text = format!("{} · {}", t("Retry"), caption);
+        &retry_text
+    } else {
+        caption
+    };
+    let color = if idle || retry {
+        link()
+    } else {
+        ui::theme::colors().text_secondary
+    };
+    let size = if ui::measure_text(caption, 0, 13).0 > w {
+        12
+    } else {
+        13
+    };
+    let label = text(&fit(caption, w, size), x, y, w, size.into(), color, false);
+    label.set_size(w, 27);
+    label.set_tooltip(caption);
+    if idle || retry {
+        let query = state.search.clone();
+        label.on_click(move |_| {
+            let state = crate::app();
+            if state.search == query
+                && state.market.enabled
+                && !state.market.busy()
+                && (state.market.message.is_empty() || retry)
+                && state.detail.is_none()
+            {
+                state.market.start(&state.search);
+                state.filter();
+            }
+        });
+    }
+    state.content.add(&label);
+}
+
+pub(super) fn settings() {
+    let state = crate::app();
+    if let Some(window) = &state.market_settings {
+        window.move_to(-1, -1);
+        return;
+    }
+
+    let tc = ui::theme::colors();
+    let notice = t("Your search stays on this device unless you click “Search Microsoft Store”. Only then is the search term sent to Microsoft.");
+    let lines = crate::layout::wrap(notice, 392, |s| ui::measure_text(s, 0, 13).0);
+    let height = 118 + lines.len() as u32 * 19;
+    let win = ui::Window::new(t("Store settings"), -1, -1, 456, height);
+    win.set_color(tc.window_bg);
+    win.set_min_size(456, height);
+    win.set_modal(&state.win);
+    let option = ui::Checkbox::new(t("Allow Microsoft Store searches"));
+    option.set_position(21, 15);
+    option.set_size(414, 27);
+    option.set_state(state.market.enabled as u32);
+    win.add(&option);
+    for (n, line) in lines.iter().enumerate() {
+        win.add(&text(
+            line,
+            43,
+            46 + 19 * n as i32,
+            392,
+            13,
+            tc.text_secondary,
+            false,
+        ));
+    }
+    option.on_checked_changed(|event| {
+        let state = crate::app();
+        if event.checked == state.market.enabled {
+            return;
+        }
+        if !state.market.enable(event.checked) {
+            ui::Control::from_id(event.id).set_state(state.market.enabled as u32);
+            ui::MessageBox::show(
+                ui::MessageBoxType::Alert,
+                t("Could not save search settings."),
+                None,
+            );
+            return;
+        }
+        let page = state.page;
+        let detail = state.shown();
+        state.filter();
+        state.page = page;
+        if detail.is_some() {
+            state.show(detail);
+        } else if page != 0 {
+            state.render();
+        }
+    });
+    let close = ui::Button::new(t("Close"));
+    close.set_size(100, 28);
+    close.set_position(335, height as i32 - 49);
+    win.add(&close);
+    close.on_click(|_| {
+        if let Some(win) = crate::app().market_settings.take() {
+            win.destroy();
+        }
+    });
+    win.on_close(|_| crate::app().market_settings = None);
+    state.market_settings = Some(win);
+}

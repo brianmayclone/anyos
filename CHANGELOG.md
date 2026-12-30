@@ -9,6 +9,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### App Store
 
 - Search and categories now group editions of the same app. You can choose a version or use the recommendation based on recorded tests. App pages show screenshots, download estimates, permissions and known limitations (#2898).
+- App Store can search Microsoft Store on request and includes a small local WinGet catalog. Windows editions show the publisher and terms before downloading an installer (#2899).
 
 ### Files and folders
 

@@ -20,6 +20,17 @@ have more than one version installed, select the one you want to manage.
 Android apps cannot be installed yet in the published versions of
 anyOS. [Details](../axe/README.md#published-versions)
 
+## Searching Microsoft Store
+
+Type a name to search locally, including the small bundled WinGet catalog.
+Choose **Search Microsoft Store** to send that search to Microsoft.
+The gear beside **Refresh** lets you disable this option for your account.
+
+Select **Windows** if several editions are available. Review the publisher,
+license and source before installing. The installer may ask for additional
+steps. Apps that need Microsoft's package delivery service have no install
+button. The Store supports free programs only.
+
 ## What the labels mean
 
 | Label | Meaning |

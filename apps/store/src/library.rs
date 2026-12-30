@@ -33,7 +33,7 @@ impl PackageInfo {
 
     pub(super) fn level(&self) -> Option<u8> {
         let (platform, id) = self.source_id();
-        if self.android.as_ref().is_some_and(|app| !app.runnable) {
+        if self.product.as_ref().is_some_and(|p|p.installer.is_none()) || self.android.as_ref().is_some_and(|app| !app.runnable) {
             return Some(0);
         }
         identity::evidence(platform, id, &self.version).or_else(|| {
@@ -144,6 +144,7 @@ impl AppState {
             self.artwork.originals.get_mut().reload();
             self.packages.extend(rows);
         }
+        self.inventory.reload(&mut self.packages);
         self.launchers.clear();
         for pkg in &mut self.packages {
             let (platform, id) = pkg.source_id();
@@ -175,7 +176,9 @@ impl AppState {
     }
 
     pub(super) fn filter(&mut self) {
+        self.market_dirty=false;
         self.packages.truncate(self.base);
+        self.inventory.append(&mut self.packages,&self.market.products);
         if let Some(pkg) = self.packages.iter_mut().find(|p| {
             p.present
                 && p.linux
@@ -263,6 +266,8 @@ impl AppState {
                     .is_some_and(|key| key.eq_ignore_ascii_case(query))
                 {
                     Some(0)
+                } else if pkg.product.as_ref().is_some_and(|p|p.source=="msstore" && self.market.products.iter().any(|q|q.id==p.id)) {
+                    Some(if pkg.name.eq_ignore_ascii_case(query){0}else{1})
                 } else if pkg.linux.as_ref().is_some_and(|app| app.matches(query))
                     || matches_search(id, query)
                     || matches_search(pkg.title(), query)

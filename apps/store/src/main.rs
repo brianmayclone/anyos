@@ -19,6 +19,8 @@ mod identity;
 mod grouping;
 mod lxe;
 mod mac;
+mod market;
+mod windows_choices;
 mod native;
 mod originals;
 mod progress;
@@ -75,6 +77,11 @@ struct AppState {
     page: usize,
     detail: Option<usize>,
     edition_page: ui::Page,
+    market: market::Market,
+    inventory: market::Inventory,
+    market_dirty: bool,
+    market_settings: Option<anyui::Window>,
+    terms: Option<anyui::Window>,
     win: anyui::Window,
     sidebar: ui::Sidebar,
     content: anyui::View,
@@ -244,8 +251,8 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
-    if pkg.windows.is_some() { return; }
-    if remove && pkg.mac.is_none() && pkg.android.is_none() && pkg.managed(&state.installed).is_none() {
+    if pkg.windows.is_some() && pkg.product.is_none() { return; }
+    if remove && pkg.product.is_none() && pkg.mac.is_none() && pkg.android.is_none() && pkg.managed(&state.installed).is_none() {
         return;
     }
     if !remove && status == PkgStatus::Installed {
@@ -253,7 +260,10 @@ fn install_package(index: usize, remove: bool) {
     }
     state.installing = pkg.name.clone();
     state.removing = remove;
-    let job = if let Some(android) = &pkg.android {
+    let job = if let Some(product)=&pkg.product{
+        if remove && !pkg.present || !remove && (pkg.level()==Some(0) || product.installer.is_none()){return;}
+        lxe::Job::Windows{product:(**product).clone(),remove}
+    }else if let Some(android) = &pkg.android {
         let allowed = if remove { pkg.present } else { android.runnable && (!pkg.present || android.update) };
         if !allowed {
             return;
@@ -408,6 +418,10 @@ fn refresh() {
 fn poll() {
     sync_log();
     let state = app();
+    state.market_dirty |= state.market.poll(&state.search);
+    if state.market_dirty && state.detail.is_none(){
+        state.filter();
+    }
     if state.edition_page.gallery.poll() && state.detail.is_some() { state.render(); }
     // Present the initial window before scanning package databases.
     if state.starting {
@@ -562,6 +576,7 @@ fn poll() {
 
 fn select(tab: usize) {
     let state = app();
+    state.market.clear();
     state.tab = tab;
     if !state.search.is_empty() {
         state.search.clear();
@@ -629,6 +644,11 @@ fn main() {
             page: 0,
             detail: None,
             edition_page: Default::default(),
+            market: market::Market::new(),
+            inventory: Default::default(),
+            market_dirty:false,
+            market_settings:None,
+            terms:None,
             win,
             sidebar,
             content,
@@ -664,6 +684,7 @@ fn main() {
             .trim();
         if query != app().search {
             let state = app();
+            state.market.clear();
             state.search = query.into();
             if !state.search.is_empty() {
                 state.tab = DISCOVER;

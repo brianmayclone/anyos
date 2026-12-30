@@ -36,6 +36,7 @@ fn package(mac: Mac, name: &str, version: &str) -> PackageInfo {
         linux: None,
         mac: Some(mac),
         windows: None,
+            product: None,
         present: false,
         outdated: false,
         bundle: None,

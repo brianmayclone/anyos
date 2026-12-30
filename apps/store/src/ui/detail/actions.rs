@@ -25,6 +25,18 @@ pub(super) fn primary(
 ) {
     let pkg = &state.packages[index];
     let tc = ui::theme::colors();
+    if pkg.product.is_some() && pkg.level() == Some(0) && !pkg.present {
+        view.add(&text(
+            t("Not supported yet"),
+            x,
+            y + 5,
+            130,
+            12,
+            tc.text_secondary,
+            true,
+        ));
+        return;
+    }
     let active = state.active.as_ref().is_some_and(|key| *key == pkg.key());
     let loading = waiting(state, pkg);
     let status = apkg::get_status(pkg, &state.installed);
@@ -32,7 +44,7 @@ pub(super) fn primary(
     let open = status == PkgStatus::Installed && can_open(pkg, ready);
     let installed = status == PkgStatus::Installed && (!linux || ready);
     let unsupported = pkg.android.as_ref().is_some_and(|a| !a.runnable)
-        || (pkg.windows.is_some() && !pkg.present);
+        || (pkg.windows.is_some() && pkg.product.is_none() && !pkg.present);
     let enabled =
         !active && !loading && (open || (!installed && !unsupported && state.install.is_none()));
     let shape = art::rounded(
@@ -99,7 +111,12 @@ pub(super) fn primary(
             } else if linux {
                 crate::install_linux(index, !ready);
             } else {
-                crate::install_package(index, false);
+                let product = crate::app().packages[index].product.clone();
+                if let Some(p) = product {
+                    crate::ui::terms::confirm(index, &p);
+                } else {
+                    crate::install_package(index, false);
+                }
             }
         });
     }
@@ -121,7 +138,7 @@ pub(super) fn secondary(
     let status = apkg::get_status(pkg, &state.installed);
     let launch = can_open(pkg, ready);
     let note = if pkg.android.as_ref().is_some_and(|app| !app.runnable)
-        || (pkg.windows.is_some() && !pkg.present)
+        || (pkg.windows.is_some() && pkg.product.is_none() && !pkg.present)
     {
         Some("Not supported yet")
     } else if status != PkgStatus::Available && !launch && (pkg.linux.is_none() || ready) {
@@ -141,7 +158,7 @@ pub(super) fn secondary(
     let remove = state.install.is_none()
         && if let Some(entry) = &pkg.linux {
             ready && pkg.present && lxe::removable(&liblxecore::config::LxeConfig::load(), entry)
-        } else if pkg.android.is_some() || pkg.mac.is_some() {
+        } else if pkg.product.is_some() || pkg.android.is_some() || pkg.mac.is_some() {
             pkg.present
         } else {
             pkg.managed(&state.installed).is_some()

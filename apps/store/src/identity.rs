@@ -14,7 +14,7 @@ pub enum Platform {
 use self::Platform::*;
 
 /// Product key and sidebar category. Linux uses package names, Mac uses bundle
-/// IDs, Android uses application IDs, and Windows uses winget identifiers.
+/// IDs, Android uses application IDs, and Windows uses WinGet or Microsoft product identifiers.
 /// Keep different products (Firefox Klar, Fennec, LibreOffice Viewer, etc.)
 /// separate even when the vendor or underlying code is shared.
 fn product(platform: Platform, id: &str) -> Option<(&'static str, &'static str)> {
@@ -22,19 +22,28 @@ fn product(platform: Platform, id: &str) -> Option<(&'static str, &'static str)>
         (Linux, "firefox-esr")
         | (Mac, "org.mozilla.firefox")
         | (Android, "org.mozilla.firefox")
-        | (Windows, "Mozilla.Firefox") => ("firefox", "web"),
+        | (Windows, "Mozilla.Firefox" | "9NZVDKPMR9RD") => ("firefox", "web"),
         (Linux, "thunderbird") | (Android, "net.thunderbird.android") => ("thunderbird", "office"),
-        (Linux, "vlc") | (Mac, "org.videolan.vlc") | (Android, "org.videolan.vlc") => {
-            ("vlc", "media")
+        (Linux, "putty") | (Windows, "PuTTY.PuTTY" | "XPFNZKSKLBP7RJ") => ("putty", "network"),
+        (Linux, "code") | (Windows, "XP9KHM4BK9FZ7Q") => ("vscode", "dev"),
+        (Windows, "VideoLAN.VLC")
+        | (Linux, "vlc")
+        | (Mac, "org.videolan.vlc")
+        | (Android, "org.videolan.vlc") => ("vlc", "media"),
+        (Windows, "XP8K0J757HHRDW") | (Linux, "audacity") | (Mac, "org.audacityteam.audacity4") => {
+            ("audacity", "audio")
         }
-        (Linux, "audacity") | (Mac, "org.audacityteam.audacity4") => ("audacity", "audio"),
         (Linux, "darktable") | (Mac, "org.darktable") => ("darktable", "graphics"),
         (Linux, "sqlitebrowser") | (Mac, "net.sourceforge.sqlitebrowser") => {
             ("sqlitebrowser", "dev")
         }
-        (Linux, "gimp") | (Mac, "org.gimp.gimp") => ("gimp", "graphics"),
+        (Windows, "9PNSJCLXDZ0V") | (Linux, "gimp") | (Mac, "org.gimp.gimp") => {
+            ("gimp", "graphics")
+        }
         (Linux, "handbrake") | (Mac, "fr.handbrake.HandBrake") => ("handbrake", "media"),
-        (Linux, "inkscape") | (Mac, "org.inkscape.Inkscape") => ("inkscape", "graphics"),
+        (Windows, "9PD9BHGLFC7H" | "Inkscape.Inkscape")
+        | (Linux, "inkscape")
+        | (Mac, "org.inkscape.Inkscape") => ("inkscape", "graphics"),
         (Linux, "keepassxc") | (Mac, "org.keepassxc.keepassxc") => ("keepassxc", "security"),
         (Linux, "libreoffice") | (Mac, "org.libreoffice.script") => ("libreoffice", "office"),
         (Linux, "musescore3") | (Mac, "org.musescore.MuseScore") => ("musescore", "audio"),
@@ -242,9 +251,43 @@ fn android_category(id: &str) -> Option<&'static str> {
     })
 }
 
+/// Only compare fully numeric releases from the same source.
+pub fn newer_release(old: &str, new: &str) -> bool {
+    fn parts(version: &str) -> Option<[u32; 8]> {
+        let mut out = [0; 8];
+        for (i, s) in version.split('.').enumerate() {
+            if !s.bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            *out.get_mut(i)? = s.parse().ok()?;
+        }
+        Some(out)
+    }
+    matches!((parts(old),parts(new)),(Some(a),Some(b)) if a<b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_sources_share_only_reviewed_identities() {
+        assert_eq!(
+            lookup(Windows, "XPFNZKSKLBP7RJ"),
+            lookup(Windows, "PuTTY.PuTTY")
+        );
+        assert_eq!(lookup(Windows, "9NZVDKPMR9RD"), Some("firefox"));
+        assert_eq!(lookup(Windows, "XP8LFCZM790F6B"), None);
+        assert_ne!(
+            lookup(Windows, "XP8K0J757HHRDW"),
+            lookup(Windows, "XP9JK4RMGJZDF9")
+        );
+        assert_eq!(lookup(Windows, "org.wxe.putty"), None);
+        assert!(newer_release("1.2", "1.10"));
+        assert!(!newer_release("1.2", "1.2.0"));
+        assert!(!newer_release("", "1.2"));
+        assert!(!newer_release("1.0-beta", "2.0"));
+    }
 
     #[test]
     fn exact_source_ids_only() {

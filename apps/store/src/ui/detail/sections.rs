@@ -10,12 +10,17 @@ pub(super) fn stats(
     let tc = ui::theme::colors();
     let download = size(m.download, m.estimate);
     let disk = size(m.installed, m.estimate);
+    let license = if m.license.contains('\n') || m.license.len() > 64 {
+        ""
+    } else {
+        m.license.as_str()
+    };
     let values = [
         ("Download", download.as_str()),
         ("On disk", &disk),
         ("Category", category_name(pkg)),
         ("Compatibility", evidence(pkg)),
-        ("License", &m.license),
+        ("License", license),
     ];
     let known: Vec<_> = values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
     let cols = (l.inner / 110).max(2).min(known.len() as u32);
@@ -70,6 +75,8 @@ pub(super) fn info(
         } else {
             "Linux"
         }
+    } else if pkg.product.is_some() {
+        &pkg.pkg_type
     } else if pkg.windows.is_some() {
         "Windows"
     } else {

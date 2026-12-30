@@ -6,6 +6,8 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 libdesktop = { path = "../../libs/libdesktop" }
+libconf_schema = { path = "../../libs/libconf_schema" }
+libmsstore = { path = "../../libs/libmsstore", features = ["installation"] }
 libaxe = { path = "../../libs/libaxe" }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }

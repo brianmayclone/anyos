@@ -46,7 +46,9 @@ fn evidence(pkg: &apkg::PackageInfo) -> &'static str {
         Some(3) => Coverage::Tested.label(),
         Some(2) => Coverage::Limited.label(),
         Some(1) => "Started",
-        Some(0) if pkg.android.as_ref().is_some_and(|a| !a.runnable) => "Not supported yet",
+        Some(0) if pkg.product.is_some() || pkg.android.as_ref().is_some_and(|a| !a.runnable) => {
+            "Not supported yet"
+        }
         Some(0) => "Test failed",
         _ => Coverage::Experimental.label(),
     })
@@ -54,6 +56,22 @@ fn evidence(pkg: &apkg::PackageInfo) -> &'static str {
 
 fn edition(pkg: &apkg::PackageInfo, ready: bool) -> Metadata {
     let (platform, id) = pkg.source_id();
+    if let Some(p) = &pkg.product {
+        return Metadata {
+            publisher: p.publisher.clone(),
+            version: if p.version.eq_ignore_ascii_case("unknown") {
+                String::new()
+            } else {
+                p.version.clone()
+            },
+            website: p.website.clone(),
+            license: p.license.clone(),
+            description: p.description.clone(),
+            screenshots: p.screenshots.clone(),
+            download: p.size,
+            ..Default::default()
+        };
+    }
     let mut m = metadata::lookup(platform, id, anyos_std::i18n::lang());
     if platform == Platform::Android && m.version != pkg.version {
         m = Metadata::default();

@@ -1,0 +1,150 @@
+//! rustc --edition 2021 --test tests/compat/store_market.rs -o /tmp/store-market-test
+//! Exercise the real Windows edition selection and cross-platform grouping
+//! without starting the Store, accessing an account or downloading installers.
+extern crate alloc;
+
+#[path = "../../apps/store/src/catalog.rs"]
+mod catalog;
+#[path = "../../apps/store/src/grouping.rs"]
+mod grouping;
+#[path = "../../apps/store/src/identity.rs"]
+mod identity;
+#[path = "../../apps/store/src/windows_choices.rs"]
+mod windows_choices;
+
+use identity::Platform::{Linux, Windows};
+use windows_choices::{choose, Offer};
+
+const TESTED: &str = include_str!("../../apps/store/catalog.tsv");
+const DEBIAN: &str = include_str!("../../apps/store/debian.tsv");
+const WINGET: &str = include_str!("../../libs/libmsstore/winget/catalog.tsv");
+const PUTTY: &str = "PuTTY.PuTTY";
+const STORE_PUTTY: &str = "XPFNZKSKLBP7RJ";
+
+fn available<'a>(id: &'a str, version: &'a str) -> Offer<'a> {
+    Offer {
+        id,
+        version,
+        installable: true,
+    }
+}
+
+fn receipt(id: &str, version: &str, path: &str) -> (String, String, String) {
+    (id.into(), version.into(), path.into())
+}
+
+#[test]
+fn live_putty_replaces_uninstalled_snapshot_and_groups_with_linux() {
+    let mut offers: Vec<_> = WINGET
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t');
+            available(fields.next().unwrap(), fields.next().unwrap())
+        })
+        .collect();
+    let count = offers.len();
+    assert!(offers.iter().any(|o| o.id == PUTTY));
+    offers.push(available(STORE_PUTTY, "0.85"));
+    let choices = choose(&offers, &[]);
+    assert_eq!(choices.len(), count);
+    assert!(choices.iter().any(|c| c.index == count));
+    assert!(choices.iter().all(|c| c.bundle.is_none() && !c.outdated));
+
+    let mut rows: Vec<_> = choices
+        .iter()
+        .map(|choice| grouping::Offer {
+            platform: Windows,
+            id: offers[choice.index].id,
+            level: None,
+            eligible: true,
+            rank: Some(0),
+        })
+        .collect();
+    rows.push(grouping::Offer {
+        platform: Linux,
+        id: "putty",
+        level: None,
+        eligible: true,
+        rank: Some(0),
+    });
+    let groups = grouping::group(&rows);
+    assert_eq!(groups.len(), count);
+    let joined = groups.iter().find(|g| g.selected == count).unwrap();
+    assert_eq!(joined.variants.len(), 2);
+    assert_eq!(rows[joined.variants[1]].id, STORE_PUTTY);
+}
+
+#[test]
+fn unsupported_store_package_never_displaces_installable_inkscape() {
+    let store = Offer {
+        id: "9PD9BHGLFC7H",
+        version: "Unknown",
+        installable: false,
+    };
+    let offers = [available("Inkscape.Inkscape", "1.4.4"), store];
+    let choice = choose(&offers, &[]);
+    assert_eq!(choice.len(), 1);
+    assert_eq!(choice[0].index, 0);
+    // Without an alternative it remains visible as informational only.
+    assert_eq!(choose(&offers[1..], &[]).len(), 1);
+}
+
+#[test]
+fn update_is_numeric_installable_and_from_exact_receipt() {
+    let installed = [receipt(PUTTY, "0.84", "/Applications/PuTTY.app")];
+    let offers = [
+        available(PUTTY, "0.84"),
+        available(STORE_PUTTY, "1.20"),
+        available(PUTTY, "0.84.0"),
+        available(PUTTY, "Unknown"),
+        Offer {
+            id: PUTTY,
+            version: "1.2",
+            installable: false,
+        },
+        available(PUTTY, "0.86"),
+        available(PUTTY, "0.85"),
+    ];
+    let before = choose(&offers[..5], &installed);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].index, 0);
+    assert!(!before[0].outdated);
+    let after = choose(&offers, &installed);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].index, 5);
+    assert!(after[0].outdated);
+    assert_eq!(after[0].bundle, Some("/Applications/PuTTY.app"));
+}
+
+#[test]
+fn two_installed_products_keep_their_own_shortcuts() {
+    let installed = [
+        receipt(PUTTY, "0.84", "local.app"),
+        receipt(STORE_PUTTY, "0.85", "store.app"),
+    ];
+    let offers = [
+        available(PUTTY, "0.84"),
+        available(STORE_PUTTY, "0.85"),
+        available(PUTTY, "0.85"),
+    ];
+    let result = choose(&offers, &installed);
+    assert_eq!(result.len(), 2);
+    assert_eq!(result[0].bundle, Some("local.app"));
+    assert!(result[0].outdated);
+    assert_eq!(result[1].bundle, Some("store.app"));
+    assert!(!result[1].outdated);
+}
+
+#[test]
+fn unmapped_products_merge_only_by_exact_id() {
+    let installed = [receipt("org.wxe.putty", "0.81", "shortcut.app")];
+    let offers = [
+        available("7zip.7zip", "26.06"),
+        available("Notepad++.Notepad++", "8.9.9.1"),
+        available("7zip.7zip", "26.06"),
+        available(PUTTY, "0.85"),
+    ];
+    let rows = choose(&offers, &installed);
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| row.bundle.is_none() && !row.outdated));
+}

@@ -2358,6 +2358,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmsstore"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttps",
+ "libhttpwire",
+ "libshelllink",
+ "libtls",
+]
+
+[[package]]
 name = "libmxecore"
 version = "0.1.0"
 dependencies = [
@@ -3920,12 +3931,14 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libaxe",
+ "libconf_schema",
  "libdesktop",
  "libhttp_client",
  "libhttps",
  "libhttpwire",
  "libimage_client",
  "liblxecore",
+ "libmsstore",
  "libmxecore",
  "libtls",
  "libzip_client",

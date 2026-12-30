@@ -5,6 +5,8 @@ use crate::apkg::PkgStatus;
 use crate::{apkg, art, lxe, AppState};
 use alloc::vec::Vec;
 mod detail;
+mod market;
+mod terms;
 pub use detail::{detail, Page};
 use alloc::{format, string::String};
 use anyos_std::i18n::t;
@@ -129,6 +131,7 @@ pub struct Sidebar {
     items: Vec<(ui::ImageView, ui::ImageView, ui::Label, ui::Label)>,
     refresh: ui::Label,
     refresh_icon: ui::ImageView,
+    settings:ui::IconButton,
 }
 
 impl Sidebar {
@@ -174,9 +177,15 @@ impl Sidebar {
             list.add(&hit);
             items.push((bg, icon, label, hit));
         }
+        let settings=ui::IconButton::new("");
+        settings.set_size(28,28);
+        settings.set_system_icon("settings",ui::IconType::Outline,tc.text_secondary,17);
+        settings.set_tooltip(t("Store settings"));
+        settings.on_click(|_|market::settings());
+        bar.add(&settings);
         let refresh_icon = glyph("refresh", 16, tc.text_secondary);
         bar.add(&refresh_icon);
-        let refresh = text(t("Refresh"), 46, 0, SIDE - 52, 13, tc.text_secondary, false);
+        let refresh = text(t("Refresh"), 46, 0, SIDE - 92, 13, tc.text_secondary, false);
         refresh.on_click(|_| crate::refresh());
         bar.add(&refresh);
         Self {
@@ -188,6 +197,7 @@ impl Sidebar {
             items,
             refresh,
             refresh_icon,
+            settings,
         }
     }
     pub fn position(&self, h: u32, tab: usize) {
@@ -195,7 +205,11 @@ impl Sidebar {
         self.bar.set_size(SIDE, h);
         let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(32, 38);
         self.scroll.set_position(0, LIST_TOP);
-        self.scroll.set_size(SIDE, h - LIST_TOP as u32 - 48);
+        // Keep the last visible row above the footer when the window is short.
+        let space=h-LIST_TOP as u32-48;
+        let step=stride as u32;
+        let full=if space>=4*step+42 { (space-42)/step*step+42 }else{ (space-6)/step*step+6 };
+        self.scroll.set_size(SIDE,if space>=step*NAV.len() as u32+42{space}else{full});
         // Next to it is room for the scroll bar.
         self.list.set_size(SIDE - 12, (stride * NAV.len() as i32 + 40) as u32);
         self.header.set_position(22, 13 + stride * (crate::INSTALLED as i32 + 1));
@@ -210,6 +224,7 @@ impl Sidebar {
             label.set_font(u32::from(i == tab));
         }
         self.refresh.set_position(46, h as i32 - 39);
+        self.settings.set_position(SIDE as i32-42,h as i32-44);
         self.refresh_icon.set_position(22, h as i32 - 38);
     }
 }
@@ -372,7 +387,9 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let icon = state.artwork.icon(pkg, 48);
     icon.set_position(x, y + 9);
     view.add(&icon);
-    let label_width = width - 156;
+    let unsupported=pkg.product.is_some() && pkg.level()==Some(0) && !pkg.present;
+    let suffix=if unsupported{0}else{92};
+    let label_width = width - 64 - suffix;
     let mut name = String::from(pkg.product_title());
     if ui::measure_text(&name, 1, 14).0 > label_width {
         while ui::measure_text(&name, 1, 14).0 + 15 > label_width && !name.is_empty() {
@@ -381,17 +398,18 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         name.push('…');
     }
     view.add(&text(&name, x + 60, y + 9, label_width, 14, tc.text, true));
-    let subtitle = fit(summary(pkg), label_width, 12);
+    let subtitle = fit(if unsupported {t("Not supported yet")}else{summary(pkg)}, label_width, 12);
     view.add(&text(&subtitle, x + 60, y + 31, label_width, 12, tc.text_secondary, false));
     // Icon, name and description all lead to the details.
-    let hit = text("", x, y, width - 92, 12, tc.text, false);
-    hit.set_size(width - 92, 64);
+    let hit = text("", x, y, width - suffix, 12, tc.text, false);
+    hit.set_size(width - suffix, 64);
     hit.on_click(move |_| {
         let s = crate::app();
         s.detail = Some(index);
         s.render();
     });
     view.add(&hit);
+    if unsupported {return;}
     let action = if pkg.android.as_ref().is_some_and(|app| !app.runnable) {
         t("Details")
     } else if pkg.present && (pkg.bundle.is_some() || pkg.android.is_some()) && status != PkgStatus::Updatable {
@@ -476,6 +494,11 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         }
         top = hero_h + 80;
     }
+    let narrow_search = !state.search.is_empty() && state.market.enabled && inner<520;
+    if narrow_search{
+        market::search(state,M as i32,top as i32,inner);
+        top+=30;
+    }
     let cols = (inner / 326).clamp(1, 3);
     let height = 74;
     let page_size = ((h.saturating_sub(top + 74)) / height).max(1) * cols;
@@ -497,6 +520,11 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         tc.text,
         true,
     ));
+    if !state.search.is_empty() && !narrow_search{
+        let start = ui::measure_text(&header,1,18).0+16;
+        let space=inner.saturating_sub(start + if pages>1{172}else{0});
+        market::search(state,(M+start) as i32,top as i32,space.min(325));
+    }
     if pages > 1 {
         let right = (w - M) as i32;
         let count = text(

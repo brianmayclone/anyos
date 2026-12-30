@@ -76,6 +76,31 @@ dependencies for APT. If the cached list is incomplete, the Store and LXE
 Manager automatically refresh it and retry. If setup still fails, check
 network access to the Debian mirror before retrying.
 
+## Microsoft Store and WinGet
+
+Search starts locally. A small bundled [WinGet catalog](../libs/libmsstore/winget/README.md)
+is available offline. **Search Microsoft Store** sends the current search term
+to Microsoft for the German market. Typing, selecting a category and opening
+an app's page do not submit a search. Use the gear beside **Refresh** to
+disable online searches for your account. The Store keeps up to 24 validated
+online products in memory for five minutes. It does not save search terms.
+
+A Windows card represents a classic desktop installer. Review its publisher,
+version, source, license information and download URL before choosing **Install**.
+Some listings provide a link or identifier instead of the full license.
+A setup program can show its own dialogs. The Store does not sign in, buy
+software or agree to license terms on your behalf. Listings requiring
+Microsoft Store package delivery show **Not supported yet** when there is
+no installable alternative. They have no install button.
+
+The [catalog library](../libs/libmsstore/README.md) restricts downloads to
+HTTPS and 256 MiB. It reads the saved file back and verifies the entire SHA-256
+digest before handing it to WXE. The Store runs under your account.
+Cancelling authorization does not start another installer. A successful
+setup must also produce an identifiable shortcut. Opening, updating and
+removal use the recorded product and installation evidence. A missing
+uninstall registration can prevent removal. See [Windows Store checks](../tests/compat/windows_store.md).
+
 ## Android apps stay current
 
 The published versions of anyOS [cannot install Android apps yet](axe/README.md#published-versions).

@@ -54,6 +54,7 @@ fn stored(path: &str) -> Option<Vec<PackageInfo>> {
                 linux: None,
                 mac: None,
                 windows: None,
+            product: None,
                 bundle: None,
                 present,
                 outdated: false,

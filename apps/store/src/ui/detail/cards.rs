@@ -35,6 +35,7 @@ pub(super) fn cards(
             Platform::Windows => "Windows",
         };
         let title = match id {
+            _ if p == Platform::Windows && pkg.present => format!("{} · {}", name, pkg.pkg_type),
             "kid3" => format!("{} · KDE", name),
             "kid3-qt" | "transmission-qt" => format!("{} · Qt", name),
             "transmission-gtk" => format!("{} · GTK", name),

@@ -1,4 +1,5 @@
-//! LXE setup and install transactions. The worker never accesses anyUI.
+//! Store install transactions and LXE setup. The worker never accesses anyUI.
+//! Windows setup and removal are owned by libmsstore, including confirmation.
 use crate::catalog::{self, Entry, Gate};
 use crate::{
     apkg,
@@ -67,6 +68,10 @@ type Result = core::result::Result<(), &'static str>;
 pub enum Job {
     Linux(Install),
     LinuxRemove(Entry),
+    Windows {
+        product: libmsstore::Product,
+        remove: bool,
+    },
     Android {
         id: String,
         remove: bool,
@@ -199,6 +204,11 @@ impl LineLog {
 pub fn start(request: Job) -> Option<process::Thread> {
     with_log(|l| l.clear());
     match &request {
+        Job::Windows { product, remove } => log_line(&format!(
+            "{} {}",
+            if *remove { "Removing" } else { "Installing" },
+            product.name
+        )),
         Job::Android { id, remove } => log_line(&format!(
             "{} {}",
             if *remove { "Removing" } else { "Installing" },
@@ -227,7 +237,8 @@ pub fn start(request: Job) -> Option<process::Thread> {
             };
             commands + u32::from(r.setup)
         }
-        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. } | Job::Mac { .. } => 1,
+        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. }
+        | Job::Mac { .. } | Job::Windows { .. } => 1,
     };
     progress::begin(stages);
     SETUP.store(
@@ -237,10 +248,11 @@ pub fn start(request: Job) -> Option<process::Thread> {
     progress::busy(match &request {
         Job::Linux(r) if r.setup => Phase::Setup,
         Job::LinuxRemove(_)
+        | Job::Windows { remove: true, .. }
         | Job::Native { remove: true, .. }
         | Job::Android { remove: true, .. }
         | Job::Mac { remove: true, .. } => Phase::Remove,
-        Job::Native { .. } | Job::Mac { .. } => Phase::Download,
+        Job::Native { .. } | Job::Mac { .. } | Job::Windows { .. } => Phase::Download,
         _ => Phase::Install,
     });
     REQUEST.store(Box::into_raw(Box::new(request)), Ordering::Release);
@@ -258,6 +270,7 @@ fn worker() {
     let result = match *request {
         Job::Linux(request) => install(&request),
         Job::LinuxRemove(app) => remove(&app),
+        Job::Windows { product, remove } => windows(&product, remove),
         Job::Android { id, remove } => {
             if !crate::android::valid_id(&id) {
                 Err("Invalid Android package name.")
@@ -288,6 +301,24 @@ pub fn finish() -> Result {
     take(&RESULT)
         .map(|result| *result)
         .unwrap_or(Err("The installer stopped unexpectedly."))
+}
+
+/// A failed setup may already have changed the system. Never run it twice,
+/// including when the account declined authorization or setup needs a restart.
+fn windows(product: &libmsstore::Product, remove: bool) -> Result {
+    if remove {
+        libmsstore::remove(product)?;
+    } else {
+        log_line("Downloading the Windows installer and checking its SHA-256 digest.");
+        libmsstore::install(product, |done, total| {
+            progress::publish(Phase::Download, done, total);
+            if done == total && total != 0 {
+                log_line("Download complete. Waiting for verification and setup.");
+            }
+        })?;
+    }
+    progress::busy(Phase::Finish);
+    Ok(())
 }
 
 fn native(package: &apkg::PackageInfo, remove: bool, upgrade: bool) -> Result {
