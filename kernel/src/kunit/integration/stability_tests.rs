@@ -44,6 +44,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::exfat::links_test::test,
         },
         TestCase {
+            name: "read_hints_reject_reused_slots",
+            run: crate::fs::vfs::prefetch::test_reuse,
+        },
+        TestCase {
             name: "exfat_several_writers",
             run: crate::fs::vfs::extent_test::test,
         },

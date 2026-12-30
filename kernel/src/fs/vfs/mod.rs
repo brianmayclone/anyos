@@ -6294,14 +6294,18 @@ static NEXT_COOKIE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 
 /// Identify the open file description, not its reusable slot or path.
 /// The cookie is shared by dup and fork and retired with the description.
+fn identify(file: &mut OpenFile) -> u64 {
+    if file.lock_cookie == 0 {
+        file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    file.lock_cookie
+}
+
 pub(crate) fn file_mapping_source(slot: FileDescriptor) -> Option<(alloc::string::String, u64, bool)> {
     let mut vfs = vfs_lock();
     let file = vfs.as_mut()?.open_files.get_mut(slot as usize)?.as_mut()?;
     if file.refcount == 0 { return None; }
-    if file.lock_cookie == 0 {
-        file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    }
-    Some((String::from(file.name()), file.lock_cookie, file.flags.write))
+    Some((String::from(file.name()), identify(file), file.flags.write))
 }
 
 /// Temporarily retain the same description when extending an existing
