@@ -21,10 +21,28 @@ fn changes(live: &Inactive, replay: &Inactive) -> (usize, usize) {
     (live.difference(replay).count(), replay.difference(live).count())
 }
 
+// A live observation applies only to this one condition. The removal
+// action alone must still resolve the ordering tie during receipt replay.
+pub(super) fn live_pair(step: &Step, props: &super::Props, options: &super::super::options::Options) -> bool {
+    let inactive = step.name == step.condition && !props.contains_key(step.name)
+        && props.get("REMOVE").is_some_and(|v| v.is_empty())
+        && options.inactive_pairs.iter().any(|name| name == step.name);
+    #[cfg(feature = "msi-snapshot-trace")]
+    if inactive {
+        let line = alloc::format!("[wxe-msi] inactive live pair position={}\n", step.order);
+        anyos_std::fs::write(2, line.as_bytes());
+    }
+    inactive
+}
+
 // The transaction and receipt replay must both see the action disabled.
 // Require an empty removal selection alone to rule out the condition.
 pub(super) fn removal_only(text: &str, active: Option<bool>) -> bool {
-    if active != Some(false) || text.len() > 4096 {
+    active == Some(false) && removal_guard(text)
+}
+
+pub(in super::super) fn removal_guard(text: &str) -> bool {
+    if text.len() > 4096 {
         return false;
     }
     let Some(prefix) = text.trim().strip_suffix(r#"REMOVE="ALL""#) else {

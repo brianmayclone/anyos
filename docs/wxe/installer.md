@@ -584,9 +584,25 @@ The host test
 pairs a private condition with a feature condition requiring full removal.
 It reads the sequence back from each generated MSI to verify both table
 orders. During initial installation the removal action stays inactive.
-A missing private key still yields 1620. Empty and nonempty values select
+The key differs from the action name. Its absence still yields 1620.
+Empty and nonempty values select
 zero and one optional calls respectively before cancellation. This test
 does not exercise uninstallation.
+
+The host test `deferred_self_guard_requires_a_negative_live_reply`
+checks a pair of deferred type 3137 actions at the same position.
+One requires removal. The other tests a private property with the
+same name as the action. If that override is missing, WXE asks the
+live PE session after a reply from an earlier unconditional type 1
+or 65 action using the same Binary. A Continue reply alone does not
+establish DLL success. The check excludes declared defaults, searches,
+property assignments, directory keys and asynchronous actions.
+Both builds inspect at most the first 32 matching private conditions.
+With known inputs and empty REMOVE, only an explicit false answer
+can resolve the missing condition. The worker records no property
+assignment. The removal guard still has to resolve the tie on replay.
+The probe reaches cancellation before folder creation for false.
+True and unknown replies leave the missing input unresolved (1620).
 
 The host test
 `deferred_triple_distinguishes_session_clear_from_replayed_assignment`
@@ -630,8 +646,10 @@ the trace. A missing override may still have a default in the Property
 table. For each missing override the diagnostic build asks the same PE
 session to evaluate the single identifier and appends `live=false`,
 `live=true` or `live=unknown`. This samples the session after the last
-reply, before the planner processes later assignments. The answer does
-not change costing or receipt replay. A pipe error stops further diagnostic
+reply, before the planner processes later assignments. For the pair
+described above, both builds use the same query. The diagnostic build
+prints `inactive live pair position=N` when costing uses a false answer.
+All other queries are diagnostic only. A pipe error stops subsequent
 queries and propagates to the worker.
 
 The same feature prints `inactive replay lost=N added=M` when the planner

@@ -17,12 +17,17 @@ pub(super) fn decode_changes(line: &str) -> Result<Options, u32> {
     Ok(options)
 }
 
-#[cfg(feature = "msi-snapshot-trace")]
-pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options, replies: usize) -> Result<(), u32> {
+pub(super) fn guards(
+    db: &super::super::Streams,
+    pool: &[&str],
+    changes: &Options,
+    replies: &[&str],
+    options: &mut Options,
+) -> Result<(), u32> {
     let mut status = Ok(());
-    super::super::schedule::diagnostic::guards(db, pool, |order, slot, key| {
+    super::super::schedule::guards::inspect(db, pool, replies, |order, slot, key, pair| {
         // A transport failure leaves the reply stream unusable.
-        if status.is_err() {
+        if status.is_err() || (!pair && !cfg!(feature = "msi-snapshot-trace")) {
             return;
         }
         // Never print package strings.
@@ -30,7 +35,12 @@ pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options
             // The session already exists. Observe defaults as well as overrides,
             // without treating the answer as an assignment or replay input.
             None => match super::live_condition(key, &[]) {
-                Ok(false) => "missing live=false",
+                Ok(false) => {
+                    if pair {
+                        options.inactive_pairs.push(key.into());
+                    }
+                    "missing live=false"
+                },
                 Ok(true) => "missing live=true",
                 Err(super::BAD_PACKAGE) => "missing live=unknown",
                 Err(error) => {
@@ -41,6 +51,8 @@ pub(super) fn trace(db: &super::super::Streams, pool: &[&str], changes: &Options
             Some("") => "empty",
             Some(_) => "set",
         };
+        if !cfg!(feature = "msi-snapshot-trace") { return; }
+        let replies = replies.len();
         let line = alloc::format!("[wxe-msi] snapshot replies={replies} position={order} slot={slot} override={state}\n");
         anyos_std::fs::write(2, line.as_bytes());
     });

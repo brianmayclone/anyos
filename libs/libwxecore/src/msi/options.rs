@@ -22,6 +22,9 @@ pub(super) struct Options {
     pub launch_checked: bool,
     /// Type 19 conditions already false at their position in the live session.
     pub checked_stops: Vec<String>,
+    /// Live negative answers for deferred actions guarded by their own name.
+    /// These are neither property assignments nor receipt replay inputs.
+    pub inactive_pairs: Vec<String>,
     pub cost_action: Option<String>,
     /// A step immediately following CostFinalize in the late live session.
     /// This does not imply execution of early discovery or lifecycle hooks.

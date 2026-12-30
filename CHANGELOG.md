@@ -41,6 +41,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- Windows Installer checks the current session when a deferred action tests its own missing property alongside a removal action (#7).
 - Visual Studio Code for Windows opens with 8 GB of memory. You can edit and save text files and search the Extensions view. The integrated terminal and installation of the German language pack failed in testing (#2955).
 - DirectWrite keeps fonts with the same matching score in their original order, including collections with more than 1,024 fonts in one family (#2955).
 - Microsoft's Visual C++ package of 2008 installs and can be removed. Many older games bring it along (#2965).

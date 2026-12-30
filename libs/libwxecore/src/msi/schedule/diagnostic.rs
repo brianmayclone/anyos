@@ -1,42 +1,6 @@
-//! Metadata for the host probe and the optional worker snapshot trace.
+//! Host probes for the executable sequence.
 use super::*;
-
-pub(in super::super) fn guards(db: &Streams, pool: &[&str], mut report: impl FnMut(i16, usize, &str)) {
-    let Some(table) = db.get("!CustomAction") else { return };
-    let Some(actions) = index(db, pool, table) else { return };
-    let Some(steps) = ordered_steps(db, pool) else { return };
-    let guards = steps.chunk_by(|a, b| a.order == b.order)
-        .flat_map(|group| group.iter().enumerate())
-        .filter(|(_, step)| {
-            let key = step.condition;
-            step.order > 0 && matches!(actions.get(step.name), Some((3137, 0, _)))
-                && identifier(key) && key.as_bytes()[0].is_ascii_alphabetic()
-                && key.bytes().any(|b| b.is_ascii_lowercase())
-        });
-    for (i, step) in guards.take(32) {
-        report(step.order, i + 1, step.condition);
-    }
-}
-
-#[cfg(test)]
-fn sources(db: &Streams, pool: &[&str], actions: &Actions, key: &str) -> Option<(bool, bool, bool)> {
-    let contains = |table: &str| {
-        let Some(data) = db.get(table) else { return Some(false) };
-        if data.len() % 4 != 0 { return None; }
-        for row in 0..data.len() / 4 {
-            if *pool.get(word(data, 2 * row)?)? == key { return Some(true); }
-        }
-        Some(false)
-    };
-    let table = db.get("!CustomAction")?;
-    let mut assignment = false;
-    for &(kind, extra, row) in actions.values() {
-        if kind == 51 && extra == 0 && *pool.get(word(table, 2 * (2 * actions.len() + row))?)? == key {
-            assignment = true;
-        }
-    }
-    Some((contains("!Property")?, contains("!AppSearch")?, assignment))
-}
+use super::guards::{inspect, sources};
 
 // Relate a deferred declaration to the last earlier immediate declaration
 // using the same Binary key. Neither execution nor a property write is implied.
@@ -96,7 +60,7 @@ fn steps_of_a_package() {
     std::println!("index {:?}", actions.is_some());
     std::println!("steps {:?}", steps.is_some());
     if let (Some(actions), Some(steps)) = (&actions, &steps) {
-        guards(&db, &pool, |order, slot, key| {
+        inspect(&db, &pool, &[], |order, slot, key, _| {
             match sources(&db, &pool, actions, key) {
                 Some((default, search, assignment)) => std::println!(
                     "guard {order} slot={slot} property={default} search={search} assignment={assignment}"
@@ -217,7 +181,7 @@ fn private_guard_slots_include_untraced_peers_and_report_declared_sources() {
     let pool = strings(&db).unwrap();
     let actions = index(&db, &pool, db.get("!CustomAction").unwrap()).unwrap();
     let mut found = Vec::new();
-    guards(&db, &pool, |order, slot, key| {
+    inspect(&db, &pool, &[], |order, slot, key, _| {
         found.push((order, slot, sources(&db, &pool, &actions, key).unwrap()));
     });
     assert_eq!(found, [
@@ -226,4 +190,42 @@ fn private_guard_slots_include_untraced_peers_and_report_declared_sources() {
         (2, 5, (false, false, true)),
         (3, 1, (false, false, false)),
     ]);
+}
+
+#[test]
+fn live_self_guard_requires_a_completed_same_binary_prepare_and_no_other_source() {
+    let done: &[&str] = &["Prepare"];
+    for (case, replies, binary, extra_kind, default, extra_order, key, expected) in [
+        ("continue", done, "Lib", "#3137", "Other", "#3", "Optional", Some(true)),
+        ("no reply", &[][..], "Lib", "#3137", "Other", "#3", "Optional", Some(false)),
+        ("wrong reply", &["Extra"][..], "Lib", "#3137", "Other", "#3", "Optional", Some(false)),
+        ("other binary", done, "lib", "#3137", "Other", "#3", "Optional", Some(false)),
+        ("async", done, "Lib", "#193", "Other", "#3", "Optional", Some(false)),
+        ("property", done, "Lib", "#3137", "Optional", "#3", "Optional", Some(false)),
+        ("third peer", done, "Lib", "#3137", "Other", "#2", "Optional", Some(false)),
+        ("installer", done, "Lib", "#3137", "Other", "#3", "SourceDir", Some(false)),
+        ("reserved", &["ResolveSource"][..], "Lib", "#3137", "Other", "#3", "Optional", Some(false)),
+        ("public", done, "Lib", "#3137", "Other", "#3", "OPTIONAL", None),
+    ] {
+        let prepare = if case == "reserved" { "ResolveSource" } else { "Prepare" };
+        let names = &[prepare, "RemoveOnly", key, "Extra"];
+        let db = tests::sample(&[
+            ("Directory", &[&["TARGETDIR"], &[""], &["SourceDir"]]),
+            ("Property", &[&[default], &["1"]]),
+            ("CustomAction", &[
+                names, &["#65", "#3137", "#3137", extra_kind],
+                &[binary, "Lib", "Lib", "Lib"], names, &[""; 8],
+            ]),
+            ("InstallExecuteSequence", &[
+                names, &["", r#"REMOVE="ALL""#, key, ""], &["#1", "#2", "#2", extra_order],
+            ]),
+        ]);
+        let pool = strings(&db).unwrap();
+        let mut found = Vec::new();
+        inspect(&db, &pool, replies, |order, slot, name, eligible| {
+            assert_eq!((order, slot, name), (2, 2, key), "{case}");
+            found.push(eligible);
+        });
+        assert_eq!(found.as_slice(), expected.as_slice(), "{case}");
+    }
 }

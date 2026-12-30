@@ -1496,5 +1496,5 @@ pub(super) mod tests {
     }
 }
 
-#[cfg(any(test, feature = "msi-snapshot-trace"))]
-pub(super) mod diagnostic;
+pub(super) mod guards;
+#[cfg(test)] mod diagnostic;

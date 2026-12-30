@@ -403,8 +403,7 @@ fn run_early(
     }
     let mut initial = options.session_input();
     let mut changes = super::options::Options::default();
-    #[cfg(feature = "msi-snapshot-trace")]
-    let mut replies = 0usize;
+    let mut replies = Vec::new();
     let names = super::schedule::terminal(db).ok_or(BAD_PACKAGE)?;
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
@@ -419,8 +418,7 @@ fn run_early(
             continue;
         }
         changes = immediate_call(name, &initial)?;
-        #[cfg(feature = "msi-snapshot-trace")]
-        { replies += 1; }
+        replies.push(name);
         options.launch_checked |= name == "LaunchConditions" && actions.contains(&name);
         initial.clear();
     }
@@ -445,8 +443,7 @@ fn run_early(
         if let Some(live) = options.late_location.as_mut().filter(|l| l.action == step.name) {
             live.observed = changes.get("ARPINSTALLLOCATION").map(String::from);
         }
-        #[cfg(feature = "msi-snapshot-trace")]
-        { replies += 1; }
+        replies.push(step.name);
         initial.clear();
         // The numbers of the marks give their order.
         for (_, text) in changes.values.iter().filter(|(key, _)| key.starts_with(Scheduled::MARK)).skip(known) {
@@ -456,8 +453,7 @@ fn run_early(
     }
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
     terminal.2 = initial; // The first action received the command line.
-    #[cfg(feature = "msi-snapshot-trace")]
-    if replies != 0 { snapshot::trace(db, &pool, &changes, replies)?; }
+    if !replies.is_empty() { snapshot::guards(db, &pool, &changes, &replies, options)?; }
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};

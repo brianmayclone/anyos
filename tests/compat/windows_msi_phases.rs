@@ -14,6 +14,7 @@ enum Guard {
     Tied,
     Ordered,
     RemovalFirst,
+    SelfGuard(Option<bool>),
     RemovalLast,
     Triple,
     TripleAssigned,
@@ -80,14 +81,14 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
             actions.push_str(&format!("{name}\t3137\tProbe\t{name}\t\r\n"));
         };
         let removal = r#"(&Main=3 Or (!Main=3 And &Main=-1)) And REMOVE="ALL""#;
-        if matches!(guard, Guard::RemovalFirst) {
+        if matches!(guard, Guard::RemovalFirst | Guard::SelfGuard(_)) {
             add("RemoveOnly", removal);
         }
         let selected = r#"(&Main=3 Or (!Main=3 And &Main=-1)) And Not REMOVE="ALL""#;
         if triple {
             add("Selected", selected);
         }
-        add("Optional", "PrivateFlag");
+        add("Optional", if matches!(guard, Guard::SelfGuard(_)) { "Optional" } else { "PrivateFlag" });
         if triple {
             add("Unselected", &format!("Not {selected}"));
         }
@@ -121,7 +122,7 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
             "InstallExecuteSequence.idt",
         ],
     );
-    if triple || matches!(guard, Guard::RemovalFirst | Guard::RemovalLast) {
+    if triple || matches!(guard, Guard::RemovalFirst | Guard::RemovalLast | Guard::SelfGuard(_)) {
         // Import can reorder rows by string ID. Check the resulting database.
         let table = run("msiinfo", &["export", "probe.msi", "InstallExecuteSequence"]);
         let peers = std::str::from_utf8(&table).unwrap().lines()
@@ -129,7 +130,7 @@ fn package(root: &Path, guard: Guard) -> Vec<u8> {
             .map(|line| line.split_once('\t').unwrap().0)
             .collect::<Vec<_>>();
         let expected: &[&str] = match guard {
-            Guard::RemovalFirst => &["RemoveOnly", "Optional"],
+            Guard::RemovalFirst | Guard::SelfGuard(_) => &["RemoveOnly", "Optional"],
             Guard::RemovalLast => &["Optional", "RemoveOnly"],
             _ => &["Selected", "Optional", "Unselected"],
         };
@@ -266,12 +267,20 @@ fn deferred_triple_distinguishes_session_clear_from_replayed_assignment() {
     check_snapshot(Guard::TripleAssigned, "assigned");
 }
 
-// The diagnostic reply must not change the worker's plan.
+#[test]
+#[ignore = "requires wixl, msiinfo and msibuild on PATH"]
+fn deferred_self_guard_requires_a_negative_live_reply() {
+    for live in [Some(false), Some(true), None] {
+        check_snapshot(Guard::SelfGuard(live), "self");
+    }
+}
+
+// Only the self-referencing guard uses the live reply for planning.
 fn live_reply(guard: Guard) -> (u32, &'static str) {
     match guard {
-        Guard::Early | Guard::RemovalFirst | Guard::Triple => (0, "false"),
-        Guard::Pair | Guard::Tied | Guard::TripleAssigned => (1, "true"),
-        Guard::Ordered | Guard::RemovalLast => (3, "unknown"),
+        Guard::Early | Guard::RemovalFirst | Guard::Triple | Guard::SelfGuard(Some(false)) => (0, "false"),
+        Guard::Pair | Guard::Tied | Guard::TripleAssigned | Guard::SelfGuard(Some(true)) => (1, "true"),
+        Guard::Ordered | Guard::RemovalLast | Guard::SelfGuard(None) => (3, "unknown"),
         Guard::None => unreachable!(),
     }
 }
@@ -302,7 +311,7 @@ fn check_trace(guard: Guard, reply: &str, log: &[u8]) {
             expected.push('\n');
         };
         let slot = match guard {
-            Guard::RemovalFirst | Guard::Triple | Guard::TripleAssigned => 2,
+            Guard::RemovalFirst | Guard::SelfGuard(_) | Guard::Triple | Guard::TripleAssigned => 2,
             _ => 1,
         };
         line(first, 1501, slot);
@@ -311,12 +320,15 @@ fn check_trace(guard: Guard, reply: &str, log: &[u8]) {
             Guard::Ordered => line(second, 1502, 1),
             _ => {}
         }
+        if matches!(guard, Guard::SelfGuard(Some(false))) {
+            expected.push_str("[wxe-msi] inactive live pair position=1501\n");
+        }
         if matches!(guard, Guard::Triple) && reply == "PrivateFlag\0\0" {
             expected.push_str("[wxe-msi] inactive replay lost=2 added=0\n");
         }
     }
     let actual = log.split_inclusive(|&byte| byte == b'\n')
-        .filter(|s| s.starts_with(b"[wxe-msi] snapshot ") || s.starts_with(b"[wxe-msi] inactive replay "))
+        .filter(|s| s.starts_with(b"[wxe-msi] snapshot ") || s.starts_with(b"[wxe-msi] inactive "))
         .flatten().copied().collect::<Vec<_>>();
     assert_eq!(std::str::from_utf8(&actual).unwrap(), expected);
 }
@@ -331,7 +343,9 @@ fn check_snapshot(guard: Guard, label: &str) {
     let previous = fs::DRIVE.replace(drive.to_str().unwrap().into());
     // A private override alone cannot resolve a tie for receipt replay.
     // The ordered control uses the same replies and the same two DLLs.
-    let cases: &[(&str, Option<&[&str]>)] = if matches!(guard, Guard::Triple) {
+    let cases: &[(&str, Option<&[&str]>)] = if let Guard::SelfGuard(live) = guard {
+        if live == Some(false) { &[("", Some(&[]))] } else { &[("", None)] }
+    } else if matches!(guard, Guard::Triple) {
         // Receipt replay lacks the session-only override.
         &[("", None), ("PrivateFlag\0\0", None), ("PrivateFlag\0yes\0", None)]
     } else if matches!(guard, Guard::TripleAssigned) {
@@ -383,8 +397,10 @@ fn check_snapshot(guard: Guard, label: &str) {
         } else {
             immediate("Prepare", snapshot);
         }
-        if cfg!(feature = "msi-snapshot-trace") {
-            let keys: &[&str] = if matches!(guard, Guard::Tied | Guard::Ordered) {
+        if cfg!(feature = "msi-snapshot-trace") || matches!(guard, Guard::SelfGuard(_)) {
+            let keys: &[&str] = if matches!(guard, Guard::SelfGuard(_)) {
+                &["Optional"]
+            } else if matches!(guard, Guard::Tied | Guard::Ordered) {
                 &["PrivateFlag", "OtherFlag"]
             } else {
                 &["PrivateFlag"]

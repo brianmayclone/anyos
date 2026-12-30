@@ -18,7 +18,7 @@ mod feature_guard;
 mod launch;
 #[cfg(test)]
 pub(super) use order::steps;
-pub(super) use order::{same_inactive, transaction_steps};
+pub(super) use order::{same_inactive, transaction_steps, removal_guard};
 
 pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
     let seq = db.get("!InstallExecuteSequence")?;
@@ -134,8 +134,7 @@ fn atom(s: &str, props: &Props, launch: bool) -> Option<bool> {
     })
 }
 
-/// Whether a fresh installation passes over an optional standard action.
-/// Accepts only conditions on state that the installer itself determines.
+/// Skip optional standard actions only for installer-defined state.
 pub(super) fn inactive(step: &Step, options: &super::options::Options) -> bool {
     let mut props: Props = [("Installed", ""), ("CCP_TEST", ""), ("CCP_SUCCESS", "")]
         .into_iter()
@@ -1223,6 +1222,7 @@ fn cost_for_user<'a>(
             }
             let active = condition(step.condition, &after).or_else(|| {
                 if ty != 3137 || !strict || !initialized || finished { return None; }
+                if known_inputs && !options.replay && order::live_pair(step, &after, options) { return Some(false); }
                 feature_guard::evaluate(step.condition, &after, &result.features, &result.advertised)
             });
             if ty == 35 {
