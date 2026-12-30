@@ -2,58 +2,9 @@
 //! cheating guests.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../libs/libforger/src/tokamak.rs"]
-mod tokamak;
-#[path = "../../libs/libforger/src/reactor.rs"]
-mod reactor;
-#[path = "../../libs/libforger/src/research.rs"]
-mod research;
-#[path = "../../libs/libforger/src/lab.rs"]
-mod lab;
-#[path = "../../libs/libforger/src/archery.rs"]
-mod archery;
-#[path = "../../libs/libforger/src/angling.rs"]
-mod angling;
-#[path = "../../libs/libforger/src/fire.rs"]
-mod fire;
-#[path = "../../libs/libforger/src/hearth.rs"]
-mod hearth;
-#[path = "../../libs/libforger/src/block.rs"]
-mod block;
-#[path = "../../libs/libforger/src/circuit.rs"]
-mod circuit;
-#[path = "../../libs/libforger/src/inventory.rs"]
-mod inventory;
-#[path = "../../libs/libforger/src/life.rs"]
-mod life;
-#[path = "../../libs/libforger/src/math.rs"]
-mod math;
-#[path = "../../libs/libforger/src/net.rs"]
-mod net;
-#[path = "../../libs/libforger/src/noise.rs"]
-mod noise;
-#[path = "../../libs/libforger/src/rest.rs"]
-mod rest;
-#[path = "../../libs/libforger/src/plants.rs"]
-mod plants;
-#[path = "../../libs/libforger/src/physics.rs"]
-mod physics;
-#[path = "../../libs/libforger/src/machines.rs"]
-mod machines;
-#[path = "../../libs/libforger/src/sim.rs"]
-mod sim;
-#[path = "../../libs/libforger/src/diving.rs"]
-mod diving;
-#[path = "../../libs/libforger/src/survival.rs"]
-mod survival;
-#[path = "../../libs/libforger/src/weather.rs"]
-mod weather;
-#[path = "../../libs/libforger/src/land.rs"]
-mod land;
-#[path = "../../libs/libforger/src/relief.rs"]
-mod relief;
-#[path = "../../libs/libforger/src/world.rs"]
-mod world;
+#[path = "../../libs/libforger/src/lib.rs"]
+mod core_game;
+pub use core_game::*;
 
 use life::farm::{Farm, Tie};
 use life::{Order, Species};
@@ -302,7 +253,7 @@ fn broken_and_hostile_bytes_only_end_the_connection() {
 fn a_hostile_server_cannot_harm_a_guest() {
     let mut random = Random(5);
     let messages = [
-        ToGuest::Welcome { id: 2, seed: 1, land: 0, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
+        ToGuest::Welcome { id: 2, seed: 1, land: 0, lake: None, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
         ToGuest::Edits(vec![([1, 2, 3], 4); 50]).encode(),
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::KINDS]).encode(),
@@ -1344,4 +1295,71 @@ fn rain_in_a_dug_hole_is_shared_with_present_and_late_guests() {
     for i in [first, late] {
         assert_eq!(g.guests[i].sim.world.get_block(0, 151, 0), AIR);
     }
+}
+
+#[test]
+fn rain_levels_follow_block_edits_even_when_pictures_are_skipped() {
+    let mut g = game(false);
+    g.sim.rough = false;
+    let at = [-4, 151, 2];
+    let [x, y, z] = at;
+    g.sim.world.set_block(x, y, z, block::AIR);
+    g.sim.world.catch_rain(at, 0.25);
+    g.run(1); // No outstanding edits when the guest arrives.
+    let a = g.join("First");
+    assert_eq!(g.guests[a].sim.world.rain.stored.get(&at), Some(&0.25));
+
+    g.server.guests[a].waiting = 256 * 1024;
+    g.sim.world.catch_rain(at, 0.5);
+    g.run(1);
+    assert_eq!(g.guests[a].sim.world.rain.stored.get(&at), Some(&0.5));
+    assert!(g.sim.world.rain.changed.is_empty());
+
+    // A predicted placement out of reach gets corrected without a host edit.
+    g.guests[a].sim.world.set_block(x, y, z, block::BRICK);
+    g.guests[a].client.send(ToServer::Place(at, block::BRICK));
+    g.run(1);
+    assert_eq!(g.guests[a].sim.world.get_block(x, y, z), block::AIR);
+    assert_eq!(g.guests[a].sim.world.rain.stored.get(&at), Some(&0.5));
+
+    g.sim.world.set_block(x, y, z, block::WATER);
+    g.sim.world.catch_rain(at, 1.0);
+    g.run(1);
+    assert_eq!(g.guests[a].sim.world.get_block(x, y, z), block::WATER);
+    assert_eq!(g.guests[a].sim.world.rain.stored.get(&at), Some(&1.0));
+    // Older worlds may still hold a partial level in a water block.
+    g.sim.world.catch_rain(at, 0.75);
+    let b = g.join("Late");
+    for i in [a, b] {
+        assert_eq!(g.guests[i].sim.world.rain.stored.get(&at), Some(&0.75));
+    }
+
+    g.sim.world.set_block(x, y, z, block::AIR);
+    g.sim.world.catch_rain(at, 0.0);
+    g.run(1);
+    for i in [a, b] {
+        assert_eq!(g.guests[i].sim.world.rain.stored.get(&at), Some(&0.0));
+    }
+    // Forget the excavation without another block edit. Zero was not removal.
+    g.sim.world.rain.stored.remove(&at);
+    g.sim.world.rain.changed.insert(at);
+    g.run(1);
+    for i in [a, b] {
+        assert!(!g.guests[i].sim.world.rain.stored.contains_key(&at));
+    }
+}
+
+#[test]
+fn rain_frames_distinguish_dry_holes_and_reject_invalid_levels() {
+    let cell = [-7, 151, 2];
+    let levels = ToGuest::Rain(vec![(cell, None), (cell, Some(0.0)), (cell, Some(1.0))]);
+    assert_eq!(ToGuest::decode(&levels.encode()[2..]), Some(levels));
+    for level in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+        let bytes = ToGuest::Rain(vec![(cell, Some(level))]).encode();
+        assert_eq!(ToGuest::decode(&bytes[2..]), None);
+    }
+    let bytes = ToGuest::Rain(vec![(cell, Some(0.5)); EDITS]).encode();
+    assert!(bytes.len() - 2 <= SERVER_FRAME);
+    assert!(ToGuest::decode(&bytes[2..]).is_some());
+    assert!(ToGuest::decode(&bytes[2..bytes.len() - 1]).is_none());
 }

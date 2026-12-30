@@ -182,6 +182,28 @@ fn weather(sim: &Sim) -> ToGuest {
     ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow, stage: w.stage }
 }
 
+/// Block edits clear stored rain. Always follow them with the host's levels,
+/// including when undoing a guest's predicted edit.
+fn rain(mut levels: impl Iterator<Item = (Cell, Option<f32>)>, mut send: impl FnMut(ToGuest)) {
+    loop {
+        let part: Vec<_> = levels.by_ref().take(EDITS).collect();
+        if part.is_empty() {
+            break;
+        }
+        send(ToGuest::Rain(part));
+    }
+}
+
+fn correct(out: &mut Vec<u8>, world: &World, edits: Vec<(Cell, block::Id)>) {
+    let levels: Vec<_> = edits.iter().filter_map(|(c, _)| {
+        world.rain.stored.get(c).map(|&level| (*c, Some(level)))
+    }).collect();
+    out.extend(ToGuest::Edits(edits).encode());
+    if !levels.is_empty() {
+        out.extend(ToGuest::Rain(levels).encode());
+    }
+}
+
 /// Holes and cracks, the date tells a guest the rest.
 fn ice(sim: &Sim) -> ToGuest {
     ToGuest::Ice { holes: sim.world.ice.holes.clone(), strains: sim.world.ice.strains.clone(), breaks: sim.world.ice.breaks }
@@ -483,7 +505,7 @@ impl Server {
                         sim.dig_as(guest.id, c, from);
                     }
                     // The guest has already taken it away, show the truth.
-                    None => guest.out.extend(ToGuest::Edits(alloc::vec![(c, id)]).encode()),
+                    None => correct(&mut guest.out, &sim.world, alloc::vec![(c, id)]),
                 }
             }
             ToServer::Place(c, id) => {
@@ -506,7 +528,7 @@ impl Server {
                     }
                     let cells = cells.map_or(alloc::vec![c], |all| all.into_iter().map(|(c, _)| c).collect());
                     let real = cells.into_iter().map(|c| (c, sim.world.get_block(c[0], c[1], c[2]))).collect();
-                    guest.out.extend(ToGuest::Edits(real).encode());
+                    correct(&mut guest.out, &sim.world, real);
                     guest.supplies = None;
                 }
             }
@@ -829,6 +851,7 @@ impl Server {
         for part in edits.chunks(EDITS) {
             out.extend(ToGuest::Edits(part.to_vec()).encode());
         }
+        rain(sim.world.rain.stored.iter().map(|(&c, &v)| (c, Some(v))), |m| out.extend(m.encode()));
         if let Some(host) = &self.host {
             out.extend(ToGuest::Joined { id: HOST, name: host.clone() }.encode());
         }
@@ -856,6 +879,8 @@ impl Server {
         for part in edits.chunks(EDITS) {
             self.tell(&ToGuest::Edits(part.to_vec()), 0);
         }
+        let changed = core::mem::take(&mut sim.world.rain.changed);
+        rain(changed.into_iter().map(|c| (c, sim.world.rain.stored.get(&c).copied())), |m| self.tell(&m, 0));
         if core::mem::replace(&mut self.ice, sim.world.ice.changes) != sim.world.ice.changes {
             self.tell(&ice(sim), 0);
         }

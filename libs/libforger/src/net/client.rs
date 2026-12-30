@@ -145,6 +145,11 @@ impl Client {
                 }
                 sim.world.journal.clear();
             }
+            ToGuest::Rain(list) => {
+                for (cell, level) in list {
+                    sim.world.receive_rain(cell, level);
+                }
+            }
             ToGuest::Joined { id, name } => {
                 self.others.retain(|o| o.id != id);
                 self.others.push(Other { id, name, pos: [0.0; 3], yaw: 0.0, pitch: 0.0, stride: 0.0, gear: Default::default(), bed: None, goal: [0.0; 3], seen: false });

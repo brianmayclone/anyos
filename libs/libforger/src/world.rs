@@ -604,7 +604,7 @@ impl World {
             chunk.heap(local_coord(x), local_coord(z));
             chunk.dirty = true;
         }
-        self.rain.forget([x, y, z]);
+        self.rain.forget([x, y, z], self.hosting);
         self.modifications.insert((x, y, z), id);
         self.note(([x, y, z], id));
         if self.hosting {

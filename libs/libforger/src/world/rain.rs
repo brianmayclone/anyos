@@ -4,7 +4,10 @@
 use core::ops::Bound::{Excluded, Unbounded};
 
 use super::{chunk_coord, World};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
+
+#[path = "rain/flow.rs"]
+mod flow;
 
 use crate::block::{self, AIR, WATER};
 
@@ -19,7 +22,7 @@ fn sides([x, y, z]: Cell) -> [Cell; 4] {
 const WORK: usize = 4;
 const AREA: usize = 96;
 const DEPTH: i32 = 4;
-const PERIOD: f32 = 0.5;
+const PERIOD: f32 = 0.05;
 
 type Key = ((i32, i32), Cell);
 
@@ -39,6 +42,11 @@ struct Clock {
 pub struct Rain {
     /// A wet cell stays water until it has drained completely.
     pub stored: BTreeMap<Cell, f32>,
+    /// Host deltas, including cells replaced by ordinary blocks.
+    pub changed: BTreeSet<Cell>,
+    wet: BTreeSet<Cell>,
+    moving: BTreeSet<Cell>,
+    cursor: Option<Cell>,
     active: BTreeMap<Key, Clock>,
     clock: Clock,
     last: Option<Key>,
@@ -49,12 +57,18 @@ impl Rain {
     pub(super) fn wake(&mut self, cell: Cell) {
         if self.stored.contains_key(&cell) {
             self.active.insert(key(cell), self.clock);
+            self.stir(cell);
         }
     }
 
-    pub(super) fn forget(&mut self, cell: Cell) {
+    pub(super) fn forget(&mut self, cell: Cell, hosting: bool) {
         if self.stored.remove(&cell).is_some() {
             self.active.remove(&key(cell));
+            self.wet.remove(&cell);
+            self.moving.remove(&cell);
+            if hosting {
+                self.changed.insert(cell);
+            }
         }
     }
 
@@ -62,6 +76,8 @@ impl Rain {
         let span = (chunk, [i32::MIN; 3])..=(chunk, [i32::MAX; 3]);
         while let Some((&k, _)) = self.active.range(span.clone()).next() {
             self.active.remove(&k);
+            self.wet.remove(&k.1);
+            self.moving.remove(&k.1);
         }
     }
 
@@ -97,6 +113,9 @@ impl World {
     /// Remember the origin of the water separately from the ordinary
     /// blocks sent to guests. Only the host advances this clock.
     pub fn catch_rain(&mut self, cell @ [x, _, z]: Cell, amount: f32) {
+        if self.hosting {
+            self.rain.changed.insert(cell);
+        }
         self.rain.stored.insert(cell, amount);
         if self.known(x, z) {
             self.rain.wake(cell);
@@ -114,14 +133,18 @@ impl World {
             let amount = self.rain.stored[&cell];
             let id = self.get_block(x, y, z);
             if !matches!(id, AIR | WATER) {
-                self.rain.forget(cell);
+                self.rain.forget(cell, self.hosting);
                 continue;
             }
             // Lower layers cannot evaporate through the water above them.
-            if self.get_block(x, y + 1, z) == WATER {
+            if self.get_block(x, y + 1, z) == WATER || self.rain.wet.contains(&[x, y + 1, z]) {
                 continue;
             }
             let bed = self.rain_bed(cell);
+            // A falling layer has no soil contact and drains into the lower cell.
+            if bed.is_none() && self.rain.stored.get(&[x, y - 1, z]).is_some_and(|&v| v < 1.0) {
+                continue;
+            }
             if id == AIR && (bed.is_none() || precipitation <= 0.0) && amount == 0.0 {
                 continue;
             }
@@ -148,19 +171,15 @@ impl World {
                 _ => 0.009,
             };
             let level = (amount + intake - elapsed * loss).clamp(0.0, 1.0);
-            if level >= 1.0 && id == AIR {
-                self.set_block(x, y, z, WATER);
-            } else if level <= 0.0 && id == WATER {
-                self.set_block(x, y, z, AIR);
-            }
-            self.catch_rain(cell, level);
+            self.rain_level(cell, level);
         }
+        self.flow_rain(dt);
     }
 
     fn rain_bed(&self, [x, y, z]: Cell) -> Option<block::Id> {
         for down in 1..=DEPTH {
             let id = self.get_block(x, y - down, z);
-            if id != WATER || !self.rain.stored.contains_key(&[x, y - down, z]) {
+            if self.rain.stored.get(&[x, y - down, z]) != Some(&1.0) {
                 return (block::is_solid(id) && !block::is_shaped(id)).then_some(id);
             }
         }
@@ -191,7 +210,7 @@ impl World {
                 if todo[..end].contains(&c) {
                     continue;
                 }
-                if end == AREA || self.rain_bed(c).is_none() {
+                if end == AREA || (self.rain_bed(c).is_none() && !self.rain.active.contains_key(&key([x, y - 1, z]))) {
                     return Some(false);
                 }
                 todo[end] = c;

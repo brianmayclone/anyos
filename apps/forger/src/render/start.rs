@@ -208,6 +208,7 @@ impl Renderer {
             a_shadow_position,
             sky,
             water,
+            pools: Default::default(),
             glass,
             clouds,
             surface: SurfaceMap {

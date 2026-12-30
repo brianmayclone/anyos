@@ -14,7 +14,7 @@ const PER_STEP: usize = 2;
 const POOL: usize = 2600;
 
 fn is_water(world: &World, [x, y, z]: Cell) -> bool {
-    world.get_block(x, y, z) == block::WATER
+    world.get_block(x, y, z) == block::WATER && !world.rain.stored.contains_key(&[x, y, z])
 }
 
 /// The cell of a lake below ground that empties first when water runs to a
@@ -65,7 +65,7 @@ impl Flow {
                 continue;
             }
             // Water comes from the side or from above, never from below.
-            let fed = SIDES[1..].iter().map(|&side| step(cell, side)).find(|c| is_water(world, *c) && !world.rain.stored.contains_key(c));
+            let fed = SIDES[1..].iter().map(|&side| step(cell, side)).find(|c| is_water(world, *c));
             let Some(source) = fed else { continue };
             if world.land >= karst::SINCE {
                 match drains(world, source, cell) {

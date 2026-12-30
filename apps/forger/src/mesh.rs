@@ -59,6 +59,8 @@ pub mod rigging;
 mod cactus;
 #[path = "mesh/flood.rs"]
 mod flood;
+#[path = "mesh/rain.rs"]
+pub mod rain;
 #[path = "mesh/masonry.rs"]
 mod masonry;
 #[path = "mesh/portal.rs"]
@@ -558,7 +560,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         return None;
     }
 
-    if id == block::WATER && face != 0 {
+    // A filled excavation keeps its water block while draining. Its surface
+    // follows the stored fraction every frame, even between chunk rebuilds.
+    if id == block::WATER && (face != 0 || world.rain.stored.contains_key(&[wx, wy, wz])) {
         return None;
     }
 

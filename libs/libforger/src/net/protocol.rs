@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 44;
+pub const VERSION: u16 = 45;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -166,6 +166,8 @@ pub enum ToGuest {
     Welcome { id: u32, seed: u32, land: u8, lake: Option<Cell>, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Refused(String),
     Edits(Vec<(Cell, block::Id)>),
+    /// A dry excavation is still tracked. None removes it.
+    Rain(Vec<(Cell, Option<f32>)>),
     Joined { id: u32, name: String },
     Left(u32),
     People(Vec<Look>),
@@ -544,6 +546,17 @@ impl ToGuest {
                 }
                 o.done()
             }
+            Self::Rain(list) => {
+                let mut o = Out::new(45);
+                o.u16(list.len() as u16);
+                for (cell, level) in list {
+                    o.cell(*cell).u8(level.is_some() as u8);
+                    if let Some(value) = level {
+                        o.f32(*value);
+                    }
+                }
+                o.done()
+            }
             Self::Joined { id, name } => Out::new(4).u32(*id).text(name, NAME).done(),
             Self::Left(id) => Out::new(5).u32(*id).done(),
             Self::People(list) => {
@@ -837,6 +850,11 @@ impl ToGuest {
             }
             2 => Self::Refused(r.text(CHAT)?),
             3 => Self::Edits(r.list(12, |r| Some((r.cell()?, r.block()?)))?),
+            45 => Self::Rain(r.list(11, |r| {
+                let cell = r.cell()?;
+                let level = if r.flag()? { Some(r.f32().filter(|v| (0.0..=1.0).contains(v))?) } else { None };
+                Some((cell, level))
+            })?),
             4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
             5 => Self::Left(r.u32()?),
             6 => Self::People(r.list(25, |r| {

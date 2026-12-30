@@ -109,7 +109,12 @@ impl World {
 
     /// Top of the water in this cell of a river, a lake or a basin.
     pub fn water_top(&self, x: i32, y: i32, z: i32) -> Option<f32> {
-        let water = |y| self.get_block(x, y, z) == block::WATER;
+        if let Some(&v) = self.rain.stored.get(&[x, y, z]) {
+            if v > 0.0 && self.known(x, z) {
+                return Some(y as f32 + v);
+            }
+        }
+        let water = |y| self.get_block(x, y, z) == block::WATER && !self.rain.stored.contains_key(&[x, y, z]);
         let level = || (SEA_LEVEL + 1) as f32 + self.rise + self.swell(x as f32 + 0.5, z as f32 + 0.5);
         if water(y) {
             return Some(if y == SEA_LEVEL && !water(y + 1) { level() } else { (y + 1) as f32 });

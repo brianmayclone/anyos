@@ -65,6 +65,7 @@ impl Renderer {
             return;
         }
         self.upload_movers();
+        self.pools.update(world, now);
         let day = day_phase(now);
         let (sun, fog) = self.daylight(eye, day);
         self.draw_shadows(eye, &sun, shadows_enabled, now);
@@ -469,6 +470,9 @@ impl Renderer {
         );
         gl::enable(gl::GL_BLEND);
         self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+        if self.pools.count > 0 {
+            self.draw_triangles(self.pools.vbo, 0, self.pools.count);
+        }
         self.draw_distant(Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);

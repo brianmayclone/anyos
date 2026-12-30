@@ -241,6 +241,7 @@ pub struct Renderer {
     // Sky shader locations
     sky: Atmosphere,
     water: [Water; 2],
+    pools: water::Pools,
     glass: Water,
     clouds: u32,
     surface: SurfaceMap,
