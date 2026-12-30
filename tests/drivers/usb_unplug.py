@@ -86,12 +86,14 @@ def mounted_disk(data):
         raise ValueError("ambiguous USB registration")
     match = registered[0]
     disk, hd = match.groups()
-    if disk != hd or not 1 <= int(disk) <= 255:
+    if disk != hd or not 1 <= int(disk) < 32:
         raise ValueError("unexpected USB disk number")
     path = rb"/Volumes/disk" + disk
+    # Match the whole-disk names emitted by BlockDevice::name().
+    name = b"sd" + (b"a" if int(disk) >= 26 else b"") + bytes([97 + int(disk) % 26])
     before = data[:match.start()]
     fat = re.search(rb"vfs: " + path + rb" has Fat16\b", before)
-    mount = re.search(rb"\[auto-mount\] \S+ -> " + path + rb" \([0-9]+\)", before)
+    mount = re.search(rb"\[auto-mount\] " + name + rb" -> " + path + rb" \([0-9]+\)", before)
     if not fat or not mount or fat.end() > mount.start():
         raise ValueError("missing FAT16 mount before USB registration")
     return int(disk)
@@ -101,6 +103,12 @@ def check_removed(data, disk):
     number = str(disk).encode()
     if re.findall(REMOVE, data) != [(number, number)] or re.search(REGISTER, data):
         raise ValueError("unexpected USB removal")
+
+
+def monitor(guest, command):
+    response = guest.send(command)
+    if b"Error:" in response or b"unknown command" in response:
+        raise RuntimeError(f"monitor failed: {response[-256:]!r}")
 
 
 def interrupt_copy(guest, image, disk):
@@ -124,8 +132,11 @@ def interrupt_copy(guest, image, disk):
 
     # The driver may report removal before or after dd returns its error.
     # Require both in a fresh slice, never consume one while awaiting the other.
+    spawned = re.findall(rb"spawn: '/System/bin/dd' -> T(\d+) ", log[start:])
+    if len(spawned) != 1:
+        raise RuntimeError("expected exactly one foreground dd")
     offset = len(log)
-    guest.send("device_del old")
+    monitor(guest, "device_del old")
     guest.offset = offset
     guest.wait(REMOVE, 30)
     guest.offset = offset
@@ -133,8 +144,9 @@ def interrupt_copy(guest, image, disk):
     after = guest.log.read_bytes()[offset:]
     check_removed(after, disk)
     exits = list(re.finditer(finished, after))
-    if len(exits) != 1 or exits[0][1] != b"1" or not re.search(
-            failure, after[:exits[0].start()]):
+    if len(exits) != 1 or b"tid=" + spawned[0] + b" " not in exits[0][0]:
+        raise RuntimeError("wrong foreground process exited")
+    if exits[0][1] != b"1" or not re.search(failure, after[:exits[0].start()]):
         raise RuntimeError("expected dd I/O failure after unplug")
     if not partial_copy(image):
         raise RuntimeError("incomplete copy no longer visible after unplug")

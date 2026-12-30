@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
 """Replay guest events without starting a virtual machine."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 import usb_unplug
+import usb_unplug_vm
 
 ERROR = b"dd: write error\n"
 EXIT = b"lxe exit: tid=10 parent=2 code=1 waiter=0\n"
@@ -27,8 +29,8 @@ class CopyTest(unittest.TestCase):
                 self.assertRegex(log.read_bytes()[guest.offset:], pattern)
                 guest.offset = log.stat().st_size
 
-            guest.enter.side_effect = lambda command: append(early)
-            guest.send.side_effect = lambda command: append(events)
+            guest.enter.side_effect = lambda command: append(b"spawn: '/System/bin/dd' -> T10 (flat)\n" + early)
+            guest.send.side_effect = lambda command: append(events) or b"(qemu) "
             guest.wait.side_effect = wait
             with patch.object(usb_unplug, "partial_copy", side_effect=[True, partial]):
                 try:
@@ -44,7 +46,8 @@ class CopyTest(unittest.TestCase):
         self.replay(ERROR + EXIT + REMOVED)
 
     def test_inconsistent_events(self):
-        for events in (EXIT + REMOVED, REMOVED + ERROR + EXIT.replace(b"code=1", b"code=0"),
+        for events in (ERROR + EXIT.replace(b"tid=10", b"tid=101") + REMOVED,
+                       EXIT + REMOVED, REMOVED + ERROR + EXIT.replace(b"code=1", b"code=0"),
                        ERROR + EXIT + REMOVED.replace(b"1", b"2"),
                        ERROR + EXIT + EXIT + REMOVED, REMOVED + EXIT + ERROR):
             with self.subTest(events=events), self.assertRaises((RuntimeError, ValueError)):
@@ -58,6 +61,93 @@ class CopyTest(unittest.TestCase):
     def test_copy_must_still_be_partial(self):
         with self.assertRaises(RuntimeError):
             self.replay(REMOVED + ERROR + EXIT, partial=False)
+
+
+class ReplacementTest(unittest.TestCase):
+    def test_two_writable_raw_drives(self):
+        with tempfile.TemporaryDirectory() as work:
+            old, new = Path(work).resolve() / "old.img", Path(work).resolve() / "new.img"
+            old.touch()
+            new.touch()
+            args = usb_unplug_vm.drives(old, new)
+        self.assertEqual(args[::2], ["-drive", "-drive"])
+        for spec, name, image in zip(args[1::2], ("first", "second"), (old, new)):
+            fields = dict(item.split("=", 1) for item in spec.split(","))
+            self.assertEqual(fields["id"], name)
+            self.assertEqual(fields["file"], str(image))
+            self.assertEqual(fields["format"], "raw")
+            self.assertEqual(fields["snapshot"], "off")
+            self.assertEqual(fields["if"], "none")
+
+    @staticmethod
+    def registration(disk):
+        name = "sd" + ("a" if disk >= 26 else "") + chr(97 + disk % 26)
+        return (f"vfs: /Volumes/disk{disk} has Fat16\n"
+                f"[auto-mount] {name} -> /Volumes/disk{disk} (7)\n"
+                f"USB Storage: registered as disk {disk} (hd{disk})\n").encode()
+
+    def exchange(self, replacement):
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "guest.log"
+            log.write_bytes(self.registration(8))
+            guest = Mock(log=log, offset=0)
+            old = Path(work) / "old.img"
+            arrivals = iter([("old", "first", self.registration(1)), ("new", "second", replacement)])
+
+            def plug(command):
+                name, drive, data = next(arrivals)
+                device, *options = command.split(",")
+                self.assertEqual(device, "device_add usb-storage")
+                for option in (f"id={name}", f"drive={drive}", "bus=usbx.0", "port=1"):
+                    self.assertIn(option, options)
+                with log.open("ab") as stream:
+                    stream.write(data)
+                return b"(qemu) "
+
+            def wait(pattern, timeout):
+                self.assertEqual(pattern, usb_unplug.REGISTER)
+                data = log.read_bytes()[guest.offset:]
+                match = re.search(pattern, data)
+                if not match:
+                    raise TimeoutError("no fresh registration")
+                guest.offset += match.end()
+                return data[:match.end()]
+
+            def interrupt(*args):
+                # Leave a stale registration after the last consumed event.
+                with log.open("ab") as stream:
+                    stream.write(REMOVED + self.registration(9))
+
+            guest.send.side_effect = plug
+            guest.wait.side_effect = wait
+            guest.command.side_effect = [b"2097152 bytes copied\n", b""]
+            with patch.object(usb_unplug_vm, "interrupt_copy", side_effect=interrupt) as copy:
+                try:
+                    usb_unplug_vm.exercise(guest, old)
+                finally:
+                    copy.assert_called_once_with(guest, old, 1)
+                    if not replacement:
+                        guest.command.assert_not_called()
+            return [call.args[0] for call in guest.command.call_args_list]
+
+    def test_replacement_uses_fresh_disk_number(self):
+        for number in (1, 12, 26, 31):
+            with self.subTest(disk=number):
+                copy, sync = self.exchange(self.registration(number))
+                folder = f"/Volumes/disk{number}"
+                self.assertIn(f"if={folder}/SOURCE.BIN", copy.split())
+                self.assertIn(f"of={folder}/COPY.BIN", copy.split())
+                self.assertEqual(sync, "sync")
+
+    def test_inconsistent_replacement(self):
+        valid = self.registration(12)
+        for bad in (valid + valid, valid + REMOVED, valid.replace(b"sdm", b"sdb")):
+            with self.subTest(log=bad), self.assertRaises(ValueError):
+                self.exchange(bad)
+
+    def test_stale_registration_does_not_authorize_copy(self):
+        with self.assertRaisesRegex(TimeoutError, "no fresh registration"):
+            self.exchange(b"")
 
 
 if __name__ == "__main__":
