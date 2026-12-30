@@ -1,6 +1,46 @@
 //! Read-only inspection of a package supplied to the host test.
 use super::*;
 
+// Relate a deferred declaration to the last earlier immediate declaration
+// using the same Binary key. Neither execution nor a property write is implied.
+fn deferred_sources<'a>(
+    pool: &[&'a str],
+    table: &[u8],
+    actions: &Actions,
+    steps: &[super::super::sequence::Step<'a>],
+) -> Vec<(i16, &'a str, &'a str, i16, &'a str)> {
+    let source = |row: usize| {
+        let key = word(table, 2 * (2 * actions.len() + row))?;
+        pool.get(key).copied().filter(|s| !s.is_empty())
+    };
+    let mut previous = BTreeMap::new();
+    let mut links = Vec::new();
+    for group in steps.chunk_by(|a, b| a.order == b.order) {
+        if group[0].order <= 0 {
+            continue;
+        }
+        for step in group {
+            let Some(&(3137, 0, row)) = actions.get(step.name) else { continue };
+            let Some(key) = source(row) else { continue };
+            if let Some(&(order, name)) = previous.get(key) {
+                links.push((step.order, step.name, key, order, name));
+                if links.len() == 128 {
+                    return links;
+                }
+            }
+        }
+        for step in group {
+            let Some(&(kind, 0, row)) = actions.get(step.name) else { continue };
+            if super::super::sequence::immediate_dll(kind) && !disabled_dll(actions, step) {
+                if let Some(key) = source(row) {
+                    previous.insert(key, (step.order, step.name));
+                }
+            }
+        }
+    }
+    links
+}
+
 #[test]
 #[ignore = "WXE_TEST_STORAGES_MSI must point to a package"]
 fn steps_of_a_package() {
@@ -18,6 +58,9 @@ fn steps_of_a_package() {
     std::println!("index {:?}", actions.is_some());
     std::println!("steps {:?}", steps.is_some());
     if let (Some(actions), Some(steps)) = (&actions, &steps) {
+        for (order, name, key, earlier, action) in deferred_sources(&pool, table, actions, steps) {
+            std::println!("deferred {order} {name} Binary {key:?} earlier {earlier} {action}");
+        }
         let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
         let groups = continue_group::orders(&db, &pool, table, actions, steps).unwrap_or_default();
         let mut recognized = Vec::new();
@@ -85,4 +128,26 @@ fn steps_of_a_package() {
             super::super::sequence::first_condition(&db, &pool, step.condition),
             super::super::sequence::given_condition(&db, &pool, &options, step.condition));
     }
+}
+
+#[test]
+fn deferred_sources_require_an_earlier_position_and_same_key() {
+    let names = &["First", "Prepare", "Disabled", "Peer", "Apply", "Other", "Commit"];
+    let db = tests::sample(&[
+        ("CustomAction", &[
+            names, &["#1", "#65", "#321", "#1", "#3137", "#3137", "#3649"],
+            &["Lib", "Lib", "Lib", "Lib", "Lib", "lib", "Lib"],
+            &["A", "B", "C", "D", "E", "F", "G"], &[""; 14],
+        ]),
+        ("InstallExecuteSequence", &[
+            names, &["", "", "0", "", "", "", ""],
+            &["#1", "#2", "#3", "#4", "#4", "#5", "#6"],
+        ]),
+    ]);
+    let pool = strings(&db).unwrap();
+    let table = db.get("!CustomAction").unwrap();
+    let actions = index(&db, &pool, table).unwrap();
+    let steps = ordered_steps(&db, &pool).unwrap();
+    assert_eq!(deferred_sources(&pool, table, &actions, &steps),
+               [(4, "Apply", "Lib", 2, "Prepare")]);
 }

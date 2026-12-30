@@ -691,6 +691,13 @@ actions to the live planner. Compare `whole` with `late` to distinguish a
 rejected full plan from a successful fallback with no calls. The test
 reads metadata and never calls package DLLs.
 
+For up to 128 type 3137 actions, a `deferred` line identifies the last
+immediate DLL declaration at a strictly earlier positive position with
+the same case-sensitive Binary key. The diagnostic skips immediate rows
+with a literal zero condition and requires zero ExtendedType on both rows.
+This helps locate actions to trace in a live session. A shared key alone
+does not establish that either action ran or set a property.
+
 Two original Office integration actions have completed in isolated guest
 probes with package-backed sessions. The 32-bit tablet check set its
 property. The 64-bit native-image scheduler processed the package and
