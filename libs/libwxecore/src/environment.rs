@@ -165,6 +165,9 @@ pub(crate) fn select_build(build: &str) -> bool {
 /// What the command line sets has priority.
 pub(crate) fn publish(drive: &str) {
     seed_key(drive, &user(), &USER);
+    // Every account of Windows has this key. Setups for one user open it to
+    // register their classes, and give up without it.
+    store::create(drive, &format!("80000001-{:08X}/KSOFTWARE/KClasses", anyos_std::process::getuid() as u32));
     let mut all = Vec::new();
     merge(&mut all, read(drive, MACHINE_KEY));
     merge(&mut all, read(drive, &user()));

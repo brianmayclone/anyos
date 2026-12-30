@@ -185,6 +185,10 @@ void mainCRTStartup(void) {
     // ordinary HKEY must return an independently closable handle.
     if (RegOpenKeyExW(0x80000001u, L"", 0, 1, &handles[0]))
         ExitProcess(1);
+    // An account that is new has the key for its own classes.
+    H classes;
+    if (RegOpenKeyExW(0x80000001u, L"Software\\Classes", 0, 0x2001f, &classes) || RegCloseKey(classes))
+        ExitProcess(6);
     for (unsigned i = 1; i < COUNT; i++) {
         if (RegOpenKeyExW(handles[0], L"", 0, 1, &handles[i]))
             ExitProcess(1000 + i);
