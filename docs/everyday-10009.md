@@ -56,17 +56,17 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | L07 | Thunderbird | 1:140.12.0esr-1~deb12u1 | ? | – | Offen. |
 | L08 | Blender | 3.4.1+dfsg-2+b1 | ? | – | Offen. |
 | L09 | Audacity | 3.2.4+dfsg-1 | ? | – | Offen. |
-| L10 | FileZilla | 3.63.0-1+deb12u3 | ? | ? | Offen. |
+| L10 | FileZilla | 3.63.0-1+deb12u3 | ? | ja | Willkommensdialog und Hauptfenster, kein Serverkontakt veranlasst. Status 0 (#2904). |
 | L11 | Krita | 1:5.1.5+dfsg-2+deb12u1 | ? | – | Offen. |
 | L12 | Kdenlive | 22.12.3-2+deb12u2 | ? | – | Offen. |
 | L13 | Mousepad | 0.5.10-2 | ? | – | „Installed“ ohne Starter (#2996). |
-| L14 | GNOME Calculator | 1:43.0.1-2 | ? | ? | Offen. |
-| L15 | Qalculate! | 4.5.1-1 | ? | ? | Offen. |
+| L14 | GNOME Calculator | 1:43.0.1-2 | ? | ja | Zweiter von drei gleichnamigen Calculator-Treffern. GNOME Calculator zeigt 75 − 33 = 42, Status 0 (#2960). |
+| L15 | Qalculate! | 4.5.1-1 | ? | ja | Qalculate! zeigt 75 − 33 = 42, Status 0 (#2904). |
 | L16 | Okular | 4:22.12.3-1+deb12u1 | ? | – | Offen. |
-| L17 | GParted (nur Anzeige) | 1.3.1-1 | ? | ? | Store meldet „Not supported yet“ (#2974). |
+| L17 | GParted (nur Anzeige) | 1.3.1-1 | ? | nein | Alter Menüeintrag trotz Store-Sperre. Kein Fenster. pkexec verlangt setuid root, Status 127 (#2974). Keine Rechteänderung. |
 | L18 | KeePassXC | 2.7.4+dfsg.1-2 | ? | – | Offen. |
 | L19 | GNOME 2048 | 3.38.2-3 | ? | ja | Nach L04 zwei Zweien zu einer Vier verbunden (#2960). |
-| L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ? | ? | Offen. |
+| L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ? | ja | GTK-Fenster und Hinweis zur Dateifreigabe erreicht. Abgebrochen, keine Übertragung. Status 0 (#2903). |
 | M08 | Inkscape | Inkscape 1.4.4 Apple Silicon | ja | – | Surf, SHA-256 unverändert. Finder bietet „Inkscape (Mac)“ an. Nach Systemfreigabe „Installed“, Status 0. „Inkscape“ und „Inkscape (Mac)“ getrennt im Appmenü (#2952). |
 | M11 | Cyberduck | Cyberduck 9.7.0 | nein | – | Gleiches ZIP in 7-Zip, neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert das unvollständige Paket (#2958). Originalsignatur damit ungeklärt. |
 | M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | nein | – | Erneuter Store-Versuch auf unveränderter 10009. 301958954 Bytes, Abbruch beim Prüfen des Downloads (#3020). Neuer Katalog auf dieser Platte noch nicht vorhanden. |
