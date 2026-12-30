@@ -162,10 +162,34 @@ APPKIT_EXTERN NSViewAnimationEffectName const NSViewAnimationFadeInEffect, NSVie
 @property (assign, nullable) id delegate;
 - (void)showRelativeToRect:(NSRect)r ofView:(NSView *)v preferredEdge:(NSRectEdge)e;
 @end
+@class NSWindowController;
+typedef NS_ENUM(NSUInteger, NSDocumentChangeType) {
+  NSChangeDone = 0, NSChangeUndone = 1, NSChangeCleared = 2,
+  NSChangeReadOtherContents = 3, NSChangeAutosaved = 4, NSChangeRedone = 5
+};
+
+@interface NSDocument : NSObject
+@property (copy, nullable) NSURL *fileURL;
+@property (copy, nullable) NSString *fileType;
+@property (copy) NSString *displayName;
+@property (readonly, getter=isDocumentEdited) BOOL documentEdited;
+@property (readonly, copy) NSArray<NSWindowController *> *windowControllers;
+@property (readonly, copy, nullable) NSString *windowNibName;
+- (void)updateChangeCount:(NSDocumentChangeType)change;
+- (void)addWindowController:(NSWindowController *)controller;
+- (void)removeWindowController:(NSWindowController *)controller;
+- (void)makeWindowControllers;
+- (void)showWindows;
+- (void)close;
+@end
+
 @interface NSDocumentController : NSObject
 @property (class, readonly, strong) NSDocumentController *sharedDocumentController;
 @property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
-@property (readonly, copy) NSArray *documents;
+@property (readonly, copy) NSArray<NSDocument *> *documents;
+- (void)addDocument:(NSDocument *)document;
+- (void)removeDocument:(NSDocument *)document;
+- (nullable NSDocument *)documentForURL:(NSURL *)url;
 - (void)noteNewRecentDocumentURL:(NSURL *)u; - (void)clearRecentDocuments:(nullable id)s;
 @end
 @interface NSHelpManager : NSObject
