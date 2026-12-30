@@ -295,7 +295,18 @@ int NSApplicationMain(int argc, const char *argv[]) { @autoreleasepool { NSStrin
 - (id)init { return [self initWithTitle:@"" action:NULL keyEquivalent:@""]; }
 - (id)initWithTitle:(NSString *)t action:(SEL)a keyEquivalent:(NSString *)k { if ((self = [super init])) { _title = [t copy]; _key = [k copy]; _action = a; _mask = NSEventModifierFlagCommand; } return self; }
 - (void)dealloc { [_title release]; [_key release]; [_object release]; if (_sub) _sub.supermenu = nil; [_sub release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:_title action:_action keyEquivalent:_key]; i->_mask = _mask; i->_target = _target; i->_object = [_object retain]; i->_tag = _tag; i->_state = _state; i->_disabled = _disabled; i->_hidden = _hidden; i->_line = _line; i->_imageVisibility = _imageVisibility; if (_sub) { NSMenu *m = [_sub copy]; i.submenu = m; [m release]; } return i; }
+- (id)copyWithZone:(NSZone *)z {
+  NSMenuItem *i = [[[self class] allocWithZone:z] initWithTitle:_title action:_action keyEquivalent:_key];
+  if (!i) return nil;
+  i->_mask = _mask; i->_target = _target; i.representedObject = _object; i->_tag = _tag;
+  i->_state = _state; i->_disabled = _disabled; i->_hidden = _hidden; i->_line = _line;
+  i->_imageVisibility = _imageVisibility;
+  NSMenu *m = [_sub copy];
+  if (_sub && !m) { [i release]; return nil; }
+  if (m || i->_sub) i.submenu = m;
+  [m release];
+  return i;
+}
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_title forKey:@"NSTitle"]; [c encodeObject:_key forKey:@"NSKeyEquiv"]; [c encodeInteger:_tag forKey:@"NSTag"]; }
 - (id)initWithCoder:(NSCoder *)c { NSString *k = [c decodeObjectForKey:@"NSKeyEquiv"], *t = [c decodeObjectForKey:@"NSTitle"]; if ((self = [self initWithTitle:t ? t : @"" action:NULL keyEquivalent:k ? k : @""])) { if ([c containsValueForKey:@"NSKeyEquivModMask"]) _mask = (NSEventModifierFlags)[c decodeIntegerForKey:@"NSKeyEquivModMask"]; _tag = [c decodeIntegerForKey:@"NSTag"]; _state = [c decodeIntegerForKey:@"NSState"]; _disabled = [c decodeBoolForKey:@"NSIsDisabled"]; _hidden = [c decodeBoolForKey:@"NSIsHidden"]; _line = [c decodeBoolForKey:@"NSIsSeparator"]; [self setSubmenu:[c decodeObjectForKey:@"NSSubmenu"]]; NSString *n = [c decodeObjectForKey:@"NSAction"]; if (n) _action = NSSelectorFromString(n); _target = [c decodeObjectForKey:@"NSTarget"]; _object = [[c decodeObjectForKey:@"NSRepObject"] retain]; } return self; }
 #define ITEM(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; menu_changed(); }
@@ -321,7 +332,20 @@ ITEM(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierMa
 - (id)init { return [self initWithTitle:@""]; } - (id)initWithTitle:(NSString *)t { if ((self = [super init])) { _title = [t copy]; _items = [[NSMutableArray alloc] init]; } return self; }
 - (void)dealloc { for (NSMenuItem *i in _items) i.menu = nil; [_items release]; [_title release]; [super dealloc]; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_title forKey:@"NSTitle"]; [c encodeObject:_items forKey:@"NSMenuItems"]; } - (id)initWithCoder:(NSCoder *)c { NSString *t = [c decodeObjectForKey:@"NSTitle"]; if ((self = [self initWithTitle:t ? t : @""])) { _manual = [c decodeBoolForKey:@"NSNoAutoenable"]; for (NSMenuItem *i in [c decodeObjectForKey:@"NSMenuItems"]) if ([i isKindOfClass:[NSMenuItem class]]) [self addItem:i]; _main = [[c decodeObjectForKey:@"NSName"] isEqual:@"_NSMainMenu"]; } return self; } - (BOOL)_isMain { return _main; }
-- (id)copyWithZone:(NSZone *)z { NSMenu *m = [[NSMenu alloc] initWithTitle:_title]; m->_manual = _manual; for (NSMenuItem *i in _items) { NSMenuItem *c = [i copy]; [m addItem:c]; [c release]; } return m; }
+- (id)copyWithZone:(NSZone *)z {
+  NSMenu *m = [[[self class] allocWithZone:z] initWithTitle:_title];
+  if (!m) return nil;
+  // A subclass may have installed its own default items during initialization.
+  if ([m->_items count]) [m removeAllItems];
+  m->_manual = _manual;
+  for (NSMenuItem *i in _items) {
+    NSMenuItem *c = [i copy];
+    if (!c) { [m release]; return nil; }
+    [m addItem:c];
+    [c release];
+  }
+  return m;
+}
 - (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; menu_changed(); } - (NSArray *)itemArray { return [NSArray arrayWithArray:_items]; } - (NSInteger)numberOfItems { return (NSInteger)[_items count]; } - (NSMenu *)supermenu { return _super; } - (void)setSupermenu:(NSMenu *)m { _super = m; } - (id)delegate { return _delegate; } - (void)setDelegate:(id)d { _delegate = d; } - (BOOL)autoenablesItems { return !_manual; } - (void)setAutoenablesItems:(BOOL)y { _manual = !y; }
 - (void)insertItem:(NSMenuItem *)i atIndex:(NSInteger)n { if (!i || i.menu) [NSException raise:NSInternalInconsistencyException format:@"Item to be inserted into menu already is in another menu"]; [_items insertObject:i atIndex:(NSUInteger)n]; i.menu = self; menu_changed(); } - (void)addItem:(NSMenuItem *)i { [self insertItem:i atIndex:(NSInteger)[_items count]]; }
 - (NSMenuItem *)insertItemWithTitle:(NSString *)t action:(SEL)a keyEquivalent:(NSString *)k atIndex:(NSInteger)n { NSMenuItem *i = [[[NSMenuItem alloc] initWithTitle:t action:a keyEquivalent:k] autorelease]; [self insertItem:i atIndex:n]; return i; } - (NSMenuItem *)addItemWithTitle:(NSString *)t action:(SEL)a keyEquivalent:(NSString *)k { return [self insertItemWithTitle:t action:a keyEquivalent:k atIndex:(NSInteger)[_items count]]; }

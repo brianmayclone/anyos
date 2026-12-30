@@ -149,6 +149,64 @@ static void checkKeyWindow(void) {
     [a close]; [b close];
 }
 
+@interface OwnMenu : NSMenu
+@property NSInteger marker;
+@end
+@implementation OwnMenu
+- (instancetype)initWithTitle:(NSString *)title {
+    if ([title isEqual:@"Disabled"]) return nil;
+    if ((self = [super initWithTitle:title]))
+        [self addItemWithTitle:@"Initial" action:NULL keyEquivalent:@""];
+    return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    OwnMenu *copy = [super copyWithZone:zone];
+    if ([copy isKindOfClass:[OwnMenu class]]) copy.marker = self.marker;
+    return copy;
+}
+@end
+@interface OwnItem : NSMenuItem @end
+static __weak id initialObject;
+@implementation OwnItem
+- (instancetype)initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)key {
+    if ([title isEqual:@"Disabled"]) return nil;
+    if ((self = [super initWithTitle:title action:action keyEquivalent:key])) {
+        self.representedObject = [NSObject new];
+        initialObject = self.representedObject;
+    }
+    return self;
+}
+@end
+
+static void checkMenuCopy(void) {
+    OwnMenu *root = [[OwnMenu alloc] initWithTitle:@"Root"];
+    OwnMenu *child = [[OwnMenu alloc] initWithTitle:@"Child"];
+    [root removeAllItems];
+    root.marker = 12;
+    child.marker = 34;
+    OwnItem *item = [[OwnItem alloc] initWithTitle:@"Entry" action:NULL keyEquivalent:@""];
+    item.submenu = child;
+    [root addItem:item];
+    OwnMenu *copy;
+    @autoreleasepool { copy = [root copy]; }
+    NSMenuItem *entry = [copy itemAtIndex:0];
+    CHECK(copy != root && [copy isKindOfClass:[OwnMenu class]] && copy.marker == 12);
+    CHECK(entry != item && [entry isKindOfClass:[OwnItem class]]);
+    CHECK(entry.menu == copy && item.menu == root);
+    CHECK(!initialObject && entry.representedObject == item.representedObject);
+    CHECK(entry.submenu != child && [entry.submenu isKindOfClass:[OwnMenu class]] &&
+          ((OwnMenu *)entry.submenu).marker == 34);
+    CHECK(entry.submenu.supermenu == copy && child.supermenu == root);
+    entry.title = @"Changed";
+    CHECK([entry.title isEqual:@"Changed"] && [item.title isEqual:@"Entry"]);
+    CHECK(copy.numberOfItems == 1 && entry.submenu.numberOfItems == 1);
+    child.title = @"Disabled";
+    CHECK(![root copy]);
+    child.title = @"Child";
+    item.title = @"Disabled";
+    CHECK(![root copy]);
+}
+
 static void checkMainWindow(void) {
     NSWindow *a = testWindow([NSWindow class], 100), *b = testWindow([OwnWindow class], 300);
     [b orderFront:nil]; [a makeKeyAndOrderFront:nil];
@@ -417,6 +475,7 @@ int main(void) {
         checkDrawingFocus(g);
         checkKeyWindow();
         checkMainWindow();
+        checkMenuCopy();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

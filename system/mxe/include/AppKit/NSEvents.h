@@ -94,7 +94,7 @@ APPKIT_EXTERN NSNotificationName const NSApplicationWillFinishLaunchingNotificat
 
 typedef NSInteger NSControlStateValue;
 enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValueOn };
-@interface NSMenu : NSObject <NSCoding>
+@interface NSMenu : NSObject <NSCoding, NSCopying>
 - (instancetype)initWithTitle:(NSString *)t;
 @property (copy) NSString *title;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
