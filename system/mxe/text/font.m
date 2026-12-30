@@ -161,12 +161,15 @@ static uint32_t feature_of(int type, int choice, uint32_t *value) {
     case 35: *value = !(choice & 1); return choice >= 2 && choice < 42 ? FTAG('s','s', '0' + choice / 2 / 10, '0' + choice / 2 % 10) : 0; case 36: *value = !(choice & 1); return choice < 2 ? FTAG('c','a','l','t') : 0; case 37: return choice == 1 ? FTAG('s','m','c','p') : 0; case 38: return choice == 1 ? FTAG('c','2','s','c') : 0; default: return 0;
   }
 }
-static NSFont *make_font(MXEFace *f, Want w, CGFloat size, const CGAffineTransform *m, NSDictionary *a) {
-  if (!f) return nil; NSFont *x = [[[NSFont alloc] init] autorelease]; NSNumber *s = [a objectForKey:K(kCTFontSizeAttribute)]; x->_face = [f retain]; x->_size = size > 0 ? size : [s doubleValue] > 0 ? [s doubleValue] : 12; x->_k = x->_size / CGFontGetUnitsPerEm(f->font); x->_weight = w.weight; x->_italic = w.italic; x->_matrix = CGAffineTransformIdentity;
+static NSFont *configure_font(NSFont *x, MXEFace *f, Want w, CGFloat size, const CGAffineTransform *m, NSDictionary *a) {
+  NSNumber *s = [a objectForKey:K(kCTFontSizeAttribute)]; x->_face = [f retain]; x->_size = size > 0 ? size : [s doubleValue] > 0 ? [s doubleValue] : 12; x->_k = x->_size / CGFontGetUnitsPerEm(f->font); x->_weight = w.weight; x->_italic = w.italic; x->_matrix = CGAffineTransformIdentity;
   NSData *given = [a objectForKey:K(kCTFontMatrixAttribute)]; if (m) x->_matrix = *m; else if ([given isKindOfClass:[NSData class]] && [given length] == sizeof(CGAffineTransform)) memcpy(&x->_matrix, [given bytes], sizeof x->_matrix); x->_matrix.tx = x->_matrix.ty = 0; x->_shape = x->_matrix;
   if (w.italic && !f->italic) x->_shape = CGAffineTransformConcat((CGAffineTransform){1, 0, 0.2126, 1, 0, 0}, x->_shape); if (w.weight >= 600 && f->weight < 600) x->_bold = x->_size * 0.032; x->_settings = [[a objectForKey:K(kCTFontFeatureSettingsAttribute)] copy]; x->_cascade = [[a objectForKey:K(kCTFontCascadeListAttribute)] copy];
   for (NSDictionary *d in x->_settings) { if (x->_count == 16) break; id tag = [d objectForKey:K(kCTFontOpenTypeFeatureTag)]; Feature v = {0, 1}; if ([tag isKindOfClass:[NSString class]] && [tag length] == 4) { v.tag = FTAG([tag characterAtIndex:0], [tag characterAtIndex:1], [tag characterAtIndex:2], [tag characterAtIndex:3]); id n = [d objectForKey:K(kCTFontOpenTypeFeatureValue)]; if (n) v.value = [n unsignedIntValue]; } else if ([d objectForKey:K(kCTFontFeatureTypeIdentifierKey)]) v.tag = feature_of([[d objectForKey:K(kCTFontFeatureTypeIdentifierKey)] intValue], [[d objectForKey:K(kCTFontFeatureSelectorIdentifierKey)] intValue], &v.value); if (v.tag) x->_features[x->_count++] = v; }
   return x;
+}
+static NSFont *make_font(MXEFace *f, Want w, CGFloat size, const CGAffineTransform *m, NSDictionary *a) {
+  return f ? configure_font([[[NSFont alloc] init] autorelease], f, w, size, m, a) : nil;
 }
 @implementation NSFont
 TYPE_ID(CTFont)
@@ -187,8 +190,36 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef d, CGFloa
 CTFontRef CTFontCreateWithGraphicsFont(CGFontRef g, CGFloat s, const CGAffineTransform *m, CTFontDescriptorRef d) {
   if (!g) return NULL; @autoreleasepool { MXEFace *f = nil; for (MXEFace *x in all()) if (x->font == g) { f = x; break; } if (!f) { f = make_face(g, nil, 0); f->registered = YES; } return (CTFontRef)[make_font(f, (Want){f->weight, f->italic}, s, m, d ? D(d)->_attributes : nil) retain]; }
 }
+// Only the two default system faces live for the lifetime of the process.
+// Older callers may autorelease a borrowed system font. A strong cache alone
+// would leave a stale entry after the pool drains.
+PRIVATE @interface MXEDefaultSystemFont : NSFont
+@end
+@implementation MXEDefaultSystemFont
+- (id)retain { return self; }
+- (oneway void)release {}
+- (id)autorelease { return self; }
+- (NSUInteger)retainCount { return NSUIntegerMax; }
+- (BOOL)allowsWeakReference { return YES; }
+- (BOOL)retainWeakReference { return YES; }
+- (Class)classForCoder { return [NSFont class]; }
+@end
+
 CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType t, CGFloat s, CFStringRef language) {
   static const uint8_t sizes[] = {12, 11, 13, 13, 11, 11, 9, 9, 12, 13, 10, 13, 13, 13, 13, 13, 13, 11, 13, 9, 9, 11, 11, 13, 11, 11, 12}; if (t >= sizeof sizes) return NULL; Want w = {400}; w.mono = t == kCTFontUIFontUserFixedPitch; if (t == kCTFontUIFontEmphasizedSystem || t == kCTFontUIFontSmallEmphasizedSystem || t == kCTFontUIFontMiniEmphasizedSystem || t == kCTFontUIFontEmphasizedSystemDetail || t == kCTFontUIFontWindowTitle || t == kCTFontUIFontAlertHeader) w.weight = 700;
+  if (!language && (t == kCTFontUIFontSystem || t == kCTFontUIFontEmphasizedSystem) &&
+      (s == 0 || s == sizes[t])) {
+    static NSFont *fonts[2];
+    static dispatch_once_t once[2];
+    unsigned slot = t == kCTFontUIFontEmphasizedSystem;
+    dispatch_once(&once[slot], ^{
+      @autoreleasepool {
+        MXEFace *face = usual(w);
+        if (face) fonts[slot] = configure_font([[MXEDefaultSystemFont alloc] init], face, w, sizes[t], NULL, nil);
+      }
+    });
+    if (fonts[slot]) return (CTFontRef)fonts[slot];
+  }
   @autoreleasepool { return (CTFontRef)[make_font(usual(w), w, s > 0 ? s : sizes[t], NULL, nil) retain]; }
 }
 CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef cf) {

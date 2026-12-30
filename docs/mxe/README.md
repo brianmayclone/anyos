@@ -29,7 +29,8 @@ tracked in issue #2224.
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
 | Fixed single-selection matrices (`NSMatrix`, #2918) | The nib test loads both archive formats and selects cells by position, tag and a synthetic mouse event. Multiple selection and resizing the grid are unsupported. |
-| Legacy WebKit views (#2924) | A `WebView` accepts a weak frame load delegate through an outlet or a direct setter. R 4.6.2 on ARM64 passes the four delegate assignments and stops later in the package installer. Page rendering and navigation remain unsupported. |
+| System fonts (#2933) | AppKit and Core Text share the regular and bold default system fonts for the lifetime of the process. Other sizes and named fonts retain their ordinary ownership rules. |
+| Legacy WebKit views (#2924) | A `WebView` accepts a weak frame load delegate through an outlet or a direct setter. R 4.6.2 on ARM64 passes the four delegate assignments. Page rendering and navigation remain unsupported. |
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
 | OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
 | Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |

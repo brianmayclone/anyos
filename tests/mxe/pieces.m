@@ -228,8 +228,36 @@ static void checkHiding(void) {
     [normal close]; [fixed close]; [unseen close];
 }
 
+// Exercise the extra autorelease used by older non-ARC clients.
+extern void *legacyAutorelease(void *) __asm__("_objc_autorelease");
+static void systemFonts(void) {
+    __weak NSFont *ordinary;
+    __weak NSFont *emphasized;
+    __weak NSFont *temporary;
+    CGFloat size = [NSFont systemFontSize];
+    @autoreleasepool {
+        ordinary = [NSFont systemFontOfSize:0];
+        emphasized = [NSFont boldSystemFontOfSize:size];
+        temporary = [NSFont boldSystemFontOfSize:size + 1];
+        CHECK(ordinary && emphasized && temporary && ordinary != emphasized);
+        CHECK(ordinary.pointSize == size && emphasized.pointSize == size && temporary.pointSize == size + 1);
+        CHECK([NSFont systemFontOfSize:size weight:NSFontWeightBold] == emphasized);
+    }
+    CHECK(!temporary && ordinary && emphasized);
+    for (int i = 0; i < 3; i++) @autoreleasepool {
+        legacyAutorelease((__bridge void *)[NSFont boldSystemFontOfSize:size]);
+    }
+    CHECK(ordinary == [NSFont systemFontOfSize:size] && emphasized == [NSFont boldSystemFontOfSize:0]);
+    CHECK(emphasized.fontName.length && emphasized.pointSize == size && emphasized.classForKeyedArchiver == [NSFont class]);
+    CTFontRef f = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, 0, NULL);
+    CHECK((__bridge NSFont *)f == emphasized);
+    if (f) CFRelease(f);
+    CHECK(emphasized == [NSFont boldSystemFontOfSize:size]);
+}
+
 int main(void) {
     @autoreleasepool {
+        systemFonts();
         WebView *legacy = [[WebView alloc] initWithFrame:NSZeroRect];
         WebView *other = [[WebView alloc] initWithFrame:NSZeroRect];
         CHECK(!legacy.frameLoadDelegate && ![NSView instancesRespondToSelector:@selector(setFrameLoadDelegate:)]);

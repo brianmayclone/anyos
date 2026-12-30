@@ -196,9 +196,15 @@ static NSFont *family(NSString *n, CGFloat s, NSFontWeight w) { NSDictionary *d 
 @implementation NSFont (AppKit)
 + (NSFont *)fontWithName:(NSString *)n size:(CGFloat)s { return n ? [(id)CTFontCreateWithName((CFStringRef)n, s > 0 ? s : 12, NULL) autorelease] : nil; }
 + (NSFont *)fontWithDescriptor:(NSFontDescriptor *)d size:(CGFloat)s { return d ? [(id)CTFontCreateWithFontDescriptor((CTFontDescriptorRef)d, s, NULL) autorelease] : nil; }
-+ (NSFont *)systemFontOfSize:(CGFloat)s weight:(NSFontWeight)w { return family(@"Inter", s, w); }
-+ (NSFont *)systemFontOfSize:(CGFloat)s { return family(@"Inter", s, 0); }
-+ (NSFont *)boldSystemFontOfSize:(CGFloat)s { return family(@"Inter", s, NSFontWeightBold); }
++ (NSFont *)systemFontOfSize:(CGFloat)s weight:(NSFontWeight)w {
+  if ((s == 0 || s == [NSFont systemFontSize]) && (w == NSFontWeightRegular || w == NSFontWeightBold)) {
+    CTFontUIFontType type = w == NSFontWeightBold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem;
+    return [(id)CTFontCreateUIFontForLanguage(type, s, NULL) autorelease];
+  }
+  return family(@"Inter", s, w);
+}
++ (NSFont *)systemFontOfSize:(CGFloat)s { return [self systemFontOfSize:s weight:NSFontWeightRegular]; }
++ (NSFont *)boldSystemFontOfSize:(CGFloat)s { return [self systemFontOfSize:s weight:NSFontWeightBold]; }
 + (NSFont *)monospacedSystemFontOfSize:(CGFloat)s weight:(NSFontWeight)w { return family(@"JetBrains Mono", s, w); }
 + (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)s weight:(NSFontWeight)w { return family(@"Inter", s, w); }
 + (NSFont *)userFontOfSize:(CGFloat)s { return family(@"Inter", s > 0 ? s : 12, 0); }
