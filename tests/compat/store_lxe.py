@@ -7,7 +7,7 @@ The local-cancel variant runs offline on a clean image with empty Downloads.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
-The calc, xboard, gimp and godot variants require a preloaded LXE base with Pillow on the host.
+The calc, xboard, gimp, mousepad and godot variants require a preloaded LXE base with Pillow on the host.
 The offline variant loses the network while LXE is set up.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
@@ -24,7 +24,7 @@ from run import check
 
 
 # Programs found by their name, with the Debian package that has them.
-SEARCHED = {"gimp": b"gimp", "godot": b"godot3"}
+SEARCHED = {"gimp": b"gimp", "godot": b"godot3", "mousepad": b"mousepad"}
 DETAIL_ACTION = (896, 167)
 
 
@@ -257,12 +257,20 @@ def main():
                         guest.key(key)
                     time.sleep(1)
                     guest.screenshot("find")
-                    install()
+                    installer = install()
                     guest.screenshot("package-approval")
                     click(620, 505)
                     guest.wait(rb"Setting up " + package + rb" ", 900)
-                    found = guest.wait(rb"lxe: installed /Applications/[^\r\n]+\.app", 300)
-                    name = re.search(rb"installed (/Applications/[^\r\n]+\.app)$", found)[1]
+                    if args.package == "mousepad":
+                        # Both launchers belong to this package. The settings
+                        # helper may be published before the editor.
+                        output = guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 300)
+                        name = b"/Applications/Mousepad.app"
+                        for path in (name, b"/Applications/Text Editor Settings.app"):
+                            check(b"lxe: installed " + path in output, "missing " + path.decode())
+                    else:
+                        found = guest.wait(rb"lxe: installed /Applications/[^\r\n]+\.app", 300)
+                        name = re.search(rb"installed (/Applications/[^\r\n]+\.app)$", found)[1]
                     print("Installed", name.decode(errors="replace"), flush=True)
                     time.sleep(5)
                     guest.screenshot("installed")

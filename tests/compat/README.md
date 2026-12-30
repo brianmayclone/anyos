@@ -311,7 +311,12 @@ Pixel, englische Menüs und die deutsche Tastaturbelegung.
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package calc
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package gimp --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package godot --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package mousepad --nvme
 ```
+
+Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
+„Öffnen“ muss der Store die Rechte für Mousepad anfragen und anschließend
+`/usr/bin/mousepad` starten. Die Bilder zeigen das Editorfenster.
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom
