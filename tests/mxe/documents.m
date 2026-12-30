@@ -94,6 +94,49 @@ static int glyphs(void) {
   return 0;
 }
 
+static int glyphRanges(void) {
+  NSTextStorage *text = [[NSTextStorage alloc] initWithString:@"ABC\nABC"];
+  NSLayoutManager *layout = [NSLayoutManager new];
+  CHECK(41, !layout.allowsNonContiguousLayout);
+  layout.allowsNonContiguousLayout = YES;
+  NSTextContainer *box = [[NSTextContainer alloc] initWithSize:NSMakeSize(200, 150)];
+  [text addLayoutManager:layout];
+  [layout addTextContainer:box];
+  NSRect page = NSMakeRect(0, 0, 200, 150);
+  NSRange all = NSMakeRange(0, text.length);
+  CHECK(42, layout.allowsNonContiguousLayout);
+  CHECK(43, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:box].length);
+  [layout ensureLayoutForCharacterRange:all];
+  CHECK(44, NSEqualRanges([layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:box], all));
+
+  // Sample the B on each line, away from glyph edges and independent of font metrics.
+  NSRect b = [layout boundingRectForGlyphRange:NSMakeRange(1, 1) inTextContainer:box];
+  NSRect line = [layout lineFragmentRectForGlyphAtIndex:5 effectiveRange:NULL];
+  CHECK(45, b.size.width > 1 && b.size.height > 1 && NSMidY(line) > NSMaxY(b));
+  NSRect first = NSMakeRect(NSMidX(b) - 0.5, NSMidY(b) - 0.5, 1, 1);
+  NSRect second = NSMakeRect(first.origin.x, NSMidY(line) - 0.5, 1, 1);
+  CHECK(46, NSEqualRanges([layout glyphRangeForBoundingRect:first inTextContainer:box], NSMakeRange(1, 1)));
+  CHECK(47, NSEqualRanges([layout glyphRangeForBoundingRectWithoutAdditionalLayout:second inTextContainer:box], NSMakeRange(5, 1)));
+  [layout invalidateLayoutForCharacterRange:all actualCharacterRange:NULL];
+  CHECK(48, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:box].length);
+  CHECK(49, NSEqualRanges([layout glyphRangeForBoundingRect:second inTextContainer:box], NSMakeRange(5, 1)));
+  CHECK(50, layout.allowsNonContiguousLayout &&
+            NSEqualRanges([layout glyphRangeForBoundingRectWithoutAdditionalLayout:second inTextContainer:box], NSMakeRange(5, 1)));
+  NSTextContainer *other = [[NSTextContainer alloc] initWithSize:box.size];
+  [layout addTextContainer:other];
+  CHECK(51, !layout.hasNonContiguousLayout && ![layout glyphRangeForBoundingRect:page inTextContainer:other].length);
+  box.layoutManager = nil;
+  CHECK(52, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:other].length);
+  [layout ensureLayoutForTextContainer:other];
+  CHECK(53, NSEqualRanges([layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:other], all));
+  [text replaceCharactersInRange:all withString:@"A😀B"];
+  CHECK(54, ![layout glyphRangeForBoundingRectWithoutAdditionalLayout:page inTextContainer:other].length);
+  NSRect emoji = [layout boundingRectForGlyphRange:NSMakeRange(1, 2) inTextContainer:other];
+  NSRect middle = NSMakeRect(NSMidX(emoji) - 0.5, NSMidY(emoji) - 0.5, 1, 1);
+  CHECK(55, emoji.size.width > 1 && NSEqualRanges([layout glyphRangeForBoundingRect:middle inTextContainer:other], NSMakeRange(1, 2)));
+  return 0;
+}
+
 static int rulers(void) {
   NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
   NSView *client = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 600)];
@@ -202,6 +245,8 @@ int main(void) { @autoreleasepool {
   view.needsLayout = YES;
   [view setNeedsDisplayInRect:view.bounds avoidAdditionalLayout:NO];
   CHECK(40, view.needsDisplay && view.needsLayout && [view.string isEqualToString:@"keep"]);
-  puts("40 checks, 0 failures");
+  failure = glyphRanges();
+  if (failure) return failure;
+  puts("55 checks, 0 failures");
   return 0;
 } }

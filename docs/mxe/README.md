@@ -39,6 +39,7 @@ tracked in issue #2224.
 | Foundation: network | `NSURLSession` and `NSURLConnection`; no services of the local network (Bonjour) |
 | AppKit documents | [NSDocument tests](../../tests/mxe/documents.m) cover subclasses, edit tracking, registration by file URL and closing a document with window controllers. Each controller stores its own autosave interval (#2908). Opening and saving document contents and autosave are outside this implementation. |
 | AppKit text editors | [Editor tests](../../tests/mxe/documents.m) cover glyph storage callbacks, custom glyph generation, scroll view ruler layout and redraw requests from text view subclasses. The text layout keeps one slot per UTF-16 code unit. Rulers support ticks and custom drawing. Marker editing and line number synchronization with native text controls are untested. |
+| Text layout queries | The first text container uses one continuous CoreText frame even when an editor permits noncontiguous layout. Rectangle queries use the leading and trailing edges of the UTF-16 units. Queries without additional layout return an empty range until a matching frame is available (#2912). |
 | Other frameworks | many are missing or have only a part, see the lists of each program |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |

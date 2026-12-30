@@ -42,10 +42,15 @@ typedef uint32_t NSGlyph;
 @end
 
 @interface NSLayoutManager : NSObject <NSCoding>
+@property BOOL allowsNonContiguousLayout;
+@property (readonly) BOOL hasNonContiguousLayout;
 @property (assign, nullable) NSTextStorage *textStorage;
 @property (readonly) NSArray<NSTextContainer *> *textContainers;
 @property (assign, nullable) id delegate;
 - (void)addTextContainer:(NSTextContainer *)c;
+- (void)ensureLayoutForGlyphRange:(NSRange)range;
+- (void)ensureLayoutForCharacterRange:(NSRange)range;
+- (void)invalidateLayoutForCharacterRange:(NSRange)range actualCharacterRange:(nullable NSRange *)actual;
 - (void)ensureLayoutForTextContainer:(NSTextContainer *)c;
 - (NSRect)usedRectForTextContainer:(NSTextContainer *)c;
 - (CGFloat)defaultLineHeightForFont:(NSFont *)f;
@@ -64,6 +69,8 @@ typedef uint32_t NSGlyph;
 - (NSUInteger)glyphIndexForCharacterAtIndex:(NSUInteger)i;
 - (NSRange)glyphRangeForCharacterRange:(NSRange)r actualCharacterRange:(nullable NSRange *)a;
 - (NSRange)characterRangeForGlyphRange:(NSRange)r actualGlyphRange:(nullable NSRange *)a;
+- (NSRange)glyphRangeForBoundingRect:(NSRect)bounds inTextContainer:(NSTextContainer *)container;
+- (NSRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(NSRect)bounds inTextContainer:(NSTextContainer *)container;
 - (NSRange)glyphRangeForTextContainer:(NSTextContainer *)c;
 - (nullable NSTextContainer *)textContainerForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
 - (NSRect)lineFragmentRectForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;

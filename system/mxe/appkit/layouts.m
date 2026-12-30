@@ -45,12 +45,14 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
   [m removeAttribute:(id)kCTBackgroundColorAttributeName range:NSMakeRange(0, [m length])];
   return m;
 }
-- (MXELayout *)_layout {
+- (MXELayout *)_layoutCreatingIfNeeded:(BOOL)create {
+  if (!create && !_made) return nil;
   NSTextContainer *c = [_containers firstObject];
   NSFont *f = c && c->_view ? [c->_view font] : nil;
   if (!f) f = [NSFont fontWithName:@"Helvetica" size:12];
   const CGFloat padding = c ? c->_padding : 0, width = c && c->_size.width > 0 && c->_size.width < 1e6 ? fmax(1, c->_size.width - 2 * padding) : ENDLESS;
   if (_made && _made->width == width && _made->padding == padding && [_made->font isEqual:f]) return _made;
+  if (!create) return nil;
   [_made release];
   MXELayout *m = _made = [[MXELayout alloc] init];
   m->width = width; m->padding = padding; m->font = [f retain];
@@ -93,6 +95,40 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
     m->last = NSMakeRect(0, bottom, width < ENDLESS ? width + 2 * padding : 2 * padding, [self defaultLineHeightForFont:f]);
   }
   return m;
+}
+
+- (MXELayout *)_layout { return [self _layoutCreatingIfNeeded:YES]; }
+
+// A single range spans the first and last intersecting glyph, including
+// the intervening text when a narrow rectangle crosses several lines.
+- (NSRange)_glyphsInRect:(NSRect)box container:(NSTextContainer *)c create:(BOOL)create {
+  if (!c || c != _containers.firstObject || NSIsEmptyRect(box) || !_storage.length) return NSMakeRange(0, 0);
+  MXELayout *m = [self _layoutCreatingIfNeeded:create];
+  if (!m) return NSMakeRange(0, 0);
+  __block NSUInteger first = NSNotFound, end = 0;
+  for (NSUInteger k = 0; k < m->count; k++) {
+    const Line *l = &m->lines[k];
+    if (NSMinY(l->fragment) >= NSMaxY(box)) break;
+    if (NSMaxY(l->fragment) <= NSMinY(box)) continue;
+    // The following character may share a cluster or run in the opposite
+    // direction. Use both edges of this unit from the shaped line.
+    __block CGFloat left = 0;
+    CTLineEnumerateCaretOffsets(l->line, ^(double x, CFIndex i, bool leading, bool *stop) {
+      if (leading) { left = x + l->start; return; }
+      CGFloat right = x + l->start;
+      if (fmax(left, right) > NSMinX(box) && fmin(left, right) < NSMaxX(box)) {
+        if (first == NSNotFound) first = i;
+        end = i + 1;
+      }
+    });
+  }
+  return first == NSNotFound ? NSMakeRange(0, 0) : NSMakeRange(first, end - first);
+}
+- (NSRange)glyphRangeForBoundingRect:(NSRect)box inTextContainer:(NSTextContainer *)c {
+  return [self _glyphsInRect:box container:c create:YES];
+}
+- (NSRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(NSRect)box inTextContainer:(NSTextContainer *)c {
+  return [self _glyphsInRect:box container:c create:NO];
 }
 
 // ---- Numbers of glyphs and characters
@@ -250,8 +286,8 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
 // ---- Everything is laid out when it is needed
 
 - (CGFloat)defaultBaselineOffsetForFont:(NSFont *)f { return ceil([f ascender]); }
-- (void)ensureLayoutForGlyphRange:(NSRange)r {}
-- (void)ensureLayoutForCharacterRange:(NSRange)r {}
+- (void)ensureLayoutForGlyphRange:(NSRange)r { if (r.location < _storage.length) [self _layout]; }
+- (void)ensureLayoutForCharacterRange:(NSRange)r { [self ensureLayoutForGlyphRange:r]; }
 - (void)ensureGlyphsForGlyphRange:(NSRange)r {}
 - (void)ensureGlyphsForCharacterRange:(NSRange)r {}
 - (void)invalidateLayoutForCharacterRange:(NSRange)r actualCharacterRange:(NSRange *)a { if (a) *a = r; [self _forget]; }
