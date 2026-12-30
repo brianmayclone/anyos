@@ -29,6 +29,11 @@ static void values(NSColor *c, CGFloat v[4]) { if (!c->_system) { memcpy(v, c->_
 #define X(n, l, d) + (NSColor *)n { return look(LOOK_##n); }
 LOOKS(X)
 #undef X
+// Keep the dynamic colours themselves so an existing list follows appearance changes.
++ (void)mxeFillSystemList:(NSColorList *)list {
+  for (size_t i = 1; i < sizeof table / sizeof *table; ++i)
+    [list setColor:look(i) forKey:[NSString stringWithUTF8String:table[i].name]];
+}
 #define PLAIN(n, r, g, b, a) + (NSColor *)n { static NSColor *c; static dispatch_once_t o; dispatch_once(&o, ^{ c = [made(r, g, b, a) retain]; }); return c; }
 PLAIN(blackColor, 0, 0, 0, 1) PLAIN(whiteColor, 1, 1, 1, 1) PLAIN(grayColor, .5, .5, .5, 1) PLAIN(darkGrayColor, 1 / 3., 1 / 3., 1 / 3., 1) PLAIN(lightGrayColor, 2 / 3., 2 / 3., 2 / 3., 1) PLAIN(redColor, 1, 0, 0, 1) PLAIN(greenColor, 0, 1, 0, 1) PLAIN(blueColor, 0, 0, 1, 1) PLAIN(cyanColor, 0, 1, 1, 1) PLAIN(yellowColor, 1, 1, 0, 1) PLAIN(magentaColor, 1, 0, 1, 1) PLAIN(orangeColor, 1, .5, 0, 1) PLAIN(purpleColor, .5, 0, .5, 1) PLAIN(brownColor, .6, .4, .2, 1) PLAIN(clearColor, 0, 0, 0, 0)
 // Colours of the desktop are looked up by their name, the others have components.

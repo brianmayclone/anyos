@@ -101,7 +101,6 @@ static void pattern(void) {
 - (NSDictionary *)markedTextAttributes; - (NSRange)markedRange; - (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)p; - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)p types:(NSArray *)t; - (BOOL)readSelectionFromPasteboard:(NSPasteboard *)p;
 @end
 @interface NSAttributedString (Words) - (NSUInteger)nextWordFromIndex:(NSUInteger)i forward:(BOOL)on; @end
-@interface NSColorList : NSObject - (id)initWithName:(NSString *)n; - (void)setColor:(NSColor *)c forKey:(NSString *)k; - (void)insertColor:(NSColor *)c key:(NSString *)k atIndex:(NSUInteger)i; - (NSColor *)colorWithKey:(NSString *)k; - (NSArray *)allKeys; @end
 static void client(void) {
   NSTextView *v = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)]; v.string = @"one two";
   CHECK([v.markedTextAttributes count] && v.markedRange.location == NSNotFound);
