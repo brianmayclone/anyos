@@ -995,8 +995,16 @@ static int template_test(void) {
     SetFocus(button);
     if (!second || !button || init_count != 2 || EnableWindow(button, 0) ||
         !IsDialogMessageA(second, enter) || default_commands || !EnableWindow(button, 1) ||
-        !IsDialogMessageW(second, enter) || default_commands != 1 || !DestroyWindow(second) ||
-        destroy_count != 2 || IsDialogMessageW(second, enter))
+        !IsDialogMessageW(second, enter) || default_commands != 1)
+        return 51;
+    // A named modeless popup leaves its owner enabled and dies with it.
+    u32 popup = CreateDialogParamW(loaded, L"DETAILSPANEL", second, on_dialog, 456);
+    if (!popup || init_count != 3 || !GetDlgItem(popup, 4) ||
+        GetDlgItem(popup, 10) == GetDlgItem(second, 10))
+        return 59;
+    if (GetWindowLongW(popup, -8) != second || !IsWindowEnabled(second))
+        return 60;
+    if (!DestroyWindow(second) || destroy_count != 3 || IsDialogMessageW(second, enter))
         return 51;
     return 34;
 }
