@@ -242,15 +242,7 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
         return u32::MAX;
     }
     if crate::task::users::add_user(username, password, uid, gid, fullname, homedir) {
-        // Create home directory
-        let _ = crate::fs::vfs::mkdir(homedir);
-        let docs = alloc::format!("{}/Documents", homedir);
-        let _ = crate::fs::vfs::mkdir(&docs);
-
-        // Set ownership on home directory
-        let _ = crate::fs::vfs::set_owner(&docs, uid, gid);
-        let _ = crate::fs::vfs::set_owner(homedir, uid, gid);
-        let _ = crate::fs::vfs::set_mode(homedir, 0xFF0); // owner+group full, others none
+        crate::task::users::make_home(homedir, uid, gid);
 
         crate::serial_verbose_println!(
             "  ADDUSER: Created user '{}' uid={} gid={} home={}",
