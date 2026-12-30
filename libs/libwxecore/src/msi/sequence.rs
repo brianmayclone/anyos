@@ -267,7 +267,7 @@ pub(super) fn given_condition(
     condition(text, &props)
 }
 
-fn condition(s: &str, props: &Props) -> Option<bool> {
+pub(super) fn condition(s: &str, props: &Props) -> Option<bool> {
     if s.trim().is_empty() {
         return Some(true);
     }

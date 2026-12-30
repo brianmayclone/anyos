@@ -16,10 +16,13 @@ costed=0
 case ${3:-} in
     --scheduled-continue|--scheduled-inputs) scheduled_type=321 ;;
     --scheduled-ignore) scheduled_type=65 ;;
-    --scheduled-cost|--scheduled-pair|--scheduled-condition) scheduled_type=65; costed=1 ;;
+    --scheduled-cost|--scheduled-pair|--scheduled-condition|--scheduled-condition-tie) scheduled_type=65; costed=1 ;;
 esac
 if [[ ${3:-} == --first-continue || $scheduled_type != 1 ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
+fi
+if [[ ${3:-} == --scheduled-condition-tie ]]; then
+    probe_flags+=(-DWXE_TEST_REMOVE_TIE)
 fi
 if (( costed )); then
     probe_flags+=(-DWXE_TEST_COSTED)
@@ -83,8 +86,11 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         client_flags+=(-DWXE_SCHEDULED_PRODUCT)
     fi
     verify_condition=
-    if [[ $3 == --scheduled-condition ]]; then
+    if [[ $3 == --scheduled-condition || $3 == --scheduled-condition-tie ]]; then
         client_flags+=(-DWXE_SCHEDULED_CONDITION)
+        if [[ $3 == --scheduled-condition-tie ]]; then
+            client_flags+=(-DWXE_TEST_REMOVE_TIE)
+        fi
         verify_condition='Flag = 7 AND NOT SKIP_VERIFY'
     fi
     printf 'core\n' >hello.txt
@@ -142,6 +148,10 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
             if [[ $3 == --scheduled-pair ]]; then
                 printf 'AdvanceFlag\t65\tProbe\tAdvanceFlag\t\r\n' >>CustomAction.idt
                 printf 'AdvanceFlag\t\t1002\r\n' >>InstallExecuteSequence.idt
+            fi
+            if [[ $3 == --scheduled-condition-tie ]]; then
+                printf 'RemoveFlag\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
+                printf 'RemoveFlag\tREMOVE="ALL" And Not PATCH\t1003\r\n' >>InstallExecuteSequence.idt
             fi
             if [[ $3 == --scheduled-continue ]]; then
                 # Only SetFlag runs at 31. Running the tied action would cancel the install.

@@ -55,6 +55,11 @@ __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
     if (MsiGetPropertyW(session, L"PrimaryVolumeSpaceRequired", complete, &n) ||
         n != 1 || complete[0] != expected) return 1603;
 #endif
+#ifdef WXE_TEST_REMOVE_TIE
+    n = 4;
+    if (MsiGetPropertyW(session, L"CHANGE_REMOVE", complete, &n)) return 1603;
+    if (n && MsiSetPropertyW(session, L"REMOVE", L"ALL")) return 1603;
+#endif
 #ifdef WXE_TEST_INPUTS
     if (!folder_input(session, L"SystemFolder.11111111_1111_1111_1111_111111111111", L"C:\\Windows\\SysWOW64\\") ||
         !folder_input(session, L"System64Folder.22222222_2222_2222_2222_222222222222", L"C:\\Windows\\System32\\"))

@@ -432,6 +432,7 @@ pub(super) fn after_commit<'a>(db: &'a Streams) -> Option<Vec<&'a str>> {
 pub(super) struct Live<'a> {
     pub name: &'a str,
     pub condition: Option<&'a str>,
+    pub require_no_remove: bool,
 }
 
 /// Standard actions that only add operations to the script. Nothing of it
@@ -526,8 +527,9 @@ fn live_steps<'a>(
     let mut touched = steps[..start].iter().any(|s| is_dll(s) && done.contains(&s.name));
     let cost = at("CostFinalize");
     let groups = continue_group::orders(db, &pool, table, &actions, &steps)?;
+    if conditional_tail::conflict(&steps, &groups, options) { return None; }
     let last = if let Some(cost) = first {
-        conditional_tail::extend(&steps[..end], &actions, cost, last, is_dll, known)
+        conditional_tail::extend(&steps[..end], &actions, cost, last, &groups, known)
     } else { last };
     let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
@@ -572,7 +574,7 @@ fn live_steps<'a>(
         if done.contains(&step.name) {
             continue;
         }
-        let live = Live { name: step.name, condition: active.is_none().then_some(step.condition) };
+        let live = conditional_tail::live(step, active, &groups);
         match (step.name, action) {
             // The planner adds deferred actions to the script.
             (_, Some(&(kind, 0, _))) if kind & 1024 != 0 => (),
@@ -1125,7 +1127,7 @@ mod tests {
         };
         let db = sample("Set", "#51");
         let options = Default::default();
-        let live = |name| Live { name, condition: None };
+        let live = |name| Live { name, condition: None, require_no_remove: false };
         // The files of "After" are not there before the script runs either.
         let expected = || (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
         assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected()));

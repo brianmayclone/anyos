@@ -1,4 +1,4 @@
-//! Unconditional synchronous Continue calls after costing. These calls may
+//! Synchronous DLL calls sharing a position after costing. Continue calls may
 //! depend on earlier writes, so keep the table order from ordered_steps.
 use super::super::{lifecycle, native_image, sequence::Step};
 use super::{builtin, validate_dll, writes_script, Actions, Streams};
@@ -55,14 +55,18 @@ pub(super) fn orders(
         if group.len() < 2 || order <= cost || order >= init {
             continue;
         }
-        // Check the entire original group, including any disabled rows.
-        if !group.iter().all(|s| {
-            s.condition.is_empty()
-                && !reserved(s.name)
-                && !lifecycle::hook(s.name)
-                && !native_image::action(s.name)
-                && matches!(actions.get(s.name), Some((65, 0, _)))
-        }) {
+        // A fresh install can also have one conditional call sharing
+        // a position with an inactive peer. Validate both declarations.
+        if group
+            .iter()
+            .any(|s| reserved(s.name) || lifecycle::hook(s.name) || native_image::action(s.name))
+        {
+            continue;
+        }
+        let unconditional = group
+            .iter()
+            .all(|s| s.condition.is_empty() && matches!(actions.get(s.name), Some((65, 0, _))));
+        if !unconditional && !super::conditional_tail::pair(db, pool, actions, group) {
             continue;
         }
         count += group.len();

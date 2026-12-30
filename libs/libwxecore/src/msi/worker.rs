@@ -335,21 +335,17 @@ fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options,
 
 /// The live session evaluates a condition with what its actions have set.
 fn live_condition(text: &str, initial: &[u8]) -> Result<bool, u32> {
-    let units: Vec<u16> = text.encode_utf16().collect();
     let mut request = Vec::new();
     request.extend_from_slice(&0x5256473eu32.to_le_bytes());
-    request.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    request.extend_from_slice(&(text.encode_utf16().count() as u32).to_le_bytes());
     request.extend_from_slice(&((initial.len() / 2) as u32).to_le_bytes());
-    for unit in units {
-        request.extend_from_slice(&unit.to_le_bytes());
-    }
+    request.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     send(&request)?;
     send(initial)?;
     let mut reply = [0; 4];
     receive(&mut reply)?;
     match u32::from_le_bytes(reply) {
-        0 => Ok(false),
-        1 => Ok(true),
+        value @ 0..=1 => Ok(value == 1),
         _ => Err(BAD_PACKAGE),
     }
 }
@@ -425,6 +421,10 @@ fn run_early(
     };
     let mut known = scheduled(&changes);
     for step in late {
+        // A DLL may have changed the selection since planning the tied calls.
+        if step.require_no_remove && live_condition("REMOVE", &initial)? {
+            return Err(50);
+        }
         if let Some(text) = step.condition.filter(|text| !text.trim().is_empty()) {
             let holds = live_condition(text, &initial)?;
             initial.clear();

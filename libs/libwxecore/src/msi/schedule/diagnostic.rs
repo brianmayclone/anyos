@@ -42,7 +42,11 @@ fn steps_of_a_package() {
                 }
                 shown += 1;
                 let result = if groups.contains(&step.order) {
-                    "ordered Continue calls"
+                    if step.condition.is_empty() && other.condition.is_empty() {
+                        "ordered Continue calls"
+                    } else {
+                        "one inactive DLL on fresh install"
+                    }
                 } else if recognized.contains(&step.order) {
                     "module inputs"
                 } else if disabled_dll(actions, step) || disabled_dll(actions, other) {

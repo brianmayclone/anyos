@@ -402,7 +402,17 @@ and the client removes it again.
 The planner extends a known synchronous DLL call only over adjacent
 conditional synchronous DLLs with unique positions between `CostFinalize`
 and `InstallInitialize`. It stops at feature or component state selectors,
-intervening assignments and tied positions.
+intervening assignments and ambiguous ties.
+
+The `--scheduled-condition-tie` fixture adds a second synchronous DLL
+at the same position as `Verify`. Its condition is `REMOVE="ALL" And Not
+PATCH`. An empty removal selection alone rules out this call on a fresh
+install. Both declarations are validated. The transaction keeps both
+rows, and the live plan checks the remaining condition regardless of
+the order of the two rows. A package-defined removal property prevents
+this inference. If the preceding DLL sets `REMOVE=ALL`, WXE returns 50
+before dispatching either tied call. The fixture uses a cancelling DLL
+for the removal row so an unexpected call would fail a success case.
 
 Use `--scheduled-product` with that layout to run the standard
 `ValidateProductID` action between SetFlag and Verify. With no product
