@@ -227,6 +227,10 @@ fn rich_programs_translate_and_fit_one_submission() {
         let (_, samplers) = tgsi::sampler_uniforms(&f);
         assert!(samplers <= 8, "{name}");
         let code = tgsi::compile(&f, false, samplers as u32, 0);
+        if name == "sprays" {
+            // An unsupported exp() lowers to zero and hides even nearby leaves in fog.
+            assert!(code.contains("POW "), "missing distance falloff on branches");
+        }
         let bytes = 32 + 6 * 4 + (code.len() + 1).next_multiple_of(4);
         println!("{name}: {bytes} bytes, {} registers", f.num_regs);
         assert!(bytes <= 64 * 1024, "{name} requires {bytes} bytes");

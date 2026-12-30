@@ -181,7 +181,7 @@ void main() {
     float warm = 0.0;
 ", lamp!("uLamp0"), lamp!("uLamp1"), "
     rgb += pigment * warm * vec3(1.0, 0.46, 0.15);
-    float mist = 1.0 - exp(-range * range * uFog.x * clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0));
+    float mist = 1.0 - pow(0.36788, range * range * uFog.x * clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0));
     mist = max(mist, clamp((range / uFog.y - 0.8) * 5.0, 0.0, 1.0));
     gl_FragColor = vec4(mix(rgb, uFogColor + uGlow * glow, mist), 1.0);
 }
