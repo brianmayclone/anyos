@@ -39,6 +39,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Windows programs
 
 - 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).
+- Closing a window preserves the font selected in an independent 32-bit Windows screen DC (#2945).
 - Windows shortcuts saved directly in the Start Menu now appear in Applications alongside those in Programs (#2298).
 - Windows programs measuring text in the built-in proportional font now get the same line height before and after opening their first window (#309).
 - 64-bit Windows programs can redirect error messages to a file and keep writing after closing the original file handle.

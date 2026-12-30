@@ -15,6 +15,9 @@ API int DialogBoxIndirectParamA(U, const uint16_t *, U, Proc, U);
 API int DialogBoxIndirectParamW(U, const uint16_t *, U, Proc, U);
 API U GetDlgItem(U, int);
 API U SendMessageW(U, U, U, U);
+API U GetDC(U);
+API int ReleaseDC(U, U);
+API U GetCurrentObject(U, U);
 API U CreateCompatibleDC(U);
 API int DeleteDC(U);
 API U SelectObject(U, U);
@@ -207,6 +210,19 @@ void mainCRTStartup(void) {
     if (!GetObjectW(font, sizeof info, &info)) ExitProcess(95);
     if (SelectObject(dc, old) != font || GetObjectW(font, sizeof info, &info) || !DeleteDC(dc))
         ExitProcess(96);
+    // A screen DC can borrow the dialog surface, but belongs to the caller.
+    extra = CreateDialogIndirectParamW(instance, extended, 0, empty_proc, 0);
+    if (!extra) ExitProcess(104);
+    font = SendMessageW(extra, 0x31, 0, 0);
+    U screen = GetDC(0), local = GetDC(extra);
+    if (!screen || !local || screen == local || !font) ExitProcess(105);
+    old = SelectObject(screen, font);
+    if (!old || GetCurrentObject(screen, 6) != font || !GetCurrentObject(local, 6)) ExitProcess(106);
+    if (!DestroyWindow(extra)) ExitProcess(107);
+    if (GetCurrentObject(local, 6)) ExitProcess(108);
+    if (GetCurrentObject(screen, 6) != font) ExitProcess(109);
+    if (!GetObjectW(font, sizeof info, &info)) ExitProcess(110);
+    if (!ReleaseDC(0, screen) || GetObjectW(font, sizeof info, &info)) ExitProcess(111);
     // A synchronous WM_SETFONT can end the dialog before WM_INITDIALOG.
     wc[2] = (U)close_on_font;
     wc[10] = (U)L"FontChild";

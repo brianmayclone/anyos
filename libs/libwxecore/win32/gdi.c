@@ -1038,9 +1038,14 @@ void wxe_release_window_dc(u32 hwnd) {
     for (unsigned i = 0; i < FONT_SLOTS; i++)
         if (selected[i].hwnd == hwnd)
             selected[i].hwnd = selected[i].font = 0;
-    for (unsigned i = 0; i < 32; i++)
-        if (contexts[i].tid == current_tid() && !contexts[i].bitmap && contexts[i].surface == hwnd)
-            contexts[i] = (Context){0};
+    for (unsigned i = 0; i < 32; i++) {
+        Context *d = &contexts[i];
+        if (d->tid != current_tid() || d->bitmap || d->surface != hwnd) continue;
+        // GetDC(NULL) borrows the current surface. Return it to the same
+        // state as before the first window without losing selected objects.
+        if (!d->owner) d->surface = UINT32_MAX;
+        else *d = (Context){0};
+    }
     collect_dialog_fonts();
     leave_dc();
 }
