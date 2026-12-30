@@ -1645,7 +1645,7 @@ fn finish_package(
         }
         if !mark_installed(config, info, rootfs, files, manifest) {
             progress.finish();
-            println!("lxe apt: could not record the installation of {}", info.package);
+            println!("lxe apt: failed to record the installation of {}", info.package);
             return false;
         }
         progress.package_done(files);
