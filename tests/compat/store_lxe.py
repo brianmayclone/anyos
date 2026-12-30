@@ -9,7 +9,7 @@ The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
 The calc, xboard, gimp, mousepad, teams-web and godot variants require a preloaded LXE base with Pillow on the host.
 The offline variant loses the network while LXE is set up.
-The icon-retry and debian-retry variants need Pillow and an empty personal Store cache.
+The icon-retry, android-retry and debian-retry variants need Pillow and an empty personal Store cache.
 For debian-retry use an image without preloaded AppStream icons.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
@@ -27,6 +27,7 @@ from run import check
 
 # Programs found by their name, with the Debian package that has them.
 SEARCHED = {"gimp": b"gimp", "godot": b"godot3", "mousepad": b"mousepad"}
+ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "android-retry": "wechange"}
 DETAIL_ACTION = (896, 167)
 
 
@@ -62,13 +63,18 @@ def cancel_local_setup(guest, click):
     print("PASS local setup cancelled and file picker reopened")
 
 
-def icon_retry(guest, click, mouse, debian):
+def icon_retry(guest, click, mouse, variant):
     """Reconnect without changing the open result or clicking Refresh."""
     from PIL import Image
 
     # The yellow Mousepad pencil comes from AppStream, the blue Teams
-    # symbol from the separate vendor download.
-    query = "mousepad" if debian else "microsoft teams"
+    # symbol from the vendor. WECHANGE has only a German F-Droid icon.
+    query = ICON_QUERIES[variant]
+    if variant == "android-retry":
+        catalog = Path(__file__).resolve().parents[2] / "apps/store/android-icons.tsv"
+        rows = [line.split("\t") for line in catalog.read_text().splitlines()
+                if line.startswith("com.kolloware.wechange\t")]
+        check(len(rows) == 1 and "/de-DE/" in rows[0][1], "expected only a German icon")
 
     def capture(name):
         guest.screenshot(name)
@@ -76,7 +82,12 @@ def icon_retry(guest, click, mouse, debian):
             icon = image.crop((248, 186, 296, 234)).convert("RGB")
             title = image.crop((305, 184, 485, 229)).convert("RGB")
             data = icon.get_flattened_data() if hasattr(icon, "get_flattened_data") else icon.getdata()
-            if debian:
+            if variant == "android-retry":
+                # Dark violet WE lettering on a white square.
+                colored = sum(b > r + 15 and r > g + 5 and b < 150 for r, g, b in data)
+                if colored > 150:
+                    check(sum(min(rgb) > 245 for rgb in data) > 1200, "missing white icon background")
+            elif variant == "debian-retry":
                 colored = sum(r > 190 and g > 155 and b < 110 for r, g, b in data)
             else:
                 colored = sum(b > r + 40 and b > g + 25 for r, g, b in data)
@@ -204,7 +215,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", "teams-web", "icon-retry", "debian-retry", *SEARCHED), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", "teams-web", *ICON_QUERIES, *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -256,7 +267,7 @@ def main():
                     # Longer than the old 230-byte limit with the Downloads path.
                     guest.enter("echo fixture > $HOME/Downloads/" + "x" * 216 + ".deb")
                     time.sleep(1)
-                if args.package in ("icon-retry", "debian-retry"):
+                if args.package in ICON_QUERIES:
                     guest.send("set_link n0 off")
                 guest.key("alt-r")
                 guest.wait(rb"\bsize=580x64\b")
@@ -270,8 +281,8 @@ def main():
                 if local:
                     cancel_local_setup(guest, click)
                     return
-                if args.package in ("icon-retry", "debian-retry"):
-                    icon_retry(guest, click, mouse, args.package == "debian-retry")
+                if args.package in ICON_QUERIES:
+                    icon_retry(guest, click, mouse, args.package)
                     return
                 if args.package == "teams-web":
                     action = (552, 209)
