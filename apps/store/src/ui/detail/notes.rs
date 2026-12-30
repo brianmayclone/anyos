@@ -20,7 +20,12 @@ pub(super) fn notes(pkg: &apkg::PackageInfo, version: &str) -> String {
                 "gparted" => "GParted needs privileges that anyOS does not provide to this Linux app. It cannot open the partition editor.",
                 "filezilla" if version == "3.63.0-1+deb12u3" => "After an incomplete installation, FileZilla closed while loading an icon.",
                 "firefox-esr" => "Tests covered typing on a page, downloading files and reopening Firefox. Firefox reported reduced protection. Avoid sensitive accounts.",
-                "gimp" => "Tests covered opening a picture, creating a blank image and pasting a picture into a new image. Editing and export remain untested.",
+                "gimp" if version == "2.10.34-1+deb12u10" => "Drawing and saving an XCF file worked even with missing toolbar icons after an incomplete installation. Export remains untested.",
+                "mousepad" if version == "0.5.10-2" => "After an incomplete installation, the editor closed before saving.",
+                "qalculate-gtk" if version == "4.5.1-1" => "Wait for the window to finish loading before typing. After an incomplete installation, the calculator closed during startup.",
+                _ if matches!((id, version),
+                    ("geany", "1.38-1+b1") | ("inkscape", "1.2.2-2+b1")) =>
+                    "After an incomplete installation, the app closed while loading an icon. It opened after package setup finished successfully.",
                 "thunderbird" => "Account setup opened. Sending and receiving mail remain untested.",
                 "libreoffice" => "Writer saved and reopened a document. Calc saved and reopened formulas in ODS and XLSX files.",
                 "vlc" => "Local H.264 video played in a window and in full screen.",
