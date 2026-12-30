@@ -37,6 +37,8 @@ static JOB: AtomicPtr<Job> = AtomicPtr::new(core::ptr::null_mut());
 static FINISHED: AtomicBool = AtomicBool::new(false);
 /// The password prompt is open.
 static ASKING: AtomicBool = AtomicBool::new(false);
+/// Nobody agreed, so nothing was changed.
+static DECLINED: AtomicBool = AtomicBool::new(false);
 static CURRENT: AtomicU32 = AtomicU32::new(0);
 static SUCCEEDED: AtomicU32 = AtomicU32::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -45,14 +47,17 @@ fn work() {
     let job = JOB.swap(core::ptr::null_mut(), Ordering::Acquire);
     if !job.is_null() {
         let job = unsafe { Box::from_raw(job) };
-        // The approval belongs to this thread and ends with the copy.
-        let approval = shared(&job.folder).then(|| {
+        // Something new for all users. `refused` in Finder explains why the apps
+        // that are there stay. The approval belongs to this thread and ends with
+        // the copy.
+        let approval = transfers::shared_folder(&job.folder).then(|| {
             ASKING.store(true, Ordering::Relaxed);
             let answer = Action::Applications.request();
             ASKING.store(false, Ordering::Relaxed);
             answer
         });
         if matches!(approval, Some(Err(_))) {
+            DECLINED.store(true, Ordering::Relaxed);
             FINISHED.store(true, Ordering::Release);
             return;
         }
@@ -71,14 +76,6 @@ fn work() {
         }
     }
     FINISHED.store(true, Ordering::Release);
-}
-
-/// Whether something new comes to the applications of all users. `refused`
-/// in Finder explains why the ones that are there stay.
-fn shared(folder: &str) -> bool {
-    ["/Applications", "/Library"].iter().any(|root| {
-        folder.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
 }
 
 fn size(path: &str, depth: u32) -> u64 {
@@ -103,7 +100,7 @@ pub fn start(sources: Vec<String>, folder: String, moving: bool) {
     if sources.is_empty() || app().copying.is_some() {
         return;
     }
-    for flag in [&STOP, &FINISHED, &CHECKING, &ASKING] {
+    for flag in [&STOP, &FINISHED, &CHECKING, &ASKING, &DECLINED] {
         flag.store(false, Ordering::Relaxed);
     }
     for count in [&CURRENT, &SUCCEEDED] {
@@ -244,7 +241,9 @@ fn finish() {
         s.clipboard.moved(&operation.sources);
     }
     refresh_current();
-    let text = if stopped {
+    let text = if DECLINED.load(Ordering::Relaxed) {
+        String::from(i18n::t("Cancelled"))
+    } else if stopped {
         i18n::tf("{} files processed (cancelled)", &[&done])
     } else if all == 1 {
         String::from(i18n::t(match (operation.moving, done) {

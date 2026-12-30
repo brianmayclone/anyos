@@ -409,7 +409,7 @@
   "Line:": "Ligne :",
   "Previous match": "Résultat précédent",
   "Next match": "Résultat suivant",
-  "This app is there for all users. Only an administrator can change it. You can remove it in Settings or in the App Store.": "Cette app est destinée à tous les utilisateurs. Seul un administrateur peut la modifier. Vous pouvez la supprimer dans les réglages ou dans l’App Store.",
+  "This app is there for all users and stays in its place. You can remove it in Settings or in the App Store.": "Cette app est destinée à tous les utilisateurs et reste à sa place. Vous pouvez la supprimer dans les réglages ou dans l’App Store.",
   "anyOS needs this item. It cannot be deleted, moved or renamed.": "anyOS a besoin de cet élément. Il ne peut pas être supprimé, déplacé ou renommé.",
   "This cannot be undone.": "Cette action est irréversible.",
   "Delete \"{}\" permanently?": "Supprimer définitivement « {} » ?",

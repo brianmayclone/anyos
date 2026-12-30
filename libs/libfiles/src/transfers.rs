@@ -56,6 +56,13 @@ pub fn for_all_users(path: &str) -> bool {
     parts.next().is_some_and(|top| top.eq_ignore_ascii_case("Applications")) && parts.next().is_some()
 }
 
+/// A folder whose content every account gets. The disk does not tell upper from
+/// lower case, so neither does this.
+pub fn shared_folder(folder: &str) -> bool {
+    let top = folder.split('/').find(|part| !part.is_empty()).unwrap_or("");
+    ["Applications", "Library"].iter().any(|root| top.eq_ignore_ascii_case(root))
+}
+
 fn allowed(src: &str, dst: &str) -> bool {
     valid_path(src)
         && valid_path(dst)
@@ -325,6 +332,15 @@ mod tests {
         }
         for path in ["/Users/Ann", "/Applications/Game.app", "/Systems", "/Desktop/System", "/tmp/a"] {
             assert!(!protected(path), "{path}");
+        }
+    }
+    #[test]
+    fn folders_for_all_users_in_any_spelling() {
+        for path in ["/Applications", "/applications", "/APPLICATIONS/", "//Library", "/library/Fonts"] {
+            assert!(shared_folder(path), "{path}");
+        }
+        for path in ["/", "", "/Applications2", "/Libraries", "/Users/ann/Applications", "/Users/ann/Library"] {
+            assert!(!shared_folder(path), "{path}");
         }
     }
     #[test]

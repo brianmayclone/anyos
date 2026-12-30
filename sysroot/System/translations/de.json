@@ -738,7 +738,7 @@
   "Line:": "Zeile:",
   "Previous match": "Vorheriger Treffer",
   "Next match": "Nächster Treffer",
-  "This app is there for all users. Only an administrator can change it. You can remove it in Settings or in the App Store.": "Dieses Programm ist für alle Benutzer da. Nur ein Administrator kann es ändern. Entfernen lässt es sich in den Einstellungen oder im App Store.",
+  "This app is there for all users and stays in its place. You can remove it in Settings or in the App Store.": "Dieses Programm ist für alle Benutzer da und bleibt an seinem Platz. Entfernen lässt es sich in den Einstellungen oder im App Store.",
   "anyOS needs this item. It cannot be deleted, moved or renamed.": "anyOS braucht dieses Objekt. Es lässt sich nicht löschen, verschieben oder umbenennen.",
   "This cannot be undone.": "Das lässt sich nicht rückgängig machen.",
   "Delete \"{}\" permanently?": "„{}“ endgültig löschen?",
