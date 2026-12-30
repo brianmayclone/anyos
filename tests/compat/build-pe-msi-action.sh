@@ -13,6 +13,8 @@ arch=${2:-x64}
 probe_flags=(-DWXE_TEST_UI_GUARD)
 if [[ ${3:-} == --first-continue || ${3:-} == --scheduled-continue ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
+elif [[ ${3:-} == --scheduled-inputs ]]; then
+    probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET -DWXE_TEST_INPUTS)
 fi
 case $arch in
     x64) target=x86_64; machine=i386:x86-64; options=(); suffix=''; get='' ;;
@@ -55,7 +57,7 @@ if [[ ${3:-} == --first-sequence || ${3:-} == --first-continue ]]; then
     msibuild "$out/probe.msi" -i CustomAction.idt
 fi
 
-if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-continue ]]; then
+if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-continue || ${3:-} == --scheduled-inputs ]]; then
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
@@ -68,17 +70,36 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-continue ]]; then
 ' "$src/windows_msi_features.wxs" >scheduled.wxs
         wixl -o "$out/$last.msi" scheduled.wxs
         msiinfo export "$out/$last.msi" InstallExecuteSequence >InstallExecuteSequence.idt
+        if [[ $3 == --scheduled-inputs ]]; then
+            printf 'AInput\t\t31\r\nBInput\t\t31\r\n' >>InstallExecuteSequence.idt
+        fi
         printf 'SetFlag\t1\t31\r\nVerify\t\t32\r\n' >>InstallExecuteSequence.idt
-        if [[ $3 == --scheduled-continue ]]; then
-            # Only SetFlag runs at 31. Running the tied action would cancel the install.
-            printf 'Skipped\t0\t31\r\n' >>InstallExecuteSequence.idt
+        if [[ $3 == --scheduled-continue || $3 == --scheduled-inputs ]]; then
             msiinfo export "$out/$last.msi" CustomAction >original.idt
-            sed $'s/^SetFlag\t1\t/SetFlag\t321\t/' original.idt >CustomAction.idt
+            head -n 3 original.idt >CustomAction.idt
+            if [[ $3 == --scheduled-inputs ]]; then
+                printf 'AInput\t51\tSystemFolder.11111111_1111_1111_1111_111111111111\t[SystemFolder]\t\r\n' >>CustomAction.idt
+                printf 'BInput\t51\tSystem64Folder.22222222_2222_2222_2222_222222222222\t[System64Folder]\t\r\n' >>CustomAction.idt
+            fi
+            sed $'1,3d;s/^SetFlag\t1\t/SetFlag\t321\t/' original.idt >>CustomAction.idt
             grep -q $'^SetFlag\t321\t' CustomAction.idt
-            printf 'Skipped\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
+            if [[ $3 == --scheduled-continue ]]; then
+                # Only SetFlag runs at 31. Running the tied action would cancel the install.
+                printf 'Skipped\t0\t31\r\n' >>InstallExecuteSequence.idt
+                printf 'Skipped\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
+            fi
+            if [[ $3 == --scheduled-inputs ]]; then
+                # Give the call a fresh key after the inputs in the MSI string pool.
+                sed -i $'s/^SetFlag\t/RunInput\t/' CustomAction.idt InstallExecuteSequence.idt
+            fi
             msibuild "$out/$last.msi" -i CustomAction.idt
         fi
         msibuild "$out/$last.msi" -i InstallExecuteSequence.idt
+        if [[ $3 == --scheduled-inputs ]]; then
+            order=$(msiinfo export "$out/$last.msi" InstallExecuteSequence |
+                awk -F '\t' '$3 + 0 == 31 {print $1}')
+            [[ $order == $'AInput\nBInput\nRunInput' ]]
+        fi
     done
     bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features -DWXE_SCHEDULED
 fi

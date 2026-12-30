@@ -381,6 +381,15 @@ same position still fail planning, even with a disabled row between them.
 The following action reads the property set before the first DLL returned
 1602. Its own return value still controls whether installation proceeds.
 
+The `--scheduled-inputs` variant checks a merge module that copies standard
+folders into distinct module properties before one synchronous FirstSequence
+DLL call at the same sequence number. WXE preserves table order when these
+unconditional assignments precede the call and the entire group precedes
+`CostFinalize`. The supported sources are WindowsFolder and the 32-bit and
+64-bit system, program files and common files folders. The test DLL reads
+both system paths before setting its flag. Reversed rows, repeated targets
+and a second DLL at the same position remain unsupported.
+
 For a read-only check, set `WXE_TEST_STORAGES_MSI` to a local MSI and
 run the host MSI test binary with `--ignored --nocapture steps_of_a_package`.
 It reports up to 128 pairs of positive sequence rows with equal numbers.

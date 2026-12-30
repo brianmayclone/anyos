@@ -137,18 +137,78 @@ fn disabled_dll(actions: &Actions, step: &super::sequence::Step) -> bool {
         && matches!(actions.get(step.name), Some(&(kind, 0, _)) if super::sequence::immediate_dll(kind))
 }
 
+// A merge module can initialize its private copies of standard folders
+// immediately before one synchronous FirstSequence call. Use stable table
+// order only if the DLL comes last and every assignment copies its own
+// folder directly. Never reorder calls or infer dependencies from a name.
+fn module_inputs(
+    db: &Streams,
+    pool: &[&str],
+    table: &[u8],
+    actions: &Actions,
+    group: &[super::sequence::Step],
+) -> Option<bool> {
+    let Some((call, inputs)) = group.split_last() else { return Some(false) };
+    let Some(&(257 | 321, 0, row)) = actions.get(call.name) else { return Some(false) };
+    if inputs.is_empty() || inputs.len() >= 128 || builtin(call.name) || disabled_dll(actions, call) {
+        return Some(false);
+    }
+    let count = actions.len();
+    let mut keys = BTreeMap::new();
+    for step in inputs {
+        let Some(&(51, 0, r)) = actions.get(step.name) else { return Some(false) };
+        let key = *pool.get(word(table, 2 * (2 * count + r))?)?;
+        let text = *pool.get(word(table, 2 * (3 * count + r))?)?;
+        let Some(folder) = super::folders::canonical(key) else { return Some(false) };
+        // These folders are available from the live session before costing.
+        if !matches!(folder, "SystemFolder" | "System64Folder" | "ProgramFilesFolder"
+            | "ProgramFiles64Folder" | "CommonFilesFolder" | "CommonFiles64Folder" | "WindowsFolder")
+            || !step.condition.is_empty() || builtin(step.name) || key == folder
+            || text.strip_prefix('[').and_then(|v| v.strip_suffix(']')) != Some(folder)
+            || keys.insert(key, ()).is_some()
+        {
+            return Some(false);
+        }
+    }
+    validate_dll(db, pool, table, count, row)?;
+    Some(true)
+}
+
 pub(super) fn for_order<'s, 'a>(
     db: &Streams,
     pool: &[&'a str],
     steps: &'s [super::sequence::Step<'a>],
 ) -> Option<Vec<&'s super::sequence::Step<'a>>> {
-    if let Some(table) = db.get("!CustomAction") {
-        if steps.iter().any(|s| s.order > 0 && s.condition.trim() == "0") {
-            let actions = index(db, pool, table)?;
-            return Some(steps.iter().filter(|s| !disabled_dll(&actions, s)).collect());
+    let Some(table) = db.get("!CustomAction") else { return Some(steps.iter().collect()) };
+    if !steps.windows(2).any(|p| p[0].order > 0 && p[0].order == p[1].order) {
+        return Some(steps.iter().collect());
+    }
+    let actions = index(db, pool, table)?;
+    order_rows(db, pool, table, &actions, steps)
+}
+
+fn order_rows<'s, 'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    table: &[u8],
+    actions: &Actions,
+    steps: &'s [super::sequence::Step<'a>],
+) -> Option<Vec<&'s super::sequence::Step<'a>>> {
+    let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
+    let mut rows = Vec::new();
+    for group in steps.chunk_by(|a, b| a.order == b.order) {
+        let order = group[0].order;
+        if group.len() > 1 && order > 0 && cost.is_some_and(|c| order < c.order)
+            && module_inputs(db, pool, table, actions, group)?
+        {
+            // Only the comparison view collapses the group. The dispatcher
+            // and the transaction validator still receive every original row.
+            rows.push(group.last()?);
+        } else {
+            rows.extend(group.iter().filter(|s| !disabled_dll(actions, s)));
         }
     }
-    Some(steps.iter().collect())
+    Some(rows)
 }
 
 fn validate_dll(db: &Streams, pool: &[&str], table: &[u8], count: usize, row: usize) -> Option<()> {
@@ -280,7 +340,7 @@ pub(super) fn cost_prefix<'a>(
     let boundary = steps.partition_point(|s| s.order <= steps[end].order);
     if start >= end
         || !matches!(actions.get(last_early), Some(&(kind, 0, _)) if prefix_dll(kind))
-        || for_order(db, &pool, &steps[..boundary])?
+        || order_rows(db, &pool, table, &actions, &steps[..boundary])?
             .windows(2)
             .any(|p| p[0].order > 0 && p[0].order == p[1].order)
     {
@@ -462,7 +522,25 @@ fn live_steps<'a>(
     let (mut plan, mut names) = (Vec::new(), Vec::new());
     // Whether a DLL action may have changed any property.
     let mut touched = steps[..start].iter().any(|s| is_dll(s) && done.contains(&s.name));
+    let cost = at("CostFinalize");
+    let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
+        if i < completed { continue; }
+        // A later live call must not replay an earlier, fully dispatched
+        // group. Partial completion is still subject to the normal checks.
+        if cost.is_some_and(|end| i < end) && step.order > 0
+            && (i == 0 || steps[i - 1].order != step.order)
+            && steps.get(i + 1).is_some_and(|s| s.order == step.order)
+        {
+            let end = steps.partition_point(|s| s.order <= step.order);
+            let group = &steps[i..end];
+            if group.iter().all(|s| done.contains(&s.name))
+                && module_inputs(db, &pool, table, &actions, group)?
+            {
+                completed = end;
+                continue;
+            }
+        }
         if step.order <= 0 || super::native_image::action(step.name) {
             continue;
         }
@@ -634,14 +712,12 @@ pub(super) fn early_for<'a>(
     // No action may be dispatched while its order relative to costing
     // or another prefix action is ambiguous, including at the boundary.
     // Assignments that do not depend on each other have no order to lose.
-    for (i, step) in ordered[..=last].iter().enumerate() {
-        if step.order <= 0 {
-            continue;
-        }
-        for other in ordered[i + 1..].iter().take_while(|s| s.order == step.order) {
-            if !disabled_dll(&actions, step) && !disabled_dll(&actions, other)
-                && !independent(&pool, table, &actions, step, other)?
-            {
+    let rows = order_rows(db, &pool, table, &actions, &ordered)?;
+    for (i, step) in rows.iter().enumerate() {
+        if step.order > ordered[last].order { break; }
+        if step.order <= 0 { continue; }
+        for other in rows[i + 1..].iter().take_while(|s| s.order == step.order) {
+            if !independent(&pool, table, &actions, step, other)? {
                 return None;
             }
         }
@@ -734,6 +810,69 @@ mod tests {
         db.insert("!_StringPool".into(), pool);
         db.insert("!_StringData".into(), data);
         db
+    }
+
+    #[test]
+    fn module_inputs_are_not_replayed_by_a_later_live_call() {
+        let package = |source: &str, active: &str| sample(&[
+            ("Property", &[&["ProductCode"], &["{11111111-2222-3333-4444-555555555555}"]]),
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Alias", "Call", "Later"], &["#51", "#321", "#1"],
+                &["SystemFolder.11111111_1111_1111_1111_111111111111", source, "Lib"],
+                &["[SystemFolder]", "Entry", "Next"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Alias", "Call", "CostFinalize", "Later"], &["", active, "", ""],
+                &["#31", "#31", "#1000", "#1100"],
+            ]),
+        ]);
+        let db = package("Lib", "1");
+        let done = early(&db).unwrap();
+        assert_eq!(done, ["Alias", "Call"]);
+        let live = |done: &[&str]| live_steps(&db, &Default::default(), done, &|_| Some(true), true);
+        let (plan, names) = live(&done).unwrap();
+        assert_eq!(names, ["Later"]);
+        assert_eq!(plan.iter().map(|s| s.name).collect::<Vec<_>>(), ["CostFinalize", "Later"]);
+        assert!(live(&["Alias"]).is_none());
+        let disabled = package("Missing", "0");
+        let pool = strings(&disabled).unwrap();
+        assert!(super::super::sequence::steps(&disabled, &pool, &Default::default()).is_some());
+        assert!(early(&package("Missing", "1")).is_none());
+    }
+
+    #[test]
+    fn module_inputs_preserve_table_order_before_one_call() {
+        let first = "SystemFolder.11111111_1111_1111_1111_111111111111";
+        let second = "System64Folder.22222222_2222_2222_2222_222222222222";
+        let package = |names: [&str; 4], key: &str, value: &str, kind: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["A", "B", "Run"], &["#51", "#51", kind], &[first, key, "Lib"],
+                &["[SystemFolder]", value, "Entry"], &["", "", "", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &names, &["", "", "", ""], &["#31", "#31", "#31", "#1000"],
+            ]),
+        ]);
+        let order = ["B", "A", "Run", "CostFinalize"];
+        let value = "[System64Folder]";
+        let db = package(order, second, value, "#321");
+        assert_eq!(early(&db).unwrap(), ["B", "A", "Run"]);
+        let pool = strings(&db).unwrap();
+        let plan = super::super::sequence::steps(&db, &pool, &Default::default()).unwrap();
+        assert_eq!(plan.iter().map(|s| s.name).collect::<Vec<_>>(), order);
+        for bad in [
+            package(["Run", "A", "B", "CostFinalize"], second, value, "#321"),
+            package(order, first, "[SystemFolder]", "#321"),
+            package(order, second, "[SystemFolder]", "#321"),
+            package(order, "System64Folder", value, "#321"),
+            package(order, second, value, "#193"),
+            package(order, second, value, "#1"),
+        ] {
+            assert!(early(&bad).is_none());
+            assert!(super::super::sequence::steps(&bad, &strings(&bad).unwrap(), &Default::default()).is_none());
+        }
     }
 
     #[test]
@@ -1230,6 +1369,15 @@ mod tests {
         std::println!("index {:?}", actions.is_some());
         std::println!("steps {:?}", steps.is_some());
         if let (Some(actions), Some(steps)) = (&actions, &steps) {
+            let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
+            let mut recognized = Vec::new();
+            for group in steps.chunk_by(|a, b| a.order == b.order) {
+                if group.len() > 1 && group[0].order > 0 && cost.is_some_and(|c| group[0].order < c.order)
+                    && module_inputs(&db, &pool, table, actions, group) == Some(true)
+                {
+                    recognized.push(group[0].order);
+                }
+            }
             // Bound diagnostic output even when every row shares one number.
             let mut shown = 0;
             'groups: for (i, step) in steps.iter().enumerate() {
@@ -1243,7 +1391,9 @@ mod tests {
                         break 'groups;
                     }
                     shown += 1;
-                    let result = if disabled_dll(actions, step) || disabled_dll(actions, other) {
+                    let result = if recognized.contains(&step.order) {
+                        "module inputs"
+                    } else if disabled_dll(actions, step) || disabled_dll(actions, other) {
                         "disabled"
                     } else {
                         match independent(&pool, table, actions, step, other) {

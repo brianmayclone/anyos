@@ -5,6 +5,16 @@ __declspec(dllimport) unsigned __stdcall MsiGetPropertyW(unsigned, const uint16_
 #ifdef WXE_TEST_UI_GUARD
 __declspec(dllimport) unsigned __stdcall MsiSetExternalUIRecord(void *, unsigned, void *, void *);
 #endif
+#ifdef WXE_TEST_INPUTS
+static int folder_input(unsigned session, const uint16_t *name, const uint16_t *expected) {
+    uint16_t path[260];
+    unsigned n = 260;
+    if (MsiGetPropertyW(session, name, path, &n) || !n || n >= 260) return 0;
+    for (unsigned i = 0; i <= n; ++i)
+        if (path[i] != expected[i] || (!expected[i] && i != n)) return 0;
+    return path[n] == 0;
+}
+#endif
 __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
 #ifdef WXE_TEST_UI_GUARD
     if (MsiSetExternalUIRecord(0, 0, 0, 0) != 120)
@@ -14,6 +24,11 @@ __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
     unsigned n = 4;
     if (MsiGetPropertyW(session, L"Seed", seed, &n) || n != 1 || seed[0] != '3')
         return 1603;
+#ifdef WXE_TEST_INPUTS
+    if (!folder_input(session, L"SystemFolder.11111111_1111_1111_1111_111111111111", L"C:\\Windows\\SysWOW64\\") ||
+        !folder_input(session, L"System64Folder.22222222_2222_2222_2222_222222222222", L"C:\\Windows\\System32\\"))
+        return 1603;
+#endif
 #ifdef WXE_TEST_CANCEL_AFTER_SET
     // The client must see the property even when Continue hides cancellation.
     if (MsiSetPropertyW(session, L"Flag", L"7")) return 1603;
