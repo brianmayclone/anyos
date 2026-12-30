@@ -42,6 +42,8 @@ pub(crate) fn plain(mime: &str) -> bool {
 
 fn shown(mime: &str) -> bool {
     match mime {
+        // Apple installer packages can contain binary XAR data despite the +xml suffix.
+        "application/vnd.apple.installer+xml" => false,
         "text/csv" | "text/calendar" | "text/vcard" | "text/x-vcard" | "text/rtf" => false,
         "text/html" | "text/xml" | "application/xhtml+xml" | "application/xml" | "video/mp4" | "video/webm" => true,
         _ => plain(mime) || picture(mime) || mime.ends_with("+xml"),
@@ -366,6 +368,17 @@ mod tests {
         assert!(!error_document(503, &mime, b""));
         assert!(!error_document(302, &mime, b"redirect"));
         assert!(!error_document(600, &mime, b"unknown"));
+    }
+
+    #[test]
+    fn installer_packages_are_downloads_despite_the_xml_suffix() {
+        let headers = "Content-Type: Application/Vnd.Apple.Installer+XML; charset=binary";
+        assert_eq!(verdict(200, headers), Verdict::Save);
+        assert_eq!(verdict(404, headers), Verdict::Show);
+        assert_eq!(file_name(headers, "/base/R-4.6.2-arm64.pkg", ""), "R-4.6.2-arm64.pkg");
+        for kind in ["application/xml", "application/rss+xml", "application/atom+xml", "image/svg+xml"] {
+            assert_eq!(verdict(200, &format!("Content-Type: {kind}")), Verdict::Show);
+        }
     }
 
     #[test]

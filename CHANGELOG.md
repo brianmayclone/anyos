@@ -79,6 +79,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Surf
 
+- Surf offers Mac installer packages for download when the server labels them as Apple installer XML.
 - Surf keeps waiting pages such as “Just a moment…” out of start page tiles and preserves pinned sites and custom names.
 - Surf processes large initial sets of CSS variables faster.
 - When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
