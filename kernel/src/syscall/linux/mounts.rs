@@ -327,14 +327,7 @@ fn blocked_device(flags: u64, source: &str) -> bool {
 /// Consult only the calling LXE namespace. Neither the system mount table
 /// nor a second LXE namespace can see these attachments.
 pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
-    match namespace_mount(path) {
-        Some(route) => Some(user_folders::behind(route)),
-        None if !scheduler::current_thread_abi().is_linux() => None,
-        None => {
-            let root = current_linux_rootfs();
-            user_folders::route(&root, path.strip_prefix(root.as_str())?)
-        }
-    }
+    user_folders::mounted(path, namespace_mount(path))
 }
 
 fn namespace_mount(path: &str) -> Option<tmpfs::Route> {

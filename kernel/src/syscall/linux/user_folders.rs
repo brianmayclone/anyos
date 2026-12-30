@@ -89,6 +89,18 @@ pub(super) fn listed(folder: &str, name: &str) -> bool {
     visible(&if rest.is_empty() { String::from(name) } else { format!("{rest}/{name}") })
 }
 
+/// The way to a native name of the caller. `private` is that of its own mounts.
+pub(super) fn mounted(path: &str, private: Option<Route>) -> Option<Route> {
+    if private.is_some() {
+        return private.map(behind);
+    }
+    if !crate::task::scheduler::current_thread_abi().is_linux() {
+        return None;
+    }
+    let root = current_linux_rootfs();
+    route(&root, path.strip_prefix(root.as_str())?)
+}
+
 fn main_root(root: &str) -> bool {
     root == LXE_ROOTFS
 }
