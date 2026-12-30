@@ -33,6 +33,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 - Age of Empires III plays with sound again. It needs parts of DirectShow for its MP3 music that were missing, and ended while it loaded when there was a sound card (#2830).
 - 64-bit games with Direct3D 9 draw on the graphics card. Until now they got a stand-in without shaders, and Star Wars: Empire at War ended with a message that there is no usable card (#2832)
+- 32-bit setup programs that also install a 64-bit library put it into the right folder. OpenAL overwrote its own 32-bit library, so iBomber Defense did not start (#2833)
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.

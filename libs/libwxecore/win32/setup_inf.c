@@ -52,8 +52,7 @@ typedef struct { const char *target, *source; u32 error, flags; } FilePathsA;
 int __stdcall SetupIterateCabinetW(const u16 *, u32, QueueCallback, void *);
 
 #ifdef _M_IX86
-// Wow64DisableWow64FsRedirection is active on this thread.
-#define INF_NATIVE (*(u32 *)PTR(teb() + 0x850))
+#define INF_NATIVE NATIVE_FOLDER
 #else
 #define INF_NATIVE 1
 #endif
@@ -672,7 +671,7 @@ int WIN(SetupDiSetDeviceRegistryPropertyA, 20)
 
 #ifdef _M_IX86
 // File paths are never redirected for 32-bit programs, except for modules.
-// The per-thread switch selects what "the system directory" of an INF means.
+// The per-thread switch selects what "the system directory" means, also of an INF.
 int WIN(Wow64DisableWow64FsRedirection, 4) Wow64DisableWow64FsRedirection(u32 *old) {
     if (!old) return inf_fail(87);
     *old = INF_NATIVE;
