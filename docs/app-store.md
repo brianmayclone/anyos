@@ -456,7 +456,11 @@ python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --packa
 The two cancellation checks use an empty Downloads folder and a dummy
 file with a long name. They decline the first LXE request, then check
 that retrying opens the file picker before a second LXE invocation.
-They stop before installing Minecraft Launcher or Google Chrome.
+Add `--install-dependencies` to either command for the online test. It
+approves LXE setup and Debian dependencies together, checks that the last
+requested dependency was installed, then declines the separate local file
+request and checks the picker again. Both variants stop before installing
+Minecraft Launcher or Google Chrome.
 
 To check two pending updates for one app, use a disposable overlay with a
 fresh personal account and no personal Android catalog. Copy the Logseq row

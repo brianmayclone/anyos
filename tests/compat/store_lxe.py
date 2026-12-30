@@ -3,7 +3,8 @@
 
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
-The local-cancel and chrome-cancel variants run offline on a clean image with empty Downloads.
+The local-cancel and chrome-cancel variants need a clean image with empty Downloads.
+They run offline unless --install-dependencies is set.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
@@ -32,8 +33,8 @@ ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "an
 DETAIL_ACTION = (896, 167)
 
 
-def cancel_local_setup(guest, click, query):
-    """Exercise the real file picker and decline before any package is read."""
+def cancel_local_setup(guest, click, query, install_dependencies):
+    """Exercise the real file picker and decline before the local file is read."""
     click(125, 105)
     guest.text(query)
     time.sleep(1)
@@ -49,6 +50,19 @@ def cancel_local_setup(guest, click, query):
     tid = re.search(launch, guest.wait(launch, 20))[1]
     time.sleep(3)
     guest.screenshot("request")
+    if install_dependencies:
+        click(620, 505)
+        end = rb"lxe exit: tid=" + tid + rb" parent=\d+ code=(\d+) "
+        result = guest.wait(end, 900)
+        check(re.search(end, result)[1] == b"0", "dependency installation failed")
+        _, step, packages = result.partition(b"LXE-PROGRESS next 0 0")
+        check(step, "expected first-time LXE setup")
+        # A dependency beyond the old command length limit in each list.
+        tail = b"xdg-utils" if query == "google chrome" else b"mesa-vulkan-drivers"
+        check(b"Setting up " + tail + b" " in packages, "missing final dependency")
+        tid = re.search(launch, guest.wait(launch, 20))[1]
+        time.sleep(2)
+        guest.screenshot("local")
     guest.key("esc")
     guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
     guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
@@ -60,8 +74,9 @@ def cancel_local_setup(guest, click, query):
     guest.wait(rb"first_present tid=\d+ win=\d+ size=784x494", 10)
     guest.screenshot("retry")
     guest.key("esc")
-    check(len(re.findall(launch, guest.log.read_bytes())) == 1, "unexpected second LXE invocation")
-    print(f"PASS {query} setup cancelled and file picker reopened")
+    expected = 2 if install_dependencies else 1
+    check(len(re.findall(launch, guest.log.read_bytes())) == expected, "unexpected LXE invocation count")
+    print(f"PASS {query} cancelled after {expected} LXE invocation(s), file picker reopened")
 
 
 def icon_retry(guest, click, mouse, variant):
@@ -218,11 +233,15 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "teams-web", *LOCAL_QUERIES, *ICON_QUERIES, *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
+    parser.add_argument("--install-dependencies", action="store_true",
+                        help="Set up LXE and dependencies online before declining the local package")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--nvme", action="store_true", help="use an NVMe disk, as most PCs have, instead of SATA")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.install_dependencies and args.package not in LOCAL_QUERIES:
+        parser.error("--install-dependencies requires local-cancel or chrome-cancel")
     if args.output is None:
         args.output = Path(tempfile.mkdtemp(prefix="store-lxe-", dir="build"))
     else:
@@ -233,7 +252,7 @@ def main():
         local = args.package in LOCAL_QUERIES
         if local:
             args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
-        with boot(args, args.image, fresh=True, online=not local, qmp=qmp, standard_user=True) as guest:
+        with boot(args, args.image, fresh=True, online=not local or args.install_dependencies, qmp=qmp, standard_user=True) as guest:
             with pointer(guest, qmp) as mouse:
                 def click(x, y):
                     mouse((x, y), "left-down", "left-up")
@@ -280,7 +299,7 @@ def main():
                 guest.wait(rb"first_present tid=.*size=964x\d+")
                 time.sleep(1)
                 if local:
-                    cancel_local_setup(guest, click, LOCAL_QUERIES[args.package])
+                    cancel_local_setup(guest, click, LOCAL_QUERIES[args.package], args.install_dependencies)
                     return
                 if args.package in ICON_QUERIES:
                     icon_retry(guest, click, mouse, args.package)
