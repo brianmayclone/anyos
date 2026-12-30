@@ -293,6 +293,10 @@ bash tests/compat/build-pe-msi-session.sh game/test32.exe game/test64.exe -DWXE_
 
 The installation worker runs with the caller's identity and receives package
 bytes or a product code and bounded UTF-16 installation properties over pipes.
+Native pipe helpers reserve descriptor 2 as a local terminal (#3010).
+The two protocol pipes occupy descriptors 0 and 1. Opening a package
+or scratch file must leave the diagnostic channel intact. With verbose
+serial output enabled, look for worker messages in the guest log.
 The worker sends a single status word for completed installs, removals and
 errors. The caller closes its request writer and reads for the end of the
 reply pipe before returning that status (#2992). An interrupted exchange
@@ -1529,6 +1533,14 @@ six keys with embedded `@`. On the same replacement kernel, WXE
 CostFinalize failure. The installer exited with 1620 without a recorded
 action failure. Three denied writes of 67, 68 and 37 bytes leave the
 worker output unresolved. This run does not establish installation.
+
+Repeating the last System32 run with the stderr reservation (#3010)
+and the same diagnostic WXE produced two snapshot lines after 18 replies.
+Both reported `slot=2 override=missing`, at positions 848 and 3148.
+The next message was `pre-cost actions completed`. The three denied
+writes disappeared and the process still exited with 1620. The snapshot
+describes the returned overrides. It does not identify which subsequent
+planning check rejected the package.
 
 ### Inno Setup launcher timing (#2703)
 

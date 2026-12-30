@@ -736,6 +736,10 @@ impl InheritedFiles {
             let mut files = FdTable::new();
             files.entries[0] = reader;
             files.entries[1] = writer;
+            // Reserve stderr locally so the first worker file cannot receive diagnostics.
+            if !files.alloc_at(2, FdKind::Tty) {
+                return None;
+            }
             Some(files)
         })
     }
