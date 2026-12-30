@@ -7,7 +7,7 @@ Only the local test server is reachable. The guest receives the file in Surf.
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from guest_navigation import capture, check, pointer
@@ -23,9 +23,13 @@ class Site(BaseHTTPRequestHandler):
             <style>body{margin:0} a{display:block;height:140px;background:#ddebfa}
             a+a{background:#e5f6de}</style>
             <a href="/behind">Link behind the list</a>
-            <a href="/sample.txt">Download</a>"""
+            <a href="/sample.txt">Download</a>
+            <a href="/slow" download="slow.txt">Slow file</a>"""
         elif self.path == "/sample.txt":
             data = b"Local download test"
+        elif self.path == "/slow":
+            self.server.release.wait(60)
+            return
         else:
             return self.send_error(404)
         self.send_response(200)
@@ -66,23 +70,42 @@ def exercise(args, disk, server):
         click(843, 636)
         guest.wait(rb"download 1 ends: Done", 30)
         time.sleep(1)
+        if args.cancel_other:
+            click(380, 455)
+            guest.wait(rb"download 2 starts", 30)
+            time.sleep(2)
+            click(843, 636)
+            time.sleep(1)
         click(866, 72)
         time.sleep(.6)
         capture(guest, "list")
         start = guest.log.stat().st_size
-        mouse((654, 153), "left-down", "left-up", "left-down", "left-up")
+        if args.cancel_other:
+            # Release the lower row, then cancel the upper transfer within
+            # one double-click interval. Only the cancellation should run.
+            mouse((654, 213), "left-down", "left-up")
+            mouse((853, 153), "left-down", together=True)
+            mouse("left-up")
+        else:
+            mouse((654, 153), "left-down", "left-up", "left-down", "left-up")
         time.sleep(3)
         capture(guest, "opened")
     launches = guest.log.read_bytes()[start:].count(b"spawn: '/System/bin/open' ->")
     print("Requests", server.paths, "open processes", launches)
     check(server.paths.count("/sample.txt") == 1, "Expected one download")
-    check(launches == 1, "Expected one launch")
+    if args.cancel_other:
+        check("/slow" in server.paths and b"download 2 cancelled" in guest.log.read_bytes()[start:],
+              "Missing cancellation of second download")
+        check(launches == 0, "Previous row opened after cancellation")
+    else:
+        check(launches == 1, "Expected one launch")
     check("/behind" not in server.paths, "Second click reached the page")
 
 
 def main():
     cli = linux_gui.parser()
     cli.add_argument("--surf", type=Path, help="override only the Surf executable")
+    cli.add_argument("--cancel-other", action="store_true", help="Cancel another download during the first click")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -94,14 +117,16 @@ def main():
         disk = Path(work) / "guest.qcow2"
         overlay(image.parent, disk, files)
         server.paths = []
+        server.release = Event()
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
             exercise(args, disk, server)
         finally:
+            server.release.set()
             server.shutdown()
             thread.join()
-    print("PASS one download, one open, no click through")
+    print("PASS cancellation supersedes click" if args.cancel_other else "PASS one download, one open, no click through")
 
 
 if __name__ == "__main__":
