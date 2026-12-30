@@ -119,6 +119,15 @@ CRT char *_strupr(char *text) {
         if (*p >= 'a' && *p <= 'z') *p -= 32;
     return text;
 }
+CRT int _strupr_s(char *text, size_t cap) {
+    if (!text || !cap) return crt_errno = 22;
+    if (__strncnt(text, cap) == cap) {
+        text[0] = 0;
+        return crt_errno = 34;
+    }
+    _strupr(text);
+    return 0;
+}
 CRT u16 *_wcsupr(u16 *text) {
     for (u16 *p = text; *p; ++p)
         if (*p >= 'a' && *p <= 'z') *p -= 32;

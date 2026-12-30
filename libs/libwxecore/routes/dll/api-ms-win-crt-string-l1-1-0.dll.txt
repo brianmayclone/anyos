@@ -39,6 +39,7 @@ wmemcpy_s=forward:wxegdi.dll!wmemcpy_s
 _wcsdup=crt:leaf
 _strdup=crt:leaf
 wcsncpy_s=forward:wxegdi.dll!wcsncpy_s
+_strupr_s=forward:wxegdi.dll!_strupr_s
 _wcsupr_s=forward:wxegdi.dll!_wcsupr_s
 _wcslwr_s=forward:wxegdi.dll!_wcslwr_s
 strncpy_s=forward:wxegdi.dll!strncpy_s

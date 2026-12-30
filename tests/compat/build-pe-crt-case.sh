@@ -8,17 +8,19 @@ build() {
     local kernel=(ExitProcess@4)
     local crt=(_wcsupr_s _wcslwr_s)
     if [[ $machine == x64 ]]; then
+        crt+=(_strupr_s)
         kernel=("${kernel[@]%@*}")
     fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${kernel[@]}" >"$work/kernel32.def"
     printf '%s\n' 'LIBRARY api-ms-win-crt-string-l1-1-0.dll' EXPORTS "${crt[@]}" >"$work/crt.def"
-    for dll in kernel32 crt; do
+    printf '%s\n' 'LIBRARY api-ms-win-crt-filesystem-l1-1-0.dll' EXPORTS _splitpath_s _wsplitpath_s >"$work/path.def"
+    for dll in kernel32 crt path; do
         llvm-dlltool -m "$arch" -k -d "$work/$dll.def" -l "$work/$dll.lib"
     done
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crt_case.c" -o "$work/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console \
-        /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/crt.lib"
+        /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/crt.lib" "$work/path.lib"
 }
 build x86 i686 i386 "$1"
 build x64 x86_64 i386:x86-64 "$2"
