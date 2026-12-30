@@ -174,6 +174,26 @@ fn gone(r: &Receipt, now: &[discover::Entry]) -> bool {
     })
 }
 
+// Some EXE uninstallers copy themselves to a temporary directory and
+// return before that child removes the original files and registration.
+// Only repeat the read-only scan, never the command or authorization.
+fn confirm_removal(
+    receipt: &Receipt,
+    mut scan: impl FnMut() -> Result<Vec<discover::Entry>, &'static str>,
+    mut sleep: impl FnMut(u32),
+) -> Result<(), &'static str> {
+    if gone(receipt, &scan()?) {
+        return Ok(());
+    }
+    for delay in [25, 50, 100, 200, 400, 800, 1600] {
+        sleep(delay);
+        if gone(receipt, &scan()?) {
+            return Ok(());
+        }
+    }
+    Err("Windows removal not confirmed")
+}
+
 /// The caller selects an identity. Only the local, freshly matched installation
 /// can supply the uninstall target, even if the catalog offers a newer version.
 pub fn remove(product: &Product) -> Result<(), &'static str> {
@@ -196,8 +216,12 @@ pub fn remove(product: &Product) -> Result<(), &'static str> {
         commands::remove_exe(&r)?
     };
     commands::execute(&line, commands::run)?;
-    if !gone(&r, &discover::scan()?) || (i.kind == "msi" && msi::code(&i.sha256)?.is_some()) {
-        return Err("Windows removal not confirmed");
+    if i.kind == "msi" {
+        if !gone(&r, &discover::scan()?) || msi::code(&i.sha256)?.is_some() {
+            return Err("Windows removal not confirmed");
+        }
+    } else {
+        confirm_removal(&r, discover::scan, anyos_std::process::sleep)?;
     }
     storage::forget(&r)
 }
@@ -263,5 +287,42 @@ mod tests {
         );
         other.installer = old.product.installer.clone();
         assert!(preflight(&other, &old, core::slice::from_ref(&old.menu)).is_err());
+    }
+
+    #[test]
+    fn delayed_child_removal_requires_both_entries_to_disappear() {
+        let r = Receipt {
+            product: Product::default(),
+            menu: discover::Entry {
+                bundle: "/Applications/Example.app".into(),
+                ..Default::default()
+            },
+            registration: discover::Entry {
+                key: "HKCU/Example".into(),
+                ..Default::default()
+            },
+        };
+        let mut snapshots = [
+            alloc::vec![r.menu.clone(), r.registration.clone()],
+            alloc::vec![r.registration.clone()],
+            Vec::new(),
+        ]
+        .into_iter();
+        let mut delays = Vec::new();
+        confirm_removal(&r, || Ok(snapshots.next().unwrap()), |ms| delays.push(ms)).unwrap();
+        assert_eq!(delays, [25, 50]);
+        for entry in [&r.menu, &r.registration] {
+            let mut count = 0;
+            assert_eq!(
+                confirm_removal(&r, || Ok(alloc::vec![entry.clone()]), |_| count += 1),
+                Err("Windows removal not confirmed")
+            );
+            assert_eq!(count, 7);
+        }
+        assert_eq!(
+            confirm_removal(&r, || Err("scan failed"), |_| panic!()),
+            Err("scan failed")
+        );
+        confirm_removal(&r, || Ok(Vec::new()), |_| panic!()).unwrap();
     }
 }
