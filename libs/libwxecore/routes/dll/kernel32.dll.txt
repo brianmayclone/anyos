@@ -911,6 +911,7 @@ CreateTimerQueue=forward:wxegdi.dll!CreateTimerQueue
 DeleteTimerQueueEx=forward:wxegdi.dll!DeleteTimerQueueEx
 DeleteTimerQueue=forward:wxegdi.dll!DeleteTimerQueue
 DeleteTimerQueueTimer=forward:kernelbase.dll!DeleteTimerQueueTimer
+ChangeTimerQueueTimer=forward:kernelbase.dll!ChangeTimerQueueTimer
 InitializeSListHead=forward:kernelbase.dll!InitializeSListHead
 QueryDepthSList=forward:kernelbase.dll!QueryDepthSList
 InterlockedPushEntrySList=forward:kernelbase.dll!InterlockedPushEntrySList

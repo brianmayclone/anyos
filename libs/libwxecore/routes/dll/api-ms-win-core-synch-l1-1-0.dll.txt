@@ -35,3 +35,4 @@ SetWaitableTimerEx=forward:kernelbase.dll!SetWaitableTimerEx
 CancelWaitableTimer=forward:kernelbase.dll!CancelWaitableTimer
 CreateTimerQueueTimer=forward:kernelbase.dll!CreateTimerQueueTimer
 DeleteTimerQueueTimer=forward:kernelbase.dll!DeleteTimerQueueTimer
+ChangeTimerQueueTimer=forward:kernelbase.dll!ChangeTimerQueueTimer

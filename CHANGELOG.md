@@ -35,10 +35,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
 - 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
-- Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card, but the scene is too bright.
-- Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
-- 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
 - Windows programs see build 19045 (Windows 10 22H2) instead of 19041. Programs that ask for 21H1 or later start.
+- Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card.
+- 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
+- Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
+- 32-bit Windows programs find more functions that games import, among them those Serious Sam 3 needs to start, and can draw text on 16-bit Direct3D 9 surfaces.
 
 ## 0.6.9171 (2026-12-29)
 

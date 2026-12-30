@@ -372,6 +372,7 @@ CloseThreadpoolCleanupGroupMembers=forward:wxegdi.dll!CloseThreadpoolCleanupGrou
 CloseThreadpoolCleanupGroup=forward:wxegdi.dll!CloseThreadpoolCleanupGroup
 CreateTimerQueueTimer=forward:wxegdi.dll!CreateTimerQueueTimer
 DeleteTimerQueueTimer=forward:wxegdi.dll!DeleteTimerQueueTimer
+ChangeTimerQueueTimer=forward:wxegdi.dll!ChangeTimerQueueTimer
 InitializeSListHead=forward:wxegdi.dll!InitializeSListHead
 QueryDepthSList=forward:wxegdi.dll!QueryDepthSList
 InterlockedPushEntrySList=forward:wxegdi.dll!InterlockedPushEntrySList

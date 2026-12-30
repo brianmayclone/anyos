@@ -35,6 +35,8 @@ CRT size_t mbstowcs(u16 *out, const char *text, size_t limit) {
         text += width;
     }
 }
+// Counts characters, not bytes.
+CRT size_t _mbstrlen(const char *text) { return mbstowcs(NULL, text, 0); }
 CRT int wctomb_s(int *written, char *out, size_t size, u16 unit) {
     char bytes[8] = {0};
     const u16 text[2] = {unit, 0};
