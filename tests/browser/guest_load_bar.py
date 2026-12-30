@@ -61,6 +61,54 @@ class Server(ThreadingHTTPServer):
             time.sleep(.1)
 
 
+def bar_colors(image):
+    # Sample the field background around the address, ignoring the letters.
+    def background(x):
+        return max(image.crop((x, 65, x + 16, 82)).getcolors(272))[1]
+
+    return background(202), background(570)
+
+
+def fading(colors, full, empty):
+    # Both patches must lose tint together. A partial fill only reaches one.
+    left, right = colors
+    return left == right and left not in (full, empty) and all(
+        min(a, b) <= c <= max(a, b) for a, b, c in zip(full, empty, left)
+    )
+
+
+def reload_on_fade(guest, server, seen, output):
+    full, empty = bar_colors(seen["1-waiting"])
+    check(full != empty, "Missing initial address bar contrast")
+    check(bar_colors(seen["3-parts"])[0] == full, "Missing progress before completion")
+    server.asked.discard(("slow", "document"))
+    gate = server.gate("slow", "document")
+    gate.clear()
+    server.gate("slow", "two.js").set()
+    path = guest.log.with_suffix(".ppm")
+    deadline = time.monotonic() + 8
+    while True:
+        guest.send(f'screendump "{path}"')
+        with Image.open(path) as image:
+            colors = bar_colors(image)
+            if fading(colors, full, empty):
+                guest.key("ctrl-r")
+                image.save(output / "fade.png")
+                break
+        check(time.monotonic() < deadline, "No fading frame observed")
+        time.sleep(.025)
+    server.wait_for("slow", "document")
+    try:
+        time.sleep(1.5)
+        capture(guest, "restart")
+        with Image.open(output / "restart.png") as image:
+            actual = bar_colors(image)
+        print("waiting", (full, empty), "fade", colors, "reload", actual, flush=True)
+        check(actual == (full, empty), "Reload did not restore the short waiting bar")
+    finally:
+        gate.set()
+
+
 def exercise(args, server, disk):
     seen = {}
     qmp = str(args.output / "qmp")
@@ -85,7 +133,10 @@ def exercise(args, server, disk):
         server.gate("slow", "one.js").set()
         time.sleep(1.5)
         frame("3-parts")
-        server.gate("slow", "two.js").set()
+        if args.reload_on_fade:
+            reload_on_fade(guest, server, seen, args.output)
+        else:
+            server.gate("slow", "two.js").set()
         time.sleep(2)
         frame("4-done")
         time.sleep(1)
@@ -140,6 +191,8 @@ def main():
     cli = parser()
     cli.add_argument("--surf", type=Path, required=True)
     cli.add_argument("--anyui", type=Path, required=True)
+    cli.add_argument("--reload-on-fade", action="store_true",
+                     help="Reload while the completed bar fades at 1024x768, 100%% scale")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
