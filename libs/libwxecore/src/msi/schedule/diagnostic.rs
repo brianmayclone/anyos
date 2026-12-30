@@ -9,7 +9,7 @@ fn steps_of_a_package() {
     let size = file.metadata().unwrap().len() as usize;
     let db = super::super::compound::decode_metadata(size, |at, out: &mut [u8]| file.read_exact_at(out, at as u64).ok()).unwrap();
     let pool = strings(&db).unwrap();
-    let options = super::super::options::Options::default();
+    let mut options = super::super::options::Options::default();
     std::println!("installshield {:?}", super::super::installshield::validate(&db, &pool).is_some());
     std::println!("source {:?}", super::super::properties::reads_source(&db, &pool));
     let table = db.get("!CustomAction").unwrap();
@@ -55,8 +55,23 @@ fn steps_of_a_package() {
             }
         }
     }
-    std::println!("early {:?}", early_for(&db, &options, |_| Some(true)));
-    std::println!("late {:?}", before_files(&db, &options, &[], |_| Some(true)));
+    let early = early_for(&db, &options, |_| Some(true));
+    std::println!("early {:?}", early);
+    // Match run_early's completed prefix. A fallback can return an empty
+    // list even if the full live plan rejected an ambiguous action order.
+    if let Some(mut done) = early {
+        let cost = match done.last() {
+            Some(last) => cost_prefix(&db, last, |_| Some(true)),
+            None => Some(Vec::new()),
+        };
+        std::println!("cost {:?}", cost);
+        if let Some(cost) = cost {
+            options.cost_action = cost.last().map(|name| std::string::String::from(*name));
+            done.extend(cost);
+            std::println!("whole {:?}", live_steps(&db, &options, &done, &|_| Some(true), true));
+            std::println!("late {:?}", before_files(&db, &options, &done, |_| Some(true)));
+        }
+    }
     std::println!("after {:?}", after_commit(&db));
     for step in steps.unwrap_or_default() {
         std::println!("{} {} {:?} first={:?} given={:?}", step.order, step.name, step.condition,
