@@ -32,6 +32,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Windows programs
 
 - The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
+- The Firefox 162.0.2 installer for Windows now opens its setup wizard from Downloads (#2866).
 
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.

@@ -1081,6 +1081,7 @@ pub fn build() {
                 "/export:_adjust_fdiv,DATA",
                 "system_info32.obj",
                 "thread_context3232.obj",
+                "/export:_EH_prolog",
                 "/export:_setjmp3",
                 "/export:longjmp",
                 "services32.obj",

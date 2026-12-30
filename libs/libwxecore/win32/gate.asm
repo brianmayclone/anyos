@@ -196,6 +196,21 @@ _wxe_atl_entries:
 %assign atl_index atl_index+1
 %endrep
 
+; MSVC x86 compiler helper. EAX holds the function's exception handler.
+; The caller removes this registration in its own epilogue. Its saved
+; frame pointer occupies the slot used by the call's return address.
+global __EH_prolog
+__EH_prolog:
+    push dword -1
+    push eax
+    push dword [fs:0]
+    mov eax, [esp+12]
+    mov [esp+12], ebp
+    lea ebp, [esp+12]
+    mov [fs:0], esp
+    push eax
+    ret
+
 ; MSVC _JUMP_BUFFER: EBP EBX EDI ESI ESP EIP, the SEH registration and its
 ; try level, a cookie and the compiler's unwind function with its data.
 global __setjmp3
