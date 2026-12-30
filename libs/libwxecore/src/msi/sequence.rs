@@ -9,6 +9,10 @@ pub(super) struct Step<'a> {
     pub order: i16,
 }
 
+pub(super) fn no_odbc_tables(db: &Streams) -> bool {
+    !db.keys().any(|key| key.starts_with("!ODBC"))
+}
+
 pub(super) fn steps<'a>(
     db: &Streams,
     pool: &[&'a str],
@@ -22,7 +26,7 @@ pub(super) fn steps<'a>(
             // validation. No other ties between standard actions qualify.
             && !(matches!((p[0].name, p[1].name),
                 ("SetODBCFolders", "ValidateProductID") | ("ValidateProductID", "SetODBCFolders"))
-                && !db.keys().any(|key| key.starts_with("!ODBC")))
+                && no_odbc_tables(db))
             && !(aliases.contains_key(p[0].name) && aliases.contains_key(p[1].name))
     }) {
         return None;
@@ -45,11 +49,7 @@ pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<St
         if !identifier(name) || order == i16::MIN || seen.insert(name, ()).is_some() {
             return None;
         }
-        steps.push(Step {
-            name,
-            condition,
-            order,
-        });
+        steps.push(Step { name, condition, order });
     }
     // Tied sequence numbers occur in real MSI databases. The preview
     // preserves table order. Execution still rejects ambiguous ordering.

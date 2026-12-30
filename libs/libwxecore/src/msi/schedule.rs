@@ -529,7 +529,7 @@ fn live_steps<'a>(
     let groups = continue_group::orders(db, &pool, table, &actions, &steps)?;
     if conditional_tail::conflict(&steps, &groups, options) { return None; }
     let last = if let Some(cost) = first {
-        conditional_tail::extend(&steps[..end], &actions, cost, last, &groups, known)
+        conditional_tail::extend(db, &steps[..end], &actions, cost, last, &groups, known)
     } else { last };
     let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {

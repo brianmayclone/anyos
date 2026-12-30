@@ -13,15 +13,22 @@ arch=${2:-x64}
 probe_flags=(-DWXE_TEST_UI_GUARD)
 scheduled_type=1
 costed=0
+remove_tie=0
+verify_order=1003
 case ${3:-} in
     --scheduled-continue|--scheduled-inputs) scheduled_type=321 ;;
     --scheduled-ignore) scheduled_type=65 ;;
-    --scheduled-cost|--scheduled-pair|--scheduled-condition|--scheduled-condition-tie) scheduled_type=65; costed=1 ;;
+    --scheduled-cost|--scheduled-pair|--scheduled-condition) scheduled_type=65; costed=1 ;;
+    --scheduled-condition-tie|--scheduled-condition-odbc)
+        scheduled_type=65
+        costed=1
+        remove_tie=1
+        if [[ $3 == --scheduled-condition-odbc ]]; then verify_order=1004; fi ;;
 esac
 if [[ ${3:-} == --first-continue || $scheduled_type != 1 ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
 fi
-if [[ ${3:-} == --scheduled-condition-tie ]]; then
+if (( remove_tie )); then
     probe_flags+=(-DWXE_TEST_REMOVE_TIE)
 fi
 if (( costed )); then
@@ -86,9 +93,9 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         client_flags+=(-DWXE_SCHEDULED_PRODUCT)
     fi
     verify_condition=
-    if [[ $3 == --scheduled-condition || $3 == --scheduled-condition-tie ]]; then
+    if [[ $3 == --scheduled-condition || $remove_tie == 1 ]]; then
         client_flags+=(-DWXE_SCHEDULED_CONDITION)
-        if [[ $3 == --scheduled-condition-tie ]]; then
+        if (( remove_tie )); then
             client_flags+=(-DWXE_TEST_REMOVE_TIE)
         fi
         verify_condition='Flag = 7 AND NOT SKIP_VERIFY'
@@ -121,7 +128,12 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         fi
         if (( costed )); then
             grep -Eq $'^CostFinalize\t\t1000\r?$' InstallExecuteSequence.idt
-            printf 'SetFlag\t\t1002\r\nVerify\t%s\t1003\r\n' "$verify_condition" >>InstallExecuteSequence.idt
+            printf 'SetFlag\t\t1002\r\n' >>InstallExecuteSequence.idt
+            if [[ $3 == --scheduled-condition-odbc ]]; then
+                sed -i $'/^SetODBCFolders\t/d' InstallExecuteSequence.idt
+                printf 'SetODBCFolders\t\t1003\r\n' >>InstallExecuteSequence.idt
+            fi
+            printf 'Verify\t%s\t%s\r\n' "$verify_condition" "$verify_order" >>InstallExecuteSequence.idt
         else
             printf 'SetFlag\t1\t31\r\n' >>InstallExecuteSequence.idt
         fi
@@ -149,9 +161,9 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
                 printf 'AdvanceFlag\t65\tProbe\tAdvanceFlag\t\r\n' >>CustomAction.idt
                 printf 'AdvanceFlag\t\t1002\r\n' >>InstallExecuteSequence.idt
             fi
-            if [[ $3 == --scheduled-condition-tie ]]; then
+            if (( remove_tie )); then
                 printf 'RemoveFlag\t1\tProbe\tCancelAction\t\r\n' >>CustomAction.idt
-                printf 'RemoveFlag\tREMOVE="ALL" And Not PATCH\t1003\r\n' >>InstallExecuteSequence.idt
+                printf 'RemoveFlag\tREMOVE="ALL" And Not PATCH\t%s\r\n' "$verify_order" >>InstallExecuteSequence.idt
             fi
             if [[ $3 == --scheduled-continue ]]; then
                 # Only SetFlag runs at 31. Running the tied action would cancel the install.

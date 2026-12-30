@@ -399,7 +399,7 @@ packages exercise cancellation (1602) and failure (1603). Setting
 `SKIP_VERIFY=1` lets the second package install without `PUBLIC_FLAG`
 and the client removes it again.
 
-The planner extends a known synchronous DLL call only over adjacent
+The planner can extend a known synchronous DLL call over adjacent
 conditional synchronous DLLs with unique positions between `CostFinalize`
 and `InstallInitialize`. It stops at feature or component state selectors,
 intervening assignments and ambiguous ties.
@@ -413,6 +413,13 @@ the order of the two rows. A package-defined removal property prevents
 this inference. If the preceding DLL sets `REMOVE=ALL`, WXE returns 50
 before dispatching either tied call. The fixture uses a cancelling DLL
 for the removal row so an unexpected call would fail a success case.
+
+Use `--scheduled-condition-odbc` to insert `SetODBCFolders` between
+`SetFlag` and the tied calls. With no ODBC tables, the unconditional
+standard action has no work. WXE can then evaluate the following DLL
+condition in the same live session. The action stays in the transaction
+sequence. A custom action with that name, a condition on the step,
+a shared position or any ODBC table prevents this extension.
 
 Use `--scheduled-product` with that layout to run the standard
 `ValidateProductID` action between SetFlag and Verify. With no product

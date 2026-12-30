@@ -64,6 +64,7 @@ pub(super) fn live<'a>(
 }
 
 pub(super) fn extend<'a>(
+    db: &Streams,
     steps: &[Step<'a>],
     actions: &Actions,
     cost: usize,
@@ -85,6 +86,7 @@ pub(super) fn extend<'a>(
     {
         return last;
     }
+    let mut through = last;
     for group in steps[last + 1..].chunk_by(|a, b| a.order == b.order) {
         let order = group[0].order;
         if order >= init.order
@@ -92,6 +94,16 @@ pub(super) fn extend<'a>(
             || (group.len() > 1 && !groups.contains(&order))
         {
             break;
+        }
+        through += group.len();
+        // This standard action has no work without ODBC tables. Keep it
+        // in the original sequence and only extend up to an actual call.
+        if group.len() == 1
+            && group[0].name == "SetODBCFolders"
+            && boundary(&group[0])
+            && sequence::no_odbc_tables(db)
+        {
+            continue;
         }
         let Some(s) = group.iter().find(|s| known(s) != Some(false)) else {
             break;
@@ -105,7 +117,7 @@ pub(super) fn extend<'a>(
         {
             break;
         }
-        last += group.len();
+        last = through;
     }
     last
 }
@@ -242,6 +254,69 @@ mod tests {
             check("CCP_TEST", "#65", "Other", reverse, false);
             check("UNKNOWN", "#65", "Other", reverse, false);
             check("1", "#65", "Other", reverse, false);
+        }
+    }
+
+    #[test]
+    fn conditional_tail_crosses_only_table_free_standard_odbc_setup() {
+        let check = |condition, order, custom, table: Option<&str>, include| {
+            let mut db = sample(&[
+                (
+                    "Property",
+                    &[
+                        &["ProductCode"],
+                        &["{11111111-2222-3333-4444-555555555555}"],
+                    ],
+                ),
+                ("Binary", &[&["Lib"], &[""]]),
+                (
+                    "CustomAction",
+                    &[
+                        &["Set", "Verify", custom],
+                        &["#65", "#1", "#51"],
+                        &["Lib", "Lib", "Flag"],
+                        &["Set", "Verify", "0"],
+                        &["", "", "", "", "", ""],
+                    ],
+                ),
+                (
+                    "InstallExecuteSequence",
+                    &[
+                        &[
+                            "CostFinalize",
+                            "Set",
+                            "SetODBCFolders",
+                            "Verify",
+                            "InstallInitialize",
+                            "InstallFinalize",
+                        ],
+                        &["", "", condition, "Flag", "", ""],
+                        &["#500", "#502", order, "#598", "#700", "#800"],
+                    ],
+                ),
+            ]);
+            if let Some(key) = table {
+                db.insert(key.into(), alloc::vec![1]);
+            }
+            let (live, names) =
+                live_steps(&db, &Default::default(), &[], &|_| Some(true), true).unwrap();
+            assert_eq!(names.contains(&"Verify"), include);
+            assert!(!live.iter().any(|s| s.name == "SetODBCFolders"));
+            if include {
+                assert_eq!(live.last().unwrap().condition, Some("Flag"));
+            }
+        };
+        check("", "#550", "Unused", None, true);
+        check("Flag", "#550", "Unused", None, false);
+        check("", "#550", "SetODBCFolders", None, false);
+        check("", "#598", "Unused", None, false);
+        for table in [
+            "!ODBCDriver",
+            "!ODBCDataSource",
+            "!ODBCTranslator",
+            "!ODBCAttribute",
+        ] {
+            check("", "#550", "Unused", Some(table), false);
         }
     }
 }
