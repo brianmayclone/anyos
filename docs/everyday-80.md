@@ -93,14 +93,14 @@ vier Stufen getrennt. Nachtests bleiben außerhalb der Erstwertung.
 | 40 | M11 | [Cyberduck 9.7.0](https://cyberduck.io/download/), Surf | ja | nein | ? | ? | Finder-Doppelklick importiert ZIP zweimal in calibre [#2956](https://github.com/brianmayclone/anyos/issues/2956). Öffnen mit → 7-Zip meldet neun Fehler beim Entpacken, darunter symbolische Links. Finder verweigert die Installation des unvollständigen Pakets bei der Signaturprüfung [#2958](https://github.com/brianmayclone/anyos/issues/2958). |
 | 41 | R015 | [TreeSize Free 4.8.1](https://www.jam-software.com/treesize_free), Surf | ja | ? | ? | ? | Free Download → Download TreeSize Free. Finder → Install for me only → English → bei sichtbarer Lizenz abgebrochen. |
 | 42 | A09 | Store, F-Droid 162.0.1 | ja | ja | ja | ? | Fennec zeigt das Begrüßungsfenster. Continue würde die Nutzungsbedingungen bestätigen, deshalb hier geschlossen. |
-| 43 | L13 | Store, Debian 0.5.10-2 | ja | nein | ? | ? | Mousepad nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 43 | L13 | Store, Debian 0.5.10-2 | ja | nein | ja | nein | Mousepad nach Entpacken ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Nach Maximieren zwei Zeilen sichtbar. Strg+S bricht mit GTK-Fehler beim Laden von image-missing.png ab [#2904](https://github.com/brianmayclone/anyos/issues/2904). |
 | 44 | R014 | [VLC für Windows](https://www.videolan.org/vlc/download-windows.html), Surf und Firefox ESR | ja | ? | ? | ? | Surf meldet zweimal TLS-Fehler −7 [#2881](https://github.com/brianmayclone/anyos/issues/2881). Firefox ESR öffnet dieselbe Adresse und lädt 3.0.24 x86. Im offenen Finder erst nach Ordnerwechsel sichtbar [#2963](https://github.com/brianmayclone/anyos/issues/2963). Englisch → Next → GPL, abgebrochen. |
 | 45 | M09 | [Joplin 3.7.27 Apple Silicon](https://joplinapp.org/help/install/), Surf | ja | ja | ja | ja | macOS M1 → Finder, Signaturanzeige Laurent Cozic. Ohne Netzwerk oder Ton über New note zwei Zeilen geschrieben, die Liste zeigt „Testnotiz 45“. |
-| 46 | L14 | Store, Debian 1:43.0.1-2 | ja | nein | ? | ? | GNOME Calculator entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 46 | L14 | Store, Debian 1:43.0.1-2 | ja | nein | nein | ? | GNOME Calculator entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). Zweiter Calculator-Eintrag im Menü. GLib meldet fehlende GSettings-Schemata [#2960](https://github.com/brianmayclone/anyos/issues/2960). |
 | 47 | A16 | Store, F-Droid 1.57.1 | ja | ja | ja | ? | Open Camera ohne Netzwerk und Ton. AXE meldet fehlende Kamera. Die App zeigt „Permissions not available“. Foto mangels Kamera in der VM ungeprüft. |
 | 48 | R027 | [PuTTY 0.85 x64 MSI](https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html), Surf | ja | nein | ? | ? | Finder → Windows Installer → Yes. AfterFiles scheitert, Status 1603. Kein Treffer im Appmenü [#2964](https://github.com/brianmayclone/anyos/issues/2964). |
 | 49 | A18 | Store, F-Droid 0.33.1 | ja | ja | ja | ja | Lichess ohne Konto und Ton. Puzzles → Puzzle of the day. Nach falschem Zug und Hinweis drei richtige Züge, „Puzzle complete!“. |
-| 50 | L15 | Store, Debian 4.5.1-1 | ja | nein | ? | ? | Qalculate! entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). |
+| 50 | L15 | Store, Debian 4.5.1-1 | ja | nein | nein | ? | Qalculate! entpackt, ldconfig Status 1 [#2873](https://github.com/brianmayclone/anyos/issues/2873). GTK-Abbruch bei image-missing.png vor der ersten Eingabe [#2904](https://github.com/brianmayclone/anyos/issues/2904). |
 
 ## Erste zehn Versuche
 
@@ -275,14 +275,14 @@ Nach der vierten Sicherung erschienen Schreibtisch und Dock nach rund
   ganztägigen Termin für den 30.12.2026 gespeichert. Doppelklick auf
   den Listeneintrag zeigte Titel, Datum und Kalender erneut.
 
-## Stand nach 50 Versuchen vor dem Neustart
+## Stand nach 50 Versuchen
 
 | Stufe | Ja | Nein | Ungeprüft |
 | --- | ---: | ---: | ---: |
 | Laden | 48 | 2 | 0 |
 | Installieren | 24 | 18 | 8 |
-| Start | 29 | 4 | 17 |
-| Aufgabe | 22 | 4 | 24 |
+| Start | 30 | 6 | 14 |
+| Aufgabe | 22 | 5 | 23 |
 
 14 Windows-, zwölf Linux-, elf Mac- und 13 Android-Programme.
 Alle zwölf Linux-Installationen scheiterten bei der Paketpflege
@@ -305,6 +305,15 @@ Beim erneuten Start von L03 für R014 warnte Firefox ESR, Lesezeichen
 und Verlauf seien wegen einer belegten Datei nicht verfügbar
 [#2962](https://github.com/brianmayclone/anyos/issues/2962). Der Download
 funktionierte. Ein Datenverlust oder eine konkrete Sperre ist nicht belegt.
+
+Nach dem Herunterfahren wurde die komprimierte Sicherung für Stand 40
+erneut geprüft. Die Sicherung für Stand 50 ergab beim vollständigen
+Zurücklesen denselben SHA-256-Wert wie die 15 767 961 600 Byte große
+Arbeitsplatte. Nach rund 14 Sekunden war der Schreibtisch wieder sichtbar.
+Joplin für macOS zeigte beide Zeilen der Notiz aus Versuch 45.
+PuTTY fehlte im Appmenü, in beiden Windows-Programmordnern und im
+gemeinsamen Startmenü. Die Registrierung blieb ungeprüft.
+Die ersten Starts von L13 bis L15 erfolgten nach diesem Neustart.
 
 ## Kontrollen
 
