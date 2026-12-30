@@ -80,3 +80,44 @@ pub(crate) fn test(ctx: &mut TestContext) {
         None => ctx.expect_true(false, "volume for the test"),
     }
 }
+
+/// A protocol worker must never write diagnostics to its first open file.
+pub(crate) fn pipe_worker(ctx: &mut TestContext) {
+    // Even a pipe-only inheritance snapshot needs the VFS reference table.
+    if on_test_volume(|| check_pipe_worker(ctx)).is_none() {
+        ctx.expect_true(false, "volume for the test");
+    }
+}
+
+fn check_pipe_worker(ctx: &mut TestContext) {
+    use crate::ipc::anon_pipe;
+
+    let input = anon_pipe::create();
+    let output = anon_pipe::create();
+    if input != 0 && output != 0 {
+        let reader = FdKind::PipeRead { pipe_id: input };
+        let writer = FdKind::PipeWrite { pipe_id: output };
+        let read_fd = scheduler::current_fd_alloc(reader);
+        let write_fd = scheduler::current_fd_alloc(writer);
+        let mut inherited = read_fd.zip(write_fd).and_then(|(r, w)| InheritedFiles::pipe_pair(r, w));
+        for fd in [read_fd, write_fd].into_iter().flatten() {
+            scheduler::current_fd_close(fd);
+        }
+        if let Some(table) = inherited.as_mut().and_then(|files| files.0.as_mut()) {
+            ctx.expect_true(table.iter_open().count() == 3, "only standard descriptors");
+            for (fd, kind) in [(0, reader), (1, writer), (2, FdKind::Tty)] {
+                ctx.expect_true(table.get(fd).is_some_and(|entry| entry.kind == kind), "worker stream");
+            }
+            ctx.expect_true(table.alloc(FdKind::Tty) == Some(3), "next descriptor follows stderr");
+        } else {
+            ctx.expect_true(false, "inherit two anonymous pipe ends");
+        }
+    } else {
+        ctx.expect_true(false, "create worker pipes");
+    }
+    for id in [input, output] {
+        if id != 0 {
+            anon_pipe::decref_duplex(id);
+        }
+    }
+}
