@@ -24,7 +24,9 @@ struct Ring {
 /// Others, that somebody built into something, stay blocks. The lowest cell
 /// may lean against a slope.
 pub(super) fn column(world: &World, [x, y, z]: [i32; 3]) -> Option<(i32, i32)> {
-    if world.get_block(x, y + 1, z) != block::AIR {
+    // The crown of a tree may hang over it or touch it.
+    let above = world.get_block(x, y + 1, z);
+    if above != block::AIR && !block::is_leaves(above) {
         return None;
     }
     let mut base = y;
@@ -34,7 +36,8 @@ pub(super) fn column(world: &World, [x, y, z]: [i32; 3]) -> Option<(i32, i32)> {
     // A steep slope beside it is no wall that somebody built.
     let free = |y| {
         [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| {
-            matches!(world.get_block(x + dx, y, z + dz), block::AIR | block::CACTUS) || crate::relief::Column::of(world, x + dx, z + dz).cell().is_some_and(|top| y <= top)
+            let beside = world.get_block(x + dx, y, z + dz);
+            matches!(beside, block::AIR | block::CACTUS) || block::is_leaves(beside) || crate::relief::Column::of(world, x + dx, z + dz).cell().is_some_and(|top| y <= top)
         })
     };
     (block::is_solid(world.get_block(x, base - 1, z)) && (base + 1..=y).all(free)).then_some((base, y + 1 - base))
@@ -48,7 +51,9 @@ pub(super) fn top(world: &World, [x, mut y, z]: [i32; 3]) -> [i32; 3] {
     [x, y, z]
 }
 
-pub(super) fn cactus(out: &mut Vec<f32>, world: &World, [x, base, z]: [i32; 3], tall: i32) {
+/// `ground` is what it stands on where that is level. On a slope it goes on
+/// down into the land, which `Ground::below_trees` closes.
+pub(super) fn cactus(out: &mut Vec<f32>, [x, base, z]: [i32; 3], tall: i32, ground: Option<block::Id>) {
     let seed = hash(x, base, z);
     let foot = [x as f32 + 0.5, base as f32, z as f32 + 0.5];
     let length = tall as f32 - 0.25 + unit(seed, 0) * 0.35;
@@ -74,7 +79,15 @@ pub(super) fn cactus(out: &mut Vec<f32>, world: &World, [x, base, z]: [i32; 3], 
             stem(out, path, [sin, 0.0, -cos], first + turn + grown, radius * 0.62, false);
         }
     }
-    floor(out, [x, base, z], world.get_block(x, base - 1, z));
+    match ground {
+        Some(ground) => floor(out, [x, base, z], ground),
+        None => {
+            let ring = |s: f32| (s, Ring { middle: add(foot, [0.0, s, 0.0]), way: up, flat: [1.0, 0.0, 0.0], radius: radius * 0.86, tilt: 0.0 });
+            for s in [-2.0, -1.0] {
+                join(out, ring(s), ring(s + 1.0));
+            }
+        }
+    }
 }
 
 /// A stem along a path with a round end.

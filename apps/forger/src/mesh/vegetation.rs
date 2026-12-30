@@ -123,7 +123,12 @@ impl<'a> Plants<'a> {
             block::CACTUS => {
                 if let Some((base, tall)) = super::cactus::column(world, super::cactus::top(world, [x, y, z])) {
                     if face == 0 && y + 1 == base + tall {
-                        super::cactus::cactus(&mut self.trees, world, [x, base, z], tall);
+                        let ground = (!self.ground.slopes([x, base - 1, z])).then(|| world.get_block(x, base - 1, z));
+                        let from = self.trees.len();
+                        super::cactus::cactus(&mut self.trees, [x, base, z], tall, ground);
+                        if self.far {
+                            super::distant::root(&mut self.trees[from..], x, z);
+                        }
                     }
                     return None;
                 }

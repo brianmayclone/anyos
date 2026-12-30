@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use forger_check::block;
+use forger_check::land;
 use forger_check::math::floor;
 use forger_check::mesh::{build_chunk_mesh, FLOATS_PER_VERTEX};
 use forger_check::relief;
@@ -45,6 +46,57 @@ fn small_plants_touch_the_slope() {
     println!("{} kinds, those that float: {bad:?}", worst.len());
     assert!(worst.len() > 8, "only {} kinds of plants", worst.len());
     assert!(bad.is_empty(), "floating plants: {bad:?}");
+}
+
+/// The middle of the first desert on a spiral around the start.
+fn desert(seed: u32) -> [i32; 2] {
+    let at = |i: i32| [((i as f32 * 0.37).sin() * i as f32 * 0.5) as i32, ((i as f32 * 0.37).cos() * i as f32 * 0.5) as i32];
+    let dry = |[x, z]: [i32; 2]| [(0, 0), (90, 0), (-90, 0), (0, 90), (0, -90)].iter().all(|(dx, dz)| land::column(seed, x + dx, z + dz, None, None).region == land::Region::Desert);
+    (0..8000).map(at).find(|&p| dry(p)).expect("a desert")
+}
+
+/// Also below the crown of a tree, where one was a bare block once. The land
+/// runs on around them, without a level step or a gap beside it.
+#[test]
+fn cacti_are_round_and_stand_in_the_slope() {
+    let (mut all, mut square, mut steps) = (0, Vec::new(), Vec::new());
+    // Where players start, and wide deserts further out.
+    let starts = common::lands().map(|(seed, land)| (seed, land, [0, 0]));
+    for (seed, land, [mx, mz]) in starts.chain([7, 4711, 90210, 815310592].map(|seed| (seed, land::NEWEST, desert(seed)))) {
+        let mut world = World::with_land(seed, land);
+        world.ensure_chunks_around(mx, mz, 12);
+        for (cx, cz) in (-10..11).flat_map(|x| (-10..11).map(move |z| (mx.div_euclid(16) + x, mz.div_euclid(16) + z))) {
+            let mut mesh = None;
+            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (cx * 16 + x, cz * 16 + z))) {
+                let y = world.natural(x, z) + 1;
+                if y < 5 || world.get_block(x, y, z) != block::CACTUS {
+                    continue;
+                }
+                all += 1;
+                let mesh = mesh.get_or_insert_with(|| build_chunk_mesh(&world, cx, cz));
+                let stem = mesh.vertices[..mesh.solid_vertex_count as usize * FLOATS_PER_VERTEX].chunks_exact(FLOATS_PER_VERTEX).filter(|v| {
+                    let far = (v[0] - x as f32 - 0.5).hypot(v[2] - z as f32 - 0.5);
+                    v[3] < 0.0 && far > 0.2 && far < 0.43 && v[1] > y as f32 + 0.1 && v[1] < y as f32 + 1.0
+                });
+                if stem.count() < 32 {
+                    square.push((seed, land, [x, y, z]));
+                }
+                // Its own corners are those of the open land around it.
+                let own = relief::Slope::of(&world, x, z).map_or([y as f32; 4], |s| s.corners);
+                for (dx, dz, mine, theirs) in [(1, 0, [1, 3], [0, 2]), (-1, 0, [0, 2], [1, 3]), (0, 1, [2, 3], [0, 1]), (0, -1, [0, 1], [2, 3])] {
+                    let relief::Column::Open(cell) = relief::Column::of(&world, x + dx, z + dz) else { continue };
+                    let other = relief::Slope::of(&world, x + dx, z + dz).map_or([cell as f32 + 1.0; 4], |s| s.corners);
+                    if (0..2).any(|i| (own[mine[i]] - other[theirs[i]]).abs() > 0.01) {
+                        steps.push((seed, land, [x, y, z]));
+                    }
+                }
+            }
+        }
+    }
+    println!("{all} cacti, {} square, {} steps", square.len(), steps.len());
+    assert!(all > 500, "only {all} cacti");
+    assert!(square.is_empty(), "cacti as blocks: {square:?}");
+    assert!(steps.is_empty(), "steps beside cacti: {steps:?}");
 }
 
 #[test]

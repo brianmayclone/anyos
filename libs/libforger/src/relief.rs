@@ -49,7 +49,7 @@ pub enum Column {
     Held(i32),
     /// The same below rails, which climb slowly from one height to the next.
     Railed(i32),
-    /// A tree grows there, its roots reach down any slope.
+    /// A tree or a cactus grows there, its roots reach down any slope.
     Rooted(i32),
 }
 
@@ -70,8 +70,7 @@ impl Column {
             block::OLD_TREE => Self::Rooted(y),
             id if block::is_flower(id) || block::is_leaves(id) || id == block::FERN => Self::Open(y),
             block::WATER => Self::Wet(y),
-            block::WOOD_LOG => Self::Rooted(y),
-            block::CACTUS => Self::Held(y),
+            block::WOOD_LOG | block::CACTUS => Self::Rooted(y),
             id if block::rail(id).is_some() => Self::Railed(y),
             id if block::is_slim(id) => Self::Held(y),
             _ => Self::Cut,
