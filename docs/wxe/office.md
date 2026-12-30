@@ -21,6 +21,17 @@ The first launch then tried to open `\eula.txt` and got error 2. The log
 does not identify the path or operation requested from the first service.
 Both parent and child exited with code 0 after cancellation.
 
+For [#2883](https://github.com/brianmayclone/anyos/issues/2883) we repeated
+both launches on a fresh copy of the same personal installation with only
+the kernel replaced (`78ec7f1c8bc1`, reported version 0.6.9439). Surf
+downloaded the same EXE again, verified by SHA-256. Finder and Surf both
+showed the license text with the acceptance box unchecked. In both runs
+`create_directory` returned 183 (already exists) and WXE successfully
+opened `eula.txt` under the user's full temporary path, first in
+`OWP0001.tmp` and then in `OWP0002.tmp`. Neither previous error recurred.
+We cancelled both dialogs before acceptance or extraction. This check
+covers the first administrator account only.
+
 For comparison we used Surf as root on a disposable anyOS 0.6.9436
 LXE image. Its metadata named an older commit. We compared the kernel ELF,
 Surf, Finder, compositor, WXE and WXE UI in the base build with the release
