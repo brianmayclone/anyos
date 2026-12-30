@@ -33,8 +33,8 @@ class Files(BaseHTTPRequestHandler):
         pass
 
 
-# As QEMU presents them
-DEVICES = {"virtio-net-pci": "1AF4:1000", "e1000e": "8086:10D3"}
+# As QEMU presents them. In a PCI Express slot VirtIO has another number.
+DEVICES = {"virtio-net-pci": ("1AF4:1000", "1AF4:1041"), "e1000e": ("8086:10D3",)}
 
 
 def probe_parser(description):
@@ -57,7 +57,7 @@ def check_driver(args, work):
 def windows_driver(folder, nic, work):
     """A driver package the user has chosen for this adapter"""
     choice = work / "install.conf"
-    choice.write_text(f"device={DEVICES[nic]}\n")
+    choice.write_text("".join(f"device={d}\n" for d in DEVICES[nic]))
     files = [choice, *(f for f in sorted(folder.iterdir()) if f.is_file())]
     return [(f, f"/System/Drivers/nt/test/{f.name}") for f in files]
 

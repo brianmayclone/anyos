@@ -1506,13 +1506,13 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 <a id="driver-net-pcnet"></a>
 ### AMD PCnet-PCI II
 
-PCI II signature required. DHCP, DNS and bidirectional ICMP after reconnect. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+PCI II signature required. DHCP, DNS and bidirectional ICMP after reconnect. Works again after it was pulled out of its slot and put back. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Am79C970A`
 - **Device IDs** `1022:2000`
 - **License** MIT
 - **Source** [drivers/network/pcnet/mod.rs](../drivers/network/pcnet/mod.rs)
-- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py)
+- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py), [tests/network/replug.py](../tests/network/replug.py), [tests/drivers/pci_ports.rs](../tests/drivers/pci_ports.rs)
 
 <a id="driver-free-axen"></a>
 ### ASIX AX88178A and AX88179 USB
@@ -2165,13 +2165,13 @@ Start sequence for eight chip versions, tested against a register model. Works w
 <a id="driver-net-rtl8139cp"></a>
 ### Realtek Fast Ethernet
 
-Response contents and the retry total after receiver termination have only been checked on the host. Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Response contents and the retry total after receiver termination have only been checked on the host. Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Works again after it was pulled out of its slot and put back. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `RTL8139C+`
 - **Device IDs** `10EC:8139`
 - **License** MIT
 - **Source** [drivers/network/rtl8139cp/mod.rs](../drivers/network/rtl8139cp/mod.rs)
-- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py), [tests/network/download.py](../tests/network/download.py), [tests/network/probe_fetch_test.c](../tests/network/probe_fetch_test.c), [tests/network/test_ended_receiver.py](../tests/network/test_ended_receiver.py), [tests/network/ended_receiver.py](../tests/network/ended_receiver.py)
+- **Evidence** [tests/drivers/pci_lan.py](../tests/drivers/pci_lan.py), [tests/network/replug.py](../tests/network/replug.py), [tests/drivers/pci_ports.rs](../tests/drivers/pci_ports.rs), [tests/network/download.py](../tests/network/download.py), [tests/network/probe_fetch_test.c](../tests/network/probe_fetch_test.c), [tests/network/test_ended_receiver.py](../tests/network/test_ended_receiver.py), [tests/network/ended_receiver.py](../tests/network/ended_receiver.py)
 
 <a id="driver-net-rtl8168"></a>
 ### Realtek Gigabit Ethernet
@@ -2624,13 +2624,13 @@ Source for a Windows driver under a free license. There is no signed binary to t
 <a id="driver-platform-pci-hotplug"></a>
 ### PCI Express hot-plug slots
 
-Finds devices that are plugged in or removed while the system runs. Four cycles with a virtio disk and three with an e1000e adapter passed in a VM. The USB worker binds directly inserted xHCI functions (0C:03:30). In QEMU on clean base a71286e53c96, the old kernel detected 1B36:000D twice without starting it. The new kernel removed a controller present at boot, then started the controller twice in the same slot. A USB keyboard was removed once with its controller and once separately. A second xHCI controller remained active through boot controller removal and both cycles. A host model checks that delayed xHCI replies leave other PCI slots responsive, defer power-off until all functions reply and preserve a debounced removal during insertion or release. The host model also runs the driver queue with a matching PCI identity and unchanged BARs after an observed empty slot. Only the fresh insertion reaches the probe. An already running probe is allowed to finish. Host tests require matching identity around bus master shutdown and a clear PCIe Transactions Pending bit. Missing or truncated PCIe capabilities and unreadable status prevent release. Unconfirmed removal retains controller memory indefinitely. Ordered QEMU removal passed. Outstanding DMA completion and surprise removal on hardware are unverified. Host tests distinguish unreadable slot status from insertion and removal, retry the initial reading, require loss of the original PCI functions before accepting an empty slot after a failed boot read and defer power switching while collecting completed detach replies. A replacement between polls without observed absence can go undetected. No enumeration behind newly inserted bridges, Thunderbolt device authorization or physical dock test (#2800).
+Slot assignment skips cards with bus mastering already enabled on any present function. The PCI worker rechecks Command before each BAR write and stops on a change. A skipped insertion requires a new hotplug event. Host fixtures check bridge BAR reads and package selection before dispatch to the USB worker. Assigned memory addresses must read back before binding. Host tests reject a lost 32-bit assignment and either missing word of a 64-bit assignment above 4 GiB. After button release on a simulated slot without power switching, reinsertion dispatches xHCI only when the previous driver cleared bus mastering. Finds devices that are plugged in or removed while the system runs. Four cycles with a virtio disk and three with an e1000e adapter passed in a VM. The USB worker binds directly inserted xHCI functions (0C:03:30). In QEMU on clean base a71286e53c96, the old kernel detected 1B36:000D twice without starting it. The new kernel removed a controller present at boot, then started the controller twice in the same slot. A USB keyboard was removed once with its controller and once separately. A second xHCI controller remained active through boot controller removal and both cycles. With the network hotplug changes (#2838) present, a technical root VM on the same baseline recorded two 8-byte keyboard reports after the first controller restarted and two from the second controller after removal. Separate technical QEMU network runs with the same kernel and driver sources passed netsoak after each of five reinsertions per adapter (pcnet, rtl8139, e1000, e1000e, igb and virtio-net-pci). Six further virtio-net-pci reinsertions alternated the native and Windows drivers. These runs did not exercise simultaneous USB and network removal. A host model checks that delayed xHCI replies leave other PCI slots responsive, defer power-off until all functions reply and preserve a debounced removal during insertion or release. The host model also runs the driver queue with a matching PCI identity and unchanged BARs after an observed empty slot. Only the fresh insertion reaches the probe. An already running probe is allowed to finish. Host tests require matching identity around bus master shutdown and a clear PCIe Transactions Pending bit. Missing or truncated PCIe capabilities and unreadable status prevent release. Unconfirmed removal retains controller memory indefinitely. Ordered QEMU removal passed. Outstanding DMA completion and surprise removal on hardware are unverified. Host tests distinguish unreadable slot status from insertion and removal, retry the initial reading, require loss of the original PCI functions before accepting an empty slot after a failed boot read and defer power switching while collecting completed detach replies. A replacement between polls without observed absence can go undetected. No enumeration behind newly inserted bridges, Thunderbolt device authorization or physical dock test (#2800).
 
 - **Models** `PCI Express root and downstream ports with hot-plug support`
 - **Class codes** `06:04`
 - **License** MIT
 - **Source** [drivers/platform/pci_hotplug.rs](../drivers/platform/pci_hotplug.rs)
-- **Evidence** [tests/drivers/pci_hotplug.rs](../tests/drivers/pci_hotplug.rs), [drivers/usb/xhci/hotplug/changes.rs](../drivers/usb/xhci/hotplug/changes.rs), [drivers/usb/xhci/hotplug/dma.rs](../drivers/usb/xhci/hotplug/dma.rs), [tests/drivers/xhci_dma_stop.rs](../tests/drivers/xhci_dma_stop.rs), [drivers/usb/xhci/hotplug.rs](../drivers/usb/xhci/hotplug.rs), [tests/drivers/pci_usb.py](../tests/drivers/pci_usb.py), [docs/windows-drivers.md](../docs/windows-drivers.md)
+- **Evidence** [tests/drivers/pci_hotplug.rs](../tests/drivers/pci_hotplug.rs), [drivers/usb/xhci/hotplug/changes.rs](../drivers/usb/xhci/hotplug/changes.rs), [drivers/usb/xhci/hotplug/dma.rs](../drivers/usb/xhci/hotplug/dma.rs), [tests/drivers/xhci_dma_stop.rs](../tests/drivers/xhci_dma_stop.rs), [drivers/usb/xhci/hotplug.rs](../drivers/usb/xhci/hotplug.rs), [tests/drivers/pci_usb.py](../tests/drivers/pci_usb.py), [tests/network/replug.py](../tests/network/replug.py), [tests/drivers/pci_ports.rs](../tests/drivers/pci_ports.rs), [docs/windows-drivers.md](../docs/windows-drivers.md)
 
 <a id="driver-platform-tpm2"></a>
 ### Trusted Platform Module 2.0

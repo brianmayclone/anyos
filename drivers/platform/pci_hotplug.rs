@@ -13,6 +13,12 @@ use crate::{
     task::scheduler,
 };
 use alloc::vec::Vec;
+#[path = "pci_ports.rs"]
+mod pci_ports;
+use pci_ports::Ports;
+#[path = "pci_bars.rs"]
+mod pci_bars;
+use pci_bars::Ranges;
 
 struct Slot {
     /// The bridge above the slot, and its PCI Express capability
@@ -103,8 +109,6 @@ fn slots() -> Vec<Slot> {
     found
 }
 
-/// Address ranges of the bridge: ordinary and prefetchable memory
-struct Ranges([(u64, u64); 2]);
 impl Ranges {
     fn of(slot: &Slot) -> Self {
         let range = |offset: u8, high: Option<(u32, u32)>| {
@@ -112,58 +116,74 @@ impl Ranges {
             let (low, up) = high.unwrap_or((0, 0));
             let base = u64::from(v & 0xfff0) << 16 | u64::from(low) << 32;
             let end = u64::from(v & 0xfff0_0000) | 0xf_ffff | u64::from(up) << 32;
-            if base == 0 || end <= base { (1, 0) } else { (base, end + 1) }
+            if base == 0 || end <= base || end == u64::MAX { (1, 0) } else { (base, end + 1) }
         };
         let wide = slot.access(0x24, 4, None) & 0xf == 1;
         let high = wide.then(|| (slot.access(0x28, 4, None), slot.access(0x2c, 4, None)));
         Self([range(0x20, None), range(0x24, high)])
     }
-    fn take(&mut self, bytes: u64, wide: bool, prefetch: bool) -> Option<u64> {
-        // Prefetchable registers prefer their range but work in the other.
-        let order: &[usize] = if prefetch { &[1, 0] } else { &[0] };
-        for i in order {
-            let (next, end) = self.0[*i];
-            let at = next.checked_next_multiple_of(bytes)?;
-            if next < end && at + bytes <= end && (wide || at + bytes <= 1 << 32) {
-                self.0[*i].0 = at + bytes;
-                return Some(at);
-            }
-        }
-        None
-    }
 }
 
-/// Give the memory registers of a function addresses. Ports stay unused.
-fn assign(bus: u8, device: u8, function: u8, ranges: &mut Ranges) -> bool {
-    let access = |o, v| config_access(bus, device, function, o, 4, v).unwrap_or(0);
-    let mut wanted = Vec::new();
-    let mut offset = 0x10u8;
-    while offset < 0x28 {
-        access(offset, Some(u32::MAX));
-        let low = access(offset, None);
-        let wide = low & 7 == 4 && offset < 0x24;
-        if low != 0 && low & 1 == 0 {
-            let mut mask = u64::from(low & !15) | 0xffff_ffff_0000_0000;
-            if wide {
-                access(offset + 4, Some(u32::MAX));
-                mask = u64::from(low & !15) | u64::from(access(offset + 4, None)) << 32;
-            }
-            wanted.push(((!mask).wrapping_add(1), offset, wide, low & 8 != 0));
-        } else {
-            access(offset, Some(0));
-        }
-        offset += if wide { 8 } else { 4 };
+fn ports(slot: &Slot) -> Ports {
+    let mut ports = Ports::new(
+        slot.access(4, 2, None),
+        slot.access(0x3e, 2, None),
+        slot.access(0x1c, 2, None),
+        slot.access(0x30, 4, None),
+    );
+    for p in pci::devices() {
+        ports.inventory(p.header_type, &p.bars, |offset| {
+            pci::pci_config_read32(p.bus, p.device, p.function, offset)
+        });
     }
-    // Large ones first, so that nothing is lost to alignment
-    wanted.sort_by(|a, b| b.0.cmp(&a.0));
-    for (bytes, offset, wide, prefetch) in wanted {
-        let Some(at) = ranges.take(bytes.max(4096), wide, prefetch) else { return false };
-        access(offset, Some(at as u32));
-        if wide {
-            access(offset + 4, Some((at >> 32) as u32));
+    ports
+}
+
+const BUS_MASTER: u32 = 4;
+
+/// All functions share the slot windows. Do not assign even the first BAR
+/// if firmware may still be using an address on another function.
+fn idle_functions(bus: u8, count: u8) -> Option<u8> {
+    let mut present = 0;
+    for function in 0..count {
+        if config_access(bus, 0, function, 0, 2, None)? == 0xffff {
+            continue;
         }
+        let command = config_access(bus, 0, function, 4, 2, None)?;
+        if command & BUS_MASTER != 0 {
+            return None;
+        }
+        present |= 1 << function;
     }
-    true
+    Some(present)
+}
+
+/// A shortage of address space skips one function. Lost ownership or
+/// inaccessible configuration space stops allocation for the whole slot.
+fn assign(bus: u8, function: u8, ranges: &mut Ranges, ports: &mut Ports) -> Option<bool> {
+    let command = |v| config_access(bus, 0, function, 4, 2, v);
+    let old = command(None)?;
+    if old & BUS_MASTER != 0 {
+        return None;
+    }
+    let disabled = old & !3;
+    command(Some(disabled))?;
+    if command(None)? != disabled {
+        return None;
+    }
+    let mut lost = false;
+    let access = |offset, value: Option<u32>| {
+        if lost || (value.is_some() && command(None) != Some(disabled)) {
+            lost = true;
+            return 0;
+        }
+        config_access(bus, 0, function, offset, 4, value).unwrap_or_else(|| {
+            lost = true;
+            0
+        })
+    };
+    let assigned = pci_bars::assign(ranges, ports, access);
+    (!lost && command(None) == Some(disabled)).then_some(assigned)
 }
 
 fn added(slot: &mut Slot) {
@@ -177,26 +197,43 @@ fn added(slot: &mut Slot) {
     // The standard gives a device a second after its reset.
     pause(1000);
     let mut ranges = Ranges::of(slot);
+    let mut ports = ports(slot);
     let first = config_access(slot.bus, 0, 0, 0, 4, None).unwrap_or(u32::MAX);
     if first == u32::MAX {
         crate::serial_println!("PCI: slot on bus {:02x} does not answer", slot.bus);
         return;
     }
-    let many = config_access(slot.bus, 0, 0, 0x0e, 1, None).unwrap_or(0) & 0x80 != 0;
-    for function in 0..if many { 8 } else { 1 } {
-        let read = |o, w| config_access(slot.bus, 0, function, o, w, None).unwrap_or(u32::MAX);
-        if read(0, 2) == 0xffff {
+    let Some(header) = config_access(slot.bus, 0, 0, 0x0e, 1, None) else { return };
+    if header == 0xff {
+        return;
+    }
+    let count = if header & 0x80 != 0 { 8 } else { 1 };
+    let Some(present) = idle_functions(slot.bus, count) else {
+        crate::serial_println!("PCI: slot still active or inaccessible, leaving resources alone");
+        return;
+    };
+    for function in 0..count {
+        if present & (1 << function) == 0 {
             continue;
         }
-        if read(0x0e, 1) & 0x7f != 0 {
+        let read = |o, w| config_access(slot.bus, 0, function, o, w, None).unwrap_or(u32::MAX);
+        let header = read(0x0e, 1);
+        if read(0, 2) >= 0xffff || header >= 0xff {
+            return;
+        }
+        if header & 0x7f != 0 {
             crate::serial_println!("PCI: a bridge was plugged in, devices behind it stay unused");
             continue;
         }
-        if !assign(slot.bus, 0, function, &mut ranges) {
-            crate::serial_println!("PCI: no address space for a new device");
+        let Some(assigned) = assign(slot.bus, function, &mut ranges, &mut ports) else {
+            crate::serial_println!("PCI: configuration changed during address assignment");
+            return;
+        };
+        if !assigned {
+            crate::serial_println!("PCI: could not assign address space for a new device");
             continue;
         }
-        let Some(p) = pci::add(slot.bus, 0, function) else { continue };
+        let Some(p) = pci::add(slot.bus, 0, function) else { return };
         crate::serial_println!(
             "PCI: {:04x}:{:04x} plugged in at {:02x}:00.{}",
             p.vendor_id, p.device_id, p.bus, function
@@ -206,6 +243,7 @@ fn added(slot: &mut Slot) {
 }
 /// Built-in network and USB drivers first, then the driver packages
 fn bind(slot: &mut Slot, p: &PciDevice) {
+    nt::plugging();
     if p.class_code == 2 && !nt::claims(p) {
         if let Some(driver) = pci_drivers::probe_exact(p) {
             hal::register_hotplug_pci(driver, p.clone());

@@ -3,6 +3,9 @@ comes back each time without help.
 
     python3 tests/network/replug.py [--build build/common-base/clean]
         [--kernel anyos_kernel.elf] [--nic igb] [--rounds 5]
+        [--windows third_party/virtio-win/netkvm [--switch]]
+
+With --switch the Windows driver and the one of anyOS take turns.
 """
 
 from http.server import ThreadingHTTPServer
@@ -19,7 +22,10 @@ from probe_disk import Files, make_disk, probe_parser
 def main():
     parser = probe_parser(__doc__)
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--switch", action="store_true")
     args = parser.parse_args()
+    if args.switch and not args.windows:
+        parser.error("--switch needs --windows")
     work = Path(tempfile.mkdtemp(prefix=f"replug-{args.nic}-", dir=args.work))
     print("Logs in", work, flush=True)
 
@@ -35,13 +41,20 @@ def main():
 
     def rounds(guest):
         works(guest, "after the start")
+        chosen, away = "/System/Drivers/nt/test", "/System/Drivers/test"
         for n in range(1, args.rounds + 1):
             guest.send("device_del nic")
             guest.wait(rb"PCI: [0-9a-f]{4}:[0-9a-f]{4} removed", 60)
+            windows = bool(args.windows) and not (args.switch and n % 2)
+            if args.switch:
+                guest.command(f"mv {away} {chosen}" if windows else f"mv {chosen} {away}")
             time.sleep(3)
             guest.send(f"device_add {args.nic},netdev=n0,id=nic,bus=socket0")
             guest.wait(rb"PCI: [0-9a-f]{4}:[0-9a-f]{4} plugged in", 60)
             works(guest, f"after replug {n}")
+            log = (work / "guest.serial").read_bytes().rpartition(b" plugged in")[2]
+            if windows != (b"NT driver: network adapter ready" in log):
+                raise SystemExit(f"{args.nic}: the wrong driver serves the adapter after replug {n}")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Files) as server:
         # One round of traffic each time
