@@ -212,13 +212,14 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
     done
     bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features "${client_flags[@]}"
 fi
-if [[ $arch == x64 && ( ${3:-} == --deferred || ${3:-} == --deferred-tie ) ]]; then
+if [[ $arch == x64 && ( ${3:-} == --deferred || ${3:-} == --deferred-tie || ${3:-} == --deferred-feature ) ]]; then
     deferred_flags=(-DWXE_DEFERRED)
     execute_type=3073
-    if [[ $3 == --deferred-tie ]]; then
-        deferred_flags+=(-DWXE_DEFERRED_TIE)
+    if [[ $3 != --deferred ]]; then
+        deferred_flags+=(-DWXE_DEFERRED_MARKERS)
         execute_type=3137
     fi
+    if [[ $3 == --deferred-feature ]]; then deferred_flags+=(-DWXE_DEFERRED_FEATURE); fi
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
@@ -237,12 +238,21 @@ if [[ $arch == x64 && ( ${3:-} == --deferred || ${3:-} == --deferred-tie ) ]]; t
 ' "$src/windows_msi_features.wxs" >script.wxs
     wixl -o "$out/script.msi" script.wxs
     msiinfo export "$out/script.msi" InstallExecuteSequence >InstallExecuteSequence.idt
-    printf 'UndoProbe\t\t6401\r\nExecuteProbe\t\t6402\r\nCommitProbe\t\t6403\r\nCancelProbe\tPUBLIC_FLAG=1\t6404\r\n' >>InstallExecuteSequence.idt
+    printf 'UndoProbe\t\t6401\r\nExecuteProbe\t\t6402\r\n' >>InstallExecuteSequence.idt
+    if [[ $3 == --deferred-feature ]]; then
+        feature='(&Extra=3 Or (!Extra=3 And &Extra=-1))'
+        printf 'ExtraProbe\t%s And Not REMOVE="ALL"\t6410\r\nNoExtraProbe\tNot %s And Not REMOVE="ALL"\t6411\r\n' "$feature" "$feature" >>InstallExecuteSequence.idt
+        printf 'CommitProbe\t\t6412\r\nCancelProbe\tPUBLIC_FLAG=1\t6413\r\n' >>InstallExecuteSequence.idt
+    else
+        printf 'CommitProbe\t\t6403\r\nCancelProbe\tPUBLIC_FLAG=1\t6404\r\n' >>InstallExecuteSequence.idt
+    fi
     printf 'Action\tType\tSource\tTarget\tExtendedType\r\ns72\ti2\tS72\tS255\tI4\r\nCustomAction\tAction\r\n' >CustomAction.idt
     printf 'UndoProbe\t3329\tProbe\tCheckScript\t\r\nExecuteProbe\t%s\tProbe\tCheckScript\t\r\nCommitProbe\t3585\tProbe\tCheckScript\t\r\nCancelProbe\t3073\tProbe\tCancelAction\t\r\n' "$execute_type" >>CustomAction.idt
     if [[ $3 == --deferred-tie ]]; then
         printf 'RemoveProbe\t(&Extra=3 Or (!Extra=3 And &Extra=-1)) And REMOVE="ALL"\t6402\r\n' >>InstallExecuteSequence.idt
         printf 'RemoveProbe\t3137\tProbe\tMarkRemove\t\r\n' >>CustomAction.idt
+    elif [[ $3 == --deferred-feature ]]; then
+        printf 'ExtraProbe\t3137\tProbe\tMarkExtra\t\r\nNoExtraProbe\t3137\tProbe\tMarkNoExtra\t\r\n' >>CustomAction.idt
     fi
     msibuild "$out/script.msi" -i CustomAction.idt -i InstallExecuteSequence.idt
     bash "$src/build-pe-msi-database.sh" "$out/script.exe" --features "${deferred_flags[@]}"

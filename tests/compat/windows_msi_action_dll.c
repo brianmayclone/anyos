@@ -108,7 +108,16 @@ static unsigned marker(const uint16_t *path) {
     uintptr_t h = CreateFileW(path, 0x40000000u, 0, 0, 1, 0, 0);
     return h != UINTPTR_MAX && CloseHandle(h) ? 0 : 1603;
 }
-#ifdef WXE_DEFERRED_TIE
+#ifdef WXE_DEFERRED_FEATURE
+__declspec(dllexport) unsigned MarkExtra(unsigned session) {
+    (void)session;
+    return marker(L"C:\\probe.extra");
+}
+__declspec(dllexport) unsigned MarkNoExtra(unsigned session) {
+    (void)session;
+    return marker(L"C:\\probe.noextra");
+}
+#elif defined(WXE_DEFERRED_MARKERS)
 __declspec(dllexport) unsigned MarkRemove(unsigned session) {
     (void)session;
     return marker(L"C:\\probe.remove");
@@ -119,7 +128,7 @@ __declspec(dllexport) unsigned CheckScript(unsigned session) {
     unsigned n = 40;
     int mode = MsiGetMode(session, 17) ? 17 : MsiGetMode(session, 18) ? 18 : 16;
     const uint16_t *expected = L"C:\\Program Files (x86)\\MsiFeatures\\hello.txt";
-#ifdef WXE_DEFERRED_TIE
+#ifdef WXE_DEFERRED_MARKERS
     // The file batch can already be rolled back when UndoProbe runs.
     if (mode == 17) expected = L"C:\\probe.execute";
 #endif
@@ -132,7 +141,7 @@ __declspec(dllexport) unsigned CheckScript(unsigned session) {
     if (MsiGetPropertyW(session, L"Seed", value, &n) || n) return 1603;
     n = 40;
     if (MsiGetPropertyW(session, L"ProductCode", value, &n) || n != (mode == 18 ? 0u : 38u)) return 1603;
-#ifdef WXE_DEFERRED_TIE
+#ifdef WXE_DEFERRED_MARKERS
     if (mode == 16) return marker(L"C:\\probe.execute");
 #else
     if (mode == 16) return 0;

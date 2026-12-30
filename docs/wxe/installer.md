@@ -335,12 +335,23 @@ inactive by a removal guard. WXE requires an empty REMOVE property and a
 false condition during costing. The guard must be `REMOVE="ALL"` alone
 or follow a parenthesized group of feature state tests joined to the guard
 by AND. Both DLL declarations and sequence rows still undergo validation.
-Receipt replay must identify the same inactive actions.
+When WXE checks receipt replay for explicit options or multiple features,
+it requires the same inactive actions.
 
 The x64 `--deferred-tie` fixture in `tests/compat/build-pe-msi-action.sh`
 checks separate execute and removal markers on cancellation and on a new
 install with ADDLOCAL=ALL. It also checks rollback, commit and uninstall.
 This fixture does not establish whether an original application installs.
+
+The x64 `--deferred-feature` fixture uses separate positions for two
+type 3137 DLLs with opposite feature conditions before a commit or
+cancellation. On a fresh install, a parenthesized group of feature tests
+can be followed by `AND NOT REMOVE="ALL"`. The group can also be negated.
+WXE distinguishes a request for local installation (`&Feature=3`) from a
+previous local installation (`!Feature=3`). A known unselected feature
+without advertisement or removal has no action (`&Feature=-1`).
+The fixture checks the default selection and ADDLOCAL=ALL using distinct
+files written by the DLLs. It does not resolve three actions at one position.
 
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories

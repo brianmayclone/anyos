@@ -14,6 +14,7 @@ pub(super) fn no_odbc_tables(db: &Streams) -> bool {
 }
 
 mod order;
+mod feature_guard;
 #[cfg(test)]
 pub(super) use order::steps;
 pub(super) use order::transaction_steps;
@@ -1198,7 +1199,10 @@ fn cost_for_user<'a>(
                     }
                 }
             }
-            let active = condition(step.condition, &after);
+            let active = condition(step.condition, &after).or_else(|| {
+                if ty != 3137 || !strict || !initialized || finished { return None; }
+                feature_guard::evaluate(step.condition, &after, &result.features, &result.advertised)
+            });
             if ty == 35 {
                 match active {
                     Some(true) if super::schedule::unused_directory(db, &pool, key)? => {

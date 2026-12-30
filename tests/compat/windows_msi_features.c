@@ -10,8 +10,18 @@ IMPORT int MsiGetUserInfoW(const Unit *, Unit *, unsigned *, Unit *, unsigned *,
 IMPORT int MsiUseFeatureW(const Unit *, const Unit *);
 IMPORT int MsiUseFeatureExW(const Unit *, const Unit *, unsigned, unsigned);
 IMPORT unsigned GetFileAttributesW(const Unit *);
-#ifdef WXE_DEFERRED_TIE
+#ifdef WXE_DEFERRED_MARKERS
 IMPORT int DeleteFileW(const Unit *);
+static int expected_markers(int executed, int extra) {
+    if ((GetFileAttributesW(L"C:\\probe.execute") != UINT32_MAX) != executed) return 0;
+#ifdef WXE_DEFERRED_FEATURE
+    return (GetFileAttributesW(L"C:\\probe.extra") != UINT32_MAX) == (executed && extra) &&
+           (GetFileAttributesW(L"C:\\probe.noextra") != UINT32_MAX) == (executed && !extra);
+#else
+    (void)extra;
+    return GetFileAttributesW(L"C:\\probe.remove") == UINT32_MAX;
+#endif
+}
 #endif
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define PRODUCT L"{72EA19D2-8A74-46C9-BDE8-AB876113ADB1}"
@@ -51,9 +61,8 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
     unsigned result = MsiInstallProductW(MSI, properties);
     if (result)
         ExitProcess(result);
-#ifdef WXE_DEFERRED_TIE
-    if (GetFileAttributesW(L"C:\\probe.execute") == UINT32_MAX ||
-        GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) ExitProcess(99);
+#ifdef WXE_DEFERRED_MARKERS
+    if (!expected_markers(1, 1)) ExitProcess(99);
 #endif
     if ((GetFileAttributesW(MAIN_FILE) != UINT32_MAX) != main)
         ExitProcess(stage + 1);
@@ -153,25 +162,25 @@ void mainCRTStartup(void) {
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);
 #ifdef WXE_DEFERRED
-#ifdef WXE_DEFERRED_TIE
-    if (GetFileAttributesW(L"C:\\probe.execute") != UINT32_MAX ||
-        GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) ExitProcess(97);
+#ifdef WXE_DEFERRED_MARKERS
+    if (!expected_markers(0, 0)) ExitProcess(97);
 #endif
     unsigned status = MsiInstallProductW(MSI, L"PUBLIC_FLAG=1");
     if (status != 1602) ExitProcess(status ? status : 94);
     if (GetFileAttributesW(BASE) != UINT32_MAX ||
         GetFileAttributesW(L"C:\\probe.undo") == UINT32_MAX ||
         GetFileAttributesW(L"C:\\probe.commit") != UINT32_MAX) ExitProcess(95);
-#ifdef WXE_DEFERRED_TIE
+#ifdef WXE_DEFERRED_MARKERS
     // The successful transaction must create its own execute marker.
-    if (GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX ||
-        !DeleteFileW(L"C:\\probe.execute")) ExitProcess(98);
+    if (!expected_markers(1, 0) || !DeleteFileW(L"C:\\probe.execute")) ExitProcess(98);
+#ifdef WXE_DEFERRED_FEATURE
+    if (!DeleteFileW(L"C:\\probe.noextra")) ExitProcess(98);
+#endif
 #endif
     check(L"PUBLIC_FLAG=0 ADDLOCAL=ALL", 1, 1, 10);
     if (GetFileAttributesW(L"C:\\probe.commit") == UINT32_MAX) ExitProcess(96);
-#ifdef WXE_DEFERRED_TIE
-    if (GetFileAttributesW(L"C:\\probe.execute") == UINT32_MAX ||
-        GetFileAttributesW(L"C:\\probe.remove") != UINT32_MAX) ExitProcess(99);
+#ifdef WXE_DEFERRED_MARKERS
+    if (!expected_markers(1, 1)) ExitProcess(99);
 #endif
     ExitProcess(0);
 #endif

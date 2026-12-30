@@ -1,6 +1,6 @@
 //! Compare sequence positions after the transaction has evaluated conditions.
 use super::super::schedule;
-use super::{folders, identifier, no_odbc_tables, ordered_steps, Step, Streams};
+use super::{folders, no_odbc_tables, ordered_steps, Step, Streams};
 use alloc::{collections::BTreeSet, vec::Vec};
 
 pub(in super::super) type Inactive<'a> = BTreeSet<&'a str>;
@@ -23,40 +23,7 @@ pub(super) fn removal_only(text: &str, active: Option<bool>) -> bool {
     if !op.eq_ignore_ascii_case("AND") || !prefix.ends_with(' ') {
         return false;
     }
-    // A lower-precedence operator outside this group could bypass REMOVE.
-    // The general evaluator can short-circuit even on unrecognized terms.
-    let mut depth = 0usize;
-    let mut need_term = true;
-    for word in group.split_ascii_whitespace() {
-        if !need_term {
-            if depth == 0 || !(word.eq_ignore_ascii_case("AND") || word.eq_ignore_ascii_case("OR"))
-            {
-                return false;
-            }
-            need_term = true;
-            continue;
-        }
-        let term = word.trim_start_matches('(');
-        depth += word.len() - term.len();
-        if depth == 0 || depth > 30 {
-            return false;
-        }
-        let test = term.trim_end_matches(')');
-        let Some((feature, state)) = test.split_once('=') else {
-            return false;
-        };
-        if !feature.strip_prefix(['!', '&']).is_some_and(identifier)
-            || !matches!(state, "-1" | "2" | "3")
-        {
-            return false;
-        }
-        let Some(rest) = depth.checked_sub(term.len() - test.len()) else {
-            return false;
-        };
-        depth = rest;
-        need_term = false;
-    }
-    !need_term && depth == 0
+    super::feature_guard::group_valid(group, |_, _| true)
 }
 
 #[cfg(test)]
