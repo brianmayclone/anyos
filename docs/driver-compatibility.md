@@ -3278,12 +3278,12 @@ Boot and report keyboards, mice and selected descriptor-based pointers. The shar
 <a id="driver-usb-storage"></a>
 ### USB Mass Storage
 
-Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Synthetic logs check mount and removal order with reused disk numbers. Unplug during writes remains unverified (#1034).
+Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Synthetic logs check mount and removal order with reused disk numbers and both orders of removal and failed copy exit. Unplug during writes remains unverified (#1034).
 
 - **Class codes** `08:02:50`, `08:06:50`
 - **License** MIT
 - **Source** [drivers/usb/storage.rs](../drivers/usb/storage.rs)
-- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_unplug.py](../tests/drivers/usb_unplug.py)
+- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_unplug.py](../tests/drivers/usb_unplug.py), [tests/drivers/usb_unplug_test.py](../tests/drivers/usb_unplug_test.py)
 
 <a id="driver-usb-uvc"></a>
 ### USB Video Class

@@ -4760,11 +4760,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Synthetic logs check mount and removal order with reused disk numbers. Unplug during writes remains unverified (#1034).",
+    "scope": "Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Synthetic logs check mount and removal order with reused disk numbers and both orders of removal and failed copy exit. Unplug during writes remains unverified (#1034).",
     "source": "drivers/usb/storage.rs",
     "evidence": [
       "tests/drivers/fat_sticks.py",
-      "tests/drivers/usb_unplug.py"
+      "tests/drivers/usb_unplug.py",
+      "tests/drivers/usb_unplug_test.py"
     ],
     "basis": "anyos",
     "shipped": true,

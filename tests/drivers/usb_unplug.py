@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 from fat_files import add, files
 
@@ -100,6 +101,43 @@ def check_removed(data, disk):
     number = str(disk).encode()
     if re.findall(REMOVE, data) != [(number, number)] or re.search(REGISTER, data):
         raise ValueError("unexpected USB removal")
+
+
+def interrupt_copy(guest, image, disk):
+    """Remove only the fixture named old, while its foreground copy is incomplete."""
+    folder = f"/Volumes/disk{disk}"
+    start = guest.log.stat().st_size
+    guest.enter(f"dd if={folder}/SOURCE.BIN of={folder}/COPY.BIN bs=64k conv=fsync")
+    finished = guest.done.replace(b"code=0 ", rb"code=(\d+) ")
+    failure = rb"dd: (read|write) error"
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        progress = partial_copy(image)
+        log = guest.log.read_bytes()
+        if any(re.search(pattern, log[start:]) for pattern in (finished, REMOVE, failure)):
+            raise RuntimeError("copy or removal already finished")
+        if progress:
+            break
+        time.sleep(.1)
+    else:
+        raise TimeoutError("no partial USB copy observed")
+
+    # The driver may report removal before or after dd returns its error.
+    # Require both in a fresh slice, never consume one while awaiting the other.
+    offset = len(log)
+    guest.send("device_del old")
+    guest.offset = offset
+    guest.wait(REMOVE, 30)
+    guest.offset = offset
+    guest.wait(finished, 30)
+    after = guest.log.read_bytes()[offset:]
+    check_removed(after, disk)
+    exits = list(re.finditer(finished, after))
+    if len(exits) != 1 or exits[0][1] != b"1" or not re.search(
+            failure, after[:exits[0].start()]):
+        raise RuntimeError("expected dd I/O failure after unplug")
+    if not partial_copy(image):
+        raise RuntimeError("incomplete copy no longer visible after unplug")
 
 
 def check_events():
