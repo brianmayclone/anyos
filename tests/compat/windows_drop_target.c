@@ -7,6 +7,31 @@
 static WCHAR paths[65536];
 static const WCHAR *label = L"Drop files here";
 
+// Keep callbacks free of file I/O. A missing or truncated trace is inconclusive.
+static char events[4096];
+static DWORD used_events;
+static BOOL overflow;
+static void mark(const char *event) {
+    while (*event) {
+        if (used_events == sizeof(events)) {
+            overflow = TRUE;
+            return;
+        }
+        events[used_events++] = *event++;
+    }
+}
+
+static BOOL save_events(void) {
+    mark("Closed\r\n");
+    if (overflow) return FALSE;
+    HANDLE file = CreateFileW(L"C:\\drop-events.txt", GENERIC_WRITE, 0, NULL,
+                              CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    DWORD written = 0;
+    BOOL ok = WriteFile(file, events, used_events, &written, NULL);
+    return CloseHandle(file) && ok && written == used_events;
+}
+
 static BOOL record(HDROP drop) {
     UINT count = DragQueryFileW(drop, 0xffffffffu, NULL, 0), used = 0;
     if (!count) return FALSE;
@@ -68,23 +93,29 @@ static HRESULT STDMETHODCALLTYPE over(IDropTarget *self, DWORD keys, POINTL pt, 
 }
 
 static HRESULT STDMETHODCALLTYPE enter(IDropTarget *self, IDataObject *data, DWORD keys, POINTL pt, DWORD *effect) {
+    mark("DragEnter\r\n");
+    mark("QueryGetData\r\n");
     offered = data->lpVtbl->QueryGetData(data, &format) == S_OK;
+    mark(offered ? "Query accepted\r\n" : "Query rejected\r\n");
     return over(self, keys, pt, effect);
 }
 
 static HRESULT STDMETHODCALLTYPE leave(IDropTarget *self) {
     (void)self;
+    mark("DragLeave\r\n");
     offered = FALSE;
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE drop(IDropTarget *self, IDataObject *data, DWORD keys, POINTL pt, DWORD *effect) {
+    mark("Drop\r\n");
     over(self, keys, pt, effect);
     offered = FALSE;
     if (!*effect) return S_OK;
     *effect = DROPEFFECT_NONE;
     STGMEDIUM medium = {0};
     HRESULT hr = data->lpVtbl->GetData(data, &format, &medium);
+    mark(hr == S_OK ? "GetData accepted\r\n" : "GetData rejected\r\n");
     if (hr != S_OK) return hr;
     if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal && receive(host, (HDROP)medium.hGlobal))
         *effect = DROPEFFECT_COPY;
@@ -100,6 +131,7 @@ static LRESULT CALLBACK proc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
 #ifndef TEST_OLE
     case WM_DROPFILES:
+        mark("WM_DROPFILES\r\n");
         receive(window, (HDROP)w);
         DragFinish((HDROP)w);
         return 0;
@@ -139,9 +171,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int sh
         OleUninitialize();
         return 5;
     }
+    mark("RegisterDragDrop OK\r\n");
     SetWindowTextW(window, L"Drop files here (OLE)");
 #else
     DragAcceptFiles(window, TRUE);
+    mark("DragAcceptFiles called\r\n");
 #endif
     MSG msg;
     int status;
@@ -152,5 +186,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command, int sh
 #ifdef TEST_OLE
     OleUninitialize();
 #endif
-    return status < 0 ? 3 : 0;
+    if (status < 0) return 3;
+    return save_events() ? 0 : 6;
 }

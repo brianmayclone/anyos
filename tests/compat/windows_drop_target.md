@@ -23,3 +23,15 @@ records paths. It never opens the source. An exit of zero alone proves
 only that the message loop ended normally. For a cancellation control,
 press Escape while holding the mouse button on a fresh run and check that
 the proof remains absent.
+
+For callback diagnostics use a fresh drive without either proof file.
+On normal close the probe writes C:\drop-events.txt once from a bounded
+in-memory trace. Check for the registration line, final Closed line and
+exit 0 before interpreting missing callbacks. Exit 6 means the trace
+overflowed or could not be saved. DragAcceptFiles has no return value.
+
+OLE records DragEnter, the target's QueryGetData call and its result,
+DragLeave, Drop and the GetData result separately. A rejected query or a
+missing COPY effect can prevent data retrieval even when Drop was called.
+WM_DROPFILES is recorded before querying the paths. Neither event trace
+alone establishes successful file delivery.
