@@ -110,11 +110,11 @@ Die Ergebnisse der aktualisierten Alltagsplatte oben bleiben davon getrennt.
 | Linux-ID | Programm | Paketversion | Installation | Beleg |
 | --- | --- | --- | --- | --- |
 | L01 | Geany | 1.38-1+b1 | ja | Store → „Open“. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0 (#2873). |
-| L02 | VLC | – | ? | Offen. |
-| L03 | Firefox ESR | – | ? | Offen. |
-| L04 | GIMP | – | ? | Offen. |
+| L02 | VLC | 3.0.23-0+deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L03 | Firefox ESR | 140.12.0esr-1~deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L04 | GIMP | 2.10.34-1+deb12u10 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
 | L05 | LibreOffice | – | ? | Offen. |
-| L06 | Inkscape | – | ? | Offen. |
+| L06 | Inkscape | 1.2.2-2+b1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
 | L07 | Thunderbird | – | ? | Offen. |
 | L08 | Blender | – | ? | Offen. |
 | L09 | Audacity | – | ? | Offen. |
@@ -125,7 +125,7 @@ Die Ergebnisse der aktualisierten Alltagsplatte oben bleiben davon getrennt.
 | L14 | GNOME Calculator | – | ? | Offen. |
 | L15 | Qalculate! | – | ? | Offen. |
 | L16 | Okular | – | ? | Offen. |
-| L17 | GParted (nur Anzeige) | – | ? | Offen. |
+| L17 | GParted (nur Anzeige) | 1.3.1-1 laut Store | ? | „Not supported yet“. Kein Installationsknopf, keine Paketpflege für GParted (#2974). |
 | L18 | KeePassXC | – | ? | Offen. |
 | L19 | GNOME 2048 | – | ? | Offen. |
 | L20 | Transmission (nur Oberfläche) | – | ? | Offen. |
