@@ -6,6 +6,7 @@
 pub mod driver_visit;
 pub mod first;
 pub mod linux_admin;
+pub(crate) mod linux_name;
 mod numbers;
 mod profile_digest;
 mod provision;

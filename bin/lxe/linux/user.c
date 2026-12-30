@@ -8,6 +8,8 @@ enum {
     SYS_getgroups = 115, SYS_setgroups = 116, SYS_setresuid = 117,
     SYS_getresuid = 118, SYS_setresgid = 119, SYS_getresgid = 120,
     SYS_prctl = 157, PR_SET_NO_NEW_PRIVS = 38, EEXIST = 17,
+    // See handlers/commands.rs in the kernel.
+    SYS_aos = 0x4159434d, OWN_NAME = 4,
 };
 
 // The kernel lets only programs that LXE started for root change to this user.
@@ -134,13 +136,19 @@ __attribute__((noreturn)) void launch(long *stack) {
         call(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1, 0))
         die("lxe --user: failed to verify unprivileged credentials\n");
 
-    // The folder of root keeps its name.
+    // The folder keeps the number, the name of the account can change.
     char home[32] = "HOME=/home/lxe-";
-    char user[24] = "USER=lxe-";
-    char login[24] = "LOGNAME=lxe-";
+    char user[48] = "USER=lxe-";
+    char login[48] = "LOGNAME=lxe-";
     append_id(home, caller);
     append_id(user, caller);
     append_id(login, caller);
+    char name[32];
+    long length = call(SYS_aos, OWN_NAME, (long)name, sizeof name);
+    if (length > 0 && length <= (long)sizeof name) {
+        for (long i = 0; i < length; ++i) user[5 + i] = login[8 + i] = name[i];
+        user[5 + length] = login[8 + length] = 0;
+    }
     call(SYS_umask, 0077, 0, 0);
     if (!private_directory(home + 5, uid))
         die("lxe --user: private home directory unavailable\n");

@@ -6,8 +6,8 @@
 //!    try again soon, with 2 instead of 0.
 //! 1: sends the signal `b` to the command `a`.
 //! 3: 0 while the command `a` runs, then its exit code with `ENDED`.
-//! 4: writes the name of the caller's own account to the `b` bytes at `a`. The
-//!    result is its length. A sandbox does not learn it.
+//! 4: writes the name of the caller's own account, as Linux programs see it, to
+//!    the `b` bytes at `a`. The result is its length. A sandbox does not learn it.
 //!
 //! Errors are the numbers of Linux.
 use crate::task::{abi::AbiPersonality, commands::{self, Refusal}, scheduler};
@@ -38,17 +38,15 @@ pub(crate) fn dispatch(op: u64, a: u64, b: u64, cwd: impl FnOnce() -> String) ->
     }
 }
 
+const LINUX: &str = "/System/var/lxe/rootfs";
+
 fn name(ptr: u64, room: u64) -> Result<u64, i32> {
     if scheduler::current_linux_identity().locked_in() {
         return Err(EPERM);
     }
-    let mut name = [0; 32];
-    let length = crate::task::users::get_username(scheduler::current_thread_uid(), &mut name);
-    if length == 0 {
-        return Err(ENOENT);
-    }
-    let fits = length as u64 <= room && super::helpers::copy_to_user_bytes(ptr, &name[..length], length);
-    if fits { Ok(length as u64) } else { Err(EINVAL) }
+    let name = crate::task::users::linux_name::of(LINUX, scheduler::current_thread_uid());
+    let fits = name.len() as u64 <= room && super::helpers::copy_to_user_bytes(ptr, name.as_bytes(), name.len());
+    if fits { Ok(name.len() as u64) } else { Err(EINVAL) }
 }
 
 fn number(refusal: Refusal) -> i32 {

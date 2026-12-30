@@ -779,8 +779,9 @@ On x86-64 Linux builds with glibc NSS headers, the default Debian base
 includes `libnss_lxe.so.2`. Local Debian accounts take precedence. When
 an account of anyOS has no local entry, glibc can look up the current
 unprivileged user and primary group through this module, in the shell as
-well as in programs with a window. The user has the name of the account, or
-`lxe-UID` if Debian uses that name itself or it has other characters than
+well as in programs with a window. The user, its group and
+`USER` have the name of the account, or `lxe-UID` if Debian has a user or group
+with that name or it has other characters than
 letters, digits, `_`, `-` and `.`. This lets services such as
 `dbus-run-session` identify their caller. The fallback requires matching real
 and effective IDs and the home folder of the account. It tells nothing about

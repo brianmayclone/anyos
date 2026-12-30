@@ -675,8 +675,8 @@ fn build_spawn_argv(path: &str, args: &str) -> alloc::vec::Vec<alloc::string::St
 /// `lxe run --user` names, see bin/lxe/linux/user.c. Only root uses `/root`.
 /// Programs run what they find there, so nobody else may be able to change it.
 fn default_envp(rootfs: &str, uid: u16) -> alloc::vec::Vec<alloc::string::String> {
-    let user = if uid == 0 { "root".into() } else { alloc::format!("lxe-{uid}") };
-    let own = if uid == 0 { "/root".into() } else { alloc::format!("/home/{user}") };
+    let user = crate::task::users::linux_name::of(rootfs, uid);
+    let own = if uid == 0 { "/root".into() } else { alloc::format!("/home/lxe-{uid}") };
     let private = |(owner, _, mode): (u16, u16, u16)| {
         owner == uid && crate::fs::permissions::posix::shown(mode, true) & 0o222 == 0o200
     };
