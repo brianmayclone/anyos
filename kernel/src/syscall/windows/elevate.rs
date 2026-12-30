@@ -83,6 +83,10 @@ fn ask(packet: u64, flags: u32) -> Result<u32, u32> {
     Ok(windows::request(&path, &args, &folder, (flags & 512 != 0).then_some((flags >> 10 & 15) as u8)))
 }
 
+/// Whether this is a program of the user at the computer with all rights of
+/// this user, and not a sandbox or a service
+pub(super) fn may_ask() -> bool { windows::allowed() }
+
 /// The variables of an approved installation: those of the machine.
 pub(crate) fn environment() -> Option<alloc::vec::Vec<alloc::string::String>> {
     use crate::task::loader;

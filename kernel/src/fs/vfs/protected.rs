@@ -93,6 +93,12 @@ pub(crate) fn linux_software(path: &str) -> bool {
     matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(LINUX_RUNTIME) && path.starts_with("/System/var/lxe/rootfs/")
 }
 
+/// Whether this belongs to the Windows environment of all accounts. Only root
+/// and approved installations change it.
+pub(crate) fn windows_software(path: &str) -> bool {
+    matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(WINDOWS_RUNTIME) && setup_area(path)
+}
+
 pub(super) fn scope(path: &str) -> Option<u32> {
     if path.split('/').any(|p| p == "..") {
         return classify(&super::path::normalize_path(path));

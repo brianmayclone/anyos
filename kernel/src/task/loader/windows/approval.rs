@@ -46,6 +46,19 @@ pub(crate) fn start(
     Ok((tid, handle))
 }
 
+/// A service of the machine for an ordinary account. The caller has found the
+/// program in the registry and gets no handle to it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn start_service(
+    path: &str, args: &str, folder: &str, environment: Vec<String>, ids: (u16, u16),
+) -> Result<u32, &'static str> {
+    let name = path.rsplit('/').next().unwrap_or("windows");
+    load_and_run_with_args_x86_64(
+        path, name, args::CommandLine::of(args), super::super::SpawnStdio::NONE, None, Some(folder), Some(environment), 0,
+        None, false, None, None, None, Some(Account { ids, approved: None }), false,
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Level {
     /// The manifest says nothing.

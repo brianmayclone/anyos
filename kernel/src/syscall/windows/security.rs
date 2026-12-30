@@ -219,6 +219,8 @@ enum Trustee {
     User(u32),
     Group(u32),
     Logon(u32),
+    /// Any account of a person. Only the lists of services know this group.
+    Person,
     Other,
 }
 
@@ -247,6 +249,17 @@ impl Trustee {
         })
     }
 
+    /// Lists of services name people by these groups: authenticated, interactive
+    /// and all users. Whether somebody is signed in at this computer is checked
+    /// when the service starts.
+    fn of_service(bytes: &[u8]) -> Result<Self, u32> {
+        Ok(match (Self::sid(bytes)?, &bytes[2..]) {
+            (Self::Authenticated, _)
+            | (_, [0, 0, 0, 0, 0, 5, 4, 0, 0, 0] | [0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 33, 2, 0, 0]) => Self::Person,
+            (other, _) => other,
+        })
+    }
+
     /// The identity that has to be in force for this trustee, if the caller has it
     fn identity(&self, uid: u16, gid: u16, owner: Option<u32>, logged_in: bool) -> Option<u32> {
         let (applies, identity) = match self {
@@ -259,6 +272,7 @@ impl Trustee {
             Self::User(id) => (*id == u32::from(uid), USER),
             Self::Group(id) => (*id == u32::from(gid), GROUP),
             Self::Logon(id) => (logged_in && *id == crate::syscall::handlers::sys_desktop_session(0), LOGON),
+            Self::Person => (uid >= 1000 || installer(uid), AUTHENTICATED),
             Self::Other => (false, 0),
         };
         applies.then_some(identity)
@@ -587,7 +601,7 @@ impl Policy {
             let ace = rest.get(..8).ok_or(INVALID_ACL)?;
             let len = u16::from_le_bytes([ace[2], ace[3]]) as usize;
             let sid = rest.get(8..len).ok_or(INVALID_ACL)?;
-            let trustee = Trustee::sid(sid)?;
+            let trustee = if matches!(kind, Kind::Service) { Trustee::of_service(sid)? } else { Trustee::sid(sid)? };
             if ace[0] > 1 || ace[1] & !0x1f != 0 {
                 return Err(NOT_SUPPORTED);
             }
@@ -692,17 +706,7 @@ pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
         return Err(INVALID_DESCRIPTOR);
     }
     let bytes = copy_user_bytes(sd, size as usize, 8192).ok_or(INVALID_DESCRIPTOR)?;
-    let control = u16::from_le_bytes([bytes[2], bytes[3]]);
-    if bytes[0..2] != [1, 0] || control & 0x8004 != 0x8004
-        || control & !0x950c != 0 || bytes[4..16] != [0; 12]
-    {
-        return Err(INVALID_DESCRIPTOR);
-    }
-    let policy = match u32::from_le_bytes(bytes[16..20].try_into().unwrap()) {
-        0 if size == 20 => Policy::standard(MandatoryLabel::absent(Kind::Service)),
-        20 => Policy::parse_acl(&bytes[20..], Kind::Service, MandatoryLabel::absent(Kind::Service))?,
-        _ => return Err(INVALID_DESCRIPTOR),
-    };
+    let policy = service_policy(&bytes)?;
     let (uid, gid, limits) = current_thread_credentials();
     let mut access = 0;
     for bit in 0..20 {
@@ -715,4 +719,31 @@ pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
         return Err(87);
     }
     Ok(())
+}
+
+/// Whether the stored list of a service lets this ordinary account start it.
+/// Without a list, or with one that cannot be read, it does not.
+pub(super) fn may_start_service(bytes: &[u8], uid: u16, gid: u16) -> bool {
+    const SERVICE_START: u32 = 0x10;
+    service_policy(bytes).is_ok_and(|policy| {
+        policy.explicit() && policy.check(uid, gid, Restriction::NONE, false, false, SERVICE_START)
+    })
+}
+
+fn service_policy(bytes: &[u8]) -> Result<Policy, u32> {
+    if !(20..=8192).contains(&bytes.len()) {
+        return Err(INVALID_DESCRIPTOR);
+    }
+    let size = bytes.len();
+    let control = u16::from_le_bytes([bytes[2], bytes[3]]);
+    if bytes[0..2] != [1, 0] || control & 0x8004 != 0x8004
+        || control & !0x950c != 0 || bytes[4..16] != [0; 12]
+    {
+        return Err(INVALID_DESCRIPTOR);
+    }
+    Ok(match u32::from_le_bytes(bytes[16..20].try_into().unwrap()) {
+        0 if size == 20 => Policy::standard(MandatoryLabel::absent(Kind::Service)),
+        20 => Policy::parse_acl(&bytes[20..], Kind::Service, MandatoryLabel::absent(Kind::Service))?,
+        _ => return Err(INVALID_DESCRIPTOR),
+    })
 }
