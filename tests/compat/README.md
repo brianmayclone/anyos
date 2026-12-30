@@ -316,7 +316,9 @@ python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --pac
 
 Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
 „Öffnen“ muss der Store die Rechte für Mousepad anfragen und anschließend
-`/usr/bin/mousepad` starten. Die Bilder zeigen das Editorfenster.
+`/usr/bin/mousepad` starten. Vergleiche das Symbol vor der Installation
+(`find`) mit der Detailseite (`installed`), dem Dock (`launched-2`), dem
+App-Menü (`launcher`) und dem ausgewählten Finder-Eintrag (`finder`).
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom

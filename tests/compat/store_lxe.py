@@ -60,6 +60,29 @@ def cancel_local_setup(guest, click):
     print("PASS local setup cancelled and file picker reopened")
 
 
+def mousepad_icons(guest, click, mouse):
+    """Capture the installed icon in the launcher and Finder for visual comparison."""
+    guest.key("ctrl-q")
+    time.sleep(2)
+    click(332, 724)
+    mouse((948, 110))  # Keep the Dock tooltip off the selected Finder row.
+    time.sleep(1)
+    guest.text("mousepad")
+    time.sleep(1)
+    guest.screenshot("launcher")
+    guest.key("esc")
+    time.sleep(1)
+    guest.open_terminal()
+    guest.enter("/applications/finder.app/finder /applications")
+    launch = rb"spawn: '/applications/finder\.app/finder' -> T(\d+) "
+    tid = re.search(launch, guest.wait(launch, 45))[1]
+    guest.wait(rb"first_present tid=" + tid + rb" win=\d+ size=", 45)
+    time.sleep(2)
+    guest.text("mousepad")
+    time.sleep(1)
+    guest.screenshot("finder")
+
+
 def wait_for_code(guest):
     # Electron presents an empty light window before the workbench paints.
     # Require the pinned editor's dark background on the stock desktop.
@@ -255,7 +278,7 @@ def main():
                     click(125, 105)
                     for key in package.decode():
                         guest.key(key)
-                    time.sleep(1)
+                    time.sleep(5 if args.package == "mousepad" else 1)
                     guest.screenshot("find")
                     installer = install()
                     guest.screenshot("package-approval")
@@ -285,6 +308,8 @@ def main():
                     for shot in range(3):
                         time.sleep(15)
                         guest.screenshot(f"launched-{shot}")
+                    if args.package == "mousepad":
+                        mousepad_icons(guest, click, mouse)
                     return
                 if args.package == "claude-progress":
                     action = (552, 209)
