@@ -18,6 +18,12 @@ als Entwurf.
 
 Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
 
+## Unterhaltungen
+
+Eine neue Antwort rückt die ganze Unterhaltung nach oben. Zusammengehörige Nachrichten bleiben auch bei geändertem Betreff beieinander, wenn die Antwort auf eine frühere Nachricht verweist. Für die zeitliche Reihenfolge berücksichtigt anyMail die Zeitzonen.
+
+Mit `J` und `K` gehst du in der angezeigten Reihenfolge durch die Liste. Antworten sind unter der zugehörigen Nachricht eingerückt. Findet die Suche nur eine einzelne Antwort, steht diese ohne Einrückung in der Trefferliste.
+
 ## Gemeinsamer Posteingang
 
 Wenn du mehrere Konten eingerichtet hast, findest du links den **Gemeinsamen Posteingang**. Er zeigt die lokal gespeicherten Nachrichten aller Posteingänge. Beim Antworten wählt anyMail das Konto aus, das die Nachricht empfangen hat.
@@ -47,7 +53,7 @@ Die Ausgabe enthält die Kopfzeilen und den Nachrichtentext. Bei reinen HTML-Nac
 
 ## Tastaturkürzel
 
-Die Kürzel sind in [main.rs](../apps/anymail/src/main.rs) (Hauptfenster),
+Die Kürzel sind in [events.rs](../apps/anymail/src/ui/events.rs) (Hauptfenster),
 [msgview.rs](../apps/anymail/src/msgview.rs) (Nachrichten-Tabs und -Fenster),
 [compose_win.rs](../apps/anymail/src/compose_win.rs) (Verfassen) und
 [format_bar.rs](../apps/anymail/src/ui/format_bar.rs) (Formatierung) umgesetzt.

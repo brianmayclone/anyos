@@ -192,9 +192,26 @@ other message's body, outside its preview.
 1. In Wide and Classic layouts, check that the messages appear in order
    at depths 0, 1 and 2. Search for the third subject alone. Its row
    should have no reply prefix.
-2. Enable Message text and search for each of the two shared words in
-   turn. In both cases the first message should end up above the second,
+2. Select Entire Message in the search field and try both shared words
+   in turn. In both cases the first message should end up above the second,
    with only the second indented.
 3. For a search spanning several timer ticks, select a header match
    before its parent arrives. After grouping, check that the marked row
    and preview still refer to the same account and UID.
+
+### Conversation order across time zones
+
+Use four offline messages in one inbox. Give each a different subject
+and Message-ID. Insert them in the following order.
+
+| Sender | Date | Link |
+| --- | --- | --- |
+| Root | 2 Jan 2026 00:15:00 +0200 | None |
+| Child | 1 Jan 2026 22:15:00 +0000 | In-Reply-To names Root |
+| Other | 2 Jan 2026 01:30:00 +0200 | None |
+| Leaf | 1 Jan 2026 19:00:00 -0500 | References names Root then Child |
+
+Leaf is the newest message in UTC. Its thread should come first.
+Select Root and press J three times. Verify each preview in order
+(Root, Child, Leaf, Other). Root and Child represent the same instant.
+Search for Leaf by subject alone and check that its reply arrow disappears.
