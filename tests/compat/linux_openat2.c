@@ -21,22 +21,18 @@ static int request(int dir, const char *path, const void *how, size_t size) {
 }
 
 static void reject(int dir, const char *path, const void *how, size_t size,
-                   int expected, int policy, int line) {
+                   int expected, int line) {
     int fd = request(dir, path, how, size);
     int error = fd < 0 ? errno : 0;
     if (fd >= 0) close(fd);
-    if (policy && (error == EINVAL || error == EOPNOTSUPP)) {
-        printf("linux_openat2: line %d policy refused errno=%d\n", line, error);
-        return;
-    }
     if (fd != -1 || error != expected) {
         printf("linux_openat2: FAIL line %d fd=%d errno=%d expected=%d\n",
                line, fd, error, expected);
         failed = 1;
     }
 }
-#define expect(d, p, h, n, e) reject(d, p, h, n, e, 0, __LINE__)
-#define policy(d, p, r, e) reject(d, p, &(struct open_how){.resolve = r}, sizeof(struct open_how), e, 1, __LINE__)
+#define expect(d, p, h, n, e) reject(d, p, h, n, e, __LINE__)
+#define policy(d, p, r, e) reject(d, p, &(struct open_how){.resolve = r}, sizeof(struct open_how), lxe ? ENOSYS : (e), __LINE__)
 
 int main(int argc, char **argv) {
     int lxe = argc == 2 && !strcmp(argv[1], "--lxe");
@@ -82,14 +78,25 @@ int main(int argc, char **argv) {
     how.flags = UINT64_C(1) << 63;
     expect(dir, "data", &how, sizeof how, EINVAL);
     how.flags = 3;
-    int restricted = request(dir, "data", &how, sizeof how);
-    if (restricted >= 0) {
-        char c;
-        check(read(restricted, &c, 1) == -1 && errno == EBADF);
-        check(write(restricted, "x", 1) == -1 && errno == EBADF);
-        check(close(restricted) == 0);
+    if (lxe) {
+        expect(dir, "data", &how, sizeof how, ENOSYS);
     } else {
-        check(errno == EOPNOTSUPP);
+        int restricted = request(dir, "data", &how, sizeof how);
+        check(restricted >= 0);
+        if (restricted >= 0) {
+            char c;
+            check(read(restricted, &c, 1) == -1 && errno == EBADF);
+            check(write(restricted, "x", 1) == -1 && errno == EBADF);
+            check(close(restricted) == 0);
+        }
+    }
+    how.flags = O_TMPFILE | O_RDONLY;
+    expect(dir, ".", &how, sizeof how, EINVAL);
+    how.flags = (O_TMPFILE & ~O_DIRECTORY) | O_RDWR;
+    expect(dir, ".", &how, sizeof how, EINVAL);
+    if (lxe) {
+        how.flags = O_TMPFILE | O_RDWR;
+        expect(dir, ".", &how, sizeof how, ENOSYS);
     }
     how.flags = O_PATH | O_RDWR;
     expect(dir, "data", &how, sizeof how, EINVAL);
@@ -128,7 +135,7 @@ int main(int argc, char **argv) {
     // The Debian browser probe asks for the root of the supplied directory.
     how = (struct open_how){.flags = O_PATH, .resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS};
     if (lxe) {
-        expect(dir, "/", &how, sizeof how, EOPNOTSUPP);
+        expect(dir, "/", &how, sizeof how, ENOSYS);
     } else {
         struct stat root;
         int fd = request(dir, "/", &how, sizeof how);
@@ -143,7 +150,7 @@ int main(int argc, char **argv) {
     int child = openat(dir, "sub", O_DIRECTORY | O_RDONLY);
     check(child >= 0);
     if (child >= 0) {
-        expect(child, "../invalid", &how, sizeof how, lxe ? EOPNOTSUPP : EXDEV);
+        expect(child, "../invalid", &how, sizeof how, lxe ? ENOSYS : EXDEV);
         check(fstatat(dir, "invalid", &st, 0) == -1 && errno == ENOENT);
         check(close(child) == 0);
     }

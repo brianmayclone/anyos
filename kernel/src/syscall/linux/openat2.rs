@@ -38,18 +38,14 @@ pub(super) fn open(dirfd: i32, path: u64, how: u64, size: u64) -> u64 {
     {
         return linux_err(EINVAL);
     }
-    if flags & TMPFILE != 0 {
-        if flags & DIRECTORY == 0 || flags & 3 == 0 {
-            return linux_err(EINVAL);
-        }
-        return linux_err(EOPNOTSUPP);
+    if flags & TMPFILE != 0 && (flags & DIRECTORY == 0 || flags & 3 == 0) {
+        return linux_err(EINVAL);
     }
-    // A check before openat cannot guarantee constraints during the walk.
-    // Refuse the request before any lookup or creation until the walker can.
-    // Access mode 3 requests a descriptor that cannot read or write.
-    // The openat path would turn it into a readable descriptor.
-    if resolve != 0 || flags & 3 == 3 {
-        return linux_err(EOPNOTSUPP);
+    // Preserve the old ENOSYS fallback for valid but unsupported requests.
+    // openat cannot enforce walk constraints, provide an anonymous file here
+    // or make an access-mode-3 descriptor that permits neither read nor write.
+    if resolve != 0 || flags & TMPFILE != 0 || flags & 3 == 3 {
+        return linux_err(ENOSYS);
     }
     linux_openat(dirfd, path, flags, mode)
 }

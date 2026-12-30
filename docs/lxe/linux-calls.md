@@ -53,10 +53,12 @@ See `tests/compat/linux_pidfd_open.c`. Creating a descriptor through
 ## Opening files
 
 `openat2` (437 on x86-64 and i386) checks the three 64-bit fields of
-`open_how` and accepts zero-filled extensions up to one page. With zero
-`resolve` it uses the existing `openat` implementation. Recognized path
-restrictions return `EOPNOTSUPP` before lookup. Unknown bits and the
-combination of `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT` return `EINVAL`.
+`open_how` and accepts zero-filled extensions up to one page. Unknown bits, incompatible
+`RESOLVE_BENEATH` and `RESOLVE_IN_ROOT`, and malformed `O_TMPFILE` requests
+return `EINVAL`. Valid requests with path restrictions, `O_TMPFILE` or
+access mode 3 still return `ENOSYS` before lookup so callers can keep
+their existing fallback. Ordinary requests use `openat` with its existing
+permission checks.
 The restricted namespace keeps its existing syscall filter.
 Run `tests/compat/linux_openat2.c` without arguments on Linux. In LXE pass
 `--lxe` to check the explicit refusal of the directory-root request seen in
