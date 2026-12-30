@@ -56,11 +56,14 @@ class Cable(Peer):
         self.stopped = Event()
         self.restarted = Event()
 
-    def exercise(self, guest):
+    def variable_echoes(self):
         try:
-            super().exercise(guest)
+            super().variable_echoes()
         finally:
             print(self.name.decode(), self.trace.report(self.replies), flush=True)
+
+    def exercise(self, guest):
+        super().exercise(guest)
         if not self.benchmark:
             return
 
@@ -240,7 +243,7 @@ if __name__ == '__main__':
     family = parser.add_mutually_exclusive_group()
     family.add_argument('--ax88179', action='store_const', dest='transport', const=ax88179_peer)
     family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
-    parser.add_argument('--variable-count', type=int, choices=(256, 4096), default=256,
+    parser.add_argument('--variable-count', type=int, choices=(256, 4096, 16384), default=256,
                         help='variable-size echoes in batches of eight after reconnect (default 256)')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)

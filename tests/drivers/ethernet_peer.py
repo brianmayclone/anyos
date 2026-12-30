@@ -131,15 +131,21 @@ class Peer:
         self.serve(lambda: self.dns and self.pings >= 4, 15)
         guest.wait(rb'4 packets transmitted, 4 received, 0 lost', 5)
         print("PASS isolated DNS and four guest pings")
+        self.variable_echoes()
+
+    def variable_echoes(self):
         self.replies = set()
         for start in range(0, self.variable_count, 8):
-            for seq in range(start, start + 8):
+            batch = range(start, start + 8)
+            for seq in batch:
                 self.send(ip_packet(1, echo(8, seq, self.variable_count)))
             try:
-                self.serve(lambda: len(self.replies) >= start + 8, 4)
+                self.serve(lambda: self.replies.issuperset(batch), 4)
             except TimeoutError as error:
-                missing = sorted(set(range(start, start + 8)) - self.replies)
+                missing = sorted(set(batch) - self.replies)
                 raise TimeoutError(f"received {len(self.replies)}/{self.variable_count} echoes, "
                                    f"missing sequences {missing}") from error
+            if self.variable_count > 4096 and (start + 8) % 4096 == 0:
+                print(f"PASS echo sequences {start + 8 - 4096} through {start + 7}", flush=True)
         assert self.replies == set(range(self.variable_count))
         print(f"PASS {self.variable_count} variable-size bidirectional echo frames after reconnect")

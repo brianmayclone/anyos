@@ -1,8 +1,55 @@
 # SPDX-License-Identifier: MIT
 """Echo diagnostics for the private USB redirection fixture."""
 import unittest
+from struct import unpack_from
+from unittest.mock import Mock, patch
 
-from asix import EchoTrace, echo, ip_packet
+from asix import Cable, EchoTrace, Peer, echo, ip_packet
+
+
+class BatchTest(unittest.TestCase):
+    def test_setup_failure_does_not_report_a_missing_echo(self):
+        peer = Cable(Mock(), False, None, 4096)
+        with patch.object(Peer, "exercise", side_effect=TimeoutError), patch.object(peer.trace, "report") as report:
+            with self.assertRaises(TimeoutError):
+                peer.exercise(Mock())
+            report.assert_not_called()
+
+    def test_out_of_batch_reply_cannot_cover_gap(self):
+        peer = Peer(Mock(), 16)
+        peer.send = Mock()
+
+        def serve(done, timeout):
+            peer.replies.update(range(1, 9))
+            if not done():
+                raise TimeoutError
+
+        peer.serve = serve
+        with self.assertRaisesRegex(TimeoutError, r"missing sequences \[0\]"):
+            peer.variable_echoes()
+        self.assertEqual(peer.send.call_count, 8)
+
+    def test_long_series_never_reuses_sequence(self):
+        peer = Peer(Mock(), 16384)
+        pending = []
+        batches = []
+
+        def send(frame):
+            seq, = unpack_from("!H", frame, 40)
+            self.assertGreater(len(frame), 60)
+            pending.append(seq)
+
+        def serve(done, timeout):
+            self.assertFalse(done())
+            self.assertEqual(len(pending), 8)
+            batches.extend(pending)
+            peer.replies.update(reversed(pending))
+            pending.clear()
+            self.assertTrue(done())
+
+        peer.send, peer.serve = send, serve
+        peer.variable_echoes()
+        self.assertEqual(batches, list(range(16384)))
 
 
 class TraceTest(unittest.TestCase):
