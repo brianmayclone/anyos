@@ -19,6 +19,7 @@ mod fb;
 mod fifo;
 mod fs;
 mod utime;
+mod advice;
 mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
@@ -348,6 +349,7 @@ const LINUX_SYS_SETRLIMIT: u64 = 160;
 const LINUX_SYS_SWAPON: u64 = 167;
 const LINUX_SYS_SWAPOFF: u64 = 168;
 const LINUX_SYS_GETTID: u64 = 186;
+const LINUX_SYS_READAHEAD: u64 = 187;
 const LINUX_SYS_SETXATTR: u64 = 188;
 const LINUX_SYS_LSETXATTR: u64 = 189;
 const LINUX_SYS_FSETXATTR: u64 = 190;
@@ -863,7 +865,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_GETDENTS => linux_getdents(a1 as u32, a2, a3),
         LINUX_SYS_GETDENTS64 => linux_getdents64(a1 as u32, a2, a3),
         LINUX_SYS_SET_TID_ADDRESS => linux_set_tid_address(a1),
-        LINUX_SYS_FADVISE64 => 0,
+        LINUX_SYS_READAHEAD => advice::advise(a1 as u32, a2, a3, None),
+        LINUX_SYS_FADVISE64 => advice::advise(a1 as u32, a2, a3, Some(a4 as u32)),
         LINUX_SYS_CLOCK_GETTIME => linux_clock_gettime(a1, a2, false),
         LINUX_SYS_CLOCK_GETRES => linux_clock_getres(a1, a2, false),
         LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4, false),

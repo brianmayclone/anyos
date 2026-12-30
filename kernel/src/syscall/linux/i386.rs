@@ -239,10 +239,18 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         219 => LINUX_SYS_MADVISE,
         220 => LINUX_SYS_GETDENTS64,
         224 => LINUX_SYS_GETTID,
+        225 => {
+            args = [a, b | (c << 32), d, 0, 0, 0];
+            LINUX_SYS_READAHEAD
+        }
         240 => return linux_futex(a, b, c, d, e, f, true),
         241 => LINUX_SYS_SCHED_SETAFFINITY,
         242 => LINUX_SYS_SCHED_GETAFFINITY,
         243 => return set_thread_area(a),
+        250 => {
+            args = [a, b | (c << 32), d, e, 0, 0];
+            LINUX_SYS_FADVISE64
+        }
         252 => LINUX_SYS_EXIT_GROUP,
         254 => LINUX_SYS_EPOLL_CREATE,
         255 => LINUX_SYS_EPOLL_CTL,
@@ -261,6 +269,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         269 => return linux_fstatfs(a as u32, c),
         270 => LINUX_SYS_TGKILL,
         271 => LINUX_SYS_UTIMES,
+        272 => {
+            args = [a, b | (c << 32), d | (e << 32), f, 0, 0];
+            LINUX_SYS_FADVISE64
+        }
         nr @ 277..=282 => return mqueue::syscall(nr as u64 - 37, a, b, c, d, e, true),
         nr @ 418..=419 => return mqueue::syscall(nr as u64 - 176, a, b, c, d, e, false),
         284 => LINUX_SYS_WAITID,

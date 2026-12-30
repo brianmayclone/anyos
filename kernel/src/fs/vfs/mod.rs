@@ -19,6 +19,7 @@ mod esp;
 mod fat_drive;
 mod smb;
 mod extent;
+pub(crate) mod prefetch;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]

@@ -128,6 +128,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_GETPPID => "getppid",
         LINUX_SYS_ARCH_PRCTL => "arch_prctl",
         LINUX_SYS_GETTID => "gettid",
+        LINUX_SYS_READAHEAD => "readahead",
+        LINUX_SYS_FADVISE64 => "fadvise64",
         LINUX_SYS_FUTEX => "futex",
         LINUX_SYS_SCHED_SETAFFINITY => "sched_setaffinity",
         LINUX_SYS_GETCPU => "getcpu",

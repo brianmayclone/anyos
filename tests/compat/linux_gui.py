@@ -55,7 +55,7 @@ def _build_disk(root, disk, args, prepare, shared=False):
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
                           ("linux_path_cache", "checkpaths"), ("linux_clone3_pidfd", "checkclone"),
-                          ("linux_open_files", "checkfiles"),
+                          ("linux_open_files", "checkfiles"), ("linux_readahead", "readhint"),
                           ("linux_clone_detached", "checkdetached"),
                           ("linux_seqpacket", "checkseq"),
                           ("linux_nosignal", "checknosignal"), ("linux_adopt", "checkadopt"),
@@ -433,6 +433,7 @@ def main():
                   "Unix socket SIGPIPE delivery failed")
             check(b"Linux launcher adoption passed" in guest.command("lxe run /opt/checkadopt"),
                   "Linux launcher child adoption failed")
+            check(b"linux_readahead: PASS" in guest.command("lxe run /opt/readhint"), "file read hints failed")
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")
