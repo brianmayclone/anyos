@@ -2206,7 +2206,7 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
         return linux_err(ENOTTY);
     }
     let start = position as usize;
-    let (path, listing) = match directory_listing(global_id, start) {
+    let (mut path, listing) = match directory_listing(global_id, start) {
         Ok(found) => found,
         Err(e) => return linux_fs_err(e),
     };
@@ -2217,7 +2217,7 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
         if written + reclen > count as usize {
             break;
         }
-        let ino = ino.unwrap_or_else(|| linux_dirent_inode(&path, name));
+        let ino = ino.unwrap_or_else(|| linux_dirent_inode(&mut path, name));
         let name = name.as_bytes();
         let base = dirent_ptr + written as u64;
         unsafe {
@@ -2271,7 +2271,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
         return linux_err(ENOTTY);
     }
     let start = position as usize;
-    let (path, listing) = match directory_listing(global_id, start) {
+    let (mut path, listing) = match directory_listing(global_id, start) {
         Ok(found) => found,
         Err(e) => return linux_fs_err(e),
     };
@@ -2282,7 +2282,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
         if written + reclen > count as usize {
             break;
         }
-        let ino = ino.unwrap_or_else(|| linux_dirent_inode(&path, name));
+        let ino = ino.unwrap_or_else(|| linux_dirent_inode(&mut path, name));
         let name = name.as_bytes();
         let base = dirent_ptr + written as u64;
         unsafe {
@@ -2313,7 +2313,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
 fn directory_listing(
     global_id: u32, start: usize,
 ) -> Result<(String, alloc::sync::Arc<crate::fs::file::Listing>), crate::fs::vfs::FsError> {
-    let path = crate::fs::vfs::get_fd_path(global_id)?;
+    let mut path = crate::fs::vfs::get_fd_path(global_id)?;
     if start != 0 {
         if let Some(listing) = crate::fs::vfs::listing(global_id) {
             return Ok((path, listing));
@@ -2324,43 +2324,42 @@ fn directory_listing(
     let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
     let pipes = fifo::children(&path);
     let sockets = socket::unix::children(&path);
-    let listing = alloc::sync::Arc::new(
-        directory_entries(&path, cases, &entries, &pipes, &sockets)
-            .map(|(name, kind, ino)| (String::from(name), kind, ino))
-            .collect::<crate::fs::file::Listing>(),
-    );
+    // Keep the names from the filesystem instead of copying each into a second allocation.
+    let mut listing = crate::fs::file::Listing::with_capacity(entries.len() + pipes.len() + sockets.len() + 2);
+    listing.push((String::from("."), 4, None));
+    listing.push((String::from(".."), 4, None));
+    for entry in entries {
+        if matches!(entry.name.as_str(), "." | "..") || !user_folders::listed(&path, &entry.name) {
+            continue;
+        }
+        let kind = linux_dir_type(&entry);
+        let mut name = entry.name;
+        let mut ino = None;
+        if cases {
+            let len = case_names::shown(&name).len();
+            if len != name.len() {
+                // Inodes refer to the stored name, before stripping the case suffix.
+                ino = Some(linux_dirent_inode(&mut path, &name));
+                name.truncate(len);
+            }
+        }
+        listing.push((name, kind, ino));
+    }
+    listing.extend(pipes.into_iter().map(|(name, ino)| (name, 1, Some(ino as u64))));
+    listing.extend(sockets.into_iter().map(|(name, ino)| (name, 12, Some(ino as u64))));
+    let listing = alloc::sync::Arc::new(listing);
     crate::fs::vfs::set_listing(global_id, listing.clone());
     Ok((path, listing))
 }
 
-fn directory_entries<'a>(
-    path: &'a str,
-    cases: bool,
-    entries: &'a [crate::fs::file::DirEntry],
-    pipes: &'a [(String, u32)],
-    sockets: &'a [(String, u32)],
-) -> impl Iterator<Item = (&'a str, u8, Option<u64>)> {
-    // Some native filesystems omit dot entries, while others store them.
-    // Normalize before applying the shared getdents/getdents64 offset.
-    [(".", 4, None), ("..", 4, None)].into_iter() // DT_DIR
-        .chain(entries.iter()
-            .filter(|e| !matches!(e.name.as_str(), "." | "..") && user_folders::listed(path, &e.name))
-            .map(move |e| {
-                let name = if cases { case_names::shown(&e.name) } else { &e.name };
-                let ino = (name != e.name).then(|| linux_dirent_inode(path, &e.name));
-                (name, linux_dir_type(e), ino)
-            }))
-        .chain(pipes.iter().map(|(name, ino)| (name.as_str(), 1, Some(*ino as u64)))) // DT_FIFO
-        .chain(sockets.iter().map(|(name, ino)| (name.as_str(), 12, Some(*ino as u64)))) // DT_SOCK
-}
-
-fn linux_dirent_inode(parent: &str, name: &str) -> u64 {
+/// Reuse the local directory path buffer across entries in one getdents call.
+fn linux_dirent_inode(parent: &mut String, name: &str) -> u64 {
     if name == "." {
         return linux_stat_identity(parent).1.max(1);
     }
     if name == ".." {
         // The parent of the guest root has the same inode as the root.
-        if parent == current_linux_rootfs() {
+        if parent.as_str() == current_linux_rootfs() {
             return linux_stat_identity(parent).1.max(1);
         }
         let parent_path = match parent.rfind('/') {
@@ -2369,12 +2368,14 @@ fn linux_dirent_inode(parent: &str, name: &str) -> u64 {
         };
         return linux_stat_identity(parent_path).1.max(1);
     }
-    let full = if parent == "/" {
-        alloc::format!("/{}", name)
-    } else {
-        alloc::format!("{}/{}", parent, name)
-    };
-    linux_stat_identity(&full).1.max(1)
+    let len = parent.len();
+    if parent.as_str() != "/" {
+        parent.push('/');
+    }
+    parent.push_str(name);
+    let ino = linux_stat_identity(parent).1.max(1);
+    parent.truncate(len);
+    ino
 }
 
 fn linux_fd_metadata_times(global_id: u32) -> Option<crate::fs::timestamps::FileTimes> {
