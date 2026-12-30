@@ -179,10 +179,6 @@ Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases fo
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
-- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
-- Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
-- Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
-- Windows programs now get F10 and learn of keys pressed together with Alt the way Windows reports them (#2702). Alt+F10 opens the menu bar of the desktop instead.
 
 ### Graphics drivers
 
