@@ -28,3 +28,11 @@ build() {
 }
 build x86 i686 i386 "$1/32"
 build x64 x86_64 i386:x86-64 "$1/64"
+
+# Optional negative fixture. The same PE32 program must be rejected before
+# entry with a diagnostic naming "wxe-order.dll" and its PE32+ DLL format.
+if [[ ${2:-} == --wrong-machine ]]; then
+    mkdir -p "$1/wrong-machine"
+    cp "$1/32/program/dll-order.exe" "$1/wrong-machine/"
+    cp "$1/64/program/wxe-order.dll" "$1/wrong-machine/"
+fi

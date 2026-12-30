@@ -21,6 +21,8 @@ API U GetLastError(void);
 API __declspec(noreturn) void ExitProcess(U);
 API int K32EnumProcessModules(H, H *, U, U *);
 API int K32GetModuleInformation(H, H, Module *, U);
+API U GetModuleBaseNameA(H, H, char *, U);
+API U K32GetModuleBaseNameA(H, H, char *, U);
 API U K32GetModuleBaseNameW(H, H, W *, U);
 API U K32GetModuleFileNameExW(H, H, W *, U);
 
@@ -37,6 +39,13 @@ static int look(H process, U own) {
     if (theirs.base != list[0] || theirs.size != mine.size || theirs.entry - theirs.base != mine.entry - mine.base) return 6;
     U n = K32GetModuleBaseNameW(process, list[need / sizeof(H) - 1], other, 512);
     if (n < 5 || other[n] || other[n - 4] != '.') return 7; // a library
+    H dll = list[need / sizeof(H) - 1];
+    char name[512], small[5] = {0, 0, 0, 0, '!'};
+    if (GetModuleBaseNameA(process, dll, name, sizeof name) != n || name[n]) return 11;
+    for (U i = 0; i < n; ++i) if ((unsigned char)name[i] != other[i]) return 12;
+    if (K32GetModuleBaseNameA(process, dll, small, 4) != 3 || small[3] || small[4] != '!') return 13;
+    for (U i = 0; i < 3; ++i) if (small[i] != name[i]) return 14;
+    if (K32GetModuleBaseNameA(process, dll, name, 0) || GetLastError() != 87) return 15;
     if (K32GetModuleFileNameExW(process, list[0], other, 4) != 4 || other[3] || other[2] != path[2]) return 8;
     if (K32GetModuleFileNameExW(process, 0x123450000, other, 512) || GetLastError() != 6) return 9;
     return 0;
@@ -55,10 +64,10 @@ void mainCRTStartup(void) {
     if (!CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, &s, &p)) ExitProcess(1);
     Sleep(500);
     int step = look(p.process, own);
-    if (step) ExitProcess(10 + step);
+    if (step) ExitProcess(40 + step);
     H h = OpenProcess(0x410, 0, p.pid);
     step = h ? look(h, own) : 10;
-    if (step) ExitProcess(20 + step);
+    if (step) ExitProcess(60 + step);
     CloseHandle(h);
     if (!(h = OpenProcess(0x1000, 0, p.pid))) ExitProcess(31);
     U need;

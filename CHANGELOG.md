@@ -32,6 +32,9 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Windows programs
 
 - Windows programs using the WebBrowser control can cancel a navigation error on a local page or open a replacement page without the old error taking over (#2215).
+- 64-bit Visual C++ libraries can allocate, resize and free memory through the C runtime’s `_malloc_base`, `_calloc_base`, `_realloc_base` and `_free_base` functions.
+- 64-bit Windows programs can use the C runtime functions `_splitpath_s` and `_strupr_s` to split file paths and convert ASCII letters to uppercase within the supplied buffer.
+- Windows programs can find the IPv4 loopback interface even without a network card. 64-bit programs can also use `GetModuleBaseNameA` to look up the names of loaded modules.
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.
