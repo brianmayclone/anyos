@@ -101,10 +101,11 @@ pub fn evidence(platform: Platform, id: &str, version: &str) -> Option<u8> {
         // The curated Linux source has no upstream version field.
         (Linux, "firefox-esr", "LXE") | (Mac, "org.mozilla.firefox", "162.0.2") => 3,
         (Windows, "Mozilla.Firefox", "162.0.2") => 0,
-        // Store matching failed for Audacity 3, MSI returned 1620 for 4,
-        // and WXE could not load the VS Code setup.
+        // Failed setup or receipt checks, documented in app-store.md.
         (Windows, "XP8K0J757HHRDW", "3.7.9")
         | (Windows, "XP9JK4RMGJZDF9", "4.0.2.263060742")
+        | (Windows, "XPDDTSC128HMRW", "0.85.125")
+        | (Windows, "XP8K4RGX25G3GM", "9.9.6")
         | (Windows, "XP9KHM4BK9FZ7Q", "1.113.0") => 0,
         // Personal-account Store checks only reached the first window.
         (Windows, "XPFNZKSKLBP7RJ", "0.85.0.0")
@@ -338,6 +339,8 @@ mod tests {
         assert_eq!(evidence(Windows, "XP8K0J757HHRDW", "3.7.9"), Some(0));
         assert_eq!(evidence(Windows, "XP9KHM4BK9FZ7Q", "1.113.0"), Some(0));
         assert_eq!(evidence(Windows, "XP9KHM4BK9FZ7Q", "1.114.0"), None);
+        assert_eq!(evidence(Windows, "XPDDTSC128HMRW", "0.85.125"), Some(0));
+        assert_eq!(evidence(Windows, "XP8K4RGX25G3GM", "9.9.6"), Some(0));
         assert_eq!(evidence(Windows, "SumatraPDF.SumatraPDF", "3.6.1"), Some(1));
     }
 

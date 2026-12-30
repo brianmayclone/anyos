@@ -101,6 +101,28 @@ setup must also produce an identifiable shortcut. Opening, updating and
 removal use the recorded product and installation evidence. A missing
 uninstall registration can prevent removal. See [Windows Store checks](../tests/compat/windows_store.md).
 
+### Windows installer checks
+
+On 30 December 2026, a personal account on disposable copies of 0.6.9436
+used the updated Store, WXE and system authorization dialog. Each successful
+launch reached the first window. These checks cover no further app tasks.
+Cancelling authorization returned 1223 for the EXE and 1602 for the MSI.
+Neither installer restarted.
+
+| Source | Product and version | Result in the Store |
+| --- | --- | --- |
+| Microsoft Store | PuTTY 0.85.0.0 | Opened the configuration window. Removal returned MSI error 1603 without an authorization prompt. |
+| Microsoft Store | Audacity 3.7.9 | Setup exited successfully. Registration named Audacity Team and the listing named MuseGroup. The Store rejected the mismatch. |
+| Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. |
+| Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
+| Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
+| Microsoft Store | KiTTY++ 0.85.125 | MSI returned 1603. |
+| Microsoft Store | CrystalDiskInfo 9.9.6 | Setup could not create its temporary directory after authorization (error 50). |
+| WinGet | 7-Zip 26.06 | Opened the file manager. After one removal prompt, the Store confirmed removal by rechecking the registration and launcher. |
+| WinGet | Notepad++ 8.9.9.1 | Opened the editor. |
+| WinGet | SumatraPDF 3.6.1 | Opened after WXE added support for personal shortcuts directly in the Start Menu (#2298). |
+| WinGet | Inkscape 1.4.4 | MSI returned 1620 (#2928). |
+
 ## Android apps stay current
 
 The published versions of anyOS [cannot install Android apps yet](axe/README.md#published-versions).
