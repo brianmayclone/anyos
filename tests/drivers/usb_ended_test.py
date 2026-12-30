@@ -275,7 +275,13 @@ class CleanupTest(unittest.TestCase):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as output:
                 self.check_exit(Path(output), failure)
 
-    def check_exit(self, output, failure):
+    def test_errors_at_shutdown_override_success(self):
+        for marker in (b"KERNEL PANIC", b"panicked at kernel/src/", b"Thread Crash Report",
+                       b"EXCEPTION:", b"HEAP_LOCK TIMEOUT", b"vfs-writeerr", b"DAMAGED"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as output:
+                self.check_exit(Path(output), "late", late=b"\n" + marker + b"\n")
+
+    def check_exit(self, output, failure, late=b""):
         stopped = []
 
         def prepare(args, folder, *rest, **kwargs):
@@ -296,6 +302,9 @@ class CleanupTest(unittest.TestCase):
                 yield Mock(**{"poll.return_value": None})
             finally:
                 self.assertTrue(disk.exists() and stick.exists())
+                if late:
+                    with (disk.parent.parent / "guest.serial").open("ab") as stream:
+                        stream.write(late)
                 stopped.append(True)
 
         def inspect(*args):
@@ -327,7 +336,7 @@ class CleanupTest(unittest.TestCase):
                 self.assertEqual(usb_ended.main(), failure != "none")
         self.assertEqual(stopped, [True])
         log, = output.rglob("guest.serial")
-        self.assertEqual(log.read_bytes(), b"DAMAGED" if failure == "damage" else b"diagnostic")
+        self.assertEqual(log.read_bytes(), b"DAMAGED" if failure == "damage" else b"diagnostic" + late)
         self.assertEqual(list(log.parent.iterdir()), [log])
 
 

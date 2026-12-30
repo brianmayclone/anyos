@@ -18,7 +18,7 @@ import time
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "tests/compat"), str(REPO / "tests/network")]
-from run import Guest
+from run import Guest, guest_diagnostics
 from vm_process import vm_process
 from probe_disk import make_disk, probe_parser
 sys.path.append(str(REPO / "tests/drivers"))
@@ -416,7 +416,14 @@ def exercise(args, work, media):
         print("FAIL: no USB device connected")
         return 1
     wrong = wire.device.wrong if wire else []
-    if wrong or b"DAMAGED" in log.read_bytes():
+    # The guest can still report a fault while the monitor is closing.
+    data = log.read_bytes()
+    errors = guest_diagnostics(data)
+    errors.extend(marker for marker in (b"Thread Crash Report", b"panicked at kernel/src/") if marker in data)
+    if errors:
+        print("FAIL: guest diagnostics", errors)
+        return 1
+    if wrong or b"DAMAGED" in data:
         print("FAIL: damaged data", wrong[:3])
         return 1
     if good and not wire:
