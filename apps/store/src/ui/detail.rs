@@ -140,11 +140,7 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     let label = text(t("Back"), x + 21, 10, 120, 13, link(), true);
     view.add(&label);
     let hit = text("", x, 4, 126, 24, 0, false);
-    hit.on_click(|_| {
-        let s = crate::app();
-        s.detail = None;
-        s.render();
-    });
+    hit.on_click(|_| crate::app().leave_detail());
     view.add(&hit);
     let icon = state.artwork.icon(pkg, l.icon);
     icon.set_position(x, 42);

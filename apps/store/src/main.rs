@@ -718,6 +718,8 @@ fn main() {
             && matches!(char::from_u32(e.char_code), Some('f' | 'F'))
         {
             app().sidebar.search.focus();
+        } else if e.alt() && !e.ctrl() && !e.shift() && !e.altgr() && e.keycode == anyui::KEY_LEFT {
+            app().leave_detail();
         }
     });
     app().win.on_resize(|_| app().render());

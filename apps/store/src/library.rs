@@ -217,6 +217,13 @@ impl AppState {
         self.render();
     }
 
+    /// Return to the same results page without filtering the catalog again.
+    pub(super) fn leave_detail(&mut self) {
+        if self.detail.take().is_some() {
+            self.render();
+        }
+    }
+
     /// The app whose page is open.
     pub(super) fn shown(&self) -> Option<PackageKey> {
         self.detail.map(|index| self.packages[index].key())

@@ -44,12 +44,15 @@ installation** shows PuTTY, WinGet, the version and the installer URL.
 Press Escape. Check that the Windows card remains selected and **Get**
 still has focus. Compare the page with the capture taken before Enter.
 Check the log for any new installer staging file or WXE launch during
-the dialog and after dismissal.
+the dialog and after dismissal. Press Alt+Left to return to the PuTTY
+result. A second Alt+Left should leave the list unchanged.
 
 For a two-column search grid, type `editor` and press Shift+Tab. Check
 that Right moves focus to the next column and Down stays in that column.
 Press Space and compare the detail title with the last focused result.
-Check that no installer starts.
+Check that no installer starts. Repeat on the second results page.
+Press Alt+Left and verify that the search text, page number and visible
+results match those before opening the detail page.
 
 ## Slow transfers
 
