@@ -102,6 +102,7 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @interface NSPopUpButtonCell : NSButtonCell
 @property (nullable, strong) NSMenuItem *menuItem;
 @property BOOL usesItemFromMenu;
+@property NSRectEdge preferredEdge;
 @end
 @interface NSPopUpButtonCell (NSChoosing)
 @property BOOL autoenablesItems;

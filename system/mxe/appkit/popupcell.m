@@ -34,7 +34,16 @@
 - (void)synchronizeTitleAndSelectedItem { if (![self _list] && ![self selectedItem] && ![self pullsDown]) [self selectItemAtIndex:0]; }
 
 - (void)attachPopUpWithFrame:(NSRect)r inView:(NSView *)v { } - (void)dismissPopUp { }
-// Opens the menu at the lower edge and returns when it is gone.
+// The popup protocol takes the upper left corner in window coordinates.
+- (NSPoint)_popupOriginForFrame:(NSRect)frame inView:(NSView *)view {
+  NSRect r = [view convertRect:frame toView:nil];
+  switch (self.preferredEdge) {
+    case NSMinXEdge: return NSMakePoint(NSMinX(r) - [self _choices].size.width, NSMaxY(r));
+    case NSMaxXEdge: return NSMakePoint(NSMaxX(r), NSMaxY(r));
+    case NSMaxYEdge: return NSMakePoint(NSMinX(r), NSMaxY(r) + [self _choices].size.height);
+    default: return NSMakePoint(NSMinX(r), NSMinY(r));
+  }
+}
 - (void)performClickWithFrame:(NSRect)r inView:(NSView *)v {
   if ([self _list]) { [[self _list] performClick:nil]; return; }
   NSWindow *w = [v window];
@@ -43,7 +52,7 @@
   // The choice shows its mark while the menu is open.
   NSMenuItem *old = [self pullsDown] ? nil : [[[self selectedItem] retain] autorelease]; const NSInteger state = [old state];
   [old setState:NSControlStateValueOn];
-  popup_wait([self _choices], w, [v convertPoint:NSMakePoint(NSMinX(r), [v isFlipped] ? NSMaxY(r) : NSMinY(r)) toView:nil]);
+  popup_wait([self _choices], w, [self _popupOriginForFrame:r inView:v]);
   [old setState:state];
 }
 @end

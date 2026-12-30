@@ -76,7 +76,15 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 @interface NSPopUpButton (Shown)
 - (void)_showItem:(NSMenuItem *)i;
 @end
-@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen, *_shown; BOOL _down, _fixed; }
+@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen, *_shown; BOOL _down, _fixed; NSUInteger _edge; }
+// Zero-initialized cells, including those from a nib, open below the button.
+- (NSRectEdge)preferredEdge { return _edge ? (NSRectEdge)(_edge - 1) : NSMinYEdge; }
+- (void)setPreferredEdge:(NSRectEdge)e { if (e <= NSMaxYEdge) _edge = e + 1; }
+- (id)copyWithZone:(NSZone *)zone {
+  NSPopUpButtonCell *copy = [super copyWithZone:zone];
+  copy.preferredEdge = self.preferredEdge;
+  return copy;
+}
 // A pull-down can show an item that is not in its menu.
 - (NSMenuItem *)menuItem { return _shown; } - (void)setMenuItem:(NSMenuItem *)i { [i retain]; [_shown release]; _shown = i; if ([_view isKindOfClass:[NSPopUpButton class]]) [(NSPopUpButton *)_view _showItem:i]; }
 - (BOOL)usesItemFromMenu { return !_fixed; } - (void)setUsesItemFromMenu:(BOOL)y { _fixed = !y; } - (void)dealloc { [_shown release]; [super dealloc]; }

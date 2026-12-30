@@ -186,6 +186,13 @@ static __weak id initialObject;
 }
 @end
 
+@interface NSPopUpButtonCell (OriginTest)
+- (NSPoint)_popupOriginForFrame:(NSRect)frame inView:(NSView *)view;
+@end
+@interface FlippedPopupView : NSView @end
+@implementation FlippedPopupView
+- (BOOL)isFlipped { return YES; }
+@end
 static void checkMenuCopy(void) {
     OwnMenu *root = [[OwnMenu alloc] initWithTitle:@"Root"];
     OwnMenu *child = [[OwnMenu alloc] initWithTitle:@"Child"];
@@ -196,6 +203,19 @@ static void checkMenuCopy(void) {
     item.submenu = child;
     [root addItem:item];
     NSPopUpButtonCell *popup = [[NSPopUpButtonCell alloc] initTextCell:@"" pullsDown:NO];
+    NSRect frame = NSMakeRect(200, 30, 40, 20);
+    NSView *plain = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 100)];
+    NSView *flipped = [[FlippedPopupView alloc] initWithFrame:plain.frame];
+    [popup addItemWithTitle:@"Book"];
+    CHECK(popup.preferredEdge == NSMinYEdge && [popup _popupOriginForFrame:frame inView:plain].y == 30);
+    CHECK([popup _popupOriginForFrame:frame inView:flipped].y == 50);
+    popup.preferredEdge = NSMaxYEdge;
+    CHECK([popup _popupOriginForFrame:frame inView:flipped].y == 70 + popup.menu.size.height);
+    NSPopUpButtonCell *other = [popup copy];
+    popup.preferredEdge = NSMinXEdge;
+    CHECK(other.preferredEdge == NSMaxYEdge && [popup _popupOriginForFrame:frame inView:plain].x == 200 - popup.menu.size.width);
+    popup.preferredEdge = NSMaxXEdge;
+    CHECK([popup _popupOriginForFrame:frame inView:plain].x == 240);
     CHECK(popup.autoenablesItems);
     popup.autoenablesItems = NO;
     CHECK(!popup.menu.autoenablesItems && !popup.autoenablesItems);
