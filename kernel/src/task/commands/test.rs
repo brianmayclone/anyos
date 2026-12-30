@@ -132,7 +132,7 @@ extern "C" fn wait_long() {
 /// Ctrl+C has to end a command that waits, not only one that runs.
 pub(crate) fn signals(ctx: &mut TestContext) {
     let call = |op, a, b| crate::syscall::handlers::commands::dispatch(op, a, b, || String::from("/"));
-    ctx.expect_true(call(0, 0, 0) == Err(13) && call(7, 0, 0) == Err(22), "no foreign program, and no such operation");
+    ctx.expect_true(call(0, 0, 0) == Err(13) && call(7, 0, 0) == Err(22) && call(4, 0, 32).is_err(), "no foreign program, and no such operation");
     let tid = scheduler::spawn(wait_long, 100, "kunit/command");
     scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(50));
     ctx.expect_true(call(1, tid as u64, 2) == Err(3) && call(3, tid as u64, 0) == Err(3), "not a command of this program");
