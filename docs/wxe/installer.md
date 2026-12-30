@@ -699,6 +699,14 @@ sets the refusal flag. An empty group means no evaluations were recorded.
 An unset refusal flag cannot establish that every condition was resolved
 or that installation will succeed.
 
+The built-in host test
+`version_search_separates_requirements_from_unresolved_stops` uses
+synthetic MSI tables. A missing private property in its second type 19
+condition leaves the preview at `required=11 stops=0?` with no refusal
+flag. Strict costing rejects the unresolved condition. Supplying an empty
+value gives `stops=00` and allows costing. A nonempty value gives
+`stops=01` and triggers refusal.
+
 In the LibreOffice 26.8.4 x64 metadata probe with a simulated 64-bit HKLM version
 of 10, the standard account reports `required=01 stops=00`. The first
 condition checks Privileged and the second compares the version. The

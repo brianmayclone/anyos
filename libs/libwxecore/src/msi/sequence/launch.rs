@@ -53,6 +53,53 @@ mod tests {
     use alloc::borrow::Cow;
 
     #[test]
+    fn version_search_separates_requirements_from_unresolved_stops() {
+        use super::super::super::{appsearch, options::Options, schedule::tests::sample};
+        use super::super::cost_for_user;
+        let db = sample(&[
+            ("Directory", &[&["TARGETDIR"], &[""], &["SourceDir"]]),
+            ("Component", &[&["Test"], &[""], &["TARGETDIR"], &["#0"], &[""], &[""]]),
+            ("RegLocator", &[&["Version"], &["#2"], &[r"Software\Demo"], &["Major"], &["#18"]]),
+            ("AppSearch", &[&["CURRENT"], &["Version"]]),
+            ("LaunchCondition", &[
+                &["Privileged", "Installed Or (CURRENT >= MinVersion)"],
+                &["Account", "Version"],
+            ]),
+            ("CustomAction", &[
+                &["StopA", "StopB"], &["#19", "#19"], &["", ""], &["A", "B"], &[""; 4],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["AppSearch", "LaunchConditions", "StopA", "StopB", "CostFinalize"],
+                &["", "", "0", "PrivateStop", ""], &["#25", "#50", "#60", "#70", "#1000"],
+            ]),
+        ]);
+        for (root, admin, stop, version) in [
+            (2, true, Some(""), false),
+            (18, false, Some(""), true),
+            (18, true, None, true),
+            (18, true, Some("yes"), true),
+            (18, true, Some(""), true),
+        ] {
+            let mut options = Options::default();
+            options.registry = true;
+            options.values.insert("MinVersion".into(), "#10".into());
+            if let Some(value) = stop {
+                options.values.insert("PrivateStop".into(), value.into());
+            }
+            options.search = Some(appsearch::query(&db, &options, |view, _, _| {
+                assert_eq!(view, 18);
+                Ok((root == view).then(|| (4, 10u32.to_le_bytes().to_vec())))
+            }).unwrap());
+            let preview = cost_for_user(&db, &options, false, admin).unwrap();
+            assert_eq!(preview.checks.required, [Some(admin), Some(version)]);
+            assert_eq!(preview.checks.stops, [Some(false), stop.map(|s| !s.is_empty())]);
+            assert_eq!(preview.refused, !admin || !version || stop == Some("yes"));
+            assert_eq!(cost_for_user(&db, &options, true, admin).is_some(),
+                       admin && version && stop == Some(""));
+        }
+    }
+
+    #[test]
     fn launch_property_and_literal_use_the_same_text_order() {
         let mut props = Props::from([
             ("Label", Cow::Borrowed("ä")),
