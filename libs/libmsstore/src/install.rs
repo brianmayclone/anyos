@@ -99,7 +99,7 @@ pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static
     let _operation = Operation::begin()?;
     let i = package(product)?;
     let records = storage::all()?;
-    let payload = storage::Payload::fresh(i.kind == "msi")?;
+    let payload = storage::Payload::fresh(i)?;
     crate::download(i, &payload.native, progress)?;
     let before = discover::scan()?;
     for old in &records {

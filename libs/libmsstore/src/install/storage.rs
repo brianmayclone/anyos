@@ -3,11 +3,15 @@
 use super::receipt::Receipt;
 use alloc::{string::String, vec::Vec};
 
+mod filename;
+
 pub(super) struct Payload {
     pub native: String,
     pub windows: String,
     #[cfg(not(feature = "host"))]
     directory: String,
+    #[cfg(not(feature = "host"))]
+    name: String,
 }
 
 pub(super) use platform::{all, forget, save};
@@ -27,7 +31,7 @@ mod platform {
         Err(UNAVAILABLE)
     }
     impl Payload {
-        pub fn fresh(_: bool) -> Result<Self, &'static str> {
+        pub fn fresh(_: &crate::Installer) -> Result<Self, &'static str> {
             Err(UNAVAILABLE)
         }
     }
@@ -229,11 +233,15 @@ mod platform {
     }
 
     impl Payload {
-        pub fn fresh(msi: bool) -> Result<Self> {
+        pub fn fresh(installer: &crate::Installer) -> Result<Self> {
             let account = user_dirs::account().ok_or(UNSAFE)?;
             let directory = unique(&root()?)?;
-            let ext = if msi { "msi" } else { "exe" };
-            let native = format!("{directory}/setup.{ext}");
+            let name = filename::choose(
+                &installer.url,
+                installer.kind == "msi",
+                254usize.saturating_sub(directory.len()),
+            );
+            let native = format!("{directory}/{name}");
             let shown = user_dirs::windows::named(&native, Some(&account));
             let windows = format!("C:{}", shown.replace('/', "\\"));
             if native.len() >= 256 || windows.encode_utf16().count() >= 260 {
@@ -244,6 +252,7 @@ mod platform {
                 native,
                 windows,
                 directory,
+                name: name.into(),
             })
         }
     }
@@ -257,10 +266,7 @@ mod platform {
                 .is_some_and(|(dir, _)| dir == parent)
                 && private(&parent, 1).is_ok()
                 && private(&self.directory, 1).is_ok()
-                && matches!(
-                    self.native.strip_prefix(&self.directory),
-                    Some("/setup.exe" | "/setup.msi")
-                )
+                && filename::bound(&self.native, &self.directory, &self.name)
             {
                 fs::unlink(&self.native);
                 // Only an empty directory may be removed.
