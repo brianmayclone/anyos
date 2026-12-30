@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """HTTP peer for windows_winhttp.c, windows_internet.c and windows_soap.c. Run on the host: winhttp_server.py [PORT]"""
-import re, sys, time
+import gzip, re, sys, time, zlib
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,6 +60,14 @@ class Handler(BaseHTTPRequestHandler):
         echo = f"{self.command} {path} {self.headers.get('X-Probe', '-')} ".encode() + body
         if path in ("/soap", "/soap12"):
             self.soap(body)
+        elif path in ("/coding/gzip", "/coding/deflate"):
+            coding = path.split("/")[-1]
+            if coding not in self.headers.get("Accept-Encoding", "").lower():
+                self.answer(406)
+                return
+            data = bytes(i % 251 for i in range(4097))
+            encoded = gzip.compress(data, mtime=0) if coding == "gzip" else zlib.compress(data)
+            self.answer(200, encoded, Content_Encoding=coding)
         elif path == "/moved":
             self.answer(302, Location="/dir/page?x=1#part")
         elif path == "/dir/page?x=1":

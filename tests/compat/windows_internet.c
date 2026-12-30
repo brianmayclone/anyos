@@ -187,10 +187,46 @@ static void asynchronous(void) {
     CHECK(55, !WaitForSingleObject(a.closed, 5000) && !a.bad); // The failed handle closes itself.
     CHECK(56, InternetCloseHandle(c) && InternetCloseHandle(s));
 }
+// Exercise HTTP decoding independently of the cookie and callback tests.
+static void coding(const W *path, int decode) {
+    H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, 0);
+    U enabled = 1, total = 0, n;
+    CHECK(60, r);
+    if (decode && !InternetSetOptionW(r, 65, &enabled, sizeof enabled))
+        ExitProcess(GetLastError()); // INTERNET_OPTION_HTTP_DECODING
+    static const W accept[] = L"Accept-Encoding: gzip, deflate\r\n";
+    CHECK(61, HttpSendRequestW(r, accept, sizeof accept / sizeof *accept - 1, 0, 0) && status(r) == 200);
+    for (;;) {
+        CHECK(62, InternetReadFile(r, text, 73, &n) && n <= 73);
+        if (!n) break;
+        if (decode) {
+            for (U i = 0; i < n; ++i)
+                CHECK(63, (unsigned char)text[i] == (total + i) % 251);
+        } else if (!total) {
+            CHECK(64, (unsigned char)text[0] == (path[8] == 'g' ? 0x1f : 0x78));
+        }
+        total += n;
+        CHECK(65, total <= 4097);
+    }
+    CHECK(66, decode ? total == 4097 : total && total < 4097);
+    CHECK(67, InternetCloseHandle(r));
+}
+
+#ifndef DECODING_ONLY
+#define DECODING_ONLY 0
+#endif
 void start(void) {
     session = InternetOpenW(L"WXE probe", 1, 0, 0, 0);
     connection = InternetConnectW(session, L"10.0.2.2", 8791, 0, 0, 3, 0, 0);
     CHECK(1, session && connection);
+    if (DECODING_ONLY) {
+        for (int decode = 0; decode <= 1; ++decode) {
+            coding(L"/coding/gzip", decode);
+            coding(L"/coding/deflate", decode);
+        }
+        CHECK(68, InternetCloseHandle(connection) && InternetCloseHandle(session));
+        ExitProcess(0);
+    }
     synchronous();
     asynchronous();
     ExitProcess(0);

@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-internet.sh PE32.exe PE32+.exe, needs winhttp_server.py on the host
+# build-pe-internet.sh PE32.exe PE32+.exe [--decoding-only], needs winhttp_server.py on the host
 set -euo pipefail
+flags=()
+case ${3-} in
+    --decoding-only) flags+=(-DDECODING_ONLY=1) ;;
+    "") ;;
+    *) exit 2 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 build() {
@@ -17,7 +23,7 @@ build() {
         llvm-dlltool -m "$arch" -k -d "$work/$dll.def" -l "$work/$dll.lib"
     done
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
-        -Wall -Wextra -Werror -c "$(dirname "$0")/windows_internet.c" -o "$work/test.obj"
+        "${flags[@]}" -Wall -Wextra -Werror -c "$(dirname "$0")/windows_internet.c" -o "$work/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:start /subsystem:console /timestamp:0 \
         /out:"$out" "$work/test.obj" "$work"/{kernel32,wininet}.lib
 }
