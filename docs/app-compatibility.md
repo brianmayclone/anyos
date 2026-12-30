@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**711 app and platform combinations** · 235 Linux · 97 Windows · 334 Android · 45 macOS
+**715 app and platform combinations** · 239 Linux · 97 Windows · 334 Android · 45 macOS
 
 Reviewed 30 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -267,6 +267,7 @@ run on physical hardware.
 | [GCC 12.2.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Compiled C and C++ projects of anyOS Studio, and the programs ran. |
 | [GDB 13.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps, variables and call stacks in anyOS Studio, for programs, drivers and the kernel in a test machine. |
 | [Geekbench 7](lxe/cli.md#geekbench-7) | Linux · LXE | ? | ✓ | CPU workloads ran. GPU availability depends on the driver. Online scores require uploading system details. |
+| [Git 2.39.5](https://github.com/brianmayclone/anyos/issues/2840) | Linux · LXE | ✓ | ✓ | Created a local repository, committed a file, read it back from HEAD and checked the working tree. |
 | [Git Graph 1.30.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Opened its page with the history of a project in anyOS Studio. |
 | [GitHub CLI](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Opened local help. Authenticated operations remain untested. |
 | [Go 1.27.5](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built and ran programs and a web service from anyOS Studio, with tests, coverage and debugging through GDB. It loaded a module from the internet. |
@@ -280,6 +281,7 @@ run on physical hardware.
 | [.NET SDK 10.0.405](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed by anyOS Studio. Created, built and ran a C# program. Its language server showed suggestions and mistakes while typing. Large solutions are untested. |
 | [Matplotlib 3.6.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Drew a line chart in a notebook of anyOS Studio. |
 | [netcoredbg 3.1.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps and variables of a C# program in anyOS Studio. |
+| [Node.js 18.20.4](https://github.com/brianmayclone/anyos/issues/2840) | Linux · LXE | ✓ | ✓ | Read a file asynchronously and compared its contents with output from a child process. |
 | [Node.js 24.24.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran a web service, its tests and a debug session in anyOS Studio. |
 | [npm 11.21.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed the packages of a project and ran its scripts in anyOS Studio. |
 | [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✓ | Compiled and ran small programs. `jstack` and `jcmd` read the state of a running one. |
@@ -292,9 +294,11 @@ run on physical hardware.
 | [Python 3.11.2](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran programs, a Flask web service and an MCP server. pip installed packages over HTTPS. The fix for HTTPS came on 25 December 2026. |
 | [Python Debugger 2026.6.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Debugged a program in anyOS Studio that ran in the terminal and took input. |
 | [python-lsp-server 1.7.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions and mistakes for Python in anyOS Studio. |
+| [ripgrep 13.0.0](https://github.com/brianmayclone/anyos/issues/2840) | Linux · LXE | ✓ | ✓ | Found a matching file by searching a directory. |
 | [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. Version 1.98.0-nightly also built the anyOS kernel in anyOS Studio. |
 | [scikit-learn 1.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Trained a model that reads digits, saved it and used it in a program from anyOS Studio. |
 | [SQLite 3.40.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a database while anyOS Studio changed it. Its own change was refused until Studio had finished, and the file passed the integrity check. |
+| [tmux 3.3a](https://github.com/brianmayclone/anyos/issues/2840) | Linux · LXE | ✓ | ✓ | Started a detached session, captured its output with a second client and stopped the server. Interactive attachment remains untested. |
 | [TypeScript 7.1.2](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Found mistakes and gave suggestions in a JavaScript file in anyOS Studio. |
 | [VS Code Pets 1.37.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Showed its animated page in anyOS Studio. |
 | [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. `vulkaninfo` and `vkcube` also ran over the [graphics service](graphics-api.md#programs-with-windows) of anyOS, without a graphics card. |

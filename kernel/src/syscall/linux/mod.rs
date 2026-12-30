@@ -680,7 +680,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_DUP2 => linux_dup2(a1, a2),
         LINUX_SYS_DUP3 => linux_dup3(a1, a2, a3),
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if a3 == 4 => match crate::memory::pager::dontneed(a1, a2) {
+        LINUX_SYS_MADVISE if a3 as u32 == 4 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
             // Pages of a shared file would come back with the same contents.
             Err(crate::memory::swap::SwapError::NotFound) if shared_mmap::covers(a1, a2) => 0,
@@ -689,7 +689,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(_) => linux_err(EINVAL),
         },
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if a3 == 21 => match crate::memory::pager::pageout(a1, a2) {
+        LINUX_SYS_MADVISE if a3 as u32 == 21 => match crate::memory::pager::pageout(a1, a2) {
             Ok(_) | Err(crate::memory::swap::SwapError::NoSpace) => 0,
             Err(crate::memory::swap::SwapError::Invalid) => linux_err(EINVAL),
             Err(crate::memory::swap::SwapError::NotFound) => linux_err(ENOMEM),
@@ -697,14 +697,18 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         },
         // MADV_FREE: the contents may go at once. Only for private anonymous memory.
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if a3 == 8 => match crate::memory::pager::dontneed(a1, a2) {
+        LINUX_SYS_MADVISE if a3 as u32 == 8 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
             Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),
             Err(_) => linux_err(EINVAL),
         },
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if matches!(a3, 10 | 11) => linux_madvise_fork(a1, a2, a3 == 10),
-        LINUX_SYS_MADVISE => 0,
+        LINUX_SYS_MADVISE if matches!(a3 as u32, 10 | 11) => linux_madvise_fork(a1, a2, a3 as u32 == 10),
+        // Preserve the existing treatment of other known advice. A successful
+        // WIPEONFORK promises zeroed pages in the child, which LXE cannot
+        // provide yet. Reject it and KEEPONFORK like an unknown operation.
+        LINUX_SYS_MADVISE if matches!(a3 as u32, 0..=4 | 8..=17 | 20..=25 | 100..=103) => 0,
+        LINUX_SYS_MADVISE => linux_err(EINVAL),
         LINUX_SYS_SCHED_YIELD => linux_sched_yield(),
         LINUX_SYS_PAUSE => itimer::pause(),
         LINUX_SYS_NANOSLEEP => linux_nanosleep(a1, a2),
