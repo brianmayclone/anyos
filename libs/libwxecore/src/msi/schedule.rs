@@ -1224,12 +1224,42 @@ mod tests {
         let options = super::super::options::Options::default();
         std::println!("installshield {:?}", super::super::installshield::validate(&db, &pool).is_some());
         std::println!("source {:?}", super::super::properties::reads_source(&db, &pool));
-        std::println!("index {:?}", index(&db, &pool, db.get("!CustomAction").unwrap()).is_some());
-        std::println!("steps {:?}", ordered_steps(&db, &pool).is_some());
+        let table = db.get("!CustomAction").unwrap();
+        let actions = index(&db, &pool, table);
+        let steps = ordered_steps(&db, &pool);
+        std::println!("index {:?}", actions.is_some());
+        std::println!("steps {:?}", steps.is_some());
+        if let (Some(actions), Some(steps)) = (&actions, &steps) {
+            // Bound diagnostic output even when every row shares one number.
+            let mut shown = 0;
+            'groups: for (i, step) in steps.iter().enumerate() {
+                if step.order <= 0 {
+                    continue;
+                }
+                let peers = steps[i + 1..].iter().take_while(|s| s.order == step.order);
+                for other in peers {
+                    if shown == 128 {
+                        std::println!("additional sequence pairs omitted");
+                        break 'groups;
+                    }
+                    shown += 1;
+                    let result = if disabled_dll(actions, step) || disabled_dll(actions, other) {
+                        "disabled"
+                    } else {
+                        match independent(&pool, table, actions, step, other) {
+                            Some(true) => "independent",
+                            Some(false) => "unresolved",
+                            None => "invalid",
+                        }
+                    };
+                    std::println!("tie {} {} {} {}", step.order, step.name, other.name, result);
+                }
+            }
+        }
         std::println!("early {:?}", early_for(&db, &options, |_| Some(true)));
         std::println!("late {:?}", before_files(&db, &options, &[], |_| Some(true)));
         std::println!("after {:?}", after_commit(&db));
-        for step in ordered_steps(&db, &pool).unwrap_or_default() {
+        for step in steps.unwrap_or_default() {
             std::println!("{} {} {:?} first={:?} given={:?}", step.order, step.name, step.condition,
                 super::super::sequence::first_condition(&db, &pool, step.condition),
                 super::super::sequence::given_condition(&db, &pool, &options, step.condition));

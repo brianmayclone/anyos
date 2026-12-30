@@ -381,6 +381,13 @@ same position still fail planning, even with a disabled row between them.
 The following action reads the property set before the first DLL returned
 1602. Its own return value still controls whether installation proceeds.
 
+For a read-only check, set `WXE_TEST_STORAGES_MSI` to a local MSI and
+run the host MSI test binary with `--ignored --nocapture steps_of_a_package`.
+It reports up to 128 pairs of positive sequence rows with equal numbers.
+The diagnostic checks literal-false DLL conditions and independent property
+assignments. An unresolved pair may still depend on feature selection or
+session properties. The test reads metadata and never calls package DLLs.
+
 Two original Office integration actions have completed in isolated guest
 probes with package-backed sessions. The 32-bit tablet check set its
 property. The 64-bit native-image scheduler processed the package and
