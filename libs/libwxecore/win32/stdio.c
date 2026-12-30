@@ -237,7 +237,11 @@ CRT int __stdio_common_vfprintf(uint64_t opts, Stream *s, const char *fmt, void 
 IMPORT int API WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 
 static int write_wide_locked(Stream *s, const u16 *text, int len) {
-    if (!s->text && s != standard + 1 && s != standard + 2)
+    int console = s == standard + 1 || s == standard + 2;
+#ifdef _M_IX86
+    console = console && !s->reopened;
+#endif
+    if (!s->text && !console)
         return fwrite(text, sizeof(u16), len, s) == (size_t)len ? len : -1;
     // Binary file streams store UTF-16 code units verbatim. Convert text
     // using the active ANSI code page, then let fwrite expand line endings.

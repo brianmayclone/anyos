@@ -27,6 +27,7 @@ I int _close(int);
 I int putc(int, Stream *);
 I int putchar(int);
 I int getchar(void);
+I uint16_t fputwc(uint16_t, Stream *);
 I uint16_t fgetwc(Stream *);
 I uint16_t ungetwc(uint16_t, Stream *);
 
@@ -35,6 +36,10 @@ static const char path[] = "wide-stream32.tmp";
 static void redirected(void) {
     Stream *out = __acrt_iob_func(1), *in = __acrt_iob_func(0), *opened = 0;
     CHECK(out && in && out != in);
+    CHECK(freopen(path, "wb", out) == out);
+    CHECK(fputwc(0x1234, out) == 0x1234 && !fflush(out) && ftell(out) == 2);
+    CHECK(freopen(path, "r+b", out) == out);
+    CHECK(fgetwc(out) == 0x1234 && fgetwc(out) == UINT16_MAX);
     CHECK(!freopen_s(&opened, path, "wb", out) && opened == out);
     CHECK(putchar('A') == 'A' && putc('\r', out) == '\r');
     CHECK(putchar('\n') == '\n' && putc('B', out) == 'B');

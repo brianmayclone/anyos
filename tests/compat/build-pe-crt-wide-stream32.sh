@@ -6,7 +6,7 @@ out=${1:?expected a PE32 output path}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 >"$work/k.def"
-printf '%s\n' 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll' EXPORTS fgetwc ungetwc freopen_s freopen \
+printf '%s\n' 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll' EXPORTS fputwc fgetwc ungetwc freopen_s freopen \
     putc fseek ftell _fileno _commit putchar getchar __acrt_iob_func fopen fflush feof fclose \
     _fdopen _sopen_s _chsize _read _lseek _close >"$work/io.def"
 llvm-dlltool -m i386 -k -d "$work/k.def" -l "$work/k.lib"
