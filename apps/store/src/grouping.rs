@@ -72,13 +72,34 @@ pub fn search(offers: &[Offer<'_>], query: &str) -> Vec<Group> {
 }
 
 fn preference(offer: &Offer<'_>) -> (Reverse<u8>, Platform) {
+    priority(offer.level, offer.platform)
+}
+
+fn priority(level: Option<u8>, platform: Platform) -> (Reverse<u8>, Platform) {
     // An untested version comes before one known to fail.
-    let score = match offer.level {
+    let score = match level {
         Some(0) => 0,
         Some(level @ 1..=3) => level + 1,
         _ => 1,
     };
-    (Reverse(score), offer.platform)
+    (Reverse(score), platform)
+}
+
+/// The last update or removal can hide a row while its detail page stays
+/// open. Rebuild that product's cards from current indices, outside the tab.
+pub fn catalog_variants<'a>(
+    product: &str,
+    editions: impl Iterator<Item = (Platform, &'a str, Option<u8>)>,
+) -> Vec<usize> {
+    let mut matching: Vec<_> = editions
+        .enumerate()
+        .filter_map(|(index, (platform, id, level))| {
+            (identity::lookup(platform, id) == Some(product))
+                .then(|| (priority(level, platform), index))
+        })
+        .collect();
+    matching.sort_unstable();
+    matching.into_iter().map(|(_, index)| index).collect()
 }
 
 pub fn group(offers: &[Offer<'_>]) -> Vec<Group> {

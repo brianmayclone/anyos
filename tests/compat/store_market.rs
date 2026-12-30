@@ -181,4 +181,9 @@ fn pending_updates_follow_each_edition_across_catalog_reordering() {
         offers.reverse();
     }
     assert!(grouping::group(&offers).is_empty());
+    // The open detail page still has all three cards after the final update.
+    let editions = offers.iter().map(|o| (o.platform, o.id, o.level));
+    let unrelated = (Windows, "inkscape", Some(3));
+    let cards = grouping::catalog_variants("inkscape", editions.chain([unrelated]));
+    assert_eq!(cards, [0, 1, 2]);
 }

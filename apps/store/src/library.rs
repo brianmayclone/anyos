@@ -292,12 +292,16 @@ impl AppState {
 
     pub(super) fn variants(&self, index: usize) -> Vec<usize> {
         let (platform, id) = self.packages[index].source_id();
-        if identity::lookup(platform, id).is_some() {
-            if let Some(row) = self.rows.iter().find(|row| row.variants.contains(&index)) {
-                return row.variants.clone();
-            }
+        let Some(product) = identity::lookup(platform, id) else {
+            return alloc::vec![index];
+        };
+        if let Some(row) = self.rows.iter().find(|row| row.variants.contains(&index)) {
+            return row.variants.clone();
         }
-        alloc::vec![index]
+        grouping::catalog_variants(product, self.packages.iter().map(|pkg| {
+            let (platform, id) = pkg.source_id();
+            (platform, id, pkg.level())
+        }))
     }
 
     pub(super) fn render(&mut self) {
