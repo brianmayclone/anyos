@@ -35,18 +35,12 @@ pub(super) fn primary(
         || (pkg.windows.is_some() && pkg.product.is_none() && !pkg.present);
     let enabled =
         !active && !loading && (open || (!installed && !unsupported && state.install.is_none()));
-    let shape = art::rounded(
-        130,
-        34,
-        17,
-        if enabled || active {
-            tc.accent
-        } else {
-            tc.control_hover
-        },
-    );
-    shape.set_position(x, y);
-    view.add(&shape);
+    if !enabled {
+        let color = if active { tc.accent } else { tc.control_hover };
+        let shape = art::rounded(130, 34, 17, color);
+        shape.set_position(x, y);
+        view.add(&shape);
+    }
     if active {
         activity(view, state, index, x + 8, y + 5, 0xffffffff);
         let label = t(if state.removing {
@@ -84,30 +78,33 @@ pub(super) fn primary(
     } else {
         "Get"
     };
-    let color = if enabled {
-        0xffffffff
-    } else {
-        tc.text_secondary
-    };
-    let button = text(t(label), x, y, 130, 13, color, true);
-    button.set_size(130, 34);
-    button.set_text_align(ui::TEXT_ALIGN_CENTER);
-    if enabled {
-        button.on_click(move |_| {
-            if open {
-                crate::action(index);
-            } else if linux {
-                crate::install_linux(index, !ready);
-            } else {
-                let product = crate::app().packages[index].product.clone();
-                if let Some(p) = product {
-                    crate::ui::terms::confirm(index, &p);
-                } else {
-                    crate::install_package(index, false);
-                }
-            }
-        });
+    if !enabled {
+        let caption = text(t(label), x, y, 130, 13, tc.text_secondary, true);
+        caption.set_size(130, 34);
+        caption.set_text_align(ui::TEXT_ALIGN_CENTER);
+        view.add(&caption);
+        return;
     }
+    let button = ui::Button::new(t(label));
+    button.set_position(x, y);
+    button.set_size(130, 34);
+    button.set_color(tc.accent);
+    button.set_font(1);
+    button.set_font_size(13);
+    button.on_click(move |_| {
+        if open {
+            crate::action(index);
+        } else if linux {
+            crate::install_linux(index, !ready);
+        } else {
+            let product = crate::app().packages[index].product.clone();
+            if let Some(p) = product {
+                crate::ui::terms::confirm(index, &p);
+            } else {
+                crate::install_package(index, false);
+            }
+        }
+    });
     view.add(&button);
 }
 

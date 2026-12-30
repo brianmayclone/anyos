@@ -27,6 +27,17 @@ before the call to `libmsstore::search` in the Store worker. Omit the
 query. Check for zero markers before Enter, one after Enter and two after
 Space. Moving focus alone must never start a search.
 
+## Keyboard review of the selected edition
+
+On the offline PuTTY page select **Windows** in the version list. Focus
+the search field without editing it and press Shift+Tab to reach **Get**.
+Check the focus outline. Press Enter once and verify that **Review
+installation** shows PuTTY, WinGet, the version and the installer URL.
+Press Escape. Check that the Windows card remains selected and **Get**
+still has focus. Compare the page with the capture taken before Enter.
+Check the log for any new installer staging file or WXE launch during
+the dialog and after dismissal.
+
 ## Slow transfers
 
 On a disposable personal account, request a verified classic package into a
