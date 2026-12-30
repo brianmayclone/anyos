@@ -433,11 +433,28 @@ mod tests {
     }
 
     #[test]
-    fn tls13_roundtrip_with_secp256r1_only() {
+    fn tls13_roundtrip_with_one_group_only() {
+        use rustls::crypto::aws_lc_rs::{cipher_suite as suites, kx_group};
         let _guard = TEST_LOCK.lock().unwrap();
         install_test_transport();
+        // The server asks for a second ClientHello with secp384r1. Both hashes
+        // are used then.
+        for (group, suite) in [
+            (kx_group::SECP256R1, suites::TLS13_AES_128_GCM_SHA256),
+            (kx_group::SECP384R1, suites::TLS13_AES_128_GCM_SHA256),
+            (kx_group::SECP384R1, suites::TLS13_AES_256_GCM_SHA384),
+        ] {
+            tls13_roundtrip(group, suite);
+        }
+    }
+
+    fn tls13_roundtrip(
+        group: &'static dyn rustls::crypto::SupportedKxGroup,
+        suite: rustls::SupportedCipherSuite,
+    ) {
         let mut provider = rustls::crypto::aws_lc_rs::default_provider();
-        provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::SECP256R1];
+        provider.kx_groups = vec![group];
+        provider.cipher_suites = vec![suite];
         let cert = generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
         let config = ServerConfig::builder_with_provider(std::sync::Arc::new(provider))
@@ -454,7 +471,7 @@ mod tests {
         use rustls::crypto::aws_lc_rs::{cipher_suite as suites, kx_group};
         let _guard = TEST_LOCK.lock().unwrap();
         install_test_transport();
-        for group in [kx_group::X25519, kx_group::SECP256R1] {
+        for group in [kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1] {
             for (suite, rsa) in [
                 (suites::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, false),
                 (suites::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, false),

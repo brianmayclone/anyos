@@ -38,37 +38,29 @@ use p256::elliptic_curve::{sec1::ToSec1Point, zeroize::Zeroizing};
 pub(crate) struct ClientShares {
     x25519: Zeroizing<[u8; 32]>,
     p256: p256::SecretKey,
+    p384: p384::SecretKey,
 }
 
 impl ClientShares {
     pub(crate) fn new(random: crate::RandomFn) -> Result<Self, TlsError> {
         let mut x25519 = Zeroizing::new([0; 32]);
-        let mut candidate = Zeroizing::new([0; 32]);
         if random(&mut x25519[..]) != 32 {
             return Err(TlsError::KeyExchangeFailed);
         }
-        // Rejection sampling for a nonzero scalar in the P-256 group.
-        // Bound retries so a broken randomness provider cannot hang Surf.
-        for _ in 0..8 {
-            if random(&mut candidate[..]) != 32 {
-                break;
-            }
-            if let Ok(p256) = p256::SecretKey::from_slice(&candidate[..]) {
-                return Ok(Self { x25519, p256 });
-            }
-        }
-        Err(TlsError::KeyExchangeFailed)
+        Ok(Self {
+            x25519,
+            p256: scalar::<32, _>(random, |bytes| p256::SecretKey::from_slice(bytes).ok())?,
+            p384: scalar::<48, _>(random, |bytes| p384::SecretKey::from_slice(bytes).ok())?,
+        })
     }
 
     pub(crate) fn client_hello(&self, random: &[u8; 32], host: &str) -> Vec<u8> {
-        let point = self.p256.public_key().to_sec1_point(false);
-        let point = point.as_bytes().try_into().expect("uncompressed P-256");
-        extensions::client_hello(
-            random,
-            host,
-            &x25519::x25519_base(&self.x25519),
-            Some(point),
-        )
+        let point = self.p256.public_key().to_sec1_point(false).as_bytes().to_vec();
+        let keys = [
+            (NamedGroup::X25519 as u16, x25519::x25519_base(&self.x25519).to_vec()),
+            (NamedGroup::Secp256r1 as u16, point),
+        ];
+        extensions::client_hello(random, host, &extensions::Offer { keys: &keys, cookie: None })
     }
 
     /// Our public key for a group the server chose.
@@ -77,27 +69,53 @@ impl ClientShares {
             Ok(x25519::x25519_base(&self.x25519).to_vec())
         } else if group == NamedGroup::Secp256r1 as u16 {
             Ok(self.p256.public_key().to_sec1_point(false).as_bytes().to_vec())
+        } else if group == NamedGroup::Secp384r1 as u16 {
+            Ok(self.p384.public_key().to_sec1_point(false).as_bytes().to_vec())
         } else {
             Err(TlsError::KeyExchangeFailed)
         }
     }
 
-    pub(crate) fn agree(&self, group: u16, data: &[u8]) -> Result<[u8; 32], TlsError> {
+    pub(crate) fn agree(&self, group: u16, data: &[u8]) -> Result<Zeroizing<Vec<u8>>, TlsError> {
         if group == NamedGroup::X25519 as u16 {
             let peer = data.try_into().map_err(|_| TlsError::KeyExchangeFailed)?;
             let secret = x25519::x25519(&self.x25519, peer);
             if secret.iter().fold(0u8, |acc, &b| acc | b) != 0 {
-                return Ok(secret);
+                return Ok(Zeroizing::new(secret.to_vec()));
             }
         } else if group == NamedGroup::Secp256r1 as u16 && data.len() == 65 && data[0] == 4 {
             let peer =
                 p256::PublicKey::from_sec1_bytes(data).map_err(|_| TlsError::KeyExchangeFailed)?;
             let secret =
                 p256::ecdh::diffie_hellman(self.p256.to_nonzero_scalar(), peer.as_affine());
-            return Ok((*secret.raw_secret_bytes()).into());
+            return Ok(Zeroizing::new(secret.raw_secret_bytes().to_vec()));
+        } else if group == NamedGroup::Secp384r1 as u16 && data.len() == 97 && data[0] == 4 {
+            let peer =
+                p384::PublicKey::from_sec1_bytes(data).map_err(|_| TlsError::KeyExchangeFailed)?;
+            let secret =
+                p384::ecdh::diffie_hellman(self.p384.to_nonzero_scalar(), peer.as_affine());
+            return Ok(Zeroizing::new(secret.raw_secret_bytes().to_vec()));
         }
         Err(TlsError::KeyExchangeFailed)
     }
+}
+
+/// Rejection sampling for a nonzero scalar of a group. The number of attempts
+/// has a limit, so that broken randomness cannot hang the program.
+fn scalar<const N: usize, K>(
+    random: crate::RandomFn,
+    key: impl Fn(&[u8]) -> Option<K>,
+) -> Result<K, TlsError> {
+    let mut candidate = Zeroizing::new([0; N]);
+    for _ in 0..8 {
+        if random(&mut candidate[..]) != N as u32 {
+            break;
+        }
+        if let Some(key) = key(&candidate[..]) {
+            return Ok(key);
+        }
+    }
+    Err(TlsError::KeyExchangeFailed)
 }
 
 // -- Helper functions --
@@ -200,6 +218,11 @@ mod key_share_tests {
         assert!(keys.agree(p256, &invalid).is_err());
         assert!(keys.agree(p256, &[2; 33]).is_err());
         assert!(keys.agree(p256, &[0]).is_err());
+        let mut invalid = [0; 97];
+        invalid[0] = 4;
+        for bad in [&invalid[..], &[2; 49], &[0]] {
+            assert!(keys.agree(NamedGroup::Secp384r1 as u16, bad).is_err());
+        }
         assert!(keys.agree(NamedGroup::X25519 as u16, &[0; 32]).is_err());
         assert!(keys.agree(0xffff, &[1; 32]).is_err());
     }
