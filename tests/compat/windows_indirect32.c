@@ -16,6 +16,7 @@ API int DialogBoxIndirectParamW(U, const uint16_t *, U, Proc, U);
 API U GetDlgItem(U, int);
 API int GetWindowTextW(U, uint16_t *, int);
 API int MapDialogRect(U, int *);
+API int GetClientRect(U, int *);
 API int EndDialog(U, int);
 API int DestroyWindow(U);
 API int IsWindow(U);
@@ -121,12 +122,25 @@ void mainCRTStartup(void) {
         if (!!IsWindow(owner) != (base == 50)) ExitProcess(base + 9);
     }
     static _Alignas(4) uint16_t legacy[] = {
-        0x40, 0x80c8, 0, 0, 0, 0, 0, 120, 80, 0, 0, 0, 8,
-        'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0
+        0x40, 0x80c8, 0, 0, 1, 0, 0, 120, 80, 0, 0, 0, 8,
+        'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0, 0, // DWORD padding
+        0, 0x5001, 0, 0, 8, 8, 40, 16, 42,
+        0xffff, 0x80, 'O', 'K', 0, 0,
     };
     U h = CreateDialogIndirectParamW(instance, legacy, 0, empty_proc, 0);
+    // Keep both dialogs alive. Changing the template for the second must
+    // leave the first dialog's base units and button dimensions intact.
+    legacy[12] = 12;
+    U large = CreateDialogIndirectParamW(instance, legacy, 0, empty_proc, 0);
     int rect[4] = {-4, -8, 40, 80};
     if (!h || !MapDialogRect(h, rect) || rect[0] != -6 || rect[1] != -13 ||
-        rect[2] != 60 || rect[3] != 130 || !DestroyWindow(h)) ExitProcess(76);
+        rect[2] != 60 || rect[3] != 130) ExitProcess(76);
+    int small[4], big[4], units[4] = {0, 0, 40, 16};
+    if (!large || large == h || !MapDialogRect(large, units)) ExitProcess(77);
+    if (!GetClientRect(GetDlgItem(h, 42), small) || small[2] != 60 || small[3] != 26)
+        ExitProcess(78);
+    if (!GetClientRect(GetDlgItem(large, 42), big) || big[2] != units[2] || big[3] != units[3] ||
+        big[2] <= small[2] || big[3] <= small[3]) ExitProcess(79);
+    if (!DestroyWindow(large) || !DestroyWindow(h)) ExitProcess(80);
     ExitProcess(0);
 }
