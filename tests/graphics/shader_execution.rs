@@ -953,3 +953,29 @@ fn foam_follows_high_water_onto_the_land() {
         assert!(shore(rise, [-1.0, 0.0]) < 0.35, "all white at {rise}: {}", shore(rise, [-1.0, 0.0]));
     }
 }
+
+#[test]
+fn nested_discard_skips_only_selected_fragments() {
+    let p = compile("uniform vec2 flags; void main() {
+        if (flags.x > 0.0) {
+            if (flags.y > 0.0) { gl_FragColor = vec4(0.0); } else { discard; }
+        }
+        gl_FragColor = vec4(1.0);
+    }", types::GL_FRAGMENT_SHADER).unwrap();
+    let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
+    for (x, y, discard) in [(0., 0., false), (1., 0., true), (1., 1., false), (0., 1., false)] {
+        exec.reset_fragment();
+        exec.execute(&p, &[], &[[x, y, 0., 0.]], None, |_, _, _| unreachable!());
+        assert_eq!(exec.discarded, discard);
+        if !discard {
+            assert_eq!(exec.frag_color, [1.; 4]);
+        }
+    }
+    for (source, reason) in [
+        ("void main() { for (int i=0; i<0; i=i+1) { if (true) discard; } }", "inside a loop"),
+        ("void helper() { if (true) discard; } void main() { gl_FragColor = vec4(1.0); }", "outside main"),
+    ] {
+        let error = compile(source, types::GL_FRAGMENT_SHADER).err().unwrap();
+        assert!(error.contains(reason), "{error}");
+    }
+}

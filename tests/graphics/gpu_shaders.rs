@@ -295,3 +295,14 @@ fn guarded_precision_aliases() {
         assert!(lexer::tokenize(invalid).is_err());
     }
 }
+
+#[test]
+fn discard_is_a_fragment_operation() {
+    let source = "void main() { if (1.0 > 0.0) discard; }";
+    let tree = parser::parse(&lexer::tokenize(source).unwrap(), types::GL_VERTEX_SHADER).unwrap();
+    assert!(lower::lower(&tree, types::GL_VERTEX_SHADER).is_err());
+    let tree = parser::parse(&lexer::tokenize(source).unwrap(), types::GL_FRAGMENT_SHADER).unwrap();
+    let program = lower::lower(&tree, types::GL_FRAGMENT_SHADER).unwrap();
+    assert!(program.discards());
+    assert!(tgsi::compile(&program, false, 0, 0).contains("KILL_IF"));
+}

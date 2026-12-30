@@ -406,6 +406,9 @@ impl ShaderExec {
                     self.regs[*dst as usize] = attributes[*idx as usize];
                 }
             }
+            Inst::DiscardIf(test) => {
+                self.discarded = self.regs[*test as usize][0] != 0.0;
+            }
             Inst::Discard => {
                 self.discarded = true;
             }
