@@ -22,6 +22,7 @@ from probe_disk import make_disk, probe_parser
 sys.path.append(str(REPO / "tests/drivers"))
 from bt_radio import (BULK, CANCEL, CONFIG, CONNECT, CONTROL, EPS, HELLO, IFACES, RESET, SET_CONFIG)
 from fat_files import add, files
+from usb_unplug import mounted_disk
 from qmp_mouse import pointer
 import usb_camera
 
@@ -203,9 +204,11 @@ def rounds(args, guest, log, name, mouse):
     return True
 
 
-def cut_off(guest, command):
+def cut_off(guest, command, check_stick):
     """End this dd in the middle. On a busy host it may be done before that."""
-    for _ in range(5):
+    for attempt in range(5):
+        if attempt:
+            check_stick()
         guest.enter(command + " &")
         time.sleep(.8)
         if b"Killed" in guest.command("killall dd"):
@@ -213,18 +216,36 @@ def cut_off(guest, command):
     raise RuntimeError("no dd could be ended in time")
 
 
+STICK_SIZE = 192 << 20
+
+
 def stick(args, guest, log):
-    folder = re.search(rb"vfs: (/Volumes/\S+)[^\n]* has Fat", log.read_bytes())[1].decode()
+    def mounted():
+        return mounted_disk(log.read_bytes(), bits=32, sectors=STICK_SIZE // 512)
+
+    original = mounted()
+    if not 12 <= original[0] <= 25:
+        raise ValueError("unexpected USB disk number")
+    folder = f"/Volumes/disk{original[0]}"
+
+    def check_stick():
+        if mounted() != original:
+            raise ValueError("USB stick changed during transfer test")
+
     read = f"dd if={folder}/BIG.BIN of=/dev/null bs=64k"
     for n in range(1, args.rounds + 1):
-        cut_off(guest, read)
+        check_stick()
+        cut_off(guest, read, check_stick)
+        check_stick()
         begin = time.monotonic()
         if b"12582912 bytes" not in guest.command(read, timeout=60):
             print(f"FAIL round {n}: the stick cannot be read any more")
             return False
         print(f"round {n}: read whole after {time.monotonic() - begin:.1f} s", flush=True)
         write = f"dd if={folder}/BIG.BIN bs=64k conv=fsync of={folder}/"
-        cut_off(guest, f"{write}HALF{n}.BIN")
+        check_stick()
+        cut_off(guest, f"{write}HALF{n}.BIN", check_stick)
+        check_stick()
         begin = time.monotonic()
         out = guest.command(f"{write}WHOLE{n}.BIN", timeout=90)
         if b"12582912 bytes" not in out or b"error" in out:
@@ -232,6 +253,7 @@ def stick(args, guest, log):
             return False
         print(f"round {n}: written whole after {time.monotonic() - begin:.1f} s", flush=True)
     guest.command("sync", timeout=60)
+    check_stick()
     return True
 
 
@@ -276,7 +298,7 @@ def main():
         if args.device == "stick":
             image = work / "stick.img"
             with image.open("wb") as f:
-                f.truncate(192 << 20)
+                f.truncate(STICK_SIZE)
             subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", image], check=True, stdout=subprocess.DEVNULL)
             content = os.urandom(12 << 20)
             add(image, "BIG.BIN", content)

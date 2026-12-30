@@ -85,18 +85,25 @@ def registration(data):
     return match
 
 
-def mounted_disk(data):
+def mounted_disk(data, *, bits=16, sectors=None):
     match = registration(data)
     disk = match[1]
     path = rb"/Volumes/disk" + disk
     # Match the whole-disk names emitted by BlockDevice::name().
     name = b"sd" + (b"a" if int(disk) >= 26 else b"") + bytes([97 + int(disk) % 26])
     before = data[:match.start()]
-    fat = re.search(rb"vfs: " + path + rb" has Fat16\b", before)
+    opens = list(re.finditer(rb"vfs: " + path + rb" has Fat" + str(bits).encode() + rb"\b", before))
     mounts = list(re.finditer(rb"\[auto-mount\] " + name + rb" -> " + path + rb" \(([0-9]+)\)", before))
-    if not fat or len(mounts) != 1 or fat.end() > mounts[0].start():
-        raise ValueError("missing FAT16 mount before USB registration")
-    return int(disk), int(mounts[0][1])
+    if len(opens) != 1 or len(mounts) != 1 or opens[0].end() > mounts[0].start():
+        raise ValueError(f"missing or ambiguous FAT{bits} mount before USB registration")
+    public = mounts[0][1]
+    if sectors is not None:
+        entries = list(re.finditer(rb"\[blockdev\] registered: id=(\d+) disk=" + disk +
+                                   rb" part=None start=(\d+) size=(\d+)\b", before))
+        if (len(entries) != 1 or entries[0].end() > opens[0].start()
+                or entries[0].groups() != (public, b"0", str(sectors).encode())):
+            raise ValueError("unexpected USB disk extent or public ID")
+    return int(disk), int(public)
 
 
 def check_removed(data, disk):
