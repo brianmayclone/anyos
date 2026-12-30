@@ -3,7 +3,7 @@
 
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
-The local-cancel variant runs offline on a clean image with empty Downloads.
+The local-cancel and chrome-cancel variants run offline on a clean image with empty Downloads.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
@@ -27,14 +27,15 @@ from run import check
 
 # Programs found by their name, with the Debian package that has them.
 SEARCHED = {"gimp": b"gimp", "godot": b"godot3", "mousepad": b"mousepad"}
+LOCAL_QUERIES = {"local-cancel": "minecraft", "chrome-cancel": "google chrome"}
 ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "android-retry": "wechange"}
 DETAIL_ACTION = (896, 167)
 
 
-def cancel_local_setup(guest, click):
+def cancel_local_setup(guest, click, query):
     """Exercise the real file picker and decline before any package is read."""
     click(125, 105)
-    guest.text("minecraft")
+    guest.text(query)
     time.sleep(1)
     click(350, 211)
     time.sleep(1)
@@ -60,7 +61,7 @@ def cancel_local_setup(guest, click):
     guest.screenshot("retry")
     guest.key("esc")
     check(len(re.findall(launch, guest.log.read_bytes())) == 1, "unexpected second LXE invocation")
-    print("PASS local setup cancelled and file picker reopened")
+    print(f"PASS {query} setup cancelled and file picker reopened")
 
 
 def icon_retry(guest, click, mouse, variant):
@@ -215,7 +216,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", "teams-web", *ICON_QUERIES, *SEARCHED), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "teams-web", *LOCAL_QUERIES, *ICON_QUERIES, *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -229,7 +230,7 @@ def main():
     print("Output", args.output, flush=True)
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "qmp")
-        local = args.package == "local-cancel"
+        local = args.package in LOCAL_QUERIES
         if local:
             args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
         with boot(args, args.image, fresh=True, online=not local, qmp=qmp, standard_user=True) as guest:
@@ -279,7 +280,7 @@ def main():
                 guest.wait(rb"first_present tid=.*size=964x\d+")
                 time.sleep(1)
                 if local:
-                    cancel_local_setup(guest, click)
+                    cancel_local_setup(guest, click, LOCAL_QUERIES[args.package])
                     return
                 if args.package in ICON_QUERIES:
                     icon_retry(guest, click, mouse, args.package)
