@@ -129,6 +129,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Mac programs
 
+- Newly installed Mac apps with Display access now explain when missing System access prevents MXE from starting (#2890).
 - MXE can open Mac apps whose startup script names a Mach-O interpreter inside the same app bundle.
 - Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
 

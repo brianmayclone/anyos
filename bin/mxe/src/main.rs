@@ -157,7 +157,21 @@ fn opened(line: &str) -> Option<(&str, &str)> {
 /// Hands over to the installed `mxe`, so that copies need no update.
 fn launch(dir: &str, files: &str) -> ! {
     let tid = process::spawn_here("/System/bin/mxe", &format!("mxe launch \"{}\" {}", dir, files));
-    process::exit(if tid == 0 || tid == u32::MAX { 126 } else { process::waitpid(tid) })
+    if tid == 0 || tid == u32::MAX {
+        // Launch runs with the bundle's permissions. Without System access
+        // it cannot even start the installed MXE that normally reports errors.
+        const CAP_PROCESS: u32 = 1 << 5;
+        let name = dir.rsplit('/').next().unwrap_or(dir).trim_end_matches(".app");
+        let reason = if process::get_capabilities() & CAP_PROCESS == 0 {
+            "This app needs System access to start MXE. Check its permissions in Settings under Apps."
+        } else {
+            "The background process could not start."
+        };
+        println!("MXE_LAUNCH_REFUSED {} tid={}", name, process::getpid());
+        window::refused(dir, name, reason);
+        process::exit(126);
+    }
+    process::exit(process::waitpid(tid))
 }
 
 /// The folder of the user.

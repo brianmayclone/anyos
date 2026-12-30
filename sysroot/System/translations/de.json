@@ -6095,6 +6095,7 @@
   "Copying to Applications": "Wird nach Programme kopiert",
   "The app has stopped with an error.": "Die App wurde mit einem Fehler beendet.",
   "The folders of your macOS programs are checked once. The app starts afterwards.": "Die Ordner deiner macOS-Programme werden einmal geprüft. Danach startet die App.",
+  "This app needs System access to start MXE. Check its permissions in Settings under Apps.": "Diese App braucht Systemzugriff, um MXE zu starten. Prüfe ihre Berechtigungen in den Einstellungen unter „Apps“.",
   "The app was not started.": "Die App wurde nicht gestartet.",
   "other accounts can change this folder and it cannot be protected": "andere Konten können diesen Ordner ändern, und er lässt sich nicht schützen",
   "this belongs to another account and cannot be moved away": "das gehört einem anderen Konto und lässt sich nicht verschieben",

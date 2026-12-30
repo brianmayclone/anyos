@@ -8429,6 +8429,7 @@
   "Copying to Applications": "Copia in Applicazioni",
   "The app has stopped with an error.": "L’app si è interrotta per un errore.",
   "The folders of your macOS programs are checked once. The app starts afterwards.": "Le cartelle dei tuoi programmi macOS vengono controllate una volta. Poi l’app si avvia.",
+  "This app needs System access to start MXE. Check its permissions in Settings under Apps.": "Questa app richiede l’accesso al sistema per avviare MXE. Controlla i permessi in Impostazioni, alla voce App.",
   "The app was not started.": "L’app non è stata avviata.",
   "other accounts can change this folder and it cannot be protected": "altri account possono modificare questa cartella e non è possibile proteggerla",
   "this belongs to another account and cannot be moved away": "questo appartiene a un altro account e non può essere spostato",
