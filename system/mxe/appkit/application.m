@@ -94,7 +94,7 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @interface NSMenuItem ()
 - (void)_validate;
 @end
-@interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
+@interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending, _hidden; __weak NSWindow *_keyBeforeHide; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
 - (void)_modalFirst;
 @end
 @interface NSAppleEventManager (MXEDocuments) - (BOOL)_openFiles:(NSArray *)files; @end
@@ -129,8 +129,28 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
 - (void)setAppleMenu:(NSMenu *)m { }
 - (NSWindow *)keyWindow { for (NSWindow *w in open_windows()) if ([w isKeyWindow]) return w; return nil; } - (NSWindow *)mainWindow { NSWindow *w = [self keyWindow]; return [w isMainWindow] ? w : nil; } - (NSWindow *)modalWindow { return _modal; }
 - (NSArray *)windows { return [NSArray arrayWithArray:open_windows()]; } - (NSArray *)orderedWindows { NSMutableArray *a = [NSMutableArray array]; for (NSWindow *w in open_windows()) if ([w isVisible]) [a addObject:w]; return a; } - (NSWindow *)windowWithWindowNumber:(NSInteger)n { for (NSWindow *w in open_windows()) if ([w windowNumber] == n) return w; return nil; }
-- (BOOL)isRunning { return _running; } - (BOOL)_isRunningModal { return _modal != nil; } - (BOOL)_isRunningAppModal { return _modal != nil; } - (BOOL)isActive { return _active; } - (NSEvent *)currentEvent { return _current; } - (BOOL)isHidden { return NO; } - (void)updateWindows { }
-- (void)hide:(id)s { } - (void)unhide:(id)s { } - (void)activateIgnoringOtherApps:(BOOL)y { } - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p { _policy = p; return YES; } - (NSApplicationActivationPolicy)activationPolicy { return _policy; }
+- (BOOL)isRunning { return _running; } - (BOOL)_isRunningModal { return _modal != nil; } - (BOOL)_isRunningAppModal { return _modal != nil; } - (BOOL)isActive { return _active; } - (NSEvent *)currentEvent { return _current; } - (void)updateWindows { }
+- (BOOL)isHidden { return _hidden; }
+- (void)hide:(id)s {
+  if (_hidden) return;
+  _hidden = YES;
+  NSWindow *key = self.keyWindow;
+  for (NSWindow *w in self.orderedWindows) if (w.canHide) [w _setHiddenByApp:YES];
+  if (key && key->_hiddenByApp) {
+    _keyBeforeHide = key;
+    [key _passKey];
+  }
+}
+- (void)unhide:(id)s {
+  if (!_hidden) return;
+  _hidden = NO;
+  NSWindow *key = _keyBeforeHide;
+  _keyBeforeHide = nil;
+  BOOL restore = key && key->_hiddenByApp;
+  for (NSWindow *w in [self.windows reverseObjectEnumerator]) [w _setHiddenByApp:NO];
+  if (restore) [key makeKeyWindow];
+}
+- (void)activateIgnoringOtherApps:(BOOL)y { } - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p { _policy = p; return YES; } - (NSApplicationActivationPolicy)activationPolicy { return _policy; }
 - (void)_activate { if (_active) return; _active = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self]; }
 // As on macOS, the files to open and the end of the launch come with the first
 // turn of the event loop, and becoming active is a turn of its own: some programs

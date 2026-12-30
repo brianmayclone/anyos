@@ -44,6 +44,57 @@ static int listed(char *out, const char *f, ...) { va_list a; va_start(a, f); in
 - (void)hit:(id)s { hits++; }
 @end
 @protocol Follows - (BOOL)trackMouse:(NSEvent *)e inRect:(NSRect)r ofView:(NSView *)v untilMouseUp:(BOOL)y; @end
+@interface OwnWindow : NSWindow @end
+@implementation OwnWindow @end
+
+static NSWindow *testWindow(Class cls, CGFloat x) {
+    NSWindow *w = [[cls alloc] initWithContentRect:NSMakeRect(x, 100, 160, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+    w.releasedWhenClosed = NO;
+    return w;
+}
+
+static void checkHiding(void) {
+    [NSApplication sharedApplication];
+    NSWindow *normal = testWindow([NSWindow class], 100), *fixed = testWindow([OwnWindow class], 300), *unseen = testWindow([NSWindow class], 500);
+    CHECK(normal.canHide && fixed.canHide);
+    normal.hidesOnDeactivate = YES;
+    normal.canHide = NO;
+    CHECK(!normal.canHide && normal.hidesOnDeactivate && fixed.canHide && !fixed.hidesOnDeactivate);
+    normal.canHide = YES;
+    fixed.canHide = NO;
+    CHECK(normal.canHide && normal.hidesOnDeactivate && !fixed.canHide && !fixed.hidesOnDeactivate);
+    fixed.canHide = YES;
+    CHECK(fixed.canHide && !fixed.hidesOnDeactivate);
+    fixed.canHide = NO;
+    normal.hidesOnDeactivate = NO;
+    [fixed orderFront:nil]; [normal makeKeyAndOrderFront:nil];
+    CHECK(normal.visible && fixed.visible && !unseen.visible);
+    [NSApp hide:nil];
+    CHECK(NSApp.hidden && !normal.visible && fixed.visible && !unseen.visible);
+    [normal makeKeyWindow];
+    CHECK(NSApp.keyWindow == fixed);
+    [normal orderFront:nil];
+    CHECK(!normal.visible && NSApp.keyWindow == fixed);
+    [NSApp hide:nil];
+    CHECK(!normal.visible && fixed.visible && !unseen.visible);
+    [NSApp unhide:nil];
+    CHECK(!NSApp.hidden && NSApp.keyWindow == normal);
+    CHECK(normal.visible && fixed.visible && !unseen.visible);
+    [NSApp unhide:nil];
+    CHECK(normal.visible && fixed.visible && !unseen.visible);
+    [NSApp hide:nil];
+    CHECK(!normal.visible && fixed.visible && !unseen.visible);
+    fixed.canHide = YES;
+    [fixed orderFront:nil];
+    CHECK(!fixed.visible && !fixed.keyWindow && NSApp.hidden);
+    fixed.canHide = NO;
+    [fixed makeKeyAndOrderFront:nil];
+    CHECK(fixed.visible && fixed.keyWindow && !normal.visible);
+    [normal orderOut:nil];
+    [NSApp unhide:nil];
+    CHECK(!normal.visible && fixed.visible && !unseen.visible);
+    [normal close]; [fixed close]; [unseen close];
+}
 
 int main(void) {
     @autoreleasepool {
@@ -159,6 +210,7 @@ int main(void) {
             NSApp.appearance = nil; CHECK(!NSApp.appearance && NSApp.effectiveAppearance);
             CHECK(![NSColor performSelector:NSSelectorFromString(@"colorNamed:") withObject:@"nothing"]); [k performSelector:NSSelectorFromString(@"invalidateRestorableState")];
         }
+        checkHiding();
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

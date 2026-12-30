@@ -57,7 +57,7 @@ typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) { NSWindowOcclusionStateV
 @property NSSize minSize, maxSize, contentMinSize, contentMaxSize;
 @property (copy, nullable) NSColor *backgroundColor;
 @property CGFloat alphaValue;
-@property BOOL releasedWhenClosed, hasShadow, acceptsMouseMovedEvents, documentEdited, hidesOnDeactivate, opaque;
+@property BOOL releasedWhenClosed, hasShadow, acceptsMouseMovedEvents, documentEdited, canHide, hidesOnDeactivate, opaque;
 @property (readonly, getter=isVisible) BOOL visible;
 @property (readonly, getter=isKeyWindow) BOOL keyWindow;
 @property (readonly, getter=isMainWindow) BOOL mainWindow;

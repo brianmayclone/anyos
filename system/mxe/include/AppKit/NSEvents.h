@@ -74,6 +74,7 @@ typedef struct _NSModalSession *NSModalSession;
 @property (readonly, copy) NSArray<NSWindow *> *windows, *orderedWindows;
 @property (readonly, getter=isRunning) BOOL running;
 @property (readonly, getter=isActive) BOOL active;
+@property (readonly, getter=isHidden) BOOL hidden;
 @property (readonly, nullable) NSEvent *currentEvent;
 - (void)finishLaunching; - (void)run; - (void)stop:(nullable id)s; - (void)terminate:(nullable id)s; - (void)replyToApplicationShouldTerminate:(BOOL)y;
 - (void)activateIgnoringOtherApps:(BOOL)y; - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p; - (NSApplicationActivationPolicy)activationPolicy;
