@@ -1419,6 +1419,21 @@ through installation. With the component row the times were 9 and 31 ms.
 Both removals took 10 ms in total. These are individual observations in
 one guest, with the baseline first. They cannot establish a speed advantage.
 
+### Reading MSI action failures from a completed guest log
+
+Run `python3 tests/compat/windows_msi_report.py verify.log` on a serial
+test with one installer at a time. The JSON report pairs the engine folder
+and PE architecture with the first recorded action failure, all recorded
+CostFinalize failures and the process exit. Both the launcher and kernel
+must report the same exit once for the installer TID before the next start.
+
+Action messages have no process ID. The report considers only messages
+between the spawn and the earlier end record. A null first failure means
+no matching action message was observed. It does not imply success.
+For example, LaunchConditions can fail with 1603 before CostFinalize
+reports 1620 while the installer exits with 1603. Check account identity
+and any approval prompt separately. Keep package-specific names local.
+
 ### Inno Setup launcher timing (#2703)
 
 Use a trusted, interactive single-file test installer with a license page
