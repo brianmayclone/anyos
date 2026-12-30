@@ -110,7 +110,7 @@ pub fn init(pci_devices: &[PciDevice]) {
             }
         }
         CpuVendor::Amd => {
-            if read_amd_cpu().is_some() {
+            if amd_sensor().is_some() {
                 sources.push(ThermalSource::AmdCpu(0));
                 crate::serial_verbose_println!("  Thermal: AMD CPU Tctl sensor registered");
             } else {
@@ -242,29 +242,32 @@ fn read_intel_cpu() -> Option<i32> {
     intel_dts::temperature(intel_dts_features()?, false, read_msr)
 }
 
-/// Temperature of an AMD processor in 0.1 °C. A virtual machine shows another
-/// host bridge and has no sensor.
-fn read_amd_cpu() -> Option<i32> {
-    use crate::drivers::pci::{pci_config_read16, pci_config_read32, pci_config_write32};
+/// A missing first sample must not permanently hide a supported sensor.
+/// Check the bridge again on each read before touching the SMN selector.
+fn amd_sensor() -> Option<(u32, amd_tctl::Place)> {
     if cpu_vendor() != CpuVendor::Amd {
         return None;
     }
     let signature = cpuid(1, 0).0;
-    let raw = match amd_tctl::place(signature)? {
+    let place = amd_tctl::place(signature)?;
+    let (device, function) = match place {
+        amd_tctl::Place::Smn(_) => (0, 0),
+        amd_tctl::Place::Northbridge(_) => (0x18, 3),
+    };
+    let vendor = crate::drivers::pci::pci_config_read16(0, device, function, 0);
+    (vendor == 0x1022).then_some((signature, place))
+}
+
+fn read_amd_cpu() -> Option<i32> {
+    use crate::drivers::pci::{pci_config_read32, pci_config_write32};
+    let (signature, place) = amd_sensor()?;
+    let raw = match place {
         amd_tctl::Place::Smn(address) => {
-            if pci_config_read16(0, 0, 0, 0) != 0x1022 {
-                return None;
-            }
             let _guard = SMN.lock();
             pci_config_write32(0, 0, 0, amd_tctl::SMN_INDEX, address);
             pci_config_read32(0, 0, 0, amd_tctl::SMN_DATA)
         }
-        amd_tctl::Place::Northbridge(at) => {
-            if pci_config_read16(0, 0x18, 3, 0) != 0x1022 {
-                return None;
-            }
-            pci_config_read32(0, 0x18, 3, at)
-        }
+        amd_tctl::Place::Northbridge(at) => pci_config_read32(0, 0x18, 3, at),
     };
     amd_tctl::temperature(signature, raw)
 }

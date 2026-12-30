@@ -4005,6 +4005,33 @@
     "firmware": ""
   },
   {
+    "id": "platform.intel-dts",
+    "name": "Intel CPU digital thermal sensor",
+    "category": "platform",
+    "bus": "cpu",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "GenuineIntel family 6 models 1Ah and newer except 1Ch, 1Dh, 26h, 27h, 35h and 36h, CPUID.06H:EAX[0], no hypervisor bit"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Package sensor if CPUID.06H:EAX[6] is set, otherwise current core for CPU readings. Package-only requests never substitute a core. Simulated register reads only. No fan or power control.",
+    "source": "drivers/platform/intel_dts.rs",
+    "evidence": [
+      "drivers/platform/intel_dts.rs",
+      "kernel/src/drivers/thermal.rs",
+      "tests/power/thermal.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "platform.amd-thermal",
     "name": "AMD processor thermal sensor",
     "category": "platform",
@@ -4012,15 +4039,18 @@
     "devices": [],
     "classes": [],
     "models": [
-      "AMD families 12h, 14h to 17h, 19h and 1Ah"
+      "AMD families 12h, 14h, 15h models 00h–5Fh and 16h with 1022 at 00:18.3",
+      "AMD families 17h, 19h and 1Ah with 1022 at 00:00.0"
     ],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Control temperature from the host bridge. Conversion checked by unit tests only, not read on real hardware yet. No fan or power limits.",
+    "scope": "Tctl via northbridge or SMN. A missing first sample does not disable later readings. Model checks include unavailable values and a changed PCI vendor. No real sensor, fan or power limit verified.",
     "source": "drivers/platform/amd_tctl.rs",
     "evidence": [
-      "drivers/platform/amd_tctl.rs"
+      "drivers/platform/amd_tctl.rs",
+      "kernel/src/drivers/thermal.rs",
+      "tests/power/thermal.rs"
     ],
     "basis": "anyos",
     "shipped": true,
