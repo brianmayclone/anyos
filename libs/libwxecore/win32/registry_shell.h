@@ -65,3 +65,40 @@ long API(SHDeleteKeyA, 8) SHDeleteKeyA(Handle key, const char *name) {
 #ifdef _M_IX86
 long API(SHDeleteKeyW, 8) SHDeleteKeyW(Handle key, const Unit *name) { return RegDeleteTreeW(key, name); }
 #endif
+
+// Look in the user hive before the machine hive. Keep the caller's type
+// untouched when supplying default data, and retain the original capacity
+// across both queries.
+static long user_value(int wide, const void *path, const void *name, unsigned *type, void *data,
+                       unsigned *bytes, int machine_only, const void *fallback, unsigned length) {
+    if (!path || (data && !bytes) || (length && !fallback)) return INVALID;
+    unsigned capacity = data ? *bytes : 0;
+    unsigned actual = capacity, kind = 0;
+    long err;
+    for (unsigned root = machine_only ? MACHINE : USER; ; root = MACHINE) {
+        actual = capacity;
+        err = wide ? SHGetValueW(root, path, name, &kind, data, &actual)
+                   : SHGetValueA(root, path, name, &kind, data, &actual);
+        if (root == MACHINE || (err != MISSING && err != PATH_NOT_FOUND)) break;
+    }
+    if (err && length) {
+        if (bytes) *bytes = length;
+        if (data && length > capacity) return MORE;
+        if (data) copy(data, fallback, length);
+        return 0;
+    }
+    if (!err || err == MORE) {
+        if (type) *type = kind;
+        if (bytes) *bytes = actual;
+    }
+    return err;
+}
+
+long API(SHRegGetUSValueW, 32) SHRegGetUSValueW(const Unit *path, const Unit *name, unsigned *type,
+    void *data, unsigned *bytes, int ignore_user, const void *fallback, unsigned length) {
+    return user_value(1, path, name, type, data, bytes, ignore_user, fallback, length);
+}
+long API(SHRegGetUSValueA, 32) SHRegGetUSValueA(const char *path, const char *name, unsigned *type,
+    void *data, unsigned *bytes, int ignore_user, const void *fallback, unsigned length) {
+    return user_value(0, path, name, type, data, bytes, ignore_user, fallback, length);
+}
