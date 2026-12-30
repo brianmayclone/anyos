@@ -21,7 +21,7 @@ pub(super) struct Entry {
     pub key: String,
 }
 
-const DRIVE: &str = "/System/var/wxe/drive_c";
+pub(super) const DRIVE: &str = "/System/var/wxe/drive_c";
 const MENU: &str = "AppData/Roaming/Microsoft/Windows/Start Menu/";
 const LIMIT: usize = 4096;
 const REG_ERROR: &str = "Cannot read Windows application registry";
@@ -55,18 +55,18 @@ pub(super) fn scan() -> Result<Vec<Entry>, &'static str> {
     Err("Windows application discovery requires anyOS")
 }
 
-fn directory(path: &str) -> bool {
+pub(super) fn directory(path: &str) -> bool {
     let mut s = [0; 7];
     path.len() < 256 && fs::lstat(path, &mut s) == 0 && s[0] == 1 && s[2] & 1 == 0
 }
 
-fn size(path: &str) -> Option<usize> {
+pub(super) fn size(path: &str) -> Option<usize> {
     let mut s = [0; 7];
     (path.len() < 256 && fs::lstat(path, &mut s) == 0 && s[0] == 0 && s[2] & 1 == 0 && s[1] > 0)
         .then_some(s[1] as usize)
 }
 
-fn read(path: &str, max: usize) -> Option<Vec<u8>> {
+pub(super) fn read(path: &str, max: usize) -> Option<Vec<u8>> {
     let len = size(path).filter(|n| *n <= max)?;
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
