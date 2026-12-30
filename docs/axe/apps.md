@@ -242,7 +242,7 @@ this round. The other seven apps ran from staged APKs.
 | Just Delete Me | 3.6 | ARM64 | ✓ | **?** Showed its list of websites. No link was opened. |
 | K-9 Mail | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to adding an account. No account was added. |
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
-| KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
+| KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. KeePassDX Free 4.6.3 from IzzyOnDroid, installed from the Store on 0.6.9436 with a personal administrator account, network and sound off: an empty vault in Documents was created, locked and opened again ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
 | KnightLoader | 3.2.2 | ARM64 | ✓ | **?** Opened its start page. It needs a server of its own for downloads. |
 | Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
