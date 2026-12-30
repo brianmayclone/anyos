@@ -19,6 +19,17 @@ static int sym_session(U64 process) {
 EXPORT U32 SymSetOptions(U32 options) { return sym_options = options; }
 EXPORT U32 SymGetOptions(void) { return sym_options; }
 
+// Names without decoration stay as they are. So do decorated C++ names, as on
+// Windows if it cannot take one apart.
+EXPORT U32 UnDecorateSymbolName(const char *name, char *out, U32 capacity, U32 flags) {
+    (void)flags;
+    if (!name || !out || !capacity) return (U32)sym_fail(87);
+    U32 n = 0;
+    while (n < capacity - 1 && name[n]) out[n] = name[n], ++n;
+    out[n] = 0;
+    return n;
+}
+
 EXPORT int SymInitialize(U64 process, const char *path, int invade) {
     (void)invade; // Modules are resolved on demand against the live loader.
     if (process != UINT64_MAX)
