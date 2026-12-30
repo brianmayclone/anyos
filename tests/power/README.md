@@ -392,3 +392,39 @@ adaptive request, no software thermal limit and an unavailable CPU temperature
 even though a firmware zone reports 125.0 degrees Celsius.
 A missing reading must stay unavailable. Compare responsiveness and
 energy use on the same laptop before drawing conclusions about battery life.
+
+### AMD graphics temperature in the sensor inventory
+
+Run from the repository root with a writable build directory.
+
+```sh
+cc -std=c11 -DTEST_THERMAL_INVENTORY -c tests/drivers/amd_temperature.c -o build/edge-test.o
+rustc --edition 2021 --test tests/power/thermal.rs --cfg amd_edge -C link-arg=build/edge-test.o -o build/edge-test
+build/edge-test
+```
+
+The test supplies simulated sensor results for two functions on one PCI
+slot. The C reporting helper calls a test substitute for the module service
+that forwards the readings to the kernel inventory. A suppressed update
+at 4999 ms leaves the first value intact. An invalid update at age 20 s
+does not extend its lifetime. A returning card keeps its number and the
+CPU reading stays independent. This exercises neither firmware nor a GPU.
+
+### Power models under LXE
+
+Run `python3 tests/power/test_models.py` to check the log reader. For a guest
+run, use the common LXE base and a fresh output directory.
+
+```sh
+python3 tests/power/models.py --build build/common-base/lxe --nvme --output build/power-models
+```
+
+The runner compiles the three static test programs, runs them on the host
+and copies those same files to one private overlay. It compares test names
+in order and matches each test thread to its exit by ID. An exit line can
+interrupt the summary. The runner requires a successful exit for each thread,
+one passing summary per program and a successful parent exit. The output
+directory keeps the host and guest logs. The overlay is temporary.
+These programs use simulated sensors, clocks and firmware data. They
+exercise the model code under LXE without loading a graphics driver or
+changing the guest kernel.

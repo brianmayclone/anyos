@@ -4044,6 +4044,37 @@
     "firmware": ""
   },
   {
+    "id": "platform.amd-gpu-thermal",
+    "name": "AMD graphics card edge temperature",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "AMD PCI vendor 1002 with the optional amdgpu module active and DPM enabled"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Diagnostic only. Existing successful Edge queries can report raw values of 1 to 150000 millidegrees Celsius once per card every five seconds. Conversion truncates to tenths, so values below 100 millidegrees display as zero. No polling, wake request, hot spot, fan or clock control. The kernel expires samples after 20 seconds. The full amdgpu.mod built at 115520283169. All 60 imports match kernel export names, including ak_gpu_temperature. Host tests pass simulated readings from two PCI functions through the C reporting helper to the Rust inventory. They check independent expiry, stable numbering and CPU readings. All six thermal model cases matched the host in a fresh LXE run and two log replays on a71286e53c96 without loading the module. No physical measurement or automatic refresh verified.",
+    "source": "drivers/gpu/amd/linux/include/anyos_temperature.h",
+    "evidence": [
+      "tests/power/models.py",
+      "tests/power/test_models.py",
+      "drivers/gpu/amd/linux/patches/edge-temperature.patch",
+      "kernel/src/drivers/thermal/cards.rs",
+      "tests/drivers/amd_temperature.c",
+      "tests/power/thermal.rs",
+      "tests/power/README.md"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "platform.amd-thermal",
     "name": "AMD processor thermal sensor",
     "category": "platform",
@@ -4137,9 +4168,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature. Without it, it selects one of the states the processor permits. Neither has run on a physical processor. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).",
+    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature. Without it, it selects one of the states the processor permits. Neither has run on a physical processor. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709). The host model also checks that disabled control reports a passive driver and hides the previous temperature even before the old driver number is cleared. On simulated mains power, two CPU counters test idle and sustained load across wraparound, delayed and missing samples. Simulated expiry of firmware readings checks the selected source, request and profile updates on battery and mains. In a fresh LXE run and two log replays on a71286e53c96 the three monitor and eleven policy model cases matched the host. This exercises simulated inputs only.",
     "source": "kernel/src/arch/x86/power/amd.rs",
     "evidence": [
+      "tests/power/models.py",
+      "tests/power/test_models.py",
       "tests/power/monitor.rs",
       "tests/power/README.md",
       "kernel/src/kunit/tests/datetime_tests.rs",
@@ -4166,9 +4199,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).",
+    "scope": "Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709). The host model also checks that disabled control reports a passive driver and hides the previous temperature even before the old driver number is cleared. On simulated mains power, two CPU counters test idle and sustained load across wraparound, delayed and missing samples. Simulated expiry of firmware readings checks the selected source, request and profile updates on battery and mains. In a fresh LXE run and two log replays on a71286e53c96 the three monitor and eleven policy model cases matched the host. This exercises simulated inputs only.",
     "source": "kernel/src/arch/x86/power/intel.rs",
     "evidence": [
+      "tests/power/models.py",
+      "tests/power/test_models.py",
       "tests/power/monitor.rs",
       "tests/power/README.md",
       "tests/power/policy.rs",
@@ -4194,9 +4229,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).",
+    "scope": "Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709). The host model also checks that disabled control reports a passive driver and hides the previous temperature even before the old driver number is cleared. On simulated mains power, two CPU counters test idle and sustained load across wraparound, delayed and missing samples. Simulated expiry of firmware readings checks the selected source, request and profile updates on battery and mains. In a fresh LXE run and two log replays on a71286e53c96 the three monitor and eleven policy model cases matched the host. This exercises simulated inputs only.",
     "source": "kernel/src/arch/x86/power/intel.rs",
     "evidence": [
+      "tests/power/models.py",
+      "tests/power/test_models.py",
       "tests/power/monitor.rs",
       "tests/power/README.md",
       "kernel/src/kunit/tests/datetime_tests.rs",
@@ -4994,9 +5031,10 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. Synthetic SSDT on VM a71286e53c96 with kernel d0287167a7 (inventory.py --nvme --fans-only): sysinfo selector 16 and sysinfo --sensors returned 4660 rpm for a direct ID and 0 rpm for a compatible ID, omitted a fan with _STA=0 despite its distinct 3000 rpm reading and reported unavailable speeds for missing _FST and 0xFFFFFFFF. Only constant status and speed values are read. No fan control or physical speed verification (#1135, #1030, #2823).",
+    "scope": "Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. Synthetic SSDT on VM a71286e53c96 with kernel d0287167a7 (inventory.py --nvme --fans-only): sysinfo selector 16 and sysinfo --sensors returned 4660 rpm for a direct ID and 0 rpm for a compatible ID, omitted a fan with _STA=0 despite its distinct 3000 rpm reading and reported unavailable speeds for missing _FST and 0xFFFFFFFF. A host CLI test distinguishes a failed fan query from an empty inventory and checks recovery with zero and unknown speeds. Only constant status and speed values are read. No fan control or physical speed verification (#1135, #1030, #2823).",
     "source": "drivers/platform/acpi_fan.rs",
     "evidence": [
+      "tests/sysinfo.rs",
       "tests/drivers/platform.rs",
       "tests/drivers/inventory.py",
       "tests/drivers/inventory.c",

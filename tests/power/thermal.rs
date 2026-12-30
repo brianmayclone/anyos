@@ -30,6 +30,7 @@ mod sync {
     }
 }
 
+static MILLIS: AtomicU32 = AtomicU32::new(1);
 static SIGNATURE: AtomicU32 = AtomicU32::new(0);
 static VENDOR: AtomicU32 = AtomicU32::new(0x1022);
 static RAW: AtomicU32 = AtomicU32::new(0);
@@ -75,7 +76,7 @@ mod arch {
         }
         pub mod pit {
             pub fn real_ms_since_boot() -> u64 {
-                1
+                crate::MILLIS.load(crate::Relaxed) as u64
             }
         }
     }
@@ -142,7 +143,7 @@ fn readings() -> Vec<i32> {
         .collect()
 }
 
-#[test]
+#[cfg_attr(not(amd_edge), test)]
 fn inventory_recovers_after_missing_sample() {
     for sig in [0x0080_0f82, 0x00a0_0f10, 0x00b4_0f40, 0x0060_0f20] {
         SIGNATURE.store(sig, Relaxed);
@@ -174,4 +175,47 @@ fn inventory_recovers_after_missing_sample() {
     PACKAGE.store(0x8028_0000, Relaxed);
     assert_eq!(readings(), [600]);
     assert_eq!(thermal::read_package_dts(), Some(600));
+}
+
+#[cfg(amd_edge)]
+#[no_mangle]
+extern "C" fn ak_gpu_temperature(pci: u32, tenths: i32) {
+    thermal::cards::report(pci, tenths);
+}
+
+#[cfg(amd_edge)]
+#[test]
+fn amd_edge_expiry_and_cpu_recovery() {
+    // Run both in sequence because they share the global inventory.
+    inventory_recovers_after_missing_sample();
+    unsafe extern "C" {
+        fn sample_card(function: u8, value: u32, millis: u64);
+    }
+    let sample = |function, value, ms| {
+        MILLIS.store(ms, Relaxed);
+        unsafe { sample_card(function, value, ms.into()) };
+    };
+    let cards = || {
+        thermal::read_all()
+            .into_iter()
+            .filter_map(|r| match r.source {
+                thermal::ThermalSource::GraphicsCard(id) => Some((id, r.temp_c_x10)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    sample(1, 61_299, 100);
+    sample(0, 48_700, 200);
+    sample(1, 72_000, 5099);
+    assert_eq!(cards(), [(0, 612), (1, 487)]);
+    sample(1, 73_000, 5100);
+    sample(0, u32::MAX, 20200);
+    assert_eq!(cards(), [(0, 730), (1, 487)]);
+    MILLIS.store(20201, Relaxed);
+    assert_eq!(cards(), [(0, 730)]);
+    MILLIS.store(25101, Relaxed);
+    assert!(cards().is_empty());
+    sample(0, 50_000, 25102);
+    assert_eq!(cards(), [(1, 500)]);
+    assert_eq!(thermal::read_cpu_temp(), Some(600));
 }

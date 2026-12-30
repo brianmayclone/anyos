@@ -1,0 +1,16 @@
+--- a/drivers/gpu/drm/amd/pm/amdgpu_dpm.c
++++ b/drivers/gpu/drm/amd/pm/amdgpu_dpm.c
+@@ -28,2 +28,3 @@
+ #include "amdgpu_dpm.h"
++#include <anyos_temperature.h>
+ #include "atom.h"
+@@ -500,2 +501,3 @@
+ 					    size);
++		anyos_report_edge(adev, sensor, ret, data, size);
+ 		mutex_unlock(&adev->pm.mutex);
+--- a/drivers/gpu/drm/amd/pm/inc/amdgpu_dpm.h
++++ b/drivers/gpu/drm/amd/pm/inc/amdgpu_dpm.h
+@@ -336,2 +336,3 @@
+ struct amdgpu_pm {
++	u64                     anyos_next_edge_ns;
+ 	struct mutex		mutex;

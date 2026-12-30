@@ -93,6 +93,8 @@ pub(crate) fn status() -> [u32; 10] {
     let cppc = amd::cppc();
     let aperf = super::has_aperf();
     let active = super::has_active_control() && !hypervisor && matches!(driver, 1..=3);
+    // A fallback stops sampling before the next refresh clears the cached input.
+    let temperature = if active { (input >> 32) as u32 } else { i32::MIN as u32 };
     let fixed = driver == 2 || (driver == 3 && !cppc);
     let (policy, source) = state(input);
     let requested = match (active, fixed) {
@@ -100,12 +102,19 @@ pub(crate) fn status() -> [u32; 10] {
         (_, true) => policy.level(profile, source) as u32,
         _ => decision(profile, input).0 as u32,
     };
+    // Control can stop before the backend clears its driver number.
+    // The hypervisor is a passive backend with its own public label.
+    let reported_driver = match driver {
+        1..=3 if !active => 0,
+        3 if cppc => 5,
+        _ => driver,
+    };
     let capabilities = super::has_hwp() as u32 | (cppc as u32) << 1
         | (aperf as u32) << 2 | (hypervisor as u32) << 3;
     [
-        profile as u32, if driver == 3 && cppc { 5 } else { driver },
+        profile as u32, reported_driver,
         requested, input as u32 & 3, if load > 100 { u32::MAX } else { load as u32 },
-        (input >> 32) as u32, (active && policy.limited(profile, source, fixed)) as u32, (input as u32 >> 2) & 3,
+        temperature, (active && policy.limited(profile, source, fixed)) as u32, (input as u32 >> 2) & 3,
         if aperf { super::CPU0_INTERVAL_MHZ.load(Relaxed) } else { 0 },
         capabilities,
     ]

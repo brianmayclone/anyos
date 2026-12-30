@@ -29,6 +29,7 @@ mod wakeups;
 thread_local! {
     static ARGS: Cell<&'static str> = const { Cell::new("-a") };
     static POWER: Cell<([u32; 10], u32)> = const { Cell::new(([0; 10], 0)) };
+    static FAN_ERROR: Cell<bool> = const { Cell::new(false) };
     static SENSORS: Cell<(&'static [(u8, u8, i32)], &'static [u32])> = const { Cell::new((&[], &[])) };
     static OUTPUT: RefCell<String> = RefCell::default();
     static CPUS: Cell<u32> = const { Cell::new(4) };
@@ -106,9 +107,15 @@ mod raw {
                 (len * 4) as u32
             }
             16 => {
+                if super::FAN_ERROR.get() {
+                    return u32::MAX;
+                }
                 let fans = super::SENSORS.get().1;
-                let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u32, size as usize / 4) };
-                buf[..fans.len()].copy_from_slice(fans);
+                let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size as usize) };
+                assert!(fans.len() * 4 <= buf.len());
+                for (row, rpm) in buf.chunks_exact_mut(4).zip(fans) {
+                    row.copy_from_slice(&rpm.to_le_bytes());
+                }
                 fans.len() as u32
             }
             25 => {
@@ -360,5 +367,18 @@ fn sensors_name_what_was_measured_and_what_is_missing() {
         "Processor: 45.3 C\nChipset: 61.0 C\nNVMe disk 2: -0.5 C\nBoard sensor 72: 30.0 C\nFirmware sensor 2: 27.8 C\nGraphics card 1: 52.0 C\n\
          Fan 1: 2400 rpm\nFan 2: speed unavailable\n"
     );
+    ARGS.set("-a");
+}
+
+#[test]
+fn sensors_distinguish_failed_fan_query_from_empty_inventory() {
+    ARGS.set("--sensors");
+    SENSORS.set((&[(1, 0, 453)], &[0, u32::MAX]));
+    FAN_ERROR.set(true);
+    assert_eq!(sysinfo::run(), "Processor: 45.3 C\nFan information unavailable\n");
+    FAN_ERROR.set(false);
+    assert_eq!(sysinfo::run(), "Processor: 45.3 C\nFan 1: 0 rpm\nFan 2: speed unavailable\n");
+    SENSORS.set((&[], &[]));
+    assert_eq!(sysinfo::run(), "No temperature sensor found\nNo fan reported by the firmware\n");
     ARGS.set("-a");
 }

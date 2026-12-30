@@ -41,7 +41,10 @@ fn sensors() {
     if temperatures.is_empty() {
         println!("No temperature sensor found");
     }
-    let fans = sys::acpi_fans().unwrap_or_default();
+    let Some(fans) = sys::acpi_fans() else {
+        println!("Fan information unavailable");
+        return;
+    };
     for (i, speed) in fans.iter().enumerate() {
         match speed {
             Some(rpm) => println!("Fan {}: {rpm} rpm", i + 1),

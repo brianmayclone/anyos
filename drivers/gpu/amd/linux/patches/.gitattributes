@@ -1,0 +1,2 @@
+# Unified diff context prefixes tab-indented C lines with a space.
+*.patch whitespace=-space-before-tab
