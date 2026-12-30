@@ -480,7 +480,13 @@ Nach dem Herunterfahren blieb Stand 80 schreibgeschützt erhalten.
 Fehler. `qemu-img compare` bestätigte vor dem ersten Start identische
 Inhalte. Die SHA-256-Prüfsummen aller vier Elternabbilder sind lokal
 gesichert. Für eine Wiederherstellung wird die gesamte Kette benötigt.
-Ein Neustart aus dem neuen Arbeitsabbild steht noch aus.
+
+Beim anschließenden Start verwendete QEMU `update10009.qcow2` als
+Systemplatte und `stand80.qcow2` als schreibgeschützte Grundlage.
+Auf 0.6.10009 öffnete das persönliche Erstkonto beide Dateien aus dem
+Finder. FreeCAD zeigte nach Doppelklick auf `Cube80.FCStd` den Würfel.
+Für `Nachtest.odt` erschien die Programmauswahl. Nach Auswahl von
+LibreOffice Writer war „Nachtest Writer 10009“ lesbar.
 
 ## Stichprobe auf frischer Installation 0.6.10007
 
