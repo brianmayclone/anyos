@@ -143,7 +143,7 @@ fn android_evidence(id: &str, version: &str) -> Option<u8> {
         | ("org.localsend.localsend_app", "1.19.1") => 1,
         ("org.fossify.gallery", "1.14.3") => 2,
         ("app.crossword.yourealwaysbe.forkyz", "88")
-        | ("app.organicmaps", "2026.12.02-5-FDroid")
+        | ("app.organicmaps", "2026.12.02-5-FDroid" | "2026.12.23-1-FDroid")
         | ("com.amaze.filemanager", "3.11.5")
         | ("com.artifex.mupdf.viewer.app", "1.28.5a")
         | ("com.beemdevelopment.aegis", "3.4.3")
@@ -383,6 +383,10 @@ mod tests {
             ("org.fossify.musicplayer", "1.8.6", Some(3)),
             ("org.wikipedia", "r/50625-r-2026-12-14", Some(0)),
             ("org.mozilla.fennec_fdroid", "162.0.1", None),
+            ("app.organicmaps", "2026.12.02-5-FDroid", Some(3)),
+            ("app.organicmaps", "2026.12.23-1-FDroid", Some(3)),
+            ("app.organicmaps", "2026.12.23-2-FDroid", None),
+            ("app.organicmaps", "2026.12.23-1", None),
             ("org.moire.opensudoku", "5.0.6", Some(3)),
             ("org.moire.opensudoku", "5.1.5", Some(3)),
             ("org.moire.opensudoku", "5.1.4", None),
