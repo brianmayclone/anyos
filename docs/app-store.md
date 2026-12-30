@@ -463,6 +463,17 @@ and SHA-256 in both `stage_icons.py` and `src/art.rs`. The Blender feature uses 
 
 ## Checks
 
+To check Get during a gallery update, use a fresh English desktop with
+Android support and an empty screenshot cache. Run each command in its
+own snapshot. The test requires the gallery to change while Get is
+pressed or focused. It checks that releasing the mouse or pressing Enter
+starts the F-Droid signature check. It stops before installation finishes.
+
+```sh
+python3 tests/compat/store_gallery.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/gallery-mouse
+python3 tests/compat/store_gallery.py --image build/common-base/clean/anyos-uefi.img --nvme --output build/gallery-key --keyboard
+```
+
 ```sh
 rustc +stable --edition 2021 --crate-type rlib --crate-name libaxe -o /tmp/liblibaxe.rlib libs/libaxe/src/source.rs
 rustc +stable --edition 2021 --test tests/compat/store.rs --extern libaxe=/tmp/liblibaxe.rlib -o /tmp/store-test

@@ -17,13 +17,50 @@ mod symbols;
 pub struct Page {
     pub gallery: Gallery,
     scroll: Option<ui::ScrollView>,
+    panels: Option<Panels>,
     offset: i32,
     key: Option<crate::catalog::PackageKey>,
     more: bool,
     preview: Option<ui::Window>,
 }
+// Keep the header, edition choices and actions alive while photos arrive.
+// In the narrow layout the information and actions move with the description.
+struct Panels {
+    page: ui::View,
+    pictures: ui::View,
+    description: ui::View,
+    license: ui::View,
+    layout: Layout,
+    top: i32,
+    right_bottom: i32,
+    height: u32,
+}
+
+impl Panels {
+    fn update(&self, state: &AppState) {
+        self.pictures.clear();
+        let photos = sections::picture(state, &self.pictures, &self.layout, 0);
+        let width = self.layout.x as u32 + self.layout.left;
+        self.pictures.set_size(width, photos as u32);
+        self.pictures.set_visible(photos > 0);
+        let y = self.top + photos;
+        self.description.set_position(0, y);
+        let bottom = (y + self.description.get_size().1 as i32).max(self.right_bottom);
+        self.license.set_position(0, bottom);
+        let full = bottom as u32 + self.license.get_size().1 + 34;
+        self.page.set_size(self.page.get_size().0, full.max(self.height));
+    }
+}
+
 impl Page {
+    pub fn update_photos(&self, state: &AppState) {
+        if let Some(panels) = &self.panels {
+            panels.update(state);
+        }
+    }
+
     pub fn before_clear(&mut self, showing: bool) {
+        self.panels = None;
         if let Some(old) = self.scroll.take() {
             self.offset = old.scroll_offsets().1;
         }
@@ -200,7 +237,16 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     if !l.split {
         y = right;
     }
-    y = sections::picture(state, &view, &l, y);
+    let top = y;
+    let page = view;
+    let pictures = ui::View::new();
+    pictures.set_position(0, top);
+    pictures.set_color(tc.window_bg);
+    page.add(&pictures);
+    let view = ui::View::new();
+    view.set_color(tc.window_bg);
+    page.add(&view);
+    y = 0;
     let body = if m.description.is_empty() {
         pkg.description.as_str()
     } else {
@@ -241,14 +287,25 @@ pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
         }
         y += 21;
     }
+    let info = if l.split { &page } else { &view };
+    right = sections::info(info, &l, pkg, &m, if l.split { right } else { y });
+    right = actions::secondary(state, info, index, l.right_x, right, ready);
     if !l.split {
-        right = y;
+        y = right;
     }
-    right = sections::info(&view, &l, pkg, &m, right);
-    right = actions::secondary(state, &view, index, l.right_x, right, ready);
-    let bottom = sections::license(&view, &l, &m, y.max(right));
-    let full = (bottom as u32 + 34).max(height);
-    view.set_size(width, full);
+    view.set_size(x as u32 + l.left, y as u32);
+    let license = ui::View::new();
+    license.set_color(tc.window_bg);
+    let license_height = sections::license(&license, &l, &m, 0);
+    license.set_size(width, license_height as u32);
+    license.set_visible(license_height > 0);
+    page.add(&license);
+    let panels = Panels {
+        page, pictures, description: view, license, layout: l, top, right_bottom: right, height,
+    };
+    panels.update(state);
+    let full = panels.page.get_size().1;
     scroll.set_scroll_offsets(0, state.edition_page.offset.min((full - height) as i32));
+    state.edition_page.panels = Some(panels);
     state.edition_page.scroll = Some(scroll);
 }

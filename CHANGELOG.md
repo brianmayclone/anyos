@@ -21,6 +21,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
 - When you hide an app, windows it opens later stay hidden and leave the keyboard focus with the app you are using. Showing the app brings back its windows, including any dialog that blocks input (#2941).
 
 ### Files and folders
