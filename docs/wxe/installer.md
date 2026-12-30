@@ -581,6 +581,24 @@ Only the successful install should publish MsiFeatures/hello.txt (5 bytes).
 This checks the two comparison thresholds without writing registry values
 or distinguishing views that expose the same version.
 
+To combine the registry and privilege checks, run
+`python3 tests/compat/windows_msi_privilege.py --registry --build OUT`.
+Use the two-account worker procedure above with the three MSIs in OUT.
+After gate.msi run `/i c:/high.msi /qn` with the same engine. Pass
+`--registry` alongside `--check` when checking the two logs.
+AppSearch at 25 precedes LaunchConditions at 30 and both DLL actions.
+
+| Package | Conditions | UID 1000 | Technical root |
+| --- | --- | --- | --- |
+| plain.msi | Minimum #10 | 1602 | 1602 |
+| gate.msi | Minimum #10 and Privileged | 1603 | 1602 |
+| high.msi | Minimum #11 and Privileged | 1603 | 1603 |
+
+Compare plain and gate on UID 1000 to isolate the privilege check.
+Compare gate and high on root to isolate the version check. Both conditions
+fail for high on UID 1000. A 1602 result requires the deliberate Verify
+cancellation. A 1603 result requires refusal before Verify.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without

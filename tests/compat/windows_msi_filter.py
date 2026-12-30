@@ -13,18 +13,19 @@ DRIVE = "/System/var/wxe/drive_c/"
 APP = DRIVE + "Program Files (x86)/MsiFeatures/"
 
 
-def measure(data, expected):
+def measure(data, expected, *, worker_count=1):
     starts = re.findall(rb"\[(\d+)\] wxe spawn: '[^']+/msiexec.exe' -> T(\d+) ", data)
     check(len(starts) == 1, f"unexpected msiexec starts: {starts}")
     start, tid = starts[0]
     children = re.findall(rb"lxe exit: tid=(\d+) parent=" + tid + rb" code=0 ", data)
-    workers = [stamp for stamp, child in re.findall(
+    workers = [(int(stamp), child) for stamp, child in re.findall(
         rb"\[(\d+)\] spawn: '/System/bin/wxe' -> T(\d+) ", data) if child in children]
-    check(len(workers) == 1, f"unexpected worker starts: {workers}")
+    check(len(workers) == worker_count == len({child for _, child in workers}),
+          f"unexpected worker starts: {workers}")
     end = re.search(rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=(\d+) ", data)
     check(end and int(end[2]) == expected, "missing or unexpected msiexec exit")
-    check(int(start) <= int(workers[0]) <= int(end[1]), "inconsistent guest clock")
-    return int(workers[0]) - int(start), int(end[1]) - int(start)
+    check(all(int(start) <= stamp <= int(end[1]) for stamp, _ in workers), "inconsistent guest clock")
+    return workers[0][0] - int(start), int(end[1]) - int(start)
 
 
 def main():

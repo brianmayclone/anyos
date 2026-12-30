@@ -10,11 +10,49 @@ from run import check
 from windows_msi_filter import measure
 
 
-def build(out):
+def add_version_check(out):
+    source = out / "versions"
+    script = Path(__file__).with_name("build-msi-property-compare.sh")
+    subprocess.run(["bash", script, source, "--registry"], check=True)
+    for package, version in (("plain", "pass"), ("gate", "pass"), ("high", "block")):
+        target = out / (package + ".msi")
+        if package == "high":
+            shutil.copyfile(out / "CancelAction.msi", target)
+        reference = source / (version + ".msi")
+
+        def export(path, table):
+            return subprocess.check_output(["msiinfo", "export", path, table])
+
+        sequence = export(target, "InstallExecuteSequence")
+        properties = export(target, "Property")
+        launch = export(reference, "LaunchCondition")
+        if package != "plain":
+            launch += b"Privileged\tRequires Privileged\r\n"
+        minimum, = (row for row in export(reference, "Property").splitlines()
+                    if row.startswith(b"MinVersion\t"))
+        tables = {
+            "RegLocator": export(reference, "RegLocator"),
+            "AppSearch": export(reference, "AppSearch"),
+            "InstallExecuteSequence": sequence + b"AppSearch\t\t25\r\n",
+            "Property": properties + minimum + b"\r\n",
+            "LaunchCondition": launch,
+        }
+        command = ["msibuild", target.name]
+        for name, data in tables.items():
+            path = out / (name + ".idt")
+            path.write_bytes(data)
+            command.extend(["-i", path.name])
+        subprocess.run(command, cwd=out, check=True)
+
+
+def build(out, *, registry=False):
     script = Path(__file__).with_name("build-pe-msi-action.sh")
     subprocess.run(["bash", script, out, "x86", "--scheduled-launch"], check=True)
     for name in ("plain.msi", "gate.msi"):
         shutil.copyfile(out / "CancelAction.msi", out / name)
+    if registry:
+        add_version_check(out)
+        return
     table = out / "LaunchCondition.idt"
     table.write_bytes(b"Condition\tDescription\r\ns255\tl255\r\nLaunchCondition\tCondition\r\n"
                       b"Privileged\tRequires Privileged\r\n")
@@ -33,19 +71,22 @@ def check_helpers(trace, parent, expected):
               and exits[0][2] == b"0" and host.end() < exits[0].start(), "wrong action host or exit")
 
 
-def verify(data, uid, *, x64=False):
+def verify(data, uid, *, x64=False, registry=False):
     folder, abi = (b"system32", b"pe32+") if x64 else (b"syswow64", b"pe32")
     auth = list(re.finditer(rb"compositor: authentication complete, uid=(\d+)\b", data))
     check(len(auth) == 1 and int(auth[0][1]) == uid, "wrong or ambiguous login")
     starts = list(re.finditer(rb"\[\d+\] wxe spawn: '[^']+/msiexec\.exe' -> T(\d+) ", data))
-    check(len(starts) == 2 and starts[0].start() > auth[0].end(), "expected two installer runs")
-    for start, limit, name in zip(starts, (starts[1].start(), len(data)), (b"plain", b"gate")):
+    names = (b"plain", b"gate", b"high") if registry else (b"plain", b"gate")
+    check(len(starts) == len(names) and starts[0].start() > auth[0].end(), "unexpected installer runs")
+    limits = [s.start() for s in starts[1:]] + [len(data)]
+    for start, limit, name in zip(starts, limits, names):
         block = data[start.start():limit]
         check(b"/windows/" + folder + b"/msiexec.exe'" in start[0].lower()
               and block[len(start[0]):].startswith(b"(" + abi + b","), "wrong MSI engine")
-        blocked = uid == 1000 and name == b"gate"
+        blocked = name == b"high" or (uid == 1000 and name == b"gate")
         status = 1603 if blocked else 1602
-        measure(block, status)
+        # A live AppSearch before the DLLs starts a second WXE process.
+        measure(block, status, worker_count=2 if registry and not blocked else 1)
         ends = list(re.finditer(rb"wxe run: process " + start[1] + rb" exited with (\d+)\b", block))
         check(len(ends) == 1 and int(ends[0][1]) == status, "unexpected launcher result")
         trace = block[:ends[0].start()]
@@ -61,13 +102,14 @@ def verify(data, uid, *, x64=False):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--registry", action="store_true", help="include the version search and high minimum control")
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--build", type=Path, metavar="OUT")
     mode.add_argument("--check", type=Path, nargs=2, metavar=("STANDARD_LOG", "ROOT_LOG"))
     mode.add_argument("--check-x64", type=Path, nargs=2, metavar=("STANDARD_LOG", "ROOT_LOG"))
     args = cli.parse_args()
     if args.build:
-        build(args.build)
+        build(args.build, registry=args.registry)
     else:
         for path, uid in zip(args.check or args.check_x64, (1000, 0)):
-            verify(path.read_bytes(), uid, x64=args.check_x64 is not None)
+            verify(path.read_bytes(), uid, x64=args.check_x64 is not None, registry=args.registry)
