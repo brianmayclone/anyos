@@ -3,7 +3,15 @@ use super::receipt::Receipt;
 use crate::Installer;
 use alloc::{format, string::String};
 
-const ENGINE: &str = r"C:\Windows\SysWOW64\msiexec.exe";
+// The PE32 installer cannot load a PE32+ custom action. Use fixed
+// WXE paths in both directions, including removal from an offline receipt.
+fn engine(i: &Installer) -> Result<&'static str, &'static str> {
+    match (i.kind.as_str(), i.arch.as_str()) {
+        ("msi", "x64") => Ok(r"C:\Windows\System32\msiexec.exe"),
+        ("msi", "x86") => Ok(r"C:\Windows\SysWOW64\msiexec.exe"),
+        _ => Err("Invalid installer"),
+    }
+}
 const UNSAFE: &str = "Unsupported Windows uninstaller";
 
 fn safe(path: &str) -> bool {
@@ -21,7 +29,8 @@ pub(super) fn setup(i: &Installer, native: &str, windows: &str) -> Result<String
     let flags = match (i.kind.as_str(), i.silent.as_str()) {
         ("msi", "" | "/qn" | "/qn /norestart" | "/quiet" | "/quiet /norestart") => {
             return Ok(format!(
-                "wxe run -- {ENGINE} -- /i \"{windows}\" /qn /norestart"
+                "wxe run -- {} -- /i \"{windows}\" /qn /norestart",
+                engine(i)?
             ))
         }
         ("nullsoft", "" | "/S") | ("exe", "/S") => "/S",
@@ -35,9 +44,12 @@ pub(super) fn setup(i: &Installer, native: &str, windows: &str) -> Result<String
     Ok(format!("wxe run -- {native} -- {flags}"))
 }
 
-pub(super) fn remove_msi(code: &str) -> String {
+pub(super) fn remove_msi(i: &Installer, code: &str) -> Result<String, &'static str> {
     // Produced exclusively by msi::code from the matching WXE package.
-    format!("wxe run -- {ENGINE} -- /x {code} /qn /norestart")
+    Ok(format!(
+        "wxe run -- {} -- /x {code} /qn /norestart",
+        engine(i)?
+    ))
 }
 
 pub(super) fn remove_exe(r: &Receipt) -> Result<String, &'static str> {
@@ -143,13 +155,27 @@ mod tests {
             scope: "machine".into(),
             ..Default::default()
         };
-        for flags in ["", "/qn", "/quiet /norestart"] {
-            i.silent = flags.into();
+        let code = "{12345678-1234-1234-1234-123456789ABC}";
+        for (arch, dir) in [("x64", "System32"), ("x86", "SysWOW64")] {
+            i.arch = arch.into();
+            for flags in ["", "/qn", "/quiet /norestart"] {
+                i.silent = flags.into();
+                assert_eq!(
+                    setup(&i, "/a b.msi", r"C:\a b.msi").unwrap(),
+                    format!(
+                        r#"wxe run -- C:\Windows\{dir}\msiexec.exe -- /i "C:\a b.msi" /qn /norestart"#
+                    )
+                );
+            }
             assert_eq!(
-                setup(&i, "/a b.msi", r"C:\a b.msi").unwrap(),
-                r#"wxe run -- C:\Windows\SysWOW64\msiexec.exe -- /i "C:\a b.msi" /qn /norestart"#
+                remove_msi(&i, code).unwrap(),
+                format!(r"wxe run -- C:\Windows\{dir}\msiexec.exe -- /x {code} /qn /norestart")
             );
         }
+        i.arch = "other".into();
+        assert!(setup(&i, "/a.msi", "x").is_err());
+        assert!(remove_msi(&i, code).is_err());
+        i.arch = "x64".into();
         for flags in ["/S", "/qn /accept", "/quiet & bad"] {
             i.silent = flags.into();
             assert!(setup(&i, "/a.msi", "x").is_err());

@@ -233,7 +233,7 @@ pub fn remove(product: &Product) -> Result<(), &'static str> {
     let i = package(&r.product)?;
     let line = if i.kind == "msi" {
         let code = msi::code(&i.sha256)?.ok_or("Original MSI package not found")?;
-        commands::remove_msi(&code)
+        commands::remove_msi(i, &code)?
     } else {
         commands::remove_exe(&r)?
     };
