@@ -86,6 +86,17 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/msft_library.h");
     println!("cargo:rerun-if-changed=win32/msft_registration.h");
     println!("cargo:rerun-if-changed=win32/bitmap32.h");
+    println!("cargo:rerun-if-changed=win32/wmf32.h");
+    println!("cargo:rerun-if-changed=win32/gdi_state32.h");
+    println!("cargo:rerun-if-changed=win32/stretch32.h");
+    println!("cargo:rerun-if-changed=win32/hatch32.h");
+    println!("cargo:rerun-if-changed=win32/caret32.h");
+    println!("cargo:rerun-if-changed=win32/caret_pixels.h");
+    println!("cargo:rerun-if-changed=win32/ole_font32.h");
+    println!("cargo:rerun-if-changed=win32/std_accessible64.h");
+    println!("cargo:rerun-if-changed=win32/gray_text32.h");
+    println!("cargo:rerun-if-changed=win32/ole_busy32.h");
+    println!("cargo:rerun-if-changed=win32/update_lock32.h");
     println!("cargo:rerun-if-changed=win32/blit32.h");
     println!("cargo:rerun-if-changed=win32/docfile.h");
     println!("cargo:rerun-if-changed=win32/cfb_writer.h");
@@ -329,6 +340,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=processor_caches.h");
     println!("cargo:rerun-if-changed=win32/nt_object.h");
     println!("cargo:rerun-if-changed=win32/device_notify.h");
+    println!("cargo:rerun-if-changed=win32/ending.h");
     println!("cargo:rerun-if-changed=win32/raw_input.h");
     println!("cargo:rerun-if-changed=win32/window64.h");
     println!("cargo:rerun-if-changed=win32/window_icon64.h");
@@ -344,6 +356,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/ansi_user.h");
     println!("cargo:rerun-if-changed=win32/dialog_items.h");
     println!("cargo:rerun-if-changed=win32/dialog_arrows.h");
+    println!("cargo:rerun-if-changed=win32/application_restart.h");
     println!("cargo:rerun-if-changed=win32/process_state.h");
     println!("cargo:rerun-if-changed=win32/oem_text.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
@@ -1048,7 +1061,13 @@ fn build_graphics() {
             println!("cargo:rerun-if-changed=win32/sound_mixer.h");
             dll.arg("wave_out.obj");
             dll.args(["/export:timeSetEvent=wxegdi.timeSetEvent", "/export:timeKillEvent=wxegdi.timeKillEvent"]);
-            for name in ["waveInGetNumDevs", "waveInOpen", "mciSendStringW", "mciGetErrorStringW", "mmioOpenW", "mmioClose", "mmioDescend", "waveInClose", "waveInStart", "waveInStop", "waveInReset", "waveInPrepareHeader", "waveInUnprepareHeader", "waveInAddBuffer"] {
+            for name in [
+                "waveInGetNumDevs", "waveInGetDevCapsA", "waveInGetDevCapsW", "waveInOpen",
+                "waveInClose", "waveInStart", "waveInStop", "waveInReset", "waveInPrepareHeader",
+                "waveInUnprepareHeader", "waveInAddBuffer", "waveInGetPosition", "waveInMessage",
+                "joyGetNumDevs", "joyGetDevCapsA", "joyGetDevCapsW", "joyGetPos", "joyGetPosEx",
+                "mciSendStringW", "mciGetErrorStringW", "mmioOpenW", "mmioClose", "mmioDescend",
+            ] {
                 dll.arg(format!("/export:{name}=wxegdi.{name}"));
             }
             // Both APIs expose the low 32 bits of monotonic milliseconds.

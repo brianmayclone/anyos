@@ -14,6 +14,7 @@ int stg_is_id(const void *iid, u32 first, u32 second, u32 third, u32 fourth) {
     return id[0] == first && id[1] == second && id[2] == third && id[3] == fourth;
 }
 
+#ifdef _M_X64
 typedef struct {
     StgStore store;
     ComStream *file;
@@ -90,6 +91,11 @@ u32 stg_store_file(const u16 *path, u32 mode, int create, StgStore **out) {
     return 0;
 }
 const u16 *stg_store_name(StgStore *s) { return s->read == file_read ? ((FileStore *)s)->path : NULL; }
+
+#else
+// On PE32 this module only receives anonymous byte stores.
+const u16 *stg_store_name(StgStore *s) { (void)s; return NULL; }
+#endif
 
 typedef struct {
     StgStore store;

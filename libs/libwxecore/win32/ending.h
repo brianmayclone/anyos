@@ -15,6 +15,33 @@ void wxe_depart(uintptr_t);
 void wxe_departed(uintptr_t);
 
 #ifdef _M_IX86
+static void release_owner(Owner *owner) {
+    power_release_window(owner->h);
+    device_release_window(owner->h);
+    raw_destroy(owner->h);
+    if (owner->resource_bitmap)
+        wxe_delete_bitmap(owner->resource_bitmap);
+    if (owner->system_menu)
+        DestroyMenu(owner->system_menu);
+    free_properties(owner->properties);
+    wxe_acc_destroy(owner->annotations);
+    wxe_caret_release(queue_slot(owner->tid), owner->h);
+    wxe_release_window_dc(owner->h);
+    if (owner->extra)
+        free(owner->extra);
+    *owner = (Owner){0};
+}
+void unbind_window(u32 h) {
+    enter();
+    for (unsigned i = 0; i < WINDOWS; i++)
+        if (owners[i].tid == me() && (owners[i].root == h || owners[i].h == h ||
+                                      ((owners[i].info.style & 0x40000000) && owners[i].info.parent == h))) {
+            discard(me(), owners[i].h);
+            release_owner(&owners[i]);
+        }
+    leave();
+}
+
 typedef Owner Ending;
 #define ending_at(i) (owners + (i))
 #define ending_find(h) find_window(h)

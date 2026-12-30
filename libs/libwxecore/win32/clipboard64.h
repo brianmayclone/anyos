@@ -287,3 +287,18 @@ int WIN(CloseClipboard, 0) CloseClipboard(void) {
     leave();
     return opened ? 1 : fail(1418);
 }
+
+u32 WIN(EnumClipboardFormats, 4) EnumClipboardFormats(u32 previous) {
+    u32 result = 0;
+    if (!previous) clipboard_fetch();
+    enter();
+    int open = clipboard_thread == me(), found = !previous;
+    for (unsigned i = 0; open && i < CLIP_FORMATS; ++i) {
+        if (!clipboard_formats[i].data) continue;
+        if (found) { result = clipboard_formats[i].format; break; }
+        found = clipboard_formats[i].format == previous;
+    }
+    leave();
+    SetLastError(open ? 0 : 1418);
+    return result;
+}

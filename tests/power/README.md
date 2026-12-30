@@ -208,7 +208,11 @@ The table advances when the worker reads the adapter before querying the
 battery. The probe checks one full cycle from any starting point. The pack
 discharges at 60% and 40%, reports unknown charge, disappears with the
 adapter connected, then returns charging at 50%. The slot count must stay
-at one. Look for `PASS battery cycle`. Desktop warnings need a separate test.
+at one. After the initial observation, each step must include a matching
+CPU monitor source from word 3 of `sysinfo(25)`. The probe reads battery
+status on both sides of that query and allows time for the monitor to catch
+up. Expect source 2 (battery) at steps 0–2 and source 1 (mains) at steps 3–4,
+followed by `PASS battery cycle`. Desktop warnings need a separate test.
 
 ## Average power from two batteries
 

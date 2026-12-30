@@ -13,7 +13,7 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 6] = [
+const PROVIDERS: [Provider; 7] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
@@ -62,6 +62,14 @@ const PROVIDERS: [Provider; 6] = [
         files: &[
             ("/System/share/wxe/opengl32.dll", "Windows/System32/opengl32.dll"),
             ("/System/share/wxe/wxe_gallium_wgl.dll", "Windows/System32/wxe_gallium_wgl.dll"),
+        ],
+    },
+    Provider {
+        name: "OpenGL for 32-bit programs",
+        id: "/System/share/wxe/opengl_32.id",
+        files: &[
+            ("/System/share/wxe/opengl32_32.dll", "Windows/SysWOW64/opengl32.dll"),
+            ("/System/share/wxe/wxe_gallium_wgl_32.dll", "Windows/SysWOW64/wxe_gallium_wgl.dll"),
         ],
     },
 ];

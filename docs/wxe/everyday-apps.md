@@ -1975,6 +1975,33 @@ enabled multiple selection again, both text files remained selected.
 The item array, enumeration and stream checks passed with exit status 0.
 The WXE runtime was unchanged.
 
+### Win64 Open dialog on anyOS 0.6.9171
+
+On 30 December 2026 the [Open probe](../../tests/compat/windows_open_dialog.h)
+passed in the clean offline guest `a71286e53c96` (#1219, #1243).
+Cancelling left both result APIs empty. The same dialog then selected
+`zzx.txt` with the Text filter and finally both files with Ctrl-click.
+The probe verified each path and its distinct contents (11 and 13 bytes).
+
+After dialog reuse and release, the original single selection still
+provided two independent streams. Both remained readable after the shell
+items were released. An explicit binding context returned `E_NOTIMPL`.
+Neither the parent directory nor an unsupported interface yielded a stream.
+
+### PE32 Winsock on anyOS 0.6.9171
+
+On 30 December 2026 the full [32-bit Winsock probe](../../tests/compat/windows_winsock32.c)
+exited with zero in the clean guest `a71286e53c96`. The test used IPv4
+loopback with external networking disabled.
+
+- **#1230** — `WSASocketA` and `WSASocketW` each rejected an unsupported
+  provider catalog with error 10045. With the default provider the two
+  sockets exchanged a four-byte UDP payload and verified its contents.
+- **#1236** — A nonblocking TCP connection to a bound port without a
+  listener appeared only in `exceptfds`. The write set was empty and
+  `SO_ERROR` returned 10061. The probe also checked successful transfers,
+  a read timeout and rejection of a closed socket.
+
 ### Four isolated Win64 checks on anyOS 0.6.9171
 
 On 30 December 2026 the stock WXE runtime in the clean x86-64 guest

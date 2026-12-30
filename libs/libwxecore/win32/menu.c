@@ -490,6 +490,7 @@ uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {
     leave_tree();
     return popup;
 }
+#endif
 #include "menu_item64.h"
 int wxe_menu_item(uintptr_t h, u32 index, MenuItem *out) {
     Menu *m = lock_menu(h);
@@ -503,7 +504,7 @@ int wxe_menu_item(uintptr_t h, u32 index, MenuItem *out) {
     return e != NULL;
 }
 // One item of a range gets the round mark, the others lose theirs.
-__declspec(dllexport) int CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u32 check, u32 flags) {
+int WIN(CheckMenuRadioItem, 20) CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u32 check, u32 flags) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
     int found = 0;
@@ -522,6 +523,7 @@ __declspec(dllexport) int CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u
     leave_tree();
     return found;
 }
+#ifdef _M_X64
 u32 wxe_menu_count(void) {
     u32 count = 0;
     for (unsigned i = 0; i < 256; ++i)

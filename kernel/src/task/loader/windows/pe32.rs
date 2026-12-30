@@ -316,10 +316,16 @@ fn link(
             } else if let Some(base) = mapped {
                 crate::syscall::windows::resolve_user_export_by_ordinal(base, raw as u16, 0)
                     .map(|a| a as u32)
-            } else if dll == "comctl32.dll" && raw == 0x8000_0011 {
-                exports.get("InitCommonControls").copied()
-            } else if dll == "comctl32.dll" && raw == 0x8000_017d {
-                exports.get("LoadIconWithScaleDown").copied()
+            } else if dll == "comctl32.dll" {
+                // Keep the dynamic imports in win32/runtime.c in sync.
+                match raw & 0x7fff_ffff {
+                    17 => exports.get("InitCommonControls"),
+                    344 => exports.get("TaskDialog"),
+                    345 => exports.get("TaskDialogIndirect"),
+                    381 => exports.get("LoadIconWithScaleDown"),
+                    _ => None,
+                }
+                .copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
                 exports.get("SHCreateDirectory").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_02a8 {

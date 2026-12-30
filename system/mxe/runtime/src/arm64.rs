@@ -459,6 +459,9 @@ const WORDS: usize = 24; // the most that a call passes on the stack
 std::arch::global_asm!(
     // rdi: function, rsi: Registers, rdx: words of the stack
     ".globl mxe_call_native, mxe_enter_guest", ".hidden mxe_call_native, mxe_enter_guest",
+    // SysV already has the four words in the right registers.
+    ".globl mxe_call_words", ".hidden mxe_call_words",
+    "mxe_call_words:", "jmp r8",
     "mxe_call_native:",
     "push rbp", "mov rbp, rsp", "push rbx", "sub rsp, 216",
     "mov rbx, rsi", "mov r11, rdi",
@@ -491,7 +494,28 @@ std::arch::global_asm!(
 );
 extern "C" {
     fn mxe_call_native(function: usize, registers: *mut Registers, stack: *const u64);
+    fn mxe_call_words(a: u64, b: u64, c: u64, d: u64, function: usize) -> u64;
     fn mxe_enter_guest();
+}
+
+unsafe fn leave_guest(t: &Thread) {
+    t.set_busy(false);
+    while crate::sys::signal::waiting() {
+        t.set_busy(true);
+        interrupted(t);
+        t.set_busy(false);
+    }
+}
+
+/// Fixed signatures with at most four integer or pointer arguments and
+/// a single word result (or void). No vectors or stack arguments to copy.
+unsafe fn call_words(t: &Thread, function: usize) {
+    // A signal handler can reuse the guest registers once busy is clear.
+    let [a, b, c, d] = std::array::from_fn(|i| t.x(i));
+    leave_guest(t);
+    let result = mxe_call_words(a, b, c, d, function);
+    t.set_busy(true);
+    t.set(0, result);
 }
 
 unsafe fn call_native(t: &Thread, function: usize) {
@@ -503,12 +527,7 @@ unsafe fn call_native(t: &Thread, function: usize) {
         std::ptr::copy_nonoverlapping(stack, copy.as_mut_ptr(), (end - sp) / 8);
         stack = copy.as_ptr();
     }
-    t.set_busy(false);
-    while crate::sys::signal::waiting() {
-        t.set_busy(true);
-        interrupted(t);
-        t.set_busy(false);
-    }
+    leave_guest(t);
     mxe_call_native(function, &mut r, stack);
     t.set_busy(true);
     t.set(0, r.x[0]);
@@ -742,8 +761,8 @@ enum Special {
     List { function: usize, at: usize, unnamed: bool, scan: bool },
     /// Two floats, which x86-64 returns in one register.
     Floats,
-    /// These arguments are addresses whose upper byte ARM64 ignores.
-    Addresses(&'static [usize]),
+    /// Short integer calls. The listed arguments can have tagged addresses.
+    Words(&'static [usize]),
 }
 
 /// `va_list` of x86-64 without any registers left. The memory of an ARM64
@@ -765,13 +784,13 @@ impl Special {
                 }
                 call_native(t, function)
             }
-            Special::Addresses(arguments) => {
+            Special::Words(arguments) => {
                 for &n in arguments {
                     if let Some(plain) = tags::without(t.x(n)) {
                         t.set(n, plain);
                     }
                 }
-                call_native(t, function)
+                call_words(t, function)
             }
             Special::Integers(from) => {
                 for n in from..(from + 2).min(8) {
@@ -829,7 +848,9 @@ const FUNCTIONS: &[(&str, &[usize])] = &[
     ("_dyld_register_func_for_add_image", &[0]), ("_mxe_register_func_for_start_image", &[0]),
 ];
 /// C++ marks the names of some types in the upper byte, and programs use them as text.
-const ADDRESSES: &[(&str, &[usize])] = &[
+const WORD_CALLS: &[(&str, &[usize])] = &[
+    ("malloc", &[]), ("calloc", &[]), ("realloc", &[]), ("free", &[]), ("fread", &[]), ("fwrite", &[]),
+    ("mxe_memcpy", &[]), ("mxe_memmove", &[]), ("mxe_memset", &[]), ("mxe_memcmp", &[]), ("mxe_strlen", &[]), ("mxe_strncmp", &[]),
     ("strlen", &[0]), ("strcmp", &[0, 1]), ("strncmp", &[0, 1]), ("strcasecmp", &[0, 1]), ("strncasecmp", &[0, 1]), ("strnlen", &[0]),
     ("strcpy", &[0, 1]), ("strncpy", &[0, 1]), ("strcat", &[0, 1]), ("strdup", &[0]), ("strndup", &[0]), ("strstr", &[0, 1]), ("strchr", &[0]), ("strrchr", &[0]),
     ("strlcpy", &[0, 1]), ("strlcat", &[0, 1]), ("memcpy", &[0, 1]), ("memmove", &[0, 1]), ("memcmp", &[0, 1]), ("memchr", &[0]),
@@ -857,8 +878,8 @@ fn specials() -> &'static HashMap<usize, Special> {
         for &(name, arguments) in FUNCTIONS {
             table.extend(find(name).map(|f| (f, Special::Functions(arguments))));
         }
-        for &(name, arguments) in ADDRESSES {
-            table.extend(find(name).map(|f| (f, Special::Addresses(arguments))));
+        for &(name, arguments) in WORD_CALLS {
+            table.extend(find(name).map(|f| (f, Special::Words(arguments))));
         }
         for &(name, from) in INTEGERS {
             table.extend(find(name).map(|f| (f, Special::Integers(from))));

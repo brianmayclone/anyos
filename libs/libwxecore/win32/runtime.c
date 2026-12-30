@@ -842,8 +842,10 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     return 0;
 }
 
-// Memory of other processes is not reachable from PE32 programs.
 u32 WIN(GetProcessId, 4) GetProcessId(u32);
+#include "application_restart.h"
+
+// Memory of other processes is not reachable from PE32 programs.
 static int own_process(u32 process) {
     const u32 id = process == UINT32_MAX ? 0 : GetProcessId(process);
     if (!id && process != UINT32_MAX) return 0; // ERROR_INVALID_HANDLE
@@ -1163,6 +1165,11 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "mpr.dll") || equals(name, "sensapi.dll") || equals(name, "wintypes.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-1.dll") ||
+         equals(name, "api-ms-win-core-fibers-l1-1-2.dll") ||
+         equals(name, "api-ms-win-core-localization-l1-2-1.dll") ||
+         equals(name, "api-ms-win-core-synch-l1-2-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-string-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-roparameterizediid-l1-1-0.dll") ||
@@ -1532,6 +1539,8 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         base = U(&__ImageBase);
     } else if (base == U(&comctl32_module)) {
         if (U(name) == 17) name = "InitCommonControls";
+        else if (U(name) == 344) name = "TaskDialog";
+        else if (U(name) == 345) name = "TaskDialogIndirect";
         else if (U(name) == 381) name = "LoadIconWithScaleDown";
         base = U(&__ImageBase);
     } else if (base == U(&shlwapi_module)) {
@@ -1898,6 +1907,9 @@ int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
 
 
 int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141, 0, 0, 0, 0); }
+int WIN(SetProcessDpiAwarenessContext, 4) SetProcessDpiAwarenessContext(int context) {
+    return wxe_call(0x142, (u32)context, 0, 0, 0);
+}
 int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }
 u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(u32 process, int *awareness) {
     if (!awareness) return 0x80070057u;

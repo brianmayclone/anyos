@@ -1168,3 +1168,40 @@ Cancellation returned 2 from the child, launcher
 and WXE wrapper. Sync returned 0 and both file checks passed in each run.
 No license was accepted. These single runs cannot establish whether the
 change in sampling area affected timing.
+
+## Citrix Workspace prerequisites (#2815)
+
+We ran the unchanged 26.3.20.31 setup offline on a clean x86-64 guest based
+on 0.6.9171. The installer opened its progress dialog. The 32-bit
+prerequisite manager loaded with no deferred imports. We supplied the
+Microsoft trust roots and the two Microsoft Windows Desktop Runtime 8.0.16
+installers in the local redist folder. Only the x86 installation was
+observed.
+
+The x86 bootstrapper previously failed to load its theme controls with
+`0x8007000D`. The background PNG ends after 3,979 bytes in a 4,601-byte
+stream. GDI+ now stops at the validated image end. The runtime, hostfxr,
+host and desktop MSI logs each reported status 0. The next prerequisite
+bundle returned 50 when it could not download the .NET Framework 4.8
+web installer. This run did not reach Workspace or a server prompt.
+
+A separate PE32 probe loads the fiber, synchronization and locale API
+sets by name and calls the thread initialization policy through the
+application model API set. It also checks that an unknown fiber contract
+version fails to load. After the change, the setup log no longer reported
+those five missing modules or the missing thread policy function. Three
+MSI patch queries still failed to resolve. All four desktop runtime MSI
+packages still installed successfully.
+
+The WXE probes cover the task dialog by ordinal, drawing, structured
+storage and both widths of popup menus, accessibility objects, restart
+settings and GDI+ codecs. The restart probes register, query and clear a
+command line in the calling process and check the desktop exit policy.
+WXE does not automatically restart a crashed application.
+The codec tests read an image with extra data and reject a corrupt
+or incomplete end chunk. Run them with the other WXE probes on a base
+that includes these changes.
+
+```sh
+python3 tests/compat/windows_wxe_probes.py
+```

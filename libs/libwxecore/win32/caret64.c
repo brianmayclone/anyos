@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// The text caret of each thread.
+// PE32 and PE32+ share one text caret per thread's message queue.
+// The GDI backend draws the visible caret after releasing the USER32 lock.
 #include "caret64.h"
 #include "window_table.h"
 

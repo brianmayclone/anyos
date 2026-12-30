@@ -7,11 +7,11 @@
 #include "gdiplus/emfplus.h"
 #ifndef _M_IX86
 int wxe_read_image(void *, u8 **, u32 *);
-int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 int wxe_dc_valid(uintptr_t, const u32 *, u32, u32);
 int GdiFlush(void);
 #endif
+int wxe_png_stream(const u8 *, u32, u32, u32 *, u32 *, u32 **);
 void wxe_dc_begin(uintptr_t);
 void wxe_dc_end(uintptr_t);
 
@@ -112,7 +112,7 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
     if (status)
         return status;
     int bmp = size >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
-    status = (bmp ? bmp_decode : wxe_png)(bytes, size, MAX_SIDE, &width, &height, &pixels);
+    status = (bmp ? bmp_decode : wxe_png_stream)(bytes, size, MAX_SIDE, &width, &height, &pixels);
     Bitmap about = {0};
     gp_image_about(bytes, size, &about);
     free(bytes);
@@ -176,8 +176,12 @@ int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
     }
     return status;
 }
-#ifndef _M_IX86
+#ifdef _M_IX86
+u32 *wxe_bitmap_snapshot(u32, int *, int *, int *);
+u32 __stdcall GetLastError(void);
+#else
 const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+#endif
 int WIN(GdipCreateBitmapFromHBITMAP, 12)
     GdipCreateBitmapFromHBITMAP(uintptr_t handle, uintptr_t palette, Bitmap **out) {
     if (!out)
@@ -185,6 +189,20 @@ int WIN(GdipCreateBitmapFromHBITMAP, 12)
     *out = NULL;
     if (palette)
         return UNSUPPORTED;
+#ifdef _M_IX86
+    if (!active()) return UNINITIALIZED;
+    // The PE32 bitmap table lends no raw pointers. Take ownership of a
+    // top-down copy so deleting or modifying the HBITMAP cannot affect us.
+    int width, height, mono;
+    u32 *bits = wxe_bitmap_snapshot(handle, &width, &height, &mono);
+    if (!bits) return GetLastError() == 8 ? NO_MEMORY : INVALID;
+    int status = GdipCreateBitmapFromScan0(width, height, width * 4, RGB32, bits, out);
+    if (status) free(bits);
+    else {
+        for (int i = 0; i < width * height; ++i) bits[i] |= 0xff000000u;
+        (*out)->owns = 1;
+    }
+#else
     int width, height, pitch;
     const u32 *src = wxe_bitmap_pixels(handle, &width, &height, &pitch);
     if (!src)
@@ -199,9 +217,9 @@ int WIN(GdipCreateBitmapFromHBITMAP, 12)
                 dst[x] = src[y * pitch + x] | 0xff000000u;
         }
     }
+#endif
     return status;
 }
-#endif
 // A converted HICON owns its pixels independently of the source handle.
 int gdip_copy_argb(u32 *pixels, int width, int height, void **out) {
     Bitmap view = {.width = width, .height = height, .pitch = width, .pixels = pixels};

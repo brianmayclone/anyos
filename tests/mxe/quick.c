@@ -24,7 +24,22 @@ static void *add(void *n) { pthread_mutex_lock(&lock); while (!open_now) pthread
   for (long i = 0; i < (long)n; i++) { if (i % 5 || pthread_mutex_trylock(&lock)) pthread_mutex_lock(&lock); total++; pthread_mutex_unlock(&lock); } return 0; }
 static int firsts; static void first(void) { firsts++; }
 static void *try(void *l) { int r = pthread_mutex_trylock(l); if (!r) pthread_mutex_unlock(l); return (void *)(long)r; }
+// Both stream calls need all four argument registers. A partial last
+// element contributes bytes to the buffer but not to the return count.
+static void stream_words(void) {
+  FILE *f = tmpfile();
+  CHECK(f != NULL);
+  if (!f) return;
+  char out[16] = {0};
+  CHECK(fwrite("abcdefghijkl", 3, 4, f) == 4);
+  rewind(f);
+  CHECK(fread(out, 5, 3, f) == 2 && !memcmp(out, "abcdefghij", 10));
+  CHECK(fread(out, 1, 1, f) == 0 && feof(f));
+  fclose(f);
+}
+
 int main(void) {
+  stream_words();
   U *a = edge(), *b = edge(), keep[700], *volatile pa = a, *volatile pb = b; int (*volatile compare)(const void *, const void *, size_t) = memcmp;
   for (int n = 0; n < 300; n++) for (int back = 0; back < 34; back += n < 70 ? 1 : 11) {
     char *s = (char *)pa - n - 1 - back, *t = (char *)pb - n - 1 - (back * 7 & 31); int bad = 0;

@@ -159,6 +159,22 @@ uint32_t WIN(RegisterDragDrop, 8) RegisterDragDrop(uintptr_t h, ApartmentUnknown
     return 0x8007000e;
 }
 
+#ifdef _M_IX86
+// A drag may call back into RevokeDragDrop. Take a reference and never
+// dereference the registration again once AddRef has run.
+void *wxe_drop_target(uintptr_t h) {
+    uint32_t index = __atomic_load_n(&drop_slot, __ATOMIC_ACQUIRE);
+    if (index == UINT32_MAX || !h || GetWindowThreadProcessId(h, NULL) != GetCurrentThreadId()) return NULL;
+    for (DropRegistration *it = FlsGetValue(index); it; it = it->next) {
+        if (it->hwnd != h) continue;
+        ApartmentUnknown *target = it->target;
+        target->methods->add_ref(target);
+        return target;
+    }
+    return NULL;
+}
+#endif
+
 uint32_t WIN(RevokeDragDrop, 4) RevokeDragDrop(uintptr_t h) {
     if (!h || GetWindowThreadProcessId(h, NULL) != GetCurrentThreadId()) return 0x80040102;
     uint32_t index = __atomic_load_n(&drop_slot, __ATOMIC_ACQUIRE);
