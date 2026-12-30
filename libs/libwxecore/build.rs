@@ -86,6 +86,17 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/msft_library.h");
     println!("cargo:rerun-if-changed=win32/msft_registration.h");
     println!("cargo:rerun-if-changed=win32/bitmap32.h");
+    println!("cargo:rerun-if-changed=win32/wmf32.h");
+    println!("cargo:rerun-if-changed=win32/gdi_state32.h");
+    println!("cargo:rerun-if-changed=win32/stretch32.h");
+    println!("cargo:rerun-if-changed=win32/hatch32.h");
+    println!("cargo:rerun-if-changed=win32/caret32.h");
+    println!("cargo:rerun-if-changed=win32/caret_pixels.h");
+    println!("cargo:rerun-if-changed=win32/ole_font32.h");
+    println!("cargo:rerun-if-changed=win32/std_accessible64.h");
+    println!("cargo:rerun-if-changed=win32/gray_text32.h");
+    println!("cargo:rerun-if-changed=win32/ole_busy32.h");
+    println!("cargo:rerun-if-changed=win32/update_lock32.h");
     println!("cargo:rerun-if-changed=win32/blit32.h");
     println!("cargo:rerun-if-changed=win32/docfile.h");
     println!("cargo:rerun-if-changed=win32/cfb_writer.h");

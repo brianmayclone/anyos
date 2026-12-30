@@ -34,7 +34,7 @@ uint32_t WIN(StgIsStorageILockBytes, 4) StgIsStorageILockBytes(void *bytes) {
     unsigned hr = ((ReadAt)methods[3])(bytes, 0, header, sizeof header, &n);
     return hr & 0x80000000u ? hr : compound_signature(header, n);
 }
-#ifdef _M_IX86 // win32/storage has these functions for PE32+.
+#ifdef _M_IX86 // Only the path-based open remains a probe on PE32.
 static unsigned storage_result(unsigned probe) {
     if (probe == 1) return 0x800300fb; // STG_E_INVALIDHEADER
     return probe ? probe : NOT_IMPL; // No IStorage implementation yet.
@@ -50,14 +50,5 @@ StgOpenStorage(const uint16_t *path, void *priority, unsigned mode, void *exclud
     // A file with other contents is an existing file here, not a damaged
     // storage. Programs tell their newer formats apart by this code.
     return hr == 0x800300fb ? 0x80030050 : hr; // STG_E_FILEALREADYEXISTS
-}
-uint32_t WIN(StgOpenStorageOnILockBytes, 24)
-StgOpenStorageOnILockBytes(void *bytes, void *priority, unsigned mode, void *exclude,
-                           unsigned reserved, void **out) {
-    if (!out) return BAD_PTR;
-    *out = NULL;
-    if (reserved || (mode & 0x1000)) return 0x800300ff;
-    if (priority || exclude) return NOT_IMPL;
-    return storage_result(StgIsStorageILockBytes(bytes));
 }
 #endif

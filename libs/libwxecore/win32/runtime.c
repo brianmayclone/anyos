@@ -1532,6 +1532,8 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         base = U(&__ImageBase);
     } else if (base == U(&comctl32_module)) {
         if (U(name) == 17) name = "InitCommonControls";
+        else if (U(name) == 344) name = "TaskDialog";
+        else if (U(name) == 345) name = "TaskDialogIndirect";
         else if (U(name) == 381) name = "LoadIconWithScaleDown";
         base = U(&__ImageBase);
     } else if (base == U(&shlwapi_module)) {

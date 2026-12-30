@@ -3,6 +3,7 @@
 // surface queue is drained only by its owner. No user pointer crosses
 // the kernel boundary when another thread posts a message.
 #include "desktop_window.h"
+#include "caret64.h"
 #include "dispatcher.h"
 #include "pointer.h"
 #include "window_table.h"
@@ -1072,6 +1073,7 @@ static void release_owner(Owner *owner) {
         DestroyMenu(owner->system_menu);
     free_properties(owner->properties);
     wxe_acc_destroy(owner->annotations);
+    wxe_caret_release(queue_slot(owner->tid), owner->h);
     wxe_release_window_dc(owner->h);
     if (owner->extra)
         free(owner->extra);

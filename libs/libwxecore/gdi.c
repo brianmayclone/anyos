@@ -3,6 +3,7 @@
 // the PE, including access to caller buffers. Only a completed window image
 // is handed to the native host through the existing checked DIB service.
 #include "win32/dib_mirror.h"
+#include "win32/caret_pixels.h"
 #include "graphics_stats.h"
 #include "font.h"
 #include <stddef.h>
@@ -525,13 +526,8 @@ static int present_surface(Surface *slot, Handle id) {
 // Paint the caret only into the synchronous presentation. GDI reads
 // and subsequent application drawing still see the original pixels.
 static void invert_caret(Surface *s) {
-  Image *im = &s->bitmap.image;
-  if (!s->caret_width || !im->bits) return;
-  int64_t right = (int64_t)s->caret_x + s->caret_width;
-  int64_t bottom = (int64_t)s->caret_y + s->caret_height;
-  for (int y = max_i(s->caret_y, 0); y < bottom && y < im->h; ++y)
-    for (int x = max_i(s->caret_x, 0); x < right && x < im->w; ++x)
-      if (!s->gray || !((x ^ y) & 1)) row(im, y)[x] ^= 0xffffff;
+  invert_caret_pixels(&s->bitmap.image, (CaretPixels){s->caret_x, s->caret_y,
+                      s->caret_width, s->caret_height, s->gray});
 }
 int wxe_dc_present(Handle id) {
   Surface *slot = find_surface(id);

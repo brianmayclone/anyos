@@ -210,6 +210,9 @@ u32 stg_file_open(StgFile *f, StgStore *store, StgNode **root) {
                 version != (f->shift == 9 ? 3 : 4)))
         hr = STG_E_HEADER;
     if (!hr) hr = store->size(store, &f->bytes);
+    // A caller-supplied ILockBytes may be larger than the address space.
+    // Keep sector and page rounding representable in a PE32 allocation.
+    if (!hr && sizeof(size_t) == 4 && f->bytes > SIZE_MAX - 4095 - sizeof(StgBytes)) hr = STG_E_FULL;
     if (!hr) {
         u64 sectors = (f->bytes + ((u64)1 << f->shift) - 1) >> f->shift;
         f->sectors = sectors > MAX_SECTOR ? MAX_SECTOR : sectors ? (u32)sectors - 1 : 0;

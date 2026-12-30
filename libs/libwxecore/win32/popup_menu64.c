@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// TrackPopupMenuEx for PE32+: each open menu is a window of its own, and one
+// TrackPopupMenuEx for PE32 and PE32+: each open menu is a window of its own, and one
 // loop serves the whole chain until a command is chosen or the focus leaves.
 #include "dispatcher.h"
 typedef uint8_t u8;
@@ -9,55 +9,62 @@ typedef struct { int x, y; } Point;
 typedef struct { Hwnd window; u32 message; uintptr_t w, l; u32 time; Point at; } Message;
 typedef struct { uintptr_t dc; int erase; Rect area; u8 rest[40]; } Paint;
 typedef struct { u32 size; Rect monitor, work; u32 flags; } Monitor;
-typedef struct { u32 size, style; void *proc; int extra, window_extra; uintptr_t instance, icon, cursor, back;
+typedef struct { u32 size, style; uintptr_t (__stdcall *proc)(Hwnd, u32, uintptr_t, uintptr_t); int extra, window_extra; uintptr_t instance, icon, cursor, back;
                  const u16 *menu, *name; uintptr_t small; } Class;
 typedef struct { u32 kind, control, id, width, height; uintptr_t data; } Measure;
 typedef struct { u32 kind, control, id, action, state; Hwnd menu; uintptr_t dc; Rect at; uintptr_t data; } Draw;
+#ifdef _M_IX86
+_Static_assert(sizeof(Message) == 28 && sizeof(Paint) == 64 && sizeof(Class) == 48 && sizeof(Measure) == 24 &&
+               sizeof(Draw) == 48, "Win32 layouts");
+#define SetWindowLongPtrW SetWindowLongW
+#define GetWindowLongPtrW GetWindowLongW
+#else
 _Static_assert(sizeof(Message) == 48 && sizeof(Paint) == 72 && sizeof(Class) == 80 && sizeof(Measure) == 32 &&
                sizeof(Draw) == 64, "Win64 layouts");
+#endif
 #include "menu_item64.h"
 extern void *calloc(size_t, size_t);
 extern void free(void *);
-u16 RegisterClassExW(const void *);
-Hwnd CreateWindowExW(u32, uintptr_t, const u16 *, u32, int, int, int, int, Hwnd, uintptr_t, uintptr_t, void *);
-uintptr_t DefWindowProcW(Hwnd, u32, uintptr_t, uintptr_t);
-int DestroyWindow(Hwnd);
-int IsWindow(Hwnd);
-int IsMenu(uintptr_t);
-int ShowWindow(Hwnd, int);
-DISPATCH_IMPORT Hwnd GetForegroundWindow(void);
-int SetForegroundWindow(Hwnd);
-int GetWindowRect(Hwnd, Rect *);
-int InvalidateRect(Hwnd, const Rect *, int);
-uintptr_t SendMessageW(Hwnd, u32, uintptr_t, uintptr_t);
-int PostMessageW(Hwnd, u32, uintptr_t, uintptr_t);
-int GetMessageW(Message *, Hwnd, u32, u32);
-int TranslateMessage(const Message *);
-intptr_t DispatchMessageW(const Message *);
-void PostQuitMessage(int);
-uintptr_t SetTimer(Hwnd, uintptr_t, u32, void *);
-int KillTimer(Hwnd, uintptr_t);
-uintptr_t SetWindowLongPtrW(Hwnd, int, uintptr_t);
-uintptr_t GetWindowLongPtrW(Hwnd, int);
-uintptr_t MonitorFromPoint(Point, u32);
-int GetMonitorInfoW(uintptr_t, Monitor *);
-uintptr_t GetDC(Hwnd);
-int ReleaseDC(Hwnd, uintptr_t);
-uintptr_t BeginPaint(Hwnd, Paint *);
-int EndPaint(Hwnd, const Paint *);
-int DrawTextW(uintptr_t, const u16 *, int, Rect *, u32);
-int FillRect(uintptr_t, const Rect *, uintptr_t);
-uintptr_t CreateSolidBrush(u32);
-uintptr_t CreatePen(int, int, u32);
-int Polyline(uintptr_t, const Point *, int);
-int Ellipse(uintptr_t, int, int, int, int);
-u32 SetTextColor(uintptr_t, u32);
-int SetBkMode(uintptr_t, int);
-DISPATCH_IMPORT u32 GetSysColor(int);
-uintptr_t CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
-uintptr_t SelectObject(uintptr_t, uintptr_t);
-int DeleteObject(uintptr_t);
-uintptr_t LoadCursorW(uintptr_t, uintptr_t);
+u16 __stdcall RegisterClassExW(const void *);
+Hwnd __stdcall CreateWindowExW(u32, uintptr_t, const u16 *, u32, int, int, int, int, Hwnd, uintptr_t, uintptr_t, void *);
+uintptr_t __stdcall DefWindowProcW(Hwnd, u32, uintptr_t, uintptr_t);
+int __stdcall DestroyWindow(Hwnd);
+int __stdcall IsWindow(Hwnd);
+int __stdcall IsMenu(uintptr_t);
+int __stdcall ShowWindow(Hwnd, int);
+DISPATCH_IMPORT Hwnd __stdcall GetForegroundWindow(void);
+int __stdcall SetForegroundWindow(Hwnd);
+int __stdcall GetWindowRect(Hwnd, Rect *);
+int __stdcall InvalidateRect(Hwnd, const Rect *, int);
+uintptr_t __stdcall SendMessageW(Hwnd, u32, uintptr_t, uintptr_t);
+int __stdcall PostMessageW(Hwnd, u32, uintptr_t, uintptr_t);
+int __stdcall GetMessageW(Message *, Hwnd, u32, u32);
+int __stdcall TranslateMessage(const Message *);
+intptr_t __stdcall DispatchMessageW(const Message *);
+void __stdcall PostQuitMessage(int);
+uintptr_t __stdcall SetTimer(Hwnd, uintptr_t, u32, void *);
+int __stdcall KillTimer(Hwnd, uintptr_t);
+uintptr_t __stdcall SetWindowLongPtrW(Hwnd, int, uintptr_t);
+uintptr_t __stdcall GetWindowLongPtrW(Hwnd, int);
+uintptr_t __stdcall MonitorFromPoint(Point, u32);
+int __stdcall GetMonitorInfoW(uintptr_t, Monitor *);
+uintptr_t __stdcall GetDC(Hwnd);
+int __stdcall ReleaseDC(Hwnd, uintptr_t);
+uintptr_t __stdcall BeginPaint(Hwnd, Paint *);
+int __stdcall EndPaint(Hwnd, const Paint *);
+int __stdcall DrawTextW(uintptr_t, const u16 *, int, Rect *, u32);
+int __stdcall FillRect(uintptr_t, const Rect *, uintptr_t);
+uintptr_t __stdcall CreateSolidBrush(u32);
+uintptr_t __stdcall CreatePen(int, int, u32);
+int __stdcall Polyline(uintptr_t, const Point *, int);
+int __stdcall Ellipse(uintptr_t, int, int, int, int);
+u32 __stdcall SetTextColor(uintptr_t, u32);
+int __stdcall SetBkMode(uintptr_t, int);
+DISPATCH_IMPORT u32 __stdcall GetSysColor(int);
+uintptr_t __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
+uintptr_t __stdcall SelectObject(uintptr_t, uintptr_t);
+int __stdcall DeleteObject(uintptr_t);
+uintptr_t __stdcall LoadCursorW(uintptr_t, uintptr_t);
 
 enum { SEPARATOR = 0x800, OWNER_DRAWN = 0x100, RADIO = 0x200, DISABLED = 3, CHECKED = 8 };
 enum { CENTER = 4, RIGHT = 8, MIDDLE = 0x10, BOTTOM = 0x20, QUIET = 0x80, RETURN = 0x100 };
@@ -79,7 +86,7 @@ typedef struct {
 } Track;
 static Track *tracking;
 static u32 tracking_lock;
-DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
 
 static int fail(u32 error) {
     SetLastError(error);
@@ -220,7 +227,7 @@ static void choose(Track *t, Level *l) {
     t->chosen = m->id;
     t->done = 2;
 }
-static uintptr_t popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
+static uintptr_t __stdcall popup_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
     Track *t = (Track *)GetWindowLongPtrW(h, -21);
     Level *level = NULL;
     for (int i = 0; t && i < t->depth; ++i)
@@ -354,14 +361,14 @@ static void letter(Track *t, u32 c) {
         }
     }
 }
-__declspec(dllexport) int EndMenu(void) {
+int WIN(EndMenu, 0) EndMenu(void) {
     int found = 0;
     while (__atomic_exchange_n(&tracking_lock, 1, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
     if (tracking && tracking->thread == GetCurrentThreadId()) tracking->done = found = 1;
     __atomic_store_n(&tracking_lock, 0, __ATOMIC_RELEASE);
     return found;
 }
-__declspec(dllexport) int TrackPopupMenuEx(uintptr_t menu, u32 flags, int x, int y, Hwnd owner, const void *params) {
+int WIN(TrackPopupMenuEx, 24) TrackPopupMenuEx(uintptr_t menu, u32 flags, int x, int y, Hwnd owner, const void *params) {
     (void)params; // the area to keep free is only a wish
     if (!IsMenu(menu)) return fail(1401);
     if (!IsWindow(owner)) return fail(1400);
@@ -411,7 +418,7 @@ __declspec(dllexport) int TrackPopupMenuEx(uintptr_t menu, u32 flags, int x, int
     if (picked) PostMessageW(owner, 0x111, command & 0xffff, 0); // WM_COMMAND
     return shown;
 }
-__declspec(dllexport) int TrackPopupMenu(uintptr_t menu, u32 flags, int x, int y, int reserved, Hwnd owner, const void *area) {
+int WIN(TrackPopupMenu, 28) TrackPopupMenu(uintptr_t menu, u32 flags, int x, int y, int reserved, Hwnd owner, const void *area) {
     (void)area;
     return reserved ? fail(87) : TrackPopupMenuEx(menu, flags, x, y, owner, NULL);
 }

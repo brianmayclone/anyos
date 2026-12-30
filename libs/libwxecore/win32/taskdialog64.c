@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-// COMCTL32 task dialogs for PE32+: heading, text, custom and common buttons,
+// COMCTL32 task dialogs for PE32 and PE32+: heading, text, custom and common buttons,
 // command links, radio buttons, a check box, a progress bar and the callback.
-#include "dispatcher.h"
-typedef uint8_t u8;
+#include "control_kit.h"
 typedef uintptr_t Hwnd;
 typedef struct { int left, top, right, bottom; } Rect;
 #pragma pack(push, 1)
@@ -20,49 +19,38 @@ typedef struct {
     const Choice *radios;
     int default_radio;
     const u16 *check, *expanded, *expanded_label, *collapsed_label, *footer_icon, *footer;
-    u32 (*callback)(Hwnd, u32, uintptr_t, uintptr_t, uintptr_t);
+    u32 (__stdcall *callback)(Hwnd, u32, uintptr_t, uintptr_t, uintptr_t);
     uintptr_t data;
     u32 width;
 } Config;
 #pragma pack(pop)
-_Static_assert(sizeof(Config) == 160 && sizeof(Choice) == 12, "TASKDIALOGCONFIG");
+_Static_assert(sizeof(Config) == (sizeof(Hwnd) == 4 ? 96 : 160), "TASKDIALOGCONFIG");
+_Static_assert(sizeof(Choice) == 4 + sizeof(Hwnd), "TASKDIALOG_BUTTON");
 extern void *calloc(size_t, size_t);
 extern void free(void *);
-u16 RegisterClassExW(const void *);
-Hwnd CreateWindowExW(u32, uintptr_t, const u16 *, u32, int, int, int, int, Hwnd, uintptr_t, uintptr_t, void *);
-uintptr_t DefWindowProcW(Hwnd, u32, uintptr_t, uintptr_t);
-int DestroyWindow(Hwnd);
-int IsWindow(Hwnd);
-int EnableWindow(Hwnd, int);
-int ShowWindow(Hwnd, int);
-int SetWindowPos(Hwnd, Hwnd, int, int, int, int, u32);
-int SetWindowTextW(Hwnd, const u16 *);
-int GetWindowRect(Hwnd, Rect *);
-int AdjustWindowRectEx(Rect *, u32, int, u32);
-Hwnd GetDlgItem(Hwnd, int);
-Hwnd SetFocus(Hwnd);
-int SetForegroundWindow(Hwnd);
-uintptr_t SendMessageW(Hwnd, u32, uintptr_t, uintptr_t);
-int GetMessageW(void *, Hwnd, u32, u32);
-int TranslateMessage(const void *);
-intptr_t DispatchMessageW(const void *);
-int IsDialogMessageW(Hwnd, void *);
-void PostQuitMessage(int);
-uintptr_t SetTimer(Hwnd, uintptr_t, u32, void *);
-int KillTimer(Hwnd, uintptr_t);
-uintptr_t SetWindowLongPtrW(Hwnd, int, uintptr_t);
-uintptr_t GetWindowLongPtrW(Hwnd, int);
-int GetSystemMetrics(int);
-u32 GetTickCount(void);
-uintptr_t GetDC(Hwnd);
-int ReleaseDC(Hwnd, uintptr_t);
-int DrawTextW(uintptr_t, const u16 *, int, Rect *, u32);
-uintptr_t CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
-uintptr_t SelectObject(uintptr_t, uintptr_t);
-int DeleteObject(uintptr_t);
-uintptr_t LoadCursorW(uintptr_t, uintptr_t);
-uintptr_t LoadIconW(uintptr_t, uintptr_t);
-int LoadStringW(uintptr_t, u32, u16 *, int);
+u16 __stdcall RegisterClassExW(const void *);
+int __stdcall IsWindow(Hwnd);
+int __stdcall EnableWindow(Hwnd, int);
+int __stdcall SetWindowTextW(Hwnd, const u16 *);
+int __stdcall GetWindowRect(Hwnd, Rect *);
+int __stdcall AdjustWindowRectEx(Rect *, u32, int, u32);
+Hwnd __stdcall GetDlgItem(Hwnd, int);
+int __stdcall SetForegroundWindow(Hwnd);
+int __stdcall GetMessageW(void *, Hwnd, u32, u32);
+int __stdcall TranslateMessage(const void *);
+intptr_t __stdcall DispatchMessageW(const void *);
+int __stdcall IsDialogMessageW(Hwnd, void *);
+void __stdcall PostQuitMessage(int);
+uintptr_t __stdcall SetTimer(Hwnd, uintptr_t, u32, void *);
+int __stdcall KillTimer(Hwnd, uintptr_t);
+int __stdcall GetSystemMetrics(int);
+u32 __stdcall GetTickCount(void);
+uintptr_t __stdcall GetDC(Hwnd);
+int __stdcall ReleaseDC(Hwnd, uintptr_t);
+uintptr_t __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
+uintptr_t __stdcall LoadCursorW(uintptr_t, uintptr_t);
+uintptr_t __stdcall LoadIconW(uintptr_t, uintptr_t);
+int __stdcall LoadStringW(uintptr_t, u32, u16 *, int);
 
 enum { LINKS = 1, HANDLE_ICON = 2, CANCELLABLE = 8, COMMAND_LINKS = 0x10, LINKS_NO_ICON = 0x20, CHECKED = 0x100, PROGRESS = 0x200,
        MARQUEE = 0x400, TIMER = 0x800, NO_DEFAULT_RADIO = 0x4000, CAN_MINIMIZE = 0x8000 };
@@ -77,7 +65,7 @@ typedef struct {
     u16 raw[TEXT], shown[TEXT]; // too large for one stack page
 } Dialog;
 
-static u32 tell(Dialog *d, u32 what, uintptr_t w, uintptr_t l) {
+static u32 notify_dialog(Dialog *d, u32 what, uintptr_t w, uintptr_t l) {
     return d->c->callback ? d->c->callback(d->window, what, w, l, d->c->data) : 0;
 }
 // A string or the number of a string resource. `out` is empty without one.
@@ -108,7 +96,7 @@ static void plain(const u16 *s, u16 *out) {
     out[n] = 0;
 }
 static int press(Dialog *d, int id) {
-    if (tell(d, CLICKED, (uintptr_t)id, 0) == 1 || d->done) return 0; // S_FALSE keeps the dialog
+    if (notify_dialog(d, CLICKED, (uintptr_t)id, 0) == 1 || d->done) return 0; // S_FALSE keeps the dialog
     d->pressed = id;
     d->done = 1;
     return 1;
@@ -123,14 +111,14 @@ static int radio_index(Dialog *d, int id) {
 static void choose(Dialog *d, int id) {
     if (d->radio == id) return;
     d->radio = id;
-    tell(d, RADIO, (uintptr_t)id, 0);
+    notify_dialog(d, RADIO, (uintptr_t)id, 0);
 }
 static void tick(Dialog *d, int on) {
     if (d->checked == on) return;
     d->checked = on;
-    tell(d, CHECK, (uintptr_t)on, 0);
+    notify_dialog(d, CHECK, (uintptr_t)on, 0);
 }
-static uintptr_t dialog_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
+static uintptr_t __stdcall dialog_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
     if (message == 0x81) SetWindowLongPtrW(h, -21, *(uintptr_t *)l);
     Dialog *d = (Dialog *)GetWindowLongPtrW(h, -21);
     if (!d) return DefWindowProcW(h, message, w, l);
@@ -147,7 +135,7 @@ static uintptr_t dialog_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
         if (has_button(d, 2) || (d->c->flags & CANCELLABLE)) press(d, 2);
         return 0;
     case 0x113: // WM_TIMER
-        if (tell(d, TICK, GetTickCount() - d->started, 0) == 1) d->started = GetTickCount();
+        if (notify_dialog(d, TICK, GetTickCount() - d->started, 0) == 1) d->started = GetTickCount();
         return 0;
     case 0x400 + 102: press(d, (int)w); return 0; // TDM_CLICK_BUTTON
     case 0x400 + 104: return SendMessageW(GetDlgItem(h, ID_PROGRESS), 0x410, w, l);
@@ -189,7 +177,7 @@ static int register_class(void) {
     if (__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) return 1;
     struct {
         u32 size, style;
-        uintptr_t (*proc)(Hwnd, u32, uintptr_t, uintptr_t);
+        uintptr_t (__stdcall *proc)(Hwnd, u32, uintptr_t, uintptr_t);
         int extra[2];
         uintptr_t instance, icon, cursor, background;
         const u16 *menu, *name;
@@ -203,22 +191,22 @@ static int register_class(void) {
 // Layout. The first pass only measures.
 typedef struct { Dialog *d; uintptr_t dc, fonts[2]; int width, y, build; } Pass;
 static int measure(Pass *p, const u16 *s, int font, int width) {
-    Rect r = {0, 0, width, 0};
+    int r[4] = {0, 0, width, 0};
     uintptr_t old = SelectObject(p->dc, p->fonts[font]);
-    DrawTextW(p->dc, s, -1, &r, 0x2410); // DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL
+    DrawTextW(p->dc, s, -1, r, 0x2410); // DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL
     SelectObject(p->dc, old);
-    return r.bottom;
+    return r[3];
 }
-static int text_width(Pass *p, const u16 *s) {
-    Rect r = {0};
+static int button_width(Pass *p, const u16 *s) {
+    int r[4] = {0};
     uintptr_t old = SelectObject(p->dc, p->fonts[0]);
-    DrawTextW(p->dc, s, -1, &r, 0x420);
+    DrawTextW(p->dc, s, -1, r, 0x420);
     SelectObject(p->dc, old);
-    return r.right;
+    return r[2];
 }
 static Hwnd child(Pass *p, const u16 *class, const u16 *text, u32 style, int id, int x, int y, int w, int h, int font) {
     if (!p->build) return 0;
-    Hwnd c = CreateWindowExW(0, (uintptr_t)class, text, 0x50000000 | style, x, y, w, h, p->d->window, (uintptr_t)id, 0, NULL);
+    Hwnd c = CreateWindowExW(0, class, text, 0x50000000 | style, x, y, w, h, p->d->window, (uintptr_t)id, 0, NULL);
     if (c) SendMessageW(c, 0x30, p->fonts[font], 1);
     return c;
 }
@@ -283,7 +271,7 @@ static void arrange(Pass *p) {
         if (build) at = p->width - 14 - row + 8;
         for (u32 i = 0; !links && i < c->button_count; ++i) {
             const u16 *s = string(c->instance, c->buttons[i].text, buffer);
-            int w = text_width(p, s) + 28;
+            int w = button_width(p, s) + 28;
             if (w < 80) w = 80;
             if (build) child(p, L"BUTTON", s, 0x10000 | (c->buttons[i].id == fallback), c->buttons[i].id, at, p->y, w, 26, 0);
             at += w + 8;
@@ -300,7 +288,7 @@ static void arrange(Pass *p) {
     }
     const u16 *check = string(c->instance, c->check, buffer);
     if (*check) {
-        int w = text_width(p, check) + 28;
+        int w = button_width(p, check) + 28;
         int beside = w + w / 4 + row + 28 <= p->width; // the desktop font may be wider than measured
         if (row && !beside) p->y += 34;
         Hwnd h = child(p, L"BUTTON", check, 0x10003, ID_CHECK, 14, p->y + 3, p->width - 28 - (beside ? row : 0), 20, 0);
@@ -313,7 +301,7 @@ static void arrange(Pass *p) {
     if (p->build && fallback) SetFocus(GetDlgItem(p->d->window, fallback));
 }
 
-__declspec(dllexport) u32 TaskDialogIndirect(const Config *c, int *pressed, int *radio, int *checked) {
+u32 WIN(TaskDialogIndirect, 16) TaskDialogIndirect(const Config *c, int *pressed, int *radio, int *checked) {
     if (pressed) *pressed = 0;
     if (radio) *radio = 0;
     if (checked) *checked = 0;
@@ -335,24 +323,25 @@ __declspec(dllexport) u32 TaskDialogIndirect(const Config *c, int *pressed, int 
     int w = r.right - r.left, h = r.bottom - r.top;
     if (c->parent) GetWindowRect(c->parent, &over);
     int x = (over.left + over.right - w) / 2, y = (over.top + over.bottom - h) / 2;
-    d->window = CreateWindowExW(0, (uintptr_t)L"WxeTaskDialog", string(c->instance, c->title, d->raw), style, x < 0 ? 0 : x,
+    d->window = CreateWindowExW(0, L"WxeTaskDialog", string(c->instance, c->title, d->raw), style, x < 0 ? 0 : x,
                                y < 0 ? 0 : y, w, h, c->parent, 0, 0, d);
     u32 hr = d->window ? 0 : 0x80004005u;
     if (d->window) {
         p.build = 1;
-        tell(d, CONSTRUCTED, 0, 0);
         arrange(&p);
+        notify_dialog(d, CONSTRUCTED, 0, 0);
         int disabled = c->parent && !EnableWindow(c->parent, 0);
         ShowWindow(d->window, 5);
         SetForegroundWindow(d->window);
         d->started = GetTickCount();
-        tell(d, CREATED, 0, 0);
+        notify_dialog(d, CREATED, 0, 0);
         if (c->flags & TIMER) SetTimer(d->window, 1, 200, NULL);
-        uintptr_t message[6];
+        uintptr_t message[7]; // MSG takes seven words on PE32 and six on PE32+.
         while (!d->done) {
             int got = GetMessageW(message, 0, 0, 0);
             if (got <= 0) {
                 if (!got) PostQuitMessage((int)message[2]); // the outer loop ends as well
+                else hr = 0x80004005u;
                 break;
             }
             if (!IsDialogMessageW(d->window, message)) {
@@ -363,7 +352,7 @@ __declspec(dllexport) u32 TaskDialogIndirect(const Config *c, int *pressed, int 
         if (disabled) EnableWindow(c->parent, 1);
         if (IsWindow(d->window)) {
             if (c->flags & TIMER) KillTimer(d->window, 1);
-            tell(d, DESTROYED, 0, 0);
+            notify_dialog(d, DESTROYED, 0, 0);
             SetWindowLongPtrW(d->window, -21, 0);
             DestroyWindow(d->window);
         }
@@ -378,9 +367,13 @@ __declspec(dllexport) u32 TaskDialogIndirect(const Config *c, int *pressed, int 
     free(d);
     return hr;
 }
-__declspec(dllexport) u32 TaskDialog(Hwnd parent, uintptr_t instance, const u16 *title, const u16 *heading,
+u32 WIN(TaskDialog, 32) TaskDialog(Hwnd parent, uintptr_t instance, const u16 *title, const u16 *heading,
                                      const u16 *content, u32 buttons, const u16 *icon, int *pressed) {
     Config c = {.size = sizeof c, .parent = parent, .instance = instance, .common = buttons, .title = title, .icon = icon,
                 .heading = heading, .content = content};
     return TaskDialogIndirect(&c, pressed, NULL, NULL);
 }
+
+#ifdef _M_IX86
+#include "ole_busy32.h"
+#endif
