@@ -23,7 +23,17 @@ pub fn valid(name: &str) -> bool {
 }
 
 pub fn reserved(name: &str) -> bool {
-    RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name))
+    RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name)) || device(name)
+}
+
+/// Windows programs take such a name for a device, also with an ending, and
+/// would not reach the folder of the account.
+fn device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("");
+    let port = |kind: &str| {
+        stem.len() == 4 && stem.is_char_boundary(3) && stem[..3].eq_ignore_ascii_case(kind) && matches!(stem.as_bytes()[3], b'1'..=b'9')
+    };
+    ["con", "prn", "aux", "nul"].iter().any(|d| d.eq_ignore_ascii_case(stem)) || port("com") || port("lpt")
 }
 
 /// The fields of the database end with a colon, its records with a new line.
@@ -78,6 +88,9 @@ pub fn suggest(first: &str, last: &str, taken: impl Fn(&str) -> bool) -> String 
     add(&mut base, last);
     if dot > 0 && dot < base.len() {
         base.insert(dot, '.');
+        if device(&base) {
+            base.remove(dot);
+        }
     }
     let start = base.find(|c: char| c.is_ascii_lowercase()).unwrap_or(base.len());
     let base = &base[start..];
@@ -105,5 +118,5 @@ pub fn hint_tells(hint: &str, password: &str) -> bool {
     let lower = |s: &str| -> String { s.chars().flat_map(char::to_lowercase).collect() };
     let word = bare(password);
     !password.is_empty()
-        && (lower(hint).contains(&lower(password)) || (!word.is_empty() && bare(hint).contains(&word)))
+        && (lower(hint).contains(&lower(password)) || (word.chars().count() >= 3 && bare(hint).contains(&word)))
 }

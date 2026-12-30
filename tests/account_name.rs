@@ -28,6 +28,14 @@ fn taken_and_reserved() {
     assert_eq!(suggest("Root", "", FREE), "root2");
     assert_eq!(suggest("Eva", "Li", |n| n == "eva.li" || n == "eva.li2"), "eva.li3");
     assert_eq!(suggest("Eva", "Li", |_| true), "");
+    // Windows takes these for devices, whatever follows the first dot.
+    for bad in ["con", "con.meier", "PRN", "aux", "nul.x", "com1", "lpt9.a"] {
+        assert!(reserved(bad), "{bad}");
+    }
+    assert!(!reserved("connie") && !reserved("com10") && !reserved("com0") && !reserved("eva.con"));
+    assert_eq!(suggest("Con", "Meier", FREE), "conmeier");
+    assert_eq!(suggest("Con", "", FREE), "con2");
+    assert_eq!(suggest("Com", "", |n| n == "com"), "com10");
     assert!(reserved("Shared") && reserved("LXE-admin") && !reserved("eva"));
 }
 
@@ -61,7 +69,7 @@ fn hints() {
     for (hint, password) in [("it is Secret12", "secret12"), ("s e c r e t 1 2", "secret12"), ("secret-12!", "Secret12"), ("only !?", "!?")] {
         assert!(hint_tells(hint, password), "{hint}");
     }
-    for (hint, password) in [("my first cat", "secret12"), ("", "secret12"), ("what?", ""), ("cat", "!?")] {
+    for (hint, password) in [("my first cat", "secret12"), ("", "secret12"), ("what?", ""), ("cat", "!?"), ("a cat", "a!!!"), ("at sea", "a-t!")] {
         assert!(!hint_tells(hint, password), "{hint}");
     }
 }
