@@ -18,7 +18,7 @@ mod feature_guard;
 mod launch;
 #[cfg(test)]
 pub(super) use order::steps;
-pub(super) use order::transaction_steps;
+pub(super) use order::{same_inactive, transaction_steps};
 
 pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
     let seq = db.get("!InstallExecuteSequence")?;

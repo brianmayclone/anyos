@@ -5,6 +5,22 @@ use alloc::{collections::BTreeSet, vec::Vec};
 
 pub(in super::super) type Inactive<'a> = BTreeSet<&'a str>;
 
+pub(in super::super) fn same_inactive(live: &Inactive, replay: &Inactive) -> bool {
+    let same = live == replay;
+    #[cfg(feature = "msi-snapshot-trace")]
+    if !same {
+        let (lost, added) = changes(live, replay);
+        let line = alloc::format!("[wxe-msi] inactive replay lost={lost} added={added}\n");
+        anyos_std::fs::write(2, line.as_bytes());
+    }
+    same
+}
+
+#[cfg(any(test, feature = "msi-snapshot-trace"))]
+fn changes(live: &Inactive, replay: &Inactive) -> (usize, usize) {
+    (live.difference(replay).count(), replay.difference(live).count())
+}
+
 // The transaction and receipt replay must both see the action disabled.
 // Require an empty removal selection alone to rule out the condition.
 pub(super) fn removal_only(text: &str, active: Option<bool>) -> bool {
@@ -126,6 +142,16 @@ pub(in super::super) fn transaction_steps<'a>(
 mod tests {
     use super::super::super::{schedule::tests::sample, strings};
     use super::*;
+
+    #[test]
+    fn replay_changes_count_replacements_even_at_equal_size() {
+        let live = Inactive::from(["Kept", "Lost"]);
+        let replay = Inactive::from(["Added", "Kept"]);
+        assert_eq!(changes(&live, &live), (0, 0));
+        assert_eq!(changes(&live, &replay), (1, 1));
+        assert_eq!(changes(&live, &Inactive::new()), (2, 0));
+        assert_eq!(changes(&Inactive::new(), &live), (0, 2));
+    }
 
     #[test]
     fn deferred_tie_needs_both_the_removal_guard_and_the_cost_result() {

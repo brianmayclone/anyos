@@ -448,6 +448,14 @@ order among all rows at the same position, including rows omitted from
 the trace. A missing override may still have a default in the Property
 table.
 
+The same feature prints `inactive replay lost=N added=M` when the planner
+compares the two sets of deferred actions excluded from ordering and
+finds a difference. Lost entries were present only during initial costing.
+Added entries appear only on replay. The comparison runs for packages
+with option values or more than one feature in the costed selection.
+An earlier failure can prevent it from running. The
+line omits action names and does not change rejection of the plan.
+
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.

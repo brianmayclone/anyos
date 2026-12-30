@@ -1063,7 +1063,7 @@ fn plan_with<T: Content>(
             replay.values.insert((*id).into(), alloc::format!("C:\\{}", path.replace('/', "\\")));
         }
         let replayed = sequence::cost(db, &replay, true)?;
-        if replayed.inactive_deferred != preview.inactive_deferred || replayed.aliases != preview.aliases
+        if !sequence::same_inactive(&preview.inactive_deferred, &replayed.inactive_deferred) || replayed.aliases != preview.aliases
             || replayed.overrides != preview.overrides
             || replayed.components != preview.components
             || replayed.advertised != preview.advertised
