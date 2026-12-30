@@ -99,23 +99,17 @@ mod platform {
         Ok(())
     }
 
-    fn location(downloads: bool) -> Result<String> {
+    fn location() -> Result<String> {
         let account = user_dirs::account().ok_or(UNSAFE)?;
         folder("/Users", 0)?;
         folder(account.home(), process::getuid())?;
-        let mut path = String::from(account.home());
-        if downloads {
-            // WXE maps this folder into C:\Users\NAME. For root the shared
-            // user folders belong to the administrator's Linux identity.
-            path.push_str("/Downloads");
-            folder(&path, account.owner())?;
-        }
-        path.push_str("/.msstore");
-        Ok(path)
+        // A shared Downloads folder may be owned by a different runtime UID.
+        // Keep both receipts and staging directories under our own private root.
+        Ok(format!("{}/.msstore", account.home()))
     }
 
-    fn root(downloads: bool) -> Result<String> {
-        let path = location(downloads)?;
+    fn root() -> Result<String> {
+        let path = location()?;
         make_private(&path, false)?;
         Ok(path)
     }
@@ -161,7 +155,7 @@ mod platform {
     }
 
     pub fn all() -> Result<Vec<Receipt>> {
-        let dir = root(false)?;
+        let dir = root()?;
         let mut receipts = Vec::new();
         for entry in fs::read_dir(&dir).map_err(|_| UNSAFE)? {
             let name = entry.name;
@@ -179,7 +173,7 @@ mod platform {
     pub fn save(r: &Receipt) -> Result<()> {
         let name = filename(r)?;
         let data = receipt::encode(r).ok_or(INVALID)?;
-        let dir = root(false)?;
+        let dir = root()?;
         let target = format!("{dir}/{name}");
         let replace = stat(&target)?.is_some();
         if target.len() >= 256 {
@@ -223,7 +217,7 @@ mod platform {
 
     pub fn forget(r: &Receipt) -> Result<()> {
         let name = filename(r)?;
-        let path = format!("{}/{name}", root(false)?);
+        let path = format!("{}/{name}", root()?);
         // Never discard a different snapshot that has since replaced this one.
         if read(&path)? != receipt::encode(r).ok_or(INVALID)? {
             return Err(INVALID);
@@ -237,10 +231,10 @@ mod platform {
     impl Payload {
         pub fn fresh(msi: bool) -> Result<Self> {
             let account = user_dirs::account().ok_or(UNSAFE)?;
-            let directory = unique(&root(true)?)?;
+            let directory = unique(&root()?)?;
             let ext = if msi { "msi" } else { "exe" };
             let native = format!("{directory}/setup.{ext}");
-            let shown = user_dirs::windows::shown(&native, &account).ok_or(UNSAFE)?;
+            let shown = user_dirs::windows::named(&native, Some(&account));
             let windows = format!("C:{}", shown.replace('/', "\\"));
             if native.len() >= 256 || windows.encode_utf16().count() >= 260 {
                 return Err(UNSAFE);
@@ -256,7 +250,7 @@ mod platform {
 
     impl Drop for Payload {
         fn drop(&mut self) {
-            let Ok(parent) = location(true) else { return };
+            let Ok(parent) = location() else { return };
             if self
                 .directory
                 .rsplit_once('/')
