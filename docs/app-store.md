@@ -87,7 +87,9 @@ an app's page do not submit a search. Use the gear beside **Refresh** to
 disable online searches for your account. The Store keeps up to 24 validated
 online products in memory for five minutes. It does not save search terms.
 
-A Windows card represents a classic desktop installer. Review its publisher,
+A Windows card represents a classic desktop installer. The Store skips
+variants whose installation options do not match the installer type before
+ranking the remaining choices. Review the publisher,
 version, source, license information and download URL before choosing **Install**.
 Some listings provide a link or identifier instead of the full license.
 A setup program can show its own dialogs. The Store does not sign in, buy
@@ -123,6 +125,7 @@ Neither installer restarted.
 | Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
 | Microsoft Store | Visual Studio Code - Insiders 1.84.0 | WXE rejected the separate Insiders setup during PE relocation. |
 | Microsoft Store | OBS Studio 33.0.1 | The Store matched the Start Menu shortcut to the registered executable. The setup wizard and main window opened. Recording and streaming were not tested. |
+| Microsoft Store | MuseScore 4.0.2.230651553 | The catalog supplied Inno Setup options for an MSI. The Store excluded this combination before download. No installation or launch was attempted. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
 | Microsoft Store | KiTTY++ 0.85.125 | The 64-bit MSI engine completed the initial actions but rejected the package plan with 1620 (#2938). |
 | Microsoft Store | CrystalDiskInfo 9.9.6 | With system build 72189c53e8, setup created both Start Menu and desktop shortcuts. Earlier launches exited without a window. An experimental WXE theme build opened the window with an argument error. Help → About worked after dismissal, but the drive fields remained blank. Disk functionality is unverified (#2944). |

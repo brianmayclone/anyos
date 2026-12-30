@@ -26,22 +26,17 @@ pub(super) fn setup(i: &Installer, native: &str, windows: &str) -> Result<String
     if !crate::valid_installer(i) || !safe(native) || !safe(windows) {
         return Err("Invalid installer");
     }
-    let flags = match (i.kind.as_str(), i.silent.as_str()) {
-        ("msi", "" | "/qn" | "/qn /norestart" | "/quiet" | "/quiet /norestart") => {
-            return Ok(format!(
-                "wxe run -- {} -- /i \"{windows}\" /qn /norestart",
-                engine(i)?
-            ))
-        }
-        ("nullsoft", "" | "/S") | ("exe", "/S") => "/S",
-        ("inno", "" | "/VERYSILENT") | ("exe", "/VERYSILENT") => "/VERYSILENT /NORESTART",
-        ("inno" | "exe", "/SILENT") => "/SILENT /NORESTART",
-        ("inno" | "exe", "/VERYSILENT /SP-") => "/VERYSILENT /SP- /NORESTART",
-        ("exe", "/quiet" | "/quiet /norestart") => "/quiet /norestart",
-        ("exe", "") => return Ok(format!("wxe run -- {native}")),
-        _ => return Err("Unsupported installer options"),
-    };
-    Ok(format!("wxe run -- {native} -- {flags}"))
+    let flags = crate::download::setup_flags(i).ok_or("Unsupported installer options")?;
+    if i.kind == "msi" {
+        Ok(format!(
+            r#"wxe run -- {} -- /i "{windows}" {flags}"#,
+            engine(i)?
+        ))
+    } else if flags.is_empty() {
+        Ok(format!("wxe run -- {native}"))
+    } else {
+        Ok(format!("wxe run -- {native} -- {flags}"))
+    }
 }
 
 pub(super) fn remove_msi(i: &Installer, code: &str) -> Result<String, &'static str> {

@@ -426,6 +426,16 @@ mod tests {
     }]}}"#;
 
     #[test]
+    fn installer_switches_must_match_the_package_type_before_download() {
+        let msi = SAMPLE.replace("exe", "msi");
+        assert!(manifest(ID, "DE", msi.as_bytes()).is_some());
+        for flags in ["/S", "/VERYSILENT /SP-", "/SILENT"] {
+            assert!(manifest(ID, "DE", msi.replace("/quiet", flags).as_bytes()).is_none());
+        }
+        assert!(manifest(ID, "DE", SAMPLE.replace("/quiet", "/qn").as_bytes()).is_none());
+    }
+
+    #[test]
     fn search_limits_distinct_store_ids() {
         let rows = [
             "XP/INVALID0000",

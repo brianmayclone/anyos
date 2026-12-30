@@ -22,17 +22,22 @@ pub fn valid_installer(i: &Installer) -> bool {
             || i.locale.split('-').all(|s| {
                 !s.is_empty() && s.len() <= 8 && s.bytes().all(|c| c.is_ascii_alphanumeric())
             }))
-        && matches!(
-            i.silent.as_str(),
-            "" | "/S"
-                | "/SILENT"
-                | "/VERYSILENT"
-                | "/VERYSILENT /SP-"
-                | "/quiet"
-                | "/quiet /norestart"
-                | "/qn"
-                | "/qn /norestart"
-        )
+        && setup_flags(i).is_some()
+}
+
+/// The catalog and the launcher must agree on each installer type. Always
+/// generate the arguments from literals, even when the manifest looks valid.
+pub(crate) fn setup_flags(i: &Installer) -> Option<&'static str> {
+    Some(match (i.kind.as_str(), i.silent.as_str()) {
+        ("msi", "" | "/qn" | "/qn /norestart" | "/quiet" | "/quiet /norestart") => "/qn /norestart",
+        ("nullsoft", "" | "/S") | ("exe", "/S") => "/S",
+        ("inno", "" | "/VERYSILENT") | ("exe", "/VERYSILENT") => "/VERYSILENT /NORESTART",
+        ("inno" | "exe", "/SILENT") => "/SILENT /NORESTART",
+        ("inno" | "exe", "/VERYSILENT /SP-") => "/VERYSILENT /SP- /NORESTART",
+        ("exe", "/quiet" | "/quiet /norestart") => "/quiet /norestart",
+        ("exe", "") => "",
+        _ => return None,
+    })
 }
 
 /// Verify an existing private file, including bytes after the installer payload.
