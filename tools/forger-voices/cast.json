@@ -48,5 +48,24 @@
     "design": "A very old man, over eighty, a retired miner. Thin, creaky, nasal and breathy high voice, slow, grumpy but good-hearted. Clean studio recording, neutral accent.",
     "draft": "1ApWHxxgDiGUwEtnoKya",
     "voice": "1ApWHxxgDiGUwEtnoKya"
+  },
+  "Storyteller": {
+    "design": "An old storyteller who reads from a book, warm, calm and unhurried.",
+    "voice": "c4UCXCcTNqCw6p7uWfPJ",
+    "request": {
+      "model_id": "eleven_multilingual_v2",
+      "voice_settings": {
+        "stability": 0.8,
+        "similarity_boost": 0.85,
+        "style": 0,
+        "use_speaker_boost": true,
+        "speed": 0.85
+      },
+      "seed": 3
+    }
+  },
+  "Far": {
+    "design": "The voice of the Narrator from far away, finished by hand.",
+    "finished": true
   }
 }
