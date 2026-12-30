@@ -509,7 +509,7 @@ als eigenen Vergleich kennzeichnen.
 
 | IDs | Prüfung |
 | --- | --- |
-| R050, R027, R026 | Menü und PDF-Zuordnung vor einer Neuinstallation erneut prüfen. Bei PuTTY und LibreOffice nach Finder-Doppelklick Rechtefrage, tatsächlichen Start der MSI-Engine und ersten Aktionsfehler getrennt erfassen (#2298, #2964, #7). |
+| R050, R027, R026 | Menü und PDF-Zuordnung vor einer Neuinstallation erneut prüfen. Bei PuTTY und LibreOffice nach Finder-Doppelklick die Rechtefrage und den ersten Aktionsfehler getrennt erfassen. Für den ersten und jeden weiteren Start von `msiexec` jeweils Pfad, PE32 oder PE32+, Prozesskennung und ausführendes Konto festhalten, soweit belegt. Ein Klick auf „Ja“ allein belegt keinen Rechtewechsel (#2298, #2964, #2010, #7). |
 | R003, R018, R043 | Firefox bis zum ersten Browserfenster prüfen. Bei paint.net und KeePass auf Rechtefrage, zweite Instanz und Fortschritt achten (#2866, #2889, #2972, #2882). |
 | R012 | Beim offiziellen Download die gespeicherte Größe erfassen. Den früheren Einzelversuch außerhalb der 80 getrennt halten. Vor einer Anmeldung stoppen (#2879). |
 | R013, R021 | Lizenztext auf Lesbarkeit prüfen und ohne Zustimmung abbrechen (#2880, #2886). |
