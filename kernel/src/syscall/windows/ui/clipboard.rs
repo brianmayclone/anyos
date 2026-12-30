@@ -65,7 +65,8 @@ fn map_files(input: &str, to_native: bool) -> Result<String, u32> {
             native_file(item).ok_or(INVALID_PARAMETER)?
         } else {
             let dos = crt::native_to_dos_path(item);
-            if native_file(&dos).as_deref() != Some(item) {
+            let mapped = native_file(&dos).ok_or(INVALID_PARAMETER)?;
+            if !places::same_native_path(item, &mapped) {
                 return Err(INVALID_PARAMETER);
             }
             dos

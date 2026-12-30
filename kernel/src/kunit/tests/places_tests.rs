@@ -1,6 +1,6 @@
 //! Where the paths of Windows programs lead.
 use crate::kunit::{TestCase, TestContext, TestSuite};
-use crate::syscall::windows::places::{leads, on_drive};
+use crate::syscall::windows::places::{leads, on_drive, same_native_path};
 use alloc::format;
 use libuserdirs::Account;
 
@@ -8,7 +8,10 @@ const DRIVE: &str = "/System/var/wxe/drive_c";
 
 pub static SUITE: TestSuite = TestSuite {
     name: "windows::places",
-    cases: &[TestCase { name: "folders of the user", run: folders }],
+    cases: &[
+        TestCase { name: "folders of the user", run: folders },
+        TestCase { name: "clipboard drive root", run: clipboard },
+    ],
 };
 
 fn folders(ctx: &mut TestContext) {
@@ -35,4 +38,20 @@ fn folders(ctx: &mut TestContext) {
     let service = leads(format!("{DRIVE}/Users/Default/Desktop"), || None);
     ctx.expect_true(on_drive(&service) == Some("/Users/Default/Desktop"), "a service keeps its own profile");
     ctx.expect_true(leads("/Users/anna/x".into(), anna) == "/Users/anna/x", "a path of anyOS");
+}
+
+fn clipboard(ctx: &mut TestContext) {
+    let path = "/System/var/wxe/drive_c/files/grün.txt";
+    ctx.expect_true(same_native_path("/system/VAR/wxe/DRIVE_C/files/grün.txt", path), "drive spelling");
+    ctx.expect_true(same_native_path("/Users/a", "/Users/a"), "unchanged native path");
+    for other in [
+        "/system/var/wxe/drive_c/files/Grün.txt",
+        "/system/var/wxe/drive_c/Files/grün.txt",
+        "/system/var/wxe/drive_c2/files/grün.txt",
+        "/files/grün.txt",
+    ] {
+        ctx.expect_true(!same_native_path(other, path), other);
+    }
+    ctx.expect_true(!same_native_path("/Users/a", "/users/a"), "outside drive C");
+    ctx.expect_true(!same_native_path("/System/var/wxe/drive_c/Users/a/Desktop/x", "/Users/a/Desktop/x"), "redirected profile");
 }

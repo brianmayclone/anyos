@@ -18,6 +18,13 @@ pub(crate) fn on_drive(path: &str) -> Option<&str> {
     (root.eq_ignore_ascii_case(WXE_DRIVE_C_ROOT) && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
 }
 
+/// Clipboard paths must survive a DOS round trip. Only the drive root
+/// may change case, as mapping C: writes its canonical spelling.
+pub(crate) fn same_native_path(original: &str, mapped: &str) -> bool {
+    original == mapped || matches!((on_drive(original), on_drive(mapped)),
+        (Some(a), Some(b)) if a == b)
+}
+
 fn account_of(uid: u16) -> Option<Account> {
     if uid == 0 {
         return Account::new(0, "");
