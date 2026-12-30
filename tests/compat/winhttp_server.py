@@ -4,12 +4,14 @@
 import gzip, re, sys, time, zlib
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
+from threading import Event
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     left = b"no"
+    gzip_closed = Event()
 
     def log_message(self, *args):
         pass
@@ -134,22 +136,35 @@ class Handler(BaseHTTPRequestHandler):
             # The end of the connection comes without notice.
             self.answer(200, str(self.client_address[1]).encode())
             self.close_connection = True
-        elif path == "/leave":
-            # Silent until the client goes away. "/left" tells whether it did.
-            Handler.left = b"no"
+        elif path in ("/leave", "/coding/gzip/leave"):
+            # Hold back the end until the client abandons the request.
+            compressed = path != "/leave"
+            if compressed:
+                Handler.gzip_closed.clear()
+                data = gzip.compress(bytes(i % 251 for i in range(32769)), mtime=0)
+            else:
+                Handler.left = b"no"
             self.send_response(200)
-            self.send_header("Content-Length", "9")
+            if compressed:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(data)) if compressed else "9")
             self.end_headers()
-            self.wfile.write(b"0")
+            self.wfile.write(data[:-8] if compressed else b"0")
             self.connection.settimeout(20)
             try:
-                if not self.connection.recv(1):
-                    Handler.left = b"yes"
+                closed = not self.connection.recv(1)
             except ConnectionError:
-                Handler.left = b"yes"
+                closed = True
             except TimeoutError:
-                pass
+                closed = False
+            if closed:
+                if compressed:
+                    Handler.gzip_closed.set()
+                else:
+                    Handler.left = b"yes"
             self.close_connection = True
+        elif path == "/coding/gzip/left":
+            self.answer(200, b"closed" if Handler.gzip_closed.wait(5) else b"open")
         elif path == "/left":
             self.answer(200, Handler.left)
         elif path == "/large":

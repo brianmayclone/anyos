@@ -1145,6 +1145,10 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   middle response exposes `Content-Encoding` and `Content-Length`. Its
   byte count matches the encoded length. Both decoded bodies match the
   original 32,769 bytes.
+  Another check closes the request after 73 decoded bytes while more bytes
+  are available and the server is withholding the gzip trailer. A new
+  request on the same WinINet connection handle receives only the server's
+  confirmation that the original TCP connection closed.
   Both probes also passed three asynchronous cases. With a nonzero request
   context, the initial availability query completed on a worker thread for
   multi-member gzip and zlib-wrapped deflate. Both yielded all 32,769 bytes.

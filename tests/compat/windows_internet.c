@@ -258,6 +258,20 @@ static void reuse_coding(void) {
     }
     CHECK(91, InternetCloseHandle(r));
 }
+// Close with decoded bytes still buffered and the gzip trailer outstanding.
+// A new request on the same connection handle checks the server saw EOF.
+static void abandon_coding(void) {
+    H r = HttpOpenRequestA(connection, "GET", "/coding/gzip/leave", 0, 0, 0, 0, 0);
+    U enabled = 1, n = 0;
+    CHECK(92, r && InternetSetOptionW(r, 65, &enabled, sizeof enabled));
+    CHECK(93, HttpSendRequestA(r, "Accept-Encoding: gzip\r\n", ~0u, 0, 0) && status(r) == 200);
+    CHECK(94, InternetReadFile(r, text, 73, &n) && n == 73);
+    for (U i = 0; i < n; ++i) CHECK(95, (unsigned char)text[i] == i);
+    CHECK(96, InternetQueryDataAvailable(r, &n, 0, 0) && n && InternetCloseHandle(r));
+    r = HttpOpenRequestA(connection, "GET", "/coding/gzip/left", 0, 0, 0, 0, 0);
+    CHECK(97, r && HttpSendRequestA(r, 0, 0, 0, 0) && status(r) == 200);
+    CHECK(98, body_is(r, "closed") && InternetCloseHandle(r));
+}
 static void coding_request(const W *path, enum CodingMode mode, int async) {
     H r = HttpOpenRequestW(connection, L"GET", path, 0, 0, 0, 0, async ? 77 : 0);
     U enabled = 1;
@@ -323,6 +337,7 @@ void start(void) {
         coding(L"/coding/gzip/members/truncated", BROKEN);
         coding(L"/coding/deflate/members", BROKEN);
         reuse_coding();
+        abandon_coding();
         CHECK(68, InternetCloseHandle(connection) && InternetCloseHandle(session));
         async_coding();
         ExitProcess(0);
