@@ -505,7 +505,8 @@ class Guest:
         check(b"exited with status 75" in out, "Linux child status")
 
     def windows(self):
-        out = self.command("wxe run /system/bin/hello.exe")
+        # Programs begin in their own folder, and nobody writes to /System/bin.
+        out = self.command("cd /System/var/wxe/drive_c && wxe run /system/bin/hello.exe")
         marker = re.search(rb"WXE_OK pid=(\d+)", out)
         status = re.search(rb"wxe run: process (\d+) exited with 37", out)
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
@@ -560,7 +561,7 @@ class Guest:
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
         check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
               "services of CoreCLR and the .NET SDK failed")
-        late = self.command("cd /System/var/wxe/drive_c && wxe run /System/var/wxe/drive_c/late.exe")
+        late = self.command("wxe run /System/var/wxe/drive_c/late.exe")
         check(b"late library passed" in late and re.search(rb"wxe run: process \d+ exited with 0\b", late),
               "a large library that is loaded page by page failed")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
