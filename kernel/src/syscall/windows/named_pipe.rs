@@ -414,7 +414,11 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         own_news().tell();
         return Ok(1);
     }
-    let end = lookup(h).ok_or(6u32)?;
+    let Some(end) = lookup(h) else {
+        // An anonymous pipe carries bytes and waits, which can be asked for.
+        let anonymous = op == 10 && super::map_fd_handle(h).and_then(super::sharing::pipe_rights).is_some();
+        return if !anonymous { Err(6) } else if arg == 0 { Ok(1) } else { Err(if arg & 1 != 0 { 50 } else { 87 }) };
+    };
     if matches!(op, 1 | 2 | 9 | 16) {
         // Before the attempt, so that whatever changes afterwards is told.
         end.follower.store(handles::current_identity().map_or(0, |id| id.0), Ordering::SeqCst);

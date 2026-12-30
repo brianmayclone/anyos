@@ -4,7 +4,7 @@
 DISPATCH_IMPORT u32 WxeNtQueryInformationFile(uintptr_t, IoStatus *, void *, u32, u32);
 u32 NtQueryObject(uintptr_t, u32, void *, u32, u32 *);
 
-enum { BASIC = 4, INTERNAL = 6, POSITION = 14, ALL = 18, NETWORK_OPEN = 34 };
+enum { BASIC = 4, INTERNAL = 6, ACCESS = 8, POSITION = 14, ALL = 18, NETWORK_OPEN = 34 };
 
 // The name without its drive: \Users\NAME\file. Bytes that fit are copied,
 // the length counts all of them.
@@ -21,6 +21,13 @@ static u32 put_name(uintptr_t file, u8 *out, u32 room, u32 *used) {
 }
 
 static u32 query_file(uintptr_t file, u8 *out, u32 length, u32 class, u32 *used) {
+    if (class == ACCESS) { // libuv tells the direction of a pipe by it
+        u32 object[14], status;
+        if (length < 4) return MISMATCH;
+        if ((status = NtQueryObject(file, 0, object, sizeof object, NULL))) return status;
+        *used = 4;
+        return put(out, 0, object[1], 4), 0;
+    }
     const u32 need = class == BASIC ? 40 : class == INTERNAL || class == POSITION ? 8 : class == ALL ? 104 : 56;
     if (length < need) return MISMATCH;
     int64_t position = 0;
@@ -66,7 +73,7 @@ static u32 query_file(uintptr_t file, u8 *out, u32 length, u32 class, u32 *used)
 }
 
 __declspec(dllexport) u32 NtQueryInformationFile(uintptr_t file, IoStatus *io, void *out, u32 length, u32 class) {
-    if (class != BASIC && class != INTERNAL && class != POSITION && class != ALL && class != NETWORK_OPEN)
+    if (class != BASIC && class != INTERNAL && class != ACCESS && class != POSITION && class != ALL && class != NETWORK_OPEN)
         return WxeNtQueryInformationFile(file, io, out, length, class);
     if (!io || !out) return 0xc0000005u;
     u32 used = 0, status = query_file(file, out, length, class, &used);

@@ -20,6 +20,8 @@ I volatile uint64_t *MapViewOfFile(H, U, U, U, uintptr_t);
 I int CreatePipe(H *, H *, void *, U);
 I int ReadFile(H, void *, U, U *, void *);
 I int WriteFile(H, const void *, U, U *, void *);
+I int SetNamedPipeHandleState(H, const U *, const U *, const U *);
+I U NtQueryInformationFile(H, uint64_t *, void *, U, U);
 I __declspec(noreturn) void ExitProcess(U);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 enum { READ = 0x80000000u, WRITE = 0x40000000u, CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
@@ -49,6 +51,15 @@ void mainCRTStartup(void) {
     CHECK(10, GetModuleFileNameW(0, path, 260) && CreateProcessW(path, command, 0, 0, 0, 0, 0, 0, startup, &child));
     H there[2], back[2], copy = 0;
     CHECK(11, CreatePipe(&there[0], &there[1], 0, 0) && CreatePipe(&back[0], &back[1], 0, 0));
+    // libuv sets the mode of an end and asks for its direction.
+    U access, wait = 0, message = 2;
+    uint64_t io[2];
+    CHECK(24, SetNamedPipeHandleState(there[0], &wait, 0, 0) && SetNamedPipeHandleState(there[1], &wait, 0, 0));
+    CHECK(25, !SetNamedPipeHandleState(there[0], &message, 0, 0) && GetLastError() == 87);
+    CHECK(26, !NtQueryInformationFile(there[0], io, &access, 4, 8) && (access & 3) == 1 && io[1] == 4);
+    CHECK(27, !NtQueryInformationFile(there[1], io, &access, 4, 8) && (access & 3) == 2);
+    CHECK(28, NtQueryInformationFile(there[1], io, &access, 3, 8) == 0xc0000004u);
+    CHECK(29, NtQueryInformationFile(0x7777, io, &access, 4, 8) >> 30 == 3);
     // An end has the rights of its direction only.
     CHECK(12, !DuplicateHandle(self, there[1], child.process, &copy, READ, 0, 0) && GetLastError() == 5);
     CHECK(13, !DuplicateHandle(self, there[1], self, &copy, READ, 0, 0) && GetLastError() == 5);
