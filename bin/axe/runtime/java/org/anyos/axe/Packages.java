@@ -164,6 +164,7 @@ final class Packages {
             features.put(n, 0);
         if (new File(WEBVIEW_FILE).exists() || (WebPage.available() && org.anyos.axe.web.Provider.install()))
             features.put("android.software.webview", 0);
+        else org.anyos.axe.web.Missing.announce();
         features.put("android.hardware.vulkan.version", 0x403000);
         features.put("android.hardware.vulkan.level", 1);
         features.put("android.hardware.vulkan.compute", 0);
@@ -330,6 +331,16 @@ final class Packages {
             system.flags |= ApplicationInfo.FLAG_SYSTEM;
         }
         return system;
+    }
+
+    /** Android's own package in the place of a web view: the stand-in is part of the system. */
+    static PackageInfo standIn() {
+        ApplicationInfo a = system();
+        a.flags |= ApplicationInfo.FLAG_INSTALLED;
+        // Android accepts no web view without the name of a library. This one has none.
+        a.metaData = new android.os.Bundle();
+        a.metaData.putString("com.android.webview.WebViewLibrary", "");
+        return new Manager().getPackageInfo("android", PackageManager.GET_SIGNATURES, 0);
     }
 
     private static SigningDetails platform;

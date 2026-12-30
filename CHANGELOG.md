@@ -131,7 +131,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Android apps
 
-- Android apps that stop while opening a screen because WebView is unavailable now show an explanation (#2901).
+- Wikipedia, AntennaPod and Joplin now stay open when they request an Android WebView. A notice explains that the web content is unavailable (#2901).
 - Android apps installed from Downloads now appear in the app launcher for the user who installed them.
 - Press Ctrl+V to paste desktop text into an Android app. Switching to the app or selecting text no longer forwards the clipboard. You can paste the same text again after the app clears its copy.
 - In Fossify Calendar, clicking an event near the bottom of the month now opens the correct day.

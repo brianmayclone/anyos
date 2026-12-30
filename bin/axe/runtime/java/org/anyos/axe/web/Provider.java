@@ -27,7 +27,7 @@ import org.anyos.axe.WebPage;
 public final class Provider {
     private Provider() {}
 
-    private static Field field(String name) throws ReflectiveOperationException {
+    static Field field(String name) throws ReflectiveOperationException {
         Field f = WebViewFactory.class.getDeclaredField(name);
         f.setAccessible(true);
         return f;
@@ -50,7 +50,7 @@ public final class Provider {
         }
     }
 
-    private static Object proxy(InvocationHandler handler, Class<?>... types) {
+    static Object proxy(InvocationHandler handler, Class<?>... types) {
         return Proxy.newProxyInstance(Provider.class.getClassLoader(), types, handler);
     }
 
@@ -68,7 +68,7 @@ public final class Provider {
         }
     }
 
-    private static Object fallback(Object proxy, Method method, Object[] args) {
+    static Object fallback(Object proxy, Method method, Object[] args) {
         if (method.getDeclaringClass() == Object.class) {
             if (method.getName().equals("equals")) return proxy == args[0];
             if (method.getName().equals("hashCode")) return System.identityHashCode(proxy);
