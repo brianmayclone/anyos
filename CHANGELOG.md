@@ -103,6 +103,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Windows programs can reach servers of Microsoft whose certificate comes from “Microsoft Root Certificate Authority 2011”, for example to load WebView2. anyOS adds this authority for Windows programs only. **Settings → Certificates** names it (#2815).
 - Dialogs of Windows programs open when one of their texts is only named by a number (#2815).
 - Setups of Windows programs can register their parts for a new account that has not run such a setup before (#2815).
+- 32-bit setups of Windows programs can see that an installation is still running. The online setup of WebView2 no longer removes itself halfway and installs with a personal account (#2815).
 - Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card.
 - 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
 - Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
