@@ -42,9 +42,19 @@ def main():
     base = args.base.resolve(strict=True)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
-    package(images[own], own, (args.tests / "access").read_bytes(), [item[:3] for item in SHARED])
+    program = (args.tests / "access").read_bytes()
+    package(images[own], own, program, [item[:3] for item in SHARED])
+    conflict = "MXECollision"
+    original = f"/Applications/{conflict}.app"
+    alternate = f"/Applications/{conflict} (Mac).app"
+    package(args.output / "collision.pkg", conflict, program, [])
+    native = args.output / "native.conf"
+    native.write_text(f"id=org.example.native\nname={conflict}\nexec=Native\n")
     files = [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
              (args.command.resolve(strict=True), "/System/bin/mxe"),
+             (native, f"{original}/Info.conf"),
+             (native, f"{alternate}/Info.conf"),
+             (args.output / "collision.pkg", f"{FOLDER}/collision.pkg"),
              ((args.tests / "access").resolve(strict=True), f"{FOLDER}/access")]
     for n, file in enumerate(images.values()):
         files.append((Path(file).resolve(strict=True), f"{FOLDER}/{n}{Path(file).suffix}"))
@@ -92,6 +102,22 @@ def main():
             step(guest, "mxe list", name)
         for path, _, _, mode in SHARED:
             step(guest, f"stat /Library/Application Support/{path}", f"Mode: {mode} ")
+        # A native namesake must survive. Updates keep the chosen path even
+        # when the original name becomes available again.
+        install = f"mxe install {FOLDER}/collision.pkg"
+        step(guest, install, "already in use", 1)
+        step(guest, f'cat "{alternate}/Info.conf"', "id=org.example.native")
+        guest.command(f'mv "{alternate}" {FOLDER}/reserved.app', expected_status=0)
+        step(guest, install, f"Installed {alternate}")
+        step(guest, f'cat "{alternate}/Info.conf"', f"name={conflict} (Mac)")
+        step(guest, f"cat {original}/Info.conf", "id=org.example.native")
+        guest.command(f"mv {original} {FOLDER}/native.app", expected_status=0)
+        step(guest, install, f"Installed {alternate}")
+        listing = step(guest, "ls -1 /Applications", f"{conflict} (Mac).app")
+        check(not any(f"{conflict}.app" in line for line in listing), "update created a second bundle")
+        step(guest, f'mxe uninstall "{alternate}"', f"Removed {alternate}")
+        step(guest, f'mxe open "{alternate}"', "is not an application installed by MXE", 1)
+        step(guest, f"cat {FOLDER}/native.app/Info.conf", "id=org.example.native")
         # Again: replaces the first installation.
         step(guest, f"mxe install {FOLDER}/0{Path(next(iter(images.values()))).suffix}", "Installed")
         guest.screenshot("installed")
@@ -101,6 +127,7 @@ def main():
         # Only the output of ls: the kernel log names the hidden folders too.
         listing = step(guest, "ls -la /Applications", "Terminal.app")
         check(not any(".mxe-" in line for line in listing), "a hidden folder was left behind")
+        check(not any(conflict in line for line in listing), "uninstall left a collision bundle behind")
         listing = step(guest, f"ls -la {WORK}", "")
         check(not any("package-" in line for line in listing), "an unpacked package was left behind")
     check(not failures, f"failed: {', '.join(failures)}")

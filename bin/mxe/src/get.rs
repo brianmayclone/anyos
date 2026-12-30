@@ -99,7 +99,7 @@ pub fn get(id: &str, records: bool) -> Result<()> {
         return Err("the downloaded file contains a different program".into());
     }
     progress.begin(found.size());
-    for path in install::install_all(&found, &progress)? {
+    for path in install::install_all(found, &progress, |_, _| Ok(()))? {
         println!("Installed {}", path);
     }
     Ok(())
