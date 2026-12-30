@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write on FAT sticks and a memory card in anyOS and check them outside.
 
-usage: fat_sticks.py DISK OUTPUT [--kernel KERNEL.elf]
+usage: fat_sticks.py DISK OUTPUT [--kernel KERNEL.elf] [--mbr]
 
 With --kernel, DISK must be the published clean anyos-uefi.img. Both kernel
 copies go into a disposable overlay. Without it, boot DISK in snapshot mode.
@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 import linux_gui
 from fat_files import add, files, payload
+from fat_partition import START, Partition, mounted_partition
 from fat_guest import kernel_disk, retain_log
 from run import check, guest_diagnostics
 
@@ -75,27 +76,33 @@ def main():
     cli.add_argument("disk", type=Path)
     cli.add_argument("output", type=Path)
     cli.add_argument("--kernel", type=Path)
+    cli.add_argument("--mbr", action="store_true", help="use MBR type 06 on the EHCI FAT16 stick")
     args = cli.parse_args()
     disk, out = args.disk.resolve(strict=True), args.output.resolve()
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Drivers/FAT USB and SD copies")
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out, prefix="fat-sticks-") as work:
-        run(disk, out, Path(work), args.kernel)
+        run(disk, out, Path(work), args.kernel, args.mbr)
 
 
-def run(disk, out, work, kernel=None):
+def run(disk, out, work, kernel=None, mbr=False):
     if kernel:
         disk = kernel_disk(disk, kernel, work)
     log_path = retain_log(work, out, "fat-sticks-")
+    partition = None
     extra = []
     for name, size, bits, before, device in MEDIA:
         image = work / f"{name}.img"
         with image.open("xb") as f:
             f.truncate(size << 20)
-        subprocess.run(["/usr/sbin/mkfs.fat", "-F", str(bits), "-n", name.upper(), image], check=True,
+        hidden = ["-h", str(START)] if mbr and name == "ehci" else []
+        subprocess.run(["/usr/sbin/mkfs.fat", "-F", str(bits), "-n", name.upper(), *hidden, image], check=True,
                        stdout=subprocess.DEVNULL)
         add(image, "DO.SH", SCRIPT)
         add(image, "ID.BIN", marker(name))
+        if hidden:
+            partition = Partition(image)
+            image = partition.image
         path = str(image).replace(",", ",,")
         extra += before + ["-drive", f"if=none,id=t{name},file={path},format=raw,snapshot=off", "-device", f"{device},drive=t{name}"]
 
@@ -105,13 +112,21 @@ def run(disk, out, work, kernel=None):
         log = guest.log.read_bytes()
         paths = sorted(set(line.split()[2].decode() for line in log.splitlines() if b"vfs: /Volumes/" in line and b" has Fat" in line))
         check(len(paths) == len(MEDIA), f"mounted {paths}")
+        if partition:
+            check(mounted_partition(log) in paths, "FAT16 partition absent from copy paths")
         for path in paths:
             # The last one also copies to the first one.
             guest.command(f"sh {path}/DO.SH {path}" + (f" {paths[0]}" if path == paths[-1] else ""))
         # The media are read while the guest is on: sync has to be enough.
-        found = {name: files(work / f"{name}.img") for name, *_ in MEDIA}
+        images = {name: work / f"{name}.img" for name, *_ in MEDIA}
+        if partition:
+            images["ehci"] = partition.extract(work / "synced.img")
+        found = {name: files(image) for name, image in images.items()}
     errors = guest_diagnostics(log_path.read_bytes())
     check(not errors, f"guest diagnostics: {errors}")
+    if partition:
+        images["ehci"] = partition.extract(work / "stopped.img")
+        check(files(images["ehci"]) == found["ehci"], "FAT16 files changed after sync")
     source, dest = check_exchange(found)
     for name, *_ in MEDIA:
         have = found[name]
@@ -120,7 +135,7 @@ def run(disk, out, work, kernel=None):
         check(have["DO.SH"] == SCRIPT, f"{name}: the script has changed")
         check(have["renamed file.bin"] == have["A folder with a long name/The copy.bin"], f"{name}: the copy differs")
         check(len(have["renamed file.bin"]) > 2 << 20, f"{name}: wrong size")
-        verdict = subprocess.run(["/usr/sbin/fsck.fat", "-n", work / f"{name}.img"], capture_output=True, text=True)
+        verdict = subprocess.run(["/usr/sbin/fsck.fat", "-n", images[name]], capture_output=True, text=True)
         check(verdict.returncode == 0 and "irty" not in verdict.stdout, f"{name}: {verdict.stdout}")
         print("PASS", name, hashlib.md5(have["renamed file.bin"]).hexdigest())
     programs = {found[name]["program"] for name, *_ in MEDIA}
