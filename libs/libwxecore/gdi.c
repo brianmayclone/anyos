@@ -1248,7 +1248,10 @@ static int transfer(Handle bm, unsigned start, unsigned count, void *data,
                   .bytes = (uint32_t)(wxe_dib_stride(im->w, depth) * im->h)};
     return im->h;
   }
-  if (!data || !valid_dib(h) || h->width != im->w ||
+  // GetObject returns the native BI_BITFIELDS masks of a DIB section.
+  // Read those rows as BGRA, keeping indexed transfers on the paths above.
+  int native_masks = !write && h->compression == 3 && valid_section(h);
+  if (!data || (!valid_dib(h) && !native_masks) || h->width != im->w ||
       (h->height < 0 ? -h->height : h->height) != im->h ||
       start >= (unsigned)im->h || count > (unsigned)im->h - start)
     return 0;

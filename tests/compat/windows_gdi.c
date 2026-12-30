@@ -345,7 +345,27 @@ static void test_grown_window(void) {
   frames = 0;
   assert(!pixels);
 }
+static void bitfield_rows(void) {
+  Handle dc = CreateCompatibleDC(0);
+  DibInfo desc = {.info = {.size = 40, .width = 2, .height = 2, .planes = 1, .depth = 32, .compression = 3},
+                  .masks = {0xff0000, 0xff00, 0xff}};
+  void *bits;
+  Handle bm = CreateDIBSection(dc, &desc.info, 0, &bits, 0, 0);
+  assert(dc && bm && bits);
+  Color in[4] = {0xfe021324, 0xff526374, 0x008899aa, 0x20304050}, out[4] = {0};
+  memcpy(bits, in, sizeof(in));
+  memset(&desc, 0, sizeof(desc));
+  assert(GetObjectW(bm, sizeof(desc), &desc) == sizeof(desc) && desc.info.compression == 3);
+  assert(GetDIBits(dc, bm, 0, 2, out, &desc.info, 0) == 2 && !memcmp(in, out, sizeof(in)));
+  desc.info.height = -2;
+  assert(GetDIBits(dc, bm, 0, 1, out, &desc.info, 0) == 1 && out[0] == in[2] && out[1] == in[3]);
+  desc.masks[0] = 0xff;
+  assert(!GetDIBits(dc, bm, 0, 2, out, &desc.info, 0));
+  assert(DeleteObject(bm) && DeleteDC(dc));
+}
+
 int main(void) {
+  bitfield_rows();
   test_grown_window();
   test_layered();
   test_shapes();

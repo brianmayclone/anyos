@@ -61,6 +61,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Enter confirms a Windows dialog even when a check box has the focus. Until now it changed the mark (#3011).
 - Windows programs can read file lists copied in Finder when the path to drive C uses a different capitalization (#3026).
+- Git for Windows Setup displays its logo in place of a black square. The 64-bit bitmap reader accepts the RGB masks returned for native 32-bit bitmap sections (#3029).
 - Windows programs can bring a child window in front of its siblings without activating the application. In Git for Windows Setup the project address is now fully visible, though a divider still crosses it (#3029).
 - The virtual Direct3D 9 adapter for 32-bit Windows games reports driver version 9.18.13.4052 (#3005).
 - Large-address-aware 32-bit Windows programs can use addresses up to the last 64 KiB below 4 GiB. Other 32-bit programs stay below 2 GiB (#3004).
