@@ -1171,13 +1171,13 @@ pub fn fault_kill_and_idle(signal: u32) -> ! {
 
 /// Fallback recovery for a known faulting thread. Kills `tid` and parks this CPU
 /// on its idle stack, even if per-CPU current TID metadata has already drifted.
-pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
+pub fn fault_kill_tid_and_idle(tid: u32, exit_code: u32) -> ! {
     let cpu_id = safe_cpu_id(crate::arch::hal::cpu_id());
     let mut retire = None;
     crate::serial_verbose_println!(
-        "  FALLBACK: manual kill TID={} signal={} on CPU {}",
+        "  FALLBACK: manual kill TID={} exit_code={} on CPU {}",
         tid,
-        signal,
+        exit_code,
         cpu_id
     );
 
@@ -1210,7 +1210,7 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
                         sched,
                         pd,
                         tid,
-                        signal,
+                        exit_code,
                         tick,
                     );
                     retire = sched.last_pd_to_retire(idx)
@@ -1218,11 +1218,11 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
                 }
                 sched.remove_from_all_queues(tid);
                 sched.threads[idx].state.set(ThreadState::Terminated);
-                sched.threads[idx].exit_code = Some(signal);
-                sched.threads[idx].cleanup.request(Cleanup::Exit { code: signal, abi_tag, retire });
+                sched.threads[idx].exit_code = Some(exit_code);
+                sched.threads[idx].cleanup.request(Cleanup::Exit { code: exit_code, abi_tag, retire });
                 sched.threads[idx].terminated_at_tick = Some(tick);
                 sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-                sched.report_crash(idx, signal);
+                sched.report_crash(idx, exit_code);
             }
         }
         sched.per_cpu[cpu_id].current_tid = None;

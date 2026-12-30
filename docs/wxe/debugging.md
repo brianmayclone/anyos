@@ -131,8 +131,11 @@ all registers including the upper vector halves. PE32 enters the gate of its
 runtime.
 
 If nobody handles the exception, the instruction runs once more and the kernel
-reports it with the original registers. PE32+ then ends with 128 plus the
-vector, for example 139. Windows would return the exception code.
+reports it with the original registers. For a fatal processor exception
+with a recorded NT status, the native launcher receives that status through
+`waitpid`. For example, an unhandled access violation ends the process with
+`0xC0000005` (3221225477). The kernel crash report still shows signal 139
+for a page fault.
 
 Every stack has a guard page above a reserve of three pages.
 `SetThreadStackGuarantee` moves the guard page up by the requested size and

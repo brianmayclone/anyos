@@ -543,13 +543,13 @@ class Guest:
             else:
                 check(b" delay import " not in eh, f"unexpected Win64 import name for {arg}")
         # The last fault is deliberate and must still end the process.
-        for bits, expected in ((64, 139), (32, 0xC0000005)):
+        for bits in (64, 32):
             faults = self.command(f"wxe run /system/bin/faults{bits}.exe")
             if b"faults passed" not in faults:
                 # A line of the log can stand in the middle of the words.
                 faults = self.command(f"wxe run /system/bin/faults{bits}.exe")
             result = re.search(rb"wxe run: process \d+ exited with (\d+)", faults)
-            check(b"faults passed" in faults and result and int(result[1]) == expected,
+            check(b"faults passed" in faults and result and int(result[1]) == 0xC0000005,
                   f"PE{bits} processor exception or stack overflow test failed")
         for bits in (32, 64):
             # The detailed log goes through the serial port, and the picture of
