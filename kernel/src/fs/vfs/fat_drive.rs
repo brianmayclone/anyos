@@ -10,19 +10,38 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(super) const ID: u32 = 12;
 
+#[derive(Clone, Copy)]
 pub(super) struct Disk {
+    #[cfg(target_arch = "x86_64")]
+    attachment: crate::drivers::storage::Attachment,
     disk: u8,
     start: u32,
+}
+
+impl Disk {
+    fn current(&self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        return self.attachment.current();
+        #[cfg(target_arch = "aarch64")]
+        true
+    }
+
+    fn flush(&self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        return self.attachment.flush();
+        #[cfg(target_arch = "aarch64")]
+        crate::fs::blockcache::order::barrier(self.disk)
+    }
 }
 
 impl Medium for Disk {
     fn read(&self, sector: u32, buf: &mut [u8]) -> bool {
         let count = (buf.len() / 512) as u32;
         // `mount` has checked that the whole volume has 32-bit sectors.
-        crate::drivers::storage::read_sectors_on_disk(self.disk, self.start + sector, count, buf)
+        self.current() && crate::drivers::storage::read_sectors_on_disk(self.disk, self.start + sector, count, buf)
     }
     fn write(&self, sector: u32, buf: &[u8]) -> bool {
-        crate::drivers::storage::write_sectors_on_disk(self.disk, self.start + sector, (buf.len() / 512) as u32, buf)
+        self.current() && crate::drivers::storage::write_sectors_on_disk(self.disk, self.start + sector, (buf.len() / 512) as u32, buf)
     }
 }
 
@@ -42,7 +61,20 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
     device.start_lba.checked_add(device.size_sectors)
         .filter(|end| *end <= u32::MAX as u64)
         .ok_or(FsError::NotSupported)?;
-    let disk = Disk { disk: device.disk_id, start: device.start_lba as u32 };
+    let disk = Disk {
+        disk: device.disk_id,
+        start: device.start_lba as u32,
+        #[cfg(target_arch = "x86_64")]
+        attachment: crate::drivers::storage::Attachment::capture(device.disk_id),
+    };
+    // The path was resolved before capture. An unplug retires the public
+    // device ID even if the same disk number is already in use again.
+    let live = crate::drivers::storage::blockdev::get_device(device.id).ok_or(FsError::IoError)?;
+    if (live.disk_id, live.start_lba, live.size_sectors)
+        != (device.disk_id, device.start_lba, device.size_sectors)
+    {
+        return Err(FsError::IoError);
+    }
     let mut volume = Volume::open(disk, device.size_sectors)?;
     #[cfg(target_arch = "x86_64")]
     if crate::drivers::storage::read_only(device.disk_id) {
@@ -59,6 +91,7 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
     }) {
         return Err(FsError::AlreadyExists);
     }
+    if !disk.current() { return Err(FsError::IoError); }
     state.fat_drives.push((path.into(), Arc::new(Mutex::new(volume))));
     state.mount_points.push(MountPoint { path: path.into(), fs_type: FsType::Fat, device_id: device.id as u32, owner: 0, way: Vec::new() });
     MOUNTED.store(state.fat_drives.len() as u32, Ordering::Release);
@@ -308,7 +341,7 @@ pub(super) fn set_mode(drive: &Drive, rest: &str, mode: u16) -> Result<(), FsErr
 /// disk. The caller stores the disk's cache afterwards.
 pub(super) fn put_away(drive: &Drive, clean: bool) -> u8 {
     let mut volume = drive.lock();
-    if clean {
+    if clean && volume.medium().current() {
         // A failure has made it read-only already.
         let _ = volume.close();
     }
@@ -319,12 +352,14 @@ pub(super) fn put_away(drive: &Drive, clean: bool) -> u8 {
 pub(super) fn settle(drive: &Drive) -> Result<(), FsError> {
     let disk = {
         let mut volume = drive.lock();
+        let disk = *volume.medium();
+        if !disk.current() { return Err(FsError::IoError); }
         volume.close()?;
-        volume.medium().disk
+        disk
     };
     // A device flush cannot recover sectors that failed to leave the cache.
-    if !crate::fs::blockcache::writeback_flush_checked(disk).1
-        || !crate::drivers::storage::flush_disk_checked(disk)
+    if !disk.current() || !crate::fs::blockcache::writeback_flush_checked(disk.disk).1
+        || !disk.flush()
     {
         return Err(FsError::IoError);
     }

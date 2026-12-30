@@ -53,29 +53,8 @@ pub(crate) struct DeviceIoHandler {
 
 pub(crate) static IO_OVERRIDES: Spinlock<Vec<DeviceIoHandler>> = Spinlock::new(Vec::new());
 
-// Separate from the cache write generation: ordinary writes must never
-// cancel another request. Changes are published under IO_OVERRIDES so a
-// delayed request cannot select a handler installed after submission.
-static ATTACHMENTS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Attachment {
-    disk: u8,
-    generation: u64,
-}
-
-impl Attachment {
-    fn capture(disk: u8) -> Self {
-        let generation = if disk == 0 { 0 } else {
-            ATTACHMENTS[disk as usize].load(Ordering::Acquire)
-        };
-        Self { disk, generation }
-    }
-
-    fn current(self) -> bool {
-        self == Self::capture(self.disk)
-    }
-}
+mod attachment;
+pub(crate) use attachment::Attachment;
 
 /// Register a per-device I/O handler (called by USB storage driver, etc.).
 pub fn register_device_io(
@@ -99,7 +78,7 @@ fn register_io_handler(
         read_fn,
         write_fn,
     });
-    ATTACHMENTS[disk_id as usize].fetch_add(1, Ordering::Release);
+    attachment::changed(disk_id);
     drop(handlers);
     // A removable device may reuse an earlier disk ID. Drop cached sectors
     // and reject any read-ahead started before the handler changed.
@@ -166,7 +145,7 @@ pub fn unregister_device_io(disk_id: u8) {
     if handlers.len() == old_len {
         return;
     }
-    ATTACHMENTS[disk_id as usize].fetch_add(1, Ordering::Release);
+    attachment::changed(disk_id);
     drop(handlers);
     crate::fs::blockcache::invalidate_disk(disk_id);
 }
@@ -1413,25 +1392,18 @@ pub fn flush_disk(disk_id: u8) {
 }
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
-    use crate::fs::blockcache::order;
-    let written = order::before_flush(disk_id);
-    let done = flush_disk_now(disk_id);
-    if done {
-        #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
-        let _ = crate::fs::exfat::links_test::flushed(disk_id);
-        order::after_flush(disk_id, written);
-    }
-    done
+    Attachment::capture(disk_id).flush()
 }
 
-fn flush_disk_now(disk_id: u8) -> bool {
+fn flush_disk_now(attachment: Attachment) -> bool {
+    let disk_id = attachment.disk;
     if network_block::owns(disk_id){return network_block::flush(disk_id);}
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if let Some(done) = crate::drivers::nt::flush(disk_id) {
         return done;
     }
     if blockdev::is_removable(disk_id) {
-        return removable::flush(disk_id);
+        return removable::flush(attachment);
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();

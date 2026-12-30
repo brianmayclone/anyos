@@ -1,38 +1,81 @@
 // SPDX-License-Identifier: MIT
 //! rustc --edition 2021 --test tests/storage/removable.rs
 use std::cell::Cell;
+use std::sync::Mutex;
+
+#[path = "../../kernel/src/drivers/storage/attachment.rs"]
+mod attachment;
+use attachment::Attachment;
+
+static IO_OVERRIDES: Mutex<()> = Mutex::new(());
+static SERIAL: Mutex<()> = Mutex::new(());
 
 #[path = "../../kernel/src/drivers/storage/removable.rs"]
 mod removable;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Transport { Usb, Sd, Sata }
+enum Transport {
+    Usb,
+    Sd,
+    Sata,
+}
 
 #[derive(Clone, Copy)]
 struct Device {
     transport: Transport,
     handler: bool,
     reply: Option<bool>,
-    replaced: bool,
 }
 
 thread_local! {
     static DEVICE: Cell<Device> = const { Cell::new(Device {
-        transport: Transport::Usb, handler: true, reply: None, replaced: false,
+        transport: Transport::Usb, handler: true, reply: None,
     }) };
-    static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static SWITCH: Cell<&'static str> = const { Cell::new("") };
+    static SENT: Cell<u32> = const { Cell::new(0) };
+    static DURABLE: Cell<u64> = const { Cell::new(0) };
 }
 
-struct Attachment(u64);
-impl Attachment {
-    fn capture(disk: u8) -> Self {
-        assert_eq!(disk, 12);
-        Self(GENERATION.get())
+fn replace(at: &str) {
+    if SWITCH.get() == at {
+        let _guard = IO_OVERRIDES
+            .try_lock()
+            .expect("registry held during device access");
+        attachment::changed(12); // unregister
+        attachment::changed(12); // register a replacement under the same number
+        SWITCH.set("");
     }
-    fn current(self) -> bool { self.0 == GENERATION.get() }
 }
 
-fn has_io_override(_: u8) -> bool { DEVICE.get().handler }
+mod fs {
+    pub mod blockcache {
+        pub mod order {
+            pub fn before_flush(_: u8) -> u64 {
+                crate::replace("before dispatch");
+                41
+            }
+            pub fn after_flush(_: u8, written: u64) {
+                assert!(crate::IO_OVERRIDES.try_lock().is_err());
+                crate::DURABLE.set(written);
+            }
+        }
+    }
+}
+
+fn flush_disk_now(expected: Attachment) -> bool {
+    assert!(IO_OVERRIDES.try_lock().is_ok());
+    let done = removable::flush(expected);
+    replace("after backend");
+    done
+}
+
+fn flush() -> bool {
+    Attachment::capture(12).flush()
+}
+
+fn has_io_override(_: u8) -> bool {
+    DEVICE.get().handler
+}
 
 mod blockdev {
     pub(super) use super::Transport;
@@ -44,20 +87,27 @@ mod blockdev {
 
 mod ahci {
     pub mod hotplug {
-        pub fn owns(_: u8) -> bool { crate::DEVICE.get().transport == crate::Transport::Sata }
+        pub fn owns(_: u8) -> bool {
+            crate::DEVICE.get().transport == crate::Transport::Sata
+        }
     }
-    pub fn flush_disk(_: u8) -> bool { crate::DEVICE.get().reply.unwrap() }
+    pub fn flush_disk(_: u8) -> bool {
+        crate::DEVICE.get().reply.unwrap()
+    }
 }
 
 mod drivers {
     pub mod usb {
         pub mod storage {
-            pub fn flush(_: u8) -> Option<bool> {
-                let dev = crate::DEVICE.get();
-                if dev.replaced {
-                    crate::GENERATION.set(crate::GENERATION.get() + 1);
+            pub fn flush(expected: crate::Attachment) -> Option<bool> {
+                crate::replace("before target selection");
+                if expected.current_disk() != Some(12) {
+                    return Some(false);
                 }
-                dev.reply
+                crate::SENT.set(crate::SENT.get() + 1);
+                let reply = crate::DEVICE.get().reply;
+                crate::replace("after device reply");
+                reply
             }
         }
     }
@@ -65,31 +115,65 @@ mod drivers {
 
 #[test]
 fn disconnected_usb_target_precedes_handler_removal() {
-    assert!(!removable::flush(12), "orphan USB handler confirmed a flush");
-    DEVICE.set(Device { handler: false, ..DEVICE.get() });
-    assert!(!removable::flush(12));
+    let _guard = SERIAL.lock().unwrap();
+    assert!(!flush(), "orphan USB handler confirmed a flush");
+    DEVICE.set(Device {
+        handler: false,
+        ..DEVICE.get()
+    });
+    assert!(!flush());
 }
 
 #[test]
-fn changed_attachment_cannot_confirm_the_previous_flush() {
-    DEVICE.set(Device { replaced: true, reply: Some(true), ..DEVICE.get() });
-    assert!(!removable::flush(12));
+fn reuse_cannot_confirm_the_previous_flush() {
+    let _guard = SERIAL.lock().unwrap();
+    DEVICE.set(Device {
+        reply: Some(true),
+        ..DEVICE.get()
+    });
+    for (phase, sent) in [
+        ("after writeback", 0),
+        ("before dispatch", 0),
+        ("before target selection", 0),
+        ("after device reply", 1),
+        ("after backend", 1),
+    ] {
+        SENT.set(0);
+        DURABLE.set(0);
+        let mounted = Attachment::capture(12);
+        SWITCH.set(phase);
+        replace("after writeback");
+        assert!(!mounted.flush(), "{phase}");
+        assert_eq!((SENT.get(), DURABLE.get()), (sent, 0), "{phase}");
+        assert!(flush(), "new registration must work");
+        assert_eq!((SENT.get(), DURABLE.get()), (sent + 1, 41));
+    }
 }
 
 #[test]
 fn usb_and_sata_propagate_device_status() {
+    let _guard = SERIAL.lock().unwrap();
     for transport in [Transport::Usb, Transport::Sata] {
         for ok in [false, true] {
-            DEVICE.set(Device { transport, reply: Some(ok), ..DEVICE.get() });
-            assert_eq!(removable::flush(12), ok);
+            DEVICE.set(Device {
+                transport,
+                reply: Some(ok),
+                ..DEVICE.get()
+            });
+            assert_eq!(flush(), ok);
         }
     }
 }
 
 #[test]
 fn sd_still_requires_a_registered_handler() {
+    let _guard = SERIAL.lock().unwrap();
     for handler in [true, false] {
-        DEVICE.set(Device { transport: Transport::Sd, handler, ..DEVICE.get() });
-        assert_eq!(removable::flush(12), handler);
+        DEVICE.set(Device {
+            transport: Transport::Sd,
+            handler,
+            ..DEVICE.get()
+        });
+        assert_eq!(flush(), handler);
     }
 }
