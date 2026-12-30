@@ -104,6 +104,7 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @property BOOL usesItemFromMenu;
 @end
 @interface NSPopUpButtonCell (NSChoosing)
+@property BOOL autoenablesItems;
 @property BOOL pullsDown;
 - (instancetype)initTextCell:(NSString *)s pullsDown:(BOOL)y;
 - (void)addItemWithTitle:(NSString *)t; - (void)addItemsWithTitles:(NSArray *)a;

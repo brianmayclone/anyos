@@ -208,6 +208,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Mac programs
 
+- Mac menus accept a per-menu appearance preference without changing the appearance of other menus (#2985).
+- Mac popup cells now use their active menu for automatic item validation (#2986).
 - CoreAudio reports denied access when a Mac app asks for the device list without audio permission and no microphone is available (#2979).
 - Mac programs can find the current user’s existing home folder through the older Folder Manager interface (#2977).
 - Mac apps with a bundle identifier can install alongside a different app of the same name and keep their “(Mac)” suffix on updates (#2952).

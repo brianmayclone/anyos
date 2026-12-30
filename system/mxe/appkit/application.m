@@ -339,7 +339,8 @@ static NSString *popup_label(NSMenuItem *i) {
 @implementation NSMenu { NSString *_title; NSMutableArray *_items; NSMenu *_super; __weak id _delegate; BOOL _manual, _main; }
 @dynamic minimumWidth; // Implemented by the NSToolkit category.
 - (id)init { return [self initWithTitle:@""]; } - (id)initWithTitle:(NSString *)t { if ((self = [super init])) { _title = [t copy]; _items = [[NSMutableArray alloc] init]; } return self; }
-- (void)dealloc { for (NSMenuItem *i in _items) i.menu = nil; [_items release]; [_title release]; [super dealloc]; }
+- (void)dealloc { for (NSMenuItem *i in _items) i.menu = nil; [_items release]; [_title release]; [_appearance release]; [super dealloc]; }
+- (NSAppearance *)effectiveAppearance { return _appearance ?: [NSAppearance currentDrawingAppearance]; }
 // Natural size before scrolling, in logical points. Match the desktop
 // ContextMenu padding and row heights without invoking menu delegates.
 - (NSSize)size {
@@ -367,6 +368,7 @@ static NSString *popup_label(NSMenuItem *i) {
   // A subclass may have installed its own default items during initialization.
   if ([m->_items count]) [m removeAllItems];
   m->_manual = _manual;
+  m.appearance = _appearance;
   for (NSMenuItem *i in _items) {
     NSMenuItem *c = [i copy];
     if (!c) { [m release]; return nil; }

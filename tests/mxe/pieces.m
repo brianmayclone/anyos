@@ -195,6 +195,27 @@ static void checkMenuCopy(void) {
     OwnItem *item = [[OwnItem alloc] initWithTitle:@"Entry" action:NULL keyEquivalent:@""];
     item.submenu = child;
     [root addItem:item];
+    NSPopUpButtonCell *popup = [[NSPopUpButtonCell alloc] initTextCell:@"" pullsDown:NO];
+    CHECK(popup.autoenablesItems);
+    popup.autoenablesItems = NO;
+    CHECK(!popup.menu.autoenablesItems && !popup.autoenablesItems);
+    popup.menu = root;
+    CHECK(popup.autoenablesItems);
+    NSPopUpButton *button = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    NSPopUpButtonCell *cell = (NSPopUpButtonCell *)button.cell;
+    cell.autoenablesItems = NO;
+    CHECK(button.menu && !button.menu.autoenablesItems && popup.autoenablesItems);
+    button.menu.autoenablesItems = YES;
+    CHECK(cell.autoenablesItems);
+    NSAppearance *app = NSApp.appearance, *drawing = NSAppearance.currentDrawingAppearance;
+    NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    NSAppearance *light = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    CHECK(!root.appearance && [root.effectiveAppearance.name isEqual:drawing.name]);
+    root.appearance = dark;
+    CHECK(dark && root.appearance == dark && root.effectiveAppearance == dark);
+    CHECK(!child.appearance && [child.effectiveAppearance.name isEqual:drawing.name]);
+    child.appearance = light;
+    CHECK(light && child.effectiveAppearance == light && root.effectiveAppearance == dark);
     OwnMenu *copy;
     @autoreleasepool { copy = [root copy]; }
     NSMenuItem *entry = [copy itemAtIndex:0];
@@ -205,6 +226,14 @@ static void checkMenuCopy(void) {
     CHECK(entry.submenu != child && [entry.submenu isKindOfClass:[OwnMenu class]] &&
           ((OwnMenu *)entry.submenu).marker == 34);
     CHECK(entry.submenu.supermenu == copy && child.supermenu == root);
+    CHECK(copy.appearance == dark && entry.submenu.appearance == light);
+    root.appearance = light;
+    CHECK(root.effectiveAppearance == light && copy.effectiveAppearance == dark);
+    entry.submenu.appearance = nil;
+    CHECK(!entry.submenu.appearance && [entry.submenu.effectiveAppearance.name isEqual:drawing.name] && child.appearance == light);
+    copy.appearance = nil;
+    CHECK(!copy.appearance && [copy.effectiveAppearance.name isEqual:drawing.name] && root.appearance == light);
+    CHECK(NSApp.appearance == app && [NSAppearance.currentDrawingAppearance.name isEqual:drawing.name]);
     entry.title = @"Changed";
     CHECK([entry.title isEqual:@"Changed"] && [item.title isEqual:@"Entry"]);
     CHECK(copy.numberOfItems == 1 && entry.submenu.numberOfItems == 1);
