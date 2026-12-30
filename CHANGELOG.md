@@ -211,6 +211,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Mac programs
 
 - CoreAudio reports denied access when a Mac app asks for the device list without audio permission and no microphone is available (#2979).
+- Mac apps can look up known application bundles by identifier, creator or file name with the older Launch Services interface (#2981).
 - Mac programs can find the current user’s existing home folder through the older Folder Manager interface (#2977).
 - Mac apps with a bundle identifier can install alongside a different app of the same name and keep their “(Mac)” suffix on updates (#2952).
 - Mac apps can now subclass `NSDocument`, track edits and link a document to its windows (#2900).

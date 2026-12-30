@@ -15,6 +15,8 @@ extern OSStatus CMTimebaseCreateWithMasterClock(CFAllocatorRef, CFTypeRef, CFTyp
 extern CFTypeRef SecCertificateCreateWithData(CFAllocatorRef, CFDataRef); extern OSStatus SecCertificateCopyCommonName(CFTypeRef, CFStringRef *); extern CFStringRef SecCertificateCopySubjectSummary(CFTypeRef);
 extern Boolean CFURLGetFSRef(CFURLRef, FSRef *); extern CFURLRef CFURLCreateFromFSRef(CFAllocatorRef, const FSRef *); extern OSStatus FSPathMakeRef(const UInt8 *, FSRef *, Boolean *), FSRefMakePath(const FSRef *, UInt8 *, UInt32); extern OSErr FSCompareFSRefs(const FSRef *, const FSRef *), FSFindFolder(SInt16, UInt32, Boolean, FSRef *);
 
+extern OSStatus LSFindApplicationForInfo(UInt32, CFStringRef, CFStringRef, FSRef *, CFURLRef *);
+
 static int heard, closed;
 static CFDataRef answer(CFMessagePortRef p, SInt32 n, CFDataRef d, void *info) {
   heard += n; CHECK(info == &heard); if (n == 3) usleep(300000); if (n == 4) return NULL;
@@ -96,7 +98,37 @@ static void references(void) {
   memset(&b, 0, sizeof b); CHECK(!CFURLCreateFromFSRef(NULL, &b)); [NSFileManager.defaultManager removeItemAtPath:f error:NULL];
 }
 
+static void applications(void) {
+  NSFileManager *files = NSFileManager.defaultManager;
+  NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"places-apps-%d", getpid()]];
+  for (NSString *name in @[@"One", @"Two", @"Aux"]) {
+    NSString *app = [root stringByAppendingFormat:@"/Places %@.app", name];
+    NSDictionary *info = @{@"CFBundleIdentifier": [@"org.example.Places" stringByAppendingString:name],
+                           @"CFBundleSignature": [@"P" stringByAppendingString:name], @"CFBundlePackageType": [name isEqual:@"Aux"] ? @"BNDL" : @"APPL"};
+    CHECK([files createDirectoryAtPath:[app stringByAppendingString:@"/Contents"] withIntermediateDirectories:YES attributes:nil error:NULL]);
+    CHECK([info writeToFile:[app stringByAppendingString:@"/Contents/Info.plist"] atomically:YES]);
+    CHECK([NSBundle bundleWithPath:app] != nil);
+  }
+  NSString *two = [root stringByAppendingString:@"/Places Two.app"].stringByStandardizingPath;
+  FSRef found = {0}, expected = {0};
+  CHECK(!FSPathMakeRef((const UInt8 *)two.fileSystemRepresentation, &expected, NULL));
+  CFURLRef url = NULL;
+  @autoreleasepool {
+    CHECK(!LSFindApplicationForInfo('POne', CFSTR("ORG.EXAMPLE.PLACESTWO"), CFSTR("Places One.app"), &found, &url));
+  }
+  CHECK(!FSCompareFSRefs(&found, &expected) && [[(__bridge NSURL *)url path] isEqual:two]);
+  if (url) CFRelease(url);
+  url = NULL;
+  CHECK(!LSFindApplicationForInfo('pone', NULL, CFSTR("Places Two.app"), NULL, &url) && [[(__bridge NSURL *)url lastPathComponent] isEqual:@"Places One.app"]);
+  if (url) CFRelease(url);
+  memset(&found, 0, sizeof found);
+  CHECK(!LSFindApplicationForInfo(0, NULL, CFSTR("places TWO.APP"), &found, NULL) && !FSCompareFSRefs(&found, &expected));
+  CHECK(LSFindApplicationForInfo(0, CFSTR("org.example.PlacesMissing"), NULL, &found, NULL) == -10814);
+  CHECK(LSFindApplicationForInfo('PAux', CFSTR("org.example.PlacesAux"), CFSTR("Places Aux.app"), NULL, &url) == -10814 && !url);
+  CHECK([files removeItemAtPath:root error:NULL]);
+}
+
 int main(void) { @autoreleasepool {
-  setvbuf(stdout, NULL, _IOLBF, 0); ports(); sources(); sets(); certificates(); clocks(); references();
+  setvbuf(stdout, NULL, _IOLBF, 0); ports(); sources(); sets(); certificates(); clocks(); references(); applications();
   printf("places: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }

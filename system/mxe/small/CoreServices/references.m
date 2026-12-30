@@ -48,3 +48,43 @@ OSStatus LSOpenFromRefSpec(const struct { const FSRef *app; UInt32 count; const 
 OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef type, UInt32 roles, CFStringRef program) { return -10822; } // the settings of anyOS decide
 OSStatus LSCopyApplicationForMIMEType(CFStringRef type, UInt32 roles, CFURLRef *out) { if (out) *out = NULL; return -10814; }
 CFTypeRef MDItemCreate(CFAllocatorRef a, CFStringRef path) { return NULL; } // there is no index of files
+
+// Search the application bundles known to Foundation. There is no system-wide
+// Launch Services database. A match by identifier outranks creator and name.
+static BOOL sameText(NSString *wanted, id candidate) {
+  return [wanted length] && [candidate isKindOfClass:[NSString class]] && [wanted caseInsensitiveCompare:candidate] == NSOrderedSame;
+}
+OSStatus LSFindApplicationForInfo(UInt32 creator, CFStringRef identifier, CFStringRef name, FSRef *out, CFURLRef *url) {
+  if (url) *url = NULL;
+  if (out) *out = (FSRef){0};
+  @autoreleasepool {
+    const UniChar code[] = {creator >> 24, (creator >> 16) & 255, (creator >> 8) & 255, creator & 255};
+    NSString *signature = creator ? [NSString stringWithCharacters:code length:4] : nil;
+    NSBundle *best = nil;
+    NSString *version = nil;
+    int rank = 0;
+    for (NSBundle *b in [NSBundle allBundles]) {
+      NSString *path = [b bundlePath];
+      if (!sameText(@"app", [path pathExtension])) continue;
+      id kind = [b objectForInfoDictionaryKey:@"CFBundlePackageType"];
+      if (kind && ![kind isEqual:@"APPL"]) continue;
+      int match = sameText((NSString *)identifier, [b bundleIdentifier]) ? 3 :
+                  sameText(signature, [b objectForInfoDictionaryKey:@"CFBundleSignature"]) ? 2 :
+                  sameText((NSString *)name, [path lastPathComponent]) ? 1 : 0;
+      if (!match || match < rank) continue;
+      BOOL directory = NO;
+      if (![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&directory] || !directory) continue;
+      NSString *v = [b objectForInfoDictionaryKey:@"CFBundleVersion"];
+      if (![v isKindOfClass:[NSString class]]) v = @"";
+      if (match == rank && [v compare:version options:NSNumericSearch] != NSOrderedDescending) continue;
+      best = b;
+      version = v;
+      rank = match;
+    }
+    if (!best) return -10814;
+    NSURL *location = [best bundleURL];
+    if (!location || (out && !set(out, [best bundlePath]))) return -10814;
+    if (url) *url = (CFURLRef)[location retain];
+    return 0;
+  }
+}
