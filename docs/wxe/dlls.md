@@ -1967,6 +1967,16 @@ navigation request. These messages omit the address and local paths.
 A missing runtime and an unsupported protocol can both produce
 `NavigateError` with `0x800c000d`.
 
+Run the windowless probe in both widths with `wxe run` after `wxe setup`.
+The probe writes a document into `about:blank`, cancels an unsupported
+navigation in `NavigateError`, then starts a replacement from the same
+event. It checks the original document, location, title, busy state,
+completion events and history. It also checks the uncancelled error path.
+On the clean 0.6.9171 guest both probes exited with 30 using WXE from
+0.6.9436 and with 0 after the correction. This exercises the local
+control. It does not test a sign-in or restore an already accepted
+WebView2 navigation.
+
 ### WebBrowser clipping
 
 The embedded window covers the intersection of the object and clip rectangles.
