@@ -4,6 +4,12 @@
 use crate::identity::{self, Platform::Windows};
 use alloc::{string::String, vec::Vec};
 
+/// The pinned VLC URL redirects to rotating mirrors, including HTTP.
+/// Keep verified receipts, but do not offer a fresh download through it.
+pub fn snapshot_available(id: &str, version: &str) -> bool {
+    !matches!((id, version), ("VideoLAN.VLC", "3.0.24"))
+}
+
 pub struct Offer<'a> {
     pub id: &'a str,
     pub version: &'a str,

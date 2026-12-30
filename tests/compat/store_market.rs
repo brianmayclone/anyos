@@ -13,7 +13,7 @@ mod identity;
 mod windows_choices;
 
 use identity::Platform::{Linux, Windows};
-use windows_choices::{choose, Offer};
+use windows_choices::{choose, snapshot_available, Offer};
 
 const TESTED: &str = include_str!("../../apps/store/catalog.tsv");
 const DEBIAN: &str = include_str!("../../apps/store/debian.tsv");
@@ -41,6 +41,7 @@ fn live_putty_replaces_uninstalled_snapshot_and_groups_with_linux() {
             let mut fields = line.split('\t');
             available(fields.next().unwrap(), fields.next().unwrap())
         })
+        .filter(|p| snapshot_available(p.id, p.version))
         .collect();
     let count = offers.len();
     assert!(offers.iter().any(|o| o.id == PUTTY));
@@ -147,4 +148,13 @@ fn unmapped_products_merge_only_by_exact_id() {
     let rows = choose(&offers, &installed);
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row| row.bundle.is_none() && !row.outdated));
+}
+
+#[test]
+fn unavailable_mirror_does_not_remove_existing_shortcuts() {
+    assert!(!snapshot_available("VideoLAN.VLC", "3.0.24"));
+    assert!(snapshot_available("Inkscape.Inkscape", "1.4.4"));
+    let saved = [receipt("VideoLAN.VLC", "3.0.24", "/Applications/VLC.app")];
+    let choice = choose(&[available("VideoLAN.VLC", "3.0.24")], &saved);
+    assert_eq!(choice[0].bundle, Some("/Applications/VLC.app"));
 }

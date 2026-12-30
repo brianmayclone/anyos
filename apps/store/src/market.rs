@@ -228,7 +228,11 @@ impl Inventory {
                     p.bundle.as_ref() == Some(path) && self.offline.iter().any(|app| &app.id == id)
                 })
         });
-        self.offline.extend(libmsstore::bundled());
+        self.offline.extend(
+            libmsstore::bundled()
+                .into_iter()
+                .filter(|p| crate::windows_choices::snapshot_available(&p.id, &p.version)),
+        );
     }
 
     pub fn append(&self, packages: &mut Vec<PackageInfo>, online: &[Product]) {
