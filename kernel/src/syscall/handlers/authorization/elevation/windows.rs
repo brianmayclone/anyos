@@ -58,7 +58,7 @@ pub(crate) fn request(path: &str, args: &str, folder: &str, show: Option<u8>) ->
         args: args.into(),
         folder: folder.into(),
         asker: None,
-        windows: Some(Program { path: found.path, approved: Approved { asker: owner.uid, image: found.image }, show }),
+        windows: Some(Program { path: found.path, approved: Approved { asker: owner.session, image: found.image }, show }),
     };
     // Asking is never an agreement, for nobody.
     enter(owner, false, command)
@@ -127,7 +127,7 @@ pub(super) fn test(ctx: &mut crate::kunit::TestContext) {
     let owner = Owner { tid: 64_001, address_space: 1, uid: 1000, session };
     let command = || Command {
         program: "C:\\a.exe".into(), args: String::new(), folder: "/".into(), asker: None,
-        windows: Some(Program { path: "/missing.exe".into(), approved: Approved { asker: 1000, image: [0; 32] }, show: None }),
+        windows: Some(Program { path: "/missing.exe".into(), approved: Approved { asker: session, image: [0; 32] }, show: None }),
     };
     ctx.expect_true(enter(owner, false, command()) == WAIT, "it waits for an answer");
     let allowed = |r: &Request| r.state == ALLOWED;

@@ -1248,10 +1248,11 @@ pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
     })
 }
 
-/// End the approved installations that this account has asked for, with all
-/// that they have started. Services go on.
+/// End the approved installations that somebody has asked for during this
+/// sign-in, with all that they have started. Services go on. One that is still
+/// loading looks for the end of the sign-in itself, see the loader.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn terminate_approved(asker: u16) {
+pub(crate) fn terminate_approved(asker: u32) {
     let theirs = |sched: &super::Scheduler| {
         sched.threads.iter().position(|t| {
             t.limits.asker == asker && asker != 0 && t.windows_generation != 0 && !t.pd_shared && t.page_directory.is_some()

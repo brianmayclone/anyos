@@ -27,14 +27,15 @@ library() {  # MACHINE NAME FUNCTIONS
 build() {
     local bits=$1 machine=$2 target=$3 arch=$4
     library "$arch" kernel32 "$kernel32"
-    library "$arch" advapi32 "OpenProcessToken@12 GetTokenInformation@20"
+    library "$arch" advapi32 "OpenProcessToken@12 GetTokenInformation@20 CreateRestrictedToken@36 CreateProcessAsUserW@44"
+    library "$arch" user32 "CreateWindowExW@48 FindWindowW@8 PostMessageW@16"
     library "$arch" shell32 "ShellExecuteExW@4 IsUserAnAdmin@0"
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fshort-wchar -fno-builtin -fno-stack-protector \
         -mno-stack-arg-probe -Wall -Wextra -Werror -c "$here/windows_runas.c" -o "$work/test.obj"
     for kind in runas:asInvoker needs:requireAdministrator; do
         lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /timestamp:0 \
             /manifest:embed /manifestuac:no /manifestinput:"$work/${kind#*:}.manifest" \
-            /out:"$out/${kind%:*}$bits.exe" "$work/test.obj" "$work"/{kernel32,advapi32,shell32}.lib
+            /out:"$out/${kind%:*}$bits.exe" "$work/test.obj" "$work"/{kernel32,advapi32,shell32,user32}.lib
     done
 }
 out=$1

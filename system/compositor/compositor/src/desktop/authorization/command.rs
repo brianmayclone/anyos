@@ -53,8 +53,10 @@ impl Command {
     fn windows(request: &anyos_std::authorization::Command, scale: u32) -> Self {
         let name = visible(request.program.rsplit('\\').next().unwrap_or(""));
         let purpose = tr("Allow {} to change this computer?", "{} Änderungen am Computer erlauben?").replacen("{}", &name, 1);
-        let text = format!("{}\n{}{}{}", tr("Publisher: not verified", "Herausgeber: nicht geprüft"),
+        let mut text = format!("{}\n{}{}{}", tr("Publisher: not verified", "Herausgeber: nicht geprüft"),
             visible(&request.program), if request.args.is_empty() { "" } else { " " }, visible(&request.args));
+        // Names in the arguments can count from there.
+        text.push_str(&format!("\n{} {}", tr("Folder:", "Ordner:"), visible(&request.folder)));
         Self {
             account: request.account.clone(),
             app: tr("Windows Program", "Windows-Programm"),

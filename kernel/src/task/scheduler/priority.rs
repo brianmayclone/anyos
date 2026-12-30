@@ -298,7 +298,7 @@ pub(crate) fn current_asker() -> u16 {
     let guard = SCHEDULER.lock();
     guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i])).map_or(0, |t| {
         let whole = t.limits.process.is_none() && t.limits.current.is_none() && t.limits.home.is_none();
-        if whole && t.uid == crate::task::users::windows_setup::UID { t.limits.asker } else { 0 }
+        if whole && t.uid == crate::task::users::windows_setup::UID { t.limits.asker as u16 } else { 0 }
     })
 }
 

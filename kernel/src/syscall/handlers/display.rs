@@ -87,7 +87,7 @@ pub fn sys_desktop_session(op: u32) -> u32 {
             let ended = SESSION.swap(0, Ordering::AcqRel);
             // What somebody approved for this user does not outlive the sign-in.
             #[cfg(target_arch = "x86_64")]
-            scheduler::terminate_approved(ended as u16);
+            scheduler::terminate_approved(ended);
             0
         }
         4 => FRAME.fetch_add(1, Ordering::Release).wrapping_add(1),

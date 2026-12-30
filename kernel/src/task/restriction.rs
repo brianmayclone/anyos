@@ -152,11 +152,12 @@ pub struct Limits {
     /// A program of anyOS that a foreign one started with `aos`. It has the
     /// rights of an ordinary user and cannot become another one.
     pub command: bool,
-    /// Who asked for this approved installation, 0 for all other programs. It
+    /// The sign-in, with the user in the lower half, that asked for this approved
+    /// installation, 0 for all other programs. It
     /// can read the files of this account and otherwise has the rights there
     /// that everybody has, see `permissions::reads_for_asker`. What it starts
     /// has the same, services have not.
-    pub asker: u16,
+    pub asker: u32,
 }
 
 /// A number for one call that a server may act for

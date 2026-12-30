@@ -421,6 +421,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
             asker: approved.map_or(0, |approved| approved.asker), ..crate::task::restriction::Limits::NONE
         });
     }
+    if approval::too_late(tid) {
+        scheduler::kill_thread(tid);
+        crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+        return Err("wxe: whoever has asked for the program has signed out");
+    }
     if !scheduler::job_admits(tid) {
         scheduler::kill_thread(tid);
         crate::syscall::windows::cleanup_process(pd_phys.as_u64());

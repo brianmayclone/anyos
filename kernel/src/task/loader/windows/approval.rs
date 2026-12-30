@@ -15,8 +15,8 @@ pub(crate) struct Account {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Approved {
-    /// Who has asked for it. Its files can be read, see `Limits::asker`.
-    pub asker: u16,
+    /// The sign-in that has asked for it, see `Limits::asker`
+    pub asker: u32,
     /// Digest of the image that was shown
     pub image: [u8; 32],
 }
@@ -100,6 +100,14 @@ fn without(environment: Option<&[String]>) -> bool {
         name.eq_ignore_ascii_case("__COMPAT_LAYER")
             && value.split_ascii_whitespace().any(|word| word.trim_start_matches(['!', '#']).eq_ignore_ascii_case("RunAsInvoker"))
     })
+}
+
+/// Whether the sign-in that a new process belongs to is over. Signing out ends
+/// all processes with this mark. The mark is already set here, so either that
+/// finds the process or this sees the end.
+pub(super) fn too_late(tid: u32) -> bool {
+    let asker = crate::task::scheduler::thread_limits(tid).map_or(0, |limits| limits.asker);
+    asker != 0 && crate::syscall::handlers::sys_desktop_session(0) != asker
 }
 
 /// Before anything of the program is used: the bytes are those that will run.

@@ -3,6 +3,8 @@
 //   runas.exe            CreateProcess says 740, "runas" asks and starts
 //   runas.exe cancel     somebody says no: 1223
 //   runas.exe swap       the file changes while the question waits: no start
+//   runas.exe box        a sandbox is not even asked: 5
+//   runas.exe stay       the approved part stays until somebody signs out
 //   runas.exe part NAME  the approved part, which this program starts itself
 // Exit code 0, or the number of the failed step. needs.exe beside it has the
 // manifest of a program that requires an administrator.
@@ -44,6 +46,11 @@ API int CALL OpenProcessToken(H, U, H *);
 API int CALL GetTokenInformation(H, U, void *, U, U *);
 API int CALL ShellExecuteExW(Shell *);
 API int CALL IsUserAnAdmin(void);
+API int CALL CreateRestrictedToken(H, U, U, void *, U, void *, U, void *, H *);
+API int CALL CreateProcessAsUserW(H, const W *, W *, void *, void *, int, U, void *, const W *, Startup *, Result *);
+API H CALL CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+API H CALL FindWindowW(const W *, const W *);
+API int CALL PostMessageW(H, U, uintptr_t, intptr_t);
 
 static W own[512], other[512], pipe[80], line[600];
 static int ends(const W *text, const W *word) {
@@ -76,6 +83,7 @@ static int elevated(void) {
 static U part(const W *name) {
     static uint8_t data[64];
     U done;
+    if (ends(name, L"stay")) Sleep(600000);
     if (elevated() != 1 || !IsUserAnAdmin()) return 60;
     // It reads itself out of the private folder of the user.
     H file = CreateFileW(own, 0x80000000, 1, 0, 3, 0, 0);
@@ -88,6 +96,7 @@ static U part(const W *name) {
     if (!DeleteFileW(L"C:\\Program Files\\runas.txt")) return 65;
     // No variable of whoever has asked
     if (GetEnvironmentVariableW(L"RUNAS_TEST", other, 512)) return 66;
+    if (!CreateWindowExW(0, L"STATIC", L"Approved part", 0x10cf0000, 40, 60, 300, 120, 0, 0, 0, 0)) return 69;
     // It reports to the part without these rights.
     file = CreateFileW(name, 0xc0000000, 0, 0, 3, 0, 0);
     if (file == (H)-1) return 67;
@@ -126,6 +135,22 @@ static U run(const W *command) {
         U error = start(own, L"part none", &child);
         return error == 1223 && !child ? 0 : 11;
     }
+    if (ends(command, L" boxed")) return start(own, L"part none", &child) == 5 && !child ? 0 : 31;
+    if (ends(command, L" stay")) {
+        U error = start(own, L"part stay", &child);
+        return error ? 32 : WaitForSingleObject(child, 1000) == 258 ? 0 : 33;
+    }
+    if (ends(command, L" box")) {
+        H token, less;
+        Startup startup = {.size = sizeof startup};
+        Result result = {0};
+        if (!OpenProcessToken(GetCurrentProcess(), 0xf01ff, &token)) return 34;
+        if (!CreateRestrictedToken(token, 1, 0, 0, 0, 0, 0, 0, &less)) return 35;
+        put(line, put(line, put(line, 0, L"\""), own), L"\" boxed");
+        if (!CreateProcessAsUserW(less, own, line, 0, 0, 0, 0, 0, 0, &startup, &result)) return 36;
+        WaitForSingleObject(result.process, 60000);
+        return GetExitCodeProcess(result.process, &code) ? code : 37;
+    }
     if (ends(command, L" swap")) {
         W copy[512];
         if (!CopyFileW(own, beside(copy, L"copy.exe"), 0)) return 12;
@@ -161,6 +186,9 @@ static U run(const W *command) {
     if (all) return 24;
     if (!ConnectNamedPipe(server, 0) && GetLastError() != 535) return 25;
     if (!ReadFile(server, data, 4, &done, 0) || data[0] != 'p') return 26;
+    // It waits for an answer now, and its window takes nothing from here.
+    H window = FindWindowW(0, L"Approved part");
+    if (window && PostMessageW(window, 0x10, 0, 0)) return 38;
     if (WaitForSingleObject(child, 0) != 258) return 27;
     if (!WriteFile(server, "end", 4, &done, 0)) return 28;
     if (WaitForSingleObject(child, 20000)) return 29;
