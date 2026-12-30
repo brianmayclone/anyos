@@ -547,6 +547,15 @@ PE32 helper processes under the 64-bit engine. The checker verifies each
 helper’s parent and successful exit. Refusal before the actions must start
 no helpers. The 32-bit engine runs the x86 actions in process.
 
+For a comparison between two known properties in LaunchCondition (#2989),
+build `bash tests/compat/build-msi-property-compare.sh OUT` and place both
+MSIs at the root of C: on a fresh technical guest. Use SysWOW64 msiexec
+with `/qn`. Run `/i c:/block.msi` first and expect 1603 before file
+publication. Then `/i c:/pass.msi` and `/x c:/pass.msi` must both succeed.
+The packages compare CURRENT (#10) to MinVersion (#11 or #10) as UTF-16
+strings. A numeric literal on the right still requests numeric comparison.
+The fixture supplies both values directly and does not test AppSearch.
+
 Use `--scheduled-launch` to check a populated LaunchCondition table before
 the first DLL. Run the same two packages and client as for `--scheduled`.
 With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without

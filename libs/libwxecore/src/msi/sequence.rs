@@ -15,6 +15,7 @@ pub(super) fn no_odbc_tables(db: &Streams) -> bool {
 
 mod order;
 mod feature_guard;
+mod launch;
 #[cfg(test)]
 pub(super) use order::steps;
 pub(super) use order::transaction_steps;
@@ -86,14 +87,15 @@ fn absent_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     public_inputs(expr, props);
 }
 
-fn atom(s: &str, props: &Props) -> Option<bool> {
+fn atom(s: &str, props: &Props, launch: bool) -> Option<bool> {
     if let Ok(n) = s.parse::<i32>() {
         return Some(n != 0);
     }
     let Some(i) = s.find(['<', '>', '=', '~']) else {
         return props.get(s).map(|p| !p.is_empty());
     };
-    let left = props.get(s[..i].trim())?;
+    let key = s[..i].trim();
+    let left = props.get(key)?;
     let insensitive = s.as_bytes()[i] == b'~';
     let rhs = &s[i + usize::from(insensitive)..];
     let op = [">=", "<=", "<>", "=", ">", "<"]
@@ -109,6 +111,8 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
         } else {
             left.as_ref().cmp(value)
         }
+    } else if launch && launch::property(key) && launch::property(rhs) {
+        launch::compare(left, props.get(rhs)?, insensitive)?
     } else {
         let number = rhs.parse::<i32>().ok()?;
         // MSI comparisons between an integer and a non-convertible
@@ -256,12 +260,12 @@ pub(super) fn condition(s: &str, props: &Props) -> Option<bool> {
     if s.trim().is_empty() {
         return Some(true);
     }
-    expr(s, props, 0)
+    expr(s, props, 0, false)
 }
 
 // Split only at the outermost operator. A false conjunction or a true
 // disjunction is decisive even if a separate property remains unresolved.
-fn expr(s: &str, props: &Props, depth: usize) -> Option<bool> {
+fn expr(s: &str, props: &Props, depth: usize, launch: bool) -> Option<bool> {
     let s = s.trim();
     if depth > 32 || s.is_empty() || s.len() > 4096 {
         return None;
@@ -303,21 +307,25 @@ fn expr(s: &str, props: &Props, depth: usize) -> Option<bool> {
         return None;
     }
     if wrapped {
-        return expr(&s[1..s.len() - 1], props, depth + 1);
+        return expr(&s[1..s.len() - 1], props, depth + 1, launch);
     }
     if let Some(i) = split_or.or(split_and) {
         let or = split_or.is_some();
-        let a = expr(&s[..i], props, depth + 1);
-        let b = expr(&s[i + if or { 4 } else { 5 }..], props, depth + 1);
+        let a = expr(&s[..i], props, depth + 1, launch);
+        let b = expr(&s[i + if or { 4 } else { 5 }..], props, depth + 1, launch);
+        if launch {
+            let (left, right) = (a?, b?);
+            return Some(if or { left || right } else { left && right });
+        }
         if a == Some(or) || b == Some(or) {
             return Some(or);
         }
         return Some(if or { a? || b? } else { a? && b? });
     }
     if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("NOT ") || p.eq_ignore_ascii_case("NOT(")) {
-        return expr(&s[3..], props, depth + 1).map(|v| !v);
+        return expr(&s[3..], props, depth + 1, launch).map(|v| !v);
     }
-    atom(s, props)
+    atom(s, props, launch)
 }
 
 fn selected<'a>(
@@ -853,7 +861,7 @@ fn cost_for_user<'a>(
                 let text = *pool.get(word(table, 2 * r)?)?;
                 let mut input = props.clone();
                 absent_inputs(text, &mut input);
-                match condition(text, &input) {
+                match launch::evaluate(text, &input) {
                     Some(true) => (),
                     Some(false) => refused = true,
                     None if strict => return None,
