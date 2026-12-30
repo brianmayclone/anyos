@@ -292,3 +292,18 @@ Kernel 0.6.8101 und Intel-Modell ohne Monitor:
 
 Für den Start mit `gpu=off` enthält das Protokoll keine Größenangabe zur
 Vormerkung. Der Nachweis stützt sich hier auf den folgenden Normalstart.
+
+## 3D auf dem P15s Gen 1 (#1966)
+
+1. Vor dem Versuch die PCI-Kennung `8086:9B41` und den tatsächlich gestarteten
+   i915-Treiber prüfen. Die erfolgreiche 2D-Kopie bleibt Voraussetzung.
+2. Den Lab-Root mit `tests/lab/linux_root.py` erneuern. Zuerst im Modell die
+   Auftragseinreichung prüfen. Der [Lab-Test](../../docs/hardware-lab.md)
+   erwartet auf Hardware einen Intel-Renderer, fehlerfreie GL-Aufrufe und
+   alle 4032 Prüfwerte aus dem 64 × 64 großen Bild. Ein Softwarelauf allein
+   kann nur das Prüfprogramm bestätigen.
+3. Am P15s den einmaligen Start mit Rückfall beibehalten. Im Linux-Gastprogramm
+   über Mesa und den Renderknoten zeichnen und zurücklesen. Bei Hänger,
+   Grafikfehler oder fehlender Rückgabe der Karte abbrechen. Erst nach
+   bestätigter Rücklese ein Fenster mit DRI3 und Present prüfen. Für native
+   Anwendungen bleibt der Anschluss an den Grafikdienst ein eigener Schritt.

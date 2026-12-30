@@ -162,8 +162,11 @@ These lines in `System/logs/system.log` tell how far it came:
 
 With `--programs build/lab-root` the image also runs `buffers` and `programs` from
 the table above, about a minute after the start. Their results are in
-`System/var/lxe/rootfs/graphics-test.log` on the disk. `GLES picture: 0 of 4096 pixels
-wrong` means that the card has drawn correctly. The model draws nothing, so the
+`System/var/lxe/rootfs/graphics-test.log` on the disk. `GLES picture: 0 of 4032 pixels
+wrong, error 0` checks the green triangle and blue background. The 64 pixels
+on the shared diagonal are excluded. Rebuild the lab root with
+`tests/lab/linux_root.py` before using the updated check. Confirm the
+expected hardware renderer and successful device release in the same run. The model draws nothing, so the
 last line is `CLIENT FAIL 1` there: rehearse with `no_monitor.py --programs`, which
 shows these lines. Mesa runs as a Linux program in this test. It shows that the
 driver works, not that programs of anyOS have 3D.

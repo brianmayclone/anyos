@@ -29,6 +29,7 @@ void glShaderSource(unsigned, int, const char *const *, const int *);
 void glCompileShader(unsigned);
 unsigned glCreateProgram(void);
 void glAttachShader(unsigned, unsigned);
+void glBindAttribLocation(unsigned, unsigned, const char *);
 void glLinkProgram(unsigned);
 void glGetProgramiv(unsigned, unsigned, int *);
 void glUseProgram(unsigned);
@@ -63,7 +64,7 @@ int main(void)
 	void *chosen = NULL, *display = eglGetDisplay(NULL);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	NEED("start", eglInitialize(display, &major, &minor));
-	eglBindAPI(0x30A0);
+	NEED("bind OpenGL ES", eglBindAPI(0x30A0));
 	NEED("choose a configuration", eglChooseConfig(display, config, &chosen, 1, &count) && count);
 	void *context = eglCreateContext(display, chosen, NULL, version);
 	NEED("create a context", context);
@@ -85,6 +86,7 @@ int main(void)
 	unsigned program = glCreateProgram();
 	glAttachShader(program, shader(0x8B31, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }"));
 	glAttachShader(program, shader(0x8B30, "precision mediump float; void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }"));
+	glBindAttribLocation(program, 0, "p");
 	glLinkProgram(program);
 	glGetProgramiv(program, 0x8B82, &linked);
 	NEED("link the shaders", linked);
@@ -96,16 +98,22 @@ int main(void)
 	glClear(0x4000);
 	glDrawArrays(4, 0, 3);
 	glFinish();
-	printf("GLES submitted, error %x\n", glGetError());
+	unsigned submit_error = glGetError();
+	printf("GLES submitted, error %x\n", submit_error);
+	if (submit_error)
+		return 2;
 	glReadPixels(0, 0, SIZE, SIZE, 0x1908, 0x1401, picture);
-	int wrong = 0;
+	unsigned read_error = glGetError();
+	int wrong = 0, checked = 0;
 	for (int y = 0; y < SIZE; y++) {
 		for (int x = 0; x < SIZE; x++) {
 			static const unsigned char green[] = {0, 255, 0, 255}, blue[] = {0, 0, 255, 255};
-			if (x + y != SIZE - 1) /* the edge itself may be either */
-				wrong += memcmp(picture[y][x], x + y < SIZE - 1 ? green : blue, 4) != 0;
+			if (x + y == SIZE - 1) /* the edge itself may be either */
+				continue;
+			checked++;
+			wrong += memcmp(picture[y][x], x + y < SIZE - 1 ? green : blue, 4) != 0;
 		}
 	}
-	printf("GLES picture: %d of %d pixels wrong, error %x\n", wrong, SIZE * SIZE, glGetError());
-	return wrong != 0;
+	printf("GLES picture: %d of %d pixels wrong, error %x\n", wrong, checked, read_error);
+	return read_error || wrong || checked != SIZE * (SIZE - 1);
 }

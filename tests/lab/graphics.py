@@ -12,7 +12,7 @@ to rehearse it here. The image has no desktop, so nothing covers the serial log:
     buffers   a program without libraries maps memory, copies it and waits for the card
     desktop   the way from the desktop to the screen, without a monitor: more than 300
               areas of all sizes, and every pixel of the picture is compared
-    programs  Mesa names the card, draws and compares every pixel
+    programs  Mesa names the card and compares 4032 pixels off the triangle edge
 
 A test has passed only when the card was given back, and it has failed only
 after that too. This way no guest is ended while its card works. Each test is a
@@ -40,6 +40,14 @@ NAMED = {"i915": r"Mesa Intel\(R\)", "amdgpu": "AMD", "nouveau": "NV(K|[0-9A-F]+
 BUFFERS = {"i915": "gpu_client.c", "amdgpu": "amd_client.c", "nouveau": "nouveau_client.c"}
 LIMIT = "limit 90"
 PROGRAMS = ["/usr/bin/vulkaninfo --summary", "EGL_PLATFORM=surfaceless /usr/bin/gles"]
+
+
+def program_result(driver, custom=False):
+    pattern = COPIED[driver] + r"[\s\S]*GLES renderer: [^\n]*" + NAMED[driver]
+    if not custom:
+        pattern += (r"[\s\S]*GLES submitted, error 0\b"
+                    r"[\s\S]*GLES picture: 0 of 4032 pixels wrong, error 0\b")
+    return pattern + r"[\s\S]*CLIENT PASS"
 
 
 def commit():
@@ -79,7 +87,7 @@ def main():
             ("desktop", "3", None, [], copied + pictures),
             ("buffers", "p", BUFFERS[args.driver], [], copied + passed),
             ("programs", "p", "run_client.c", [LIMIT, *(args.run or PROGRAMS)],
-             copied + r"[\s\S]*GLES renderer: [^\n]*" + NAMED[args.driver] + passed)):
+             program_result(args.driver, bool(args.run)))):
         with tempfile.TemporaryDirectory(prefix="anyos-lab-", dir=args.output) as work:
             work = Path(work)
             (work / "unload").write_text(wait)
