@@ -72,7 +72,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | M16 | LibreOffice | Store, macOS 26.8.4.1 laut Katalog | ? | – | Offen. |
 | M17 | OBS Studio | Store, OBS Studio 33.0.3 Apple Silicon | – | ? | Offen. |
 | M18 | VS Code | VS Code 1.151.1 Apple Silicon | – | ? | Offen. |
-| M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). |
+| M19 | Thunderbird | Thunderbird 162.0 Universal | ja | – | Surf behält „macOS“ bei und liefert die DMG (#2978). Finder → Systemfreigabe → „Installed“, Status 0. Zwei Einträge „Thunderbird“ und zusätzlich „Thunderbird (Mac)“ im Appmenü (#2952). Die beiden gleichnamigen Einträge nennen keine Plattform (#3028). |
 | M20 | Zotero | Zotero 11.0 Universal | – | ? | Offen. |
 | R002 | Chrome | Chrome | ? | – | Surf, kein Download nach Klick. „Andere Plattformen“ zeigt zweimal „Default label“, die erste Liste enthält nur eine Leerzeile (#2867). |
 | R003 | Firefox | Firefox 162.0.2 Windows x64, Deutsch | ja | – | Surf, SHA-256 unverändert. Finder → Standardinstallation abgeschlossen, automatischen Start abgewählt. Beide Setup-Prozesse Status 0, Schreibtischsymbol sichtbar (#2866). regsvr32 endet mit 3, default-browser-agent mit 2147549183. Start offen (#2889). |
@@ -80,7 +80,7 @@ Die effektive Benutzerkennung der Installer wurde nicht ermittelt.
 | R008 | Python (IDLE) | Python Install Manager 26.5 MSIX | nein | – | Surf, SHA-256 wie bei Python. Nach Finder-Doppelklick meldet anyOS eine nicht lesbare Paketsignatur. appxdeploy endet erneut mit 0x8009200D (#2875). |
 | R009 | Notepad++ | Notepad++ 8.9.9.1 x64 | ? | – | Offen. |
 | R012 | Drive for desktop | DriveFS 135.0.1.0 PE32+ | ? | – | Offen. |
-| R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | SHA-256 unverändert. Finder → lesbare GPL v2 mit Präambel statt leerem Informationsfeld. Keine Ladewarnung mehr (#2880). Vor Fortsetzung abgebrochen. |
+| R013 | Git for Windows (Git GUI) | Git for Windows 2.56.1.2 x64 | ? | – | SHA-256 unverändert. Finder → lesbare GPL v2 mit Präambel statt leerem Informationsfeld. Keine Ladewarnung mehr (#2880). Rechts oben schwarzes Rechteck, Projektadresse unten angeschnitten (#3029). Vor Fortsetzung abgebrochen. |
 | R014 | VLC | VLC für Windows | ? | – | Offen. |
 | R015 | TreeSize Free | TreeSize Free 4.8.1 | ? | – | Offen. |
 | R018 | paint.net | paint.net 5.2.1 x64 | ? | – | Offen. |
@@ -109,7 +109,7 @@ Die Ergebnisse der aktualisierten Alltagsplatte oben bleiben davon getrennt.
 
 | Linux-ID | Programm | Paketversion | Installation | Beleg |
 | --- | --- | --- | --- | --- |
-| L01 | Geany | – | ? | Offen. |
+| L01 | Geany | 1.38-1+b1 | ja | Store → „Open“. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0 (#2873). |
 | L02 | VLC | – | ? | Offen. |
 | L03 | Firefox ESR | – | ? | Offen. |
 | L04 | GIMP | – | ? | Offen. |
