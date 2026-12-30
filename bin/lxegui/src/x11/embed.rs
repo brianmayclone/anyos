@@ -43,6 +43,11 @@ impl Embed {
         self.guests.get(&xid).map(|guest| guest.parent)
     }
 
+    /// Whether an own window can be seen inside that of another connection
+    pub fn shown(&self, xid: u32) -> bool {
+        self.guests.get(&xid).is_some_and(|guest| guest.viewable)
+    }
+
     fn is_empty(&self) -> bool {
         self.guests.is_empty() && self.mirrors.is_empty() && self.watched.is_empty()
     }

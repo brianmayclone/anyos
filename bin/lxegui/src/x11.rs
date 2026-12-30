@@ -1132,7 +1132,8 @@ impl Display {
         let s = self.tree.get(xid)?;
         if s.events & (1 << 15) != 0
             && protocol::map_state(&self.tree, xid) == 2
-            && self.views.keys().any(|&top| self.tree.belongs(xid, top))
+            && (self.views.keys().any(|&top| self.tree.belongs(xid, top))
+                || self.embed.shown(self.tree.outermost(xid)))
         {
             let mut expose = packet(12);
             put32(&mut expose, 4, xid);
