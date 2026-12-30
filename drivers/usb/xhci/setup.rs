@@ -32,6 +32,7 @@ impl New {
     /// control endpoint.
     fn address(host: Host, path: Path, psi: u32, [addr, port]: [u8; 2], silent: bool, packet: u16) -> ResultHC<Self> {
         host.with(|ctrl| {
+            ctrl.collect_disabled()?;
             ctrl.step = "address";
             ctrl.named = Named(None);
             if ctrl.slots.iter().any(|s| s.path == path) { Err("xHCI: unavailable route") } else { Ok(()) }
@@ -56,9 +57,17 @@ impl New {
             packet,
             context,
             question: None,
+            disabling: None,
             endpoints,
         };
         host.with(|ctrl| {
+            // Enable Slot may have reused an ID before its previous owner
+            // returned from the disable wait. Clear the old mapping first.
+            ctrl.collect_disabled()?;
+            if ctrl.slots.iter().any(|s| s.id == id) {
+                ctrl.switch_off("slot ID still in use");
+                return Err(HALTED);
+            }
             ctrl.dcbaa.put64(id as usize * 8, slot.context.0);
             ctrl.slots.push(slot);
             Ok(())

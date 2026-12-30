@@ -20,6 +20,7 @@ mod legacy;
 mod setup;
 mod link;
 mod switch;
+mod retire;
 mod talk;
 pub(super) mod renew;
 mod topology;
@@ -396,6 +397,7 @@ struct Slot {
     packet: u16,
     context: Page,
     question: Option<(question::Question, Page, u32)>,
+    disabling: Option<(commands::Ticket, talk::Wait)>,
     endpoints: [Option<Ring>; 32],
 }
 
@@ -1585,7 +1587,7 @@ fn poll_controller(index: usize, boot: bool) {
         }
         let host = talk::Host::of(&guard, index);
         let ctrl = &mut guard.hosts[index];
-        if ctrl.attend().is_err() {
+        if ctrl.attend().is_err() || ctrl.collect_disabled().is_err() {
             return;
         }
         (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed, ctrl.commands.waiters())

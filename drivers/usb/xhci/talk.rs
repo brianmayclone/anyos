@@ -8,7 +8,7 @@ use super::question::Question;
 use super::*;
 
 /// Linux grants this too, and 4.6.1.2 names it for the end of an abort.
-const COMMAND_MS: u64 = 5000;
+pub(super) const COMMAND_MS: u64 = 5000;
 /// For commands under the lock, which nobody else can use meanwhile
 pub(super) const LOCKED_MS: u32 = 1000;
 /// For one question to a device
@@ -84,6 +84,13 @@ impl Wait {
         // Early in the start the clock may stand still.
         let still = self.rests.get() >= 2_000_000 && now() == self.start;
         still || now().saturating_sub(self.start) >= limit
+    }
+
+    /// Controller-owned deadlines are polled instead of calling rest().
+    /// Keep the early-boot fallback when the timer is not advancing yet.
+    pub(super) fn polled(&self, limit: u64) -> bool {
+        self.rests.set(self.rests.get().saturating_add(1));
+        self.passed(limit)
     }
 
     /// Whether the thread that waited for something never comes back for it: a
@@ -175,22 +182,17 @@ impl Device {
     /// Nobody finds the device from now on. Its memory is free once the
     /// controller confirmed that it is done with it.
     pub(super) fn give_up(self) {
-        let Ok(id) = self.with(|ctrl, idx| {
-            ctrl.slots[idx].addr = 0;
-            Ok(ctrl.slots[idx].id)
-        }) else {
+        if self.with(|ctrl, idx| ctrl.begin_disable(idx)).is_err() {
             return;
-        };
-        let done = self.host.command(TRB_DISABLE_SLOT, u32::from(id) << 24, None);
-        let _ = self.host.with(|ctrl| {
-            if done.is_err() {
-                ctrl.switch_off("Disable Slot failed");
-            } else if let Some(idx) = ctrl.slots.iter().position(|s| s.attachment == self.attachment) {
-                ctrl.dcbaa.put64(id as usize * 8, 0);
-                ctrl.slots.swap_remove(idx);
-            }
-            Ok(())
-        });
+        }
+        let wait = Wait::new();
+        while let Ok(true) = self.host.with(|ctrl| {
+            ctrl.attend()?;
+            ctrl.collect_disabled()?;
+            Ok(ctrl.slots.iter().any(|s| s.attachment == self.attachment))
+        }) {
+            wait.rest();
+        }
     }
 }
 
@@ -283,7 +285,7 @@ impl XhciController {
                 break;
             }
         }
-        let late = self.abort.as_ref().is_some_and(|(_, wait, limit)| wait.passed(*limit));
+        let late = self.abort.as_ref().is_some_and(|(_, wait, limit)| wait.polled(*limit));
         if !stands && !late {
             return;
         }
