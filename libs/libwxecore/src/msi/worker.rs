@@ -1,5 +1,6 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
+mod upgrade;
 use super::scratch::{Scratch, View, PULL};
 use super::staged::cache_name;
 use super::transaction::{check, read, Input, Mode, RECEIPT};
@@ -825,6 +826,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     if check(&drive, 1).is_none() || check(&base, 1).is_none() {
         return Err(FAILED);
     }
+    let mut previous = None;
     let existing = if op != 1 {
         let code = core::str::from_utf8(&bytes).map_err(|_| INVALID)?;
         if !super::product_code(code) {
@@ -843,34 +845,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 None => {}
             }
         }
-        options.values.clear();
-        let mut fields = selected.split(';');
-        let local = fields.next().unwrap_or("");
-        let advertised = fields.next().unwrap_or("");
-        for field in fields {
-            let (id, path) = field.split_once('=').ok_or(FAILED)?;
-            if id == "ALLUSERS" {
-                options.values.insert(id.into(), path.into());
-                continue;
-            }
-            if id == "SourceDir" {
-                options.source = Some(path.into());
-                continue;
-            }
-            if id.starts_with(super::registry::Row::RECEIPT) || field == super::folders::RECEIPT {
-                continue;
-            }
-            options
-                .values
-                .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
-        }
-        if !local.is_empty() {
-            options.values.insert("ADDLOCAL".into(), local.into());
-        }
-        if !advertised.is_empty() {
-            options.values.insert("ADVERTISE".into(), advertised.into());
-        }
-        options.rows = stored_rows(&selected).ok_or(FAILED)?;
+        restore_options(&mut options, &selected)?;
         let existing = (dir, code.to_ascii_uppercase(), selected);
         match data {
             PackageSource::Memory(data) => bytes = data,
@@ -905,7 +880,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 if legacy_stream && db.get("!Binary").is_some_and(|t| !t.is_empty()) {
                     return Err(BAD_PACKAGE);
                 }
-                prepare(terminal, db, options, op, &drive)
+                prepare(terminal, db, options, op, &drive, &mut previous)
             },
         )?;
         if legacy_stream && !package.script.is_empty() {
@@ -916,10 +891,12 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
             len: size,
             read_at: &read,
         };
-        return complete(package, source, op, existing, &drive, line, response);
+        return upgrade::replace(&drive, previous, || {
+            complete(package, source, op, existing, &drive, line, response)
+        });
     }
     let db = super::compound::decode(&bytes).ok_or(BAD_PACKAGE)?;
-    let options = prepare(terminal, &db, options, op, &drive)?;
+    let options = prepare(terminal, &db, options, op, &drive, &mut previous)?;
     let rejected = || {
         if op == 1 && db.contains_key("!CustomAction") {
             if let Some(preview) = super::sequence::with_options(&db, &options) {
@@ -945,19 +922,15 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         let mut package =
             super::plan_with(&db, &options, |_| Some(payload.inputs())).ok_or_else(rejected)?;
         package.files.sort_by(|a, b| payload.order(&a.1).cmp(&payload.order(&b.1)));
-        return complete(package, Input::Memory(&bytes), op, existing, &drive, line, response);
+        return upgrade::replace(&drive, previous, || {
+            complete(package, Input::Memory(&bytes), op, existing, &drive, line, response)
+        });
     }
     let package = super::plan(&db, &options).ok_or_else(rejected)?;
     drop(db);
-    complete(
-        package,
-        Input::Memory(&bytes),
-        op,
-        existing,
-        &drive,
-        line,
-        response,
-    )
+    upgrade::replace(&drive, previous, || {
+        complete(package, Input::Memory(&bytes), op, existing, &drive, line, response)
+    })
 }
 
 // The first three fields of a product version take part in comparisons.
@@ -1067,36 +1040,35 @@ fn search(
     })
 }
 
-// Replacing an installed product is not supported. An absent one needs no work.
-fn related(db: &super::Streams, op: u16, drive: &str) -> Result<(), u32> {
-    let Some(table) = db.get("!Upgrade").filter(|t| op == 1 && !t.is_empty()) else {
-        return Ok(());
-    };
-    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
-    let own = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
-    // Four texts, long attributes and two more texts.
-    let rows = table.len() / 16;
-    if rows > 64 || table.len() != rows * 16 {
-        return Err(BAD_PACKAGE);
-    }
-    let installed = products(drive)?;
-    for row in 0..rows {
-        let text = |col: usize| {
-            super::word(table, 2 * (col * rows + row)).and_then(|i| pool.get(i)).copied()
-        };
-        let id = text(0).filter(|id| super::product_code(id)).ok_or(BAD_PACKAGE)?;
-        let (min, max) = (text(1).ok_or(BAD_PACKAGE)?, text(2).ok_or(BAD_PACKAGE)?);
-        let flags = super::long(table, 8 * rows + 4 * row).ok_or(BAD_PACKAGE)?;
-        for [code, upgrade, found] in &installed {
-            if upgrade.eq_ignore_ascii_case(id)
-                && !code.eq_ignore_ascii_case(own)
-                && upgrade_covers(found, min, max, flags).ok_or(BAD_PACKAGE)?
-            {
-                fs::write(2, b"[wxe-msi] another version of the product is installed\n");
-                return Err(1638);
-            }
+fn restore_options(options: &mut super::options::Options, selected: &str) -> Result<(), u32> {
+    options.values.clear();
+    let mut fields = selected.split(';');
+    let local = fields.next().unwrap_or("");
+    let advertised = fields.next().unwrap_or("");
+    for field in fields {
+        let (id, path) = field.split_once('=').ok_or(FAILED)?;
+        if id == "ALLUSERS" {
+            options.values.insert(id.into(), path.into());
+            continue;
         }
+        if id == "SourceDir" {
+            options.source = Some(path.into());
+            continue;
+        }
+        if id.starts_with(super::registry::Row::RECEIPT) || field == super::folders::RECEIPT {
+            continue;
+        }
+        options
+            .values
+            .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
     }
+    if !local.is_empty() {
+        options.values.insert("ADDLOCAL".into(), local.into());
+    }
+    if !advertised.is_empty() {
+        options.values.insert("ADVERTISE".into(), advertised.into());
+    }
+    options.rows = stored_rows(selected).ok_or(FAILED)?;
     Ok(())
 }
 
@@ -1137,6 +1109,7 @@ fn prepare(
     mut options: super::options::Options,
     op: u16,
     drive: &str,
+    previous: &mut Option<upgrade::Previous>,
 ) -> Result<super::options::Options, u32> {
     if op == 1 {
         let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
@@ -1157,7 +1130,9 @@ fn prepare(
             return Err(1639);
         }
     }
-    related(db, op, drive)?;
+    if op == 1 {
+        *previous = upgrade::related(db, drive, &mut options)?;
+    }
     options.unrelated = true;
     if op == 1 && db.get("!LockPermissions").is_some_and(|t| !t.is_empty()) {
         fs::write(2, b"[wxe-msi] drive C has no access control lists, permissions of folders are not set\n");
@@ -1201,6 +1176,10 @@ fn prepare(
     }
     if db.get("!Binary").is_some_and(|t| !t.is_empty()) {
         run_early(terminal, db, &mut options, op == 1, drive)?;
+    }
+    // A callback after publication can still fail outside both file journals.
+    if previous.is_some() && !terminal.1.is_empty() {
+        return Err(1638);
     }
     options.registry = true;
     options.deferred = true;
@@ -1466,15 +1445,17 @@ fn package_path(directory: &str, code: &str, response: &mut Vec<u8>) -> Result<(
     Ok(())
 }
 
-fn complete<T: super::staged::Source>(
-    mut package: super::Package<T>,
-    source: Input<'_>,
-    op: u16,
-    existing: Option<(String, String, String)>,
-    drive: &str,
-    line: String,
-    response: &mut Vec<u8>,
-) -> Result<(), u32> {
+fn update_value(v: &super::registry::Value, remove: bool, uninstall: bool) -> Option<Option<(u32, Vec<u8>)>> {
+    // A "+" row creates a persistent key. Never delete a possibly pre-existing key.
+    if v.kind == 0 && (remove || uninstall) {
+        return Some(None);
+    }
+    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false)
+        .ok()
+        .map(|previous| previous.filter(|(kind, _)| *kind != 0))
+}
+
+fn selection<T>(package: &super::Package<T>) -> Result<String, u32> {
     let mut selected = String::new();
     if package.features.len() > 1 {
         for (id, active) in &package.features {
@@ -1518,6 +1499,19 @@ fn complete<T: super::staged::Source>(
     if selected.len() - selection > 65536 {
         return Err(BAD_PACKAGE);
     }
+    Ok(selected)
+}
+
+fn complete<T: super::staged::Source>(
+    mut package: super::Package<T>,
+    source: Input<'_>,
+    op: u16,
+    existing: Option<(String, String, String)>,
+    drive: &str,
+    line: String,
+    response: &mut Vec<u8>,
+) -> Result<(), u32> {
+    let selected = selection(&package)?;
     let mut verify = false;
     if let Some((dir, code, stored)) = existing {
         if !package.code.eq_ignore_ascii_case(&code)
@@ -1644,14 +1638,7 @@ fn complete<T: super::staged::Source>(
                     }
                 }
                 let mut update = |v: &super::registry::Value, remove| {
-                    // A "+" row creates a persistent key, never a value. Even
-                    // rollback cannot delete a key that may already have existed.
-                    if v.kind == 0 && (remove || op == 2) {
-                        return Some(None);
-                    }
-                    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false)
-                        .ok()
-                        .map(|previous| previous.filter(|(kind, _)| *kind != 0))
+                    update_value(v, remove, op == 2)
                 };
                 if op == 1 {
                     match font_values(&package.fonts, drive) {
@@ -1710,6 +1697,8 @@ pub(crate) fn run() {
     let mut response = Vec::new();
     let mut terminal = Terminal::default();
     let mut status = request(&mut terminal, &mut response).err().unwrap_or(0);
+    // A cached product may have selected the legacy layout for this request.
+    super::folders::choose(None);
     // Post-finalize failures cannot undo an already committed installation.
     if status == 0 {
         for name in &core::mem::take(&mut terminal.1) {

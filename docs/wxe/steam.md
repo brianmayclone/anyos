@@ -341,8 +341,12 @@ the follow-up changes to WXE. The tests used separate development builds.
   The loader also reports a missing `VCRUNTIME140_1.dll`. The game opens
   `PGCrashCollector.logger.properties`. Opening the relative path
   `log/CrashLog.txt` fails with error 3 (path not found) just before
-  a log4cxx `IOException`. Check the working directory and the presence
-  of the log directory separately from the runtime installation.
+  a log4cxx `IOException`. In a follow-up guest run the 2022 x64 runtime
+  installer returned 1638 with the 2015 runtime installed. Placing the
+  Microsoft `VCRUNTIME140_1.dll` beside the executable let the game open
+  a window even with the log directory missing. It then reported
+  “Could not find any compatible Direct3D devices”. Verify the complete
+  runtime upgrade and Direct3D 9 device selection separately.
 - [iBomber Defense](https://github.com/brianmayclone/anyos/issues/2833).
   The OpenAL installer exited with zero before the loader rejected an
   import of the PE32 program. The earlier message does not identify the DLL.

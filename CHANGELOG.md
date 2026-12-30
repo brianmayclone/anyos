@@ -31,6 +31,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- Windows Installer can replace one older product in a supported MSI upgrade and restore its files and registry values if the upgrade fails (#2832).
 - When an MSI package requests a PE checksum, WXE now checks the file before installing it from an embedded cabinet. A mismatch stops the installation.
 - Windows programs using the WebBrowser control can cancel a navigation error on a local page or open a replacement page without the old error taking over (#2215).
 - 64-bit Visual C++ libraries can allocate, resize and free memory through the C runtime’s `_malloc_base`, `_calloc_base`, `_realloc_base` and `_free_base` functions.

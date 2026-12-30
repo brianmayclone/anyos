@@ -73,6 +73,7 @@ mod fs {
     }
 
     thread_local! {
+        pub static FAIL_PAYLOAD: std::cell::Cell<Option<&'static [u8]>> = const { std::cell::Cell::new(None) };
         pub static FAIL_WRITES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         pub static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
@@ -80,6 +81,11 @@ mod fs {
         if fd == 1 {
             OUTPUT.with(|pipe| pipe.borrow_mut().extend_from_slice(bytes));
             return bytes.len() as u32;
+        }
+        // Fail once during publication, after validation and staging.
+        if FAIL_PAYLOAD.with(|fail| fail.get() == Some(bytes)) {
+            FAIL_PAYLOAD.set(None);
+            return super::host::write(fd, &bytes[..bytes.len() / 2]);
         }
         if FAIL_WRITES.with(|fail| {
             let n = fail.get();
@@ -1485,3 +1491,6 @@ mod windows_msi_phases;
 
 #[path = "windows_msi_media.rs"]
 mod windows_msi_media;
+
+#[path = "windows_msi_upgrade.rs"]
+mod windows_msi_upgrade;
