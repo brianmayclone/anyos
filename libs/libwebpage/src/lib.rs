@@ -23,3 +23,24 @@ pub use libwebview::js::{ScriptRequest, ScriptResponse};
 /// One HTTP hop. The launcher checks permission on every call.
 pub type Broker = fn(&ScriptRequest) -> Option<ScriptResponse>;
 pub use picture::{bytes, Canvas};
+
+/// Draw a small page once, so that everything that is only loaded when it is
+/// needed is there. For a service that gives up its access afterwards. False if
+/// nothing was drawn.
+pub fn prepare() -> bool {
+    struct Nowhere;
+    impl Canvas for Nowhere {
+        fn write(&mut self, _: usize, _: &[u32]) {}
+    }
+    let mut page = page::Page::new(&libwebwire::Open { width: 64, height: 64, scale: 1000, background: u32::MAX });
+    page.load(include_str!("prepare.html"), "", false, None);
+    let mut reports = alloc::vec::Vec::new();
+    page.step(16, &mut reports);
+    for report in core::mem::take(&mut reports) {
+        if let libwebwire::Report::Memory(memory) = report {
+            page.share(memory.memory, alloc::boxed::Box::new(Nowhere));
+        }
+    }
+    page.step(16, &mut reports);
+    reports.iter().any(|report| matches!(report, libwebwire::Report::Picture(_)))
+}

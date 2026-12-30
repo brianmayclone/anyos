@@ -13,6 +13,7 @@ const MOST_MEMORY: usize = 64 << 20;
 pub struct Connection {
     greeted: bool,
     broker: Option<crate::Broker>,
+    text_only: bool,
     pages: BTreeMap<u32, Page>,
 }
 
@@ -29,6 +30,11 @@ impl Connection {
     /// Only the embedding process can supply this callback, never a client frame.
     pub fn with_broker(broker: crate::Broker) -> Self {
         Self { broker: Some(broker), ..Self::default() }
+    }
+
+    /// Nothing that the other side sends can run a script, whatever it asks for.
+    pub fn text_only() -> Self {
+        Self { text_only: true, ..Self::default() }
     }
 
     /// An error ends the connection.
@@ -48,6 +54,10 @@ impl Connection {
             out.push(answer(Unsupported {}.into()));
             return Ok(());
         };
+        if self.text_only && matches!(request, Request::LoadText(_) | Request::RunScript(_)) {
+            out.push(answer(Unsupported {}.into()));
+            return Ok(());
+        }
         if let Request::Open(open) = &request {
             if self.pages.contains_key(&frame.view) || self.pages.len() >= MOST_VIEWS || !sizes(open.width, open.height) {
                 return Err(Broken);

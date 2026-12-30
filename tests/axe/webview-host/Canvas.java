@@ -6,4 +6,8 @@ public class Canvas {
         pixel = b.pixel;
         top = y;
     }
+    public int save() { return 0; }
+    public void restore() {}
+    public void translate(float x, float y) {}
+    public void scale(float x, float y) {}
 }

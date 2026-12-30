@@ -2,6 +2,7 @@ package org.anyos.axe;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.system.Os;
@@ -23,7 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
-/** One offline test page. Wire format in libs/libwebwire/include/webwire.h. */
+/** One page, drawn by a service of anyOS. Wire format in libs/libwebwire/include/webwire.h. */
 public final class WebPage {
     private static final int LIMIT = 1 << 20;
     private static final int HELLO = 1, OPEN = 2, LOAD = 4, RESIZE = 5,
@@ -31,7 +32,20 @@ public final class WebPage {
     private static final int WELCOME = 1, STATE = 2, MEMORY = 3, PICTURE = 4, RESULT = 5,
             UNSUPPORTED = 6, NAVIGATION = 7;
     private static final int WATCH_TASK = 2;
+    /** What the owner of a page hears besides what the page itself tells. */
+    public interface Owner {
+        /** Runs on the main thread. The queue of a view waits until the view is in a window. */
+        void post(Runnable work);
+        /** Nobody answers. */
+        void waiting();
+        /** The page is gone although nobody closed it. */
+        void lost();
+    }
     private final WebView view;
+    private final Owner owner;
+    /** Pixels of Android for one of the page. */
+    private final float density;
+    private final String service;
     private final ValueCallback<String> navigation;
     private final ValueCallback<String> titleChanged;
     private final ValueCallback<Integer> progressChanged;
@@ -58,13 +72,18 @@ public final class WebPage {
     public String url() { return document.url; }
     public String title() { return document.title; }
     public int progress() { return document.progress; }
+    /** In pixels of the page, and of Android. */
     public int contentHeight() { return document.contentHeight; }
+    public int height() { return large(document.contentHeight); }
+    private int large(int length) { return Math.round(length * density); }
+    private int small(int length) { return Math.round(length / density); }
     // UI thread only. The high half of the wire's u32 tasks identifies static loads.
     private int reportedY = -1;
     private int staticTask;
     private Document previous;
     private Bitmap deferred;
     private Bitmap image;
+    private Paint smooth;
     private int task = WATCH_TASK;
     // Only the reader touches the shared buffers.
     private FileDescriptor fd;
@@ -74,9 +93,25 @@ public final class WebPage {
         return System.getenv("AXE_WEB") != null;
     }
 
+    /** For text of the app only, without scripts. */
+    public static boolean showsText() { return System.getenv("AXE_WEB_TEXT") != null; }
+
     public WebPage(WebView view, ValueCallback<String> navigation, ValueCallback<String> titleChanged,
                    ValueCallback<Integer> progressChanged, ValueCallback<Integer> scrollChanged,
                    ValueCallback<String> finished) {
+        this(view, navigation, titleChanged, progressChanged, scrollChanged, finished, new Owner() {
+            @Override public void post(Runnable work) { view.post(work); }
+            @Override public void waiting() {}
+            @Override public void lost() {}
+        }, "AXE_WEB", 1, -1);
+    }
+
+    public WebPage(WebView view, ValueCallback<String> navigation, ValueCallback<String> titleChanged,
+                   ValueCallback<Integer> progressChanged, ValueCallback<Integer> scrollChanged,
+                   ValueCallback<String> finished, Owner owner, String service, float density, int background) {
+        this.owner = owner;
+        this.service = System.getenv(service);
+        this.density = density;
         this.navigation = navigation;
         this.titleChanged = titleChanged;
         this.progressChanged = progressChanged;
@@ -95,13 +130,13 @@ public final class WebPage {
                 fail(e);
             }
         });
-        send(frame(OPEN, 0, 1, 1, 1000, -1));
+        send(frame(OPEN, 0, 1, 1, 1000, background));
         send(frame(WATCH_NAVIGATION, WATCH_TASK, 1));
     }
 
-    // The launcher starts both siblings without waiting for the listener.
+    // The launcher does not wait for the service either.
     private boolean connect() throws IOException, InterruptedException {
-        LocalSocketAddress address = new LocalSocketAddress(System.getenv("AXE_WEB"),
+        LocalSocketAddress address = new LocalSocketAddress(service,
                 LocalSocketAddress.Namespace.ABSTRACT);
         for (int attempt = 0; !closed; attempt++) {
             LocalSocket next = new LocalSocket();
@@ -109,7 +144,9 @@ public final class WebPage {
                 next.connect(address);
             } catch (IOException e) {
                 next.close();
-                if (attempt >= 100) throw e;
+                if (attempt >= 200) throw e;
+                // The service may just have ended with its last page.
+                if (attempt % 10 == 0) owner.waiting();
                 Thread.sleep(50);
                 continue;
             }
@@ -179,7 +216,9 @@ public final class WebPage {
         }
     }
 
-    public void resize(int w, int h) { send(frame(RESIZE, 0, w, h, 1000)); }
+    public void resize(int w, int h) {
+        send(frame(RESIZE, 0, Math.max(1, small(w)), Math.max(1, small(h)), 1000));
+    }
     public void load(String text, String base, String mime, boolean scripts) {
         // Older services reject LoadStatic. Never retry it as executable HTML.
         int id = scripts ? 0 : (staticTask - 1) | Integer.MIN_VALUE;
@@ -199,12 +238,22 @@ public final class WebPage {
     }
     public void draw(Canvas canvas) {
         // Surf has already scrolled this viewport. Cancel Android's canvas offset.
-        if (image != null) canvas.drawBitmap(image, 0, view.getScrollY(), null);
+        if (image == null) return;
+        if (density == 1) {
+            canvas.drawBitmap(image, 0, view.getScrollY(), null);
+            return;
+        }
+        if (smooth == null) smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
+        canvas.save();
+        canvas.translate(0, view.getScrollY());
+        canvas.scale(density, density);
+        canvas.drawBitmap(image, 0, 0, smooth);
+        canvas.restore();
     }
 
     public int verticalOffset(int viewportHeight) {
         if (closed || viewportHeight <= 0) return 0;
-        return Math.max(0, Math.min(document.scrollY, document.contentHeight - viewportHeight));
+        return Math.max(0, Math.min(large(document.scrollY), height() - viewportHeight));
     }
 
     // The delegate also receives Android's notification for a Surf STATE.
@@ -212,22 +261,23 @@ public final class WebPage {
     public int scrollTo(int y, int viewportHeight) {
         if (closed || viewportHeight <= 0) return 0;
         if (reportedY >= 0 && y == reportedY) return y;
-        int target = Math.max(0, Math.min(y, document.contentHeight - viewportHeight));
+        int target = Math.max(0, Math.min(y, height() - viewportHeight));
         // A nested scroll invalidates the previous echo. A listener may
         // return to the original value before the outer notification runs.
         if (reportedY >= 0) reportedY = target;
         if (target != verticalOffset(viewportHeight)) {
-            send(frame(SCROLL, 0, 0, target, 0));
-            document.scrollY = target;
+            document.scrollY = small(target);
+            send(frame(SCROLL, 0, 0, document.scrollY, 0));
         }
         return target;
     }
 
-    // At scale 1000 a viewport step and the wire offset use the same units.
+    // In pixels of the page.
     public boolean pageScroll(boolean down, boolean edge, int viewportHeight) {
-        if (closed || viewportHeight <= 0 || document.contentHeight <= viewportHeight) return false;
+        if (closed || viewportHeight <= 0 || height() <= viewportHeight) return false;
+        viewportHeight = small(viewportHeight);
         int bottom = document.contentHeight - viewportHeight;
-        int offset = verticalOffset(viewportHeight);
+        int offset = Math.max(0, Math.min(document.scrollY, bottom));
         if (down ? offset >= bottom : offset <= 0) return false;
         int y = edge ? (down ? bottom : 0) : (down ? viewportHeight : -viewportHeight);
         send(frame(SCROLL, 0, 0, y, edge ? 0 : 1));
@@ -240,7 +290,7 @@ public final class WebPage {
 
     public boolean scroll(MotionEvent event) {
         if (closed || event.getActionMasked() != MotionEvent.ACTION_SCROLL) return false;
-        float factor = ViewConfiguration.get(view.getContext()).getScaledVerticalScrollFactor();
+        float factor = ViewConfiguration.get(view.getContext()).getScaledVerticalScrollFactor() / density;
         int dy = Math.round(-event.getAxisValue(MotionEvent.AXIS_VSCROLL) * factor);
         if (dy == 0) return false;
         send(frame(SCROLL, 0, 0, dy, 1));
@@ -256,7 +306,7 @@ public final class WebPage {
             case MotionEvent.ACTION_CANCEL: action = 3; break;
             default: return false;
         }
-        int x = (int)(event.getX() * 1000), y = (int)(event.getY() * 1000);
+        int x = (int) (event.getX() * 1000 / density), y = (int) (event.getY() * 1000 / density);
         int time = (int) event.getEventTime();
         if (action == 1) send(frame(POINTER, 0, 0, 0, x, y, time));
         send(frame(POINTER, 0, action, 0, x, y, time));
@@ -267,7 +317,7 @@ public final class WebPage {
         if (task == Integer.MAX_VALUE) task = WATCH_TASK;
         byte[] bytes = frame(SCRIPT, ++task, script);
         if (closed || bytes == null) {
-            if (callback != null) view.post(() -> callback.onReceiveValue("null"));
+            if (callback != null) owner.post(() -> callback.onReceiveValue("null"));
             return;
         }
         if (callback != null) pending.put(task, callback);
@@ -297,7 +347,7 @@ public final class WebPage {
         input.readFully(head.array());
         // Invalidate queued UI work on load. The wire has no document ID
         // for older reports whose headers have not yet reached this reader.
-        Document owner = document;
+        Document loaded = document;
         int length = head.getInt(), kind = head.getShort(), flags = head.getShort();
         if (length < 0 || length > LIMIT || head.getInt() != 1 || greeting != (kind == WELCOME)
                 || flags != (kind == WELCOME || kind == RESULT || kind == UNSUPPORTED ? 1 : 0))
@@ -314,8 +364,8 @@ public final class WebPage {
                 if (id != 0 || b.remaining() != 4 || (b.getInt() & ~1) != 0)
                     throw new IOException("Invalid navigation report");
                 // History replacement is not an HTTP redirect.
-                view.post(() -> {
-                    if (!closed && owner == document) navigation.onReceiveValue(address);
+                owner.post(() -> {
+                    if (!closed && loaded == document) navigation.onReceiveValue(address);
                 });
                 break;
             }
@@ -325,7 +375,7 @@ public final class WebPage {
                 // Only this request failed. Keep the service alive even if this
                 // is its last client. Only the app can request another load.
                 Log.w("AXE", "AXE_WEB_UNSUPPORTED LoadStatic");
-                view.post(() -> {
+                owner.post(() -> {
                     if (closed || id != staticTask || previous == null) return;
                     // The service kept the old page. Never replay queued links.
                     document.url = previous.url;
@@ -353,10 +403,10 @@ public final class WebPage {
                 int scrollY = b.getInt(b.limit() - 12);
                 int height = b.getInt(b.limit() - 4);
                 if (height < 0) throw new IOException("Invalid web content height");
-                view.post(() -> {
-                    if (closed || owner != document || !address.equals(owner.url)) return;
-                    owner.contentHeight = height;
-                    owner.scrollY = scrollY;
+                owner.post(() -> {
+                    if (closed || loaded != document || !address.equals(loaded.url)) return;
+                    loaded.contentHeight = height;
+                    loaded.scrollY = scrollY;
                     reportedY = verticalOffset(view.getHeight());
                     try {
                         scrollChanged.onReceiveValue(reportedY);
@@ -364,28 +414,28 @@ public final class WebPage {
                         reportedY = -1;
                     }
                     // An app scroll listener can replace the document synchronously.
-                    if (closed || owner != document) return;
-                    boolean changed = !title.equals(owner.title);
-                    owner.title = title;
+                    if (closed || loaded != document) return;
+                    boolean changed = !title.equals(loaded.title);
+                    loaded.title = title;
                     // Report completion only at 1000 thousandths.
                     int percent = progress / 10;
-                    if (owner.progress != percent) {
-                        owner.progress = percent;
+                    if (loaded.progress != percent) {
+                        loaded.progress = percent;
                         progressChanged.onReceiveValue(percent);
                     }
                     // A client may load another document or destroy the view here.
-                    if (changed && !closed && owner == document) titleChanged.onReceiveValue(title);
+                    if (changed && !closed && loaded == document) titleChanged.onReceiveValue(title);
                     // Open also reports about:blank before any load request.
-                    if (!closed && owner == document && !owner.completed && progress == 1000
+                    if (!closed && loaded == document && !loaded.completed && progress == 1000
                             && !"about:blank".equalsIgnoreCase(address) && !address.isEmpty()) {
-                        owner.completed = true;
+                        loaded.completed = true;
                         finished.onReceiveValue(address);
                     }
                 });
                 break;
             }
             case MEMORY: memory(b); break;
-            case PICTURE: picture(b.getInt(), b.getInt(), owner); break;
+            case PICTURE: picture(b.getInt(), b.getInt(), loaded); break;
             case RESULT:
                 String value = text(b);
                 String result = text(b).isEmpty() ? value : "null";
@@ -393,7 +443,7 @@ public final class WebPage {
                 // of a completed request and enqueueing its result.
                 synchronized (this) {
                     ValueCallback<String> callback = pending.remove(id);
-                    if (callback != null) view.post(() -> callback.onReceiveValue(result));
+                    if (callback != null) owner.post(() -> callback.onReceiveValue(result));
                 }
                 break;
             default: throw new IOException("Unsupported web report " + kind);
@@ -423,7 +473,7 @@ public final class WebPage {
         if (Os.fstat(fd).st_size < 2L * stride * height) throw new IOException("Short web memory");
     }
 
-    private void picture(int memory, int slot, Document owner) throws Exception {
+    private void picture(int memory, int slot, Document loaded) throws Exception {
         if (fd == null || memory != number || slot < 0 || slot > 1)
             throw new IOException("Unexpected web picture");
         int size = stride * height;
@@ -436,14 +486,14 @@ public final class WebPage {
         int[] pixels = new int[size / 4];
         bytes.asIntBuffer().get(pixels);
         Bitmap copy = Bitmap.createBitmap(pixels, 0, stride / 4, width, height, Bitmap.Config.ARGB_8888);
-        view.post(() -> {
+        owner.post(() -> {
             if (closed) return;
-            if (owner == document) {
+            if (loaded == document) {
                 // A picture has no task ID and cannot confirm a load.
                 deferred = null;
                 image = copy;
                 view.invalidate();
-            } else if (owner == previous) {
+            } else if (loaded == previous) {
                 deferred = copy;
             }
             // Even a discarded picture occupies a slot until acknowledged.
@@ -452,8 +502,10 @@ public final class WebPage {
     }
 
     private void fail(Exception e) {
-        if (!closed) Log.w("AXE", "Web page disconnected", e);
+        boolean ended = !closed;
+        if (ended) Log.w("AXE", "Web page disconnected", e);
         close();
+        if (ended) owner.post(owner::lost);
     }
 
     public synchronized void close() {
@@ -462,7 +514,7 @@ public final class WebPage {
         writer.shutdown();
         try { if (socket != null) socket.close(); } catch (IOException ignored) {}
         for (ValueCallback<String> callback : pending.values()) {
-            view.post(() -> callback.onReceiveValue("null"));
+            owner.post(() -> callback.onReceiveValue("null"));
         }
         pending.clear();
     }

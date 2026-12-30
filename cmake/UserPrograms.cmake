@@ -461,7 +461,7 @@ if(ANYOS_ARCH STREQUAL "arm64")
   # surf/libhttp TLS now pure Rust (libtls), but libhttp .so build is x86_64-only for now
   list(APPEND _WS_EXCLUDES "--exclude;surf")
 endif()
-option(ANYOS_WEB_VIEW "Include the service that shows web pages for other systems' programs (work in progress)" OFF)
+option(ANYOS_WEB_VIEW "Include the service that shows web pages for other systems' programs" ON)
 if(NOT ANYOS_WEB_VIEW)
   list(APPEND _WS_EXCLUDES "--exclude;webview")
 endif()

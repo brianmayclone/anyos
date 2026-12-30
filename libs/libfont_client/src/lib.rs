@@ -140,6 +140,15 @@ pub fn set_subpixel(enabled: bool) {
     (lib().font_set_subpixel)(if enabled { 1 } else { 0 });
 }
 
+/// Load every font of the system now instead of when a text first needs it, for
+/// a program that gives up its access to them. After `init`.
+pub fn load_all() {
+    // As many as `FONT_FILENAMES` in libfont names.
+    for id in 0..8 {
+        line_height(id, 16);
+    }
+}
+
 // ═══════════════════════════════════════════════════════════
 // Host mode: call libfont via extern "C" (linked by the final binary)
 // ═══════════════════════════════════════════════════════════

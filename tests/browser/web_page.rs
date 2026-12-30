@@ -871,3 +871,55 @@ fn template_base_does_not_redirect_import_map_targets() {
         <base href="/visible/"><script type=importmap>{"imports":{"part":"./part.js"}}</script>"#);
     assert_eq!(view.mapped_module(page, page, "part").as_deref(), Some("https://example.test/visible/part.js"));
 }
+
+/// Before the service gives up its access, it has drawn with everything once.
+#[test]
+fn a_service_prepares_itself_by_drawing() {
+    assert!(libwebpage::prepare());
+}
+
+/// A page of text has links too. Following one needs no script.
+#[test]
+fn links_work_without_scripts() {
+    let mut program = Program::new();
+    program.ask(WatchNavigation { enabled: true }).unwrap();
+    program.ask(LoadStatic {
+        text: "<body style='margin:0'><a href='b' onclick='document.title=1' style='display:block;height:40px'><b>Link</b></a>
+            <a href='player://time/5' style='display:block;height:40px'>1:00</a>
+            <a href='JavaScript:alert(1)' style='display:block;height:40px'>No</a>
+            <a href='file:///etc/passwd' style='display:block;height:40px'>No</a>
+            <p style='height:900px'>Text".into(),
+        base: "https://example.test/a".into(),
+        mime: "text/html".into(),
+    }).unwrap();
+    program.settle();
+    let mut release = |program: &mut Program, y: i32, end: i32| {
+        for (action, y) in [(1, y), (2, end)] {
+            program.ask(Pointer { action, button: 0, x: 10_000, y: y * 1000, time: 5 }).unwrap();
+        }
+        program.navigation().into_iter().map(|n| n.address).collect::<Vec<_>>()
+    };
+    assert_eq!(release(&mut program, 10, 12), ["https://example.test/b"]);
+    assert!(release(&mut program, 10, 30).is_empty(), "dragged");
+    assert_eq!(release(&mut program, 50, 50), ["player://time/5"]);
+    assert!(release(&mut program, 95, 95).is_empty(), "script");
+    program.ask(Scroll { x: 0, y: 80, relative: false }).unwrap();
+    assert!(release(&mut program, 50, 50).is_empty(), "file");
+    assert!(release(&mut program, 95, 95).is_empty(), "text");
+    assert!(release(&mut program, 95, 50).is_empty(), "began outside");
+}
+
+/// The service for texts runs no script, not even in the empty first page.
+#[test]
+fn a_service_for_texts_refuses_scripts() {
+    let mut program = Program::open(Connection::text_only());
+    let refused = |reports: Vec<Report>| assert!(matches!(reports[..], [Report::Unsupported(_)]), "{reports:?}");
+    refused(program.ask(RunScript { source: "document.title = 'Ran'".into() }).unwrap());
+    let page = "<title>Text</title><script>document.title = 'Ran'</script>";
+    program.ask(LoadStatic { text: page.into(), base: String::new(), mime: String::new() }).unwrap();
+    assert_eq!(last_state(&program.settle()).title, "Text");
+    refused(program.ask(LoadText { text: page.into(), base: String::new(), mime: String::new() }).unwrap());
+    refused(program.ask(RunScript { source: "1".into() }).unwrap());
+    program.ask(LoadStatic { text: "<title>Next</title>".into(), base: String::new(), mime: String::new() }).unwrap();
+    assert_eq!(last_state(&program.settle()).title, "Next");
+}

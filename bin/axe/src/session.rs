@@ -24,6 +24,7 @@ mod layout;
 mod notice;
 mod picture;
 mod protocol;
+mod texts;
 mod web;
 
 pub use describe::{describe, Accepted, Description};
@@ -86,6 +87,7 @@ struct State {
     awake: awake::Awake,
     closing: bool,
     gone: bool,
+    texts: texts::Texts,
     wishes: Vec<Wish>,
     folders: Folders,
 }
@@ -171,6 +173,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             a.awake.want(core::str::from_utf8(data).ok()?.parse().ok()?);
             awake::tick();
         }
+        message::WEB_TEXT => a.texts.want(),
         message::SHAPE => reshape(data == b"wide"),
         message::PICK if a.wishes.len() < 4 => {
             let flags = word(data, 1)?;
@@ -404,6 +407,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         if libaxe::messages() == Some(true) { " +MESSAGES=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
+    let texts = texts::Texts::new(&mut args);
     let _web = web::Service::start(&mut args, online, installed.as_ref());
     crate::own::prepare(package);
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
@@ -445,6 +449,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             awake: awake::Awake::new(),
             closing: false,
             gone: false,
+            texts,
             wishes: Vec::new(),
             folders: Folders::of(package),
         });

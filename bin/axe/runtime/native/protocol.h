@@ -23,6 +23,7 @@ enum {
   AXE_CAMERA = 20,  // "1": the app wants pictures of the camera, "0": no longer. The user is asked first.
   AXE_WAKE = 21,    // only from the services that all apps share: a message waits for this closed app.
   AXE_OWN_FILES = 23,  // comes with a connection for the files of one process, see shared.cpp.
+  AXE_WEB_TEXT = 24,  // the app has a text to show and waits for the service that draws it.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };

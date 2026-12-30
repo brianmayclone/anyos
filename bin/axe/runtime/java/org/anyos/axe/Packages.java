@@ -164,7 +164,7 @@ final class Packages {
             features.put(n, 0);
         if (new File(WEBVIEW_FILE).exists() || (WebPage.available() && org.anyos.axe.web.Provider.install()))
             features.put("android.software.webview", 0);
-        else org.anyos.axe.web.Missing.announce();
+        else org.anyos.axe.web.Missing.announce(() -> Host.send(Host.WEB_TEXT, "1"));
         features.put("android.hardware.vulkan.version", 0x403000);
         features.put("android.hardware.vulkan.level", 1);
         features.put("android.hardware.vulkan.compute", 0);

@@ -20,7 +20,12 @@ pub struct Page {
     /// Something may look different.
     dirty: bool,
     told: Option<State>,
+    /// Without scripts: the link under the pressed button, and where it is.
+    pressed: Option<(usize, i32, i32)>,
 }
+
+/// Further than this from the press, a release is no click.
+const STILL: i32 = 8;
 
 /// Pictures for one size of the page.
 struct Shown {
@@ -54,12 +59,13 @@ impl Page {
         view.set_base_background(open.background);
         view.set_url("about:blank");
         view.set_html("");
-        Self { view, scripts: true, watching: false, navigation: None, size: (open.width, open.height), shown: None, memories: 0, drawn: Vec::new(), dirty: true, told: None }
+        Self { view, scripts: true, watching: false, navigation: None, size: (open.width, open.height), shown: None, memories: 0, drawn: Vec::new(), dirty: true, told: None, pressed: None }
     }
 
     pub fn load(&mut self, text: &str, base: &str, scripts: bool, broker: Option<crate::Broker>) {
         // Reset the runtime too. Timers and listeners belong to the old document.
         self.navigation = None;
+        self.pressed = None;
         self.view.navigate_clear();
         self.scripts = scripts;
         self.view.set_url(if base.is_empty() { "about:blank" } else { base });
@@ -114,8 +120,14 @@ impl Page {
         let page = self.view.current_url();
         let base = self.view.dom().and_then(|dom| dom.base_url(page));
         let address = libwebview::js::resolve_from_base(base.as_deref().unwrap_or(page), url.trim());
-        let (scheme, _) = address.split_once("://")?;
-        if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        let (scheme, _) = address.split_once(':')?;
+        let web = ["https", "http"].iter().any(|known| scheme.eq_ignore_ascii_case(known)) && address[scheme.len()..].starts_with("://");
+        // Text of an app may link to places in the app, or to a mail address.
+        let own = !self.scripts
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            && !["javascript", "data", "blob", "file", "about"].iter().any(|no| scheme.eq_ignore_ascii_case(no));
+        if !(web || own)
             || address.len() > libwebwire::LONGEST - 8
         {
             return None;
@@ -138,10 +150,10 @@ impl Page {
     }
 
     pub fn pointer(&mut self, event: &Pointer) {
-        if !self.scripts {
-            return;
-        }
         let (x, y, scroll) = (event.x / 1000, event.y / 1000, self.view.offscreen_scroll());
+        if !self.scripts {
+            return self.follow(event, x, y, scroll);
+        }
         self.dirty = true;
         match (event.action, event.button) {
             (0, _) => {
@@ -170,6 +182,25 @@ impl Page {
             _ => {}
         }
         self.script_navigation();
+    }
+
+    /// Only looks where the pointer is, so nothing of the page can run.
+    fn follow(&mut self, event: &Pointer, x: i32, y: i32, scroll: i32) {
+        let link = |page: &Self| page.view.hit_test_node_viewport(x, y, scroll).filter(|&id| page.view.link_url_for_node(id).is_some());
+        match (event.action, event.button) {
+            (1, 0) => self.pressed = link(self).map(|id| (id, x, y + scroll)),
+            (2, 0) => {
+                let Some((id, from_x, from_y)) = self.pressed.take() else { return };
+                let near = (x - from_x).abs() <= STILL && (y + scroll - from_y).abs() <= STILL;
+                if near && self.watching && link(self).is_some() && self.view.link_download_for_node(id).is_none() {
+                    if let Some(nav) = self.view.link_url_for_node(id).and_then(|url| self.destination(url, false)) {
+                        self.navigation = Some(nav);
+                    }
+                }
+            }
+            (3, _) => self.pressed = None,
+            _ => {}
+        }
     }
 
     pub fn scroll(&mut self, scroll: &Scroll) {

@@ -4440,6 +4440,7 @@ name = "webview"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libfont_client",
  "libwebpage",
  "libwebwire",
 ]

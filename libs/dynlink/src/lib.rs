@@ -78,7 +78,8 @@ pub fn log_missing_init_symbol(path: &str, sym: &str) {
 /// ELF header and .dynamic section from mapped memory to set up symbol lookup.
 pub fn dl_open(path: &str) -> Option<DlHandle> {
     let base = anyos_std::dll::dll_load(path) as u64;
-    if base == 0 {
+    // All ones: the program may not load anything (any more).
+    if base == 0 || base == u32::MAX as u64 {
         anyos_std::println!("[dynlink] dl_open failed: {}", path);
         return None;
     }
@@ -289,8 +290,11 @@ macro_rules! dll_exports {
             unsafe { LIB.as_ref().expect(concat!(stringify!($name), " not loaded")) }
         }
 
-        /// Load the shared library and resolve all symbols. Call once at program start.
+        /// Load the shared library and resolve all symbols, if that has not been done.
         pub fn init() -> bool {
+            if unsafe { (*core::ptr::addr_of!(LIB)).is_some() } {
+                return true;
+            }
             let handle = match $crate::dl_open($path) {
                 Some(h) => h,
                 None => {
@@ -351,8 +355,11 @@ macro_rules! dll_exports {
             unsafe { LIB.as_ref().expect(concat!(stringify!($name), " not loaded")) }
         }
 
-        /// Load the shared library and resolve all symbols. Call once at program start.
+        /// Load the shared library and resolve all symbols, if that has not been done.
         pub fn init() -> bool {
+            if unsafe { (*core::ptr::addr_of!(LIB)).is_some() } {
+                return true;
+            }
             let handle = match $crate::dl_open($path) {
                 Some(h) => h,
                 None => {
