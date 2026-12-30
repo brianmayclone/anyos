@@ -14,43 +14,7 @@ static uint32_t call(uint64_t nr, uint64_t a, uint64_t b, uint64_t c) {
     return nr;
 }
 
-/* 0 when all bytes arrived as they were sent */
-static int fetch(char file, uint32_t bytes) {
-    struct {
-        unsigned char host[4];
-        uint16_t port, pad;
-        uint32_t timeout;
-    } dest = {{10, 0, 2, 2}, SERVER_PORT, 0, 3000};
-    uint32_t sock = call(SYS_TCP_CONNECT, (uintptr_t)&dest, 0, 0);
-    if (sock == UINT32_MAX)
-        return 1;
-    char req[] = "GET /0 HTTP/1.1\r\nHost: 10.0.2.2\r\nConnection: close\r\n\r\n";
-    req[5] = file;
-    int status = call(SYS_TCP_SEND, sock, (uintptr_t)req, sizeof(req) - 1) == sizeof(req) - 1 ? 0 : 2;
-    uint32_t pos = 0, header = 0;
-    int data = 0;
-    while (!status && (!data || pos < bytes)) {
-        static uint8_t buf[16384];
-        uint32_t n = call(SYS_TCP_RECV, sock, (uintptr_t)buf, sizeof buf);
-        if (!n || n > sizeof buf) {
-            status = 3;
-            break;
-        }
-        for (uint32_t i = 0; i < n; i++) {
-            if (!data) {
-                header = (header << 8) | buf[i];
-                data = header == 0x0d0a0d0a;
-            } else if (pos >= bytes || buf[i] != (uint8_t)(pos * 37 ^ (pos >> 8) ^ (pos >> 16))) {
-                status = 4;
-                break;
-            } else {
-                pos++;
-            }
-        }
-    }
-    call(SYS_TCP_CLOSE, sock, 0, 0);
-    return status;
-}
+#include "probe_fetch.h"
 
 static void report(uint32_t round, uint32_t seconds, int error) {
     char row[] = "SOAK round=0000 pause=000 err=0\n";
@@ -64,7 +28,8 @@ static void report(uint32_t round, uint32_t seconds, int error) {
 
 __attribute__((noreturn, used)) static void start(void) {
     static const uint32_t pauses[] = {5, 65, 20, 130};
-    uint32_t begin = call(SYS_UPTIME_MS, 0, 0, 0), failed = 0;
+    int first_error = 0;
+    uint32_t begin = call(SYS_UPTIME_MS, 0, 0, 0);
     for (uint32_t round = 0; call(SYS_UPTIME_MS, 0, 0, 0) - begin < SECONDS * 1000u; round++) {
         uint32_t pause = pauses[round % 4];
         /* The first attempt after the pause counts. */
@@ -73,11 +38,13 @@ __attribute__((noreturn, used)) static void start(void) {
             error = fetch('s', 64);
         for (int i = 0; i < 8 && !error; i++)
             error = fetch('b', 4 * 1024 * 1024);
+        if (!first_error)
+            first_error = error;
         report(round, pause, error);
-        failed |= error;
         call(SYS_SLEEP, pause * 1000, 0, 0);
     }
-    report(9999, 0, failed || fetch('s', 64));
+    int last = fetch('s', 64);
+    report(9999, 0, last ? last : first_error);
     call(SYS_EXIT, 0, 0, 0);
     __builtin_unreachable();
 }

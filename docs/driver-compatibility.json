@@ -3075,11 +3075,13 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Full response and retry checks after receiver termination are host-tested only. Revision 20h or later. DHCP, link events, downloads and programs that end while they receive in a guest. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/network/rtl8139cp/mod.rs",
     "evidence": [
       "tests/drivers/pci_lan.py",
       "tests/network/download.py",
+      "tests/network/probe_fetch_test.c",
+      "tests/network/test_ended_receiver.py",
       "tests/network/ended_receiver.py"
     ],
     "basis": "anyos",
@@ -3246,7 +3248,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.",
+    "scope": "Full response and retry checks after receiver termination are host-tested only. Loads and checks files over the emulated 82576 in a VM, also for 15 minutes with pauses of up to 130 seconds, and goes on when programs end while they receive. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver. The emulated 82576 works again after it was pulled out of its slot and put back.",
     "source": "drivers/network/igc.rs",
     "evidence": [
       "tests/network/replug.py",
@@ -3254,6 +3256,8 @@
       "tests/drivers/ethernet.rs",
       "tests/network/download.py",
       "tests/network/soak.py",
+      "tests/network/probe_fetch_test.c",
+      "tests/network/test_ended_receiver.py",
       "tests/network/ended_receiver.py",
       "tests/network/ethernet_dma.rs"
     ],
