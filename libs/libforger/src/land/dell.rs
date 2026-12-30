@@ -22,10 +22,9 @@ pub(super) fn soft(seed: u32, [x, z]: [i32; 2], height: &dyn Fn(i32, i32) -> i32
         return false;
     }
     let open = |at| down(at, FLAT);
-    // What is left between smooth ones alone is no way in either.
     let entrance = |at| open(at) && !cleft(at, &open) && !closed(seed, at, height);
-    let alone = || ![[1, 0], [0, 1], [-1, 0], [0, -1]].into_iter().any(|[a, b]| entrance([x + a, z + b]));
-    !entrance([x, z]) || alone() || small([x, z], &open, &|at| down(at, DEEP))
+    // What is left between smooth ones is a way in only where it is wide.
+    !entrance([x, z]) || cleft([x, z], &entrance) || small([x, z], &open, &|at| down(at, DEEP))
 }
 
 /// Whether nobody gets from the bottom of the hole below the land beside it.
