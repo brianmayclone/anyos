@@ -236,7 +236,7 @@ this round. The other seven apps ran from staged APKs.
 | InterTune | 0.13.7 | x86-64 | ✓ | **?** Finished the introduction and loaded the start page with pictures. No song was played. |
 | Jami | 20261208-01 | x86-64 | ✓ | **?** Opened the page to create an account. No account was created. |
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
-| Joplin | 3.7.14 | x86-64 | ✓ | **✓** Wrote a note, the list shows it. The first start takes about ten seconds. |
+| Joplin | 3.7.14 | x86-64 | ✓ | **✗** Installed from the Store on 0.6.9436 with a personal administrator account. The welcome notebook opened with network and audio disabled. Choosing **+** and **New note** [closed the app](https://github.com/brianmayclone/anyos/issues/2901) before typing because WebView was unavailable. An earlier build showed a newly written note in the list. |
 | Jotdown | 3.7.0-FOSS | none | ✓ | **✓** Added a PDF from the folder of the user, it is on the shelf with its first page. |
 | Just (Video) Player | 0.217 | ARM64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Installed the APK and opened an Open Camera MP4 from Downloads. The picture moved and the capture contained its 1 kHz tone. The player declined an audio-only M4A. Seeking required dragging the slider in an earlier test. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the HTTPS download failed before installation. Playback could not be retested. |
 | Just Delete Me | 3.6 | ARM64 | ✓ | **?** Showed its list of websites. No link was opened. |

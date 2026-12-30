@@ -634,7 +634,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Element Classic 1.6.62](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and the sign-in page. No sign-in. |
 | [LibreOffice Viewer 26.2.7.3](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Showed a text document that was opened from Finder. |
 | [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Went through the introduction and opened two web pages. |
-| [Joplin 3.7.14](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, the list shows it. The first start takes about ten seconds. |
+| [Joplin 3.7.14](axe/apps.md) | Android · AXE | ✓ | ✗ | Installed from the Store on 0.6.9436 with a personal administrator account. The welcome notebook opened with network and audio disabled. Choosing **+** and **New note** [closed the app](https://github.com/brianmayclone/anyos/issues/2901) before typing because WebView was unavailable. An earlier build showed a newly written note in the list. |
 | [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a place and showed its weather and the forecast, also after a restart. |
 | [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
 | [Tusky 33.1](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
