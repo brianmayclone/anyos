@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Plug an xHCI controller into a running Q35 guest twice, using the same PCIe slot.
+
+    python3 tests/drivers/pci_usb.py --build build/common-base/clean \
+        --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf --output build/pci-usb
+
+Use --inventory-only for a kernel that detects the PCI function without starting xHCI.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/compat"))
+from common_base import DISK, overlay
+from linux_gui import boot, parser
+from overlay_files import inject_esp_kernel
+from run import check, guest_diagnostics
+
+PLUG = rb"PCI: 1b36:000d plugged in at ([0-9a-f]{2}:00\.0)"
+RUNNING = rb"xHCI: controller running"
+KEYBOARD = rb"\[USB-HID\] registered Keyboard \(addr=(\d+), [^\n]*Xhci\)"
+REMOVED = rb"PCI: 1b36:000d removed"
+
+
+def machine(command):
+    # Native PCIe hot-plug with an empty slot and a firmware-reserved BAR window.
+    return command + [
+        "-machine", "q35", "-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
+        "-device", "pcie-root-port,id=socket0,addr=7.0,chassis=1,slot=1,mem-reserve=8M",
+        "-fw_cfg", "name=opt/org.anyos/verbose,string=1",
+    ]
+
+
+def change(guest, command, marker):
+    guest.offset = guest.log.stat().st_size
+    reply = guest.send(command)
+    check(b"Error:" not in reply, f"{command} failed: {reply[-300:]!r}")
+    return re.search(marker, guest.wait(marker, 15))
+
+
+def remove_boot_controller(guest):
+    log = guest.log.read_bytes()
+    check(RUNNING in log and b"xHCI USB Controller" in log, "no boot controller")
+    change(guest, "device_del bootusb", REMOVED)
+    guest.wait(rb"HAL: unregistered PCI [0-9a-f]{2}:00\.0 \(xHCI USB Controller\)", 15)
+    time.sleep(2)
+    check(b"bootusb" not in guest.send("info pci"), "boot controller still attached")
+    print("PASS boot controller removed", flush=True)
+
+
+def exercise(guest, inventory_only):
+    start = guest.log.stat().st_size
+    addresses = []
+    for cycle in range(2):
+        controller, keyboard = f"hc{cycle}", f"kbd{cycle}"
+        plugged = change(guest, f"device_add qemu-xhci,id={controller},bus=socket0,addr=0.0", PLUG)
+        addresses.append(plugged[1])
+        if not inventory_only:
+            guest.wait(RUNNING, 15)
+            device = change(guest, f"device_add usb-kbd,id={keyboard},bus={controller}.0,port=1", KEYBOARD)
+            gone = rb"USB: removed device " + device[1] + rb" \(port "
+            if cycle:
+                change(guest, f"device_del {keyboard}", gone)
+        change(guest, f"device_del {controller}", REMOVED)
+        if not inventory_only:
+            if not cycle:
+                guest.wait(gone, 15)
+            guest.wait(rb"HAL: unregistered PCI " + re.escape(plugged[1]) + rb" \(xHCI USB Controller\)", 15)
+        # The guest prints removal before switching off the port. Allow the
+        # one-second slot worker to sample its empty state before reinsertion.
+        time.sleep(2)
+        check(controller.encode() not in guest.send("info pci"), "PCI controller still attached")
+        print(f"PASS cycle {cycle + 1} at {plugged[1].decode()}", flush=True)
+
+    log = guest.log.read_bytes()
+    errors = guest_diagnostics(log)
+    check(not errors, f"Guest diagnostics: {errors}")
+    events = log[start:]
+    check(addresses[0] == addresses[1] and re.findall(PLUG, events) == addresses, "unexpected PCI arrivals")
+    check(events.count(REMOVED) == 2, "unexpected PCI removals")
+    expected = 0 if inventory_only else 2
+    check(events.count(RUNNING) == expected, "unexpected xHCI starts")
+    check(len(re.findall(KEYBOARD, events)) == expected, "unexpected keyboard registrations")
+
+
+def main():
+    cli = parser()
+    cli.description = __doc__
+    cli.set_defaults(build=ROOT / "build/common-base/clean")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--boot-controller", action="store_true", help="remove a controller present at boot first")
+    mode.add_argument("--inventory-only", action="store_true", help="expect PCI detection without a USB driver")
+    args = cli.parse_args()
+    if not args.kernel or args.image or args.host_gpu:
+        cli.error("provide --kernel with a clean base and standard graphics")
+    base = args.build.resolve(strict=True)
+    manifest = json.loads((base / "manifest.json").read_text())
+    check(manifest["flavor"] == "clean", "a clean baseline is required")
+    print("Baseline", manifest["commit"], flush=True)
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Codex Drivers/PCIe USB hotplug")
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    args.adjust_qemu = machine
+    if args.boot_controller:
+        args.adjust_qemu = lambda cmd: machine(cmd) + [
+            "-device", "qemu-xhci,id=bootusb,bus=socket0,addr=0.0"]
+    with tempfile.TemporaryDirectory(dir=args.output) as work:
+        disk, flat = Path(work) / "vm.qcow2", Path(work) / "kernel.bin"
+        subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+        overlay(base, disk, [(flat, "/System/kernel.bin")])
+        inject_esp_kernel(base / DISK, disk, flat)
+        with boot(args, disk, fresh=True, cpus=2) as guest:
+            if args.boot_controller:
+                remove_boot_controller(guest)
+            exercise(guest, args.inventory_only)
+    print("PASS PCI inventory only" if args.inventory_only else "PASS PCI xHCI and USB keyboard hotplug")
+
+
+if __name__ == "__main__":
+    main()

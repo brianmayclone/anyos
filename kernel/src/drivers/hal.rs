@@ -272,11 +272,22 @@ pub(crate) fn pci_driver_name(pci: &PciDevice) -> Option<String> {
 /// Remove a worker-owned PCI binding after the worker stops serving it.
 #[cfg(target_arch = "x86_64")]
 pub fn unregister_pci_binding(pci: &PciDevice) {
+    unregister_pci(pci, |d| d.path.is_empty());
+}
+
+/// A controller enumerated at boot may have a DevFS path.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn unregister_pci_bus(pci: &PciDevice) {
+    unregister_pci(pci, |d| matches!(d.driver.driver_type(), DriverType::Bus));
+}
+
+#[cfg(target_arch = "x86_64")]
+fn unregister_pci(pci: &PciDevice, matches: impl Fn(&HalDevice) -> bool) {
     let removed = {
         let mut hal = HAL.lock();
         hal.as_mut().and_then(|registry| {
             let index = registry.devices.iter().position(|device| {
-                device.path.is_empty() && device.pci.as_ref().is_some_and(|bound| {
+                matches(device) && device.pci.as_ref().is_some_and(|bound| {
                     (bound.bus, bound.device, bound.function, bound.vendor_id, bound.device_id)
                         == (pci.bus, pci.device, pci.function, pci.vendor_id, pci.device_id)
                 })
@@ -285,6 +296,9 @@ pub fn unregister_pci_binding(pci: &PciDevice) {
         })
     };
     if let Some(device) = removed {
+        if !device.path.is_empty() {
+            crate::fs::vfs::refresh_devfs();
+        }
         crate::serial_verbose_println!(
             "  HAL: unregistered PCI {:02x}:{:02x}.{} ({})",
             pci.bus, pci.device, pci.function, device.driver.name()

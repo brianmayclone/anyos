@@ -7,7 +7,7 @@ use crate::{
     drivers::{
         hal, nt,
         pci::{self, config_access, PciDevice},
-        pci_drivers,
+        pci_drivers, usb,
     },
     sync::spinlock::Spinlock,
     task::scheduler,
@@ -202,7 +202,7 @@ fn added(slot: &Slot) {
         bind(&p);
     }
 }
-/// Built-in network drivers first, then the driver packages
+/// Built-in network and USB drivers first, then the driver packages
 fn bind(p: &PciDevice) {
     if p.class_code == 2 && !nt::claims(p) {
         if let Some(driver) = pci_drivers::probe_exact(p) {
@@ -210,12 +210,15 @@ fn bind(p: &PciDevice) {
             return;
         }
     }
+    if p.class_code == 0x0c && !nt::claims(p) && usb::xhci::hotplug::change(p, true) {
+        return;
+    }
     nt::plugged(p);
 }
 fn removed(slot: &Slot) {
     for p in pci::devices().into_iter().filter(|p| p.bus == slot.bus) {
         crate::serial_println!("PCI: {:04x}:{:04x} removed", p.vendor_id, p.device_id);
-        if !nt::unplugged(&p) {
+        if !nt::unplugged(&p) && !usb::xhci::hotplug::change(&p, false) {
             crate::drivers::network::unplug_wired((p.bus, p.device, p.function));
             drop(hal::take_pci_driver(&p));
         }

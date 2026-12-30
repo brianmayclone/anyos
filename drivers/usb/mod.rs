@@ -427,6 +427,7 @@ pub extern "C" fn poll_thread() {
             crate::drivers::bluetooth::usb_transport::poll();
         }
         if ports {
+            xhci::hotplug::service();
             poll_all_controllers();
         }
         if classes || ports {

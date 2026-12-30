@@ -19,6 +19,7 @@ pub(super) fn bring_back() {
 }
 
 fn restart(which: impl Fn(&XhciController) -> bool) {
+    let _topology = hotplug::TOPOLOGY.lock();
     let found: Vec<_> = XHCI_CTRL.lock().hosts.iter().enumerate()
         .filter(|(_, c)| which(c))
         .map(|(i, c)| (i, c.base, c.op_base, c.rt_base, c.db_base, c.n_ports, c.ctx_size, c.streams, c.bdf))

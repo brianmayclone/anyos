@@ -14,6 +14,8 @@ pub(crate) mod microphone;
 mod commands;
 mod endpoint;
 mod held;
+pub(crate) mod hotplug;
+mod port_range;
 mod poll;
 mod question;
 pub(crate) mod recover;
@@ -1347,8 +1349,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         bar0 & !0xF
     };
 
-    if phys_base == 0 {
-        crate::serial_verbose_println!("  xHCI: BAR0 is zero, cannot initialize");
+    if phys_base == 0 || !matches!(bar0 & 7, 0 | 4) {
+        crate::serial_verbose_println!("  xHCI: invalid BAR0, cannot initialize");
         return false;
     }
 
@@ -1360,8 +1362,9 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     // PCI probes are serialized during boot. A repeated HAL probe must
     // never reset an active controller with live DMA contexts.
-    if XHCI_CTRL.lock().hosts.iter().any(|c| c.bar == phys_base) {
-        return true;
+    let bdf = [pci.bus, pci.device, pci.function];
+    if let Some(old) = XHCI_CTRL.lock().hosts.iter().find(|c| c.bar == phys_base || c.bdf == bdf) {
+        return old.bar == phys_base && old.bdf == bdf;
     }
     // Enable bus mastering + memory space
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
@@ -1369,11 +1372,11 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     // A fixed address here previously replaced the LAPIC mapping, so
     // starting the first AP failed as soon as an xHCI device was present.
-    let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(phys_base), XHCI_MMIO_PAGES) else {
+    let Some(mmio_base) = hotplug::mapping(phys_base) else {
         crate::serial_println!("  xHCI: MMIO allocation failed");
         return false;
     };
-    let mmio_base = mmio.as_u64();
+
     let cap_header = rd32(mmio_base, CAP_CAPLENGTH);
     let caplength = cap_header & 0xff;
     let hciversion = cap_header >> 16;
@@ -1425,11 +1428,14 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     // Reserve controller-local root numbers without changing the root
     // index written to the hardware slot context.
-    let port_base = XHCI_CTRL.lock().hosts.iter().map(|c| c.n_ports as usize).sum::<usize>();
-    if port_base + n_ports.min(32) as usize > 128 {
+    let available = {
+        let guard = XHCI_CTRL.lock();
+        port_range::reserve(guard.hosts.iter().map(|c| (c.port_base, c.n_ports)), n_ports.min(32))
+    };
+    let Some(port_base) = available else {
         crate::serial_println!("  xHCI: root port registry full");
         return false;
-    }
+    };
 
     if !reset(op_base) {
         return false;
@@ -1456,7 +1462,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     ctrl.super_speed = super_speed_ports(mmio_base, hccparams1);
     ctrl.bar = phys_base;
     ctrl.bdf = [pci.bus, pci.device, pci.function];
-    ctrl.port_base = port_base as u8;
+    ctrl.port_base = port_base;
     let index = {
         let mut registry = XHCI_CTRL.lock();
         registry.hosts.push(ctrl);

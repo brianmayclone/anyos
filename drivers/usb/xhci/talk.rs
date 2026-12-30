@@ -17,19 +17,19 @@ const ANSWER_MS: u64 = 1000;
 /// A controller as it was when the work began
 #[derive(Clone, Copy)]
 pub(super) struct Host {
-    index: usize,
     generation: u64,
 }
 
 impl Host {
     pub(super) fn of(registry: &Controllers, index: usize) -> Self {
-        Self { index, generation: registry.hosts[index].generation }
+        Self { generation: registry.hosts[index].generation }
     }
 
     pub(super) fn with<R>(self, action: impl FnOnce(&mut XhciController) -> ResultHC<R>) -> ResultHC<R> {
         let mut guard = XHCI_CTRL.lock();
-        let ctrl = &mut guard.hosts[self.index];
-        if ctrl.halted || ctrl.generation != self.generation {
+        // PCI removal can move another host into the former vector slot.
+        let ctrl = guard.hosts.iter_mut().find(|c| c.generation == self.generation).ok_or(HALTED)?;
+        if ctrl.halted {
             return Err(HALTED);
         }
         action(ctrl)
