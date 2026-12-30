@@ -116,6 +116,17 @@ static U __stdcall close_on_font(U h, U msg, U w, U l) {
 void mainCRTStartup(void) {
     U instance = GetModuleHandleW(0);
     if (!instance) ExitProcess(1);
+    static _Alignas(4) uint16_t legacy[] = {
+        0x40, 0x80c8, 0, 0, 1, 0, 0, 120, 80, 0, 0, 0, 12,
+        'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0, 0, // DWORD padding
+        0, 0x5001, 0, 0, 8, 8, 40, 16, 42,
+        0xffff, 0x80, 'O', 'K', 0, 0,
+    };
+    // Before the first window, dialog layout has no window font host.
+    U first = CreateDialogIndirectParamW(instance, legacy, 0, empty_proc, 0);
+    int first_button[4], first_frame[4];
+    if (!first || !GetClientRect(first, first_frame) ||
+        !GetClientRect(GetDlgItem(first, 42), first_button) || !DestroyWindow(first)) ExitProcess(120);
     U heap = GetProcessHeap();
     uint16_t *short_data = HeapAlloc(heap, 0, 16);
     if (!short_data) ExitProcess(2);
@@ -164,12 +175,7 @@ void mainCRTStartup(void) {
         if (state != 3 || IsWindow(h) || IsWindow(child)) ExitProcess(base + 8);
         if (!!IsWindow(owner) != (base == 50)) ExitProcess(base + 9);
     }
-    static _Alignas(4) uint16_t legacy[] = {
-        0x40, 0x80c8, 0, 0, 1, 0, 0, 120, 80, 0, 0, 0, 8,
-        'M','S',' ','S','a','n','s',' ','S','e','r','i','f',0, 0, // DWORD padding
-        0, 0x5001, 0, 0, 8, 8, 40, 16, 42,
-        0xffff, 0x80, 'O', 'K', 0, 0,
-    };
+    legacy[12] = 8;
     U h = CreateDialogIndirectParamW(instance, legacy, 0, empty_proc, 0);
     // Keep both dialogs alive. Changing the template for the second must
     // leave the first dialog's base units and button dimensions intact.
@@ -194,7 +200,12 @@ void mainCRTStartup(void) {
     if (!measure || !SelectObject(measure, large_font) ||
         !GetTextExtentPoint32W(measure, alphabet, 52, extent) || !DeleteDC(measure)) ExitProcess(119);
     int base_x = (extent[0] / 26 + 1) / 2;
-    if (big[2] != 10 * base_x || big[3] != 2 * extent[1]) ExitProcess(extent[0] * 1000 + extent[1]);
+    if (big[2] != 10 * base_x || big[3] != 2 * extent[1]) ExitProcess(121);
+    int frame[4];
+    if (!GetClientRect(large, frame) || frame[2] != 30 * base_x || frame[3] != 10 * extent[1])
+        ExitProcess(122);
+    if (first_button[2] != big[2] || first_button[3] != big[3]) ExitProcess(123);
+    if (first_frame[2] != frame[2] || first_frame[3] != frame[3]) ExitProcess(124);
     if (small_font == large_font) ExitProcess(87);
     LogFontW info;
     if (!DestroyWindow(large)) ExitProcess(80);
