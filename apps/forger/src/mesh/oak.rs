@@ -49,7 +49,7 @@ pub fn grown(world: &World, [x, y, z]: [i32; 3]) -> bool {
 /// trees have a flatter top, others stand a little taller on one side.
 fn habit(seed: u32) -> V3 {
     let spread = unit(seed, 0) - 0.5;
-    [1.0 + 0.18 * spread, 1.0 - 0.21 * spread, 0.37 * (unit(seed, 24) - 0.5)]
+    [1.0 + 0.32 * spread, 1.0 - 0.34 * spread, 0.37 * (unit(seed, 24) - 0.5)]
 }
 
 /// All trees whose trunk is in this chunk.
@@ -100,7 +100,8 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
     let seed = hash(x, y, z);
     let [spread, height, lean] = habit(seed);
     let origin = at.map(|a| a as f32 + 0.5);
-    let hue = 0.75 + 0.21 * unit(seed, 12);
+    let hue = 0.69 + 0.31 * unit(seed, 12);
+    let tone = 0.60 + 0.10 * unit(seed, 16);
     let bloom = !far && world.in_flower(x, z);
     // Rotate successive boughs away from one another. Each one forks
     // around its own centre rather than filling a shared spherical shell.
@@ -177,7 +178,7 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
                     side,
                     outward,
                     key,
-                    false,
+                    tone,
                     light,
                 );
             }

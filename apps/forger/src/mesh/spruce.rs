@@ -109,6 +109,22 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         }
         foliage::wood(out, start, centre, 0.067, 0.040);
     }
+    let tone = 0.39 + 0.10 * unit(tree, 24);
+    let light = 0.85 + 0.32 * unit(tree, 8);
+    if tip {
+        // One upright leader, above the shorter and wider last whorl.
+        // Its folded core stays pointed in shadows and at a distance.
+        let foot = sub(centre, [0., 0.34, 0.]);
+        let axis = [0.09 * (unit(tree, 0) - 0.5), 1.13 + 0.25 * unit(tree, 16), 0.];
+        for i in 0..3 {
+            let (s, c) = sin_cos(i as f32 * (2. * PI / 3.) + unit(tree, 0));
+            let side = [-s, 0., c];
+            foliage::fold(out, foot, axis, scale(side, 0.115), block::NEEDLES, light * 0.68);
+            if !far {
+                foliage::spray(&mut cards.main, foot, axis, scale(side, 0.24), [c, 0.5, s], seed.wrapping_add(i), tone, light);
+            }
+        }
+    }
     for i in 0..SIDES {
         if narrow || shoot && !tip {
             reach[i] = reach[i].max(extent(world, [x, y - 1, z], RING[i]) * 0.74);
@@ -127,14 +143,15 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         if span == 0. {
             continue;
         }
-        let long = if tip { 0.25 + 0.46 * unit(own, 12) } else { span * (0.78 + 0.12 * unit(tree, 0) + 0.1 * unit(own, 12)) };
+        let long = if tip { 0.25 + 0.46 * unit(own, 12) } else { span * (0.70 + 0.23 * unit(tree, 0) + 0.1 * unit(own, 12)) };
         let turn = (unit(seed, 0) - 0.5) * 0.46 + (unit(own, 0) - 0.5) * 0.22;
         let (dz, dx) = sin_cos(i as f32 * PI * 0.25 + turn);
         let side = [-dz, 0., dx];
-        let droop = if tip { 1.38 - long * 1.35 } else { 0.40 * (unit(own, 8) - 0.5) - 0.068 * long };
+        let droop = if tip { 1.04 - long * 1.21 } else { 0.40 * (unit(own, 8) - 0.5) - 0.068 * long };
         let axis = [dx * long, droop, dz * long];
-        let root = add(if tip { sub(centre, [0., 0.56, 0.]) } else { centre }, [0., (unit(own, 24) - 0.5) * 0.66, 0.]);
-        let light = 0.95 + 0.17 * unit(tree, 8) + 0.14 * unit(own, 16);
+        let root =
+            add(if tip { sub(centre, [0., 0.48, 0.]) } else { centre }, [0., (unit(own, 24) - 0.5) * if tip { 0.24 } else { 0.66 }, 0.]);
+        let light = light + 0.14 * unit(own, 16);
         let width = (0.105 * long).clamp(0.10, 0.29);
         if !far {
             foliage::wood(out, root, add(root, scale(axis, 0.67)), 0.036, 0.);
@@ -145,6 +162,17 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
         if far {
             foliage::fold(out, root, axis, scale(side, -width * 1.95), block::NEEDLES, light);
             continue;
+        }
+        // A pair of forked shoulders fills the wedge between spokes.
+        // Stagger the attachment points so adjacent layers cast different shadows.
+        if long > 1.0 {
+            for sign in [-1., 1.] {
+                let t = if sign < 0. { 0.25 } else { 0.43 };
+                let start = add(root, scale(axis, t + 0.14 * unit(own, 12)));
+                let fan = add(scale(axis, 0.24), scale(side, sign * width * 2.45));
+                let spread = scale(normalize(cross(fan, [0., 1., 0.])), width * 0.84);
+                foliage::fold(out, start, sub(fan, [0., 0.22, 0.]), spread, block::NEEDLES, light * 0.50);
+            }
         }
         let count = if cfg!(target_family = "wasm") { 4 } else { 6 };
         for j in 0..count {
@@ -158,11 +186,17 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
                 let sign = if j % 2 == 0 { -1. } else { 1. };
                 // Coarse detail keeps both ends of the branch.
                 let part = [0.0, 3.0, 2.0, 1.0][(j - 2) as usize];
-                let t = 0.08 + 0.81 * (part + unit(key, 0)) * 0.25;
-                let hang = if tip { -0.78 } else { -0.63 - 0.62 * unit(key, 8) };
-                let along = add(scale(axis, 0.19), add(scale(side, width * sign * 1.35), [0., hang, 0.]));
+                let t = 0.17 + 0.69 * (part + unit(key, 0)) * 0.25;
+                let hang = if tip { -0.78 } else { -0.49 - 0.66 * unit(key, 8) };
+                let along = add(scale(axis, 0.19), add(scale(side, width * sign * if tip { 1.35 } else { 2.35 }), [0., hang, 0.]));
                 let across = scale(normalize(cross(along, add(scale(side, sign), outward))), 0.33 + 0.17 * unit(key, 16));
-                (add(root, scale(axis, t)), along, across)
+                let start = add(root, scale(axis, t));
+                // Overlap the needles along the bough instead of
+                // extending the shadow mesh beyond the ends of the cards.
+                if !tip && j < 4 {
+                    foliage::fold(out, start, scale(along, 0.73), scale(across, 0.42), block::NEEDLES, light * 0.47);
+                }
+                (start, along, across)
             };
             foliage::spray(
                 if j < 4 { &mut cards.main } else { &mut cards.close },
@@ -171,7 +205,7 @@ fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i3
                 across,
                 normalize(outward),
                 key,
-                true,
+                tone,
                 light,
             );
         }
@@ -201,4 +235,31 @@ fn isolated_diagonal_survives_a_cut() {
     world.set_block(9, 80, 8, block::NEEDLES);
     world.set_block(10, 80, 8, block::NEEDLES);
     assert!(grown(&world, [10, 80, 9]));
+}
+
+#[test]
+fn a_single_leader_rises_above_the_last_whorl() {
+    use crate::world::Chunk;
+    let mut world = World::new(1);
+    let mut chunk = Chunk::new();
+    chunk.set(8, 79, 8, block::GRASS);
+    for y in 80..88 {
+        chunk.set(8, y, 8, block::WOOD_LOG);
+    }
+    for y in 88..90 {
+        chunk.set(8, y, 8, block::NEEDLES);
+    }
+    world.chunks.insert((0, 0), chunk);
+    for far in [false, true] {
+        let (mut out, mut cards) = (Vec::new(), foliage::Sprays::default());
+        layer(&mut out, &mut cards, &world, [8, 89, 8], far);
+        let mut high = 0.0f32;
+        for v in [&out, &cards.main, &cards.close].into_iter().flat_map(|m| m.chunks_exact(super::FLOATS_PER_VERTEX)) {
+            high = high.max(v[1]);
+            if v[1] > 90.15 {
+                assert!(length([v[0] - 8.5, 0., v[2] - 8.5]) < 0.38);
+            }
+        }
+        assert!(high > 90.25, "leader ends at {high}");
+    }
 }

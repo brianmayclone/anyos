@@ -150,6 +150,8 @@ void main() {
     if (twig.a < cut + (grain - 0.5) * 0.16 || grain < uThinning) discard;
     vec3 pigment = twig.rgb * twig.rgb;
     float leaf = clamp((twig.g - twig.r) * 6.0, 0.0, 1.0);
+    float tint = (vSurface.y - (vSurface.y > 0.5 ? 0.65 : 0.44)) * 3.8;
+    pigment *= vec3(1.0 + tint, 1.0, 1.0 - tint);
     float luma = dot(pigment, vec3(0.3, 0.6, 0.1));
     pigment = mix(pigment, vec3(luma), 0.22);
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;

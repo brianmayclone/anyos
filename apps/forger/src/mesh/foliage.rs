@@ -160,9 +160,10 @@ pub(super) struct Sprays {
 
 /// The tree is lit as a rounded mass, with a second curve around each
 /// twig. Negative U keeps the existing wind and distant terrain morph.
-pub(super) fn spray(out: &mut Vec<f32>, a: V3, along: V3, side: V3, normal: V3, seed: u32, pine: bool, light: f32) {
+pub(super) fn spray(out: &mut Vec<f32>, a: V3, along: V3, side: V3, normal: V3, seed: u32, tone: f32, light: f32) {
     let u = (seed & 1) as f32 * 0.5;
-    let v = if pine { 0.5 } else { 0. };
+    // The two tone bands share the wind attribute and select the atlas row.
+    let v = if tone < 0.5 { 0.5 } else { 0. };
     let n = scale(normal, 0.9);
     let s = normalize(side);
     let tip = normalize(along);
@@ -174,7 +175,7 @@ pub(super) fn spray(out: &mut Vec<f32>, a: V3, along: V3, side: V3, normal: V3, 
     });
     for i in [0, 1, 2, 0, 2, 3] {
         let (p, n, uv, l) = verts[i];
-        push_vertex(out, p, uv, l, n, if pine { 0.45 } else { 0.65 });
+        push_vertex(out, p, uv, l, n, tone);
     }
 }
 

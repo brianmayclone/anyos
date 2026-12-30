@@ -155,10 +155,10 @@ impl Twig<'_> {
                     _ => self.vary() * 0.75,
                 };
                 let (across, ahead) = sin_cos(angle * (1.0 - 0.74 * t * t));
-                let reach = (32.0 + self.vary() * 8.0) * (1.0 - 0.25 * t) * if rank == 2 { 0.72 } else { 1.0 };
+                let reach = (28.0 + self.vary() * 7.0) * (1.0 - 0.25 * t) * if rank == 2 { 0.72 } else { 1.0 };
                 let tip = [x + reach * (c * ahead - s * across), y + reach * (s * ahead + c * across + (t - 0.5) * bend * 4.0)];
                 let base = tint + self.vary() * 15.0 + 13.0 * t + 6.0 * rank as f32;
-                let radius = 1.35 + self.vary() * 0.34;
+                let radius = 1.02 + self.vary() * 0.26;
                 self.stroke([x, y], tip, radius, |p, side| {
                     let light = base + p * 26.0 + side * 4.0;
                     let edge = radius * (1.0 - p * p * 0.85) - side.abs();
