@@ -21,7 +21,7 @@ pub use download::{download, valid_installer};
 #[cfg(feature = "installation")]
 mod install;
 #[cfg(feature = "installation")]
-pub use install::{install, installed, installed_products, remove};
+pub use install::{install, installed, installed_entries, installed_products, remove};
 
 /// Microsoft IDs start with XP or 9. Bundled WinGet IDs always contain a dot.
 /// Use source and ID for identity, never the translated display name.

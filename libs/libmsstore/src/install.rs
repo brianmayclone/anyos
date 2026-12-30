@@ -145,17 +145,26 @@ fn current() -> Vec<Receipt> {
     records
 }
 
+fn entries() -> impl Iterator<Item = (Product, String)> {
+    current().into_iter().map(|r| (r.product, r.menu.bundle))
+}
+
+/// Return offline product snapshots paired with their native launchers.
+/// Use this on a worker when both are needed, so discovery runs only once.
+pub fn installed_entries() -> Vec<(Product, String)> {
+    entries().collect()
+}
+
 /// Product ID, installed version and native application bundle.
 pub fn installed() -> Vec<(String, String, String)> {
-    current()
-        .into_iter()
-        .map(|r| (r.product.id, r.product.version, r.menu.bundle))
+    entries()
+        .map(|(product, bundle)| (product.id, product.version, bundle))
         .collect()
 }
 
 /// Offline snapshots. A stale receipt alone never makes an app installed.
 pub fn installed_products() -> Vec<Product> {
-    current().into_iter().map(|r| r.product).collect()
+    entries().map(|(product, _)| product).collect()
 }
 
 fn gone(r: &Receipt, now: &[discover::Entry]) -> bool {
