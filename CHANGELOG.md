@@ -79,6 +79,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Linux programs
 
+- Linux desktop programs can open a local window when Internet access is switched off (#2903).
 - Linux programs can use `openat2` for ordinary files on x86-64 and i386. Unsupported path restrictions still return `ENOSYS` (#2435).
 - You can start a detached `tmux` session and read its output from another client. When a Terminal tab closes, programs that received its terminal descriptor can detect the hangup.
 - Linux programs can tell an open pipe from a closed descriptor when they ask for terminal settings.
