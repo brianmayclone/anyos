@@ -46,7 +46,7 @@ pub struct Foliage {
 }
 
 /// How far a chunk is from the eye.
-fn far((cx, cz): (i32, i32), eye: V3) -> f32 {
+pub fn far((cx, cz): (i32, i32), eye: V3) -> f32 {
     let off = |c: i32, v: f32| ((c * 16) as f32 - v).max(v - (c * 16 + 16) as f32).max(0.0);
     let (x, z) = (off(cx, eye[0]), off(cz, eye[2]));
     crate::math::sqrt(x * x + z * z)

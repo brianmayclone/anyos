@@ -98,7 +98,7 @@ impl Renderer {
         gl::disable(gl::GL_BLEND);
 
         gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
-        for chunk in self.chunk_vbos.values() {
+        for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
             let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false, self.rise);
             if solid_count == 0 {
                 continue;
@@ -150,7 +150,7 @@ impl Renderer {
             shadow: shadows.then(gl::shadow_get_texture),
             atlas: self.atlas_tex,
         }, size);
-        for (key, chunk) in &self.chunk_vbos {
+        for (key, chunk) in self.chunk_vbos.iter().chain(&self.field.buffers) {
             if self.visible_chunk_delta(key.0, key.1, eye[0], eye[2]).is_some_and(|d| d.2 < mirror::REACH * mirror::REACH) {
                 let (first, count) = chunk.ranges.draw(&below, Kind::Terrain, false, self.rise);
                 if count > 0 {
@@ -177,7 +177,7 @@ impl Renderer {
     }
 
     pub(super) fn draw_chunk_group(&mut self, cam_x: f32, cam_z: f32, mvp: &Mat4, pass: Kind) {
-        for (&(cx, cz), chunk) in &self.chunk_vbos {
+        for (&(cx, cz), chunk) in self.chunk_vbos.iter().chain(&self.field.buffers) {
             let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
                 continue;
             };

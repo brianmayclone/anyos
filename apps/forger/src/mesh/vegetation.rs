@@ -51,14 +51,10 @@ impl<'a> Plants<'a> {
         cell.exact = !self.far;
         cell.single |= self.sky.as_ref().is_some_and(|s| s.uneven(x + nx, y + ny, z + nz));
         match cell.block_id {
+            // These turn with the sun, see `render/field.rs`.
             id @ (block::SUNFLOWER | block::SPROUT) => {
-                if face == 0 && !self.far {
-                    let (ground, ripe) = (self.ground, if id == block::SPROUT { 0.3 } else { 1.0 });
-                    let many = if ripe < 1.0 { 1 } else if world.in_flower(x, z) { 3 } else { 1 + (hash(x, 5, z) % 3 > 0) as u32 };
-                    super::sunflower::cell(&mut self.trees, [x, y, z], super::sunflower::facing(world.heads), many, ripe, &|cx, cz| ground.height(cx, y - 1, cz));
-                }
                 if face == 0 && self.far && id == block::SUNFLOWER {
-                    super::sunflower::distant(&mut self.trees, [x, y, z], super::sunflower::facing(world.heads));
+                    super::sunflower::distant(&mut self.trees, [x, y, z]);
                 }
                 return None;
             }

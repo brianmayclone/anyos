@@ -55,7 +55,7 @@ impl Batch {
 }
 
 impl Ranges {
-    pub(super) fn append(&mut self, out: &mut Vec<f32>, src: &mut Vec<f32>, kind: Kind) {
+    pub fn append(&mut self, out: &mut Vec<f32>, src: &mut Vec<f32>, kind: Kind) {
         if src.is_empty() {
             return;
         }

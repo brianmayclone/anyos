@@ -126,8 +126,8 @@ pub struct Chunk {
     pub ground: Option<[i16; 256]>,
     /// Wild bees the land was made with.
     pub nest: Option<[i32; 3]>,
-    /// Has a field of sunflowers, and where they look to.
-    pub heads: Option<u8>,
+    /// Sunflowers stand here, or have.
+    pub sunflowers: bool,
 }
 
 impl Chunk {
@@ -140,7 +140,7 @@ impl Chunk {
             poured: [0; 256],
             ground: None,
             nest: None,
-            heads: None,
+            sunflowers: false,
         }
     }
 
@@ -214,6 +214,7 @@ impl Chunk {
             self.blocks.resize(size, block::AIR);
         }
         self.blocks[at] = id;
+        self.sunflowers |= matches!(id, block::SUNFLOWER | block::SPROUT);
         if id != block::AIR && y > self.max_y {
             self.max_y = y;
         }
@@ -232,8 +233,6 @@ pub struct World {
     pub lines: land::Lines,
     /// Everything at the still lake is in flower.
     pub blooming: bool,
-    /// Where the heads of sunflowers look to, see `mesh/sunflower.rs`.
-    pub heads: u8,
     /// Players begin near this place.
     pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
@@ -377,7 +376,6 @@ impl World {
             casts: Default::default(),
             hives: Default::default(),
             blooming: false,
-            heads: 60,
         }
     }
 
@@ -492,20 +490,6 @@ impl World {
     fn regrows(&self, [x, y, z]: [i32; 3], id: block::Id) -> bool {
         let grows = |id| matches!(id, block::SUNFLOWER | block::SPROUT);
         grows(id) && grows(self.get_block(x, y, z))
-    }
-
-    /// Let the heads of the sunflowers look elsewhere. Every call takes one more
-    /// piece of the field along.
-    pub fn turn_the_field(&mut self, step: u8) {
-        self.heads = step;
-        let Some([x, _, z]) = self.lines.cove().map(|c| c.pos) else { return };
-        let (cx, cz) = (chunk_coord(x), chunk_coord(z));
-        for key in (-4..=0).flat_map(|b| (-2..=2).map(move |a| (cx + a, cz + b))) {
-            if let Some(chunk) = self.chunks.get_mut(&key).filter(|c| c.heads.is_some_and(|h| h != step)) {
-                (chunk.heads, chunk.dirty) = (Some(step), true);
-                return;
-            }
-        }
     }
 
     /// Whether a place stays as the land made it, whoever comes.

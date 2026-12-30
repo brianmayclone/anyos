@@ -160,7 +160,7 @@ impl Cove {
         let (dx, back) = ((x - self.pos[0]) as f32, (self.pos[2] - z) as f32);
         // It begins narrow behind the bench and gets wide.
         let wide = 9.0 + 17.0 * smooth(3.0, 24.0, back) - 9.0 * smooth(40.0, FIELD, back) + noise2d(x as f32 * 0.09, z as f32 * 0.09 + 31.0) * 4.0;
-        (dx.abs() - wide).max(5.0 - back).max(back - FIELD)
+        (dx.abs() - wide).max(8.0 - back).max(back - FIELD)
     }
 
     /// Blocks beside the middle of the path, which winds to the bench.
@@ -246,7 +246,6 @@ impl Cove {
             return;
         }
         let [px, py, pz] = self.pos;
-        let mut flowers = false;
         for (lx, lz) in (0..16).flat_map(|lx| (0..16).map(move |lz| (lx, lz))) {
             let (x, z) = (x0 + lx, z0 + lz);
             let mut put = |y: i32, id: block::Id| chunk.set(lx as usize, y as usize, lz as usize, id);
@@ -269,7 +268,6 @@ impl Cove {
             if self.flower(x, z) && far > 5.5 && edge > 1.1 && h > SEA_LEVEL {
                 put(h, block::GRASS);
                 put(h + 1, block::SUNFLOWER);
-                flowers = true;
             }
             let [tx, ty, tz] = self.tree();
             if (x, z) == (tx, tz) {
@@ -283,7 +281,6 @@ impl Cove {
                 }
             }
         }
-        chunk.heads = flowers.then_some(0);
     }
 
     /// Whether a column belongs to the grass around the bench.
@@ -335,7 +332,7 @@ mod tests {
         let (mut sim, cove) = there(7);
         let flowers = |sim: &crate::sim::Sim| {
             let [x, y, z] = cove.pos;
-            (x - 26..x + 26).flat_map(|x| (z - 54..z - 5).flat_map(move |z| (y - 2..y + 8).map(move |y| [x, y, z]))).filter(|c| sim.world.get_block(c[0], c[1], c[2]) == block::SUNFLOWER).collect::<alloc::vec::Vec<_>>()
+            (x - 26..x + 26).flat_map(|x| (z - 54..z - 7).flat_map(move |z| (y - 2..y + 8).map(move |y| [x, y, z]))).filter(|c| sim.world.get_block(c[0], c[1], c[2]) == block::SUNFLOWER).collect::<alloc::vec::Vec<_>>()
         };
         let all = flowers(&sim);
         assert!(all.len() > 900, "{}", all.len());
@@ -365,5 +362,38 @@ mod tests {
             // Only the first sunflowers can be picked.
             assert!(now == was || was == block::SUNFLOWER, "{at:?}: {was} became {now}");
         }
+    }
+
+    #[test]
+    fn seeds_grow_at_home() {
+        let mut world = crate::world::World::with_land(7, super::super::NEWEST);
+        let [x, _, z] = [world.start.0, 0, world.start.1];
+        world.load_start();
+        let y = world.top(x, z);
+        world.set_block(x, y, z, block::GRASS);
+        let mut sim = crate::sim::Sim::new(world);
+        assert_eq!(sim.tend([x, y, z], block::SEEDS), Some(true));
+        assert_eq!(sim.world.get_block(x, y + 1, z), block::SPROUT);
+        for _ in 0..400 {
+            sim.plants.fertilize(&mut sim.world, [x, y + 1, z]);
+        }
+        assert_eq!(sim.world.get_block(x, y + 1, z), block::SUNFLOWER);
+        sim.dig([x, y + 1, z], [0.0; 3]);
+        assert_eq!(sim.world.get_block(x, y + 1, z), block::AIR);
+    }
+
+    #[test]
+    fn two_sit_side_by_side_with_two_lines() {
+        let (mut sim, cove) = there(5);
+        let [x, y, z] = cove.pos;
+        let bench = [x, y + 1, z];
+        assert_eq!(sim.world.get_block(x, y + 1, z), block::BENCH);
+        assert!(sim.sit(1, bench) && !sim.sit(1, bench));
+        assert!(sim.sit(2, bench), "the other side is free");
+        assert!(!sim.sit(3, bench), "it is for two");
+        let lines = |sim: &crate::sim::Sim| sim.angling.lines.iter().map(|l| l.person).collect::<alloc::vec::Vec<_>>();
+        assert!(lines(&sim).contains(&1) && lines(&sim).contains(&2) && lines(&sim).len() == 2, "{:?}", lines(&sim));
+        sim.leave(1);
+        assert!(sim.sits(2) && !sim.sits(1) && sim.sit(3, bench));
     }
 }

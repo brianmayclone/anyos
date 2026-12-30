@@ -33,10 +33,6 @@ pub fn falls(date: u32) -> bool {
 
 /// Look at the calendar now and then.
 pub fn step(s: &mut GameState, now: u32) {
-    if now.wrapping_sub(s.turned) > 350 {
-        s.turned = now;
-        s.sim.world.turn_the_field(crate::mesh::sunflower::step(crate::clock::hour(now)));
-    }
     if now.wrapping_sub(s.almanac) < 5_000 && s.almanac != 0 {
         return;
     }

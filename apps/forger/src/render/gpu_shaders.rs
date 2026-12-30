@@ -388,13 +388,15 @@ pub const SKY_LINEAR: &str =
     vec3 dark = vec3(0.008, 0.013, 0.03) + vec3(0.7, 0.8, 1.0) * (star * 1.6 * clamp(ray.y * 5.0, 0.0, 1.0) + halo);
     // A shooting star: its head has come to uFall.x of the way.
     vec3 path = uFallTo - uFallFrom;
-    float passed = clamp(dot(ray - uFallFrom, path) / max(dot(path, path), 0.0001), 0.0, 1.0);
-    float beside = length(ray - uFallFrom - path * min(passed, uFall.x));
-    float trail = clamp(1.0 - (uFall.x - passed) * 2.6, 0.0, 1.0);
-    dark += vec3(0.85, 0.93, 1.0) * (uFall.y * trail * trail * clamp(1.0 - beside * 620.0, 0.0, 1.0) * step(passed, uFall.x));
+    float passed = dot(ray - uFallFrom, path) / max(dot(path, path), 0.0001);
+    // Its way is an arc on the sky.
+    float beside = abs(dot(ray, normalize(cross(uFallFrom, uFallTo) + vec3(0.0, 0.0, 0.00001))));
+    float trail = clamp(1.0 - (uFall.x - passed) * 1.7, 0.0, 1.0);
+    float glint = trail * trail * clamp(1.0 - beside * (300.0 + 500.0 * (uFall.x - passed)), 0.0, 1.0) * step(passed, uFall.x) * step(0.0, passed) * step(0.001, uFall.y);
+    dark += vec3(0.85, 0.93, 1.0) * (uFall.y * glint);
     cover *= edge;
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
-    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0);";
+    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));";
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
 /// The haze of the land, or a far lake would stand out of it.
 pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);";

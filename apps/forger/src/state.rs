@@ -104,8 +104,6 @@ pub struct GameState {
     pub feast: u32,
     /// When somebody last looked at the calendar.
     pub almanac: u32,
-    /// When a piece of the field with sunflowers was turned.
-    pub turned: u32,
     pub caverns: crate::caverns::Caverns,
     /// Fades from one after a blow.
     pub struck: f32,
@@ -245,7 +243,6 @@ impl GameState {
             night: Default::default(),
             feast: 0,
             almanac: 0,
-            turned: 0,
             caverns: Default::default(),
             struck: 0.0,
             rattle: 0.0,

@@ -167,6 +167,7 @@ impl Renderer {
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
             foliage: super::foliage::Foliage::new(super::foliage::LEAVES),
+            field: super::field::Field::default(),
             turf: super::foliage::Foliage::new(super::foliage::TURF),
             mirror: None,
             leaves: true,
@@ -265,6 +266,7 @@ impl Renderer {
         self.surface.chunks = old.surface.chunks;
         self.foliage = old.foliage;
         self.turf = old.turf;
+        self.field = old.field;
         self.leaves = old.leaves;
         self.bare = old.bare;
         self.movers = old.movers;

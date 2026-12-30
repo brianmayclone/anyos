@@ -2,7 +2,7 @@
 //! the sun. The light value of a point is also how far the wind moves it.
 
 use super::vegetation::{hash, unit};
-use super::{push_vertex, textures, Vec};
+use super::{push_vertex, textures, Vec, World};
 use crate::block;
 use crate::math::*;
 
@@ -134,37 +134,122 @@ pub fn plant(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3, ripe: f32) {
     }
 }
 
+/// The same from some steps away: petals in one star, fewer leaves.
+fn medium(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3) {
+    let tall = 1.45 + 0.6 * unit(seed, 0);
+    let top = add(foot, [0.0, tall + 0.03, 0.0]);
+    let will = [(unit(seed, 12) - 0.5) * 0.8, (unit(seed, 20) - 0.5) * 0.45, (unit(seed, 6) - 0.5) * 0.5];
+    let up = normalize(add(look, will));
+    let u = normalize(cross(up, [0.0, 1.0, 0.0]));
+    let v = cross(up, u);
+    stalk(out, foot, top, u);
+    for i in 0..4 {
+        let own = hash(seed as i32, i, 31);
+        let (k, (s, c)) = (0.25 + 0.17 * i as f32, sin_cos(i as f32 * 2.4 + unit(seed, 4) * 6.0));
+        let (stem, long, light) = (add(foot, [0.0, tall * k, 0.0]), 0.4 + 0.12 * unit(own, 8), 0.5 + 0.42 * k);
+        let at = |far: f32, up: f32, side: f32| (add(stem, [s * far * long + c * side * long, up * long, c * far * long - s * side * long]), light);
+        face(out, &[at(0.0, 0.0, 0.0), at(0.55, 0.15, 0.4), at(1.1, -0.2, 0.0), at(0.55, 0.15, -0.4)], [0.0, 1.0, 0.0], block::LEAVES, [0.3, 0.3], SWAYS);
+    }
+    let size = 0.82 + 0.4 * unit(seed, 2);
+    let on = |turn: f32, r: f32, h: f32| {
+        let (s, c) = sin_cos(turn * core::f32::consts::TAU);
+        (add(top, scale(add(add(scale(u, c * r), scale(v, s * r)), scale(up, h)), size)), 0.88)
+    };
+    const PETALS: usize = 13;
+    for i in 0..PETALS {
+        let [a, m, b] = [0.0, 0.5, 1.0].map(|k| (i as f32 + k) / PETALS as f32);
+        face(out, &[on(a, 0.12, 0.045), on(m, 0.285, 0.07), on(b, 0.12, 0.045)], up, textures::PETAL, [0.4, 0.4], SWAYS);
+        face(out, &[on(b, 0.12, 0.045), on(m, 0.285, 0.07), on(a, 0.12, 0.045)], scale(up, -1.0), textures::PETAL, [0.4, 0.4], SWAYS);
+    }
+    let ring = |r: f32, h: f32, way: f32| -> [(V3, f32); 7] { core::array::from_fn(|i| on(way * i as f32 / 7.0, r, h)) };
+    face(out, &ring(0.108, 0.055, 1.0), up, textures::DARK, [0.4, 0.4], SWAYS);
+    face(out, &ring(0.06, 0.065, 1.0), up, textures::HAIR, [0.4, 0.4], SWAYS);
+    face(out, &ring(0.13, 0.03, -1.0), scale(up, -1.0), block::LEAVES, [0.4, 0.4], SWAYS);
+}
+
+fn stalk(out: &mut Vec<f32>, foot: V3, top: V3, side: V3) {
+    for side in [side, [side[2], 0.0, -side[0]]] {
+        let w = scale(side, 0.02);
+        for (w, n) in [(w, 1.0), (scale(w, -1.0), -1.0)] {
+            face(out, &[(sub(foot, w), 0.5), (add(foot, w), 0.5), (add(top, w), 0.86), (sub(top, w), 0.86)], [side[2] * n, 0.0, -side[0] * n], block::LEAVES, [0.3, 0.3], SWAYS);
+        }
+    }
+}
+
 /// The same from afar: a stalk and a yellow head with a dark middle.
 fn small(out: &mut Vec<f32>, foot: V3, seed: u32, look: V3) {
     let top = add(foot, [0.0, 1.45 + 0.6 * unit(seed, 0), 0.0]);
     let u = normalize(cross(look, [0.0, 1.0, 0.0]));
     let v = cross(look, u);
-    for side in [u, [u[2], 0.0, -u[0]]] {
-        let w = scale(side, 0.03);
-        face(out, &[(sub(foot, w), 0.5), (add(foot, w), 0.5), (add(top, w), 0.8), (sub(top, w), 0.8)], look, block::LEAVES, [0.3, 0.3], SWAYS);
-    }
-    for (radius, lift, tile, n) in [(0.24, 0.05, textures::PETAL, look), (0.11, 0.08, textures::HAIR, look), (0.2, 0.03, block::LEAVES, scale(look, -1.0))] {
+    stalk(out, foot, top, u);
+    for (radius, lift, tile, way) in [(0.22, 0.05, textures::PETAL, 1.0), (0.12, 0.08, textures::DARK, 1.0), (0.22, 0.03, textures::PETAL, -1.0)] {
         let ring: [(V3, f32); 6] = core::array::from_fn(|i| {
-            let (s, c) = sin_cos(i as f32 * core::f32::consts::FRAC_PI_3 * if radius == 0.2 { -1.0 } else { 1.0 });
+            let (s, c) = sin_cos(i as f32 * core::f32::consts::FRAC_PI_3 * way);
             (add(top, add(scale(look, lift), add(scale(u, c * radius), scale(v, s * radius)))), 0.88)
         });
-        face(out, &ring, n, tile, [0.4, 0.4], SWAYS);
+        face(out, &ring, scale(look, way), tile, [0.4, 0.4], SWAYS);
     }
 }
 
-/// The plants of a cell far away.
-pub(super) fn distant(out: &mut Vec<f32>, [x, y, z]: [i32; 3], look: V3) {
-    small(out, [x as f32 + 0.5, y as f32, z as f32 + 0.5], hash(x, 40 + y, z), look);
+/// The plants of a cell far away, as they stand in the evening.
+pub(super) fn distant(out: &mut Vec<f32>, [x, y, z]: [i32; 3]) {
+    small(out, [x as f32 + 0.5, y as f32, z as f32 + 0.5], hash(x, 40 + y, z), facing(step(18.0)));
 }
 
-/// The plants of a cell.
-pub(super) fn cell(out: &mut Vec<f32>, [x, y, z]: [i32; 3], look: V3, many: u32, ripe: f32, ground: &dyn Fn(f32, f32) -> f32) {
+/// One plant of a field.
+#[derive(Clone, Copy)]
+pub struct Plant {
+    foot: V3,
+    seed: u32,
+    ripe: bool,
+}
+
+/// All sunflowers of a chunk.
+pub fn find(world: &World, cx: i32, cz: i32) -> Vec<Plant> {
+    let Some(chunk) = world.chunks.get(&(cx, cz)).filter(|c| c.sunflowers) else { return Vec::new() };
+    let ground = super::ground::Ground::new(world, cx, cz);
+    let mut all = Vec::new();
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        for y in 1..=chunk.max_y {
+            let id = chunk.get(x, y, z);
+            if matches!(id, block::SUNFLOWER | block::SPROUT) {
+                let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
+                let ripe = id == block::SUNFLOWER;
+                let many = if !ripe { 1 } else if world.blooming { 3 } else { 1 + (hash(at[0], 5, at[2]) % 3 > 0) as u32 };
+                spread(at, many, |foot, seed| all.push(Plant { foot: [foot[0], ground.height(foot[0], at[1] - 1, foot[2]) - 0.03, foot[2]], seed, ripe }));
+            }
+        }
+    }
+    all
+}
+
+/// Draw them, with every petal for level 0 and less for 1 and 2.
+pub fn draw(plants: &[Plant], step: u8, level: u8) -> Vec<f32> {
+    let look = facing(step);
+    let mut out = Vec::with_capacity(plants.len() * [430, 170, 72][level as usize] * super::FLOATS_PER_VERTEX);
+    for p in plants {
+        match level {
+            _ if !p.ripe => plant(&mut out, p.foot, p.seed, look, 0.3),
+            0 => plant(&mut out, p.foot, p.seed, look, 1.0),
+            1 => medium(&mut out, p.foot, p.seed, look),
+            _ => small(&mut out, p.foot, p.seed, look),
+        }
+    }
+    out
+}
+
+/// Where the plants of a cell stand.
+fn spread([x, y, z]: [i32; 3], many: u32, mut each: impl FnMut(V3, u32)) {
     let seed = hash(x, 40 + y, z);
     for i in 0..many {
         let own = hash(seed as i32, i as i32, 41);
-        let (cx, cz) = (x as f32 + 0.22 + 0.56 * unit(own, 0), z as f32 + 0.22 + 0.56 * unit(own, 8));
-        plant(out, [cx, ground(cx, cz) - 0.03, cz], hash(own as i32, 1, 1), look, ripe);
+        each([x as f32 + 0.22 + 0.56 * unit(own, 0), y as f32, z as f32 + 0.22 + 0.56 * unit(own, 8)], hash(own as i32, 1, 1));
     }
+}
+
+/// A single plant, as a thing or on its own.
+pub(super) fn one(out: &mut Vec<f32>, cell: [i32; 3], ripe: f32) {
+    spread(cell, 1, |foot, seed| plant(out, foot, seed, [0.25, 0.85, 0.45], ripe));
 }
 
 /// Some seeds, as a thing.

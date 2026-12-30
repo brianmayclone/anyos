@@ -655,7 +655,7 @@ impl Renderer {
 fn falling(now: u32) -> [[f32; 3]; 3] {
     use crate::math::{normalize, sin_cos};
     const EACH: u32 = 3_400;
-    const LASTS: f32 = 0.85;
+    const LASTS: f32 = 1.15;
     let n = crate::land::mix(now / EACH + 77);
     let part = |shift: u32| (n >> shift & 255) as f32 / 255.0;
     let after = (now % EACH) as f32 * 0.001 - part(0) * 2.2;
@@ -669,6 +669,6 @@ fn falling(now: u32) -> [[f32; 3]; 3] {
         let ((s, c), (up, level)) = (sin_cos(turn), sin_cos(high));
         normalize([s * level, up, c * level])
     };
-    let side = 0.16 + part(4) * 0.2;
-    [point(turn, high), point(turn - side, high - side * 0.62), [t, (0.9 + part(12) * 1.8) * (t * 6.0).min(1.0) * (1.0 - t * t), 0.0]]
+    let side = 0.24 + part(4) * 0.26;
+    [point(turn, high), point(turn - side, high - side * 0.62), [t, (1.2 + part(12) * 2.6) * (t * 6.0).min(1.0) * (1.0 - t * t), 0.0]]
 }
