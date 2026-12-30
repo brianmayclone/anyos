@@ -397,7 +397,9 @@ It takes the first of these that exists:
 
 Without a network the Store shows a placeholder. It asks for the missing icons
 again when an adapter has a link, with a pause that grows from 3 seconds to
-5 minutes.
+5 minutes. This also applies to failed downloads of Debian AppStream icon
+archives. The Store retries only the missing sizes and skips completed
+downloads that fail verification.
 
 Icons are loaded when they are needed and kept in the cache of the Store.
 A file with another size or SHA-256 is refused. No icon of a vendor is part of

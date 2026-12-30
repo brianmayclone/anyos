@@ -314,6 +314,7 @@ python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --pac
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package mousepad --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package teams-web --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package icon-retry --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package debian-retry --nvme
 ```
 
 Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
@@ -329,6 +330,10 @@ leerem persönlichem Bildcache. Der Test verbindet den Gast wieder und prüft,
 ob das blaue Teams-Symbol innerhalb von 90 Sekunden in derselben Suchzeile
 erscheint. Der Text der Zeile muss dabei pixelgleich bleiben. Dieser Test
 installiert keine Anwendung.
+
+Für `--package debian-retry` muss auch das Abbild frei von vorinstallierten
+AppStream-Symbolarchiven sein. Der Test prüft denselben Ablauf am gelben
+Mousepad-Stift aus Debian AppStream.
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom

@@ -75,6 +75,8 @@ pub struct Artwork {
     /// In the order of `ARCHIVES`.
     archives: [Option<Archive>; 2],
     downloads: Vec<(usize, u32, String)>,
+    failed: [bool; ARCHIVES.len()],
+    retry: crate::progress::Retry,
 }
 
 impl Artwork {
@@ -95,6 +97,8 @@ impl Artwork {
             cover,
             archives: [None, None],
             downloads: Vec::new(),
+            failed: [false; ARCHIVES.len()],
+            retry: Default::default(),
         };
         if !libzip_client::init() {
             return art;
@@ -105,15 +109,26 @@ impl Artwork {
                 .open(&format!("/System/etc/apkg/{}", archive.file))
                 .or_else(|| archive.open(&format!("{folder}/{}", archive.file)));
             if art.archives[i].is_none() {
-                let path = format!("{folder}/.icons-{}-{i}.part", process::getpid());
-                let _ = fs::unlink(&path);
-                let pid = process::spawn("/System/bin/wget", &format!("wget -q -O {path} {}", archive.url));
-                if !matches!(pid, 0 | u32::MAX) {
-                    art.downloads.push((i, pid, path));
-                }
+                art.download(i);
             }
         }
         art
+    }
+
+    fn download(&mut self, i: usize) {
+        self.failed[i] = true;
+        if !crate::connected() {
+            self.retry.offline();
+            return;
+        }
+        let path = format!("{}/.icons-{}-{i}.part", crate::feed::store(), process::getpid());
+        let _ = fs::unlink(&path);
+        let args = format!("wget -q -O {path} {}", ARCHIVES[i].url);
+        let pid = process::spawn("/System/bin/wget", &args);
+        if !matches!(pid, 0 | u32::MAX) {
+            self.failed[i] = false;
+            self.downloads.push((i, pid, path));
+        }
     }
 
     /// Whether new icons have arrived.
@@ -121,10 +136,12 @@ impl Artwork {
         let mut arrived = false;
         let archives = &mut self.archives;
         self.downloads.retain(|(i, pid, path)| {
-            if process::try_waitpid(*pid) == process::STILL_RUNNING {
-                return true;
+            match process::try_waitpid(*pid) {
+                process::STILL_RUNNING => return true,
+                // A completed but unverified archive must not trigger more downloads.
+                0 => archives[*i] = ARCHIVES[*i].open(path),
+                _ => self.failed[*i] = true,
             }
-            archives[*i] = ARCHIVES[*i].open(path);
             if archives[*i].is_some() {
                 let kept = format!("{}/{}", crate::feed::store(), ARCHIVES[*i].file);
                 let _ = fs::unlink(&kept);
@@ -134,6 +151,15 @@ impl Artwork {
             let _ = fs::unlink(path);
             false
         });
+        if self.failed.contains(&true)
+            && self.retry.due(crate::connected(), anyos_std::sys::uptime_ms())
+        {
+            for i in 0..ARCHIVES.len() {
+                if self.failed[i] {
+                    self.download(i);
+                }
+            }
+        }
         arrived
     }
 
