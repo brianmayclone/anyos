@@ -18,6 +18,12 @@ als Entwurf.
 
 Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
 
+## Gemeinsamer Posteingang
+
+Wenn du mehrere Konten eingerichtet hast, findest du links den **Gemeinsamen Posteingang**. Er zeigt die lokal gespeicherten Nachrichten aller Posteingänge. Beim Antworten wählt anyMail das Konto aus, das die Nachricht empfangen hat.
+
+Änderungen an Lesestatus und Stern gelten hier nur für die aktuelle Ansicht. Öffne den Posteingang des jeweiligen Kontos, um eine Nachricht dauerhaft zu markieren, zu verschieben oder zu löschen.
+
 ## Suche und Filter
 
 Über **… → Kategorien im Posteingang** blendest du die Kategorien über der Nachrichtenliste ein oder aus. Wähle **Primär**, **Transaktionen**, **Updates** oder **Werbung**, um nur diese Nachrichten zu sehen. **Alle** hebt die Kategorieauswahl auf. Bei wenig Platz zeigt anyMail nur die Symbole. Halte den Mauszeiger über ein Symbol, um den Namen zu lesen.

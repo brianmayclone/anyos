@@ -68,15 +68,38 @@ def check_mailbox(guest, mouse, drops):
     print(f"PASS anyMail {mode} and stored message bodies")
 
 
+def unified_inbox(guest, mouse):
+    """Inspect sender, recipient and quoted text in the two reply captures."""
+    mouse.drag(90, 155)
+    guest.screenshot("combined")
+    mouse.drag(320, 218)
+    guest.screenshot("newer")
+    for key, name in (("s", "star"), ("j", "older"), ("delete", "guard"),
+                      ("r", "reply-east"), ("alt-f4", "back"), ("k", "return"),
+                      ("r", "reply-west")):
+        guest.key(key)
+        time.sleep(.8)
+        guest.screenshot(name)
+    for _ in range(3):  # Reply, anyMail and Contacts.
+        guest.key("alt-f4")
+        time.sleep(.8)
+    result = guest.command("pimtest verify-unified", expected_status=0)
+    for account in (b"east", b"west"):
+        check(account + b"@example.invalid UID 42 flags 0 original verified" in result,
+              "unified mailbox readback failed")
+    print("PASS stored messages and flags. Inspect unified inbox and reply captures.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--folder-drops", action="store_true")
     actions.add_argument("--delete-selection", action="store_true")
+    actions.add_argument("--unified", action="store_true")
     options(parser, "build/test-live-pim")
     args = parser.parse_args()
     with desktop(args, memory_mib=3072) as (guest, mouse):
-        guest.enter("pimtest")
+        guest.enter("pimtest unified" if args.unified else "pimtest")
         finished = guest.done.replace(b"code=0 ", rb"code=(\d+) ")
         for app, marker in [(b"contacts", b"pim: contacts verified"),
                             (b"anymail", b"pim: PASS")]:
@@ -92,6 +115,9 @@ def main():
                 guest.screenshot(app.decode())
         block = guest.wait(finished, 15)
         check(re.search(finished, block)[1] == b"0", "pim test failed")
+        if args.unified:
+            unified_inbox(guest, mouse)
+            return
         if b"anyMail: cached message opened" not in guest.log.read_bytes():
             guest.wait(rb"anyMail: cached message opened", 15)
         guest.screenshot("anymail")

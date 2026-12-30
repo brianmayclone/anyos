@@ -29,6 +29,13 @@ The deleted message was excluded from both results. Dropping mail on empty space
 Dragging messages to Sent and Trash preserved all four originals byte for byte. This test used no network
 and did not send mail. Bundled apps are separate from the totals above.
 
+The [unified inbox test](../tests/ai/live_pim.py) used a development build
+of anyMail on the clean x86-64 guest a71286e53c96. Two local accounts
+shared a UID and Message-ID. J and K selected the correct bodies in UTC
+order. Each reply used its original account and quoted the right message.
+Delete directed the user to the account inbox. Both stored messages and
+their flags were unchanged after closing the windows. No reply was sent.
+
 In the separate [anyMail reply test](../tests/anymail/reply.py) on 0.6.9171,
 Enter started a second line and Ctrl+Enter sent the two-line reply once
 to the guest's local sample server. A draft without a recipient stayed

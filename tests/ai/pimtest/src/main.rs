@@ -15,6 +15,7 @@ mod mail {
 mod maildir;
 #[path = "../../../../apps/anymail/src/storage/schema.rs"]
 mod storage;
+mod unified;
 const PREVIEW: &str = "Änderung für heute";
 
 const MESSAGES: [(u32, &str, &str, &str, u32); 4] = [
@@ -173,7 +174,7 @@ fn inspect(c: &mut Client, pid: u32, role: &str) -> Check<()> {
     }
     Err("role missing")
 }
-fn run() -> Check<()> {
+fn run(combined: bool) -> Check<()> {
     storage::schema()
         .register()
         .map_err(|_| "configuration unavailable")?;
@@ -219,15 +220,23 @@ fn run() -> Check<()> {
     let create = call(
         &mut c,
         "mail_create_local",
-        object([("email", string("demo@example.invalid"))]),
+        object([("email", string(if combined { unified::ACCOUNTS[0] } else { "demo@example.invalid" }))]),
     )?;
     if create["created"].as_bool() != Some(true) || create["local"].as_bool() != Some(true) {
         return Err("requires fresh local account");
+    }
+    if combined {
+        unified::create_second(&mut c)?;
     }
     println!("pim: mail");
     let pid = process::launch_app_quiet("/Applications/anyMail.app");
     inspect(&mut c, pid, "TreeView")?;
     process::sleep(600);
+    if combined {
+        unified::mailbox(true)?;
+        println!("pim: PASS");
+        return Ok(());
+    }
     if seed() != 0 {
         return Err("seed");
     }
@@ -303,12 +312,15 @@ fn verify_mailbox(sent: &[usize], trash: &[usize]) -> u32 {
 }
 
 fn main() -> u32 {
-    match process::args(&mut [0; 128]) {
+    let mut args = [0; 128];
+    let mode = process::args(&mut args);
+    match mode {
+        "verify-unified" => return u32::from(unified::mailbox(false).is_err()),
         "verify-drops" => return verify_mailbox(&[3], &[2]),
         "verify-delete" => return verify_mailbox(&[], &[2, 3]),
         _ => {}
     }
-    if let Err(e) = run() {
+    if let Err(e) = run(mode == "unified") {
         println!("pim: {}", e);
         1
     } else {

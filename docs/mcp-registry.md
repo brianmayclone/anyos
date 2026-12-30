@@ -194,3 +194,11 @@ Ctrl-clicking the only selected row clears the selection. Delete must
 then leave all four messages in place. The test selects rows two through
 four and Ctrl-clicks row four again. Only rows two and three should move
 to Trash. The same readback checks the four originals in their folders.
+
+Use `--unified` on a fresh desktop to create two local accounts with
+the same UID and Message-ID. Check that Copy 1 precedes Copy 0 despite
+the different time zones. Star Copy 1, use J to reach Copy 0 and check
+the warning after Delete. Inspect the two reply captures for the east
+and west sender accounts, matching recipients and quoted bodies. No
+message is sent. A separate process checks both inboxes for unchanged
+original bytes and flags after the windows close.
