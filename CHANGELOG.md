@@ -12,6 +12,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Linux programs
 
 - A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
+- Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
 
 ### Surf
 

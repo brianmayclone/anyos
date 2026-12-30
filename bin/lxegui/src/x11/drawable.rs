@@ -8,6 +8,8 @@ use core::cell::RefCell;
 mod angle;
 #[path = "dashes.rs"]
 mod dashes;
+#[path = "shape.rs"]
+pub(super) mod shape;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -704,6 +706,7 @@ pub(super) struct Drawables {
     /// Toolkits create hidden leader/selection windows before the visible one.
     pub roots: Vec<u32>,
     pub top: u32,
+    pub shapes: shape::Shapes,
 }
 impl Drawables {
     /// A display whose window manager window exists, but stays unlisted.
@@ -1044,8 +1047,10 @@ impl Drawables {
         }
         for child in self.descendants(window) {
             self.surfaces.remove(&child);
+            self.shapes.forget(child);
         }
         self.surfaces.remove(&window);
+        self.shapes.forget(window);
     }
 
     fn origin(&self, mut window: u32) -> Result<(i32, i32)> {
@@ -1142,6 +1147,7 @@ impl Drawables {
             .find(|i| {
                 self.surfaces.get(i).is_some_and(|s| {
                     s.mapped && x >= s.x && y >= s.y && x < s.x + s.w as i32 && y < s.y + s.h as i32
+                        && self.shapes.hit(*i, x - s.x, y - s.y)
                 })
             })
             .unwrap_or(0);
@@ -1293,6 +1299,9 @@ impl Drawables {
     }
 
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
+        if self.has_cut(self.top) {
+            return self.compose_cut(self.top, buffer);
+        }
         let top = self.surfaces.get(&self.top)?;
         // Avoid staging a whole frame when a single surface supplies every
         // pixel. Child composition below is opaque, including for depth 32.

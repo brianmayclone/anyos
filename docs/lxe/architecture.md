@@ -129,7 +129,8 @@ copies. So LXE evens out the differences to a Linux disk itself.
 
 - **Windows:** each start of a program gets its own X11 server in `lxegui`. It draws
   the content into an anyOS window. Clipboard, menu bar symbols and scaling are in
-  `bin/lxegui/src/x11/`.
+  `bin/lxegui/src/x11/`. Windows that are not rectangular (SHAPE) show the desktop
+  where they are cut out, if they have no frame of anyOS.
   Only programs of the same user may connect. Containers without root, such as
   Bubblewrap, Flatpak and Podman, count as the user who started them, whatever number
   they show inside. A program that runs in a container under a further mapped number

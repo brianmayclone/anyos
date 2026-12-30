@@ -83,18 +83,18 @@ pub(super) const XINERAMA: u8 = 157;
 /// The same limit as Xorg. Qt sends a whole window as one image.
 pub(super) const MAX_REQUEST_WORDS: u32 = 4 * 1024 * 1024 - 1;
 const SELECTION_NOTIFY: u8 = 92;
-const BAD_REGION: u8 = 180;
+pub(super) const BAD_REGION: u8 = 180;
 
 /// Clients on a local socket can also pass buffers of a graphics card.
 pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
-    use super::{glx, shared, shm, xi};
+    use super::{drawable::shape, glx, shared, shm, xi};
     if b[0] == 99 && b.len() == 4 {
-        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA\x09XKEYBOARD\x07MIT-SHM".to_vec();
+        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA\x09XKEYBOARD\x07MIT-SHM\x05SHAPE".to_vec();
         if local {
             names.extend_from_slice(b"\x04DRI3\x04SYNC");
         }
         let mut out = reply(seq, names.len());
-        out[1] = if local { 12 } else { 10 };
+        out[1] = if local { 13 } else { 11 };
         out[32..32 + names.len()].copy_from_slice(&names);
         return out;
     }
@@ -116,6 +116,7 @@ pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
         super::keyring::NAME => out[8..12].copy_from_slice(&[1, super::keyring::OPCODE, 0, 0]),
         super::links::NAME => out[8..12].copy_from_slice(&[1, super::links::OPCODE, 0, 0]),
         shm::NAME => out[8..12].copy_from_slice(&[1, shm::OPCODE, shm::EVENT, shm::ERROR]),
+        shape::NAME => out[8..12].copy_from_slice(&[1, shape::OPCODE, shape::EVENT, 0]),
         b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}
     }
@@ -395,6 +396,10 @@ impl SelectionEvents {
 pub(super) struct Regions(BTreeMap<u32, Vec<u8>>);
 
 impl Regions {
+    pub fn rectangles(&self, region: u32) -> Option<&[u8]> {
+        self.0.get(&region).map(Vec::as_slice)
+    }
+
     pub fn request(&mut self, seq: u16, b: &[u8], base: u32) -> Vec<u8> {
         let fail = |code, value| {
             let mut e = error(seq, code, XFIXES, value);
