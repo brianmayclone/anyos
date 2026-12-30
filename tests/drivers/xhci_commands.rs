@@ -28,7 +28,7 @@ impl Controller {
     }
 
     fn command(&mut self, table: &mut Commands) -> Ticket {
-        let ticket = table.expect(self.end).expect("no room");
+        let ticket = table.expect(self.end, 0).expect("no room");
         self.end = after(self.end);
         ticket
     }
@@ -121,12 +121,12 @@ fn the_abort_can_hit_the_next_one() {
 #[test]
 fn an_entry_is_not_used_again_before_its_answer() {
     let mut table = Commands::default();
-    let old = table.expect(RING).unwrap();
+    let old = table.expect(RING, 0).unwrap();
     assert_eq!(table.finish(old), None);
-    assert_eq!(table.expect(RING), None);
+    assert_eq!(table.expect(RING, 0), None);
     table.complete(RING, SUCCESS, 3);
     // The late answer is gone, and the old ticket is worth nothing.
-    let new = table.expect(RING).unwrap();
+    let new = table.expect(RING, 0).unwrap();
     assert_ne!(old, new);
     assert!(!table.answered(new) && !table.answered(old));
     table.complete(RING, SUCCESS, 4);
@@ -150,7 +150,7 @@ fn the_oldest_command_is_the_one_that_runs() {
 #[test]
 fn without_any_word_about_the_command_the_controller_counts_as_lost() {
     let mut table = Commands::default();
-    let ticket = table.expect(RING).unwrap();
+    let ticket = table.expect(RING, 0).unwrap();
     table.stopping();
     assert!(!table.stopped(ticket, after(RING)));
     // The place where it stands says nothing about how the command ended.
@@ -162,7 +162,7 @@ fn without_any_word_about_the_command_the_controller_counts_as_lost() {
 #[test]
 fn a_ring_that_stands_elsewhere_is_noticed() {
     let mut table = Commands::default();
-    let ticket = table.expect(RING).unwrap();
+    let ticket = table.expect(RING, 0).unwrap();
     table.stopping();
     table.complete(RING, ABORTED, 0);
     table.complete(RING + 64, 24, 0);
@@ -172,9 +172,54 @@ fn a_ring_that_stands_elsewhere_is_noticed() {
 #[test]
 fn room_ends_and_comes_back() {
     let mut table = Commands::default();
-    let tickets: Vec<_> = (0..8).map(|i| table.expect(RING + i * 16).unwrap()).collect();
-    assert_eq!(table.expect(RING + 128), None);
+    let tickets: Vec<_> = (0..8).map(|i| table.expect(RING + i * 16, 0).unwrap()).collect();
+    assert_eq!(table.expect(RING + 128, 0), None);
     table.complete(RING + 32, SUCCESS, 1);
     table.finish(tickets[2]);
-    assert!(table.expect(RING + 128).is_some());
+    assert!(table.expect(RING + 128, 0).is_some());
+}
+
+#[test]
+fn ended_waiters_release_only_their_own_completed_commands() {
+    let mut table = Commands::default();
+    let mut ctrl = Controller::new();
+    for round in 0..40 {
+        let mut tickets = Vec::new();
+        for owner in 1..=8 {
+            tickets.push(table.expect(ctrl.end, owner).unwrap());
+            ctrl.end = after(ctrl.end);
+        }
+        let snapshot = table.waiters();
+        assert_eq!(snapshot.iter().flatten().count(), 8);
+        if round % 2 == 0 {
+            ctrl.doorbell(&mut table);
+        }
+        for (ticket, owner) in snapshot.into_iter().flatten() {
+            assert_eq!(ticket, tickets[owner as usize - 1]);
+            if owner != 8 {
+                assert_eq!(table.finish(ticket).is_some(), round % 2 == 0);
+            }
+        }
+        assert_eq!(table.waiters().into_iter().flatten().collect::<Vec<_>>(), [(tickets[7], 8)]);
+        if round % 2 != 0 {
+            assert!(table.expect(ctrl.end, 9).is_none());
+            ctrl.doorbell(&mut table);
+        }
+        assert_eq!(table.finish(tickets[7]).unwrap().code, SUCCESS);
+    }
+}
+
+#[test]
+fn stale_waiter_snapshot_cannot_finish_a_reused_entry() {
+    let mut table = Commands::default();
+    let old = table.expect(RING, 12).unwrap();
+    let snapshot = table.waiters();
+    table.complete(RING, SUCCESS, 3);
+    table.finish(old).unwrap();
+    let new = table.expect(RING, 12).unwrap();
+    assert_eq!(table.finish(snapshot[0].unwrap().0), None);
+    table.complete(RING, SUCCESS, 4);
+    assert_eq!(table.finish(new).unwrap().slot, 4);
+    table.expect(RING, 0).unwrap();
+    assert!(table.waiters().iter().all(Option::is_none));
 }

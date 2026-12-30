@@ -30,6 +30,7 @@ pub(super) struct Ticket {
 #[derive(Clone, Copy)]
 struct Open {
     ticket: Ticket,
+    owner: u32,
     answer: Option<Answer>,
     /// Nobody waits any more, but the controller may still answer.
     left: bool,
@@ -48,15 +49,24 @@ pub(super) struct Commands {
 impl Commands {
     /// Ask before the entry is written. None if the controller may still
     /// answer for this entry, or if too many commands are open.
-    pub(super) fn expect(&mut self, entry: u64) -> Option<Ticket> {
+    pub(super) fn expect(&mut self, entry: u64, owner: u32) -> Option<Ticket> {
         if self.open.iter().flatten().any(|o| o.ticket.entry == entry) {
             return None;
         }
         let place = self.open.iter_mut().find(|o| o.is_none())?;
         self.number = self.number.wrapping_add(1);
         let ticket = Ticket { entry, number: self.number };
-        *place = Some(Open { ticket, answer: None, left: false });
+        *place = Some(Open { ticket, owner, answer: None, left: false });
         Some(ticket)
+    }
+
+    /// Copy the waiters before asking the scheduler, which takes its own lock.
+    /// Commands issued and collected under the controller lock have no waiter.
+    pub(super) fn waiters(&self) -> [Option<(Ticket, u32)>; ROOM] {
+        self.open.map(|slot| {
+            let open = slot?;
+            (open.owner != 0 && !open.left).then_some((open.ticket, open.owner))
+        })
     }
 
     pub(super) fn complete(&mut self, entry: u64, code: u8, slot: u8) {

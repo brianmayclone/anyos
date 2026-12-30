@@ -1578,7 +1578,7 @@ pub(crate) fn try_again() {
 }
 
 fn poll_controller(index: usize, boot: bool) {
-    let (host, op, ports, base, super_speed) = {
+    let (host, op, ports, base, super_speed, waiters) = {
         let mut guard = XHCI_CTRL.lock();
         if index >= guard.hosts.len() {
             return;
@@ -1588,8 +1588,21 @@ fn poll_controller(index: usize, boot: bool) {
         if ctrl.attend().is_err() {
             return;
         }
-        (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed)
+        (host, ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed, ctrl.commands.waiters())
     };
+    // Consult the scheduler without XHCI_CTRL. Recheck the controller generation
+    // and ticket before abandoning a wait. Only an answer frees the ring entry.
+    if !boot && waiters.iter().any(Option::is_some) {
+        let wait = talk::Wait::new();
+        for (ticket, owner) in waiters.into_iter().flatten() {
+            if wait.left_by(owner) {
+                let _ = host.with(|ctrl| {
+                    let _ = ctrl.commands.finish(ticket);
+                    Ok(())
+                });
+            }
+        }
+    }
     for port in 0..ports {
         let off = portsc_off(port);
         let mut state = rd32(op, off);

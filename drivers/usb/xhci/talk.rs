@@ -37,7 +37,8 @@ impl Host {
 
     /// `input` is what the command reads. It stays until the answer.
     pub(super) fn command(self, kind: u32, ctrl: u32, input: Option<Page>) -> ResultHC<u8> {
-        let ticket = self.with(|c| c.send(ctrl | kind << 10, input.as_ref().map_or(0, |p| p.0)))?;
+        let owner = crate::task::scheduler::current_tid();
+        let ticket = self.with(|c| c.send(ctrl | kind << 10, input.as_ref().map_or(0, |p| p.0), owner))?;
         let mut wait = Wait::new();
         loop {
             let answer = self.with(|c| {
@@ -203,7 +204,7 @@ impl XhciController {
     }
 
     fn command_trb(&mut self, kind: u32, ctrl: u32, param: u64) -> ResultHC<u8> {
-        let ticket = self.send(ctrl, param)?;
+        let ticket = self.send(ctrl, param, 0)?;
         // Twice, as an older one may hang before this one.
         for _ in 0..3 {
             if self.wait_until(LOCKED_MS, |c| c.halted || c.commands.answered(ticket)) {
@@ -218,11 +219,11 @@ impl XhciController {
         self.answer(ticket, kind, ctrl >> 24)
     }
 
-    pub(super) fn send(&mut self, ctrl: u32, param: u64) -> ResultHC<commands::Ticket> {
+    pub(super) fn send(&mut self, ctrl: u32, param: u64, owner: u32) -> ResultHC<commands::Ticket> {
         if self.halted {
             return Err(HALTED);
         }
-        let ticket = self.commands.expect(self.cmd.next_ptr()).ok_or("xHCI: too many commands")?;
+        let ticket = self.commands.expect(self.cmd.next_ptr(), owner).ok_or("xHCI: too many commands")?;
         self.cmd.submit(&[Trb { param, status: 0, ctrl }]);
         // A ring that is about to stop is started by `tend`.
         if self.abort.is_none() {
