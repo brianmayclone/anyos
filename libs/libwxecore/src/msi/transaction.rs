@@ -467,7 +467,10 @@ pub(super) fn apply_inputs_phased(
                     if let Input::External { id, files: store, .. } = data {
                         store.load(id).ok_or(IO)?;
                     }
-                    let found = versioning::decide(dir, name, versions, |path| data.matches(path));
+                    let found = versioning::decide(dir, name, versions, data);
+                    if found.is_none() {
+                        fs::write(2, format!("[wxe-msi] conflicting file: {path}\n").as_bytes());
+                    }
                     present[index] = Some(found.ok_or(CHANGED)?);
                     defaults.remove(name.as_str());
                     shared_text.extend_from_slice(name.as_bytes());

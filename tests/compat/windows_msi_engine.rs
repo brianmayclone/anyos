@@ -307,6 +307,76 @@ fn versions_decide_about_files_of_others() {
 }
 
 #[test]
+fn generated_shortcut_preserves_an_equivalent_existing_link() {
+    use msi::transaction::{apply_versions, Input, Mode, CHANGED, IO};
+    use msi::versioning::Rule;
+    use shell_link::{encode, Link};
+    let root = std::env::temp_dir().join(format!("msi-shortcut-{}", std::process::id()));
+    let name = String::from("Users/Menu/Demo/Viewer.lnk");
+    let path = root.join(&name);
+    let cache = "Program Files (x86)/MSI-viewer";
+    let receipt = format!("{cache}/.wxe-msi");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join("Windows/Temp")).unwrap();
+    std::fs::create_dir(root.join("Program Files (x86)")).unwrap();
+
+    let link = |target: &str, description: &str, arguments: &str| {
+        encode(&Link {
+            target: target.into(),
+            description: description.into(),
+            arguments: arguments.into(),
+            show: 1,
+            ..Link::default() // No working directory in either shortcut.
+        })
+        .unwrap()
+    };
+    let target = r"C:\Program Files\Demo\Viewer.exe";
+    let original = link(target, "Existing viewer", "/read");
+    let generated = link(target, "View documents", "/read");
+    assert_ne!(original, generated);
+    let inputs = [
+        (&name, Input::Memory(&generated)),
+        (&receipt, Input::Memory(b"receipt")),
+    ];
+    let rules = [(name.clone(), Rule::Shortcut)];
+    let run = |versions: &[(String, Rule)], mode, publish| {
+        apply_versions(
+            root.to_str().unwrap(), Some(cache), &inputs, &[], versions, mode, |_| true, || publish,
+        )
+    };
+    // Only the Shortcut table supplies a rule. The same .lnk as an ordinary
+    // payload still needs an exact byte match.
+    let reject = |bytes: &[u8], versions: &[(String, Rule)]| {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(run(versions, Mode::Install, true), Err(CHANGED));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(!root.join(cache).exists());
+    };
+    reject(&link(target, "View documents", "/edit"), &rules);
+    reject(&link(r"C:\Other\Viewer.exe", "View documents", "/read"), &rules);
+    reject(&generated[..40], &rules);
+    reject(&original, &[]);
+
+    std::fs::write(&path, &original).unwrap();
+    let check = |installed: bool| {
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(root.join(&receipt).is_file(), installed);
+        assert_eq!(root.join(cache).exists(), installed);
+    };
+    assert_eq!(run(&rules, Mode::Install, false), Err(IO));
+    check(false);
+    run(&rules, Mode::Install, true).unwrap();
+    check(true);
+    run(&rules, Mode::Verify, true).unwrap();
+    check(true);
+    assert_eq!(run(&rules, Mode::Remove, false), Err(IO));
+    check(true);
+    run(&rules, Mode::Remove, true).unwrap();
+    check(false);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn cancel_and_restore() {
     let folder = std::env::temp_dir().join(format!("msi-rollback-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();

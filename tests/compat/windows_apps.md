@@ -218,3 +218,23 @@ quoting, ANSI 1252 and UTF-8 conversion, and the Win64 font callback.
 The VM tests exercise Windows syscall bridges such as heap allocation and formatted
 text output. The decimal parser covers ordinary input and does not
 guarantee correct rounding for extreme exponents or long mantissas.
+
+## Installing an MSI over an existing EXE installation (#2419)
+
+Use a fresh guest for each architecture. In Surf, download the official
+7-Zip 26.07 EXE and MSI of the same architecture into Downloads. Open the
+EXE in Finder, install in the default folder and close the installer.
+Shut down and keep this disk as the reference for a disposable overlay.
+Record the hashes of both shortcuts in the 7-Zip Start Menu folder, the
+File Manager, command-line tool, library and EXE uninstaller.
+
+Double-click the MSI in Finder and confirm installation. Require an
+installer success dialog and msiexec exit 0. Open File Manager from the
+app menu, restart anyOS, and open it again. Compare the original files
+and links on the stopped guest with the reference. Check the MSI receipt
+separately so an early return cannot count as success.
+
+Also run the host cases in `windows_msi_engine.rs` for pre-existing files,
+generated shortcuts and rollback. Changed shortcut targets and arguments
+must be tested separately from differences in link encoding. A different
+program version or a switch from x64 to x86 is a separate scenario.

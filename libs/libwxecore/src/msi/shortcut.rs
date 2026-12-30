@@ -19,6 +19,7 @@ pub(super) fn plan(
     directories: &BTreeMap<&str, String>,
     components: &BTreeMap<&str, String>,
     mut taken: BTreeSet<String>,
+    versions: &mut Vec<(String, super::versioning::Rule)>,
 ) -> Option<Vec<(String, Vec<u8>)>> {
     let table = db.get("!Shortcut")?;
     // Installer 4 added four columns for localized resources.
@@ -83,7 +84,22 @@ pub(super) fn plan(
         if path.len() > 220 || !taken.insert(path.to_ascii_lowercase()) {
             return None;
         }
+        versions.push((path.clone(), super::versioning::Rule::Shortcut));
         result.push((path, encode(&link)?));
     }
     Some(result)
+}
+
+// A shortcut from another installer can have different descriptions,
+// icons or path encodings. Preserve it only for the same launch.
+#[cfg(not(feature = "host"))]
+pub(super) fn same_launch(old: &[u8], new: &[u8]) -> bool {
+    use crate::shell_link::decode;
+    let (Some(a), Some(b)) = (decode(old), decode(new)) else { return false };
+    a.target.as_bytes().get(1..3) == Some(b":\\")
+        && a.target.eq_ignore_ascii_case(&b.target)
+        && a.arguments == b.arguments
+        && a.folder.eq_ignore_ascii_case(&b.folder)
+        && a.show == b.show
+        && a.hotkey == b.hotkey
 }
