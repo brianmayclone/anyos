@@ -30,7 +30,7 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(peer.send.call_count, 8)
 
     def test_long_series_never_reuses_sequence(self):
-        peer = Peer(Mock(), 16384)
+        peer = Peer(Mock(), 61440)
         pending = []
         batches = []
 
@@ -49,7 +49,23 @@ class BatchTest(unittest.TestCase):
 
         peer.send, peer.serve = send, serve
         peer.variable_echoes()
-        self.assertEqual(batches, list(range(16384)))
+        self.assertEqual(batches, list(range(61440)))
+
+    def test_benchmark_uses_remaining_sequence_numbers(self):
+        peer = Cable(Mock(), True, None, 61440)
+        sent = []
+
+        def send(frame):
+            seq, = unpack_from("!H", frame, 40)
+            self.assertEqual(len(frame), 60)
+            sent.append(seq)
+            peer.replies.add(seq)
+
+        peer.send = send
+        peer.serve = lambda done, timeout: self.assertTrue(done())
+        with patch.object(Peer, "exercise"):
+            peer.exercise(Mock())
+        self.assertEqual(sent, list(range(61440, 65536)))
 
 
 class OutgoingTest(unittest.TestCase):

@@ -306,8 +306,8 @@ if __name__ == '__main__':
     family = parser.add_mutually_exclusive_group()
     family.add_argument('--ax88179', action='store_const', dest='transport', const=ax88179_peer)
     family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
-    parser.add_argument('--variable-count', type=int, choices=(256, 4096, 16384), default=256,
-                        help='variable-size echoes in batches of eight after reconnect (default 256)')
+    parser.add_argument('--variable-count', type=int, choices=(256, 4096, 16384, 61440), default=256,
+                        help='variable-size echoes in batches of eight after reconnect (default 256, reserve 4096 IDs for benchmark)')
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
