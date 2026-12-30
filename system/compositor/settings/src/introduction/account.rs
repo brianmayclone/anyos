@@ -95,8 +95,8 @@ pub fn build(page: &ui::View, draft: &Draft) -> Form {
     let name = field("User name", LEFT, top + ROW, wide, &draft.name, names::NAME_MAX as u32);
     let password = field("Password", LEFT, top + 2 * ROW, half, "", LONGEST as u32);
     let again = field("Confirm password", right, top + 2 * ROW, half, "", LONGEST as u32);
-    let hint = field("Password hint (optional)", LEFT, top + 3 * ROW, wide, &draft.hint, 60);
-    hint.set_placeholder(t("Shown after a wrong password"));
+    let hint = field("Memory aid for your password (optional)", LEFT, top + 3 * ROW, wide, &draft.hint, 60);
+    hint.set_placeholder(t("Everybody can see it when you sign in"));
     for field in [&password, &again] {
         field.set_password_mode(true);
     }
