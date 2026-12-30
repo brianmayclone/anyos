@@ -313,6 +313,7 @@ python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --pac
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package godot --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package mousepad --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package teams-web --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package icon-retry --nvme
 ```
 
 Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
@@ -322,6 +323,12 @@ Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
 App-Menü (`launcher`) und dem ausgewählten Finder-Eintrag (`finder`).
 Der Test für Teams (Web) installiert die Firefox-Verknüpfung und erfasst
 dieselben Ansichten bis auf das Dock. Er öffnet Teams nicht.
+
+Mit `--package icon-retry` startet der Store ohne Netzverbindung und mit
+leerem persönlichem Bildcache. Der Test verbindet den Gast wieder und prüft,
+ob das blaue Teams-Symbol innerhalb von 90 Sekunden in derselben Suchzeile
+erscheint. Der Text der Zeile muss dabei pixelgleich bleiben. Dieser Test
+installiert keine Anwendung.
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom

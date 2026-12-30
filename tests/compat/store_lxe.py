@@ -9,6 +9,7 @@ The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
 The calc, xboard, gimp, mousepad, teams-web and godot variants require a preloaded LXE base with Pillow on the host.
 The offline variant loses the network while LXE is set up.
+The icon-retry variant needs Pillow and an empty personal Store cache.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
 """
@@ -58,6 +59,37 @@ def cancel_local_setup(guest, click):
     guest.key("esc")
     check(len(re.findall(launch, guest.log.read_bytes())) == 1, "unexpected second LXE invocation")
     print("PASS local setup cancelled and file picker reopened")
+
+
+def icon_retry(guest, click, mouse):
+    """Reconnect without changing the open result or clicking Refresh."""
+    from PIL import Image
+
+    def capture(name):
+        guest.screenshot(name)
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
+            icon = image.crop((248, 186, 296, 234)).convert("RGB")
+            title = image.crop((305, 184, 485, 229)).convert("RGB")
+            data = icon.get_flattened_data() if hasattr(icon, "get_flattened_data") else icon.getdata()
+            blue = sum(b > r + 40 and b > g + 25 for r, g, b in data)
+            return title.tobytes(), blue
+
+    click(125, 105)
+    guest.text("microsoft teams")
+    mouse((944, 660))
+    time.sleep(5)
+    title, blue = capture("disconnected")
+    check(blue < 10, "expected the neutral package before reconnecting")
+    guest.send("set_link n0 on")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        time.sleep(3)
+        current, blue = capture("reconnected")
+        check(current == title, "search result changed during icon retry")
+        if blue > 150:
+            print("PASS Teams icon appeared in the same row after reconnecting")
+            return
+    raise TimeoutError("Teams icon did not appear after reconnecting")
 
 
 def installed_icons(guest, click, mouse, query):
@@ -164,7 +196,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", "teams-web", *SEARCHED), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", "teams-web", "icon-retry", *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -216,6 +248,8 @@ def main():
                     # Longer than the old 230-byte limit with the Downloads path.
                     guest.enter("echo fixture > $HOME/Downloads/" + "x" * 216 + ".deb")
                     time.sleep(1)
+                if args.package == "icon-retry":
+                    guest.send("set_link n0 off")
                 guest.key("alt-r")
                 guest.wait(rb"\bsize=580x64\b")
                 time.sleep(.3)
@@ -227,6 +261,9 @@ def main():
                 time.sleep(1)
                 if local:
                     cancel_local_setup(guest, click)
+                    return
+                if args.package == "icon-retry":
+                    icon_retry(guest, click, mouse)
                     return
                 if args.package == "teams-web":
                     action = (552, 209)
