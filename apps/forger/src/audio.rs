@@ -187,9 +187,9 @@ pub fn tick(s: &mut GameState) {
         let volume = s.settings.volume as f32 / 100.0;
         a.mixer.borrow_mut().volume = volume * volume * 1.4;
         let dt = (now.wrapping_sub(a.then) as f32 / 1000.0).min(0.2);
-        // Desktop audio drains independently while a slow picture is drawn.
-        // Leave the normal short queue in place at interactive frame rates.
-        if cfg!(all(feature = "native", not(target_arch = "wasm32"))) {
+        // Without a thread that mixes, as in browsers, slow pictures need more
+        // sound ahead. Fast ones keep the short queue.
+        if cfg!(feature = "native") {
             a.ahead = libsynth::lookahead(a.ahead, now.wrapping_sub(a.then));
         }
         a.then = now;
