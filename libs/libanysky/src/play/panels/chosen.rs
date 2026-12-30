@@ -49,7 +49,11 @@ impl Draw<'_> {
         if b.kind.dynamo() {
             notes.push(format!("Leistung: {} %", b.rate / 10));
         }
-        let rows = rows + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 };
+        // Drones between isles, and a crane ship that waits.
+        let crane = w.crane_here(false).filter(|_| b.kind.lifts());
+        let over = crane.and_then(|c| w.ship(c)).map(|s| w.site_of(s.ends[usize::from(1 - s.at)]).place().name);
+        let more = f32::from(u8::from(crane.is_some())) * 1.3 + if b.kind == Kind::Drones { 2.6 } else { 0.0 };
+        let rows = rows + more + notes.len() as f32 + if store.is_some() { 3.0 } else { 0.0 } + if door.is_some() { 1.3 } else { 0.0 };
         let better = if house { upgrade(b.level) } else { None };
         let h = self.high(Font::Title) + rows * line + 72.0 * k + if better.is_some() { line * 2.0 } else { 0.0 };
         let a = Area::new(self.width() - wide - 8.0 * k, self.head() + 38.0 * k, wide, h);
@@ -137,7 +141,14 @@ impl Draw<'_> {
                 self.text(Font::Small, x, y, PALE, why.text());
             }
         }
+        if b.kind == Kind::Drones {
+            self.relay(Area::new(x, y, wide - 40.0 * k, 26.0 * k), n);
+        }
         let by = a.y + a.h - 42.0 * k;
+        if let (Some(ship), Some(over)) = (crane, over) {
+            let y = by - if door.is_some() { 64.0 } else { 32.0 } * k;
+            self.button(Area::new(x, y, wide - 40.0 * k, 26.0 * k), Act::Do(Command::Hoist { ship, building: n }), false, &format!("Verladen: {over}"));
+        }
         if let Some((window, name)) = door {
             self.button(Area::new(x, by - 32.0 * k, wide - 40.0 * k, 26.0 * k), Act::Open(window), false, name);
         }
@@ -149,6 +160,27 @@ impl Draw<'_> {
         }
         if b.kind != Kind::Heart {
             self.button(Area::new(x + half + 6.0 * k, by, half, 26.0 * k), Act::Remove, false, "Abreißen");
+        }
+    }
+
+    /// Where the drones of this tower fly, and with what.
+    fn relay(&mut self, a: Area, n: u16) {
+        let k = self.k;
+        let w = &self.s.world;
+        let now = w.building(n).and_then(|b| b.relay);
+        // Work here, then one isle after the other within reach.
+        let goals: Vec<Option<u8>> = core::iter::once(None).chain((0..w.isles.len() as u8).filter(|i| w.can_relay(*i).is_ok()).map(Some)).collect();
+        let at = goals.iter().position(|g| *g == now.map(|r| r.0)).unwrap_or(0);
+        let good = now.map_or(Good::Gear, |r| r.1);
+        let go = |i: usize| Act::Do(Command::Relay { building: n, order: goals[i % goals.len()].map(|to| (to, good)) });
+        let name = now.map_or(String::from("Fliegen auf dieser Insel"), |r| format!("Fliegen: {}", w.site_of(r.0).place().name));
+        self.stepper(a, go(at + goals.len() - 1), go(at + 1), &name);
+        let c = Area { y: a.y + 30.0 * k, ..a };
+        if let Some((to, good)) = now {
+            let next = |by: usize| Act::Do(Command::Relay { building: n, order: Some((to, goods::ALL[(good as usize + by) % goods::COUNT])) });
+            self.stepper(c, next(goods::COUNT - 1), next(1), good.name());
+        } else if goals.len() == 1 {
+            self.p.block(self.l, Font::Small, [c.x, c.y], c.w, PALE, "Steht auf einer nahen Insel auch ein Drohnenturm, können sie dorthin fliegen.");
         }
     }
 

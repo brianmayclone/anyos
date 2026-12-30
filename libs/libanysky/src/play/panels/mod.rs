@@ -30,6 +30,7 @@ use crate::view::plates::*;
 mod bar;
 mod books;
 mod chosen;
+mod fleet;
 mod isles;
 mod mind;
 mod plants;
