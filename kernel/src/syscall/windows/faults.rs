@@ -195,20 +195,20 @@ pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> 
 }
 
 /// The current thread ends its process with an exception that nobody handled.
-pub(crate) fn crashed() {
-    if let Some(guard) = current().filter(|g| g.fatal.load(Ordering::Acquire)) {
-        match guard.code.load(Ordering::Acquire) {
-            0 => {}
-            code => {
-                super::handles::record_exit(code);
-                let Some((pid, _)) = super::handles::current_identity() else { return };
-                let parent = scheduler::get_thread_parent_tid(pid);
-                let mut list = CRASHED.lock();
-                list.retain_others(pid);
-                list.put(Crash { child: pid, parent, code });
-            }
-        }
+pub(crate) fn crashed() -> Option<u32> {
+    let guard = current().filter(|g| g.fatal.load(Ordering::Acquire))?;
+    let code = guard.code.load(Ordering::Acquire);
+    if code == 0 {
+        return None;
     }
+    super::handles::record_exit(code);
+    if let Some((pid, _)) = super::handles::current_identity() {
+        let parent = scheduler::get_thread_parent_tid(pid);
+        let mut list = CRASHED.lock();
+        list.retain_others(pid);
+        list.put(Crash { child: pid, parent, code });
+    }
+    Some(code)
 }
 
 /// End code of a crashed child of the calling process. The scheduler

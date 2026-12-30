@@ -383,11 +383,15 @@ pub(super) fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) 
     if frame.int_no != 3 && crate::task::debug::fault(frame, rip) {
         return true;
     }
-    if frame.cs & 3 == 3 {
-        // This end does not go through exit_current.
-        crate::syscall::windows::faults::crashed();
+    // Keep the processor signal for diagnostics and debuggers. A native
+    // launcher should see the same fatal NT status as a Windows parent.
+    let exit_code = if frame.cs & 3 == 3 {
+        let status = crate::syscall::windows::faults::crashed();
         crate::task::debug::exiting(crate::task::scheduler::linux_signal_exit(number));
-    }
+        status.unwrap_or(signal)
+    } else {
+        signal
+    };
     let tid = crate::task::scheduler::debug_current_tid();
     // TID 0 = idle context
     if tid == 0 {
@@ -423,7 +427,7 @@ pub(super) fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) 
             }
             dump_reentrant_fault_context(frame, cr2_opt);
             FAULT_HANDLER_ACTIVE[cpu_id].store(false, Ordering::Relaxed);
-            crate::task::scheduler::fault_kill_tid_and_idle(tid, signal);
+            crate::task::scheduler::fault_kill_tid_and_idle(tid, exit_code);
         }
     }
     if crate::task::scheduler::debug_is_current_user() {
@@ -632,7 +636,7 @@ pub(super) fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) 
                 FAULT_HANDLER_ACTIVE[cpu_id].store(false, Ordering::Relaxed);
             }
             crate::arch::hal::enable_interrupts();
-            crate::task::scheduler::end_siblings_calmly(signal);
+            crate::task::scheduler::end_siblings_calmly(exit_code);
             crate::arch::hal::disable_interrupts();
             cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
             if cpu_id < crate::arch::x86::smp::MAX_CPUS {
@@ -653,7 +657,7 @@ pub(super) fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) 
         // at once. Then fall back to the dedicated recovery path.
         if !recovery_state_dirty {
             for _ in 0..50_000 {
-                if crate::task::scheduler::try_exit_current(signal) {
+                if crate::task::scheduler::try_exit_current(exit_code) {
                     unreachable!();
                 }
                 // The lock holder may wait for this CPU, which has IF=0.
@@ -673,7 +677,7 @@ pub(super) fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) 
         if cpu_id < crate::arch::x86::smp::MAX_CPUS {
             FAULT_HANDLER_ACTIVE[cpu_id].store(false, Ordering::Relaxed);
         }
-        crate::task::scheduler::fault_kill_tid_and_idle(tid, signal);
+        crate::task::scheduler::fault_kill_tid_and_idle(tid, exit_code);
     }
     // Clear re-entrancy guard on the normal return path
     if cpu_id < crate::arch::x86::smp::MAX_CPUS {
