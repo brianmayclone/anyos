@@ -14,12 +14,12 @@ probe_flags=(-DWXE_TEST_UI_GUARD)
 scheduled_type=1
 case ${3:-} in
     --scheduled-continue|--scheduled-inputs) scheduled_type=321 ;;
-    --scheduled-ignore|--scheduled-cost) scheduled_type=65 ;;
+    --scheduled-ignore|--scheduled-cost|--scheduled-pair) scheduled_type=65 ;;
 esac
 if [[ ${3:-} == --first-continue || $scheduled_type != 1 ]]; then
     probe_flags+=(-DWXE_TEST_CANCEL_AFTER_SET)
 fi
-if [[ ${3:-} == --scheduled-cost ]]; then
+if [[ ${3:-} == --scheduled-cost || ${3:-} == --scheduled-pair ]]; then
     probe_flags+=(-DWXE_TEST_COSTED)
 elif [[ ${3:-} == --scheduled-inputs ]]; then
     probe_flags+=(-DWXE_TEST_INPUTS)
@@ -42,6 +42,10 @@ case $arch in
          options=('/export:SetFlag=_SetFlag@4' '/export:CancelAction=_CancelAction@4' '/export:RequireFlag=_RequireFlag@4') ;;
     *) exit 2 ;;
 esac
+if [[ ${3:-} == --scheduled-pair ]]; then
+    probe_flags+=(-DWXE_TEST_PAIR)
+    if [[ $arch == x86 ]]; then options+=('/export:AdvanceFlag=_AdvanceFlag@4'); fi
+fi
 printf '%s\n' 'LIBRARY msi.dll' EXPORTS "MsiSetPropertyW$suffix @145 NONAME" \
     "MsiGetPropertyW$get @74 NONAME" > msi.def
 printf '%s\n' "MsiSetExternalUIRecord$get" >> msi.def
@@ -79,7 +83,7 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
     printf 'core\n' >hello.txt
     printf 'optional\n' >second.txt
     printf 'shared\n' >shared.txt
-    if [[ $3 == --scheduled-cost ]]; then
+    if [[ $3 == --scheduled-cost || $3 == --scheduled-pair ]]; then
         client_flags+=(-DWXE_TEST_COSTED)
         # Default 495 bytes, ALL 1007. Counting Shared twice would give 1497.
         truncate -s 512 second.txt
@@ -114,7 +118,7 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
         else
             printf 'Verify\t\t32\r\n' >>InstallExecuteSequence.idt
         fi
-        if [[ $3 == --scheduled-cost ]]; then
+        if [[ $3 == --scheduled-cost || $3 == --scheduled-pair ]]; then
             grep -Eq $'^CostFinalize\t\t1000\r?$' InstallExecuteSequence.idt
             sed -i $'s/^SetFlag\t1\t31/SetFlag\t\t1002/;s/^Verify\t\t32/Verify\t\t1003/' InstallExecuteSequence.idt
         fi
@@ -127,6 +131,10 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
             fi
             sed $'1,3d;s/^SetFlag\t1\t/SetFlag\t'"$scheduled_type"$'\t/' original.idt >>CustomAction.idt
             grep -q $'^SetFlag\t'"$scheduled_type"$'\t' CustomAction.idt
+            if [[ $3 == --scheduled-pair ]]; then
+                printf 'AdvanceFlag\t65\tProbe\tAdvanceFlag\t\r\n' >>CustomAction.idt
+                printf 'AdvanceFlag\t\t1002\r\n' >>InstallExecuteSequence.idt
+            fi
             if [[ $3 == --scheduled-continue ]]; then
                 # Only SetFlag runs at 31. Running the tied action would cancel the install.
                 printf 'Skipped\t0\t31\r\n' >>InstallExecuteSequence.idt
@@ -143,6 +151,11 @@ if [[ ${3:-} == --scheduled || ${3:-} == --scheduled-launch ||
             order=$(msiinfo export "$out/$last.msi" InstallExecuteSequence |
                 awk -F '\t' '$3 + 0 == 31 {print $1}')
             [[ $order == $'AInput\nBInput\nRunInput' ]]
+        elif [[ $3 == --scheduled-pair ]]; then
+            # Deliberately opposite to alphabetical order.
+            order=$(msiinfo export "$out/$last.msi" InstallExecuteSequence |
+                awk -F '\t' '$3 + 0 == 1002 {print $1}')
+            [[ $order == $'SetFlag\nAdvanceFlag' ]]
         fi
     done
     bash "$src/build-pe-msi-database.sh" "$out/scheduled.exe" --features "${client_flags[@]}"

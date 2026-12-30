@@ -19,6 +19,7 @@ fn steps_of_a_package() {
     std::println!("steps {:?}", steps.is_some());
     if let (Some(actions), Some(steps)) = (&actions, &steps) {
         let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
+        let groups = continue_group::orders(&db, &pool, table, actions, steps).unwrap_or_default();
         let mut recognized = Vec::new();
         for group in steps.chunk_by(|a, b| a.order == b.order) {
             if group.len() > 1 && group[0].order > 0 && cost.is_some_and(|c| group[0].order < c.order)
@@ -40,7 +41,9 @@ fn steps_of_a_package() {
                     break 'groups;
                 }
                 shown += 1;
-                let result = if recognized.contains(&step.order) {
+                let result = if groups.contains(&step.order) {
+                    "ordered Continue calls"
+                } else if recognized.contains(&step.order) {
                     "module inputs"
                 } else if disabled_dll(actions, step) || disabled_dll(actions, other) {
                     "disabled"

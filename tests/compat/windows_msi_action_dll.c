@@ -15,7 +15,26 @@ static int folder_input(unsigned session, const uint16_t *name, const uint16_t *
     return path[n] == 0;
 }
 #endif
+#ifdef WXE_TEST_PAIR
+// Continue discards return codes. Keep invalid transitions visible to Verify.
+static int expect_flag(unsigned session, uint16_t expected) {
+    uint16_t value[4];
+    unsigned n = 4;
+    if (!MsiGetPropertyW(session, L"Flag", value, &n) &&
+        (expected ? n == 1 && value[0] == expected : n == 0)) return 1;
+    MsiSetPropertyW(session, L"Flag", L"X");
+    return 0;
+}
+__declspec(dllexport) unsigned __stdcall AdvanceFlag(unsigned session) {
+    if (!expect_flag(session, '7') || MsiSetPropertyW(session, L"Flag", L"8"))
+        return 1603;
+    return 1602;
+}
+#endif
 __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
+#ifdef WXE_TEST_PAIR
+    if (!expect_flag(session, 0) || MsiSetPropertyW(session, L"Flag", L"X")) return 1603;
+#endif
 #ifdef WXE_TEST_UI_GUARD
     if (MsiSetExternalUIRecord(0, 0, 0, 0) != 120)
         return 1603;
@@ -58,9 +77,13 @@ static const uint16_t *volatile required_property = L"PUBLIC_FLAG";
 __declspec(dllexport) unsigned __stdcall RequireFlag(unsigned session) {
     uint16_t value[4];
     unsigned n = 4;
+#ifdef WXE_TEST_PAIR
+    if (!expect_flag(session, '8')) return 1603;
+#else
     if (MsiGetPropertyW(session, L"Flag", value, &n) || n != 1 || value[0] != '7')
         return 1603;
     n = 4;
+#endif
     if (MsiGetPropertyW(session, required_property, value, &n) || n != 1 || value[0] != '1')
         return 1603;
     return 0;

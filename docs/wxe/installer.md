@@ -424,10 +424,20 @@ the DLL returns 1602. The probe does not cover a condition on that property.
 Use `--scheduled-continue` with the same file layout to test a type 321
 action and a second DLL action sharing sequence number 31. The second
 action has the literal condition `0`. It stays visible to validation but
-cannot run or create an ordering conflict. Two active DLL calls at the
-same position still fail planning, even with a disabled row between them.
+cannot run or create an ordering conflict. Before costing, two active DLL calls at the same position still fail
+planning, even with a disabled row between them.
 The following action reads the property set before the first DLL returned
 1602. Its own return value still controls whether installation proceeds.
+
+Use `--scheduled-pair` with the same layout as `--scheduled-cost` to test
+two synchronous DLLs at one position strictly between unconditional
+`CostFinalize` and `InstallInitialize`. WXE uses stored table order
+when all rows at that position are unconditional type 65 actions with
+zero ExtendedType and valid Binary references. This ordering is a WXE
+policy. The calls can depend on each other. Only their return values
+are ignored. The probe requires SetFlag followed by AdvanceFlag, each
+once, even though alphabetical order would run AdvanceFlag first.
+Verify checks the final value after both calls return 1602.
 
 The `--scheduled-inputs` variant checks a merge module that copies standard
 folders into distinct module properties before one synchronous FirstSequence

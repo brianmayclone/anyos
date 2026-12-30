@@ -105,6 +105,7 @@ fn prefix_dll(kind: usize) -> bool {
     kind != 65 && super::sequence::immediate_dll(kind)
 }
 
+mod continue_group;
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
 fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
@@ -195,11 +196,12 @@ fn order_rows<'s, 'a>(
     steps: &'s [super::sequence::Step<'a>],
 ) -> Option<Vec<&'s super::sequence::Step<'a>>> {
     let cost = steps.iter().find(|s| s.order > 0 && s.name == "CostFinalize");
+    let groups = continue_group::orders(db, pool, table, actions, steps)?;
     let mut rows = Vec::new();
     for group in steps.chunk_by(|a, b| a.order == b.order) {
         let order = group[0].order;
-        if group.len() > 1 && order > 0 && cost.is_some_and(|c| order < c.order)
-            && module_inputs(db, pool, table, actions, group)?
+        if groups.contains(&order) || (group.len() > 1 && order > 0 && cost.is_some_and(|c| order < c.order)
+            && module_inputs(db, pool, table, actions, group)?)
         {
             // Only the comparison view collapses the group. The dispatcher
             // and the transaction validator still receive every original row.
@@ -523,6 +525,7 @@ fn live_steps<'a>(
     // Whether a DLL action may have changed any property.
     let mut touched = steps[..start].iter().any(|s| is_dll(s) && done.contains(&s.name));
     let cost = at("CostFinalize");
+    let groups = continue_group::orders(db, &pool, table, &actions, &steps)?;
     let mut completed = 0;
     for (i, step) in steps[..=last].iter().enumerate() {
         if i < completed { continue; }
@@ -556,7 +559,7 @@ fn live_steps<'a>(
         }
         for other in steps[i + 1..].iter().take_while(|s| s.order == step.order) {
             let standard = action.is_none() && !actions.contains_key(other.name);
-            if !standard
+            if !standard && !groups.contains(&step.order)
                 && known(other) != Some(false)
                 && !independent(&pool, table, &actions, step, other)?
             {
@@ -820,7 +823,7 @@ pub(super) fn early_plan<'a>(
 mod tests {
     use super::*;
     // Tables are given as columns of texts, numbers follow a "#".
-    fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
+    pub(super) fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
         let mut db = Streams::new();
         let (mut pool, mut data, mut ids) = (vec![0; 4], Vec::new(), Vec::new());
         for (name, columns) in tables {
