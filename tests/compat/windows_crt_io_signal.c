@@ -65,10 +65,11 @@ static void descriptors(void) {
     CHECK(_setmode(2, BINARY) == TEXT);
     CHECK(_lseek(2, 0, 0) == 0 && _write(2, "D\n", 2) == 2);
     CHECK(_lseek(2, 0, 0) == 0 && fputs("G\n", __acrt_iob_func(2)) >= 0);
-    Stream *alias = _fdopen(2, "ab");
+    Stream *alias = _fdopen(2, "wb");
     CHECK(alias && _fileno(alias) == 2);
-    int next = _open(name, WRITE | APPEND | BINARY);
+    int next = _open(name, WRITE | APPEND | TEXT);
     CHECK(next > 2 && !_dup2(next, 2) && !_close(next));
+    CHECK(_lseek(2, 0, 0) == 0);
     CHECK(fputs("H\n", alias) >= 0);
     uintptr_t out = GetStdHandle(-11);
     CHECK(SetStdHandle(-11, GetStdHandle(-12)));
@@ -80,6 +81,10 @@ static void descriptors(void) {
     ERROR(_setmode(2, BINARY), 9);
 }
 
+I int fflush(Stream *);
+I int feof(Stream *);
+I int ungetc(int, Stream *);
+I int fgetc(Stream *);
 static void streams(void) {
     char buffer[514];
     buffer[0] = 11;
@@ -95,13 +100,27 @@ static void streams(void) {
     CHECK(fputs("F\n", s) >= 0 && !fclose(s));
 
     // Check the physical bytes including every inserted CR and the exact EOF.
-    static const char expected[] = "A\r\nB\nC\r\nD\nG\nH\nIE\nF\n";
+    static const char expected[] = "A\r\nB\nC\r\nD\nG\nH\r\nIE\nF\n";
     int fd = _open(name, BINARY);
     CHECK(fd >= 0);
     char data[sizeof expected];
     CHECK(_read(fd, data, sizeof data) == (int)sizeof expected - 1);
     for (U i = 0; i < sizeof expected - 1; ++i) CHECK(data[i] == expected[i]);
     CHECK(!_read(fd, data, 1) && !_close(fd));
+    fd = _open(name, BINARY);
+    CHECK(fd > 2 && !_dup2(fd, 0) && !_close(fd));
+    Stream *input = _fdopen(0, "rb");
+    CHECK(input && _lseek(0, 0, 2) == (long)sizeof expected - 1);
+    CHECK(fgetc(input) == -1 && feof(input));
+    CHECK(_setmode(0, BINARY) == BINARY && feof(input));
+    CHECK(ungetc('X', input) == 'X');
+    CHECK(_setmode(0, TEXT) == BINARY && fgetc(input) == 'X');
+    CHECK(fgetc(input) == -1 && feof(input));
+    CHECK(fputs("no", input) < 0 && fflush(input) == -1);
+    fd = _open(name, BINARY);
+    CHECK(fd > 2 && !_dup2(fd, 0) && !_close(fd));
+    CHECK(!fflush(input) && !feof(input) && fgetc(input) == 'A');
+    CHECK(!fclose(input));
     CHECK(DeleteFileA(name));
 }
 
