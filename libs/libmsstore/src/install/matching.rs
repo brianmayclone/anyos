@@ -103,7 +103,7 @@ fn removal_link(exe: &str, label: &str) -> bool {
         })
 }
 
-fn launcher(name: &str, e: &Entry) -> bool {
+pub(super) fn launcher(name: &str, e: &Entry) -> bool {
     let mut parts = e.target.rsplit(['/', '\\']);
     let Some((exe, ext)) = parts.next().and_then(|file| file.rsplit_once('.')) else {
         return false;

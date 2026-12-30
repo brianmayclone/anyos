@@ -61,6 +61,38 @@ fn package(p: &Product) -> Result<&Installer, &'static str> {
         .ok_or("Unsupported Windows installer")
 }
 
+// Two catalog identities may deliver exactly the same application. Never
+// let its other listing update the installation before we check ownership.
+fn preflight(
+    product: &Product,
+    old: &Receipt,
+    now: &[discover::Entry],
+) -> Result<(), &'static str> {
+    if gone(old, now) {
+        return Ok(());
+    }
+    let identical = package(&old.product)?
+        .sha256
+        .eq_ignore_ascii_case(&package(product)?.sha256);
+    if same(&old.product, product) {
+        if !matching::present(old, now) {
+            return Err("Windows installation has changed");
+        }
+        if identical {
+            return Err("Already installed");
+        }
+    } else if identical
+        || product
+            .name
+            .trim()
+            .eq_ignore_ascii_case(old.product.name.trim())
+        || matching::launcher(product.name.trim(), &old.menu)
+    {
+        return Err("Already installed from another listing");
+    }
+    Ok(())
+}
+
 /// Download into a new account-private folder. Keep the payload until WXE has
 /// waited for setup and synchronized its shortcuts, including on cancellation.
 pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static str> {
@@ -70,14 +102,8 @@ pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static
     let payload = storage::Payload::fresh(i.kind == "msi")?;
     crate::download(i, &payload.native, progress)?;
     let before = discover::scan()?;
-    for old in records.iter().filter(|r| same(&r.product, product)) {
-        if matching::present(old, &before)
-            && package(&old.product)?
-                .sha256
-                .eq_ignore_ascii_case(&i.sha256)
-        {
-            return Err("Already installed");
-        }
+    for old in &records {
+        preflight(product, old, &before)?;
     }
     let line = commands::setup(i, &payload.native, &payload.windows)?;
     commands::execute(&line, commands::run)?;
@@ -86,11 +112,14 @@ pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static
         return Err("Windows Installer package was not registered");
     }
     let mut r = matching::identify(product, &before, &after)?;
-    if records
-        .iter()
-        .any(|old| !same(&old.product, product) && old.menu.bundle == r.menu.bundle)
-    {
-        return Err("Another product owns this shortcut");
+    for old in &records {
+        if !same(&old.product, product) && old.menu.bundle.eq_ignore_ascii_case(&r.menu.bundle) {
+            if !gone(old, &before) {
+                return Err("Another product owns this shortcut");
+            }
+            // Prevent the old record reviving when the same link is reused.
+            storage::forget(old)?;
+        }
     }
     if r.product.version.is_empty() {
         r.product.version = r.registration.version.clone();
@@ -186,5 +215,44 @@ mod tests {
         assert!(Operation::begin().is_err());
         drop(first);
         assert!(Operation::begin().is_ok());
+    }
+
+    #[test]
+    fn alternate_listing_before_setup() {
+        let p = crate::bundled()
+            .into_iter()
+            .find(|p| p.installer.is_some())
+            .unwrap();
+        let mut other = p.clone();
+        other.id = "XP000000000001".into();
+        other.source = "msstore".into();
+        let mut digest = other.installer.as_ref().unwrap().sha256.clone();
+        digest.replace_range(..1, if digest.starts_with('0') { "1" } else { "0" });
+        other.installer.as_mut().unwrap().sha256 = digest;
+        let old = Receipt {
+            product: p,
+            menu: discover::Entry {
+                bundle: "/Applications/Example.app".into(),
+                ..Default::default()
+            },
+            registration: discover::Entry {
+                key: "HKCU/Example".into(),
+                ..Default::default()
+            },
+        };
+        for entry in [&old.menu, &old.registration] {
+            assert_eq!(
+                preflight(&other, &old, core::slice::from_ref(entry)),
+                Err("Already installed from another listing")
+            );
+        }
+        assert_eq!(preflight(&other, &old, &[]), Ok(()));
+        other.name = "Other".into();
+        assert_eq!(
+            preflight(&other, &old, core::slice::from_ref(&old.menu)),
+            Ok(())
+        );
+        other.installer = old.product.installer.clone();
+        assert!(preflight(&other, &old, core::slice::from_ref(&old.menu)).is_err());
     }
 }
