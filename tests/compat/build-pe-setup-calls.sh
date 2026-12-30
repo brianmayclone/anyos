@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# usage: build-pe-setup-calls.sh PE32.exe PE32+.exe
+# usage: build-pe-setup-calls.sh PE32.exe PE32+.exe [--shell-elevation]
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -14,9 +14,20 @@ shell32="SHGetImageList@12 SHGetStockIconInfo@12 SHPathPrepareForWriteW@16"
 uxtheme="HitTestThemeBackground@40 GetThemeInt@20 GetThemeMargins@28 GetThemeTextExtent@36 GetThemeSysFont@12
     GetThemeSysSize@8 GetThemeSysColor@8 GetThemeSysColorBrush@8 DrawThemeParentBackground@12
     IsThemeDialogTextureEnabled@4 EnableTheming@4"
+source_file=windows_setup_calls.c
+dlls=(kernel32 user32 gdi32 comctl32 shell32 uxtheme)
+if [[ $# == 3 && $3 == --shell-elevation ]]; then
+    source_file=windows_shell_elevation.c
+    dlls=(kernel32 shell32 advapi32)
+    kernel32="ExitProcess@4 GetLastError@0 CloseHandle@4 OutputDebugStringA@4"
+    shell32="ShellExecuteExA@4 ShellExecuteExW@4"
+    advapi32="OpenProcessToken@12 GetTokenInformation@20"
+elif [[ $# != 2 ]]; then
+    exit 2
+fi
 build() { # link target machine out
     local dll list libraries=()
-    for dll in kernel32 user32 gdi32 comctl32 shell32 uxtheme; do
+    for dll in "${dlls[@]}"; do
         list=${!dll}
         [[ $1 == x64 ]] && list=$(sed 's/@[0-9]*//g' <<<"$list")
         printf '%s\n' "LIBRARY $dll.dll" EXPORTS $list >"$work/$dll.def"
@@ -24,7 +35,7 @@ build() { # link target machine out
         libraries+=("$work/$dll.lib")
     done
     clang --target="$2-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
-        -Wall -Wextra -Werror -c "$(dirname "$0")/windows_setup_calls.c" -o "$work/test.obj"
+        -Wall -Wextra -Werror -c "$(dirname "$0")/$source_file" -o "$work/test.obj"
     lld-link /machine:"$1" /safeseh:no /nodefaultlib /entry:mainCRTStartup /subsystem:console /timestamp:0 /out:"$4" "$work/test.obj" "${libraries[@]}"
 }
 build x86 i686 i386 "$1"

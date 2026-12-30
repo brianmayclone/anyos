@@ -668,6 +668,31 @@ those longer than 235 characters are refused with `ERROR_NO_ASSOCIATION`, like
 all other schemes and documents. The
 [page test](../../tests/compat/windows_open_page.c) covers both.
 
+## Shell launch errors
+
+For a direct executable, `ShellExecuteExA/W` checks the Windows token
+when the caller requests `runas`. An elevated caller can launch directly.
+For a standard desktop caller, the kernel checks the candidate before
+asking for approval. A missing executable fails with error 2 in both
+paths. A sandbox that cannot request elevation can instead receive 5.
+
+Build the [shell probe](../../tests/compat/windows_shell_elevation.c) with
+`bash tests/compat/build-pe-setup-calls.sh shell32.exe shell64.exe --shell-elevation`.
+Run both programs under each account on disposable WXE drives without
+`C:\missing-shell-elevation-test.exe`. Check the token reported by each
+program and exit code 0. For both `open` and `runas`, the ANSI and Unicode
+calls must return false, clear `hProcess` and set both `hInstApp` and the
+last error to 2.
+
+On clean d2da02ab92c6 with WXE built from 35f9927438, both binaries returned
+0 under root and under a standard account. They reported elevated and
+standard tokens respectively.
+
+The [CutePDF Writer report](https://github.com/brianmayclone/anyos/issues/2882)
+records error 5 after the temporary installer started on 0.6.9436. That
+run did not establish the verb or token state. The missing-file probe
+does not exercise installer approval or printer driver installation.
+
 ## Processes and handles
 
 Kernel handles are multiples of four, as in Windows. Programs keep flags in
