@@ -66,6 +66,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Android apps
 
+- When an Android app stops because it needs a missing WebView, anyOS now explains why even if the error occurs while opening a screen.
 - What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
 - An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
 - Songs opened with Fossify Music Player for Android now play once the player has read its library. It closed with an error before.

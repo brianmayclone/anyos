@@ -567,7 +567,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |
 | [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
-| [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ✓ | ✓ | Searched, opened the article of the day with its pictures and scrolled in it. |
+| [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ✓ | ✗ | On a personal administrator account on 0.6.9436, search showed results and images. Opening an article twice [ended the app](https://github.com/brianmayclone/anyos/issues/2901) because WebView was unavailable. An earlier build opened and scrolled an article with pictures. |
 | [SuperTuxKart 1.4](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Clicked through the menus and drove in the tutorial race with music. |
 | [BlockDrop: Block Puzzle 1.0.82](axe/apps.md) | Android · AXE | ? | ✓ | Placed blocks in a running game. |
 | [Runny: Pixel Endless Runner 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a run with music, score and coins. |

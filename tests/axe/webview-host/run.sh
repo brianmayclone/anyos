@@ -7,7 +7,8 @@ jar=${AXE_FRAMEWORK_STUBS:-$root/build/axe-host/framework-stubs.jar}
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
 javac -proc:none -cp "$jar" -d "$classes" ./*.java \
-    "$root/bin/axe/runtime/java/org/anyos/axe/WebPage.java"
+    "$root/bin/axe/runtime/java/org/anyos/axe/"{WebPage,WebFailure}.java
+timeout 15 java -cp "$classes:$jar" org.anyos.axe.WebFailureTest
 export AXE_WEB=queued
 for probe in Queued Pictures Rejected DecodeHtml Titles PageScroll; do
     timeout 15 java -cp "$classes:$jar" "$probe"
