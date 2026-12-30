@@ -55,22 +55,20 @@ impl Drawables {
 
     /// Give the mirror the picture of the window with everything inside it.
     /// True if it is another one, None if there is no room for it.
-    pub fn reflect(&mut self, xid: u32, from: &mut Drawables, scratch: &mut Vec<u32>) -> Option<bool> {
+    pub fn reflect(&mut self, xid: u32, from: &Drawables, scratch: &mut Vec<u32>) -> Option<bool> {
         let free = self.available();
         let (Ok(mirror), Ok(s)) = (self.get_mut(xid), from.get(xid)) else { return None };
         let (w, h) = (s.w, s.h);
         if s.pixels.len() > free + mirror.pixels.len() {
             return None;
         }
-        let top = core::mem::replace(&mut from.top, xid);
-        let picture = from.compose(scratch);
+        let picture = from.compose_of(xid, scratch);
         let changed = picture.map(|picture| (mirror.w, mirror.h) != (w, h) || mirror.pixels != picture);
         if let Some(picture) = picture.filter(|_| changed == Some(true)) {
             mirror.pixels.clear();
             mirror.pixels.extend_from_slice(picture);
             (mirror.w, mirror.h) = (w, h);
         }
-        from.top = top;
         changed
     }
 }

@@ -1210,8 +1210,8 @@ impl Drawables {
             }
             return Ok(());
         }
-        let pixels = if xid == self.top {
-            self.compose(scratch).unwrap_or(&s.pixels)
+        let pixels = if s.parent == 1 {
+            self.compose_of(xid, scratch).unwrap_or(&s.pixels)
         } else {
             &s.pixels
         };
@@ -1301,10 +1301,15 @@ impl Drawables {
     }
 
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
-        if self.has_cut(self.top) {
-            return self.compose_cut(self.top, buffer);
+        self.compose_of(self.top, buffer)
+    }
+
+    /// Any window with everything inside it
+    pub fn compose_of<'a>(&'a self, window: u32, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {
+        if self.has_cut(window) {
+            return self.compose_cut(window, buffer);
         }
-        let top = self.surfaces.get(&self.top)?;
+        let top = self.surfaces.get(&window)?;
         // Avoid staging a whole frame when a single surface supplies every
         // pixel. Child composition below is opaque, including for depth 32.
         let front = top.children.iter().rev()

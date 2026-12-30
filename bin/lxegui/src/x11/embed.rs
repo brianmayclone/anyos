@@ -363,7 +363,7 @@ fn show_guests(peers: &mut [Peer], me: usize) -> bool {
         if map_state(&host.tree, xid) != 2 {
             continue;
         }
-        let Some(changed) = host.tree.reflect(xid, &mut own.tree, &mut own.pixels) else { continue };
+        let Some(changed) = host.tree.reflect(xid, &own.tree, &mut own.pixels) else { continue };
         if changed {
             host.dirty = true;
             if let Some(guest) = host.embed.guests.get_mut(&host.tree.outermost(xid)) {
