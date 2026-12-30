@@ -371,6 +371,66 @@ fn generated_shortcut_preserves_an_equivalent_existing_link() {
 }
 
 #[test]
+fn generated_shortcut_size_and_drive_root() {
+    use msi::transaction::{apply_versions, Input, Mode, CHANGED};
+    use msi::versioning::Rule;
+    use shell_link::{encode, Link};
+    let root = std::env::temp_dir().join(format!("msi-root-link-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Windows/Temp")).unwrap();
+    std::fs::create_dir(root.join("Program Files (x86)")).unwrap();
+    let cache = "Program Files (x86)/MSI-root-link";
+    let receipt = format!("{cache}/.wxe-msi");
+    let name = String::from("Viewer.lnk");
+    let path = root.join(&name);
+    let link = |target: &str, folder: &str, length| {
+        encode(&Link {
+            target: target.into(),
+            folder: folder.into(),
+            description: "x".repeat(length),
+            show: 1,
+            ..Link::default()
+        })
+        .unwrap()
+    };
+    let check = |old: &[u8], new: &[u8], equivalent: bool| {
+        std::fs::write(&path, old).unwrap();
+        let files = [(&name, Input::Memory(new)), (&receipt, Input::Memory(b"receipt"))];
+        let rules = [(name.clone(), Rule::Shortcut)];
+        let run = |mode| {
+            apply_versions(
+                root.to_str().unwrap(), Some(cache), &files, &[], &rules, mode, |_| true, || true,
+            )
+        };
+        if equivalent {
+            run(Mode::Install).unwrap();
+            run(Mode::Verify).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), old);
+            run(Mode::Remove).unwrap();
+        } else {
+            assert_eq!(run(Mode::Install), Err(CHANGED));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), old);
+        assert!(!root.join(cache).exists());
+    };
+    // Vary the ANSI path by one byte to hit both sides of the limit
+    // with complete links and whole UTF-16 description characters.
+    for (target, size) in [(r"C:\View.exe", 65536), (r"C:\View1.exe", 65537)] {
+        let new = link(target, "", 1);
+        let old = link(target, "", 1 + (size - new.len()) / 2);
+        assert_eq!(old.len(), size);
+        check(&old, &new, size == 65536);
+        check(&old, &old, true); // Exact matches need no semantic comparison.
+    }
+    let target = r"C:\View.exe";
+    check(&link(target, r"C:\", 1), &link(target, "", 1), false);
+    check(&link(target, r"C:\", 1), &link(target, r"c:\", 2), true);
+    for relative in [r"\View.exe", "C:View.exe"] {
+        check(&link(relative, "", 1), &link(relative, "", 2), false);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn cancel_and_restore() {
     let folder = std::env::temp_dir().join(format!("msi-rollback-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();
