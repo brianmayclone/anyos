@@ -443,7 +443,7 @@ fn the_wide_map_shows_mountains_and_water() {
         let lines = land::Lines::new(of);
         let (home, north) = (lines.home().unwrap(), lines.north().unwrap());
         let middle = [(home[0] + north.pos[0]) / 2, (home[2] + north.pos[2]) / 2];
-        let mut atlas = land::atlas::Atlas::new(of.seed, middle, SCALE, SIDE);
+        let mut atlas = land::atlas::Atlas::new(&lines, middle, SCALE, SIDE);
         while atlas.row() {}
         let mut colors = atlas.colors();
         assert_eq!(colors.len(), (SIDE * SIDE) as usize);

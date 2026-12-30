@@ -26,7 +26,14 @@ impl WorldSnapshot {
             let rows = self.kept.take().unwrap_or_else(|| self.settled(&world));
             let kept = Kept::of(&rows);
             self.kept = Some(rows);
-            world.settle(self.lake, kept);
+            let rows = self.trodden.take().unwrap_or_else(|| {
+                let mut trodden = Kept::default();
+                trodden.changed(self.modifications.keys().map(|&(x, _, z)| [x, z]));
+                trodden.rows()
+            });
+            let trodden = Kept::of(&rows);
+            self.trodden = Some(rows);
+            world.settle(self.lake, kept, trodden);
         }
         world.modifications = core::mem::take(&mut self.modifications);
         world
@@ -59,6 +66,7 @@ impl WorldSnapshot {
     pub fn keep(&mut self, sim: &Sim) {
         self.lake = sim.world.lake();
         self.kept = Some(sim.world.lines.kept.rows());
+        self.trodden = Some(sim.world.lines.trodden.rows());
         self.modifications = sim.moored();
         self.rain = sim.world.rain.stored.clone();
         self.trains = sim.rails.trains.clone();
@@ -117,3 +125,6 @@ impl WorldSnapshot {
 #[cfg(test)]
 #[path = "clearing_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "wayside_tests.rs"]
+mod wayside_tests;

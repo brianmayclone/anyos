@@ -95,13 +95,15 @@ fn a_guest_sees_the_same_ground_in_an_old_world() {
     let mut g = game(false);
     let mut world = World::with_land(7, 7);
     let rows: Vec<_> = (0..5000).map(|i| [-20 + i % 2 * 9, i - 2500, 5]).collect();
-    world.settle(world.lake(), land::kept::Kept::of(&rows));
+    let trodden = [[5, 6, 7]];
+    world.settle(world.lake(), land::kept::Kept::of(&rows), land::kept::Kept::of(&trodden));
     world.ensure_chunks_around(0, 0, 12);
     world.hosting = true;
     g.sim = Sim::new(world);
     let a = g.join("Ada");
     let guest = &mut g.guests[a].sim.world;
     assert_eq!(guest.lines.kept.rows(), g.sim.world.lines.kept.rows());
+    assert_eq!(guest.lines.trodden.rows(), trodden);
     guest.ensure_chunks_around(0, 0, 12);
     let mut other = World::with_land(7, 7);
     other.ensure_chunks_around(0, 0, 12);

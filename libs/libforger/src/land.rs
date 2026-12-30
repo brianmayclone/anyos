@@ -36,6 +36,8 @@ pub mod karst;
 mod dell;
 #[path = "land/kept.rs"]
 pub mod kept;
+#[path = "land/wayside.rs"]
+pub mod wayside;
 #[path = "land/flora.rs"]
 pub mod flora;
 #[path = "land/river.rs"]
@@ -262,6 +264,7 @@ impl Lines {
 
     /// Put the lake into a chunk of the first land.
     pub fn first_lake(&self, x0: i32, z0: i32, chunk: &mut Chunk) {
+        self.wayside().build(self, [x0 >> 4, z0 >> 4], &|x, z| self.first_ground(x, z), chunk);
         if let Some(cove) = self.cove() {
             cove.build(x0, z0, &|x, z| self.first_ground(x, z), chunk);
         }
@@ -379,6 +382,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     if lines.of.land >= flora::SINCE {
         bloom(seed, [cx, cz], &|lx, lz| *at(lx, lz), chunk);
     }
+    lines.wayside().build(lines, [cx, cz], &|x, z| at(x - x0, z - z0).height, chunk);
     if let Some(cove) = lines.cove() {
         cove.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     }
@@ -577,8 +581,9 @@ pub struct Map {
 }
 
 impl Map {
-    pub fn new(o: Origin) -> Self {
-        Self { lines: Lines::new(o), sites: Default::default() }
+    /// The land with the still lake where a world has it.
+    pub fn new(o: Origin, lake: Option<[i32; 3]>) -> Self {
+        Self { lines: Lines::with_lake(o, lake), sites: Default::default() }
     }
 
     pub fn near(&self, x: i32, z: i32) -> Option<Site> {
@@ -590,6 +595,9 @@ impl Map {
     }
 
     pub fn outlook(&self, x: i32, z: i32) -> Outlook {
+        if self.lines.of.land == 0 {
+            return first_outlook(self.lines.of.seed, x, z, self.lines.first_ground(x, z));
+        }
         if let Some(volcano) = self.lines.volcano(x, z).filter(|v| v.far(x, z) < volcano::RIM as f32) {
             return Outlook { height: volcano.rests() as f32 + 1.0, ground: GLOW, kind: 0.0 };
         }
@@ -697,8 +705,7 @@ fn outlook(seed: u32, x: i32, z: i32, column: &dyn Fn(i32, i32) -> Column) -> Ou
 }
 
 /// The same for the land of the first worlds.
-pub fn first_outlook(seed: u32, x: i32, z: i32) -> Outlook {
-    let h = crate::world::terrain_height(x, z, seed);
+fn first_outlook(seed: u32, x: i32, z: i32, h: i32) -> Outlook {
     match h - SEA_LEVEL {
         i32::MIN..=-1 => Outlook { height: SEA_LEVEL as f32 + 0.9, ground: [0.02, 0.11, 0.14], kind: 1.0 },
         0 => Outlook { height: h as f32 + 1.0, ground: [0.50, 0.37, 0.19], kind: 0.0 },

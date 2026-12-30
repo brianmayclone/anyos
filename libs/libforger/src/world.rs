@@ -420,11 +420,13 @@ impl World {
     }
 
     /// Put the still lake where this world has it, before any land is made.
-    /// Chunks in `kept` stay as an older game made them.
-    pub fn settle(&mut self, lake: Option<[i32; 3]>, kept: land::kept::Kept) {
+    /// Chunks in `kept` stay as an older game made them, no new flowers come
+    /// up in those that are `trodden`.
+    pub fn settle(&mut self, lake: Option<[i32; 3]>, kept: land::kept::Kept, trodden: land::kept::Kept) {
         debug_assert!(self.chunks.is_empty());
         self.lines = land::Lines::with_lake(self.lines.of, lake);
         self.lines.kept = kept;
+        self.lines.trodden = trodden;
     }
 
     /// Where the still lake is, for whoever makes the same world again.

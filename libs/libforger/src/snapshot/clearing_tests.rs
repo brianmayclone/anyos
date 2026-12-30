@@ -138,7 +138,7 @@ fn differ(a: &mut World, b: &mut World, [x, z]: [i32; 2], half: i32) -> Vec<[i32
 fn untouched(seed: u32, land: u8, lake: Option<[i32; 3]>, at: [i32; 2], chunks: i32) -> World {
     let mut world = World::with_land(seed, land);
     let rows: Vec<_> = (-chunks..=chunks).map(|k| [(at[0] >> 4) - chunks, (at[1] >> 4) + k, chunks * 2 + 1]).collect();
-    world.settle(lake, Kept::of(&rows));
+    world.settle(lake, Kept::of(&rows), Kept::of(&rows));
     world
 }
 
@@ -151,6 +151,9 @@ fn holes_close_only_where_nobody_has_anything() {
         old.modifications.insert((400, 70, 200), block::TORCH);
         let mut now = old.world();
         now.modifications.clear();
+        // New flowers are another matter.
+        let all: Vec<_> = (-60..=60).map(|z| [-60, z, 121]).collect();
+        now.lines.trodden = Kept::of(&all);
         let lake = now.lake();
         let mut before = untouched(7, land, lake, [200, 200], 30);
         let changed = differ(&mut before, &mut now, [200, 200], 400);
@@ -167,6 +170,7 @@ fn holes_close_only_where_nobody_has_anything() {
         old.modifications.insert((changed[0][0], 250, changed[0][2]), block::BRICK);
         let mut later = old.world();
         later.modifications.clear();
+        later.lines.trodden = Kept::of(&all);
         assert_eq!(old.kept, Some(rows));
         assert!(differ(&mut now, &mut later, [changed[0][0], changed[0][2]], 20).is_empty());
     }

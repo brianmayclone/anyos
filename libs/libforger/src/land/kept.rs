@@ -33,6 +33,11 @@ impl Kept {
         self.0.extend(near(z).flat_map(|cz| near(x).map(move |cx| (cz, cx))));
     }
 
+    /// The chunks of a square from this one on, each a row of its own.
+    pub fn within(&self, [x, z]: [i32; 2], side: i32) -> Rows {
+        (z..z + side).flat_map(|cz| self.0.range((cz, x)..(cz, x + side)).map(|&(cz, cx)| [cx, cz, 1])).collect()
+    }
+
     /// Columns of what people changed.
     pub fn changed(&mut self, columns: impl Iterator<Item = [i32; 2]>) {
         let mut last = None;

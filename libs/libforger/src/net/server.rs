@@ -840,6 +840,9 @@ impl Server {
         for part in sim.world.lines.kept.rows().chunks(EDITS) {
             out.extend(ToGuest::Kept(part.to_vec()).encode());
         }
+        for part in sim.world.lines.trodden.rows().chunks(EDITS) {
+            out.extend(ToGuest::Trodden(part.to_vec()).encode());
+        }
         let welcome = ToGuest::Welcome {
             id,
             seed: sim.world.seed,

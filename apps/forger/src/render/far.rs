@@ -138,8 +138,9 @@ impl Far {
         });
         if let Some(key) = next {
             let changes = world.changes([(key.0 * SIDE - 1) * 16, (key.1 * SIDE - 1) * 16], (SIDE + 2) * 16).collect();
+            let trodden = world.lines.trodden.within([key.0 * SIDE - 1, key.1 * SIDE - 1], SIDE + 2);
             self.ordered = Some((key, stamp(world, key)));
-            worker::order(worker::Order { of: self.of, key, fine: fine(&key), blooming: world.blooming, changes });
+            worker::order(worker::Order { of: self.of, key, fine: fine(&key), blooming: world.blooming, changes, trodden });
         }
     }
 

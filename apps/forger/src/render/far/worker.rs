@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::*};
 use anyos_std::process::Thread;
 
 use crate::block;
+use crate::land::kept::Kept;
 use crate::mesh::distant::{self, Region, SIDE};
 use crate::world::World;
 
@@ -17,6 +18,8 @@ pub struct Order {
     pub fine: bool,
     pub blooming: bool,
     pub changes: Vec<([i32; 3], block::Id)>,
+    /// Chunks without new flowers.
+    pub trodden: Vec<[i32; 3]>,
 }
 
 pub struct Done {
@@ -97,7 +100,7 @@ fn run() {
         };
         if world.as_ref().is_none_or(|w| (w.seed, w.land, w.lake()) != order.of) {
             let mut fresh = World::with_land(order.of.0, order.of.1);
-            fresh.settle(order.of.2, Default::default());
+            fresh.settle(order.of.2, Default::default(), Default::default());
             fresh.shallow = true;
             world = Some(fresh);
         }
@@ -122,6 +125,7 @@ fn build(world: &mut World, order: &Order) -> Region {
     if differs(world) {
         world.chunks.clear();
     }
+    world.lines.trodden = Kept::of(&order.trodden);
     world.modifications = order.changes.iter().map(|&([x, y, z], id)| ((x, y, z), id)).collect();
     world.chunks.retain(|&(x, z), _| around(x, x0) && around(z, z0));
     for (z, x) in (z0..z0 + SIDE + 2).flat_map(|z| (x0..x0 + SIDE + 2).map(move |x| (z, x))) {
