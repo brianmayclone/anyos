@@ -47,7 +47,9 @@ fn product(platform: Platform, id: &str) -> Option<(&'static str, &'static str)>
         (Linux, "keepassxc") | (Mac, "org.keepassxc.keepassxc") => ("keepassxc", "security"),
         (Linux, "libreoffice") | (Mac, "org.libreoffice.script") => ("libreoffice", "office"),
         (Linux, "musescore3") | (Mac, "org.musescore.MuseScore") => ("musescore", "audio"),
-        (Linux, "obs-studio") | (Mac, "com.obsproject.obs-studio") => ("obs-studio", "media"),
+        (Linux, "obs-studio")
+        | (Mac, "com.obsproject.obs-studio")
+        | (Windows, "XPFFH613W8V6LV") => ("obs-studio", "media"),
         (Linux, "shotcut") | (Mac, "com.Meltytech.Shotcut") => ("shotcut", "media"),
         (Linux, "transmission-gtk" | "transmission-qt") | (Mac, "org.m0k.transmission") => {
             ("transmission", "network")
@@ -288,6 +290,9 @@ mod tests {
             lookup(Windows, "PuTTY.PuTTY")
         );
         assert_eq!(lookup(Windows, "9NZVDKPMR9RD"), Some("firefox"));
+        assert_eq!(lookup(Windows, "XPFFH613W8V6LV"), Some("obs-studio"));
+        assert_eq!(category(Windows, "XPFFH613W8V6LV"), Some("media"));
+        assert_eq!(lookup(Windows, "OBS Studio"), None);
         assert_eq!(lookup(Windows, "XP8LFCZM790F6B"), None);
         assert_ne!(
             lookup(Windows, "XP8K0J757HHRDW"),
