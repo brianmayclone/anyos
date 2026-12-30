@@ -4,6 +4,7 @@ Run with a clean English test desktop, its passwordless test administrator,
 dpkg-deb on the host and a network connection to the Debian mirrors.
 With --check-package-name, reject a different expected name first, then
 retry the same file with its actual package name in a separate invocation.
+--store-mismatch requires Pillow and empty Downloads on a clean test desktop.
 """
 import os
 from pathlib import Path
@@ -33,12 +34,35 @@ def fixture(work):
     return archive
 
 
+def store_mismatch(guest, mouse):
+    from store_lxe import local_setup
+
+    def click(x, y):
+        mouse((x, y), "left-down", "left-up")
+        time.sleep(.8)
+
+    guest.enter('cp /probe.deb "$HOME/Downloads/local setup probe.deb"')
+    guest.wait(rb"/Downloads/local setup probe\.deb size=[1-9]\d* entry_dirty=true durable=true", 15)
+    guest.key("alt-r")
+    guest.wait(rb"size=580x64")
+    time.sleep(.4)
+    guest.enter("app store")
+    guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
+    guest.allow()
+    guest.wait(rb"first_present tid=.*size=964x")
+    time.sleep(2)
+    local_setup(guest, click, "google chrome", install_dependencies=True, mismatch=True)
+
+
 def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--lxe", type=Path)
     cli.add_argument("--compositor", type=Path)
-    cli.add_argument("--check-package-name", action="store_true",
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--store-mismatch", type=Path, metavar="STORE",
+                      help="Inject a Store binary and select the generated fixture for Chrome")
+    mode.add_argument("--check-package-name", action="store_true",
                       help="Exercise pkg install-for with a wrong and then a matching package name")
     args = cli.parse_args()
     args.output = args.output.resolve()
@@ -48,7 +72,9 @@ def main():
         work = Path(folder)
         # Only the complete path exists. Splitting at either space must fail.
         package = "/local setup probe.deb"
-        files = [(fixture(work), package)]
+        files = [(fixture(work), "/probe.deb" if args.store_mismatch else package)]
+        if args.store_mismatch:
+            files.append((args.store_mismatch.resolve(), "/Applications/App Store.app/App Store"))
         if args.lxe:
             files.append((args.lxe.resolve(), "/System/bin/lxe"))
         if args.compositor:
@@ -59,6 +85,9 @@ def main():
         args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
         with boot(args, disk, online=True, fresh=True, qmp=qmp, standard_user=True) as guest, pointer(guest, qmp) as mouse:
             guest.open_terminal()
+            if args.store_mismatch:
+                store_mismatch(guest, mouse)
+                return
             launch = rb"spawn: '/System/bin/lxe' -> T(\d+) "
 
             def install(operation, prefix=""):

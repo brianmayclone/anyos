@@ -33,8 +33,9 @@ ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "an
 DETAIL_ACTION = (896, 167)
 
 
-def cancel_local_setup(guest, click, query, install_dependencies):
-    """Exercise the real file picker and decline before the local file is read."""
+def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
+    """Use the file picker. Only the generated mismatch fixture may be approved."""
+    check(not mismatch or install_dependencies, "mismatch requires the local file step")
     click(125, 105)
     guest.text(query)
     # First-run catalog and icon downloads can redraw the results.
@@ -66,11 +67,20 @@ def cancel_local_setup(guest, click, query, install_dependencies):
         tid = re.search(launch, guest.wait(launch, 20))[1]
         time.sleep(2)
         guest.screenshot("local")
-    guest.key("esc")
-    guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
-    guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
+    if mismatch:
+        click(620, 515)
+        result = guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=1 ", 60)
+        check(b"lxe pkg: package name does not match" in result, "unexpected local failure")
+        check(not re.search(rb"(?:Unpacking|Setting up) (?:xzoom|setup-probe) ", result),
+              "unexpected installation before the name check")
+        check(b"lxe pkg: installed " not in result, "local package installed despite mismatch")
+    else:
+        guest.key("esc")
+        guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
+        guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
     guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+", 10)
-    guest.screenshot("denied")
+    alert = "mismatch" if mismatch else "denied"
+    guest.screenshot(alert)
     # The modal alert leaves the detail action visible. It should already
     # show the original file picker action, even before dismissing the alert.
     from PIL import Image
@@ -80,7 +90,7 @@ def cancel_local_setup(guest, click, query, install_dependencies):
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
             return image.crop((x - 60, y - 14, x + 60, y + 14)).convert("RGB").tobytes()
 
-    check(action("details") == action("denied"), "file picker action still busy behind alert")
+    check(action("details") == action(alert), "file picker action still busy behind alert")
     guest.key("ret")
     time.sleep(1)
     click(*DETAIL_ACTION)
@@ -89,7 +99,8 @@ def cancel_local_setup(guest, click, query, install_dependencies):
     guest.key("esc")
     expected = 2 if install_dependencies else 1
     check(len(re.findall(launch, guest.log.read_bytes())) == expected, "unexpected LXE invocation count")
-    print(f"PASS {query} cancelled after {expected} LXE invocation(s), file picker reopened")
+    outcome = "mismatched file rejected" if mismatch else "cancelled"
+    print(f"PASS {query} {outcome} after {expected} LXE invocation(s), file picker reopened")
 
 
 def icon_retry(guest, click, mouse, variant):
@@ -313,7 +324,7 @@ def main():
                 guest.wait(rb"first_present tid=.*size=964x\d+")
                 time.sleep(1)
                 if local:
-                    cancel_local_setup(guest, click, LOCAL_QUERIES[args.package], args.install_dependencies)
+                    local_setup(guest, click, LOCAL_QUERIES[args.package], args.install_dependencies)
                     return
                 if args.package in ICON_QUERIES:
                     icon_retry(guest, click, mouse, args.package)

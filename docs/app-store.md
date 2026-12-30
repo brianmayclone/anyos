@@ -476,14 +476,23 @@ The test first requests a different name, then retries the same file with
 requested name before resolving dependencies from the file. The check
 uses the bytes LXE will install. A name match cannot verify the publisher.
 
-To check the Store, copy the generated fixture into Downloads as
-`local setup probe.deb` in a fresh disposable guest without Chrome.
-Select it on the Chrome page and approve both requests. On clean baseline
-`72189c53e8eb` the first invocation installed the separately requested Linux
-libraries. The second returned exit 1 and the Store asked for the correct
-file. Check that neither XZoom nor `setup-probe` was installed and that
-**Choose file** is available again. The Store still checks the expected
-application files after a successful install.
+For the Store check, use a fresh disposable English desktop with empty
+Downloads, access to Debian mirrors and Pillow on the host. Pass the built
+Store and LXE binaries from the same revision. Use a new output directory
+for each run.
+
+```sh
+python3 tests/compat/lxe_local_setup.py --nvme --output build/store-mismatch \
+  --store-mismatch "/path/to/App Store.app/App Store" --lxe /path/to/lxe
+```
+
+This variant selects the generated `local setup probe.deb` on the Chrome
+page and approves both requests. The first invocation installs the separately
+requested Linux libraries. The second must report a package name mismatch
+and exit 1 before installing XZoom or `setup-probe`. The test compares the
+file selection button before and during the alert, then reopens the picker
+without another LXE launch. It needs no Chrome installer. Use this variant
+separately from `--check-package-name`.
 
 To check two pending updates for one app, use a disposable overlay with a
 fresh personal account and no personal Android catalog. Copy the Logseq row
