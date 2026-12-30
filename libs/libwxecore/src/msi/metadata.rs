@@ -58,6 +58,21 @@ fn module_id(name: &str) -> bool {
         })
 }
 
+// Merging appends a dot and the module GUID to a component key. Only
+// discount that suffix when it belongs to this link's declared module.
+fn component_key(name: &str, module: &str) -> bool {
+    if name.len() <= 72 {
+        return key(name);
+    }
+    let Some((prefix, suffix)) = name.rsplit_once('.') else {
+        return false;
+    };
+    key(prefix) && module_id(module) && module.rsplit_once('.').map(|(_, id)| id) == Some(suffix)
+}
+
+#[cfg(test)]
+mod link_tests;
+
 fn version(text: &str) -> bool {
     let mut parts = text.split('.');
     parts
@@ -114,7 +129,10 @@ fn modules(db: &Streams, pool: &[&str], signatures: &[u8], links: &[u8]) -> Opti
         let component = text(links, i)?;
         let id = text(links, n + i)?;
         let lang = word(links, 2 * (2 * n + i))? ^ 0x8000;
-        if !key(component) || !components.remove(component) || !declared.contains(&(id, lang)) {
+        if !declared.contains(&(id, lang))
+            || !component_key(component, id)
+            || !components.remove(component)
+        {
             return None;
         }
     }

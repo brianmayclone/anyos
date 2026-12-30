@@ -1002,8 +1002,19 @@ at the referenced positions. Only the product sequence schedules actions.
 In the x64 guest the synthetic package went from 1620 to successful
 installation and removal. Adding a UI BaseAction of CostInitialize still
 returned 1620. The original x64 package also returned 1620 without a
-reported failing action. Six long component references remain under
-investigation in #3013.
+reported failing action. See #3013 for the separate
+component reference check.
+
+For a ModuleComponents key longer than 72 characters, WXE accepts a
+valid component identifier of up to 72 characters followed by a dot
+and the exact GUID suffix of the declared module (#3013). The full
+key must still match a Component row and the module language must
+match its signature. Ordinary keys retain their 72-character limit.
+In the x64 guest a synthetic 74-character reference installed and
+removed successfully. Changing the final GUID digit consistently in
+the component references while leaving the module ID unchanged
+returned 1620. The original x64 package still returned 1620 after
+the early callbacks, with no reported failing action.
 
 The `--scheduled-inputs` variant checks a merge module that copies standard
 folders into distinct module properties before one synchronous FirstSequence
