@@ -6,6 +6,8 @@ extern crate alloc;
 mod apt_release;
 mod index;
 #[cfg(any(not(feature = "host"), test))]
+mod added_line;
+#[cfg(any(not(feature = "host"), test))]
 mod deb_tar;
 #[cfg(any(not(feature = "host"), test))]
 mod alternatives;
