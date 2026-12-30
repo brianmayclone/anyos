@@ -6,6 +6,7 @@
         --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf --output build/usb-unplug
 
 Only the two synthetic sticks outlive the guest long enough for host checks.
+If verify.log already exists, the new log goes in a fresh usb-unplug-* directory.
 """
 from copy import copy
 import json
@@ -65,15 +66,21 @@ def run_guest(args, disk, old, new):
     run.usb_hotplug = True
     extra = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"] + drives(old, new)
     run.adjust_qemu = lambda cmd: cmd + extra
+    # serial_log opens this file in place. Link the fresh inode before boot
+    # so even an interrupted run keeps its output without replacing old logs.
     log = run.output / "verify.log"
+    log.touch(exist_ok=False)
+    saved = args.output / log.name
     try:
-        with boot(run, disk, fresh=True, cpus=2) as guest:
-            exercise(guest, old)
-        errors = guest_diagnostics(log.read_bytes())
-        check(not errors, f"guest diagnostics: {errors}")
-    finally:
-        if log.exists():
-            log.replace(args.output / log.name)
+        saved.hardlink_to(log)
+    except FileExistsError:
+        saved = Path(tempfile.mkdtemp(prefix="usb-unplug-", dir=args.output)) / log.name
+        saved.hardlink_to(log)
+    print("Guest log", saved, flush=True)
+    with boot(run, disk, fresh=True, cpus=2) as guest:
+        exercise(guest, old)
+    errors = guest_diagnostics(log.read_bytes())
+    check(not errors, f"guest diagnostics: {errors}")
 
 
 def main():

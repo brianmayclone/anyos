@@ -111,6 +111,28 @@ class ReplacementTest(unittest.TestCase):
                 self.assertIn("format=qcow2", system.split(","))
             self.assertTrue((Path(output) / "verify.log").is_file())
 
+    def test_repeated_output_preserves_both_logs_on_failure(self):
+        with tempfile.TemporaryDirectory() as output:
+            args = usb_unplug_vm.parser().parse_args(["--output", output])
+            previous = Path(output) / "verify.log"
+            previous.write_bytes(b"first run")
+            with tempfile.TemporaryDirectory(dir=output) as work:
+                disk = Path(work) / "vm.qcow2"
+                old, new = Path(work) / "old.img", Path(work) / "new.img"
+                old.touch()
+                new.touch()
+
+                def fail(run, *args, **kwargs):
+                    (run.output / "verify.log").write_bytes(b"second run")
+                    raise RuntimeError("guest stopped")
+
+                with patch.object(usb_unplug_vm, "boot", side_effect=fail):
+                    with self.assertRaisesRegex(RuntimeError, "guest stopped"):
+                        usb_unplug_vm.run_guest(args, disk, old, new)
+            self.assertEqual(previous.read_bytes(), b"first run")
+            current, = Path(output).glob("usb-unplug-*/verify.log")
+            self.assertEqual(current.read_bytes(), b"second run")
+
     def test_two_writable_raw_drives(self):
         with tempfile.TemporaryDirectory() as work:
             old, new = Path(work).resolve() / "old.img", Path(work).resolve() / "new.img"
