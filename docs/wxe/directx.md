@@ -79,6 +79,9 @@ or with `WXE_D3D9_PROVIDER=builtin`, programs get the device described above,
 which has no shaders. WPF always gets that one and draws its windows itself.
 `Direct3DCreate9Ex` is not offered to 64-bit programs yet.
 
+The 64-bit D3DX libraries of Microsoft also import `__pioinfo`, `new` and
+`delete` from `msvcrt.dll`. `tests/compat/build-pe-msvcrt-d3dx.sh` checks them.
+
 Build the probe with `bash tests/compat/build-pe-d3d9_shaders64.sh shaders.exe`.
 It asks for the abilities of the card, draws with shaders of version 3 and
 reads the picture back. Expect exit 0 with a card.
