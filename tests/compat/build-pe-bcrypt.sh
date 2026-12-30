@@ -17,6 +17,7 @@ typedef unsigned char Byte;
 API void ExitProcess(U);
 #include "windows_bcrypt.h"
 #include "windows_ecdsa.h"
+#include "windows_rsa.h"
 #include "windows_cng_functions.h"
 #ifdef _WIN64
 #include "windows_cng64.h"
@@ -24,6 +25,7 @@ API void ExitProcess(U);
 void mainCRTStartup(void) {
     int status = test_bcrypt();
     if (!status) status = test_ecdsa();
+    if (!status) status = test_rsa();
     if (!status) status = test_cng_functions();
 #ifdef _WIN64
     if (!status) status = test_cng64();
