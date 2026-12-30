@@ -50,12 +50,12 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Luftschiffe", "Werft, Linien und neue Inseln", 1200, &[(Cloth, 20), (Gear, 16)], 180, Some(Topic::Mechanics)),
     entry("Signaltechniker", "Dritte Stufe und Radios", 2000, &[(Tube, 8), (Glass, 8)], 240, Some(Topic::Tubes)),
     entry("Drohnen", "Lieferung ohne Straßen", 1800, &[(Tube, 12), (Gear, 12)], 180, Some(Topic::Signals)),
-    entry("LOTSE", "Rechenwerke. Weckt die KI", 3000, &[(Core, 4)], 300, Some(Topic::Cores)),
-    entry("Heilkunde", "Gewächshaus und Apotheke", 2500, &[(Glass, 20), (Radio, 4)], 240, Some(Topic::Signals)),
-    entry("Raketen", "Rumpf, Treibstoff, Anzüge, Startturm", 5000, &[(Core, 6), (Tool, 20)], 360, Some(Topic::Signals)),
-    entry("Orbitalisten", "Vierte Stufe der Bewohner", 5000, &[(Suit, 6), (Medicine, 6)], 360, Some(Topic::Rockets)),
-    entry("Synths", "Arbeiter, die keine Luft brauchen", 6000, &[(Core, 12)], 360, Some(Topic::Lotse)),
-    entry("Fusion", "1000 kW aus einer Kammer", 12000, &[(Iridium, 10), (Core, 16)], 600, Some(Topic::Orbitals)),
+    entry("LOTSE", "Rechenwerke. Weckt die KI", 7000, &[(Core, 4)], 300, Some(Topic::Cores)),
+    entry("Heilkunde", "Gewächshaus und Apotheke", 4000, &[(Glass, 20), (Radio, 4)], 240, Some(Topic::Signals)),
+    entry("Raketen", "Rumpf, Treibstoff, Anzüge, Startturm", 14000, &[(Core, 6), (Tool, 20)], 360, Some(Topic::Signals)),
+    entry("Orbitalisten", "Vierte Stufe der Bewohner", 16000, &[(Suit, 6), (Medicine, 6)], 360, Some(Topic::Rockets)),
+    entry("Synths", "Arbeiter, die keine Luft brauchen", 20000, &[(Core, 12)], 360, Some(Topic::Lotse)),
+    entry("Fusion", "1000 kW aus einer Kammer", 40000, &[(Iridium, 10), (Core, 16)], 600, Some(Topic::Orbitals)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {

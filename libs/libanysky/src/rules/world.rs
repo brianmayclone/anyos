@@ -266,6 +266,15 @@ impl World {
         (tons + decks / 2, 700 + lifters)
     }
 
+    /// Tons the island may carry with one more of this kind. What feeds the
+    /// fire counts on lifters that are cold right now, or nobody could ever
+    /// warm them again.
+    pub fn may_carry(&self, kind: Kind) -> i32 {
+        let (_, now) = self.weight();
+        let helps = matches!(kind, Kind::Condenser | Kind::Tank | Kind::Press | Kind::Boiler | Kind::Kitchen | Kind::House | Kind::Depot);
+        if helps && self.site != Site::Orbit { now.max(700 + 400 * self.count(Kind::Lifter) as i32) } else { now }
+    }
+
     /// Put a building down without asking for anything.
     pub(super) fn found(&mut self, kind: Kind, x: i32, y: i32, turn: u8) -> u16 {
         let n = self.buildings.iter().position(Option::is_none).unwrap_or(self.buildings.len());

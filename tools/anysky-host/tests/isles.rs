@@ -358,6 +358,15 @@ fn the_way_to_the_stars_is_open() {
     w.run(Command::Cargo { ship: 0, good: Good::Hull, way: 1 }).unwrap();
     w.advance(6 * MINUTE);
     assert!(w.stock_of(orbit)[Good::Hull as usize] > 0);
+    // Nobody sent fuel up there, and still it came back.
+    assert_eq!(w.stock_of(orbit)[Good::Fuel as usize], 0);
+    assert!(w.ship(0).unwrap().trips >= 2);
+    // With nothing to carry it stays and burns nothing.
+    w.stock[Good::Hull as usize] = 0;
+    w.advance(3 * MINUTE);
+    let fuel = w.stock[Good::Fuel as usize];
+    w.advance(6 * MINUTE);
+    assert_eq!(w.stock[Good::Fuel as usize], fuel);
     w.visit(orbit);
     assert_eq!(w.storm_at(w.now), 0);
     fill(&mut w);

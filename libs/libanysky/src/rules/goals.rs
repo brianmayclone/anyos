@@ -12,7 +12,7 @@ pub struct Goal {
     pub reached: fn(&World) -> bool,
 }
 
-pub static GOALS: [Goal; 31] = [
+pub static GOALS: [Goal; 32] = [
     Goal { title: "Wasser fangen", text: "Baue einen Kondensator an die Straße. Karren holen das Wasser ins Lager.", reached: |w| w.made[Good::Water as usize] >= 1 },
     Goal { title: "Algen züchten", text: "Baue einen Algentank an die Straße. Er bekommt Wasser aus dem Lager.", reached: |w| w.made[Good::Algae as usize] >= 1 },
     Goal { title: "Nahrung kochen", text: "Eine Garküche macht aus Algen und Wasser Nahrung.", reached: |w| w.made[Good::Food as usize] >= 1 },
@@ -35,6 +35,7 @@ pub static GOALS: [Goal; 31] = [
     Goal { title: "Zu neuen Inseln", text: "Baue eine Werft an den Rand und schicke über die Karte Siedler los.", reached: |w| w.isles.len() > 1 },
     Goal { title: "Die erste Linie", text: "Baue auf der Karte ein Luftschiff und sage ihm, was es laden soll.", reached: |w| w.ships.iter().flatten().any(|s| s.trips >= 2) },
     Goal { title: "Der Bach", text: "Baue auf der Quellinsel ein Wasserrad. Es läuft Tag und Nacht.", reached: |w| w.everyone().any(|b| b.kind == Kind::WaterWheel) },
+    Goal { title: "Ins Ungewisse", text: "Schicke ein Forschungsschiff los. Es misst Stürme, findet Wracks und vielleicht eine Insel.", reached: |w| w.soundings > 0 },
     Goal { title: "Ein Kern für LOTSE", text: "Baue im Kernwerk den ersten Rechenkern.", reached: |w| w.made[Good::Core as usize] >= 1 },
     Goal { title: "Signaltechniker", text: "Radios und Brot bringen Mechaniker auf die dritte Stufe.", reached: |w| w.settlers(3) > 0 },
     Goal { title: "Ohne Straßen", text: "Ein Drohnenturm versorgt alles im Umkreis durch die Luft.", reached: |w| w.everyone().any(|b| b.kind == Kind::Drones) },
@@ -42,7 +43,7 @@ pub static GOALS: [Goal; 31] = [
     Goal { title: "Alte Heilkunst", text: "Auf der Gewächsinsel wachsen Kräuter. Die Apotheke macht daraus Medizin.", reached: |w| w.made[Good::Medicine as usize] >= 1 },
     Goal { title: "Der erste Start", text: "Besiedle das Startfeld, baue den Startturm und starte den Satelliten.", reached: |w| w.flew(super::space::Mission::Satellite) },
     Goal { title: "Über dem Wetter", text: "20 Orbitalisten bringen die Station in den Orbit.", reached: |w| w.flew(super::space::Mission::Station) },
-    Goal { title: "Steine vom Himmel", text: "Hole Iridium von den Asteroiden, bringe es mit der Fähre hoch und züchte Kristalle.", reached: |w| w.made[Good::Crystal as usize] >= 1 },
+    Goal { title: "Steine vom Himmel", text: "Hole Iridium von den Asteroiden und bringe es mit der Fähre hoch. Oben brauchst du Solarfelder, Kühlfächer, eine Synthhalle und den Kristallofen.", reached: |w| w.made[Good::Crystal as usize] >= 1 },
     Goal { title: "Das Fernschiff", text: "30 Kristalle und alles, was wir können. Finde heraus, warum LOTSE verstummte.", reached: |w| w.ending > 0 },
 ];
 

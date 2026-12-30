@@ -1,0 +1,63 @@
+//! The whole game with the rules of the player: no gifts, nothing for free.
+
+mod bot;
+
+use bot::{Bot, Step::*};
+use libanysky::rules::goals::GOALS;
+use libanysky::rules::goods::Good;
+use libanysky::rules::kinds::Kind;
+use libanysky::rules::research::Topic;
+use libanysky::rules::ships::Class;
+use libanysky::rules::sites::Site;
+use libanysky::rules::space::Mission;
+
+fn plan() -> Vec<bot::Step> {
+    use Site::*;
+    let home = |kind, n| Have(Home, kind, n);
+    vec![
+        home(Kind::Condenser, 1), home(Kind::Tank, 2), home(Kind::Kitchen, 1), home(Kind::House, 3), home(Kind::Press, 1), home(Kind::Catcher, 2),
+        home(Kind::Boiler, 1), home(Kind::Sorter, 1), home(Kind::Foundry, 1), home(Kind::Dock, 1), home(Kind::GearShop, 1), home(Kind::Lab, 1),
+        Study(Topic::Lift), Study(Topic::Workshops), home(Kind::Weaver, 1), home(Kind::Smith, 1), Study(Topic::Mechanics), Study(Topic::Belts), Study(Topic::BigCarts),
+        Study(Topic::Turbines), Study(Topic::Tubes), home(Kind::DustTrap, 1), home(Kind::GlassWorks, 1), home(Kind::TubeShop, 1), home(Kind::Lab, 2),
+        Study(Topic::ThirdCart), Study(Topic::Farming), Study(Topic::Airships), Study(Topic::Signals), home(Kind::RadioShop, 1), home(Kind::Bakery, 1), Study(Topic::Paving), home(Kind::Paver, 1), home(Kind::BusYard, 1),
+        Study(Topic::Storage), home(Kind::SteamTank, 1), Study(Topic::Drones), home(Kind::Drones, 1),
+        Study(Topic::Cores), home(Kind::CoreShop, 1), home(Kind::Yard, 1), Study(Topic::Healing), Settle(Growth),
+        Line(Class::Freighter, Home, Growth, &[Good::Steel, Good::Glass, Good::Brass, Good::Food, Good::Gear], &[Good::Herb]),
+        Have(Growth, Kind::Greenhouse, 1), home(Kind::Pharmacy, 1), Study(Topic::Lotse), home(Kind::Computer, 1), Study(Topic::Rockets),
+        home(Kind::HullShop, 1), home(Kind::FuelShop, 1), home(Kind::SuitShop, 1), Settle(Launch),
+        Line(Class::Freighter, Home, Launch, &[Good::Hull, Good::Fuel, Good::Tube, Good::Core, Good::Suit], &[]),
+        Line(Class::Freighter, Home, Launch, &[Good::Steel, Good::Brass, Good::Gear, Good::Glass, Good::Food, Good::Quartz, Good::Medicine], &[]),
+        Have(Launch, Kind::Pad, 1), Fly(Mission::Satellite, 1), Study(Topic::Orbitals), People(4, 20), Fly(Mission::Station, 1),
+        Study(Topic::Synths), Study(Topic::Solar), Line(Class::Ferry, Launch, Orbit, &[Good::Hull, Good::Core, Good::Gear, Good::Brass, Good::Steel, Good::Glass, Good::Quartz, Good::Iridium], &[]),
+        Have(Orbit, Kind::Solar, 4), Have(Orbit, Kind::Radiator, 1), Have(Orbit, Kind::SynthHall, 1), Have(Orbit, Kind::CrystalOven, 1),
+        Fly(Mission::Asteroid, 2), Stock(Orbit, Good::Crystal, 30),
+        Line(Class::Ferry, Launch, Orbit, &[Good::Fuel, Good::Suit, Good::Medicine, Good::Core, Good::Hull], &[]),
+        People(4, 40), Fly(Mission::Farship, 1),
+    ]
+}
+
+/// How long it takes a player who thinks once in ten seconds.
+fn plays(seed: u32) {
+    let mut bot = Bot::new(seed, plan());
+    let done = bot.play(12);
+    if std::env::var("LOG").is_ok() {
+        bot.log.iter().for_each(|l| println!("{l}"));
+    }
+    let when = |title: &str| bot.reached.iter().find(|r| GOALS[r.0].title == title).map_or(u64::MAX, |r| r.1 / 60);
+    for (n, t) in &bot.reached {
+        println!("{:>3} h {:02} min  {}", t / 3600, t / 60 % 60, GOALS[*n].title);
+    }
+    assert!(done, "world {seed} ends at step {} of {}: {:?}", bot.at, plan().len(), plan()[bot.at]);
+    // The beginning must not drag, and the end must not come too soon.
+    assert!(when("Das erste Getriebe") < 30 && when("Mechaniker ausbilden") < 70 && when("Zu neuen Inseln") < 240);
+    assert!((300..600).contains(&when("Das Fernschiff")), "{} min", when("Das Fernschiff"));
+}
+
+#[test]
+fn from_the_first_drop_to_the_farship() {
+    plays(1);
+}
+#[test]
+fn the_same_in_another_world() {
+    plays(4);
+}

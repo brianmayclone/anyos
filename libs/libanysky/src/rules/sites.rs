@@ -58,9 +58,9 @@ pub static PLACES: [Place; COUNT] = [
     site("Quellinsel", "Ein Bach stürzt über den Rand: Wasserräder, Pumpwerke und gutes Ackerland.", [30, -18], 2000, &[(Steel, 60), (Gear, 10), (Food, 30)], Topic::Airships, 13.0),
     site("Glasbank", "Staub aus reinem Quarz: Staubabscheider arbeiten dreimal so schnell.", [-34, -12], 2200, &[(Steel, 60), (Gear, 10), (Food, 30)], Topic::Airships, 10.0),
     site("Sturmkante", "Doppelter Wind und doppelter Schrott, aber heftige Stürme.", [20, 38], 2200, &[(Steel, 60), (Gear, 12), (Food, 30)], Topic::Airships, 9.5),
-    site("Gewächsinsel", "Reste alter Biotechnik: Hier wachsen Kräuter, und Algen gedeihen doppelt.", [-30, 34], 4000, &[(Steel, 80), (Glass, 20), (Food, 40)], Topic::Healing, 11.5),
-    site("Altes Rechenzentrum", "Abgeschaltete Teile von LOTSE. Wer sucht, findet Rechenkerne.", [-62, 8], 6000, &[(Steel, 80), (Tube, 16), (Tool, 20)], Topic::Lotse, 10.0),
-    site("Startfeld", "Ein verlassener Raumhafen mit dem einzigen Boden, der Raketen trägt.", [58, 14], 8000, &[(Steel, 120), (Gear, 30), (Food, 40)], Topic::Rockets, 13.0),
+    site("Gewächsinsel", "Reste alter Biotechnik: Hier wachsen Kräuter, und Algen gedeihen doppelt.", [-30, 34], 5000, &[(Steel, 80), (Glass, 20), (Food, 40)], Topic::Healing, 11.5),
+    site("Altes Rechenzentrum", "Abgeschaltete Teile von LOTSE. Wer sucht, findet Rechenkerne.", [-62, 8], 12000, &[(Steel, 80), (Tube, 16), (Tool, 20)], Topic::Lotse, 10.0),
+    site("Startfeld", "Ein verlassener Raumhafen mit dem einzigen Boden, der Raketen trägt.", [58, 14], 20000, &[(Steel, 120), (Gear, 30), (Food, 40)], Topic::Rockets, 13.0),
     Place { name: "Orbitalstation", text: "Kein Wetter, keine Last, keine Luft. Nur Synths arbeiten hier mit voller Kraft, und die Wärme muss hinaus.", at: [58, -60], crowns: 0, goods: &[], needs: Some(Topic::Rockets), size: 9.0 },
     site("Wrackinsel", "Ein gestrandeter Riesenfrachter liegt quer über dem Fels. Sortierwerke arbeiten hier doppelt.", [-18, -46], 2600, &[(Steel, 60), (Gear, 12), (Food, 30)], Topic::Airships, 11.0),
 ];

@@ -231,7 +231,7 @@ impl World {
         if kind.spec().stream && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Water) {
             return Err(Refused::Stream);
         }
-        let (tons, most) = self.weight();
+        let (tons, most) = (self.weight().0, self.may_carry(kind));
         let more = self.burden(kind);
         if tons + more > most && more > 0 && !self.anywhere {
             return Err(if self.site == Site::Orbit { Refused::Heat } else { Refused::Weight });
@@ -315,7 +315,8 @@ impl World {
         if !near {
             return Err(Refused::Apart);
         }
-        let (tons, most) = self.weight();
+        // Room for the fire that is missing must not wait for that fire.
+        let (tons, most) = (self.weight().0, self.may_carry(Kind::Boiler));
         if self.site != Site::Orbit && tons + PIECE * PIECE / 2 > most { Err(Refused::Weight) } else { Ok(()) }
     }
 

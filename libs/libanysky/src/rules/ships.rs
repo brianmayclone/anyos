@@ -48,7 +48,7 @@ static DESIGNS: [Design; 6] = [
     Design { name: "Kurier", text: "Klein und schnell", crowns: 600, goods: &[(Good::Cloth, 12), (Good::Gear, 6), (Good::Brass, 10)], space: 40, pace: 700, fuel: (Good::Briquette, 2) },
     Design { name: "Frachter", text: "Das Rückgrat zwischen den Inseln", crowns: 1800, goods: &[(Good::Cloth, 40), (Good::Gear, 16), (Good::Steel, 40)], space: 200, pace: 1500, fuel: (Good::Briquette, 6) },
     Design { name: "Passagierschiff", text: "Reisende zahlen je Bewohner und Strecke", crowns: 2400, goods: &[(Good::Cloth, 40), (Good::Gear, 12), (Good::Glass, 16)], space: 20, pace: 1000, fuel: (Good::Briquette, 4) },
-    Design { name: "Raketenfähre", text: "Startfeld und Orbit", crowns: 4000, goods: &[(Good::Hull, 16), (Good::Core, 2), (Good::Gear, 10)], space: 60, pace: 800, fuel: (Good::Fuel, 12) },
+    Design { name: "Raketenfähre", text: "Startfeld und Orbit", crowns: 8000, goods: &[(Good::Hull, 16), (Good::Core, 2), (Good::Gear, 10)], space: 60, pace: 800, fuel: (Good::Fuel, 12) },
     Design { name: "Kranschiff", text: "Trägt ganze Gebäude auf eine andere Insel", crowns: 3000, goods: &[(Good::Cloth, 60), (Good::Gear, 24), (Good::Steel, 60)], space: 0, pace: 1700, fuel: (Good::Briquette, 8) },
     Design { name: "Forschungsschiff", text: "Misst Stürme, findet Wracks und Inseln", crowns: 1600, goods: &[(Good::Cloth, 24), (Good::Gear, 8), (Good::Tube, 6)], space: 0, pace: 700, fuel: (Good::Briquette, 3) },
 ];
@@ -240,16 +240,23 @@ impl World {
     /// Leave this isle for the other one.
     pub(super) fn sail(&mut self, s: &mut Ship) {
         let far = self.site_of(s.ends[0]).far(self.site_of(s.ends[1]));
-        let (good, need) = s.class.design().fuel;
+        let (good, mut need) = s.class.design().fuel;
+        if s.class == Class::Ferry && self.site == Site::Orbit {
+            // Down it glides. A ferry that ran dry up there would be lost.
+            need = 0;
+        }
         // Without fuel the crew sails with the wind.
         let slow = if self.stock[good as usize] >= need { 1 } else { 4 };
-        if slow == 1 {
-            self.stock[good as usize] -= need;
-        }
-        if slow > 1 && s.class == Class::Ferry {
+        // Fuel is dear: no flight with nothing on board, and none back with
+        // what found no room up there.
+        let idle = if self.site == Site::Orbit { s.count() * 10 >= s.space() * 9 && s.cargo.iter().zip(s.load).all(|(way, n)| n == 0 || *way != s.at + 1) } else { s.count() == 0 && !s.cargo.contains(&(2 - s.at)) };
+        if s.class == Class::Ferry && (slow > 1 || idle) {
             // A rocket does not sail.
             (s.since, s.until) = (self.now, self.now + 5000);
         } else {
+            if slow == 1 {
+                self.stock[good as usize] -= need;
+            }
             // The wind blows from the first isle to the second.
             let wind = (self.wind().min(60) as u64) * 3;
             let wind = if s.class == Class::Ferry { 1000 } else if s.at == 0 { 1090 - wind } else { 910 + wind };
