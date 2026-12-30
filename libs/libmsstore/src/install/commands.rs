@@ -53,6 +53,10 @@ pub(super) fn remove_msi(i: &Installer, code: &str) -> Result<String, &'static s
 }
 
 pub(super) fn remove_exe(r: &Receipt) -> Result<String, &'static str> {
+    // Icon-based identification never authorizes an executable.
+    if !r.registration.target.is_empty() {
+        return Err(UNSAFE);
+    }
     let i = r.product.installer.as_ref().ok_or(UNSAFE)?;
     let (dir, _) = r.menu.target.rsplit_once('\\').ok_or(UNSAFE)?;
     if !safe(dir)

@@ -145,22 +145,23 @@ fn select<'a>(
     let mut menu = None;
     let mut registration = None;
     for e in entries {
-        let version = if !e.bundle.is_empty() && launcher(name, e) {
-            if menu.replace(e).is_some() || !e.key.is_empty() {
-                return Err("Ambiguous application bundle");
-            }
-            display_version(name, &e.name).unwrap_or("")
-        } else if !e.key.is_empty() {
-            let Some(v) = display_version(name, &e.name) else {
+        let version =
+            if !e.bundle.is_empty() && (launcher(name, e) || registration::nested(p, e, entries)) {
+                if menu.replace(e).is_some() || !e.key.is_empty() {
+                    return Err("Ambiguous application bundle");
+                }
+                display_version(name, &e.name).unwrap_or("")
+            } else if !e.key.is_empty() {
+                let Some(v) = display_version(name, &e.name) else {
+                    continue;
+                };
+                if registration.replace(e).is_some() || !e.bundle.is_empty() {
+                    return Err("Ambiguous registration");
+                }
+                v
+            } else {
                 continue;
             };
-            if registration.replace(e).is_some() || !e.bundle.is_empty() {
-                return Err("Ambiguous registration");
-            }
-            v
-        } else {
-            continue;
-        };
         if wrong_arch(p, &e.name)
             || (!compatible(&p.publisher, &e.publisher) && !registration::verified(p, e, entries))
             || !same_version(&p.version, &e.version)
@@ -187,6 +188,16 @@ fn select<'a>(
         }
     }
     Ok((menu, registration))
+}
+
+// Only retain DisplayIcon when it is necessary to identify the launcher.
+// Older receipts have no icon and keep their original comparison semantics.
+fn registration_snapshot(p: &Product, menu: &Entry, reg: Option<&Entry>) -> Entry {
+    let mut snapshot = reg.cloned().unwrap_or_else(empty);
+    if launcher(p.name.trim(), menu) {
+        snapshot.target.clear();
+    }
+    snapshot
 }
 
 pub(super) fn identify(
@@ -232,13 +243,13 @@ pub(super) fn identify(
     Ok(Receipt {
         product: product.clone(),
         menu: menu.clone(),
-        registration: registration.cloned().unwrap_or_else(empty),
+        registration: registration_snapshot(product, menu, registration),
     })
 }
 
 pub(super) fn present(r: &Receipt, now: &[Entry]) -> bool {
     select(&r.product, now).is_ok_and(|(menu, reg)| {
-        menu == &r.menu && reg.map_or_else(|| r.registration == empty(), |e| e == &r.registration)
+        menu == &r.menu && registration_snapshot(&r.product, menu, reg) == r.registration
     })
 }
 

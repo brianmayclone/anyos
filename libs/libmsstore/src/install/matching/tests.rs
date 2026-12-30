@@ -115,3 +115,70 @@ fn installer_identity_is_bound_to_one_view_and_survives_reload() {
     p.installer.as_mut().unwrap().arch = "x86".into();
     assert!(identify(&p, &[], &entries).is_err());
 }
+
+#[test]
+fn nested_binary_requires_unique_machine_icon_and_full_installer_metadata() {
+    let (mut p, mut entries) = viewer();
+    p.name = "Viewer Suite".into();
+    p.publisher = "Viewer Software".into();
+    let registration = p.installer.as_mut().unwrap().registration.as_mut().unwrap();
+    registration.name = p.name.clone();
+    registration.code = "viewer suite".into();
+    let [menu, reg] = &mut entries;
+    menu.name = p.name.clone();
+    menu.target = r"C:\Program Files (x86)\viewer-suite\bin\64bit\view64.exe".into();
+    reg.name = p.name.clone();
+    reg.target = menu.target.clone();
+    reg.key =
+        r"800000023\KSoftware\KMicrosoft\KWindows\KCurrentVersion\KUninstall\KViewer~0020Suite"
+            .into();
+    reg.uninstall = r#""C:\Program Files (x86)\viewer-suite\bin\64bit\Uninstall.exe" /S"#.into();
+    let saved = identify(&p, &[], &entries).unwrap();
+    assert!(present(&saved, &entries));
+    assert!(super::super::commands::remove_exe(&saved).is_err());
+    for field in [
+        "icon",
+        "args",
+        "menu",
+        "code",
+        "version",
+        "publisher",
+        "user",
+        "path",
+        "tool",
+    ] {
+        let mut altered = entries.clone();
+        let [m, r] = &mut altered;
+        match field {
+            "icon" => r.target.clear(),
+            "args" => r.target.push_str(" /run"),
+            "menu" => m.name.push_str(" Extra"),
+            "code" => r.key.push('2'),
+            "version" => r.version.clear(),
+            "publisher" => r.publisher.clear(),
+            "user" => r.key = r.key.replace("800000023", "80000001-000003E8"),
+            "path" => {
+                m.target = m.target.replace("viewer-suite", "other");
+                r.target = m.target.clone();
+            }
+            _ => {
+                m.target = m.target.replace("view64", "uninstall");
+                r.target = m.target.clone();
+            }
+        }
+        assert!(identify(&p, &[], &altered).is_err(), "{field}");
+        assert!(!present(&saved, &altered), "{field}");
+    }
+    let mut extra = entries[1].clone();
+    extra.key = extra.key.replace("800000023", "800000026");
+    extra.name = "Other".into();
+    assert!(identify(&p, &[], &[entries[0].clone(), entries[1].clone(), extra]).is_err());
+}
+
+#[test]
+fn standard_launchers_do_not_require_icons_in_existing_receipts() {
+    let (p, mut entries) = viewer();
+    let saved = identify(&p, &[], &entries).unwrap();
+    entries[1].target = entries[0].target.clone();
+    assert!(present(&saved, &entries));
+}

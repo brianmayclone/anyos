@@ -279,6 +279,8 @@ fn registry(
                 out.push(Entry {
                     name,
                     publisher: value("Publisher")?,
+                    // Evidence only. Never run or parse an icon command line.
+                    target: value("DisplayIcon")?,
                     version: value("DisplayVersion")?,
                     uninstall: value("UninstallString")?,
                     quiet: value("QuietUninstallString")?,
