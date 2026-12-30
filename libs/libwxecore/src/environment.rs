@@ -153,8 +153,12 @@ pub(crate) fn select_build(build: &str) -> bool {
     // A caller may lack SETENV but already have the requested build.
     // Ask the kernel for changes: approved commands may set variables even
     // without CAP_SYSTEM. Never claim a change that the kernel denied.
-    let inherited = anyos_std::env::value(KEY);
-    inherited.as_deref().unwrap_or(DEFAULT_BUILD) == build || anyos_std::env::set(KEY, build) == 0
+    let effective = match anyos_std::env::value(KEY).as_deref() {
+        Some("17763") => "17763",
+        Some("19041") => "19041",
+        _ => DEFAULT_BUILD,
+    };
+    effective == build || anyos_std::env::set(KEY, build) == 0
 }
 
 /// Hand the variables over, see `default_environment_entries` in the kernel.
@@ -167,11 +171,12 @@ pub(crate) fn publish(drive: &str) {
     let mut set = alloc::vec![0; 8192];
     // Without LISTENV we cannot tell which entries came from the caller.
     // Leave inherited WXE_ENV_* entries for the loader in that case.
-    let len = anyos_std::env::list(&mut set);
-    if len == u32::MAX {
+    // LISTENV reports the required length, even when it could not copy
+    // every entry. A partial list also cannot establish precedence.
+    let len = anyos_std::env::list(&mut set) as usize;
+    if len > set.len() {
         return;
     }
-    let len = (len as usize).min(set.len());
     let given = |name: &str| {
         set[..len].split(|&b| b == 0).filter_map(|e| core::str::from_utf8(e).ok()).any(|e| {
             e.strip_prefix("WXE_ENV_").and_then(|e| e.split_once('=')).is_some_and(|(n, _)| n.eq_ignore_ascii_case(name))

@@ -65,7 +65,8 @@ mod env {
         let Some(values) = LIST.get() else {
             return u32::MAX;
         };
-        buf[..values.len()].copy_from_slice(values);
+        let copied = values.len().min(buf.len());
+        buf[..copied].copy_from_slice(&values[..copied]);
         values.len() as u32
     }
 }
@@ -103,4 +104,21 @@ fn preserve_inherited_variables_when_listing_is_denied() {
         env::WRITES.take(),
         vec![("WXE_ENV_Name".into(), "A".into())]
     );
+}
+
+#[test]
+fn unknown_inherited_build_uses_kernel_default() {
+    for invalid in ["", "other", "19045extra"] {
+        env::INHERITED.set(Some(invalid));
+        assert!(environment::select_build("19045"));
+        assert!(env::WRITES.take().is_empty());
+    }
+}
+
+#[test]
+fn truncated_list_cannot_prove_a_variable_is_missing() {
+    env::MAY_WRITE.set(true);
+    env::LIST.set(Some(&[b'x'; 8193]));
+    environment::publish("");
+    assert!(env::WRITES.take().is_empty());
 }
