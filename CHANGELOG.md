@@ -69,6 +69,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - You can start a detached `tmux` session and read its output from another client. When a Terminal tab closes, programs that received its terminal descriptor can detect the hangup.
 - Linux programs can tell an open pipe from a closed descriptor when they ask for terminal settings.
 - LXE now rejects unknown `madvise` requests and reports that clearing memory in a child process with `MADV_WIPEONFORK` is unsupported.
+- Linux programs can open downloaded Windows installers and Debian packages with the anyOS installer for each file type. The usual permission prompt for native commands still applies.
 - A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
 - Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
 - LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.

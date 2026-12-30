@@ -1,3 +1,9 @@
 [Default Applications]
 x-scheme-handler/http=anyos-browser.desktop
 x-scheme-handler/https=anyos-browser.desktop
+application/x-ms-dos-executable=anyos-installer.desktop
+application/vnd.microsoft.portable-executable=anyos-installer.desktop
+application/x-msdownload=anyos-installer.desktop
+application/x-msi=anyos-installer.desktop
+application/vnd.debian.binary-package=anyos-installer.desktop
+application/x-debian-package=anyos-installer.desktop

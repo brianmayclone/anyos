@@ -9,7 +9,7 @@ use anyos_std::fs::{self, Read};
 
 const SHIPPED: &str = "/System/share/lxe/helpers";
 
-const FILES: [(&str, &str, u16); 14] = [
+const FILES: [(&str, &str, u16); 15] = [
     ("lxe-user", "/usr/local/bin", 0o755),
     ("aos", "/usr/local/bin", 0o755),
     ("lxe-tray", "/usr/local/bin", 0o755),
@@ -19,6 +19,7 @@ const FILES: [(&str, &str, u16); 14] = [
     ("lxe-grid", "/usr/local/bin", 0o755),
     ("xdg-open", "/usr/local/bin", 0o755),
     ("anyos-browser.desktop", "/usr/local/share/applications", 0o644),
+    ("anyos-installer.desktop", "/usr/local/share/applications", 0o644),
     ("mimeapps.list", "/usr/local/share/applications", 0o644),
     ("org.freedesktop.secrets.service", "/usr/local/share/dbus-1/services", 0o644),
     ("libasound_module_pcm_anyos.so", "/usr/local/lib", 0o644),

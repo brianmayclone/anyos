@@ -79,6 +79,9 @@ cc -O2 -Wall -Wextra tests/compat/pending_moves_host.c -o build/ci-tests/pending
 build/ci-tests/pending_moves
 # With the PulseAudio library, if the computer has it.
 python3 tests/audio/lxe_sound.py
+if command -v pkg-config >/dev/null && pkg-config --exists xcb; then
+    python3 tests/compat/lxe_installer.py
+fi
 cc -O2 -Wall -Wextra tests/audio/wasapi_capture_host.c -o build/ci-tests/wasapi_capture
 build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
