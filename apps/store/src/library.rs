@@ -22,6 +22,15 @@ impl PackageInfo {
         }
     }
 
+    pub(super) fn product_title(&self) -> &str {
+        let (platform, id) = self.source_id();
+        match identity::lookup(platform, id) {
+            Some("firefox") => "Firefox",
+            Some("transmission") => "Transmission",
+            _ => self.title(),
+        }
+    }
+
     pub(super) fn level(&self) -> Option<u8> {
         let (platform, id) = self.source_id();
         if self.android.as_ref().is_some_and(|app| !app.runnable) {
@@ -208,7 +217,19 @@ impl AppState {
     /// Open the page of an app again after the lists were read anew.
     pub(super) fn show(&mut self, key: Option<PackageKey>) {
         if let Some(key) = key {
-            self.detail = self.packages.iter().position(|pkg| pkg.key() == key);
+            self.detail = self
+                .packages
+                .iter()
+                .position(|pkg| pkg.key() == key)
+                .or_else(|| {
+                    let PackageKey::Native(name) = &key else {
+                        return None;
+                    };
+                    self.packages.iter().position(|pkg| {
+                        pkg.managed(&self.installed)
+                            .is_some_and(|p| &p.name == name)
+                    })
+                });
             self.render();
         }
     }
@@ -285,7 +306,14 @@ impl AppState {
         let (w, h) = self.win.get_size();
         let w = w.max(MIN_W);
         let h = h.max(MIN_H);
-        self.sidebar.position(h, self.tab);
+        self.sidebar.position(
+            h,
+            if self.search.is_empty() {
+                self.tab
+            } else {
+                usize::MAX
+            },
+        );
         let inner = w - ui::SIDE;
         self.content.set_position(ui::SIDE as i32, 0);
         self.content.set_size(inner, h);

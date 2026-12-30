@@ -9,7 +9,7 @@ to see more entries.
 
 The Store groups editions by [reviewed package identifiers](../apps/store/src/identity.rs).
 Matching display names alone cannot join editions. A search for a known product
-such as Firefox shows the product ahead of add-ons and mentions in descriptions.
+such as Firefox shows the product and omits add-ons and mentions in descriptions.
 Use a more specific query such as Firefox Klar to find a different product.
 
 Choose **Get** to review the recommended edition. Open **Version** to choose
@@ -39,8 +39,9 @@ Linux apps show a status based on checks performed under LXE.
 | Not tested | No anyOS compatibility test has been recorded. The package may fail to install or run. |
 
 1. Select **Get** or open the app details. Review the status and requirements.
-2. If the Linux environment is missing, choose **Install LXE and app** or
-   **Cancel**. The Store verifies readiness again after setup and before
+2. Choose **Install** to set up any missing components automatically. The first
+   Linux installation downloads about 61 MB extra with a cold cache on Bookworm.
+   The Store verifies readiness again after setup and before
    running the installer. If setup fails, retry from the app details.
 3. A spinning ring follows the app across lists and detail pages during
    setup and installation. The bottom bar estimates overall progress. It

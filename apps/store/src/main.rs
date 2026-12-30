@@ -300,7 +300,7 @@ fn show_progress(state: &mut AppState) {
     let phase = if waiting {
         "Waiting for the internet connection"
     } else if lxe::setting_up() {
-        "Installing LXE"
+        "Preparing installation"
     } else if state.removing {
         "Removing"
     } else {
