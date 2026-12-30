@@ -229,6 +229,7 @@ pub(super) fn describe(dom: &Dom, node_id: NodeId, kind: FormFieldKind, bx: &mut
 
 fn describe_select(dom: &Dom, node_id: NodeId, bx: &mut LayoutBox) {
     let (mut labels, mut values) = (String::new(), String::new());
+    let cleared = dom.attr(node_id, crate::dom::SELECT_EMPTY).is_some();
     let (mut index, mut enabled, mut selected) = (0, None, None);
     let mut shown = String::from("\u{a0}");
     each_option(dom, node_id, &mut |value, text, element| {
@@ -240,7 +241,8 @@ fn describe_select(dom: &Dom, node_id: NodeId, bx: &mut LayoutBox) {
         values.push_str(value);
         if let Some(id) = element {
             let choose = selected.is_none() && dom.attr(id, "selected").is_some();
-            let first = enabled.is_none() && dom.attr(id, "disabled").is_none();
+            let first = !cleared && enabled.is_none() && dom.attr(id, "disabled").is_none()
+                && !dom.get(id).parent.is_some_and(|p| p != node_id && dom.attr(p, "disabled").is_some());
             if choose {
                 selected = Some(index);
             }
@@ -259,6 +261,6 @@ fn describe_select(dom: &Dom, node_id: NodeId, bx: &mut LayoutBox) {
     set_rare!(bx, form, multiple, dom.attr(node_id, "multiple").is_some());
     set_rare!(bx, form, size, list_rows(dom, node_id) as u32);
     // Only a drop-down list always has a chosen entry.
-    let default = if bx.form.multiple || bx.form.size > 1 { None } else { enabled.or(Some(0)) };
+    let default = if cleared || bx.form.multiple || bx.form.size > 1 { None } else { enabled.or(Some(0)) };
     set_rare!(bx, form, selected_index, selected.or(default).unwrap_or(-1));
 }

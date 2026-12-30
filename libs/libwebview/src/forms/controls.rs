@@ -47,24 +47,6 @@ impl WebView {
         None
     }
 
-    pub(crate) fn select_option_nodes(dom: &dom::Dom, select_node: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let children = dom.get(select_node).children.clone();
-        for cid in children {
-            if dom.tag(cid) == Some(dom::Tag::Option) {
-                out.push(cid);
-            } else if dom.tag(cid) == Some(dom::Tag::Optgroup) {
-                let group_children = dom.get(cid).children.clone();
-                for gcid in group_children {
-                    if dom.tag(gcid) == Some(dom::Tag::Option) {
-                        out.push(gcid);
-                    }
-                }
-            }
-        }
-        out
-    }
-
     /// Keep what the markup said, for resetting the form.
     fn remember_default(dom: &mut dom::Dom, node: usize, name: &str) {
         let default = alloc::format!("data-webview-default-{name}");
@@ -107,7 +89,7 @@ impl WebView {
             let on = dom.attr(chosen, "selected").is_none();
             Self::set_flag(dom, chosen, "selected", on);
         } else {
-            self.js_runtime.clear_empty_selection(select);
+            dom.remove_attr(select, dom::SELECT_EMPTY);
             for option in entries.into_iter().flatten() {
                 Self::set_flag(dom, option, "selected", option == chosen);
             }
@@ -427,9 +409,9 @@ impl WebView {
                     ui::Control::from_id(fc.control_id).set_text(default_val.trim());
                 }
                 FormFieldKind::Select => {
-                    self.js_runtime.clear_empty_selection(fc.node_id);
+                    dom.remove_attr(fc.node_id, dom::SELECT_EMPTY);
                     if fc.control_id == 0 {
-                        let option_nodes = Self::select_option_nodes(dom, fc.node_id);
+                        let option_nodes = dom.select_option_nodes(fc.node_id);
                         for option_id in option_nodes {
                             if let dom::NodeType::Element { ref mut attrs, .. } =
                                 dom.get_mut(option_id).node_type
@@ -983,6 +965,8 @@ impl WebView {
         }
         if selected_idx >= 0 {
             selected_idx
+        } else if dom.attr(select_id, dom::SELECT_EMPTY).is_some() {
+            -1
         } else if first_enabled_idx >= 0 {
             first_enabled_idx
         } else {
@@ -1058,5 +1042,126 @@ mod tests {
             console.log(menu.selectedIndex, menu.selectedOptions.length);
         "#.into()]);
         assert_eq!(page.js_console().join("\n"), "3 1 a North\n-1 0");
+    }
+
+    fn assert_required(page: &WebView, node: usize, valid: bool) {
+        let state = crate::dom::validate_form_control(page.dom_val.as_ref().unwrap(), node);
+        assert_eq!(state.value_missing, !valid);
+        assert_eq!(state.is_valid(), valid);
+    }
+
+    #[test]
+    fn required_select_tracks_script_and_native_changes_before_events_finish() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<form><select required id=route><option value=''>Choose</option>\
+             <option value=a>North</option><option value=b>East</option></select></form>",
+        );
+        let node = page.find_node_by_id("route").unwrap();
+        assert_required(&page, node, false);
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route');
+            function report() {
+                const valid = menu.matches(':valid');
+                console.log(menu.selectedIndex, valid, menu.checkValidity());
+                if (menu.closest('form').matches(':invalid') === valid) console.log('form mismatch');
+            }
+            report();
+            menu.value = 'b';
+            report();
+            menu.addEventListener('change', report);
+        "#.into()]);
+        assert_required(&page, node, true);
+        page.execute_js(&["menu.selectedIndex = 0; report();".into()]);
+        assert_required(&page, node, false);
+        page.execute_js(&["menu.selectedIndex = 2; report();".into()]);
+        assert_required(&page, node, true);
+        for entry in [1, 0] {
+            assert!(page.choose_option(node, entry));
+            assert_required(&page, node, entry == 1);
+            page.announce_change(node);
+        }
+        assert_eq!(
+            page.js_console().join("|"),
+            "0 false false|2 true true|0 false false|2 true true|1 true true|0 false false"
+        );
+    }
+
+    #[test]
+    fn required_select_distinguishes_explicit_clear_and_listbox_selection() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<select required id=route><option value=a>North</option></select>\
+             <select required size=2 id=list><option value=''>None</option>\
+             <option value=b>East</option></select>",
+        );
+        let route = page.find_node_by_id("route").unwrap();
+        let list = page.find_node_by_id("list").unwrap();
+        assert_required(&page, route, true);
+        assert_required(&page, list, false);
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route'), box = document.getElementById('list');
+            function report(s) {
+                console.log(s.selectedIndex, s.matches(':valid'), s.checkValidity());
+            }
+            report(menu);
+            menu.selectedIndex = -1;
+            report(menu);
+            report(box);
+            box.selectedIndex = 1;
+            report(box);
+        "#.into()]);
+        assert_required(&page, route, false);
+        assert_required(&page, list, true);
+        assert_eq!(
+            page.js_console().join("|"),
+            "0 true true|-1 false false|-1 false false|1 true true"
+        );
+    }
+
+    #[test]
+    fn required_select_uses_the_same_fallback_when_hidden_or_cleared() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<form><select required name=edition id=route style='display:none'>\
+             <option disabled value=''>Choose</option><option value=a>North</option>\
+             <option value=''>None</option></select>\
+             <fieldset disabled><select required id=off><option value=''>Choose</option></select></fieldset>\
+             <button id=send>Send</button></form>",
+        );
+        let route = page.find_node_by_id("route").unwrap();
+        let send = page.find_node_by_id("send").unwrap();
+        assert_required(&page, page.find_node_by_id("off").unwrap(), true);
+        assert_required(&page, route, true);
+        assert_eq!(page.collect_form_data_for_node(send), [("edition".into(), "a".into())]);
+        page.execute_js(&[r#"
+            const s = document.getElementById('route');
+            s.selectedIndex = 2;
+            console.log(s.checkValidity(), s.matches(':valid'));
+        "#.into()]);
+        assert_required(&page, route, true);
+        assert_eq!(page.js_console().join(""), "true true");
+        assert_eq!(page.collect_form_data_for_node(send), [("edition".into(), "".into())]);
+        page.execute_js(&["s.selectedIndex = -1;".into()]);
+        assert_required(&page, route, false);
+        assert!(page.collect_form_data_for_node(send).is_empty());
+    }
+
+    #[test]
+    fn required_select_can_be_cleared_before_it_is_attached() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[r#"
+            const s = document.createElement('select');
+            s.setAttribute('required', '');
+            const item = document.createElement('option');
+            item.value = 'a';
+            s.appendChild(item);
+            s.selectedIndex = -1;
+            console.log(s.selectedIndex, s.checkValidity(), s.matches(':invalid'));
+            s.selectedIndex = 0;
+            console.log(s.selectedIndex, s.checkValidity(), s.matches(':valid'));
+        "#.into()]);
+        assert_eq!(page.js_console().join("|"), "-1 false true|0 true true");
     }
 }

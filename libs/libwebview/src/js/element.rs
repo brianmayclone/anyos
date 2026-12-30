@@ -2086,6 +2086,24 @@ fn camel_case(name: &str) -> String {
 // Helpers
 // ═══════════════════════════════════════════════════════════
 
+/// Keep the explicit empty state with the DOM for layout and validation.
+pub(super) fn mark_empty_select(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(node) = args.first() else { return JsValue::Undefined };
+    let node_id = extract_node_id(node);
+    let name = crate::dom::SELECT_EMPTY.into();
+    if let Some(bridge) = get_bridge(vm) {
+        if args.get(1).is_some_and(JsValue::to_boolean) {
+            queue_attribute(bridge, node_id, name, String::new());
+        } else {
+            if let Some(node) = bridge.get_virtual_mut(node_id) {
+                node.attrs.retain(|(key, _)| key != &name);
+            }
+            bridge.mutations.push(DomMutation::RemoveAttribute { node_id, name });
+        }
+    }
+    JsValue::Undefined
+}
+
 /// Extract `__nodeId` from a JsValue element object (public for sibling modules).
 pub fn extract_node_id_pub(val: &JsValue) -> i64 {
     extract_node_id(val)

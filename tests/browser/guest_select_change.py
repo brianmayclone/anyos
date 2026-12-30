@@ -11,16 +11,19 @@ from linux_gui import parser
 
 PAGE = """<!doctype html><title>Edition</title>
 <style>body{background:#356282}select{width:520px;height:40px}
-a,button{display:block;width:300px;height:90px;background:white}</style>
-<form action="/remaining"><select name="edition" id="edition">
+a,button{display:block;width:300px;height:90px;background:white}
+#status{width:200px;height:40px;background:#888}
+select:valid ~ #status{background:#138b79}
+select:invalid ~ #status{background:#c12345}</style>
+<form action="/remaining"><select required name="edition" id="edition">
 <option value="one">North</option><option value="two">East</option>
 <option value="three">South</option><option value="four">West</option></select>
-%s</form>
+%s<div id="status"></div></form>
 <script>
 var list=document.getElementById('edition'), prior=false;
 %s
 function correct(){
-    return list.value==='four' && list.selectedIndex===3 &&
+    return list.matches(':valid') && list.checkValidity() && list.value==='four' && list.selectedIndex===3 &&
         list.selectedOptions[0]===list.options[3] && list.options[3].selected;
 }
 list.addEventListener('input',function(){prior=correct();});
@@ -30,7 +33,7 @@ list.addEventListener('change',function(){
     if (removeChoice) {
         list.options[3].remove();
         setTimeout(function(){
-            if (valid && list.selectedIndex===0 && list.value==='one')
+            if (valid && list.matches(':valid') && list.checkValidity() && list.selectedIndex===0 && list.value==='one')
                 document.body.style.backgroundColor='#8651af';
         }, 50);
     } else document.getElementById('next').href='/picked/'+list.value;
@@ -54,7 +57,8 @@ class Site(BaseHTTPRequestHandler):
         if self.path != "/first":
             setup += "list.value='two';"
         action = '<button type="submit">Submit</button>' if remove else '<a id="next" href="/unchanged">Continue</a>'
-        body = (PAGE % (action, setup)).encode()
+        page = PAGE if self.path != "/first" else PAGE.replace('value="one"', 'value=""')
+        body = (page % (action, setup)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Cache-Control", "no-store")
@@ -75,6 +79,8 @@ def exercise(args, server):
         for stage in ("initial", "script", "removed"):
             time.sleep(2)
             capture(guest, stage)
+            with Image.open(args.output / f"{stage}.png") as image:
+                before = bytes(image.convert("RGB").getpixel((180, 280))).hex()
             mouse((200, 150), "left-down", "left-up")
             time.sleep(.6)
             mouse((118, 271))
@@ -85,8 +91,12 @@ def exercise(args, server):
             capture(guest, stage + "-chosen")
             with Image.open(args.output / f"{stage}-chosen.png") as image:
                 color = bytes(image.convert("RGB").getpixel((650, 310))).hex()
+                after = bytes(image.convert("RGB").getpixel((180, 280))).hex()
+            print(stage, "CSS", before, after, flush=True)
             colors.append(color)
             print(stage, color, flush=True)
+            check(before == ("c12345" if stage == "initial" else "138b79") and after == "138b79",
+                  "Incorrect :valid or :invalid marker")
             mouse((180, 218), "left-down", "left-up")
         time.sleep(2)
     check(server.visits == ["/first", "/picked/four", "/picked/four", "/remaining?edition=one"],

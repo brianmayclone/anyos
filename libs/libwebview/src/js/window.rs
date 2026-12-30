@@ -1011,6 +1011,7 @@ pub fn make_window(
     }
     document.set_property(String::from("defaultView"), win.clone());
     win.set_hidden_property("__workers".into(), native_fn("workers", super::workers::native));
+    win.set_hidden_property("__selectEmpty".into(), native_fn("selectEmpty", super::element::mark_empty_select));
     win.set_hidden_property("__popover".into(), native_fn("popover", super::element::popover::mark));
     win.set_hidden_property("__fonts".into(), native_fn("fonts", super::fonts::native));
     win.set_hidden_property("__wasm".into(), native_fn("wasm", super::webapi::native_wasm));

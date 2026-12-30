@@ -50,7 +50,11 @@
     if (node.hasAttribute('required')) {
       if (type === 'checkbox') v.valueMissing = !node.checked;
       else if (type === 'radio') v.valueMissing = !Array.prototype.some.call((own(node) || document).querySelectorAll('input[type=radio]'), function (r) { return r.getAttribute('name') === node.getAttribute('name') && r.checked; });
-      else v.valueMissing = value === '';
+      else if (node.localName === 'select' && !node.multiple) {
+        var index = node.selectedIndex;
+        v.valueMissing = index < 0 || (index === 0 && value === '' &&
+          !(+node.getAttribute('size') > 1) && node.options[0].parentNode === node);
+      } else v.valueMissing = value === '';
     }
     v.typeMismatch = value !== '' && (type === 'email' ? !(node.hasAttribute('multiple') ? value.split(',') : [value]).every(function (m) { return /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(m.trim()); }) : type === 'url' ? !/^[a-z][a-z0-9+.-]*:\S+$/i.test(value) : false);
     v.patternMismatch = false;
@@ -141,8 +145,8 @@
     all.forEach(function (o, i) { if (o.hasAttribute('selected')) marked = i; });
     if (!node.multiple) {
       if (marked >= 0) return marked;
-      if (node['\0selectEmpty'] || +node.getAttribute('size') > 1) return -1;
-      return all.findIndex(function (o) { return !o.hasAttribute('disabled'); });
+      if (node.hasAttribute('\0selectempty') || +node.getAttribute('size') > 1) return -1;
+      return all.findIndex(function (o) { return !o.hasAttribute('disabled') && !(o.parentNode !== node && o.parentNode.hasAttribute('disabled')); });
     }
     var shown = node.getAttribute('value');
     if (shown !== null && (!picked || picked.shown !== shown)) { var hit = all.findIndex(function (o) { return o.value === shown; }); if (hit >= 0) return hit; }
@@ -153,8 +157,7 @@
     // A single selection lives on the option. Remember only an explicit
     // empty selection so removing an option cannot restore an older choice.
     if (node.multiple) chosen.set(node, { option: picked, shown: node.getAttribute('value') });
-    else if (picked) delete node['\0selectEmpty'];
-    else Object.defineProperty(node, '\0selectEmpty', { value: true, configurable: true });
+    else if (node.hasAttribute('\0selectempty') !== !picked) w.__selectEmpty(node, !picked);
     options(node).forEach(function (o) { if (o === picked) o.setAttribute('selected', ''); else if (!node.multiple && o.hasAttribute('selected')) o.removeAttribute('selected'); });
   }
   property(select, 'value', function () { var o = options(this)[current(this)]; return o ? o.value : ''; }, function (v) { v = String(v); choose(this, options(this).find(function (o) { return o.value === v; }) || null); });

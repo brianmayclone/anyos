@@ -189,12 +189,26 @@ impl WebView {
                 ));
                 continue;
             }
+            if tag == Some(dom::Tag::Select) && dom.attr(id, "multiple").is_none()
+                && controls.get(&id).is_none_or(|fc| fc.control_id == 0)
+            {
+                let choice = dom::single_selection(id, |n, key| dom.attr(n, key),
+                    &dom.select_option_nodes(id), |n| dom.get(n).parent);
+                if let Some(option) = choice {
+                    let group = dom.get(option).parent.filter(|&p| p != id);
+                    if dom.attr(option, "disabled").is_none() && !group.is_some_and(|p| dom.attr(p, "disabled").is_some()) {
+                        let value = dom.attr(option, "value").map_or_else(|| String::from(dom.text_content(option).trim()), String::from);
+                        data.push((String::from(name), value));
+                    }
+                }
+                continue;
+            }
             let Some(fc) = controls.get(&id) else {
                 // Not on the page, for example display:none. It counts all the same.
                 let value = match tag {
                     Some(dom::Tag::Button) => None,
                     Some(dom::Tag::Select) => {
-                        let options = Self::select_option_nodes(dom, id);
+                        let options = dom.select_option_nodes(id);
                         options.iter().find(|&&option| dom.attr(option, "selected").is_some()).or(options.first())
                             .map(|&option| dom.attr(option, "value").map_or_else(|| String::from(dom.text_content(option).trim()), String::from))
                     }
@@ -320,7 +334,7 @@ impl WebView {
                 }
                 FormFieldKind::Select => {
                     if fc.control_id == 0 {
-                        let option_nodes = Self::select_option_nodes(dom, fc.node_id);
+                        let option_nodes = dom.select_option_nodes(fc.node_id);
                         let mut selected_value = None;
                         for option_id in option_nodes {
                             if dom.attr(option_id, "selected").is_some() {
