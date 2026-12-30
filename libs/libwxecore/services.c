@@ -110,7 +110,10 @@ static int access_mask(u32 kind, u32 *mask, u32 acl) {
         return fail(DENIED);
     u32 all = kind == MANAGER ? 0xf003f : 0xf01ff;
     u32 read = kind == MANAGER ? 0x20014 : 0x2008d;
-    u32 allowed = administrator(identity) ? all : read | (kind == MANAGER ? 1u : 0u);
+    // Others may start a service only if it has a list that says so. The right
+    // to stop it opens a handle, but the kernel does not carry it out for them.
+    u32 more = kind == MANAGER ? 1u : acl != UINT32_MAX ? 0x30u : 0u;
+    u32 allowed = administrator(identity) ? all : read | more;
     allowed &= acl;
     u32 requested = *mask;
     u32 rights = requested & ~(0xf0000000u | 0x02000000u);
@@ -182,7 +185,7 @@ Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 a
     return publish(SERVICE, access, name);
 }
 enum { SC_START = 2, SC_QUERY, SC_CONTROL, SC_CONNECT, SC_READY,
-       SC_STATUS, SC_POLL, SC_REPLY, NO_ACTIVE_SERVICE = 1062 };
+       SC_STATUS, SC_POLL, SC_REPLY, SC_REQUEST = 11, NO_ACTIVE_SERVICE = 1062 };
 static int status(Handle h, u32 *out, u32 bytes, u32 *needed, u32 count) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, QUERY_STATUS, name))

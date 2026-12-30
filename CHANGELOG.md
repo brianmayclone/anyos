@@ -88,6 +88,8 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - Windows installers can unpack files into a private temporary folder when run from a personal account (#2883).
 - The Windows app installer now tells you when it cannot read an MSIX package signature (#2875).
 - Windows programs that need administrator approval now prompt for it. Approved programs run under a restricted account (#2352, #2882).
+- With an ordinary account, Windows programs can start the services that their installation allows users to start. Steam needs this from its second start on (#2971).
+- Known limit: with an ordinary account, Steam says at each start that its registry path is not writable. Choose **Ignore** to go on. **Repair** does not remove the message (#2983).
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
 - A setup package may contain an empty archive.

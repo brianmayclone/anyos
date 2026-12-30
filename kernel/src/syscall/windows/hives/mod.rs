@@ -302,6 +302,30 @@ fn serve(at: u64) -> Result<u64, u32> {
         _ => Err(87),
     }
 }
+/// Type and data of a value of the machine, for the kernel itself. The caller
+/// has to be somebody who may read it.
+pub(super) fn machine_value(path: &str) -> Result<Option<(u32, Vec<u8>)>, u32> {
+    const MOST: usize = 16384;
+    if !Owner::Machine.permits(false) {
+        return Err(5);
+    }
+    let (owner, path) = place(path)?;
+    if owner != Owner::Machine {
+        return Err(5);
+    }
+    let disk = writer::disk(owner)?;
+    let mut out = alloc::vec![0; MOST];
+    let size = match disk.read(|h| h.read(path.as_bytes(), 0, &mut out)) {
+        Err(2 | 3) => return Ok(None),
+        size => size?,
+    };
+    if !(4..=MOST).contains(&size) {
+        return Err(13);
+    }
+    out.truncate(size);
+    let data = out.split_off(4);
+    Ok(Some((u32::from_le_bytes([out[0], out[1], out[2], out[3]]), data)))
+}
 /// For programs of Windows
 pub(super) fn dispatch(at: u64) -> u64 {
     match serve(at) {

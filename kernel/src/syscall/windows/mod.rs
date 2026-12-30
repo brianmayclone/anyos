@@ -91,6 +91,8 @@ mod security;
 mod secrets;
 #[cfg(target_arch = "x86_64")]
 mod services;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod service_request;
 pub(crate) mod sharing;
 mod small_heap;
 mod region_info;

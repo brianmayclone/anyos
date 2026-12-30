@@ -11,6 +11,8 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "reserved", run: reserved },
         TestCase { name: "who_may_use_it", run: who_may_use_it },
         TestCase { name: "numbers", run: numbers },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "service_for_a_user", run: crate::syscall::windows::service_request::test },
         TestCase { name: "run_as_administrator", run: crate::syscall::handlers::authorization::elevation::test },
         TestCase { name: "caches_for_an_administrator", run: crate::syscall::handlers::authorization::work::test },
     ],

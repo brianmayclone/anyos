@@ -47,6 +47,21 @@ static u32 start_needed(const u16 *list, u32 depth) {
     return 0;
 }
 
+static u32 pack_arguments(ServiceArgs *to, const u16 *name, u32 count, const u16 **args, u32 *units) {
+    to->count = count + 1;
+    u32 used = 0;
+    for (u32 i = 0; i <= count; ++i) {
+        const u16 *arg = i ? args[i - 1] : name;
+        if (!arg) return INVALID;
+        u32 chars = length(arg, ARG_UNITS - used);
+        if (chars >= ARG_UNITS - used) return 206;
+        __builtin_memcpy(to->data + used, arg, 2 * (chars + 1));
+        used += chars + 1;
+    }
+    *units = used;
+    return 0;
+}
+
 static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u16 **args, u32 depth) {
     if (cfg->start == 4)
         return 1058;
@@ -75,22 +90,8 @@ static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u
     else {
         packet->image = (Handle)image;
         packet->tail = (Handle)tail;
-        packet->args.count = count + 1;
-        u32 used = 0;
-        for (u32 i = 0; i <= count; ++i) {
-            const u16 *arg = i ? args[i - 1] : name;
-            if (!arg) {
-                err = INVALID;
-                break;
-            }
-            u32 chars = length(arg, ARG_UNITS - used);
-            if (chars >= ARG_UNITS - used) {
-                err = 206;
-                break;
-            }
-            __builtin_memcpy(packet->args.data + used, arg, 2 * (chars + 1));
-            used += chars + 1;
-        }
+        u32 used;
+        err = pack_arguments(&packet->args, name, count, args, &used);
         if (!err)
             err = WxeService(SC_START, (Handle)name, (Handle)packet, 4 + 2 * used);
     }
@@ -114,13 +115,26 @@ static u32 start_service(const u16 *name, u32 count, const u16 **args, u32 depth
         HeapFree(heap, 0, cfg);
     return err;
 }
+// An ordinary account only names the service. The kernel takes everything else
+// from the registry and checks the list of the service.
+static u32 request_service(const u16 *name, u32 count, const u16 **args) {
+    Handle heap = GetProcessHeap();
+    StartPacket *packet = HeapAlloc(heap, 8, sizeof(StartPacket));
+    if (!packet) return 8;
+    u32 used, err = pack_arguments(&packet->args, name, count, args, &used);
+    if (!err) err = WxeService(SC_REQUEST, (Handle)name, (Handle)packet, 4 + 2 * used);
+    HeapFree(heap, 0, packet);
+    return err;
+}
 int WIN(StartServiceW, 12) StartServiceW(Handle h, u32 count, const u16 **args) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, 0x10, name))
         return 0;
     if (count > ARGUMENTS || (count && !args))
         return fail(INVALID);
-    u32 err = start_service(name, count, args, 0);
+    u32 identity;
+    if (!principal(&identity)) return fail(DENIED);
+    u32 err = administrator(identity) ? start_service(name, count, args, 0) : request_service(name, count, args);
     return err ? fail(err) : 1;
 }
 
