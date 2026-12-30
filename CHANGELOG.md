@@ -38,6 +38,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 
 ### Windows programs
 
+- New Windows shortcuts now explain when the System permission is missing and an app cannot start.
 - The Windows loader accepts 64-bit relocation blocks without an extra padding word (#2950).
 
 - 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).

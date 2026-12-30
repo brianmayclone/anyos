@@ -269,3 +269,16 @@ InprocServer32 values through HKCU and HKCR, checking the shared sibling
 and deleting its own test entries. Run the class receipt tests in
 `windows_msi_engine.rs` and compile `msi_shared_value_host.c` with
 `-fshort-wchar` to check ownership across both views.
+
+### Windows shortcut process permission (Refs #2957)
+
+On a disposable personal account, install a Windows program that creates a
+new application shortcut. Existing bundles contain a copy of the old launcher.
+Open the shortcut, keep Display enabled and turn off System in the permission
+dialog. Check that WXE explains the missing System permission, the launcher
+exits with 1 and no Windows process starts. There must be no second request.
+Repeat from the Store's Open button on a fresh copy. A successful handoff to
+the desktop alone does not count as a successful application start.
+
+With System allowed, open the same program and check that its window appears
+without a permission warning. Close it and check the child and launcher statuses.

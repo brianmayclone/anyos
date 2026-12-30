@@ -22,6 +22,23 @@ fn main() {
     }
     let tid = process::spawn("/System/bin/wxe", &line);
     if tid == 0 || tid == u32::MAX {
+        #[cfg(not(feature = "host"))]
+        {
+            use anyos_std::i18n;
+            let caps = process::get_capabilities();
+            // The System group in the permission dialog includes CAP_PROCESS.
+            const PROCESS: u32 = 1 << 5;
+            const DISPLAY: u32 = 1 << 3;
+            if caps & DISPLAY != 0 {
+                i18n::init();
+                let reason = if caps & PROCESS == 0 {
+                    i18n::t("This app needs the System permission to start Windows programs.")
+                } else {
+                    i18n::t("Could not open the app.")
+                };
+                anyos_std::ui::window::show_notification("WXE", reason, 8000);
+            }
+        }
         process::exit(1);
     }
     process::exit(process::waitpid(tid));
