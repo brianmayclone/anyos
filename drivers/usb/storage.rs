@@ -156,7 +156,7 @@ fn alloc_disk_id() -> Option<u8> {
 mod target;
 pub(crate) use target::flush;
 
-fn synchronize(dev: &mut UsbStorageDevice) -> bool {
+fn synchronize(dev: &mut UsbStorageDevice) -> Result<u32, &'static str> {
     let tag = dev.next_tag();
     let mut cb = [0; 16];
     cb[0] = 0x35; // SYNCHRONIZE CACHE (10)
@@ -169,9 +169,8 @@ fn synchronize(dev: &mut UsbStorageDevice) -> bool {
         cb_length: 10,
         cb,
     };
-    send_command(dev, &command)
-        .and_then(|_| finish_command(dev, tag))
-        .is_ok()
+    send_command(dev, &command)?;
+    finish_command(dev, tag)
 }
 
 fn alloc_cdrom_index() -> u64 {

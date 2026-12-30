@@ -13,5 +13,7 @@ pub(crate) fn flush(attachment: crate::drivers::storage::Attachment) -> Option<b
     if dev.is_cdrom {
         return Some(true);
     }
-    Some(synchronize(dev))
+    // SYNCHRONIZE CACHE has no data phase. Even a successful BOT status
+    // cannot account for a nonzero residue. UAS returns zero on success.
+    Some(synchronize(dev) == Ok(0))
 }

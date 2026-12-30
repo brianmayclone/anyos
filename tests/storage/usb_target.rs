@@ -17,6 +17,7 @@ struct Registry(Mutex<()>);
 static USB_STORAGE_DEVICES: Registry = Registry(Mutex::new(()));
 thread_local! {
     static EXPECTED: Cell<u8> = const { Cell::new(12) };
+    static RESIDUE: Cell<u32> = const { Cell::new(0) };
     static CDROM: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -60,12 +61,16 @@ impl Drop for Devices {
     }
 }
 
-fn synchronize(target: &mut Target) -> bool {
+fn synchronize(target: &mut Target) -> Result<u32, &'static str> {
     assert_eq!(target.disk_id, EXPECTED.get());
     assert!(USB_STORAGE_DEVICES.0.try_lock().is_err());
     assert!(IO_OVERRIDES.try_lock().is_ok());
     SENT.set(SENT.get() + 1);
-    DEVICE.get().reply.unwrap()
+    if DEVICE.get().reply.unwrap() {
+        Ok(RESIDUE.get())
+    } else {
+        Err("command failed")
+    }
 }
 
 #[test]
@@ -95,5 +100,25 @@ fn either_live_disk_can_be_selected() {
         EXPECTED.set(disk);
         assert_eq!(flush(Attachment::capture(disk)), Some(true));
     }
+    assert_eq!(SENT.get(), 3);
+}
+
+#[test]
+fn no_data_flush_rejects_nonzero_residue() {
+    let _guard = SERIAL.lock().unwrap();
+    DEVICE.set(super::Device {
+        reply: Some(true),
+        ..DEVICE.get()
+    });
+    let pending = super::written_pass(12);
+    for residue in [1, u32::MAX] {
+        RESIDUE.set(residue);
+        assert!(!super::flush(), "accepted residue {residue}");
+        assert!(!super::cache_order::durable(12, pending));
+        assert_eq!(super::CONFIRMATIONS.get(), 0);
+    }
+    RESIDUE.set(0);
+    assert!(super::flush());
+    assert!(super::cache_order::durable(12, pending));
     assert_eq!(SENT.get(), 3);
 }
