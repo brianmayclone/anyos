@@ -383,6 +383,8 @@ lines must show 60.0, 0.1 and 125.0 degrees Celsius in that order. This checks
 the firmware interpreter through to the command output. It does not measure
 the accuracy of a physical sensor.
 
-In a VM check that the hypervisor driver reports no adaptive request.
+The same guest runs `sysinfo --power`. It must report the hypervisor, no
+adaptive request, no software thermal limit and an unavailable CPU temperature
+even though a firmware zone reports 125.0 degrees Celsius.
 A missing reading must stay unavailable. Compare responsiveness and
 energy use on the same laptop before drawing conclusions about battery life.

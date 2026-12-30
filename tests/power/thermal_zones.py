@@ -1,5 +1,6 @@
 """Check ACPI zone numbering, units and missing readings through sysinfo."""
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -17,6 +18,21 @@ def zone(index, value):
     if value is not None:
         body += b"\x14\x0a_TMP\x00\xa4\x0b" + value.to_bytes(2, "little")
     return b"\x5b\x85" + bytes([1 + len(body)]) + body
+
+
+def verify_passive_power(output):
+    # Even a hot firmware zone does not supply a CPU reading to the VM.
+    fields = {
+        b"CPU driver=": rb"hypervisor source=(unknown|mains|battery)",
+        b"User profile=": rb"(saver|balanced|performance) requested profile=none",
+        b"Load band=": rb"(normal|idle|sustained) software thermal limit=false",
+        b"CPU temperature=": rb"unavailable",
+        b"Capabilities ": rb"HWP=(true|false) CPPC=false APERF/MPERF=(true|false) hypervisor=true",
+    }
+    for prefix, pattern in fields.items():
+        lines = [line for line in output.splitlines() if line.startswith(prefix)]
+        check(len(lines) == 1 and re.fullmatch(pattern, lines[0][len(prefix):]),
+              f"Unexpected power field {prefix!r}: {lines!r}")
 
 
 def main():
@@ -37,6 +53,7 @@ def main():
             inject_esp_kernel(base / DISK, disk, args.kernel.resolve())
         with boot(args, disk, fresh=True, cpus=2) as guest:
             output = guest.command("sysinfo --sensors", 30)
+            power = guest.command("sysinfo --power", 30)
         diagnostics = guest_diagnostics(guest.log.read_bytes())
         check(not diagnostics, f"Guest diagnostics {diagnostics!r}")
         sensors = [line for line in output.splitlines() if line.startswith(b"Firmware sensor")]
@@ -44,6 +61,8 @@ def main():
                     b"Firmware sensor 6: 125.0 C"]
         check(sensors == expected, f"Unexpected thermal zones {sensors!r}")
         print("PASS sysinfo", sensors)
+        verify_passive_power(power)
+        print("PASS passive CPU with independent ACPI zones")
 
 
 if __name__ == "__main__":

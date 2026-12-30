@@ -4086,6 +4086,33 @@
     "firmware": ""
   },
   {
+    "id": "power.hypervisor",
+    "name": "Passive CPU power reporting under a hypervisor",
+    "category": "power",
+    "bus": "cpu",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "x86-64 CPUID.01H:ECX[31] set"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Passive CPU driver with a TSC reference when available. On KVM base a71286e53c96 with kernel 5f6e22db30, sysinfo --power reported the hypervisor, no profile request, no software thermal limit and no CPU temperature while sysinfo --sensors showed a 125.0 degree Celsius firmware zone. This checks guest reporting only. Host clocks, cooling and energy use were not measured (#2709).",
+    "source": "kernel/src/arch/x86/power/kvm.rs",
+    "evidence": [
+      "tests/power/thermal_zones.py",
+      "tests/power/monitor.rs",
+      "tests/power/README.md"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "power.amd-pstate",
     "name": "AMD processor frequency control",
     "category": "power",
