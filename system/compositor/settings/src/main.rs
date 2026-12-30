@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::Widget;
 
+mod change;
 mod directory;
 mod domain;
 mod locator;

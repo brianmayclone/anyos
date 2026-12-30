@@ -303,6 +303,18 @@ pub fn get_interfaces(buf: &mut [u8; 1024]) -> u32 {
     syscall2(SYS_NET_CONFIG, 7, buf.as_mut_ptr() as u64)
 }
 
+/// Bytes of one entry of `get_interfaces`
+pub const INTERFACE_ENTRY: usize = 128;
+
+/// Where the settings of an adapter are in the table of `get_interfaces`.
+/// Older files call any adapter with a cable eth0.
+pub fn interface_place(table: &[u8; 1024], count: usize, name: &str) -> Option<usize> {
+    table.chunks_exact(INTERFACE_ENTRY).take(count).position(|r| {
+        let own = &r[2..2 + r[1].min(16) as usize];
+        r[0] != 2 && (own == name.as_bytes() || name == "eth0" && own != b"wlan0")
+    })
+}
+
 /// Save and apply interface configurations.
 ///
 /// `buf` layout: `[count:u32, entries: count*128 bytes]` (same 128-byte format

@@ -3737,6 +3737,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "settingsctl"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "librdp_config",
+]
+
+[[package]]
 name = "sftp"
 version = "0.1.0"
 dependencies = [

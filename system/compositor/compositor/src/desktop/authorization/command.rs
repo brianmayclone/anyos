@@ -99,6 +99,20 @@ fn purpose(line: &str) -> (&'static str, String, &'static str) {
         ("/System/bin/driverctl", _) => {
             (tr("Own Drivers", "Eigene Treiber"), tr("Change drivers.", "Treiber des Computers ändern.").into(), allow)
         }
+        ("/System/bin/settingsctl", "printer") => {
+            (tr("Printers", "Drucker"), tr("Change the default printer.", "Den Standarddrucker ändern.").into(), allow)
+        }
+        ("/System/bin/settingsctl", "remote-desktop") => {
+            let text = if second == "on" {
+                tr("Turn remote access on.", "Den Fernzugriff einschalten.")
+            } else {
+                tr("Turn remote access off.", "Den Fernzugriff ausschalten.")
+            };
+            (tr("Remote Desktop", "Remotedesktop"), text.into(), allow)
+        }
+        ("/System/bin/settingsctl", "network") => {
+            (tr("Network", "Netzwerk"), tr("Change the network settings.", "Die Netzwerkeinstellungen ändern.").into(), allow)
+        }
         ("/System/sbin/adduser", _) => accounts(tr("Add a user account.", "Ein Benutzerkonto anlegen.")),
         ("/System/sbin/deluser", _) => accounts(tr("Remove a user account.", "Ein Benutzerkonto löschen.")),
         ("/System/bin/passwd", _) => accounts(tr("Change a password.", "Ein Passwort ändern.")),
