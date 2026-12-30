@@ -1336,6 +1336,7 @@
   "The setup program will open and may ask you to complete more steps.": "Das Installationsprogramm öffnet sich und kann weitere Eingaben verlangen.",
   "No license information is available in this catalog.": "In diesem Katalog fehlen Lizenzangaben.",
   "The catalog does not include the full license text.": "Der Katalog enthält keinen vollständigen Lizenztext.",
+  "Removal cancelled": "Entfernen abgebrochen",
   "Installation cancelled": "Installation abgebrochen",
   "Administrator approval required": "Zustimmung eines Administrators erforderlich",
   "The welcome screen opened. Creating a note closed the app before any text could be entered.": "Die Willkommensseite wurde angezeigt. Beim Anlegen einer Notiz schloss sich die App vor der Texteingabe.",

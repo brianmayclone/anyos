@@ -38,6 +38,31 @@ Do not include account details or credentials in reports.
 3. On a disposable copy only, change the cached MSI bytes. The Store should
    reject this installation as unverified and refuse removal by product code.
 
+## MSI authorization across process boundaries
+
+Use the x64 PuTTY entry from Microsoft Store on a disposable installation
+with a personal account. Check the command shown in the system prompt and
+the process that actually runs after authorization. The initial process
+alone cannot verify this transition.
+
+| Installer architecture | Expected engine in the prompt | Expected executable type in the guest log |
+| --- | --- | --- |
+| x64 | `C:\Windows\System32\msiexec.exe` | `pe32+` |
+| x86 | `C:\Windows\SysWOW64\msiexec.exe` | `pe32` |
+
+1. Cancel installation at the system prompt. Confirm status 1602, no second
+   engine process, and **Get** on the selected edition.
+2. Start a new installation from **Get** and approve it. Match the child
+   process to its parent using the guest log. Both engines must match the
+   selected architecture and exit successfully. Confirm **Open**.
+3. Cancel **Remove**. Confirm status 1602, no second engine, the removal
+   cancellation message and the same installed edition.
+4. Choose **Remove** again and approve. Check both engines against the
+   recorded installer architecture. Confirm successful removal and **Get**.
+
+Run the x86 case separately with a matching package. A successful x64 run
+only verifies the x64 row.
+
 ## Evidence boundaries
 
 Only programs with matching local Store receipts are listed. A successful

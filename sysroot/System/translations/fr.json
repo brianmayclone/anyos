@@ -4166,6 +4166,7 @@
   "The setup program will open and may ask you to complete more steps.": "Le programme d’installation va s’ouvrir et pourra demander des étapes supplémentaires.",
   "No license information is available in this catalog.": "Ce catalogue ne fournit aucune information sur la licence.",
   "The catalog does not include the full license text.": "Le catalogue ne contient pas le texte intégral de la licence.",
+  "Removal cancelled": "Suppression annulée",
   "Installation cancelled": "Installation annulée",
   "Administrator approval required": "Autorisation de l’administrateur requise",
   "The welcome screen opened. Creating a note closed the app before any text could be entered.": "L’écran d’accueil s’est affiché. La création d’une note a fermé l’application avant la saisie du texte.",

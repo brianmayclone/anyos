@@ -511,6 +511,7 @@ fn poll() {
         let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
+            Err(_) if cancelled && state.removing => t("Removal cancelled"),
             Err(_) if reason.is_some() && state.removing => t("Failed to remove"),
             Err(_) if reason.is_some() => t("Failed to install"),
             Err(e) => t(e),
