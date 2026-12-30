@@ -4,6 +4,7 @@
 //! cipher negotiation for both TLS 1.3 and TLS 1.2.
 
 pub mod extensions;
+pub(crate) mod retry;
 pub mod tls12;
 pub mod tls13;
 

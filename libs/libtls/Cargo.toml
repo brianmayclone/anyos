@@ -9,7 +9,7 @@ host = []
 
 [dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
-p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc"] }
 pki-types = { package = "rustls-pki-types", version = "1.14", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["zeroize"] }
