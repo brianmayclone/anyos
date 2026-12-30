@@ -35,7 +35,7 @@ fn failures_and_other_navigations_end_cleanly() {
     load.follow(0, 7, Stage::Document(1));
     assert_eq!(load.follow(5, 7, Stage::Failed), Some(Bar::Gone));
     load.follow(10, 8, Stage::Parts(1));
-    assert_eq!(load.follow(20, 9, Stage::Document(0)), Some(Bar::At(STEPS[0])));
+    assert_eq!(load.follow(20, 9, Stage::Document(0)), Some(Bar::Restart(STEPS[0])));
     assert_eq!(load.follow(30, 10, Stage::Rest), Some(Bar::Gone));
     // A page that was there at once needs no bar.
     assert_eq!(load.follow(40, 11, Stage::Usable), None);
@@ -58,4 +58,18 @@ fn a_page_that_gets_nowhere_loses_its_bar() {
     assert_eq!(load.follow(13_000, 4, Stage::Parsing), None);
     assert_eq!(load.follow(14_000, 4, Stage::Failed), None);
     assert!(!load.loading());
+}
+
+#[test]
+fn replacing_a_load_resets_the_field_but_a_redirect_keeps_its_progress() {
+    let mut load = LoadProgress::default();
+    load.follow(0, 1, Stage::Parts(2));
+    assert_eq!(load.follow(10, 1, Stage::Parts(1)), Some(Bar::At(700)));
+    assert_eq!(load.follow(20, 2, Stage::Document(0)), Some(Bar::Restart(STEPS[0])));
+    assert_eq!(load.follow(30, 2, Stage::Document(2)), Some(Bar::At(STEPS[2])));
+    assert_eq!(load.follow(40, 2, Stage::Document(0)), None);
+    assert_eq!(load.value(), Some(STEPS[2]));
+    assert_eq!(load.follow(50, 2, Stage::Usable), Some(Bar::Full));
+    // The full bar may still be moving when the next page starts.
+    assert_eq!(load.follow(60, 3, Stage::Document(0)), Some(Bar::Restart(STEPS[0])));
 }

@@ -44,6 +44,11 @@ pub(crate) fn update() {
         st.tab_bar_view.set_tab_busy(index as u32, tab.progress.loading());
         if index == st.active_tab {
             match news {
+                Some(Bar::Restart(value)) => {
+                    // A glide only moves forward within the same navigation.
+                    st.url_field.switch_progress(None);
+                    st.url_field.set_progress(Some(value));
+                }
                 Some(Bar::At(value)) => st.url_field.set_progress(Some(value)),
                 Some(Bar::Full) => st.url_field.set_progress(Some(1000)),
                 Some(Bar::Gone) => st.url_field.set_progress(None),

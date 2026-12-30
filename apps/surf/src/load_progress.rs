@@ -26,6 +26,8 @@ pub enum Stage {
 pub enum Bar {
     /// In thousandths.
     At(u32),
+    /// A previous navigation may still be visible or filling to the end.
+    Restart(u32),
     Full,
     Gone,
 }
@@ -55,6 +57,7 @@ impl LoadProgress {
     /// Follow the page. Returns news for the bar.
     pub fn follow(&mut self, now: u32, navigation: u32, stage: Stage) -> Option<Bar> {
         let ends = matches!(stage, Stage::Rest | Stage::Usable | Stage::Failed);
+        let restart = self.navigation != navigation && self.value != 0;
         if self.navigation != navigation {
             let shown = self.value().is_some();
             *self = Self { navigation, running: !ends, changed_ms: now, ..Self::default() };
@@ -82,7 +85,7 @@ impl LoadProgress {
         if value > self.value {
             self.value = value;
             self.changed_ms = now;
-            return (!self.gave_up).then_some(Bar::At(value));
+            return (!self.gave_up).then_some(if restart { Bar::Restart(value) } else { Bar::At(value) });
         }
         if now.wrapping_sub(self.changed_ms) < PATIENCE_MS {
             return None;
