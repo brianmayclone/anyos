@@ -402,6 +402,31 @@ Gemessen am 2026-12-29:
 
 Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren, Omnibus und Fußgänger warten an Übergängen auf den Zug, auch kurz bevor er abfährt, und fahren einander nicht um (`view/street.rs`). Das ist nur das Bild: Lieferzeiten rechnen die Regeln ohne Stau.
 
+## Ideen
+
+Gesammelt am 2026-12-30, noch nicht entschieden und ohne Spielwerte. Auch hier gilt: Nichts wird zerstört,
+es gibt keine Sackgassen und keine Spielfigur.
+
+| Idee | Worum es geht | Reiz |
+| --- | --- | --- |
+| **Tüftelbank** | Im Makerspace eigene Maschinen aus Kessel, Getriebe, Röhren und Platine zusammenstecken. Daraus folgen Tempo, Verbrauch, Lärm und Störfestigkeit. Der Bauplan bekommt einen Namen und steht im Baumenü | Größte Idee, gibt dem Spiel am meisten Eigenes |
+| **Lochkarten** | Einfache Regeln für LOTSE werden gestanzt. Ein mechanischer Leser führt sie langsamer aus, auch wenn LOTSE im starken Sturm verstummt | Dampf oder Strom, auch bei der Automatisierung |
+| **Königswelle und Riemen** | Eine große Dampfmaschine treibt über Wellen und Lederriemen eine ganze Halle an. Das spart Rohre, die Maschinen müssen aber in einer Reihe stehen | Rätsel beim Anordnen |
+| Blitzfänger | Tesla-Türme laden im Sturm die Batterien | Die Gefahr wird zur Ernte |
+| Rohrpost | Kapseln in Glasröhren, schnell und sturmfest, nur für kleine Mengen | Weiterer Weg für eilige Waren |
+| Reparaturcafé | Schrottfänger finden ab und zu ein defektes Fundstück. Repariert wird es ein Einzelstück mit kleinem Bonus | Sammeln, Reparieren statt neu kaufen |
+| Maker-Messe | Luftschiffe bringen regelmäßig Gäste, die eigene Erfindungen ansehen. Je origineller, desto mehr Besucher | Bühne für Tüftelbank und Erfindungen |
+| Drucker aus Messing | Stellt jedes Bauteil her, aber sehr langsam | Hilft bei Engpässen, ersetzt keine Kette |
+| Baupläne als Text | Teile der Fabrik als kurzer Code zum Kopieren und Einfügen, ohne Netzwerk | Teilen mit anderen |
+| Großes Uhrwerk | Wahrzeichen in vielen Bauabschnitten. Zur vollen Stunde zeigen Figuren, was die Insel gerade herstellt | Langes Ziel, Blickfang |
+| Dampforgel | Spielt im Takt der Fabrik: harmonisch, wenn alles läuft, schief bei einem Engpass | Engpässe hören |
+| Luftschiffrennen | Das eigene Schiff tritt gegen Händler an, Wind und Ausbau entscheiden | Nutzen für ausgebaute Schiffe |
+| Funkraum | An Skalen Sender suchen: Bruchstücke von LOTSE, Hinweise auf Inseln, Morsezeichen | Erzählt die Geschichte |
+| Tauchglocke | Eine Kapsel am Seil sinkt unter die Wolkendecke und holt Fundstücke der alten Welt herauf | Gegenpol zum Weg nach oben |
+
+Vorgeschlagene Reihenfolge: zuerst Blitzfänger und Rohrpost, weil Stürme, Batterien und Transport schon da
+sind, danach die Tüftelbank. Vorher sollte ein Mensch das Spiel einmal bis zum Ende gespielt haben.
+
 ## Testen
 
 - **Regeln:** auf dem Host, ohne anyOS und ohne VM.
