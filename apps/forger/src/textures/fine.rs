@@ -67,20 +67,26 @@ pub fn crack(u: f32, v: f32, f: i32, seed: u32, width: f32) -> f32 {
 
 /// Stones side by side: way to the gap in parts of a stone, and its number.
 pub fn stones(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32) {
+    let (gap, number, _) = shards(u, v, fx, fy, seed);
+    (gap, number)
+}
+
+/// The same, and the way from the middle of the stone.
+fn shards(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32, [f32; 2]) {
     let (x, y) = (u * fx as f32, v * fy as f32);
     let (ix, iy) = (floor(x), floor(y));
-    let (mut first, mut second, mut number) = (9.0f32, 9.0f32, 0);
+    let (mut first, mut second, mut number, mut off) = (9.0f32, 9.0f32, 0, [0.0; 2]);
     for (a, b) in (0..9).map(|i| (ix + i % 3 - 1, iy + i / 3 - 1)) {
         let (wx, wy) = (a.rem_euclid(fx), b.rem_euclid(fy));
         let (dx, dy) = (a as f32 + 0.5 + (chance(wx, wy, seed) - 0.5) * 0.8 - x, b as f32 + 0.5 + (chance(wx, wy, seed + 1) - 0.5) * 0.8 - y);
         let far = sqrt(dx * dx + dy * dy);
         if far < first {
-            (second, first, number) = (first, far, hash(wx, wy, seed + 2));
+            (second, first, number, off) = (first, far, hash(wx, wy, seed + 2), [-dx, -dy]);
         } else if far < second {
             second = far;
         }
     }
-    (second - first, number)
+    (second - first, number, off)
 }
 
 pub fn tint(base: [f32; 3], light: f32) -> [f32; 3] {
@@ -164,26 +170,40 @@ fn cobbles(u: f32, v: f32) -> Point {
     (blend(tint([72.0, 70.0, 70.0], grain * 0.4), stone, body), dome * 11.0 + grain * 0.05)
 }
 
+/// Broken stones of three sizes, heaped upon each other. Each has a few flat
+/// sides that lean its own way, and it is dark where they meet.
 fn gravel(u: f32, v: f32) -> Point {
-    // Pebbles of three sizes, loose in coarse sand. The large ones are few.
-    let grain = noise(u, v, 90, 90, 203) * 10.0 + noise(u, v, 34, 34, 204) * 9.0;
-    let mut color = tint([116.0, 106.0, 97.0], grain * 1.5);
-    let mut height = grain * 0.06;
-    for (many, seed, of) in [(27, 200, 1), (15, 207, 2), (8, 211, 4)] {
-        let (du, dv) = (noise(u, v, 13, 13, seed + 1) * 0.01, noise(u, v, 13, 13, seed + 2) * 0.01);
-        let (gap, number) = stones(turn(u + du), turn(v + dv), many, many, seed);
+    let grain = noise(u, v, 90, 90, 203) * 0.6 + noise(u, v, 40, 40, 204) * 0.4;
+    let mut color = tint([92.0, 85.0, 78.0], grain * 26.0);
+    let mut height = grain * 0.8;
+    for (many, seed, of) in [(38, 219, 1), (25, 200, 2), (17, 207, 2), (11, 211, 3)] {
+        let (du, dv) = (noise(u, v, 26, 26, seed + 1) * 0.005, noise(u, v, 26, 26, seed + 2) * 0.005);
+        let (gap, number, off) = shards(turn(u + du), turn(v + dv), many, many, seed);
         if number / 64 % of != 0 {
             continue;
         }
-        let rim = 0.1 + (number >> 12 & 7) as f32 * 0.025;
-        let body = smooth(rim, rim + 0.09, gap);
-        let dome = smooth(rim, 0.62, gap);
+        let rim = 0.05 + (number >> 12 & 7) as f32 * 0.02;
+        let body = smooth(rim, rim + 0.05, gap);
+        // Three sides that rise from the rim, the lowest one counts, and a top.
+        let turned = (number >> 15 & 255) as f32 * 0.02454;
+        let sides = (0..3).map(|k| {
+            let (sin, cos) = sin_cos((turned + k as f32 * 2.0944) % 6.2832);
+            0.44 + (number >> (3 * k) & 7) as f32 * 0.02 - (off[0] * cos + off[1] * sin) * 0.85
+        });
+        let lean = off[0] * ((number >> 20 & 15) as f32 / 15.0 - 0.5) * 0.7 + off[1] * ((number >> 24 & 15) as f32 / 15.0 - 0.5) * 0.7;
+        let top = sides.fold(0.40 + lean, f32::min).min((gap - rim) * 1.5).max(0.0);
         let own = (number % 64) as f32 / 64.0;
-        let warm = blend([112.0, 104.0, 100.0], [170.0, 160.0, 148.0], own);
-        let stone = tint(if number >> 9 & 3 == 0 { blend(warm, [126.0, 134.0, 142.0], 0.7) } else { warm }, grain * 0.6 + dome * 16.0 - 10.0);
-        // Its own shade lies around it.
-        color = blend(tint(color, -22.0 * smooth(rim - 0.09, rim, gap)), stone, body);
-        height += (height * -0.6 + dome * 34.0 / many as f32 + 1.0) * body;
+        let warm = blend([126.0, 119.0, 112.0], [186.0, 177.0, 164.0], own);
+        let stone = match number >> 9 & 7 {
+            0 | 1 => blend(warm, [134.0, 138.0, 143.0], 0.6),
+            2 => blend(warm, [158.0, 138.0, 118.0], 0.5),
+            _ => warm,
+        };
+        // No light gets down between them.
+        let deep = 0.55 + 0.45 * smooth(0.0, 0.26, top);
+        let shade = 1.0 - 0.45 * smooth(rim - 0.12, rim, gap) * (1.0 - body);
+        color = blend(color.map(|c| c * shade), tint(stone, grain * 16.0).map(|c| c * deep), body);
+        height = height * (1.0 - body * 0.85) + (top * 0.8 + 0.16) * 256.0 / many as f32 * body;
     }
     (color, height)
 }

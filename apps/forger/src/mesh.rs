@@ -85,6 +85,8 @@ mod vegetation;
 pub mod shelter;
 #[path = "mesh/skylight.rs"]
 pub mod skylight;
+#[path = "mesh/rubble.rs"]
+mod rubble;
 #[path = "mesh/oak.rs"]
 mod oak;
 #[path = "mesh/spruce.rs"]

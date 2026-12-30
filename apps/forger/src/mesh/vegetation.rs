@@ -119,6 +119,9 @@ impl<'a> Plants<'a> {
                     return None;
                 }
             }
+            block::GRAVEL if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR => {
+                super::rubble::scatter(&mut self.detail, self.ground, [x, y, z]);
+            }
             block::GRASS if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR => {
                 if world.in_flower(x, z) {
                     let ground = self.ground;
