@@ -203,7 +203,7 @@ impl Models {
         for i in 0..(SIDE / TILE) * (SIDE / TILE) {
             let at = [i % (SIDE / TILE), i / (SIDE / TILE)];
             if self.tiles.len() <= i as usize {
-                let none = || Shape::new(casts);
+                let none = || Shape { thrift: 1.0, ..Shape::new(casts) };
                 self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() }, casts: [none(), none()] });
             }
             let tile = &mut self.tiles[i as usize];

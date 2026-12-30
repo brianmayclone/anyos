@@ -11,7 +11,7 @@ use super::light::{Light, SUN};
 use super::models::{self, Looker, Models};
 use super::plates::{self, Plates, FLAT};
 use super::shaders::*;
-use super::shape::{Detail, Paint, Shape};
+use super::shape::{Detail, Paint, Shape, THRIFT};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
@@ -317,7 +317,7 @@ impl Painter {
             }
         }
 
-        let mut s = Shape::default();
+        let mut s = Shape { thrift: if self.simple { THRIFT } else { 1.0 }, ..Shape::default() };
         let mut below = Sprites::default();
         let mut smoke = Sprites::default();
         let mut crafts: Vec<(Craft, V3, f32)> = Vec::new();

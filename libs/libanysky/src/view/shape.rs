@@ -88,21 +88,26 @@ pub struct Shape {
     /// As in `Detail`.
     pub fine: bool,
     pub dot: f32,
+    /// Parts of its size that count when something is left out: less where
+    /// the processor has to draw it all.
+    pub thrift: f32,
 }
+/// For pictures without a graphics card.
+pub const THRIFT: f32 = 0.33;
 
 impl Default for Shape {
     fn default() -> Self {
-        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0 }
+        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0, thrift: 1.0 }
     }
 }
 
 impl Shape {
     pub fn new(how: Detail) -> Shape {
-        Shape { fine: how.fine, dot: how.dot, ..Shape::default() }
+        Shape { fine: how.fine, dot: how.dot, thrift: if how.fine { 1.0 } else { THRIFT }, ..Shape::default() }
     }
     /// How large something is on the screen, in pixels.
     fn pixels(&self, size: f32) -> f32 {
-        if self.dot <= 0.0 { 1e6 } else { size * length([self.m[0], self.m[1], self.m[2]]) / self.dot }
+        if self.dot <= 0.0 { 1e6 } else { self.thrift * size * length([self.m[0], self.m[1], self.m[2]]) / self.dot }
     }
     /// Nobody would see it. Lamps are always seen.
     fn tiny(&self, size: f32) -> bool {
@@ -212,8 +217,13 @@ impl Shape {
         let hi = [[x - c, y + h, z - e], [x + c, y + h, z - e], [x + c, y + h, z + e], [x - c, y + h, z + e]];
         self.quad([hi[3], hi[2], hi[1], hi[0]]);
         // From far away nobody sees what looks down.
-        if self.dot <= 0.0 || self.m[5] <= 0.9 * length([self.m[4], self.m[5], self.m[6]]) {
+        let upright = self.m[5] > 0.9 * length([self.m[4], self.m[5], self.m[6]]);
+        if self.dot <= 0.0 || !upright {
             self.quad([lo[0], lo[1], lo[2], lo[3]]);
+        }
+        // Rails and sleepers are too low there to have sides.
+        if self.thrift < 1.0 && self.dot > 0.0 && upright && self.pixels(h) < 0.5 {
+            return self;
         }
         for i in 0..4 {
             let k = (i + 1) % 4;
