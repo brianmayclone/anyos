@@ -2148,11 +2148,7 @@ int WIN(DeleteFileA, 4) DeleteFileA(const char *name) {
     return DeleteFileW(path);
 }
 int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs) {
-    if (attrs && attrs[0] != 12) {
-        SetLastError(87);
-        return 0;
-    }
-    if (attrs && attrs[1]) {
+    if (attrs && attrs[1]) { // The length is not looked at, as in Windows.
         extern u32 wxe_directory_mode(const void *, u32 *);
         u32 mode;
         u32 error = wxe_directory_mode((const void *)attrs[1], &mode);
