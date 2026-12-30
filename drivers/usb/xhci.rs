@@ -603,19 +603,6 @@ impl XhciController {
         Err("xHCI: completion timeout")
     }
 
-    /// The caller owns the transfer buffer and may reuse it immediately
-    /// after return. Disable the slot before abandoning a timed out TD.
-    fn disable(&mut self, idx: usize) {
-        let id = self.slots[idx].id;
-        self.slots[idx].addr = 0;
-        if self.command(TRB_DISABLE_SLOT, id, 0).is_ok() {
-            self.dcbaa.put64(id as usize * 8, 0);
-            self.slots.swap_remove(idx);
-        } else {
-            self.switch_off("Disable Slot failed");
-        }
-    }
-
     /// The controller does not respond. Its memory stays taken.
     fn switch_off(&mut self, reason: &str) {
         if self.halted {

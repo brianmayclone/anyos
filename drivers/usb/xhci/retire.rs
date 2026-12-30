@@ -4,6 +4,19 @@
 use super::*;
 
 impl XhciController {
+    /// The caller owns the transfer buffer and may reuse it immediately
+    /// after return. Disable the slot before abandoning a timed out TD.
+    pub(super) fn disable(&mut self, idx: usize) {
+        let id = self.slots[idx].id;
+        self.slots[idx].addr = 0;
+        if self.command(TRB_DISABLE_SLOT, id, 0) == Ok(id) {
+            self.dcbaa.put64(id as usize * 8, 0);
+            self.slots.swap_remove(idx);
+        } else {
+            self.switch_off("Disable Slot failed");
+        }
+    }
+
     /// Called under the controller lock while the attachment is still visible.
     pub(super) fn begin_disable(&mut self, idx: usize) -> ResultHC<()> {
         let id = self.slots[idx].id;

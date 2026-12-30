@@ -54,6 +54,7 @@ struct XhciController {
     sent: Vec<(u8, u64)>,
     halted: bool,
     aborts: usize,
+    synchronous: Option<u8>,
 }
 
 impl XhciController {
@@ -70,6 +71,11 @@ impl XhciController {
             slots,
             ..Self::default()
         }
+    }
+
+    fn command(&mut self, kind: u32, id: u8, param: u64) -> ResultHC<u8> {
+        assert_eq!((kind, id, param), (TRB_DISABLE_SLOT, 5, 0));
+        self.synchronous.ok_or("no reply")
     }
 
     fn send(&mut self, ctrl: u32, param: u64, owner: u32) -> ResultHC<commands::Ticket> {
@@ -183,4 +189,24 @@ fn full_command_table_keeps_the_context() {
     assert!(ctrl.sent.is_empty());
     assert!(ctrl.dcbaa.0.is_empty());
     assert_eq!(ctrl.slots.len(), 1);
+}
+
+#[test]
+fn synchronous_disable_requires_the_same_slot() {
+    for reply in [None, Some(9), Some(5)] {
+        let mut ctrl = XhciController::new(&[5, 9]);
+        ctrl.synchronous = reply;
+        ctrl.disable(0);
+        if reply == Some(5) {
+            assert!(!ctrl.halted);
+            assert_eq!(ctrl.dcbaa.0, [40]);
+            assert_eq!(ctrl.slots.len(), 1);
+            assert_eq!(ctrl.slots[0].id, 9);
+        } else {
+            assert!(ctrl.halted);
+            assert!(ctrl.dcbaa.0.is_empty());
+            assert_eq!(ctrl.slots.len(), 2);
+            assert_eq!(ctrl.slots[0].addr, 0);
+        }
+    }
 }
