@@ -251,6 +251,33 @@ with changed archives, maps and signatures, names that lead out of the folder,
 links, a full disk and a failing registry. `windows_authenticode.py --package`
 checks real signatures and foreign certificates.
 
+#### Python Install Manager 26.5
+
+On anyOS 0.6.9436, the first personal administrator downloaded
+`python-manager-26.5.msix` from python.org in Surf and opened it from
+Downloads in Finder ([#2875](https://github.com/brianmayclone/anyos/issues/2875)).
+Both `appxdeploy.exe` and its launcher returned `0x8009200D`
+(`AUTH_BAD_MESSAGE`). WXE could not process the signature message.
+The installer in 0.6.9436 used the same warning for several errors,
+including a missing signature and an untrusted root. The current installer
+reports that it could not read the package signature for this status.
+The exact field and the signer’s trust chain remain unknown.
+
+WXE accepts the Microsoft package signature profile described above.
+The additional vendor checks in `authenticode_vendor.h` cover PE, MSI and
+CAB files only. The package check stops before installation on this error.
+The result applies to this MSIX from Finder. The WinRT staging API and
+standalone Python installers have separate paths.
+
+The [offline dialog test](../../tests/compat/windows_msix_messages.py)
+compared the two front ends on the same technical root guest
+(`a71286e53c96`). A local package with an unreadable signature returned
+`0x8009200D` in both runs. Only the warning text changed. For a package
+without a signature, both runs returned `0x800B0100` and the dialog
+contents matched pixel for pixel. Neither test installed a package.
+
+#### Package identity and trust data
+
 A process belongs to a package if its program lies in the folder of a
 registered package whose manifest names the same identity
 (`win32/package_identity.c`). The AppModel functions and

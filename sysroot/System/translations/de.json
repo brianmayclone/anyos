@@ -8206,6 +8206,7 @@
   "Install this Windows app?": "Diese Windows-App installieren?",
   "Install this Windows app again?": "Diese Windows-App erneut installieren?",
   "The package was changed after it was signed.": "Das Paket wurde nach dem Signieren verändert.",
+  "anyOS could not read the package signature.": "anyOS konnte die Signatur des Pakets nicht lesen.",
   "The package has no signature that anyOS trusts.": "Das Paket hat keine Signatur, der anyOS vertraut.",
   "The signature could not be checked. Check the network connection and try again.": "Die Signatur konnte nicht geprüft werden. Prüfe die Netzwerkverbindung und versuche es erneut.",
   "A newer version is already installed.": "Eine neuere Version ist bereits installiert.",

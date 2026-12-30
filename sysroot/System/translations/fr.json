@@ -6072,6 +6072,7 @@
   "You find the app in Applications.": "L’app se trouve dans Applications.",
   "Install apps only from sources you trust.": "Installe uniquement des apps de sources fiables.",
   "The package was changed after it was signed.": "Le paquet a été modifié après sa signature.",
+  "anyOS could not read the package signature.": "anyOS n’a pas pu lire la signature du paquet.",
   "The package has no signature that anyOS trusts.": "Le paquet n’a pas de signature reconnue par anyOS.",
   "The signature could not be checked. Check the network connection and try again.": "La signature n’a pas pu être vérifiée. Vérifie la connexion réseau et réessaie.",
   "A newer version is already installed.": "Une version plus récente est déjà installée.",
