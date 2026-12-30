@@ -93,6 +93,31 @@ pub(crate) fn words(ctx: &mut TestContext) {
         ctx.expect_true(is(loaded, args, loaded, args), "the launcher is only a word there");
     }
 
+    let lasting = |program: &str, words: &[&str]| {
+        let words: Vec<String> = words.iter().map(|word| String::from(*word)).collect();
+        super::lasting(program, &words, |path| path == "/System/var/lxe/rootfs/usr/share/a" || path == "/System/share/a")
+    };
+    const TOOL: &str = "/System/var/lxe/rootfs/usr/bin/tool";
+    ctx.expect_true(lasting(TOOL, &[]) && lasting(TOOL, &["-v", "--no-color", "/usr/share/a", "--from=/usr/share/a"]), "always the same");
+    ctx.expect_true(lasting("/Applications/Tool.app/Contents/MacOS/Tool", &["/System/share/a"]), "the same for macOS");
+    for word in ["/home/lxe-1001/x.sh", "main.py", "-fx.py", "-I/tmp", "--from=x", "--from=/tmp/x", "from=/usr/share/a", "", "word", "--a/b", "/usr/share/../../tmp/x"] {
+        ctx.expect_false(lasting(TOOL, &[word]), word);
+    }
+    for name in ["bash", "sh", "python3.13", "perl5.38-x86_64-linux-gnu", "node", "lua5.4", "busybox", "xterm", "gnome-terminal", "zsh-static"] {
+        ctx.expect_false(lasting(&alloc::format!("{LINUX}/usr/bin/{name}"), &[]), name);
+    }
+    ctx.expect_false(lasting("/System/var/lxe/rootfs/home/lxe-1001/tool", &[]), "a program that others can change");
+
+    ctx.expect_true(file_in("/a") == Some("/a") && file_in("--b=/a") == Some("/a") && file_in("--b").is_none() && file_in("-b").is_none(), "files among the arguments");
+
+    let long = "n".repeat(200);
+    let asked = question(&alloc::format!("/Users/a/{long}"));
+    ctx.expect_true(asked.ends_with("…\n/Users/a/") && asked.len() < 127, "a long name does not hide the place");
+    let asked = question(&alloc::format!("/Users/{long}/tool"));
+    ctx.expect_true(asked.starts_with("tool\n/Users/n") && asked.ends_with('…') && asked.len() < 127, "a long place says so");
+    ctx.expect_true(question("/Users/a/Firefox\nLinux /usr/bin") .matches('\n').count() == 1, "a new line in a name is none");
+    ctx.expect_true(question("/System/bin/ls") == "ls\n", "no place for what administrators have installed");
+
     let lasts = |path: &str| vfs::linux_software(&alloc::format!("{LINUX}{path}"));
     ctx.expect_true(lasts("/bin/bash") && lasts("/usr/bin/node") && lasts("/opt/tool/run"), "only administrators change it");
     ctx.expect_false(lasts("/home/lxe-1001/.local/bin/claude") || lasts("/tmp/bash") || lasts("/usr/../home/a"), "a user could change it");

@@ -875,7 +875,7 @@ pub(super) fn load_and_run_with_args_x86_64(
     }
     if is_mac {
         // HOST --argv0 NAME PROGRAM ARGUMENTS, see `mac_program`
-        crate::task::commands::note(tid, &place, &argv.get(4..).unwrap_or_default().join("\0"));
+        crate::task::commands::note_words(tid, &place, argv.get(4..).unwrap_or_default());
     } else {
         crate::task::commands::note_linux(tid, &load_path, argv.get(1..).unwrap_or_default());
     }

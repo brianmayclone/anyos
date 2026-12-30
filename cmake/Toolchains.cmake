@@ -81,7 +81,7 @@ add_custom_command(
     -fno-stack-protector -fno-pie -nostdlib -static -fuse-ld=lld -Wl,-s
     -o "${LXE_AOS_ELF}" "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c"
   ${LXE_AOS_PERMISSIONS}
-  DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/aos.c" "${CMAKE_SOURCE_DIR}/libs/aos/help.inc"
   COMMENT "Building aos for Linux programs"
   VERBATIM
 )

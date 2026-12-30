@@ -46,6 +46,10 @@ fn refused(errno: i32, sudo: bool) -> (&'static str, i32) {
 
 /// Runs the command in `words` and ends with its exit code.
 pub fn run(words: &[CString]) -> ! {
+    if matches!(words, [only] if only.as_bytes() == b"--help") {
+        print!("{}", include!("../../../../libs/aos/help.inc"));
+        std::process::exit(0);
+    }
     let bytes: Vec<u8> = words.iter().flat_map(|word| word.as_bytes_with_nul()).copied().collect();
     // Before the start, so that no key is lost.
     let mut op = START;

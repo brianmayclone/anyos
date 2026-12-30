@@ -8,7 +8,7 @@ use crate::syscall::handlers::io::BROKEN_STREAM;
 const ECONNRESET: i32 = 104;
 
 pub(super) fn dispatch(op: u64, a: u64, b: u64) -> u64 {
-    handlers::commands::dispatch(op, a, b, || linux_translate_path(".")).unwrap_or_else(linux_err)
+    handlers::commands::dispatch(op, a, b, || user_folders::native_folder(linux_translate_path("."))).unwrap_or_else(linux_err)
 }
 
 /// Input or output of a native program through a terminal or a socket that a

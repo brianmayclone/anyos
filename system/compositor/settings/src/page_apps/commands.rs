@@ -8,24 +8,28 @@ use ui::Widget;
 
 /// Without such programs, the page does not mention them.
 pub(super) fn build(panel: &ui::View) {
-    let mut buf = alloc::vec![0u8; 32 * 1024];
-    permissions::perm_list(&mut buf);
+    // As much as the call gives at once
+    let mut buf = alloc::vec![0u8; 64 * 1024];
+    let complete = permissions::perm_list(&mut buf) >= permissions::perm_list(&mut []);
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     let list = core::str::from_utf8(&buf[..end]).unwrap_or("");
-    let allowed: alloc::vec::Vec<&str> = list.lines()
-        .filter_map(|line| line.split_once('\u{1f}'))
-        .filter(|(_, granted)| u32::from_str_radix(granted, 16).is_ok_and(|bits| bits & permissions::COMMANDS != 0))
-        .map(|(id, _)| id)
+    let allowed: alloc::vec::Vec<(&str, &str)> = list.lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\u{1f}');
+            let (id, granted) = (parts.next()?, parts.next()?);
+            let granted = u32::from_str_radix(granted, 16).ok()? & permissions::COMMANDS != 0;
+            // The kernel made the identifier: a name, then a part of a digest.
+            granted.then(|| (id, parts.next().unwrap_or_else(|| id.split("~~").next().unwrap_or(id))))
+        })
         .collect();
     if allowed.is_empty() {
         return;
     }
     layout::section_title(panel, tr("May run anyOS commands (aos)", "Dürfen anyOS-Befehle ausführen (aos)"));
     let card = layout::build_auto_card(panel);
-    for (n, id) in allowed.into_iter().enumerate() {
-        // The kernel made the identifier: a name, then a part of a digest.
-        let name = id.split("~~").next().unwrap_or(id);
-        let row = layout::build_setting_row(&card, name, n == 0);
+    for (n, (id, name)) in allowed.into_iter().enumerate() {
+        let row = layout::build_setting_row(&card, &shortened(name), n == 0);
+        row.set_tooltip(name);
         let button = ui::IconButton::new(tr("Withdraw", "Zurücknehmen"));
         button.set_dock(ui::DOCK_RIGHT);
         button.set_size(130, 28);
@@ -41,6 +45,17 @@ pub(super) fn build(panel: &ui::View) {
             }
         });
         row.add(&button);
+    }
+    if !complete {
+        layout::build_setting_row(&card, tr("There are more. Withdraw some to see them.", "Es gibt weitere. Nimm einige zurück, um sie zu sehen."), false);
+    }
+}
+
+/// Place, name and arguments, as far as they fit beside the button
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(56) {
+        Some((at, _)) => alloc::format!("{}…", &text[..at]),
+        None => text.into(),
     }
 }
 

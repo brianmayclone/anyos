@@ -28,15 +28,22 @@ static int64_t call(uint64_t op, uint64_t a, uint64_t b) {
     return result;
 }
 
-static void tell(const char *text) {
+static void tell(int stream, const char *text) {
     unsigned length = 0, written;
     while (text[length]) ++length;
-    WriteFile(GetStdHandle(-12), text, length, &written, 0);
+    WriteFile(GetStdHandle(stream), text, length, &written, 0);
 }
 
 static __declspec(noreturn) void fail(const char *text, unsigned code) {
-    tell(text);
+    tell(-12, text);
     ExitProcess(code);
+}
+
+static int is_help(const char *word) {
+    static const char help[] = "--help";
+    unsigned i = 0;
+    while (i < sizeof help - 1 && word[i] == help[i]) ++i;
+    return word[i] == help[i];
 }
 
 static volatile long interrupts;
@@ -68,13 +75,19 @@ void mainCRTStartup(void) {
             fail("aos: the arguments are too long\n", 126);
         used += n;
     }
+    if (count == 2 && is_help(words)) {
+        tell(-11,
+#include "../../aos/help.inc"
+        );
+        ExitProcess(0);
+    }
     handle(on_event, 1);
 
     int64_t command;
     int told = 0;
     while ((command = call(told ? GO_ON : START, (uint64_t)words, used)) == -EAGAIN) {
         if (!told)
-            tell("aos: waiting for your answer on the desktop\n");
+            tell(-12, "aos: waiting for your answer on the desktop\n");
         told = 1;
         Sleep(100);
     }

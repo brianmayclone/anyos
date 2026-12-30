@@ -42,6 +42,13 @@ __attribute__((noreturn)) static void leave(int code) {
     for (;;) call(SYS_exit, code, 0, 0, 0);
 }
 
+static int is_help(const char *word) {
+    static const char help[] = "--help";
+    unsigned i = 0;
+    while (i < sizeof help - 1 && word[i] == help[i]) ++i;
+    return word[i] == help[i];
+}
+
 __attribute__((noreturn)) static void fail(const char *text, int code) {
     long len = 0;
     while (text[len]) ++len;
@@ -54,6 +61,13 @@ __asm__(".global _start\n_start: mov %rsp,%rdi; and $-16,%rsp; call aos_main; ud
 __attribute__((noreturn)) void aos_main(long *stack) {
     long argc = stack[0];
     char **argv = (char **)(stack + 1);
+    if (argc == 2 && is_help(argv[1])) {
+        static const char help[] =
+#include "../../../libs/aos/help.inc"
+            ;
+        call(SYS_write, 1, (long)help, sizeof help - 1, 0);
+        leave(0);
+    }
     // Linux puts the arguments one after the other, each with its zero.
     long len = 0;
     if (argc > 1) {

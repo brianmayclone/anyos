@@ -73,7 +73,7 @@ impl Desktop {
             self.compositor.damage_all();
         }
         if let Some(prompt) = pending {
-            let asked = (prompt.action == Action::RunAsAdmin).then(|| prompt.command());
+            let asked = matches!(prompt.action, Action::RunAsAdmin | Action::Commands).then(|| prompt.command());
             if asked == Some(None) {
                 // Never a question without what it is about
                 prompt.cancel();
@@ -82,7 +82,8 @@ impl Desktop {
             let asked = asked.flatten();
             let fixed = asked.as_ref().is_some_and(|c| !c.account.is_empty());
             let whole = if prompt.action == Action::Commands { commands::H } else { H };
-            let height = whole as i32 + if asked.is_some() { COMMAND } else { 0 } - if fixed { FIELD } else { 0 };
+            let boxed = asked.as_ref().is_some_and(|c| prompt.action == Action::RunAsAdmin || !c.args.is_empty());
+            let height = whole as i32 + if boxed { COMMAND } else { 0 } - if fixed { FIELD } else { 0 };
             let output = self.compositor.output_at(self.mouse_x, self.mouse_y);
             // All of it has to be on the screen.
             let scale = scale_factor()
@@ -110,9 +111,15 @@ impl Desktop {
             if let Some(surface) = self.compositor.get_layer_mut(layer) {
                 surface.has_shadow = true;
             }
-            let icon = icon(prompt.system_image, scale);
+            let icon = icon(match prompt.action {
+                Action::Commands => commands::environment(prompt.subject()),
+                _ => prompt.system_image,
+            }, scale);
             let mut fields = [0; 160];
-            let command = asked.map(|asked| command::Command::new(&asked, scale));
+            let command = asked.and_then(|asked| match prompt.action {
+                Action::Commands => command::Command::started(&asked, scale),
+                _ => Some(command::Command::new(&asked, scale)),
+            });
             fields[..4].copy_from_slice(b"root");
             // An administrator knows the own password, maybe not that of root.
             let uid = anyos_std::process::getuid();
@@ -172,6 +179,23 @@ impl Desktop {
         if d.done {
             return;
         }
+        if let Some((scan, _)) = key.filter(|_| d.command.is_some()) {
+            let page = command::LINES as i32 - 1;
+            let step = match encode_scancode(scan) {
+                KEY_UP => -1,
+                KEY_DOWN => 1,
+                KEY_PAGE_UP => -page,
+                KEY_PAGE_DOWN => page,
+                _ => 0,
+            };
+            if step != 0 {
+                if let Some(command) = &mut d.command {
+                    command.scroll(step);
+                }
+                self.paint_authorization();
+                return;
+            }
+        }
         if d.prompt.action == Action::Commands {
             let at = |distance: i32| distance * 100 / d.scale as i32;
             let place = (at(self.mouse_x - d.x), at(self.mouse_y - d.y));
@@ -182,17 +206,6 @@ impl Desktop {
         if let Some((scan, ch)) = key {
             match encode_scancode(scan) {
                 KEY_ESCAPE => d.cancel(),
-                KEY_UP | KEY_DOWN | KEY_PAGE_UP | KEY_PAGE_DOWN if d.command.is_some() => {
-                    let step = match encode_scancode(scan) {
-                        KEY_UP => -1,
-                        KEY_DOWN => 1,
-                        KEY_PAGE_UP => 1 - command::LINES as i32,
-                        _ => command::LINES as i32 - 1,
-                    };
-                    if let Some(command) = &mut d.command {
-                        command.scroll(step);
-                    }
-                }
                 KEY_TAB if d.fixed() => {}
                 KEY_TAB => d.password = !d.password,
                 KEY_ENTER if !d.password => d.password = true,
@@ -258,17 +271,17 @@ impl Dialog {
         (self.password_y() + 124) as u32
     }
 
-    fn draw_command(&self, p: &mut Page, command: &command::Command, fg: u32, secondary: u32, field: u32, border: u32) {
-        let tr = anyos_std::i18n::either;
-        text(p, 28, 118, 13, secondary, tr("This runs as root:", "Das wird als root ausgeführt:"));
+    /// A box with the lines of a command from `top` on, `COMMAND` high
+    fn draw_command(&self, p: &mut Page, command: &command::Command, (top, caption): (i32, &str), fg: u32, secondary: u32, field: u32, border: u32) {
+        text(p, 28, top, 13, secondary, caption);
         if let Some(place) = command.place() {
             let end = width(13, &place, self.scale) * 100 / self.scale as i32;
-            text(p, 428 - end, 118, 13, secondary, &place);
+            text(p, 428 - end, top, 13, secondary, &place);
         }
-        panel(p, 28, 138, 400, 74, 9, border);
-        panel(p, 29, 139, 398, 72, 8, field);
+        panel(p, 28, top + 20, 400, 74, 9, border);
+        panel(p, 29, top + 21, 398, 72, 8, field);
         let shown = command.lines.iter().skip(command.first).take(command::LINES);
-        for (y, line) in (143..).step_by(16).zip(shown) {
+        for (y, line) in (top + 25..).step_by(16).zip(shown) {
             text(p, 42, y, 13, fg, line);
         }
     }
@@ -474,7 +487,7 @@ impl Dialog {
         }
         panel(p, 28, 106, 400, 1, 0, border);
         if let Some(command) = &self.command {
-            self.draw_command(p, command, fg, secondary, field, border);
+            self.draw_command(p, command, (118, tr("This runs as root:", "Das wird als root ausgeführt:")), fg, secondary, field, border);
         }
         let own = match &self.command {
             Some(command) if self.fixed() => tr("Password of {}", "Passwort von {}").replace("{}", &command.account),

@@ -139,6 +139,11 @@ pub(crate) fn working_folder(root: &str, cwd: &str) -> Option<String> {
     shown(cwd).or_else(|| visible(rest).then(|| cwd.into()))
 }
 
+/// The real name of a folder, for a native program that a Linux one starts there.
+pub(super) fn native_folder(path: String) -> String {
+    path.strip_prefix(LXE_ROOTFS).and_then(place).unwrap_or(path)
+}
+
 /// The name of a place for programs with this root
 #[cfg(feature = "kunit")]
 pub(crate) fn in_program(root: &str, local: &str) -> String {

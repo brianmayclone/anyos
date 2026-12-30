@@ -94,6 +94,8 @@ pub struct Command {
     pub folder: alloc::string::String,
     /// The administrator who has to agree. Empty: any, with the name.
     pub account: alloc::string::String,
+    /// The program of another system that asks, name and place in two lines
+    pub asker: alloc::string::String,
 }
 
 /// What to start so that a program of the system runs as root: the program
@@ -108,6 +110,16 @@ pub fn as_admin(program: &str, args: &str) -> (alloc::string::String, alloc::str
 }
 
 pub const NOT_ALLOWED: u32 = 126;
+
+/// How long a yes to `Action::Commands` holds
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Permit {
+    /// For the one command that waits
+    Once = 1,
+    Always = 2,
+    /// Until the program ends
+    Running = 3,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Prompt {
@@ -164,22 +176,22 @@ impl Prompt {
         let len = call(8, self.id, data.as_mut_ptr() as u64) as usize;
         let text = core::str::from_utf8(data.get(..len).filter(|d| !d.is_empty())?).ok()?;
         let mut parts = text.split('\0').map(alloc::string::String::from);
-        Some(Command { program: parts.next()?, args: parts.next()?, folder: parts.next()?, account: parts.next()? })
+        Some(Command { program: parts.next()?, args: parts.next()?, folder: parts.next()?, account: parts.next()?, asker: parts.next().unwrap_or_default() })
     }
 
     pub fn cancel(self) {
         call(5, self.id, 0);
     }
 
-    /// Whether `Commands` can be answered for good. The program is one that only
-    /// administrators can change.
+    /// Whether `Commands` can be answered for good. The program always does the
+    /// same then, and only administrators can change it.
     pub fn may_last(&self) -> bool {
         self.action == Action::Commands && self.system_image == 1
     }
 
-    /// Yes to `Commands`, for this start of the program or for good.
-    pub fn permit(self, always: bool) {
-        call(9, self.id, 1 + always as u64);
+    /// Yes to `Commands`
+    pub fn permit(self, how: Permit) {
+        call(9, self.id, how as u64);
     }
 
     /// The compositor retains the account name and clears the password on

@@ -574,9 +574,10 @@ pub fn sys_perm_list(buf_ptr: u64, buf_size: u32) -> u32 {
     let mut out = alloc::vec::Vec::with_capacity(cap);
     let mut count = 0u32;
 
-    for (app_id, granted) in &apps {
-        // Format: "app_id\x1Fgranted_hex\n"
-        let entry = alloc::format!("{}\x1F{:x}\n", app_id, granted);
+    for (app_id, granted, label) in &apps {
+        // Format: "app_id\x1Fgranted_hex\n", with "\x1Flabel" before the end if there is one
+        let mark = if label.is_empty() { "" } else { "\x1F" };
+        let entry = alloc::format!("{}\x1F{:x}{}{}\n", app_id, granted, mark, label);
         let bytes = entry.as_bytes();
         if out.len() + bytes.len() > cap {
             break;

@@ -476,6 +476,7 @@ fn build_graphics() {
                "/out:wxemanaged.exe", "managed_host.obj", "kernel32.lib"])
         .status().expect("linking managed startup").success());
     println!("cargo:rerun-if-changed=win32/aos.c");
+    println!("cargo:rerun-if-changed=../aos/help.inc");
     assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
         .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
                "-fno-stack-protector", "-Wall", "-Wextra", "-Werror", "-c", "win32/aos.c", "-o"])

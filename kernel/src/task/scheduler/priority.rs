@@ -750,6 +750,15 @@ pub(crate) fn current_starter() -> Option<alloc::sync::Arc<crate::task::commands
     sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.starter().cloned()
 }
 
+/// Whether the process `tid` that `starter` was made for still runs.
+pub(crate) fn runs_from(tid: u32, starter: &alloc::sync::Arc<crate::task::commands::Starter>) -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.find_idx(tid).map(|i| &s.threads[i])).is_some_and(|thread| {
+        thread.state != crate::task::thread::ThreadState::Terminated
+            && thread.linux_identity.starter().is_some_and(|own| alloc::sync::Arc::ptr_eq(own, starter))
+    })
+}
+
 /// Only for loaders, before the program runs.
 pub(crate) fn set_starter(tid: u32, starter: alloc::sync::Arc<crate::task::commands::Starter>) {
     let mut guard = SCHEDULER.lock();

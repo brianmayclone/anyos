@@ -10,6 +10,8 @@ use crate::{
     task::{scheduler, users},
 };
 
+mod commands;
+pub(crate) use commands::{ask_commands, forget_commands, Answer};
 pub(crate) mod elevation;
 
 // Do not let a 32-bit uptime wrap revive an expired approval.
@@ -419,69 +421,6 @@ pub(crate) fn drivers_may_stay(question: &str, about: &[u8; 32]) -> bool {
     allowed
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Answer {
-    Waiting,
-    Once,
-    Always,
-    No,
-}
-
-/// Asks the user of `session` whether the program `start` may start commands.
-/// Later calls tell how it stands. The question goes when its thread does.
-pub(crate) fn ask_commands(start: u64, uid: u16, session: u32, always: bool, question: &str) -> Answer {
-    let Some(owner) = commands_owner(uid, session) else { return Answer::No };
-    let mut subject = NO_SUBJECT;
-    let mut end = question.len().min(subject.len() - 1);
-    while !question.is_char_boundary(end) {
-        end -= 1;
-    }
-    subject[..end].copy_from_slice(&question.as_bytes()[..end]);
-    let mut about = [0; 32];
-    about[..8].copy_from_slice(&start.to_le_bytes());
-    let now = monotonic_ms();
-    let mut q = QUEUE.lock();
-    for slot in &mut q.slots {
-        let Some(r) = slot else { continue };
-        if !r.live(session, now) {
-            *slot = None;
-        } else if r.owner == owner && r.action == COMMANDS {
-            // An ended program had the same numbers.
-            if r.about[..8] != about[..8] {
-                *slot = None;
-                continue;
-            }
-            let answer = match r.state {
-                WAIT => return Answer::Waiting,
-                ALLOWED if r.about[8] == 2 && always => Answer::Always,
-                ALLOWED => Answer::Once,
-                _ => Answer::No,
-            };
-            *slot = None;
-            return answer;
-        }
-    }
-    match enqueue(&mut q, owner, COMMANDS, always as u32, subject, about) {
-        WAIT | BUSY => Answer::Waiting,
-        _ => Answer::No,
-    }
-}
-
-/// Another process of the same program has the answer already.
-pub(crate) fn forget_commands(uid: u16, session: u32) {
-    let Some(owner) = commands_owner(uid, session) else { return };
-    for slot in &mut QUEUE.lock().slots {
-        if slot.is_some_and(|r| r.owner == owner && r.action == COMMANDS) {
-            *slot = None;
-        }
-    }
-}
-
-fn commands_owner(uid: u16, session: u32) -> Option<Owner> {
-    let address_space = scheduler::current_thread_page_directory()?.as_u64();
-    Some(Owner { tid: scheduler::current_tid(), address_space, uid, session })
-}
-
 fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
     let session = sys_desktop_session(0);
     let now = monotonic_ms();
@@ -518,12 +457,16 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
         return copy_to_user_bytes(ptr, &request.subject, request.subject.len()) as u32;
     }
     if op == 8 {
-        return if request.action == elevation::ELEVATE { elevation::shown(request.id, request.owner.uid, ptr) } else { 0 };
+        return match request.action {
+            elevation::ELEVATE => elevation::shown(request.id, request.owner.uid, ptr),
+            COMMANDS => commands::shown(&request, ptr),
+            _ => 0,
+        };
     }
     // A password answers no question about commands, and no other question
     // goes without one.
     let commands = request.action == COMMANDS;
-    if !matches!((op, ptr, commands), (5, ..) | (6, _, false) | (9, 1 | 2, true)) {
+    if !matches!((op, ptr, commands), (5, ..) | (6, _, false) | (9, 1..=3, true)) {
         return 0;
     }
     // Other open questions do not offer further tries.

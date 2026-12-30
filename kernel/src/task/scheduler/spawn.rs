@@ -159,6 +159,8 @@ fn spawn_blocked_with(
             // No new thread or process may escape a sandbox.
             thread.limits = parent.limits.inherited();
             thread.sign_in = given.unwrap_or(parent.sign_in);
+            // A foreign program stays the one that asks, also behind native ones.
+            thread.linux_identity.set_starter(parent.linux_identity.starter().cloned());
         }
         thread.worker_start = start;
         let new_tid = sched.add_thread_blocked(thread);

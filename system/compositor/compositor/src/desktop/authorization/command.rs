@@ -1,7 +1,7 @@
 //! The question whether one command may run as root. Everything on it comes
 //! from the kernel. What the command is for follows from the command itself,
 //! never from the program that asks.
-use super::{px, visible_text::{visible, wrap}, width};
+use super::{commands, px, visible_text::{visible, wrap}, width};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::either as tr;
 
@@ -25,13 +25,29 @@ impl Command {
         // sudo is only the way, not what runs.
         let direct = format!("{} {}", request.program, rest(&request.args));
         let line = if request.program == "/System/bin/sudo" { rest(&request.args) } else { direct.as_str() };
-        let (app, purpose, verb) = purpose(line);
+        let (app, mut purpose, verb) = purpose(line);
+        if let Some((name, place)) = request.asker.split_once('\n') {
+            // Who asks matters more than what the box below shows anyway.
+            let place = if place.is_empty() { String::new() } else { format!(" ({})", commands::shown_place(place)) };
+            purpose = commands::shortened(&format!("{} {}{place}", tr("Asked by", "Gefragt von"), visible(name)), 15, 310, scale);
+        }
         let mut text = visible(line);
         if request.folder != "/" && !request.folder.is_empty() {
             text.push_str(&format!("\n{} {}", tr("Folder:", "Ordner:"), visible(&request.folder)));
         }
         let lines = wrap(&text, |line| width(13, line, scale) <= px(WIDTH, scale));
         Self { account: request.account.clone(), app, purpose, verb, lines, first: 0 }
+    }
+
+    /// How a foreign program was started. None without arguments: then its name
+    /// and place say all.
+    pub(super) fn started(request: &anyos_std::authorization::Command, scale: u32) -> Option<Self> {
+        if request.args.is_empty() {
+            return None;
+        }
+        let text = visible(&format!("{} {}", request.program, request.args));
+        let lines = wrap(&text, |line| width(13, line, scale) <= px(WIDTH, scale));
+        Some(Self { account: String::new(), app: "", purpose: String::new(), verb: "", lines, first: 0 })
     }
 
     pub(super) fn scroll(&mut self, step: i32) {

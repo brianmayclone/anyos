@@ -43,7 +43,9 @@ pub fn perm_decide(app_id: &str, granted: u32, asked: u32, uid: u16) -> bool {
 }
 
 /// List all apps with stored permissions for the caller's uid.
-/// Writes entries as "app_id\x1Fgranted_hex\n" into `buf`.
+/// Writes entries as "app_id\x1Fgranted_hex\n" into `buf`. Programs that may start
+/// commands have "\x1Flabel" before the end of the line. Without room for one
+/// (`buf` empty) it returns how many entries there are.
 /// Returns the number of entries written.
 pub fn perm_list(buf: &mut [u8]) -> u32 {
     syscall2(SYS_PERM_LIST, buf.as_mut_ptr() as u64, buf.len() as u64)
