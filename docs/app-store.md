@@ -444,6 +444,7 @@ python3 tests/compat/store_mxe.py --output build/store-mxe
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package claude-progress
+python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package local-cancel --nvme
 ```
 
 To check two pending updates for one app, use a disposable overlay with a
