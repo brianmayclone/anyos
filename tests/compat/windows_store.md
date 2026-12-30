@@ -18,8 +18,16 @@ Do not include account details or credentials in reports.
 1. Choose a classic EXE from WinGet, such as 7-Zip. Install it and check the
    actual version and launcher in the menu. Reopen the Store offline and
    check that Open starts the intended application.
-2. Select the same product from another source, if available. Check that the
-   first installation remains intact and no second setup starts.
+2. After installing PuTTY from the Microsoft Store, call `install` again
+   with the product from `installed_products()` and then with the bundled
+   WinGet entry. Check for `Already installed` and `Already installed from
+   another listing`, respectively. Neither attempt should create a staging
+   folder, fetch a payload, request approval or start another installer.
+   Confirm the original installation still appears exactly once. The host
+   test also simulates a conflicting receipt or shortcut appearing during
+   the download, before setup starts. A changed receipt for the selected
+   product must stop setup even if the package would otherwise look like
+   an update.
 3. For an MSI such as PuTTY, verify the launcher, WXE receipt and original
    cached package after a restart. Confirm the full SHA-256 digest matches
    the download. Check that an unrelated launcher in the same folder does

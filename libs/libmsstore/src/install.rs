@@ -93,18 +93,68 @@ fn preflight(
     Ok(())
 }
 
+// The in-process lock cannot prevent another Store process from installing
+// an app during a download. Only the second snapshot is valid for setup.
+struct Prepared {
+    payload: storage::Payload,
+    records: Vec<Receipt>,
+    before: Vec<discover::Entry>,
+}
+
+fn prepare(
+    product: &Product,
+    mut receipts: impl FnMut() -> Result<Vec<Receipt>, &'static str>,
+    mut scan: impl FnMut() -> Result<Vec<discover::Entry>, &'static str>,
+    download: impl FnOnce() -> Result<storage::Payload, &'static str>,
+) -> Result<Prepared, &'static str> {
+    let mut snapshot = |need_baseline: bool| {
+        let records = receipts()?;
+        let now = if need_baseline || !records.is_empty() {
+            scan()?
+        } else {
+            Vec::new()
+        };
+        for old in &records {
+            preflight(product, old, &now)?;
+        }
+        Ok((records, now))
+    };
+    // A changed receipt for this ID might otherwise look like an upgrade
+    // request and let a stale selection replace a newer installation.
+    let selected = |records: &[Receipt]| {
+        records
+            .iter()
+            .find(|r| same(&r.product, product))
+            .map(|r| receipt::encode(r).ok_or("Invalid Microsoft Store receipt"))
+            .transpose()
+    };
+    let original = selected(&snapshot(false)?.0)?;
+    let payload = download()?;
+    let (records, before) = snapshot(true)?;
+    if selected(&records)? != original {
+        return Err("Windows installation has changed");
+    }
+    Ok(Prepared {
+        payload,
+        records,
+        before,
+    })
+}
+
 /// Download into a new account-private folder. Keep the payload until WXE has
 /// waited for setup and synchronized its shortcuts, including on cancellation.
 pub fn install(product: &Product, progress: fn(u32, u32)) -> Result<(), &'static str> {
     let _operation = Operation::begin()?;
     let i = package(product)?;
-    let records = storage::all()?;
-    let payload = storage::Payload::fresh(i)?;
-    crate::download(i, &payload.native, progress)?;
-    let before = discover::scan()?;
-    for old in &records {
-        preflight(product, old, &before)?;
-    }
+    let Prepared {
+        payload,
+        records,
+        before,
+    } = prepare(product, storage::all, discover::scan, || {
+        let payload = storage::Payload::fresh(i)?;
+        crate::download(i, &payload.native, progress)?;
+        Ok(payload)
+    })?;
     let line = commands::setup(i, &payload.native, &payload.windows)?;
     commands::execute(&line, commands::run)?;
     let after = discover::scan()?;
@@ -309,6 +359,81 @@ mod tests {
         );
         other.installer = old.product.installer.clone();
         assert!(preflight(&other, &old, core::slice::from_ref(&old.menu)).is_err());
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn check_ownership_before_download_and_again_before_setup() {
+        let p = crate::bundled().into_iter().find(valid_product).unwrap();
+        let menu = discover::Entry {
+            bundle: "/Applications/Example.app".into(),
+            ..Default::default()
+        };
+        let other_listing = || {
+            let mut product = p.clone();
+            product.id = "XP000000000001".into();
+            product.source = "msstore".into();
+            alloc::vec![Receipt {
+                product,
+                menu: menu.clone(),
+                registration: Default::default(),
+            }]
+        };
+        let payload = || {
+            Ok(storage::Payload {
+                native: "/example".into(),
+                windows: "example".into(),
+            })
+        };
+        let conflict = Some("Already installed from another listing");
+        let active = || Ok(alloc::vec![menu.clone()]);
+        assert_eq!(
+            prepare(
+                &p,
+                || Ok(other_listing()),
+                active,
+                || panic!("duplicate download")
+            )
+            .err(),
+            conflict
+        );
+        let mut receipts = [Vec::new(), other_listing()].into_iter();
+        assert_eq!(
+            prepare(&p, || Ok(receipts.next().unwrap()), active, payload).err(),
+            conflict
+        );
+        let mut scans = [Vec::new(), alloc::vec![menu.clone()]].into_iter();
+        assert_eq!(
+            prepare(
+                &p,
+                || Ok(other_listing()),
+                || Ok(scans.next().unwrap()),
+                payload
+            )
+            .err(),
+            conflict
+        );
+        let mut changed = p.clone();
+        changed.version.push_str(".1");
+        let later = Receipt {
+            product: changed,
+            menu: menu.clone(),
+            registration: Default::default(),
+        };
+        let mut receipts = [Vec::new(), alloc::vec![later]].into_iter();
+        assert_eq!(
+            prepare(
+                &p,
+                || Ok(receipts.next().unwrap()),
+                || Ok(Vec::new()),
+                payload
+            )
+            .err(),
+            Some("Windows installation has changed")
+        );
+        let first = prepare(&p, || Ok(Vec::new()), active, payload).unwrap();
+        assert_eq!(first.before, [menu]);
+        assert!(first.records.is_empty());
     }
 
     #[test]
