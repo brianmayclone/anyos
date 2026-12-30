@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Replay xHCI stick selection without a guest or physical media."""
+"""Replay USB interruptions and stick selection without a guest or physical media."""
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -16,6 +16,9 @@ STICK = (b"[11] [blockdev] registered: id=4 disk=12 part=None start=0 size=39321
          b"[13] [auto-mount] sdm -> /Volumes/disk12 (4)\n"
          b"[14] USB Storage: registered as disk 12 (hd12) controller=Xhci protocol=0x50\n")
 REMOVED = b"[15] USB Storage: disk 12 (hd12) removed\n"
+
+
+DD_START = b"spawn: '/System/bin/dd' -> T57 (flat)\n"
 
 
 class StickTest(unittest.TestCase):
@@ -61,10 +64,11 @@ class StickTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work, patch.object(usb_ended.time, "sleep"):
             log = Path(work) / "guest.serial"
             log.write_bytes(STICK)
-            guest = Mock()
+            guest = Mock(log=log)
+            guest.enter.side_effect = lambda _: log.write_bytes(STICK + DD_START)
 
             def miss(command):
-                self.assertEqual(command, "killall dd")
+                self.assertEqual(command, "killall -v dd")
                 log.write_bytes(STICK + REMOVED)
                 return b"No process found: dd\n"
 
@@ -83,15 +87,48 @@ class InterruptionTest(unittest.TestCase):
         delay = patch.object(usb_ended.time, "sleep")
         delay.start()
         self.addCleanup(delay.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "guest.serial"
+        self.log.write_bytes(b"spawn: '/System/bin/spoold' -> T42 (flat)\n")
+
+    def append(self, data):
+        with self.log.open("ab") as stream:
+            stream.write(data)
+
+    def test_require_one_fresh_start_before_kill(self):
+        self.append(DD_START)
+        for data in (b"", DD_START * 2, DD_START.replace(b"/dd'", b"/ddx'")):
+            with self.subTest(data=data):
+                guest = Mock(log=self.log)
+                guest.enter.side_effect = lambda _: self.append(data)
+                with self.assertRaisesRegex(RuntimeError, "single new dd"):
+                    usb_ended.cut_off(guest, "dd if=test", Mock())
+                guest.command.assert_not_called()
+
+    def test_dd_retry_uses_new_tid(self):
+        guest = Mock(log=self.log)
+        starts = iter([DD_START, DD_START.replace(b"T57", b"T58")])
+        guest.enter.side_effect = lambda _: self.append(next(starts))
+        guest.command.side_effect = [b"No process found: dd\n", b"Killed dd (tid 58)\n"]
+        check = Mock()
+        usb_ended.cut_off(guest, "dd if=test", check)
+        check.assert_called_once_with()
+        guest.command.assert_called_with("killall -v dd")
 
     def test_failed_or_ambiguous_kill_is_not_a_restart(self):
         for result in (b"Killed 0 process(es)\n", b"Killed 2 process(es)\n",
-                       b"Killed 1 process(es)\n" * 2, b"Killed 1 process(es) extra\n"):
+                       b"Killed 1 process(es)\n" * 2, b"Killed 1 process(es) extra\n",
+                       b"Killed spoold (tid 420)\n", b"Killed dd (tid 42)\n",
+                       b"Killed spoold (tid 42)\n" * 2,
+                       b"Killed spoold (tid 42)\nFailed to kill spoold (tid 43)\n",
+                       b"Killed dd (tid 57) extra\n"):
             with self.subTest(result=result):
-                guest = Mock()
+                guest = Mock(log=self.log)
+                guest.enter.side_effect = lambda _: self.append(DD_START)
                 guest.command.side_effect = [result] * 2
                 with self.assertRaises(RuntimeError):
-                    usb_ended.rounds(Mock(rounds=1), guest, None, "spoold", None)
+                    usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None)
                 guest.enter.assert_not_called()
                 with self.assertRaises(RuntimeError):
                     usb_ended.cut_off(guest, "dd if=test", Mock())
@@ -100,15 +137,16 @@ class InterruptionTest(unittest.TestCase):
         guest = Mock()
         guest.command.side_effect = [b"No process found: spoold\n"] * 5
         with self.assertRaisesRegex(RuntimeError, "spoold"):
-            usb_ended.rounds(Mock(rounds=1), guest, None, "spoold", None)
+            usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None)
         self.assertEqual(guest.command.call_count, 5)
         guest.enter.assert_not_called()
 
     def test_retry_after_mistyped_name(self):
         guest = Mock()
         guest.command.side_effect = [b"No process found: spooold\n",
-                                     b"output\nKilled 1 process(es)\r\n"]
-        self.assertTrue(usb_ended.rounds(Mock(rounds=1), guest, None, "spoold", None))
+                                     b"output\nKilled spoold (tid 42)\r\n"]
+        guest.enter.side_effect = lambda _: self.append(b"spawn: '/System/bin/spoold' -> T43 (flat)\n")
+        self.assertTrue(usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None))
         guest.enter.assert_called_once_with("/System/bin/spoold &")
 
     def test_no_empty_runs(self):

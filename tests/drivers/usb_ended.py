@@ -186,27 +186,39 @@ def permit(guest, log, mouse):
     raise TimeoutError("the question for the camera stays")
 
 
-def ended_one(output):
-    # killall also reports "Killed 0 process(es)" when the kill failed.
+def started_tid(log, start, name):
+    with log.open("rb") as stream:
+        stream.seek(start)
+        matches = re.findall(rb"spawn: '/System/bin/" + re.escape(name.encode()) +
+                             rb"' -> T([1-9][0-9]*) ", stream.read())
+    if len(matches) != 1:
+        raise RuntimeError(f"expected a single new {name} process, got {matches!r}")
+    return int(matches[0])
+
+
+def ended_one(guest, name, tid):
+    output = guest.command(f"killall -v {name}")
     replies = [line for line in output.splitlines()
-               if line.startswith((b"Killed ", b"No process found: "))]
-    if replies == [b"Killed 1 process(es)"]:
+               if line.startswith((b"Killed ", b"Failed to kill ", b"No process found: "))]
+    if replies == [f"Killed {name} (tid {tid})".encode()]:
         return True
     if len(replies) == 1 and replies[0].startswith(b"No process found: "):
         return False
-    raise RuntimeError(f"expected exactly one ended program, got {replies!r}")
+    raise RuntimeError(f"expected only {name} (tid {tid}) to end, got {replies!r}")
 
 
 def rounds(args, guest, log, name, mouse):
+    start = 0  # The first spoold starts at boot, before the terminal opens.
     for n in range(args.rounds + 1):
         if n:
             # On a busy host a key may repeat, and then there is no such program.
             for _ in range(5):
-                if ended_one(guest.command(f"killall {name}")):
+                if ended_one(guest, name, tid):
                     break
             else:
                 raise RuntimeError(f"could not end {name} in round {n}")
         if n or name != "spoold":
+            start = log.stat().st_size
             guest.enter(f"/System/bin/{name} &")
         if mouse:
             guest.wait(rb"ASKED for it", 20)
@@ -219,7 +231,8 @@ def rounds(args, guest, log, name, mouse):
                 raise RuntimeError("the device did not work to begin with") from None
             print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
             return False
-        print(f"round {n}: used after {time.monotonic() - begin:.1f} s", flush=True)
+        tid = started_tid(log, start, name)
+        print(f"round {n}: T{tid} used after {time.monotonic() - begin:.1f} s", flush=True)
         # So that it is in the middle of the next one
         time.sleep(1 + SLOW / 3)
     return True
@@ -230,9 +243,10 @@ def cut_off(guest, command, check_stick):
     for attempt in range(5):
         if attempt:
             check_stick()
+        start = guest.log.stat().st_size
         guest.enter(command + " &")
         time.sleep(.8)
-        if ended_one(guest.command("killall dd")):
+        if ended_one(guest, "dd", started_tid(guest.log, start, "dd")):
             return
     raise RuntimeError("no dd could be ended in time")
 
