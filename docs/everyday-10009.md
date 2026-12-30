@@ -115,17 +115,17 @@ Die Ergebnisse der aktualisierten Alltagsplatte oben bleiben davon getrennt.
 | L04 | GIMP | 2.10.34-1+deb12u10 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
 | L05 | LibreOffice | – | ? | Offen. |
 | L06 | Inkscape | 1.2.2-2+b1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
-| L07 | Thunderbird | – | ? | Offen. |
+| L07 | Thunderbird | 1:140.12.0esr-1~deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
 | L08 | Blender | – | ? | Offen. |
-| L09 | Audacity | – | ? | Offen. |
-| L10 | FileZilla | – | ? | Offen. |
+| L09 | Audacity | 3.2.4+dfsg-1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L10 | FileZilla | 3.63.0-1+deb12u3 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
 | L11 | Krita | – | ? | Offen. |
 | L12 | Kdenlive | – | ? | Offen. |
 | L13 | Mousepad | – | ? | Offen. |
-| L14 | GNOME Calculator | – | ? | Offen. |
-| L15 | Qalculate! | – | ? | Offen. |
+| L14 | GNOME Calculator | 1:43.0.1-2 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L15 | Qalculate! | 4.5.1-1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
 | L16 | Okular | – | ? | Offen. |
 | L17 | GParted (nur Anzeige) | 1.3.1-1 laut Store | ? | „Not supported yet“. Kein Installationsknopf, keine Paketpflege für GParted (#2974). |
-| L18 | KeePassXC | – | ? | Offen. |
-| L19 | GNOME 2048 | – | ? | Offen. |
-| L20 | Transmission (nur Oberfläche) | – | ? | Offen. |
+| L18 | KeePassXC | 2.7.4+dfsg.1-2 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L19 | GNOME 2048 | 3.38.2-3 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
+| L20 | Transmission (nur Oberfläche) | 3.00-2.1+deb12u1 | ja | Store bestätigt Installation. Paketprozess, ldconfig, Bildlader und MIME-Datenbank mit Status 0. |
