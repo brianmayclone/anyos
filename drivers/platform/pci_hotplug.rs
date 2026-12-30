@@ -313,6 +313,11 @@ fn scan(slots: &mut [Slot]) {
         if slot.present && !slot.pending.is_empty() && !slot.missed_removal && !slot.occupied() {
             pause(200);
             slot.missed_removal = !slot.occupied();
+            if slot.missed_removal {
+                for request in &slot.pending {
+                    request.cancel_insertion();
+                }
+            }
         }
         if !ready(slot) {
             continue;

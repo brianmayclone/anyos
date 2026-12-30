@@ -5,43 +5,22 @@ use super::*;
 use crate::drivers::{hal, pci};
 use crate::sync::mutex::Mutex;
 
-use alloc::{collections::VecDeque, sync::Arc};
+mod changes;
+pub(crate) use changes::Request;
 
-// At most one request per function. The PCI worker holds the affected
-// slot until all its replies arrive, but continues polling other slots.
-#[derive(Clone)]
-pub(crate) struct Request {
-    pub pci: PciDevice,
-    pub inserted: bool,
-    completion: Arc<Spinlock<Option<bool>>>,
-}
-
-impl Request {
-    pub fn result(&self) -> Option<bool> {
-        *self.completion.lock()
-    }
-}
-
-static CHANGES: Spinlock<VecDeque<Request>> = Spinlock::new(VecDeque::new());
+static CHANGES: changes::Changes = changes::Changes::new();
 pub(super) static TOPOLOGY: Mutex<()> = Mutex::new(());
 
 pub(crate) fn change(pci: &PciDevice, inserted: bool) -> Option<Request> {
-    if (pci.class_code, pci.subclass, pci.prog_if) != (0x0c, 3, 0x30) {
-        return None;
-    }
-    let request = Request {
-        pci: pci.clone(),
-        inserted,
-        completion: Arc::new(Spinlock::new(None)),
-    };
-    CHANGES.lock().push_back(request.clone());
-    Some(request)
+    CHANGES.change(pci, inserted)
 }
 
 pub(in crate::drivers::usb) fn service() {
-    let next = CHANGES.lock().pop_front();
-    let Some(Request { pci, inserted, completion }) = next else { return };
-    let done = if inserted {
+    CHANGES.service(apply);
+}
+
+fn apply(pci: PciDevice, inserted: bool) -> bool {
+    if inserted {
         // A plug event may predate the USB worker or a long enumeration.
         let current = || pci::revalidate(&pci).is_some_and(|now| now.bars == pci.bars);
         if !current() {
@@ -56,8 +35,7 @@ pub(in crate::drivers::usb) fn service() {
         }
     } else {
         remove(&pci)
-    };
-    *completion.lock() = Some(done);
+    }
 }
 
 fn remove(pci: &PciDevice) -> bool {

@@ -12051,10 +12051,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Finds devices that are plugged in or removed while the system runs. Four cycles with a virtio disk and three with an e1000e adapter passed in a VM. The USB worker binds directly inserted xHCI functions (0C:03:30). In QEMU on clean base a71286e53c96, the old kernel detected 1B36:000D twice without starting it. The new kernel removed a controller present at boot, then started the controller twice in the same slot. A USB keyboard was removed once with its controller and once separately. A second xHCI controller remained active through boot controller removal and both cycles. A host model checks that delayed xHCI replies leave other PCI slots responsive, defer power-off until all functions reply and preserve a debounced removal during insertion or release. A replacement between polls without observed absence can go undetected. No enumeration behind newly inserted bridges, Thunderbolt device authorization or physical dock test (#2800).",
+    "scope": "Finds devices that are plugged in or removed while the system runs. Four cycles with a virtio disk and three with an e1000e adapter passed in a VM. The USB worker binds directly inserted xHCI functions (0C:03:30). In QEMU on clean base a71286e53c96, the old kernel detected 1B36:000D twice without starting it. The new kernel removed a controller present at boot, then started the controller twice in the same slot. A USB keyboard was removed once with its controller and once separately. A second xHCI controller remained active through boot controller removal and both cycles. A host model checks that delayed xHCI replies leave other PCI slots responsive, defer power-off until all functions reply and preserve a debounced removal during insertion or release. The host model also runs the driver queue with a matching PCI identity and unchanged BARs after an observed empty slot. Only the fresh insertion reaches the probe. An already running probe is allowed to finish. A replacement between polls without observed absence can go undetected. No enumeration behind newly inserted bridges, Thunderbolt device authorization or physical dock test (#2800).",
     "source": "drivers/platform/pci_hotplug.rs",
     "evidence": [
       "tests/drivers/pci_hotplug.rs",
+      "drivers/usb/xhci/hotplug/changes.rs",
       "drivers/usb/xhci/hotplug.rs",
       "tests/drivers/pci_usb.py",
       "docs/windows-drivers.md"

@@ -19,7 +19,6 @@ use Event::*;
 struct Model {
     status: [u32; 4],
     devices: Vec<PciDevice>,
-    replies: [[Option<bool>; 2]; 4],
     events: Vec<Event>,
 }
 thread_local!(static MODEL: RefCell<Model> = RefCell::default());
@@ -70,6 +69,8 @@ mod drivers {
             pub function: u8,
             pub header_type: u8,
             pub class_code: u8,
+            pub subclass: u8,
+            pub prog_if: u8,
             pub bars: [u32; 6],
         }
 
@@ -111,6 +112,8 @@ mod drivers {
                 device,
                 function,
                 class_code: 0x0c,
+                subclass: 3,
+                prog_if: 0x30,
                 ..Default::default()
             };
             MODEL.with_borrow_mut(|m| m.devices.push(p.clone()));
@@ -133,29 +136,21 @@ mod drivers {
         pub mod xhci {
             pub mod hotplug {
                 use crate::{Event, PciDevice, MODEL};
-                pub struct Request {
-                    pub pci: PciDevice,
-                    pub inserted: bool,
+                mod changes {
+                    include!("../../drivers/usb/xhci/hotplug/changes.rs");
                 }
-                impl Request {
-                    pub fn result(&self) -> Option<bool> {
-                        MODEL.with_borrow(|m| {
-                            m.replies[self.pci.bus as usize][self.pci.function as usize]
-                        })
-                    }
-                }
+                pub(crate) use changes::Request;
+                thread_local!(static QUEUE: changes::Changes = changes::Changes::new());
+
                 pub fn change(p: &PciDevice, inserted: bool) -> Option<Request> {
-                    if p.class_code != 0x0c {
-                        return None;
-                    }
+                    let request = QUEUE.with(|q| q.change(p, inserted))?;
                     MODEL.with_borrow_mut(|m| {
-                        m.events.push(Event::Request(p.bus, p.function, inserted));
-                        m.replies[p.bus as usize][p.function as usize] = None;
+                        m.events.push(Event::Request(p.bus, p.function, inserted))
                     });
-                    Some(Request {
-                        pci: p.clone(),
-                        inserted,
-                    })
+                    Some(request)
+                }
+                pub fn service(apply: impl FnOnce(PciDevice, bool) -> bool) {
+                    QUEUE.with(|q| q.service(apply));
                 }
             }
         }
@@ -194,6 +189,7 @@ mod hotplug {
     #[cfg(test)]
     mod tests {
         use super::{pci, scan, slots};
+        use crate::drivers::usb::xhci::hotplug::service;
         use crate::{Event, PciDevice, MODEL};
         use Event::*;
 
@@ -239,14 +235,46 @@ mod hotplug {
             MODEL.with_borrow_mut(|m| m.status[1] = 0);
             scan(&mut ports);
             assert!(events().is_empty());
-            MODEL.with_borrow_mut(|m| {
-                m.status[1] = 0x40;
-                m.replies[1][1] = Some(true);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            service(|p, inserted| {
+                assert!(!inserted);
+                assert_eq!(p.function, 0);
+                true
             });
             scan(&mut ports);
-            assert_eq!(events(), [Removed(1, 1)]);
-            MODEL.with_borrow_mut(|m| m.replies[1][0] = Some(true));
+            assert_eq!(events(), [Removed(1, 0)]);
+            service(|_, inserted| !inserted);
             scan(&mut ports);
+            scan(&mut ports);
+            assert_eq!(
+                events(),
+                [
+                    Removed(1, 1),
+                    Power(1, false),
+                    Power(1, true),
+                    Request(1, 0, true)
+                ]
+            );
+        }
+
+        #[test]
+        fn queued_insertion_skips_identical_replacement() {
+            bridges(1);
+            let mut ports = slots();
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            scan(&mut ports);
+            assert_eq!(events(), [Power(1, true), Request(1, 0, true)]);
+            MODEL.with_borrow_mut(|m| m.status[1] = 0);
+            scan(&mut ports);
+            // Same PCI identity, address and BARs before the first dispatch.
+            MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+            service(|_, _| panic!("stale insertion reached probe"));
+            scan(&mut ports);
+            assert_eq!(events(), [Request(1, 0, false)]);
+            service(|_, inserted| {
+                assert!(!inserted);
+                false
+            });
             scan(&mut ports);
             assert_eq!(
                 events(),
@@ -257,6 +285,16 @@ mod hotplug {
                     Request(1, 0, true)
                 ]
             );
+            let mut probes = 0;
+            service(|p, inserted| {
+                assert!(inserted);
+                assert_eq!((p.bus, p.bars), (1, [0; 6]));
+                probes += 1;
+                true
+            });
+            scan(&mut ports);
+            assert_eq!(probes, 1);
+            assert!(events().is_empty());
         }
 
         #[test]
@@ -266,16 +304,17 @@ mod hotplug {
             MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
             scan(&mut ports);
             assert_eq!(events(), [Power(1, true), Request(1, 0, true)]);
-            MODEL.with_borrow_mut(|m| m.status[1] = 0);
-            scan(&mut ports);
-            assert!(events().is_empty());
-            MODEL.with_borrow_mut(|m| {
-                m.status[1] = 0x40;
-                m.replies[1][0] = Some(false);
+            service(|_, inserted| {
+                assert!(inserted);
+                MODEL.with_borrow_mut(|m| m.status[1] = 0);
+                scan(&mut ports);
+                assert!(events().is_empty());
+                MODEL.with_borrow_mut(|m| m.status[1] = 0x40);
+                false
             });
             scan(&mut ports);
             assert_eq!(events(), [Request(1, 0, false)]);
-            MODEL.with_borrow_mut(|m| m.replies[1][0] = Some(false));
+            service(|_, _| false);
             scan(&mut ports);
             assert_eq!(
                 events(),
@@ -308,8 +347,10 @@ mod hotplug {
             MODEL.with_borrow_mut(|m| {
                 m.devices.retain(|p| p.bus != 2);
                 m.devices.iter_mut().find(|p| p.bus == 3).unwrap().bars[0] = 0x1000;
-                m.replies.fill([Some(false); 2]);
             });
+            for _ in 0..3 {
+                service(|_, _| false);
+            }
             scan(&mut ports);
             scan(&mut ports);
             assert_eq!(events(), [Fallback(1)]);
