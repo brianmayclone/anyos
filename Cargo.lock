@@ -844,6 +844,7 @@ dependencies = [
  "libconf",
  "libconf_schema",
  "libdesktop",
+ "libdevices",
  "libdisplay_client",
  "libfont_client",
  "libgpu",
@@ -3207,6 +3208,7 @@ name = "passwd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libconf",
  "libconf_schema",
 ]
 

@@ -90,11 +90,25 @@ fn main() {
     }
 }
 
-/// The own hint for the sign-in screen belonged to the old password.
+/// The hint of the account on the sign-in screen belonged to the old password.
+/// Only root changes the password of another account.
 fn forget_hint(caller: u16, username: &str) {
     let mut own = [0u8; 32];
     let len = anyos_std::process::getusername(caller, &mut own) as usize;
     if own.get(..len) == Some(username.as_bytes()) {
         let _ = libconf_schema::profile("passwd").write_string("password_hint", "");
+        return;
+    }
+    let mut list = anyos_std::vec![0u8; 16384];
+    let len = (anyos_std::users::listusers(&mut list) as usize).min(list.len());
+    let uid = core::str::from_utf8(&list[..len]).ok().and_then(|text| {
+        text.lines().find_map(|line| {
+            let mut fields = line.split(':');
+            let uid = fields.next()?.parse::<u16>().ok()?;
+            (fields.next() == Some(username)).then_some(uid)
+        })
+    });
+    if let (Some(uid), Ok(mut client)) = (uid, libconf::ConfClient::connect("passwd")) {
+        let _ = client.set_for_user(uid, "profiles/password_hint", libconf::ConfValue::String("".into()));
     }
 }
