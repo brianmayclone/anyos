@@ -10,6 +10,7 @@ GdiplusNotificationUnhook=forward:wxegdi.dll!GdiplusNotificationUnhook
 GdipAlloc=forward:wxegdi.dll!GdipAlloc
 GdipCreateFromHWND=forward:wxegdi.dll!GdipCreateFromHWND
 GdipCreateFromHWNDICM=forward:wxegdi.dll!GdipCreateFromHWNDICM
+GdipCreateHalftonePalette=forward:wxegdi.dll!GdipCreateHalftonePalette
 GdipGetDpiX=forward:wxegdi.dll!GdipGetDpiX
 GdipGetDpiY=forward:wxegdi.dll!GdipGetDpiY
 GdipAddPathArc=forward:wxegdi.dll!GdipAddPathArc

@@ -22,9 +22,7 @@ typedef struct {
     uintptr_t dc, borrowed;
     uintptr_t scratch;
     u32 *bits;
-#ifndef _M_IX86
     int saved;
-#endif
     State state;
     // A DC without pixels of its own, such as the one of the screen, gets a
     // small private target. Metrics work as usual, drawing has no effect.

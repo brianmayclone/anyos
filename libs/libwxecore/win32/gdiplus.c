@@ -418,9 +418,8 @@ int gp_release_image_dc(Graphics *g) {
     return valid ? OK : FAILURE;
 }
 
-#ifndef _M_IX86
-int SaveDC(uintptr_t);
-int RestoreDC(uintptr_t, int);
+int __stdcall SaveDC(uintptr_t);
+int __stdcall RestoreDC(uintptr_t, int);
 
 // A graphics object created on a DC lends that DC and restores its state.
 // For image targets use a top-down DIB so GDI never owns application memory.
@@ -429,9 +428,9 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
     *out = 0;
     if (g->borrowed) return BUSY;
     Bitmap *b = g->target;
-    if (b->meta) { // What GDI draws becomes part of the file.
+    if (GP_META(g)) { // What GDI draws becomes part of the file.
         int status = gp_meta_state(g, PLUS_GET_DC, 0, NULL, 0);
-        if (!status) *out = g->borrowed = b->meta->dc;
+        if (!status) *out = g->borrowed = GP_META(g)->dc;
         return status;
     }
     uintptr_t dc = g->dc;
@@ -447,12 +446,11 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
 }
 int WIN(GdipReleaseDC, 8) GdipReleaseDC(Graphics *g, uintptr_t dc) {
     if (!g || !dc || dc != g->borrowed) return INVALID;
-    if (!g->target->meta && !g->dc) return gp_release_image_dc(g);
+    if (!GP_META(g) && !g->dc) return gp_release_image_dc(g);
     g->borrowed = 0;
-    if (g->target->meta) return OK;
+    if (GP_META(g)) return OK;
     return RestoreDC(dc, g->saved) ? OK : FAILURE;
 }
-#endif
 int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
     if (!g)
         return INVALID;
