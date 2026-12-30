@@ -73,10 +73,11 @@ if __name__ == "__main__":
     parser.add_argument("--header", type=Path, help="Linux 7.0 x86-64 asm/unistd_64.h")
     args = parser.parse_args()
     header = args.header or next((p for p in HEADERS if p.exists()), None)
+    hint = "Use --header PATH to select Linux 7.0 x86-64 asm/unistd_64.h for this inventory."
     if not header:
-        parser.error("supply the Linux x86-64 UAPI header with --header")
+        parser.error(hint)
     try:
         check(header.read_text(), (LINUX / "mod.rs").read_text(),
               (LINUX / "mqueue.rs").read_text(), DOC.read_text())
     except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+        parser.error(f"{exc}\n{hint}")
