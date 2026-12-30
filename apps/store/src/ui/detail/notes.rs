@@ -21,7 +21,7 @@ pub(super) fn notes(pkg: &apkg::PackageInfo, version: &str) -> String {
                 "filezilla" if version == "3.63.0-1+deb12u3" => "After an incomplete installation, FileZilla closed while loading an icon.",
                 "firefox-esr" => "Tests covered typing on a page, downloading files and reopening Firefox. Firefox reported reduced protection. Avoid sensitive accounts.",
                 "gimp" if version == "2.10.34-1+deb12u10" => "Drawing and saving an XCF file worked even with missing toolbar icons after an incomplete installation. Export remains untested.",
-                "mousepad" if version == "0.5.10-2" => "After an incomplete installation, the editor closed before saving.",
+                "mousepad" if version == "0.5.10-2" => "Mousepad saved and reopened a text file. After an incomplete installation, the editor closed before saving.",
                 "qalculate-gtk" if version == "4.5.1-1" => "Wait for the window to finish loading before typing. After an incomplete installation, the calculator closed during startup.",
                 _ if matches!((id, version),
                     ("geany", "1.38-1+b1") | ("inkscape", "1.2.2-2+b1")) =>
