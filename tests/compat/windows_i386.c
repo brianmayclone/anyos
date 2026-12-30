@@ -591,10 +591,12 @@ static int test_system_file_version(const u32 *profile) {
     if (!n || n > 260 - sizeof suffix / 2 || !size || !load || !query) return 0;
     for (u32 i = 0; i < sizeof suffix / 2; ++i) path[n+i] = suffix[i];
     u32 block[512], *fixed = NULL, bytes = size(path, NULL);
+    // Up to 22H2, later versions of Windows 10 keep the system files of 2004.
+    u32 files = profile[3] > 19041 && profile[3] <= 19045 ? 19041 : profile[3];
     return bytes && bytes <= sizeof block && load(path, 0, bytes, block) &&
            query(block, L"\\", &fixed, &n) && fixed && n == 52 &&
            fixed[0] == 0xfeef04bd && fixed[2] == (profile[1] << 16 | profile[2]) &&
-           fixed[3] >> 16 == profile[3] && fixed[9] == 2;
+           fixed[3] >> 16 == files && fixed[9] == 2;
 }
 static int test_stage_options(void) {
     static const uint16_t name[] = L"Windows.Management.Deployment.StagePackageOptions";
