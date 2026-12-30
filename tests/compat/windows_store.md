@@ -141,3 +141,31 @@ the wrapper start and the next WXE invocation after its exit.
 These traces cover different scenarios with uncontrolled cache state.
 For comparisons repeat the same interaction on the same baseline with a
 fixed installer digest and cache state. Record download and removal separately.
+
+### Isolated receipt publication (#2699)
+
+A separate offline NVMe guest run measured the complete `storage::save`
+call, including staging, sync, close, readback, comparison and rename.
+The guest used clean baseline `72189c53e8eb`, UID 1000 and a release build
+of the library at `b2adcd2dc7` with a temporary test entry point. The
+storage implementation was unchanged.
+
+| Operation | Calls | Full save in ms, min / median / max | First durable staging write to return in ms, min / median / max |
+| --- | ---: | ---: | ---: |
+| Create | 10 | 2 / 3 / 4 | 2 / 2.5 / 4 |
+| Replace | 10 | 2 / 3 / 3 | 2 / 3 / 3 |
+
+To repeat on an empty disposable account, use ten distinct synthetic
+product IDs. Use the menu and registration pair from the matching tests
+and valid bundled MSI metadata. For each ID, pad the description with
+`a` until the encoded receipt is 1,022 bytes. Save it, then replace it
+with the same length of `b`. Sample `uptime_ms()` immediately before and
+after each save. Outside the timed interval, reload the inventory after
+each call and check its count, damage flag and the exact encoded bytes
+of the new record. All 20 reloads passed. Each interval contained two
+durable commits for the same unique staging path, dirty then clean.
+
+This measures one boot with a growing inventory and warm caches after
+the first write. The clock resolves whole milliseconds. The intervals
+overlap the interactive series at staging, so do not add them to those
+measurements. This fixture excludes WXE, shortcut discovery and UI work.
