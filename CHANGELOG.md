@@ -14,7 +14,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
 - Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
 - LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
-- The video player Celluloid opens and plays films. A program can now show a window inside the window of another one.
+- The video players Celluloid, SMPlayer and VLC show the film inside their window. Celluloid crashed before, and VLC opened a second window.
 - A running Firefox reliably takes web addresses and files in a new tab. Sometimes it said that it is already running.
 
 ### Surf

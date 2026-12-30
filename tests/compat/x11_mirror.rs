@@ -21,10 +21,11 @@ fn window(xid: u32, parent: u32, (x, y, w, h): (i16, i16, u16, u16), color: u32)
 fn a_window_appears_inside_the_window_of_another_program() {
     let (mut host, mut own) = (Drawables::default(), Drawables::default());
     host.create(&window(TOP, 1, (0, 0, 4, 2), 0xff000001)).unwrap();
-    let (mine, mirror) = host.guest(&window(GUEST, TOP, (3, 0, 2, 1), 0xff000002)).unwrap();
-    assert_eq!((id(&mine, 8), id(&mirror, 8), id(&mirror, 28)), (1, TOP, 0));
+    let mine = host.guest(&window(GUEST, TOP, (3, 0, 2, 1), 0xff000002)).unwrap();
+    assert_eq!(id(&mine, 8), 1);
     own.create(&mine).unwrap();
-    host.create(&mirror).unwrap();
+    host.mirror(GUEST, TOP, &own).unwrap();
+    assert!(host.mirror(GUEST, TOP, &own).is_err() && host.children(TOP) == [GUEST]);
     own.create(&window(INNER, GUEST, (0, 0, 1, 1), 0xff000003)).unwrap();
     host.get_mut(TOP).unwrap().mapped = true;
     for xid in [GUEST, INNER] {
@@ -32,7 +33,7 @@ fn a_window_appears_inside_the_window_of_another_program() {
     }
 
     let mut scratch = Vec::new();
-    host.reflect(GUEST, &mut own, &mut scratch);
+    assert!(host.reflect(GUEST, &mut own, &mut scratch));
     assert_eq!(host.compose(&mut Vec::new()).unwrap(), [0xff000001; 8], "still hidden");
     assert!(host.follow(GUEST, (3, 0, true)));
     assert!(!host.follow(GUEST, (3, 0, true)));
@@ -44,7 +45,7 @@ fn a_window_appears_inside_the_window_of_another_program() {
     // Another size, and a picture that was not brought over yet
     own.resize(GUEST, 1, 2).unwrap();
     host.compose(&mut buffer).unwrap();
-    host.reflect(GUEST, &mut own, &mut scratch);
+    assert!(host.reflect(GUEST, &mut own, &mut scratch));
     assert_eq!(host.get(GUEST).unwrap().pixels.len(), 2);
     host.follow(GUEST, (0, 0, true));
     assert_eq!(host.compose(&mut buffer).unwrap()[..2], [0xff000003, 0xff000001]);
@@ -61,8 +62,22 @@ fn a_guest_takes_the_depth_of_its_parent() {
     put32(&mut top, 24, protocol::visual(32));
     host.create(&top).unwrap();
     let mut b = window(GUEST, TOP, (0, 0, 1, 1), 0);
-    let (mine, mirror) = host.guest(&b).unwrap();
-    assert_eq!((mine[1], mirror[1], id(&mine, 24)), (32, 32, protocol::visual(32)));
+    let mine = host.guest(&b).unwrap();
+    assert_eq!((mine[1], id(&mine, 24)), (32, protocol::visual(32)));
     b[1] = 24; // The visual of the parent has another depth.
     assert!(host.guest(&b).is_none());
+}
+
+#[test]
+fn a_mirror_counts_against_the_memory_of_the_parent() {
+    let (mut host, mut own) = (Drawables::default(), Drawables::default());
+    host.create(&window(TOP, 1, (0, 0, 4096, 4096), 0)).unwrap();
+    own.create(&window(GUEST, 1, (0, 0, 1, 1), 0)).unwrap();
+    host.mirror(GUEST, TOP, &own).unwrap();
+    host.create(&window(TOP + 1, TOP, (0, 0, 4096, 4096), 0)).unwrap();
+    own.resize(GUEST, 4096, 4096).unwrap();
+    assert!(!host.reflect(GUEST, &mut own, &mut Vec::new()));
+    assert_eq!(host.get(GUEST).unwrap().pixels.len(), 1, "the old picture stays");
+    host.remove(TOP + 1);
+    assert!(host.reflect(GUEST, &mut own, &mut Vec::new()));
 }

@@ -2805,8 +2805,9 @@ impl Connection {
                         )?;
                     }
                 } else {
-                    self.display.request(fd, request, None, (fd, sequence), (before, after))?;
+                    self.display.request(fd, request, None, (fd, sequence), (&mut *before, &mut *after))?;
                     if request[0] == 4 {
+                        embed::settle(fd, sequence, &mut self.display, before, after);
                         events = selections.retire(1, |_, win| {
                             win & !protocol::RESOURCE_MASK == self.base
                                 && !self.display.tree.surfaces.contains_key(&win)

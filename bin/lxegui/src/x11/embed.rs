@@ -3,8 +3,10 @@
 use super::protocol::{error, map_state, RESOURCE_MASK};
 use super::*;
 
-/// More are refused.
+/// Windows of a connection inside others, and mirrors of others inside it.
 const MOST: usize = 64;
+/// Windows inside each other over so many connections
+const DEEPEST: usize = 8;
 const EXPOSURE: u32 = 1 << 15;
 const STRUCTURE: u32 = 1 << 17;
 
@@ -46,138 +48,327 @@ impl Embed {
     }
 }
 
+/// A connection, also the one that is being served
+struct Peer<'a> {
+    display: &'a mut Display,
+    fd: Option<u32>,
+    sequence: u16,
+}
+
+impl<'a> Peer<'a> {
+    fn of(connection: &'a mut Connection) -> Self {
+        let fd = connection.socket.as_ref().map(|s| s.0);
+        Self { display: &mut connection.display, fd, sequence: connection.sequence }
+    }
+}
+
 fn place(tree: &Drawables, xid: u32) -> Option<Place> {
     let s = tree.get(xid).ok().filter(|s| s.parent != 0)?;
     Some(Place { x: s.x, y: s.y, w: s.w, h: s.h, mapped: s.mapped })
 }
 
-fn display_of<'a>(before: &'a mut [Connection], after: &'a mut [Connection], xid: u32) -> Option<&'a mut Display> {
-    let base = xid & !RESOURCE_MASK;
-    before.iter_mut().chain(after).find(|c| c.ready && c.base == base).map(|c| &mut c.display)
+fn owner(peers: &[Peer], xid: u32) -> Option<usize> {
+    peers.iter().position(|p| p.display.base == xid & !RESOURCE_MASK)
 }
 
-/// CreateWindow inside a window of another connection, and the choice of
-/// events of such a window. False if the request is about something else.
+/// Whether `xid` contains `window`, over all connections. Too deep counts.
+fn contains(peers: &[Peer], xid: u32, mut window: u32) -> bool {
+    for _ in 0..DEEPEST {
+        let Some(display) = owner(peers, window).map(|i| &peers[i].display) else { return false };
+        if display.tree.belongs(window, xid) {
+            return true;
+        }
+        let mut top = window;
+        while let Some(s) = display.tree.surfaces.get(&top).filter(|s| s.parent > ROOT) {
+            top = s.parent;
+        }
+        let Some(parent) = display.embed.parent(top) else { return false };
+        window = parent;
+    }
+    true
+}
+
+/// Requests about windows of another connection: create or move a window into
+/// one, and choose its events. False if the request is about something else.
 pub(super) fn request(
-    fd: u32, seq: u16, b: &[u8], own: &mut Display, before: &mut [Connection], after: &mut [Connection],
+    fd: u32, sequence: u16, b: &[u8], own: &mut Display, before: &mut [Connection], after: &mut [Connection],
 ) -> Result<bool> {
     let window = match b[0] {
         1 if b.len() >= 32 => id(b, 8),
         2 if b.len() == 16 && id(b, 8) == 1 << 11 => id(b, 4),
+        7 if b.len() == 16 && own.tree.get(id(b, 4)).is_ok_and(|s| s.parent != 0) => id(b, 8),
         _ => return Ok(false),
     };
-    if window == ROOT || window & !RESOURCE_MASK == own.base || own.tree.get(window).is_ok() {
+    let xid = id(b, 4);
+    let foreign = window != ROOT && window & !RESOURCE_MASK != own.base && own.tree.get(window).is_err();
+    if !foreign && (b[0] != 7 || own.embed.parent(xid).is_none()) {
         return Ok(false);
     }
-    let refuse = |code, value| send(fd, &error(seq, code, b[0], value)).map(|()| true);
-    let found = display_of(before, after, window).and_then(|d| Some((place(&d.tree, window)?, d)));
-    let Some((place, host)) = found else { return refuse(3, window) };
+    let refuse = |code, value| send(fd, &error(sequence, code, b[0], value)).map(|()| true);
+    let mut peers = with_peers(fd, sequence, own, before, after);
+    if !foreign {
+        // Back to an own window or the desktop, as an ordinary one.
+        release(&mut peers, xid);
+        return Ok(false);
+    }
+    let host = owner(&peers, window);
+    let Some((host, place)) = host.and_then(|i| Some((i, place(&peers[i].display.tree, window)?))) else {
+        return refuse(3, window);
+    };
     if b[0] == 2 {
-        let events = id(b, 12);
+        let (events, watched) = (id(b, 12), &mut peers[0].display.embed.watched);
         if events == 0 {
-            own.embed.watched.remove(&window);
-        } else if own.embed.watched.len() < MOST || own.embed.watched.contains_key(&window) {
-            own.embed.watched.insert(window, (events, place));
+            watched.remove(&window);
+        } else if watched.len() < MOST || watched.contains_key(&window) {
+            watched.insert(window, (events, place));
         } else {
             return refuse(11, 0);
         }
         return Ok(true);
     }
-    let xid = id(b, 4);
-    if own.embed.guests.len() >= MOST {
+    let known = peers[0].display.embed.parent(xid).is_some();
+    if peers[0].display.embed.guests.len() >= MOST && !known || peers[host].display.embed.mirrors.len() >= MOST {
         return refuse(11, 0);
     }
-    if own.tree.get(xid).is_ok() {
+    if b[0] == 7 {
+        if contains(&peers, xid, window) {
+            return refuse(8, window);
+        }
+        release(&mut peers, xid);
+        drop(peers);
+        let mapped = own.leave_for(fd, sequence, b)?;
+        if !settle_in(&mut with_peers(fd, sequence, own, before, after), xid, window) {
+            return refuse(11, 0);
+        }
+        if mapped {
+            own.map(fd, xid)?;
+        }
+        return Ok(true);
+    }
+    if peers[0].display.tree.get(xid).is_ok() {
         return refuse(14, xid);
     }
-    let Some((mine, mirror)) = host.tree.guest(b) else { return refuse(8, xid) };
-    if host.tree.create(&mirror).is_err() {
+    let Some(mine) = peers[host].display.tree.guest(b) else { return refuse(8, xid) };
+    drop(peers);
+    own.request(fd, &mine, None, (fd, sequence), (&mut *before, &mut *after))?;
+    if own.tree.get(xid).is_ok() && !settle_in(&mut with_peers(fd, sequence, own, before, after), xid, window) {
+        own.tree.remove(xid);
         return refuse(11, 0);
-    }
-    host.embed.mirrors.push(xid);
-    // Without the window, the mirror goes with the next look.
-    own.request(fd, &mine, None, (fd, seq), (before, after))?;
-    if let Ok(s) = own.tree.get(xid) {
-        let size = (s.w, s.h);
-        own.embed.guests.insert(xid, Guest { parent: window, size, viewable: false, stale: true });
     }
     Ok(true)
 }
 
+fn with_peers<'a>(
+    fd: u32, sequence: u16, own: &'a mut Display, before: &'a mut [Connection], after: &'a mut [Connection],
+) -> Vec<Peer<'a>> {
+    let mut peers = Vec::with_capacity(1 + before.len() + after.len());
+    peers.push(Peer { display: own, fd: Some(fd), sequence });
+    peers.extend(before.iter_mut().chain(after).map(Peer::of));
+    peers
+}
+
+/// Make the mirror of a window of the first connection. False without room.
+fn settle_in(peers: &mut [Peer], xid: u32, parent: u32) -> bool {
+    let Some(host) = owner(peers, parent) else { return false };
+    let Ok([own, host]) = peers.get_disjoint_mut([0, host]) else { return false };
+    let Some(place) = place(&own.display.tree, xid) else { return false };
+    if host.display.tree.mirror(xid, parent, &own.display.tree).is_err() {
+        return false;
+    }
+    host.display.embed.mirrors.push(xid);
+    let guest = Guest { parent, size: (place.w, place.h), viewable: false, stale: true };
+    own.display.embed.guests.insert(xid, guest);
+    true
+}
+
+/// A window of the first connection leaves its parent.
+fn release(peers: &mut [Peer], xid: u32) {
+    let Some(guest) = peers[0].display.embed.guests.remove(&xid) else { return };
+    if let Some(host) = owner(peers, guest.parent) {
+        let host = &mut *peers[host].display;
+        host.embed.mirrors.retain(|&mirror| mirror != xid);
+        host.tree.remove(xid);
+        host.dirty = true;
+    }
+}
+
+/// After a window has gone. The next request can use its number again.
+pub(super) fn settle(fd: u32, sequence: u16, own: &mut Display, before: &mut [Connection], after: &mut [Connection]) {
+    follow(&mut with_peers(fd, sequence, own, before, after));
+    SEQUENCE.store(sequence, Ordering::Relaxed);
+}
+
 /// Let windows and mirrors follow each other, and tell the programs.
 pub(super) fn tend(clients: &mut [Connection]) {
-    if clients.iter().all(|c| c.display.embed.is_empty()) {
+    follow(&mut clients.iter_mut().map(Peer::of).collect::<Vec<_>>());
+}
+
+fn follow(peers: &mut [Peer]) {
+    if peers.iter().all(|p| p.display.embed.is_empty()) {
         return;
     }
-    for i in 0..clients.len() {
-        let there = |xid: u32| clients.iter().any(|c| c.base == xid & !RESOURCE_MASK
-            && c.display.embed.guests.contains_key(&xid) && c.display.tree.get(xid).is_ok());
-        let (kept, gone): (Vec<u32>, Vec<u32>) = clients[i].display.embed.mirrors.iter().partition(|&&xid| there(xid));
-        let host = &mut clients[i].display;
+    // A window that goes can take others along.
+    for _ in 0..DEEPEST {
+        drop_mirrors(peers);
+        let mut again = false;
+        for i in 0..peers.len() {
+            SEQUENCE.store(peers[i].sequence, Ordering::Relaxed);
+            again |= follow_parents(peers, i);
+            report_watched(peers, i);
+        }
+        if !again {
+            break;
+        }
+    }
+}
+
+/// Remove the mirrors of windows that have gone.
+fn drop_mirrors(peers: &mut [Peer]) {
+    for i in 0..peers.len() {
+        let there = |xid: u32| owner(peers, xid).is_some_and(|at| {
+            let own = &peers[at].display;
+            own.embed.guests.contains_key(&xid) && own.tree.get(xid).is_ok()
+        });
+        let mirrors = &peers[i].display.embed.mirrors;
+        let (kept, gone): (Vec<u32>, Vec<u32>) = mirrors.iter().partition(|&&xid| there(xid));
+        let host = &mut *peers[i].display;
         host.dirty |= !gone.is_empty();
         for xid in gone {
             host.tree.remove(xid);
         }
         host.embed.mirrors = kept;
     }
-    for i in 0..clients.len() {
-        let (before, rest) = clients.split_at_mut(i);
-        let Some((client, after)) = rest.split_first_mut() else { return };
-        let Some(fd) = client.socket.as_ref().map(|s| s.0) else { continue };
-        SEQUENCE.store(client.sequence, Ordering::Relaxed);
-        // The server poll retires a client that has gone.
-        let _ = client.display.follow_parents(fd, client.sequence, before, after);
-        let _ = client.display.report_watched(fd, before, after);
+}
+
+/// True if a window went with its parent. A client that has gone does not get
+/// its events, the server poll retires it.
+fn follow_parents(peers: &mut [Peer], me: usize) -> bool {
+    let mut lost = false;
+    for (xid, mut guest) in core::mem::take(&mut peers[me].display.embed.guests) {
+        let Some(own) = place(&peers[me].display.tree, xid) else { continue };
+        let host = owner(peers, guest.parent).filter(|&i| peers[i].display.tree.get(xid).is_ok());
+        let Some(host) = host else {
+            lost = true;
+            let (fd, sequence) = (peers[me].fd.unwrap_or(u32::MAX), peers[me].sequence);
+            let mut destroy = [4, 0, 2, 0, 0, 0, 0, 0];
+            put32(&mut destroy, 4, xid);
+            let _ = peers[me].display.request(fd, &destroy, None, (fd, sequence), (&mut [], &mut []));
+            continue;
+        };
+        let host = &mut *peers[host].display;
+        host.dirty |= host.tree.follow(xid, (own.x, own.y, own.mapped));
+        let viewable = map_state(&host.tree, xid) == 2;
+        let size = (own.w, own.h);
+        let appeared = viewable && (!guest.viewable || size != guest.size);
+        (guest.viewable, guest.size) = (viewable, size);
+        guest.stale |= appeared;
+        let own = &mut peers[me];
+        own.display.embed.guests.insert(xid, guest);
+        if let Some(fd) = own.fd.filter(|_| appeared) {
+            let _ = own.display.expose_guest(fd, xid);
+        }
+    }
+    lost
+}
+
+fn report_watched(peers: &mut [Peer], me: usize) {
+    for (xid, (events, old)) in core::mem::take(&mut peers[me].display.embed.watched) {
+        let new = owner(peers, xid).and_then(|i| place(&peers[i].display.tree, xid));
+        if let Some(new) = new {
+            peers[me].display.embed.watched.insert(xid, (events, new));
+        }
+        let Some(fd) = peers[me].fd.filter(|_| events & STRUCTURE != 0 && new != Some(old)) else { continue };
+        let notify = |kind| {
+            let mut event = packet(kind);
+            put32(&mut event, 4, xid);
+            put32(&mut event, 8, xid);
+            event
+        };
+        let Some(new) = new else {
+            let _ = send(fd, &notify(17));
+            continue;
+        };
+        if (Place { mapped: old.mapped, ..new }) != old {
+            let mut event = notify(22);
+            for (at, value) in [(16, new.x as u16), (18, new.y as u16), (20, new.w), (22, new.h)] {
+                put16(&mut event, at, value);
+            }
+            let _ = send(fd, &event);
+        }
+        if new.mapped != old.mapped {
+            let _ = send(fd, &notify(if new.mapped { 19 } else { 18 }));
+        }
     }
 }
 
 /// Bring new pictures into the windows of the others.
 pub(super) fn show(clients: &mut [Connection]) {
-    for i in 0..clients.len() {
-        let (before, rest) = clients.split_at_mut(i);
-        let Some((client, after)) = rest.split_first_mut() else { return };
-        let own = &mut client.display;
-        // Wait for the rest of a picture that comes in strips.
-        let partial = own.image_start.is_some_and(|start| sys::uptime_ms().wrapping_sub(start) < 12);
-        for (&xid, guest) in &mut own.embed.guests {
-            guest.stale |= own.dirty;
-            if !guest.stale || partial {
-                continue;
-            }
-            let Some(host) = display_of(before, after, guest.parent) else { continue };
-            if map_state(&host.tree, xid) == 2 {
-                host.tree.reflect(xid, &mut own.tree, &mut own.pixels);
-                host.dirty = true;
-                guest.stale = false;
-            }
+    if clients.iter().all(|c| c.display.embed.guests.is_empty()) {
+        return;
+    }
+    let mut peers: Vec<Peer> = clients.iter_mut().map(Peer::of).collect();
+    for peer in &mut peers {
+        let dirty = peer.display.dirty;
+        peer.display.embed.guests.values_mut().for_each(|guest| guest.stale |= dirty);
+    }
+    // A picture can go on through several connections.
+    for _ in 0..DEEPEST {
+        let mut again = false;
+        for i in 0..peers.len() {
+            again |= show_guests(&mut peers, i);
+        }
+        if !again {
+            break;
         }
     }
 }
 
-impl Display {
-    fn follow_parents(&mut self, fd: u32, seq: u16, before: &mut [Connection], after: &mut [Connection]) -> Result<()> {
-        for (xid, mut guest) in core::mem::take(&mut self.embed.guests) {
-            let Some(own) = place(&self.tree, xid) else { continue };
-            let host = display_of(before, after, guest.parent).filter(|d| d.tree.get(xid).is_ok());
-            let Some(host) = host else {
-                // The parent took it along.
-                let mut destroy = [4, 0, 2, 0, 0, 0, 0, 0];
-                put32(&mut destroy, 4, xid);
-                self.request(fd, &destroy, None, (fd, seq), (&mut [], &mut []))?;
-                continue;
-            };
-            host.dirty |= host.tree.follow(xid, (own.x, own.y, own.mapped));
-            let viewable = map_state(&host.tree, xid) == 2;
-            let size = (own.w, own.h);
-            let appeared = viewable && (!guest.viewable || size != guest.size);
-            (guest.viewable, guest.size) = (viewable, size);
-            guest.stale |= appeared;
-            self.embed.guests.insert(xid, guest);
-            if appeared {
-                self.expose_guest(fd, xid)?;
-            }
+fn show_guests(peers: &mut [Peer], me: usize) -> bool {
+    // Wait for the rest of a picture that comes in strips.
+    if peers[me].display.image_start.is_some_and(|start| sys::uptime_ms().wrapping_sub(start) < 12) {
+        return false;
+    }
+    let stale = peers[me].display.embed.guests.iter().filter(|(_, guest)| guest.stale);
+    let stale: Vec<(u32, u32)> = stale.map(|(&xid, guest)| (xid, guest.parent)).collect();
+    let mut shown = false;
+    for (xid, parent) in stale {
+        let Some(host) = owner(peers, parent) else { continue };
+        let Ok([own, host]) = peers.get_disjoint_mut([me, host]) else { continue };
+        let (own, host) = (&mut *own.display, &mut *host.display);
+        if map_state(&host.tree, xid) != 2 || !host.tree.reflect(xid, &mut own.tree, &mut own.pixels) {
+            continue;
         }
-        Ok(())
+        host.dirty = true;
+        host.embed.guests.values_mut().for_each(|guest| guest.stale = true);
+        if let Some(guest) = own.embed.guests.get_mut(&xid) {
+            guest.stale = false;
+        }
+        shown = true;
+    }
+    shown
+}
+
+impl Display {
+    /// ReparentWindow into a window of another connection, in the own tree:
+    /// there it has no parent now. True if it was mapped and has to be again.
+    fn leave_for(&mut self, fd: u32, sequence: u16, b: &[u8]) -> Result<bool> {
+        let xid = id(b, 4);
+        let mapped = self.tree.get(xid)?.mapped;
+        if mapped {
+            let mut unmap = [10, 0, 2, 0, 0, 0, 0, 0];
+            put32(&mut unmap, 4, xid);
+            self.window_event(fd, &unmap, fd, sequence)?;
+        }
+        let mut leave = b.to_vec();
+        put32(&mut leave, 8, ROOT);
+        match protocol::reparent(&mut self.tree, &leave, self.root_events, sequence) {
+            Ok(events) => for mut event in events {
+                event[12..16].copy_from_slice(&b[8..12]);
+                send(fd, &event)?;
+            },
+            Err((code, value)) => send(fd, &error(sequence, code, 7, value))?,
+        }
+        Ok(mapped)
     }
 
     fn expose_guest(&self, fd: u32, xid: u32) -> Result<()> {
@@ -189,39 +380,6 @@ impl Display {
                 put16(&mut event, 12, s.w);
                 put16(&mut event, 14, s.h);
                 send(fd, &event)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn report_watched(&mut self, fd: u32, before: &mut [Connection], after: &mut [Connection]) -> Result<()> {
-        for (xid, (events, old)) in core::mem::take(&mut self.embed.watched) {
-            let new = display_of(before, after, xid).and_then(|d| place(&d.tree, xid));
-            if let Some(new) = new {
-                self.embed.watched.insert(xid, (events, new));
-            }
-            if events & STRUCTURE == 0 || new == Some(old) {
-                continue;
-            }
-            let notify = |kind| {
-                let mut event = packet(kind);
-                put32(&mut event, 4, xid);
-                put32(&mut event, 8, xid);
-                event
-            };
-            let Some(new) = new else {
-                send(fd, &notify(17))?;
-                continue;
-            };
-            if (Place { mapped: old.mapped, ..new }) != old {
-                let mut event = notify(22);
-                for (at, value) in [(16, new.x as u16), (18, new.y as u16), (20, new.w), (22, new.h)] {
-                    put16(&mut event, at, value);
-                }
-                send(fd, &event)?;
-            }
-            if new.mapped != old.mapped {
-                send(fd, &notify(if new.mapped { 19 } else { 18 }))?;
             }
         }
         Ok(())

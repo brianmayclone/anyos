@@ -132,7 +132,7 @@ copies. So LXE evens out the differences to a Linux disk itself.
   `bin/lxegui/src/x11/`. Windows that are not rectangular (SHAPE) show the desktop
   where they are cut out, if they have no frame of anyOS. Each connection has its own
   tree of windows. If a program puts a window into the window of another connection, as
-  mpv does in a player, `embed.rs` keeps a mirror of it in the tree of the parent.
+  mpv and VLC do for a film, `embed.rs` keeps a mirror of it in the tree of the parent.
   Only programs of the same user may connect. Containers without root, such as
   Bubblewrap, Flatpak and Podman, count as the user who started them, whatever number
   they show inside. A program that runs in a container under a further mapped number
