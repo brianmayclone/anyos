@@ -1612,6 +1612,9 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
             return (revents, 0, reads);
         }
         crate::fs::fd_table::FdKind::PtySlave { pty_id } => {
+            if crate::ipc::pty::slave_terminal(pty_id).is_none() {
+                return (POLLERR | POLLHUP | (events & (POLLIN | POLLOUT)), 0, 0);
+            }
             let mut revents = 0;
             if (events & POLLIN) != 0 && crate::ipc::pty::readable(pty_id) {
                 revents |= POLLIN;
@@ -2072,7 +2075,8 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
 }
 
 pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
-    require_tty(fd).is_ok()
+    // A hangup changes terminal operations, but not the file type.
+    matches!(require_tty(fd), Ok(()) | Err(EIO))
 }
 
 /// A terminal probe on an open pipe must distinguish it from a closed fd.
@@ -2081,7 +2085,11 @@ fn require_tty(fd: u32) -> Result<(), i32> {
     let entry = crate::task::scheduler::current_fd_get(fd).ok_or(EBADF)?;
     match entry.kind {
         FdKind::None | FdKind::LinuxPath { .. } => Err(EBADF),
-        FdKind::PtySlave { pty_id } if crate::ipc::pty::is_terminal(pty_id) => Ok(()),
+        FdKind::PtySlave { pty_id } => match crate::ipc::pty::slave_terminal(pty_id) {
+            Some(true) => Ok(()),
+            Some(false) => Err(ENOTTY),
+            None => Err(EIO),
+        },
         FdKind::UnixPty { .. } => Ok(()),
         FdKind::Tty if !crate::task::scheduler::current_tty_is_stream() => Ok(()),
         _ => Err(ENOTTY),

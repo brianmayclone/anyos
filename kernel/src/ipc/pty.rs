@@ -198,6 +198,20 @@ pub fn has_window(id: u32) -> bool {
     PTYS.lock().iter().any(|pty| pty.id == id && pty.dynamic.is_none() && !pty.unshown && !pty.closed)
 }
 
+/// A slave descriptor can outlive its native terminal. None means that the
+/// window closed, even if the terminal has since been removed from PTYS.
+/// HIDDEN is a permanent sink and never had a window.
+pub fn slave_terminal(id: u32) -> Option<bool> {
+    if id == HIDDEN {
+        return Some(true);
+    }
+    match PTYS.lock().iter().find(|pty| pty.id == id) {
+        Some(pty) if pty.unshown => Some(false),
+        Some(pty) if !pty.closed => Some(true),
+        _ => None,
+    }
+}
+
 /// Standard descriptors for a program in this terminal.
 pub fn stdio(id: u32) -> [crate::fs::fd_table::FdKind; 3] {
     use crate::fs::fd_table::FdKind;
