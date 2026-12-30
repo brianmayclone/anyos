@@ -6,6 +6,7 @@ Run directly for a host-only check. No input disk or guest is needed.
 """
 from contextlib import contextmanager
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -37,8 +38,19 @@ def media():
 def partial_copy(image):
     # The source already contains one marker in every sector. Do not follow
     # either FAT while the guest is writing or after an unclean removal.
-    count = image.read_bytes().count(OLD) - SECTORS
-    return 0 < count < SECTORS
+    data = image.read_bytes()
+    source = payload(OLD)
+    start = data.find(source)
+    if start < 0 or start % 512:
+        return False
+    # This fresh image has contiguous free space. Demand a second aligned
+    # run matching a strict prefix, including the sector numbers and padding.
+    copies = [m.start() for m in re.finditer(OLD, data)
+              if not start <= m.start() < start + len(source)]
+    if not 0 < len(copies) < SECTORS or copies[0] % 512:
+        return False
+    size = len(copies) * 512
+    return data[copies[0]:copies[0] + size] == source[:size]
 
 
 def check_replacement(image):
@@ -68,6 +80,21 @@ def host_check():
         add(old, "COPY.BIN", payload(OLD)[:65536])
         if not partial_copy(old):
             raise RuntimeError("partial copy missed")
+        # These changes leave the total marker count unchanged.
+        start = old.read_bytes().rindex(OLD)
+        original = payload(OLD)[65536 - 512:65536]
+        with old.open("r+b", buffering=0) as disk:
+            for fault, sector in [
+                ("duplicate", payload(OLD)[:512]),
+                ("out of order", payload(OLD)[65536:65536 + 512]),
+                ("corrupt", original[:-1] + b"x"),
+            ]:
+                disk.seek(start)
+                disk.write(sector)
+                if partial_copy(old):
+                    raise RuntimeError(f"{fault} sector accepted")
+            disk.seek(start)
+            disk.write(original)
         add(old, "REST.BIN", payload(OLD)[65536:])
         if partial_copy(old):
             raise RuntimeError("complete payload counted as partial")
@@ -80,7 +107,7 @@ def host_check():
         expect_rejection(new, "old data on replacement")
     if old.exists() or new.exists():
         raise RuntimeError("temporary media left behind")
-    print("PASS synthetic partial copy, replacement and late sector detection")
+    print("PASS partial copy, duplicate, order, corruption, replacement and late sector checks")
 
 
 if __name__ == "__main__":

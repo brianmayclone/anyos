@@ -3278,7 +3278,7 @@ Boot and report keyboards, mice and selected descriptor-based pointers. The shar
 <a id="driver-usb-storage"></a>
 ### USB Mass Storage
 
-Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks synthetic FAT16 copy progress and detects stale sectors on replacement media. Unplug during writes remains unverified (#1034).
+Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk prevents suspend to RAM. The computer uses its lighter sleep then. A host-only fixture checks a contiguous, sector-aligned FAT16 payload prefix byte for byte, rejects duplicate, out-of-order or damaged sectors and detects stale markers on replacement media. Unplug during writes remains unverified (#1034).
 
 - **Class codes** `08:02:50`, `08:06:50`
 - **License** MIT
