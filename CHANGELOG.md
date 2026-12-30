@@ -34,6 +34,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Windows programs
 
 - 32-bit programs can open task dialogs with progress bars and popup menus. Citrix Workspace setup now displays its prerequisites window.
+- GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
 
 - Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
 - A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
