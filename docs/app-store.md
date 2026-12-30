@@ -537,8 +537,16 @@ On clean base `c474777bdd97`, the original catalog rejected the complete
 from `be81d8e33e23`, the same base installed LibreOffice 26.8.4.1.
 The Store marked the macOS edition as installed and offered Open.
 With `--open-app`, Open displayed the LibreOffice Start Center with
-Writer, Calc and Impress choices. No document was opened. This check
-did not cover an existing Linux installation.
+Writer, Calc and Impress choices. At 1024×768 the logo overlapped the
+next choice below Impress ([#3025](https://github.com/brianmayclone/anyos/issues/3025)).
+
+To repeat the separate Writer check in the same guest, choose Writer
+Document, dismiss the welcome dialog with Escape and type
+`Hello anyOS 2 + 2 = 4.` on the page. Press Ctrl+S and accept the
+default name in Documents. Writer showed seven words and 22 characters
+before and after saving. The guest logged a completed 8,615-byte write
+to `Untitled 1.odt`. This run did not reopen the file or test an
+existing Linux installation.
 
 The Claude progress check uses a fresh image without a preinstalled LXE
 runtime. It checks for a visible progress bar, launches Terminal from the
