@@ -196,6 +196,16 @@ def started_tid(log, start, name):
     return int(matches[0])
 
 
+def wait_used(guest, log, start, name):
+    marker = rb"T([1-9][0-9]*) USED it\r?\n"
+    report = guest.wait(marker, 15)
+    tid = started_tid(log, start, name)
+    match = re.search(marker + rb"\Z", report)
+    if not match or int(match[1]) != tid:
+        raise RuntimeError(f"expected device use by {name} T{tid}, got {report[-40:]!r}")
+    return tid
+
+
 def ended_one(guest, name, tid):
     output = guest.command(f"killall -v {name}")
     replies = [line for line in output.splitlines()
@@ -225,13 +235,12 @@ def rounds(args, guest, log, name, mouse):
             permit(guest, log, mouse)
         begin = time.monotonic()
         try:
-            guest.wait(rb"USED it", 15)
+            tid = wait_used(guest, log, start, name)
         except TimeoutError:
             if not n:
                 raise RuntimeError("the device did not work to begin with") from None
             print(f"FAIL round {n}: not usable any more, refused {log.read_bytes().count(b'NOT POSSIBLE')} times")
             return False
-        tid = started_tid(log, start, name)
         print(f"round {n}: T{tid} used after {time.monotonic() - begin:.1f} s", flush=True)
         # So that it is in the middle of the next one
         time.sleep(1 + SLOW / 3)
@@ -363,7 +372,7 @@ def exercise(args, work, media):
             guest.start_preview()
             guest.login(False)
             if args.stall_printer:
-                guest.wait(rb"USED it", 15)
+                wait_used(guest, log, 0, name)
                 wire.device.check_recovery()
             if args.device == "camera":
                 with pointer(guest, f"{tmp}/qmp") as mouse:

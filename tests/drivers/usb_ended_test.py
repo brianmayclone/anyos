@@ -126,6 +126,7 @@ class InterruptionTest(unittest.TestCase):
             with self.subTest(result=result):
                 guest = Mock(log=self.log)
                 guest.enter.side_effect = lambda _: self.append(DD_START)
+                guest.wait.return_value = b"T42 USED it\n"
                 guest.command.side_effect = [result] * 2
                 with self.assertRaises(RuntimeError):
                     usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None)
@@ -135,6 +136,7 @@ class InterruptionTest(unittest.TestCase):
 
     def test_missing_process_is_bounded(self):
         guest = Mock()
+        guest.wait.return_value = b"T42 USED it\n"
         guest.command.side_effect = [b"No process found: spoold\n"] * 5
         with self.assertRaisesRegex(RuntimeError, "spoold"):
             usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None)
@@ -143,11 +145,30 @@ class InterruptionTest(unittest.TestCase):
 
     def test_retry_after_mistyped_name(self):
         guest = Mock()
+        guest.wait.side_effect = [b"T42 USED it\n", b"T43 USED it\r\n"]
         guest.command.side_effect = [b"No process found: spooold\n",
                                      b"output\nKilled spoold (tid 42)\r\n"]
         guest.enter.side_effect = lambda _: self.append(b"spawn: '/System/bin/spoold' -> T43 (flat)\n")
         self.assertTrue(usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None))
         guest.enter.assert_called_once_with("/System/bin/spoold &")
+
+    def test_previous_printer_cannot_confirm_last_restart(self):
+        guest = Mock()
+        guest.wait.return_value = b"T42 USED it\n"
+        guest.command.return_value = b"Killed spoold (tid 42)\n"
+        guest.enter.side_effect = lambda _: self.append(b"spawn: '/System/bin/spoold' -> T43 (flat)\n")
+        with self.assertRaisesRegex(RuntimeError, "device use by spoold T43"):
+            usb_ended.rounds(Mock(rounds=1), guest, self.log, "spoold", None)
+
+    def test_camera_success_requires_exact_tid(self):
+        self.append(b"spawn: '/System/bin/latecam' -> T43 (flat)\n")
+        guest = Mock()
+        for result in (b"USED it\n", b"T430 USED it\n", b"T43 USED it extra\n"):
+            guest.wait.return_value = result
+            with self.subTest(result=result), self.assertRaisesRegex(RuntimeError, "latecam T43"):
+                usb_ended.wait_used(guest, self.log, 0, "latecam")
+        guest.wait.return_value = b"output\nT43 USED it\n"
+        self.assertEqual(usb_ended.wait_used(guest, self.log, 0, "latecam"), 43)
 
     def test_no_empty_runs(self):
         for count in ("0", "-1"):

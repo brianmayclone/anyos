@@ -24,6 +24,18 @@ static void say(const char *text) {
     call(SYS_WRITE, 1, (uintptr_t)text, n, 0);
 }
 
+/* Emit the entire success record in one write, including the caller's TID. */
+static void used(uint32_t tid) {
+    char line[] = "T0000000000 USED it\n";
+    unsigned pos = 11;
+    do {
+        line[--pos] = '0' + tid % 10;
+        tid /= 10;
+    } while (tid);
+    line[--pos] = 'T';
+    say(line + pos);
+}
+
 #ifndef PRINTER
 static int even(const uint8_t *data, uint32_t size) {
     for (uint32_t i = 1; i < size; i++)
@@ -35,12 +47,16 @@ static int even(const uint8_t *data, uint32_t size) {
 
 __attribute__((noreturn, used)) static void start(void) {
     static uint8_t block[4096];
+    const uint32_t tid = call(SYS_GETPID, 0, 0, 0, 0);
 #ifdef PRINTER
     for (uint8_t n = 1;; n++) {
         for (uint32_t i = 0; i < sizeof block; i++)
             block[i] = n;
         uint32_t sent = call(SYS_PRINT_RPC, 8, PRINTER, (uintptr_t)block, sizeof block);
-        say(sent == sizeof block ? "USED it\n" : "NOT POSSIBLE\n");
+        if (sent == sizeof block)
+            used(tid);
+        else
+            say("NOT POSSIBLE\n");
         call(SYS_SLEEP, 20, 0, 0, 0);
     }
 #else
@@ -54,8 +70,12 @@ __attribute__((noreturn, used)) static void start(void) {
             call(SYS_SLEEP, 20, 0, 0, 0);
         while (n != UINT32_MAX) {
             n = call(CAMERA, 2, (uintptr_t)block, sizeof block, 0);
-            if (n == sizeof block)
-                say(even(block, n) ? "USED it\n" : "DAMAGED\n");
+            if (n == sizeof block) {
+                if (even(block, n))
+                    used(tid);
+                else
+                    say("DAMAGED\n");
+            }
         }
         say("NOT POSSIBLE\n");
     }
