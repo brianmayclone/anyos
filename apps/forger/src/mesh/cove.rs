@@ -225,3 +225,65 @@ pub(super) fn blossoms(out: &mut Vec<f32>, corners: [(V3, V3); 4], seed: u32) {
         super::flowers::star(out, at, [u, cross(up, u), up], unit(own, 4) * 6.0, (5, long, long * 1.1, 0.35), tile);
     }
 }
+
+/// Only the leaves around the fixed trunk. Each chunk grows its own
+/// exposed twigs, even if the chunk containing the bench is unloaded.
+pub(super) fn old_crown(world: &super::World, [x, y, z]: Cell) -> bool {
+    let Some(place) = world.lines.cove() else { return false };
+    let [tx, ty, tz] = place.tree();
+    (x - tx).abs() <= 8 && (z - tz).abs() <= 8 && (2..13).contains(&(y - ty))
+}
+
+/// Use the rounded leaf surface for the direction of each shoot. A folded
+/// core set back from the tips casts shade on the seat, with gaps for light.
+pub(super) fn shoots(
+    out: &mut Vec<f32>, cards: &mut super::foliage::Sprays, corners: [(V3, V3, f32); 4],
+    seed: u32, bloom: bool, far: bool,
+) {
+    use super::foliage;
+    let centre = scale(corners.iter().fold([0.; 3], |p, c| add(p, c.0)), 0.25);
+    let n = normalize(corners.iter().fold([0.; 3], |p, c| add(p, c.1)));
+    let light = corners.iter().map(|c| c.2).sum::<f32>() * 0.25;
+    let u = normalize(cross(n, if n[1].abs() < 0.9 { [0., 1., 0.] } else { [1., 0., 0.] }));
+    let v = cross(n, u);
+    let root = sub(centre, scale(n, 0.58));
+    for i in 0..3 {
+        let own = hash(seed as i32, i, 723);
+        let (s, c) = sin_cos(unit(seed, 8) * 6.28 + i as f32 * 2.4);
+        let across = add(scale(u, -s), scale(v, c));
+        let axis = add(scale(n, 0.69 + unit(own, 8) * 0.44), scale(add(scale(u, c), scale(v, s)), 0.74));
+        if i < 2 {
+            let width = if far { 0.56 } else { 0.40 };
+            foliage::fold(out, root, scale(axis, 0.83), scale(across, width), LEAVES, light * if far { 0.88 } else { 0.63 });
+        }
+        if bloom && i == 0 && (seed >> 8) % 3 == 0 {
+            foliage::bloom(out, add(root, scale(axis, 0.83)), n, seed, far);
+        }
+        if !far && (i < 2 || !cfg!(target_family = "wasm")) {
+            let dst = if i < 2 { &mut cards.main } else { &mut cards.close };
+            foliage::spray(dst, root, axis, scale(across, 0.71), n, own, 0.64, light);
+        }
+    }
+}
+
+#[test]
+fn the_old_tree_keeps_its_shade_when_the_sprays_go() {
+    use super::{build_chunk_mesh, Kind, World, FLOATS_PER_VERTEX};
+    let mut world = World::with_land(1, crate::land::NEWEST);
+    world.settle(Some([13, 65, 9]), Default::default());
+    let [x, y, z] = world.lines.cove().unwrap().tree();
+    let [x, y, z] = [x, y, z].map(|i| i as usize);
+    let mut chunk = crate::world::Chunk::new();
+    chunk.set(x, y + 8, z, LEAVES);
+    world.chunks.insert((0, 0), chunk);
+    let mesh = build_chunk_mesh(&world, 0, 0);
+    let (from, count) = mesh.ranges.all(Kind::Terrain);
+    let core = &mesh.vertices[from as usize * FLOATS_PER_VERTEX..(from + count) as usize * FLOATS_PER_VERTEX];
+    assert!(core.chunks_exact(FLOATS_PER_VERTEX).any(|p| p[9] == block::translucency(LEAVES)));
+    assert!(mesh.ranges.all(Kind::Sprays).1 > 0);
+    // A clipped hedge outside the crown is still ordinary leaf geometry.
+    let chunk = world.chunks.get_mut(&(0, 0)).unwrap();
+    chunk.set(x, y + 8, z, AIR);
+    chunk.set(x, y, z, LEAVES);
+    assert_eq!(build_chunk_mesh(&world, 0, 0).ranges.all(Kind::Sprays).1, 0);
+}

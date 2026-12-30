@@ -445,7 +445,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     castle::build(world, cx, cz, far, &mut plants.trees);
     // Only solid branches and leaf clusters enter the opaque ray and
     // shadow meshes. Distant regions are rasterized exclusively.
-    let mut sprays = foliage::Sprays::default();
+    let mut sprays = plants.sprays;
     spruce::build(&mut plants.trees, &mut sprays, world, cx, cz, far);
     oak::build(&mut plants.trees, &mut sprays, world, cx, cz, far);
     if !far {

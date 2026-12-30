@@ -139,7 +139,7 @@ impl Far {
         if let Some(key) = next {
             let changes = world.changes([(key.0 * SIDE - 1) * 16, (key.1 * SIDE - 1) * 16], (SIDE + 2) * 16).collect();
             self.ordered = Some((key, stamp(world, key)));
-            worker::order(worker::Order { of: self.of, key, fine: fine(&key), changes });
+            worker::order(worker::Order { of: self.of, key, fine: fine(&key), blooming: world.blooming, changes });
         }
     }
 
@@ -197,7 +197,13 @@ impl Far {
 /// A number that differs once somebody has changed a region.
 fn stamp(world: &World, (rx, rz): (i32, i32)) -> u32 {
     let changes = world.changes([rx * REGION, rz * REGION], REGION);
-    changes.fold(0, |sum, ([x, y, z], id)| (sum ^ (x ^ y << 10 ^ z << 18) as u32 ^ id as u32).wrapping_mul(0x9E37_79B1).rotate_left(7))
+    // April only changes the meadow around the lake. Keep the rest of the
+    // horizon when the flowers come and go, including on a loaded save.
+    let blooming = world.blooming && world.lake().is_some_and(|[x, _, z]| {
+        let near = |p, r| p >= r * REGION - 26 && p < (r + 1) * REGION + 26;
+        near(x, rx) && near(z, rz)
+    });
+    changes.fold(u32::from(blooming), |sum, ([x, y, z], id)| (sum ^ (x ^ y << 10 ^ z << 18) as u32 ^ id as u32).wrapping_mul(0x9E37_79B1).rotate_left(7))
 }
 
 fn upload(vertices: &[f32]) -> u32 {

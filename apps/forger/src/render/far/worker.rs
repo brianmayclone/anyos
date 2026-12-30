@@ -15,6 +15,7 @@ pub struct Order {
     pub of: (u32, u8, Option<[i32; 3]>),
     pub key: (i32, i32),
     pub fine: bool,
+    pub blooming: bool,
     pub changes: Vec<([i32; 3], block::Id)>,
 }
 
@@ -101,6 +102,7 @@ fn run() {
             world = Some(fresh);
         }
         let Some(world) = &mut world else { continue };
+        world.blooming = order.blooming;
         let region = build(world, &order);
         while !DONE.free() {
             anyos_std::process::sleep(2);

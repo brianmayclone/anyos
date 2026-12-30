@@ -20,7 +20,7 @@ pub fn leaves(world: &World, cx: i32, cz: i32, rounds: usize) -> Vec<f32> {
             if !block::is_leaves(id) { continue; }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
             if (id == block::NEEDLES && super::spruce::grown(world, at))
-                || (id == block::LEAVES && super::oak::grown(world, at)) {
+                || (id == block::LEAVES && (super::oak::grown(world, at) || super::cove::old_crown(world, at))) {
                 continue;
             }
             for (face, (dx, dy, dz)) in FACE_DIRS.into_iter().enumerate() {
@@ -149,6 +149,53 @@ pub(super) fn fold(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block:
         let x = [0.5, 1., 0.5, 0., 0.5][i];
         let y = [0., 0.5, 1., 0.5, 0.5][i];
         push_vertex(out, points[i], (-(u + (s - u) * x), v + (t - v) * y), light, n, block::translucency(id));
+    }
+}
+
+/// A short flowering spur. Keep the same three heads on the branch in
+/// both meshes, but merge each cup of petals into one fleck at a distance.
+pub(super) fn bloom(out: &mut Vec<f32>, centre: V3, outward: V3, seed: u32, far: bool) {
+    let up = if outward[1].abs() > 0.9 { [1., 0., 0.] } else { [0., 1., 0.] };
+    let side = normalize(cross(outward, up));
+    let across = cross(outward, side);
+    let pink = (seed % 3) as i32;
+    for i in 0..3 {
+        let own = hash(seed as i32, i, 173);
+        let (s, c) = sin_cos(unit(seed, 8) * 6.28 + i as f32 * 2.094 + unit(own, 8) * 0.36);
+        let radial = add(scale(side, c), scale(across, s));
+        let n = normalize(add(outward, scale(radial, 0.42)));
+        let v = cross(outward, radial);
+        let u = cross(v, n);
+        let radius = 0.115 + 0.043 * unit(own, 16);
+        let middle = add(centre, scale(radial, radius * 0.93));
+        let tile = if i == pink { block::FOXGLOVE } else { textures::WOOL };
+        let draw = |out: &mut Vec<f32>, tile, points: &[(V3, f32)]| {
+            let (a, b, c, d) = textures::block_uv(tile);
+            for j in 2..points.len() {
+                for k in [0, j - 1, j] {
+                    let (p, light) = points[k];
+                    push_vertex(out, p, (-(a + c) * 0.5, (b + d) * 0.5), light, n, block::translucency(block::LEAVES));
+                }
+            }
+        };
+        let point = |angle: f32, r: f32, rise: f32| {
+            let (s, c) = sin_cos(angle);
+            add(middle, scale(add(add(scale(u, c * r), scale(v, s * r)), scale(n, rise)), radius))
+        };
+        if far {
+            draw(out, tile, &[(point(0., 1.15, 0.2), 1.14), (point(1.57, 1., 0.1), 1.),
+                (point(3.14, 1.12, 0.), 0.89), (point(4.71, 1., 0.1), 1.)]);
+            continue;
+        }
+        let turn = unit(own, 0) * 6.28;
+        for j in 0..5 {
+            let a = turn + j as f32 * core::f32::consts::TAU / 5.;
+            draw(out, tile, &[(middle, 0.72), (point(a - 0.64, 0.75, 0.18), 1.),
+                (point(a - 0.25, 1., 0.31), 1.18), (point(a + 0.25, 1., 0.31), 1.18),
+                (point(a + 0.64, 0.75, 0.18), 1.)]);
+        }
+        draw(out, textures::PETAL, &[(point(turn, 0.28, 0.10), 1.12),
+            (point(turn + 2.094, 0.28, 0.10), 1.), (point(turn + 4.189, 0.28, 0.10), 1.)]);
     }
 }
 

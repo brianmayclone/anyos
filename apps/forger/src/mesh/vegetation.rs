@@ -36,6 +36,7 @@ pub(super) struct Plants<'a> {
     far: bool,
     corners: Corners,
     pub trees: Vec<f32>,
+    pub sprays: super::foliage::Sprays,
     pub detail: Vec<f32>,
 }
 
@@ -62,7 +63,7 @@ impl<'a> Plants<'a> {
     }
 
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, corners: Corners::new(), trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, far, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -97,6 +98,14 @@ impl<'a> Plants<'a> {
             }
             block::NEEDLES if super::spruce::grown(world, [x, y, z]) => return None,
             block::LEAVES if super::oak::grown(world, [x, y, z]) => return None,
+            block::LEAVES if super::cove::old_crown(world, [x, y, z]) => {
+                let corners = crown_corners(world, &mut self.corners, [x, y, z], cell.face);
+                super::cove::shoots(
+                    &mut self.trees, &mut self.sprays, corners, hash(x, y * 6 + face as i32, z),
+                    world.in_flower(x, z), self.far,
+                );
+                return None;
+            }
             block::LEAVES | block::NEEDLES => {
                 crown(&mut self.trees, world, &mut self.corners, [x, y, z], cell);
                 if !self.far && world.in_flower(x, z) {
@@ -330,6 +339,20 @@ fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32,
     }
 }
 
+/// Open crowns expose the ends of the stem and the upper limbs. Use the
+/// same ring as the bark, with the winding facing up. Internal joints stay open.
+fn cap(out: &mut Vec<f32>, [x, y, z]: [f32; 3], radius: f32, sides: usize) {
+    let (u, v, s, t) = textures::block_uv(block::WOOD_LOG);
+    let step = RING.len() / sides;
+    for i in 1..sides - 1 {
+        for j in [0, i + 1, i] {
+            let [dx, dz] = RING[j * step];
+            let uv = (-(u + (dx + 1.) * 0.5 * (s - u)), v + (dz + 1.) * 0.5 * (t - v));
+            push_vertex(out, [x + dx * radius, y, z + dz * radius], uv, 0.98, [0., 1., 0.], 0.);
+        }
+    }
+}
+
 fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, ground: Option<block::Id>, far: bool) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
@@ -353,6 +376,8 @@ fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, gro
         };
         (center, radius)
     };
+    let (end, radius) = stem(top);
+    cap(out, end, radius, if far { 4 } else { 8 });
     if far {
         // One piece down into the slope, its branches hide in the crown.
         let ((a, r0), (b, r1)) = (stem(base), stem(top));
@@ -368,6 +393,7 @@ fn trunk(out: &mut Vec<f32>, [x, base, z]: [i32; 3], top: i32, spruce: bool, gro
         let (a, _) = stem(top - 3);
         let b = [cx + dx * 1.35, top as f32 - 1.28, cz + dz * 1.35];
         limb(out, a, b, 0.19, 0.075);
+        cap(out, b, 0.075, 8);
     }
     let Some(ground) = ground else {
         // Roots reach down the slope.

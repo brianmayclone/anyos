@@ -102,7 +102,7 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
     let origin = at.map(|a| a as f32 + 0.5);
     let hue = 0.69 + 0.31 * unit(seed, 12);
     let tone = 0.60 + 0.10 * unit(seed, 16);
-    let bloom = !far && world.in_flower(x, z);
+    let bloom = world.in_flower(x, z);
     // Rotate successive boughs away from one another. Each one forks
     // around its own centre rather than filling a shared spherical shell.
     for i in 0..15 {
@@ -141,6 +141,9 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
                     hue,
                 );
             }
+            if bloom {
+                foliage::bloom(out, add(fork, scale(radial, size * 0.92)), radial, hash(own as i32, 0, 147), true);
+            }
             continue;
         }
         for j in 0..5 {
@@ -157,8 +160,7 @@ fn canopy(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, at: [
                 let side = scale(normalize(cross(along, [0., 1., 0.1])), 0.20 * size);
                 foliage::fold(out, sub(root, scale(along, 0.18)), along, side, block::LEAVES, light * 0.57);
                 if bloom && j == 0 {
-                    let up = scale(normalize(cross(along, side)), 0.3);
-                    super::cove::blossoms(out, [side, up, scale(side, -1.), scale(up, -1.)].map(|d| (add(centre, d), outward)), twig);
+                    foliage::bloom(out, add(root, scale(along, 0.82)), outward, twig, false);
                 }
             }
             let count = if cfg!(target_family = "wasm") { 2 } else { 3 };
@@ -254,4 +256,40 @@ fn neighbouring_trunks_keep_their_own_crowns() {
     }
     world.set_block(8, 84, 8, block::AIR);
     assert_eq!(crown(&world, 8, 85, 8), None);
+}
+
+#[test]
+fn lakeside_oaks_flower_in_both_meshes() {
+    use crate::world::Chunk;
+    let mut world = World::with_land(1, crate::land::NEWEST);
+    let [x, _, z] = world.lines.cove().unwrap().pos;
+    // A trunk at a chunk centre behind the bench, towards the meadow.
+    let (cx, cz) = (x >> 4, (z - 12) >> 4);
+    let mut chunk = Chunk::new();
+    chunk.set(8, 79, 8, block::GRASS);
+    for y in 80..85 {
+        chunk.set(8, y, 8, block::WOOD_LOG);
+    }
+    for y in 85..=86 {
+        for x in 6..=10 {
+            for z in 6..=10 {
+                chunk.set(x, y, z, block::LEAVES);
+            }
+        }
+    }
+    world.chunks.insert((cx, cz), chunk);
+    let sizes = |world: &World| {
+        [false, true].map(|far| {
+            let mut out = Vec::new();
+            build(&mut out, &mut foliage::Sprays::default(), world, cx, cz, far);
+            assert!(!out.is_empty());
+            out.len()
+        })
+    };
+    let [near, far] = sizes(&world);
+    world.bloom_at_the_lake(true);
+    let [close, distant] = sizes(&world);
+    assert!(distant > far && close > near && distant - far < close - near);
+    world.bloom_at_the_lake(false);
+    assert_eq!(sizes(&world), [near, far]);
 }
