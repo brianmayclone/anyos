@@ -59,18 +59,75 @@ pub fn create(username: &str, password: &str, fullname: &str) -> Option<u16> {
 fn join_administrators(username: &str) -> Option<()> {
     let slot = GROUPS.lock().iter().position(|g| g.used && g.gid == ADMINISTRATORS)?;
     let mut group = GROUPS.lock()[slot].clone();
+    let count = keep_members(&mut group, |name| lookup_username(name).is_some());
+    copy_str_to_buf(username, group.members.get_mut(count)?);
+    group.member_count = count as u8 + 1;
+    put_group(slot, group).then_some(())
+}
+
+/// Take out the members that `keep` refuses. Returns how many are left.
+fn keep_members(group: &mut GroupEntry, keep: impl Fn(&str) -> bool) -> usize {
     let old = core::mem::replace(&mut group.members, GroupEntry::empty().members);
     let mut count = 0;
     for member in &old[..group.member_count as usize] {
-        let name = core::str::from_utf8(member.split(|b| *b == 0).next()?).ok()?;
-        if lookup_username(name).is_some() {
+        let name = member.split(|b| *b == 0).next().unwrap_or(&[]);
+        if core::str::from_utf8(name).is_ok_and(&keep) {
             group.members[count] = *member;
             count += 1;
         }
     }
-    copy_str_to_buf(username, group.members.get_mut(count)?);
-    group.member_count = count as u8 + 1;
-    put_group(slot, group).then_some(())
+    group.member_count = count as u8;
+    count
+}
+
+/// Groups hold names. A name without an account leaves all of them, so that
+/// the next account with it does not get the rights of the last one. The
+/// caller has the guard of `provision`.
+pub(super) fn leave_groups(username: &str) -> bool {
+    let listed = |group: &GroupEntry| {
+        let mut rest = group.clone();
+        group.used && keep_members(&mut rest, |name| name != username) != group.member_count as usize
+    };
+    loop {
+        let found = GROUPS.lock().iter().enumerate().find(|(_, g)| listed(g)).map(|(n, g)| (n, g.clone()));
+        let Some((slot, mut group)) = found else { return true };
+        keep_members(&mut group, |name| name != username);
+        if !put_group(slot, group) {
+            return false;
+        }
+    }
+}
+
+/// A group as older versions left it, with a name that may have no account
+#[cfg(feature = "kunit")]
+pub(crate) fn old_group(gid: u16, members: &[&str]) {
+    if let Some(group) = GROUPS.lock().iter_mut().find(|g| g.used && g.gid == gid) {
+        for (slot, name) in group.members.iter_mut().zip(members) {
+            copy_str_to_buf(name, slot);
+        }
+        group.member_count = members.len() as u8;
+    }
+}
+
+/// Older versions left the names of deleted accounts in the groups. Take them
+/// out at the start, unless not all accounts are known.
+pub(crate) fn leave_orphans() {
+    if USERS.lock().iter().all(|u| u.used) {
+        return;
+    }
+    let Some(_guard) = provision::begin() else { return };
+    loop {
+        let named = |member: &[u8; 32]| {
+            let name = member.split(|b| *b == 0).next().and_then(|n| core::str::from_utf8(n).ok());
+            name.filter(|n| lookup_username(n).is_none()).map(alloc::string::String::from)
+        };
+        let orphan = GROUPS.lock().iter().filter(|g| g.used)
+            .find_map(|g| g.members[..g.member_count as usize].iter().find_map(named));
+        let Some(name) = orphan else { return };
+        if !leave_groups(&name) {
+            return;
+        }
+    }
 }
 
 /// There must be no folder with this name. An empty one that belongs to no

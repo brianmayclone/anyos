@@ -159,6 +159,15 @@ fn create(ctx: &mut TestContext) {
 
     // Without the account its name must not keep the rights for somebody else.
     ctx.expect_true(users::remove_user(uid) && first::needed(), "removed");
+    let _ = users::add_group("kunit-o", 1779);
+    ctx.expect_true(users::add_user("kunit-o", "", 1779, 1779, "", "/"), "an account");
+    first::old_group(1779, &["gone", "kunit-o", "gone-2"]);
+    first::leave_orphans();
+    ctx.expect_true(text(GROUP).contains("kunit-o:1779:kunit-o\n"), "only names of accounts stay in the groups");
+    ctx.expect_true(users::remove_user(1779) && users::remove_group(1779), "cleaned up");
+    let again = users::add_user("eva", "secret", 1801, 1801, "Eva", "/Users/eva");
+    ctx.expect_true(again && !administrator(1801, 1801), "the next account with this name is no administrator");
+    ctx.expect_true(users::remove_user(1801) && first::needed(), "removed");
     // A folder with files belongs to somebody, and so does one that is open.
     for (name, inside, mode) in [("berta", "/Users/berta/letter", 0xF00), ("carl", "", 0xFFF)] {
         let home = alloc::format!("/Users/{name}");

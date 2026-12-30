@@ -214,6 +214,7 @@ pub fn init() {
         entry.used = true;
         groups[0] = entry;
     }
+    first::leave_orphans();
     windows_setup::find_other_owner();
     driver_visit::find_other_owner();
     linux_admin::find_other_owner();
@@ -413,6 +414,7 @@ pub fn add_user(
     if windows_setup::reserved(username, uid, gid) || driver_visit::reserved(username, uid, gid)
         || linux_admin::reserved(username, uid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
+    if lookup_username(username).is_none() && !first::leave_groups(username) { return false; }
     insert_user(username, password, uid, gid, fullname, homedir)
 }
 
@@ -452,7 +454,10 @@ pub fn remove_user(uid: u16) -> bool {
     }
     let slot = USERS.lock().iter().position(|u| u.used && u.uid == uid && !u.hash_str().starts_with("!directory"));
     let Some(slot) = slot.filter(|_| numbers::retire(uid)) else { return false };
-    put_user(slot, UserEntry::empty())
+    let name = USERS.lock()[slot].username;
+    let name = name.split(|b| *b == 0).next().and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("");
+    // The rights go first, in case the power fails in between.
+    first::leave_groups(name) && put_user(slot, UserEntry::empty())
 }
 
 /// Change a user's password. Returns true on success.
