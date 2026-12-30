@@ -1490,6 +1490,11 @@ fn move_installed(src: u64, dst: u64, replace: bool) -> Result<u64, u32> {
 
 /// MoveFileExW within the WXE drive. Reuse the same
 /// permission checks and durable replacement path as ReplaceFileW.
+///
+/// 2 instead of 1: nothing has happened, the caller has to copy the file. An
+/// approved installation takes over a file of the user like that. A renamed
+/// one would still belong to the user, who could change what the installation
+/// has already checked, also through a handle that is open.
 pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
     use crate::fs::vfs::{self, FsError};
     if flags & !1 == MOVE_INSTALLED {
@@ -1508,8 +1513,11 @@ pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
     if old == new {
         return Ok(1);
     }
+    let of_asker = st.uid >= 1000 && st.uid == crate::task::scheduler::current_asker()
+        && installer(crate::task::scheduler::current_thread_uid());
     match vfs::stat(&new) {
         Ok(_) if flags & 1 == 0 => return Err(183),
+        Ok(_) | Err(FsError::NotFound) if of_asker => return Ok(2),
         Ok(_) => return replace_file(dst, src, 0, (flags >> 3) & 1),
         Err(FsError::NotFound) => {}
         Err(e) => return Err(file_error(e)),

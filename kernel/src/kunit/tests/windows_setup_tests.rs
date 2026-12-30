@@ -16,6 +16,9 @@ pub static SUITE: TestSuite = TestSuite {
         #[cfg(target_arch = "x86_64")]
         TestCase { name: "volatile_keys", run: volatile_keys },
         TestCase { name: "own_private_folder", run: own_private_folder },
+        TestCase { name: "reads_for_asker", run: reads_for_asker },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "execution_level", run: execution_level },
     ],
 };
 
@@ -67,6 +70,38 @@ fn sandbox(ctx: &mut TestContext) {
     let own = Caller { uid: UID, member: true };
     ctx.expect_true(Restriction::NONE.permits_file(own, UID, 0xF00, 15), "its own files");
     ctx.expect_true(!Restriction::NONE.permits_file(own, 0, 0xF00, 1), "not those of root");
+}
+
+fn reads_for_asker(ctx: &mut TestContext) {
+    use crate::fs::permissions::reads_for_asker as reads;
+    ctx.expect_true(reads(UID, 1000, || 1000), "the setup program in a private folder of whoever has asked");
+    ctx.expect_true(!reads(UID, 1001, || 1000), "not the files of another user");
+    ctx.expect_true(!reads(UID, 0, || 0) && !reads(UID, 1000, || 0), "a service has nobody who asked");
+    ctx.expect_true(!reads(1001, 1000, || 1000), "no other account");
+    let asked = Limits { asker: 1000, ..Limits::NONE };
+    ctx.expect_true(asked.inherited().asker == 1000, "what the installation starts belongs to it");
+    ctx.expect_true(crate::task::scheduler::current_asker() == 0, "the kernel itself has none");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn execution_level(ctx: &mut TestContext) {
+    use crate::task::loader::windows_approval::{level, setup_name, Level};
+    for (xml, wanted) in [
+        (r#"<requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>"#, Level::Administrator),
+        ("<ms:requestedExecutionLevel\r\n uiAccess='false' level = 'highestAvailable' />", Level::Highest),
+        (r#"<requestedExecutionLevel level="asInvoker"/>"#, Level::Invoker),
+        (r#"<!-- <requestedExecutionLevel level="requireAdministrator"/> --><requestedExecutionLevel level="asInvoker"/>"#, Level::Invoker),
+        (r#"<!-- <requestedExecutionLevel level="requireAdministrator"/> -->"#, Level::Unknown),
+        (r#"<requestedExecutionLevel uiAccess="false"/><a level="requireAdministrator"/>"#, Level::Unknown),
+        ("<!-- requestedExecutionLevel", Level::Unknown),
+        ("requestedExecutionLevel level=", Level::Unknown),
+        ("", Level::Unknown),
+    ] {
+        ctx.expect_true(level(xml) == wanted, xml);
+    }
+    ctx.expect_true(setup_name("/Users/a/Downloads/MySetup.exe") && setup_name("/Users/a/INSTALL.EXE"), "old setup programs");
+    ctx.expect_true(!setup_name("/Users/a/Setup/game.exe"), "only the name of the file counts");
+    ctx.expect_true(!setup_name("/System/var/wxe/drive_c/Windows/System32/update.exe"), "none of the system");
 }
 
 fn acts_for_callers(ctx: &mut TestContext) {

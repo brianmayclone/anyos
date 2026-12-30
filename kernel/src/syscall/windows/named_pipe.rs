@@ -286,11 +286,15 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
     let required = required & !4;
     let mut error = 2u32;
     let space = security::Names::current();
+    // A setup program that has asked for an administrator talks to its approved
+    // part through a pipe of its own.
+    let asker = crate::task::scheduler::current_asker();
     let endpoint = {
         let list = SERVERS.lock();
         let mut found = None;
         for server in list.iter().filter_map(Weak::upgrade) {
-            if !space.finds(server.uid, server.shared) || key != server.name {
+            let known = space.finds(server.uid, server.shared) || asker != 0 && server.uid == asker;
+            if !known || key != server.name {
                 continue;
             }
             if !server.policy.permits_sync(server.uid, uid, gid, limits, logged_in, required) {
@@ -366,13 +370,15 @@ fn ready(path: u64, ms: u32) -> Result<u64, u32> {
     let space = security::Names::current();
     let places = [doorstep()];
     let sleeper = Sleeper::new(&places);
+    let asker = crate::task::scheduler::current_asker();
     loop {
         sleeper.look();
         let mut timeout = None;
         {
             let list = SERVERS.lock();
             for server in list.iter().filter_map(Weak::upgrade) {
-                if !space.finds(server.uid, server.shared) || key != server.name {
+                let known = space.finds(server.uid, server.shared) || asker != 0 && server.uid == asker;
+                if !known || key != server.name {
                     continue;
                 }
                 if server.channel.lock().listening {

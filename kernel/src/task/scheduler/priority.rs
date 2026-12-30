@@ -292,6 +292,16 @@ pub fn current_thread_is_root() -> bool {
     uid == 0 && limits.is_none()
 }
 
+/// Who asked for the approved installation that is running, or 0. A sandbox
+/// of it and a thread that acts for somebody have nobody.
+pub(crate) fn current_asker() -> u16 {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i])).map_or(0, |t| {
+        let whole = t.limits.process.is_none() && t.limits.current.is_none() && t.limits.home.is_none();
+        if whole && t.uid == crate::task::users::windows_setup::UID { t.limits.asker as u16 } else { 0 }
+    })
+}
+
 pub(crate) fn thread_limits(tid: u32) -> Option<Limits> {
     let guard = SCHEDULER.lock();
     guard.as_ref().and_then(|s| s.find_idx(tid).map(|i| s.threads[i].limits))

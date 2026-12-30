@@ -302,6 +302,7 @@ WxeLicenseStart=win32:license:start
 WxeMsiStart=win32:msi:start
 WxeHttpStart=win32:http:start
 WxeOpenPage=win32:page:open
+WxeElevate=win32:child:elevate
 WxeNetworkInfo=win32:net:info
 LocalAlloc=forward:wxegdi.dll!LocalAlloc
 LocalReAlloc=forward:wxegdi.dll!LocalReAlloc

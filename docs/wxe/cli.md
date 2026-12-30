@@ -36,6 +36,17 @@ checking software whose prerequisites vary by Windows build. The next
 ordinary launch uses 19045 (22H2), the last build of Windows 10. WXE also
 accepts 19041 and rejects other values before launching.
 
+An ordinary launch requests 19045. A launcher without permission to set
+variables can request the inherited build explicitly. If a parent set
+17763, pass `--compat-build 17763` to keep it. Missing and unrecognized
+values have the kernel default of 19045. Changing the build and passing explicit
+`--env` values require permission to set environment variables. WXE
+reports an error before starting the program if either change fails.
+When the launcher cannot list its full environment, Windows programs inherit
+the loader defaults and the `WXE_ENV_*` entries in the first 8192 bytes
+of the environment. The launcher
+then skips additional environment values from the registry.
+
 The selection changes the PEB build, Windows version APIs and the registry
 values `CurrentBuild` and `CurrentBuildNumber` in both Windows ABIs. Installed
 DLL files, the WXE system call ABI and the shared configuration stay unchanged.

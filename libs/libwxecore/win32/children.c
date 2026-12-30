@@ -462,6 +462,9 @@ static int launch(const void *app, const void *tail, const void *exact, const vo
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show);
 static u32 priority_class(uintptr_t handle, u32 wanted);
+// Only for launch(): start what an administrator has just agreed to.
+static const u32 BY_ADMINISTRATOR = 0x80000000u;
+static uint64_t start_approved(void);
 enum {
     NORMAL_CLASS = 0x20,
     IDLE_CLASS = 0x40,
@@ -761,13 +764,14 @@ static int launch(const void *app, const void *tail, const void *exact, const vo
     app = redirect_system(app, wide, system, 512);
 #endif
     SetLastError(0);
-    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256 | 0x80000)) ? (const void *)options : streams);
+    uint64_t spawned = flags & BY_ADMINISTRATOR ? start_approved()
+        : WxeSpawnChild(app, tail, mode, (mode & (22 | 256 | 0x80000)) ? (const void *)options : streams);
     u32 tid = (u32)spawned, refused = GetLastError();
     enter();
     if (!tid) {
         child->open = 0;
         leave();
-        SetLastError(refused == 367 || refused == 1816 ? refused : 2);
+        SetLastError(refused == 367 || refused == 1816 || refused == 740 || flags & BY_ADMINISTRATOR ? refused : 2);
         return 0;
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
@@ -936,8 +940,8 @@ static int shell_equal(const void *p, unsigned pos, int wide, const char *litera
     return !unit(p, pos, wide);
 }
 // "runas" starts a program with the rights of an administrator. A process
-// that has them already starts it directly, as on Windows. Nobody can be
-// asked for them here, so any other process is refused.
+// that has them already starts it directly, as on Windows. For any other one
+// somebody is asked, see elevate.h.
 int __stdcall OpenProcessToken(uintptr_t, u32, uintptr_t *);
 int __stdcall GetTokenInformation(uintptr_t, u32, void *, u32, u32 *);
 static int elevated(void) {
@@ -991,6 +995,8 @@ static int unsupported_options(ShellInfo *info, u32 options) {
 }
 #include "shell_shortcut.h"
 #include "shell_document.h"
+#include "elevate.h"
+static uint64_t start_approved(void) { return WxeElevate(3, NULL, 0); }
 static int execute(ShellInfo *info, int wide) {
     if (!info || info->size != sizeof *info) {
         SetLastError(87);
@@ -1008,11 +1014,11 @@ static int execute(ShellInfo *info, int wide) {
     // site. Bits without a documented meaning are ignored, as on Windows.
     u32 unknown = info->mask & (0x0b20003bu | (wide ? 0 : EXPAND_ENV));
     if (unknown) return unsupported_options(info, unknown);
+    int runas = 0;
     if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open")) {
         if (!shell_equal(info->verb, 0, wide, "runas"))
             return shell_error(info, 1155, 31);
-        if (!elevated())
-            return shell_error(info, 5, 5);
+        runas = !elevated();
     }
     const void *file = info->file, *dir = info->directory;
     u16 item[260];
@@ -1058,6 +1064,7 @@ static int execute(ShellInfo *info, int wide) {
         else name.narrow[n] = 0;
         file = &name;
     }
+    if (runas && !(n > 4 && shell_equal(file, n - 4, wide, ".lnk"))) return run_as(info, file, dir, wide);
     int page = open_page(file, n, wide);
     if (page > 0) {
         info->instance = 33;
@@ -1072,6 +1079,7 @@ static int execute(ShellInfo *info, int wide) {
     if (!launch(file, info->parameters, NULL, dir && unit(dir, 0, wide) ? dir : NULL,
                 NULL, NULL, &child, wide, 0, NULL, NULL, 512 | ((u32)info->show & 15) << 10)) {
         u32 err = GetLastError();
+        if (err == NEEDS_ADMINISTRATOR) return elevate(info, file, info->parameters, dir, wide);
         return shell_error(info, err, err == 2 ? 2 : 8);
     }
     dispatch_close(child.thread);

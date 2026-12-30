@@ -18,10 +18,15 @@ pub(super) struct Command {
     pub verb: &'static str,
     pub lines: Vec<String>,
     pub first: usize,
+    /// It does not run as root, but with the account of Windows installations.
+    pub windows: bool,
 }
 
 impl Command {
     pub(super) fn new(request: &anyos_std::authorization::Command, scale: u32) -> Self {
+        if request.windows() {
+            return Self::windows(request, scale);
+        }
         // sudo is only the way, not what runs.
         let direct = format!("{} {}", request.program, rest(&request.args));
         let line = if request.program == "/System/bin/sudo" { rest(&request.args) } else { direct.as_str() };
@@ -40,7 +45,26 @@ impl Command {
             text.push_str(&format!("\n{} {}", tr("Folder:", "Ordner:"), visible(&request.folder)));
         }
         let lines = wrap(&text, |line| width(13, line, scale) <= px(WIDTH, scale));
-        Self { account: request.account.clone(), app, purpose, verb, lines, first: 0 }
+        Self { account: request.account.clone(), app, purpose, verb, lines, first: 0, windows: false }
+    }
+
+    /// A Windows program that wants to change the computer. Nobody has checked
+    /// who made it, and what it says about that itself proves nothing.
+    fn windows(request: &anyos_std::authorization::Command, scale: u32) -> Self {
+        let mut text = format!("{}\n{}{}{}", tr("Publisher: not verified", "Herausgeber: nicht geprüft"),
+            visible(&request.program), if request.args.is_empty() { "" } else { " " }, visible(&request.args));
+        // Names in the arguments can count from there.
+        text.push_str(&format!("\n{} {}", tr("Folder:", "Ordner:"), visible(&request.folder)));
+        Self {
+            account: request.account.clone(),
+            app: tr("Windows Program", "Windows-Programm"),
+            // The program chooses its name, so that stands only in its path below.
+            purpose: tr("Allow changes to this computer?", "Änderungen am Computer erlauben?").into(),
+            verb: tr("Authorize", "Erlauben"),
+            lines: wrap(&text, |line| width(13, line, scale) <= px(WIDTH, scale)),
+            first: 0,
+            windows: true,
+        }
     }
 
     /// How a foreign program was started. None without arguments: then its name
@@ -51,7 +75,7 @@ impl Command {
         }
         let text = visible(&format!("{} {}", request.program, request.args));
         let lines = wrap(&text, |line| width(13, line, scale) <= px(WIDTH, scale));
-        Some(Self { account: String::new(), app: "", purpose: String::new(), verb: "", lines, first: 0 })
+        Some(Self { account: String::new(), app: "", purpose: String::new(), verb: "", lines, first: 0, windows: false })
     }
 
     pub(super) fn scroll(&mut self, step: i32) {

@@ -9,6 +9,9 @@ use super::*;
 use crate::task::{commands::Starter, loader::SpawnStdio};
 use alloc::{string::String, sync::Arc, vec::Vec};
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod windows;
+
 /// Never an action of `SYS_AUTHORIZE`: only the calls here ask for it.
 pub(super) const ELEVATE: u32 = 12;
 /// Too many wrong passwords
@@ -25,11 +28,15 @@ const PROGRAMS: [&str; 3] = ["/System/bin/sudo", "/System/bin/sysupdate", "/Syst
 const SUDO: &str = PROGRAMS[0];
 
 struct Command {
-    program: &'static str,
+    /// As the desktop shows it
+    program: String,
     args: String,
     folder: String,
     /// The foreign program that asks
     asker: Option<Arc<Starter>>,
+    /// Runs with the account of approved installations, not as root.
+    #[cfg(target_arch = "x86_64")]
+    windows: Option<windows::Program>,
 }
 
 /// The commands of open requests by their number
@@ -128,7 +135,8 @@ fn local() -> Option<Owner> {
 }
 
 /// SYS_RUN_AS_ADMIN: 1 asks, 2 tells the state, 3 starts the program and
-/// returns its TID, 4 withdraws the request. A thread has one at a time.
+/// returns its TID, 4 withdraws the request. A thread has one at a time. For
+/// Windows programs 5 asks and 6 tells whether one needs an administrator.
 pub fn sys_run_as_admin(op: u32, ptr: u64, len: u32) -> u32 {
     let Some(owner) = local() else { return if op == 3 { 0 } else { DENIED } };
     match op {
@@ -140,6 +148,12 @@ pub fn sys_run_as_admin(op: u32, ptr: u64, len: u32) -> u32 {
             ask(owner, owner.uid == 0, &text, core::str::from_utf8(&buf[..n]).unwrap_or(""), None)
         }
         2 => state(owner),
+        #[cfg(target_arch = "x86_64")]
+        5 | 6 => {
+            let Some(text) = copy_user_bytes(ptr, len as usize, MAX_TEXT) else { return DENIED };
+            let Some((path, args)) = core::str::from_utf8(&text).ok().and_then(|text| text.split_once('\0')) else { return DENIED };
+            if op == 5 { windows::request(path, args, "", None) } else { u32::from(windows::needed(path)) }
+        }
         3 => start(owner, crate::task::loader::SpawnStdio::of_caller, None).unwrap_or(0),
         4 => {
             take(owner, |_| true);
@@ -207,7 +221,16 @@ fn ask(owner: Owner, agreed: bool, text: &[u8], cwd: &str, asker: Option<&Arc<St
         }
         folder = cwd.into();
     }
-    let command = Arc::new(Command { program, args: args.into(), folder, asker: asker.cloned() });
+    enter(owner, agreed, Command {
+        program: program.into(), args: args.into(), folder, asker: asker.cloned(),
+        #[cfg(target_arch = "x86_64")]
+        windows: None,
+    })
+}
+
+/// Put the question of `owner` into the queue, in place of an older one.
+fn enter(owner: Owner, agreed: bool, command: Command) -> u32 {
+    let command = Arc::new(command);
     take(owner, |_| true);
     let mut q = QUEUE.lock();
     let (session, now) = (owner.session, monotonic_ms());
@@ -245,9 +268,13 @@ fn take(owner: Owner, wanted: impl Fn(&Request) -> bool) -> Option<Arc<Command>>
 fn start<H>(owner: Owner, streams: impl FnOnce() -> (SpawnStdio, H), files: Option<scheduler::InheritedFiles>) -> Option<u32> {
     let now = monotonic_ms();
     let command = take(owner, |r| r.state == ALLOWED && r.live(owner.session, now))?;
+    #[cfg(target_arch = "x86_64")]
+    if command.windows.is_some() {
+        return windows::launch(&command).map(|(tid, _)| tid);
+    }
     let (stdio, _held) = streams();
     let name = command.program.rsplit('/').next()?;
-    match crate::task::loader::load_as_root(command.program, name, &command.args, &command.folder, stdio, files) {
+    match crate::task::loader::load_as_root(&command.program, name, &command.args, &command.folder, stdio, files) {
         Ok(tid) => Some(tid),
         Err(e) => {
             crate::serial_println!("run as administrator: {} does not start: {}", command.program, e);
@@ -266,7 +293,11 @@ pub(super) fn shown(id: u32, owner: u16, ptr: u64) -> u32 {
     // Name and place in two lines
     let asker = command.asker.as_ref().map(|starter| starter.question()).unwrap_or_default();
     let mut text = Vec::new();
-    for part in [command.program, &command.args, &command.folder, account, &asker] {
+    let folder = command.folder.clone();
+    // The program is a Windows path then, so the folder is shown as one too.
+    #[cfg(target_arch = "x86_64")]
+    let folder = if command.windows.is_some() { crate::syscall::windows::windows_name(&folder) } else { folder };
+    for part in [command.program.as_str(), &command.args, &folder, account, &asker] {
         text.extend_from_slice(part.as_bytes());
         text.push(0);
     }
@@ -315,5 +346,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(!two && three && !other && !paused(nobody, monotonic_ms()), "the pause is that of one account and ends with the right one");
     ctx.expect_true(scope(ELEVATE) == 0 && dispatch(1, ELEVATE, 0) == 0, "the other calls do not know the action");
     ctx.expect_true(sys_run_as_admin(1, 0, 10) == DENIED && sys_run_as_admin(3, 0, 0) == 0, "nobody at the computer, no request");
+    #[cfg(target_arch = "x86_64")]
+    windows::test(ctx);
     ctx.expect_true(foreign().is_none() && foreign_state() == DENIED, "the same for foreign programs");
 }

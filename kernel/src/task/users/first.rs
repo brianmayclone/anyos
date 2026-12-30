@@ -26,10 +26,15 @@ pub(crate) fn fresh(marker: &[u8]) -> bool {
 /// Whether somebody else than root can sign in here and manage the computer.
 /// As long as this is false, root has to be on the login screen.
 pub fn administrator_exists() -> bool {
+    administrator().is_some()
+}
+
+/// The first of them, whose name the question for an administrator suggests.
+pub fn administrator() -> Option<u16> {
     let users: Vec<u16> = USERS.lock().iter()
         .filter(|u| u.used && u.uid >= 1000 && !u.hash_str().starts_with('!') && !u.hash_str().is_empty())
         .map(|u| u.uid).collect();
-    users.into_iter().any(|uid| lookup_gid_for_uid(uid) == ADMINISTRATORS || is_member(uid, ADMINISTRATORS))
+    users.into_iter().filter(|&uid| lookup_gid_for_uid(uid) == ADMINISTRATORS || is_member(uid, ADMINISTRATORS)).min()
 }
 
 /// Make the account. `passwd` is written last: before that there is no

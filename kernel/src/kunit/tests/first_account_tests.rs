@@ -155,6 +155,9 @@ fn create(ctx: &mut TestContext) {
     ctx.expect_true(home, "with a folder of its own");
     ctx.expect_true(uid > 1000, "the number of the attempt stays unused");
     ctx.expect_true(!first::needed() && first::administrator_exists(), "done");
+    let _ = users::add_user("adam", "secret", 1900, 1900, "", "/");
+    ctx.expect_true(first::administrator() == Some(uid), "a question suggests this account and no ordinary one");
+    ctx.expect_true(users::remove_user(1900), "removed");
     ctx.expect_true(first::create("adam", "secret", "Adam").is_none(), "only once");
 
     // Without the account its name must not keep the rights for somebody else.

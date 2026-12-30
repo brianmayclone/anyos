@@ -77,6 +77,36 @@ starts one command per change, so that the question says exactly what changes:
 any of them is different, so the model and size in the question are right. Accounts other than root get no preview by
 `fdisk`, because it reads the disk itself. The check then happens together with the change.
 
+## Windows programs that need an administrator
+
+A Windows program can want the rights of an administrator: its manifest says
+`requireAdministrator`, or `highestAvailable` for the account of an administrator, somebody
+starts it with the verb `runas`, or it is an old 32-bit setup program that only its name gives
+away. A package for all users is one as well. The question is the one of `sudo`, with the
+same accounts, passwords and pauses. No agreement is ERROR_CANCELLED (1223). CreateProcess
+does not ask, it fails with 740 as on Windows.
+
+The program does not run as root, but as `windows-setup`, see
+[Windows layer](wxe/architecture.md).
+
+| Topic | Rule |
+| --- | --- |
+| Who may ask | A program of the user at this computer with all rights of this user. No sandbox, service or thread that acts for somebody |
+| What starts | The image whose SHA-256 the kernel took before the question, compared with the bytes that the loader uses. Once per answer |
+| What the digest leaves out | What is attached behind the image, such as the archive of a setup program, and the libraries beside it. For a batch file or a package the image is `cmd.exe` or `msiexec.exe`. The user can still change these files after the answer |
+| What it gets | Program, arguments and folder. No handles, streams, jobs or variables of the caller, except its language and the settings of WXE (`WXE_...`). None of those may ever be a path |
+| Files of the user | It reads what belongs to whoever has asked, also in private folders. Apart from that it has the rights that everybody has there |
+| Files that it moves | A file of the user is copied and the old one deleted. A renamed one would still belong to the user, who could change what the installation has already checked |
+| The caller | Can wait for the program and read its exit code. It cannot end, open or debug it, or send it messages. The program can open a pipe that the caller offers |
+| End | Signing out ends the program and all that it has started. Services go on |
+
+The question says that the publisher is not verified. Nothing in that place can check a
+signature yet, and what a program claims about itself proves nothing.
+
+`wxe run`, and with it Finder and App Store, uses
+`anyos_std::authorization::run_windows_as_admin`. Windows programs reach the same code through
+`libs/libwxecore/win32/elevate.h`.
+
 ## The first account
 
 The installer writes `v2` to `/System/settings/introduction`. As long as no account from

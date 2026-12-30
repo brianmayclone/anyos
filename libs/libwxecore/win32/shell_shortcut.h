@@ -15,6 +15,7 @@ static int open_shortcut(ShellInfo *info, const void *file, int wide) {
     u32 length = 0;
     while (start->program[length]) ++length;
     ShellInfo next = {.size = sizeof next, .mask = info->mask & 0x40, .owner = info->owner, .file = start->program,
+                      .verb = info->verb && shell_equal(info->verb, 0, wide, "runas") ? L"runas" : NULL,
                       .parameters = start->arguments, .directory = *start->folder ? start->folder : NULL,
                       .show = start->show == 1 ? info->show : start->show};
     // A shortcut to a shortcut could lead to itself.

@@ -21,6 +21,8 @@ DISPATCH_IMPORT long __stdcall RegCreateKeyExW(uintptr_t, const u16 *, u32, u16 
 DISPATCH_IMPORT long __stdcall RegQueryValueExW(uintptr_t, const u16 *, u32 *, u32 *, void *, u32 *);
 DISPATCH_IMPORT long __stdcall RegSetValueExW(uintptr_t, const u16 *, u32, u32, const void *, u32);
 DISPATCH_IMPORT long __stdcall RegCloseKey(uintptr_t);
+DISPATCH_IMPORT int __stdcall CopyFileW(const u16 *, const u16 *, int);
+DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
 
 #ifdef _M_IX86
 static int move_now(const u16 *from, const u16 *to, u32 flags) {
@@ -114,7 +116,15 @@ static u32 delay(const u16 *from, const u16 *to, u32 flags) {
 }
 
 int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {
-    if (!(flags & DELAY)) return move_now(from, to, flags);
+    if (!(flags & DELAY)) {
+        const int moved = move_now(from, to, flags);
+        if (moved != 2) return moved;
+        // A file of the user becomes one of the approved installation. The
+        // move has worked when the copy is there, as between two drives.
+        if (!CopyFileW(from, to, !(flags & REPLACE))) return 0;
+        DeleteFileW(from);
+        return 1;
+    }
     u32 error = delay(from, to, flags);
     if (error) SetLastError(error);
     return !error;

@@ -152,6 +152,12 @@ pub struct Limits {
     /// A program of anyOS that a foreign one started with `aos`. It has the
     /// rights of an ordinary user and cannot become another one.
     pub command: bool,
+    /// The sign-in, with the user in the lower half, that asked for this approved
+    /// installation, 0 for all other programs. It
+    /// can read the files of this account and otherwise has the rights there
+    /// that everybody has, see `permissions::reads_for_asker`. What it starts
+    /// has the same, services have not.
+    pub asker: u32,
 }
 
 /// A number for one call that a server may act for
@@ -161,7 +167,7 @@ pub fn new_loan() -> u64 {
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false, local_only: false, command: false };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false, local_only: false, command: false, asker: 0 };
 
     /// Other limits for this thread. Whoever listens only locally goes on so.
     pub fn replace(&mut self, limits: Self) {
@@ -169,7 +175,7 @@ impl Limits {
     }
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false, local_only: self.local_only, command: self.command }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false, local_only: self.local_only, command: self.command, asker: self.asker }
     }
 
     /// What a token of this thread says. A service that acts for an ordinary user

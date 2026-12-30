@@ -34,6 +34,8 @@ mod crt;
 pub(crate) use crt::native_to_dos_path;
 mod files;
 pub(crate) mod places;
+#[cfg(target_arch = "x86_64")]
+mod elevate;
 mod event;
 pub(crate) mod waits;
 mod handles;
@@ -461,8 +463,14 @@ pub fn register_process(init: WxeProcessInit) {
 
 /// Handle of the calling PE32+ process to a child that has not started yet.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn open_child(pd: u64) -> u64 {
-    handles::open_child(pd)
+pub(crate) fn open_child(pd: u64, foreign: bool) -> u64 {
+    handles::open_child(pd, foreign)
+}
+
+/// How a Windows program names this file, for a question.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_name(path: &str) -> String {
+    crt::native_to_dos_path(path)
 }
 
 /// Place of a window inside a window of another process, for the compositor.
@@ -756,6 +764,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }),
         0x0301 => return scheduled_task_command(a1),
         0x0324 => return run_tool("wxe install-powershell"),
+        #[cfg(target_arch = "x86_64")]
+        ELEVATE => return elevate::dispatch(a1, a2, a3 as u32),
         AOS => {
             let folder = || {
                 let mut buf = [0u8; 512];
@@ -3392,6 +3402,8 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
 // scheduling and command parsing in the calling user's WXE process.
 /// `aos`, see `handlers::commands`
 const AOS: u32 = 0x0340;
+/// "runas", see `elevate`
+const ELEVATE: u32 = 0x0341;
 
 fn scheduled_task_command(tail: u64) -> u64 {
     let Some(line) = read_user_utf16_z(tail, 256) else { return 87 };
@@ -3455,6 +3467,17 @@ fn inherited_environment() -> Option<Vec<String>> {
     let entries: Vec<String> = core::str::from_utf8(&variables_of(current_process_pd()?)).ok()?
         .split_terminator('\0').map(String::from).collect();
     entries.iter().all(|entry| entry.trim_start_matches('=').contains('=')).then_some(entries)
+}
+
+/// The variables of an approved installation: those of the machine.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn environment_of_approved() -> Option<Vec<String>> {
+    use crate::task::loader;
+    let own = core::str::from_utf8(&variables_of(crate::task::scheduler::current_thread_page_directory()?.as_u64())).ok()?
+        .split_terminator('\0').filter(|entry| entry.contains('=')).map(String::from).collect();
+    let mut entries = loader::service_environment(own);
+    loader::windows_temp::ExecutionTemp::default().apply(&mut entries);
+    Some(entries)
 }
 
 /// All variables of a process as "NAME=value", each with a terminator.
@@ -3633,7 +3656,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
             (mode & 0x4000 != 0).then_some(
-                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }), service,
+                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }),
+            service.map(|ids| loader::windows_approval::Account { ids, approved: None }),
             mode & 0x40000 != 0)
     };
     #[cfg(not(target_arch = "x86_64"))]
@@ -3647,6 +3671,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             #[cfg(target_arch = "x86_64")]
             if e == loader::JOB_FULL {
                 write_user_u32(last_error_address(), 1816); // ERROR_NOT_ENOUGH_QUOTA
+            } else if e == loader::windows_approval::NEEDED {
+                write_user_u32(last_error_address(), 740); // ERROR_ELEVATION_REQUIRED
             }
             0
         }

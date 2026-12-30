@@ -595,9 +595,9 @@ executable by path, optionally keep its process handle and specify a
 working directory without changing the parent. The Unicode version
 can expand environment variables in the file and directory names. The
 guest probes exercise quoted arguments, mixed-case `open`, child exit
-status and handle ownership. The verb `runas` starts a program only if the
-caller already has administrator rights. File associations, a request for
-those rights, other verbs and URI launch are outside this subset.
+status and handle ownership. The verb `runas` asks for an administrator, see
+[Authorization](../authorization.md#windows-programs-that-need-an-administrator).
+Other verbs are outside this subset.
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. A trace of

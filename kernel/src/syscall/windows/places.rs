@@ -26,7 +26,10 @@ fn account_of(uid: u16) -> Option<Account> {
 }
 
 fn account() -> Option<Account> {
-    account_of(scheduler::current_thread_uid())
+    // An approved installation gets the paths of the user who has asked.
+    let uid = scheduler::current_thread_uid();
+    let asker = if uid == users::windows_setup::UID { scheduler::current_asker() } else { 0 };
+    account_of(if asker != 0 { asker } else { uid })
 }
 
 /// `C:\Users\NAME` for the processes of this account.
