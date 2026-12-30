@@ -107,14 +107,15 @@ CRT int64_t _mktime64(int *tm) {
         *_errno() = 22;
         return -1;
     }
-    int month = tm[4] % 12, year = tm[5] + tm[4] / 12 + 1900;
+    int month = tm[4] % 12;
+    int64_t year = (int64_t)tm[5] + tm[4] / 12 + 1900;
     if (month < 0) month += 12, year--;
     int64_t seconds = -1;
     if (year >= 1969 && year <= 3001) {
         static const u16 before[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-        int past = year - (month < 2);
-        int days = (year - 1970) * 365 + (past / 4 - past / 100 + past / 400) - 477 + before[month] + tm[3] - 1;
-        seconds = (int64_t)days * 86400 + (int64_t)tm[2] * 3600 + (int64_t)tm[1] * 60 + tm[0];
+        int past = (int)year - (month < 2);
+        int64_t days = (year - 1970) * 365 + (past / 4 - past / 100 + past / 400) - 477 + before[month] + tm[3] - 1;
+        seconds = days * 86400 + (int64_t)tm[2] * 3600 + (int64_t)tm[1] * 60 + tm[0];
     }
     if (seconds < 0 || _gmtime64_s(tm, &seconds)) {
         *_errno() = 22;
@@ -122,6 +123,7 @@ CRT int64_t _mktime64(int *tm) {
     }
     return seconds;
 }
+CRT int64_t _mkgmtime64(int *tm) { return _mktime64(tm); }
 CRT int mktime(int *tm) { // MSVCRT keeps a 32-bit time_t
     int64_t seconds = _mktime64(tm);
     return seconds > INT32_MAX ? -1 : (int)seconds;
