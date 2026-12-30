@@ -54,11 +54,13 @@ static int same(const W *a, const W *b) {
     return *a == *b;
 }
 static int body_is(H r, const char *want) {
-    U total = 0, n = 0;
-    while (InternetReadFile(r, text + total, 500 - total, &n) && n) total += n;
-    for (n = 0; want[n]; n++)
-        if (text[n] != want[n]) return 0;
-    return n == total;
+    for (;;) {
+        U n;
+        if (!InternetReadFile(r, text, sizeof text, &n)) return 0;
+        if (!n) return !*want;
+        for (U i = 0; i < n; ++i)
+            if (!*want || text[i] != *want++) return 0;
+    }
 }
 static void synchronous(void) {
     U n, value = 5000;
