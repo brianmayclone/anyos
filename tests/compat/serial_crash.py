@@ -32,7 +32,7 @@ def pace():
     return 256
 
 
-def torn(output):
+def torn(output, code):
     """What cannot be read. A mixed line has lost its name, so stray brackets count too."""
     found = [] if b"faults passed" in output else ["faults passed"]
     # The wait ends in the middle of the last line. Reports of slow windows are
@@ -40,8 +40,8 @@ def torn(output):
     lines = [line for line in output.split(b"\n")[:-1] if not re.match(rb"\[\d+\] \[desktop\]", line)]
     for name, whole in WHOLE.items():
         found += [line.decode(errors="replace") for line in lines if name in line and not re.search(whole, line)]
-    if not re.search(rb"wxe run: process \d+ exited with 139\r?\n", output):
-        found.append("exited with 139")
+    if not re.search(rb"wxe run: process \d+ exited with %d\r?\n" % code, output):
+        found.append(f"exited with {code}")
     # Two times in one line are two lines.
     found += [line.decode(errors="replace") for line in lines if re.search(rb"\[[^\]]*\[|\][^\]]*\][^\]]*\]", line)]
     return found
@@ -50,6 +50,7 @@ def torn(output):
 cli = parser()
 cli.add_argument("--base", type=Path, required=True)
 cli.add_argument("--rounds", type=int, default=8)
+cli.add_argument("--code", type=int, default=0xC0000005, help="139 for kernels before #47")
 args = cli.parse_args()
 base, root, kernel = args.base.resolve(strict=True), args.output.resolve(), args.kernel.resolve(strict=True)
 programs = root / "programs"
@@ -72,7 +73,7 @@ for number in range(args.rounds):
         finally:
             slow.clear()
     disk.unlink()
-    found = torn(output)
+    found = torn(output, args.code)
     bad += bool(found)
     print(f"round {number}: {'FAIL' if found else 'PASS'}", *found[:4], sep="\n  " if found else " ", flush=True)
 print(f"{bad} of {args.rounds} starts with mixed up lines")
