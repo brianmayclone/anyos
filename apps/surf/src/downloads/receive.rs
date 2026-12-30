@@ -7,8 +7,10 @@ use anyos_std::fs;
 use core::sync::atomic::Ordering::Relaxed;
 
 const STACK: usize = 1024 * 1024;
-/// Compressed transfers are unpacked in memory.
+/// The decoder needs the compressed input in memory.
 const MAX_CODED: usize = 256 << 20;
+/// Bound disk use for expanding gzip transfers independently of web pages.
+const MAX_GZIP_FILE: usize = 512 << 20;
 
 pub(super) enum Source {
     Open(Transfer, String),
@@ -113,8 +115,11 @@ fn receive(job: Job) -> Result<(), Phase> {
     let mut take = |bytes: &[u8]| {
         shared.received.fetch_add(bytes.len() as u64, Relaxed);
         if coded {
+            if bytes.len() > MAX_CODED - packed.len() {
+                return false;
+            }
             packed.extend_from_slice(bytes);
-            return packed.len() <= MAX_CODED;
+            return true;
         }
         full = !part.write(bytes);
         !full
@@ -136,12 +141,40 @@ fn receive(job: Job) -> Result<(), Phase> {
         return Err(Phase::Failed);
     }
     if coded {
-        let bytes = http::unpack(packed, &headers).ok_or(Phase::Failed)?;
-        if !part.write(&bytes) {
+        let size = if libzip::gzip::is_gzip(&packed)
+            && http::find_header_value(&headers, "content-encoding")
+                .is_some_and(|encoding| encoding.eq_ignore_ascii_case("gzip"))
+        {
+            write_gzip(&part, shared, &packed)?
+        } else {
+            let bytes = http::unpack(packed, &headers).ok_or(Phase::Failed)?;
+            if !part.write(&bytes) {
+                return Err(Phase::NoSpace);
+            }
+            bytes.len()
+        };
+        // Progress uses bytes on the wire. The finished row shows the saved size.
+        shared.total.store(size as u64, Relaxed);
+        shared.received.store(size as u64, Relaxed);
+    }
+    Ok(())
+}
+
+/// Keep output in the private part file until the final read validates CRC and size.
+fn write_gzip(part: &Part, shared: &Shared, packed: &[u8]) -> Result<usize, Phase> {
+    let mut reader = libzip::gzip::GzipReader::new(packed).ok_or(Phase::Failed)?;
+    let mut remaining = MAX_GZIP_FILE;
+    while !shared.cancelled() {
+        let chunk = reader.take(64 * 1024).ok_or(Phase::Failed)?;
+        if chunk.is_empty() {
+            return Ok(MAX_GZIP_FILE - remaining);
+        }
+        remaining = remaining.checked_sub(chunk.len()).ok_or(Phase::Failed)?;
+        if !part.write(chunk) {
             return Err(Phase::NoSpace);
         }
     }
-    Ok(())
+    Err(Phase::Failed)
 }
 
 /// Wait for the user's choice and move the complete file there.
