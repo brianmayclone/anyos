@@ -719,3 +719,38 @@ an Port 1.1. Nach dem Entfernen und Wiederanschließen des Tastatur-Hubs
 müssen beide Eingabegeräte weiter funktionieren. Der getrennte Netzwerktest
 `tests/drivers/usb_hotplug.py --hub` prüft DHCP sowie Wiederanschließen eines
 USB-Ethernet-Adapters. Der emulierte Hub arbeitet mit USB Full Speed.
+
+## WXE-Installationen vor einem Release
+
+Beide Tests einzeln über die VM-Warteschlange auf der veröffentlichten
+`clean`-Basis starten. Den ausgegebenen Commit mit dem Release-Kandidaten
+vergleichen. Bei einer Abweichung zählt der Lauf nur für die angezeigte Basis.
+Installer und Ausgaben bleiben lokal. Für jeden Lauf ein eigenes Verzeichnis
+und einen sichtbaren Vorschautitel verwenden.
+
+```bash
+ANYOS_VM_PREVIEW_LABEL="WXE/7-Zip 25.01" python3 tests/compat/windows_7zip_close.py "$MEDIA/7z2501-x64.exe"
+```
+
+Der Offline-Test prüft die Prüfsumme, den Exit des Installers und zweimal
+Fensteraufbau und Schließen von 7zFM mit Alt+F4. Bilder und Gastprotokoll
+liegen im ausgegebenen Verzeichnis.
+
+Visual Studio benötigt vorab die ausdrückliche Freigabe für beide
+unbeaufsichtigten Installationen und den Online-Download. Ohne Freigabe
+diesen Test auslassen und im Releasebericht als ungeprüft kennzeichnen.
+`$MEDIA` enthält die [beiden Originaldateien](../../docs/wxe/README.md#visual-studio-community-2026).
+
+```bash
+ANYOS_VM_PREVIEW_LABEL="WXE/Visual Studio Community" GUEST_MEMORY=8192 GUEST_SCREEN=1600x900 \
+  python3 tests/compat/windows_visual_studio.py "$MEDIA" --output build/vs-release-1 --authorized-online-install
+```
+
+Dieser Ablauf ist noch im Gast zu prüfen. Er fordert nach .NET Framework 4.8
+die Desktopentwicklung für .NET an. Beide Starter müssen mit Status 0 enden.
+Nach sync und VM-Stopp prüft der Test die PE-Kopfzeilen und Abschnittsgrenzen
+von devenv.exe und MSBuild.exe im zuvor fehlenden Installationsordner.
+SPIN TIMEOUT wird getrennt gezählt. Das private Overlay wird verworfen.
+Der Versuch prüft weder IDE-Start noch Projektbau. Für die frühere interaktive
+Installation standen 26 GiB bereit. Ob der Platz auf der 16-GiB-Basis
+ausreicht, ist offen.

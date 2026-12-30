@@ -1,12 +1,46 @@
 # SPDX-License-Identifier: MIT
-"""Check 7-Zip File Manager shutdown against synthetic guest logs."""
+"""Check 7-Zip installation and File Manager shutdown against synthetic guest logs."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from test_windows_winmerge import LogGuest
-from windows_7zip_close import MANAGER, close_manager
+from windows_7zip_close import MANAGER, SETUP, close_manager, install
+
+
+class InstallerExit(unittest.TestCase):
+    spawn = f"wxe spawn: '{SETUP}' -> T4 (pe32+, x64)\n".encode()
+    exit_ok = b"wxe run: process 4 exited with 0\n"
+
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.guest = LogGuest(Path(work.name) / "guest.log")
+        self.guest.history = 0
+        self.guest.before = self.spawn + self.exit_ok + b"lxe exit: tid=2 parent=1 code=0 end\n"
+
+    @patch("run.time.sleep")
+    def test_setup(self, _sleep):
+        install(self.guest)
+
+    @patch("run.time.sleep")
+    def test_invalid_setup(self, _sleep):
+        cases = {
+            "wrong path": self.spawn.replace(b"setup.exe", b"setupXexe") + self.exit_ok,
+            "missing exit": self.spawn,
+            "duplicate exit": self.spawn + self.exit_ok * 2,
+            "conflicting exit": self.spawn + self.exit_ok + self.exit_ok.replace(b"with 0", b"with 1"),
+            "ambiguous": self.spawn * 2 + self.exit_ok,
+            "early exit": self.exit_ok + self.spawn,
+            "other process": self.spawn + self.exit_ok.replace(b"process 4 ", b"process 40 "),
+            "failed": self.spawn + self.exit_ok.replace(b"with 0", b"with 1"),
+            "timeout": self.spawn + b"SPIN TIMEOUT\n" + self.exit_ok,
+        }
+        for name, block in cases.items():
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                self.guest.before = block + b"lxe exit: tid=2 parent=1 code=0 end\n"
+                install(self.guest)
 
 
 class FileManagerExit(unittest.TestCase):
