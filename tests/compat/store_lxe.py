@@ -37,9 +37,12 @@ def cancel_local_setup(guest, click, query, install_dependencies):
     """Exercise the real file picker and decline before the local file is read."""
     click(125, 105)
     guest.text(query)
-    time.sleep(1)
+    # First-run catalog and icon downloads can redraw the results.
+    time.sleep(5 if install_dependencies else 1)
+    guest.screenshot("results")
     click(350, 211)
     time.sleep(1)
+    guest.screenshot("details")
     click(*DETAIL_ACTION)
     guest.wait(rb"first_present tid=\d+ win=\d+ size=784x494", 15)
     click(190, 399)  # Downloads
@@ -51,7 +54,7 @@ def cancel_local_setup(guest, click, query, install_dependencies):
     time.sleep(3)
     guest.screenshot("request")
     if install_dependencies:
-        click(620, 505)
+        click(620, 515)
         end = rb"lxe exit: tid=" + tid + rb" parent=\d+ code=(\d+) "
         result = guest.wait(end, 900)
         check(re.search(end, result)[1] == b"0", "dependency installation failed")
