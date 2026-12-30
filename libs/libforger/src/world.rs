@@ -379,6 +379,17 @@ impl World {
         }
     }
 
+    /// Put the still lake where this world has it, before any land is made.
+    pub fn settle(&mut self, lake: Option<[i32; 3]>) {
+        debug_assert!(self.chunks.is_empty());
+        self.lines = land::Lines::with_lake(self.lines.of, lake);
+    }
+
+    /// Where the still lake is, for whoever makes the same world again.
+    pub fn lake(&self) -> Option<[i32; 3]> {
+        self.lines.cove().map(|c| c.pos)
+    }
+
     #[inline]
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> block::Id {
         if y < 0 || y >= CHUNK_Y as i32 {
@@ -696,7 +707,7 @@ impl World {
         let known = self.chunks.get(&(chunk_coord(x), chunk_coord(z))).and_then(|c| c.ground.as_ref());
         match known {
             Some(ground) => ground[local_coord(z) * 16 + local_coord(x)] as i32,
-            None if self.land == 0 => terrain_height(x, z, self.seed),
+            None if self.land == 0 => self.lines.first_ground(x, z),
             None => self.lines.height(x, z),
         }
     }
@@ -750,15 +761,18 @@ impl World {
     }
 
     /// The land of the first versions. Worlds from then keep it, so this
-    /// must never change.
+    /// must never change but where they have their lake.
     fn first_land(&mut self, cx: i32, cz: i32, mut chunk: Chunk) {
+        let cove = self.lines.cove();
+        let firm = |x: i32, z: i32| cove.is_some_and(|c| c.firm(x, z));
 
         for lz in 0..CHUNK_Z {
             for lx in 0..CHUNK_X {
                 let wx = cx * 16 + lx as i32;
                 let wz = cz * 16 + lz as i32;
 
-                let height = terrain_height(wx, wz, self.seed);
+                let height = self.lines.first_ground(wx, wz);
+                let roof = if firm(wx, wz) { height - 12 } else { height };
 
                 // Bedrock
                 chunk.set(lx, 0, lz, block::BEDROCK);
@@ -804,7 +818,7 @@ impl World {
                 }
 
                 // Caves
-                for y in 5..height {
+                for y in 5..roof {
                     if y as usize >= CHUNK_Y {
                         break;
                     }
@@ -859,7 +873,7 @@ impl World {
                             ^ (wz as u32).wrapping_mul(95467)
                             ^ self.seed.wrapping_mul(31337),
                     );
-                    if h % 100 >= 2 {
+                    if h % 100 >= 2 || firm(wx, wz) {
                         continue;
                     }
 
@@ -924,7 +938,9 @@ impl World {
                 }
             }
         }
-
+        if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
+            self.lines.first_lake(cx * 16, cz * 16, chunk);
+        }
     }
 
     /// Put what players changed into a chunk made anew.

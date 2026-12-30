@@ -2,6 +2,7 @@
 //! looks to where the sun goes down.
 
 use super::castle;
+use super::clearing::Taken;
 use super::{dice, mix, noise2d, smooth, unit, wild, Column, Lines, Origin, Region};
 use crate::block;
 use crate::math::{sin_cos, sqrt, V3};
@@ -42,20 +43,30 @@ pub struct Cove {
 /// Where the line goes out to.
 pub const AHEAD: V3 = [0.0, 0.0, 1.0];
 
-pub(super) fn find(lines: &Lines) -> Option<Cove> {
-    let o = lines.of;
-    if o.land < SINCE {
-        return None;
+/// The land as it was before anybody, in the way of each world.
+fn raw(o: Origin, x: i32, z: i32) -> Column {
+    if o.land > 0 {
+        return wild(o.seed, x, z);
     }
-    let [x0, _, z0] = super::line::first(o).map_or([0; 3], |s| s.pos);
+    Column { height: crate::world::terrain_height(x, z, o.seed), region: Region::Meadow, trees: 0.0, rock: 0.0, fire: 0.0 }
+}
+
+/// Look for a place nobody has taken. The same question has always the same
+/// answer, but whoever keeps a world keeps the place with it.
+pub fn find(lines: &Lines, taken: &Taken) -> Option<Cove> {
+    let o = lines.of;
+    let [x0, _, z0] = if o.land == 0 { [0; 3] } else { super::line::first(o).map_or([0; 3], |s| s.pos) };
     let turn = unit(dice(o.seed, 0, 0, 120)) * core::f32::consts::TAU;
     // Level land first, whatever is dry after that.
-    [(9, true), (18, true), (40, true), (18, false), (40, false), (90, false)].into_iter().find_map(|(rough, wide)| {
-        (0..9000).find_map(|i| {
+    let kinds = [(9, true), (18, true), (40, true), (18, false), (40, false), (90, false)];
+    // In a world full of things it may lie closer to them, or farther out.
+    let ways = [(0..9000, true), (0..9000, false), (9000..36000, false)];
+    ways.into_iter().flat_map(|way| kinds.map(|kind| (way.clone(), kind))).find_map(|((mut steps, alone), (rough, wide))| {
+        steps.find_map(|i| {
             let (s, c) = sin_cos((i as f32 * 2.4 + turn) % core::f32::consts::TAU);
             let far = NEAR + i as f32 * 0.16;
             let (x, z) = (x0 + (s * far) as i32, z0 + (c * far) as i32);
-            fits(lines, x, z, rough, wide).then(|| Cove { pos: [x, SEA_LEVEL + 1, z - (HALF[1] + BANK) as i32], seed: mix(o.seed ^ 0x51) })
+            (fits(lines, x, z, rough, wide) && taken.free(x, z, REACH, alone)).then(|| Cove::at(o, [x, SEA_LEVEL + 1, z - (HALF[1] + BANK) as i32]))
         })
     })
 }
@@ -63,11 +74,11 @@ pub(super) fn find(lines: &Lines) -> Option<Cove> {
 /// Whether a lake may lie around this place.
 fn fits(lines: &Lines, x: i32, z: i32, rough: i32, wide: bool) -> bool {
     let green = |x: i32, z: i32| {
-        let c = wild(lines.of.seed, x, z);
+        let c = raw(lines.of, x, z);
         matches!(c.region, Region::Meadow | Region::Forest) && (SEA_LEVEL + 2..=SEA_LEVEL + 4 + rough).contains(&c.height)
     };
     // The rise above the field is levelled, any dry land will do for it.
-    let dry = |x: i32, z: i32| if wide { green(x, z) } else { wild(lines.of.seed, x, z).height > SEA_LEVEL };
+    let dry = |x: i32, z: i32| if wide { green(x, z) } else { raw(lines.of, x, z).height > SEA_LEVEL };
     let ring = |far: f32, n: i32, ok: &dyn Fn(i32, i32) -> bool| {
         (0..n).all(|i| {
             let (s, c) = sin_cos(i as f32 / n as f32 * core::f32::consts::TAU);
@@ -79,7 +90,19 @@ fn fits(lines: &Lines, x: i32, z: i32, rough: i32, wide: bool) -> bool {
         && ring(58.0, 12, &green)
         && [(-20, 60), (20, 60), (0, 75)].into_iter().all(|(a, b)| green(x + a, z - b))
         && [(-20, 109), (20, 109), (0, 128)].into_iter().all(|(a, b)| dry(x + a, z - b))
-        && ring(30.0, 8, &|x, z| lines.bed(x, z - 109).is_none())
+        // The first worlds have neither rails nor villages.
+        && (lines.of.land == 0 || apart(lines, x, z))
+}
+
+/// Whether what people and mountains of fire made is far enough away.
+fn apart(lines: &Lines, x: i32, z: i32) -> bool {
+    let ring = |far: f32, n: i32, ok: &dyn Fn(i32, i32) -> bool| {
+        (0..n).all(|i| {
+            let (s, c) = sin_cos(i as f32 / n as f32 * core::f32::consts::TAU);
+            ok(x + (s * far) as i32, z + (c * far) as i32)
+        })
+    };
+    ring(30.0, 8, &|x, z| lines.bed(x, z - 109).is_none())
         && lines.bed(x, z).is_none()
         && ring(40.0, 8, &|x, z| lines.bed(x, z).is_none())
         && ring(80.0, 16, &|x, z| lines.bed(x, z).is_none() && lines.near(x, z).is_none_or(|s| s.reach(x, z) <= 0.0))
@@ -88,6 +111,10 @@ fn fits(lines: &Lines, x: i32, z: i32, rough: i32, wide: bool) -> bool {
 }
 
 impl Cove {
+    pub(super) fn at(o: Origin, pos: [i32; 3]) -> Self {
+        Self { pos, seed: mix(o.seed ^ 0x51) }
+    }
+
     /// 1 at the water, less in the lake and more on land.
     fn edge(&self, x: i32, z: i32) -> f32 {
         let (dx, dz) = ((x - self.pos[0]) as f32 + 0.5, (z - self.pos[2]) as f32 + 0.5);
@@ -132,7 +159,10 @@ impl Cove {
         let field = 1.0 - smooth(3.0, 19.0, self.outside(x, z).min(court - COURT));
         let rise = 4.5 * smooth(7.0, 50.0, back);
         let rise = rise + (UP - rise) * (1.0 - smooth(COURT, COURT + 13.0, court));
-        c.height = flat + (wild + (rise - wild) * field + 0.5) as i32;
+        // Beyond all that the land is what it was.
+        if to < 1.0 || hill > 0.0 || field > 0.0 {
+            c.height = flat + crate::math::floor(wild + (rise - wild) * field + 0.5);
+        }
         let far = self.far(x, z);
         c.trees *= smooth(0.12, 0.3, out) * smooth(9.0, 16.0, far);
         if self.open(x, z, 3) || court < COURT + 4.0 {
@@ -141,6 +171,12 @@ impl Cove {
         if out > 0.14 && out < 0.8 {
             c.trees = c.trees.max(62.0 * across);
         }
+    }
+
+    /// Whether a column has to be firm below its ground, with nothing on it
+    /// that grew in the first land.
+    pub fn firm(&self, x: i32, z: i32) -> bool {
+        self.around(x, z) && (self.far(x, z) < KEPT as f32 + 4.0 || self.edge(x, z) < 1.3 || self.open(x, z, 4) || self.court(x, z) < COURT + 6.0)
     }
 
     /// Whether nobody may change a cell.
@@ -313,7 +349,7 @@ impl Cove {
 /// The land the lake may be looked for in.
 #[allow(dead_code)]
 pub fn of(o: impl Into<Origin>) -> Option<Cove> {
-    find(&Lines::new(o.into()))
+    Lines::new(o.into()).cove()
 }
 
 #[cfg(test)]

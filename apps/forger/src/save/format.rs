@@ -26,8 +26,8 @@ use crate::physics::train::{Car, Train};
 use crate::net::server::Absent;
 
 /// Counts up when an older game could not read all of a world. Since 2 there
-/// are blocks beyond 255.
-pub(super) const FORMAT: u32 = 2;
+/// are blocks beyond 255, since 3 every world has its lake and what belongs to it.
+pub(super) const FORMAT: u32 = 3;
 
 pub(super) fn read_index(text: &str) -> Vec<WorldSummary> {
     let Ok(root) = Value::parse(text) else {
@@ -54,6 +54,15 @@ pub(super) fn read_index(text: &str) -> Vec<WorldSummary> {
 
 fn land_of(v: &Value) -> u8 {
     crate::land::known(v["land"].as_u64().unwrap_or(0))
+}
+
+/// The place of the lake, if it can be one.
+fn lake_of(v: &Value) -> Option<[i32; 3]> {
+    let n = |i: usize| v.as_array()?.get(i)?.as_i64();
+    let border = crate::net::protocol::BORDER as i64;
+    let inside = |n: &i64| n.abs() < border;
+    let (x, z) = (n(0).filter(inside)?, n(2).filter(inside)?);
+    Some([x as i32, crate::world::SEA_LEVEL + 1, z as i32])
 }
 
 pub(super) fn write_index(items: &[WorldSummary]) -> String {
@@ -290,6 +299,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
     }
 
     let snapshot = WorldSnapshot {
+        lake: lake_of(&root["lake"]),
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
@@ -349,6 +359,11 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     root.set("name", snapshot.summary.name.clone().into());
     root.set("seed", snapshot.summary.seed.into());
     root.set("land", (snapshot.summary.land as u32).into());
+    if let Some(at) = snapshot.lake {
+        let mut place = Value::new_array();
+        at.into_iter().for_each(|n| place.push((n as i64).into()));
+        root.set("lake", place);
+    }
 
     let mut player = Value::new_object();
     player.set("x", (snapshot.player.x as f64).into());

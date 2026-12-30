@@ -818,6 +818,7 @@ impl Server {
             id,
             seed: sim.world.seed,
             land: sim.world.land,
+            lake: sim.world.lake(),
             survival: self.survival,
             spawn: pos,
             day_seconds: self.day_seconds,

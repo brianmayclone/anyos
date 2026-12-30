@@ -336,8 +336,7 @@ pub fn apply_settings(s: &mut GameState) {
 }
 
 pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
-    let mut world = World::with_land(snapshot.summary.seed, snapshot.summary.land);
-    world.modifications = core::mem::take(&mut snapshot.modifications);
+    let mut world = snapshot.world();
     let (spawn_x, spawn_z) = if snapshot.player.new_spawn { world.start } else { (snapshot.player.x as i32, snapshot.player.z as i32) };
     world.ensure_chunks_around(spawn_x, spawn_z, 2);
 
@@ -459,6 +458,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
             seed: s.sim.world.seed,
             land: s.sim.world.land,
         },
+        lake: None,
         player: current_player_snapshot(s)?,
         inventory_counts: s.inventory.counts_snapshot(),
         inventory_hotbar: s.inventory.hotbar_snapshot(),

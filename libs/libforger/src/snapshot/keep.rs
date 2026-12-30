@@ -2,13 +2,35 @@
 //! and for a server alone.
 
 use crate::life::{Order, Species};
+use crate::land::clearing::Taken;
+use crate::land::{cove, Origin};
+use crate::world::World;
 use crate::sim::{plant, ring, steam, Sim};
 
 use super::{Animal, WeatherSnapshot, WorldSnapshot};
 
 impl WorldSnapshot {
+    /// The land of this save with all that people changed. A world of an
+    /// older game gets its lake here, where nobody has anything yet; the
+    /// save keeps the place from then on.
+    pub fn world(&mut self) -> World {
+        let of = Origin { seed: self.summary.seed, land: self.summary.land };
+        let mut world = World::with_land(of.seed, of.land);
+        // Previews have no name and live only for a moment.
+        if self.lake.is_none() && !self.summary.id.is_empty() {
+            let taken = Taken::of(&world.lines, self);
+            self.lake = cove::find(&world.lines, &taken).map(|c| c.pos);
+        }
+        if self.lake.is_some() || !self.summary.id.is_empty() {
+            world.settle(self.lake);
+        }
+        world.modifications = core::mem::take(&mut self.modifications);
+        world
+    }
+
     /// Write down how everything stands.
     pub fn keep(&mut self, sim: &Sim) {
+        self.lake = sim.world.lake();
         self.modifications = sim.moored();
         self.rain = sim.world.rain.stored.clone();
         self.trains = sim.rails.trains.clone();

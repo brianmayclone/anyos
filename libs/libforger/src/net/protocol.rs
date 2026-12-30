@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 43;
+pub const VERSION: u16 = 44;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -46,7 +46,7 @@ pub const CHAT: usize = 120;
 /// Cells per message of changes.
 pub const EDITS: usize = 2000;
 /// Places further out do not exist.
-const BORDER: f32 = 1.0e6;
+pub const BORDER: f32 = 1.0e6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToServer {
@@ -163,7 +163,7 @@ pub struct Pose {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToGuest {
-    Welcome { id: u32, seed: u32, land: u8, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
+    Welcome { id: u32, seed: u32, land: u8, lake: Option<Cell>, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Refused(String),
     Edits(Vec<(Cell, block::Id)>),
     Joined { id: u32, name: String },
@@ -532,8 +532,8 @@ impl ToServer {
 impl ToGuest {
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Self::Welcome { id, seed, land, survival, spawn, day_seconds, hour } => {
-                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*land).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
+            Self::Welcome { id, seed, land, lake, survival, spawn, day_seconds, hour } => {
+                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*land).u8(lake.is_some() as u8).cell(lake.unwrap_or_default()).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
             }
             Self::Refused(why) => Out::new(2).text(why, CHAT).done(),
             Self::Edits(list) => {
@@ -825,6 +825,10 @@ impl ToGuest {
                     id: r.u32()?,
                     seed: r.u32()?,
                     land: crate::land::known(r.u8()? as u64),
+                    lake: {
+                        let (there, at) = (r.flag()?, r.cell()?);
+                        (there && at[1] == crate::world::SEA_LEVEL + 1).then_some(at)
+                    },
                     survival: r.flag()?,
                     spawn: r.place()?,
                     day_seconds: r.u32()?.clamp(60, 86400),

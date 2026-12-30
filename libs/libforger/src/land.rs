@@ -42,6 +42,8 @@ pub mod volcano;
 pub mod castle;
 #[path = "land/cove.rs"]
 pub mod cove;
+#[path = "land/clearing.rs"]
+pub mod clearing;
 
 use crate::block;
 use crate::math::sin_cos;
@@ -243,6 +245,22 @@ impl Lines {
             cove.shape(x, z, &mut c);
         }
         c
+    }
+
+    /// The land of the first versions, which has nothing but the lake.
+    pub fn first_ground(&self, x: i32, z: i32) -> i32 {
+        let height = crate::world::terrain_height(x, z, self.of.seed);
+        let Some(cove) = self.cove() else { return height };
+        let mut c = Column { height, region: Region::Meadow, trees: 0.0, rock: 0.0, fire: 0.0 };
+        cove.shape(x, z, &mut c);
+        c.height
+    }
+
+    /// Put the lake into a chunk of the first land.
+    pub fn first_lake(&self, x0: i32, z0: i32, chunk: &mut Chunk) {
+        if let Some(cove) = self.cove() {
+            cove.build(x0, z0, &|x, z| self.first_ground(x, z), chunk);
+        }
     }
 
     /// The ground without villages, for whoever looks for a place.

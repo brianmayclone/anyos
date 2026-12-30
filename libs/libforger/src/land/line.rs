@@ -405,7 +405,14 @@ impl Lines {
 
     /// The still lake of this world.
     pub fn cove(&self) -> Option<Cove> {
-        *self.cove.get_or_init(|| super::cove::find(self))
+        *self.cove.get_or_init(|| if self.of.land < super::cove::SINCE { None } else { super::cove::find(self, &Default::default()) })
+    }
+
+    /// The same land with the lake where a world has it, or without one.
+    pub fn with_lake(of: Origin, pos: Option<[i32; 3]>) -> Self {
+        let lines = Self::new(of);
+        let _ = lines.cove.set(pos.map(|pos| Cove::at(of, pos)));
+        lines
     }
 
     /// The volcano in this part of the map.

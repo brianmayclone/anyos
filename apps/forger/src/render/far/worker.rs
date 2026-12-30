@@ -12,14 +12,14 @@ use crate::world::World;
 
 /// What to build: a region of a world with the changes people made there.
 pub struct Order {
-    pub of: (u32, u8),
+    pub of: (u32, u8, Option<[i32; 3]>),
     pub key: (i32, i32),
     pub fine: bool,
     pub changes: Vec<([i32; 3], block::Id)>,
 }
 
 pub struct Done {
-    pub of: (u32, u8),
+    pub of: (u32, u8, Option<[i32; 3]>),
     pub key: (i32, i32),
     pub region: Region,
 }
@@ -94,8 +94,9 @@ fn run() {
             anyos_std::process::sleep(4);
             continue;
         };
-        if world.as_ref().is_none_or(|w| (w.seed, w.land) != order.of) {
+        if world.as_ref().is_none_or(|w| (w.seed, w.land, w.lake()) != order.of) {
             let mut fresh = World::with_land(order.of.0, order.of.1);
+            fresh.settle(order.of.2);
             fresh.shallow = true;
             world = Some(fresh);
         }

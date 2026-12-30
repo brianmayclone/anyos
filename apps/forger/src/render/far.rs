@@ -44,7 +44,7 @@ pub struct Far {
     /// Region whose changes are looked at next.
     look: usize,
     /// World the regions belong to.
-    of: (u32, u8),
+    of: (u32, u8, Option<[i32; 3]>),
     /// How far there is land in all directions, follows slowly.
     reach: f32,
     /// Regions of this picture and the levels of their chunks.
@@ -91,7 +91,7 @@ impl View<'_> {
 
 impl Far {
     pub fn new() -> Self {
-        Self { regions: BTreeMap::new(), ordered: None, look: 0, of: (0, 0), reach: 0.0, seen: Vec::new(), ways: [[0.0; 3]; 3] }
+        Self { regions: BTreeMap::new(), ordered: None, look: 0, of: (0, 0, None), reach: 0.0, seen: Vec::new(), ways: [[0.0; 3]; 3] }
     }
 
     /// How far there is land all around.
@@ -101,8 +101,8 @@ impl Far {
 
     /// Order what is missing, the nearest first, and take over what is ready.
     pub fn follow(&mut self, world: &World, x: f32, z: f32, exact: f32) {
-        if self.of != (world.seed, world.land) {
-            self.of = (world.seed, world.land);
+        if self.of != (world.seed, world.land, world.lake()) {
+            self.of = (world.seed, world.land, world.lake());
             self.forget(|_| false);
             self.reach = 0.0;
         }

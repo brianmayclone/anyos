@@ -54,6 +54,8 @@ pub struct PlayerSnapshot {
 #[derive(Clone)]
 pub struct WorldSnapshot {
     pub summary: WorldSummary,
+    /// Where the still lake is, unknown in saves of older games.
+    pub lake: Option<[i32; 3]>,
     pub player: PlayerSnapshot,
     pub inventory_counts: [u16; block::KINDS],
     pub inventory_hotbar: [block::Id; HOTBAR_SLOTS],
@@ -141,6 +143,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         }
     }
     WorldSnapshot {
+        lake: None,
         favours: BTreeMap::new(),
         markets: Default::default(),
         charts: Vec::new(),
