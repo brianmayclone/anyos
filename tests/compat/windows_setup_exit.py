@@ -1,9 +1,24 @@
 # SPDX-License-Identifier: MIT
 """Require a successful WXE result for the executable under test."""
+import json
 import re
 
 from run import check
 from windows_apps import FAULT
+
+
+def clean_base(path, expected):
+    """Pin the resolved publication before staging any installer."""
+    base = path.resolve(strict=True)
+    meta = json.loads((base / "manifest.json").read_text())
+    check(meta["flavor"] == "clean", "use a clean release image")
+    commit = meta["commit"]
+    print("Release base", commit, flush=True)
+    if expected is not None:
+        check(re.fullmatch(r"[a-f0-9]{10,40}", expected)
+              and re.fullmatch(r"[a-f0-9]{40}", commit) and commit.startswith(expected),
+              f"expected release {expected}, found {commit}")
+    return base
 
 
 def check_setup(block, path, *, report_spins=False):

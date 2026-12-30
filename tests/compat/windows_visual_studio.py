@@ -3,14 +3,13 @@
 """Run an explicitly authorized online Community installation on a disposable clean guest."""
 import argparse
 import hashlib
-import json
 from pathlib import Path
 
 from common_base import ROOT, overlay
 from guest_files import entry_types, read
 from linux_gui import boot
 from run import check
-from windows_setup_exit import check_setup
+from windows_setup_exit import check_setup, clean_base
 
 DRIVE = "/System/var/wxe/drive_c/"
 MEDIA = {
@@ -84,11 +83,9 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--authorized-online-install", required=True, action="store_true",
                         help="requires prior permission for downloads and both unattended installs")
+    parser.add_argument("--expected-commit", help="release commit or at least ten hex digits")
     args = parser.parse_args()
-    base = args.base.resolve(strict=True)
-    meta = json.loads((base / "manifest.json").read_text())
-    check(meta["flavor"] == "clean", "use a clean release image")
-    print("Release base", meta["commit"], flush=True)
+    base = clean_base(args.base, args.expected_commit)
     files = media(args.media)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)

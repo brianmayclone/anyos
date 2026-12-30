@@ -12,7 +12,7 @@ from common_base import overlay
 from linux_gui import boot
 from run import check
 from windows_apps import FAULT, FINISHED, HOST
-from windows_setup_exit import check_setup
+from windows_setup_exit import check_setup, clean_base
 
 SHA256 = "78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f"
 DRIVE = "/System/var/wxe/drive_c"
@@ -57,8 +57,9 @@ def main():
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--expected-commit", help="release commit or at least ten hex digits")
     args = parser.parse_args()
-    base = (args.build / "common-base/clean").resolve(strict=True)
+    base = clean_base(args.build / "common-base/clean", args.expected_commit)
     args.output = Path(tempfile.mkdtemp(dir=args.build.resolve(), prefix="zip-close-"))
     print("Logs and screenshots", args.output, flush=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
