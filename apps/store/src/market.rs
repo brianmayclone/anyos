@@ -185,7 +185,11 @@ pub fn package(product: &Product) -> PackageInfo {
         android: None,
         mac: None,
         name: product.name.clone(),
-        description: product.description.clone(),
+        description: if product.source == "winget" {
+            anyos_std::i18n::t(&product.description).into()
+        } else {
+            product.description.clone()
+        },
         version: product.version.clone(),
         bundle: None,
         present: false,

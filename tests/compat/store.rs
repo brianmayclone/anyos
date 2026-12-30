@@ -43,7 +43,10 @@ fn every_description_is_translated() {
             .lines()
             .filter(|row| !row.starts_with('#'))
             .filter_map(|row| row.split('\t').nth(10));
-        for text in linux.chain(mac).filter(|text| !text.is_empty()) {
+        let winget = include_str!("../../libs/libmsstore/winget/catalog.tsv")
+            .lines()
+            .map(|row| row.rsplit_once('\t').unwrap().1);
+        for text in linux.chain(mac).chain(winget).filter(|text| !text.is_empty()) {
             assert!(texts.contains(&format!("\"{text}\": ")), "{language}: {text}");
         }
     }

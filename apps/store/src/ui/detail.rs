@@ -64,7 +64,6 @@ fn edition(pkg: &apkg::PackageInfo, ready: bool) -> Metadata {
             },
             website: p.website.clone(),
             license: p.license.clone(),
-            description: p.description.clone(),
             screenshots: p.screenshots.clone(),
             download: p.size,
             ..Default::default()
