@@ -159,3 +159,26 @@ fn blocked_snapshots_do_not_remove_existing_shortcuts() {
     let choice = choose(&[available("VideoLAN.VLC", "3.0.24")], &saved);
     assert_eq!(choice[0].bundle, Some("/Applications/VLC.app"));
 }
+
+#[test]
+fn pending_updates_follow_each_edition_across_catalog_reordering() {
+    use identity::Platform::Mac;
+    // The highest-rated edition is already current. Both other editions
+    // have updates. Completing one must leave the other as the row action.
+    let mut offers = [
+        grouping::Offer { platform: Linux, id: "inkscape", level: Some(3), eligible: false, rank: Some(0) },
+        grouping::Offer { platform: Mac, id: "org.inkscape.Inkscape", level: Some(2), eligible: true, rank: Some(0) },
+        grouping::Offer { platform: Windows, id: "Inkscape.Inkscape", level: None, eligible: true, rank: Some(0) },
+    ];
+    for expected in [Mac, Windows] {
+        let rows = grouping::group(&offers);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(offers[row.selected].platform, expected);
+        let cards: Vec<_> = row.variants.iter().map(|&i| offers[i].platform).collect();
+        assert_eq!(cards, [Linux, Mac, Windows]);
+        offers[row.selected].eligible = false;
+        offers.reverse();
+    }
+    assert!(grouping::group(&offers).is_empty());
+}

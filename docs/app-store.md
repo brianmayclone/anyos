@@ -437,12 +437,33 @@ and SHA-256 in both `stage_icons.py` and `src/art.rs`. The Blender feature uses 
 rustc +stable --edition 2021 --crate-type rlib --crate-name libaxe -o /tmp/liblibaxe.rlib libs/libaxe/src/source.rs
 rustc +stable --edition 2021 --test tests/compat/store.rs --extern libaxe=/tmp/liblibaxe.rlib -o /tmp/store-test
 /tmp/store-test
+rustc +stable --edition 2021 --test tests/compat/store_market.rs -o /tmp/store-market-test
+/tmp/store-market-test
 cargo +stable test --release --features host --target x86_64-unknown-linux-gnu --manifest-path libs/libmxecore/Cargo.toml --lib
 python3 tests/compat/store_mxe.py --output build/store-mxe
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package claude-progress
 ```
+
+To check two pending updates for one app, use a disposable overlay with a
+fresh personal account and no personal Android catalog. Copy the Logseq row
+from `apps/store/android.tsv` to `/System/share/store/android.tsv` in the
+overlay and set its fifth field to `2` (update available). Add a test
+`/Applications/Logseq.app/Info.conf` with these lines before booting.
+
+```ini
+name=Logseq
+version=1.0
+mxe_id=com.logseq.logseq
+```
+
+Open **Updates** and check for a single Logseq row. Both cards should show
+**Update available**. Switch from macOS to Android and back. The download
+size, description and selection should follow the card. Return to the list
+and check that the row still appears once. These are simulated installation
+records. Do not start an update with them. The host test also checks which
+pending edition is selected when the catalog order changes.
 
 The online tests use a fresh desktop in a disposable snapshot. The default
 test covers denial and retry,
