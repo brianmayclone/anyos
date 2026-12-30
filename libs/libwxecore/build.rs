@@ -103,6 +103,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/ole_busy32.h");
     println!("cargo:rerun-if-changed=win32/update_lock32.h");
     println!("cargo:rerun-if-changed=win32/blit32.h");
+    println!("cargo:rerun-if-changed=win32/logical_font32.h");
     println!("cargo:rerun-if-changed=win32/docfile.h");
     println!("cargo:rerun-if-changed=win32/cfb_writer.h");
     println!("cargo:rerun-if-changed=win32/com_stream.h");

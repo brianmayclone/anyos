@@ -103,6 +103,7 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->rop = s.rop;
     d->fill_mode = s.fill_mode;
     discard_levels(d, index);
+    collect_dialog_fonts();
     leave_dc();
     return 1;
 }
@@ -137,6 +138,7 @@ int WIN(DeleteDC, 4) DeleteDC(u32 handle) {
     enter_dc();
     discard_levels(d, 0);
     *d = (Context){0};
+    collect_dialog_fonts();
     leave_dc();
     return 1;
 }
@@ -154,6 +156,7 @@ void wxe_release_thread_dcs(void) {
         else
             contexts[i] = (Context){0};
     }
+    collect_dialog_fonts();
     leave_dc();
     while (n) DeleteDC(handles[--n]);
     discard_canvas(0);

@@ -19,6 +19,8 @@ typedef struct {
 typedef struct {
     Item frame, items[128];
     u32 count, font;
+    u16 weight;
+    u8 italic, charset;
     const u16 *face;
 } Template;
 static void skip(Reader *r, u32 n) {
@@ -84,14 +86,21 @@ static int parse(Reader r, Template *t) {
         (uintptr_t)(f->title) <= 65535)
         return 0;
     t->font = 8;
+    t->weight = 400;
+    t->italic = 0;
+    t->charset = 1;
     t->face = NULL;
     if (f->style & 0x40) {
         t->font = word(&r);
         if (t->font == 0x7fff) { // the font of message boxes, without further fields
             t->font = 8;
         } else {
-            if (ex)
-                skip(&r, 4); // weight, italic, charset
+            if (ex) {
+                t->weight = word(&r);
+                u16 attributes = word(&r);
+                t->italic = (u8)attributes;
+                t->charset = attributes >> 8;
+            }
             t->face = field(&r);
             if (r.bad || (uintptr_t)t->face <= 65535) return 0;
         }

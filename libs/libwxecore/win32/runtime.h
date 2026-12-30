@@ -50,6 +50,8 @@ u32 __stdcall GetNextDlgTabItem(u32 dialog, u32 current, int back);
 int wxe_read_image(void *stream, u8 **bytes, u32 *size);
 int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels);
 
+void wxe_release_dialog_font(u32 font);
+void wxe_bind_font(u32 hwnd, u32 font);
 u32 wxe_font_message(u32 hwnd, u32 msg, u32 font);
 void wxe_release_window_dc(u32 hwnd);
 void wxe_owe_erase(u32 window, const int *rect); // see erase32.h

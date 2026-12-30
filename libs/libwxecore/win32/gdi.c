@@ -222,6 +222,7 @@ static int draws_nothing(const Context *d) {
 
 static int updates_locked(u32);
 static int canvas_has_caret(u32);
+static void collect_dialog_fonts(void);
 #include "blit32.h"
 
 // Owner drawing has local coordinates and independent clipping. Retain the
@@ -253,6 +254,7 @@ int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     int ok = d->local_pixels || flush_window(d->surface);
     enter_dc();
     *d = (Context){0};
+    collect_dialog_fonts();
     leave_dc();
     return ok;
 }
@@ -336,92 +338,7 @@ static int in_use(u32 h) {
     return 0;
 }
 
-// Logical fonts are PE-local objects. The host gets a bounded pixel
-// height, never a LOGFONT pointer or an arbitrary widget ID.
-int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-enum { FONT_BASE = 0x5e000000 };
-typedef struct {
-    int height, width, escapement, orientation, weight;
-    u8 italic, underline, strikeout, charset, output, clip, quality, pitch;
-} FontAttributes;
-typedef struct {
-    FontAttributes attr;
-    u16 face[32];
-} LogicalFont;
-_Static_assert(sizeof(FontAttributes) == 28 && sizeof(LogicalFont) == 92, "LOGFONTW layout");
-static LogicalFont fonts[64];
-static u32 font_ids[64], font_counter;
-static struct {
-    u32 hwnd, font;
-} selected[128];
-static const LogicalFont *font_object(u32 h) {
-    static const LogicalFont fallback = {.attr = {.height = 16, .width = 8, .weight = 400},
-                                         .face = L"System"};
-    if (stock_font(h))
-        return &fallback;
-    unsigned i = h & 63;
-    if ((h >> 24) != (FONT_BASE >> 24) || __atomic_load_n(font_ids + i, __ATOMIC_ACQUIRE) != h)
-        return NULL;
-    return &fonts[i];
-}
-static u32 create_font(const FontAttributes *attr, const void *face, int wide) {
-    LogicalFont value = {.attr = *attr};
-    // LF_FACESIZE includes the terminator. Only convert at an ANSI boundary.
-    if (face) {
-        if (wide) {
-            const u16 *name = face;
-            for (int j = 0; j < 31 && name[j]; j++)
-                value.face[j] = name[j];
-            if ((value.face[30] & 0xfc00) == 0xd800)
-                value.face[30] = 0;
-        } else {
-            const char *name = face;
-            int len = 0;
-            while (len < 31 && name[len])
-                len++;
-            if (len && !MultiByteToWideChar(0, 0, name, len, value.face, 31))
-                return 0;
-        }
-    }
-    for (unsigned i = 0; i < 64; i++) {
-        u32 empty = 0;
-        if (!__atomic_compare_exchange_n(font_ids + i, &empty, UINT32_MAX, 0, __ATOMIC_ACQUIRE,
-                                         __ATOMIC_RELAXED))
-            continue;
-        u32 serial = __atomic_add_fetch(&font_counter, 1, __ATOMIC_RELAXED);
-        u32 id = FONT_BASE | ((serial & 0x3ffff) << 6) | i;
-        fonts[i] = value;
-        __atomic_store_n(font_ids + i, id, __ATOMIC_RELEASE);
-        return id;
-    }
-    SetLastError(8);
-    return 0;
-}
-static u32 indirect_font(const void *font, int wide) {
-    if (!font) {
-        SetLastError(87);
-        return 0;
-    }
-    FontAttributes attr;
-    __builtin_memcpy(&attr, font, sizeof(attr));
-    return create_font(&attr, (const u8 *)font + sizeof(attr), wide);
-}
-u32 WIN(CreateFontIndirectA, 4) CreateFontIndirectA(const void *font) { return indirect_font(font, 0); }
-u32 WIN(CreateFontIndirectW, 4) CreateFontIndirectW(const void *font) { return indirect_font(font, 1); }
-u32 WIN(CreateFontW, 56)
-    CreateFontW(int height, int width, int escapement, int orientation, int weight, u32 italic, u32 underline,
-                u32 strikeout, u32 charset, u32 output, u32 clip, u32 quality, u32 pitch, const u16 *face) {
-    FontAttributes attr = {height,    width,   escapement, orientation, weight,  italic, underline,
-                           strikeout, charset, output,     clip,        quality, pitch};
-    return create_font(&attr, face, 1);
-}
-u32 WIN(CreateFontA, 56)
-    CreateFontA(int height, int width, int escapement, int orientation, int weight, u32 italic, u32 underline,
-                u32 strikeout, u32 charset, u32 output, u32 clip, u32 quality, u32 pitch, const char *face) {
-    FontAttributes attr = {height,    width,   escapement, orientation, weight,  italic, underline,
-                           strikeout, charset, output,     clip,        quality, pitch};
-    return create_font(&attr, face, 0);
-}
+#include "logical_font32.h"
 // A LOGBRUSH contains three DWORDs on PE32. Keep its original COLORREF
 // (including palette selectors) until a DC resolves it to a display color.
 enum { BRUSH_BASE = 0x5b000000 };
@@ -784,10 +701,7 @@ static int delete_object(u32 h, u32 **tile) {
         SetLastError(6);
         return 0;
     }
-    for (unsigned i = 0; i < 128; i++)
-        if (selected[i].font == h)
-            return 0;
-    return __atomic_compare_exchange_n(font_ids + (h & 63), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    return drop_font(h);
 }
 int WIN(DeleteObject, 4) DeleteObject(u32 h) {
     if ((h >> 24) == 0x57) {
@@ -797,49 +711,10 @@ int WIN(DeleteObject, 4) DeleteObject(u32 h) {
     u32 *tile = NULL;
     enter_dc();
     int ok = delete_object(h, &tile);
+    if (ok) collect_dialog_fonts();
     leave_dc();
     if (tile) free(tile);
     return ok;
-}
-u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
-    if (!hwnd)
-        return 0;
-    if (msg != 0x31) {
-        int height = 13;
-        if (h) {
-            const LogicalFont *font = font_object(h);
-            if (!font)
-                return 0;
-            int n = font->attr.height;
-            if (n < -256 || n > 256)
-                return 0;
-            if (n)
-                height = n < 0 ? -n : n;
-        }
-        if (!wxe_call(0x149, hwnd, height, 0, 0))
-            return 0;
-    }
-    enter_dc();
-    unsigned slot = 128;
-    u32 result = 0;
-    for (unsigned i = 0; i < 128; i++) {
-        if (selected[i].hwnd == hwnd) {
-            slot = i;
-            break;
-        }
-        if (!selected[i].hwnd && slot == 128)
-            slot = i;
-    }
-    if (slot < 128) {
-        if (msg == 0x31)
-            result = selected[slot].font;
-        else {
-            selected[slot].hwnd = h ? hwnd : 0;
-            selected[slot].font = h;
-        }
-    }
-    leave_dc();
-    return result;
 }
 // One retained, top-down ARGB client area per WXE window, shared between
 // ordinary GDI and GDI+. Only the checked DIB service sees the final frame.
@@ -1160,12 +1035,13 @@ void wxe_release_window_dc(u32 hwnd) {
     discard_canvas(hwnd);
     forget_erased(hwnd);
     enter_dc();
-    for (unsigned i = 0; i < 128; i++)
+    for (unsigned i = 0; i < FONT_SLOTS; i++)
         if (selected[i].hwnd == hwnd)
             selected[i].hwnd = selected[i].font = 0;
     for (unsigned i = 0; i < 32; i++)
         if (contexts[i].tid == current_tid() && !contexts[i].bitmap && contexts[i].surface == hwnd)
             contexts[i] = (Context){0};
+    collect_dialog_fonts();
     leave_dc();
 }
 
@@ -1190,6 +1066,7 @@ u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
     }
     u32 old = *slot;
     *slot = h;
+    collect_dialog_fonts();
     leave_dc();
     return old;
 }

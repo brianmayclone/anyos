@@ -10,7 +10,7 @@ typedef struct Session {
     u32 hwnd, done, closing, taken, opening;
     int result;
     DialogProc proc;
-    u32 default_id, focus, parent, owner;
+    u32 default_id, focus, parent, owner, font;
     int unit_x, unit_y;
 } Session;
 
@@ -907,6 +907,8 @@ static void first_shown(Session *s, u32 window, u32 x, u32 y) {
     if (!s->done) tell(window, 3, 0, (u16)x | (u32)(u16)y << 16);
 }
 
+u32 __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
+
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
     int dpi = GetDpiForSystem();
     if (!dpi) dpi = 96;
@@ -920,6 +922,11 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             ux = 2 * MulDiv(6, dpi, 96);
             uy = MulDiv(13, dpi, 96);
         }
+    }
+    if (t->frame.style & 0x40) {
+        s->font = CreateFontW(-MulDiv(t->font, dpi, 72), 0, 0, 0, t->weight, t->italic,
+                              0, 0, t->charset, 0, 0, 0, 0, t->face ? t->face : L"MS Shell Dlg");
+        if (!s->font) return -1;
     }
     s->unit_x = ux;
     s->unit_y = uy;
@@ -966,7 +973,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         entry(window, 0x81, 0, U(info));
         if (!(entry = window_proc(window)) || entry(window, 1, 0, U(info)) == -1) return -1;
     }
-    u32 focus = 0, def = 0;
+    if (s->font) wxe_bind_font(window, s->font);
+    u32 focus = 0, def = 0, custom[128], ncustom = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
         int width = MulDiv(i->w, ux, 8), height = MulDiv(i->h, uy, 8);
@@ -977,6 +985,11 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
                                   window, i->id, instance, 0);
         if (!child)
             return -1;
+        if (s->font) {
+            // As on Win64, native widgets keep their desktop rendering.
+            if (window_proc(child)) custom[ncustom++] = child;
+            else wxe_bind_font(child, s->font);
+        }
         if (i->image_id && (i->style & 31) == 3)
             wxe_static_icon(child, instance, i->image_id);
         else if (i->image_id) {
@@ -993,6 +1006,12 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!s->parent) {
         s->below = active;
         active = s;
+    }
+    // A custom control can close the dialog synchronously in WM_SETFONT.
+    // Dispatch only once dialog_for can find this session.
+    for (u32 j = 0; j < ncustom; ++j) {
+        if (GetParent(custom[j]) == window) SendMessageW(custom[j], 0x30, s->font, 0);
+        if (!s->hwnd || s->done) return is_kept(s) ? -1 : s->result;
     }
     if (tell(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
@@ -1079,6 +1098,11 @@ static void close_session(Session *s) {
         wxe_call(0x119, s->hwnd, 0, 0, 0);
         wxe_end_done(tree, windows);
         s->hwnd = 0;
+    }
+    // Window teardown releases the selected fonts before their owner.
+    if (s->font) {
+        wxe_release_dialog_font(s->font);
+        s->font = 0;
     }
     // open_template still looks at a dialog that ends while it opens.
     if (!s->opening) __atomic_store_n(&s->taken, 0, __ATOMIC_RELEASE);

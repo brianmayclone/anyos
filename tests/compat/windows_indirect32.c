@@ -14,6 +14,11 @@ API U CreateDialogIndirectParamW(U, const uint16_t *, U, Proc, U);
 API int DialogBoxIndirectParamA(U, const uint16_t *, U, Proc, U);
 API int DialogBoxIndirectParamW(U, const uint16_t *, U, Proc, U);
 API U GetDlgItem(U, int);
+API U SendMessageW(U, U, U, U);
+API U CreateCompatibleDC(U);
+API int DeleteDC(U);
+API U SelectObject(U, U);
+API int GetObjectW(U, int, void *);
 API int GetWindowTextW(U, uint16_t *, int);
 API int MapDialogRect(U, int *);
 API int GetClientRect(U, int *);
@@ -68,6 +73,38 @@ static int __stdcall callback(U h, U msg, U w, U l) {
 static int __stdcall empty_proc(U h, U msg, U w, U l) {
     (void)h; (void)msg; (void)w; (void)l;
     return 0;
+}
+
+typedef struct {
+    int height, width, escapement, orientation, weight;
+    uint8_t attributes[8];
+    uint16_t face[32];
+} LogFontW;
+_Static_assert(sizeof(LogFontW) == 92, "LOGFONTW layout");
+
+static U dialog_font(U h, int height, U error) {
+    static const uint16_t face[] = L"MS Sans Serif";
+    U button = GetDlgItem(h, 42);
+    U font = SendMessageW(h, 0x31, 0, 0); // WM_GETFONT
+    if (!button || !font || SendMessageW(button, 0x31, 0, 0) != font) ExitProcess(error);
+    LogFontW info;
+    if (GetObjectW(font, sizeof info, &info) != sizeof info || info.height != height)
+        ExitProcess(error + 1);
+    for (U i = 0; i < sizeof face / sizeof face[0]; ++i)
+        if (info.face[i] != face[i]) ExitProcess(error + 2);
+    return font;
+}
+
+static U fonts_sent;
+static U __stdcall close_on_font(U h, U msg, U w, U l) {
+    if (msg == 0x30) {
+        U parent = GetParent(h);
+        if (!parent || !w || SendMessageW(parent, 0x31, 0, 0) != w || !EndDialog(parent, 42))
+            ExitProcess(97);
+        ++fonts_sent;
+        return 0;
+    }
+    return DefWindowProcW(h, msg, w, l);
 }
 
 void mainCRTStartup(void) {
@@ -141,6 +178,47 @@ void mainCRTStartup(void) {
         ExitProcess(78);
     if (!GetClientRect(GetDlgItem(large, 42), big) || big[2] != units[2] || big[3] != units[3] ||
         big[2] <= small[2] || big[3] <= small[3]) ExitProcess(79);
-    if (!DestroyWindow(large) || !DestroyWindow(h)) ExitProcess(80);
+    // At 96 dpi, 8 and 12 points request character heights of 11 and 16 pixels.
+    U small_font = dialog_font(h, -11, 81);
+    U large_font = dialog_font(large, -16, 84);
+    if (small_font == large_font) ExitProcess(87);
+    LogFontW info;
+    if (!DestroyWindow(large)) ExitProcess(80);
+    if (GetObjectW(large_font, sizeof info, &info)) ExitProcess(88);
+    if (dialog_font(h, -11, 89) != small_font) ExitProcess(92);
+    if (!DestroyWindow(h)) ExitProcess(80);
+    if (GetObjectW(small_font, sizeof info, &info)) ExitProcess(93);
+    // A saved reference in an independent DC keeps the font alive until
+    // deselection. The extended template also carries weight and charset.
+    static _Alignas(4) uint16_t extended[] = {
+        1, 0xffff, 0, 0, 0, 0, 0x40, 0x80c8, 0, 0, 0, 120, 80, 0, 0, 0,
+        12, 700, 0x8001, 'M','o','n','o',0,
+    };
+    U extra = CreateDialogIndirectParamW(instance, extended, 0, empty_proc, 0);
+    U font = SendMessageW(extra, 0x31, 0, 0);
+    if (!extra || !font || GetObjectW(font, sizeof info, &info) != sizeof info ||
+        info.weight != 700 || info.attributes[0] != 1 || info.attributes[3] != 128)
+        ExitProcess(94);
+    U dc = CreateCompatibleDC(0);
+    if (!dc) ExitProcess(101);
+    U old = SelectObject(dc, font);
+    if (!old) ExitProcess(102);
+    if (!DestroyWindow(extra)) ExitProcess(103);
+    if (!GetObjectW(font, sizeof info, &info)) ExitProcess(95);
+    if (SelectObject(dc, old) != font || GetObjectW(font, sizeof info, &info) || !DeleteDC(dc))
+        ExitProcess(96);
+    // A synchronous WM_SETFONT can end the dialog before WM_INITDIALOG.
+    wc[2] = (U)close_on_font;
+    wc[10] = (U)L"FontChild";
+    if (!RegisterClassExW(wc)) ExitProcess(98);
+    static _Alignas(4) uint16_t custom[] = {
+        0x40, 0x80c8, 0, 0, 1, 0, 0, 120, 80, 0, 0, 0, 12, 'A', 0, 0, // DWORD padding
+        0, 0x5001, 0, 0, 8, 8, 40, 16, 42,
+        'F','o','n','t','C','h','i','l','d',0, 0, 0,
+    };
+    if (CreateDialogIndirectParamW(instance, custom, 0, empty_proc, 0) || fonts_sent != 1)
+        ExitProcess(99);
+    if (DialogBoxIndirectParamW(instance, custom, 0, empty_proc, 0) != 42 || fonts_sent != 2)
+        ExitProcess(100);
     ExitProcess(0);
 }
