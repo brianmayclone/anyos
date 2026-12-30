@@ -6,7 +6,7 @@ use crate::rootfs::{
     copy_file, ensure_dir, ensure_dir_recursive, ensure_own_dir, ensure_parent_dirs, file_size, is_elf_file,
     linux_path_in_rootfs, normalize_abs_path, path_exists, path_exists_no_follow, path_is_symlink,
     path_under_rootfs, print_path_probe, replace_with_temp_file, resolve_rootfs_symlink_path,
-    symlink_points_to, write_bytes_atomic,
+    symlink_points_to, write_bytes_atomic, write_bytes_derived,
 };
 use crate::index::PackageLookup;
 use crate::apt_index;
@@ -2064,6 +2064,7 @@ pub(crate) fn mark_installed(
         files,
         manifest
     );
+    // The others are made from this one again if they get lost.
     let _ = write_bytes_atomic(&path, body.as_bytes());
     update_dpkg_status_from_marker(config, rootfs, &body);
     write_dpkg_info_list(rootfs, &body);
@@ -2106,6 +2107,7 @@ fn update_dpkg_status_from_marker(config: &LxeConfig, rootfs: &str, marker: &str
         .and_then(|data| core::str::from_utf8(&data).ok().map(String::from))
         .unwrap_or_else(String::new);
     let mut next = String::new();
+    let mut foreign = false;
     for paragraph in existing.split("\n\n") {
         if paragraph.trim().is_empty() {
             continue;
@@ -2113,12 +2115,15 @@ fn update_dpkg_status_from_marker(config: &LxeConfig, rootfs: &str, marker: &str
         if marker_field(paragraph, "Package") == Some(package) {
             continue;
         }
+        foreign |= !dpkg_status_record_is_lxe(paragraph);
         next.push_str(paragraph.trim_end());
         next.push_str("\n\n");
     }
     next.push_str(&record);
     next.push('\n');
-    let _ = write_bytes_atomic(&status_path, next.as_bytes());
+    // What dpkg itself installed is known from this file only.
+    let write = if foreign { write_bytes_atomic } else { write_bytes_derived };
+    let _ = write(&status_path, next.as_bytes());
 }
 
 fn dpkg_status_record_from_marker(
@@ -2173,12 +2178,11 @@ fn write_dpkg_info_list(rootfs: &str, marker: &str) {
         list.push_str(rel);
         list.push('\n');
     }
-    // Every shell and installation comes here for all packages. Writing waits for
-    // the disk each time.
+    // Every shell and installation comes here for all packages.
     if fs::read_to_vec(&list_path).is_ok_and(|old| old == list.as_bytes()) {
         return;
     }
-    let _ = write_bytes_atomic(&list_path, list.as_bytes());
+    let _ = write_bytes_derived(&list_path, list.as_bytes());
 }
 
 pub(crate) fn marker_field<'a>(text: &'a str, name: &str) -> Option<&'a str> {

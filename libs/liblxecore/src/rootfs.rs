@@ -586,6 +586,16 @@ pub(crate) fn replace_with_temp_file(temp: &str, dest: &str) -> bool {
 }
 
 pub(crate) fn write_bytes_atomic(dest: &str, data: &[u8]) -> bool {
+    replace_bytes(dest, data, true)
+}
+
+/// Like `write_bytes_atomic`, without waiting for the disk. For files that are
+/// made again from others when they are missing or old.
+pub(crate) fn write_bytes_derived(dest: &str, data: &[u8]) -> bool {
+    replace_bytes(dest, data, false)
+}
+
+fn replace_bytes(dest: &str, data: &[u8], wait: bool) -> bool {
     ensure_parent_dirs(dest);
     let temp = temp_file_path(dest);
     let _ = fs::unlink(&temp);
@@ -597,8 +607,7 @@ pub(crate) fn write_bytes_atomic(dest: &str, data: &[u8]) -> bool {
         if file.write_all(data).is_err() {
             false
         } else {
-            let _ = fs::fsync(file.fd() as i32);
-            true
+            !wait || fs::fsync(file.fd() as i32)
         }
     };
     if !wrote {
@@ -609,7 +618,16 @@ pub(crate) fn write_bytes_atomic(dest: &str, data: &[u8]) -> bool {
         let _ = fs::unlink(&temp);
         return false;
     }
-    replace_with_temp_file(&temp, dest)
+    if path_is_symlink(dest) {
+        return replace_with_temp_file(&temp, dest);
+    }
+    // In one step, so that a loss of power or an error leaves the old file or
+    // the new one.
+    let done = fs::rename(&temp, dest) == 0;
+    if !done {
+        let _ = fs::unlink(&temp);
+    }
+    done
 }
 
 pub(crate) fn linux_path_in_rootfs(rootfs: &str, linux_path: &str) -> String {
