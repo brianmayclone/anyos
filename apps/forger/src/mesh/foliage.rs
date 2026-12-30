@@ -152,6 +152,20 @@ pub(super) fn fold(out: &mut Vec<f32>, root: V3, along: V3, side: V3, id: block:
     }
 }
 
+/// Leaves around a tree at the horizon in one piece: a cone from a rim, that
+/// goes round to the left seen from its tip, to that tip.
+pub(super) fn cone(out: &mut Vec<f32>, rim: &[V3], tip: V3, id: block::Id, light: f32) {
+    let heart = scale(rim.iter().fold([0.; 3], |sum, p| add(sum, *p)), 1. / rim.len() as f32);
+    let (u, v, s, t) = textures::block_uv(textures::face_block_id(id, textures::Face::Top));
+    for i in 0..rim.len() {
+        for (p, x, y) in [(rim[i], 0., 1.), (rim[(i + 1) % rim.len()], 1., 1.), (tip, 0.5, 0.)] {
+            // Lit like the boughs it stands for, that all look up a little.
+            let n = normalize(add(normalize(sub(p, heart)), [0., 0.54, 0.]));
+            push_vertex(out, p, (-(u + (s - u) * x), v + (t - v) * y), light, n, block::translucency(id));
+        }
+    }
+}
+
 /// A short flowering spur. Keep the same three heads on the branch in
 /// both meshes, but merge each cup of petals into one fleck at a distance.
 pub(super) fn bloom(out: &mut Vec<f32>, centre: V3, outward: V3, seed: u32, far: bool) {

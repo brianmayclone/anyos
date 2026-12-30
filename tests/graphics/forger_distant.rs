@@ -127,8 +127,14 @@ fn ground_lies_where_the_exact_one_does_and_moves_onto_the_next_level() {
     assert!(moved > 2000, "{moved}");
 }
 
+/// Points on the faces of a level: their corners and some between them.
+fn spread(corners: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    const PARTS: [[f32; 3]; 7] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.5, 0.5, 0.0], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5], [0.33, 0.33, 0.34]];
+    corners.chunks_exact(3).flat_map(|t| PARTS.map(|p| [0, 1, 2].map(|k| (0..3).map(|i| t[i][k] * p[i]).sum()))).collect()
+}
+
 /// A tree far away has fewer faces, but its leaves are where they are nearby,
-/// and no tree is missing.
+/// and no tree is missing. At the horizon it is a hull of a few large faces.
 #[test]
 fn trees_stand_where_the_exact_ones_do() {
     let at = home(3);
@@ -144,8 +150,10 @@ fn trees_stand_where_the_exact_ones_do() {
     let near = |points: &[[f32; 3]], p: [f32; 3], far: f32| points.iter().any(|q| (0..3).all(|k| (p[k] - q[k]).abs() < far));
     for k in 0..3 {
         let coarse: Vec<[f32; 3]> = level(&r, k).into_iter().filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]).collect();
-        assert!(coarse.len() * 2 < exact.len(), "level {k}: {} of {}", coarse.len(), exact.len());
-        assert!(coarse.iter().all(|p| near(&exact, *p, 1.6)), "level {k}: leaves without a tree");
+        let hull = k == 2;
+        assert!(coarse.len() * if hull { 40 } else { 2 } < exact.len(), "level {k}: {} of {}", coarse.len(), exact.len());
+        assert!(coarse.iter().all(|p| near(&exact, *p, if hull { 2.0 } else { 1.6 })), "level {k}: leaves without a tree");
+        let coarse = if hull { spread(&coarse) } else { coarse };
         assert!(exact.iter().step_by(7).all(|p| near(&coarse, *p, 2.6)), "level {k}: a tree is missing");
     }
 }

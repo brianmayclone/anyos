@@ -1,8 +1,9 @@
 //! The same world seen from afar. Ground, trees and buildings come from the
 //! same blocks as nearby and carry the same materials, only their shape gets
 //! coarser in steps. Every step of the ground knows the next one: the shader
-//! moves the points there with the distance, so it never jumps. Trees have one
-//! simple shape, see `oak` and `spruce`.
+//! moves the points there with the distance, so it never jumps. Trees have two
+//! simple shapes, see `oak` and `spruce`: a crown of a few boughs, and at the
+//! last step, where it is a handful of pixels high, a hull around it.
 
 use alloc::vec::Vec;
 
@@ -54,18 +55,24 @@ type Span = [u32; 2];
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Part {
     Ground(usize),
+    Crowns,
     Things,
+    Hulls,
     Water,
     Glass,
 }
 
-const PARTS: [Part; 6] = [Part::Ground(0), Part::Ground(1), Part::Things, Part::Ground(2), Part::Water, Part::Glass];
+/// What a level needs lies side by side, so that a region is one call.
+const PARTS: [Part; 8] =
+    [Part::Ground(0), Part::Ground(1), Part::Crowns, Part::Things, Part::Hulls, Part::Ground(2), Part::Water, Part::Glass];
 
 /// Whether a part is drawn at a level of detail.
 fn belongs(part: Part, level: usize, kind: Kind) -> bool {
     match part {
         Part::Ground(k) => kind == Kind::Terrain && k == level,
         Part::Things => kind == Kind::Terrain,
+        Part::Crowns => kind == Kind::Terrain && level < 2,
+        Part::Hulls => kind == Kind::Terrain && level == 2,
         Part::Water => kind == Kind::Water,
         Part::Glass => kind == Kind::Glass,
     }
@@ -304,9 +311,13 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
             match part {
                 Part::Ground(0) if !fine => {}
                 Part::Ground(k) => ground(out, &land, cx, cz, STEPS[k]),
-                Part::Things => {
+                Part::Things | Part::Crowns | Part::Hulls => {
                     let from = out.len();
-                    out.extend_from_slice(of(Kind::Terrain));
+                    out.extend_from_slice(of(match part {
+                        Part::Crowns => Kind::Crowns,
+                        Part::Hulls => Kind::Hulls,
+                        _ => Kind::Terrain,
+                    }));
                     land.seat(&mut out[from..], cx, cz);
                 }
                 Part::Water => out.extend_from_slice(of(Kind::Water)),
@@ -315,7 +326,7 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
             spans[i] = [first, (out.len() / FLOATS_PER_VERTEX) as u32];
         }
         for ((part, out), begin) in PARTS.into_iter().zip(&mut parts).zip(begins) {
-            if belongs(part, if let Part::Ground(k) = part { k } else { 0 }, Kind::Terrain) {
+            if !matches!(part, Part::Water | Part::Glass) {
                 super::sunlight::mark(world, cx, cz, &mut out[begin..]);
             }
         }

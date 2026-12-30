@@ -87,6 +87,48 @@ pub fn build(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, cx:
     }
 }
 
+/// The same trees at the horizon: a few cones on top of each other.
+pub fn hulls(out: &mut Vec<f32>, world: &World, cx: i32, cz: i32) {
+    let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        let (wx, wz) = (cx * 16 + x as i32, cz * 16 + z as i32);
+        let from = out.len();
+        let mut low = None;
+        for y in 1..=chunk.max_y as i32 + 1 {
+            let wood = matches!(chunk.get(x, y as usize, z), block::WOOD_LOG | block::NEEDLES) && stem(world, wx, y, wz);
+            let reach = if wood { RING.map(|d| extent(world, [wx, y, wz], d)) } else { [0.; SIDES] };
+            if low.is_none() && reach.iter().any(|r| *r > 0.) {
+                low = Some(y);
+            }
+            if !wood {
+                if let Some(low) = low.take() {
+                    cones(out, world, [wx, low, wz], y - 1);
+                }
+            }
+        }
+        super::distant::root(&mut out[from..], wx, wz);
+    }
+}
+
+/// From the lowest boughs up to the last cell of needles.
+fn cones(out: &mut Vec<f32>, world: &World, [x, low, z]: [i32; 3], top: i32) {
+    let tree = hash(x, 11, z);
+    let light = 0.72 + 0.27 * unit(tree, 8);
+    let many = ((top - low + 3) / 4).max(1);
+    let level = |i: i32| low + (top - low) * i / many;
+    for i in 0..many {
+        let (y, next) = (level(i), level(i + 1));
+        let rim: [V3; 5] = core::array::from_fn(|k| {
+            let (dz, dx) = sin_cos(-(k as f32) * 1.2566 - unit(tree, 0) * 6.28 - i as f32 * 0.6);
+            // The widest of the layers up to the next cone.
+            let wide = (y..next.max(y + 1)).map(|y| extent(world, [x, y, z], [dx, dz])).fold(0.6, f32::max);
+            [x as f32 + 0.5 + dx * wide * 0.92, y as f32 + 0.2, z as f32 + 0.5 + dz * wide * 0.92]
+        });
+        let tip = if i + 1 == many { top as f32 + 1.4 } else { next as f32 + 1.6 };
+        foliage::cone(out, &rim, [x as f32 + 0.5, tip, z as f32 + 0.5], block::NEEDLES, light);
+    }
+}
+
 fn layer(out: &mut Vec<f32>, cards: &mut foliage::Sprays, world: &World, at: [i32; 3], far: bool) {
     let [x, y, z] = at;
     let seed = hash(x, y, z);

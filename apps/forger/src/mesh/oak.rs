@@ -52,8 +52,8 @@ fn habit(seed: u32) -> V3 {
     [1.0 + 0.32 * spread, 1.0 - 0.34 * spread, 0.37 * (unit(seed, 24) - 0.5)]
 }
 
-/// All trees whose trunk is in this chunk.
-pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool) {
+/// The highest leaves over every trunk in this chunk.
+fn tops(world: &World, cx: i32, cz: i32, mut each: impl FnMut([i32; 3])) {
     let Some(chunk) = world.chunks.get(&(cx, cz)) else { return };
     for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
         for y in 2..=chunk.max_y {
@@ -62,14 +62,49 @@ pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx
             }
             let at = [cx * 16 + x as i32, y as i32, cz * 16 + z as i32];
             if crown(world, at[0], at[1], at[2]).is_some() {
-                let from = out.len();
-                canopy(out, sprays, world, at, far);
-                if far {
-                    super::distant::root(&mut out[from..], at[0], at[2]);
-                }
+                each(at);
             }
         }
     }
+}
+
+/// All trees whose trunk is in this chunk.
+pub fn build(out: &mut Vec<f32>, sprays: &mut foliage::Sprays, world: &World, cx: i32, cz: i32, far: bool) {
+    tops(world, cx, cz, |at| {
+        let from = out.len();
+        canopy(out, sprays, world, at, far);
+        if far {
+            super::distant::root(&mut out[from..], at[0], at[2]);
+        }
+    });
+}
+
+/// The same trees at the horizon: each crown is one hull around its boughs.
+pub fn hulls(out: &mut Vec<f32>, world: &World, cx: i32, cz: i32) {
+    tops(world, cx, cz, |at| {
+        let from = out.len();
+        hull(out, world, at);
+        super::distant::root(&mut out[from..], at[0], at[2]);
+    });
+}
+
+fn hull(out: &mut Vec<f32>, world: &World, at: [i32; 3]) {
+    let seed = hash(at[0], at[1], at[2]);
+    let [spread, height, lean] = habit(seed);
+    let origin = at.map(|a| a as f32 + 0.5);
+    let hue = 0.69 + 0.31 * unit(seed, 12);
+    let rim: [V3; 5] = core::array::from_fn(|i| {
+        let (dz, dx) = sin_cos(-(i as f32) * 1.2566 - unit(seed, 8) * 6.28);
+        let own = hash(seed as i32, i as i32, 745);
+        let r = (2.1 + 0.5 * unit(own, 0)) * spread;
+        let rise = (-0.9 + 0.9 * unit(own, 16)) * height;
+        add(origin, reach(world, at, [dx * r + lean * rise, rise, dz * r]))
+    });
+    let tip = |rise: f32| add(origin, [lean * rise, rise, 0.]);
+    foliage::cone(out, &rim, tip(1.7 * height), block::LEAVES, hue);
+    let mut below = rim;
+    below.reverse();
+    foliage::cone(out, &below, tip(-2.2 * height), block::LEAVES, hue * 0.8);
 }
 
 /// Start inside the first leaf above the trunk. Stop just inside the first

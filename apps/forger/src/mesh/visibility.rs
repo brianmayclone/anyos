@@ -12,6 +12,9 @@ pub enum Kind {
     Grass,
     Sprays,
     Tips,
+    /// Crowns of trees far away, and in one piece for those at the horizon.
+    Crowns,
+    Hulls,
     Glass,
     Water,
 }
