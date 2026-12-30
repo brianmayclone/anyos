@@ -813,22 +813,22 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     if fd == u32::MAX {
         return Err("This installation package cannot be read. Check that the file still exists and that you may open it.");
     }
-    let package = installer_database(fd);
-    fs::close(fd);
-    if !package {
+    if !installer_database(fd) {
+        fs::close(fd);
         return Err("This installation package is damaged or incomplete. Download it again.");
     }
-    // The native installer shows what it installs and where. Packages with
-    // actions or files next to them need the Windows one. It runs as a 32-bit
-    // program because most packages bring 32-bit actions.
-    match crate::approval::install_package(&config.drive_c, path) {
-        Err(crate::msi::transaction::UNSUPPORTED) => {}
-        result => {
+    // Only the Windows Installer fallback needs the package architecture.
+    let result = crate::approval::install_package(&config.drive_c, path);
+    let engine = match result {
+        Err(crate::msi::transaction::UNSUPPORTED) => crate::msi::install::engine(fd),
+        _ => {
+            fs::close(fd);
             crate::start_menu::sync(&config, false);
             return result;
         }
-    }
-    let engine = join_native(&config.drive_c, "Windows/SysWOW64/msiexec.exe");
+    };
+    fs::close(fd);
+    let engine = join_native(&config.drive_c, engine);
     let quoted = alloc::format!("\"{}\"", path);
     // It asks first, and it tells the user how it ended.
     match launch(&engine, &["/i", &quoted, "/qf+"]) {

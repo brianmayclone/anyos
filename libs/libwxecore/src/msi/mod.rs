@@ -19,6 +19,9 @@ mod options;
 mod pe_checksum;
 #[cfg(test)]
 mod pe_checksum_tests;
+mod platform;
+#[cfg(test)]
+mod platform_tests;
 mod properties;
 mod registry;
 #[cfg(test)]

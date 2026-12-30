@@ -225,6 +225,13 @@ not opened yet, WXE says so in a message.
 WXE has its own `msiexec.exe` for setup programs and the command line. Paths of
 a program in quotes may contain spaces.
 
+When opening an MSI in Finder requires the Windows Installer, WXE reads
+the platform from the package's [Template Summary property](https://learn.microsoft.com/en-us/windows/win32/msi/template-summary).
+An `x64` platform selects the 64-bit engine in `System32`, which can load
+64-bit action DLLs. Other platforms and missing or unreadable hints keep
+the 32-bit default in `SysWOW64`. This choice does not grant permission
+to install. Explicit engine paths on the command line are unchanged.
+
 ```text
 wxe run C:/Windows/SysWOW64/msiexec.exe /i C:/Setup/Game.msi /qb
 wxe run C:/Windows/SysWOW64/msiexec.exe /x {PRODUCT-CODE} /qn

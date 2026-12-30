@@ -56,6 +56,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Large-address-aware 32-bit Windows programs can use addresses up to the last 64 KiB below 4 GiB. Other 32-bit programs stay below 2 GiB (#3004).
 - 32-bit programs can create controls under a message-only window and move them into a form (#3009).
 - Windows Forms programs can load visual styles using CreateActCtxA (#3006).
+- Finder now starts the 64-bit Windows Installer for MSI packages marked x64 when they need the Windows engine (#7).
 - Win64 console hosts can attach child processes to separate pseudo consoles, resize them and close them even when their pipes are idle or full (#3016).
 - Windows Installer checks the current session when a deferred action tests its own missing property alongside a removal action (#7).
 - Visual Studio Code for Windows opens with 8 GB of memory. You can edit and save text files and search the Extensions view. The integrated terminal and installation of the German language pack failed in testing (#2955).
