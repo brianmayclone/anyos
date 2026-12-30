@@ -13,6 +13,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 #[path = "../../kernel/src/drivers/storage/removable.rs"]
 mod removable;
 mod fat_attachment;
+mod usb_target;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Transport {
@@ -108,18 +109,7 @@ mod drivers {
     }
 
     pub mod usb {
-        pub mod storage {
-            pub fn flush(expected: crate::Attachment) -> Option<bool> {
-                crate::replace("before target selection");
-                if expected.current_disk() != Some(12) {
-                    return Some(false);
-                }
-                crate::SENT.set(crate::SENT.get() + 1);
-                let reply = crate::DEVICE.get().reply;
-                crate::replace("after device reply");
-                reply
-            }
-        }
+        pub(crate) use crate::usb_target as storage;
     }
 }
 
