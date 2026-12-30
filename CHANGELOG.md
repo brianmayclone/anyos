@@ -33,6 +33,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A setup package may contain an empty archive.
 - 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
 - Windows setup programs can have files deleted or replaced at the next start, for example an uninstaller that cannot delete itself.
+- 64-bit Windows games can check for legacy joysticks and audio recording devices through WinMM. The calls report when no device is connected.
+- 32-bit programs can open task dialogs with progress bars and popup menus. Citrix Workspace setup now displays its prerequisites window.
+- GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
+- 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
+- 32-bit and 64-bit Windows programs can select direct Mesa or Zink with `WXE_OPENGL`.
 
 ### Linux programs
 
@@ -40,6 +45,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
 - LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
 - A running Firefox reliably takes web addresses and files in a new tab. Sometimes it said that it is already running.
+- Linux programs can use `pidfd_open` to watch a process or thread exit while another thread waits for its exit status.
+- Linux programs can ask anyOS to read ahead in exFAT files with `readahead` and `POSIX_FADV_WILLNEED`.
 
 ### Android apps
 
@@ -54,11 +61,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
 - Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
 
-### Windows graphics
-
-- 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
-- 32-bit and 64-bit Windows programs can select direct Mesa or Zink with `WXE_OPENGL`.
-
 ### Surf
 
 - Surf keeps waiting pages such as “Just a moment…” out of start page tiles and preserves pinned sites and custom names.
@@ -68,9 +70,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Terminal
 
 - The editor `nvi` no longer loses characters when you type fast or paste.
-- Fixed incorrect offline reports when multiple ACPI power adapters are present and firmware methods cannot run (#2829).
-- Fixed intermittent missing ACPI temperature readings and inconsistent CPU power reports during driver fallback.
-- `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
 
 ### Wi-Fi
 
@@ -79,35 +78,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Power
 
 - `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
+- Fixed incorrect offline reports when multiple ACPI power adapters are present and firmware methods cannot run (#2829).
+- Fixed intermittent missing ACPI temperature readings and inconsistent CPU power reports during driver fallback.
 
 ### USB
 
 - A USB 3 controller asks a new device up to three times how it is set up, and then the way Windows asks. If a device still does not answer, the log names it. Tested with emulated devices.
 
-### Android apps
-
-- Songs and videos opened with Android players such as Fossify Music Player now play. The player closed with an error before.
-- Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
-
-### Linux programs
-
-- Linux programs can use `pidfd_open` to watch a process or thread exit while another thread waits for its exit status.
-- Linux programs can ask anyOS to read ahead in exFAT files with `readahead` and `POSIX_FADV_WILLNEED`.
-
 ### Mac programs
 
 - Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
-
-### Windows programs
-
-- 64-bit Windows games can check for legacy joysticks and audio recording devices through WinMM. The calls report when no device is connected.
-- 32-bit programs can open task dialogs with progress bars and popup menus. Citrix Workspace setup now displays its prerequisites window.
-- GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
-
-- Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
-- A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
-- A setup package may contain an empty archive.
-- 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
 
 ## 0.6.9171 (2026-12-29)
 
