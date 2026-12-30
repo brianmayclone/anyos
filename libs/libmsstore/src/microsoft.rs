@@ -158,11 +158,13 @@ fn terms(locale: &Value, id: &str) -> Option<String> {
                 String::from(plain(&text, 4096)?)
             }
         };
+    const AGE: u8 = 64;
     let mut seen = 0u8;
     for agreement in locale["Agreements"].as_array()? {
         let label = agreement["AgreementLabel"].as_str()?;
         let (bit, required) = match label {
             "Category" => (1, None),
+            "Age Ratings" => (AGE, None),
             "Pricing" => (2, Some("Free")),
             "Free Trial" => (4, Some("No")),
             "Terms of Transaction" => (
@@ -177,7 +179,7 @@ fn terms(locale: &Value, id: &str) -> Option<String> {
             return None;
         }
         seen |= bit;
-        let value = if bit < 8 {
+        let value = if bit < 8 || bit == AGE {
             if !agreement["AgreementUrl"].is_null() {
                 return None;
             }
@@ -188,6 +190,14 @@ fn terms(locale: &Value, id: &str) -> Option<String> {
             }
             agreement["AgreementUrl"].as_str()?
         };
+        // Optional age metadata never substitutes for pricing or terms.
+        if bit == AGE
+            && (!value.bytes().all(|c| c.is_ascii_digit())
+                || value.len() > 2
+                || value.parse::<u8>().ok()? > 18)
+        {
+            return None;
+        }
         if required.is_some_and(|expected| expected != value) {
             return None;
         }
@@ -582,6 +592,25 @@ mod tests {
                 manifest(ID, "DE", changed.as_bytes()).is_none(),
                 "{old} -> {new}"
             );
+        }
+    }
+
+    #[test]
+    fn numeric_age_rating_is_optional_and_preserved() {
+        let age = r#"{"AgreementLabel":"Age Ratings","Agreement":"12"}"#;
+        let rated = SAMPLE.replace(r#""Agreements":["#, &format!(r#""Agreements":[{age},"#));
+        let product = manifest(ID, "DE", rated.as_bytes()).unwrap();
+        assert!(product.license.contains("Age Ratings: 12"));
+        for changed in [
+            rated.replace(age, &format!("{age},{age}")),
+            rated.replace(r#""12""#, r#""12","AgreementUrl":"https://example.org/""#),
+            rated.replace(r#""12""#, r#""19""#),
+            rated.replace(r#""12""#, r#""all""#),
+            rated.replace(r#""Free""#, r#""Paid""#),
+            rated.replace("Store License Terms", "Age Ratings"),
+            rated.replace("Age Ratings", "Other"),
+        ] {
+            assert!(manifest(ID, "DE", changed.as_bytes()).is_none());
         }
     }
 
