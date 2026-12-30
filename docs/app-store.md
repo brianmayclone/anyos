@@ -120,7 +120,7 @@ Neither installer restarted.
 | Microsoft Store | Audacity 4.0.2.263060742 | MSI returned 1620. |
 | Microsoft Store | Visual Studio Code 1.113.0 | WXE rejected the setup during PE relocation. |
 | Microsoft Store | Visual Studio Code - Insiders 1.84.0 | WXE rejected the separate Insiders setup during PE relocation. |
-| Microsoft Store | OBS Studio 33.0.1 | Setup created the Start Menu shortcut, but the Store could not match the installed launcher. |
+| Microsoft Store | OBS Studio 33.0.1 | The Store matched the Start Menu shortcut to the registered executable. The setup wizard and main window opened. Recording and streaming were not tested. |
 | Microsoft Store | PowerToys 0.103.3622.0 | Download failed. Setup remains untested. |
 | Microsoft Store | KiTTY++ 0.85.125 | The 64-bit MSI engine completed the initial actions but rejected the package plan with 1620 (#2938). |
 | Microsoft Store | CrystalDiskInfo 9.9.6 | With system build 72189c53e8, setup created both Start Menu and desktop shortcuts. Earlier launches exited without a window. An experimental WXE theme build opened the window with an argument error. Help → About worked after dismissal, but the drive fields remained blank. Disk functionality is unverified (#2944). |
