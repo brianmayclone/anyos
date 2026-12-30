@@ -658,7 +658,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [SimpleX Chat 7.1.9](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the page to create a profile. No profile was created. |
 | [Home Assistant 2026.11.1-minimal](axe/apps.md) | Android · AXE | ? | ? | Searched the network for a server. It needs an own server. |
 | [KDE Connect 1.37.6](axe/apps.md) | Android · AXE | ? | ? | Opened its menu. No device was paired. |
-| [Open Sudoku 5.0.6](axe/apps.md) | Android · AXE | ? | ✓ | Solved a whole puzzle. |
+| [Open Sudoku 5.1.5](axe/apps.md) | Android · AXE | ✓ | ✓ | Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account. With network and audio disabled, the tester used a calculation aid and entered the digits on screen. The Basic list showed 1 of 50 solved in 01:14 with no mistakes. |
 | [Dungeon Crawl Stone Soup 0.35.0-2-g68a83ab4c3](axe/apps.md) | Android · AXE | ? | ✓ | Created a character, explored the first floor by keyboard and met two monsters. |
 | [Obtainium 1.7.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
 | [OSS Document Scanner 2.00.3.169](axe/apps.md) | Android · AXE | ? | ✓ | Found the sheet in a photo, straightened and cut it out. |

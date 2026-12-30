@@ -131,7 +131,7 @@ this round. The other seven apps ran from staged APKs.
 | Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **✓** Flutter. Moved the cube in the first level. |
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
-| Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. |
+| Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. In a [separate guest test](https://github.com/brianmayclone/anyos/issues/2884) on 0.6.9436, the Store installed 5.1.5 from F-Droid. The tester used a calculation aid and the on-screen keys to solve the first Basic puzzle with no mistakes. |
 | OpenSGolf | 0.9.20 | x86-64 | ✓ | **✓** Bought a site for a new course and built a tee. |
 | OpenTTD | 14.1.rev128 | x86-64 | ✓ | **✓** Created a map and started a game, its time runs. |
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
