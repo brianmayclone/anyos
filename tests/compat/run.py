@@ -434,7 +434,7 @@ class Guest:
         # repeats it. Then there is no such command, or another path than the
         # wanted one is missing.
         name = command.split()[0]
-        windows = command.startswith("wxe run ")
+        windows = command.rsplit("&& ")[-1].startswith("wxe run ")
         repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
             + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
         out = self.wait(finished + b"|" + repeated, timeout)
