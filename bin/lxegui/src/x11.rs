@@ -1434,6 +1434,7 @@ impl Display {
                     Err(code) => return error(code, xid),
                 };
                 self.release_grabs(xid);
+                self.xi.release_hidden(&self.tree);
                 self.close_view(xid);
                 if let Some(item) = self.tray.get_mut(&xid) {
                     item.native = None;

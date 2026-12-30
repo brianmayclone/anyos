@@ -2327,6 +2327,28 @@ fn a_release_goes_the_way_of_its_press() {
 }
 
 #[test]
+fn a_hidden_window_does_not_hold_the_pointer() {
+    let (mut tree, mut input) = pointer_windows(&[4], 0);
+    let mut grab = req(xi::OPCODE, 51, 28);
+    put32(&mut grab, 4, 5);
+    put16(&mut grab, 16, 2);
+    grab[18..20].copy_from_slice(&[1, 1]);
+    put16(&mut grab, 22, 1);
+    put32(&mut grab, 24, 0b1110000);
+    assert_eq!(input.request(1, &grab, &tree, (0, 0, 0), 0, 4).unwrap()[8], 0);
+    input.release_hidden(&tree);
+    assert!(input.grabbed());
+    // The window itself or one around it may go.
+    for hidden in [5, 4] {
+        input.request(1, &grab, &tree, (0, 0, 0), 0, 4);
+        tree.get_mut(hidden).unwrap().mapped = false;
+        input.release_hidden(&tree);
+        assert!(!input.grabbed());
+        tree.get_mut(hidden).unwrap().mapped = true;
+    }
+}
+
+#[test]
 fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     let mut buttons = buttons::Buttons::default();
     let mut state = State::default();

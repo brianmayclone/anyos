@@ -9,4 +9,6 @@ openttd	openttd-opengfx
 prusa-slicer	locales-all
 ristretto	tumbler
 vim-gui-common	vim-gtk3
+wxmaxima	gnuplot-x11
+wxmaxima	maxima-share
 xboard	fairymax
