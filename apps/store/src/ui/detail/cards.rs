@@ -130,13 +130,14 @@ pub(super) fn cards(
         } else if below {
             view.add(&text(hint, tx, base, available, 12, tc.text_secondary, false));
         }
-        let dy = if below { 20 } else { 0 };
+        // The badge fills the full line height. Leave space before the next row.
+        let next_row = base + if recommended { 24 } else { 20 };
         if !desc.is_empty() {
             let dx = if below { 0 } else { next };
             view.add(&text(
                 &fit(&desc, available - dx, 12),
                 tx + dx as i32,
-                base + dy,
+                if below { next_row } else { base },
                 available - dx,
                 12,
                 tc.text_secondary,
@@ -147,7 +148,7 @@ pub(super) fn cards(
             view.add(&text(
                 status,
                 tx,
-                base + dy + 20,
+                next_row + if below { 20 } else { 0 },
                 available,
                 12,
                 tc.text,
