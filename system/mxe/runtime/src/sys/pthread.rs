@@ -106,7 +106,16 @@ pub unsafe fn map_main_stack() -> usize {
 pub fn stack_size() -> usize {
     unsafe { (*current()).stack.1 }
 }
+// Process-wide query, including from worker threads. Translated programs
+// move to their guest stack after the initial native thread setup.
+static MAIN_TOP: AtomicUsize = AtomicUsize::new(0);
+pub fn main_stack_top() -> usize {
+    MAIN_TOP.load(Acquire)
+}
 pub fn set_stack(base: usize, size: usize) {
+    if pthread_main_np() != 0 {
+        MAIN_TOP.store(base + size, Release);
+    }
     unsafe { (*current()).stack = (base, size) }
 }
 pub fn block() -> usize {
@@ -117,8 +126,8 @@ pub fn init_main() {
     unsafe {
         let t = new_thread();
         enter(t);
-        (*t).stack = (MAIN_BASE.load(Acquire), MAIN_STACK);
         MAIN.store(t as u64, Release);
+        set_stack(MAIN_BASE.load(Acquire), MAIN_STACK);
     }
 }
 static MAIN: AtomicU64 = AtomicU64::new(0);

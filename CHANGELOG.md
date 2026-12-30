@@ -203,6 +203,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 - MXE now measures individual glyph advances in Mac fonts using CoreText (#2927).
 - Mac apps can reuse the regular and bold default system fonts across autorelease pools (#2933).
 - Mac text views update their layout and selection when an app reports changes to its own text storage (#2943).
+- Mac programs can query the top of the main thread’s stack from any thread, including on Apple silicon (#2946).
 - MXE preserves menu and menu item subclasses when copying nested menus (#2935).
 - Mac apps can query menu sizes. The calculation includes separators and skips hidden items (#2942).
 - Mac apps using legacy WebKit views can connect their frame load delegates during startup. Embedded pages remain unsupported (#2924).

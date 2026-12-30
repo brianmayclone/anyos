@@ -117,7 +117,26 @@ static void *worker(void *arg) {
   turn++; pthread_cond_broadcast(&cond); pthread_mutex_unlock(&mutex);
   return (void *)(long)local_value;
 }
-static void *waiter(void *s) { return (void *)dispatch_semaphore_wait(s, ~0ull); }
+static void check_usrstack(void *top) {
+  int mib[] = {1, 59};
+  uint64_t value = 0;
+  size_t n = 0;
+  CHECK(sysctl(mib, 2, 0, &n, 0, 0) == 0 && n == sizeof value);
+  n = sizeof value;
+  CHECK(sysctl(mib, 2, &value, &n, 0, 0) == 0 && n == sizeof value && value == (uintptr_t)top);
+  n = 0;
+  CHECK(sysctlbyname("kern.usrstack64", 0, &n, 0, 0) == 0 && n == sizeof value);
+  n = sizeof value;
+  value = 0;
+  CHECK(sysctlbyname("kern.usrstack64", &value, &n, 0, 0) == 0 && n == sizeof value && value == (uintptr_t)top);
+}
+struct wait_arg { void *semaphore, *main_top; };
+static void *waiter(void *arg) {
+  struct wait_arg *a = arg;
+  CHECK(!pthread_main_np() && pthread_get_stackaddr_np(pthread_self()) != a->main_top);
+  check_usrstack(a->main_top);
+  return (void *)dispatch_semaphore_wait(a->semaphore, ~0ull);
+}
 static void threads(void) {
   pthread_t t[8]; void *r; pthread_attr_t attr;
   CHECK(pthread_main_np() && pthread_key_create(&key, destroy) == 0);
@@ -136,9 +155,13 @@ static void threads(void) {
   CHECK(pthread_rwlock_wrlock(&rw) == 0 && pthread_rwlock_tryrdlock(&rw) == 16 && pthread_rwlock_unlock(&rw) == 0);
   char *top = pthread_get_stackaddr_np(pthread_self()), here;
   CHECK(&here < top && top - &here < (long)pthread_get_stacksize_np(pthread_self()));
+  int mib[2]; size_t count = 2;
+  CHECK(sysctlnametomib("kern.usrstack64", mib, &count) == 0 && count == 2 && mib[0] == 1 && mib[1] == 59);
+  check_usrstack(top);
   void *s = dispatch_semaphore_create(0);
   CHECK(dispatch_semaphore_wait(s, dispatch_time(0, 10000000)) != 0);
-  pthread_create(&t[0], 0, waiter, s); dispatch_semaphore_signal(s); CHECK(pthread_join(t[0], &r) == 0 && r == 0);
+  struct wait_arg arg = {s, top};
+  pthread_create(&t[0], 0, waiter, &arg); dispatch_semaphore_signal(s); CHECK(pthread_join(t[0], &r) == 0 && r == 0);
   puts("threads");
 }
 
