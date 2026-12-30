@@ -226,7 +226,10 @@ static U run(const W *command) {
 void mainCRTStartup(void) {
     W *command = GetCommandLineW();
     GetModuleFileNameW(0, own, 512);
-    if (ends(own, L"needs.exe") || ends(own, L"oldsetup.exe")) ExitProcess(elevated() == 0 ? 80 : 81);
+    if (ends(own, L"needs.exe") || ends(own, L"oldsetup.exe")) {
+        int state = elevated();
+        ExitProcess(state == 1 ? 81 : state ? 82 : 80);
+    }
     for (W *at = command; *at; ++at)
         if (at[0] == ' ' && at[1] == 'p' && at[2] == 'a' && at[3] == 'r' && at[4] == 't' && at[5] == ' ') ExitProcess(part(at + 6));
     ExitProcess(run(command));

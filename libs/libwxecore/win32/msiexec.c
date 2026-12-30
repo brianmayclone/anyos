@@ -304,8 +304,9 @@ static const W *sentence(const W *before, const W *after) {
     out[n] = 0;
     return out;
 }
-// The account of approved installations, see windows_setup.rs. Somebody has just
-// agreed to exactly this command and need not do it again.
+// The account of approved installations, see windows_setup.rs. Somebody has
+// agreed to this command or to the program that started it, and is not asked
+// again.
 static int runs_approved(void) {
     static const W account[] = L"windows-setup";
     W name[64];
