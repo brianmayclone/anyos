@@ -1047,9 +1047,13 @@ fn finish_install(config: &LxeConfig, changed: bool) -> bool {
                 || args.starts_with('-')
                 || path_exists(&linux_path_in_rootfs(&config.rootfs, args)))
         {
-            let path = linux_path_in_rootfs(&config.rootfs, tool);
-            if run_linux_process(config, "lxe apt", &path, args) != Some(0) {
+            // One sync covers all files. Waiting for the disk after each one
+            // of the types takes minutes on a slow or busy one.
+            let args = alloc::format!("PKGSYSTEM_ENABLE_FSYNC=0 {tool} {args}");
+            let env = linux_path_in_rootfs(&config.rootfs, "/usr/bin/env");
+            if run_linux_process(config, "lxe apt", &env, args.trim_end()) != Some(0) {
                 log_warn!("lxe apt: {} failed", tool);
+                fs::sync();
                 return false;
             }
         }
