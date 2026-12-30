@@ -233,7 +233,7 @@ impl Smoke {
             let near = ((length(sub(p.pos, eye)) - 0.5) / 2.0).clamp(0.0, 1.0);
             let dense = p.dense * left * near * (p.age * 14.0).min(1.0);
             // Tongues get thin and red towards their tips.
-            let hot = p.light >= HOT;
+            let hot = p.light >= HOT && p.light < 9.0;
             let (wide, high) = if hot { (radius * (0.35 + 0.65 * left), radius * (2.1 - left * 0.8)) } else { (radius, radius) };
             Disc { pos: p.pos, wide, high, light: if hot { HOT + left } else { p.light }, dense }
         });

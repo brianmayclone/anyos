@@ -100,10 +100,9 @@ impl<'a> Plants<'a> {
                 }
             }
             block::GRASS if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR => {
-                if world.in_flower(x, z) && hash(x, 3, z) % 100 < 97 {
-                    let kinds = [block::DAISY, block::TULIP, block::DAISY, block::CORNFLOWER, block::DANDELION, block::DAISY, block::POPPY, block::BELLFLOWER];
+                if world.in_flower(x, z) {
                     let ground = self.ground;
-                    super::flowers::flower(&mut self.trees, [x, y + 1, z], kinds[(hash(x, 5, z) >> 3) as usize % kinds.len()], &|cx, cz| ground.height(cx, y, cz));
+                    super::flowers::meadow(&mut self.trees, [x, y + 1, z], &|cx, cz| ground.height(cx, y, cz));
                 }
                 let seed = hash(x, y, z);
                 if seed % 100 < 52 {

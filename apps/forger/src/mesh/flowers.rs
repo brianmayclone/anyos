@@ -70,6 +70,23 @@ pub fn flower(out: &mut Vec<f32>, [x, y, z]: [i32; 3], id: block::Id, ground: &d
     }
 }
 
+/// A block of land full of flowers. Of each kind many stand together, with a
+/// few others among them.
+pub fn meadow(out: &mut Vec<f32>, [x, y, z]: [i32; 3], ground: &dyn Fn(f32, f32) -> f32) {
+    const KINDS: [block::Id; 8] = [block::DAISY, block::TULIP, block::DAISY, block::CORNFLOWER, block::DANDELION, block::DAISY, block::POPPY, block::BELLFLOWER];
+    for i in 0..7 {
+        let own = hash(x * 7 + i, y, z);
+        // Borders between the patches are not straight.
+        let (a, b) = (unit(own, 0), unit(own, 8));
+        let near = |v: i32, k: f32| floor((v as f32 + k * 3.0) / 3.5);
+        let kind = if own >> 27 < 9 { own >> 5 } else { hash(near(x, a), 6, near(z, b)) >> 3 };
+        let id = KINDS[kind as usize % KINDS.len()];
+        let (cx, cz) = (x as f32 + (i % 3) as f32 / 3.0 + a * 0.33, z as f32 + (i / 3) as f32 / 3.0 + b * 0.33);
+        let (s, c) = sin_cos(unit(own, 16) * core::f32::consts::TAU);
+        stalk(out, [cx, ground(cx, cz) - 0.01, cz], [c, s], own, id, &look(id));
+    }
+}
+
 fn stalk(out: &mut Vec<f32>, foot: V3, [dx, dz]: [f32; 2], own: u32, id: block::Id, look: &Look) {
     let tall = look.tall * (0.78 + 0.34 * unit(own, 16));
     let lean = tall * (0.06 + 0.16 * unit(own, 4));
