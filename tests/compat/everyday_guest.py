@@ -121,6 +121,7 @@ def dispatch(g, mouse, line):
 
 def drive(g, mouse, stream):
     g.delay = .07
+    shots = {"desktop"}
     g.screenshot("desktop")
     while g.process.poll() is None:
         pos = stream.tell()
@@ -129,7 +130,14 @@ def drive(g, mouse, stream):
             stream.seek(pos)
         elif line.strip():
             try:
-                dispatch(g, mouse, line.strip())
+                command = line.strip()
+                if command.startswith("shot "):
+                    name = command[5:]
+                    if name in shots:
+                        print("duplicate screenshot name", flush=True)
+                        continue
+                    shots.add(name)
+                dispatch(g, mouse, command)
             except (KeyError, ValueError) as error:
                 print("invalid GUI action", type(error).__name__, flush=True)
         else:
@@ -139,6 +147,12 @@ def drive(g, mouse, stream):
 
 
 def run_guest(out, disk, value):
+    def evidence():
+        return {p for p in out.glob("verify*")
+                if p.suffix.lower() in (".png", ".ppm") or p.name == "verify.log"}
+
+    if evidence():
+        raise ValueError("archive previous verification files before resuming")
     run = Path(tempfile.mkdtemp(prefix="run-", dir=out))
     steps = run / "steps"
     steps.touch()
@@ -150,13 +164,6 @@ def run_guest(out, disk, value):
     def personal_login(g, *args, **kwargs):
         login(g, value)
 
-    def evidence():
-        return {p for p in out.glob("verify-*") if p.suffix in (".png", ".ppm")} | {
-            out / "verify.log", out / "verify.ppm"}
-
-    existing = {p for p in evidence() if p.exists()}
-    if out / "verify.log" in existing:
-        raise ValueError("archive the previous verification log before resuming")
     try:
         with tempfile.TemporaryDirectory() as work, patch.object(Guest, "login", personal_login):
             qmp = work + "/qmp"
@@ -164,7 +171,7 @@ def run_guest(out, disk, value):
                     pointer(g, qmp, delay=.06) as mouse, steps.open() as stream:
                 return drive(g, mouse, stream)
     finally:
-        for path in evidence() - existing:
+        for path in evidence():
             if path.is_file():
                 path.rename(run / path.name)
 

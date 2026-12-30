@@ -2,6 +2,7 @@
 
 Only qemu-img operates on the tiny test disks. No guest is booted.
 """
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
@@ -75,6 +76,27 @@ class SeriesTests(unittest.TestCase):
             versions.append(self.disk.read_bytes())
             saves = list(self.out.glob("save*.qcow2"))
             self.assertCountEqual([path.read_bytes() for path in saves], versions[-2:])
+
+    @patch.object(runner, "boot")
+    def test_orphan_evidence_blocks_boot(self, boot):
+        for name in ("verify-desktop.png", "verify-item.png", "verify.ppm", "verify.log"):
+            with self.subTest(name=name):
+                image = self.out / name
+                image.write_bytes(b"old")
+                with self.assertRaises(ValueError):
+                    runner.run_guest(self.out, self.disk, "synthetic")
+                boot.assert_not_called()
+                self.assertEqual(image.read_bytes(), b"old")
+                image.unlink()
+
+    @patch.object(runner.time, "sleep")
+    def test_unique_shots_per_boot(self, sleep):
+        guest = Mock()
+        guest.process.poll.side_effect = [None] * 4 + [0]
+        stream = StringIO("shot desktop\nshot one\nshot one\nshot two\n")
+        runner.drive(guest, Mock(), stream)
+        self.assertEqual(guest.screenshot.call_args_list,
+                         [call("desktop"), call("one"), call("two")])
 
     def test_finish_marker_prevents_another_boot(self):
         login = self.root / "synthetic.txt"
