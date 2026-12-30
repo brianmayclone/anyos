@@ -64,6 +64,9 @@ mod arch {
         pub fn timer_current_ticks() -> u32 {
             1000
         }
+        pub fn interrupts_enabled() -> bool {
+            true
+        }
     }
 }
 

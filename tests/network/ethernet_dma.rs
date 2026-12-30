@@ -117,6 +117,9 @@ mod arch {
         pub fn timer_current_ticks() -> u32 {
             0
         }
+        pub fn interrupts_enabled() -> bool {
+            true
+        }
     }
     pub mod x86 {
         pub mod pit {

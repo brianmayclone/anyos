@@ -20,6 +20,15 @@ mod tcb;
 pub mod types;
 use tcb::*;
 
+/// Nobody sleeps in these tests.
+mod ipc {
+    pub mod watch {
+        pub enum Source {
+            Tcp(#[allow(dead_code)] u32),
+        }
+        pub fn notify(_: Source) {}
+    }
+}
 static CLOCK: AtomicU32 = AtomicU32::new(0);
 mod arch {
     pub mod hal {
