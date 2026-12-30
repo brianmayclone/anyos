@@ -312,6 +312,7 @@ python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --pac
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package gimp --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package godot --nvme
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package mousepad --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package teams-web --nvme
 ```
 
 Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
@@ -319,6 +320,8 @@ Der Mousepad-Test prüft beide Starter des Debian-Pakets. Beim Klick auf
 `/usr/bin/mousepad` starten. Vergleiche das Symbol vor der Installation
 (`find`) mit der Detailseite (`installed`), dem Dock (`launched-2`), dem
 App-Menü (`launcher`) und dem ausgewählten Finder-Eintrag (`finder`).
+Der Test für Teams (Web) installiert die Firefox-Verknüpfung und erfasst
+dieselben Ansichten bis auf das Dock. Er öffnet Teams nicht.
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
 `/tmp` und `/var/tmp` in einem separaten Overlay. Er erwartet zwei vom

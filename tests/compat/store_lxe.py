@@ -7,7 +7,7 @@ The local-cancel variant runs offline on a clean image with empty Downloads.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
-The calc, xboard, gimp, mousepad and godot variants require a preloaded LXE base with Pillow on the host.
+The calc, xboard, gimp, mousepad, teams-web and godot variants require a preloaded LXE base with Pillow on the host.
 The offline variant loses the network while LXE is set up.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
@@ -60,14 +60,12 @@ def cancel_local_setup(guest, click):
     print("PASS local setup cancelled and file picker reopened")
 
 
-def mousepad_icons(guest, click, mouse):
+def installed_icons(guest, click, mouse, query):
     """Capture the installed icon in the launcher and Finder for visual comparison."""
-    guest.key("ctrl-q")
-    time.sleep(2)
     click(332, 724)
     mouse((948, 110))  # Keep the Dock tooltip off the selected Finder row.
     time.sleep(1)
-    guest.text("mousepad")
+    guest.text(query)
     time.sleep(1)
     guest.screenshot("launcher")
     guest.key("esc")
@@ -78,7 +76,7 @@ def mousepad_icons(guest, click, mouse):
     tid = re.search(launch, guest.wait(launch, 45))[1]
     guest.wait(rb"first_present tid=" + tid + rb" win=\d+ size=", 45)
     time.sleep(2)
-    guest.text("mousepad")
+    guest.text(query)
     time.sleep(1)
     guest.screenshot("finder")
 
@@ -166,7 +164,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", *SEARCHED), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", "offline", "local-cancel", "teams-web", *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -229,6 +227,24 @@ def main():
                 time.sleep(1)
                 if local:
                     cancel_local_setup(guest, click)
+                    return
+                if args.package == "teams-web":
+                    action = (552, 209)
+                    click(125, 105)
+                    guest.text("microsoft teams")
+                    time.sleep(5)
+                    guest.screenshot("find")
+                    installer = install()
+                    guest.screenshot("package-approval")
+                    click(620, 505)
+                    output = guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 900)
+                    check(b"lxe: Teams web shortcut ready in Firefox ESR" in output,
+                          "missing Teams web shortcut")
+                    check(b"the icon of teams-web is not available" not in output,
+                          "Teams icon download failed")
+                    time.sleep(4)
+                    guest.screenshot("installed")
+                    installed_icons(guest, click, mouse, "microsoft teams")
                     return
                 if args.package == "xboard":
                     action = (552, 209)
@@ -309,7 +325,9 @@ def main():
                         time.sleep(15)
                         guest.screenshot(f"launched-{shot}")
                     if args.package == "mousepad":
-                        mousepad_icons(guest, click, mouse)
+                        guest.key("ctrl-q")
+                        time.sleep(2)
+                        installed_icons(guest, click, mouse, "mousepad")
                     return
                 if args.package == "claude-progress":
                     action = (552, 209)

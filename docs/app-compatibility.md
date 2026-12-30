@@ -159,7 +159,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [MATE Terminal 1.26.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed 42 and a new prompt. Exit codes matched Debian Linux, 255 in factory mode and 0 with `--disable-factory`. |
 | [Meld 3.22.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Merged a changed line and saved a file with the expected hash. |
 | [MeshLab 2020.09](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened an STL cube, turned it, refined it from 12 to 768 faces and saved it, without a graphics card. |
-| [Microsoft Teams (Web)](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ? | The Firefox shortcut opened the start page with sign-in. Account access and calls untested. |
+| [Microsoft Teams (Web)](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ? | The Firefox shortcut opened the start page with sign-in. Account access and calls untested. A separate [icon check](https://github.com/brianmayclone/anyos/issues/2322) showed the Teams icon in Store search, on the installed page, in the app menu and in Finder. |
 | [Minecraft Launcher](lxe/minecraft.md) | Linux · LXE | ✓ | ? | Updated and reached sign-in. Gameplay remains unverified. |
 | [Minetest 5.6.1](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ✓ | ✓ | Entered a world and moved the camera with AMD VirGL. |
 | [Mixxx 2.3.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Read a folder with music and played a track without a gap. A click on the play button of a deck stops again at once; the key D works. Controllers and recording were not tested. |
