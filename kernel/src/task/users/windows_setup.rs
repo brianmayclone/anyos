@@ -51,6 +51,14 @@ pub fn manages() -> bool {
     current_thread_is_root() || unlimited(uid, limits) && available()
 }
 
+/// Whether an account may make this folder without being an installer. Setup
+/// programs unpack into a new folder in the temporary folder of the user that
+/// only administrators can open. Its owner is the user, everybody else is shut
+/// out, so it is never more open than one without a list.
+pub fn own_private(uid: u16, unlimited: bool, mode: u64, existing: bool) -> bool {
+    uid >= 1000 && unlimited && mode == 0xf00 && !existing
+}
+
 /// Whether the current process manages the services of the machine, whoever
 /// this thread runs as. A service can offer a part of itself only when
 /// somebody asks for it, and its thread then often runs as that caller.

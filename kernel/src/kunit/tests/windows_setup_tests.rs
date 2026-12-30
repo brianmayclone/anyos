@@ -2,7 +2,7 @@
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::authorization::administrator;
 use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, Limits, LOW, USER};
-use crate::task::users::{self, windows_setup::{available, beside_administrator, keeps, lent, may_act_for, may_name, unlimited, GID, NAME, NOBODY, UID}};
+use crate::task::users::{self, windows_setup::{available, beside_administrator, keeps, lent, may_act_for, may_name, own_private, unlimited, GID, NAME, NOBODY, UID}};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "users::windows_setup",
@@ -15,6 +15,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "unknown_account", run: unknown_account },
         #[cfg(target_arch = "x86_64")]
         TestCase { name: "volatile_keys", run: volatile_keys },
+        TestCase { name: "own_private_folder", run: own_private_folder },
     ],
 };
 
@@ -115,4 +116,12 @@ fn unknown_account(ctx: &mut TestContext) {
     ctx.expect_true(users::lookup_uid(64000).is_none(), "unknown");
     ctx.expect_true(users::lookup_gid_for_uid(64000) == 64000, "a group of its own");
     ctx.expect_true(!administrator(64000, users::lookup_gid_for_uid(64000)), "no administrator");
+}
+
+fn own_private_folder(ctx: &mut TestContext) {
+    ctx.expect_true(own_private(1000, true, 0xf00, false), "a private folder of the user");
+    ctx.expect_true(!own_private(1000, true, 0xf00, true), "but no existing one");
+    ctx.expect_true(!own_private(1000, true, 0xf11, false) && !own_private(1000, true, 0xfff, false), "and none for others");
+    ctx.expect_true(!own_private(1000, false, 0xf00, false), "not from a sandbox");
+    ctx.expect_true(!own_private(UID, true, 0xf00, false), "the installer has its own rule");
 }
