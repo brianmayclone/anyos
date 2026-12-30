@@ -4100,9 +4100,10 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature. Without it, it selects one of the states the processor permits. Neither has run on a physical processor.",
+    "scope": "The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature. Without it, it selects one of the states the processor permits. Neither has run on a physical processor. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).",
     "source": "kernel/src/arch/x86/power/amd.rs",
     "evidence": [
+      "tests/power/monitor.rs",
       "tests/power/README.md",
       "kernel/src/kunit/tests/datetime_tests.rs",
       "tests/power/policy.rs"
@@ -4128,9 +4129,10 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified.",
+    "scope": "Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).",
     "source": "kernel/src/arch/x86/power/intel.rs",
     "evidence": [
+      "tests/power/monitor.rs",
       "tests/power/README.md",
       "tests/power/policy.rs",
       "tests/power/listed.rs"
@@ -4155,9 +4157,10 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified.",
+    "scope": "Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).",
     "source": "kernel/src/arch/x86/power/intel.rs",
     "evidence": [
+      "tests/power/monitor.rs",
       "tests/power/README.md",
       "kernel/src/kunit/tests/datetime_tests.rs",
       "tests/power/policy.rs"

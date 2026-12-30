@@ -61,11 +61,6 @@ fn adaptive() -> bool {
         && matches!(super::driver_kind(), 1..=3)
 }
 
-/// The processor keeps the clock it is given.
-fn fixed() -> bool {
-    super::driver_kind() == 2 || (super::driver_kind() == 3 && !amd::cppc())
-}
-
 fn state(input: u64) -> (policy::Policy, u32) {
     let mut policy = policy::Policy::new();
     policy.band = (input as u32 >> 2) & 3;
@@ -92,20 +87,26 @@ pub(crate) fn status() -> [u32; 10] {
     let load = (input >> 8) as u8;
     let profile = PowerProfile::from_u32(super::active_profile()).unwrap_or(PowerProfile::Balanced);
     let driver = super::driver_kind();
-    let active = adaptive();
+    // A failed register access can switch the backend to passive. Use the
+    // same driver for the request encoding, limit flag and driver label.
+    let hypervisor = super::has_hypervisor();
+    let cppc = amd::cppc();
+    let aperf = super::has_aperf();
+    let active = super::has_active_control() && !hypervisor && matches!(driver, 1..=3);
+    let fixed = driver == 2 || (driver == 3 && !cppc);
     let (policy, source) = state(input);
-    let requested = match (active, fixed()) {
+    let requested = match (active, fixed) {
         (false, _) => u32::MAX,
         (_, true) => policy.level(profile, source) as u32,
         _ => decision(profile, input).0 as u32,
     };
-    let capabilities = super::has_hwp() as u32 | (amd::cppc() as u32) << 1
-        | (super::has_aperf() as u32) << 2 | (super::has_hypervisor() as u32) << 3;
+    let capabilities = super::has_hwp() as u32 | (cppc as u32) << 1
+        | (aperf as u32) << 2 | (hypervisor as u32) << 3;
     [
-        profile as u32, if driver == 3 && amd::cppc() { 5 } else { driver },
+        profile as u32, if driver == 3 && cppc { 5 } else { driver },
         requested, input as u32 & 3, if load > 100 { u32::MAX } else { load as u32 },
-        (input >> 32) as u32, (active && policy.limited(profile, source, fixed())) as u32, (input as u32 >> 2) & 3,
-        if super::has_aperf() { super::CPU0_INTERVAL_MHZ.load(Relaxed) } else { 0 },
+        (input >> 32) as u32, (active && policy.limited(profile, source, fixed)) as u32, (input as u32 >> 2) & 3,
+        if aperf { super::CPU0_INTERVAL_MHZ.load(Relaxed) } else { 0 },
         capabilities,
     ]
 }

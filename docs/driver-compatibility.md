@@ -2678,32 +2678,32 @@ Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Ho
 <a id="driver-power-amd-pstate"></a>
 ### AMD processor frequency control
 
-The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature. Without it, it selects one of the states the processor permits. Neither has run on a physical processor.
+The kernel uses a passive TSC frequency reference when the processor rejects the P-state register access. ACPI discovery continues. The VM test covers a missing P-state register at boot. It does not measure frequency control, power use or battery life on hardware. With CPPC, the CPU monitor selects profiles using load, power source and temperature. Without it, it selects one of the states the processor permits. Neither has run on a physical processor. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).
 
 - **Models** `AuthenticAMD x86-64`, `AMD P-state MSRs`, `AMD CPPC MSRs when advertised`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/power/amd.rs](../kernel/src/arch/x86/power/amd.rs)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [kernel/src/kunit/tests/datetime_tests.rs](../kernel/src/kunit/tests/datetime_tests.rs), [tests/power/policy.rs](../tests/power/policy.rs)
+- **Evidence** [tests/power/monitor.rs](../tests/power/monitor.rs), [tests/power/README.md](../tests/power/README.md), [kernel/src/kunit/tests/datetime_tests.rs](../kernel/src/kunit/tests/datetime_tests.rs), [tests/power/policy.rs](../tests/power/policy.rs)
 
 <a id="driver-power-intel-hwp"></a>
 ### Intel Hardware P-states
 
-Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified.
+Per-CPU HWP requests use load, power source and temperature. Preference uses EPP or the optional energy bias register. Host tests exercise policy decisions only. Register programming and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).
 
 - **Models** `GenuineIntel x86-64 with CPUID.06H:EAX[7] and accessible HWP registers`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/power/intel.rs](../kernel/src/arch/x86/power/intel.rs)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [kernel/src/kunit/tests/datetime_tests.rs](../kernel/src/kunit/tests/datetime_tests.rs), [tests/power/policy.rs](../tests/power/policy.rs)
+- **Evidence** [tests/power/monitor.rs](../tests/power/monitor.rs), [tests/power/README.md](../tests/power/README.md), [kernel/src/kunit/tests/datetime_tests.rs](../kernel/src/kunit/tests/datetime_tests.rs), [tests/power/policy.rs](../tests/power/policy.rs)
 
 <a id="driver-power-intel-speedstep"></a>
 ### Intel SpeedStep
 
-Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified.
+Lowest, base and turbo ratio as the processor states them, selected by load, power source and temperature. A lower limit of the firmware (_PPC) is kept at the start, when it changes and after sleep. Host tests with simulated firmware and KUnit check the decisions and limits only. Register programming, _PPC of real firmware and battery life on hardware are unverified. Host and LXE models check the sysinfo(25) request and software thermal limit against a single driver selection at 60 and 91 degrees Celsius (#2709).
 
 - **Models** `Listed Intel Core and Xeon models from Sandy Bridge to Raptor Lake with SpeedStep switched on and without HWP`, `Arrandale and Clarkdale if the firmware lists fitting speeds (_PSS)`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/power/intel.rs](../kernel/src/arch/x86/power/intel.rs)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/policy.rs](../tests/power/policy.rs), [tests/power/listed.rs](../tests/power/listed.rs)
+- **Evidence** [tests/power/monitor.rs](../tests/power/monitor.rs), [tests/power/README.md](../tests/power/README.md), [tests/power/policy.rs](../tests/power/policy.rs), [tests/power/listed.rs](../tests/power/listed.rs)
 
 <a id="driver-power-buttons"></a>
 ### Lid, power button and sleep button
