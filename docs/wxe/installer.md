@@ -340,6 +340,12 @@ and `action.exe`. Repeat with the x64 package and its `action.exe`.
 Each client checks that SetFlag writes 7 despite returning 1602 and that
 a separate action without Continue still reports 1602.
 
+A type 65 DLL action uses Continue without FirstSequence. When it precedes
+a required immediate DLL in the early plan, WXE calls it before that DLL
+and keeps its property changes. A type 65 action alone does not extend the
+early plan. Only the return value of an invoked function is ignored.
+Loading the module and resolving the entry point must still succeed.
+
 Calling `MsiDoActionW(session, L"AppSearch")` uses the same lookup engine
 as package installation. The caller handles read-only folder queries and
 registry lookups in the requested 32-bit or 64-bit view.
@@ -372,6 +378,12 @@ Append `--scheduled` after the architecture to build an installation
 probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
+
+Use `--scheduled-ignore` in place of `--scheduled` to run a type 65
+producer followed by an unconditional type 1 consumer. Build once with
+`x64` and once with `x86`. Both packages use a PE32+ client. With the
+x86 DLL, the 32-bit helper must send the changed property back even when
+the DLL returns 1602. The probe does not cover a condition on that property.
 
 Use `--scheduled-continue` with the same file layout to test a type 321
 action and a second DLL action sharing sequence number 31. The second

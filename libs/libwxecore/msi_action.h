@@ -277,7 +277,7 @@ static unsigned start_async(unsigned session, struct ActionModule *module, Actio
 
 static unsigned run_dll_action(unsigned session, struct Session *state, unsigned db, unsigned row,
                                unsigned type) {
-    const int ignore_result = type == (1 | 0x100 | 0x40);
+    const int ignore_result = type == (1 | 0x40) || type == (1 | 0x100 | 0x40);
     unsigned binary = 0;
     Unit source[128], target[256];
     char entry[256];
@@ -547,11 +547,9 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         // FirstSequence changes scheduling between UI and execute sequences.
         // An explicit immediate invocation still calls the DLL synchronously.
         case 1 | 0x100:
+        case 1 | 0x40: // Continue applies only to the invoked DLL result.
         case 1 | 0x100 | 0x40: // FirstSequence + Continue
             result = run_dll_action(session, state, db, row, type);
-            break;
-        case 1 | 0x40: // Continue, whatever the DLL reports
-            run_dll_action(session, state, db, row, type);
             break;
         case 19: // The condition for ending the installation holds.
             OutputDebugStringA("[wxe-msi] the package ends the installation with a message\n");

@@ -39,7 +39,7 @@ Focus: Extend ([how releases follow each other](docs/releases.md)).
 ### Windows programs
 
 - Older 32-bit Windows programs can read and write the C runtime variables for the startup environment and file modes (#2816).
-- Windows Installer supports FirstSequence property assignments and keeps property changes from FirstSequence DLL actions marked Continue (#7).
+- Windows Installer supports FirstSequence property assignments and keeps property changes from DLL actions marked Continue before a required call (#7).
 - Windows Installer supplies merge-module folder properties to a FirstSequence DLL scheduled at the same position (#7).
 - New Windows shortcuts now explain when the System permission is missing and an app cannot start.
 - The Windows loader accepts 64-bit relocation blocks without an extra padding word (#2950).

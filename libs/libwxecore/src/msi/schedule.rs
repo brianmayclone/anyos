@@ -99,8 +99,8 @@ pub(super) fn execute_kind(table: &[u8], offset: usize) -> Option<usize> {
     Some(if kind == (51 | 0x100) { 51 } else { kind })
 }
 
-// FirstSequence DLLs may write properties even when Continue discards
-// their return code. Keep them in the validated execute prefix.
+// A plain Continue action alone does not extend the required prefix.
+// When it precedes a required DLL its property changes still matter.
 fn prefix_dll(kind: usize) -> bool {
     kind != 65 && super::sequence::immediate_dll(kind)
 }
@@ -768,7 +768,7 @@ pub(super) fn early_for<'a>(
             // MsiInstallProduct starts a fresh execute-only session. Each
             // FirstSequence action occurs once in this ordered sequence.
             (_, Some((51, 0, _))) => plan.push(step.name),
-            (_, Some(&(kind, 0, row))) if prefix_dll(kind) => {
+            (_, Some(&(kind, 0, row))) if super::sequence::immediate_dll(kind) => {
                 // Check the whole prefix before starting an asynchronous
                 // server. The PE host resolves the actual export at load time.
                 validate_dll(db, &pool, table, actions.len(), row)?;
@@ -907,6 +907,27 @@ mod tests {
             assert!(early(&db).is_none());
             assert!(super::super::sequence::steps(&db, &strings(&db).unwrap(), &Default::default()).is_none());
         }
+    }
+
+    #[test]
+    fn continue_before_a_required_dll_preserves_the_property_producer() {
+        let package = |source: &str, condition: &str, order: &str| sample(&[
+            ("Binary", &[&["Lib"], &[""]]),
+            ("CustomAction", &[
+                &["Produce", "Consume"], &["#65", "#1"], &[source, "Lib"],
+                &["Set", "Verify"], &["", "", "", ""],
+            ]),
+            ("InstallExecuteSequence", &[
+                &["Consume", "Produce", "CostFinalize"], &["", condition, ""],
+                &["#32", order, "#1000"],
+            ]),
+        ]);
+        assert_eq!(early(&package("Lib", "1", "#31")).unwrap(), ["Produce", "Consume"]);
+        assert_eq!(early(&package("Lib", "0", "#31")).unwrap(), ["Consume"]);
+        assert_eq!(early(&package("Lib", "1", "#33")).unwrap(), ["Consume"]);
+        assert!(early(&package("Missing", "1", "#31")).is_none());
+        assert!(early(&package("Lib", "UNKNOWN", "#31")).is_none());
+        assert!(early(&package("Lib", "1", "#32")).is_none());
     }
 
     #[test]
