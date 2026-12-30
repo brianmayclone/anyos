@@ -1,6 +1,6 @@
 # App compatibility on anyOS
 
-The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The upgrade of the original desktop remains untested.
+The [mixed desktop run](everyday-80.md) keeps one personal installation across all four platforms (#2884). These results are separate from the per-app totals. A [separate check on a fresh 0.6.10007 installation](everyday-80.md#stichprobe-auf-frischer-installation-0610007) covered twelve applications. The [in-place update to 0.6.10009](everyday-80.md#nachtest-auf-derselben-installation) preserved the Blender scene. Geany and Inkscape worked after the next Linux package installation.
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 

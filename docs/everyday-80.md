@@ -431,7 +431,7 @@ Update-Downloads abgeschlossen.
 
 Der Store zeigte keine App-Updates an. Das System wurde wegen des
 knappen Platzes auf dem Host regulär heruntergefahren. Die Sicherungen
-60 und 70 bleiben erhalten. Offen sind R012 Drive for desktop und die
+60 und 70 blieben bis zum bestätigten Update erhalten. Offen sind R012 Drive for desktop und die
 Mac-Versionen M10 FreeCAD, M14 darktable und M16 LibreOffice.
 
 ## Stichprobe auf frischer Installation 0.6.10007
@@ -439,8 +439,8 @@ Mac-Versionen M10 FreeCAD, M14 darktable und M16 LibreOffice.
 Am 30.12. erkannte der Installer die bisherige Installation. Der Versuch
 endete vor der Lizenzbestätigung. Für die folgende Stichprobe diente eine
 separate Kopie einer frischen ISO-Installation mit persönlichem Erstkonto
-(UID 1000). Programme und Testdateien wurden neu angelegt. Ob das Upgrade
-vorhandene Daten und Einstellungen erhält, bleibt ungeprüft.
+(UID 1000). Programme und Testdateien wurden neu angelegt. Den Erhalt vorhandener Daten prüft der
+[Nachtest auf derselben Installation](#nachtest-auf-derselben-installation).
 
 Alle zwölf Programme ließen sich laden, installieren, starten und für die
 angegebene Aufgabe nutzen. Die beiden Windows-Installer kamen über Surf
@@ -502,41 +502,43 @@ mit 320 × 180 Pixeln ließen sich dekodieren.
 
 ## Nachtest auf derselben Installation
 
-Für jede Beobachtung Systemversion, Programm-ID,
-Programmversion, letzten sichtbaren Schritt und Ergebnis festhalten. Belege
-lokal ablegen. Die Erstwertung bleibt unverändert. Eine andere Paketversion
-als eigenen Vergleich kennzeichnen.
-
-### Vor dem Systemupdate
-
-- Im Appmenü nach PuTTY (R027) und SumatraPDF (R050) suchen. Im Finder
-  vorhandene Verknüpfungen und sichtbare Installationsreste prüfen. Festhalten,
-  welches Programm beim Doppelklick auf `dummy.pdf` startet.
-- L11 Krita, L08 Blender und L12 Kdenlive wurden auf 0.6.9436 geprüft.
-  Die Ergebnisse stehen bei den Versuchen 71, 74 und 76.
-- Freien Platz und Systemversion erfassen. Das signierte Update über
-  System Update einspielen. Nach dem Neustart die neue Version prüfen.
+Am 30.12.2026 nach Versuch 76 bot die Softwareaktualisierung in den
+Einstellungen die öffentliche Version 0.6.10009 an. Das Appmenü fand auf
+0.6.9436 weder PuTTY noch SumatraPDF. Auf dem Schreibtisch lag die
+SumatraPDF-Verknüpfung. Nach der Systemfreigabe meldete der Updater
+„Update installed“. Nach dem Neustart zeigten Kernel und Systeminfo
+0.6.10009. Die Dokumente waren im selben persönlichen Konto sichtbar.
+Die Erstwertungen und die Stichprobe auf 0.6.10007 bleiben getrennt.
 
 ### Linux vor und nach der nächsten Paketinstallation
 
-1. Vor jeder weiteren Installation den Zustand im Store erfassen. Bei L01
-   Geany und L02 VLC zwischen „Öffnen“ und „Installieren“ unterscheiden.
-   Geany und L06 Inkscape mit denselben Berechtigungen wie zuvor starten.
-   L03 Firefox ESR auf Verlauf und Warnhinweise prüfen. Bei L04 GIMP
-   auf die Werkzeugsymbole achten. Einen möglichen Start getrennt vom
-   Abschluss der Paketpflege bewerten.
-2. Im Store die nächste Paketinstallation anstoßen. Falls L04 noch
-   „Installieren“ anbietet, zuerst diesen Weg versuchen. Falls keine
-   Paketpflege stattfindet, ein zusätzliches Linux-Programm wie galculator
-   installieren und außerhalb der 80 zählen. Den ersten tatsächlich
-   ausgeführten Paketvorgang und sein Ergebnis festhalten (#2873).
-   LXE und entpackte Pakete erhalten.
-3. Die gleichen Anwendungen erneut öffnen. In Geany Text speichern und
-   wieder öffnen, in Inkscape ein Rechteck zeichnen, in VLC den bisherigen
-   Clip abspielen. Mit L05 Writer ein ODT speichern und nach erneutem Start
-   öffnen (#2917). Bei L09 Audacity den Speicherdialog und bei L19 GNOME
-   2048 einen Spielzug prüfen. Den Offline-Start von Geany getrennt mit
-   ausgeschaltetem Internetzugriff prüfen (#2903).
+- **Direkt nach dem Update** öffnete Blender über den Finder die alte
+  Datei `Cube74.blend` mit dem Würfel auf X = 2. Der Store bot bei Geany,
+  VLC und Firefox ESR „Open“ an, bei GIMP für Linux „Get“. Geany und
+  Inkscape brachen weiterhin beim Laden von Adwaita-Symbolen ab (#2904).
+- **Erste Paketpflege** über „Get“ bei L04 GIMP. Ohne Löschen der
+  Linux-Umgebung liefen `ldconfig`, `gdk-pixbuf-query-loaders` und
+  `update-mime-database` sowie der Paketprozess mit Status 0 durch.
+  Der Store bestätigte die Installation (#2873).
+- **Ohne weiteren Systemneustart** speicherte L01 Geany zwei Zeilen
+  in `Nachtest.txt` (24 Bytes). Nach Beenden und erneutem Öffnen waren
+  beide Zeilen sichtbar. L06 Inkscape speicherte ein rotes Rechteck in
+  `Rechteck.svg` (1 390 Bytes). Welcher einzelne Schritt der Paketpflege
+  ausschlaggebend war, ist offen.
+- **L05 Writer** startete im abgesicherten Modus. Nach „Restart in Normal
+  Mode“ und Schließen des Tagestipps war das Dokument auch über „Show
+  Window“ im Dock nicht zu sehen. „Tile Windows“ machte es sichtbar
+  (#3018). Writer speicherte `Nachtest.odt` (9 187 Bytes) und beendete
+  sich mit Status 0. Nach Doppelklick im Finder und Auswahl von Writer war
+  der eingegebene Text wieder da (#2917).
+- **L08 Blender** aus dem Appmenü speicherte einen neuen Würfel auf
+  X = 2 in `CubeNeu.blend`. Nach Strg+Q endete Blender mit Status 1.
+  Über den Finder zeigte dieselbe Datei X = 2. Strg+Q ohne Bearbeitung
+  ergab Status 0 (#3015).
+
+Offen bleiben Wiedergabe in VLC, Verlauf in Firefox ESR, Symbole in GIMP,
+Speicherdialog in Audacity, ein Spielzug in GNOME 2048 und der getrennte
+Offline-Start von Geany (#2903).
 
 ### Weitere Vergleiche nach dem Update
 
