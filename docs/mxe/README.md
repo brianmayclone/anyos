@@ -181,6 +181,37 @@ the damaged one and cancel at the first installer dialog for both files.
    should end with a single period, including in German at 100%, 150% and
    200% display scale in both light and dark mode.
 
+### Manufacturer downloads
+
+Use a disposable guest. Open Surf from the Dock. Keep the files in the
+account's Downloads folder throughout. Test the following two links by
+clicking the filename on the publisher's page.
+
+1. Save [Blender 3.6.0 for Apple Silicon](https://download.blender.org/release/Blender3.6/)
+   (`blender-3.6.0-macos-arm64.dmg`) as `Blender übung (1).dmg`.
+2. Save [Python 3.13.5](https://www.python.org/ftp/python/3.13.5/)
+   (`python-3.13.5-macos11.pkg`) under its original name.
+3. For each completed item, open it with one click and with a double-click
+   in Surf's download list. Check which window is in front. Close the
+   installer between attempts. Use the folder icon to reveal the file in
+   Finder and double-click the same file there.
+4. Check the program name, version and architecture. Install Blender from
+   Finder, check its entry in the app launcher, then restart anyOS and
+   check the entry again. Record the access prompt separately from startup.
+
+On anyOS 0.6.9436 with LXE, root installed Blender and reached its access
+prompt from the launcher before and after restart. Access was declined.
+The installer rejected Python's IDLE.app as non-Mach-O from both locations.
+Both downloads matched the sizes and SHA-256 digests published by
+[Blender](https://download.blender.org/release/Blender3.6/blender-3.6.0.sha256)
+and [Python](https://www.python.org/ftp/python/3.13.5/python-3.13.5-macos11.pkg.sigstore).
+
+Double-clicking either item in Surf left the installer behind the browser.
+Selecting the installer in the Dock brought it forward. A single click on
+a second Python download named `Python übung (1).pkg` brought the installer
+to the front. A double-click at the same position reproduced
+[the focus problem](https://github.com/brianmayclone/anyos/issues/2861).
+
 ### Documents
 
 At the installation MXE reads from `Info.plist` which documents an application
